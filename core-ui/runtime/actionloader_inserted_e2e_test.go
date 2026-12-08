@@ -53,10 +53,10 @@ func TestActionLoaderLoadsInsertedComponentScript(t *testing.T) {
 	t.Cleanup(srv.Close)
 	insert := `document.getElementById('host').innerHTML = '<div data-component="constructor"></div><div data-component="late-comp"><i data-action-mount="fill"></i><span class="out">idle</span></div>'; 0`
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.actionloader)`, nil),
-		chromedp.Evaluate(insert, nil),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.actionloader)`),
+		chromedp.Evaluate[chromedp.Void](insert),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +68,10 @@ func TestActionLoaderLoadsInsertedComponentScript(t *testing.T) {
 		t.Fatal("the inserted component's action script was never requested")
 	}
 	time.Sleep(300 * time.Millisecond)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('host').innerHTML = ''; 0`, nil),
-		chromedp.Evaluate(insert, nil),
-		chromedp.Poll(`document.querySelector('[data-component="late-comp"] .out').textContent === 'mounted'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML = ''; 0`),
+		chromedp.Evaluate[chromedp.Void](insert),
+		chromedp.Poll[chromedp.Void](`document.querySelector('[data-component="late-comp"] .out').textContent === 'mounted'`, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("after a failed load the script was not asked for again or the mount never fired (%d requests): %v", lateHits.Load(), err)
 	}

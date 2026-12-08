@@ -15,6 +15,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 const tabsLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-tabs'])`
@@ -29,8 +30,8 @@ func tabsStrip(name string, labels ...string) render.HTML {
 }
 
 // tabKey dispatches a keydown on the focused tab.
-func tabKey(key string) chromedp.Action {
-	return chromedp.Evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'`+key+`',bubbles:true,cancelable:true}))`, nil)
+func tabKey(key string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'` + key + `',bubbles:true,cancelable:true}))`)
 }
 
 // The keyboard contract: roving tabindex follows selection, the arrows
@@ -44,17 +45,17 @@ func TestE2E_TabsKeyboardContract(t *testing.T) {
 	var sel string
 	readSel := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.querySelector('[data-hui-tabs] [aria-selected="true"]').textContent`, &sel)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-tabs] [role="tab"][tabindex="0"]').focus()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-tabs] [role="tab"][tabindex="0"]').focus()`)); err != nil {
 		t.Fatal(err)
 	}
 	// ArrowRight selects on focus: General → Secrets.
-	if err := chromedp.Run(ctx, tabKey("ArrowRight")); err != nil {
+	if err := chromedp.Do(ctx, tabKey("ArrowRight")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-tabs] [aria-selected="true"]').textContent === 'Secrets' &&
@@ -66,13 +67,13 @@ func TestE2E_TabsKeyboardContract(t *testing.T) {
 		t.Fatalf("ArrowRight selected %q, want Secrets", sel)
 	}
 	// Home jumps to the first, End to the last.
-	if err := chromedp.Run(ctx, tabKey("End")); err != nil {
+	if err := chromedp.Do(ctx, tabKey("End")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-tabs] [aria-selected="true"]').textContent === 'Advanced'`) {
 		t.Fatal("End did not select the last tab")
 	}
-	if err := chromedp.Run(ctx, tabKey("Home")); err != nil {
+	if err := chromedp.Do(ctx, tabKey("Home")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-tabs] [aria-selected="true"]').textContent === 'General'`) {
@@ -80,7 +81,7 @@ func TestE2E_TabsKeyboardContract(t *testing.T) {
 	}
 	// The roving tabindex followed: General is 0, the rest are -1.
 	var tabIndexes []int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`JSON.stringify(Array.from(document.querySelectorAll('[data-hui-tabs] [role="tab"]')).map(t => t.tabIndex))`, &sel)); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +101,8 @@ func TestE2E_TabsArrowsSwapInRTL(t *testing.T) {
 	if !pollTrue(ctx, tabsLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-tabs] [role="tab"][tabindex="0"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-tabs] [role="tab"][tabindex="0"]').focus()`),
 		tabKey("ArrowLeft"),
 	); err != nil {
 		t.Fatal(err)
@@ -109,7 +110,7 @@ func TestE2E_TabsArrowsSwapInRTL(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelector('[data-hui-tabs] [aria-selected="true"]').textContent === 'Two'`) {
 		t.Fatal("ArrowLeft (RTL) did not select the next tab")
 	}
-	if err := chromedp.Run(ctx, tabKey("ArrowRight")); err != nil {
+	if err := chromedp.Do(ctx, tabKey("ArrowRight")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-tabs] [aria-selected="true"]').textContent === 'One'`) {
@@ -128,13 +129,13 @@ func TestE2E_TabsInsertedStripArmedOnceSingleListener(t *testing.T) {
 		t.Fatal("the module never loaded")
 	}
 	var listeners int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 		`(() => { window.__kdCount = 0; const orig = document.addEventListener.bind(document);
 			document.addEventListener = function (t) { if (t === 'keydown') window.__kdCount++; return orig.apply(this, arguments); };
 			const d = document.createElement('div');
 			d.innerHTML = `+jsSecondStrip()+`;
 			document.body.appendChild(d.firstElementChild);
-			return true; })()`, nil)); err != nil {
+			return true; })()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('[data-hui-tabs] [aria-selected="true"][data-cui-signal-set^="second"]') ||
@@ -142,8 +143,8 @@ func TestE2E_TabsInsertedStripArmedOnceSingleListener(t *testing.T) {
 		t.Fatal("the inserted strip never arrived")
 	}
 	// The inserted strip is armed: its tabs answer the keyboard.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelectorAll('[data-hui-tabs]')[1].querySelector('[role="tab"][tabindex="0"]').focus()`, nil),
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelectorAll('[data-hui-tabs]')[1].querySelector('[role="tab"][tabindex="0"]').focus()`),
 		tabKey("ArrowRight"),
 	); err != nil {
 		t.Fatal(err)
@@ -152,7 +153,7 @@ func TestE2E_TabsInsertedStripArmedOnceSingleListener(t *testing.T) {
 		.some(t => t.textContent === 'Y' && t.getAttribute('aria-selected') === 'true')`) {
 		t.Fatal("the inserted strip's tabs were never armed by the arrival pass")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__kdCount`, &listeners)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__kdCount`, &listeners)); err != nil {
 		t.Fatal(err)
 	}
 	if listeners != 0 {
@@ -196,8 +197,8 @@ func TestE2E_TabsVacateRestoreOnShowRoundTrip(t *testing.T) {
 	}
 	// Switch to tab 1 by keyboard: the panel's content is back and the
 	// stash is consumed.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-tabs] [role="tab"][tabindex="0"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-tabs] [role="tab"][tabindex="0"]').focus()`),
 		tabKey("ArrowRight"),
 		chromedp.Sleep(200*1e6),
 	); err != nil {
@@ -209,7 +210,7 @@ func TestE2E_TabsVacateRestoreOnShowRoundTrip(t *testing.T) {
 	}
 	// Switch away and back: the same node (by id), exactly one — no
 	// duplicates from a re-restore or a double move.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		tabKey("ArrowLeft"),
 		chromedp.Sleep(150*1e6),
 		tabKey("ArrowRight"),
@@ -218,7 +219,7 @@ func TestE2E_TabsVacateRestoreOnShowRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelectorAll('#vac-panel-1 #vac-p2').length`, &n))
 	if n != 1 {
 		t.Fatalf("the restored panel carries %d copies of its content after the round trip, want 1", n)
@@ -238,11 +239,11 @@ func TestE2E_TabsDisabledTabIgnoresClicks(t *testing.T) {
 	if !pollTrue(ctx, tabsLoaded) {
 		t.Fatal("the strip marker never loaded headless-tabs")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#dis-tab-1`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`dis-tab-1`))); err != nil {
 		t.Fatal(err)
 	}
 	// A click is synchronous; give any late handler a beat to act.
-	if err := chromedp.Run(ctx, chromedp.Sleep(200*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(200*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
@@ -251,7 +252,7 @@ func TestE2E_TabsDisabledTabIgnoresClicks(t *testing.T) {
 		Hash     string `json:"hash"`
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({
 		selected: document.querySelector('[data-hui-tabs] [aria-selected="true"]').textContent,
 		signal: String(window.__gofastr.getSignal('dis')),
 		hash: location.hash})`, &raw)); err != nil {
@@ -279,9 +280,9 @@ func TestDisabledTabArrowsKeepOrder(t *testing.T) {
 				want = "Next"
 			}
 			var got string
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.querySelector('[aria-disabled="true"]').focus()`, nil),
-				tabKey(key), chromedp.Evaluate(`document.activeElement.textContent`, &got),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`document.querySelector('[aria-disabled="true"]').focus()`),
+				tabKey(key), chromedptest.EvalInto(`document.activeElement.textContent`, &got),
 			); err != nil {
 				t.Fatal(err)
 			}

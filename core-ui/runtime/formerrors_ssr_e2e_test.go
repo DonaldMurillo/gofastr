@@ -49,12 +49,12 @@ func TestSSRErrorClearedOnJSRetry(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('b-error').textContent === 'B is still wrong'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(ssrErrorState, &state),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('b-error').textContent === 'B is still wrong'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(ssrErrorState, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -74,12 +74,12 @@ func TestSSRErrorClearedOnJSSuccess(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('a-error').textContent === '' && document.getElementById('b-error').textContent === ''`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(ssrErrorState, &state),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('a-error').textContent === '' && document.getElementById('b-error').textContent === ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(ssrErrorState, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v (the server's messages stayed after a successful retry)", err)
 	}

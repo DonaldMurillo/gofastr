@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
-	cdruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -50,7 +50,7 @@ func siteBrowserCtx(t *testing.T) context.Context {
 	// Bring the window to the foreground: Chrome throttles background
 	// tabs' rAF / IntersectionObserver / smooth scrolling, which silently
 	// breaks every scroll- and animation-driven assertion in the suite.
-	if err := chromedp.Run(ctx, page.BringToFront()); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{})); err != nil {
 		t.Fatalf("bring tab to front: %v", err)
 	}
 	return ctx
@@ -66,7 +66,7 @@ type runtime401Sink struct {
 }
 
 func (s *runtime401Sink) listen(ctx context.Context) {
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		if e, ok := ev.(*network.EventResponseReceived); ok {
 			if e.Response.Status == 401 && strings.Contains(e.Response.URL, "/__gofastr/") {
 				s.mu.Lock()
@@ -97,10 +97,10 @@ func TestE2ENoRuntime401s(t *testing.T) {
 	sink.listen(ctx)
 
 	for _, path := range []string{"/", "/docs/", "/components/button"} {
-		if err := chromedp.Run(ctx,
-			network.Enable(),
+		if err := chromedp.Do(ctx,
+			chromedptest.Send(network.Enable, network.EnableParams{}),
 			chromedp.Navigate(base+path),
-			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS("body")),
 			// Every runtime module the page requested has loaded, and when
 			// the page holds an SSE push target the stream request has been
 			// answered (opened, or errored: a 401 lands as onerror).
@@ -134,13 +134,13 @@ func TestE2ECommandPaletteOpensAndHydrates(t *testing.T) {
 	// widget HTML must load (the 401 used to block it) and the modal must
 	// open on click for the input to exist and be visible.
 	var dialogVisible bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 		pageReady(),
-		chromedp.Click(`[data-cui-scope="docsite-header"] a.cmd`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#site-command-palette-input`, chromedp.ByQuery),
-		chromedp.Evaluate(`!!document.querySelector('dialog[data-cui-widget]:modal')`, &dialogVisible),
+		chromedp.Click(chromedp.CSS(`[data-cui-scope="docsite-header"] a.cmd`)),
+		chromedp.WaitVisible(chromedp.CSS(`#site-command-palette-input`)),
+		chromedptest.EvalInto(`!!document.querySelector('dialog[data-cui-widget]:modal')`, &dialogVisible),
 	); err != nil {
 		t.Fatalf("palette should open + hydrate on click (was 401-blocked): %v", err)
 	}
@@ -159,13 +159,13 @@ func TestE2EDocCardNavigates(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var pathname, html string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/docs/"),
-		chromedp.WaitVisible(`a[data-cui-comp="ui-card"][href="/docs/query-dsl"]`, chromedp.ByQuery),
-		chromedp.Click(`a[data-cui-comp="ui-card"][href="/docs/query-dsl"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.fui-markdown`, chromedp.ByQuery),
-		chromedp.Evaluate(`window.location.pathname`, &pathname),
-		chromedp.OuterHTML(`[data-cui-scope="docsite-docpage"] article.content`, &html, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`a[data-cui-comp="ui-card"][href="/docs/query-dsl"]`)),
+		chromedp.Click(chromedp.CSS(`a[data-cui-comp="ui-card"][href="/docs/query-dsl"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-markdown`)),
+		chromedptest.EvalInto(`window.location.pathname`, &pathname),
+		chromedptest.Into(&html, chromedp.OuterHTML(chromedp.CSS(`[data-cui-scope="docsite-docpage"] article.content`))),
 	); err != nil {
 		t.Fatalf("doc nav: %v", err)
 	}
@@ -187,15 +187,15 @@ func TestE2EInteractive_RPCSignal(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var signalText string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
 		chromedp.WaitVisible(`button[data-cui-rpc="/__site/interactive/counter"]`),
 		// Use JS click instead of chromedp.Click, chromedp's mouse
 		// event dispatch doesn't reliably trigger the runtime's
 		// delegated click handler in headless Chrome.
-		chromedp.Evaluate(`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
 		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim())`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -214,18 +214,18 @@ func TestE2EInteractive_FormSubmitWithSignal(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var signalHTML string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-form-signal"),
 		chromedp.WaitVisible(`form[data-cui-rpc="/__site/interactive/submit"]`),
 		// Use JS to fill + submit, same reason as RPCSignal test.
-		chromedp.Evaluate(`{
+		chromedp.Evaluate[chromedp.Void](`{
             const form = document.querySelector('form[data-cui-rpc="/__site/interactive/submit"]');
             const input = form.querySelector('input[name="message"]');
             input.value = 'hello e2e';
             form.requestSubmit();
-        }`, nil),
+        }`),
 		waitFor(`document.querySelector('[data-cui-signal="demo-form-result"]').innerHTML.includes('hello e2e')`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-form-result"]').innerHTML`, &signalHTML),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-form-result"]').innerHTML`, &signalHTML),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -246,10 +246,10 @@ func TestE2EInteractive_FormInputHasLabel(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var ariaLabel string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-form-signal"),
 		chromedp.WaitVisible(`form[data-cui-rpc="/__site/interactive/submit"]`),
-		chromedp.Evaluate(`document.querySelector('form[data-cui-rpc="/__site/interactive/submit"] input[name="message"]').getAttribute('aria-label') || ''`, &ariaLabel),
+		chromedptest.EvalInto(`document.querySelector('form[data-cui-rpc="/__site/interactive/submit"] input[name="message"]').getAttribute('aria-label') || ''`, &ariaLabel),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -269,13 +269,13 @@ func TestE2EInteractive_RPCOpenWidget(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var exists bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-open-widget"),
 		chromedp.WaitVisible(`button[data-cui-rpc-open="demo-result-modal"]`),
-		chromedp.Poll(`document.__fuiGlobalDispatch === true`, nil),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-rpc-open="demo-result-modal"]').click()`, nil),
-		chromedp.WaitVisible(`[data-cui-widget="demo-result-modal"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="demo-result-modal"]') !== null`, &exists),
+		chromedp.Poll[chromedp.Void](`document.__fuiGlobalDispatch === true`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-rpc-open="demo-result-modal"]').click()`),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="demo-result-modal"]`)),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="demo-result-modal"]') !== null`, &exists),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -295,16 +295,16 @@ func TestE2EInteractive_ModalAriaLabelledBy(t *testing.T) {
 
 	var labelledBy string
 	var headingExists bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-open-widget"),
 		chromedp.WaitVisible(`button[data-cui-rpc-open="demo-result-modal"]`),
-		chromedp.Poll(`document.__fuiGlobalDispatch === true`, nil),
+		chromedp.Poll[chromedp.Void](`document.__fuiGlobalDispatch === true`),
 		// Open the modal
-		chromedp.Evaluate(`document.querySelector('button[data-cui-rpc-open="demo-result-modal"]').click()`, nil),
-		chromedp.WaitVisible(`[data-cui-widget="demo-result-modal"]`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-rpc-open="demo-result-modal"]').click()`),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="demo-result-modal"]`)),
 		// Read aria-labelledby from the widget root
-		chromedp.Evaluate(`(function(){var w=document.querySelector('[data-cui-widget="demo-result-modal"]');return w?(w.getAttribute('aria-labelledby')||''):''})()`, &labelledBy),
-		chromedp.Evaluate(`(function(){var w=document.querySelector('[data-cui-widget="demo-result-modal"]');var lb=w?w.getAttribute('aria-labelledby'):'';var heading=lb&&document.getElementById(lb);return !!heading&&w.contains(heading)&&heading.getClientRects().length>0})()`, &headingExists),
+		chromedptest.EvalInto(`(function(){var w=document.querySelector('[data-cui-widget="demo-result-modal"]');return w?(w.getAttribute('aria-labelledby')||''):''})()`, &labelledBy),
+		chromedptest.EvalInto(`(function(){var w=document.querySelector('[data-cui-widget="demo-result-modal"]');var lb=w?w.getAttribute('aria-labelledby'):'';var heading=lb&&document.getElementById(lb);return !!heading&&w.contains(heading)&&heading.getClientRects().length>0})()`, &headingExists),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -327,13 +327,13 @@ func TestE2EInteractive_SPANavigate(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var pathname string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-navigate"),
 		chromedp.WaitVisible(`button[data-cui-rpc-navigate="/components/button"]`),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-rpc-navigate="/components/button"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-rpc-navigate="/components/button"]').click()`),
 		waitFor(`location.pathname === '/components/button'`),
 		pageReady(),
-		chromedp.Evaluate(`location.pathname`, &pathname),
+		chromedptest.EvalInto(`location.pathname`, &pathname),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -355,13 +355,13 @@ func TestE2EInteractive_SignalHasAriaLive(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var role, ariaLive, ariaAtomic string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
 		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
 		waitFor(`(n => n.getAttribute('role') === 'status' && !n.hasAttribute('aria-live') && n.getAttribute('aria-atomic') === 'true')(document.querySelector('[data-cui-signal="demo-counter"]'))`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('role')||''`, &role),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('aria-live')||''`, &ariaLive),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('aria-atomic')||''`, &ariaAtomic),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('role')||''`, &role),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('aria-live')||''`, &ariaLive),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('aria-atomic')||''`, &ariaAtomic),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -387,14 +387,14 @@ func TestE2EInteractive_RPCErrorFeedback(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var signalText string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
 		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
 		// Inject a button that hits the error endpoint.
-		chromedp.Evaluate(`(function(){var b=document.createElement('button');b.setAttribute('data-cui-rpc','/__site/interactive/error');b.setAttribute('data-cui-rpc-signal','demo-counter');b.id='__test-err-btn';document.body.appendChild(b);return true})()`, nil),
-		chromedp.Evaluate(`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent; document.getElementById('__test-err-btn').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`(function(){var b=document.createElement('button');b.setAttribute('data-cui-rpc','/__site/interactive/error');b.setAttribute('data-cui-rpc-signal','demo-counter');b.id='__test-err-btn';document.body.appendChild(b);return true})()`),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent; document.getElementById('__test-err-btn').click()`),
 		waitFor(`(t => t.trim() !== '' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent)`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -422,11 +422,11 @@ func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var signalText string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
 		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
 		// Override fetch to throw a network error for the counter endpoint.
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var origFetch = window.fetch;
 			window.fetch = function(url, opts) {
 				if (typeof url === 'string' && url.indexOf('counter') >= 0) {
@@ -435,11 +435,11 @@ func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
 				return origFetch.call(this, url, opts);
 			};
 			return true;
-		})()`, nil),
+		})()`),
 		// Click the counter button.
-		chromedp.Evaluate(`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
 		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim())`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -467,11 +467,11 @@ func TestE2EInteractive_LoadingState(t *testing.T) {
 	var signalText string
 	var loadingClassAfter bool
 	var ariaBusyAfter string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
 		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
 		// Override fetch to add a 2-second delay so we can observe the loading state.
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var origFetch = window.fetch;
 			window.fetch = function(url, opts) {
 				if (typeof url === 'string' && url.indexOf('counter') >= 0) {
@@ -484,20 +484,20 @@ func TestE2EInteractive_LoadingState(t *testing.T) {
 				return origFetch.call(this, url, opts);
 			};
 			return true;
-		})()`, nil),
+		})()`),
 		// Click the counter button (returns a promise, but loading state
 		// should be set synchronously before the await).
-		chromedp.Evaluate(`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
 		// Immediately check for loading indicators.
-		chromedp.Evaluate(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').classList.contains('cui-loading')`, &hasLoadingClass),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').getAttribute('aria-busy')`, &hasAriaBusy),
+		chromedptest.EvalInto(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').classList.contains('cui-loading')`, &hasLoadingClass),
+		chromedptest.EvalInto(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').getAttribute('aria-busy')`, &hasAriaBusy),
 		// Wait for the RPC to complete: signal updated, loading state cleared.
 		waitFor(`(b => (t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim()) && !b.classList.contains('cui-loading') && b.getAttribute('aria-busy') !== 'true')(document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]'))`),
 		// Verify the signal updated.
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
 		// Verify loading state was cleaned up.
-		chromedp.Evaluate(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').classList.contains('cui-loading')`, &loadingClassAfter),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').getAttribute('aria-busy')`, &ariaBusyAfter),
+		chromedptest.EvalInto(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').classList.contains('cui-loading')`, &loadingClassAfter),
+		chromedptest.EvalInto(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').getAttribute('aria-busy')`, &ariaBusyAfter),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -534,11 +534,11 @@ func TestE2EInteractive_ReducedMotionFlashSkip(t *testing.T) {
 
 	var hadFlashClass bool
 	var signalText string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
 		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
 		// Mock matchMedia to report prefers-reduced-motion: reduce.
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var origMatchMedia = window.matchMedia;
 			window.matchMedia = function(q) {
 				if (q === '(prefers-reduced-motion: reduce)') {
@@ -547,14 +547,14 @@ func TestE2EInteractive_ReducedMotionFlashSkip(t *testing.T) {
 				return origMatchMedia.call(this, q);
 			};
 			return true;
-		})()`, nil),
+		})()`),
 		// Click the counter button.
-		chromedp.Evaluate(`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
 		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim())`),
 		// Check the signal updated.
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
 		// Check that the cui-flash class was NOT added.
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-counter"]').classList.contains('cui-flash')`, &hadFlashClass),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').classList.contains('cui-flash')`, &hadFlashClass),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -586,17 +586,17 @@ func TestE2E_CounterIncrementsLocally(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	// Navigate to the counter demo page.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/counter"),
-		chromedp.WaitReady(".fui-counter", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(".fui-counter")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	// Initial value should be 0.
 	var initial string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-counter [data-cui-signal]').textContent`, &initial),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-counter [data-cui-signal]').textContent`, &initial),
 	); err != nil {
 		t.Fatalf("read initial: %v", err)
 	}
@@ -605,16 +605,16 @@ func TestE2E_CounterIncrementsLocally(t *testing.T) {
 	}
 
 	// Click the increment button.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-counter__inc').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-counter__inc').click()`),
 		waitFor(`document.querySelector('.fui-counter [data-cui-signal]').textContent.trim() === '1'`),
 	); err != nil {
 		t.Fatalf("increment click: %v", err)
 	}
 
 	var afterInc string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-counter [data-cui-signal]').textContent`, &afterInc),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-counter [data-cui-signal]').textContent`, &afterInc),
 	); err != nil {
 		t.Fatalf("read after inc: %v", err)
 	}
@@ -623,16 +623,16 @@ func TestE2E_CounterIncrementsLocally(t *testing.T) {
 	}
 
 	// Click decrement.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-counter__dec').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-counter__dec').click()`),
 		waitFor(`document.querySelector('.fui-counter [data-cui-signal]').textContent.trim() === '0'`),
 	); err != nil {
 		t.Fatalf("decrement click: %v", err)
 	}
 
 	var afterDec string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-counter [data-cui-signal]').textContent`, &afterDec),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-counter [data-cui-signal]').textContent`, &afterDec),
 	); err != nil {
 		t.Fatalf("read after dec: %v", err)
 	}
@@ -648,9 +648,9 @@ func TestE2E_TabsSwitchPanels(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tabs"),
-		chromedp.WaitReady(".fui-tabs", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(".fui-tabs")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -659,12 +659,10 @@ func TestE2E_TabsSwitchPanels(t *testing.T) {
 	// wrapper's data-active: the active button is a raised segment with
 	// the surface fill, and the others are transparent.
 	var firstFill, secondFillInitial string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(hlSettleTransitions, nil, func(p *cdruntime.EvaluateParams) *cdruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}),
-		chromedp.Evaluate(`getComputedStyle(document.querySelectorAll('.fui-tab')[0]).backgroundColor`, &firstFill),
-		chromedp.Evaluate(`getComputedStyle(document.querySelectorAll('.fui-tab')[1]).backgroundColor`, &secondFillInitial),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](hlSettleTransitions, chromedp.EvalAwaitPromise),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelectorAll('.fui-tab')[0]).backgroundColor`, &firstFill),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelectorAll('.fui-tab')[1]).backgroundColor`, &secondFillInitial),
 	); err != nil {
 		t.Fatalf("read initial fills: %v", err)
 	}
@@ -673,8 +671,8 @@ func TestE2E_TabsSwitchPanels(t *testing.T) {
 	}
 
 	// Click the second tab.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelectorAll('.fui-tab')[1].click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelectorAll('.fui-tab')[1].click()`),
 		waitFor(`document.querySelector('.fui-tabs').getAttribute('data-active') === '1' && !document.querySelector('.fui-tab-panel[data-cui-tab-index="1"]').hasAttribute('hidden')`),
 	); err != nil {
 		t.Fatalf("click second tab: %v", err)
@@ -682,8 +680,8 @@ func TestE2E_TabsSwitchPanels(t *testing.T) {
 
 	// The wrapper got the new signal value.
 	var activeAttr string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-tabs').getAttribute('data-active')`, &activeAttr),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-tabs').getAttribute('data-active')`, &activeAttr),
 	); err != nil {
 		t.Fatalf("read active attr: %v", err)
 	}
@@ -696,8 +694,8 @@ func TestE2E_TabsSwitchPanels(t *testing.T) {
 	// content-visibility and keeps its box, so the probe reads the
 	// panel's first child, not the panel.
 	var panels struct{ Second, First bool }
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(() => {
 			const shown = i => { const p = document.querySelector('.fui-tab-panel[data-cui-tab-index="' + i + '"]');
 				return !p.hasAttribute('hidden') && (!p.firstElementChild || p.firstElementChild.checkVisibility()); };
 			return {Second: shown(1), First: shown(0)};
@@ -716,12 +714,10 @@ func TestE2E_TabsSwitchPanels(t *testing.T) {
 	// still mid-transition in oklab, so let it finish before comparing
 	// against the settled oklch fill read above.
 	var firstAfter, secondAfter string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(hlSettleTransitions, nil, func(p *cdruntime.EvaluateParams) *cdruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}),
-		chromedp.Evaluate(`getComputedStyle(document.querySelectorAll('.fui-tab')[0]).backgroundColor`, &firstAfter),
-		chromedp.Evaluate(`getComputedStyle(document.querySelectorAll('.fui-tab')[1]).backgroundColor`, &secondAfter),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](hlSettleTransitions, chromedp.EvalAwaitPromise),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelectorAll('.fui-tab')[0]).backgroundColor`, &firstAfter),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelectorAll('.fui-tab')[1]).backgroundColor`, &secondAfter),
 	); err != nil {
 		t.Fatalf("read fills after click: %v", err)
 	}
@@ -740,17 +736,17 @@ func TestE2E_ToggleFlipsValue(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toggle"),
-		chromedp.WaitReady(".fui-toggle", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(".fui-toggle")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	// Initial value should be "false".
 	var initial string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &initial),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &initial),
 	); err != nil {
 		t.Fatalf("read initial: %v", err)
 	}
@@ -759,16 +755,16 @@ func TestE2E_ToggleFlipsValue(t *testing.T) {
 	}
 
 	// Click the toggle.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-toggle').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-toggle').click()`),
 		waitFor(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent.trim() === 'true'`),
 	); err != nil {
 		t.Fatalf("toggle click: %v", err)
 	}
 
 	var afterToggle string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &afterToggle),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &afterToggle),
 	); err != nil {
 		t.Fatalf("read after toggle: %v", err)
 	}
@@ -777,16 +773,16 @@ func TestE2E_ToggleFlipsValue(t *testing.T) {
 	}
 
 	// Click again to flip back.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-toggle').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-toggle').click()`),
 		waitFor(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent.trim() === 'false'`),
 	); err != nil {
 		t.Fatalf("toggle back click: %v", err)
 	}
 
 	var afterBack string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &afterBack),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &afterBack),
 	); err != nil {
 		t.Fatalf("read after back: %v", err)
 	}
@@ -802,17 +798,17 @@ func TestE2E_CollapsibleExpandsAndCollapses(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/collapsible"),
-		chromedp.WaitReady(".fui-collapsible", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(".fui-collapsible")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	// First collapsible should NOT be open initially.
 	var firstOpen bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-collapsible').hasAttribute('open')`, &firstOpen),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-collapsible').hasAttribute('open')`, &firstOpen),
 	); err != nil {
 		t.Fatalf("check first open: %v", err)
 	}
@@ -822,8 +818,8 @@ func TestE2E_CollapsibleExpandsAndCollapses(t *testing.T) {
 
 	// Second collapsible SHOULD be open (Open: true in config).
 	var secondOpen bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelectorAll('.fui-collapsible')[1].hasAttribute('open')`, &secondOpen),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelectorAll('.fui-collapsible')[1].hasAttribute('open')`, &secondOpen),
 	); err != nil {
 		t.Fatalf("check second open: %v", err)
 	}
@@ -832,16 +828,16 @@ func TestE2E_CollapsibleExpandsAndCollapses(t *testing.T) {
 	}
 
 	// Click the first summary to open it.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-collapsible__summary').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-collapsible__summary').click()`),
 		waitFor(`document.querySelector('.fui-collapsible').hasAttribute('open')`),
 	); err != nil {
 		t.Fatalf("click summary: %v", err)
 	}
 
 	var afterClickOpen bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-collapsible').hasAttribute('open')`, &afterClickOpen),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-collapsible').hasAttribute('open')`, &afterClickOpen),
 	); err != nil {
 		t.Fatalf("check after click: %v", err)
 	}
@@ -859,24 +855,24 @@ func TestE2E_DropdownOpensAndCloses(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/dropdown"),
-		chromedp.WaitReady("[data-cui-dropdown-wrap]", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("[data-cui-dropdown-wrap]")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	// Wait for the dropdown module to load (it loads on-demand).
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`new Promise(r => { const check = () => (window.__gofastr?.loadedModules?.dropdown) ? r(true) : setTimeout(check, 50); check(); })`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`new Promise(r => { const check = () => (window.__gofastr?.loadedModules?.dropdown) ? r(true) : setTimeout(check, 50); check(); })`),
 	); err != nil {
 		t.Fatalf("wait for module: %v", err)
 	}
 
 	// Panel should be hidden initially.
 	var panelHidden bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-dropdown-panel]').hasAttribute('hidden')`, &panelHidden),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-dropdown-panel]').hasAttribute('hidden')`, &panelHidden),
 	); err != nil {
 		t.Fatalf("check initial hidden: %v", err)
 	}
@@ -885,8 +881,8 @@ func TestE2E_DropdownOpensAndCloses(t *testing.T) {
 	}
 
 	// Click the trigger to open.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-dropdown]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-dropdown]').click()`),
 		waitFor(`document.querySelector('[data-cui-dropdown]').getAttribute('aria-expanded') === 'true'`),
 	); err != nil {
 		t.Fatalf("click trigger: %v", err)
@@ -894,8 +890,8 @@ func TestE2E_DropdownOpensAndCloses(t *testing.T) {
 
 	// Panel should now be visible.
 	var expanded string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-dropdown]').getAttribute('aria-expanded')`, &expanded),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-dropdown]').getAttribute('aria-expanded')`, &expanded),
 	); err != nil {
 		t.Fatalf("check expanded: %v", err)
 	}
@@ -904,16 +900,16 @@ func TestE2E_DropdownOpensAndCloses(t *testing.T) {
 	}
 
 	// Click outside to close.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.body.click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.body.click()`),
 		waitFor(`document.querySelector('[data-cui-dropdown]').getAttribute('aria-expanded') === 'false'`),
 	); err != nil {
 		t.Fatalf("click outside: %v", err)
 	}
 
 	var afterClose string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-dropdown]').getAttribute('aria-expanded')`, &afterClose),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-dropdown]').getAttribute('aria-expanded')`, &afterClose),
 	); err != nil {
 		t.Fatalf("check after close: %v", err)
 	}
@@ -929,9 +925,9 @@ func TestE2E_ScrollRevealShowsOnViewport(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/scroll-reveal"),
-		chromedp.WaitReady("[data-cui-reveal]", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("[data-cui-reveal]")),
 		pageReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
@@ -939,8 +935,8 @@ func TestE2E_ScrollRevealShowsOnViewport(t *testing.T) {
 
 	// The reveal element should have the attribute.
 	var revealAttr string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-reveal]').getAttribute('data-cui-reveal')`, &revealAttr),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-reveal]').getAttribute('data-cui-reveal')`, &revealAttr),
 	); err != nil {
 		t.Fatalf("check attr: %v", err)
 	}
@@ -949,8 +945,8 @@ func TestE2E_ScrollRevealShowsOnViewport(t *testing.T) {
 	}
 
 	// Scroll the element into view.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-reveal]').scrollIntoView()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-reveal]').scrollIntoView()`),
 		// The reveal module (loaded by pageReady when present) marks the
 		// element revealed; without the module the soft check below logs.
 		waitFor(`document.querySelector('[data-cui-reveal]').classList.contains('cui-revealed') || !window.__gofastr?.loadedModules?.reveal`),
@@ -962,8 +958,8 @@ func TestE2E_ScrollRevealShowsOnViewport(t *testing.T) {
 	// (if the runtime module loaded). If the module hasn't loaded yet,
 	// the element still exists and is visible, just without the animation.
 	var hasClass bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-reveal]').classList.contains('cui-revealed')`, &hasClass),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-reveal]').classList.contains('cui-revealed')`, &hasClass),
 	); err != nil {
 		t.Fatalf("check revealed: %v", err)
 	}
@@ -979,24 +975,24 @@ func TestE2E_SignalAnimateTogglesClass(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/signal-animate"),
-		chromedp.WaitReady("[data-cui-animate-signal]", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("[data-cui-animate-signal]")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	// Wait for the animate module to load (it loads on-demand).
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`new Promise(r => { const check = () => (window.__gofastr?.loadedModules?.animate) ? r(true) : setTimeout(check, 50); check(); })`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`new Promise(r => { const check = () => (window.__gofastr?.loadedModules?.animate) ? r(true) : setTimeout(check, 50); check(); })`),
 	); err != nil {
 		t.Fatalf("wait for module: %v", err)
 	}
 
 	// Initially the animated class should NOT be present.
 	var hasClass bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-animate-signal]').classList.contains('is-open')`, &hasClass),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-animate-signal]').classList.contains('is-open')`, &hasClass),
 	); err != nil {
 		t.Fatalf("check initial class: %v", err)
 	}
@@ -1005,8 +1001,8 @@ func TestE2E_SignalAnimateTogglesClass(t *testing.T) {
 	}
 
 	// Click the toggle button to set the signal to "true".
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal-toggle]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-signal-toggle]').click()`),
 		waitFor(`document.querySelector('[data-cui-animate-signal]').classList.contains('is-open')`),
 	); err != nil {
 		t.Fatalf("click toggle: %v", err)
@@ -1014,8 +1010,8 @@ func TestE2E_SignalAnimateTogglesClass(t *testing.T) {
 
 	// Now the class should be present.
 	var afterToggle bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-animate-signal]').classList.contains('is-open')`, &afterToggle),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-animate-signal]').classList.contains('is-open')`, &afterToggle),
 	); err != nil {
 		t.Fatalf("check after toggle: %v", err)
 	}
@@ -1033,9 +1029,9 @@ func TestE2E_CopyButtonWorks(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/copybutton"),
-		chromedp.WaitReady("[data-cui-comp='ui-copy-btn']", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("[data-cui-comp='ui-copy-btn']")),
 		pageReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
@@ -1044,8 +1040,8 @@ func TestE2E_CopyButtonWorks(t *testing.T) {
 	// Click the copy button. The copied state is the clipboard's answer,
 	// so the write is stubbed to succeed: headless Chrome refuses a
 	// scripted click's real clipboard write.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: () => Promise.resolve()}}); document.querySelector('.fui-copy-btn').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: () => Promise.resolve()}}); document.querySelector('.fui-copy-btn').click()`),
 		waitFor(`document.querySelector('.fui-copy-btn').closest('[data-hui-copy]').getAttribute('data-hui-copy-state') === 'done'`),
 	); err != nil {
 		t.Fatalf("click copy: %v", err)
@@ -1054,8 +1050,8 @@ func TestE2E_CopyButtonWorks(t *testing.T) {
 	// The wrapper should carry the copied state the module writes and
 	// the kit's sheet styles (data-hui-copy-state="done").
 	var hasCopied bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-copy-btn').closest('[data-hui-copy]').getAttribute('data-hui-copy-state') === 'done'`, &hasCopied),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-copy-btn').closest('[data-hui-copy]').getAttribute('data-hui-copy-state') === 'done'`, &hasCopied),
 	); err != nil {
 		t.Fatalf("read copied state: %v", err)
 	}
@@ -1071,9 +1067,9 @@ func TestE2E_PasswordToggleWorks(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/passwordinput"),
-		chromedp.WaitReady("[data-cui-comp='ui-password-input']", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("[data-cui-comp='ui-password-input']")),
 		pageReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
@@ -1081,8 +1077,8 @@ func TestE2E_PasswordToggleWorks(t *testing.T) {
 
 	// Initially the input should be type=password.
 	var inputType string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-password-input"] input').type`, &inputType),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-password-input"] input').type`, &inputType),
 	); err != nil {
 		t.Fatalf("check initial type: %v", err)
 	}
@@ -1091,16 +1087,16 @@ func TestE2E_PasswordToggleWorks(t *testing.T) {
 	}
 
 	// Click the toggle button.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-password-input"] button').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-comp="ui-password-input"] button').click()`),
 		waitFor(`document.querySelector('[data-cui-comp="ui-password-input"] input').type === 'text'`),
 	); err != nil {
 		t.Fatalf("click toggle: %v", err)
 	}
 
 	var afterToggle string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-password-input"] input').type`, &afterToggle),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-password-input"] input').type`, &afterToggle),
 	); err != nil {
 		t.Fatalf("check after toggle: %v", err)
 	}
@@ -1116,17 +1112,17 @@ func TestE2E_TextareaAutogrow(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/textarea"),
-		chromedp.WaitReady("textarea[data-cui-autogrow]", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("textarea[data-cui-autogrow]")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	// Verify the autogrow attribute is present.
 	var hasAttr bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('textarea[data-cui-autogrow]') !== null`, &hasAttr),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('textarea[data-cui-autogrow]') !== null`, &hasAttr),
 	); err != nil {
 		t.Fatalf("check attr: %v", err)
 	}
@@ -1136,8 +1132,8 @@ func TestE2E_TextareaAutogrow(t *testing.T) {
 
 	// Verify the textarea module loaded.
 	var moduleLoaded bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`!!window.__gofastr?.loadedModules?.textarea`, &moduleLoaded),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`!!window.__gofastr?.loadedModules?.textarea`, &moduleLoaded),
 	); err != nil {
 		t.Fatalf("check module: %v", err)
 	}
@@ -1158,19 +1154,19 @@ func TestE2EInteractive_WorkspacePanes(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var url1, detail, url2, customer string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/workspace"),
 		chromedp.WaitVisible(`button[data-cui-rpc="/__site/workspace/ticket?id=4021"]`),
 		// Row click: opens the secondary pane + fetches the detail.
-		chromedp.Evaluate(`document.querySelector('button[data-cui-rpc="/__site/workspace/ticket?id=4021"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-rpc="/__site/workspace/ticket?id=4021"]').click()`),
 		waitFor(`document.querySelector('[data-cui-signal="ws-ticket"]').textContent.includes('SSO login')`),
-		chromedp.Location(&url1),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="ws-ticket"]').textContent`, &detail),
+		chromedptest.Into(&url1, chromedp.Location()),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="ws-ticket"]').textContent`, &detail),
 		// "View customer" inside the detail fills the tertiary pane.
-		chromedp.Evaluate(`document.querySelector('[data-hui-pane-open-control="tertiary"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-pane-open-control="tertiary"]').click()`),
 		waitFor(`document.querySelector('[data-cui-signal="ws-customer"]').textContent.includes('Northwind')`),
-		chromedp.Location(&url2),
-		chromedp.Evaluate(`document.querySelector('[data-cui-signal="ws-customer"]').textContent`, &customer),
+		chromedptest.Into(&url2, chromedp.Location()),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="ws-customer"]').textContent`, &customer),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1199,11 +1195,11 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 		SearchH   float64 `json:"searchH"`
 		Overflow  float64 `json:"overflow"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1024, 768),
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitReady("body"),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const nav = document.querySelector('[data-cui-scope="docsite-header"] .links');
 			const drawer = document.querySelector('[data-cui-scope="docsite-header"] .menu');
 			const search = document.querySelector('[data-cui-scope="docsite-header"] .cmd');
@@ -1229,11 +1225,11 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 		Overflow float64 `json:"overflow"`
 		MinTouch float64 `json:"minTouch"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 844),
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitReady("body"),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const cta = document.querySelector('[aria-label="Hero"] a[href="/get-started"]');
 			// Every target a reader can see: the bar's, then the phone
 			// menu's with it open. A closed <details> still lays out

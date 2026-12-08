@@ -20,8 +20,8 @@ func TestRTCReconnectKeepsSelfStatus(t *testing.T) {
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.status.phase === 'hydrated')`, 10*time.Second)
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__room.setStatus({ muted: true });
-      window.__gen0 = window.__room.status.generation;`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__room.setStatus({ muted: true });
+      window.__gen0 = window.__room.status.generation;`))
 	if !env.room.kill("alpha") {
 		t.Fatal("no alpha socket to kill")
 	}
@@ -92,11 +92,11 @@ __gofastr.loadModule('rtc').then(() => { window.__first = window.__join('first')
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL)); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	rtcPollTrue(t, ctx, `window.__phases.indexOf('first:closed:error') >= 0`, 10*time.Second)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__second = window.__join('second'); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__second = window.__join('second'); true`)); err != nil {
 		t.Fatalf("second connectRoom: %v", err)
 	}
 	rtcPollTrue(t, ctx, `window.__phases.indexOf('second:hydrated') >= 0`, 15*time.Second)

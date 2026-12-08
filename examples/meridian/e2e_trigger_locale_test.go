@@ -6,6 +6,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestAdminTriggersRequestLocale(t *testing.T) {
@@ -24,11 +25,11 @@ func TestAdminTriggersRequestLocale(t *testing.T) {
 		{"/es/admin", "Abrir la paleta de comandos", "Atajos de teclado"},
 	} {
 		var label, keys string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+request.path),
-			chromedp.WaitVisible(`.fui-cmd-trigger`, chromedp.ByQuery),
-			chromedp.AttributeValue(`.fui-cmd-trigger`, "aria-label", &label, nil, chromedp.ByQuery),
-			chromedp.AttributeValue(`[data-cui-open="admin-keys"]`, "aria-label", &keys, nil, chromedp.ByQuery),
+			chromedp.WaitVisible(chromedp.CSS(`.fui-cmd-trigger`)),
+			chromedptest.AttrInto(&label, chromedp.AttributeValue(chromedp.CSS(`.fui-cmd-trigger`), "aria-label")),
+			chromedptest.AttrInto(&keys, chromedp.AttributeValue(chromedp.CSS(`[data-cui-open="admin-keys"]`), "aria-label")),
 		); err != nil {
 			t.Fatal(err)
 		}

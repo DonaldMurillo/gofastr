@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -270,18 +269,14 @@ type ngBlocked struct {
 	Error  string `json:"error"`
 }
 
-func ngRun(t *testing.T, ctx context.Context, actions ...chromedp.Action) {
+func ngRun(t *testing.T, ctx context.Context, actions ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	if err := chromedp.Run(ctx, actions...); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "chromedp", actions...)
 }
 
 func ngEval(t *testing.T, ctx context.Context, js string, out any) {
 	t.Helper()
-	ngRun(t, ctx, chromedp.Evaluate(js, out, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-		return p.WithAwaitPromise(true)
-	}))
+	ngRun(t, ctx, chromedptest.EvalInto(js, out, chromedp.EvalAwaitPromise))
 }
 
 func ngJSON[T any](t *testing.T, ctx context.Context, js string) T {
@@ -323,7 +318,7 @@ func ngWait(t *testing.T, ctx context.Context, js, what string) {
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		var ok bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &ok)); err == nil && ok {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &ok)); err == nil && ok {
 			return
 		}
 		time.Sleep(40 * time.Millisecond)
@@ -345,7 +340,7 @@ func ngOpen(t *testing.T, r *ngRig, mode string) context.Context {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	ngRun(t, ctx,
 		chromedp.Navigate(r.srv.URL+"/a"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	)
 	ngInstall(t, ctx, mode)
 	return ctx
@@ -376,7 +371,7 @@ func ngGo(t *testing.T, ctx context.Context, path string) {
 
 func ngType(t *testing.T, ctx context.Context, text string) {
 	t.Helper()
-	ngRun(t, ctx, chromedp.Focus(`main input[aria-label^="note"]`, chromedp.ByQuery), chromedp.SendKeys(`main input[aria-label^="note"]`, text, chromedp.ByQuery))
+	ngRun(t, ctx, chromedp.Focus(chromedp.CSS(`main input[aria-label^="note"]`)), chromedp.SendKeys(chromedp.CSS(`main input[aria-label^="note"]`), text))
 }
 
 func ngKey(t *testing.T, ctx context.Context) string {
@@ -518,10 +513,7 @@ func TestNavGuardCheckpointBeforeLeaving(t *testing.T) {
 // why on gofastr:navigateblocked, leaves the input editable, and the
 // same move made again once allowed goes where it always would.
 func TestNavGuardDenialKeepsTheEditor(t *testing.T) {
-	cases := []struct {
-		name, mode, act, reason, err string
-		back                         bool
-	}{
+	cases := []ngDenialCase{
 		{name: "link-denied", mode: "deny", act: `document.getElementById('toC').click()`, reason: "denied"},
 		{name: "navigate-throws", mode: "throw", act: `__gofastr.navigate('/c')`, reason: "error", err: "guard broke"},
 		{name: "back-denied", mode: "deny", act: `history.back()`, reason: "denied", back: true},
@@ -529,63 +521,78 @@ func TestNavGuardDenialKeepsTheEditor(t *testing.T) {
 		{name: "forward-throws", mode: "throw", act: `history.forward()`, reason: "error", err: "guard broke", back: true},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newNGRig(t, false)
-			ctx := ngOpen(t, r, "allow")
-			ngGo(t, ctx, "/b")
-			if strings.HasPrefix(tc.name, "forward") {
-				ngGo(t, ctx, "/c")
-				ngEval(t, ctx, `history.back()`, nil)
-				ngWait(t, ctx, `location.pathname === '/b'`, "back on /b")
-				ngQuiet(t, ctx)
-			}
-			entries := ngJSON[[]string](t, ctx, `navigation.entries().map((e) => e.key)`)
-			ngMode(t, ctx, tc.mode)
-			ngType(t, ctx, "draft")
-			before := ngRead(t, ctx)
-			mark := len(r.events())
-			ngEval(t, ctx, tc.act, nil)
-			ngWait(t, ctx, `__ng.blocked.length === 1`, "the blocked report")
-			time.Sleep(250 * time.Millisecond)
-			after := ngRead(t, ctx)
-			if after.URL != "/b" || after.Page != "page-b" || after.Note != "draft" || after.Len != before.Len || after.Key != before.Key || after.Stamp != "alive" {
-				t.Fatalf("a %s move must keep the page: before %+v, after %+v", tc.reason, before, after)
-			}
-			if !strings.HasPrefix(tc.name, "link") && after.Focus != "note-b" {
-				t.Errorf("focus = %q, want it still in the editor", after.Focus)
-			}
-			if got := ngJSON[[]string](t, ctx, `navigation.entries().map((e) => e.key)`); strings.Join(got, ",") != strings.Join(entries, ",") {
-				t.Errorf("history entries changed: %v -> %v", entries, got)
-			}
-			for _, e := range r.events()[mark:] {
-				if strings.HasPrefix(e, "partial") {
-					t.Errorf("a blocked move fetched: %v", r.events()[mark:])
-				}
-			}
-			b := ngBlocks(t, ctx)
-			if len(b) != 1 || b[0].Reason != tc.reason || b[0].Error != tc.err {
-				t.Errorf("blocked = %+v, want one %q (error %q)", b, tc.reason, tc.err)
-			}
-			// Still an editor.
-			ngRun(t, ctx, chromedp.Focus(`#note-b`, chromedp.ByID), chromedp.SendKeys(`#note-b`, "x", chromedp.ByID))
-			if s := ngRead(t, ctx); s.Note != "draftx" {
-				t.Errorf("the editor is not usable after the denial: note %q", s.Note)
-			}
-			// The same move, allowed, still goes where it was going.
-			ngMode(t, ctx, "later")
-			ngEval(t, ctx, tc.act, nil)
-			dest := "/c"
-			if strings.HasPrefix(tc.name, "back") {
-				dest = "/a"
-			}
-			ngWait(t, ctx, `location.pathname === '`+dest+`' && document.querySelector('main section')?.id === 'page-`+dest[1:]+`'`, "the allowed retry")
-			ngQuiet(t, ctx)
-			if tc.back {
-				if s := ngRead(t, ctx); s.Len != before.Len || s.Key != entries[s.Index] {
-					t.Errorf("the allowed traversal moved within the same entries: %+v (entries %v)", s, entries)
-				}
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { ngDenialKeepsTheEditor(t, tc) })
+	}
+}
+
+func ngDenialKeepsTheEditor(t *testing.T, tc ngDenialCase) {
+	r := newNGRig(t, false)
+	ctx := ngOpen(t, r, "allow")
+	ngGo(t, ctx, "/b")
+	if strings.HasPrefix(tc.name, "forward") {
+		ngGo(t, ctx, "/c")
+		ngEval(t, ctx, `history.back()`, nil)
+		ngWait(t, ctx, `location.pathname === '/b'`, "back on /b")
+		ngQuiet(t, ctx)
+	}
+	entries := ngJSON[[]string](t, ctx, `navigation.entries().map((e) => e.key)`)
+	ngMode(t, ctx, tc.mode)
+	ngType(t, ctx, "draft")
+	before := ngRead(t, ctx)
+	mark := len(r.events())
+	ngEval(t, ctx, tc.act, nil)
+	ngWait(t, ctx, `__ng.blocked.length === 1`, "the blocked report")
+	time.Sleep(250 * time.Millisecond)
+	after := ngRead(t, ctx)
+	if after.URL != "/b" || after.Page != "page-b" || after.Note != "draft" || after.Len != before.Len || after.Key != before.Key || after.Stamp != "alive" {
+		t.Fatalf("a %s move must keep the page: before %+v, after %+v", tc.reason, before, after)
+	}
+	ngCheckDenialLeftNoTrace(t, ctx, r, tc, after, entries, mark)
+	// Still an editor.
+	ngRun(t, ctx, chromedp.Focus(chromedp.ID(`note-b`)), chromedp.SendKeys(chromedp.ID(`note-b`), "x"))
+	if s := ngRead(t, ctx); s.Note != "draftx" {
+		t.Errorf("the editor is not usable after the denial: note %q", s.Note)
+	}
+	// The same move, allowed, still goes where it was going.
+	ngMode(t, ctx, "later")
+	ngEval(t, ctx, tc.act, nil)
+	dest := "/c"
+	if strings.HasPrefix(tc.name, "back") {
+		dest = "/a"
+	}
+	ngWait(t, ctx, `location.pathname === '`+dest+`' && document.querySelector('main section')?.id === 'page-`+dest[1:]+`'`, "the allowed retry")
+	ngQuiet(t, ctx)
+	if tc.back {
+		if s := ngRead(t, ctx); s.Len != before.Len || s.Key != entries[s.Index] {
+			t.Errorf("the allowed traversal moved within the same entries: %+v (entries %v)", s, entries)
+		}
+	}
+}
+
+type ngDenialCase struct {
+	name, mode, act, reason, err string
+	back                         bool
+}
+
+// ngCheckDenialLeftNoTrace checks a blocked move kept focus in the
+// editor, left the history entries and the network alone, and reported
+// one block with the case's reason.
+func ngCheckDenialLeftNoTrace(t *testing.T, ctx context.Context, r *ngRig, tc ngDenialCase, after ngState, entries []string, mark int) {
+	t.Helper()
+	if !strings.HasPrefix(tc.name, "link") && after.Focus != "note-b" {
+		t.Errorf("focus = %q, want it still in the editor", after.Focus)
+	}
+	if got := ngJSON[[]string](t, ctx, `navigation.entries().map((e) => e.key)`); strings.Join(got, ",") != strings.Join(entries, ",") {
+		t.Errorf("history entries changed: %v -> %v", entries, got)
+	}
+	for _, e := range r.events()[mark:] {
+		if strings.HasPrefix(e, "partial") {
+			t.Errorf("a blocked move fetched: %v", r.events()[mark:])
+		}
+	}
+	b := ngBlocks(t, ctx)
+	if len(b) != 1 || b[0].Reason != tc.reason || b[0].Error != tc.err {
+		t.Errorf("blocked = %+v, want one %q (error %q)", b, tc.reason, tc.err)
 	}
 }
 
@@ -596,9 +603,9 @@ func TestNavGuardSupersededDecisionCannotAuthorize(t *testing.T) {
 	t.Run("link", func(t *testing.T) {
 		r := newNGRig(t, false)
 		ctx := ngOpen(t, r, "hold")
-		ngRun(t, ctx, chromedp.Click(`#toC`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`toC`)))
 		ngWait(t, ctx, `!!__ng.held[0]`, "the first decision")
-		ngRun(t, ctx, chromedp.Click(`#toD`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`toD`)))
 		ngWait(t, ctx, `!!__ng.held[1]`, "the second decision")
 		var aborted string
 		ngEval(t, ctx, `__ng.held[0].nav.signal.aborted + ':' + __ng.held[0].nav.signal.reason + ':' + __ng.held[1].nav.signal.aborted`, &aborted)
@@ -886,14 +893,14 @@ func TestNavGuardNoGuardCompatibility(t *testing.T) {
 func TestNavGuardFormsAndRedirects(t *testing.T) {
 	r := newNGRig(t, false)
 	ctx := ngOpen(t, r, "later")
-	ngRun(t, ctx, chromedp.Click(`#find-go`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`find-go`)))
 	ngWait(t, ctx, `location.pathname === '/result'`, "the GET form's navigation")
 	ngQuiet(t, ctx)
 	calls := ngCalls(t, ctx)
 	if len(calls) != 1 || calls[0].Intent != "push" || calls[0].To != "/result?q=files" {
 		t.Fatalf("GET form attempts = %+v, want one push to /result?q=files", calls)
 	}
-	ngRun(t, ctx, chromedp.Click(`#toMoved`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`toMoved`)))
 	ngWait(t, ctx, `location.pathname === '/b'`, "the redirected link")
 	ngQuiet(t, ctx)
 	calls = ngCalls(t, ctx)
@@ -902,7 +909,7 @@ func TestNavGuardFormsAndRedirects(t *testing.T) {
 	}
 	ngMode(t, ctx, "deny")
 	ngEval(t, ctx, `sessionStorage.setItem('ngCalls', '0'); __gofastr.guardNavigation(() => { sessionStorage.setItem('ngCalls', String(+sessionStorage.getItem('ngCalls') + 1)); return true; }); true`, nil)
-	ngRun(t, ctx, chromedp.Click(`#post-go`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`post-go`)))
 	ngWait(t, ctx, `location.pathname === '/c' && !window.__ng`, "the POST redirect's document load")
 	var n string
 	ngEval(t, ctx, `sessionStorage.getItem('ngCalls')`, &n)
@@ -931,7 +938,7 @@ func TestNavGuardLimits(t *testing.T) {
 		return n
 	}
 	ngEval(t, ctx, count, nil)
-	ngRun(t, ctx, chromedp.Reload(), chromedp.WaitVisible(`#ready`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Reload(), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if n := calls(); n != "0" {
 		t.Errorf("a reload is a hard unload the guards do not see: %s calls", n)
 	}
@@ -944,7 +951,7 @@ func TestNavGuardLimits(t *testing.T) {
 		t.Fatalf("Back onto a pre-reload entry (same document: %v) is asked and denied in place: %+v", same, s)
 	}
 	ngEval(t, ctx, count, nil)
-	ngRun(t, ctx, chromedp.Click(`#toOff`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`toOff`)))
 	ngWait(t, ctx, `location.pathname === '/c' && !window.__doc && document.readyState === 'complete' && !!document.getElementById('ready')`, "the full load")
 	if n := calls(); n != "0" {
 		t.Errorf("a link the router does not take is not asked about: %s calls", n)
@@ -960,7 +967,7 @@ func TestNavGuardLimits(t *testing.T) {
 		t.Errorf("Back onto another document's entry (same document: %v) is a document load the guards do not see: %s calls", same, n)
 	}
 	// A write around the router, in a fresh document.
-	ngRun(t, ctx, chromedp.Navigate(r.srv.URL+"/b"), chromedp.WaitVisible(`#ready`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Navigate(r.srv.URL+"/b"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	ngInstall(t, ctx, "deny")
 	ngEval(t, ctx, `history.pushState(null, '', '/d'); true`, nil)
 	if c := ngCalls(t, ctx); len(c) != 0 {
@@ -990,45 +997,49 @@ func TestNavGuardLimits(t *testing.T) {
 // animates nothing.
 func TestNavGuardTransitionAndScroll(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		t.Run(map[bool]string{false: "motion", true: "reduced"}[reduce], func(t *testing.T) {
-			r := newNGRig(t, false)
-			r.pick = "slide"
-			pref := "no-preference"
-			if reduce {
-				pref = "reduce"
-			}
-			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-			ngRun(t, ctx,
-				emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: pref}}),
-				chromedp.Navigate(r.srv.URL+"/a"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.transition`, nil),
-			)
-			ngInstall(t, ctx, "allow")
-			ngEval(t, ctx, `scrollTo(0, 800); true`, nil)
-			time.Sleep(200 * time.Millisecond)
-			// A script click: chromedp's would scroll the link into view.
-			ngEval(t, ctx, `document.getElementById('toB').click(); true`, nil)
-			ngWait(t, ctx, `document.querySelector('main section')?.id === 'page-b'`, "/b")
-			ngQuiet(t, ctx)
-			readTypes := captureTypes(ctx)
-			ngMode(t, ctx, "checkpoint")
-			ngEval(t, ctx, `history.back()`, nil)
-			time.Sleep(250 * time.Millisecond)
-			if s := ngRead(t, ctx); s.Page != "page-b" || s.URL != "/b" {
-				t.Fatalf("pending: %+v", s)
-			}
-			ngWait(t, ctx, `document.querySelector('main section')?.id === 'page-a'`, "/a")
-			ngQuiet(t, ctx)
-			ngWait(t, ctx, `Math.abs(scrollY - 800) < 4`, "the restored scroll position")
-			types := readTypes()
-			if reduce && len(types) != 0 {
-				t.Errorf("reduced motion animated: %v", types)
-			}
-			if !reduce && (len(types) != 1 || strings.Join(types[0], ",") != "back,slide") {
-				t.Errorf("transition types = %v, want one back,slide", types)
-			}
-		})
+		t.Run(map[bool]string{false: "motion", true: "reduced"}[reduce], func(t *testing.T) { ngTransitionAndScroll(t, reduce) })
+	}
+}
+
+// ngTransitionAndScroll checks a checkpointed Back restores scroll and
+// animates as back,slide, or not at all under reduced motion.
+func ngTransitionAndScroll(t *testing.T, reduce bool) {
+	r := newNGRig(t, false)
+	r.pick = "slide"
+	pref := "no-preference"
+	if reduce {
+		pref = "reduce"
+	}
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ngRun(t, ctx,
+		chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: pref}}}),
+		chromedp.Navigate(r.srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.transition`),
+	)
+	ngInstall(t, ctx, "allow")
+	ngEval(t, ctx, `scrollTo(0, 800); true`, nil)
+	time.Sleep(200 * time.Millisecond)
+	// A script click: chromedp's would scroll the link into view.
+	ngEval(t, ctx, `document.getElementById('toB').click(); true`, nil)
+	ngWait(t, ctx, `document.querySelector('main section')?.id === 'page-b'`, "/b")
+	ngQuiet(t, ctx)
+	readTypes := captureTypes(ctx)
+	ngMode(t, ctx, "checkpoint")
+	ngEval(t, ctx, `history.back()`, nil)
+	time.Sleep(250 * time.Millisecond)
+	if s := ngRead(t, ctx); s.Page != "page-b" || s.URL != "/b" {
+		t.Fatalf("pending: %+v", s)
+	}
+	ngWait(t, ctx, `document.querySelector('main section')?.id === 'page-a'`, "/a")
+	ngQuiet(t, ctx)
+	ngWait(t, ctx, `Math.abs(scrollY - 800) < 4`, "the restored scroll position")
+	types := readTypes()
+	if reduce && len(types) != 0 {
+		t.Errorf("reduced motion animated: %v", types)
+	}
+	if !reduce && (len(types) != 1 || strings.Join(types[0], ",") != "back,slide") {
+		t.Errorf("transition types = %v, want one back,slide", types)
 	}
 }
 
@@ -1078,15 +1089,15 @@ func ngStack(t *testing.T, mode string) context.Context {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	ngRun(t, ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	)
 	ngInstall(t, ctx, mode)
-	ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
 	ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
 	if c := ngCalls(t, ctx); len(c) != 0 {
 		t.Fatalf("opening a layer discards nothing and is not asked: %+v", c)
 	}
-	ngRun(t, ctx, chromedp.Focus(`#rec-note`, chromedp.ByID), chromedp.SendKeys(`#rec-note`, "draft", chromedp.ByID))
+	ngRun(t, ctx, chromedp.Focus(chromedp.ID(`rec-note`)), chromedp.SendKeys(chromedp.ID(`rec-note`), "draft"))
 	return ctx
 }
 
@@ -1132,135 +1143,153 @@ func ngReadLayer(t *testing.T, ctx context.Context) ngLayer {
 // the undo lands is not asked again; a page link out of the stack asks
 // once.
 func TestNavGuardOverlayDepartures(t *testing.T) {
-	t.Run("esc", func(t *testing.T) {
-		ctx := ngStack(t, "hold")
-		before := ngReadLayer(t, ctx)
-		ngEval(t, ctx, `document.getElementById('rec-note').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`, nil)
-		ngWait(t, ctx, `!!__ng.held[0]`, "Esc's decision")
-		if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.URL != "/rec/a" || l.Focus != "rec-note" || l.Key != before.Key {
-			t.Fatalf("pending Esc must keep the pane: %+v", l)
-		}
-		c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)[0]
-		if c.Intent != "overlay" || c.To != "/list" || intp(c.Delta) != "-1" || !c.AffectsNote || c.AffectsList {
-			t.Errorf("Esc attempt = %+v, want an overlay move to /list by -1 that discards the pane only", c)
-		}
-		ngEval(t, ctx, `__ng.held[0].r(true)`, nil)
-		ngWait(t, ctx, `!document.getElementById('cui-intercept') && location.pathname === '/list'`, "the closed layer")
-		if c := ngCalls(t, ctx); len(c) != 1 {
-			t.Errorf("an allowed Esc asks once: %+v", c)
-		}
-	})
-	t.Run("back-denied", func(t *testing.T) {
-		ctx := ngStack(t, "hold")
-		before := ngReadLayer(t, ctx)
-		ngEval(t, ctx, `history.back()`, nil)
-		ngWait(t, ctx, `!!__ng.held[0]`, "Back's decision")
-		ngWait(t, ctx, `navigation.currentEntry.key === '`+before.Key+`'`, "the stack's undo")
-		if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.Len != before.Len {
-			t.Fatalf("pending Back must keep the pane: %+v", l)
-		}
-		c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)[0]
-		if c.Intent != "overlay" || c.To != "/list" || intp(c.Delta) != "-1" || !c.AffectsNote || c.AffectsList || c.ToEntry == nil {
-			t.Errorf("Back attempt = %+v", c)
-		}
-		ngEval(t, ctx, `__ng.held[0].r(false)`, nil)
-		ngWait(t, ctx, `__ng.blocked.length === 1`, "the denial")
-		time.Sleep(200 * time.Millisecond)
-		if l := ngReadLayer(t, ctx); l.Layers != 1 || *l.Note != "draft" || l.Key != before.Key || l.Len != before.Len {
-			t.Fatalf("a denied Back keeps the pane on its entry: %+v", l)
-		}
-		ngMode(t, ctx, "later")
-		ngEval(t, ctx, `history.back()`, nil)
-		ngWait(t, ctx, `!document.getElementById('cui-intercept') && location.pathname === '/list'`, "the allowed Back")
-		time.Sleep(200 * time.Millisecond)
-		if c := ngCalls(t, ctx); len(c) != 2 {
-			t.Errorf("the allowed Back's landing must not ask again: %+v", c)
-		}
-	})
-	t.Run("back-allowed-before-undo-lands", func(t *testing.T) {
-		ctx := ngStack(t, "micro")
-		ngEval(t, ctx, `history.back()`, nil)
-		ngWait(t, ctx, `!document.getElementById('cui-intercept') && location.pathname === '/list'`, "the closed layer")
-		time.Sleep(400 * time.Millisecond)
-		if c := ngCalls(t, ctx); len(c) != 1 {
-			t.Fatalf("an allow that beats the undo must be honoured once, not asked again: %+v", c)
-		}
-		if l := ngReadLayer(t, ctx); l.Layers != 0 || l.URL != "/list" {
-			t.Fatalf("settled at %+v", l)
-		}
-	})
-	t.Run("page-link", func(t *testing.T) {
-		ctx := ngStack(t, "later")
-		ngRun(t, ctx, chromedp.Click(`#a-page`, chromedp.ByID))
-		ngWait(t, ctx, `!!document.getElementById('plain-screen') && location.pathname === '/rec/a'`, "the record as a page")
-		time.Sleep(200 * time.Millisecond)
-		c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
-		if len(c) != 1 || c[0].Intent != "push" || c[0].To != "/rec/a" || !c[0].AffectsNote || !c[0].AffectsList {
-			t.Fatalf("a page link out of the stack asks once, about the whole page: %+v", c)
-		}
-	})
-	t.Run("afield", func(t *testing.T) {
-		// /pre, then /list by the router, then the record layer over it:
-		// two entries back from the layer is a page the stack does not
-		// know the distance to, and its entry is still the router's.
-		srv := ngStackServer(t)
-		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-		ngRun(t, ctx,
-			chromedp.Navigate(srv.URL+"/pre"),
-			chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		)
-		ngInstall(t, ctx, "allow")
-		ngEval(t, ctx, `__gofastr.navigate('/list')`, nil)
-		ngWait(t, ctx, `!!document.getElementById('to-a') && location.pathname === '/list'`, "the list")
-		ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
-		ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
-		ngRun(t, ctx, chromedp.Focus(`#rec-note`, chromedp.ByID), chromedp.SendKeys(`#rec-note`, "draft", chromedp.ByID))
-		ngEval(t, ctx, `__ng.calls.length = 0; __ngMode = 'hold'`, nil)
-		before := ngReadLayer(t, ctx)
-		entries := `navigation.entries().map((e) => e.key).join()`
-		var all string
-		ngEval(t, ctx, entries, &all)
+	t.Run("esc", ngOverlayEsc)
+	t.Run("back-denied", ngOverlayBackDenied)
+	t.Run("back-allowed-before-undo-lands", ngOverlayBackAllowedEarly)
+	t.Run("page-link", ngOverlayPageLink)
+	t.Run("afield", ngOverlayAfield)
+	t.Run("pane-query", ngOverlayPaneQuery)
+}
 
-		ngEval(t, ctx, `history.go(-2)`, nil)
-		ngWait(t, ctx, `!!__ng.held[0]`, "the decision")
-		ngWait(t, ctx, `navigation.currentEntry.key === '`+before.Key+`'`, "the undo onto the layer's own entry")
-		c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
-		if len(c) != 1 || c[0].Intent != "traverse" || c[0].To != "/pre" || c[0].ToEntry == nil || !c[0].AffectsNote {
-			t.Fatalf("a move off the stack asks about the whole page: %+v", c)
-		}
-		ngEval(t, ctx, `__ng.held[0].r(false)`, nil)
-		ngWait(t, ctx, `__ng.blocked.length === 1`, "the denial")
-		time.Sleep(200 * time.Millisecond)
-		var now string
-		ngEval(t, ctx, entries, &now)
-		if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.URL != "/rec/a" || l.Key != before.Key || l.Len != before.Len || now != all {
-			t.Fatalf("a denied move off the stack keeps the layer on its own entry, no entry added or cut: %+v (entries %s, were %s)", l, now, all)
-		}
+// ngOverlayPaneQuery checks a denied query link inside the pane.
+func ngOverlayPaneQuery(t *testing.T) {
+	ctx := ngStack(t, "deny")
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`pg-2`)))
+	ngWait(t, ctx, `__ng.blocked.length === 1`, "the denied query move")
+	c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
+	if len(c) != 1 || c[0].Intent != "overlay" || c[0].To != "/rec/a?page=2" || !c[0].AffectsNote || c[0].AffectsList {
+		t.Fatalf("a pane's query link asks about the pane: %+v", c)
+	}
+	if l := ngReadLayer(t, ctx); l.URL != "/rec/a" || l.Layers != 1 || *l.Note != "draft" {
+		t.Fatalf("a denied query move keeps the pane: %+v", l)
+	}
+}
 
-		ngMode(t, ctx, "later")
-		ngEval(t, ctx, `history.go(-2)`, nil)
-		ngWait(t, ctx, `!document.getElementById('cui-intercept') && !document.getElementById('to-a') && /FULL \/pre|plain \/pre/.test(document.querySelector('main').textContent) && location.pathname === '/pre'`, "the allowed move")
-		time.Sleep(200 * time.Millisecond)
-		ngEval(t, ctx, entries, &now)
-		var index int
-		ngEval(t, ctx, `navigation.currentEntry.index`, &index)
-		if now != all || index != 0 {
-			t.Fatalf("an allowed move off the stack lands on the entry the reader chose: index %d, entries %s, were %s", index, now, all)
-		}
-		if c := ngCalls(t, ctx); len(c) != 2 {
-			t.Errorf("the allowed move's landing must not ask again: %+v", c)
-		}
-	})
-	t.Run("pane-query", func(t *testing.T) {
-		ctx := ngStack(t, "deny")
-		ngRun(t, ctx, chromedp.Click(`#pg-2`, chromedp.ByID))
-		ngWait(t, ctx, `__ng.blocked.length === 1`, "the denied query move")
-		c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
-		if len(c) != 1 || c[0].Intent != "overlay" || c[0].To != "/rec/a?page=2" || !c[0].AffectsNote || c[0].AffectsList {
-			t.Fatalf("a pane's query link asks about the pane: %+v", c)
-		}
-		if l := ngReadLayer(t, ctx); l.URL != "/rec/a" || l.Layers != 1 || *l.Note != "draft" {
-			t.Fatalf("a denied query move keeps the pane: %+v", l)
-		}
-	})
+// ngOverlayAfield checks a move from the layer to the page before the stack.
+func ngOverlayAfield(t *testing.T) {
+	// /pre, then /list by the router, then the record layer over it:
+	// two entries back from the layer is a page the stack does not
+	// know the distance to, and its entry is still the router's.
+	srv := ngStackServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ngRun(t, ctx,
+		chromedp.Navigate(srv.URL+"/pre"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+	)
+	ngInstall(t, ctx, "allow")
+	ngEval(t, ctx, `__gofastr.navigate('/list')`, nil)
+	ngWait(t, ctx, `!!document.getElementById('to-a') && location.pathname === '/list'`, "the list")
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
+	ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
+	ngRun(t, ctx, chromedp.Focus(chromedp.ID(`rec-note`)), chromedp.SendKeys(chromedp.ID(`rec-note`), "draft"))
+	ngEval(t, ctx, `__ng.calls.length = 0; __ngMode = 'hold'`, nil)
+	before := ngReadLayer(t, ctx)
+	entries := `navigation.entries().map((e) => e.key).join()`
+	var all string
+	ngEval(t, ctx, entries, &all)
+
+	ngEval(t, ctx, `history.go(-2)`, nil)
+	ngWait(t, ctx, `!!__ng.held[0]`, "the decision")
+	ngWait(t, ctx, `navigation.currentEntry.key === '`+before.Key+`'`, "the undo onto the layer's own entry")
+	c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
+	if len(c) != 1 || c[0].Intent != "traverse" || c[0].To != "/pre" || c[0].ToEntry == nil || !c[0].AffectsNote {
+		t.Fatalf("a move off the stack asks about the whole page: %+v", c)
+	}
+	ngEval(t, ctx, `__ng.held[0].r(false)`, nil)
+	ngWait(t, ctx, `__ng.blocked.length === 1`, "the denial")
+	time.Sleep(200 * time.Millisecond)
+	var now string
+	ngEval(t, ctx, entries, &now)
+	if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.URL != "/rec/a" || l.Key != before.Key || l.Len != before.Len || now != all {
+		t.Fatalf("a denied move off the stack keeps the layer on its own entry, no entry added or cut: %+v (entries %s, were %s)", l, now, all)
+	}
+
+	ngMode(t, ctx, "later")
+	ngEval(t, ctx, `history.go(-2)`, nil)
+	ngWait(t, ctx, `!document.getElementById('cui-intercept') && !document.getElementById('to-a') && /FULL \/pre|plain \/pre/.test(document.querySelector('main').textContent) && location.pathname === '/pre'`, "the allowed move")
+	time.Sleep(200 * time.Millisecond)
+	ngEval(t, ctx, entries, &now)
+	var index int
+	ngEval(t, ctx, `navigation.currentEntry.index`, &index)
+	if now != all || index != 0 {
+		t.Fatalf("an allowed move off the stack lands on the entry the reader chose: index %d, entries %s, were %s", index, now, all)
+	}
+	if c := ngCalls(t, ctx); len(c) != 2 {
+		t.Errorf("the allowed move's landing must not ask again: %+v", c)
+	}
+}
+
+// ngOverlayPageLink checks a page link out of the stack.
+func ngOverlayPageLink(t *testing.T) {
+	ctx := ngStack(t, "later")
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`a-page`)))
+	ngWait(t, ctx, `!!document.getElementById('plain-screen') && location.pathname === '/rec/a'`, "the record as a page")
+	time.Sleep(200 * time.Millisecond)
+	c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
+	if len(c) != 1 || c[0].Intent != "push" || c[0].To != "/rec/a" || !c[0].AffectsNote || !c[0].AffectsList {
+		t.Fatalf("a page link out of the stack asks once, about the whole page: %+v", c)
+	}
+}
+
+// ngOverlayBackAllowedEarly checks an allow that lands before the stack's undo.
+func ngOverlayBackAllowedEarly(t *testing.T) {
+	ctx := ngStack(t, "micro")
+	ngEval(t, ctx, `history.back()`, nil)
+	ngWait(t, ctx, `!document.getElementById('cui-intercept') && location.pathname === '/list'`, "the closed layer")
+	time.Sleep(400 * time.Millisecond)
+	if c := ngCalls(t, ctx); len(c) != 1 {
+		t.Fatalf("an allow that beats the undo must be honoured once, not asked again: %+v", c)
+	}
+	if l := ngReadLayer(t, ctx); l.Layers != 0 || l.URL != "/list" {
+		t.Fatalf("settled at %+v", l)
+	}
+}
+
+// ngOverlayBackDenied checks a denied, then allowed, Back from the pane.
+func ngOverlayBackDenied(t *testing.T) {
+	ctx := ngStack(t, "hold")
+	before := ngReadLayer(t, ctx)
+	ngEval(t, ctx, `history.back()`, nil)
+	ngWait(t, ctx, `!!__ng.held[0]`, "Back's decision")
+	ngWait(t, ctx, `navigation.currentEntry.key === '`+before.Key+`'`, "the stack's undo")
+	if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.Len != before.Len {
+		t.Fatalf("pending Back must keep the pane: %+v", l)
+	}
+	c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)[0]
+	if c.Intent != "overlay" || c.To != "/list" || intp(c.Delta) != "-1" || !c.AffectsNote || c.AffectsList || c.ToEntry == nil {
+		t.Errorf("Back attempt = %+v", c)
+	}
+	ngEval(t, ctx, `__ng.held[0].r(false)`, nil)
+	ngWait(t, ctx, `__ng.blocked.length === 1`, "the denial")
+	time.Sleep(200 * time.Millisecond)
+	if l := ngReadLayer(t, ctx); l.Layers != 1 || *l.Note != "draft" || l.Key != before.Key || l.Len != before.Len {
+		t.Fatalf("a denied Back keeps the pane on its entry: %+v", l)
+	}
+	ngMode(t, ctx, "later")
+	ngEval(t, ctx, `history.back()`, nil)
+	ngWait(t, ctx, `!document.getElementById('cui-intercept') && location.pathname === '/list'`, "the allowed Back")
+	time.Sleep(200 * time.Millisecond)
+	if c := ngCalls(t, ctx); len(c) != 2 {
+		t.Errorf("the allowed Back's landing must not ask again: %+v", c)
+	}
+}
+
+// ngOverlayEsc checks an Esc from a held pane.
+func ngOverlayEsc(t *testing.T) {
+	ctx := ngStack(t, "hold")
+	before := ngReadLayer(t, ctx)
+	ngEval(t, ctx, `document.getElementById('rec-note').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`, nil)
+	ngWait(t, ctx, `!!__ng.held[0]`, "Esc's decision")
+	if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.URL != "/rec/a" || l.Focus != "rec-note" || l.Key != before.Key {
+		t.Fatalf("pending Esc must keep the pane: %+v", l)
+	}
+	c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)[0]
+	if c.Intent != "overlay" || c.To != "/list" || intp(c.Delta) != "-1" || !c.AffectsNote || c.AffectsList {
+		t.Errorf("Esc attempt = %+v, want an overlay move to /list by -1 that discards the pane only", c)
+	}
+	ngEval(t, ctx, `__ng.held[0].r(true)`, nil)
+	ngWait(t, ctx, `!document.getElementById('cui-intercept') && location.pathname === '/list'`, "the closed layer")
+	if c := ngCalls(t, ctx); len(c) != 1 {
+		t.Errorf("an allowed Esc asks once: %+v", c)
+	}
 }

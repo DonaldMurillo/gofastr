@@ -75,10 +75,10 @@ func TestRuntimeSayFillsLikeGo(t *testing.T) {
 
 	browser := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got []string
-	if err := chromedp.Run(browser,
+	if err := chromedp.Do(browser,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#m`, chromedp.ByID),
-		chromedp.Evaluate(`(`+string(callJSON)+`).map((call) => __gofastr.say(call.key, call.en, `+string(paramJSON)+`))`, &got),
+		chromedp.WaitVisible(chromedp.ID(`m`)),
+		chromedptest.EvalInto(`(`+string(callJSON)+`).map((call) => __gofastr.say(call.key, call.en, `+string(paramJSON)+`))`, &got),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

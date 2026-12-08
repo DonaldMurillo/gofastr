@@ -61,7 +61,7 @@ func TestInputTrigger(t *testing.T) {
 	cases := []struct {
 		name      string
 		sel       string // the control waited for before driving it
-		act       chromedp.Action
+		act       chromedp.Action[chromedp.Void]
 		endpoint  string
 		pageHTML  string
 		wantKey   string
@@ -85,7 +85,7 @@ func TestInputTrigger(t *testing.T) {
 			// the `input` event the same as any keystroke would.
 			name:     "SelectFiresRPC",
 			sel:      `#cat`,
-			act:      chromedp.SetValue(`#cat`, "parts", chromedp.ByID),
+			act:      chromedp.SetValue(chromedp.ID(`cat`), "parts"),
 			endpoint: "/filter",
 			pageHTML: `<!doctype html><html><head><title>select-trigger</title></head><body>
   <form data-cui-rpc="/filter" data-cui-rpc-method="POST"
@@ -114,7 +114,7 @@ func TestInputTrigger(t *testing.T) {
 			// the SegmentedControl #194 fix documented.
 			name:     "DivCarrierSendsControls",
 			sel:      `#q`,
-			act:      chromedp.SendKeys(`#q`, "acc", chromedp.ByID),
+			act:      chromedp.SendKeys(chromedp.ID(`q`), "acc"),
 			endpoint: "/search",
 			pageHTML: `<!doctype html><html><head><title>div-carrier</title></head><body>
   <div data-cui-rpc="/search" data-cui-rpc-method="POST"
@@ -134,9 +134,9 @@ func TestInputTrigger(t *testing.T) {
 			base, hits, last := serveInputTriggerRPC(t, tc.endpoint, tc.pageHTML)
 
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/"),
-				chromedp.WaitVisible(tc.sel, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(tc.sel)),
 				tc.act,
 				chromedp.Sleep(400*time.Millisecond),
 			); err != nil {

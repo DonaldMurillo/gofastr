@@ -23,19 +23,19 @@ func TestE2E_ThemeRadiosFlipInRTL(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("headless-navigation")) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Focus(`#o-light`, chromedp.ByID), chromedp.KeyEvent(kb.ArrowLeft)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.ID(`o-light`)), chromedp.KeyEvent(kb.ArrowLeft)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(t, ctx, `document.activeElement.id`); got != "o-dark" {
 		t.Fatalf("ArrowLeft from the first option in RTL moved to %q, want the next option o-dark", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(t, ctx, `document.activeElement.id`); got != "o-light" {
 		t.Fatalf("ArrowRight in RTL moved to %q, want the previous option o-light", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.ArrowDown)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowDown)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(t, ctx, `document.activeElement.id`); got != "o-dark" {
@@ -55,20 +55,20 @@ func TestE2E_MenuTypeaheadRepeatedLetterCycles(t *testing.T) {
 	if !pollTrue(ctx, menuLoaded) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('details[data-hui-menu="ta"] > summary').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('details[data-hui-menu="ta"] > summary').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.getAttribute('role') === 'menuitem'`) {
 		t.Fatal("open did not focus a row")
 	}
 	var label string
-	if err := chromedp.Run(ctx, menuKey("b"), menuKey("b"), menuFocusLabel(&label)); err != nil {
+	if err := chromedp.Do(ctx, menuKey("b"), menuKey("b"), menuFocusLabel(&label)); err != nil {
 		t.Fatal(err)
 	}
 	if label != "Bravo" {
 		t.Fatalf("typing b, b from Alpha focused %q, want Bravo (the second b cycles)", label)
 	}
-	if err := chromedp.Run(ctx, menuKey("b"), menuFocusLabel(&label)); err != nil {
+	if err := chromedp.Do(ctx, menuKey("b"), menuFocusLabel(&label)); err != nil {
 		t.Fatal(err)
 	}
 	if label != "Beta" {
@@ -86,8 +86,8 @@ func TestE2E_TreeTypeaheadRepeatedLetterCycles(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("headless-tree")) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#n-alpha`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.ID(`n-alpha`)),
 		chromedp.KeyEvent("b"),
 		chromedp.KeyEvent("b"),
 	); err != nil {

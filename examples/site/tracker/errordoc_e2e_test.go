@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -27,7 +28,7 @@ import (
 // the "no 409 on the wire" assertion reads the wrapper, not the server.
 func armNetRecorder(t *testing.T, ctx context.Context) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__marker = 42;
 		window.__net = [];
 		const of = window.fetch;
@@ -40,7 +41,7 @@ func armNetRecorder(t *testing.T, ctx context.Context) {
 			});
 		};
 		return true;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("arm recorder: %v", err)
 	}
 }
@@ -49,7 +50,7 @@ func armNetRecorder(t *testing.T, ctx context.Context) {
 func net409s(t *testing.T, ctx context.Context) []string {
 	t.Helper()
 	var net []string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__net || []`, &net)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__net || []`, &net)); err != nil {
 		t.Fatalf("read recorder: %v", err)
 	}
 	var out []string
@@ -66,7 +67,7 @@ func net409s(t *testing.T, ctx context.Context) []string {
 func markerSurvived(t *testing.T, ctx context.Context) bool {
 	t.Helper()
 	var m int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__marker || 0`, &m)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__marker || 0`, &m)); err != nil {
 		t.Fatalf("read marker: %v", err)
 	}
 	return m == 42
@@ -99,9 +100,9 @@ func TestWidgetsLoadOnErrorPage(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 60*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/unknown-project"),
-		chromedp.WaitVisible(`.fui-content-row__nav`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-content-row__nav`)),
 		waitPageTextReady("Page not found"),
 	); err != nil {
 		t.Fatalf("navigate 404: %v", err)
@@ -109,7 +110,7 @@ func TestWidgetsLoadOnErrorPage(t *testing.T) {
 
 	// The chrome carries a live session id (the SSE meta).
 	var sse string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`(() => (document.querySelector('meta[name="gofastr-sse"]') || {}).content || '')()`, &sse)); err != nil {
 		t.Fatal(err)
 	}
@@ -118,18 +119,18 @@ func TestWidgetsLoadOnErrorPage(t *testing.T) {
 	}
 
 	// The catalog endpoint answers 200 with the page's own session.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`fetch('/__gofastr/widgets?page=/projects/unknown-project').then((r) => { window.__wstat = r.status; return r.status; })`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`fetch('/__gofastr/widgets?page=/projects/unknown-project').then((r) => { window.__wstat = r.status; return r.status; })`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`window.__wstat !== undefined && window.__wstat !== null`, nil,
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`window.__wstat !== undefined && window.__wstat !== null`,
 			chromedp.WithPollingTimeout(15*time.Second)),
 	); err != nil {
 		t.Fatalf("widget catalog fetch never settled: %v", err)
 	}
 	var status int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__wstat`, &status)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__wstat`, &status)); err != nil {
 		t.Fatal(err)
 	}
 	if status != 200 {
@@ -137,9 +138,9 @@ func TestWidgetsLoadOnErrorPage(t *testing.T) {
 	}
 }
 
-func waitPageTextReady(want string) chromedp.Action {
-	return chromedp.Poll(fmt.Sprintf(
-		`(() => { const m = document.querySelector('main'); return m && m.textContent.includes(%q); })()`, want), nil)
+func waitPageTextReady(want string) chromedp.Action[chromedp.Void] {
+	return chromedp.Poll[chromedp.Void](fmt.Sprintf(
+		`(() => { const m = document.querySelector('main'); return m && m.textContent.includes(%q); })()`, want))
 }
 
 // TestLeaveErrorPageSwapsWithoutReload: from a direct 404 load and a
@@ -151,9 +152,9 @@ func TestLeaveErrorPageSwapsWithoutReload(t *testing.T) {
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
 	// --- the 404 document -------------------------------------------------
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/unknown-project"),
-		chromedp.WaitVisible(`.fui-content-row__nav`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-content-row__nav`)),
 		waitPageTextReady("Page not found"),
 	); err != nil {
 		t.Fatalf("navigate 404: %v", err)
@@ -169,9 +170,9 @@ func TestLeaveErrorPageSwapsWithoutReload(t *testing.T) {
 	}
 
 	// A sidebar project link out of a fresh 404.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/unknown-project"),
-		chromedp.WaitVisible(`.fui-content-row__nav`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-content-row__nav`)),
 		waitPageTextReady("Page not found"),
 	); err != nil {
 		t.Fatalf("re-navigate 404: %v", err)
@@ -192,9 +193,9 @@ func TestLeaveErrorPageSwapsWithoutReload(t *testing.T) {
 	waitText(t, ctx, asideSel, "reported this issue") // the real feed (not the skeleton, whose label also says Activity)
 
 	// --- the 500 document -------------------------------------------------
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/legacy/issues/40"),
-		chromedp.WaitVisible(`.fui-content-row__nav`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-content-row__nav`)),
 		waitPageTextReady("Something went wrong"),
 	); err != nil {
 		t.Fatalf("navigate 500: %v", err)
@@ -211,9 +212,9 @@ func TestLeaveErrorPageSwapsWithoutReload(t *testing.T) {
 	// the DOM does not hold; the runtime must still land a client swap
 	// (its deploy-skew repair fetches the document and swaps the shell
 	// region) — never a document navigation.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/legacy/issues/40"),
-		chromedp.WaitVisible(`.fui-content-row__nav`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-content-row__nav`)),
 		waitPageTextReady("Something went wrong"),
 	); err != nil {
 		t.Fatalf("re-navigate 500: %v", err)
@@ -224,9 +225,9 @@ func TestLeaveErrorPageSwapsWithoutReload(t *testing.T) {
 	assertNo409AndNoReload(t, ctx, "500 → same-project sidebar link")
 
 	// An issue link out of the 500 into another project's chain.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/legacy/issues/40"),
-		chromedp.WaitVisible(`.fui-content-row__nav`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-content-row__nav`)),
 		waitPageTextReady("Something went wrong"),
 	); err != nil {
 		t.Fatalf("re-navigate 500 (issue): %v", err)
@@ -269,16 +270,16 @@ func TestEnterErrorPageFromEveryChain(t *testing.T) {
 	}
 	for _, o := range origins {
 		for _, e := range errs {
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+o.path),
-				chromedp.WaitVisible(`.fui-content-row__nav`, chromedp.ByQuery),
-				chromedp.Poll(crumbContains(o.mark), nil, chromedp.WithPollingTimeout(20*time.Second)),
+				chromedp.WaitVisible(chromedp.CSS(`.fui-content-row__nav`)),
+				chromedp.Poll[chromedp.Void](crumbContains(o.mark), chromedp.WithPollingTimeout(20*time.Second)),
 			); err != nil {
 				t.Fatalf("origin %s: %v", o.path, err)
 			}
 			armNetRecorder(t, ctx)
-			if err := chromedp.Run(ctx, chromedp.Evaluate(
-				`window.__gofastr.navigate('`+e.path+`')`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+				`window.__gofastr.navigate('`+e.path+`')`)); err != nil {
 				t.Fatalf("navigate %s: %v", e.path, err)
 			}
 			waitPageText(t, ctx, `main h1`, e.want)
@@ -295,17 +296,17 @@ func TestEnterErrorPageFromEveryChain(t *testing.T) {
 				t.Errorf("%s from %s: the window marker is gone — the part's 409 reset reloaded the document instead of dying with the error page", e.name, o.path)
 			}
 			var url string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`location.pathname`, &url)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.pathname`, &url)); err != nil {
 				t.Fatal(err)
 			}
 			if url != e.path {
 				t.Errorf("%s from %s: URL = %s, want %s", e.name, o.path, url, e.path)
 			}
 			// Back restores the origin, still without a reload.
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Run(ctx, chromedp.Poll(crumbContains(o.mark), nil,
+			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](crumbContains(o.mark),
 				chromedp.WithPollingTimeout(20*time.Second))); err != nil {
 				t.Fatalf("%s from %s: origin did not come back: %v", e.name, o.path, err)
 			}
@@ -329,9 +330,9 @@ func TestTrackerCurrentMarksFollowNavigation(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 90*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/42"),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 	); err != nil {
 		t.Fatalf("navigate BIL-42: %v", err)
 	}
@@ -340,7 +341,7 @@ func TestTrackerCurrentMarksFollowNavigation(t *testing.T) {
 
 	current := func(sel string) []string {
 		var out []string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`Array.from(document.querySelectorAll('`+sel+` [aria-current="page"], `+sel+`[aria-current="page"]')).map((a) => a.getAttribute('href') || a.getAttribute('data-key'))`, &out)); err != nil {
 			t.Fatal(err)
 		}
@@ -348,7 +349,7 @@ func TestTrackerCurrentMarksFollowNavigation(t *testing.T) {
 	}
 	currentRow := func() []string {
 		var out []string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`Array.from(document.querySelectorAll('.fui-list-detail__list a.fui-card[data-key][aria-current="page"]')).map((a) => a.getAttribute('data-key'))`, &out)); err != nil {
 			t.Fatal(err)
 		}
@@ -366,9 +367,8 @@ func TestTrackerCurrentMarksFollowNavigation(t *testing.T) {
 	// Click BIL-31 with a real mouse: the row mark moves, the old row's
 	// is gone (the stale-mark bug lit two rows).
 	clickSel(t, ctx, `a.fui-card[data-key][data-key="BIL-31"]`)
-	if err := chromedp.Run(ctx, chromedp.Poll(
-		`(() => { const a = document.querySelector('.fui-list-detail__list a[aria-current="page"]'); return a && a.getAttribute('data-key') === 'BIL-31'; })()`,
-		nil, chromedp.WithPollingTimeout(20*time.Second))); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](
+		`(() => { const a = document.querySelector('.fui-list-detail__list a[aria-current="page"]'); return a && a.getAttribute('data-key') === 'BIL-31'; })()`, chromedp.WithPollingTimeout(20*time.Second))); err != nil {
 		t.Fatalf("row mark never moved to BIL-31: %v", err)
 	}
 	if got := currentRow(); len(got) != 1 || got[0] != "BIL-31" {
@@ -381,9 +381,8 @@ func TestTrackerCurrentMarksFollowNavigation(t *testing.T) {
 	// Sidebar to another project: the entry mark moves too.
 	clickSel(t, ctx, `.fui-content-row__nav a[href="/projects/search"]`)
 	waitText(t, ctx, `main h1`, "Search")
-	if err := chromedp.Run(ctx, chromedp.Poll(
-		`(() => { const a = document.querySelector('.fui-content-row__nav a[aria-current="page"]'); return a && a.getAttribute('href') === '/projects/search'; })()`,
-		nil, chromedp.WithPollingTimeout(20*time.Second))); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](
+		`(() => { const a = document.querySelector('.fui-content-row__nav a[aria-current="page"]'); return a && a.getAttribute('href') === '/projects/search'; })()`, chromedp.WithPollingTimeout(20*time.Second))); err != nil {
 		t.Fatalf("sidebar mark never moved to Search: %v", err)
 	}
 	if got := current(`.fui-sidebar__inline`); len(got) != 1 || got[0] != "/projects/search" {
@@ -438,9 +437,9 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 90*time.Second)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
 	); err != nil {
 		t.Fatalf("navigate billing: %v", err)
 	}
@@ -459,7 +458,7 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 		t.Fatal("the window marker is gone — the session reset reloaded the document instead of retrying the part")
 	}
 	var m map[string]int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const net = window.__net || [];
 		let resets = 0, aside = 0;
 		for (const e of net) {

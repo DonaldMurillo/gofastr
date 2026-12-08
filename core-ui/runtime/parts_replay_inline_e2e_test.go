@@ -15,15 +15,15 @@ func TestPartsReplayKeepsInlineRegions(t *testing.T) {
 		Text    string
 		Loading bool
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(site.srv.URL+"/a"),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.envelope`, nil),
-		chromedp.Click(`#goC`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('main').textContent.includes('C-PRIMARY')`, nil),
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#doc-a`, chromedp.ByID),
-		chromedp.Poll(`!document.documentElement.hasAttribute('aria-busy')`, nil),
-		chromedp.Evaluate(`['aside','rail'].map(id => {
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.envelope`),
+		chromedp.Click(chromedp.ID(`goC`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('main').textContent.includes('C-PRIMARY')`),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`doc-a`)),
+		chromedp.Poll[chromedp.Void](`!document.documentElement.hasAttribute('aria-busy')`),
+		chromedptest.EvalInto(`['aside','rail'].map(id => {
 			const region = document.getElementById(id);
 			return {ID:id, Text:region.textContent, Loading:region.hasAttribute('data-cui-loadstate')};
 		})`, &regions),

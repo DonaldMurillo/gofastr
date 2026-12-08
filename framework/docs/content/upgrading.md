@@ -37,6 +37,10 @@ Notes on `gofastr upgrade`:
 4. Verify the resolved version (MVS may select a higher version): `go list -m github.com/DonaldMurillo/gofastr`
 5. Build, test, and review `go.mod` / `go.sum`: `go build ./... && go test ./...`
 
+## Tests that drive Chrome
+
+GoFastr's `go.mod` pins chromedp, and Go's minimal version selection gives your module at least that version. Tests that call chromedp directly, such as a generated `axe_test.go`, must compile against it. When a release moves chromedp, `gofastr upgrade` lists every file that imports it, and a fresh `gofastr generate app` into an empty directory shows the generated tests in the current API.
+
 ## Common mistakes
 
 - **Running `go get` without updating the `gofastr` CLI:** generators, `gofastr build` gates, and embedded docs fall out of sync with your module version.

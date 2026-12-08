@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	cdplog "github.com/chromedp/cdproto/log"
 	cdnetwork "github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/runtime"
@@ -137,12 +139,12 @@ func TestE2E_HeadlessLanding_ThemeVariables(t *testing.T) {
 			ctx := newE2EBrowserCtx(t)
 			var m metrics
 			var hasWrapper bool
-			err := chromedp.Run(ctx,
+			err := chromedp.Do(ctx,
 				chromedp.Navigate(base+landingRoutePath(tc.seg)),
 				pageReady(),
-				chromedp.Evaluate(hlForceLight, nil),
-				chromedp.Evaluate(`!!document.querySelector('main .`+tc.wantClass+`')`, &hasWrapper),
-				chromedp.Evaluate(fmtHL(hlPrimaryMetrics, "#hl-variant-primary"), &m),
+				chromedp.Evaluate[chromedp.Void](hlForceLight),
+				chromedptest.EvalInto(`!!document.querySelector('main .`+tc.wantClass+`')`, &hasWrapper),
+				chromedptest.EvalInto(fmtHL(hlPrimaryMetrics, "#hl-variant-primary"), &m),
 			)
 			if err != nil {
 				t.Fatalf("chromedp: %v", err)
@@ -178,13 +180,13 @@ func TestE2E_HeadlessLanding_WrapperClassesDiffer(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var defClass, denseClass string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+landingRoutePath("default")),
 		pageReady(),
-		chromedp.Evaluate(`(document.querySelector('main div[class^="cui-theme-"]')||{}).className||''`, &defClass),
+		chromedptest.EvalInto(`(document.querySelector('main div[class^="cui-theme-"]')||{}).className||''`, &defClass),
 		chromedp.Navigate(base+landingRoutePath("dense")),
 		pageReady(),
-		chromedp.Evaluate(`(document.querySelector('main div[class^="cui-theme-"]')||{}).className||''`, &denseClass),
+		chromedptest.EvalInto(`(document.querySelector('main div[class^="cui-theme-"]')||{}).className||''`, &denseClass),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -216,10 +218,10 @@ func TestE2E_HeadlessLanding_NestingABA(t *testing.T) {
 		t.Run(tc.seg, func(t *testing.T) {
 			ctx := newE2EBrowserCtx(t)
 			var all []metrics
-			err := chromedp.Run(ctx,
+			err := chromedp.Do(ctx,
 				chromedp.Navigate(base+landingRoutePath(tc.seg)),
 				pageReady(),
-				chromedp.Evaluate(`(() => {
+				chromedptest.EvalInto(`(() => {
   const btns = document.querySelectorAll('#hl-nesting .fui-button--primary');
   return Array.from(btns).map(b => {
     const cs = getComputedStyle(b);
@@ -253,10 +255,10 @@ func TestE2E_HeadlessLanding_OptionsTwinKeepsPalette(t *testing.T) {
 		PagePrim, TwinPrim string
 		PageM, TwinM       m
 	}
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+landingRoutePath("default")),
 		pageReady(),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
   const sec = document.getElementById('hl-options');
   const twin = sec.querySelector('div[class^="cui-theme-"]');
   const ps = getComputedStyle(sec.querySelector('.fui-button--primary'));
@@ -292,16 +294,16 @@ func TestE2E_HeadlessLanding_ScopedDarkModeFollowsDocument(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var scopedLight, scopedDark, rootDark string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+landingRoutePath("dense")),
 		pageReady(),
 		// Force explicit light first (headless Chrome can arrive with a
 		// dark OS preference): the scoped LIGHT block must answer.
-		chromedp.Evaluate(hlForceLight, nil),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('main .`+landingRefDense.Class()+`')).getPropertyValue('--color-background').trim()`, &scopedLight),
-		chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme','dark')`, nil),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('main .`+landingRefDense.Class()+`')).getPropertyValue('--color-background').trim()`, &scopedDark),
-		chromedp.Evaluate(`getComputedStyle(document.body).getPropertyValue('--color-background').trim()`, &rootDark),
+		chromedp.Evaluate[chromedp.Void](hlForceLight),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('main .`+landingRefDense.Class()+`')).getPropertyValue('--color-background').trim()`, &scopedLight),
+		chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme','dark')`),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('main .`+landingRefDense.Class()+`')).getPropertyValue('--color-background').trim()`, &scopedDark),
+		chromedptest.EvalInto(`getComputedStyle(document.body).getPropertyValue('--color-background').trim()`, &rootDark),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -325,12 +327,12 @@ func TestE2E_HeadlessLanding_BareHeadlessStaysUnstyled(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var bareClass string
 	var bareBG, styledBG string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+landingRoutePath("default")),
 		pageReady(),
-		chromedp.Evaluate(`document.getElementById('hl-bare-button').className`, &bareClass),
-		chromedp.Evaluate(`getComputedStyle(document.getElementById('hl-bare-button')).backgroundColor`, &bareBG),
-		chromedp.Evaluate(`getComputedStyle(document.getElementById('hl-styled-button')).backgroundColor`, &styledBG),
+		chromedptest.EvalInto(`document.getElementById('hl-bare-button').className`, &bareClass),
+		chromedptest.EvalInto(`getComputedStyle(document.getElementById('hl-bare-button')).backgroundColor`, &bareBG),
+		chromedptest.EvalInto(`getComputedStyle(document.getElementById('hl-styled-button')).backgroundColor`, &styledBG),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -353,24 +355,24 @@ func TestE2E_HeadlessLanding_ColdLoadAutoSheet(t *testing.T) {
 	sink.listen(ctx)
 
 	var absentBefore, presentAfter, fragmentAfter bool
-	err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+landingRoutePath("default")),
 		pageReady(),
 		// Before: the LoadAuto sheet is not on the page and the region
 		// holds its initial copy.
-		chromedp.Evaluate(`document.querySelector('link[data-cui-style="ui-callout"]') === null`, &absentBefore),
+		chromedptest.EvalInto(`document.querySelector('link[data-cui-style="ui-callout"]') === null`, &absentBefore),
 		// Click: the button fetches the fragment, the signal region
 		// swaps, and the runtime must scan the insertion for
 		// data-cui-comp and fetch the sheet. Condition waits, not a
 		// fixed sleep: the fragment arriving and the sheet landing are
 		// the two facts under test.
-		chromedp.Click(`#hl-late-button`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#hl-late-button`)),
 		waitModule(`!!document.getElementById('hl-late-fragment')`),
 		waitModule(`!!document.querySelector('link[data-cui-style="ui-callout"]')`),
-		chromedp.Evaluate(`!!document.getElementById('hl-late-fragment')`, &fragmentAfter),
-		chromedp.Evaluate(`!!document.querySelector('link[data-cui-style="ui-callout"]')`, &presentAfter),
+		chromedptest.EvalInto(`!!document.getElementById('hl-late-fragment')`, &fragmentAfter),
+		chromedptest.EvalInto(`!!document.querySelector('link[data-cui-style="ui-callout"]')`, &presentAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -400,22 +402,22 @@ func TestE2E_HeadlessLanding_NewsletterIslandRoundTrip(t *testing.T) {
 
 	var focused string
 	var summaryShown, doneShown bool
-	err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+landingRoutePath("default")),
 		pageReady(),
 		// Empty submit: the server rejects, answers 200 with the
 		// re-rendered region, the island swaps it in, and the headless
 		// behaviour module moves focus to the summary.
-		chromedp.Click(`#hl-newsletter button[type="submit"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#hl-newsletter button[type="submit"]`)),
 		waitModule(`!!document.getElementById('hl-subscribe-errors')`),
-		chromedp.Evaluate(`String(document.activeElement === document.getElementById('hl-subscribe-errors'))`, &focused),
+		chromedptest.EvalInto(`String(document.activeElement === document.getElementById('hl-subscribe-errors'))`, &focused),
 		// Valid submit: the same round trip renders the success callout.
-		chromedp.SetValue(`#hl-subscribe-email`, "reader@example.com", chromedp.ByQuery),
-		chromedp.Click(`#hl-newsletter button[type="submit"]`, chromedp.ByQuery),
+		chromedp.SetValue(chromedp.CSS(`#hl-subscribe-email`), "reader@example.com"),
+		chromedp.Click(chromedp.CSS(`#hl-newsletter button[type="submit"]`)),
 		waitModule(`!!document.getElementById('hl-subscribe-done')`),
-		chromedp.Evaluate(`!!document.getElementById('hl-subscribe-done')`, &doneShown),
+		chromedptest.EvalInto(`!!document.getElementById('hl-subscribe-done')`, &doneShown),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -442,38 +444,38 @@ func TestE2E_HeadlessLanding_NewsletterNoScriptRoundTrip(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var afterInvalid, afterValid string
 	var summaryShown, doneShown bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		// No-script pass: block the runtime (and its split modules) the
 		// way a reader with script disabled experiences the page. The
 		// form still POSTs natively; the handler answers 303 back to
 		// the landing route and the page renders the region from the
 		// query it lands with.
-		cdnetwork.Enable(),
-		cdnetwork.SetBlockedURLs().WithURLPatterns([]*cdnetwork.BlockPattern{
+		chromedptest.Send(cdnetwork.Enable, cdnetwork.EnableParams{}),
+		chromedptest.Send(cdnetwork.SetBlockedURLs, cdnetwork.SetBlockedURLsParams{URLPatterns: []*cdnetwork.BlockPattern{
 			{URLPattern: "*://*:*/*runtime.js*", Block: true},
 			{URLPattern: "*://*:*/*__gofastr/runtime/*", Block: true},
-		}),
+		}}),
 		chromedp.Navigate(base+landingRoutePath("default")),
 		pageReady(),
 		// Invalid submit with a typed address: the 303 lands on the
 		// landing route carrying the outcome alone — the address never
 		// travels in the URL — and the error summary renders.
-		chromedp.SetValue(`#hl-subscribe-email`, "not-an-address", chromedp.ByQuery),
-		chromedp.Click(`#hl-newsletter button[type="submit"]`, chromedp.ByQuery),
+		chromedp.SetValue(chromedp.CSS(`#hl-subscribe-email`), "not-an-address"),
+		chromedp.Click(chromedp.CSS(`#hl-newsletter button[type="submit"]`)),
 		// WaitVisible, not Poll: the submit navigates (native POST →
 		// 303 → GET), and a poll task does not survive navigation
 		// (chromedp raises "Inspected target navigated or closed"),
 		// while the query actions retry onto the new document.
-		chromedp.WaitVisible(`#hl-subscribe-errors`, chromedp.ByID),
-		chromedp.Location(&afterInvalid),
-		chromedp.Evaluate(`!!document.getElementById('hl-subscribe-errors')`, &summaryShown),
+		chromedp.WaitVisible(chromedp.ID(`hl-subscribe-errors`)),
+		chromedptest.Into(&afterInvalid, chromedp.Location()),
+		chromedptest.EvalInto(`!!document.getElementById('hl-subscribe-errors')`, &summaryShown),
 		// Valid resubmit from the answered page: the 303 carries
 		// subscribe=ok and the success callout renders.
-		chromedp.SetValue(`#hl-subscribe-email`, "reader@example.com", chromedp.ByQuery),
-		chromedp.Click(`#hl-newsletter button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#hl-subscribe-done`, chromedp.ByID),
-		chromedp.Location(&afterValid),
-		chromedp.Evaluate(`!!document.getElementById('hl-subscribe-done')`, &doneShown),
+		chromedp.SetValue(chromedp.CSS(`#hl-subscribe-email`), "reader@example.com"),
+		chromedp.Click(chromedp.CSS(`#hl-newsletter button[type="submit"]`)),
+		chromedp.WaitVisible(chromedp.ID(`hl-subscribe-done`)),
+		chromedptest.Into(&afterValid, chromedp.Location()),
+		chromedptest.EvalInto(`!!document.getElementById('hl-subscribe-done')`, &doneShown),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -523,11 +525,11 @@ func TestE2E_HeadlessLanding_FieldLayoutsUnderConstraint(t *testing.T) {
 		for _, vp := range []struct{ w, h int64 }{{1280, 800}, {390, 844}} {
 			t.Run(fmt.Sprintf("%s/%dx%d", route.Segment, vp.w, vp.h), func(t *testing.T) {
 				ctx := newE2EBrowserCtx(t)
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.EmulateViewport(vp.w, vp.h),
 					chromedp.Navigate(base+landingRoutePath(route.Segment)),
 					pageReady(),
-					chromedp.WaitVisible(`#hl-field-layout-section`, chromedp.ByID),
+					chromedp.WaitVisible(chromedp.ID(`hl-field-layout-section`)),
 				); err != nil {
 					t.Fatalf("chromedp: %v", err)
 				}
@@ -539,7 +541,7 @@ func TestE2E_HeadlessLanding_FieldLayoutsUnderConstraint(t *testing.T) {
 					CheckboxVisible bool
 					CellOverflow    bool
 				}
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 					const de = document.documentElement;
 					let cellOverflow = false;
 					for (const f of document.querySelectorAll('#hl-field-layout-section .fui-field')) {
@@ -576,7 +578,7 @@ func TestE2E_HeadlessLanding_FieldLayoutsUnderConstraint(t *testing.T) {
 				}
 				// Polled, not read once: a field sheet the page loads on
 				// demand can land after the first layout.
-				if err := chromedp.Run(ctx, chromedp.Poll(`(() => {
+				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`(() => {
 					const both = document.getElementById('hl-field-both').closest('.fui-field');
 					const hint = both.querySelector('.fui-field__hint');
 					const err = both.querySelector('.fui-field__error');
@@ -584,7 +586,7 @@ func TestE2E_HeadlessLanding_FieldLayoutsUnderConstraint(t *testing.T) {
 					const before = (a, b) => !!a && !!b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 					const top = (el) => el.getBoundingClientRect().top;
 					return before(hint, ctl) && before(ctl, err) && top(hint) < top(ctl) && top(ctl) < top(err);
-				})()`, nil, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+				})()`, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
 					t.Errorf("the hint must be drawn above the control and the error below it: %v", err)
 				}
 				if !got.LongWraps {

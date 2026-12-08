@@ -12,6 +12,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // islandDrawerPage serves one open pane host inside an island region
@@ -27,10 +28,10 @@ func islandDrawerPage(t *testing.T) context.Context {
 	}, nil))
 	b := startBehaviorServer(t, `<div id="isl">`+host+`</div><template id="next">`+host+`</template>`)
 	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(400, 800, 1, false),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 400, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
 		chromedp.Navigate(b.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +45,8 @@ func islandDrawerPage(t *testing.T) context.Context {
 // at once, not at the next navigation (none comes).
 func TestE2E_PaneDrawerIslandSwapReleasesScrollLock(t *testing.T) {
 	ctx := islandDrawerPage(t)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`window.__stay = 1; document.getElementById('isl').innerHTML = '<p id="swapped">fresh island</p>'`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`window.__stay = 1; document.getElementById('isl').innerHTML = '<p id="swapped">fresh island</p>'`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `window.__stay === 1 && !!document.getElementById('swapped') && document.documentElement.style.overflow !== 'hidden'`) {
@@ -57,8 +58,8 @@ func TestE2E_PaneDrawerIslandSwapReleasesScrollLock(t *testing.T) {
 // page locked: the old host's lock goes, the new host's takes over.
 func TestE2E_PaneDrawerIslandSwapWithTheHostKeepsTheLock(t *testing.T) {
 	ctx := islandDrawerPage(t)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`window.__old = document.getElementById('ph'); document.getElementById('isl').innerHTML = document.getElementById('next').innerHTML`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`window.__old = document.getElementById('ph'); document.getElementById('isl').innerHTML = document.getElementById('next').innerHTML`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('ph') !== window.__old && document.getElementById('ph').getAttribute('data-hui-pane-mode') === 'overlay'`) {

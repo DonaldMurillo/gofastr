@@ -62,21 +62,21 @@ func TestConfirmInsideModalWidgetOwnsKeyboard(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var onOpen, afterTab string
 	var dialogGone, widgetOpen bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.openWidget('dlg')`, nil, chromedp.EvalAsValue),
-		chromedp.Poll(`window.__gofastr._modalStack.length === 1 && !!window.__gofastr.loadedModules.widgetfocus`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Click(`#del`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(focused, &onOpen),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`, chromedp.EvalAsValue),
+		chromedp.Poll[chromedp.Void](`window.__gofastr._modalStack.length === 1 && !!window.__gofastr.loadedModules.widgetfocus`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`del`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(focused, &onOpen),
 		chromedp.KeyEvent(kb.Tab),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(focused, &afterTab),
+		chromedptest.EvalInto(focused, &afterTab),
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('body > dialog')`, &dialogGone),
-		chromedp.Evaluate(`!!window.__gofastr._widgets.dlg`, &widgetOpen),
+		chromedptest.EvalInto(`!document.querySelector('body > dialog')`, &dialogGone),
+		chromedptest.EvalInto(`!!window.__gofastr._widgets.dlg`, &widgetOpen),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -95,11 +95,11 @@ func TestConfirmInsideModalWidgetOwnsKeyboard(t *testing.T) {
 	// With the confirm gone, the widget owns the keys again: Escape
 	// closes it.
 	var closed bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('first').focus(); true`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('first').focus(); true`),
 		chromedp.KeyEvent(kb.Escape),
-		chromedp.Poll(`!window.__gofastr._widgets.dlg`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`!window.__gofastr._widgets.dlg`, &closed),
+		chromedp.Poll[chromedp.Void](`!window.__gofastr._widgets.dlg`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`!window.__gofastr._widgets.dlg`, &closed),
 	); err != nil {
 		t.Fatalf("Escape after the confirm closed: %v", err)
 	}

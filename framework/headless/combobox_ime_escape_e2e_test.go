@@ -3,6 +3,7 @@ package headless
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -16,9 +17,9 @@ func TestComboboxIMEKeepsEscape(t *testing.T) {
 	}
 	for _, composition := range []string{`isComposing: true`, `isComposing: false, keyCode: 229`} {
 		var untouched bool
-		if err := chromedp.Run(ctx,
-			chromedp.Click(`#ime`, chromedp.ByID),
-			chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(`ime`)),
+			chromedptest.EvalInto(`(() => {
 				const input = document.getElementById('ime');
 				const event = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true, `+composition+`});
 				input.dispatchEvent(event);

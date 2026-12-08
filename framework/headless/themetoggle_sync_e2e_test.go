@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -22,14 +23,14 @@ func TestE2E_ThemeToggleSyncsSiblings(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(NavigationBehaviorName)) {
 		t.Fatal("the theme toggles never loaded headless-navigation")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#one [data-hui-theme-option="dark"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#one [data-hui-theme-option="dark"]`))); err != nil {
 		t.Fatalf("clicking Dark: %v", err)
 	}
 	const both = `(() => [...document.querySelectorAll('[data-hui-theme-option="dark"]')]
 		.every(o => o.getAttribute('aria-checked') === 'true'))()`
 	if !pollTrue(ctx, both) {
 		var state string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`[...document.querySelectorAll('[data-hui-theme-option]')].map(o => o.closest('[id]').id+':'+o.dataset.huiThemeOption+'='+o.getAttribute('aria-checked')).join(' ')`, &state))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`[...document.querySelectorAll('[data-hui-theme-option]')].map(o => o.closest('[id]').id+':'+o.dataset.huiThemeOption+'='+o.getAttribute('aria-checked')).join(' ')`, &state))
 		t.Fatalf("the second toggle kept its old choice: %s", strings.TrimSpace(state))
 	}
 }

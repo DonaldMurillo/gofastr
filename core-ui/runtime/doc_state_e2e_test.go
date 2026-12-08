@@ -50,10 +50,10 @@ func evalOnDocState(t *testing.T, expr string) string {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(startDocStateServer(t)),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(expr, &got),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedptest.EvalInto(expr, &got),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

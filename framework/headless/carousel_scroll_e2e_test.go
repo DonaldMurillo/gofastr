@@ -8,6 +8,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // carouselLayout lays a bare carousel out the way a styled one is: a
@@ -35,13 +36,13 @@ func TestE2E_CarouselScrollMovesTheDots(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('#swipe [data-hui-carousel-track]').scrollLeft = 1200`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('#swipe [data-hui-carousel-track]').scrollLeft = 1200`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('swipe').current === 2`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('swipe')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('swipe')`, &s))
 		t.Fatalf("scrolled to the third slide, current dot = %v, want 2", s["current"])
 	}
 	if got := carouselCurrent(ctx, "swipe"); got != 2 {
@@ -61,20 +62,20 @@ func TestE2E_CarouselDotsCountPositions(t *testing.T) {
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('pos').shown === 4`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('pos')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('pos')`, &s))
 		t.Fatalf("three in view of six: %v dots shown, want 4", s["shown"])
 	}
 	for range 5 {
-		if err := chromedp.Run(ctx, chromedp.Click(`#pos [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#pos [data-hui-carousel-next]`))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('pos').current === 3`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('pos')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('pos')`, &s))
 		t.Fatalf("Next past the last position: current dot = %v, want 3", s["current"])
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('wrap').style.setProperty('--w', '600px')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('wrap').style.setProperty('--w', '600px')`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('pos').shown === 6`) {
@@ -94,7 +95,7 @@ func TestE2E_CarouselNextStopsAtLast(t *testing.T) {
 	atEnd := `(() => { const tr = document.querySelector('#last [data-hui-carousel-track]');
 		return tr.scrollLeft >= tr.scrollWidth - tr.clientWidth - 1; })()`
 	for i := 1; i <= 3; i++ {
-		if err := chromedp.Run(ctx, chromedp.Click(`#last [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#last [data-hui-carousel-next]`))); err != nil {
 			t.Fatal(err)
 		}
 		if !pollTrue(ctx, `(`+dotsState+`)('last').current === `+string(rune('0'+i))) {
@@ -107,12 +108,12 @@ func TestE2E_CarouselNextStopsAtLast(t *testing.T) {
 	// Let the 120ms scroll-settle handler run first: a click it follows
 	// is re-marked by it and would hide a Next that overshot.
 	time.Sleep(400 * time.Millisecond)
-	if err := chromedp.Run(ctx, chromedp.Click(`#last [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#last [data-hui-carousel-next]`))); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Second) // a refusal changes nothing to poll for
 	var s map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('last')`, &s)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('last')`, &s)); err != nil {
 		t.Fatal(err)
 	}
 	if s["current"] != float64(3) || s["shown"] != float64(4) {
@@ -134,17 +135,17 @@ func TestE2E_CarouselRotationWraps(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__seen = [];
-		setInterval(() => window.__seen.push((`+dotsState+`)('rot').current), 50)`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__seen = [];
+		setInterval(() => window.__seen.push((`+dotsState+`)('rot').current), 50)`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `window.__seen.includes(3) && window.__seen.lastIndexOf(0) > window.__seen.indexOf(3)`) {
 		var seen []any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__seen`, &seen))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.__seen`, &seen))
 		t.Fatalf("rotation never wrapped from the last position to the first: %v", seen)
 	}
 	var past bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__seen.some(c => c > 3)`, &past)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__seen.some(c => c > 3)`, &past)); err != nil {
 		t.Fatal(err)
 	}
 	if past {
@@ -163,11 +164,11 @@ func TestE2E_CarouselPeekReachesLastSlide(t *testing.T) {
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('peek').shown === 5`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('peek')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('peek')`, &s))
 		t.Fatalf("two and a half in view of six: %v dots shown, want 5", s["shown"])
 	}
 	for range 5 {
-		if err := chromedp.Run(ctx, chromedp.Click(`#peek [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#peek [data-hui-carousel-next]`))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -198,7 +199,7 @@ func TestE2E_CarouselRotationKeepsPage(t *testing.T) {
 		t.Fatal("rotation never reached the third slide")
 	}
 	var y float64
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.scrollY`, &y)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.scrollY`, &y)); err != nil {
 		t.Fatal(err)
 	}
 	if y != 0 {
@@ -217,19 +218,19 @@ func TestE2E_CarouselLoopWrapsPositions(t *testing.T) {
 		t.Fatal("the module never loaded")
 	}
 	for i := 1; i <= 3; i++ {
-		if err := chromedp.Run(ctx, chromedp.Click(`#lw [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#lw [data-hui-carousel-next]`))); err != nil {
 			t.Fatal(err)
 		}
 		if !pollTrue(ctx, `(`+dotsState+`)('lw').current === `+string(rune('0'+i))) {
 			t.Fatalf("Next %d did not reach position %d", i, i)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#lw [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#lw [data-hui-carousel-next]`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('lw').current === 0`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('lw')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('lw')`, &s))
 		t.Fatalf("Next at the last position under Loop: %v, want current 0", s)
 	}
 }
@@ -244,23 +245,23 @@ func TestE2E_CarouselEndKeyStopsAtLast(t *testing.T) {
 	}
 	// Every slide ever marked is recorded: the scroll settle would
 	// re-mark the end within 120ms and hide a jump onto slide 5.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__marked = [];
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__marked = [];
 			new MutationObserver(ms => ms.forEach(m => m.target.getAttribute('aria-current') === 'true' &&
 				window.__marked.push([...m.target.parentNode.children].indexOf(m.target))))
-			.observe(document.querySelector('#end [data-hui-carousel-track]'), {subtree: true, attributeFilter: ['aria-current']})`, nil),
-		chromedp.Evaluate(`document.querySelector('#end [data-hui-carousel-track]').focus()`, nil),
-		chromedp.Evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))`, nil),
+			.observe(document.querySelector('#end [data-hui-carousel-track]'), {subtree: true, attributeFilter: ['aria-current']})`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#end [data-hui-carousel-track]').focus()`),
+		chromedp.Evaluate[chromedp.Void](`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('end').current === 3`) || carouselCurrent(ctx, "end") != 3 {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('end')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('end')`, &s))
 		t.Fatalf("End with three in view: %v, slide %d current; want position 3", s, carouselCurrent(ctx, "end"))
 	}
 	var marked []int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__marked`, &marked)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__marked`, &marked)); err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(marked, func(i int) bool { return i > 3 }) {
@@ -281,7 +282,7 @@ func TestE2E_CarouselCountsSlideGaps(t *testing.T) {
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('gap').shown === 5`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('gap')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('gap')`, &s))
 		t.Fatalf("two whole slides in view of six: %v dots shown, want 5", s["shown"])
 	}
 }
@@ -298,13 +299,13 @@ func TestE2E_CarouselScrollEndMarksLast(t *testing.T) {
 	if !pollTrue(ctx, `(`+dotsState+`)('tail').shown === 5`) {
 		t.Fatal("two in view of six did not count five positions")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(() => { const tr = document.querySelector('#tail [data-hui-carousel-track]'); tr.scrollLeft = tr.scrollWidth; })()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(() => { const tr = document.querySelector('#tail [data-hui-carousel-track]'); tr.scrollLeft = tr.scrollWidth; })()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('tail').current === 4`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('tail')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('tail')`, &s))
 		t.Fatalf("scrolled to the end: %v, want the last position 4", s)
 	}
 }
@@ -318,13 +319,13 @@ func TestE2E_CarouselRTLScrollMovesDots(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('#rtl [data-hui-carousel-track]').scrollLeft = -400`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('#rtl [data-hui-carousel-track]').scrollLeft = -400`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('rtl').current === 2`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('rtl')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('rtl')`, &s))
 		t.Fatalf("scrolled two slides into an RTL track: %v, want current 2", s)
 	}
 }
@@ -338,18 +339,18 @@ func TestE2E_CarouselResizeKeepsADotLit(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#rs [data-hui-carousel-goto="5"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#rs [data-hui-carousel-goto="5"]`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('rs').current === 5`) {
 		t.Fatal("the sixth dot did not mark the sixth slide")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('rw').style.setProperty('--w', '200px')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('rw').style.setProperty('--w', '200px')`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('rs').shown === 4 && (`+dotsState+`)('rs').current === 3`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('rs')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('rs')`, &s))
 		t.Fatalf("three in view after marking the sixth slide: %v, want current 3 of 4", s)
 	}
 }
@@ -364,14 +365,14 @@ func TestE2E_CarouselRTLNextScrollsTrack(t *testing.T) {
 		t.Fatal("the module never loaded")
 	}
 	for range 2 {
-		if err := chromedp.Run(ctx, chromedp.Click(`#rtln [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#rtln [data-hui-carousel-next]`))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	scrolled := `document.querySelector('#rtln [data-hui-carousel-track]').scrollLeft`
 	if !pollTrue(ctx, scrolled+` <= -399`) {
 		var x float64
-		_ = chromedp.Run(ctx, chromedp.Evaluate(scrolled, &x))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(scrolled, &x))
 		t.Fatalf("two Nexts in an RTL track left scrollLeft at %.0f, want -400", x)
 	}
 }
@@ -389,11 +390,11 @@ func TestE2E_CarouselScaledCountsPositions(t *testing.T) {
 	}
 	if !pollTrue(ctx, `(`+dotsState+`)('half').shown === 4`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('half')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('half')`, &s))
 		t.Fatalf("three in view of six at half scale: %v, want 4 dots", s)
 	}
 	for range 3 {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#half [data-hui-carousel-next]').click()`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('#half [data-hui-carousel-next]').click()`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -401,7 +402,7 @@ func TestE2E_CarouselScaledCountsPositions(t *testing.T) {
 		return tr.scrollLeft >= tr.scrollWidth - tr.clientWidth - 1; })()`
 	if !pollTrue(ctx, atEnd) || !pollTrue(ctx, `(`+dotsState+`)('half').current === 3`) {
 		var s map[string]any
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('half')`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('half')`, &s))
 		t.Fatalf("three Nexts at half scale: %v, want the track at its end on position 3", s)
 	}
 }
@@ -419,8 +420,8 @@ func TestE2E_CarouselNestedStaysOwn(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`[...document.querySelectorAll('#outer [data-hui-carousel-next]')]
-		.find(n => n.closest('[data-hui-carousel]').id === 'outer').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`[...document.querySelectorAll('#outer [data-hui-carousel-next]')]
+		.find(n => n.closest('[data-hui-carousel]').id === 'outer').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('#outer [data-hui-carousel-track]').scrollLeft >= 599`) {
@@ -430,14 +431,14 @@ func TestE2E_CarouselNestedStaysOwn(t *testing.T) {
 		t.Errorf("the outer Next moved the inner carousel to slide %d", got)
 	}
 	var inner map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(`+dotsState+`)('inner')`, &inner)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(`+dotsState+`)('inner')`, &inner)); err != nil {
 		t.Fatal(err)
 	}
 	if inner["current"] != float64(0) {
 		t.Errorf("the outer Next moved the inner carousel's dot: %v, want current 0", inner)
 	}
 	var shown float64
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`[...document.querySelectorAll('#outer [data-hui-carousel-goto]')]
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`[...document.querySelectorAll('#outer [data-hui-carousel-goto]')]
 		.filter(d => d.closest('[data-hui-carousel]').id === 'outer' && d.getAttribute('aria-current') === 'true').length`, &shown)); err != nil {
 		t.Fatal(err)
 	}

@@ -29,13 +29,13 @@ func TestDesktopAvailableIsABoolean(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatalf("chromedp navigate: %v", err)
 	}
 	var plain, marked string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`typeof __gofastr.desktop.available + ':' + __gofastr.desktop.available + ':' + (__gofastr.desktop.available ? 'guarded-in' : 'guarded-out')`, &plain),
-		chromedp.Evaluate(`window.__gofastr_desktop = {}; typeof __gofastr.desktop.available + ':' + __gofastr.desktop.available`, &marked),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`typeof __gofastr.desktop.available + ':' + __gofastr.desktop.available + ':' + (__gofastr.desktop.available ? 'guarded-in' : 'guarded-out')`, &plain),
+		chromedptest.EvalInto(`window.__gofastr_desktop = {}; typeof __gofastr.desktop.available + ':' + __gofastr.desktop.available`, &marked),
 	); err != nil {
 		t.Fatalf("chromedp evaluate: %v", err)
 	}

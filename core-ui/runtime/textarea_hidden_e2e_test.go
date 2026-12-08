@@ -26,9 +26,9 @@ func TestHiddenTextareaGrowsOnReveal(t *testing.T) {
 			markup := `<` + container + ` id="container"` + attributes + `><summary>Show</summary><textarea id="draft" data-cui-autogrow>` + strings.Repeat("prefilled text\n", 12) + `</textarea></` + container + `>`
 			server := widgetHelpersServer(t, markup)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
-				chromedp.ActionFunc(func(ctx context.Context) error {
-					_, err := page.AddScriptToEvaluateOnNewDocument(`
+			chromedptest.MustDo(t, ctx,
+				chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+					_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `
 const nativeSupports = CSS.supports.bind(CSS);
 CSS.supports = function (a, b) { return String(a).includes('field-sizing') ? false : nativeSupports(...arguments); };
 window.__observedTextareas = new Set();
@@ -36,47 +36,37 @@ const NativeResizeObserver = window.ResizeObserver;
 window.ResizeObserver = class extends NativeResizeObserver {
   observe(target) { if (target.matches('textarea')) window.__observedTextareas.add(target); super.observe(target); }
   unobserve(target) { window.__observedTextareas.delete(target); super.unobserve(target); }
-};`).Do(ctx)
+};`})
 					return err
 				}),
 				chromedp.Navigate(server),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.textarea`, nil),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.textarea`),
 				chromedp.Sleep(100*time.Millisecond),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			var height string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('draft').style.height`, &height)); err != nil {
-				t.Fatal(err)
-			}
+			chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.getElementById('draft').style.height`, &height))
 			if height == "0px" {
 				t.Error("hidden autogrow textarea was collapsed to zero height")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const container = document.getElementById('container'); container.hidden = false; container.open = true; })()`, nil),
-				chromedp.Poll(`(() => { const textarea = document.getElementById('draft'); return textarea.clientHeight >= textarea.scrollHeight && textarea.clientHeight > 100; })()`, nil, chromedp.WithPollingTimeout(time.Second)),
-			); err != nil {
-				t.Fatalf("revealed textarea clipped its prefilled value: %v", err)
-			}
+			chromedptest.MustDof(t, ctx, "revealed textarea clipped its prefilled value",
+				chromedp.Evaluate[chromedp.Void](`(() => { const container = document.getElementById('container'); container.hidden = false; container.open = true; })()`),
+				chromedp.Poll[chromedp.Void](`(() => { const textarea = document.getElementById('draft'); return textarea.clientHeight >= textarea.scrollHeight && textarea.clientHeight > 100; })()`, chromedp.WithPollingTimeout(time.Second)),
+			)
 			if directory := os.Getenv("GOFASTR_GROUP14_VISUAL_DIR"); directory != "" {
 				var screenshot []byte
-				if err := chromedp.Run(ctx, chromedp.FullScreenshot(&screenshot, 90)); err != nil {
-					t.Fatal(err)
-				}
+				chromedptest.MustDo(t, ctx, chromedptest.Into(&screenshot, chromedp.FullScreenshot(90)))
 				if err := os.WriteFile(filepath.Join(directory, "textarea-"+container+".png"), screenshot, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const textarea = document.getElementById('draft'); window.__previousHeight = textarea.clientHeight; textarea.cols = 8; })()`, nil),
-				chromedp.Poll(`(() => { const textarea = document.getElementById('draft'); return textarea.clientHeight > window.__previousHeight && textarea.clientHeight >= textarea.scrollHeight; })()`, nil, chromedp.WithPollingTimeout(time.Second)),
-				chromedp.Evaluate(`window.__detachedTextarea = document.getElementById('draft'); window.__detachedTextarea.remove()`, nil),
-				chromedp.Poll(`window.__observedTextareas.size === 0`, nil, chromedp.WithPollingTimeout(time.Second)),
-				chromedp.Evaluate(`document.getElementById('container').appendChild(window.__detachedTextarea)`, nil),
-				chromedp.Poll(`window.__observedTextareas.size === 1`, nil, chromedp.WithPollingTimeout(time.Second)),
-			); err != nil {
-				t.Fatalf("textarea resize or observer lifecycle failed: %v", err)
-			}
+			chromedptest.MustDof(t, ctx, "textarea resize or observer lifecycle failed",
+				chromedp.Evaluate[chromedp.Void](`(() => { const textarea = document.getElementById('draft'); window.__previousHeight = textarea.clientHeight; textarea.cols = 8; })()`),
+				chromedp.Poll[chromedp.Void](`(() => { const textarea = document.getElementById('draft'); return textarea.clientHeight > window.__previousHeight && textarea.clientHeight >= textarea.scrollHeight; })()`, chromedp.WithPollingTimeout(time.Second)),
+				chromedp.Evaluate[chromedp.Void](`window.__detachedTextarea = document.getElementById('draft'); window.__detachedTextarea.remove()`),
+				chromedp.Poll[chromedp.Void](`window.__observedTextareas.size === 0`, chromedp.WithPollingTimeout(time.Second)),
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('container').appendChild(window.__detachedTextarea)`),
+				chromedp.Poll[chromedp.Void](`window.__observedTextareas.size === 1`, chromedp.WithPollingTimeout(time.Second)),
+			)
 		})
 	}
 }
@@ -92,18 +82,18 @@ func TestAutogrowUsesFieldSizing(t *testing.T) {
 	server := widgetHelpersServer(t, markup)
 	ctx := chromedptest.Context(t)
 	var supported bool
-	if err := chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(`
+	if err := chromedp.Do(ctx,
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `
 window.__observedTextareas = 0;
 const NativeResizeObserver = window.ResizeObserver;
 window.ResizeObserver = class extends NativeResizeObserver {
   observe(target) { if (target.matches('textarea')) window.__observedTextareas++; super.observe(target); }
-};`).Do(ctx)
+};`})
 			return err
 		}),
 		chromedp.Navigate(server),
-		chromedp.Evaluate(`CSS.supports('field-sizing', 'content')`, &supported),
+		chromedptest.EvalInto(`CSS.supports('field-sizing', 'content')`, &supported),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -119,11 +109,11 @@ window.ResizeObserver = class extends NativeResizeObserver {
 		Empty    [2]int `json:"empty"`
 		Plain    [2]int `json:"plain"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.textarea`, nil),
-		chromedp.Evaluate(`document.getElementById('container').hidden = false`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.textarea`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('container').hidden = false`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const ta = document.getElementById('draft');
 			const before = ta.clientHeight;
 			const fits = ta.clientHeight >= ta.scrollHeight && ta.clientHeight > 100;

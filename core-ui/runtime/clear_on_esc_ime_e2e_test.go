@@ -18,18 +18,18 @@ func TestClearOnEscSkipsComposing(t *testing.T) {
 	base := startPollServer(t, page, nil)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var composing, plain string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadModule)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__gofastr.loadModule('widgethelpers'), true`, nil),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('widgethelpers'), true`),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 			var c = document.getElementById('clr');
 			c.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true, isComposing:true}));
 			return c.value;
 		})()`, &composing),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 			var c = document.getElementById('clr');
 			c.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
 			return c.value;

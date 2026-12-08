@@ -68,15 +68,14 @@ func TestSSERescanDuringRetryOpensOneStream(t *testing.T) {
 	log := newSSENetLog()
 	log.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#home`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`home`)),
 		// The first connection failed: retry pending.
-		chromedp.Poll(`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.retryCount >= 1`,
-			nil, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.retryCount >= 1`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 		// Any insertion rescans; a toast or an island swap would do.
-		chromedp.Evaluate(`document.body.appendChild(document.createElement('p')); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.body.appendChild(document.createElement('p')); true`),
 		// Past the 3 s retry: the timer's connect lands here if it was not cancelled.
 		chromedp.Sleep(4500*time.Millisecond),
 	); err != nil {

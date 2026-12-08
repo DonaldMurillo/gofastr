@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -73,18 +72,18 @@ func TestRedStaticExportKeepsWidgetPageScope(t *testing.T) {
 		chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)),
 		chromedptest.Timeout(60*time.Second),
 	)
-	await := func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) }
+	await := chromedp.EvalAwaitPromise
 	// The boot catalog pass has settled once gofastr:widgets-synced fired
 	// (or, when it fired before this listener, shortly after load).
 	settled := `new Promise((done) => { addEventListener('gofastr:widgets-synced', () => done(true)); setTimeout(() => done(true), 3000); })`
 	var onScoped, onHome bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/bughunt-scoped/"),
-		chromedp.Evaluate(settled, nil, await),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="bughunt-scoped-panel"]')`, &onScoped),
+		chromedp.Evaluate[chromedp.Void](settled, await),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="bughunt-scoped-panel"]')`, &onScoped),
 		chromedp.Navigate(base+"/"),
-		chromedp.Evaluate(settled, nil, await),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="bughunt-scoped-panel"]')`, &onHome),
+		chromedp.Evaluate[chromedp.Void](settled, await),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="bughunt-scoped-panel"]')`, &onHome),
 	); err != nil {
 		t.Fatal(err)
 	}

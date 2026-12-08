@@ -97,12 +97,12 @@ func submitAs(v string) string {
 func TestFormPOSTResubmitChangedIsQueued(t *testing.T) {
 	srv, g := newPostQueueRig(t, postQueueForm, false)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(submitAs("A"), nil),
+		chromedp.Evaluate[chromedp.Void](submitAs("A")),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(submitAs("B"), nil),
-		chromedp.Evaluate(submitAs("C"), nil),
+		chromedp.Evaluate[chromedp.Void](submitAs("B")),
+		chromedp.Evaluate[chromedp.Void](submitAs("C")),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -111,15 +111,15 @@ func TestFormPOSTResubmitChangedIsQueued(t *testing.T) {
 		t.Fatalf("while A is out the form sent %q, want A alone", b)
 	}
 	var busy bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('f').getAttribute('aria-busy') === 'true'`, &busy)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('f').getAttribute('aria-busy') === 'true'`, &busy)); err != nil {
 		t.Fatal(err)
 	}
 	if !busy {
 		t.Fatal("a form with a POST out and a save queued is not aria-busy")
 	}
 	close(g.release)
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!document.getElementById('f').hasAttribute('aria-busy')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -136,20 +136,20 @@ func TestFormPOSTResubmitChangedIsQueued(t *testing.T) {
 func TestFormPOSTResubmitSamePayloadDropped(t *testing.T) {
 	srv, g := newPostQueueRig(t, postQueueForm, false)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(submitAs("A"), nil),
+		chromedp.Evaluate[chromedp.Void](submitAs("A")),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(submitAs("A"), nil),
-		chromedp.Evaluate(submitAs("B"), nil),
-		chromedp.Evaluate(submitAs("A"), nil),
+		chromedp.Evaluate[chromedp.Void](submitAs("A")),
+		chromedp.Evaluate[chromedp.Void](submitAs("B")),
+		chromedp.Evaluate[chromedp.Void](submitAs("A")),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
 	}
 	close(g.release)
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!document.getElementById('f').hasAttribute('aria-busy')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -166,11 +166,11 @@ func TestFormPOSTHungRequestUnlocks(t *testing.T) {
 	scale := `<script>(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 30000 ? 600 : ms, ...a); })()</script>`
 	srv, g := newPostQueueRig(t, scale+postQueueForm, false)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(submitAs("A"), nil),
+		chromedp.Evaluate[chromedp.Void](submitAs("A")),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(submitAs("B"), nil),
+		chromedp.Evaluate[chromedp.Void](submitAs("B")),
 		chromedp.Sleep(150*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestFormPOSTHungRequestUnlocks(t *testing.T) {
 	if b := g.got(); len(b) != 1 {
 		t.Fatalf("before the window closed the form sent %q, want A alone", b)
 	}
-	if err := chromedp.Run(ctx, chromedp.Sleep(1200*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(1200*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	if b := g.got(); len(b) != 2 || b[1] != `{"title":"B"}` {
@@ -191,16 +191,16 @@ func TestFormPOSTHungRequestUnlocks(t *testing.T) {
 func TestFormPOSTFailedFetchUnlocks(t *testing.T) {
 	srv, g := newPostQueueRig(t, postQueueForm, true)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(submitAs("A"), nil),
-		chromedp.Poll(`!document.getElementById('f').hasAttribute('aria-busy')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](submitAs("A")),
+		chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	before := len(g.got())
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(submitAs("A"), nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](submitAs("A")),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)

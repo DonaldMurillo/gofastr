@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 //go:embed testdata/axe.min.js
@@ -57,6 +57,9 @@ func NewBrowser(t *testing.T) context.Context {
 	return browserCtx
 }
 
+// browserStartBudget bounds how long NewBrowserContext waits for Chrome to answer.
+const browserStartBudget = 90 * time.Second
+
 // NewBrowserContext starts a headless browser, or errors; call cancel.
 func NewBrowserContext(parent context.Context) (context.Context, context.CancelFunc, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
@@ -64,13 +67,13 @@ func NewBrowserContext(parent context.Context) (context.Context, context.CancelF
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.WSURLReadTimeout(90*time.Second),
+		chromedp.WSURLReadTimeout(browserStartBudget),
 		chromedp.WindowSize(1280, 800),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
-	browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)), chromedp.WithErrorf(filteredErrorf))
+	browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithErrorf(filteredErrorf))
 	cancel := func() { browserCancel(); allocCancel() }
-	if err := chromedp.Run(browserCtx); err != nil {
+	if err := chromedptest.StartWithin(browserCtx, browserStartBudget); err != nil {
 		cancel()
 		return nil, nil, fmt.Errorf("start headless browser: %w", err)
 	}
@@ -120,8 +123,8 @@ func pollSettled(ctx context.Context, js, what string) error {
 	hits := 0
 	reason := "never evaluated"
 	for {
-		var got string
-		if err := chromedp.Evaluate(js, &got).Do(ctx); err != nil {
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+		if err != nil {
 			return fmt.Errorf("axetest: wait for %s: %w", what, err)
 		}
 		if got == "" {
@@ -136,7 +139,7 @@ func pollSettled(ctx context.Context, js, what string) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("axetest: %s not reached within %s: %s", what, readyTimeout, reason)
 		}
-		if err := chromedp.Sleep(readyPoll).Do(ctx); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(readyPoll)); err != nil {
 			return fmt.Errorf("axetest: wait for %s: %w", what, err)
 		}
 	}
@@ -144,24 +147,24 @@ func pollSettled(ctx context.Context, js, what string) error {
 
 // WaitReady waits until the page, its fonts and every runtime module it
 // requested have loaded, failing with the unmet condition after 10s.
-func WaitReady() chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
+func WaitReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		return pollSettled(ctx, readyJS, "page ready")
 	})
 }
 
 // Prepare freezes transitions and animations and forces scheme on the
 // current document, returning once the scheme has taken effect.
-func Prepare(scheme string) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		if err := chromedp.Evaluate(`(() => {
+func Prepare(scheme string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 			const s = new CSSStyleSheet();
 			s.replaceSync('*, *::before, *::after { transition: none !important; animation: none !important; }');
 			document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
-		})()`, nil).Do(ctx); err != nil {
+		})()`)); err != nil {
 			return err
 		}
-		if err := chromedp.Evaluate(fmt.Sprintf(
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(
 			`(() => {
 				const mode = %q;
 				if (window.__gofastr_colorScheme && typeof window.__gofastr_colorScheme.set === "function") {
@@ -176,7 +179,7 @@ func Prepare(scheme string) chromedp.Action {
 					document.head.appendChild(meta);
 				}
 				meta.setAttribute("content", mode);
-			})()`, scheme), nil).Do(ctx); err != nil {
+			})()`, scheme))); err != nil {
 			return err
 		}
 		return pollSettled(ctx, schemeAppliedJS(scheme), scheme+" color scheme")
@@ -206,7 +209,7 @@ func ScanSchemes(ctx context.Context, schemes []string, ruleAllowlist map[string
 	}
 	var kept []Violation
 	for _, scheme := range schemes {
-		if err := chromedp.Run(ctx, Prepare(scheme)); err != nil {
+		if err := chromedp.Do(ctx, Prepare(scheme)); err != nil {
 			return kept, fmt.Errorf("prepare %s scheme: %w", scheme, err)
 		}
 		vs, err := Scan(ctx, scheme, ruleAllowlist, opts...)
@@ -244,31 +247,28 @@ func Scan(ctx context.Context, scheme string, ruleAllowlist map[string]string, o
 		o(&cfg)
 	}
 
-	var elementCount int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelectorAll('body *').length`, &elementCount),
-	); err != nil {
+	elementCount, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.querySelectorAll('body *').length`))
+	if err != nil {
 		return nil, fmt.Errorf("axe pre-scan (%s scheme): population check: %w", scheme, err)
 	}
 	if elementCount < minBodyElements {
 		return nil, fmt.Errorf("axe pre-scan (%s scheme): page rendered only %d elements under <body> (need ≥%d): the page is blank or not rendered; refusing a vacuous pass", scheme, elementCount, minBodyElements)
 	}
 
-	var injected bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__axetestEngine !== undefined && window.__axetestEngine === window.axe && typeof window.axe.run === 'function'`, &injected),
-	); err != nil {
+	injected, err := chromedp.Run(ctx,
+		chromedp.Evaluate[bool](`window.__axetestEngine !== undefined && window.__axetestEngine === window.axe && typeof window.axe.run === 'function'`),
+	)
+	if err != nil {
 		return nil, fmt.Errorf("axe scan (%s scheme): probe engine: %w", scheme, err)
 	}
 	if !injected {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(";"+axeMinJS+";window.__axetestEngine = window.axe;void 0", nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](";"+axeMinJS+";window.__axetestEngine = window.axe;void 0")); err != nil {
 			return nil, fmt.Errorf("axe scan (%s scheme): inject engine: %w", scheme, err)
 		}
 	}
 	rulesJS := axeRulesJS(cfg)
-	var raw string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(async () => {
+	raw, err := chromedp.Run(ctx,
+		chromedp.Evaluate[string](`(async () => {
 			const r = await axe.run(document, {
 				resultTypes: ['violations'],
 				rules: `+rulesJS+`
@@ -278,8 +278,9 @@ func Scan(ctx context.Context, scheme string, ruleAllowlist map[string]string, o
 				error: String((x.error && x.error.message) || x.error)
 			}));
 			return JSON.stringify({violations: r.violations, crashed});
-		})()`, &raw, evalAwaitPromise),
-	); err != nil {
+		})()`, chromedp.EvalAwaitPromise),
+	)
+	if err != nil {
 		return nil, fmt.Errorf("axe scan (%s scheme): %w", scheme, err)
 	}
 	var res struct {
@@ -314,8 +315,8 @@ func recordCoverage(ctx context.Context, scheme string) {
 	if os.Getenv("GOFASTR_AXE_COVERAGE") == "0" {
 		return
 	}
-	var loc string
-	if err := chromedp.Run(ctx, chromedp.Location(&loc)); err != nil {
+	loc, err := chromedp.Run(ctx, chromedp.Location())
+	if err != nil {
 		log.Printf("axetest: coverage: read page location: %v", err)
 		return
 	}
@@ -348,9 +349,4 @@ func axeRulesJS(c scanConfig) string {
 	}
 	b.WriteString(" }")
 	return b.String()
-}
-
-func evalAwaitPromise(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-	p.AwaitPromise = true
-	return p
 }

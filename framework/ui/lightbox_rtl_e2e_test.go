@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -27,8 +28,8 @@ func TestE2E_LightboxArrowsFlipInRTL(t *testing.T) {
 		t.Fatal("the widgets module never loaded")
 	}
 	var calls string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var G = window.__gofastr;
 			G._signals = G._signals || {};
 			G._signals.group = {value: 'g'}; G._signals.src = {value: '2.jpg'};
@@ -39,9 +40,9 @@ func TestE2E_LightboxArrowsFlipInRTL(t *testing.T) {
 				document.body.dispatchEvent(new KeyboardEvent('keydown', {key: key, bubbles: true, cancelable: true}));
 			});
 			return true;
-		})()`, nil),
+		})()`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`window.__lbCalls.join(',')`, &calls),
+		chromedptest.EvalInto(`window.__lbCalls.join(',')`, &calls),
 	); err != nil {
 		t.Fatal(err)
 	}

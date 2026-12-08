@@ -54,12 +54,12 @@ func TestRenderScreenE2E_BrandedRecoveryPaints(t *testing.T) {
 	chCtx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(chromedptest.BrowserPath(t))))
 	var heading, readyState string
 	var shot []byte
-	err := chromedp.Run(chCtx,
+	err := chromedp.Do(chCtx,
 		chromedp.Navigate(srv.URL+"/session/dead"),
-		chromedp.WaitVisible("#gone", chromedp.ByID),
-		chromedp.Text("#gone", &heading, chromedp.ByID),
-		chromedp.Evaluate(`document.readyState`, &readyState),
-		chromedp.FullScreenshot(&shot, 640),
+		chromedp.WaitVisible(chromedp.ID("gone")),
+		chromedptest.Into(&heading, chromedp.Text(chromedp.ID("gone"))),
+		chromedptest.EvalInto(`document.readyState`, &readyState),
+		chromedptest.Into(&shot, chromedp.FullScreenshot(640)),
 	)
 	if err != nil {
 		t.Fatalf("navigate to recovery page: %v", err)
@@ -70,7 +70,7 @@ func TestRenderScreenE2E_BrandedRecoveryPaints(t *testing.T) {
 	// The runtime boot marker: the recovery page carries the same
 	// chrome a normal page does, so __gofastr exists after hydration.
 	var hasRuntime bool
-	if err := chromedp.Run(chCtx, chromedp.Evaluate(
+	if err := chromedp.Do(chCtx, chromedptest.EvalInto(
 		`typeof window.__gofastr === 'object' && !!document.querySelector('script[src*="runtime.js"]')`,
 		&hasRuntime)); err != nil || !hasRuntime {
 		t.Errorf("recovery page lacks runtime chrome (err=%v)", err)

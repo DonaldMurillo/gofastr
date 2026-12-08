@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -79,32 +78,30 @@ func TestInflightPrefetchInvalidated(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	wait := func(ch <-chan struct{}, what string) chromedp.ActionFunc {
-		return func(context.Context) error {
+	wait := func(ch <-chan struct{}, what string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(context.Context, *chromedp.Target) error {
 			select {
 			case <-ch:
 				return nil
 			case <-time.After(10 * time.Second):
 				return fmt.Errorf("timed out waiting for %s", what)
 			}
-		}
+		})
 	}
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
 		chromedp.Sleep(400*time.Millisecond), // preload module load
-		chromedp.Evaluate(`document.getElementById('to-orders').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-orders').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		wait(arrived, "the prefetch"),
 		// The mutation answers while the prefetch is still held.
-		chromedp.Evaluate(`fetch('/mutate', {method: 'POST'}).then((r) => { __gofastr._inval(r); return 1; })`, nil, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}),
-		chromedp.ActionFunc(func(context.Context) error { close(release); return nil }),
+		chromedp.Evaluate[chromedp.Void](`fetch('/mutate', {method: 'POST'}).then((r) => { __gofastr._inval(r); return 1; })`, chromedp.EvalAwaitPromise),
+		chromedp.Func(func(context.Context, *chromedp.Target) error { close(release); return nil }),
 		chromedp.Sleep(400*time.Millisecond), // the old prefetch completes
-		chromedp.Click(`#to-orders`, chromedp.ByID),
-		chromedp.WaitVisible(`#orders-screen`, chromedp.ByID),
-		chromedp.Text(`#orders-screen`, &got, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-orders`)),
+		chromedp.WaitVisible(chromedp.ID(`orders-screen`)),
+		chromedptest.Into(&got, chromedp.Text(chromedp.ID(`orders-screen`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

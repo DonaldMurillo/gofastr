@@ -150,11 +150,11 @@ func TestUploadRoundTrip(t *testing.T) {
 })().catch((e) => { window.__result = { fatal: String((e && e.stack) || e) }; });
 true`
 		var result map[string]any
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+"/docs/api"),
-			chromedp.WaitReady("body", chromedp.ByQuery),
-			chromedp.Evaluate(scenario, nil),
-			chromedp.Poll(`window.__result`, &result, chromedp.WithPollingTimeout(30*time.Second)),
+			chromedp.WaitReady(chromedp.CSS("body")),
+			chromedp.Evaluate[chromedp.Void](scenario),
+			chromedptest.PollInto(`window.__result`, &result, chromedp.WithPollingTimeout(30*time.Second)),
 		); err != nil {
 			t.Fatalf("browser: %v", err)
 		}

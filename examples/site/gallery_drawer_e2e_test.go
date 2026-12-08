@@ -10,10 +10,10 @@ import (
 func TestDrawerTriggerDemoOpens(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(700, 900),
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(700, 900),
 		chromedp.Navigate(base+"/components/sidebardrawertrigger"), pageReady(),
 		chromedp.Click(`main [data-cui-open="ui-sidebar-drawer"]`),
-		chromedp.Poll(`!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]:not([hidden])')`, nil, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]:not([hidden])')`, chromedp.WithPollingTimeout(3*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}

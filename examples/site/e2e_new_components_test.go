@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -29,10 +30,10 @@ func TestE2E_NewComponents_KbdPrimitive(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var n int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/kbd"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('main kbd').length`, &n),
+		chromedptest.EvalInto(`document.querySelectorAll('main kbd').length`, &n),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -47,11 +48,11 @@ func TestE2E_NewComponents_AvatarGroupOverflow(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var overflow string
 	var visibleCount int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/avatargroup"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-avatar-group"] .fui-avatar').length`, &visibleCount),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-avatar-group"] .fui-avatar-group__overflow')?.textContent || ''`, &overflow),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-avatar-group"] .fui-avatar').length`, &visibleCount),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-avatar-group"] .fui-avatar-group__overflow')?.textContent || ''`, &overflow),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -69,10 +70,10 @@ func TestE2E_NewComponents_ShortcutHintRendersChips(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var kbdCount int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/shortcuthint"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-shortcut-hint"]').length`, &kbdCount),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-shortcut-hint"]').length`, &kbdCount),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -86,10 +87,10 @@ func TestE2E_NewComponents_SegmentedControlRole(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var role string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/segmented"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('.fui-segmented[role="radiogroup"]')?.getAttribute('role') || ''`, &role),
+		chromedptest.EvalInto(`document.querySelector('.fui-segmented[role="radiogroup"]')?.getAttribute('role') || ''`, &role),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -104,10 +105,10 @@ func TestE2E_NewComponents_ConfirmActionPageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/confirmaction"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('h1')?.textContent || ''`, &h1),
+		chromedptest.EvalInto(`document.querySelector('h1')?.textContent || ''`, &h1),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -121,11 +122,11 @@ func TestE2E_NewComponents_FilterChipBarToolbarRole(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var chipCount int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/filterchipbar"),
 		pageReady(),
 		// Site demo has 2 chips (Open + Mine), no toolbar wrapper id
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-filter-bar"] .fui-tag').length`, &chipCount),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-filter-bar"] .fui-tag').length`, &chipCount),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -140,10 +141,10 @@ func TestE2E_NewComponents_ComboboxPageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/combobox"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('h1')?.textContent || ''`, &h1),
+		chromedptest.EvalInto(`document.querySelector('h1')?.textContent || ''`, &h1),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -158,12 +159,12 @@ func TestE2E_NewComponents_TreeViewARIA(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var role, expandedSrc string
 	var rootCount int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tree"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[role="tree"]')?.getAttribute('role') || ''`, &role),
-		chromedp.Evaluate(`document.querySelectorAll('[role="tree"] > [role="treeitem"]').length`, &rootCount),
-		chromedp.Evaluate(`document.getElementById('src')?.getAttribute('aria-expanded') || ''`, &expandedSrc),
+		chromedptest.EvalInto(`document.querySelector('[role="tree"]')?.getAttribute('role') || ''`, &role),
+		chromedptest.EvalInto(`document.querySelectorAll('[role="tree"] > [role="treeitem"]').length`, &rootCount),
+		chromedptest.EvalInto(`document.getElementById('src')?.getAttribute('aria-expanded') || ''`, &expandedSrc),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -183,10 +184,10 @@ func TestE2E_NewComponents_BannerVariantsAndRoles(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var banners int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/banner"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-banner"]').length`, &banners),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-banner"]').length`, &banners),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -200,10 +201,10 @@ func TestE2E_NewComponents_TimelineItems(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var items int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/timeline"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-timeline"] .fui-timeline__item').length`, &items),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-timeline"] .fui-timeline__item').length`, &items),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -218,11 +219,11 @@ func TestE2E_NewComponents_RatingRadioGroup(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var role string
 	var radios int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rating"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-rating"]')?.getAttribute('role') || ''`, &role),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-rating"] input[type=radio]').length`, &radios),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-rating"]')?.getAttribute('role') || ''`, &role),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-rating"] input[type=radio]').length`, &radios),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -240,11 +241,11 @@ func TestE2E_NewComponents_ColorPickerNativeInput(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var inputs int
 	var value string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/colorpicker"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-color-picker"] input[type=color]').length`, &inputs),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-color-picker"] input[type=color]')?.value || ''`, &value),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-color-picker"] input[type=color]').length`, &inputs),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-color-picker"] input[type=color]')?.value || ''`, &value),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -262,10 +263,10 @@ func TestE2E_NewComponents_CommandPalettePageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/commandpalette"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('h1')?.textContent || ''`, &h1),
+		chromedptest.EvalInto(`document.querySelector('h1')?.textContent || ''`, &h1),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -279,10 +280,10 @@ func TestE2E_Container_RendersDivWithMaxWidth(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var count int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/container"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-container"]').length`, &count),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-container"]').length`, &count),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -296,13 +297,13 @@ func TestE2E_Disclosure_OpenAndKeyboard(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var openBefore, openAfter bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/disclosure"),
 		pageReady(),
-		chromedp.Evaluate(`(window.__open0 = document.querySelector('[data-cui-comp="fui-collapsible"]').hasAttribute('open'))`, &openBefore),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="fui-collapsible"] .fui-collapsible__summary').click()`, nil),
+		chromedptest.EvalInto(`(window.__open0 = document.querySelector('[data-cui-comp="fui-collapsible"]').hasAttribute('open'))`, &openBefore),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-comp="fui-collapsible"] .fui-collapsible__summary').click()`),
 		waitFor(`document.querySelector('[data-cui-comp="fui-collapsible"]').hasAttribute('open') !== window.__open0`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="fui-collapsible"]').hasAttribute('open')`, &openAfter),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="fui-collapsible"]').hasAttribute('open')`, &openAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -317,11 +318,11 @@ func TestE2E_TimePicker_NativeInputAndLabel(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var inputs int
 	var labelFor string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/timepicker"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-time-picker"] input[type=time]').length`, &inputs),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-time-picker"] label')?.getAttribute('for') || ''`, &labelFor),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-time-picker"] input[type=time]').length`, &inputs),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-time-picker"] label')?.getAttribute('for') || ''`, &labelFor),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -338,10 +339,10 @@ func TestE2E_Toolbar_RoleAndGroups(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var role string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toolbar"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-toolbar"]')?.getAttribute('role') || ''`, &role),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-toolbar"]')?.getAttribute('role') || ''`, &role),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -355,11 +356,11 @@ func TestE2E_Sparkline_RendersSVGPath(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var sparks, paths int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sparkline"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-sparkline"]').length`, &sparks),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-sparkline"] path').length`, &paths),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-sparkline"]').length`, &sparks),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-sparkline"] path').length`, &paths),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -376,10 +377,10 @@ func TestE2E_PieChart_RendersSlices(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var pies int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/piechart"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-pie-chart"]').length`, &pies),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-pie-chart"]').length`, &pies),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -393,10 +394,10 @@ func TestE2E_BarChart_RendersBars(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var bars int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/barchart"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-bar-chart"] rect.fui-bar-chart__bar').length`, &bars),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-bar-chart"] rect.fui-bar-chart__bar').length`, &bars),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -410,10 +411,10 @@ func TestE2E_LineChart_SeriesAndLegend(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var lines int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/linechart"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-line-chart"] path.fui-line-chart__line').length`, &lines),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-line-chart"] path.fui-line-chart__line').length`, &lines),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -427,10 +428,10 @@ func TestE2E_JSONViewer_DetailsNodes(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var nodes int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/jsonviewer"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-json-viewer"] details.fui-json-viewer__node').length`, &nodes),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-json-viewer"] details.fui-json-viewer__node').length`, &nodes),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -444,10 +445,10 @@ func TestE2E_DiffViewer_UnifiedPresent(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var unified int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/diffviewer"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-diff-viewer"]').length`, &unified),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-diff-viewer"]').length`, &unified),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -461,10 +462,10 @@ func TestE2E_Markdown_RendersHeadings(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var headings int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/markdown"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-markdown"] h1').length`, &headings),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-markdown"] h1').length`, &headings),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -478,10 +479,10 @@ func TestE2E_TOC_PageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var navCount int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toc"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-toc"]').length`, &navCount),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-toc"]').length`, &navCount),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -496,10 +497,10 @@ func TestE2E_Gallery_PageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/gallery"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('h1')?.textContent || ''`, &h1),
+		chromedptest.EvalInto(`document.querySelector('h1')?.textContent || ''`, &h1),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -514,10 +515,10 @@ func TestE2E_Lightbox_PageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/lightbox"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('h1')?.textContent || ''`, &h1),
+		chromedptest.EvalInto(`document.querySelector('h1')?.textContent || ''`, &h1),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -532,10 +533,10 @@ func TestE2E_NotificationBell_PageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/notificationbell"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('h1')?.textContent || ''`, &h1),
+		chromedptest.EvalInto(`document.querySelector('h1')?.textContent || ''`, &h1),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -550,10 +551,10 @@ func TestE2E_SortableList_PageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sortablelist"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('h1')?.textContent || ''`, &h1),
+		chromedptest.EvalInto(`document.querySelector('h1')?.textContent || ''`, &h1),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -568,10 +569,10 @@ func TestE2E_GlobalSearch_PageLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/globalsearch"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('h1')?.textContent || ''`, &h1),
+		chromedptest.EvalInto(`document.querySelector('h1')?.textContent || ''`, &h1),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -585,11 +586,11 @@ func TestE2E_Carousel_PrevNextScrollsTrack(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var x1, x2 float64
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/carousel"),
 		pageReady(),
-		chromedp.Evaluate(`(window.__cx0 = document.querySelector('[data-hui-carousel] [data-hui-carousel-track]').scrollLeft)`, &x1),
-		chromedp.Evaluate(`document.querySelector('[data-hui-carousel] [data-hui-carousel-next]').click()`, nil),
+		chromedptest.EvalInto(`(window.__cx0 = document.querySelector('[data-hui-carousel] [data-hui-carousel-track]').scrollLeft)`, &x1),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-carousel] [data-hui-carousel-next]').click()`),
 		// Smooth scroll: wait until the track has moved and holds still
 		// across two polls.
 		waitFor(`(() => {
@@ -598,7 +599,7 @@ func TestE2E_Carousel_PrevNextScrollsTrack(t *testing.T) {
 			window.__cxLast = x;
 			return still && x > window.__cx0;
 		})()`),
-		chromedp.Evaluate(`document.querySelector('[data-hui-carousel] [data-hui-carousel-track]').scrollLeft`, &x2),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-carousel] [data-hui-carousel-track]').scrollLeft`, &x2),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

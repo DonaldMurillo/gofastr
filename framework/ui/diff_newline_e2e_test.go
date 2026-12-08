@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -23,7 +24,7 @@ func TestDiffFinalNewlineAddsNoRow(t *testing.T) {
 	server := themeTestPageWithHead(t, "", string(ui.DiffViewer(ui.DiffViewerConfig{Patch: "@@ -1 +1 @@\n-old\n+new\n"})))
 	ctx := moduleTestCtxURL(t, server.URL)
 	var bodies []string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`[...document.querySelectorAll('.fui-diff-viewer__code')].map(node => node.textContent)`, &bodies)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`[...document.querySelectorAll('.fui-diff-viewer__code')].map(node => node.textContent)`, &bodies)); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(bodies, "|") != "old|new" {

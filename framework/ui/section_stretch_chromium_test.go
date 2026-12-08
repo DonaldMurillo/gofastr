@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Hard rule 9: a Section is a two-row grid (head, body). Two Sections side
@@ -52,7 +53,7 @@ func TestSectionHeadStaysOnBodyWhenStretched(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(800, 600))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
@@ -61,9 +62,9 @@ func TestSectionHeadStaysOnBodyWhenStretched(t *testing.T) {
 	// line. The head and body elements fill their grid tracks, so their
 	// own edges prove nothing; the text positions are what a reader sees.
 	var m map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const box = id => document.getElementById(id).getBoundingClientRect();
 			const span = id => {
 				const s = document.getElementById(id);
@@ -117,15 +118,15 @@ func TestSectionHoldsWidthAroundScroller(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(800, 600))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 
 	var w float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`document.querySelector('#s .fui-section__body').getBoundingClientRect().width`, &w),
+		chromedptest.EvalInto(`document.querySelector('#s .fui-section__body').getBoundingClientRect().width`, &w),
 	); err != nil {
 		t.Fatal(err)
 	}

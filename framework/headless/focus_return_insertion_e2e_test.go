@@ -32,7 +32,7 @@ func TestE2E_WizardFocusSurvivesAnUnrelatedInsertion(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(WizardBehaviorName)) || !pollTrue(ctx, controlsLoadedExpr("rpc")) {
 		t.Fatal("modules never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-hui-step-wizard-action="next"]').click();`+insertToastSoon, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-step-wizard-action="next"]').click();`+insertToastSoon)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-step-wizard-current="1"]') !== null`) {
@@ -68,7 +68,7 @@ func TestE2E_RepeaterFocusSurvivesAnUnrelatedInsertion(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) || !pollTrue(ctx, controlsLoadedExpr("rpc")) {
 		t.Fatal("modules never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-hui-repeater-action="add"]').click();`+insertToastSoon, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-repeater-action="add"]').click();`+insertToastSoon)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-repeater-item]').length === 2`) {

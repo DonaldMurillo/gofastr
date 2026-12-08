@@ -52,10 +52,10 @@ func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.WaitReady(`#q`, chromedp.ByQuery),
-		chromedp.SendKeys(`#q`, "abc", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`#q`)),
+		chromedp.SendKeys(chromedp.CSS(`#q`), "abc"),
 		chromedp.Sleep(600*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)

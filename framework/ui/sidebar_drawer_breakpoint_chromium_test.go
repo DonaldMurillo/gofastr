@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // DrawerBreakpoint lg moves the sidebar's collapse switch from below md
@@ -22,32 +23,10 @@ import (
 // on the old width. This renders both postures in Chrome and measures
 // which of the inline column and the hamburger trigger is visible.
 func TestDrawerBreakpointLGMovesTheSwitch(t *testing.T) {
-	cfgFor := func(bp StackBreakpoint) SidebarConfig {
-		return SidebarConfig{
-			NavLabel:         "Projects",
-			DrawerBreakpoint: bp,
-			Items:            []SidebarItem{{Label: "Project", Href: "/workspace"}},
-		}
-	}
-	rendered := map[StackBreakpoint]string{}
-	for _, bp := range []StackBreakpoint{StackBelowMD, StackBelowLG} {
-		html, err := component.SafeRenderCtx(context.Background(), Sidebar(cfgFor(bp)))
-		if err != nil {
-			t.Fatalf("sidebar render: %v", err)
-		}
-		rendered[bp] = string(html)
-	}
+	rendered := renderSidebarPerBreakpoint(t)
 	css := sidebarStyle.Entry().CSSFor(theme.Default())
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bp := StackBreakpoint(r.URL.Query().Get("bp"))
-		body := rendered[StackBelowMD]
-		if bp == StackBelowLG {
-			body = rendered[StackBelowLG]
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<!doctype html><html><head><style>" + css + "</style></head><body>" + body + "</body></html>"))
-	}))
+	srv := httptest.NewServer(serveSidebarAtBreakpoint(rendered, css))
 	defer srv.Close()
 
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
@@ -55,25 +34,13 @@ func TestDrawerBreakpointLGMovesTheSwitch(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 90*time.Second)
 	defer cancelTimeout()
 
-	// posture returns the computed display of the inline column and the
-	// drawer trigger at the emulated width, on the named page.
 	posture := func(bp string, width int64) (inline, trigger string) {
-		if err := chromedp.Run(ctx,
-			chromedp.EmulateViewport(width, 800),
-			chromedp.Navigate(srv.URL+"/?bp="+bp),
-			chromedp.Poll(`!!document.querySelector('.fui-sidebar__inline a')`, nil,
-				chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-sidebar__inline')).display`, &inline),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-sidebar__hamburger')).display`, &trigger),
-		); err != nil {
-			t.Fatalf("chromedp (%s at %d): %v", bp, width, err)
-		}
-		return inline, trigger
+		return sidebarPosture(t, ctx, srv.URL, bp, width)
 	}
 
 	// 900px sits between md (48rem = 768px) and lg (64rem = 1024px):
@@ -96,4 +63,57 @@ func TestDrawerBreakpointLGMovesTheSwitch(t *testing.T) {
 			t.Errorf("bp=%q at 600px: trigger should show and inline column hide, got inline=%q trigger=%q", bp, inline, trigger)
 		}
 	}
+}
+
+// serveSidebarAtBreakpoint serves the sidebar rendered for the ?bp
+// query's breakpoint, the md one by default, styled with css.
+func serveSidebarAtBreakpoint(rendered map[StackBreakpoint]string, css string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		bp := StackBreakpoint(r.URL.Query().Get("bp"))
+		body := rendered[StackBelowMD]
+		if bp == StackBelowLG {
+			body = rendered[StackBelowLG]
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!doctype html><html><head><style>" + css + "</style></head><body>" + body + "</body></html>"))
+	}
+}
+
+// sidebarPosture returns the computed display of the inline column and
+// the drawer trigger at the emulated width, on the page for bp.
+func sidebarPosture(t *testing.T, ctx context.Context, url, bp string, width int64) (inline, trigger string) {
+	t.Helper()
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(width, 800),
+		chromedp.Navigate(url+"/?bp="+bp),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('.fui-sidebar__inline a')`,
+			chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-sidebar__inline')).display`, &inline),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-sidebar__hamburger')).display`, &trigger),
+	); err != nil {
+		t.Fatalf("chromedp (%s at %d): %v", bp, width, err)
+	}
+	return inline, trigger
+}
+
+// renderSidebarPerBreakpoint renders the sidebar with each drawer
+// breakpoint, md and lg.
+func renderSidebarPerBreakpoint(t *testing.T) map[StackBreakpoint]string {
+	t.Helper()
+	cfgFor := func(bp StackBreakpoint) SidebarConfig {
+		return SidebarConfig{
+			NavLabel:         "Projects",
+			DrawerBreakpoint: bp,
+			Items:            []SidebarItem{{Label: "Project", Href: "/workspace"}},
+		}
+	}
+	rendered := map[StackBreakpoint]string{}
+	for _, bp := range []StackBreakpoint{StackBelowMD, StackBelowLG} {
+		html, err := component.SafeRenderCtx(context.Background(), Sidebar(cfgFor(bp)))
+		if err != nil {
+			t.Fatalf("sidebar render: %v", err)
+		}
+		rendered[bp] = string(html)
+	}
+	return rendered
 }

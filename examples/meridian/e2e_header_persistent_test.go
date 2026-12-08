@@ -40,19 +40,19 @@ func TestE2E_SignInStaysInBarAt390(t *testing.T) {
 	}
 
 	var signIn, toggle, menuToggle, menuSignIn rect
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 844),
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Evaluate(measure(h+` .end a[href="/login"]`), &signIn),
-		chromedp.Evaluate(measure(h+` .bar-actions [data-cui-comp="ui-theme-toggle"]`), &toggle),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedptest.EvalInto(measure(h+` .end a[href="/login"]`), &signIn),
+		chromedptest.EvalInto(measure(h+` .bar-actions [data-cui-comp="ui-theme-toggle"]`), &toggle),
 		// Open the phone menu: "folded into the menu" must mean the
 		// toggle actually lives there, not that it vanished — and the
 		// persistent Sign in must not have a menu duplicate.
-		chromedp.Click(h+` summary`, chromedp.ByQuery),
-		chromedp.WaitVisible(h+` details[open] .panel-links`, chromedp.ByQuery),
-		chromedp.Evaluate(measure(h+` details[open] .panel-actions [data-cui-comp="ui-theme-toggle"]`), &menuToggle),
-		chromedp.Evaluate(measure(h+` details[open] a[href="/login"]`), &menuSignIn),
+		chromedp.Click(chromedp.CSS(h+` summary`)),
+		chromedp.WaitVisible(chromedp.CSS(h+` details[open] .panel-links`)),
+		chromedptest.EvalInto(measure(h+` details[open] .panel-actions [data-cui-comp="ui-theme-toggle"]`), &menuToggle),
+		chromedptest.EvalInto(measure(h+` details[open] a[href="/login"]`), &menuSignIn),
 	); err != nil {
 		t.Fatal(err)
 	}

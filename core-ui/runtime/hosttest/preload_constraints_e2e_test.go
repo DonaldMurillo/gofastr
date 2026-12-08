@@ -50,44 +50,44 @@ func TestHoverPrefetchUsesServerRouteConstraints(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	hover := func(id string) chromedp.Action {
-		return chromedp.ActionFunc(func(ctx context.Context) error {
+	hover := func(id string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			var center struct{ X, Y float64 }
-			if err := chromedp.Evaluate(`(() => {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 				const r = document.getElementById('`+id+`').getBoundingClientRect();
 				return { X: r.x + r.width/2, Y: r.y + r.height/2 };
-			})()`, &center).Do(ctx); err != nil {
+			})()`, &center)); err != nil {
 				return err
 			}
-			return input.DispatchMouseEvent(input.MouseMoved, center.X, center.Y).Do(ctx)
+			return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: center.X, Y: center.Y}))
 		})
 	}
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.Poll(`window.__gofastr.loadedModules?.preload && window.__gofastr.loadedModules?.intercept`, nil),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.loadedModules?.preload && window.__gofastr.loadedModules?.intercept`),
 		hover("number"),
 		hover("slug"),
 	); err != nil {
 		t.Fatal(err)
 	}
 	// Wait for the hover response before clicking, so a correct click can consume it.
-	err := chromedp.Run(ctx, chromedp.Poll(`performance.getEntriesByName(location.origin + '/items/help?tab=about').length > 0`, nil,
+	err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`performance.getEntriesByName(location.origin + '/items/help?tab=about').length > 0`,
 		chromedp.WithPollingTimeout(2*time.Second)))
 	if err != nil {
 		t.Errorf("hover did not prefetch the slug route: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click("#slug"), chromedp.WaitVisible("#slug-screen")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click("#slug"), chromedp.WaitVisible("#slug-screen")); err != nil {
 		t.Fatal(err)
 	}
 
 	var inDrawer bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.Poll(`window.__gofastr.loadedModules?.preload && window.__gofastr.loadedModules?.intercept`, nil),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.loadedModules?.preload && window.__gofastr.loadedModules?.intercept`),
 		chromedp.Click("#number"),
 		chromedp.WaitVisible("#number-screen"),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-intercept-as="drawer"] #number-screen')`, &inDrawer),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-intercept-as="drawer"] #number-screen')`, &inDrawer),
 	); err != nil {
 		t.Fatal(err)
 	}

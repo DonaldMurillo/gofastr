@@ -16,6 +16,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Hard rule 9: whether the auto-hide rail actually widens on reveal is
@@ -50,7 +51,7 @@ func TestAutoHideRailWidensOnFocus(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
@@ -64,25 +65,25 @@ func TestAutoHideRailWidensOnFocus(t *testing.T) {
 	const titleDisplay = `getComputedStyle(document.querySelector('.fui-sidebar__title')).display`
 	var titleRest, titleRevealed string
 	var restShot, revealedShot []byte
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		// >= md so the inline column is the one on screen, not the drawer.
 		chromedp.EmulateViewport(1280, 800),
 		// Poll on presence: chromedp.WaitVisible never settled on this
 		// node (display:contents parent) even with the box painted.
-		chromedp.Poll(`!!document.querySelector('.fui-sidebar__inline a')`, nil,
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('.fui-sidebar__inline a')`,
 			chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Evaluate(width, &rest),
-		chromedp.Evaluate(titleDisplay, &titleRest),
-		chromedp.CaptureScreenshot(&restShot),
+		chromedptest.EvalInto(width, &rest),
+		chromedptest.EvalInto(titleDisplay, &titleRest),
+		chromedptest.Into(&restShot, chromedp.CaptureScreenshot()),
 		// Keyboard focus is the deterministic reveal path (:focus-within);
 		// it is also the one that matters for a11y, hover being optional.
-		chromedp.Evaluate(`document.querySelector('.fui-sidebar__inline a').focus()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-sidebar__inline a').focus()`),
 		// The width transitions over --duration-fast (150ms); wait it out.
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(width, &revealed),
-		chromedp.Evaluate(titleDisplay, &titleRevealed),
-		chromedp.CaptureScreenshot(&revealedShot),
+		chromedptest.EvalInto(width, &revealed),
+		chromedptest.EvalInto(titleDisplay, &titleRevealed),
+		chromedptest.Into(&revealedShot, chromedp.CaptureScreenshot()),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

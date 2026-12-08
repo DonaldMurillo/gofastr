@@ -58,12 +58,12 @@ func TestSeed_GetSignalReturnsSeededValueBeforeInteraction(t *testing.T) {
 	var greeting string
 	var count int
 	var open bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.getSignal('greeting')`, &greeting),
-		chromedp.Evaluate(`window.__gofastr.getSignal('count')`, &count),
-		chromedp.Evaluate(`window.__gofastr.getSignal('open')`, &open),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedptest.EvalInto(`window.__gofastr.getSignal('greeting')`, &greeting),
+		chromedptest.EvalInto(`window.__gofastr.getSignal('count')`, &count),
+		chromedptest.EvalInto(`window.__gofastr.getSignal('open')`, &open),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -100,10 +100,10 @@ func TestSeed_NoBlockLeavesSignalsEmpty(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var typ string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`typeof window.__gofastr.getSignal('nope')`, &typ),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedptest.EvalInto(`typeof window.__gofastr.getSignal('nope')`, &typ),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -119,10 +119,10 @@ func TestSeed_MalformedBlockIsIgnored(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var ready string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('ready').textContent`, &ready),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedptest.EvalInto(`document.getElementById('ready').textContent`, &ready),
 	); err != nil {
 		t.Fatalf("chromedp (boot broke on malformed seed?): %v", err)
 	}

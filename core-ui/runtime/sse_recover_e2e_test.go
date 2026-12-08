@@ -80,14 +80,13 @@ func TestSSEIdleSessionRecovery(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var meta string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// The dead stream 401s; the module retries with 3s back-off and
 		// re-mints on the 2nd failure. Give it enough for a few cycles.
-		chromedp.Poll(`document.querySelector('meta[name="gofastr-sse"]')?.getAttribute('content')?.indexOf('sess-DEAD') === -1`,
-			nil, chromedp.WithPollingTimeout(20*time.Second), chromedp.WithPollingInterval(250*time.Millisecond)),
-		chromedp.Evaluate(`document.querySelector('meta[name="gofastr-sse"]')?.getAttribute('content')`, &meta),
+		chromedp.Poll[chromedp.Void](`document.querySelector('meta[name="gofastr-sse"]')?.getAttribute('content')?.indexOf('sess-DEAD') === -1`, chromedp.WithPollingTimeout(20*time.Second), chromedp.WithPollingInterval(250*time.Millisecond)),
+		chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]')?.getAttribute('content')`, &meta),
 	); err != nil {
 		t.Fatalf("meta never recovered off the dead session: %v", err)
 	}

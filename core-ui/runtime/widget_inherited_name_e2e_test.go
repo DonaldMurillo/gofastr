@@ -61,30 +61,30 @@ document.addEventListener('fui:widget-close',function(event){window.__closes.pus
 
 	ctx := chromedptest.Context(t)
 	wait := chromedp.WithPollingTimeout(5 * time.Second)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#open-notes`, chromedp.ByID),
-		chromedp.Poll(`typeof __gofastr.loadModule === 'function'`, nil, wait),
+		chromedp.WaitVisible(chromedp.ID(`open-notes`)),
+		chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`, wait),
 	); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range names {
 		root := fmt.Sprintf(`document.querySelectorAll('[data-cui-widget=%q]').length`, name)
 		var mounted, opens, closes, remaining int
-		if err := chromedp.Run(ctx,
-			chromedp.Click(`#open-`+name, chromedp.ByID),
-			chromedp.Poll(root+` === 1`, nil, wait),
-			chromedp.Poll(fmt.Sprintf(`Object.prototype.hasOwnProperty.call(__gofastr._widgets, %q)`, name), nil, wait),
-			chromedp.Evaluate(fmt.Sprintf(`(() => {
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(`#open-`+name)),
+			chromedp.Poll[chromedp.Void](root+` === 1`, wait),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`Object.prototype.hasOwnProperty.call(__gofastr._widgets, %q)`, name), wait),
+			chromedptest.EvalInto(fmt.Sprintf(`(() => {
   const entry = __gofastr._widgets[%q];
   __gofastr.mountWidget(entry.cfg, document.querySelector('[data-cui-widget=%q]').outerHTML);
   return %s;
 })()`, name, name, root), &mounted),
-			chromedp.Evaluate(fmt.Sprintf(`window.__opens.filter(name => name === %q).length`, name), &opens),
-			chromedp.Click(`#close-`+name, chromedp.ByID),
-			chromedp.Poll(root+` === 0`, nil, wait),
-			chromedp.Evaluate(fmt.Sprintf(`window.__closes.filter(name => name === %q).length`, name), &closes),
-			chromedp.Evaluate(root, &remaining),
+			chromedptest.EvalInto(fmt.Sprintf(`window.__opens.filter(name => name === %q).length`, name), &opens),
+			chromedp.Click(chromedp.ID(`#close-`+name)),
+			chromedp.Poll[chromedp.Void](root+` === 0`, wait),
+			chromedptest.EvalInto(fmt.Sprintf(`window.__closes.filter(name => name === %q).length`, name), &closes),
+			chromedptest.EvalInto(root, &remaining),
 		); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

@@ -22,28 +22,28 @@ const drawerSel = `[data-cui-widget="ui-sidebar-drawer"]`
 // inline sidebar), drops to a 375px phone viewport, loads path and opens
 // the sidebar drawer from its hamburger. It returns the drawer's text and
 // saves a screenshot of the open drawer under the test's artifact dir.
-func openPhoneDrawer(t *testing.T, path string, extra ...chromedp.Action) string {
+func openPhoneDrawer(t *testing.T, path string, extra ...chromedp.Action[chromedp.Void]) string {
 	t.Helper()
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	e2eLogin(t, ctx, base)
 	var text string
 	var shot []byte
-	actions := []chromedp.Action{
+	actions := []chromedp.Action[chromedp.Void]{
 		chromedp.EmulateViewport(375, 812),
 		chromedp.Navigate(base + path),
-		chromedp.WaitVisible(`.fui-sidebar__hamburger`, chromedp.ByQuery),
-		chromedp.Click(`.fui-sidebar__hamburger`, chromedp.ByQuery),
-		chromedp.WaitVisible(drawerSel+` .fui-sidebar__nav`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-sidebar__hamburger`)),
+		chromedp.Click(chromedp.CSS(`.fui-sidebar__hamburger`)),
+		chromedp.WaitVisible(chromedp.CSS(drawerSel + ` .fui-sidebar__nav`)),
 		// Let the slide-in transition settle before reading and capturing.
 		chromedp.Sleep(600 * time.Millisecond),
 	}
 	actions = append(actions, extra...)
 	actions = append(actions,
-		chromedp.Text(drawerSel, &text, chromedp.ByQuery),
-		chromedp.CaptureScreenshot(&shot),
+		chromedptest.Into(&text, chromedp.Text(chromedp.CSS(drawerSel))),
+		chromedptest.Into(&shot, chromedp.CaptureScreenshot()),
 	)
-	if err := chromedp.Run(ctx, actions...); err != nil {
+	if err := chromedp.Do(ctx, actions...); err != nil {
 		t.Fatalf("open phone drawer on %s: %v", path, err)
 	}
 	png := filepath.Join(t.ArtifactDir(), "drawer.png")
@@ -75,7 +75,7 @@ func TestE2E_PhoneDrawerMarksCurrent(t *testing.T) {
 		t.Skip("builds + boots the binary")
 	}
 	var current string
-	openPhoneDrawer(t, "/app/customers", chromedp.Evaluate(`(() => {
+	openPhoneDrawer(t, "/app/customers", chromedptest.EvalInto(`(() => {
 		const a = document.querySelector('`+drawerSel+` a[aria-current="page"]');
 		return a ? a.getAttribute('href') : '';
 	})()`, &current))
@@ -92,7 +92,7 @@ func TestE2E_PhoneDrawerButtonsUseAppFont(t *testing.T) {
 		t.Skip("builds + boots the binary")
 	}
 	var fonts map[string]string
-	openPhoneDrawer(t, "/app/customers", chromedp.Evaluate(`(() => {
+	openPhoneDrawer(t, "/app/customers", chromedptest.EvalInto(`(() => {
 		const f = (s) => { const el = document.querySelector('`+drawerSel+` ' + s); return el ? getComputedStyle(el).fontFamily : 'missing'; };
 		return {row: f('.fui-sidebar__link'), close: f('.fui-sidebar__drawer-close'), toggle: f('.fui-theme-toggle')};
 	})()`, &fonts))

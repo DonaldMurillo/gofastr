@@ -16,12 +16,13 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // toastPage serves the kit's sheets, the toast stack widget named
 // "toasts" as uihost mounts it, a button, a modal dialog and a manual
 // popover over the stack's corner.
-func toastPage(t *testing.T, pre ...chromedp.Action) context.Context {
+func toastPage(t *testing.T, pre ...chromedp.Action[chromedp.Void]) context.Context {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
@@ -33,7 +34,7 @@ func toastPage(t *testing.T, pre ...chromedp.Action) context.Context {
 		`<div id="cover" popover="manual" style="position: fixed; inset: auto 0 0 auto; margin: 0; width: 600px; height: 400px; background: #ccc">Cover</div>` +
 		widget.RenderChrome(def)
 	srv := themeTestPageWithHead(t, head, body)
-	ctx := moduleTestCtxURL(t, srv.URL, append([]chromedp.Action{emulateFocus(), chromedp.EmulateViewport(900, 600)}, pre...)...)
+	ctx := moduleTestCtxURL(t, srv.URL, append([]chromedp.Action[chromedp.Void]{emulateFocus(), chromedp.EmulateViewport(900, 600)}, pre...)...)
 	if !pollJS(ctx, moduleLoaded("headless-feedback")) {
 		t.Fatal("headless-feedback did not load")
 	}
@@ -211,7 +212,7 @@ func TestToastDismissInASlotKeepsTheStackUp(t *testing.T) {
 func TestToastShowsOverAFullscreenElement(t *testing.T) {
 	ctx := toastPage(t)
 	evalJS(t, ctx, `(() => { const b = document.createElement('button'); b.id = 'fs'; b.textContent = 'Fullscreen'; b.addEventListener('click', () => document.getElementById('cover').requestFullscreen()); document.body.prepend(b); })()`, nil)
-	if err := chromedp.Run(ctx, chromedp.Click(`#fs`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`fs`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.fullscreenElement === document.getElementById('cover')`) {
@@ -260,9 +261,9 @@ func TestMovedToastStackRisesAgain(t *testing.T) {
 // headless-feedback does not wait on widgets.js for the step. The page
 // never loads widgets.js here.
 func TestToastStackRisesBeforeTheWidgetRuntimeLoads(t *testing.T) {
-	ctx := toastPage(t, network.Enable(), network.SetBlockedURLs().WithURLPatterns([]*network.BlockPattern{
+	ctx := toastPage(t, chromedptest.Send(network.Enable, network.EnableParams{}), chromedptest.Send(network.SetBlockedURLs, network.SetBlockedURLsParams{URLPatterns: []*network.BlockPattern{
 		{URLPattern: "*://*:*/__gofastr/runtime/widgets.js*", Block: true},
-	}))
+	}}))
 	settle()
 	var loaded bool
 	evalJS(t, ctx, `!!(window.__gofastr.loadedModules || {}).widgets || typeof window.__gofastr.mountWidget === 'function'`, &loaded)

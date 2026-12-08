@@ -34,23 +34,23 @@ func TestRepeatClickOnInFlightLinkStaysSoft(t *testing.T) {
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		r.hold("/b")
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(r.srv.URL+"/"),
-			chromedp.WaitVisible(`#goB`, chromedp.ByID),
-			chromedp.Evaluate(`window.__stamp = 'alive'`, nil),
-			chromedp.Click(`#goB`, chromedp.ByID),
-			chromedp.Poll(`location.pathname === '/b'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
-			chromedp.Click(`#goB`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`goB`)),
+			chromedp.Evaluate[chromedp.Void](`window.__stamp = 'alive'`),
+			chromedp.Click(chromedp.ID(`goB`)),
+			chromedptest.PollInto(`location.pathname === '/b'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+			chromedp.Click(chromedp.ID(`goB`)),
 			chromedp.Sleep(400*time.Millisecond),
 		); err != nil {
 			t.Fatalf("chromedp: %v", err)
 		}
 		r.release("/b")
 		var stamp, main string
-		if err := chromedp.Run(ctx,
-			chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-			chromedp.Evaluate(`window.__stamp || 'gone'`, &stamp),
-			chromedp.Evaluate(`document.getElementById('main').textContent`, &main),
+		if err := chromedp.Do(ctx,
+			chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			chromedptest.EvalInto(`window.__stamp || 'gone'`, &stamp),
+			chromedptest.EvalInto(`document.getElementById('main').textContent`, &main),
 		); err != nil {
 			t.Fatalf("after release: %v", err)
 		}
@@ -72,16 +72,16 @@ func TestLinkToCurrentPageStaysSoft(t *testing.T) {
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var stamp, path string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(r.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
-			chromedp.Click(`#goA`, chromedp.ByID),
-			chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-			chromedp.Evaluate(`window.__stamp = 'alive'`, nil),
-			chromedp.Click(`#goA`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
+			chromedp.Click(chromedp.ID(`goA`)),
+			chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			chromedp.Evaluate[chromedp.Void](`window.__stamp = 'alive'`),
+			chromedp.Click(chromedp.ID(`goA`)),
 			chromedp.Sleep(600*time.Millisecond),
-			chromedp.Evaluate(`window.__stamp || 'gone'`, &stamp),
-			chromedp.Evaluate(`location.pathname`, &path),
+			chromedptest.EvalInto(`window.__stamp || 'gone'`, &stamp),
+			chromedptest.EvalInto(`location.pathname`, &path),
 		); err != nil {
 			t.Fatalf("chromedp: %v", err)
 		}
@@ -98,14 +98,14 @@ func TestPreventedLinkClickDoesNotNavigate(t *testing.T) {
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var path, main string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(r.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
-			chromedp.Evaluate(`document.getElementById('goA').addEventListener('click', (e) => e.preventDefault())`, nil),
-			chromedp.Click(`#goA`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
+			chromedp.Evaluate[chromedp.Void](`document.getElementById('goA').addEventListener('click', (e) => e.preventDefault())`),
+			chromedp.Click(chromedp.ID(`goA`)),
 			chromedp.Sleep(600*time.Millisecond),
-			chromedp.Evaluate(`location.pathname`, &path),
-			chromedp.Evaluate(`document.getElementById('main').textContent`, &main),
+			chromedptest.EvalInto(`location.pathname`, &path),
+			chromedptest.EvalInto(`document.getElementById('main').textContent`, &main),
 		); err != nil {
 			t.Fatalf("chromedp: %v", err)
 		}
@@ -127,13 +127,13 @@ func TestSignalLinkStillNavigates(t *testing.T) {
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var sig string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(r.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
-			chromedp.Evaluate(`document.getElementById('goA').setAttribute('data-cui-signal-set', 'menu:closed')`, nil),
-			chromedp.Click(`#goA`, chromedp.ByID),
-			chromedp.Poll(`location.pathname === '/a'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-			chromedp.Evaluate(`String(window.__gofastr.signal('menu'))`, &sig),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
+			chromedp.Evaluate[chromedp.Void](`document.getElementById('goA').setAttribute('data-cui-signal-set', 'menu:closed')`),
+			chromedp.Click(chromedp.ID(`goA`)),
+			chromedp.Poll[chromedp.Void](`location.pathname === '/a'`, chromedp.WithPollingTimeout(5*time.Second)),
+			chromedptest.EvalInto(`String(window.__gofastr.signal('menu'))`, &sig),
 		); err != nil {
 			t.Fatalf("a link carrying a signal mutation did not navigate: %v", err)
 		}
@@ -174,24 +174,24 @@ func TestBackAfterHashJumpRestoresScroll(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(60*time.Second))
 	var atSec, back, atNamed float64
 	var hash string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/doc"),
-		chromedp.WaitVisible(`#jump`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 700)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`jump`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 700)`),
 		chromedp.Sleep(250*time.Millisecond),
-		chromedp.Click(`#jump`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`jump`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.scrollY`, &atSec),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.Poll(`location.hash === ''`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.scrollY`, &atSec),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedptest.PollInto(`location.hash === ''`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.scrollY`, &back),
-		chromedp.Evaluate(`location.hash`, &hash),
+		chromedptest.EvalInto(`window.scrollY`, &back),
+		chromedptest.EvalInto(`location.hash`, &hash),
 		// The browser's own jump to a target the runtime cannot resolve
 		// by id stays where the browser put it.
-		chromedp.Click(`#jump-named`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`jump-named`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`window.scrollY`, &atNamed),
+		chromedptest.EvalInto(`window.scrollY`, &atNamed),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -245,16 +245,16 @@ func TestNavSeedPrototypeNamedKey(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var polluted bool
 	var page, global string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#toP`, chromedp.ByID),
-		chromedp.Click(`#toP`, chromedp.ByID),
-		chromedp.WaitVisible(`#landedp`, chromedp.ByID),
-		chromedp.Click(`#toG`, chromedp.ByID),
-		chromedp.WaitVisible(`#landedg`, chromedp.ByID),
-		chromedp.Evaluate(`'value' in Object.prototype.valueOf`, &polluted),
-		chromedp.Evaluate(`String(window.__gofastr.signal('valueOf'))`, &page),
-		chromedp.Evaluate(`String(window.__gofastr.signal('toString'))`, &global),
+		chromedp.WaitVisible(chromedp.ID(`toP`)),
+		chromedp.Click(chromedp.ID(`toP`)),
+		chromedp.WaitVisible(chromedp.ID(`landedp`)),
+		chromedp.Click(chromedp.ID(`toG`)),
+		chromedp.WaitVisible(chromedp.ID(`landedg`)),
+		chromedptest.EvalInto(`'value' in Object.prototype.valueOf`, &polluted),
+		chromedptest.EvalInto(`String(window.__gofastr.signal('valueOf'))`, &page),
+		chromedptest.EvalInto(`String(window.__gofastr.signal('toString'))`, &global),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -45,12 +46,12 @@ func TestBrokerWaitsForDeferredAdapters(t *testing.T) {
 	defer srv.Close()
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WSURLReadTimeout(90*time.Second))...)
 	defer cancelAlloc()
-	browser, cancelBrowser := chromedp.NewContext(alloc, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	browser, cancelBrowser := chromedp.NewContext(alloc)
 	defer cancelBrowser()
 	ctx, cancel := context.WithTimeout(browser, 30*time.Second)
 	defer cancel()
 	var mounted bool
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate(`!!document.querySelector('[data-fui-plugin="test"] iframe')`, &mounted)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL), chromedptest.EvalInto(`!!document.querySelector('[data-fui-plugin="test"] iframe')`, &mounted)); err != nil {
 		t.Fatal(err)
 	}
 	if !mounted {
@@ -84,18 +85,18 @@ func TestBrokerInjectedAfterDOMContentLoaded(t *testing.T) {
 	defer srv.Close()
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WSURLReadTimeout(90*time.Second))...)
 	defer cancelAlloc()
-	browser, cancelBrowser := chromedp.NewContext(alloc, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	browser, cancelBrowser := chromedp.NewContext(alloc)
 	defer cancelBrowser()
 	ctx, cancel := context.WithTimeout(browser, 15*time.Second)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// CDP navigation returns before load, which the held image prevents.
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, _, _, _, err := cdppage.Navigate(srv.URL).Do(ctx)
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, cdppage.Navigate, cdppage.NavigateParams{URL: srv.URL})
 			return err
 		}),
-		chromedp.Poll(`window.domReady === true && document.readyState === "interactive"`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`window.domReady === true && document.readyState === "interactive"`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const addListener = window.addEventListener;
 			window.addEventListener = function(type, ...args) {
 				if (type === "gofastr:navigate") window.brokerBooted = true;
@@ -104,8 +105,8 @@ func TestBrokerInjectedAfterDOMContentLoaded(t *testing.T) {
 			const script = document.createElement("script");
 			script.src = "/broker.js";
 			document.head.appendChild(script);
-		})()`, nil),
-		chromedp.Poll(`window.brokerBooted === true`, nil, chromedp.WithPollingTimeout(3*time.Second)),
+		})()`),
+		chromedp.Poll[chromedp.Void](`window.brokerBooted === true`, chromedp.WithPollingTimeout(3*time.Second)),
 	); err != nil {
 		t.Fatalf("late broker must install its navigation lifecycle: %v", err)
 	}

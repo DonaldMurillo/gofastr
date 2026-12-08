@@ -124,33 +124,33 @@ func envelopeSeedServer(t *testing.T) *httptest.Server {
 func TestEnvelopeReplayRestoresPageSignals(t *testing.T) {
 	srv := envelopeSeedServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	qty := func(dst *string) chromedp.Action {
-		return chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, dst)
+	qty := func(dst *string) chromedp.Action[chromedp.Void] {
+		return chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, dst)
 	}
 	var onA, back1, fwd, back2, cart string
 	var soft bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(500*time.Millisecond), // the envelope module's boot capture
-		chromedp.Evaluate(`window.__softMark = 1; __gofastr.setSignal('cart', 3); true`, nil),
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; __gofastr.setSignal('cart', 3); true`),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		qty(&onA),
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(200*time.Millisecond),
 		qty(&back1),
-		chromedp.Evaluate(`history.forward(); true`, nil),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`history.forward(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		chromedp.Sleep(200*time.Millisecond),
 		qty(&fwd),
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(200*time.Millisecond),
 		qty(&back2),
-		chromedp.Evaluate(`String(__gofastr.getSignal('cart'))`, &cart),
-		chromedp.Evaluate(`window.__softMark === 1`, &soft),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('cart'))`, &cart),
+		chromedptest.EvalInto(`window.__softMark === 1`, &soft),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -183,19 +183,19 @@ func TestEnvelopeSwapShowsStoredGlobal(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var onA, back string
 	var soft bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`window.__softMark = 1; __gofastr.setSignal('cart', 3); true`, nil),
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Text(`#a-cart`, &onA, chromedp.ByID),
-		chromedp.Evaluate(`__gofastr.setSignal('cart', 4); history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; __gofastr.setSignal('cart', 3); true`),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedptest.Into(&onA, chromedp.Text(chromedp.ID(`a-cart`))),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.setSignal('cart', 4); history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Text(`#home-cart`, &back, chromedp.ByID),
-		chromedp.Evaluate(`window.__softMark === 1`, &soft),
+		chromedptest.Into(&back, chromedp.Text(chromedp.ID(`home-cart`))),
+		chromedptest.EvalInto(`window.__softMark === 1`, &soft),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -225,20 +225,20 @@ func TestEnvelopeSeedsPrototypeNamedGlobals(t *testing.T) {
   own: Object.prototype.hasOwnProperty.call(__gofastr._signals, name),
   global: __gofastr._signals[name]?.global === true
 }))`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
-		chromedp.Evaluate(`window.__prototypeNavMark = true`, nil),
-		chromedp.Click(`#goPrototype`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-prototype`, chromedp.ByID),
-		chromedp.Poll(`Boolean(window.__gofastr?._navHooks?.envelope)`, nil),
-		chromedp.Evaluate(read, &seeded),
-		chromedp.Evaluate(`__gofastr.setSignal('newGlobal', 70); __gofastr.setSignal('toString', 110); __gofastr.setSignal('valueOf', 120); history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
-		chromedp.Evaluate(`history.forward(); true`, nil),
-		chromedp.WaitVisible(`#screen-prototype`, chromedp.ByID),
-		chromedp.Evaluate(read, &replayed),
-		chromedp.Evaluate(`window.__prototypeNavMark === true`, &soft),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedp.Evaluate[chromedp.Void](`window.__prototypeNavMark = true`),
+		chromedp.Click(chromedp.ID(`goPrototype`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-prototype`)),
+		chromedp.Poll[chromedp.Void](`Boolean(window.__gofastr?._navHooks?.envelope)`),
+		chromedptest.EvalInto(read, &seeded),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.setSignal('newGlobal', 70); __gofastr.setSignal('toString', 110); __gofastr.setSignal('valueOf', 120); history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedp.Evaluate[chromedp.Void](`history.forward(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-prototype`)),
+		chromedptest.EvalInto(read, &replayed),
+		chromedptest.EvalInto(`window.__prototypeNavMark === true`, &soft),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -273,25 +273,25 @@ func TestInvalidatedPageKeepsSeed(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var back, fwd string
 	var soft bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`window.__softMark = 1; true`, nil),
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		chromedp.Sleep(200*time.Millisecond),
 		// An RPC write on /a drops its entry, as rpc.js does.
-		chromedp.Evaluate(`__gofastr.invalidate('/a'); true`, nil),
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.invalidate('/a'); true`),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &back),
-		chromedp.Evaluate(`history.forward(); true`, nil),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &back),
+		chromedp.Evaluate[chromedp.Void](`history.forward(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &fwd),
-		chromedp.Evaluate(`window.__softMark === 1`, &soft),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &fwd),
+		chromedptest.EvalInto(`window.__softMark === 1`, &soft),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -314,6 +314,54 @@ func TestInvalidatedPageKeepsSeed(t *testing.T) {
 // outlet sits inside the slot, which loads the envelope module and lets a
 // plain partial apply.
 func TestEnvelopePlainPartialKeepsSeed(t *testing.T) {
+	srv := plainPartialSeedServer(t)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var onP, home1, replayP string
+	var soft bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`),
+		chromedp.Click(chromedp.ID(`goP`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-p`)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &onP),
+		// Leaving /p re-captures it; the boot entry replays home.
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &home1),
+		chromedp.Evaluate[chromedp.Void](`history.forward(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-p`)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &replayP),
+		// A page whose entry was invalidated still leaves softly.
+		chromedp.Evaluate[chromedp.Void](`__gofastr.invalidate('*'); true`),
+		chromedp.Click(chromedp.ID(`goHome`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`window.__softMark === 1`, &soft),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !soft {
+		t.Fatal("a navigation reloaded the document; the test needs soft swaps")
+	}
+	if onP != "4" || home1 != "1" {
+		t.Fatalf("quantity on /p = %s and back home = %s, want 4 and 1", onP, home1)
+	}
+	if replayP != "4" {
+		t.Errorf("Forward to the re-captured /p: quantity = %s, want its partial's 4", replayP)
+	}
+}
+
+// plainPartialSeedServer serves "/" and "/p", each with a page-scoped
+// quantity, answering navigations with plain (non-envelope) partials
+// whose outlet sits inside the slot.
+func plainPartialSeedServer(t *testing.T) *httptest.Server {
+	t.Helper()
 	coreJS, err := runtime.RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -365,46 +413,7 @@ func TestEnvelopePlainPartialKeepsSeed(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	var onP, home1, replayP string
-	var soft bool
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
-		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`window.__softMark = 1; true`, nil),
-		chromedp.Click(`#goP`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-p`, chromedp.ByID),
-		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &onP),
-		// Leaving /p re-captures it; the boot entry replays home.
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
-		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &home1),
-		chromedp.Evaluate(`history.forward(); true`, nil),
-		chromedp.WaitVisible(`#screen-p`, chromedp.ByID),
-		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &replayP),
-		// A page whose entry was invalidated still leaves softly.
-		chromedp.Evaluate(`__gofastr.invalidate('*'); true`, nil),
-		chromedp.Click(`#goHome`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
-		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`window.__softMark === 1`, &soft),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	if !soft {
-		t.Fatal("a navigation reloaded the document; the test needs soft swaps")
-	}
-	if onP != "4" || home1 != "1" {
-		t.Fatalf("quantity on /p = %s and back home = %s, want 4 and 1", onP, home1)
-	}
-	if replayP != "4" {
-		t.Errorf("Forward to the re-captured /p: quantity = %s, want its partial's 4", replayP)
-	}
+	return srv
 }
 
 // A whole document the envelope navigator swaps in applies its
@@ -419,44 +428,49 @@ func TestEnvelopeDocSwapAppliesPageSignals(t *testing.T) {
 		{"#goS", "#screen-s", "5"},
 		{"#goF", "#screen-f", "6"},
 	} {
-		t.Run(tc.screen, func(t *testing.T) {
-			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-			var qty, back, cart string
-			var soft bool
-			if err := chromedp.Run(ctx,
-				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
-				chromedp.Sleep(500*time.Millisecond),
-				chromedp.Evaluate(`window.__softMark = 1; __gofastr.setSignal('cart', 3); true`, nil),
-				chromedp.Click(tc.link, chromedp.ByQuery),
-				chromedp.WaitVisible(tc.screen, chromedp.ByQuery),
-				chromedp.Sleep(200*time.Millisecond),
-				chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &qty),
-				chromedp.Evaluate(`String(__gofastr.getSignal('cart'))`, &cart),
-				chromedp.Evaluate(`window.__softMark === 1`, &soft),
-				// The swapped document's cache entry replays its seed too.
-				chromedp.Evaluate(`history.back(); true`, nil),
-				chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
-				chromedp.Evaluate(`history.forward(); true`, nil),
-				chromedp.WaitVisible(tc.screen, chromedp.ByQuery),
-				chromedp.Sleep(200*time.Millisecond),
-				chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &back),
-			); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
-			if !soft {
-				t.Fatal("the navigation reloaded the document; the test needs a soft swap")
-			}
-			if qty != tc.want {
-				t.Errorf("quantity = %s after the swap, want the document's %s", qty, tc.want)
-			}
-			if cart != "3" {
-				t.Errorf("global cart = %s, want the user's 3", cart)
-			}
-			if back != tc.want {
-				t.Errorf("quantity = %s on the cached replay, want %s", back, tc.want)
-			}
-		})
+		t.Run(tc.screen, func(t *testing.T) { docSwapAppliesSeed(t, srv, tc.link, tc.screen, tc.want) })
+	}
+}
+
+// docSwapAppliesSeed follows link from the boot page to the swapped-in
+// document showing screen and checks its quantity is want, live and on
+// the cached replay, with the user's global cart kept.
+func docSwapAppliesSeed(t *testing.T, srv *httptest.Server, link, screen, want string) {
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var qty, back, cart string
+	var soft bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; __gofastr.setSignal('cart', 3); true`),
+		chromedp.Click(chromedp.CSS(link)),
+		chromedp.WaitVisible(chromedp.CSS(screen)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &qty),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('cart'))`, &cart),
+		chromedptest.EvalInto(`window.__softMark === 1`, &soft),
+		// The swapped document's cache entry replays its seed too.
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedp.Evaluate[chromedp.Void](`history.forward(); true`),
+		chromedp.WaitVisible(chromedp.CSS(screen)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &back),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !soft {
+		t.Fatal("the navigation reloaded the document; the test needs a soft swap")
+	}
+	if qty != want {
+		t.Errorf("quantity = %s after the swap, want the document's %s", qty, want)
+	}
+	if cart != "3" {
+		t.Errorf("global cart = %s, want the user's 3", cart)
+	}
+	if back != want {
+		t.Errorf("quantity = %s on the cached replay, want %s", back, want)
 	}
 }
 
@@ -469,23 +483,23 @@ func TestEnvelopeCrossChainEntryKeepsSeed(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var onC2, back string
 	var soft bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`window.__softMark = 1; true`, nil),
-		chromedp.Click(`#goC`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-c`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`),
+		chromedp.Click(chromedp.ID(`goC`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-c`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Click(`#goC2`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-c2`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goC2`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-c2`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &onC2),
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-c`, chromedp.ByID),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &onC2),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-c`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &back),
-		chromedp.Evaluate(`window.__softMark === 1`, &soft),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &back),
+		chromedptest.EvalInto(`window.__softMark === 1`, &soft),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

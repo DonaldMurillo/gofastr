@@ -42,12 +42,12 @@ func TestSetSignal_EscapesSpecialCharName(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var threw, text string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// A signal name with selector metacharacters MUST NOT throw.
-		chromedp.Evaluate(`(function(){try{window.__gofastr.setSignal('a"]b','hello');return '';}catch(e){return String(e);}})()`, &threw),
-		chromedp.Evaluate(`document.getElementById('t').textContent`, &text),
+		chromedptest.EvalInto(`(function(){try{window.__gofastr.setSignal('a"]b','hello');return '';}catch(e){return String(e);}})()`, &threw),
+		chromedptest.EvalInto(`document.getElementById('t').textContent`, &text),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

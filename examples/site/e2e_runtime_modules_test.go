@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/network"
-	cdruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -39,7 +39,7 @@ import (
 func collectRuntimeModuleURLs(ctx context.Context) (*sync.Map, func()) {
 	urls := &sync.Map{}
 	cancel := func() {}
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		switch e := ev.(type) {
 		case *network.EventRequestWillBeSent:
 			if strings.Contains(e.Request.URL, "/__gofastr/runtime/") {
@@ -68,8 +68,8 @@ func TestE2E_RuntimeSplit_NoMarkersNoFetch(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		// /philosophy is prose, a TOC and a table: no headless or menu
 		// hook. (The home page no longer qualifies: its customers mock is
 		// a ui.DataTable, whose data-hui-table hook needs the module.)
@@ -80,7 +80,7 @@ func TestE2E_RuntimeSplit_NoMarkersNoFetch(t *testing.T) {
 		// ready again so a module that idle pass inserted has been
 		// fetched. Anything fetched after this is overflow we don't want.
 		pageReady(),
-		chromedp.Evaluate(`window.__idleSeen = false; requestIdleCallback(() => { window.__idleSeen = true; })`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__idleSeen = false; requestIdleCallback(() => { window.__idleSeen = true; })`),
 		waitFor(`window.__idleSeen === true`),
 		pageReady(),
 	); err != nil {
@@ -115,8 +115,8 @@ func TestE2E_RuntimeSplit_FileuploadLoadsOnMarker(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/components/fileupload"),
 		pageReady(),
 		waitFor(`!!document.querySelector('script[src*="/runtime/headless.js"]') && !!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`),
@@ -150,8 +150,8 @@ func TestE2E_RuntimeSplit_DrawerLoadsOnMarker(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/components/drawer"),
 		pageReady(),
 		waitFor(`!!document.querySelector('script[src*="/__gofastr/runtime/"]')`),
@@ -185,8 +185,8 @@ func TestE2E_RuntimeSplit_ToastsLoadOnMarker(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/components/toast"),
 		pageReady(),
 		waitFor(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-feedback'])`),
@@ -217,15 +217,15 @@ func TestE2E_RuntimeSplit_ManifestIsContentAddressed(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var manifest, requestedURL string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/fileupload"),
 		pageReady(),
 		// Live pages carry the module manifest via /__gofastr/manifest.js
 		// (the window global); the inline block remains only in export mode.
-		chromedp.Evaluate(`JSON.stringify(window.__gofastr_runtime_modules || null) || document.getElementById('gofastr-runtime-modules')?.textContent || ''`, &manifest),
+		chromedptest.EvalInto(`JSON.stringify(window.__gofastr_runtime_modules || null) || document.getElementById('gofastr-runtime-modules')?.textContent || ''`, &manifest),
 		waitFor(`!!document.querySelector('script[src*="/runtime/headless.js"]')`),
 		// Pull the actual src= of any loaded headless script tag
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const s = document.querySelector('script[src*="/runtime/headless.js"]');
             return s ? s.getAttribute('src') : '';
         })()`, &requestedURL),
@@ -278,17 +278,17 @@ func TestE2E_RuntimeSplit_ClickBeforeCatalogStillOpens(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var opened bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/drawer"),
-		chromedp.WaitVisible(`button[data-cui-open="site-demo-drawer"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`button[data-cui-open="site-demo-drawer"]`)),
 		// Click during the catalog stall. Must be queued (awaited),
 		// not lost. After the stall + grace window, widget MUST be open.
-		chromedp.Evaluate(`document.querySelector('button[data-cui-open="site-demo-drawer"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-open="site-demo-drawer"]').click()`),
 		waitFor(`(() => {
             const w = document.querySelector('[data-cui-widget="site-demo-drawer"]');
             return !!w && !w.hasAttribute('hidden');
         })()`),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const w = document.querySelector('[data-cui-widget="site-demo-drawer"]');
             if (!w) return false;
             return !w.hasAttribute('hidden');
@@ -331,7 +331,7 @@ func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
 	// fetches headless-feedback.js, which 500s here, so the module
 	// never evaluates. Then manually trigger the toast push path and
 	// exercise the fallback the way the kernel's own dispatcher would.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// Not pageReady: it waits for every runtime module script to
 		// register, and headless-feedback.js 500s here by design.
@@ -339,7 +339,7 @@ func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
 		// Trigger an RPC manually that responds with X-Gofastr-Toast.
 		// We eval fetch + then poke the runtime's RPC header dispatcher
 		// to mimic what dispatchRPC does.
-		chromedp.Evaluate(`(async () => {
+		chromedp.Evaluate[chromedp.Void](`(async () => {
             const r = await fetch('/__site/toast/push', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -367,7 +367,7 @@ func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
                     } catch (_) {}
                 }
             });
-        })()`, nil),
+        })()`),
 		// The fallback should produce SOME visible toast-shaped node
 		// with the title text the server sent. POLL for it rather than
 		// sampling once after a fixed sleep: loadModule inserts module
@@ -389,7 +389,7 @@ func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
 		// stops at resolve nothing else pins it — GC then reports
 		// "Promise was collected" (-32000) and the diagnostic is
 		// lost instead of delivered.
-		chromedp.Evaluate(`window.__toastFallbackPoll = new Promise((resolve) => {
+		chromedptest.EvalInto(`window.__toastFallbackPoll = new Promise((resolve) => {
             const t0 = performance.now();
             const tick = () => {
                 const fallback = document.querySelector('[data-cui-toast-fallback]');
@@ -406,9 +406,7 @@ func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
                 setTimeout(tick, 100);
             };
             tick();
-		})`, &fallbackResult, func(p *cdruntime.EvaluateParams) *cdruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}),
+		})`, &fallbackResult, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -437,9 +435,9 @@ func TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache(t *testing.T) {
 	primeURL := prime.URL
 
 	ctxPrime := newE2EBrowserCtx(t)
-	if err := chromedp.Run(ctxPrime,
+	if err := chromedp.Do(ctxPrime,
 		chromedp.Navigate(primeURL+"/"),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-feedback'] === true`, nil, chromedp.WithPollingInterval(100*1e6)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-feedback'] === true`, chromedp.WithPollingInterval(100*1e6)),
 		// Let the network service commit the immutable entry before
 		// the port is handed back.
 		// deliberate: the HTTP cache commit has no page-observable signal.
@@ -496,15 +494,15 @@ func TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache(t *testing.T) {
 	urls, _ := collectRuntimeModuleURLs(ctx)
 
 	var fallbackResult string
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(broken.URL+"/"),
 		// Not pageReady: headless-feedback.js 500s here by design.
 		waitFor(`document.readyState === 'complete' && typeof window.__gofastr?.loadModule === 'function'`),
 		// Same header-dispatch mimic as the parent test: kick
 		// loadModule('headless-feedback') and let the .catch render
 		// the fallback when the 500 lands.
-		chromedp.Evaluate(`(async () => {
+		chromedp.Evaluate[chromedp.Void](`(async () => {
             const r = await fetch('/__site/toast/push', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -526,10 +524,10 @@ func TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache(t *testing.T) {
                     } catch (_) {}
                 }
             });
-        })()`, nil),
+        })()`),
 		// Same poll-and-diagnose shape as the parent test (promise
 		// pinned on window so CDP keeps a strong reference).
-		chromedp.Evaluate(`window.__toastFallbackPoll = new Promise((resolve) => {
+		chromedptest.EvalInto(`window.__toastFallbackPoll = new Promise((resolve) => {
             const t0 = performance.now();
             const tick = () => {
                 const fallback = document.querySelector('[data-cui-toast-fallback]');
@@ -546,9 +544,7 @@ func TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache(t *testing.T) {
                 setTimeout(tick, 100);
             };
             tick();
-        })`, &fallbackResult, func(p *cdruntime.EvaluateParams) *cdruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}),
+        })`, &fallbackResult, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -597,8 +593,8 @@ func TestE2E_RuntimeSplit_MutationObserverLoadsNewMarker(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		// Home page has no data-hui-* hooks, so the headless module
 		// is NOT pre-loaded, exactly the cold-cache case we want.
 		chromedp.Navigate(base+"/"),
@@ -607,11 +603,11 @@ func TestE2E_RuntimeSplit_MutationObserverLoadsNewMarker(t *testing.T) {
 		// shape an island swap or RPC innerHTML replacement would
 		// produce: new subtree appended under document.body containing
 		// the module's marker attribute.
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const wrap = document.createElement('div');
             wrap.innerHTML = window.__gofastr._html('<div data-hui-drop data-hui-drop-input="mut"><input type="file" id="mut"></div>');
             document.body.appendChild(wrap);
-        })()`, nil),
+        })()`),
 		waitFor(`!!document.querySelector('script[src*="/runtime/headless.js"]')`),
 		pageReady(),
 	); err != nil {
@@ -653,15 +649,15 @@ func TestE2E_RuntimeSplit_SPANavRescansLoadedModules(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var present, armedBeforeNav, dismissed bool
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/components/toast"),
 		pageReady(),
 		// The toast runtime module is demand-loaded by marker, and this
 		// page carries no stack of its own — load it the way the kernel
 		// would when a marker appears, then wait for its loaded flag.
-		chromedp.Evaluate(`window.__gofastr.loadModule('headless-feedback')`, nil),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-feedback'] === true`, nil, chromedp.WithPollingInterval(100*1e6), chromedp.WithPollingTimeout(8*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('headless-feedback')`),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-feedback'] === true`, chromedp.WithPollingInterval(100*1e6), chromedp.WithPollingTimeout(8*time.Second)),
 		// Inject a brand-new toast-stack with a TTL item, simulating
 		// the post-SPA-nav case where a freshly-swapped <main> brings
 		// a stack the module never saw at load time. The insertion
@@ -670,7 +666,7 @@ func TestE2E_RuntimeSplit_SPANavRescansLoadedModules(t *testing.T) {
 		// (observer callbacks run before this script's task ends) and
 		// restored in the next step: only the navigate rescan is left
 		// to arm the item.
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const G = window.__gofastr;
             window.__heldScanner = G._moduleScanners['headless-feedback'];
             delete G._moduleScanners['headless-feedback'];
@@ -680,18 +676,18 @@ func TestE2E_RuntimeSplit_SPANavRescansLoadedModules(t *testing.T) {
                 '<div class="fui-notification fui-notification--info">SPA nav rescan target</div>' +
                 '</div>');
             document.body.appendChild(stack);
-        })()`, nil),
-		chromedp.Evaluate(`window.__gofastr._moduleScanners['headless-feedback'] = window.__heldScanner`, nil),
+        })()`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-feedback'] = window.__heldScanner`),
 		// The item is in the DOM with no timer: only the rescan can arm
 		// it, so its removal below is the rescan's doing.
-		chromedp.Evaluate(`!!document.querySelector('[data-hui-toast-id="rescan-target"]')`, &present),
-		chromedp.Evaluate(`window.__gofastr._toastTimers.has('rescan-target')`, &armedBeforeNav),
+		chromedptest.EvalInto(`!!document.querySelector('[data-hui-toast-id="rescan-target"]')`, &present),
+		chromedptest.EvalInto(`window.__gofastr._toastTimers.has('rescan-target')`, &armedBeforeNav),
 		// The contract: core dispatches gofastr:navigate after the
 		// swap, and every loaded module's scanner re-runs against the
 		// fresh DOM.
-		chromedp.Evaluate(`window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path: '/x' } }))`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path: '/x' } }))`),
 		waitFor(`!document.querySelector('[data-hui-toast-id="rescan-target"]')`), // TTL is 300ms, dismiss anim ~200ms
-		chromedp.Evaluate(`!document.querySelector('[data-hui-toast-id="rescan-target"]')`, &dismissed),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-toast-id="rescan-target"]')`, &dismissed),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -721,21 +717,21 @@ func TestE2E_RuntimeSplit_HoverPrefetch(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		// /components/ index has no popover triggers, so popover
 		// won't be auto-loaded by the marker scanner. Inject a
 		// synthetic data-cui-prefetch element and dispatch a hover
 		// event to prove the prefetch path is wired.
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const btn = document.createElement('button');
             btn.setAttribute('data-cui-prefetch', 'popover');
             btn.textContent = 'prefetch test';
             document.body.appendChild(btn);
             btn.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        })()`, nil),
+        })()`),
 		waitFor(`!!document.querySelector('script[src*="/runtime/popover.js"]')`),
 		pageReady(),
 	); err != nil {

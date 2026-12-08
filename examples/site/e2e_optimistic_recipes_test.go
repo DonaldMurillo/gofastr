@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	cdplog "github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -25,16 +27,16 @@ import (
 // waitForBuilt is waitFor with an expression built when the action runs,
 // so it can compare against a value an earlier action in the same Run
 // read into a variable.
-func waitForBuilt(build func() string) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		return waitFor(build()).Do(ctx)
+func waitForBuilt(build func() string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(ctx, waitFor(build()))
 	})
 }
 
 // waitRejectSeen polls the console sink until Chrome has logged the
 // failed load of path (the demo's 4xx), failing after waitForTimeout.
-func waitRejectSeen(sink *consoleErrSink, path string) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
+func waitRejectSeen(sink *consoleErrSink, path string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		deadline := time.Now().Add(waitForTimeout)
 		for !sink.rejectSeen(path) {
 			if time.Now().After(deadline) {
@@ -77,28 +79,28 @@ func TestE2E_Optimistic_InlineEdit_SuccessAndRollback(t *testing.T) {
 
 	var okInitial, okAfterCommit string
 	var failAfterClick, failAfterRollback string
-	err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/components/optimisticinlineedit"),
 		pageReady(),
 		// Wait for the headless action module (the retired
 		// optimisticaction adapter's binder).
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`),
-		chromedp.Evaluate(okBtn+`.getAttribute('data-state')`, &okInitial),
+		chromedptest.EvalInto(okBtn+`.getAttribute('data-state')`, &okInitial),
 		// Click Save → flips to pending → committed (2xx).
-		chromedp.Evaluate(okBtn+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](okBtn+`.click()`),
 		waitFor(okBtn+`.getAttribute('data-state') === 'committed'`),
-		chromedp.Evaluate(okBtn+`.getAttribute('data-state')`, &okAfterCommit),
+		chromedptest.EvalInto(okBtn+`.getAttribute('data-state')`, &okAfterCommit),
 		// Click Save (reject) → flips to pending → error (4xx) → idle.
-		chromedp.Evaluate(failBtn+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](failBtn+`.click()`),
 		// Poll for exactly the transient `error` shake state the runtime
 		// holds ~600ms after the 4xx, so the wait cannot skip past it.
 		waitFor(failBtn+`.getAttribute('data-state') === 'error'`),
-		chromedp.Evaluate(failBtn+`.getAttribute('data-state')`, &failAfterClick),
+		chromedptest.EvalInto(failBtn+`.getAttribute('data-state')`, &failAfterClick),
 		// The error path waits ~600ms then reverts to idle.
 		waitFor(failBtn+`.getAttribute('data-state') === 'idle'`),
-		chromedp.Evaluate(failBtn+`.getAttribute('data-state')`, &failAfterRollback),
+		chromedptest.EvalInto(failBtn+`.getAttribute('data-state')`, &failAfterRollback),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -161,19 +163,19 @@ func TestE2E_Optimistic_Create_AppendsAndPersists(t *testing.T) {
 
 	var before, after, afterReload int
 	var lastBefore, lastAfter string
-	err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/components/optimisticcreate"),
 		pageReady(),
-		chromedp.Evaluate(listItemCount, &before),
-		chromedp.Evaluate(lastID, &lastBefore),
+		chromedptest.EvalInto(listItemCount, &before),
+		chromedptest.EvalInto(lastID, &lastBefore),
 		// Click Add. interactive.OnClick fires the POST and swaps the
 		// list region's innerHTML with the response on 2xx.
-		chromedp.Click(`button[data-cui-rpc="/__site/optimistic/create"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[data-cui-rpc="/__site/optimistic/create"]`)),
 		waitForBuilt(func() string { return fmt.Sprintf(`%s > %d`, listItemCount, before) }), // wait for RPC + swap
-		chromedp.Evaluate(listItemCount, &after),
-		chromedp.Evaluate(lastID, &lastAfter),
+		chromedptest.EvalInto(listItemCount, &after),
+		chromedptest.EvalInto(lastID, &lastAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -195,10 +197,10 @@ func TestE2E_Optimistic_Create_AppendsAndPersists(t *testing.T) {
 	}
 
 	// Reload, the persisted append should be visible on a fresh SSR.
-	err = chromedp.Run(ctx,
+	err = chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/optimisticcreate"),
 		pageReady(),
-		chromedp.Evaluate(listItemCount, &afterReload),
+		chromedptest.EvalInto(listItemCount, &afterReload),
 	)
 	if err != nil {
 		t.Fatalf("chromedp reload: %v", err)
@@ -235,22 +237,22 @@ func TestE2E_Optimistic_Delete_RemovesOnConfirm(t *testing.T) {
 	var before, after int
 	var n1Before, n1After bool
 	var dialogVisible bool
-	err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/components/optimisticdelete"),
 		pageReady(),
-		chromedp.Evaluate(listItemCount, &before),
-		chromedp.Evaluate(n1Present, &n1Before),
+		chromedptest.EvalInto(listItemCount, &before),
+		chromedptest.EvalInto(n1Present, &n1Before),
 		// Click the row's Delete trigger, opens the ConfirmAction modal.
-		chromedp.Evaluate(trigger+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](trigger+`.click()`),
 		waitFor(`!!document.querySelector('[data-cui-widget="opt-delete-n1"]')`),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="opt-delete-n1"]')`, &dialogVisible),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="opt-delete-n1"]')`, &dialogVisible),
 		// Confirm is the danger button inside the modal's actions row.
-		chromedp.Click(`[data-cui-widget="opt-delete-n1"] .fui-confirm-action__actions button.fui-button--danger`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="opt-delete-n1"] .fui-confirm-action__actions button.fui-button--danger`)),
 		waitFor(`!`+n1Present), // wait for RPC + swap
-		chromedp.Evaluate(listItemCount, &after),
-		chromedp.Evaluate(n1Present, &n1After),
+		chromedptest.EvalInto(listItemCount, &after),
+		chromedptest.EvalInto(n1Present, &n1After),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -293,22 +295,22 @@ func TestE2E_Optimistic_Slow_PendingThenCommit(t *testing.T) {
 	var pendingState, pendingBusy string
 	var pendingDisabled bool
 	var committedState string
-	err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/components/optimisticslow"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`),
 		// Click Save (slow). The endpoint sleeps 500ms before 2xx; poll
 		// for the intermediate pending state inside that window.
-		chromedp.Evaluate(slowBtn+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](slowBtn+`.click()`),
 		waitFor(slowBtn+`.getAttribute('data-state') === 'pending'`), // sample during pending
-		chromedp.Evaluate(slowBtn+`.getAttribute('data-state')`, &pendingState),
-		chromedp.Evaluate(slowBtn+`.getAttribute('aria-busy')`, &pendingBusy),
-		chromedp.Evaluate(slowBtn+`.disabled`, &pendingDisabled),
+		chromedptest.EvalInto(slowBtn+`.getAttribute('data-state')`, &pendingState),
+		chromedptest.EvalInto(slowBtn+`.getAttribute('aria-busy')`, &pendingBusy),
+		chromedptest.EvalInto(slowBtn+`.disabled`, &pendingDisabled),
 		// Wait out the endpoint (500ms) + settlement.
 		waitFor(slowBtn+`.getAttribute('data-state') === 'committed'`),
-		chromedp.Evaluate(slowBtn+`.getAttribute('data-state')`, &committedState),
+		chromedptest.EvalInto(slowBtn+`.getAttribute('data-state')`, &committedState),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -358,20 +360,20 @@ func TestE2E_Optimistic_Fail_RollsBack(t *testing.T) {
 	const failBtn = `document.querySelector('[data-hui-action-endpoint="/__site/optimistic/fail"]')`
 
 	var afterClick, afterRollback string
-	err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/components/optimisticslow"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`),
-		chromedp.Evaluate(failBtn+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](failBtn+`.click()`),
 		// Poll for exactly the transient `error` shake state so the wait
 		// cannot skip past it into the rollback.
 		waitFor(failBtn+`.getAttribute('data-state') === 'error'`),
-		chromedp.Evaluate(failBtn+`.getAttribute('data-state')`, &afterClick),
+		chromedptest.EvalInto(failBtn+`.getAttribute('data-state')`, &afterClick),
 		// The error path waits ~600ms then reverts to idle.
 		waitFor(failBtn+`.getAttribute('data-state') === 'idle'`),
-		chromedp.Evaluate(failBtn+`.getAttribute('data-state')`, &afterRollback),
+		chromedptest.EvalInto(failBtn+`.getAttribute('data-state')`, &afterRollback),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -423,27 +425,27 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 	var beforeCount, afterCount int
 	var n1Before, n1After bool
 	var dialogVisible bool
-	err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/components/optimisticdelete"),
 		pageReady(),
-		chromedp.Evaluate(listHTML, &beforeHTML),
-		chromedp.Evaluate(listItemCount, &beforeCount),
-		chromedp.Evaluate(n1Present, &n1Before),
+		chromedptest.EvalInto(listHTML, &beforeHTML),
+		chromedptest.EvalInto(listItemCount, &beforeCount),
+		chromedptest.EvalInto(n1Present, &n1Before),
 		// Open the dedicated "will fail" ConfirmAction modal.
-		chromedp.Evaluate(trigger+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](trigger+`.click()`),
 		waitFor(`!!document.querySelector('[data-cui-widget="opt-delete-fail-n1"]')`),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="opt-delete-fail-n1"]')`, &dialogVisible),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="opt-delete-fail-n1"]')`, &dialogVisible),
 		// Confirm is the danger button inside the modal's actions row.
-		chromedp.Click(`[data-cui-widget="opt-delete-fail-n1"] .fui-confirm-action__actions button.fui-button--danger`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="opt-delete-fail-n1"] .fui-confirm-action__actions button.fui-button--danger`)),
 		// Wait for the 422 to land, then give the response handler time
 		// to (wrongly) write the region.
 		waitRejectSeen(sink, "/__site/optimistic/delete/fail"),
 		chromedp.Sleep(200*time.Millisecond), // negative window: the failed delete must not rewrite the list region
-		chromedp.Evaluate(listHTML, &afterHTML),
-		chromedp.Evaluate(listItemCount, &afterCount),
-		chromedp.Evaluate(n1Present, &n1After),
+		chromedptest.EvalInto(listHTML, &afterHTML),
+		chromedptest.EvalInto(listItemCount, &afterCount),
+		chromedptest.EvalInto(n1Present, &n1After),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

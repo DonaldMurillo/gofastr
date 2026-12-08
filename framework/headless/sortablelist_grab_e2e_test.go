@@ -33,8 +33,8 @@ func TestE2E_SortableCrossColumnArrowsFlipInRTL(t *testing.T) {
 		t.Fatal("module never loaded")
 	}
 	where := `document.querySelector('[data-hui-sort-key="t1"]').closest('[data-hui-sortable]').id`
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`[data-hui-sort-key="t1"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="t1"]`)),
 		chromedp.KeyEvent(" "),
 		chromedp.KeyEvent(kb.ArrowLeft),
 	); err != nil {
@@ -43,7 +43,7 @@ func TestE2E_SortableCrossColumnArrowsFlipInRTL(t *testing.T) {
 	if got := evalString(t, ctx, where); got != "done" {
 		t.Fatalf("ArrowLeft in RTL left the card in %q, want the visually-left column \"done\"", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(t, ctx, where); got != "todo" {
@@ -64,8 +64,8 @@ func TestE2E_SortableGrabEndsWhenFocusLeaves(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("headless-sortablelist")) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`[data-hui-sort-key="a"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="a"]`)),
 		chromedp.KeyEvent(" "),
 		chromedp.KeyEvent(kb.ArrowDown),
 		chromedp.KeyEvent(kb.ArrowDown),
@@ -76,7 +76,7 @@ func TestE2E_SortableGrabEndsWhenFocusLeaves(t *testing.T) {
 	if got := evalString(t, ctx, sortKeysOf("sl")); got != "b,c,a*" {
 		t.Fatalf("two moves of a grabbed row read %q, want b,c,a* (still grabbed)", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#elsewhere`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`elsewhere`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, sortKeysOf("sl")+` === 'a,b,c'`) {
@@ -116,10 +116,10 @@ func TestE2E_SortableLateFailureDoesNotRevertALaterSave(t *testing.T) {
 		t.Fatal("module never loaded")
 	}
 	// Move a down (b,a,c), drop; then move c up (b,c,a), drop.
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`[data-hui-sort-key="a"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="a"]`)),
 		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(" "),
-		chromedp.Focus(`[data-hui-sort-key="c"]`, chromedp.ByQuery),
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="c"]`)),
 		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowUp), chromedp.KeyEvent(" "),
 	); err != nil {
 		t.Fatal(err)
@@ -164,10 +164,10 @@ func TestE2E_SortableSupersededFailureLeavesTheNewerMoveShown(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("headless-sortablelist")) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`[data-hui-sort-key="a"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="a"]`)),
 		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(" "),
-		chromedp.Focus(`[data-hui-sort-key="c"]`, chromedp.ByQuery),
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="c"]`)),
 		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowUp), chromedp.KeyEvent(" "),
 	); err != nil {
 		t.Fatal(err)

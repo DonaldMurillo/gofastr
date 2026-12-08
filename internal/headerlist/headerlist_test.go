@@ -2,6 +2,7 @@ package headerlist
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +34,48 @@ func TestCombinedJoinsEveryFieldLine(t *testing.T) {
 				t.Errorf("Combined(%q) = %q, want %q", tc.lines, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestETagsAndMatch(t *testing.T) {
+	collect := func(list string) []string {
+		var got []string
+		for tag := range ETags(list) {
+			got = append(got, tag)
+		}
+		return got
+	}
+	cases := []struct {
+		list string
+		want []string
+	}{
+		{``, nil},
+		{` "a" , W/"b",,* `, []string{`"a"`, `W/"b"`, `*`}},
+		{`"a", bad, "c"`, []string{`"a"`}},
+		{`"a,b", "c"`, []string{`"a,b"`, `"c"`}},
+		{`"unterminated`, nil},
+	}
+	for _, c := range cases {
+		if got := collect(c.list); strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("ETags(%q) = %q, want %q", c.list, got, c.want)
+		}
+	}
+	matches := []struct {
+		list, etag string
+		weak, want bool
+	}{
+		{`"a"`, `W/"a"`, true, true},
+		{`W/"a"`, `"a"`, true, true},
+		{`W/"a"`, `W/"a"`, false, false},
+		{`"a"`, `"a"`, false, true},
+		{`"b", "a"`, `"a"`, false, true},
+		{`*`, `"a"`, false, true},
+		{`"a"`, ``, true, false},
+		{``, `"a"`, true, false},
+	}
+	for _, m := range matches {
+		if got := ETagListMatch(m.list, m.etag, m.weak); got != m.want {
+			t.Errorf("ETagListMatch(%q, %q, weak=%v) = %v, want %v", m.list, m.etag, m.weak, got, m.want)
+		}
 	}
 }

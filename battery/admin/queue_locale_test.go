@@ -38,8 +38,8 @@ func assertQueueCountsUseLocale(t *testing.T, stats queue.JobStats, paths []stri
 		t.Run(path, func(t *testing.T) {
 			var count string
 			var image []byte
-			if err := chromedp.Run(ctx, chromedp.Navigate(server.URL+path),
-				chromedp.Text(selector, &count, chromedp.ByQuery), chromedp.FullScreenshot(&image, 90)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+path),
+				chromedptest.Into(&count, chromedp.Text(chromedp.CSS(selector))), chromedptest.Into(&image, chromedp.FullScreenshot(90))); err != nil {
 				t.Fatal(err)
 			}
 			if path := os.Getenv("GOFASTR_TEST_SCREENSHOT"); path != "" {

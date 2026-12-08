@@ -48,11 +48,11 @@ func assertMobilePreviewForm(t *testing.T, ctx context.Context, address string) 
 		PageWidth     int
 		ViewportWidth int
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile),
 		chromedp.Navigate(address),
 		chromedp.WaitVisible("input[name=code]"),
-		chromedp.Evaluate(`(() => { const field = document.querySelector('input[name=code]');
+		chromedptest.EvalInto(`(() => { const field = document.querySelector('input[name=code]');
     return {FontSize:parseFloat(getComputedStyle(field).fontSize),
        InputHeight:field.getBoundingClientRect().height, PageWidth:document.documentElement.scrollWidth,
        ViewportWidth:document.documentElement.clientWidth}; })()`, &got)); err != nil {
@@ -64,7 +64,7 @@ func assertMobilePreviewForm(t *testing.T, ctx context.Context, address string) 
 	}
 	if file := os.Getenv("GOFASTR_PREVIEW_TEST_SCREENSHOT"); file != "" {
 		var png []byte
-		if err := chromedp.Run(ctx, chromedp.CaptureScreenshot(&png)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.Into(&png, chromedp.CaptureScreenshot())); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(file, png, 0600); err != nil {
@@ -117,7 +117,7 @@ func assertPreviewAppSignIn(t *testing.T, ctx context.Context, edgeURL string) {
 func assertBrowserPreviewForm(t *testing.T, ctx context.Context, address, field, value string, wantStatus int, wantBody string) {
 	t.Helper()
 	selector := "input[name=" + field + "]"
-	if err := chromedp.Run(ctx, chromedp.Navigate(address), chromedp.WaitVisible(selector), chromedp.SetValue(selector, value)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(address), chromedp.WaitVisible(selector), chromedp.SetValue(selector, value)); err != nil {
 		t.Fatalf("load %s form: %v", field, err)
 	}
 	response, err := chromedp.RunResponse(ctx, chromedp.Click("form button"))
@@ -125,7 +125,7 @@ func assertBrowserPreviewForm(t *testing.T, ctx context.Context, address, field,
 		t.Fatalf("submit %s form, response available=%t: %v", field, response != nil, err)
 	}
 	var body string
-	if err := chromedp.Run(ctx, chromedp.Text("body", &body)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Into(&body, chromedp.Text("body"))); err != nil {
 		t.Fatal(err)
 	}
 	status := int(response.Status)

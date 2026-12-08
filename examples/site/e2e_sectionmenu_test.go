@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
@@ -20,7 +21,7 @@ import (
 // its demand-loaded stylesheet has applied, the page is scroll-locked,
 // and the entry animations on the sheet and its backdrop have finished:
 // the settled open state the tests measure.
-func sheetOpen(name string) chromedp.Action {
+func sheetOpen(name string) chromedp.Action[chromedp.Void] {
 	return waitFor(`(()=>{const w=document.querySelector('[data-cui-widget="` + name + `"]');
 		if(!w||!w.isConnected||w.hidden)return false;
 		const l=document.querySelector('link[data-cui-style="` + name + `"]');
@@ -31,13 +32,13 @@ func sheetOpen(name string) chromedp.Action {
 
 // sheetClosed waits until the named modal widget has been dismissed:
 // its dialog gone from the top layer and the scroll lock released.
-func sheetClosed(name string) chromedp.Action {
+func sheetClosed(name string) chromedp.Action[chromedp.Void] {
 	return waitFor(`!document.querySelector('[data-cui-widget="` + name + `"]:modal')&&getComputedStyle(document.documentElement).overflow!=='hidden'`)
 }
 
 // scrolledTo waits until a programmatic scroll to y (clamped to the
 // page's scroll range) has landed, smooth scrolling included.
-func scrolledTo(y string) chromedp.Action {
+func scrolledTo(y string) chromedp.Action[chromedp.Void] {
 	return waitFor(`Math.abs(scrollY-Math.min(` + y + `,document.documentElement.scrollHeight-innerHeight))<1`)
 }
 
@@ -45,11 +46,11 @@ func scrolledTo(y string) chromedp.Action {
 // value across six consecutive polls (~150ms), for a synthesized touch
 // gesture whose distance is unknown in advance: a browser that cannot
 // synthesize touch scrolls moves nothing at all.
-func scrollSettled(js string) chromedp.Action {
-	return chromedp.Tasks{
-		chromedp.Evaluate(`delete window.__scrollSettle`, nil),
-		waitFor(`(()=>{const v=` + js + `,s=window.__scrollSettle||(window.__scrollSettle={v:NaN,n:0});if(s.v===v){s.n++}else{s.v=v;s.n=1}return s.n>=6})()`),
-	}
+func scrollSettled(js string) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Evaluate[chromedp.Void](`delete window.__scrollSettle`),
+		waitFor(`(()=>{const v=`+js+`,s=window.__scrollSettle||(window.__scrollSettle={v:NaN,n:0});if(s.v===v){s.n++}else{s.v=v;s.n=1}return s.n>=6})()`),
+	)
 }
 
 // phoneSheetSettled is true once the phone sheet popover has no running
@@ -66,16 +67,16 @@ func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
 	ctx := siteBrowserCtx(t) // 1280×800 → ≥900px → rail mode
 
 	var triggerDisplay, railDisplay, activeDot string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/docs/entity-declarations"),
-		chromedp.WaitReady(`[data-cui-comp="cui-section-menu"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.cui-sheet-pill')).display`, &triggerDisplay),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.cui-section-menu__rail')).display`, &railDisplay),
+		chromedp.WaitReady(chromedp.CSS(`[data-cui-comp="cui-section-menu"]`)),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.cui-sheet-pill')).display`, &triggerDisplay),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.cui-section-menu__rail')).display`, &railDisplay),
 		// The docs rail is static chrome in the docs layer: the runtime's
 		// active-link sweep marks the current doc (aria-current), not the
 		// server, so wait for the mark on the current page's link.
-		chromedp.WaitReady(`.cui-section-menu__rail a.cui-section-menu__link[href="/docs/entity-declarations"][aria-current="page"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`(()=>{const s=getComputedStyle(document.querySelector('.cui-section-menu__rail .cui-section-menu__link[aria-current="page"]'),'::before');return s.width+' '+s.backgroundColor})()`, &activeDot),
+		chromedp.WaitReady(chromedp.CSS(`.cui-section-menu__rail a.cui-section-menu__link[href="/docs/entity-declarations"][aria-current="page"]`)),
+		chromedptest.EvalInto(`(()=>{const s=getComputedStyle(document.querySelector('.cui-section-menu__rail .cui-section-menu__link[aria-current="page"]'),'::before');return s.width+' '+s.backgroundColor})()`, &activeDot),
 	); err != nil {
 		t.Fatalf("desktop rail: %v", err)
 	}
@@ -104,26 +105,26 @@ func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {
 	var overflowClosed, overflowOpen, overflowAfterBackdrop string
 	var backdropPresent bool
 
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(375, 812, 1, true),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 812, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/components/dropdown"),
-		chromedp.WaitReady(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
 		pageReady(),
-		chromedp.Evaluate(`window.innerWidth`, &viewportW),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).overflow`, &overflowClosed),
-		chromedp.Evaluate(`document.querySelector('.cui-sheet-pill').getBoundingClientRect().top`, &triggerTopBefore),
+		chromedptest.EvalInto(`window.innerWidth`, &viewportW),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowClosed),
+		chromedptest.EvalInto(`document.querySelector('.cui-sheet-pill').getBoundingClientRect().top`, &triggerTopBefore),
 		// Open the drawer.
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
 		sheetOpen(drawer), // lazy widget chrome + open
-		chromedp.Evaluate(`document.querySelector('.cui-sheet-pill').getBoundingClientRect().top`, &triggerTopAfter),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).overflow`, &overflowOpen),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="`+drawer+`"]:modal')`, &backdropPresent),
+		chromedptest.EvalInto(`document.querySelector('.cui-sheet-pill').getBoundingClientRect().top`, &triggerTopAfter),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowOpen),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="`+drawer+`"]:modal')`, &backdropPresent),
 		// Close on OUTSIDE click: tap the dim strip above the bottom sheet
 		// (at most 75vh tall). Clicking the sheet itself would (correctly)
 		// NOT dismiss.
 		chromedp.MouseClickXY(187, 60),
 		sheetClosed(drawer),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).overflow`, &overflowAfterBackdrop),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowAfterBackdrop),
 	); err != nil {
 		t.Fatalf("mobile drawer: %v", err)
 	}
@@ -165,25 +166,25 @@ func TestE2E_SectionMenu_CloseButtonAndScrollPreserved(t *testing.T) {
 	var overflowAfterClose string
 	// Use JS .click() (not chromedp.Click, which auto-scrolls the target into
 	// view) so we measure the widget's own scroll behaviour, not the harness's.
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(375, 812, 1, true),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 812, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/components/dropdown"),
-		chromedp.WaitReady(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
 		pageReady(),
 		// Scroll the page down so an open/close scroll jump would be visible.
-		chromedp.Evaluate(`window.scrollTo(0, 600)`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 600)`),
 		scrolledTo("600"),
-		chromedp.Evaluate(`window.scrollY`, &scrollBefore),
-		chromedp.Evaluate(`document.querySelector('.cui-sheet-pill').click()`, nil),
+		chromedptest.EvalInto(`window.scrollY`, &scrollBefore),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.cui-sheet-pill').click()`),
 		sheetOpen(drawer),
-		chromedp.Evaluate(`window.scrollY`, &scrollAfterOpen),
+		chromedptest.EvalInto(`window.scrollY`, &scrollAfterOpen),
 		// The × close button must be visible inside the drawer.
-		chromedp.Evaluate(`(()=>{const b=document.querySelector('[data-cui-widget="`+drawer+`"] .cui-sheet-head__close');return !!b && b.getBoundingClientRect().width>0})()`, &closeVisible),
+		chromedptest.EvalInto(`(()=>{const b=document.querySelector('[data-cui-widget="`+drawer+`"] .cui-sheet-head__close');return !!b && b.getBoundingClientRect().width>0})()`, &closeVisible),
 		// Close via the × button (data-cui-action="close").
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="`+drawer+`"] .cui-sheet-head__close').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-widget="`+drawer+`"] .cui-sheet-head__close').click()`),
 		sheetClosed(drawer),
-		chromedp.Evaluate(`window.scrollY`, &scrollAfterClose),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).overflow`, &overflowAfterClose),
+		chromedptest.EvalInto(`window.scrollY`, &scrollAfterClose),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowAfterClose),
 	); err != nil {
 		t.Fatalf("close button: %v", err)
 	}
@@ -212,21 +213,21 @@ func TestE2E_SectionMenu_DrawerClosesOnNav(t *testing.T) {
 	const drawer = "components-section-menu"
 
 	var pathBefore, pathAfter, overflowAfter string
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(375, 812, 1, true),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 812, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/components/dropdown"),
-		chromedp.WaitReady(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
 		pageReady(),
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
 		sheetOpen(drawer),
-		chromedp.Evaluate(`location.pathname`, &pathBefore),
+		chromedptest.EvalInto(`location.pathname`, &pathBefore),
 		// Tap the "Overview" lead link inside the open drawer.
-		chromedp.Click(`[data-cui-widget="`+drawer+`"] .cui-section-menu__lead`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="`+drawer+`"] .cui-section-menu__lead`)),
 		// The SPA navigation lands and the drawer auto-closes.
 		waitFor(`location.pathname!=='/components/dropdown'&&getComputedStyle(document.documentElement).overflow!=='hidden'`),
 		pageReady(),
-		chromedp.Evaluate(`location.pathname`, &pathAfter),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).overflow`, &overflowAfter),
+		chromedptest.EvalInto(`location.pathname`, &pathAfter),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowAfter),
 	); err != nil {
 		t.Fatalf("drawer nav: %v", err)
 	}
@@ -252,20 +253,20 @@ func TestE2E_PaletteKeepsDocsRailVisible(t *testing.T) {
 
 	var railTop, railBottom, innerH float64
 	var railDisplay string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/docs/auth"),
-		chromedp.WaitReady(`[data-cui-comp="cui-section-menu"] .cui-section-menu__rail`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`[data-cui-comp="cui-section-menu"] .cui-section-menu__rail`)),
 		pageReady(),
 		// Scroll well past the fold so the rail is sticky-pinned.
-		chromedp.Evaluate(`window.scrollTo(0, 1500)`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1500)`),
 		scrolledTo("1500"),
 		// Open the palette (⌘K trigger in the header).
-		chromedp.Click(`[data-cui-scope="docsite-header"] .cmd`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`[data-cui-scope="docsite-header"] .cmd`)),
 		sheetOpen("site-command-palette"),
-		chromedp.Evaluate(`window.innerHeight`, &innerH),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.cui-section-menu__rail')).display`, &railDisplay),
-		chromedp.Evaluate(`document.querySelector('.cui-section-menu__rail').getBoundingClientRect().top`, &railTop),
-		chromedp.Evaluate(`document.querySelector('.cui-section-menu__rail').getBoundingClientRect().bottom`, &railBottom),
+		chromedptest.EvalInto(`window.innerHeight`, &innerH),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.cui-section-menu__rail')).display`, &railDisplay),
+		chromedptest.EvalInto(`document.querySelector('.cui-section-menu__rail').getBoundingClientRect().top`, &railTop),
+		chromedptest.EvalInto(`document.querySelector('.cui-section-menu__rail').getBoundingClientRect().bottom`, &railBottom),
 	); err != nil {
 		t.Fatalf("palette + rail: %v", err)
 	}
@@ -291,20 +292,20 @@ func TestE2E_SectionMenu_PillAndSheetFilter(t *testing.T) {
 	sheet := `[data-cui-widget="` + drawer + `"]`
 
 	var pill, openGroup, shown string
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(390, 844, 1, true),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 390, Height: 844, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/components/tabs"),
-		chromedp.WaitReady(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
 		pageReady(),
 		waitFor(`(()=>{const b=document.querySelector('.cui-sheet-pill');return b.querySelector('.cui-sheet-pill__label').textContent+'|'+b.querySelector('.cui-sheet-pill__detail').textContent})()==='Tabs|Navigation'`),
-		chromedp.Evaluate(`(()=>{const b=document.querySelector('.cui-sheet-pill');return b.querySelector('.cui-sheet-pill__label').textContent+'|'+b.querySelector('.cui-sheet-pill__detail').textContent})()`, &pill),
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedptest.EvalInto(`(()=>{const b=document.querySelector('.cui-sheet-pill');return b.querySelector('.cui-sheet-pill__label').textContent+'|'+b.querySelector('.cui-sheet-pill__detail').textContent})()`, &pill),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
 		sheetOpen(drawer),
 		waitFor(`[...document.querySelectorAll('`+sheet+` details[open] .cui-section-menu__group-label')].map(e=>e.textContent).join('|')==='Navigation'`),
-		chromedp.Evaluate(`[...document.querySelectorAll('`+sheet+` details[open] .cui-section-menu__group-label')].map(e=>e.textContent).join('|')`, &openGroup),
-		chromedp.SendKeys(sheet+` .cui-section-menu__filter-input`, "datefield", chromedp.ByQuery),
+		chromedptest.EvalInto(`[...document.querySelectorAll('`+sheet+` details[open] .cui-section-menu__group-label')].map(e=>e.textContent).join('|')`, &openGroup),
+		chromedp.SendKeys(chromedp.CSS(sheet+` .cui-section-menu__filter-input`), "datefield"),
 		waitFor(`[...document.querySelectorAll('`+sheet+` .cui-section-menu__link')].filter(a=>a.getClientRects().length).map(a=>a.textContent).join('|')==='DateField'`),
-		chromedp.Evaluate(`[...document.querySelectorAll('`+sheet+` .cui-section-menu__link')].filter(a=>a.getClientRects().length).map(a=>a.textContent).join('|')`, &shown),
+		chromedptest.EvalInto(`[...document.querySelectorAll('`+sheet+` .cui-section-menu__link')].filter(a=>a.getClientRects().length).map(a=>a.textContent).join('|')`, &shown),
 	); err != nil {
 		t.Fatalf("pill + sheet filter: %v", err)
 	}
@@ -335,45 +336,41 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 	var overflow, scrolled, control float64
 	var handle []float64
 	var lockAfterDrag, rootTouch, handleTouch string
-	touch := func(typ input.TouchType, y float64) chromedp.Action {
+	touch := func(typ input.DispatchTouchEventType, y float64) chromedp.Action[chromedp.Void] {
 		pts := []*input.TouchPoint{}
-		if typ != input.TouchEnd {
+		if typ != input.DispatchTouchEventTypeTouchEnd {
 			pts = append(pts, &input.TouchPoint{X: handle[0], Y: y})
 		}
-		return input.DispatchTouchEvent(typ, pts)
+		return chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: typ, TouchPoints: pts})
 	}
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(390, 844, 1, true),
-		emulation.SetTouchEmulationEnabled(true),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 390, Height: 844, DeviceScaleFactor: 1, Mobile: true}),
+		chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}),
 		chromedp.Navigate(base+"/docs"),
-		chromedp.WaitReady(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
 		pageReady(),
 		// Control: the same swipe on the page itself. A browser build that
 		// cannot synthesize a touch scroll (CI's Linux Chrome moved neither
 		// the page nor the sheet) leaves this at 0.
-		input.SynthesizeScrollGesture(195, 500).
-			WithYDistance(-200).
-			WithGestureSourceType(input.GestureTouch),
+		chromedptest.Send(input.SynthesizeScrollGesture, input.SynthesizeScrollGestureParams{X: 195, Y: 500, YDistance: -200, GestureSourceType: input.GestureSourceTypeTouch, PreventFling: new(false)}),
 		// The page may legitimately not move (a browser that cannot
 		// synthesize touch scrolls), so wait for scrollY to settle.
 		scrollSettled(`scrollY`),
-		chromedp.Evaluate(`(()=>{const y=scrollY;scrollTo(0,0);return y})()`, &control),
-		chromedp.Evaluate(`document.querySelector('.cui-sheet-pill').click()`, nil),
+		chromedptest.EvalInto(`(()=>{const y=scrollY;scrollTo(0,0);return y})()`, &control),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.cui-sheet-pill').click()`),
 		sheetOpen("docs-section-menu"),
-		chromedp.Evaluate(`(()=>{const s=`+sheet+`;return s.scrollHeight-s.clientHeight})()`, &overflow),
-		chromedp.Evaluate(`getComputedStyle(`+sheet+`).touchAction`, &rootTouch),
-		chromedp.Evaluate(`getComputedStyle(`+sheet+`.querySelector('.cui-widget-drag-handle')).touchAction`, &handleTouch),
-		input.SynthesizeScrollGesture(195, 500).
-			WithYDistance(-200).
-			WithGestureSourceType(input.GestureTouch),
-		chromedp.ActionFunc(func(ctx context.Context) error {
+		chromedptest.EvalInto(`(()=>{const s=`+sheet+`;return s.scrollHeight-s.clientHeight})()`, &overflow),
+		chromedptest.EvalInto(`getComputedStyle(`+sheet+`).touchAction`, &rootTouch),
+		chromedptest.EvalInto(`getComputedStyle(`+sheet+`.querySelector('.cui-widget-drag-handle')).touchAction`, &handleTouch),
+		chromedptest.Send(input.SynthesizeScrollGesture, input.SynthesizeScrollGestureParams{X: 195, Y: 500, YDistance: -200, GestureSourceType: input.GestureSourceTypeTouch, PreventFling: new(false)}),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			if control < 100 {
-				return scrollSettled(sheet + `.scrollTop`).Do(ctx)
+				return chromedp.Do(ctx, scrollSettled(sheet+`.scrollTop`))
 			}
-			return waitFor(sheet + `.scrollTop>=100`).Do(ctx)
+			return chromedp.Do(ctx, waitFor(sheet+`.scrollTop>=100`))
 		}),
-		chromedp.Evaluate(sheet+`.scrollTop`, &scrolled),
-		chromedp.Evaluate(`(()=>{const s=`+sheet+`;s.scrollTop=0;const r=s.querySelector('.cui-widget-drag-handle').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`, &handle),
+		chromedptest.EvalInto(sheet+`.scrollTop`, &scrolled),
+		chromedptest.EvalInto(`(()=>{const s=`+sheet+`;s.scrollTop=0;const r=s.querySelector('.cui-widget-drag-handle').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`, &handle),
 	); err != nil {
 		t.Fatalf("sheet touch scroll: %v", err)
 	}
@@ -394,13 +391,13 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 	}
 
 	y := handle[1]
-	steps := []chromedp.Action{touch(input.TouchStart, y)}
+	steps := []chromedp.Action[chromedp.Void]{touch(input.DispatchTouchEventTypeTouchStart, y)}
 	for i := 1; i <= 6; i++ {
-		steps = append(steps, touch(input.TouchMove, y+float64(i)*25), chromedp.Sleep(16*time.Millisecond)) // deliberate: paces the synthesized drag at one move per frame
+		steps = append(steps, touch(input.DispatchTouchEventTypeTouchMove, y+float64(i)*25), chromedp.Sleep(16*time.Millisecond)) // deliberate: paces the synthesized drag at one move per frame
 	}
-	steps = append(steps, touch(input.TouchEnd, 0), waitFor(`getComputedStyle(document.documentElement).overflow!=='hidden'`),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).overflow`, &lockAfterDrag))
-	if err := chromedp.Run(ctx, steps...); err != nil {
+	steps = append(steps, touch(input.DispatchTouchEventTypeTouchEnd, 0), waitFor(`getComputedStyle(document.documentElement).overflow!=='hidden'`),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &lockAfterDrag))
+	if err := chromedp.Do(ctx, steps...); err != nil {
 		t.Fatalf("handle drag: %v", err)
 	}
 	if lockAfterDrag == "hidden" {
@@ -423,23 +420,23 @@ func TestE2E_HubTOC_PhonePill(t *testing.T) {
 	var aside, pill, opened, entries string
 	var closed bool
 	var jumped float64
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(390, 844, 1, true),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 390, Height: 844, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/framework"),
-		chromedp.WaitReady(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
 		pageReady(),
-		chromedp.Evaluate(`(()=>{const a=document.querySelector('.fui-content-row__aside');return Math.round(a.getBoundingClientRect().height)+'|'+getComputedStyle(a).borderTopWidth})()`, &aside),
-		chromedp.Evaluate(`document.getElementById('migrations').scrollIntoView()`, nil),
+		chromedptest.EvalInto(`(()=>{const a=document.querySelector('.fui-content-row__aside');return Math.round(a.getBoundingClientRect().height)+'|'+getComputedStyle(a).borderTopWidth})()`, &aside),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('migrations').scrollIntoView()`),
 		waitFor(label+`==='Migrations'`),
-		chromedp.Evaluate(label, &pill),
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedptest.EvalInto(label, &pill),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
 		waitFor(open+`+'|'+document.querySelector('.cui-sheet-head__title').textContent==='true|On this page'&&`+phoneSheetSettled),
-		chromedp.Evaluate(open+`+'|'+document.querySelector('.cui-sheet-head__title').textContent`, &opened),
-		chromedp.Evaluate(`[...document.querySelectorAll('.cui-phone-sheet__sheet .fui-toc__link')].map(a=>a.textContent).slice(0,2).join('|')`, &entries),
-		chromedp.Click(`.cui-phone-sheet__sheet a[href="#auth"]`, chromedp.ByQuery),
+		chromedptest.EvalInto(open+`+'|'+document.querySelector('.cui-sheet-head__title').textContent`, &opened),
+		chromedptest.EvalInto(`[...document.querySelectorAll('.cui-phone-sheet__sheet .fui-toc__link')].map(a=>a.textContent).slice(0,2).join('|')`, &entries),
+		chromedp.Click(chromedp.CSS(`.cui-phone-sheet__sheet a[href="#auth"]`)),
 		waitFor(`!(`+open+`)&&Math.abs(document.getElementById('auth').getBoundingClientRect().top)<=200`),
-		chromedp.Evaluate(`!(`+open+`)`, &closed),
-		chromedp.Evaluate(`Math.abs(document.getElementById('auth').getBoundingClientRect().top)`, &jumped),
+		chromedptest.EvalInto(`!(`+open+`)`, &closed),
+		chromedptest.EvalInto(`Math.abs(document.getElementById('auth').getBoundingClientRect().top)`, &jumped),
 	); err != nil {
 		t.Fatalf("hub toc pill: %v", err)
 	}
@@ -475,32 +472,32 @@ func TestE2E_DocsIndex_OnThisPageBar(t *testing.T) {
 	const open = `document.querySelector('.cui-phone-sheet__sheet').matches(':popover-open')`
 
 	var layout, pinned, opened, landed string
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(390, 844, 1, true),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 390, Height: 844, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/docs/"),
-		chromedp.WaitReady(`.cui-sheet-pill--bar`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill--bar`)),
 		pageReady(),
-		chromedp.Evaluate(`(()=>{
+		chromedptest.EvalInto(`(()=>{
 			const floating=[...document.querySelectorAll('.cui-sheet-pill')].filter(p=>getComputedStyle(p).position==='fixed');
 			const rail=document.querySelector('[data-cui-comp="ui-anchored-rail"]').getClientRects().length;
 			return 'floating='+floating.length+' docs pill='+!!floating[0]?.closest('[data-cui-comp="cui-section-menu"]')+' rail boxes='+rail;
 		})()`, &layout),
-		chromedp.Evaluate(`document.getElementById('serving').scrollIntoView()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('serving').scrollIntoView()`),
 		waitFor(`(()=>{const b=`+bar+`, h=document.querySelector('header').getBoundingClientRect();
 			const top=b.getBoundingClientRect().top;
 			return (Math.round(top)===parseFloat(getComputedStyle(b).top) && top<=h.bottom)+'|'+b.textContent.replace(/\s+/g,' ').trim()})()==='true|On this page: Auth, HTTP & batteries'`),
-		chromedp.Evaluate(`(()=>{const b=`+bar+`, h=document.querySelector('header').getBoundingClientRect();
+		chromedptest.EvalInto(`(()=>{const b=`+bar+`, h=document.querySelector('header').getBoundingClientRect();
 			const top=b.getBoundingClientRect().top;
 			return (Math.round(top)===parseFloat(getComputedStyle(b).top) && top<=h.bottom)+'|'+b.textContent.replace(/\s+/g,' ').trim()})()`, &pinned),
-		chromedp.Evaluate(bar+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](bar+`.click()`),
 		waitFor(`(`+open+`+'|'+document.querySelector('.cui-phone-sheet .cui-sheet-head__title').textContent+'|'+
 			Math.round(document.querySelector('.cui-phone-sheet__sheet').getBoundingClientRect().top - `+bar+`.getBoundingClientRect().bottom))==='true|On this page|0'&&`+phoneSheetSettled),
-		chromedp.Evaluate(open+`+'|'+document.querySelector('.cui-phone-sheet .cui-sheet-head__title').textContent+'|'+
+		chromedptest.EvalInto(open+`+'|'+document.querySelector('.cui-phone-sheet .cui-sheet-head__title').textContent+'|'+
 			Math.round(document.querySelector('.cui-phone-sheet__sheet').getBoundingClientRect().top - `+bar+`.getBoundingClientRect().bottom)`, &opened),
-		chromedp.Click(`.cui-phone-sheet__sheet a[href="#data"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.cui-phone-sheet__sheet a[href="#data"]`)),
 		waitFor(`(()=>{const b=`+bar+`.getBoundingClientRect(), s=document.getElementById('data').getBoundingClientRect();
 			return `+open+`+'|'+(s.top>=b.bottom)+'|'+`+bar+`.querySelector('.cui-sheet-pill__label').textContent})()==='false|true|Data & entities'`),
-		chromedp.Evaluate(`(()=>{const b=`+bar+`.getBoundingClientRect(), s=document.getElementById('data').getBoundingClientRect();
+		chromedptest.EvalInto(`(()=>{const b=`+bar+`.getBoundingClientRect(), s=document.getElementById('data').getBoundingClientRect();
 			return `+open+`+'|'+(s.top>=b.bottom)+'|'+`+bar+`.querySelector('.cui-sheet-pill__label').textContent})()`, &landed),
 	); err != nil {
 		t.Fatalf("docs index bar: %v", err)

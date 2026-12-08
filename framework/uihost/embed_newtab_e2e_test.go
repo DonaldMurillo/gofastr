@@ -96,20 +96,20 @@ func TestEmbedNewTabLinkReportsNoError(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var x, y float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(customer.URL+"/"),
-		chromedp.Poll(`(() => {
+		chromedp.Poll[chromedp.Void](`(() => {
 			const f = document.querySelector('#reports iframe');
 			return !!f && f.getAttribute('style').indexOf('height: 150px') < 0;
-		})()`, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		})()`, chromedp.WithPollingTimeout(15*time.Second)),
 		// The heading is the frame's first block: below its top margin
 		// and inside its first word, a point lands on the link.
-		chromedp.Evaluate(`document.querySelector('#reports iframe').getBoundingClientRect().left + 60`, &x),
-		chromedp.Evaluate(`document.querySelector('#reports iframe').getBoundingClientRect().top + 45`, &y),
+		chromedptest.EvalInto(`document.querySelector('#reports iframe').getBoundingClientRect().left + 60`, &x),
+		chromedptest.EvalInto(`document.querySelector('#reports iframe').getBoundingClientRect().top + 45`, &y),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.MouseClickXY(x, y)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(x, y)); err != nil {
 		t.Fatalf("clicking the link: %v", err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -118,14 +118,14 @@ func TestEmbedNewTabLinkReportsNoError(t *testing.T) {
 	}
 	if atomic.LoadInt32(&openedHits) == 0 {
 		var dbg []string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__embedEvents`, &dbg))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.__embedEvents`, &dbg))
 		t.Fatalf("the new-tab link never opened its page (click at %.0f,%.0f; events %v)", x, y, dbg)
 	}
 	// The error post, when it comes, follows the open in the same task;
 	// a short wait covers its delivery to the parent.
 	var events []string
-	if err := chromedp.Run(ctx, chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`window.__embedEvents`, &events)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`window.__embedEvents`, &events)); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range events {

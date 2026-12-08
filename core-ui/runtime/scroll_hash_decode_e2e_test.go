@@ -63,14 +63,14 @@ func hashDecodeSite(t *testing.T, regions string) *httptest.Server {
 func runHashNav(t *testing.T, srv *httptest.Server, link, target string) (y, want float64) {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Click(link, chromedp.ByQuery),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Click(chromedp.CSS(link)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.Evaluate(`scrollY`, &y),
-		chromedp.Evaluate(fmt.Sprintf(`document.getElementById(%q).getBoundingClientRect().top + scrollY`, target), &want),
+		chromedptest.EvalInto(`scrollY`, &y),
+		chromedptest.EvalInto(fmt.Sprintf(`document.getElementById(%q).getBoundingClientRect().top + scrollY`, target), &want),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -101,17 +101,15 @@ func TestEncodedHashScrollsToTarget(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var y float64
 			var errs []string
-			if err := chromedp.Run(ctx,
+			chromedptest.MustDof(t, ctx, "chromedp",
 				chromedp.Navigate(srv.URL+"/a"),
-				chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-				chromedp.Click(`#to-bad`, chromedp.ByID),
-				chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+				chromedp.Click(chromedp.ID(`to-bad`)),
+				chromedp.WaitVisible(chromedp.ID(`screen-b`)),
 				chromedp.Sleep(800*time.Millisecond),
-				chromedp.Evaluate(`scrollY`, &y),
-				chromedp.Evaluate(`window.__errs`, &errs),
-			); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
+				chromedptest.EvalInto(`scrollY`, &y),
+				chromedptest.EvalInto(`window.__errs`, &errs),
+			)
 			if y != 0 || len(errs) != 0 {
 				t.Errorf("#to-bad: scrollY = %v, errors %q, want 0 and none", y, errs)
 			}

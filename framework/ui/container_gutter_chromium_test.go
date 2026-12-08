@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A page-level container (Pad: Page or End) keeps the page gutter at
@@ -61,26 +62,32 @@ func TestPageContainerUsesPageGutter(t *testing.T) {
 			out.measure = m.getBoundingClientRect().width;
 			return out;
 		})()`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
-			t.Fatalf("probe: %v", err)
+		chromedptest.MustDof(t, ctx, "probe", chromedptest.EvalInto(probe, &got))
+		checkPageGutters(t, vw, got)
+	}
+}
+
+// checkPageGutters checks, at viewport width vw, that page containers
+// pad by the page gutter, except a Start one and one inside an app
+// frame, and that one inside a frame caps at the page measure.
+func checkPageGutters(t *testing.T, vw int, got map[string]float64) {
+	t.Helper()
+	for _, id := range []string{"default", "narrow", "wide", "page", "end"} {
+		if got[id] != got["gutter"] {
+			t.Errorf("%dpx: %s page container pads %vpx inline; the page gutter is %vpx", vw, id, got[id], got["gutter"])
 		}
-		for _, id := range []string{"default", "narrow", "wide", "page", "end"} {
-			if got[id] != got["gutter"] {
-				t.Errorf("%dpx: %s page container pads %vpx inline; the page gutter is %vpx", vw, id, got[id], got["gutter"])
-			}
+	}
+	if got["start"] != 0 {
+		t.Errorf("%dpx: a Start page container pads %vpx inline; want 0", vw, got["start"])
+	}
+	for _, id := range []string{"framed", "framedpage"} {
+		if got[id] != 0 {
+			t.Errorf("%dpx: %s page container inside an app frame pads %vpx inline on top of the frame's padding; want 0", vw, id, got[id])
 		}
-		if got["start"] != 0 {
-			t.Errorf("%dpx: a Start page container pads %vpx inline; want 0", vw, got["start"])
-		}
-		for _, id := range []string{"framed", "framedpage"} {
-			if got[id] != 0 {
-				t.Errorf("%dpx: %s page container inside an app frame pads %vpx inline on top of the frame's padding; want 0", vw, id, got[id])
-			}
-		}
-		// With no gutter of its own, the page measure is the content box:
-		// the cap must not keep the two gutters it no longer pads.
-		if got["framedpageMax"] != got["measure"] {
-			t.Errorf("%dpx: a page-width container inside an app frame caps at %vpx; want the page measure %vpx", vw, got["framedpageMax"], got["measure"])
-		}
+	}
+	// With no gutter of its own, the page measure is the content box:
+	// the cap must not keep the two gutters it no longer pads.
+	if got["framedpageMax"] != got["measure"] {
+		t.Errorf("%dpx: a page-width container inside an app frame caps at %vpx; want the page measure %vpx", vw, got["framedpageMax"], got["measure"])
 	}
 }

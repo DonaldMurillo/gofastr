@@ -21,7 +21,7 @@ func TestE2E_RatingArrowsFollowReadingOrder(t *testing.T) {
 	}
 	press := func(sel string, key string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Focus(sel, chromedp.ByQuery), chromedp.KeyEvent(key)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(sel)), chromedp.KeyEvent(key)); err != nil {
 			t.Fatal(err)
 		}
 	}

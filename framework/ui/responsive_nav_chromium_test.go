@@ -46,16 +46,16 @@ func TestResponsiveSheetLoadsAfterSoftNav(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var result string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`window.__softNavMarker = 1`, nil),
-		chromedp.Click(`#go`, chromedp.ByQuery),
-		chromedp.WaitReady(`.fui-responsive`, chromedp.ByQuery),
-		chromedp.Poll(`(() => { const m = document.querySelector('.fui-responsive__mobile');
-			return m && getComputedStyle(m).display === 'none'; })()`, nil, chromedp.WithPollingTimeout(3e9)),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedp.Evaluate[chromedp.Void](`window.__softNavMarker = 1`),
+		chromedp.Click(chromedp.CSS(`#go`)),
+		chromedp.WaitReady(chromedp.CSS(`.fui-responsive`)),
+		chromedp.Poll[chromedp.Void](`(() => { const m = document.querySelector('.fui-responsive__mobile');
+			return m && getComputedStyle(m).display === 'none'; })()`, chromedp.WithPollingTimeout(3e9)),
+		chromedptest.EvalInto(`(() => {
 			if (window.__softNavMarker !== 1) return 'the navigation was a full reload';
 			const d = document.querySelector('.fui-responsive__desktop');
 			if (getComputedStyle(d).display === 'none') return 'desktop variant hidden at 1280';

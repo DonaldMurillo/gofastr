@@ -65,12 +65,12 @@ func TestPlaceholderPaintsWhileSourceIsPending(t *testing.T) {
 
 	var shot []byte
 	var pixel string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(320, 320),
 		chromedp.Navigate(srv.URL),
 		chromedp.Sleep(2500*time.Millisecond),
 		// Read the colour actually composited at the middle of the image box.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const lqip = document.querySelector('.fui-image__lqip');
 			const real = document.querySelector('.fui-image__img');
 			if (!lqip) return "NO-LQIP";
@@ -90,7 +90,7 @@ func TestPlaceholderPaintsWhileSourceIsPending(t *testing.T) {
 			return "LQIP:" + Math.round(lr.width) + "x" + Math.round(lr.height) +
 			       " REAL:" + Math.round(rr.width) + "x" + Math.round(rr.height);
 		})()`, &pixel),
-		chromedp.CaptureScreenshot(&shot),
+		chromedptest.Into(&shot, chromedp.CaptureScreenshot()),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

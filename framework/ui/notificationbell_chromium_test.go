@@ -14,6 +14,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestBellBadgeCoversAtMostAQuarterOfTheGlyph(t *testing.T) {
@@ -38,7 +39,7 @@ func TestBellBadgeCoversAtMostAQuarterOfTheGlyph(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
@@ -66,30 +67,38 @@ func TestBellBadgeCoversAtMostAQuarterOfTheGlyph(t *testing.T) {
 	for _, scheme := range []string{"light", "dark"} {
 		for _, vp := range [][2]int{{1280, 800}, {390, 844}} {
 			var rows []map[string]any
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL),
 				chromedp.EmulateViewport(int64(vp[0]), int64(vp[1])),
-				chromedp.Evaluate(
-					`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`, nil),
-				chromedp.Evaluate(measure, &rows),
+				chromedp.Evaluate[chromedp.Void](
+					`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`),
+				chromedptest.EvalInto(measure, &rows),
 			); err != nil {
 				t.Fatalf("%s %dx%d: %v", scheme, vp[0], vp[1], err)
 			}
-			if len(rows) != 2 {
-				t.Fatalf("%s %dx%d: measured %d bells, want 2", scheme, vp[0], vp[1], len(rows))
-			}
-			for i, row := range rows {
-				if row["svgArea"].(float64) <= 0 {
-					t.Errorf("%s %dx%d bell %d: the svg has no box — the glyph is hidden", scheme, vp[0], vp[1], i)
-				}
-				if s := row["share"].(float64); s > 0.25 {
-					t.Errorf("%s %dx%d bell %d: the badge covers %.0f%% of the glyph (want ≤ 25%%)",
-						scheme, vp[0], vp[1], i, s*100)
-				}
-				if !row["inBtn"].(bool) {
-					t.Errorf("%s %dx%d bell %d: the badge extends past the button", scheme, vp[0], vp[1], i)
-				}
-			}
+			checkBellBadges(t, scheme, vp, rows)
+		}
+	}
+}
+
+// checkBellBadges checks the two bells measured in scheme at viewport
+// vp: each glyph is drawn, its badge covers at most a quarter of it and
+// stays inside the button.
+func checkBellBadges(t *testing.T, scheme string, vp [2]int, rows []map[string]any) {
+	t.Helper()
+	if len(rows) != 2 {
+		t.Fatalf("%s %dx%d: measured %d bells, want 2", scheme, vp[0], vp[1], len(rows))
+	}
+	for i, row := range rows {
+		if row["svgArea"].(float64) <= 0 {
+			t.Errorf("%s %dx%d bell %d: the svg has no box — the glyph is hidden", scheme, vp[0], vp[1], i)
+		}
+		if s := row["share"].(float64); s > 0.25 {
+			t.Errorf("%s %dx%d bell %d: the badge covers %.0f%% of the glyph (want ≤ 25%%)",
+				scheme, vp[0], vp[1], i, s*100)
+		}
+		if !row["inBtn"].(bool) {
+			t.Errorf("%s %dx%d bell %d: the badge extends past the button", scheme, vp[0], vp[1], i)
 		}
 	}
 }
@@ -122,7 +131,7 @@ func TestBellOpenUnderPointerKeepsGlyphContrast(t *testing.T) {
 			append(chromedp.DefaultExecAllocatorOptions[:],
 				chromedp.WSURLReadTimeout(90*time.Second),
 				chromedp.NoSandbox)...)
-		ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+		ctx, cancel := chromedp.NewContext(allocCtx)
 		ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 
 		const measure = `(() => {
@@ -137,15 +146,15 @@ func TestBellOpenUnderPointerKeepsGlyphContrast(t *testing.T) {
 })()`
 		for _, scheme := range []string{"light", "dark"} {
 			var row map[string]any
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL),
 				chromedp.EmulateViewport(1280, 800),
-				chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`, nil),
-				chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-notification-bell"]').classList.add('is-popover-trigger-active')`, nil),
-				chromedp.ActionFunc(func(ctx context.Context) error {
-					return input.DispatchMouseEvent(input.MouseMoved, 46, 46).Do(ctx)
+				chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`),
+				chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-comp="ui-notification-bell"]').classList.add('is-popover-trigger-active')`),
+				chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+					return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: 46, Y: 46}))
 				}),
-				chromedp.Evaluate(measure, &row),
+				chromedptest.EvalInto(measure, &row),
 			); err != nil {
 				t.Fatalf("%s %s: %v", order, scheme, err)
 			}

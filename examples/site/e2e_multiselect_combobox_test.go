@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -18,8 +19,8 @@ import (
 // =============================================================================
 
 // waitModule polls until the named demand-loaded runtime module is up.
-func waitModule(expr string) chromedp.Action {
-	return chromedp.Poll(expr, nil, chromedp.WithPollingInterval(50*1e6))
+func waitModule(expr string) chromedp.Action[chromedp.Void] {
+	return chromedp.Poll[chromedp.Void](expr, chromedp.WithPollingInterval(50*1e6))
 }
 
 // --- Multiselect ----------------------------------------------------------
@@ -29,20 +30,20 @@ func TestE2E_MultiselectChipShowsLabel(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var bootChip, cppChip string
 	var chipCount int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/multiselect"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-multiselect'])`),
 		waitFor(`(document.querySelector('[data-hui-multiselect-chip-text]')?.textContent || '') !== ''`),
 		// Go ships Selected:true, the boot scan must render its chip
 		// with the visible Label.
-		chromedp.Evaluate(`document.querySelector('[data-hui-multiselect-chip-text]')?.textContent || ''`, &bootChip),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-multiselect-chip-text]')?.textContent || ''`, &bootChip),
 		// Open the disclosure and pick C++ (Value "cpp").
-		chromedp.Click(`[data-hui-multiselect] summary`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.getElementById('demo-multiselect-opt-1').click()`, nil),
+		chromedp.Click(chromedp.CSS(`[data-hui-multiselect] summary`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('demo-multiselect-opt-1').click()`),
 		waitFor(`document.querySelectorAll('[data-hui-multiselect-chip]').length === 2`),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-multiselect-chip]').length`, &chipCount),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('[data-hui-multiselect-chip-text]')).map(s => s.textContent).join('|')`, &cppChip),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-multiselect-chip]').length`, &chipCount),
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-hui-multiselect-chip-text]')).map(s => s.textContent).join('|')`, &cppChip),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -63,16 +64,16 @@ func TestE2E_MultiselectChipRemove(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var chipCount int
 	var checked bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/multiselect"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-multiselect'])`),
 		waitFor(`!!document.querySelector('[data-hui-multiselect-remove="demo-multiselect-opt-0"]')`),
 		// Remove the pre-selected Go chip via its × button.
-		chromedp.Click(`[data-hui-multiselect-remove="demo-multiselect-opt-0"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`[data-hui-multiselect-remove="demo-multiselect-opt-0"]`)),
 		waitFor(`document.querySelectorAll('[data-hui-multiselect-chip]').length === 0 && !document.getElementById('demo-multiselect-opt-0').checked`),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-multiselect-chip]').length`, &chipCount),
-		chromedp.Evaluate(`document.getElementById('demo-multiselect-opt-0').checked`, &checked),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-multiselect-chip]').length`, &chipCount),
+		chromedptest.EvalInto(`document.getElementById('demo-multiselect-opt-0').checked`, &checked),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -93,25 +94,25 @@ func TestE2E_ComboboxFilterAndSelect(t *testing.T) {
 	var ssrExpanded, pickedValue, expandedAfterPick string
 	var visibleOpts int
 	var listboxHidden, ssrHidden bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/combobox"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-combobox'])`),
 		// SSR state: static listboxes ship CLOSED (an SSR-open listbox
 		// overlays the controls after it in a host form). Focus/typing
 		// opens it.
-		chromedp.Evaluate(`document.getElementById('demo-combobox').getAttribute('aria-expanded')`, &ssrExpanded),
-		chromedp.Evaluate(`document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`, &ssrHidden),
+		chromedptest.EvalInto(`document.getElementById('demo-combobox').getAttribute('aria-expanded')`, &ssrExpanded),
+		chromedptest.EvalInto(`document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`, &ssrHidden),
 		// Focus opens the listbox; typing filters down to Accordion.
-		chromedp.SendKeys(`#demo-combobox`, "acc", chromedp.ByID),
+		chromedp.SendKeys(chromedp.ID(`demo-combobox`), "acc"),
 		waitFor(`Array.from(document.querySelectorAll('#demo-combobox-listbox [role="option"]')).filter(o => !o.hidden).length === 1`),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('#demo-combobox-listbox [role="option"]')).filter(o => !o.hidden).length`, &visibleOpts),
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('#demo-combobox-listbox [role="option"]')).filter(o => !o.hidden).length`, &visibleOpts),
 		// Pick the surviving option.
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('#demo-combobox-listbox [role="option"]')).find(o => !o.hidden).click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`Array.from(document.querySelectorAll('#demo-combobox-listbox [role="option"]')).find(o => !o.hidden).click()`),
 		waitFor(`document.getElementById('demo-combobox').value === 'accordion' && document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`),
-		chromedp.Evaluate(`document.getElementById('demo-combobox').value`, &pickedValue),
-		chromedp.Evaluate(`document.getElementById('demo-combobox').getAttribute('aria-expanded')`, &expandedAfterPick),
-		chromedp.Evaluate(`document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`, &listboxHidden),
+		chromedptest.EvalInto(`document.getElementById('demo-combobox').value`, &pickedValue),
+		chromedptest.EvalInto(`document.getElementById('demo-combobox').getAttribute('aria-expanded')`, &expandedAfterPick),
+		chromedptest.EvalInto(`document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`, &listboxHidden),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -135,19 +136,19 @@ func TestE2E_ComboboxEscapeDismisses(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var expanded, openedExpanded string
 	var hidden bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/combobox"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-combobox'])`),
 		// Click opens the closed-by-default listbox; Escape dismisses
 		// it again.
-		chromedp.Click(`#demo-combobox`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`demo-combobox`)),
 		waitFor(`document.getElementById('demo-combobox').getAttribute('aria-expanded') === 'true'`),
-		chromedp.Evaluate(`document.getElementById('demo-combobox').getAttribute('aria-expanded')`, &openedExpanded),
-		chromedp.SendKeys(`#demo-combobox`, kb.Escape, chromedp.ByID),
+		chromedptest.EvalInto(`document.getElementById('demo-combobox').getAttribute('aria-expanded')`, &openedExpanded),
+		chromedp.SendKeys(chromedp.ID(`demo-combobox`), kb.Escape),
 		waitFor(`document.getElementById('demo-combobox').getAttribute('aria-expanded') === 'false' && document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`),
-		chromedp.Evaluate(`document.getElementById('demo-combobox').getAttribute('aria-expanded')`, &expanded),
-		chromedp.Evaluate(`document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`, &hidden),
+		chromedptest.EvalInto(`document.getElementById('demo-combobox').getAttribute('aria-expanded')`, &expanded),
+		chromedptest.EvalInto(`document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`, &hidden),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

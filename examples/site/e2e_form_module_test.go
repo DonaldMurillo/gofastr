@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -52,10 +53,10 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/passwordinput"),
 		pageReady(),
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var shell = document.querySelector('[data-hui-affix]');
 			if (!shell) return {type:'',label:'',btnText:''};
 			var input = shell.querySelector('[data-hui-affix-input]');
@@ -93,22 +94,22 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 	// and flips aria-pressed. It is a toggle button (the APG pattern):
 	// the accessible name and the visible word stay as rendered.
 	var afterLabel, afterText, afterPressed string
-	err = chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	err = chromedp.Do(ctx,
+		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-hui-reveal]');
 			if (btn) btn.click();
 			var input = document.querySelector('[data-hui-affix-input]');
 			return input ? input.type : '';
 		})()`, &result.Type),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-hui-reveal]');
 			return btn ? btn.getAttribute('aria-label') : '';
 		})()`, &afterLabel),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-hui-reveal]');
 			return btn ? btn.textContent : '';
 		})()`, &afterText),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-hui-reveal]');
 			return btn ? btn.getAttribute('aria-pressed') : '';
 		})()`, &afterPressed),
@@ -142,11 +143,11 @@ func TestE2E_SearchInput_ClearButton(t *testing.T) {
 
 	var value string
 	var clearHidden bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/searchinput"),
 		pageReady(),
 		// Type into the search input.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			var input = document.querySelector('[data-cui-comp="ui-search-input"] input');
 			if (!input) return '';
 			input.value = 'hello';
@@ -154,7 +155,7 @@ func TestE2E_SearchInput_ClearButton(t *testing.T) {
 			return input.value;
 		})()`, &value),
 		// Check clear button is visible.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-cui-comp="ui-search-input"] .fui-search__clear');
 			return btn ? btn.hasAttribute('hidden') : true;
 		})()`, &clearHidden),
@@ -170,8 +171,8 @@ func TestE2E_SearchInput_ClearButton(t *testing.T) {
 	}
 
 	// Click clear.
-	err = chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	err = chromedp.Do(ctx,
+		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-cui-comp="ui-search-input"] .fui-search__clear');
 			if (btn) btn.click();
 			var input = document.querySelector('[data-cui-comp="ui-search-input"] input');
@@ -198,11 +199,11 @@ func TestE2E_InputGroup_Renders(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var hasPrepend, hasAppend bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/inputgroup"),
 		pageReady(),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-comp="ui-input-group"] .fui-input-group__prepend')`, &hasPrepend),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-comp="ui-input-group"] .fui-input-group__append')`, &hasAppend),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-comp="ui-input-group"] .fui-input-group__prepend')`, &hasPrepend),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-comp="ui-input-group"] .fui-input-group__append')`, &hasAppend),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -227,10 +228,10 @@ func TestE2E_ValidationSummary_RendersLinks(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/validationsummary"),
 		pageReady(),
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var summaries = document.querySelectorAll('[data-cui-comp="ui-validation-summary"]');
 			if (summaries.length === 0) return {links:0, anchor:false, minHeight:0};
 			var last = summaries[summaries.length - 1];
@@ -280,10 +281,10 @@ func TestE2EFieldOrderAndTitle(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/validationsummary"),
 		pageReady(),
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var sums = document.querySelectorAll('[data-cui-comp="ui-validation-summary"]');
 			if (sums.length === 0) return {found: false};
 			var last = sums[sums.length - 1];
@@ -347,10 +348,10 @@ func TestE2E_CheckboxRadio_PrimitivesPresent(t *testing.T) {
 
 	// Check /components/checkbox has a checkbox input.
 	var checkboxCount int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/checkbox"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('input[type="checkbox"]').length`, &checkboxCount),
+		chromedptest.EvalInto(`document.querySelectorAll('input[type="checkbox"]').length`, &checkboxCount),
 	); err != nil {
 		t.Fatalf("chromedp checkbox: %v", err)
 	}
@@ -360,10 +361,10 @@ func TestE2E_CheckboxRadio_PrimitivesPresent(t *testing.T) {
 
 	// Check /components/radio has radio inputs.
 	var radioCount int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/radio"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('input[type="radio"]').length`, &radioCount),
+		chromedptest.EvalInto(`document.querySelectorAll('input[type="radio"]').length`, &radioCount),
 	); err != nil {
 		t.Fatalf("chromedp radio: %v", err)
 	}
@@ -383,7 +384,7 @@ func TestE2E_FormsPage_LoadsQuickly(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	start := time.Now()
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/passwordinput"),
 		pageReady(),
 	)

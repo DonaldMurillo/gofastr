@@ -46,14 +46,14 @@ func chromePID(t *testing.T, ctx context.Context) int {
 func TestContextsAreIsolated(t *testing.T) {
 	url := originServer(t)
 	first := Context(t)
-	if err := chromedp.Run(first,
+	if err := chromedp.Do(first,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`document.cookie = "leak=1; path=/"; localStorage.setItem("leak", "1")`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.cookie = "leak=1; path=/"; localStorage.setItem("leak", "1")`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var cookie, stored string
-	if err := chromedp.Run(first, chromedp.Evaluate(`document.cookie + "|" + localStorage.getItem("leak")`, &cookie)); err != nil {
+	if err := chromedp.Do(first, EvalInto(`document.cookie + "|" + localStorage.getItem("leak")`, &cookie)); err != nil {
 		t.Fatal(err)
 	}
 	if cookie != "leak=1|1" {
@@ -61,10 +61,10 @@ func TestContextsAreIsolated(t *testing.T) {
 	}
 
 	second := Context(t)
-	if err := chromedp.Run(second,
+	if err := chromedp.Do(second,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`document.cookie`, &cookie),
-		chromedp.Evaluate(`String(localStorage.getItem("leak"))`, &stored),
+		EvalInto(`document.cookie`, &cookie),
+		EvalInto(`String(localStorage.getItem("leak"))`, &stored),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -83,18 +83,18 @@ func TestContextsAreIsolated(t *testing.T) {
 func TestChildTabSharesTheTestsState(t *testing.T) {
 	url := originServer(t)
 	ctx := Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`localStorage.setItem("shared", "1")`, nil),
+		chromedp.Evaluate[chromedp.Void](`localStorage.setItem("shared", "1")`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	tab, cancel := chromedp.NewContext(ctx)
 	defer cancel()
 	var stored string
-	if err := chromedp.Run(tab,
+	if err := chromedp.Do(tab,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`String(localStorage.getItem("shared"))`, &stored),
+		EvalInto(`String(localStorage.getItem("shared"))`, &stored),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -148,80 +148,86 @@ func TestDeadChromeIsReplaced(t *testing.T) {
 	if shellPath() == "" {
 		t.Skip("no sh to run the reaper: every Context gets a private Chrome")
 	}
-	t.Run("liveness check", func(t *testing.T) {
-		ctx := Context(t)
-		key, _ := allocatorKey(nil)
-		cb := chromedp.FromContext(ctx).Browser
-		dead := cb.Process().Pid
-		poolMu.Lock()
-		if err := cb.Process().Kill(); err != nil {
-			poolMu.Unlock()
-			t.Fatal(err)
-		}
-		<-cb.LostConnection
-		b, err := acquireLocked(newConfig(), key)
+	t.Run("liveness check", deadChromeFailsTheLivenessCheck)
+	t.Run("idle watcher", deadChromeLeavesThePoolIdle)
+	t.Run("failed open retries on a fresh Chrome", failedOpenRetriesOnAFreshChrome)
+}
+
+func deadChromeFailsTheLivenessCheck(t *testing.T) {
+	ctx := Context(t)
+	key, _ := allocatorKey(nil)
+	cb := chromedp.FromContext(ctx).Browser
+	dead := cb.Process().Pid
+	poolMu.Lock()
+	if err := cb.Process().Kill(); err != nil {
 		poolMu.Unlock()
-		if err != nil {
-			t.Fatal(err)
+		t.Fatal(err)
+	}
+	<-cb.LostConnection
+	b, err := acquireLocked(newConfig(), key)
+	poolMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.release()
+	if pid := chromedp.FromContext(b.ctx).Browser.Process().Pid; pid == dead {
+		t.Fatalf("acquire handed out the dead Chrome (pid %d)", dead)
+	}
+}
+
+func deadChromeLeavesThePoolIdle(t *testing.T) {
+	Context(t)
+	b := pooled(t)
+	if err := chromedp.FromContext(b.ctx).Browser.Process().Kill(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		poolMu.Lock()
+		gone := b.retired && pool[b.key] != b
+		poolMu.Unlock()
+		if gone {
+			break
 		}
-		defer b.release()
-		if pid := chromedp.FromContext(b.ctx).Browser.Process().Pid; pid == dead {
-			t.Fatalf("acquire handed out the dead Chrome (pid %d)", dead)
+		if time.Now().After(deadline) {
+			t.Fatal("a Chrome that died idle is still in the pool")
 		}
-	})
-	t.Run("idle watcher", func(t *testing.T) {
-		Context(t)
-		b := pooled(t)
-		if err := chromedp.FromContext(b.ctx).Browser.Process().Kill(); err != nil {
-			t.Fatal(err)
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The watcher disarms before it retires, and poolMu orders the
+	// two, so the reaper has exited by now.
+	if b.reaper == nil || b.reaper.ProcessState == nil {
+		t.Error("the dead Chrome's reaper is still armed")
+	}
+}
+
+func failedOpenRetriesOnAFreshChrome(t *testing.T) {
+	// The first window keeps the wedged Chrome open: retiring it must
+	// take it out of the pool, not close it under this window.
+	wedged := chromePID(t, Context(t))
+	calls := 0
+	openWindowFault = func(*browser) error {
+		calls++
+		if calls == 1 {
+			return errors.New("wedged")
 		}
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			poolMu.Lock()
-			gone := b.retired && pool[b.key] != b
-			poolMu.Unlock()
-			if gone {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("a Chrome that died idle is still in the pool")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		// The watcher disarms before it retires, and poolMu orders the
-		// two, so the reaper has exited by now.
-		if b.reaper == nil || b.reaper.ProcessState == nil {
-			t.Error("the dead Chrome's reaper is still armed")
-		}
-	})
-	t.Run("failed open retries on a fresh Chrome", func(t *testing.T) {
-		// The first window keeps the wedged Chrome open: retiring it must
-		// take it out of the pool, not close it under this window.
-		wedged := chromePID(t, Context(t))
-		calls := 0
-		openWindowFault = func(*browser) error {
-			calls++
-			if calls == 1 {
-				return errors.New("wedged")
-			}
-			return nil
-		}
-		defer func() { openWindowFault = nil }()
-		next := Context(t)
-		if calls != 2 {
-			t.Fatalf("openWindow ran %d times, want 2: a failed open retries once", calls)
-		}
-		if pid := chromePID(t, next); pid == wedged {
-			t.Fatalf("Context retried on the Chrome whose window failed (pid %d)", wedged)
-		}
-		var title string
-		if err := chromedp.Run(next, chromedp.Navigate(originServer(t)), chromedp.Title(&title)); err != nil {
-			t.Fatalf("replacement Chrome does not work: %v", err)
-		}
-		if title != "origin" {
-			t.Errorf("replacement Chrome loaded %q, want origin", title)
-		}
-	})
+		return nil
+	}
+	defer func() { openWindowFault = nil }()
+	next := Context(t)
+	if calls != 2 {
+		t.Fatalf("openWindow ran %d times, want 2: a failed open retries once", calls)
+	}
+	if pid := chromePID(t, next); pid == wedged {
+		t.Fatalf("Context retried on the Chrome whose window failed (pid %d)", wedged)
+	}
+	var title string
+	if err := chromedp.Do(next, chromedp.Navigate(originServer(t)), Into(&title, chromedp.Title())); err != nil {
+		t.Fatalf("replacement Chrome does not work: %v", err)
+	}
+	if title != "origin" {
+		t.Errorf("replacement Chrome loaded %q, want origin", title)
+	}
 }
 
 // TestFailedWindowSparesOthers: a window whose cleanup fails retires the
@@ -239,12 +245,12 @@ func TestFailedWindowSparesOthers(t *testing.T) {
 		// Disposing the window's BrowserContext here makes its cleanup's
 		// dispose fail, the path that retires a Chrome.
 		c := chromedp.FromContext(ctx)
-		if err := target.DisposeBrowserContext(c.BrowserContextID).Do(cdp.WithExecutor(ctx, c.Browser)); err != nil {
+		if _, err := cdp.Call(ctx, c.Browser, target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: c.BrowserContextID}); err != nil {
 			t.Fatal(err)
 		}
 	})
 	var title string
-	if err := chromedp.Run(held, chromedp.Navigate(url), chromedp.Title(&title)); err != nil {
+	if err := chromedp.Do(held, chromedp.Navigate(url), Into(&title, chromedp.Title())); err != nil {
 		t.Fatalf("the held window died with the other window's Chrome: %v", err)
 	}
 	if title != "origin" {
@@ -292,15 +298,15 @@ func TestNoSharingOnWindows(t *testing.T) {
 func TestNormalMotionBaseline(t *testing.T) {
 	ctx := Context(t)
 	c := chromedp.FromContext(ctx)
-	args, err := cdpbrowser.GetBrowserCommandLine().Do(cdp.WithExecutor(ctx, c.Browser))
+	cmdline, err := cdp.Call(ctx, c.Browser, cdpbrowser.GetBrowserCommandLine, cdp.Empty{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(args, "--force-prefers-no-reduced-motion") {
-		t.Errorf("Chrome started without --force-prefers-no-reduced-motion: %q", args)
+	if args := cmdline.Arguments; !slices.Contains(args, "--force-prefers-no-reduced-motion") {
+		t.Errorf("Chrome started without --force-prefers-no-reduced-motion: %q", cmdline.Arguments)
 	}
 	var reduce bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`matchMedia("(prefers-reduced-motion: reduce)").matches`, &reduce)); err != nil {
+	if err := chromedp.Do(ctx, EvalInto(`matchMedia("(prefers-reduced-motion: reduce)").matches`, &reduce)); err != nil {
 		t.Fatal(err)
 	}
 	if reduce {
@@ -315,9 +321,9 @@ func TestWindowSizeIsTheViewport(t *testing.T) {
 	for _, size := range [][2]int{{390, 800}, {1024, 768}} {
 		ctx := Context(t, WindowSize(size[0], size[1]))
 		var got [2]int
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(url),
-			chromedp.Evaluate(`[innerWidth, innerHeight]`, &got),
+			EvalInto(`[innerWidth, innerHeight]`, &got),
 		); err != nil {
 			t.Fatalf("chromedp: %v", err)
 		}

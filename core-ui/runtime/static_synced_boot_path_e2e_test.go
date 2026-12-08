@@ -59,14 +59,14 @@ func TestStaticBootSyncedNamesBootPage(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
 	var synced []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#nav`, chromedp.ByID),
-		chromedp.Poll(`location.pathname === '/next' && document.getElementById('ready').textContent === '/next'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`fetch('/release').then(() => true)`, nil),
-		chromedp.Poll(`window.__synced.length >= 2`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__synced`, &synced),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`nav`)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/next' && document.getElementById('ready').textContent === '/next'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`fetch('/release').then(() => true)`),
+		chromedp.Poll[chromedp.Void](`window.__synced.length >= 2`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__synced`, &synced),
 	); err != nil {
 		t.Fatalf("chromedp: %v (synced %q)", err, synced)
 	}

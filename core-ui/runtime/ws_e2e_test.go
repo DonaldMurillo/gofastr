@@ -74,6 +74,16 @@ func wsCloseReason(code uint16, reason string) []byte {
 
 // wsTestPage serves the runtime plus a script body. The script must
 // loadModule('ws') itself before using the module API.
+// wsBooted opens the wsTestPage at base and waits for its script to
+// report ready.
+func wsBooted(base string) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Navigate(base+"/"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
+	)
+}
+
 func wsTestPage(t *testing.T, mux *http.ServeMux, script string) string {
 	t.Helper()
 	js, err := RuntimeJS()
@@ -143,15 +153,15 @@ func TestWSReducerRejectsStaleSnapshot(t *testing.T) {
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__done === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`window.__done === true`, chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__res)`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__res)`, &raw)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	var res []struct {
@@ -215,21 +225,7 @@ func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
-	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		conn, err := wsHandshake(w, r)
-		if err != nil {
-			return
-		}
-		switch conns.Add(1) {
-		case 1:
-			_, _ = conn.Write(wsText(`{"type":"operator-ready","sequence":5,"payload":{"id":"pulse-1"}}`))
-			_ = conn.Close() // abrupt: no close frame → abnormal close
-		default:
-			_, _ = conn.Write(wsText(`{"type":"snapshot","sequence":10,"payload":{"banner":null}}`))
-			_, _ = conn.Write(wsText(`{"type":"operator-ready","sequence":11,"payload":{"id":"pulse-1"}}`))
-			<-hold // keep generation 2 open for the rest of the test
-		}
-	})
+	mux.HandleFunc("/ws", wsPulseThenResync(&conns, hold))
 
 	script := wsConsoleTap + `
     __gofastr.loadModule('ws').then(() => {
@@ -294,21 +290,14 @@ func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__ready === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+	chromedptest.MustDof(t, ctx, "chromedp",
+		wsBooted(base),
 		// Generation 1 gets its pulse and dies; the module reconnects
 		// (first retry ~1s) and generation 2 delivers snapshot + pulse.
-		chromedp.Poll(`window.__probe && window.__probe().protocol.acceptedReady.length === 2 && window.__probe().status.phase === 'resynced'`,
-			nil, chromedp.WithPollingTimeout(20*time.Second), chromedp.WithPollingInterval(250*time.Millisecond)),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+		chromedp.Poll[chromedp.Void](`window.__probe && window.__probe().protocol.acceptedReady.length === 2 && window.__probe().status.phase === 'resynced'`, chromedp.WithPollingTimeout(20*time.Second), chromedp.WithPollingInterval(250*time.Millisecond)),
+	)
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__probe())`, &raw)); err != nil {
-		t.Fatalf("probe: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "probe", chromedptest.EvalInto(`JSON.stringify(window.__probe())`, &raw))
 	var p wsProbe
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		t.Fatalf("decode probe: %v", err)
@@ -351,6 +340,27 @@ func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
 	for _, want := range []string{"start:1:0", "hydrated:2:10", "end:1:error", "start:2:5"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("lifecycle missing %q in %v", want, p.Seen)
+		}
+	}
+}
+
+// wsPulseThenResync sends the first connection a pulse and drops it, and
+// sends every later one a snapshot and the same pulse, holding it open
+// until hold closes.
+func wsPulseThenResync(conns *atomic.Int32, hold <-chan struct{}) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		conn, err := wsHandshake(w, r)
+		if err != nil {
+			return
+		}
+		switch conns.Add(1) {
+		case 1:
+			_, _ = conn.Write(wsText(`{"type":"operator-ready","sequence":5,"payload":{"id":"pulse-1"}}`))
+			_ = conn.Close() // abrupt: no close frame → abnormal close
+		default:
+			_, _ = conn.Write(wsText(`{"type":"snapshot","sequence":10,"payload":{"banner":null}}`))
+			_, _ = conn.Write(wsText(`{"type":"operator-ready","sequence":11,"payload":{"id":"pulse-1"}}`))
+			<-hold // keep generation 2 open for the rest of the test
 		}
 	}
 }
@@ -401,17 +411,14 @@ func TestWSCloseReasonNeverLogged(t *testing.T) {
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__ready === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Poll(`window.__probe && window.__probe().status.phase === 'closed' && window.__probe().rawReason !== ''`,
-			nil, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(200*time.Millisecond)),
+	if err := chromedp.Do(ctx,
+		wsBooted(base),
+		chromedp.Poll[chromedp.Void](`window.__probe && window.__probe().status.phase === 'closed' && window.__probe().rawReason !== ''`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(200*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__probe())`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__probe())`, &raw)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	var p wsProbe
@@ -459,15 +466,15 @@ func TestWSReducerAppliesSequenceZeroSnapshot(t *testing.T) {
   `
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__done === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`window.__done === true`, chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__res.map(r => [r.applied, r.state.n]))`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__res.map(r => [r.applied, r.state.n]))`, &raw)); err != nil {
 		t.Fatal(err)
 	}
 	if raw != `[[true,0],[true,1],[false,1]]` {
@@ -499,15 +506,15 @@ func TestWSReducerNewGenerationHydrates(t *testing.T) {
   `
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__done === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`window.__done === true`, chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__res.map(r => [r.applied, r.state.n]))`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__res.map(r => [r.applied, r.state.n]))`, &raw)); err != nil {
 		t.Fatal(err)
 	}
 	// A late message from generation 1 after generation 2 hydrated is
@@ -558,15 +565,15 @@ func TestWSLifecycleBoundToGeneration(t *testing.T) {
   `
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__done === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`window.__done === true`, chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__res)`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__res)`, &raw)); err != nil {
 		t.Fatal(err)
 	}
 	if raw != `[false,false,"open",true,false,false,true,"resynced"]` {
@@ -600,17 +607,15 @@ func TestWSRefusedStopsReconnect(t *testing.T) {
   `
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__ready === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Poll(`window.__ws.status.reasonClass === 'refused'`, nil, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+	if err := chromedp.Do(ctx,
+		wsBooted(base),
+		chromedp.Poll[chromedp.Void](`window.__ws.status.reasonClass === 'refused'`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 		chromedp.Sleep(3*time.Second),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	var got string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({refused: window.__ws.status.refused, gen: window.__ws.status.generation, attempts: window.__ws.status.attempts})`, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({refused: window.__ws.status.refused, gen: window.__ws.status.generation, attempts: window.__ws.status.attempts})`, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if got != `{"refused":409,"gen":1,"attempts":0}` {
@@ -646,16 +651,14 @@ func TestWS5xxRefusalRetries(t *testing.T) {
   `
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__ready === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Poll(`window.__ws.status.generation >= 2`, nil, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+	if err := chromedp.Do(ctx,
+		wsBooted(base),
+		chromedp.Poll[chromedp.Void](`window.__ws.status.generation >= 2`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: a 5xx close was not retried: %v", err)
 	}
 	var got string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`String(window.__ws.status.refused)`, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`String(window.__ws.status.refused)`, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if got != "0" {
@@ -703,16 +706,14 @@ func TestWS5xxCleanCloseReadsError(t *testing.T) {
   `
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__ready === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Poll(`window.__ws.status.generation >= 2`, nil, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+	if err := chromedp.Do(ctx,
+		wsBooted(base),
+		chromedp.Poll[chromedp.Void](`window.__ws.status.generation >= 2`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: a clean 4503 close was not retried: %v", err)
 	}
 	var got string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({clean: window.__clean[0], class: window.__classes[0], refused: window.__ws.status.refused})`, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({clean: window.__clean[0], class: window.__classes[0], refused: window.__ws.status.refused})`, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if got != `{"clean":true,"class":"error","refused":0}` {

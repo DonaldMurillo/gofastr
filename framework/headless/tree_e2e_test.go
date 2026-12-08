@@ -18,6 +18,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func treeE2EPage(t *testing.T, tree render.HTML) string {
@@ -27,8 +28,8 @@ func treeE2EPage(t *testing.T, tree render.HTML) string {
 
 const treeLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-tree'])`
 
-func treeKey(key string) chromedp.Action {
-	return chromedp.Evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'"+key+"',bubbles:true,cancelable:true}))", nil)
+func treeKey(key string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void]("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'" + key + "',bubbles:true,cancelable:true}))")
 }
 
 // TestE2E_TreeKeyboardContract walks the whole model: ArrowDown moves
@@ -53,16 +54,16 @@ func TestE2E_TreeKeyboardContract(t *testing.T) {
 		t.Fatal("the tree marker never loaded headless-tree")
 	}
 
-	focusID := func(dst *string) chromedp.Action {
-		return chromedp.Evaluate(`document.activeElement && document.activeElement.id || ''`, dst)
+	focusID := func(dst *string) chromedp.Action[chromedp.Void] {
+		return chromedptest.EvalInto(`document.activeElement && document.activeElement.id || ''`, dst)
 	}
 	step := func(key string, want string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, treeKey(key)); err != nil {
+		if err := chromedp.Do(ctx, treeKey(key)); err != nil {
 			t.Fatal(err)
 		}
 		var got string
-		if err := chromedp.Run(ctx, focusID(&got)); err != nil {
+		if err := chromedp.Do(ctx, focusID(&got)); err != nil {
 			t.Fatal(err)
 		}
 		if got != want {
@@ -71,7 +72,7 @@ func TestE2E_TreeKeyboardContract(t *testing.T) {
 	}
 
 	// Land on the first row (the roving tabindex entry point).
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('alpha').focus()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('alpha').focus()`)); err != nil {
 		t.Fatal(err)
 	}
 	// alpha is expanded: ArrowDown descends into its first child.
@@ -89,8 +90,8 @@ func TestE2E_TreeKeyboardContract(t *testing.T) {
 	step("ArrowDown", "delta")
 	step("ArrowRight", "delta")
 	var expanded string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('delta').getAttribute('aria-expanded')`, &expanded),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('delta').getAttribute('aria-expanded')`, &expanded),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +109,8 @@ func TestE2E_TreeKeyboardContract(t *testing.T) {
 	step("ArrowLeft", "delta")
 	// ArrowLeft on an expanded branch collapses it first.
 	step("ArrowLeft", "delta")
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('delta').getAttribute('aria-expanded')`, &expanded),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('delta').getAttribute('aria-expanded')`, &expanded),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestE2E_TreeKeyboardContract(t *testing.T) {
 
 	// Type-ahead from alpha: typing "d" jumps to the next visible row
 	// whose label starts with d (delta; alpha's subtree has none).
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('alpha').focus()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('alpha').focus()`)); err != nil {
 		t.Fatal(err)
 	}
 	step("d", "delta")
@@ -127,7 +128,7 @@ func TestE2E_TreeKeyboardContract(t *testing.T) {
 	// and only once the type-ahead buffer has expired — "d" then "b"
 	// inside the window means the prefix "db", which matches nothing.
 	step("ArrowRight", "delta")
-	if err := chromedp.Run(ctx, chromedp.Sleep(900*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(900*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	step("b", "alpha-one")
@@ -150,12 +151,12 @@ func TestE2E_TreeToggleClickAndRovingTabindex(t *testing.T) {
 	}
 
 	var expanded, hidden, tabTwo string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#one [data-hui-tree-toggle]').click()`, nil),
-		chromedp.Evaluate(`document.getElementById('one').getAttribute('aria-expanded')`, &expanded),
-		chromedp.Evaluate(`document.querySelector('#one > [role="group"]').getAttribute('hidden') !== null ? 'hidden' : 'shown'`, &hidden),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#one [data-hui-tree-toggle]').click()`),
+		chromedptest.EvalInto(`document.getElementById('one').getAttribute('aria-expanded')`, &expanded),
+		chromedptest.EvalInto(`document.querySelector('#one > [role="group"]').getAttribute('hidden') !== null ? 'hidden' : 'shown'`, &hidden),
 		// Focus returns to the treeitem, not the aria-hidden toggle.
-		chromedp.Evaluate(`document.activeElement.id`, &tabTwo),
+		chromedptest.EvalInto(`document.activeElement.id`, &tabTwo),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -168,9 +169,9 @@ func TestE2E_TreeToggleClickAndRovingTabindex(t *testing.T) {
 
 	// A row click moves the roving tabindex.
 	var tabi string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('two').querySelector('span').dispatchEvent(new MouseEvent('click',{bubbles:true}))`, nil),
-		chromedp.Evaluate(`document.getElementById('two').getAttribute('tabindex')`, &tabi),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('two').querySelector('span').dispatchEvent(new MouseEvent('click',{bubbles:true}))`),
+		chromedptest.EvalInto(`document.getElementById('two').getAttribute('tabindex')`, &tabi),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -201,8 +202,8 @@ func TestE2E_TreeLazyLoadFiresTheRpc(t *testing.T) {
 		t.Fatal("the tree marker never loaded headless-tree")
 	}
 
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('vendor').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('vendor').focus()`),
 		treeKey("ArrowRight"),
 	); err != nil {
 		t.Fatal(err)
@@ -215,9 +216,9 @@ func TestE2E_TreeLazyLoadFiresTheRpc(t *testing.T) {
 	}
 	// The loaded child participates in the keyboard model.
 	var id string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		treeKey("ArrowDown"),
-		chromedp.Evaluate(`document.activeElement.id`, &id),
+		chromedptest.EvalInto(`document.activeElement.id`, &id),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +239,7 @@ func TestE2E_TreeSaysNothingInEnglishInTheDOM(t *testing.T) {
 		t.Fatal("the tree marker never loaded headless-tree")
 	}
 	var body string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.body.innerText`, &body)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.body.innerText`, &body)); err != nil {
 		t.Fatal(err)
 	}
 	// The module moves focus and state only; any sentence it said

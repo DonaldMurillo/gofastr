@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A stacked DetailList between two text fields lines up with them: its
@@ -53,7 +54,7 @@ func TestDetailListStackedLinesUpWithFields(t *testing.T) {
 				sameColor: getComputedStyle(term).color === getComputedStyle(label).color ? 1 : 0,
 			};
 		})()`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(geom, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(geom, &got)); err != nil {
 			t.Fatalf("geometry: %v", err)
 		}
 		for _, k := range []string{"valueLeft", "valueRight", "valueHeight", "labelLeft", "labelGap"} {

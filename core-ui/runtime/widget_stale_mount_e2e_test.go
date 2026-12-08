@@ -80,20 +80,20 @@ func staleOpenCase(t *testing.T, held string) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mounted bool
 	var search, who string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.late)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.late)`, chromedp.WithPollingTimeout(10*time.Second)),
 		// Not awaited: the chrome request hangs until release.
-		chromedp.Evaluate(`window.__gofastr.openWidget('late', {pushUrl: true, params: {who: 'stale'}}); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('late', {pushUrl: true, params: {who: 'stale'}}); true`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.ActionFunc(func(context.Context) error { free(); return nil }),
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedp.Func(func(context.Context, *chromedp.Target) error { free(); return nil }),
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="late"]') || !!window.__gofastr._widgets.late`, &mounted),
-		chromedp.Evaluate(`location.search`, &search),
-		chromedp.Evaluate(`String(window.__gofastr.getSignal('who') ?? '')`, &who),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="late"]') || !!window.__gofastr._widgets.late`, &mounted),
+		chromedptest.EvalInto(`location.search`, &search),
+		chromedptest.EvalInto(`String(window.__gofastr.getSignal('who') ?? '')`, &who),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

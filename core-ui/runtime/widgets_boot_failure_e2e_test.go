@@ -58,21 +58,15 @@ func TestWidgetsLoadFailureStopsBoot(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			chromedptest.MustDof(t, ctx, "chromedp",
 				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-			); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
+			)
 			time.Sleep(1500 * time.Millisecond)
 			var before, after int
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__zeroTimers`, &before)); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
+			chromedptest.MustDof(t, ctx, "chromedp", chromedptest.EvalInto(`window.__zeroTimers`, &before))
 			time.Sleep(1000 * time.Millisecond)
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__zeroTimers`, &after)); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
+			chromedptest.MustDof(t, ctx, "chromedp", chromedptest.EvalInto(`window.__zeroTimers`, &after))
 			if after-before > 5 {
 				t.Fatalf("%d zero-delay timers armed in one idle second after the widgets module failed to load, want the boot path stopped", after-before)
 			}
@@ -80,9 +74,7 @@ func TestWidgetsLoadFailureStopsBoot(t *testing.T) {
 			// module failed, so openWidget's own retry of the load finds the
 			// hidden widget it is asked to open.
 			var kept bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.w)`, &kept)); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
+			chromedptest.MustDof(t, ctx, "chromedp", chromedptest.EvalInto(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.w)`, &kept))
 			if !kept {
 				t.Fatal("widget catalog dropped when the widgets module failed to load; a later openWidget finds nothing")
 			}

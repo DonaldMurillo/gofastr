@@ -30,13 +30,13 @@ func TestEarlyPartWaitsForSheet(t *testing.T) {
 	pageGate := s.gatePage(t, "/a")
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr_catalog = {"slow-part": {stylePath: "`+sheets.URL+`/slow-part.css", version: "1"}};
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr_catalog = {"slow-part": {stylePath: "`+sheets.URL+`/slow-part.css", version: "1"}};
 			new MutationObserver(() => { const p = document.getElementById('ppart');
 				if (p && window.__partW === undefined) window.__partW = p.getBoundingClientRect().width; })
-			.observe(document.body, { childList: true, subtree: true }); true`, nil),
+			.observe(document.body, { childList: true, subtree: true }); true`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -48,9 +48,9 @@ func TestEarlyPartWaitsForSheet(t *testing.T) {
 	time.Sleep(150 * time.Millisecond) // the parts sit in the buffer
 	pageGate()
 	var width float64
-	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(`#ppart`, chromedp.ByID),
-		chromedp.Evaluate(`window.__partW`, &width),
+	if err := chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.ID(`ppart`)),
+		chromedptest.EvalInto(`window.__partW`, &width),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

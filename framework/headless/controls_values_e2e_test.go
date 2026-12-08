@@ -4,10 +4,19 @@ package headless
 // the stepper's to what the input accepts.
 
 import (
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"testing"
 
 	"github.com/chromedp/chromedp"
 )
+
+// counterLiveCase is a live value written before the counter's first
+// frame or, when firstFrame, after it.
+type counterLiveCase struct {
+	name       string
+	firstFrame bool
+	liveValue  string
+}
 
 // A live update before the counter's first frame or between frames
 // stands, even when it matches the last painted number: the animation
@@ -15,68 +24,60 @@ import (
 // animation callbacks makes each ordering deterministic. A rescan of
 // the same markup is not a second arrival.
 func TestE2E_CounterAnimationDoesNotOverwriteALiveValue(t *testing.T) {
-	for _, testCase := range []struct {
-		name       string
-		firstFrame bool
-		liveValue  string
-	}{
+	for _, testCase := range []counterLiveCase{
 		{name: "before-first-frame", liveValue: "42"},
 		{name: "between-frames", firstFrame: true, liveValue: "42"},
 		{name: "matching-painted-value", firstFrame: true, liveValue: "0"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			from := 0
-			counter := Counter(CounterProps{Signal: "seats", Label: "Seats", Value: 10, AnimateFrom: &from, DurationMS: 1200}, nil)
-			server := startBehaviorServer(t, `<script>
+			counterAnimationKeepsLiveValue(t, testCase)
+		})
+	}
+}
+
+func counterAnimationKeepsLiveValue(t *testing.T, testCase counterLiveCase) {
+	from := 0
+	counter := Counter(CounterProps{Signal: "seats", Label: "Seats", Value: 10, AnimateFrom: &from, DurationMS: 1200}, nil)
+	server := startBehaviorServer(t, `<script>
 window.__counterFrames = [];
 window.requestAnimationFrame = callback => window.__counterFrames.push({callback, requested: performance.now()});
 </script>`+string(counter))
-			ctx := behaviorPage(t, server)
-			if !pollTrue(ctx, controlsLoadedExpr(ControlsBehaviorName)) {
-				t.Fatal("module never loaded")
-			}
-			read := `document.querySelector('[data-cui-signal="seats"]').textContent + '|' + window.__gofastr.getSignal('seats')`
-			queued := `String(window.__counterFrames.length)`
-			if got := evalString(t, ctx, read); got != "10|10" {
-				t.Fatalf("before the first frame the counter shows|holds %q, want 10|10", got)
-			}
-			if got := evalString(t, ctx, queued); got != "1" {
-				t.Fatalf("module load queued %s animation frames, want 1", got)
-			}
-			t.Log("module loaded: shows|holds 10|10; first animation frame queued, not run")
-			if testCase.firstFrame {
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested))`, nil)); err != nil {
-					t.Fatal(err)
-				}
-				if got := evalString(t, ctx, read); got != "0|10" {
-					t.Fatalf("the first frame shows|holds %q, want 0|10", got)
-				}
-				t.Log("first animation frame: shows|holds 0|10")
-			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.setSignal('seats', `+testCase.liveValue+`)`, nil)); err != nil {
-				t.Fatal(err)
-			}
-			want := testCase.liveValue + "|" + testCase.liveValue
-			if got := evalString(t, ctx, read); got != want {
-				t.Fatalf("the live write shows|holds %q, want %s", got, want)
-			}
-			t.Logf("live write before queued frame: shows|holds %s", want)
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested + 1200))`, nil)); err != nil {
-				t.Fatal(err)
-			}
-			if got := evalString(t, ctx, read); got != want {
-				t.Fatalf("after the queued frame the counter shows|holds %q, want %s", got, want)
-			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr._moduleScanners['headless-controls'](document)`, nil)); err != nil {
-				t.Fatal(err)
-			}
-			if got := evalString(t, ctx, queued); got != "0" {
-				t.Fatalf("a rescan queued %s animation frames, want 0", got)
-			}
-			if got := evalString(t, ctx, read); got != want {
-				t.Fatalf("a rescan of the same counter shows|holds %q, want %s", got, want)
-			}
-		})
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, controlsLoadedExpr(ControlsBehaviorName)) {
+		t.Fatal("module never loaded")
+	}
+	read := `document.querySelector('[data-cui-signal="seats"]').textContent + '|' + window.__gofastr.getSignal('seats')`
+	queued := `String(window.__counterFrames.length)`
+	if got := evalString(t, ctx, read); got != "10|10" {
+		t.Fatalf("before the first frame the counter shows|holds %q, want 10|10", got)
+	}
+	if got := evalString(t, ctx, queued); got != "1" {
+		t.Fatalf("module load queued %s animation frames, want 1", got)
+	}
+	t.Log("module loaded: shows|holds 10|10; first animation frame queued, not run")
+	if testCase.firstFrame {
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested))`))
+		if got := evalString(t, ctx, read); got != "0|10" {
+			t.Fatalf("the first frame shows|holds %q, want 0|10", got)
+		}
+		t.Log("first animation frame: shows|holds 0|10")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('seats', `+testCase.liveValue+`)`))
+	want := testCase.liveValue + "|" + testCase.liveValue
+	if got := evalString(t, ctx, read); got != want {
+		t.Fatalf("the live write shows|holds %q, want %s", got, want)
+	}
+	t.Logf("live write before queued frame: shows|holds %s", want)
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested + 1200))`))
+	if got := evalString(t, ctx, read); got != want {
+		t.Fatalf("after the queued frame the counter shows|holds %q, want %s", got, want)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-controls'](document)`))
+	if got := evalString(t, ctx, queued); got != "0" {
+		t.Fatalf("a rescan queued %s animation frames, want 0", got)
+	}
+	if got := evalString(t, ctx, read); got != want {
+		t.Fatalf("a rescan of the same counter shows|holds %q, want %s", got, want)
 	}
 }
 

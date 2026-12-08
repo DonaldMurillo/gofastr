@@ -68,18 +68,18 @@ func TestDispatchRPC_FormNetworkErrorIsNotSilent(t *testing.T) {
 
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var got string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitVisible(`#f`, chromedp.ByID),
-				chromedp.Evaluate(`(() => {
+				chromedp.WaitVisible(chromedp.ID(`f`)),
+				chromedp.Evaluate[chromedp.Void](`(() => {
   window.__toasts = [];
   window.__results = [];
   document.addEventListener('gofastr:formresult', (e) => window.__results.push(e.detail.ok));
   window.__gofastr._toastOrFallback = (o) => window.__toasts.push(o);
   document.getElementById('f').requestSubmit();
-})()`, nil),
+})()`),
 				chromedp.Sleep(1500*time.Millisecond),
-				chromedp.Evaluate(`JSON.stringify({toasts: window.__toasts.map(o => [o.variant, o.title]), results: window.__results})`, &got),
+				chromedptest.EvalInto(`JSON.stringify({toasts: window.__toasts.map(o => [o.variant, o.title]), results: window.__results})`, &got),
 			); err != nil {
 				t.Fatalf("chromedp: %v", err)
 			}
@@ -131,17 +131,17 @@ func TestDispatchRPC_FormAnsweredSaveIsNotANetworkError(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#f`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`f`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
   window.__toasts = []; window.__results = [];
   document.addEventListener('gofastr:formresult', (e) => window.__results.push(e.detail.ok));
   window.__gofastr._toastOrFallback = (o) => window.__toasts.push(o);
   document.getElementById('f').requestSubmit();
-})()`, nil),
+})()`),
 		chromedp.Sleep(1500*time.Millisecond),
-		chromedp.Evaluate(`JSON.stringify({toasts: window.__toasts.map(o => [o.variant, o.title, o.body]), results: window.__results})`, &got),
+		chromedptest.EvalInto(`JSON.stringify({toasts: window.__toasts.map(o => [o.variant, o.title, o.body]), results: window.__results})`, &got),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

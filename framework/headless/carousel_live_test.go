@@ -8,6 +8,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // The carousel's slide status sentence was written only into the
@@ -44,31 +45,31 @@ func TestE2E_CarouselSaysTheSlideThroughTheLiveRegion(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("the carousel marker never loaded headless-carousel")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#cs [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#cs [data-hui-carousel-next]`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(() => { const l = document.querySelector('#cs [data-hui-carousel-live]');
 		return l.textContent === 'Slide 2 of 3' && l.getAttribute('aria-live') === 'polite'; })()`) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#cs [data-hui-carousel-live]').outerHTML`, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('#cs [data-hui-carousel-live]').outerHTML`, &got))
 		t.Fatalf("Next did not say the new slide through a polite live region: %s", got)
 	}
 	// The rotating carousel steps on its own while nothing hovers or
 	// focuses it: the sentence moves, the region stays quiet.
-	if err := chromedp.Run(ctx, chromedp.Focus(`#away`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.ID(`away`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(() => { const l = document.querySelector('#ca [data-hui-carousel-live]');
 		return l.textContent !== 'Slide 1 of 3' && l.getAttribute('aria-live') === 'off'; })()`) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#ca [data-hui-carousel-live]').outerHTML`, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('#ca [data-hui-carousel-live]').outerHTML`, &got))
 		t.Fatalf("an automatic step was not written into a quiet live region: %s", got)
 	}
 	// The reader's own step on the rotating carousel (focus inside
 	// pauses the rotation) is heard.
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#ca [data-hui-carousel-next]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('#ca [data-hui-carousel-next]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`#ca [data-hui-carousel-next]`)),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#ca [data-hui-carousel-next]').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}

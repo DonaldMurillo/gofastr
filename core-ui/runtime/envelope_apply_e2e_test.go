@@ -125,14 +125,14 @@ func TestNestedTargetsFullLoads(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
 	var mainTxt, asideTxt string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(rig.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 
-		chromedp.Click(`#goA`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goA`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('main')?.textContent || ''`, &mainTxt),
-		chromedp.Evaluate(`document.getElementById('aside')?.textContent || ''`, &asideTxt),
+		chromedptest.EvalInto(`document.getElementById('main')?.textContent || ''`, &mainTxt),
+		chromedptest.EvalInto(`document.getElementById('aside')?.textContent || ''`, &asideTxt),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -161,14 +161,14 @@ func TestEnvelopeMissingTargetFullLoads(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
 	var mainTxt, asideTxt string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(rig.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 
-		chromedp.Click(`#goA`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goA`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('main')?.textContent || ''`, &mainTxt),
-		chromedp.Evaluate(`document.getElementById('aside')?.textContent || ''`, &asideTxt),
+		chromedptest.EvalInto(`document.getElementById('main')?.textContent || ''`, &mainTxt),
+		chromedptest.EvalInto(`document.getElementById('aside')?.textContent || ''`, &asideTxt),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -194,16 +194,16 @@ func TestEnvelopeScriptsDoNotRun(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
 	var pwned, imgPwned, hasScript bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(rig.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.WaitVisible(`#fill-body`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.WaitVisible(chromedp.ID(`fill-body`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.__pwned === undefined`, &pwned),
-		chromedp.Evaluate(`window.__imgPwned === undefined`, &imgPwned),
-		chromedp.Evaluate(`!!document.querySelector('#aside script')`, &hasScript),
+		chromedptest.EvalInto(`window.__pwned === undefined`, &pwned),
+		chromedptest.EvalInto(`window.__imgPwned === undefined`, &imgPwned),
+		chromedptest.EvalInto(`!!document.querySelector('#aside script')`, &hasScript),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}

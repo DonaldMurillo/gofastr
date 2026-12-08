@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 )
@@ -23,10 +24,10 @@ func TestComboboxEnterNeverSubmits(t *testing.T) {
 	if !pollTrue(ctx, comboboxLoaded) {
 		t.Fatal("combobox module did not load")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__submits = 0; document.querySelector('form').addEventListener('submit', event => { event.preventDefault(); window.__submits++; });`, nil),
-		chromedp.Click(`#search`, chromedp.ByID),
-		chromedp.SendKeys(`#search`, "docs", chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__submits = 0; document.querySelector('form').addEventListener('submit', event => { event.preventDefault(); window.__submits++; });`),
+		chromedp.Click(chromedp.ID(`search`)),
+		chromedp.SendKeys(chromedp.ID(`search`), "docs"),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +37,12 @@ func TestComboboxEnterNeverSubmits(t *testing.T) {
 	for _, state := range []string{"open", "closed", "empty"} {
 		t.Run(state, func(t *testing.T) {
 			var submits int
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const input = document.getElementById('search'); input.removeAttribute('aria-activedescendant'); input.setAttribute('aria-expanded', '`+state+`' === 'closed' ? 'false' : 'true'); if ('`+state+`' === 'empty') document.getElementById('search-listbox').replaceChildren(); })()`, nil),
-				chromedp.ActionFunc(func(ctx context.Context) error {
-					return input.DispatchKeyEvent(input.KeyDown).WithKey("Enter").WithCode("Enter").WithWindowsVirtualKeyCode(13).WithText("\r").Do(ctx)
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`(() => { const input = document.getElementById('search'); input.removeAttribute('aria-activedescendant'); input.setAttribute('aria-expanded', '`+state+`' === 'closed' ? 'false' : 'true'); if ('`+state+`' === 'empty') document.getElementById('search-listbox').replaceChildren(); })()`),
+				chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+					return chromedp.Do(ctx, chromedptest.Send(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyDown, Key: "Enter", Code: "Enter", WindowsVirtualKeyCode: 13, Text: "\r"}))
 				}),
-				chromedp.Evaluate(`window.__submits`, &submits),
+				chromedptest.EvalInto(`window.__submits`, &submits),
 			); err != nil {
 				t.Fatal(err)
 			}

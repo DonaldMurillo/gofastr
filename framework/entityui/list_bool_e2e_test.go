@@ -30,7 +30,7 @@ func TestNullBoolListIsUnset(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	var labels []string
-	if err := chromedp.Run(chromedptest.Context(t), chromedp.Navigate(server.URL), chromedp.Evaluate(`['unset', 'off', 'on'].map(id => document.getElementById(id).querySelectorAll('td')[1].textContent.trim())`, &labels)); err != nil {
+	if err := chromedp.Do(chromedptest.Context(t), chromedp.Navigate(server.URL), chromedptest.EvalInto(`['unset', 'off', 'on'].map(id => document.getElementById(id).querySelectorAll('td')[1].textContent.trim())`, &labels)); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"—", "No", "Yes"}; !reflect.DeepEqual(labels, want) {

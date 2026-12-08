@@ -69,7 +69,7 @@ the DB.
 **PDF is opt-in and dependency-isolated:** only `battery/print/chromepdf`
 imports chromedp. It opens about:blank in headless Chromium, sets the
 shelled HTML as the page's content (no temp file, no URL length cap) and
-honors the shell's CSS `@page` via `WithPreferCSSPageSize`. Containers
+honors the shell's CSS `@page` via the `PreferCSSPageSize` print option. Containers
 usually need `Options{ExtraFlags: []string{"no-sandbox"}}`. For PDF token
 fidelity set `Config.BaseURL` to the app's canonical origin (used to make
 the app.css link absolute on the PDF path, and added to the PDF

@@ -16,10 +16,10 @@ func TestSSERetriesBackOffWithJitter(t *testing.T) {
 <script src="/__gofastr/runtime.js"></script></body></html>`, nil)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var failures []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
-		chromedp.Poll(`window.__streams.length && window.__gofastr?.loadedModules?.sse`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`window.__streams.length && window.__gofastr?.loadedModules?.sse`),
+		chromedptest.EvalInto(`(() => {
 			const failures = [], G = window.__gofastr;
 			const timeout = window.setTimeout, random = Math.random;
 			function fail(draw) {

@@ -39,29 +39,29 @@ func TestPersistStorageKeyIsEncoded(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var foreign, namespaced string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// widgethelpers is demand-loaded by widget mounts, and this page
 		// carries none: load it directly, then inject the field. The
 		// runtime's rescan loop wires nodes added after module load exactly
 		// as an island swap would.
-		chromedp.Evaluate(`window.__gofastr.loadModule('widgethelpers'); true`, nil),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`, nil,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('widgethelpers'); true`),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`,
 			chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
 		// Post-boot injection, same reachable shape as the sidebar probe.
 		// The field arrives inside a wrapper subtree: boot's observer hands
 		// module scanners the added NODE, and widgethelpers' scan wires
 		// descendants of it — exactly how an island swap delivers the field.
-		chromedp.Evaluate(`document.getElementById('host').innerHTML =
-			'<div id="wrap"><textarea id="draft" data-cui-persist-storage="kiln-input-draft"></textarea></div>'; true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML =
+			'<div id="wrap"><textarea id="draft" data-cui-persist-storage="kiln-input-draft"></textarea></div>'; true`),
 		chromedp.Sleep(150*time.Millisecond),
 		// Typing in the injected field persists the draft.
-		chromedp.Evaluate(`document.getElementById('draft').value = 'planted draft';`+
-			`document.getElementById('draft').dispatchEvent(new Event('input', { bubbles: true })); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('draft').value = 'planted draft';`+
+			`document.getElementById('draft').dispatchEvent(new Event('input', { bubbles: true })); true`),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`String(localStorage.getItem('kiln-input-draft'))`, &foreign),
-		chromedp.Evaluate(`String(localStorage.getItem('gofastr.persist.' + encodeURIComponent('kiln-input-draft')))`, &namespaced),
+		chromedptest.EvalInto(`String(localStorage.getItem('kiln-input-draft'))`, &foreign),
+		chromedptest.EvalInto(`String(localStorage.getItem('gofastr.persist.' + encodeURIComponent('kiln-input-draft')))`, &namespaced),
 	); err != nil {
 		t.Fatal(err)
 	}
