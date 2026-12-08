@@ -54,7 +54,9 @@ func (b *Battery) serve(ctx context.Context, mode serveMode, build Builder) erro
 		var ctl net.Listener
 		if ctl, err = listenControl(l.socketPath()); err == nil {
 			defer ctl.Close()
-			return b.serveLocked(ctx, mode, build, l, secret, ctl)
+			opened := &openedDBs{}
+			defer opened.close()
+			return b.serveLocked(ctx, mode, opened.track(build), l, secret, ctl)
 		}
 	}
 	if errors.Is(err, errAlreadyRunning) {
