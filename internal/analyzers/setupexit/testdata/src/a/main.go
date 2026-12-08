@@ -9,6 +9,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
+type server struct{}
+
+// A method named main is not func main.
+func (server) main() {
+	os.Exit(2) // want `os.Exit outside func main`
+}
+
 func main() {
 	if len(os.Args) > 5 {
 		log.Fatal("too many") // main's own body may end the process
@@ -39,4 +46,6 @@ var exit = os.Exit // want `os.Exit outside func main`
 func allowed() {
 	log.Panic("a panic is recovered by MainFunc")
 	panic("so is this")
+	_ = os.Getenv("HOME") // other os and syscall functions are fine
+	_ = syscall.Getpid()
 }

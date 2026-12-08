@@ -111,8 +111,8 @@ the package is in brackets.
 | rsakeysize | An RSA key from input with no upper bound on the modulus size. |
 | sanitizefix | A scrub that removes a multi-character match in one pass, so the pieces rejoin. |
 | secretcompare | A client-supplied credential compared with `==` instead of a constant-time compare. |
-| setupexit | `log.Fatal` or `os.Exit` outside `func main` in an app run by `framework.Main` or `framework.MainFunc`. |
 | settlectx | An outcome write on the cancellable context the work ran under, so shutdown drops it. |
+| setupexit | `log.Fatal`, `os.Exit` or `syscall.Exit` outside `func main` in a package main that hands off to `framework.Main` or `framework.MainFunc`. |
 | siblingresult | A call that blanks a result its function marks `//gofastr:mustuse`. |
 | silentskip | A loop that waits and retries past an error without reading it. |
 | statusrange | A status reaching WriteHeader or `http.Error` with no proof it is in 100-999. |
