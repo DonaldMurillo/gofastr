@@ -32,6 +32,15 @@ twins:
       - path: framework/headless/panehost.js
         note: The MQ constant that switches an open pane to overlay mode.
 invariants:
+  - id: wrapping-cluster-contains-its-items
+    rule: A wrapping Cluster caps its flex items at the Cluster's inline size, so the preferred width of a compact breadcrumb wrapper cannot create page overflow.
+    enforced_by:
+      - test: examples/site/tracker.TestTrackerMobileE2E
+      - test: examples/site/tracker.TestTrackerPhoneCrumbsSeparatorE2E
+  - id: stacked-list-detail-follows-document-order
+    rule: When ListDetail stacks both panes on a phone, the list is above the detail in the same order as the markup.
+    enforced_by:
+      - test: framework/ui.TestWorkspaceKeptListAndEmptyAside
   - id: layout-enums-are-validated
     rule: An unknown Center MinHeight, Box Pad, Sticky Edge, Offset or ZIndexTier, AspectRatio Ratio, Container Width or Pad, HeroSplit Ratio, FactBox Style, Workbench RailWidth, or ContentRow or Responsive breakpoint panics at render instead of emitting a class no rule styles.
     enforced_by:

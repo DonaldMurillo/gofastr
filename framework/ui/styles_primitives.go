@@ -67,6 +67,7 @@ func layoutCSS(_ style.Theme) string {
   gap: var(--ui-layout-gap-md, var(--spacing-md, 8px));
   align-items: center;
 }
+:where([data-cui-comp="ui-layout"].fui-cluster:not(.fui-cluster--nowrap)) > * { max-inline-size: 100%; }
 [data-cui-comp="ui-layout"].fui-cluster--nowrap { flex-wrap: nowrap; }
 /* Shrink: the row narrows below its content, the last child takes the
    squeeze, and the earlier children keep their size. */

@@ -88,10 +88,15 @@ func TestWorkspaceKeptListAndEmptyAside(t *testing.T) {
 		t.Fatalf("refilled aside width %v, want %v", after, before)
 	}
 	var stacks bool
-	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844), chromedptest.EvalInto(`(()=>{const list=document.querySelector('.fui-list-detail__list').getBoundingClientRect(), detail=document.querySelector('.fui-list-detail__detail').getBoundingClientRect(),aside=document.querySelector('.fui-content-row__aside').getBoundingClientRect();return list.top>=detail.bottom && aside.top>=list.bottom && document.documentElement.scrollWidth===390})()`, &stacks)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844), chromedptest.EvalInto(`(() => {
+		const list = document.querySelector('.fui-list-detail__list').getBoundingClientRect();
+		const detail = document.querySelector('.fui-list-detail__detail').getBoundingClientRect();
+		const aside = document.querySelector('.fui-content-row__aside').getBoundingClientRect();
+		return detail.top >= list.bottom && aside.top >= detail.bottom && document.documentElement.scrollWidth === 390;
+	})()`, &stacks)); err != nil {
 		t.Fatal(err)
 	}
 	if !stacks {
-		t.Fatal("phone panes/aside do not stack or overflow")
+		t.Fatal("phone panes overflow or do not stack in document order")
 	}
 }

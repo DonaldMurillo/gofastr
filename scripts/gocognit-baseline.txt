@@ -2840,7 +2840,6 @@
 16 framework/uihost/exposure_headers_security_test.go TestDiscoveryURLsIgnoreForwardedProto
 19 framework/uihost/exposure_headers_security_test.go TestLinkAlternatePathControlBytes
 18 framework/uihost/first_load_contract_test.go TestOnlyColorSchemeScriptBlocks
-18 framework/uihost/firstpaint.go (*UIHost).planFirstPaint
 27 framework/uihost/firstpaint.go patchPolicy
 33 framework/uihost/firstpaint_prune.go pruneBlock
 30 framework/uihost/firstpaint_prune.go selectorMayMatch
