@@ -641,7 +641,6 @@
 18 cmd/gofastr/internal/appgen/appspec_layout_blocks_test.go TestHTMLImportIgnoresCopy
 24 cmd/gofastr/internal/appgen/appspec_login_synth_test.go TestAppSpecSynthesizesLoginScreenWhenAuthHasNone
 20 cmd/gofastr/internal/appgen/appspec_screens.go appSpecEntityListExpr
-21 cmd/gofastr/internal/appgen/appspec_screens.go appSpecScreenBody
 19 cmd/gofastr/internal/appgen/appspec_screens.go appSpecScreenInvalidation
 50 cmd/gofastr/internal/appgen/appspec_screens.go appSpecScreensImportNeeds
 28 cmd/gofastr/internal/appgen/appspec_screens.go writeScreenImportBlock
@@ -673,7 +672,6 @@
 222 cmd/gofastr/internal/appgen/generate.go generateAppSpec
 17 cmd/gofastr/internal/appgen/generate.go maxExistingScreenOrder
 48 cmd/gofastr/internal/appgen/generate.go projectPhraseApp
-25 cmd/gofastr/internal/appgen/generate.go registeredScreenRoutes
 21 cmd/gofastr/internal/appgen/generate.go runCodegenEngine
 17 cmd/gofastr/internal/appgen/generate.go safeCleanOutputDir
 23 cmd/gofastr/internal/appgen/generate.go splitStylesEntries
