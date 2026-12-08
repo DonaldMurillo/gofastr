@@ -303,8 +303,9 @@ dev:
 clean:
 	rm -rf $(DIST_DIR)/ bin/ gen/ .gofastr/
 	@# A bare `go build ./cmd/x` or `./examples/x` drops its binary in the
-	@# repo root, and app runs and screenshots leave *.db and *.png there.
-	@for f in $(notdir $(patsubst %/main.go,%,$(wildcard cmd/*/main.go examples/*/main.go internal/testapps/*/main.go))) ./*.db ./*.png; do \
+	@# repo root, and screenshots leave *.png there. A root *.db can be an
+	@# app's dev data, so it stays.
+	@for f in $(notdir $(patsubst %/main.go,%,$(wildcard cmd/*/main.go examples/*/main.go internal/testapps/*/main.go))) ./*.png; do \
 		[ -f "$$f" ] && ! git ls-files --error-unmatch "$$f" >/dev/null 2>&1 && rm -f "$$f"; \
 	done; true
 	@# The coverage manifests cmd/affected keeps outside the module. The
