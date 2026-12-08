@@ -100,6 +100,7 @@ var lightboxClasses = headless.Classes{
 	headless.PartRoot:           "fui-lightbox cui-slot-bare",
 	headless.PartVisuallyHidden: "fui-visually-hidden",
 	headless.PartFigure:         "fui-lightbox__figure",
+	headless.PartViewport:       "fui-lightbox__viewport",
 	headless.PartImage:          "fui-lightbox__full",
 	headless.PartCaption:        "fui-lightbox__caption",
 	headless.PartToolbar:        "fui-lightbox__toolbar",
@@ -144,9 +145,25 @@ func lightboxCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__figure {
   margin: 0;
+  inline-size: 100%;
+  min-inline-size: 0;
   display: grid;
   gap: var(--spacing-sm, 4px);
   place-items: center;
+}
+[data-cui-comp="ui-lightbox"] .fui-lightbox__viewport {
+  max-inline-size: 100%;
+  max-block-size: 75vh;
+  max-block-size: 75dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  direction: ltr;
+  border-radius: var(--radii-md, 8px);
+}
+[data-cui-comp="ui-lightbox"] .fui-lightbox__viewport:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__full {
   display: block;
@@ -154,20 +171,14 @@ func lightboxCSS(_ style.Theme) string {
   max-block-size: 75vh;
   max-block-size: 75dvh;
   object-fit: contain;
-  border-radius: var(--radii-md, 8px);
-  /* touch-action: none lets the pinch-zoom runtime own all gestures
-     on the image without the browser claiming pinch as a page zoom. */
-  touch-action: none;
   user-select: none;
   -webkit-user-drag: none;
-  will-change: transform;
   cursor: zoom-in;
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__full[data-fui-zoomed] {
-  cursor: grab;
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__full[data-fui-zoomed]:active {
-  cursor: grabbing;
+  max-inline-size: none;
+  max-block-size: none;
+  cursor: zoom-out;
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__caption {
   margin: 0;

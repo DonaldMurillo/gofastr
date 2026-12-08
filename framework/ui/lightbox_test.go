@@ -181,6 +181,7 @@ func TestLightboxViewerCarriesExactlyOneVocabulary(t *testing.T) {
 		`data-fui-lightbox="lb"`,
 		`data-fui-lightbox-nav="true"`,
 		`data-fui-lightbox-image=""`,
+		`data-fui-lightbox-viewport=""`,
 		`data-fui-lightbox-prev="lb"`,
 		`data-fui-lightbox-next="lb"`,
 	} {
