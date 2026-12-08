@@ -75,7 +75,7 @@ func (m *AuthManager) limiterShapeFindings(s framework.DeployShape) []framework.
 		return nil
 	}
 	list := strings.Join(scopes, ", ")
-	fix := "Set each RateLimiterConfig.Store (AuthConfig.LoginRateLimit and the rest, and each plugin's RateLimit and VerifyRateLimit) to auth.NewSQLRateLimitStore."
+	fix := "Set each RateLimiterConfig.Store (AuthConfig.LoginRateLimit and the rest, and each plugin's RateLimit, VerifyRateLimit and EmailCodeConfig.AddressGuessLimit) to auth.NewSQLRateLimitStore."
 	var out []framework.DeployFinding
 	if s.Replicated() {
 		out = append(out, framework.DeployFinding{
@@ -114,8 +114,11 @@ func (m *AuthManager) memoryStores() []string {
 	return out
 }
 
+// rateLimiters lists the plugins' limiters. The manager's per-address mail
+// cooldown is left out: auth.md advises keeping it in memory, since a
+// shared one lets a burst lock an address out on every replica.
 func (m *AuthManager) rateLimiters() []*RateLimiter {
-	out := []*RateLimiter{m.mailAddressLimit}
+	var out []*RateLimiter
 	for _, name := range m.order {
 		if h, ok := m.plugins[name].(rateLimiterHolder); ok {
 			out = append(out, h.rateLimiters()...)
@@ -152,14 +155,25 @@ func (p *TwoFAPlugin) rateLimiters() []*RateLimiter {
 // a random key of its own: a sign-in started on one replica fails its
 // callback on another.
 func (p *OAuth2Plugin) CheckDeployShape(s framework.DeployShape) []framework.DeployFinding {
-	if !s.Replicated() || !p.randomKey {
+	if !p.randomKey {
 		return nil
 	}
-	return []framework.DeployFinding{{
-		Refuse:  true,
-		Problem: "OAuth2Plugin signs its state with a random key of its own, so a sign-in started on one replica fails its callback on another.",
-		Fix:     "Set OAuth2Config.StateSecret to the same random value of 16 bytes or more on every replica.",
-	}}
+	fix := "Set OAuth2Config.StateSecret to the same random value of 16 bytes or more on every replica."
+	var out []framework.DeployFinding
+	if s.Replicated() {
+		out = append(out, framework.DeployFinding{
+			Refuse:  true,
+			Problem: "OAuth2Plugin signs its state with a random key of its own, so a sign-in started on one replica fails its callback on another.",
+			Fix:     fix,
+		})
+	}
+	if s.ScaleToZero {
+		out = append(out, framework.DeployFinding{
+			Problem: "OAuth2Plugin signs its state with a random key that a restart replaces, so a sign-in under way when the host stops the idle app fails its callback.",
+			Fix:     fix,
+		})
+	}
+	return out
 }
 
 func isMemoryTokenStore(s MagicLinkTokenStore) bool {

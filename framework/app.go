@@ -1166,9 +1166,7 @@ func NewApp(opts ...AppOption) *App {
 	a.warnLocalModuleToggles()
 	a.checkCustomChainOptions()
 	a.installMiddleware()
-	if a.DB != nil {
-		a.Registry.SetDB(a.DB)
-	}
+	a.Registry.SetDB(a.DB)
 	dev.MaybeRegisterLiveReload(a.router)
 	dev.MaybeRegisterLayoutLayer(a.router)
 	a.applyDevMCP()

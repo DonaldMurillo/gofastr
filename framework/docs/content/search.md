@@ -66,7 +66,7 @@ Register with `app.Batteries.Register(search.NewBattery(idx))` so other batterie
 
 ## Common mistakes
 
-- **Using `search.NewMemory()` in production:** drops the entire index on restart and scans `O(n)`.
+- **Using `search.NewMemory()` in production:** drops the entire index on restart and scans `O(n)`. Registered with `search.NewBattery`, it warns on a declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica (each replica finds only what was indexed through it) or one that scales to zero.
 - **Forgetting `Document.Owner` on user-owned documents:** `App.EraseUserData` won't know which search documents belong to an erased user.
 - **Post-filtering results in Go instead of using `Query.FieldEquals`:** returns fewer than `Limit` results and wastes work; filter in the query.
 - **Building `SQLiteFTS` with `mattn/go-sqlite3` without `-tags sqlite_fts5`:** `EnsureSchema` fails unless FTS5 is enabled at compile time (GoFastr's default pure-Go SQLite driver ships with FTS5 enabled automatically).

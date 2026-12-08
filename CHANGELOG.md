@@ -33,18 +33,24 @@ few lines, and link the PR or the docs page for the rest.
   after every plugin and battery `Init`. A setup that is wrong on the
   shape stops the boot with the fix: SQLite, a UI host without an app
   secret, cron or `queue.Scheduler` without a lease, in-memory auth,
-  idempotency, A2A, webhook and embed nonce stores, local uploads on
-  replicas that share no disk, a grant store or RTC signaler without a
-  fanout, OAuth2 without a `StateSecret`, TLS AutoCert, and the setup
-  wizard. A setup that only works worse logs a warning: in-memory rate
-  limits, caches, flags and semantic indexes, the telemetry and log
-  batteries on an ephemeral disk, and more. The types are in the new
+  idempotency, A2A, webhook and embed nonce stores, modules without
+  `WithDB`, `storage.MemoryStorage`, local uploads on replicas that share
+  no disk, a `queue.MemoryQueue` on a host that scales to zero, a grant
+  store or RTC signaler without a fanout, OAuth2 without a `StateSecret`,
+  TLS AutoCert, and the setup wizard. A setup that only works worse logs
+  a warning: in-memory rate limits, caches, flags, `search.Memory` and
+  semantic indexes, the telemetry and log batteries on an ephemeral disk
+  or a disk replicas share, and more. The types are in the new
   `core/deploy` package (`framework.DeployShape` and the rest are
-  aliases), so each store type judges itself with `CheckDeployShape`; the
-  app asks the stores it holds, its plugins and batteries, and anything
-  added with `App.AddDeployShapeChecker`, and `core/deploy/deploytest`
-  tests a checker against a table of shapes. An app that declares no shape
-  is not checked. See
+  aliases, and `deploy.Ask` and `deploy.NilPointer` help a holder ask
+  what it holds), so each store type judges itself with
+  `CheckDeployShape`; the app asks its plugins and batteries, mounted
+  components, the stores it holds and anything added with
+  `App.AddDeployShapeChecker`, and a `queue.Scheduler` asks its queues.
+  `ratelimit.Limiter` gains `Shared()` and `Scope()`.
+  `core/deploy/deploytest` tests a checker against a table of shapes
+  (`Grid` builds the four a store kept in memory is judged on). An
+  app that declares no shape is not checked. See
   [Deploy shape](framework/docs/content/deploy.md#deploy-shape-check-the-setup-against-the-host)
   and [Scaling](framework/docs/content/scaling.md) for what is not checked.
 
@@ -658,7 +664,11 @@ few lines, and link the PR or the docs page for the rest.
 - **The email-code per-challenge guess limit shares
   `VerifyRateLimit.Store`.** It counted in memory, so each replica gave a
   guesser five more tries at one code.
-
+- **A graceful stop sends the auth mail that was queued.** The mail queue
+  cancelled every queued and running send as soon as stop began, so a
+  password-reset or notice email answered with 200 just before a deploy
+  was never sent. Stop now lets the sends finish until the shutdown
+  deadline and cancels only what is left.
 - **`cmd/mutate` stops its `go test` on Ctrl-C or SIGTERM.** It used to
   restore the file and exit while the test binary ran on to its
   `-timeout`. On Unix it now kills that run's whole process group and

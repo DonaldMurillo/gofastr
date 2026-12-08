@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sort"
@@ -9,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
 )
 
@@ -206,4 +208,24 @@ func matchesFields(fields map[string]any, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// CheckDeployShape warns that the index lives in this process: each replica
+// finds only what was indexed through it, and a stop loses it all.
+func (m *Memory) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	fix := "Use search.NewPostgres or search.NewSQLiteFTS on the app's database."
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Problem: fmt.Sprintf("Each of the %d replicas keeps its own search.Memory index, so a document indexed through one is not found through the others.", shape.Replicas),
+			Fix:     fix,
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Problem: "The search.Memory index is lost each time the host stops the idle app, until it is indexed again.",
+			Fix:     fix,
+		})
+	}
+	return out
 }

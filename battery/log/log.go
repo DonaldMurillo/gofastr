@@ -432,13 +432,23 @@ func stateDir(appName string) (string, error) {
 }
 
 // CheckDeployShape warns when the default file sink is the only place logs
-// go and the disk is wiped on redeploy.
+// go and the disk is wiped on redeploy, and when replicas may share it.
 func (p *Plugin) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
-	if p.resolvedFilePath == "" || p.console || shape.Disk != deploy.Ephemeral {
+	if p.resolvedFilePath == "" {
 		return nil
 	}
-	return []deploy.Finding{{
-		Problem: "Logs go only to " + p.resolvedFilePath + ", which an ephemeral disk loses on every redeploy, and the host's log view shows nothing.",
-		Fix:     "Set log.Config.Console to ConsoleOn, or add a sink (log.JSONSink on os.Stdout).",
-	}}
+	var out []deploy.Finding
+	if !p.console && shape.Disk == deploy.Ephemeral {
+		out = append(out, deploy.Finding{
+			Problem: "Logs go only to " + p.resolvedFilePath + ", which an ephemeral disk loses on every redeploy, and the host's log view shows nothing.",
+			Fix:     "Set log.Config.Console to ConsoleOn, or add a sink (log.JSONSink on os.Stdout).",
+		})
+	}
+	if shape.Replicated() && shape.Disk == deploy.Shared {
+		out = append(out, deploy.Finding{
+			Problem: "If " + p.resolvedFilePath + " is on the shared disk, every replica appends to and rotates one log file.",
+			Fix:     "Add a sink of your own (log.JSONSink on os.Stdout), which replaces the default file, or give each replica its own XDG_STATE_HOME.",
+		})
+	}
+	return out
 }

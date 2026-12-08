@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"log/slog"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework/cron"
 )
 
@@ -376,8 +376,20 @@ func nextIntervalRun(prev time.Time, interval time.Duration, now time.Time) time
 }
 
 // CheckDeployShape refuses replicas, where each replica fires every
-// schedule, and warns on a host that stops the app, where none fire.
+// schedule, and warns on a host that stops the app, where none fire; then
+// it asks the queues it dispatches to.
 func (s *Scheduler) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	out := s.ownShapeFindings(shape)
+	s.mu.Lock()
+	queues := slices.Clone(s.queues)
+	s.mu.Unlock()
+	for _, q := range queues {
+		out = append(out, deploy.Ask(q, shape)...)
+	}
+	return out
+}
+
+func (s *Scheduler) ownShapeFindings(shape deploy.Shape) []deploy.Finding {
 	var out []deploy.Finding
 	if shape.Replicated() {
 		out = append(out, deploy.Finding{

@@ -6,7 +6,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
-func TestDefaultFileSinkWarnsOnAnEphemeralDisk(t *testing.T) {
+func TestDefaultFileSinkDeployShape(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	ephemeral := deploy.Shape{Replicas: 1, Disk: deploy.Ephemeral}
 
@@ -22,9 +22,18 @@ func TestDefaultFileSinkWarnsOnAnEphemeralDisk(t *testing.T) {
 	if got := withConsole.CheckDeployShape(ephemeral); len(got) != 0 {
 		t.Fatalf("console on: %+v", got)
 	}
+	sharedDisk := deploy.Shape{Replicas: 2, Disk: deploy.Shared}
+	if got := withConsole.CheckDeployShape(sharedDisk); len(got) != 1 || got[0].Refuse {
+		t.Fatalf("default file sink, replicas on a shared disk: %+v", got)
+	}
+	if got := withConsole.CheckDeployShape(deploy.Shape{Replicas: 2, Disk: deploy.Persistent}); len(got) != 0 {
+		t.Fatalf("default file sink, replicas on their own disks: %+v", got)
+	}
 
 	_, ownSink := newConsoleApp(t, Config{Sinks: []Sink{discardSink{}}, Console: ConsoleOff})
-	if got := ownSink.CheckDeployShape(ephemeral); len(got) != 0 {
-		t.Fatalf("own sink: %+v", got)
+	for _, shape := range []deploy.Shape{ephemeral, sharedDisk} {
+		if got := ownSink.CheckDeployShape(shape); len(got) != 0 {
+			t.Fatalf("own sink on %v: %+v", shape, got)
+		}
 	}
 }

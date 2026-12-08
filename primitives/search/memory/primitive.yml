@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/search.md
 invariants:
+  - id: memory-judges-the-deploy-shape
+    rule: Memory warns on more than one replica, where each replica finds only what was indexed through it, and on a host that scales to zero, where a stop loses the index; the search battery asks its backend.
+    enforced_by:
+      - test: battery/search.TestMemoryDeployShape
   - id: whole-words-last-term-prefix
     rule: Memory matches a document only when every query term equals one of its words, the last term also matching any word it starts.
     enforced_by:

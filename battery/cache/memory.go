@@ -4,11 +4,11 @@ import (
 	"container/list"
 	"context"
 	"encoding/json"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/internal/expiryheap"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
@@ -303,7 +303,7 @@ func (mc *MemoryCache) prefixedKey(key string) string {
 
 // CheckDeployShape warns on replicas: each holds its own entries, and a
 // Delete clears the key on one replica only.
-func (c *MemoryCache) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+func (mc *MemoryCache) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
 	if !shape.Replicated() {
 		return nil
 	}

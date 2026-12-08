@@ -18,3 +18,16 @@ func TestCursorSecretIsSharedAcrossServers(t *testing.T) {
 		t.Fatal("a server with its own random key accepted the cursor")
 	}
 }
+
+// The server keeps its own copy, so a caller that reuses its buffer does
+// not change the key cursors are checked against.
+func TestCursorSecretIsCopied(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	s := NewServer()
+	s.SetCursorSecret(key)
+	cursor := s.encodeListCursor("tools/list", 100)
+	key[0] ^= 0xff
+	if _, err := s.decodeListCursor("tools/list", cursor); err != nil {
+		t.Fatalf("changing the caller's slice changed the key: %v", err)
+	}
+}

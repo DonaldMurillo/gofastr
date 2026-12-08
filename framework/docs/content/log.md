@@ -45,7 +45,7 @@ Pull the logger anywhere in app code via `framework.PluginGetAs[*log.Plugin](app
 - **Metrics:** read drop/failure counters (`gofastr_log_post_stop_drops_total`, `gofastr_log_sink_write_failures_total`, `gofastr_log_webhook_dropped_total`, `gofastr_log_webhook_gave_up_total`) via `logp.Metrics()` or expose Prometheus text via `logp.MetricsHandler()`.
 - **Error reporting:** set `Config.ErrorReporter` to `log.NewHTTPErrorReporter(url, opts)` to forward recovered `http.panic` events (and manual `logp.Reporter().Report(...)` calls) to an external collector with control bytes scrubbed.
 
-With no `Sinks`, logs go to a file under the state directory, and to the console only on a terminal. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) with an ephemeral disk warns when that file is the only place logs go: set `Console: ConsoleOn` or add a sink on stdout.
+With no `Sinks`, logs go to a file under the state directory, and to the console only on a terminal. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) with an ephemeral disk warns when that file is the only place logs go: set `Console: ConsoleOn` or add a sink on stdout. More than 1 replica on a `shared` disk also warns, since every replica would append to and rotate one file if the state directory is on it.
 
 ## Common mistakes
 

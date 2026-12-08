@@ -21,9 +21,9 @@ invariants:
       - test: battery/log.TestInitConsoleOffSkipsSink
       - test: battery/log.TestInitConsoleAutoRespectsNoColor
   - id: file-only-logs-warned-on-an-ephemeral-disk
-    rule: With the default file sink and the console off, the plugin warns on an ephemeral disk; with the console on or sinks of its own it finds nothing.
+    rule: With the default file sink, the plugin warns on an ephemeral disk when the console is off, and on more than one replica sharing a disk (every replica would append to and rotate one file); with sinks of its own it finds nothing.
     enforced_by:
-      - test: battery/log.TestDefaultFileSinkWarnsOnAnEphemeralDisk
+      - test: battery/log.TestDefaultFileSinkDeployShape
   - id: sink-failure-is-reported
     rule: A sink's write error is counted and reported to stderr at most about once a second with a scrubbed preview.
     enforced_by:

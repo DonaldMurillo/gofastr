@@ -37,13 +37,15 @@ The boot check cannot see these, because the app does not hold them or nothing r
 - `auth.CSRF()` with no `auth.WithCSRFSecret`: each process picks a random key, so a form rendered by one replica gets 403 on another. Pass the same key to every replica.
 - `core/middleware.RateLimit`: its token buckets are per process, so the limit is N times looser. Use `framework/ratelimit` with a `Store` where the limit matters.
 - The per-caller caps on SSE, MCP and A2A streams are per replica.
-- `auth` sends password-reset and notice emails from an in-process queue. A graceful stop drains it; a hard kill loses what is queued.
+- `auth` sends password-reset and notice emails from an in-process queue. A graceful stop sends what is queued until the shutdown deadline, then cancels the rest; a hard kill loses it all.
 - `auth.OAuth2Plugin` remembers used sign-in states per process, so a state can be replayed once on each other replica within its 10-minute life.
 - Entity events sent with `EmitAsync` (and the webhook deliveries they queue) are lost if the process dies mid-send. Use `WithOutbox` for events that must arrive.
 - With `WithFanout`, a `bus.Subscribe` handler runs on every replica. Check `event.IsRemote(ctx)` in a handler that must run once.
 - `stream.StateChannel` and MCP `Notify*` reach only the connections on the replica that sent them.
 - `semantic.Watcher` run on every replica scans the same files on each.
-- A component you wire by hand in `OnStart` (a `MemoryQueue`, a `webhook.Manager`) is checked only after `app.AddDeployShapeChecker(c)`.
+- A `uihost` theme variant from `RegisterThemeVariant` is known only to the replica that registered it, so its `app.css` key is not found on another. Register the same variants on every replica at boot.
+- A `framework/ratelimit` limiter used only as middleware, and a flag store that `app.Flags()` builds first inside a handler, are not held by the app at boot.
+- A component the app does not hold (wired by hand in `OnStart` or mounted with `RegisterRoutes`, such as a `MemoryQueue` or a `webhook.Manager`) is checked only after `app.AddDeployShapeChecker(c)`.
 
 In production (`DevMode: false`), `battery/auth` refuses to boot with in-memory session/2FA/token stores unless you explicitly acknowledge a single-node deploy with `AuthConfig.AllowInMemoryStores: true`.
 

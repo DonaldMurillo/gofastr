@@ -10,7 +10,7 @@ on_change:
   - A new Config field or Stats counter goes in telemetry.md with its default.
 invariants:
   - id: telemetry-judges-the-deploy-shape
-    rule: The plugin warns on an ephemeral disk, on more than one replica unless NoAlerts, and on a host that scales to zero when a Heartbeat is set.
+    rule: The plugin warns on an ephemeral disk, on more than one replica sharing a disk (every replica would write the same day files), on more than one replica unless NoAlerts, and on a host that scales to zero when a Heartbeat is set.
     enforced_by:
       - test: battery/telemetry.TestTelemetryDeployShapeWarnings
   - id: alert-kinds-declared-once

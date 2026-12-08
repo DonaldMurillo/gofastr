@@ -4,7 +4,6 @@ import (
 	"container/heap"
 	"context"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"log/slog"
 	"maps"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 const defaultHandlerTimeout = 30 * time.Second
@@ -765,7 +765,7 @@ func (q *MemoryQueue) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
 	}
 	if shape.Replicated() {
 		out = append(out, deploy.Finding{
-			Problem: "MemoryQueue runs a job only on the replica that queued it, and lists only that replica's jobs.",
+			Problem: "MemoryQueue runs a job only on the replica that queued it, lists only that replica's jobs, and deduplicates a UniqueKey per replica, so the same unique job queued on two replicas runs twice.",
 			Fix:     "Use queue.NewDBQueue.",
 		})
 	}

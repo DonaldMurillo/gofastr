@@ -94,10 +94,17 @@ func Ask(v any, s Shape) []Finding {
 	if !ok {
 		return nil
 	}
-	if rv := reflect.ValueOf(c); rv.Kind() == reflect.Pointer && rv.IsNil() {
+	if NilPointer(c) {
 		return nil
 	}
 	return c.CheckDeployShape(s)
+}
+
+// NilPointer reports whether v holds a nil pointer, which a typed
+// interface hides from v == nil.
+func NilPointer(v any) bool {
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
 }
 
 // Same reports whether x and y are the same component, so a checker held
