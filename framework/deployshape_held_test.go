@@ -176,6 +176,31 @@ func TestDeployShapeWorkerSkipsRequestStores(t *testing.T) {
 	}
 }
 
+// The in-memory idempotency, A2A and embed burn stores refuse 3 web
+// replicas, and 3 workers with the same setup pass.
+func TestDeployShapeWorkersPassWithInMemoryRequestStores(t *testing.T) {
+	clearShapeEnv(t)
+	if err := requestStoresApp(t, RoleWorker).checkDeployShape(context.Background(), true); err != nil {
+		t.Fatalf("3 workers refused for stores no request reaches: %v", err)
+	}
+	err := requestStoresApp(t, RoleAll).checkDeployShape(context.Background(), true)
+	for _, says := range []string{"in-memory idempotency store", "in-memory A2A store", "embed burn store"} {
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Fatalf("3 web replicas not refused for %q: %v", says, err)
+		}
+	}
+}
+
+// requestStoresApp is an app on 3 replicas in role with the default
+// in-memory idempotency and A2A stores and an embed host.
+func requestStoresApp(t *testing.T, role Role) *App {
+	var logs bytes.Buffer
+	app := shapeApp(t, nil, &logs, WithDeployShape(DeployShape{Replicas: 3}), WithSecret(shapeTestSecret), WithRole(role),
+		WithIdempotency(middleware.IdempotencyConfig{}), WithA2A(A2AConfig{}))
+	app.Mount(&embedMountable{host: newTestEmbedHost(t)})
+	return app
+}
+
 // The stores the framework builds by default are judged too, not only the
 // ones an app passes in.
 func TestDeployShapeJudgesDefaultStores(t *testing.T) {
