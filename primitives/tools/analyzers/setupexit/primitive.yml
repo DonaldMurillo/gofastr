@@ -1,5 +1,5 @@
 primitive: tools.analyzers.setupexit
-summary: The setupexit analyzer, which reports a process exit outside func main in an app whose main hands the process to framework.Main or framework.MainFunc, since the exit skips MainFunc's error report, the deferred cleanup and the drain.
+summary: The setupexit analyzer, which reports the two ways a setup error misses MainFunc in an app whose main hands the process to framework.Main or framework.MainFunc - a process exit outside func main, which skips MainFunc's error report, the deferred cleanup and the drain, and a call statement that drops the error it returns.
 code:
   - internal/analyzers/setupexit/
 invariants:
@@ -8,7 +8,11 @@ invariants:
     enforced_by:
       - test: internal/analyzers/setupexit.TestSetupExit
       - test: internal/analyzers/setupexit.TestSetupExitReportsInSourceOrder
+  - id: dropped-errors-are-reported
+    rule: In the same packages, outside _test.go files, a call statement whose last result is an error is reported, func main's body included, unless the callee is an fmt Print or Fprint function or the Write, WriteByte, WriteRune or WriteString method of *strings.Builder or *bytes.Buffer, which always return nil. An explicit `_ =` discard, a deferred call and a go statement are not reported.
+    enforced_by:
+      - test: internal/analyzers/setupexit.TestSetupExit
   - id: what-stays-quiet
-    rule: A package other than main, a package whose only reference to framework.Main or MainFunc is in a _test.go file or that uses another package's Main, func main's own body, other os and syscall functions, panic and log.Panic (MainFunc recovers both during build), a Fatal method called through an interface value, and _test.go files are not reported.
+    rule: A package other than main, a package whose only reference to framework.Main or MainFunc is in a _test.go file or that uses another package's Main, func main's own body (for an exit), other os and syscall functions, panic and log.Panic (MainFunc recovers both during build), a Fatal method called through an interface value, and _test.go files are not reported.
     enforced_by:
       - test: internal/analyzers/setupexit.TestSetupExit

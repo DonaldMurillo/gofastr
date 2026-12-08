@@ -445,12 +445,12 @@ func (g *shellGen) writeAuthVars() {
 	sb := &g.sb
 	sb.WriteString("var (\n")
 	if g.auth {
-		sb.WriteString("\t// authMgr is the app's auth manager, set by RegisterGenerated when\n")
+		sb.WriteString("\t// authMgr is the app's auth manager, set by registerAuth when\n")
 		sb.WriteString("\t// auth is enabled. Read it from a new file (e.g. to wire admin.Config.Auth).\n")
 		sb.WriteString("\tauthMgr *auth.AuthManager\n")
 	}
 	if g.rbac {
-		sb.WriteString("\t// rolePolicy is the app's RBAC policy, set by RegisterGenerated when an\n")
+		sb.WriteString("\t// rolePolicy is the app's RBAC policy, set by registerAuth when an\n")
 		sb.WriteString("\t// entity declares access: permissions. Read it from a new file (e.g. to\n")
 		sb.WriteString("\t// wire admin.Config.Policy or append finer-grained grants).\n")
 		sb.WriteString("\trolePolicy *access.RolePolicy\n")

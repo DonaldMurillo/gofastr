@@ -603,7 +603,6 @@
 22 cmd/gofastr/agents_snippets_test.go extractStructLiteralFields
 41 cmd/gofastr/agents_snippets_test.go loadPackageAPI
 19 cmd/gofastr/appspec_phrases_test.go inlinePhrases
-28 cmd/gofastr/appspec_seed_order_test.go TestAppSpecSeed_OwnerScopedRowsOnFreshDB
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 24 cmd/gofastr/dev_appspec_e2e_test.go TestE2E_DevLoop_AppSpecApp
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle

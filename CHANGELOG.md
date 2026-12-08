@@ -67,16 +67,20 @@ few lines, and link the PR or the docs page for the rest.
   `return fwApp, addr, nil` in place of `framework.Main(fwApp, addr)`. See
   [Migrations](framework/docs/content/migrations.md#when-setup-touches-the-database-frameworkmainfunc).
 
-- **`setupexit` analyzer: only `func main` ends the process.** In a
-  package whose `main` calls `framework.Main` or `framework.MainFunc`, it
-  reports `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `os.Exit` and
-  `syscall.Exit` anywhere outside `func main`, so a setup error returns to
-  `MainFunc` instead of ending the process before it is printed.
-  `gofastr verify` runs it. Fix a finding by returning the error up to
-  `buildApp`. An app generated before this release gets two findings,
-  `log.Fatal` in `app.go` and `log.Fatalf` in `i18n.go`, until you
+- **`setupexit` analyzer: setup errors reach `MainFunc`.** In a package
+  whose `main` calls `framework.Main` or `framework.MainFunc`, it reports
+  `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `os.Exit` and `syscall.Exit`
+  anywhere outside `func main`. It also reports a call statement that
+  drops the error it returns, such as `rolePolicy.Grant("admin",
+  access.Wildcard)`. `fmt` print calls and the write methods of
+  `strings.Builder` and `bytes.Buffer` are exempt. Write `_ = f()` to
+  drop an error on purpose. `gofastr verify` runs it. Fix a finding by
+  returning the error up to `buildApp`. An app generated before this
+  release gets up to three findings, `log.Fatal` in `app.go`,
+  `log.Fatalf` in `i18n.go` and, with `access:` permissions, the
+  unchecked `rolePolicy.Grant` in `app.go`. They stay until you
   regenerate it with `gofastr generate app --force` (`--add` leaves those
-  files alone) or return the errors by hand.
+  files alone) or fix them by hand.
 
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
   its own migrations.** `WithMigrations(register)` gives the app its
@@ -411,7 +415,10 @@ few lines, and link the PR or the docs page for the rest.
   `Init` or unreadable `locales/` now reaches `MainFunc`, which prints it
   and exits `1`, instead of `log.Fatal`. Regenerating writes `main.go`
   to match. Code of your own that calls `RegisterGenerated` should check
-  its error: a bare call still compiles and drops it.
+  its error: a bare call still compiles and drops it. A spec hook whose
+  `handler:` is `registerAuth`, `seedBootstrapAdmin` or
+  `verifyBootstrapAdmin` is now refused, since the generated app declares
+  those names; rename the handler.
 
 - **BREAKING: chromedp moves to v0.24.3 and cdproto to v0.161.1.** Both
   have a new API, and your module builds with at least these versions, so

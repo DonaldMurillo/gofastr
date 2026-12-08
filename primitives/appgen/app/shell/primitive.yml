@@ -73,7 +73,7 @@ decisions:
   - id: import-conditions-above-the-import-block
     date: 2026-11-30
     status: accepted
-    decision: RenderAppSpecApp computes rbac and authSidebar before it writes the import block, since the block's conditions can see only what is declared above them.
+    decision: newShellGen computes rbac and authSidebar before RenderAppSpecApp writes the import block, since the block's conditions can see only what is declared above them.
     rejected:
       - option: Compute each where its code is emitted, below the imports.
         why: An app with access entities and no auth-gated screen once shipped an app.go that used context.Context without importing context, so it did not compile.
