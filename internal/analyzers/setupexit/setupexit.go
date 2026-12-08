@@ -153,14 +153,30 @@ func reachable(pass *analysis.Pass, roots []*ast.BlockStmt, decls map[*types.Fun
 		}
 		seen[body] = true
 		out = append(out, body)
-		inspectOwn(body, func(n ast.Node) {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if fd := decls[typeutil.StaticCallee(pass.TypesInfo, call)]; fd != nil {
-					roots = append(roots, fd.Body)
-				}
-			}
-		})
+		roots = append(roots, callees(pass, body, decls)...)
 	}
+	return out
+}
+
+// callees returns the bodies body runs as it goes: those of the package's
+// functions it calls directly, and of the function literals it calls on
+// the spot or defers. A literal started with go runs beside setup, so its
+// error has no way back and it is not followed.
+func callees(pass *analysis.Pass, body *ast.BlockStmt, decls map[*types.Func]*ast.FuncDecl) []*ast.BlockStmt {
+	var out []*ast.BlockStmt
+	started := map[*ast.CallExpr]bool{}
+	inspectOwn(body, func(n ast.Node) {
+		switch x := n.(type) {
+		case *ast.GoStmt:
+			started[x.Call] = true
+		case *ast.CallExpr:
+			if lit, ok := ast.Unparen(x.Fun).(*ast.FuncLit); ok && !started[x] {
+				out = append(out, lit.Body)
+			} else if fd := decls[typeutil.StaticCallee(pass.TypesInfo, x)]; fd != nil {
+				out = append(out, fd.Body)
+			}
+		}
+	})
 	return out
 }
 

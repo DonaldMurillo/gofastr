@@ -73,8 +73,8 @@ few lines, and link the PR or the docs page for the rest.
   anywhere outside `func main`. In setup code, it also reports a call
   statement that drops the error it returns, such as
   `rolePolicy.Grant("admin", access.Wildcard)`. Setup code is `func
-  main`, the build function passed to `MainFunc`, and the functions of
-  the package they call directly. A handler is passed as a value, not
+  main`, the build function passed to `MainFunc`, and the functions and
+  function literals of the package they call directly. A handler is passed as a value, not
   called, so a handler in package main is not checked for dropped errors. `fmt.Print*`,
   `fmt.Fprint*` to `os.Stdout` or `os.Stderr`, and the write methods of
   `strings.Builder` and `bytes.Buffer` are exempt. Write `_ = f()` to
