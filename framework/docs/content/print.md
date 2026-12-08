@@ -1,6 +1,6 @@
 # Printable documents (`battery/print`)
 
-`battery/print` renders named, route-addressable GoFastr components into clean, chrome-free, print-friendly HTML pages (`@page` rules, theme tokens, inlined component CSS, zero `runtime.js`) — with optional headless-Chromium PDF rendering via the separate `battery/print/chromepdf` module.
+`battery/print` renders named GoFastr components on dedicated print routes with `@page` rules, theme tokens, and inlined component CSS. Component styles take precedence over the default print table styles, so a DataTable retains its column alignment. The print shell omits `runtime.js`. The separate `battery/print/chromepdf` module adds optional PDF rendering through headless Chromium.
 
 ## Quickstart
 

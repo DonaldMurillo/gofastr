@@ -602,7 +602,6 @@
 22 cmd/gofastr/agents_snippets_test.go extractStructLiteralFields
 41 cmd/gofastr/agents_snippets_test.go loadPackageAPI
 19 cmd/gofastr/appspec_phrases_test.go inlinePhrases
-28 cmd/gofastr/appspec_seed_order_test.go TestAppSpecSeed_OwnerScopedRowsOnFreshDB
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 24 cmd/gofastr/dev_appspec_e2e_test.go TestE2E_DevLoop_AppSpecApp
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle
@@ -645,7 +644,6 @@
 28 cmd/gofastr/internal/appgen/appspec_screens.go writeScreenImportBlock
 23 cmd/gofastr/internal/appgen/appspec_secrets_test.go TestAppSpecNeverInlinesSecrets
 16 cmd/gofastr/internal/appgen/appspec_seed_parity_security_test.go TestSeedComplexValueEmittedNotNulled
-170 cmd/gofastr/internal/appgen/appspec_shell.go RenderAppSpecApp
 52 cmd/gofastr/internal/appgen/appspec_stubs.go RenderAppSpecStubs
 20 cmd/gofastr/internal/appgen/appspec_stubs_imports_test.go TestStubsImportOnlyWhatTheEmittedStubsUse
 69 cmd/gofastr/internal/appgen/appspec_type_spelled_test.go TestTypeSpelledCatalogBlockGeneratesAsKind
@@ -1445,12 +1443,10 @@
 17 core/handler/json_detail_test.go TestJSONErrorDetailOtherShapes
 36 core/handler/tool.go bindToolParams
 28 core/i18n/check.go CheckCatalog
-35 core/i18n/date.go (cldrMatch).dateField
 19 core/i18n/i18n.go flatten
 24 core/i18n/internal/cldrgen/main.go (*supplemental).periodsFor
 25 core/i18n/internal/cldrgen/main.go load
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
-21 core/i18n/internal/cldrgen/main.go main
 26 core/i18n/internal/cldrgen/main.go render
 24 core/i18n/number.go (*cldrLocale).affix
 19 core/i18n/number.go (*cldrLocale).formatNumber
@@ -2354,7 +2350,6 @@
 16 framework/headless/controls.go RangeSlider
 20 framework/headless/counter.go Counter
 26 framework/headless/datepicker.go (DatePickerProps).check
-25 framework/headless/datepicker.go datePickerMonth
 17 framework/headless/drophooks_test.go TestDropHooksHaveOneWriter
 21 framework/headless/feedback.go Alert
 39 framework/headless/form.go formRequestAttrs
@@ -2751,7 +2746,6 @@
 22 framework/ui/content_row.go ContentRow
 46 framework/ui/copybutton.go CopyButton
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
-60 framework/ui/datatable.go DataTable
 20 framework/ui/datatable_variant_test.go TestDataTableEveryAlignAndWidthVariantIsDressed
 50 framework/ui/diffviewer.go DiffViewer
 19 framework/ui/diffviewer.go diffFileHeaders
@@ -2768,7 +2762,6 @@
 17 framework/ui/globalsearch.go GlobalSearch
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
 32 framework/ui/heatmap.go Heatmap
-16 framework/ui/hero.go Hero
 18 framework/ui/highlight.go classifyWord
 42 framework/ui/highlight.go tokenize
 134 framework/ui/icon_usage_test.go TestSiteAndFrameworkIconNamesAreVendored
@@ -2841,7 +2834,6 @@
 16 framework/uihost/exposure_headers_security_test.go TestDiscoveryURLsIgnoreForwardedProto
 19 framework/uihost/exposure_headers_security_test.go TestLinkAlternatePathControlBytes
 18 framework/uihost/first_load_contract_test.go TestOnlyColorSchemeScriptBlocks
-18 framework/uihost/firstpaint.go (*UIHost).planFirstPaint
 27 framework/uihost/firstpaint.go patchPolicy
 33 framework/uihost/firstpaint_prune.go pruneBlock
 30 framework/uihost/firstpaint_prune.go selectorMayMatch
@@ -3450,7 +3442,6 @@
 19 internal/telemetry/writer_review_internal_test.go TestWindowEndKeepsTheNewestLongLines
 17 internal/telemetry/writer_test.go TestWriterHoldsTheDiskCap
 20 internal/telemetry/writer_test.go TestWriterWritesDayFilesTheStoreReads
-27 internal/testapps/ecommerce/app/app.go RegisterGenerated
 22 internal/testapps/ecommerce/app/axe_test.go TestAxeEveryScreen
 27 internal/testapps/ecommerce/app/entities/client/client.go (*Client).watchSSE
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart

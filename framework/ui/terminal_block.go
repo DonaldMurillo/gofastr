@@ -67,7 +67,7 @@ func terminalBlockCSS(_ style.Theme) string {
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
   border-radius: var(--radii-md, 8px);
   background: var(--color-background, #fff);
-  overflow: hidden;
+  overflow: clip;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-xs, 12px);
   margin-top: var(--spacing-md, 8px);

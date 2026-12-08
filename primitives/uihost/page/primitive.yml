@@ -252,11 +252,12 @@ invariants:
       - test: framework/uihost.TestFirstPaintRelativeURLLinks
       - test: framework/uihost.TestCSSHasRelativeRef
   - id: first-paint-over-budget-links
-    rule: A page inlines its head only when the gzipped blocks fit 16 KiB, inlining a subset when the whole bundle does not fit and linking app.css when only app.css takes the subset over.
+    rule: A page inlines its head only when the gzipped blocks fit 16 KiB, checking the three blocks in a single gzip stream if their separate sizes exceed the budget. It tries a component subset if the whole bundle does not fit and links app.css when only app.css takes the subset over.
     enforced_by:
       - test: framework/uihost.TestFirstPaintOverBudgetLinks
       - test: framework/uihost.TestFirstPaintSubsetInlinesWhatThePageUses
       - test: framework/uihost.TestFirstPaintSubsetLinksAppWhenCombinedHeadExceedsBudget
+      - test: examples/site.TestLandingPagesFitFirstRoundTrip
   - id: inline-bundle-cache-is-bounded
     rule: A host holds at most 256 cached inline bundles, and builds any further component set's block per request.
     enforced_by:

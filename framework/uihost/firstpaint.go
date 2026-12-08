@@ -116,10 +116,12 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func gzipLen(s string) int {
+func gzipLen(parts ...string) int {
 	var n countWriter
 	zw := gzip.NewWriter(&n)
-	_, _ = io.WriteString(zw, s)
+	for _, part := range parts {
+		_, _ = io.WriteString(zw, part)
+	}
 	_ = zw.Close()
 	return int(n)
 }
@@ -146,6 +148,7 @@ type bundleBlock struct {
 	fullURL   string
 	href      string
 	ok        bool
+	fitsHead  bool
 }
 
 var (
@@ -170,6 +173,16 @@ func (ds *UIHost) appCSSBlock() (inlineBlock, bool) {
 		c.app, c.appOK = newStyleBlock(body)
 	})
 	return c.app, c.appOK
+}
+
+func (ds *UIHost) fullInlineHeadFits(comp inlineBlock) bool {
+	app, appOK := ds.appCSSBlock()
+	scheme, schemeOK := colorSchemeBlock()
+	if !appOK || !schemeOK {
+		return false
+	}
+	return scheme.gz+comp.gz+app.gz <= firstPaintBudget ||
+		gzipLen(scheme.body, comp.body, app.body) <= firstPaintBudget
 }
 
 func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
@@ -203,6 +216,7 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 		inlineBlock: blk, names: kept, key: key, ok: ok,
 		droppable: droppableClasses(blk.body),
 		fullURL:   liveSheetURL(names, theme, th),
+		fitsHead:  ok && ds.fullInlineHeadFits(blk),
 	}
 	if c.n.Load() < maxCachedBundles {
 		if _, loaded := c.bundles.LoadOrStore(key, out); !loaded {
@@ -245,30 +259,30 @@ func (ds *UIHost) planFirstPaint(names []string, markup ...string) (*firstPaintP
 		return nil, false
 	}
 	p := &firstPaintPlan{app: app, scheme: scheme}
-	total := app.gz + scheme.gz
-	if len(names) > 0 {
-		b := ds.bundleBlockFor(names)
-		if !b.ok {
-			return nil, false
-		}
-		if len(b.names) > 0 {
-			if total+b.gz > firstPaintBudget {
-				if sub, ok := ds.subsetBlockFor(b, markup...); ok {
-					b = sub
-				}
-			}
-			p.comp = &b
-			total += b.gz
-		}
+	if len(names) == 0 {
+		return p, app.gz+scheme.gz <= firstPaintBudget
 	}
-	if total > firstPaintBudget && p.comp != nil && p.comp.href != "" {
-		p.linkApp = true
-		total -= app.gz
-	}
-	if total > firstPaintBudget {
+	b := ds.bundleBlockFor(names)
+	if !b.ok {
 		return nil, false
 	}
-	return p, true
+	if len(b.names) == 0 {
+		return p, app.gz+scheme.gz <= firstPaintBudget
+	}
+	if !b.fitsHead {
+		if sub, ok := ds.subsetBlockFor(b, markup...); ok {
+			b = sub
+		}
+	}
+	p.comp = &b
+	if b.fitsHead {
+		return p, true
+	}
+	if b.href != "" && b.gz+scheme.gz <= firstPaintBudget {
+		p.linkApp = true
+		return p, true
+	}
+	return nil, false
 }
 
 func allowInlineHashes(h http.Header, styles, scripts []string) bool {

@@ -179,7 +179,7 @@ func writeAppSpecMainFunc(sb *strings.Builder, bp appspec.AppSpec, p appSpecMain
 	writeAppSpecMainLogAndFonts(sb, bp)
 	writeAppSpecMainAuditAndHooks(sb, bp, p)
 	sb.WriteString("\tsite := uiapp.NewApp(appName)\n")
-	sb.WriteString("\tRegisterGenerated(fwApp, site, db)\n")
+	sb.WriteString("\tif err := RegisterGenerated(fwApp, site, db); err != nil {\n\t\treturn nil, \"\", err\n\t}\n")
 	if p.hasSeed {
 		writeAppSpecMainSeed(sb)
 	}
@@ -206,6 +206,8 @@ func writeAppSpecMainPrelude(sb *strings.Builder) {
 }
 
 func writeAppSpecMainOptions(sb *strings.Builder, bp appspec.AppSpec) {
+	sb.WriteString("\ttranslator, err := translatorOption()\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn nil, \"\", err\n\t}\n")
 	sb.WriteString("\toptions := []framework.AppOption{\n")
 	sb.WriteString("\t\tframework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix")
 	if bp.App.EntityLLMMD != nil {
@@ -214,7 +216,7 @@ func writeAppSpecMainOptions(sb *strings.Builder, bp appspec.AppSpec) {
 	sb.WriteString("}),\n")
 	sb.WriteString("\t\t// The app's translations (i18n.go): locales/<tag>.json, picked\n")
 	sb.WriteString("\t\t// by the browser's Accept-Language.\n")
-	sb.WriteString("\t\ttranslatorOption(),\n")
+	sb.WriteString("\t\ttranslator,\n")
 	if bp.App.LocalePrefixes {
 		sb.WriteString("\t\t// Each locale under its own path (/es/pricing), with hreflang,\n")
 		sb.WriteString("\t\t// sitemap and robots entries; English keeps the plain paths.\n")

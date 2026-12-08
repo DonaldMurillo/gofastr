@@ -35,10 +35,11 @@ func (ds *UIHost) AppCSS() string {
 // The caller content-addresses the result.
 func (ds *UIHost) AppCSSFor(t style.Theme) string {
 	out := t.CSSCustomProperties() + "\n"
-	out += ds.frameworkCSS()
+	out += registry.CSSLayerOrder + "\n" + frameworkResetCSS + "\n@layer gofastr-kit {\n" + ds.frameworkCSS()
 	if ds.hasInterceptingRoute() {
 		out += app.InterceptOverlayCSS() + "\n"
 	}
+	out += "}\n"
 	if overrides := style.AllThemeOverridesCSS(); overrides != "" {
 		out += overrides + "\n"
 	}
@@ -58,7 +59,7 @@ func (ds *UIHost) frameworkCSS() string {
 	return frameworkBuiltinCSS + frameworkProgressStripCSS + frameworkDimCSS
 }
 
-const frameworkBuiltinCSS = `
+const frameworkResetCSS = `@layer gofastr-reset {
 /* Border-box everywhere: padding/borders count toward declared widths, so
    padded full-width bars don't overflow the viewport. The single most common
    reset every app needs — shipping it here means no app re-declares it. */
@@ -73,16 +74,32 @@ const frameworkBuiltinCSS = `
    and fragment links can reveal it, and display: none would stop both
    (a tab strip's inactive panels). */
 [hidden]:not([hidden="until-found" i]) { display: none !important; }
+}`
+
+const frameworkBuiltinCSS = `
 /* Base surface + typography floor. The page picks up the theme background/text
    tokens (so it's readable on any OS canvas, light or dark) and the --font-body
    family. Headings use --font-heading (falls back to body). Without an explicit
    body font-family the UA default (Times/serif) renders, which reads as
    unstyled. Apps override via their own WithCustomCSS (appended after this
    block — last rule wins). */
-html { background-color: var(--color-background, #fff); }
+html {
+  --fui-safe-inline-start: env(safe-area-inset-left, 0px);
+  --fui-safe-inline-end: env(safe-area-inset-right, 0px);
+  --fui-safe-block-start: env(safe-area-inset-top, 0px);
+  --fui-safe-block-end: env(safe-area-inset-bottom, 0px);
+  background-color: var(--color-background, #fff);
+}
+html:dir(rtl) {
+  --fui-safe-inline-start: env(safe-area-inset-right, 0px);
+  --fui-safe-inline-end: env(safe-area-inset-left, 0px);
+}
 body {
   margin: 0;
-  min-height: 100vh;
+  padding-inline: var(--fui-safe-inline-start) var(--fui-safe-inline-end);
+  padding-block: var(--fui-safe-block-start) var(--fui-safe-block-end);
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
   background-color: var(--color-background, #fff);
   color: var(--color-text, #09090B);
   font-family: var(--font-body, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif);
@@ -90,6 +107,7 @@ body {
   -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
 }
+body:has([data-cui-comp="ui-step-rail"]) { container: gofastr-page / inline-size; }
 h1, h2, h3, h4 { font-family: var(--font-heading, var(--font-body, inherit)); }
 /* Native checkboxes, radios, ranges and progress bars take the brand
    colour instead of the browser's blue, and selected text a tint of it. */
@@ -128,7 +146,7 @@ main[tabindex="-1"]:focus:not(:focus-visible),
   position: absolute !important;
   width: 1px; height: 1px;
   padding: 0; margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
@@ -141,14 +159,15 @@ main[tabindex="-1"]:focus:not(:focus-visible),
   position: absolute !important;
   width: 1px; height: 1px;
   padding: 0; margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
 }
 .skip-link:focus {
   position: fixed !important;
-  top: var(--spacing-md, 8px); inset-inline-start: var(--spacing-md, 8px);
+  inset-block-start: calc(var(--spacing-md, 8px) + var(--fui-safe-block-start));
+  inset-inline-start: calc(var(--spacing-md, 8px) + var(--fui-safe-inline-start));
   width: auto; height: auto;
   padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
   margin: 0;
@@ -167,9 +186,10 @@ main[tabindex="-1"]:focus:not(:focus-visible),
    after 4s via the runtime. Strict-CSP-clean (no inline styles). */
 .cui-nav-toast {
   position: fixed;
-  inset-inline-end: var(--spacing-lg, 16px); bottom: var(--spacing-lg, 16px);
+  inset-inline-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-end));
+  inset-block-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-block-end));
   z-index: var(--z-toast, 500);
-  max-width: calc(100vw - var(--spacing-2xl, 32px));
+  max-width: calc(100vi - var(--spacing-2xl, 32px));
   padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);
   /* Reuses the theme's always-dark inkwell pair rather than hardcoding a
      palette or inventing an inverse-surface token. CodeSurface/CodeText are

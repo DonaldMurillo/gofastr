@@ -144,6 +144,10 @@ func (t Theme) ResolveRadius(name string) string {
 	return "var(--radii-" + name + ")"
 }
 
+const kitIconCSS = `:root {
+  --fui-chevron-down-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}`
+
 // CSSCustomProperties generates the :root { --color-...; ...
 func (t Theme) CSSCustomProperties() string {
 	css := CSSCustomPropertiesOf(t)
@@ -154,7 +158,7 @@ func (t Theme) CSSCustomProperties() string {
 	if compiled := compiledOptionsCSS(opts); compiled != "" {
 		css += "\n" + compiled
 	}
-	return css + "\n" + schemeCSS(t, opts)
+	return css + "\n" + schemeCSS(t, opts) + "\n" + kitIconCSS
 }
 
 func (t Theme) tokenCSS() string {

@@ -36,15 +36,15 @@ const (
 //     can arrive after the owned one at runtime.
 //
 // Two kit-shaped sheets (unscoped, the way every framework/ui
-// component registers) set the same properties as own-layout at equal
+// component registers) set the same properties as own-layout with higher
 // specificity. "a-kit" sorts before "own-layout" in the head bundle
 // and "tie-kit" after it, so one page load puts a kit sheet on both
 // sides of the owned one.
 func ownedStyleServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	registry.IsolateForTest(t)
-	registry.RegisterStyle("a-kit", func(style.Theme) string { return ".tie2 { color: rgb(255, 0, 0); }" })
-	registry.RegisterStyle("tie-kit", func(style.Theme) string { return ".tie { color: rgb(255, 0, 0); }" })
+	registry.RegisterStyle("a-kit", func(style.Theme) string { return ".tie2:not(.absent) { color: rgb(255, 0, 0); }" })
+	registry.RegisterStyle("tie-kit", func(style.Theme) string { return ".tie:not(.absent) { color: rgb(255, 0, 0); }" })
 	ownstyle.Must("app", ownstyle.KindApp, ".app-probe { background-color: rgb(0, 0, 255); }")
 	layoutStyle := ownstyle.Must("own-layout", ownstyle.KindScoped, `
 .owned { background-color: rgb(0, 128, 0); }
@@ -172,16 +172,9 @@ func TestOwnedStyleScopeInBrowser(t *testing.T) {
 	wantProps(t, "dark background", ownProp(t, ctx, "backgroundColor", "dark"), map[string]string{"dark": ownGreen})
 }
 
-// TestOwnedRuleWinsTieInEitherOrder pins the cascade claim the load
-// path rests on: an owned rule is scoped and a kit rule is not, so at
-// equal specificity the owned rule wins by scope proximity whatever
-// order the sheets load in. Nothing in the host or the runtime orders
-// sheets for it. Three orders: a kit sheet before the owned one in
-// the SSR head, a kit sheet after it, and a kit sheet the runtime
-// loads after the page has rendered. Each case also proves the kit
-// sheet applied (its probe outside the scope reads red) and that the
-// order is the one claimed.
-func TestOwnedRuleWinsTieInEitherOrder(t *testing.T) {
+// TestOwnedRuleWinsAgainstMoreSpecificKit covers kit sheets before and after
+// the owned sheet at first paint, and a kit sheet loaded later.
+func TestOwnedRuleWinsAgainstMoreSpecificKit(t *testing.T) {
 	srv := ownedStyleServer(t)
 	ctx := ownedStyleContext(t)
 
