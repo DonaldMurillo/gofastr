@@ -274,8 +274,12 @@ func TestCloseRemovesChildScratch(t *testing.T) {
 		return
 	}
 	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	runner := &envRunner{inner: &TrustedProcessRunner{}, env: pmtestkit.Env(pmtestkit.ModeEcho, nil)}
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, tmp)
+	}
+	// The exit watcher reaps a killed child too; slowing every reap makes
+	// a Close that only kills return before the dir is gone, every run.
+	runner := &slowReapRunner{inner: &envRunner{inner: &TrustedProcessRunner{}, env: pmtestkit.Env(pmtestkit.ModeEcho, nil)}}
 	sup := newBareTestSupervisor(t, newTestStore(t), runner)
 	d := descriptorForChild(t, pmtestkit.ModeEcho)
 	if _, err := sup.Register(context.Background(), d, ApprovedGrants{"articles:read"}); err != nil {
@@ -295,4 +299,21 @@ func TestCloseRemovesChildScratch(t *testing.T) {
 	if len(left) > 0 {
 		t.Fatalf("Close left scratch dirs: %v", left)
 	}
+}
+
+type slowReapRunner struct{ inner Runner }
+
+func (r *slowReapRunner) Start(ctx context.Context, spec ChildSpec) (RunningChild, error) {
+	c, err := r.inner.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return slowReapChild{c}, nil
+}
+
+type slowReapChild struct{ RunningChild }
+
+func (c slowReapChild) Wait() error {
+	time.Sleep(300 * time.Millisecond)
+	return c.RunningChild.Wait()
 }
