@@ -256,7 +256,7 @@ func diffViewerCSS(_ style.Theme) string {
   line-height: var(--leading-normal, 1.5);
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
   border-radius: var(--radii-md, 8px);
-  overflow: hidden;
+  overflow: clip;
   background: var(--color-surface, #FFFFFF);
 }
 [data-cui-comp="ui-diff-viewer"] .fui-diff-viewer__hunk {

@@ -33,9 +33,10 @@ const (
 
 // Entry is one row in the catalog.
 type Entry struct {
-	Name    string
-	StyleFn func(style.Theme) string
-	Load    LoadMode
+	Name      string
+	StyleFn   func(style.Theme) string
+	Load      LoadMode
+	unlayered bool
 
 	mu           sync.Mutex
 	versionCache map[string]string
@@ -64,7 +65,19 @@ func (e *Entry) CSSForHash(theme style.Theme, h string) string {
 	return css
 }
 
-// ServedCSSFor is CSSFor as sent to a browser: minified when minify.Enabled.
+const kitLayer = "gofastr-kit"
+
+// CSSLayerOrder declares the cascade order used by the host and kit sheets.
+const CSSLayerOrder = "@layer gofastr-reset, " + kitLayer + ", gofastr-app;"
+
+func (e *Entry) layerCSS(css string) string {
+	if e.unlayered || strings.TrimSpace(css) == "" {
+		return css
+	}
+	return CSSLayerOrder + "\n@layer " + kitLayer + " {\n" + css + "\n}"
+}
+
+// ServedCSSFor returns browser CSS, layered by default and minified when minify.Enabled.
 func (e *Entry) ServedCSSFor(theme style.Theme) string {
 	return e.ServedCSSForHash(theme, themeHash(theme))
 }
@@ -73,7 +86,7 @@ func (e *Entry) ServedCSSFor(theme style.Theme) string {
 func (e *Entry) ServedCSSForHash(theme style.Theme, h string) string {
 	css := e.CSSForHash(theme, h)
 	if !minify.Enabled() {
-		return css
+		return e.layerCSS(css)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -83,7 +96,7 @@ func (e *Entry) ServedCSSForHash(theme style.Theme, h string) string {
 	if out, ok := e.servedCache[h]; ok {
 		return out
 	}
-	out := minify.CSS(css)
+	out := minify.CSS(e.layerCSS(css))
 	e.servedCache[h] = out
 	return out
 }
@@ -129,6 +142,9 @@ type Option func(*Entry)
 
 // WithLoad sets the load mode. Default is LoadAuto.
 func WithLoad(m LoadMode) Option { return func(e *Entry) { e.Load = m } }
+
+// WithUnlayeredCSS keeps an app-owned sheet outside the kit layer.
+func WithUnlayeredCSS() Option { return func(e *Entry) { e.unlayered = true } }
 
 // Style is the handle RegisterStyle returns.
 type Style struct{ e *Entry }
@@ -269,6 +285,7 @@ func IsolateForTest(t testCleanup) {
 func sameEntry(a, b *Entry) bool {
 	return a.Name == b.Name &&
 		a.Load == b.Load &&
+		a.unlayered == b.unlayered &&
 		fnPtr(a.StyleFn) == fnPtr(b.StyleFn)
 }
 

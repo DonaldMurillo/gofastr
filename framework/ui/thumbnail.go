@@ -65,7 +65,7 @@ func thumbnailCSS(_ style.Theme) string {
   border-radius: var(--radii-md, 8px);
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
   background: var(--color-surface-soft, #F4F4F5);
-  overflow: hidden;
+  overflow: clip;
 }
 :where([data-cui-comp="ui-thumbnail"]).fui-thumbnail--sm { inline-size: var(--ui-thumbnail-size-sm, 2rem); block-size: var(--ui-thumbnail-size-sm, 2rem); border-radius: var(--radii-sm, 6px); }
 :where([data-cui-comp="ui-thumbnail"]).fui-thumbnail--lg { inline-size: var(--ui-thumbnail-size-lg, 8rem); block-size: var(--ui-thumbnail-size-lg, 8rem); border-radius: var(--radii-lg, 10px); }

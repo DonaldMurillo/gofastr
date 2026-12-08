@@ -282,7 +282,7 @@ func copyButtonCSS(_ style.Theme) string {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
 }

@@ -55,15 +55,15 @@ func TestHeroSplitMediaWideEmitsModifier(t *testing.T) {
 	}
 }
 
-func TestHeroSplitCSSCollapsesAtMobileBreakpoint(t *testing.T) {
+func TestHeroSplitCSSCollapsesInNarrowContainers(t *testing.T) {
 	css := heroSplitCSS(style.Theme{})
-	if !strings.Contains(css, "@media (max-width: 980px)") {
-		t.Errorf("HeroSplit must collapse to single column on mobile (≤980px):\n%s", css)
+	if !strings.Contains(css, "@container fui-hero-split (inline-size <= 980px)") {
+		t.Fatalf("HeroSplit must collapse to a single column in narrow containers (≤980px):\n%s", css)
 	}
 	// minmax(0, 1fr), not a bare 1fr: a bare 1fr track's minimum is its
 	// content, so a long unbreakable line in the media column (an
 	// install command) widens the page past the viewport on phones.
-	mobile := css[strings.Index(css, "@media (max-width: 980px)"):]
+	mobile := css[strings.Index(css, "@container fui-hero-split (inline-size <= 980px)"):]
 	if !strings.Contains(mobile, "grid-template-columns: minmax(0, 1fr)") {
 		t.Errorf("HeroSplit mobile branch must set minmax(0, 1fr) columns:\n%s", mobile)
 	}

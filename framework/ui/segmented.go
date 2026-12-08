@@ -199,7 +199,7 @@ func segmentedCSS(_ style.Theme) string {
   font-weight: var(--font-weight-semibold);
   visibility: hidden;
   block-size: 0;
-  overflow: hidden;
+  overflow: clip;
   user-select: none;
   pointer-events: none;
 }
