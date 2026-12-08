@@ -402,10 +402,20 @@ func baseOf(tag string) string {
 }
 
 func matchAccepted(tag string, available map[string]struct{}, refused []string) string {
+	skippedRefused := false
 	for _, candidate := range tagFallbacks(tag) {
-		if _, ok := available[candidate]; ok && !slices.Contains(refused, candidate) {
+		if _, ok := available[candidate]; !ok {
+			continue
+		}
+		if slices.Contains(refused, candidate) {
+			skippedRefused = true
+			continue
+		}
+		resolved := retainCalendar(candidate, tag)
+		if skippedRefused && resolved == tag {
 			return candidate
 		}
+		return resolved
 	}
 	return ""
 }
@@ -493,7 +503,7 @@ func negotiateAcceptedLocale(tr *Translator, available map[string]struct{}, tags
 			continue
 		}
 		if hit := matchAccepted(want, available, refused); hit != "" {
-			return Locale{Tag: retainCalendar(hit, want)}
+			return Locale{Tag: hit}
 		}
 	}
 

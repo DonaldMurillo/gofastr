@@ -35,6 +35,10 @@ func CalendarFor(ctx context.Context) Calendar {
 	if err != nil {
 		return gregory
 	}
+	return calendarForTag(t)
+}
+
+func calendarForTag(t language.Tag) Calendar {
 	if id := calendarOverride(t); id != "" {
 		switch c := Calendar(id); c {
 		case buddhist, japanese, persian, ummAlQura, hijriCivil, hijriTabular:
@@ -68,15 +72,21 @@ func calendarOverride(tag language.Tag) string {
 }
 
 func retainCalendar(matched, requested string) string {
-	if matched == requested || !strings.Contains(requested, "-u-") {
+	if matched == requested || len(requested) > maxCLDRTag {
 		return matched
 	}
 	preference, err := language.Parse(requested)
-	if err != nil || calendarOverride(preference) == "" {
+	if err != nil {
 		return matched
 	}
 	base, err := language.Parse(matched)
 	if err != nil {
+		return matched
+	}
+	if calendarOverride(preference) == "" {
+		if calendarForTag(preference) != calendarForTag(base) {
+			return normalize(requested)
+		}
 		return matched
 	}
 	extension, _ := preference.Extension('u')

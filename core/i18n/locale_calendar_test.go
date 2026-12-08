@@ -99,6 +99,59 @@ func TestRetainCalendarTagLength(t *testing.T) {
 	}
 }
 
+func TestNegotiateRetainsRegionalCalendar(t *testing.T) {
+	catalog := NewMapCatalog()
+	catalog.Set("en", "hello", Message{Text: "hello"})
+	catalog.Set("th", "hello", Message{Text: "สวัสดี"})
+	tr := NewTranslator(catalog, "en")
+	for _, tc := range []struct {
+		name, tag, greeting string
+		resolver            bool
+		calendar            Calendar
+	}{
+		{"english-in-thailand", "en-TH", "hello", false, buddhist},
+		{"resolver-in-thailand", "en-TH", "hello", true, buddhist},
+		{"thai-in-thailand", "th-TH", "สวัสดี", false, buddhist},
+		{"thai-with-gregorian-override", "th-TH-u-ca-gregory", "สวัสดี", false, gregory},
+		{"thai-in-us", "th-US", "สวัสดี", false, gregory},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			var opts []NegotiateOption
+			if tc.resolver {
+				opts = append(opts, WithLocaleResolver(LocaleResolver{Resolve: func(*http.Request) (string, bool) {
+					return tc.tag, true
+				}}))
+			} else {
+				r.Header.Set("Accept-Language", tc.tag)
+			}
+			ctx := WithContext(t.Context(), Negotiate(tr, r, opts...))
+			if got := CalendarFor(ctx); got != tc.calendar {
+				t.Errorf("calendar = %s, want %s", got, tc.calendar)
+			}
+			if got := tr.T(ctx, "hello"); got != tc.greeting {
+				t.Errorf("translation = %q, want %q", got, tc.greeting)
+			}
+		})
+	}
+}
+
+func TestNegotiatedRegionalCalendarKeepsCatalogMatch(t *testing.T) {
+	catalog := NewMapCatalog()
+	catalog.Set("en", "hello", Message{Text: "base"})
+	catalog.Set("en-u-ca-buddhist", "hello", Message{Text: "calendar-specific"})
+	catalog.Set("en-TH-u-fw-mon", "hello", Message{Text: "refused"})
+	tr := NewTranslator(catalog, "en")
+	for _, header := range []string{"en-TH", "en-TH-u-fw-mon-nu-thai, en-TH-u-fw-mon;q=0"} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Accept-Language", header)
+		ctx := WithContext(t.Context(), Negotiate(tr, r))
+		if got := tr.T(ctx, "hello"); got != "base" {
+			t.Errorf("header %q: translation = %q, want base catalog", header, got)
+		}
+	}
+}
+
 func TestDateTimeUsesCalendarJoin(t *testing.T) {
 	stamp := time.Date(2026, time.February, 18, 14, 0, 0, 0, time.UTC)
 	for _, tc := range []struct{ tag, separator string }{
