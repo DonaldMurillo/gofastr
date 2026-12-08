@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -21,11 +22,11 @@ func TestMainBuildsTheAppInsideMainFunc(t *testing.T) {
 		{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Admin: appspec.AppSpecAdmin{Enabled: true}},
 			Entities: []framework.EntityDeclaration{{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}}},
 	} {
-		funcs := renderedFuncs(t, RenderAppSpecMain(bp))
-		if got := bodyText(funcs["main"]); got != "framework.MainFunc(buildApp)" {
-			t.Errorf("main is %q, want only framework.MainFunc(buildApp)", got)
+		src := RenderAppSpecMain(bp)
+		if err := clitest.MainHandsOff([]byte(src)); err != nil {
+			t.Error(err)
 		}
-		checkBuildApp(t, funcs["buildApp"])
+		checkBuildApp(t, renderedFuncs(t, src)["buildApp"])
 	}
 }
 

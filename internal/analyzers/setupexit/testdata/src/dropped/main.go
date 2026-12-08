@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
@@ -33,7 +34,32 @@ func buildApp() (*framework.App, string, error) {
 	in.ReadFrom(os.Stdin)     // want `in.ReadFrom drops the error it returns`
 	fmt.Errorf("not a print") // want `fmt.Errorf drops the error it returns`
 	quiet()
+	var s steps
+	s.migrate()
+	(os.Remove("tmp")) // want `os.Remove drops the error it returns`
+	f, _ := os.Create("log")
+	fmt.Fprintf(f, "a file write can fail\n") // want `fmt.Fprintf drops the error it returns`
+	http.HandleFunc("/hello", hello)
+	http.HandleFunc("/inline", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("a handler literal runs later, not in setup"))
+	})
 	return &framework.App{}, ":8080", nil
+}
+
+type steps struct{}
+
+func (steps) migrate() {
+	os.Remove("old") // want `os.Remove drops the error it returns`
+}
+
+// hello is a handler: setup passes it as a value and never calls it.
+func hello(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte("ok"))
+}
+
+// unreached is called by nothing setup runs.
+func unreached() {
+	os.Remove("x")
 }
 
 func pair() (int, error) { return 0, nil }

@@ -21,6 +21,9 @@ func main() {
 		log.Fatal("too many") // main's own body may end the process
 	}
 	defer os.Exit(0)
+	defer func() {
+		os.Exit(4) // a literal main defers runs as main returns
+	}()
 	go func() {
 		os.Exit(3) // want `os.Exit outside func main`
 	}()

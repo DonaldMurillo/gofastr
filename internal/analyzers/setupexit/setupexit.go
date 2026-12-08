@@ -1,7 +1,7 @@
 // Package setupexit reports the two ways a setup error in a package main
 // that hands the process to framework.Main or framework.MainFunc fails to
-// reach it: a process exit outside func main, and a call statement that
-// drops the error it returns.
+// reach it: a process exit outside func main, and a call statement in
+// setup code that drops the error it returns.
 package setupexit
 
 import (
@@ -21,7 +21,7 @@ const frameworkPath = "github.com/DonaldMurillo/gofastr/framework"
 
 var Analyzer = &analysis.Analyzer{
 	Name: "setupexit",
-	Doc:  "report log.Fatal, os.Exit and syscall.Exit outside func main, and call statements that drop an error, in an app run by framework.Main or framework.MainFunc",
+	Doc:  "report log.Fatal, os.Exit and syscall.Exit outside func main, and call statements in setup code that drop an error, in an app run by framework.Main or framework.MainFunc",
 	Run:  run,
 }
 
@@ -38,7 +38,7 @@ func run(pass *analysis.Pass) (any, error) {
 		return nil, nil
 	}
 	reportExits(pass, body, lits)
-	reportDroppedErrors(pass)
+	reportDroppedErrors(pass, setupBodies(pass))
 	return nil, nil
 }
 
@@ -56,21 +56,137 @@ func reportExits(pass *analysis.Pass, body *span, lits []span) {
 	}
 }
 
-// reportDroppedErrors reports each call statement outside _test.go files
-// whose last result is an error, in file order.
-func reportDroppedErrors(pass *analysis.Pass) {
+// setupBodies returns the bodies setup runs: func main's, the build
+// function's handed to framework.Main or MainFunc (a declared function or
+// a literal), and those of the package's functions they call directly,
+// transitively. A function literal inside them is not followed, since a
+// handler or hook it builds runs later, if at all.
+func setupBodies(pass *analysis.Pass) []*ast.BlockStmt {
+	decls := map[*types.Func]*ast.FuncDecl{}
+	var bodies []*ast.BlockStmt
 	for _, f := range pass.Files {
 		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			if st, ok := n.(*ast.ExprStmt); ok {
-				if call, ok := st.X.(*ast.CallExpr); ok && dropsError(pass, call) {
-					pass.Reportf(call.Pos(), "%s drops the error it returns: check it, and during setup return it so framework.MainFunc can report it", types.ExprString(call.Fun))
+		if main := indexDecls(pass, f, decls); main != nil {
+			bodies = append(bodies, main)
+		}
+		bodies = append(bodies, buildArgs(pass, f, decls)...)
+	}
+	return reachable(pass, bodies, decls)
+}
+
+// indexDecls adds f's function declarations to decls and returns func
+// main's body if f declares it.
+func indexDecls(pass *analysis.Pass, f *ast.File, decls map[*types.Func]*ast.FuncDecl) *ast.BlockStmt {
+	var main *ast.BlockStmt
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		if fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func); ok {
+			decls[fn] = fd
+		}
+		if fd.Recv == nil && fd.Name.Name == "main" {
+			main = fd.Body
+		}
+	}
+	return main
+}
+
+// buildArgs returns the bodies of the functions f hands to framework.Main
+// or MainFunc as arguments.
+func buildArgs(pass *analysis.Pass, f *ast.File, decls map[*types.Func]*ast.FuncDecl) []*ast.BlockStmt {
+	var bodies []*ast.BlockStmt
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || !isFrameworkMain(typeutil.Callee(pass.TypesInfo, call)) {
+			return true
+		}
+		for _, arg := range call.Args {
+			if body := funcBody(pass, ast.Unparen(arg), decls); body != nil {
+				bodies = append(bodies, body)
+			}
+		}
+		return true
+	})
+	return bodies
+}
+
+func funcBody(pass *analysis.Pass, e ast.Expr, decls map[*types.Func]*ast.FuncDecl) *ast.BlockStmt {
+	if lit, ok := e.(*ast.FuncLit); ok {
+		return lit.Body
+	}
+	var id *ast.Ident
+	switch x := e.(type) {
+	case *ast.Ident:
+		id = x
+	case *ast.SelectorExpr:
+		id = x.Sel
+	}
+	if id == nil {
+		return nil
+	}
+	if fn, ok := pass.TypesInfo.Uses[id].(*types.Func); ok && decls[fn] != nil {
+		return decls[fn].Body
+	}
+	return nil
+}
+
+// reachable adds to roots the bodies of the package's functions they call
+// directly, transitively, without entering function literals.
+func reachable(pass *analysis.Pass, roots []*ast.BlockStmt, decls map[*types.Func]*ast.FuncDecl) []*ast.BlockStmt {
+	seen := map[*ast.BlockStmt]bool{}
+	var out []*ast.BlockStmt
+	for len(roots) > 0 {
+		body := roots[0]
+		roots = roots[1:]
+		if seen[body] {
+			continue
+		}
+		seen[body] = true
+		out = append(out, body)
+		inspectOwn(body, func(n ast.Node) {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if fd := decls[typeutil.StaticCallee(pass.TypesInfo, call)]; fd != nil {
+					roots = append(roots, fd.Body)
 				}
 			}
-			return true
 		})
+	}
+	return out
+}
+
+// inspectOwn visits the nodes of body outside the function literals in it.
+func inspectOwn(body *ast.BlockStmt, visit func(ast.Node)) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		if n != nil {
+			visit(n)
+		}
+		return true
+	})
+}
+
+// reportDroppedErrors reports each call statement in the setup bodies
+// whose last result is an error, in source order.
+func reportDroppedErrors(pass *analysis.Pass, bodies []*ast.BlockStmt) {
+	var hits []*ast.CallExpr
+	for _, body := range bodies {
+		inspectOwn(body, func(n ast.Node) {
+			if st, ok := n.(*ast.ExprStmt); ok {
+				if call, ok := ast.Unparen(st.X).(*ast.CallExpr); ok && dropsError(pass, call) {
+					hits = append(hits, call)
+				}
+			}
+		})
+	}
+	slices.SortFunc(hits, func(a, b *ast.CallExpr) int { return cmp.Compare(a.Pos(), b.Pos()) })
+	for _, call := range hits {
+		pass.Reportf(call.Pos(), "%s drops the error it returns: setup must return it so framework.MainFunc can report it", types.ExprString(call.Fun))
 	}
 }
 
@@ -85,39 +201,55 @@ func dropsError(pass *analysis.Pass, call *ast.CallExpr) bool {
 	if t == nil || !types.Identical(t, types.Universe.Lookup("error").Type()) {
 		return false
 	}
-	return !neverFails(typeutil.Callee(pass.TypesInfo, call))
+	return !neverFails(pass, call)
 }
 
-// neverFails reports whether the callee is an fmt print function, whose
-// write error to a terminal or response has nowhere useful to go, or a
-// Write, WriteByte, WriteRune or WriteString method of strings.Builder or
-// bytes.Buffer, which always return nil.
-func neverFails(obj types.Object) bool {
-	fn, ok := obj.(*types.Func)
+// neverFails reports whether the call's error has nowhere useful to go or
+// is always nil: an fmt Print function, an fmt Fprint function writing to
+// os.Stdout or os.Stderr, or the Write, WriteByte, WriteRune or
+// WriteString method of strings.Builder or bytes.Buffer.
+func neverFails(pass *analysis.Pass, call *ast.CallExpr) bool {
+	fn, ok := typeutil.Callee(pass.TypesInfo, call).(*types.Func)
 	if !ok || fn.Pkg() == nil {
 		return false
 	}
 	switch fn.Pkg().Path() {
 	case "fmt":
-		return strings.HasPrefix(fn.Name(), "Print") || strings.HasPrefix(fn.Name(), "Fprint")
+		if strings.HasPrefix(fn.Name(), "Fprint") {
+			return len(call.Args) > 0 && isStdStream(pass, call.Args[0])
+		}
+		return strings.HasPrefix(fn.Name(), "Print")
 	case "strings", "bytes":
-		switch fn.Name() {
-		case "Write", "WriteByte", "WriteRune", "WriteString":
-		default:
-			return false
-		}
-		recv := fn.Signature().Recv()
-		if recv == nil {
-			return false
-		}
-		ptr, ok := recv.Type().(*types.Pointer)
-		if !ok {
-			return false
-		}
-		named, ok := ptr.Elem().(*types.Named)
-		return ok && (named.Obj().Name() == "Builder" || named.Obj().Name() == "Buffer")
+		return isBufferWrite(fn)
 	}
 	return false
+}
+
+func isStdStream(pass *analysis.Pass, e ast.Expr) bool {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	v, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var)
+	return ok && v.Pkg() != nil && v.Pkg().Path() == "os" && (v.Name() == "Stdout" || v.Name() == "Stderr")
+}
+
+func isBufferWrite(fn *types.Func) bool {
+	switch fn.Name() {
+	case "Write", "WriteByte", "WriteRune", "WriteString":
+	default:
+		return false
+	}
+	recv := fn.Signature().Recv()
+	if recv == nil {
+		return false
+	}
+	ptr, ok := recv.Type().(*types.Pointer)
+	if !ok {
+		return false
+	}
+	named, ok := ptr.Elem().(*types.Named)
+	return ok && (named.Obj().Name() == "Builder" || named.Obj().Name() == "Buffer")
 }
 
 // handsOff reports whether code of the package outside its _test.go files
@@ -141,17 +273,32 @@ func mainBody(pass *analysis.Pass) (*span, []span) {
 			if !ok || fd.Recv != nil || fd.Name.Name != "main" || fd.Body == nil {
 				continue
 			}
-			var lits []span
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				if lit, ok := n.(*ast.FuncLit); ok {
-					lits = append(lits, span{lit.Pos(), lit.End()})
-				}
-				return true
-			})
-			return &span{fd.Body.Pos(), fd.Body.End()}, lits
+			return &span{fd.Body.Pos(), fd.Body.End()}, literalSpans(fd.Body)
 		}
 	}
 	return nil, nil
+}
+
+// literalSpans returns the spans of the function literals in main's body,
+// except a literal main defers directly: it runs as main returns, so main
+// owns its exit.
+func literalSpans(body *ast.BlockStmt) []span {
+	deferred := map[*ast.FuncLit]bool{}
+	var lits []span
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.DeferStmt:
+			if lit, ok := ast.Unparen(x.Call.Fun).(*ast.FuncLit); ok {
+				deferred[lit] = true
+			}
+		case *ast.FuncLit:
+			if !deferred[x] {
+				lits = append(lits, span{x.Pos(), x.End()})
+			}
+		}
+		return true
+	})
+	return lits
 }
 
 func isFrameworkMain(obj types.Object) bool {
