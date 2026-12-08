@@ -96,6 +96,7 @@ func heroCSS(_ style.Theme) string {
 :where([data-cui-comp="ui-hero"]).fui-hero--split {
   display: block;
   container: fui-hero / inline-size;
+  contain-intrinsic-inline-size: 36rem;
   inline-size: 100%;
 }
 [data-cui-comp="ui-hero"] > .fui-hero__grid {

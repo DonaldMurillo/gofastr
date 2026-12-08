@@ -2770,13 +2770,23 @@ whether the host inlines, bundles, links or lazy-loads them. Owned styles
 remain unlayered by default, so their normal declarations win over kit
 declarations regardless of specificity and load order. Owned styles still
 use `@scope` to restrict which elements they may style.
+Standalone documents, the setup wizard, and print documents use the same
+served kit sheets. Print table defaults sit in `gofastr-reset`, so kit tables
+keep their alignment and cell styles in print.
 
 Leaf layouts use named inline-size containers. A query styles descendants
 of the container, so a component that changes its own grid places the grid
-inside its root. `StepRail` queries the nearest `ui.Container`, with the
-hosted page body as its fallback. Viewport queries still belong to behavior
-that depends on the browser window, such as the sidebar drawer and form
-controls' phone zoom floor.
+inside its root. Give size-contained leaves a usable intrinsic inline size
+for shrink-to-fit parents. Compact breadcrumbs take the space left by other
+toolbar controls and prefer room for the whole trail in a `Shrink` cluster.
+`StepRail` queries the nearest `ui.Container`, with the hosted page body as
+its fallback. Viewport queries still belong to behavior that depends on the
+browser window, such as the sidebar drawer and form controls' phone zoom
+floor.
+
+Hosted pages expose the logical safe-area insets to fixed controls. The skip
+link, floating notifications, and back-to-top button add those insets to
+their normal edge spacing.
 
 ComponentSheet preserves keyframe step selectors inside every enclosing
 media or container query; only ordinary component selectors are scoped.

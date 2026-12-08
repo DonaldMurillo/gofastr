@@ -65,7 +65,6 @@ func buttonCSS(t style.Theme) string {
   cursor: pointer;
   text-decoration: none;
   text-transform: var(--ui-button-case, none);
-  translate: 0;
   transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), translate var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), box-shadow var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
 }
 /* The display above beats the UA's [hidden] rule; a button a script
@@ -1126,14 +1125,19 @@ func notificationCSS(t style.Theme) string {
 [data-cui-comp="ui-notification"].fui-notification--neutral { --ui-notification-tone: var(--color-text-muted, #52525B); }
 :where([data-cui-comp="ui-notification"]).fui-notification--floating {
   position: fixed;
+  max-inline-size: min(var(--ui-notification-max-width, 28rem), calc(100% - var(--fui-safe-inline-start, 0px) - var(--fui-safe-inline-end, 0px) - 2 * var(--spacing-lg, 16px)));
   z-index: var(--z-toast, 500);
   box-shadow: var(--shadow-lg);
   animation: ui-notification-slide-in var(--duration-toast-enter, 220ms) var(--easing-ease-out, ease-out);
 }
-:where([data-cui-comp="ui-notification"]).fui-notification--at-top-right    { top: var(--spacing-lg, 16px); inset-inline-end: var(--spacing-lg, 16px); }
-:where([data-cui-comp="ui-notification"]).fui-notification--at-top-left     { top: var(--spacing-lg, 16px); inset-inline-start: var(--spacing-lg, 16px); }
-:where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-right { bottom: var(--spacing-lg, 16px); inset-inline-end: var(--spacing-lg, 16px); }
-:where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-left  { bottom: var(--spacing-lg, 16px); inset-inline-start: var(--spacing-lg, 16px); }
+:where([data-cui-comp="ui-notification"]).fui-notification--at-top-right,
+:where([data-cui-comp="ui-notification"]).fui-notification--at-top-left { inset-block-start: calc(var(--spacing-lg, 16px) + var(--fui-safe-block-start, 0px)); }
+:where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-right,
+:where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-left { inset-block-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-block-end, 0px)); }
+:where([data-cui-comp="ui-notification"]).fui-notification--at-top-right,
+:where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-right { inset-inline-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-end, 0px)); }
+:where([data-cui-comp="ui-notification"]).fui-notification--at-top-left,
+:where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-left { inset-inline-start: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-start, 0px)); }
 @keyframes ui-notification-slide-in {
   from { opacity: 0; transform: translateY(-12px); }
   to   { opacity: 1; transform: translateY(0); }
@@ -1793,8 +1797,8 @@ func skipLinkCSS(_ style.Theme) string {
 }
 :where([data-cui-comp="ui-skip-link"]):focus {
   position: fixed;
-  top: var(--spacing-sm, 4px);
-  inset-inline-start: var(--spacing-sm, 4px);
+  inset-block-start: calc(var(--spacing-sm, 4px) + var(--fui-safe-block-start, 0px));
+  inset-inline-start: calc(var(--spacing-sm, 4px) + var(--fui-safe-inline-start, 0px));
   width: auto;
   height: auto;
   padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
@@ -2002,22 +2006,14 @@ func backToTopCSS(_ style.Theme) string {
 }
 
 /* ── Positions (defaults to bottom-right) ── */
-.fui-back-to-top--br {
-  inset-inline-end: var(--spacing-lg, 16px);
-  bottom: var(--spacing-lg, 16px);
-}
-.fui-back-to-top--bl {
-  inset-inline-start: var(--spacing-lg, 16px);
-  bottom: var(--spacing-lg, 16px);
-}
-.fui-back-to-top--tr {
-  inset-inline-end: var(--spacing-lg, 16px);
-  top: var(--spacing-lg, 16px);
-}
-.fui-back-to-top--tl {
-  inset-inline-start: var(--spacing-lg, 16px);
-  top: var(--spacing-lg, 16px);
-}
+.fui-back-to-top--br,
+.fui-back-to-top--tr { inset-inline-end: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-inline-end, 0px)); }
+.fui-back-to-top--bl,
+.fui-back-to-top--tl { inset-inline-start: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-inline-start, 0px)); }
+.fui-back-to-top--br,
+.fui-back-to-top--bl { inset-block-end: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-block-end, 0px)); }
+.fui-back-to-top--tr,
+.fui-back-to-top--tl { inset-block-start: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-block-start, 0px)); }
 
 /* ── Sizes ── */
 .fui-back-to-top--sm {
@@ -2059,7 +2055,7 @@ func backToTopCSS(_ style.Theme) string {
 
 /* ── Offset presets ── */
 .fui-back-to-top--offset-none {
-  --btt-offset: 0;
+  --btt-offset: 0px;
 }
 .fui-back-to-top--offset-sm {
   --btt-offset: var(--spacing-sm, 4px);
@@ -2072,32 +2068,6 @@ func backToTopCSS(_ style.Theme) string {
   --btt-offset: var(--spacing-2xl, 32px);
 }
 
-/* When an offset custom property is set, override position coords. */
-.fui-back-to-top--offset-none,
-.fui-back-to-top--offset-sm,
-.fui-back-to-top--offset-lg,
-.fui-back-to-top--offset-xl {
-  --btt-right: var(--btt-offset);
-  --btt-left: var(--btt-offset);
-  --btt-bottom: var(--btt-offset);
-  --btt-top: var(--btt-offset);
-}
-:where(.fui-back-to-top--offset-none).fui-back-to-top--br,
-:where(.fui-back-to-top--offset-sm).fui-back-to-top--br,
-:where(.fui-back-to-top--offset-lg).fui-back-to-top--br,
-:where(.fui-back-to-top--offset-xl).fui-back-to-top--br { inset-inline-end: var(--btt-right, var(--spacing-lg, 16px)); bottom: var(--btt-bottom, var(--spacing-lg, 16px)); }
-:where(.fui-back-to-top--offset-none).fui-back-to-top--bl,
-:where(.fui-back-to-top--offset-sm).fui-back-to-top--bl,
-:where(.fui-back-to-top--offset-lg).fui-back-to-top--bl,
-:where(.fui-back-to-top--offset-xl).fui-back-to-top--bl { inset-inline-start: var(--btt-left, var(--spacing-lg, 16px)); bottom: var(--btt-bottom, var(--spacing-lg, 16px)); }
-:where(.fui-back-to-top--offset-none).fui-back-to-top--tr,
-:where(.fui-back-to-top--offset-sm).fui-back-to-top--tr,
-:where(.fui-back-to-top--offset-lg).fui-back-to-top--tr,
-:where(.fui-back-to-top--offset-xl).fui-back-to-top--tr { inset-inline-end: var(--btt-right, var(--spacing-lg, 16px)); top: var(--btt-top, var(--spacing-lg, 16px)); }
-:where(.fui-back-to-top--offset-none).fui-back-to-top--tl,
-:where(.fui-back-to-top--offset-sm).fui-back-to-top--tl,
-:where(.fui-back-to-top--offset-lg).fui-back-to-top--tl,
-:where(.fui-back-to-top--offset-xl).fui-back-to-top--tl { inset-inline-start: var(--btt-left, var(--spacing-lg, 16px)); top: var(--btt-top, var(--spacing-lg, 16px)); }
 
 /* Scoped copy of the visually-hidden recipe: the link's accessible
    name must not be seen on a page that loads only this sheet. */

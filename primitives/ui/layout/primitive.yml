@@ -32,6 +32,12 @@ twins:
       - path: framework/headless/panehost.js
         note: The MQ constant that switches an open pane to overlay mode.
 invariants:
+  - id: size-contained-leaves-have-an-intrinsic-width
+    rule: Size-contained StatStrip, Banner, Hero with media and HeroSplit have usable widths in shrink-to-fit and auto-track layouts. Compact breadcrumbs can share a wrapping toolbar with its actions, and show the whole trail in a wide Shrink cluster.
+    enforced_by:
+      - test: framework/ui.TestLeafContainersKeepIntrinsicWidth
+      - test: framework/ui.TestCompactTrailSharesWrappingToolbar
+      - test: framework/ui.TestCompactTrailStaysOneLine
   - id: wrapping-cluster-contains-its-items
     rule: A wrapping Cluster caps its flex items at the Cluster's inline size, so the preferred width of a compact breadcrumb wrapper cannot create page overflow.
     enforced_by:

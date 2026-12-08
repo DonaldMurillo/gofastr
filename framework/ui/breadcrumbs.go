@@ -76,8 +76,12 @@ var breadcrumbsStyle = registry.RegisterStyle("ui-breadcrumbs", breadcrumbsCSS)
 func breadcrumbsCSS(_ style.Theme) string {
 	return `:where([data-cui-comp="ui-breadcrumbs"]).fui-breadcrumbs--compact-mobile {
   container: fui-breadcrumbs / inline-size;
-  contain-intrinsic-inline-size: 48rem;
+  contain-intrinsic-inline-size: 24rem;
+  flex-grow: 1;
   min-inline-size: 0;
+}
+:where([data-cui-comp="ui-layout"].fui-cluster--shrink) :where([data-cui-comp="ui-breadcrumbs"]).fui-breadcrumbs--compact-mobile {
+  contain-intrinsic-inline-size: 48rem;
 }
 [data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__list {
   display: flex;

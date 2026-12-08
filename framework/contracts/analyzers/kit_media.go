@@ -41,18 +41,48 @@ func checkGoKitMedia(p *contracts.Pass, path string) []contracts.Diagnostic {
 		return nil
 	}
 	var out []contracts.Diagnostic
-	for node := range ast.Preorder(file) {
+	ast.Inspect(file, func(node ast.Node) bool {
 		switch n := node.(type) {
-		case *ast.BasicLit:
-			if n.Kind == token.STRING && strings.Contains(strings.ToLower(n.Value), "@media") {
+		case *ast.BasicLit, *ast.BinaryExpr:
+			expr := n.(ast.Expr)
+			if css, ok := kitMediaSource(expr); ok && strings.Contains(strings.ToLower(css), "@media") {
 				pos := p.FileSet().PositionFor(n.Pos(), false)
-				out = append(out, kitMediaDiagnostics(path, n.Value[1:len(n.Value)-1], pos.Line, pos.Column+1)...)
+				out = append(out, kitMediaDiagnostics(path, css, pos.Line, pos.Column+1)...)
+				return false
 			}
 		case *ast.CallExpr:
 			out = append(out, kitBuilderMedia(p, path, n)...)
 		}
-	}
+		return true
+	})
 	return out
+}
+
+func kitMediaSource(expr ast.Expr) (string, bool) {
+	switch e := expr.(type) {
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return "", false
+		}
+		left, leftOK := kitMediaSource(e.X)
+		right, rightOK := kitMediaSource(e.Y)
+		if !leftOK && !rightOK {
+			return "", false
+		}
+		if !leftOK {
+			left = "0px"
+		}
+		if !rightOK {
+			right = "0px"
+		}
+		return left + right, true
+	case *ast.ParenExpr:
+		return kitMediaSource(e.X)
+	case *ast.BasicLit:
+		return stringLit(e)
+	default:
+		return "", false
+	}
 }
 
 func kitBuilderMedia(p *contracts.Pass, path string, call *ast.CallExpr) []contracts.Diagnostic {
@@ -60,13 +90,13 @@ func kitBuilderMedia(p *contracts.Pass, path string, call *ast.CallExpr) []contr
 	if !ok || sel.Sel.Name != "Media" || len(call.Args) != 2 {
 		return nil
 	}
-	lit, ok := call.Args[0].(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
+	query, ok := kitMediaSource(call.Args[0])
+	if !ok {
 		return nil
 	}
 	const prefix = "@media "
-	pos := p.FileSet().PositionFor(lit.Pos(), false)
-	return kitMediaDiagnostics(path, prefix+lit.Value[1:len(lit.Value)-1]+" {", pos.Line, pos.Column+1-len(prefix))
+	pos := p.FileSet().PositionFor(call.Args[0].Pos(), false)
+	return kitMediaDiagnostics(path, prefix+query+" {", pos.Line, pos.Column+1-len(prefix))
 }
 
 var mediaPrelude = regexp.MustCompile(`(?i)@media\b\s*[^{};]*\{`)

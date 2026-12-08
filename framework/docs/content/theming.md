@@ -200,6 +200,12 @@ Existing unlayered owned styles and `WithCustomCSS` take precedence over
 normal kit declarations, including CSS loaded during client-side navigation.
 An app can opt a block into `@layer gofastr-app` to give its own unlayered rules
 precedence over that block.
+Important declarations reverse this order. A kit `!important` takes precedence
+over an unlayered `!important` on the same property.
+
+When registering an app-owned sheet directly with `registry.RegisterStyle`,
+pass `registry.WithUnlayeredCSS()` to keep it outside `gofastr-kit`. The
+owned-style compiler already passes this option for compiled sheets.
 
 Customize component internals through these APIs.
 1. Theme tokens (`style.Theme`) and component options (`theme.Overrides.Components`).

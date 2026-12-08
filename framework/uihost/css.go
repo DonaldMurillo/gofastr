@@ -87,6 +87,7 @@ html {
   --fui-safe-inline-start: env(safe-area-inset-left, 0px);
   --fui-safe-inline-end: env(safe-area-inset-right, 0px);
   --fui-safe-block-start: env(safe-area-inset-top, 0px);
+  --fui-safe-block-end: env(safe-area-inset-bottom, 0px);
   background-color: var(--color-background, #fff);
 }
 html:dir(rtl) {
@@ -96,7 +97,7 @@ html:dir(rtl) {
 body {
   margin: 0;
   padding-inline: var(--fui-safe-inline-start) var(--fui-safe-inline-end);
-  padding-block: var(--fui-safe-block-start) env(safe-area-inset-bottom, 0px);
+  padding-block: var(--fui-safe-block-start) var(--fui-safe-block-end);
   min-block-size: 100vh;
   min-block-size: 100dvh;
   background-color: var(--color-background, #fff);
@@ -165,7 +166,8 @@ main[tabindex="-1"]:focus:not(:focus-visible),
 }
 .skip-link:focus {
   position: fixed !important;
-  top: var(--spacing-md, 8px); inset-inline-start: var(--spacing-md, 8px);
+  inset-block-start: calc(var(--spacing-md, 8px) + var(--fui-safe-block-start));
+  inset-inline-start: calc(var(--spacing-md, 8px) + var(--fui-safe-inline-start));
   width: auto; height: auto;
   padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
   margin: 0;
@@ -185,7 +187,7 @@ main[tabindex="-1"]:focus:not(:focus-visible),
 .cui-nav-toast {
   position: fixed;
   inset-inline-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-end));
-  inset-block-end: calc(var(--spacing-lg, 16px) + env(safe-area-inset-bottom, 0px));
+  inset-block-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-block-end));
   z-index: var(--z-toast, 500);
   max-width: calc(100vi - var(--spacing-2xl, 32px));
   padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);

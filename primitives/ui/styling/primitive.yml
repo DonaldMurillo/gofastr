@@ -12,15 +12,17 @@ invariants:
     rule: Served kit rules use the gofastr-kit layer and owned sheets remain unlayered by default, so an owned declaration wins over a more specific normal kit declaration regardless of the stylesheet load order.
     enforced_by:
       - test: framework/uihost.TestOwnedRuleWinsAgainstMoreSpecificKit
+      - test: framework/ui.TestStandaloneDocumentIncludesOnlyRenderedComponentCSS
     applies:
       - core-ui/registry/registry.go
       - framework/uihost/css.go
   - id: raw-viewport-widths-are-checked-in-kit-css
-    rule: GOFASTR1812 finds a raw viewport width in kit CSS, including within a cascade layer, and permits raw lengths in container queries.
+    rule: GOFASTR1812 finds a raw viewport width in kit CSS, including within a cascade layer or a Go string concatenation, and permits raw lengths in container queries.
     enforced_by:
       - contract: GOFASTR1812
       - test: framework/contracts/analyzers.TestKitMediaWidth
       - test: framework/contracts/analyzers.TestKitBuilderMediaWidth
+      - test: framework/contracts/analyzers.TestKitMediaWidthAcrossGoConcatenation
     applies:
       - framework/contracts/analyzers/kit_media.go
       - framework/ui/
