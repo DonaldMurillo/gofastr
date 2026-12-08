@@ -97,9 +97,10 @@ invariants:
     enforced_by:
       - test: cmd/mutate.TestInterruptKillsWhatTheTestStarted
   - id: group-kill-never-outlives-the-group
-    rule: A holder process leads each go test's group and is reaped only by release, after the run's last kill, so the group id cannot be reused while mutate may still signal it, and a kill sent after release goes nowhere.
+    rule: A holder process leads each go test's group and is reaped only by release, after the run's last kill, so the group id cannot be reused while mutate may still signal it, even once the holder has died; a kill sent after release goes nowhere, and release ends a pending delayed kill.
     enforced_by:
       - test: cmd/mutate.TestAGoTestsGroupIdIsHeldUntilRelease
+      - test: cmd/mutate.TestReleaseEndsThePendingDelayedKill
   - id: a-signal-stops-go-list
     rule: The go list calls that find the package and the module root run under the run's context with a WaitDelay, so a signal that lands while either one runs ends the run within seconds and releases the lock instead of waiting for go list.
     enforced_by:
