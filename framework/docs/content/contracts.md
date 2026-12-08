@@ -39,7 +39,7 @@ gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
 
 ### The `vet` stage
 
-Before running contract analyzers, `gofastr verify` runs `go vet` followed by GoFastr's type-aware vettool analyzers (unbounded body reads, `==` secret compares, world-readable secret files, HTTP clients without timeouts, `discardeddecode`, `textbind`, required JSON arrays, plus extra `x/tools` checks). Use `--no-vet` to skip both passes.
+Before running contract analyzers, `gofastr verify` runs `go vet` followed by GoFastr's type-aware vettool analyzers (unbounded body reads, `==` secret compares, world-readable secret files, HTTP clients without timeouts, `discardeddecode`, `textbind`, required JSON arrays, `log.Fatal` or `os.Exit` outside `func main` in an app run by `framework.Main` or `framework.MainFunc` (`setupexit`), plus extra `x/tools` checks). Use `--no-vet` to skip both passes.
 
 To waive an intentional vettool finding, add a reasoned directive at the end of the line, or on a line of its own above it (it then covers the next non-blank line). A directive with no reason waives nothing:
 
