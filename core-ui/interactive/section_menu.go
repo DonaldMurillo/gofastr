@@ -505,6 +505,7 @@ ROOT .cui-section-menu__rail { display: flex; flex-direction: column; gap: var(-
     inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--fui-section-menu-top, 1rem));
     align-self: start;
     max-height: calc(100vh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
+    max-height: calc(100dvh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
   }
   ROOT .cui-section-menu__filter { flex: 0 0 auto; }
   ROOT .cui-section-menu__rail > .cui-section-menu__body {

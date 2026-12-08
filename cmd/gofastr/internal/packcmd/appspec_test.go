@@ -89,7 +89,7 @@ func TestRenderAppSpecFilesContentCoversAllSections(t *testing.T) {
 	clitest.AssertContains(t, byName["app.go"], `fwApp.Use(RequestLoggerMiddleware)`)
 	clitest.AssertContains(t, byName["app.go"], `fwApp.RegisterPlugin(AnalyticsPlugin{})`)
 	clitest.AssertContains(t, byName["main.go"], `entities.RegisterAll(fwApp)`)
-	clitest.AssertContains(t, byName["main.go"], `RegisterGenerated(fwApp, site, db)`)
+	clitest.AssertContains(t, byName["main.go"], `if err := RegisterGenerated(fwApp, site, db); err != nil`)
 	clitest.AssertContains(t, byName["main.go"], `framework.WithMCP(),`)
 	clitest.AssertContains(t, byName["main.go"], `framework.WithMCPIntrospection(),`)
 	clitest.AssertContains(t, byName["main.go"], `framework.WithMCPTools(mcptools.Register),`)

@@ -27,6 +27,7 @@ const (
 type Column struct {
 	Key         string     // required: the sort value and the key Row.Cells match by
 	Header      string     // may be empty: an actions or icon column
+	RowHeader   bool       // renders each body cell as a row header
 	Sortable    bool       // the header becomes a sort anchor
 	HeaderAttrs html.Attrs // through Safe, on this column's <th>
 	CellAttrs   html.Attrs // through Safe, on every <td> under it
@@ -317,20 +318,29 @@ func tableBody(b Box, p TableProps) render.HTML {
 	for i, r := range p.Rows {
 		cells := make([]render.HTML, len(p.Columns))
 		for j, col := range p.Columns {
-			td := Attrs(map[string]string{"role": "cell"})
-			if col.Header != "" {
-				td["data-label"] = col.Header
-			}
-			if cls := b.Classes.Variant(PartCell, col.Variant); cls != "" {
-				td["class"] = cls
-			}
-			cells[j] = b.El("td", PartCell,
-				Merge(Safe(col.CellAttrs, "role", "data-label", "class"), td),
-				r.Cells[col.Key])
+			cells[j] = tableBodyCell(b, col, r.Cells[col.Key])
 		}
 		rows[i] = b.El("tr", PartRow, Attrs(map[string]string{"role": "row", "id": r.ID}), cells...)
 	}
 	return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}), rows...)
+}
+
+func tableBodyCell(b Box, col Column, content render.HTML) render.HTML {
+	tag := "td"
+	td := Attrs(map[string]string{"role": "cell"})
+	if col.RowHeader {
+		tag = "th"
+		td["role"], td["scope"] = "rowheader", "row"
+	}
+	if col.Header != "" {
+		td["data-label"] = col.Header
+	}
+	if cls := b.Classes.Variant(PartCell, col.Variant); cls != "" {
+		td["class"] = cls
+	}
+	return b.El(tag, PartCell,
+		Merge(Safe(col.CellAttrs, "role", "data-label", "class", "scope"), td),
+		content)
 }
 
 func init() {

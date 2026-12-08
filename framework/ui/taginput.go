@@ -201,7 +201,7 @@ func tagInputCSS(_ style.Theme) string {
   block-size: 1px;
   padding: 0;
   margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
 }`

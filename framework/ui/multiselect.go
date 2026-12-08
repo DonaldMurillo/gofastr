@@ -153,9 +153,9 @@ func multiselectCSS(_ style.Theme) string {
   inline-size: var(--ui-multiselect-chevron-size, 16px);
   block-size: var(--ui-multiselect-chevron-size, 16px);
   background: var(--color-text-muted, #52525B);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  transition: transform var(--duration-fast, 150ms) var(--easing-ease-out, ease);
+  -webkit-mask: var(--fui-chevron-down-mask) center / contain no-repeat;
+  mask: var(--fui-chevron-down-mask) center / contain no-repeat;
+  transition: rotate var(--duration-fast, 150ms) var(--easing-ease-out, ease);
 }
 /* A mask icon is painted by its background, which forced colours turn
    to Canvas; opting out and painting CanvasText keeps it visible. */
@@ -163,7 +163,7 @@ func multiselectCSS(_ style.Theme) string {
   [data-cui-comp="ui-multiselect"] .fui-multiselect__summary::after { forced-color-adjust: none; background: CanvasText; }
 }
 [data-cui-comp="ui-multiselect"] details[open] .fui-multiselect__summary::after {
-  transform: rotate(180deg);
+  rotate: 180deg;
 }
 [data-cui-comp="ui-multiselect"] .fui-multiselect__summary:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);

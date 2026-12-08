@@ -12,11 +12,12 @@ import (
 )
 
 // TestInitGeneratedProjectsBuild builds what `gofastr init` emits for each
-// set of flags. The default (sqlite, the sample entity) is
+// set of flags, checks that func main hands off to framework.MainFunc, and
+// vets the project with the repo vettool. The default (sqlite, the sample entity) is
 // initScaffoldTree, which the flat-layout check and the scaffold boot gate
 // share; the others get a tree of their own.
 func TestInitGeneratedProjectsBuild(t *testing.T) {
-	clitest.VariantBuild(t, "cmd/gofastr/internal/initcmd/")
+	clitest.VariantBuild(t, "cmd/gofastr/internal/initcmd/", "cmd/gofastr/internal/newcmd/", "internal/analyzers/", "cmd/vettool/")
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +25,9 @@ func TestInitGeneratedProjectsBuild(t *testing.T) {
 	bin := BuildGofastrBin(t)
 
 	t.Run("sqlite_default", func(t *testing.T) {
-		initScaffoldTree(t)
+		project, _ := initScaffoldTree(t)
+		checkMainHandsOff(t, project)
+		vetWithRepoVettool(t, project)
 	})
 	cases := []struct {
 		name string
@@ -54,7 +57,29 @@ func TestInitGeneratedProjectsBuild(t *testing.T) {
 			if err != nil {
 				t.Fatalf("generated project did not build: %v\n%s", err, out)
 			}
+			checkMainHandsOff(t, project)
+			// A handler from gofastr new handler is not setup code, so
+			// the vettool stays quiet on it: init, new handler, verify.
+			newHandler := exec.Command(bin, "new", "handler", "Hello")
+			newHandler.Dir = project
+			if out, err := newHandler.CombinedOutput(); err != nil {
+				t.Fatalf("gofastr new handler: %v\n%s", err, out)
+			}
+			vetWithRepoVettool(t, project)
 		})
+	}
+}
+
+// checkMainHandsOff fails unless the project's func main is the single
+// statement framework.MainFunc(buildApp).
+func checkMainHandsOff(t *testing.T, project string) {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join(project, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := clitest.MainHandsOff(src); err != nil {
+		t.Fatalf("%s: %v", project, err)
 	}
 }
 

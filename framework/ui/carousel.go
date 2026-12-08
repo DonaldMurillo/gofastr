@@ -156,16 +156,15 @@ func carouselCSS(_ style.Theme) string {
   gap: var(--ui-carousel-gap, var(--ui-layout-gap-md, var(--spacing-md, 8px)));
   overflow-x: auto;
   scroll-snap-type: x mandatory;
-  scrollbar-width: none;
+  scrollbar-width: thin;
   touch-action: manipulation;
 }
-[data-cui-comp="ui-carousel"] .fui-carousel__track::-webkit-scrollbar { display: none; }
 [data-cui-comp="ui-carousel"] .fui-carousel__slide {
   --_carousel-cols: var(--ui-carousel-cols, 1);
   flex: 0 0 calc((100% - (var(--_carousel-cols) - 1) * var(--ui-carousel-gap, var(--ui-layout-gap-md, var(--spacing-md, 8px)))) / var(--_carousel-cols));
   scroll-snap-align: start;
   border-radius: var(--radii-md, 8px);
-  overflow: hidden;
+  overflow: clip;
   /* The track stretches every slide to the tallest; a slide's lone
      child takes that height, so cards in a row end on one line. Several
      children (an image and its caption) stack from the top instead of
@@ -286,7 +285,7 @@ func carouselCSS(_ style.Theme) string {
   block-size: 1px;
   padding: 0;
   margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
@@ -397,5 +396,5 @@ func carouselCSS(_ style.Theme) string {
 @media (prefers-reduced-motion: reduce) {
   [data-cui-comp="ui-carousel"] .fui-carousel__track { scroll-behavior: auto; }
   [data-cui-comp="ui-carousel"] .fui-carousel__dot::after { transition: none; }
-}`
+}` + inlineScrollEdgesCSS(`[data-cui-comp="ui-carousel"] .fui-carousel__track`)
 }

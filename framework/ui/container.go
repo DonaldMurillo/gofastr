@@ -106,7 +106,8 @@ func Container(cfg ContainerConfig, children ...render.HTML) render.HTML {
 var containerStyle = registry.RegisterStyle("ui-container", containerCSS)
 
 func containerCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-container"] {
+	return `[data-cui-comp="ui-container"]:has([data-cui-comp="ui-step-rail"]) { container: gofastr-page / inline-size; }
+[data-cui-comp="ui-container"] {
   display: block;
   inline-size: 100%;
   max-inline-size: var(--size-content-width, 1080px);

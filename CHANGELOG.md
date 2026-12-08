@@ -58,14 +58,33 @@ few lines, and link the PR or the docs page for the rest.
   the database.** `framework.MainFunc(build)` answers `./app migrate --help`
   and a malformed `migrate` command without calling `build`, then serves or
   migrates the App `build` returns. An error or panic in `build` exits `1`
-  with one line. `gofastr init` and `gofastr generate app` now write
-  `main.go` as `framework.MainFunc(buildApp)` (`gofastr init --no-entity`,
-  which opens no database, still calls `Start`). An existing generated app
+  with one line. `gofastr init`, `--no-entity` included, and
+  `gofastr generate app` now write `main.go` as
+  `framework.MainFunc(buildApp)`. An existing generated app
   keeps working. To get the same behavior, move the body of `main` into
   `func buildApp() (*framework.App, string, error)`, change each
   `log.Fatal(err)` there to `return nil, "", err`, and end it with
   `return fwApp, addr, nil` in place of `framework.Main(fwApp, addr)`. See
   [Migrations](framework/docs/content/migrations.md#when-setup-touches-the-database-frameworkmainfunc).
+
+- **`setupexit` analyzer: setup errors reach `MainFunc`.** In a package
+  whose `main` calls `framework.Main` or `framework.MainFunc`, it reports
+  `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `os.Exit` and `syscall.Exit`
+  anywhere outside `func main`. In setup code, it also reports a call
+  statement that drops the error it returns, such as
+  `rolePolicy.Grant("admin", access.Wildcard)`. Setup code is `func
+  main`, the build function passed to `MainFunc`, and the functions and
+  function literals of the package they call directly. A handler is passed as a value, not
+  called, so a handler in package main is not checked for dropped errors. `fmt.Print*`,
+  `fmt.Fprint*` to `os.Stdout` or `os.Stderr`, and the write methods of
+  `strings.Builder` and `bytes.Buffer` are exempt. Write `_ = f()` to
+  drop an error on purpose. `gofastr verify` runs it. Fix a finding by
+  returning the error up to `buildApp`. An app generated before this
+  release gets up to three findings, `log.Fatal` in `app.go`,
+  `log.Fatalf` in `i18n.go` and, with `access:` permissions, the
+  unchecked `rolePolicy.Grant` in `app.go`. They stay until you
+  regenerate it with `gofastr generate app --force` (`--add` leaves those
+  files alone) or fix them by hand.
 
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
   its own migrations.** `WithMigrations(register)` gives the app its
@@ -391,6 +410,25 @@ few lines, and link the PR or the docs page for the rest.
   ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
 ### Changed
+
+- **Date formatting follows the locale calendar.** The date picker,
+  `i18n.Date`, and `i18n.DateTime` use Buddhist dates for Thai locales
+  and Persian dates for Iranian and Afghan locales by default. Use
+  `-u-ca-gregory` to keep Gregorian display. Stored dates and form values
+  remain Gregorian ISO dates. See [Upgrading](framework/docs/content/upgrading.md#locale-calendars).
+
+- **BREAKING: generated `RegisterGenerated` and `translatorOption` return
+  errors.** `gofastr generate app` now writes
+  `func RegisterGenerated(...) error`, with the auth setup in its own
+  `registerAuth` and the admin seed in `seedBootstrapAdmin`, and
+  `func translatorOption() (framework.AppOption, error)`. A failed auth
+  `Init` or unreadable `locales/` now reaches `MainFunc`, which prints it
+  and exits `1`, instead of `log.Fatal`. Regenerating writes `main.go`
+  to match. Code of your own that calls `RegisterGenerated` should check
+  its error: a bare call still compiles and drops it. A spec hook whose
+  `handler:` is `registerAuth`, `seedBootstrapAdmin` or
+  `verifyBootstrapAdmin` is now refused, since the generated app declares
+  those names; rename the handler.
 
 - **BREAKING: chromedp moves to v0.24.3 and cdproto to v0.161.1.** Both
   have a new API, and your module builds with at least these versions, so
