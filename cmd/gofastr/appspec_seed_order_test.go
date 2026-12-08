@@ -52,12 +52,50 @@ func TestAppSpecSeed_OwnerScopedRowsOnFreshDB(t *testing.T) {
 	if testing.Short() {
 		t.Skip("boots a generated app against a fresh DB")
 	}
-	clitest.VariantBuild(t)
+	clitest.VariantBuild(t, "cmd/gofastr/internal/appgen/appspec_shell_register.go")
+	dir, appBin := buildSeedOrderApp(t)
+	a := &seedOrderApp{t: t, dir: dir, bin: appBin, dbFile: filepath.Join(dir, "seedorder.db")}
+	stop := a.boot()
+
+	// Query the DB file directly: the seed must have written owner-scoped rows
+	// stamped with the bootstrap admin's id. With the bug the data-seed hook
+	// runs before the admin exists, so the owner-context guard rejects every
+	// CreateOne and the table stays empty.
+	dbq, err := sql.Open("sqlite3", a.dbFile)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer dbq.Close()
+	a.db = dbq
+	a.checkOwnedRows()
+	a.checkAdminVerified()
+	if t.Failed() {
+		t.FailNow()
+	}
+	stop()
+
+	// An admin seeded before email_verified existed is marked on the next
+	// boot.
+	if !a.rebootVerified(`["admin","user"]`) {
+		t.Errorf("an existing bootstrap admin stayed unverified after a boot")
+	}
+	// An account without the admin role at the seed address was not
+	// seeded: someone else registered it, and it must stay unproven.
+	if a.rebootVerified(`["user"]`) {
+		t.Errorf("the seed marked a non-admin account at the seed address verified")
+	}
+}
+
+// buildSeedOrderApp generates the seed-order app spec into a module that
+// replaces gofastr with this checkout and builds it, returning the module
+// directory and the binary.
+func buildSeedOrderApp(t *testing.T) (dir, appBin string) {
+	t.Helper()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir = t.TempDir()
 	goVersion, err := clitest.RepoGoVersion(repoRoot)
 	if err != nil {
 		t.Fatalf("repoGoVersion: %v", err)
@@ -68,129 +106,123 @@ func TestAppSpecSeed_OwnerScopedRowsOnFreshDB(t *testing.T) {
 		t.Fatalf("copy go.sum: %v", err)
 	}
 	clitest.WriteTestFile(t, filepath.Join(dir, "gofastr.yml"), seedOrderAppSpecYAML)
+	appBin = clitest.TestExecutablePath(filepath.Join(dir, "app"))
+	for _, args := range [][]string{
+		{"run", filepath.Join(repoRoot, "cmd", "gofastr"), "generate", "app", "gofastr.yml"},
+		{"mod", "tidy"},
+		{"build", "-o", appBin, "."},
+	} {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", args[0], err, out)
+		}
+	}
+	return dir, appBin
+}
 
-	generate := exec.Command("go", "run", filepath.Join(repoRoot, "cmd", "gofastr"), "generate", "app", "gofastr.yml")
-	generate.Dir = dir
-	if out, err := generate.CombinedOutput(); err != nil {
-		t.Fatalf("gofastr generate: %v\n%s", err, out)
-	}
-	tidy := exec.Command("go", "mod", "tidy")
-	tidy.Dir = dir
-	if out, err := tidy.CombinedOutput(); err != nil {
-		t.Fatalf("go mod tidy: %v\n%s", err, out)
-	}
-	appBin := clitest.TestExecutablePath(filepath.Join(dir, "app"))
-	build := exec.Command("go", "build", "-o", appBin, ".")
-	build.Dir = dir
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
+// seedOrderApp is the built seed-order app, its database file, and the
+// output of every boot.
+type seedOrderApp struct {
+	t      *testing.T
+	dir    string
+	bin    string
+	dbFile string
+	db     *sql.DB
+	out    clitest.SyncBuffer
+}
 
-	dbFile := filepath.Join(dir, "seedorder.db")
-	var appOut clitest.SyncBuffer
-	// boot starts the app, waits for it to serve, and returns its stop.
-	boot := func() (stop func()) {
-		port := clitest.NextE2EPort(t)
-		ctx, cancel := context.WithCancel(context.Background())
-		app := exec.CommandContext(ctx, appBin)
-		app.Dir = dir
-		app.Env = append(os.Environ(),
-			"PORT=localhost:"+port,
-			"DATABASE_URL=file:"+dbFile,
-			"DB_DRIVER=sqlite3",
-			"ADMIN_SEED_PASSWORD=seed-pw-123",
-			"JWT_SECRET=test-jwt-secret-for-seed-order",
-			"GOFASTR_ISOLATION=off",
-		)
-		app.Stdout = &appOut
-		app.Stderr = &appOut
-		clitest.ConfigureTestProcessGroup(app)
-		if err := app.Start(); err != nil {
+// boot starts the app, waits for it to serve, and returns its stop.
+func (a *seedOrderApp) boot() (stop func()) {
+	t := a.t
+	port := clitest.NextE2EPort(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	app := exec.CommandContext(ctx, a.bin)
+	app.Dir = a.dir
+	app.Env = append(os.Environ(),
+		"PORT=localhost:"+port,
+		"DATABASE_URL=file:"+a.dbFile,
+		"DB_DRIVER=sqlite3",
+		"ADMIN_SEED_PASSWORD=seed-pw-123",
+		"JWT_SECRET=test-jwt-secret-for-seed-order",
+		"GOFASTR_ISOLATION=off",
+	)
+	app.Stdout = &a.out
+	app.Stderr = &a.out
+	clitest.ConfigureTestProcessGroup(app)
+	if err := app.Start(); err != nil {
+		cancel()
+		t.Fatalf("start app: %v", err)
+	}
+	var once sync.Once
+	stop = func() {
+		once.Do(func() {
 			cancel()
-			t.Fatalf("start app: %v", err)
-		}
-		var once sync.Once
-		stop = func() {
-			once.Do(func() {
-				cancel()
-				_ = clitest.KillTestProcessTree(app)
-				_ = app.Wait()
-			})
-		}
-		t.Cleanup(stop)
-		waitForBody(t, "http://localhost:"+port+"/", 90*time.Second, &appOut)
-		return stop
+			_ = clitest.KillTestProcessTree(app)
+			_ = app.Wait()
+		})
 	}
-	stop := boot()
+	t.Cleanup(stop)
+	waitForBody(t, "http://localhost:"+port+"/", 90*time.Second, &a.out)
+	return stop
+}
 
-	// Query the DB file directly: the seed must have written owner-scoped rows
-	// stamped with the bootstrap admin's id. With the bug the data-seed hook
-	// runs before the admin exists, so the owner-context guard rejects every
-	// CreateOne and the table stays empty.
-	dbq, err := sql.Open("sqlite3", dbFile)
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	defer dbq.Close()
+// checkOwnedRows checks that the seed wrote posts owned by the bootstrap
+// admin.
+func (a *seedOrderApp) checkOwnedRows() {
+	t := a.t
 	var n int
-	if err := dbq.QueryRow("SELECT COUNT(*) FROM posts").Scan(&n); err != nil {
+	if err := a.db.QueryRow("SELECT COUNT(*) FROM posts").Scan(&n); err != nil {
 		t.Fatalf("count posts: %v", err)
 	}
 	if n < 1 {
-		t.Errorf("owner-scoped seed rows missing on fresh DB: got %d rows, want >= 1. App output:\n%s", n, appOut.String())
+		t.Errorf("owner-scoped seed rows missing on fresh DB: got %d rows, want >= 1. App output:\n%s", n, a.out.String())
 	}
 	var ownerID string
-	if err := dbq.QueryRow("SELECT owner_id FROM posts LIMIT 1").Scan(&ownerID); err != nil {
+	if err := a.db.QueryRow("SELECT owner_id FROM posts LIMIT 1").Scan(&ownerID); err != nil {
 		t.Errorf("read owner_id: %v", err)
-	} else if ownerID == "" {
-		t.Errorf("seeded post has empty owner_id (admin principal not on context): app output:\n%s", appOut.String())
-	} else {
-		// Stronger: the owner must be the bootstrap admin, not some other user.
-		var adminID string
-		if qerr := dbq.QueryRow("SELECT id FROM auth_users WHERE email = 'admin@example.com'").Scan(&adminID); qerr != nil {
-			t.Logf("could not read admin id for comparison: %v (non-fatal)", qerr)
-		} else if adminID != ownerID {
-			t.Errorf("seeded post owner_id %q != bootstrap admin id %q", ownerID, adminID)
-		} else {
-			t.Logf("seeded post owner_id %q matches bootstrap admin", ownerID)
-		}
+		return
 	}
-	// The bootstrap admin's address is the operator's choice, so the seed
-	// marks it verified. Left unverified, the first magic link to it claims
-	// the account and clears the seeded password.
-	var verified bool
-	if err := dbq.QueryRow("SELECT email_verified FROM auth_users WHERE email = 'admin@example.com'").Scan(&verified); err != nil {
-		t.Errorf("read admin email_verified: %v", err)
-	} else if !verified {
-		t.Errorf("bootstrap admin seeded with email_verified = false; a magic link would claim it and clear its password")
+	if ownerID == "" {
+		t.Errorf("seeded post has empty owner_id (admin principal not on context): app output:\n%s", a.out.String())
+		return
 	}
-	if t.Failed() {
-		t.FailNow()
+	// Stronger: the owner must be the bootstrap admin, not some other user.
+	var adminID string
+	if err := a.db.QueryRow("SELECT id FROM auth_users WHERE email = 'admin@example.com'").Scan(&adminID); err != nil {
+		t.Logf("could not read admin id for comparison: %v (non-fatal)", err)
+		return
 	}
-	stop()
+	if adminID != ownerID {
+		t.Errorf("seeded post owner_id %q != bootstrap admin id %q", ownerID, adminID)
+	}
+}
 
-	// rebootVerified resets the admin row, boots again, and reads back
-	// email_verified.
-	rebootVerified := func(roles string) bool {
-		t.Helper()
-		if _, err := dbq.Exec("UPDATE auth_users SET email_verified = 0, roles = ? WHERE email = 'admin@example.com'", roles); err != nil {
-			t.Fatalf("reset admin row: %v", err)
-		}
-		boot()()
-		var v bool
-		if err := dbq.QueryRow("SELECT email_verified FROM auth_users WHERE email = 'admin@example.com'").Scan(&v); err != nil {
-			t.Fatalf("read admin email_verified: %v", err)
-		}
-		return v
+// checkAdminVerified checks that the seed marks the bootstrap admin's
+// address verified. The address is the operator's choice; left
+// unverified, the first magic link to it claims the account and clears
+// the seeded password.
+func (a *seedOrderApp) checkAdminVerified() {
+	var verified bool
+	if err := a.db.QueryRow("SELECT email_verified FROM auth_users WHERE email = 'admin@example.com'").Scan(&verified); err != nil {
+		a.t.Errorf("read admin email_verified: %v", err)
+	} else if !verified {
+		a.t.Errorf("bootstrap admin seeded with email_verified = false; a magic link would claim it and clear its password")
 	}
-	// An admin seeded before email_verified existed is marked on the next
-	// boot.
-	if !rebootVerified(`["admin","user"]`) {
-		t.Errorf("an existing bootstrap admin stayed unverified after a boot")
+}
+
+// rebootVerified resets the admin row with roles, boots again, and reads
+// back email_verified.
+func (a *seedOrderApp) rebootVerified(roles string) bool {
+	t := a.t
+	t.Helper()
+	if _, err := a.db.Exec("UPDATE auth_users SET email_verified = 0, roles = ? WHERE email = 'admin@example.com'", roles); err != nil {
+		t.Fatalf("reset admin row: %v", err)
 	}
-	// An account without the admin role at the seed address was not
-	// seeded: someone else registered it, and it must stay unproven.
-	if rebootVerified(`["user"]`) {
-		t.Errorf("the seed marked a non-admin account at the seed address verified")
+	a.boot()()
+	var v bool
+	if err := a.db.QueryRow("SELECT email_verified FROM auth_users WHERE email = 'admin@example.com'").Scan(&v); err != nil {
+		t.Fatalf("read admin email_verified: %v", err)
 	}
+	return v
 }

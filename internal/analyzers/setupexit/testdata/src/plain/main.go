@@ -13,4 +13,5 @@ func main() {
 func run() {
 	log.Fatal("x")
 	os.Exit(1)
+	os.Remove("x") // nor its dropped errors
 }

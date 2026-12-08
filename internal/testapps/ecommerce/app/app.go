@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=cebf6ecba135b14f
+//gofastr:generated generator=app kind=scaffold version=dev sum=3199dbc046c4796b
 
 package main
 
@@ -103,10 +103,10 @@ var (
 )
 
 var (
-	// authMgr is the app's auth manager, set by RegisterGenerated when
+	// authMgr is the app's auth manager, set by registerAuth when
 	// auth is enabled. Read it from a new file (e.g. to wire admin.Config.Auth).
 	authMgr *auth.AuthManager
-	// rolePolicy is the app's RBAC policy, set by RegisterGenerated when an
+	// rolePolicy is the app's RBAC policy, set by registerAuth when an
 	// entity declares access: permissions. Read it from a new file (e.g. to
 	// wire admin.Config.Policy or append finer-grained grants).
 	rolePolicy *access.RolePolicy
@@ -180,7 +180,9 @@ func registerAuth(fwApp *framework.App, db *sql.DB) error {
 	// OR from a new file that appends to rolePolicy: both are additive
 	// now that rolePolicy is package-level. Without this, every write 403s.
 	rolePolicy = access.NewRolePolicy()
-	rolePolicy.Grant("admin", access.Wildcard)
+	if err := rolePolicy.Grant("admin", access.Wildcard); err != nil {
+		return err
+	}
 	fwApp.Use(access.Middleware(rolePolicy, access.RequestUserRoles))
 	// auth.CSRF is intentionally NOT mounted: this generated surface
 	// is JSON-first (REST CRUD + /mcp), and the CSRF middleware 403s

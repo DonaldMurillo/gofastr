@@ -11,7 +11,9 @@ import (
 func (g *shellGen) writeRegisterGenerated() {
 	sb := &g.sb
 	sb.WriteString("// RegisterGenerated wires generated screens, endpoints, middleware, and plugins.\n")
-	sb.WriteString("// It returns the auth battery's setup error for buildApp to return.\n")
+	if g.auth {
+		sb.WriteString("// It returns the auth battery's setup error for buildApp to return.\n")
+	}
 	sb.WriteString("func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) error {\n")
 	sb.WriteString("\tif site == nil {\n")
 	sb.WriteString(fmt.Sprintf("\t\tsite = app.NewApp(%q)\n", g.name))
@@ -169,7 +171,7 @@ func (g *shellGen) writeRolePolicy() {
 	sb.WriteString("\t// OR from a new file that appends to rolePolicy: both are additive\n")
 	sb.WriteString("\t// now that rolePolicy is package-level. Without this, every write 403s.\n")
 	sb.WriteString("\trolePolicy = access.NewRolePolicy()\n")
-	sb.WriteString(fmt.Sprintf("\trolePolicy.Grant(%q, access.Wildcard)\n", cmp.Or(g.bp.App.Admin.Role, "admin")))
+	sb.WriteString(fmt.Sprintf("\tif err := rolePolicy.Grant(%q, access.Wildcard); err != nil {\n\t\treturn err\n\t}\n", cmp.Or(g.bp.App.Admin.Role, "admin")))
 	sb.WriteString("\tfwApp.Use(access.Middleware(rolePolicy, access.RequestUserRoles))\n")
 }
 

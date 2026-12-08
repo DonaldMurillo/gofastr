@@ -155,3 +155,7 @@ notes:
           type: '^func\(\) chromedp\.Action$'
         - symbol: gofastr/framework/testkit/axetest.Prepare
           type: '^func\(scheme string\) chromedp\.Action$'
+  - change: "BREAKING - generated RegisterGenerated and translatorOption return errors"
+    breaking: true
+    guidance: "An app you generate now has func RegisterGenerated(...) error and func translatorOption() (framework.AppOption, error), and its main.go checks both. An app generated before this release owns its app.go, main.go and i18n.go and keeps compiling. To move to the new shape, run gofastr generate app --force and port your edits, or change those files by hand: return the error where they call log.Fatal, check rolePolicy.Grant, and check both calls in buildApp. gofastr verify's setupexit check names each line to change."
+    nodetect: "RegisterGenerated and translatorOption are functions in the app's own generated code, not framework API."
