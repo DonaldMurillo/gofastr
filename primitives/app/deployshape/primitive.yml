@@ -63,6 +63,7 @@ invariants:
       - test: framework.TestDeployShapeAsksTheMountedEmbedHost
       - test: framework.TestDeployShapeServeRoleSkipsQueues
       - test: framework.TestDeployShapeWorkerSkipsRequestStores
+      - test: framework.TestDeployShapeWorkersPassWithInMemoryRequestStores
       - test: core/deploy.TestAsk
       - test: core/deploy.TestSame
       - test: framework.TestDeployShapeAsksPluginsAndBatteries
