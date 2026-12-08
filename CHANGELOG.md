@@ -379,6 +379,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **Date formatting follows the locale calendar.** The date picker,
+  `i18n.Date`, and `i18n.DateTime` use Buddhist dates for Thai locales
+  and Persian dates for Iranian and Afghan locales by default. Use
+  `-u-ca-gregory` to keep Gregorian display. Stored dates and form values
+  remain Gregorian ISO dates. See [Upgrading](framework/docs/content/upgrading.md#locale-calendars).
+
 - **BREAKING: chromedp moves to v0.24.3 and cdproto to v0.161.1.** Both
   have a new API, and your module builds with at least these versions, so
   tests that call chromedp, a generated `axe_test.go` included, must be
