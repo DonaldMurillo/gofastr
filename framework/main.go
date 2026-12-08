@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"syscall"
@@ -85,8 +86,8 @@ func Main(app *App, addr string) {
 // WithAuditLog, an auth manager's Init or a database queue. It reads the
 // command line first, so "app migrate --help" and a malformed command
 // exit without building the app; then it calls build for the app and the
-// address to serve on. An error or a panic from build exits 1 with one
-// line naming it.
+// address to serve on. An error from build exits 1 with one line naming
+// it; a panic exits 1 with that line and the panic's stack.
 func MainFunc(build func() (*App, string, error)) {
 	mainExit(runMainFunc(build, os.Args, os.Stdout, os.Stderr))
 }
@@ -138,26 +139,28 @@ func runMainFunc(build func() (*App, string, error), argv []string, stdout, stde
 	if done {
 		return code
 	}
-	app, addr, err := buildSafe(build)
+	app, addr, stack, err := buildSafe(build)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", cmd.name, err)
+		_, _ = stderr.Write(stack)
 		return 1
 	}
 	return cmd.run(app, addr, stdout, stderr)
 }
 
 // buildSafe calls build, turning a panic, or a nil App, into an error.
-func buildSafe(build func() (*App, string, error)) (app *App, addr string, err error) {
+// A panic also returns its stack, so the failing line is not lost.
+func buildSafe(build func() (*App, string, error)) (app *App, addr string, stack []byte, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			app, err = nil, fmt.Errorf("build: %v", v)
+			app, stack, err = nil, debug.Stack(), fmt.Errorf("build: %v", v)
 		}
 	}()
 	app, addr, err = build()
 	if err == nil && app == nil {
 		err = errors.New("build returned no App")
 	}
-	return app, addr, err
+	return app, addr, nil, err
 }
 
 func (cmd mainCommand) run(app *App, addr string, stdout, stderr io.Writer) int {

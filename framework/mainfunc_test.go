@@ -27,6 +27,8 @@ func TestMainFuncAnswersBeforeBuilding(t *testing.T) {
 		code int
 	}{
 		{[]string{"app", "migrate", "--help"}, 0},
+		{[]string{"app", "migrate", "-h"}, 0},
+		{[]string{"app", "migrate", "help"}, 0},
 		{[]string{"app", "migrate", "down"}, 2},
 		{[]string{"app", "-v", "migrate"}, 2},
 	}
@@ -40,8 +42,9 @@ func TestMainFuncAnswersBeforeBuilding(t *testing.T) {
 	}
 }
 
-// A build that fails or panics exits 1 with one line naming the cause,
-// for serve and migrate alike.
+// A build that fails or panics exits 1 with a first line naming the cause,
+// for serve and migrate alike, and a panic adds the stack of the line that
+// panicked.
 func TestMainFuncReportsABuildFailure(t *testing.T) {
 	for _, argv := range [][]string{{"/srv/shop"}, {"/srv/shop", "migrate"}} {
 		for _, tc := range []struct {
@@ -51,10 +54,26 @@ func TestMainFuncReportsABuildFailure(t *testing.T) {
 			calls := 0
 			var stdout, stderr bytes.Buffer
 			code := runMainFunc(countingBuild(&calls, nil, tc.err, tc.v), argv, &stdout, &stderr)
-			if code != 1 || calls != 1 || !strings.HasPrefix(stderr.String(), "shop: ") || !strings.Contains(stderr.String(), "dial tcp: refused") {
+			first, rest, _ := strings.Cut(stderr.String(), "\n")
+			if code != 1 || calls != 1 || !strings.HasPrefix(first, "shop: ") || !strings.Contains(first, "dial tcp: refused") {
 				t.Errorf("%v %v: exit %d, %d builds, stderr %q", argv, tc, code, calls, stderr.String())
 			}
+			if panicked := tc.v != nil; panicked != strings.Contains(rest, "mainfunc_test.go") {
+				t.Errorf("%v %v: the panic's stack is missing or an error printed one:\n%s", argv, tc, stderr.String())
+			}
 		}
+	}
+}
+
+// An App returned together with an error is neither migrated nor served.
+func TestMainFuncDropsAnAppReturnedWithAnError(t *testing.T) {
+	db := openTestDB(t, DialectSQLite)
+	hooked := false
+	calls := 0
+	var stdout, stderr bytes.Buffer
+	code := runMainFunc(countingBuild(&calls, migrateTestApp(db, &hooked), errors.New("half built"), nil), []string{"app", "migrate"}, &stdout, &stderr)
+	if code != 1 || migratedTable(t, db, "widgets") {
+		t.Fatalf("exit %d, stderr %q; want exit 1 and no schema", code, stderr.String())
 	}
 }
 

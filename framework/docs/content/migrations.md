@@ -94,11 +94,23 @@ func main() {
 
 Declare `migrationFiles` with `//go:embed migrations/*.sql` as an `embed.FS`, so the `.sql` files ship inside the binary. A panic in a register function fails `Start` and `migrate` like a failed migration does.
 
+A register function can also call `m.Register(migrate.Migration{...})` directly. The RegisterMigrations function `gofastr init` writes in `entities/entities.go` does that.
+
+| Command | What it does | Exit code |
+|---|---|---|
+| `./app` | `Start(addr)`: applies pending migrations, auto-migrates, seeds, serves | `0` after a clean shutdown, `1` if `Start` fails |
+| `./app migrate`, `./app migrate up` | The same database steps (versioned migrations, auto-migrate, seeds, schema a battery declares in `Init`), then exits without binding a port or running `OnStart` or `OnReady` hooks | `0` when done, `1` when a step fails, the app has no database, or a signal stops it first |
+| `./app migrate <anything else>`, `./app -v migrate` | Prints usage and touches nothing | `2` (`-h`, `--help` and `help` print usage and exit `0`) |
+
+`migrate` must be the first argument: a command line that has `migrate` anywhere else exits `2` instead of serving, so a mistyped `./app -v migrate` cannot start the server by accident. The check reads arguments, not flags, so a flag whose value is `migrate` (`./app --name migrate`) is refused too; write it as `--name=migrate`. `migrate` takes no app flags, so configure a migrate run (the database URL, for one) through environment variables. An app with its own commands checks them before calling `Main`, as in the example below. `OnStop` hooks still run when `migrate` exits, so a hook that closes a connection or flushes a buffer works the same as after serving. SIGINT or SIGTERM during `migrate` shuts the app down and exits `1`, unless `AppConfig.DisableSignalHandling` is set. A second signal kills the process if that shutdown hangs.
+
+The binary has no `down`, `status` or `force`. Run those with the `gofastr migrate` CLI against the same database. The CLI reads the SQL files in `migrations/`, not the Go code that `WithMigrations` registers: without that directory it exits `1` with `directory 'migrations/' not found`, and `down` rolls back only versions that a file there registers, in the same group, with `Down` SQL.
+
 ### When setup touches the database: `framework.MainFunc`
 
 `framework.Main` reads the command line only after `main` has built the app. Some setup already writes to the database: `app.WithAuditLog`, an auth manager's `Init` and `queue.NewDBQueue` create their tables when called. With the database down, `./app migrate --help` then fails or panics before it can print the help.
 
-`framework.MainFunc(build)` reads the command line first. `--help` and a malformed `migrate` command answer without calling `build`. Otherwise it calls `build`, then serves or migrates the App it returns, like `Main`. When `build` returns an error, panics, or returns a nil App, it prints `<binary>: <error>` and exits `1`:
+`framework.MainFunc(build)` reads the command line first. `./app migrate --help` and every command line the table above answers with `2` exit without calling `build`. Otherwise it calls `build`, then serves or migrates the App it returns, like `Main`. When `build` returns an error, panics, or returns a nil App, it prints `<binary>: <error>` and exits `1` without serving or migrating. A panic also prints its stack, so the line that panicked is not lost:
 
 <!-- gofastr:compile
 import "database/sql"
@@ -121,19 +133,7 @@ func buildApp() (*framework.App, string, error) {
 }
 ```
 
-`gofastr init` and `gofastr generate app` write `main.go` this way.
-
-A register function can also call `m.Register(migrate.Migration{...})` directly. The RegisterMigrations function `gofastr init` writes in `entities/entities.go` does that.
-
-| Command | What it does | Exit code |
-|---|---|---|
-| `./app` | `Start(addr)`: applies pending migrations, auto-migrates, seeds, serves | `0` after a clean shutdown, `1` if `Start` fails |
-| `./app migrate`, `./app migrate up` | The same database steps (versioned migrations, auto-migrate, seeds, schema a battery declares in `Init`), then exits without binding a port or running `OnStart` or `OnReady` hooks | `0` when done, `1` when a step fails, the app has no database, or a signal stops it first |
-| `./app migrate <anything else>`, `./app -v migrate` | Prints usage and touches nothing | `2` (`-h`, `--help` and `help` print usage and exit `0`) |
-
-`migrate` must be the first argument: a command line that has `migrate` anywhere else exits `2` instead of serving, so a mistyped `./app -v migrate` cannot start the server by accident. The check reads arguments, not flags, so a flag whose value is `migrate` (`./app --name migrate`) is refused too; write it as `--name=migrate`. `migrate` takes no app flags, so configure a migrate run (the database URL, for one) through environment variables. An app with its own commands checks them before calling `Main`, as in the example below. `OnStop` hooks still run when `migrate` exits, so a hook that closes a connection or flushes a buffer works the same as after serving. SIGINT or SIGTERM during `migrate` shuts the app down and exits `1`, unless `AppConfig.DisableSignalHandling` is set. A second signal kills the process if that shutdown hangs.
-
-The binary has no `down`, `status` or `force`. Run those with the `gofastr migrate` CLI against the same database. The CLI reads the SQL files in `migrations/`, not the Go code that `WithMigrations` registers: without that directory it exits `1` with `directory 'migrations/' not found`, and `down` rolls back only versions that a file there registers, in the same group, with `Down` SQL.
+`gofastr init` and `gofastr generate app` write `main.go` this way. With `Main`, a panic in the setup before it exits `2`, the code Go gives an unrecovered panic.
 
 ## Declarative migration generation
 
