@@ -31,11 +31,16 @@
     if (a) (a[1] || a[0]).classList.toggle(a[1] ? (a[2] ? 'is-drop-after' : 'is-drop-before') : 'is-drop-target', on);
   }
 
+  function dragIsLive() {
+    return pd.item.isConnected && pd.item.contains(pd.grip);
+  }
+
   function end(keep) {
     const p = pd, S = NS._sortable;
     // A row the page re-rendered mid-drag is gone: moving the detached
     // node would put a second copy in the fresh list.
-    const live = p.item.isConnected, a = keep && live && p.at;
+    const live = dragIsLive(), a = keep && live && p.at;
+    if (p.frame !== null) cancelAnimationFrame(p.frame);
     mark(false);
     pd = null;
     S.dragging = false;
@@ -54,14 +59,15 @@
     ev.preventDefault();
     NS._sortable.cancelGrab();
     try { grip.setPointerCapture(ev.pointerId); } catch (_) {}
-    pd = { item, grip, id: ev.pointerId, at: null };
+    pd = { item, grip, id: ev.pointerId, at: null, point: ev, frame: null, lastFrame: null };
     NS._sortable.dragging = true;
     item.classList.add('is-dragging');
+    scheduleScroll();
   });
 
   // aim marks where the row would land under the pointer at ev.
   function aim(ev) {
-    if (!pd.item.isConnected) { pd.at = null; return; }
+    if (!dragIsLive()) { mark(false); pd.at = null; return; }
     const S = NS._sortable, el = document.elementFromPoint(ev.clientX, ev.clientY);
     const list = el?.closest('[data-hui-sortable]'), src = S.listOf(pd.item);
     mark(false);
@@ -90,7 +96,56 @@
     mark(true);
   }
 
-  document.addEventListener('pointermove', (ev) => { if (pd?.id === ev.pointerId) aim(ev); });
+  function scrollContainer(el) {
+    if (!el) return null;
+    const root = document.scrollingElement;
+    for (let box = el; box && box !== root; box = box.parentElement) {
+      if (box.scrollHeight > box.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) return box;
+    }
+    return root && !/^(hidden|clip)$/.test(getComputedStyle(root).overflowY) ? root : null;
+  }
+
+  function edgeScrollDelta(box, y, elapsed) {
+    let top = 0, bottom = window.innerHeight;
+    if (box !== document.scrollingElement) {
+      const offset = box.getBoundingClientRect().top + box.clientTop;
+      top = Math.max(top, offset);
+      bottom = Math.min(bottom, offset + box.clientHeight);
+    }
+    const band = Math.min(48, (bottom - top) / 2);
+    if (band <= 0 || y < top || y >= bottom) return 0;
+    const strength = 1 - Math.min(y - top, bottom - y) / band;
+    if (strength <= 0) return 0;
+    const speed = Math.max(1, Math.round(strength * elapsed));
+    return y - top < bottom - y ? -speed : speed;
+  }
+
+  function scheduleScroll() {
+    if (pd.frame === null) pd.frame = requestAnimationFrame(scrollAtEdge);
+  }
+
+  function scrollAtEdge(now) {
+    pd.frame = null;
+    if (!dragIsLive()) { end(false); return; }
+    const { clientX, clientY } = pd.point;
+    const box = scrollContainer(document.elementFromPoint(clientX, clientY));
+    const elapsed = pd.lastFrame === null ? 16 : Math.min(32, now - pd.lastFrame);
+    const delta = box ? edgeScrollDelta(box, clientY, elapsed) : 0;
+    const before = box?.scrollTop;
+    if (delta) box.scrollBy({ top: delta, behavior: 'instant' });
+    aim(pd.point);
+    const moved = box?.scrollTop !== before;
+    pd.lastFrame = moved ? now : null;
+    if (moved) scheduleScroll();
+  }
+
+  document.addEventListener('pointermove', (ev) => {
+    if (pd?.id !== ev.pointerId) return;
+    pd.point = ev;
+    aim(ev);
+    scheduleScroll();
+  });
+  document.addEventListener('scroll', () => { if (pd) scheduleScroll(); }, true);
   document.addEventListener('pointerup', (ev) => { if (pd?.id === ev.pointerId) { aim(ev); end(true); } });
   // A removed grip loses its capture at the document, not at the grip.
   document.addEventListener('lostpointercapture', (ev) => {
