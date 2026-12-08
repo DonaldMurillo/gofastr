@@ -59,6 +59,7 @@ var Analyzers = []string{
 	"rootwrite",
 	"secretcompare",
 	"settlectx",
+	"setupexit",
 	"siblingresult",
 	"silentskip",
 	"textbind",

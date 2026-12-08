@@ -831,5 +831,5 @@ func vetWithRepoVettool(t *testing.T, appDir string) {
 			t.Skipf("generated module could not be built in this environment: %s", text)
 		}
 	}
-	t.Fatalf("GATE: generated project does not pass the repo vettool — every diagnostic is a finding in the emitted templates (cmd/gofastr/internal/appgen), not in the app spec or the customer's code:\n%s", text)
+	t.Fatalf("GATE: generated project does not pass the repo vettool — every diagnostic is a finding in the emitted templates (cmd/gofastr/internal/appgen, or cmd/gofastr/internal/initcmd/scaffold for an init project), not in the app spec or the customer's code:\n%s", text)
 }

@@ -603,7 +603,6 @@
 22 cmd/gofastr/agents_snippets_test.go extractStructLiteralFields
 41 cmd/gofastr/agents_snippets_test.go loadPackageAPI
 19 cmd/gofastr/appspec_phrases_test.go inlinePhrases
-28 cmd/gofastr/appspec_seed_order_test.go TestAppSpecSeed_OwnerScopedRowsOnFreshDB
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 24 cmd/gofastr/dev_appspec_e2e_test.go TestE2E_DevLoop_AppSpecApp
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle
@@ -646,7 +645,6 @@
 28 cmd/gofastr/internal/appgen/appspec_screens.go writeScreenImportBlock
 23 cmd/gofastr/internal/appgen/appspec_secrets_test.go TestAppSpecNeverInlinesSecrets
 16 cmd/gofastr/internal/appgen/appspec_seed_parity_security_test.go TestSeedComplexValueEmittedNotNulled
-170 cmd/gofastr/internal/appgen/appspec_shell.go RenderAppSpecApp
 52 cmd/gofastr/internal/appgen/appspec_stubs.go RenderAppSpecStubs
 20 cmd/gofastr/internal/appgen/appspec_stubs_imports_test.go TestStubsImportOnlyWhatTheEmittedStubsUse
 69 cmd/gofastr/internal/appgen/appspec_type_spelled_test.go TestTypeSpelledCatalogBlockGeneratesAsKind
@@ -3448,7 +3446,6 @@
 19 internal/telemetry/writer_review_internal_test.go TestWindowEndKeepsTheNewestLongLines
 17 internal/telemetry/writer_test.go TestWriterHoldsTheDiskCap
 20 internal/telemetry/writer_test.go TestWriterWritesDayFilesTheStoreReads
-27 internal/testapps/ecommerce/app/app.go RegisterGenerated
 22 internal/testapps/ecommerce/app/axe_test.go TestAxeEveryScreen
 27 internal/testapps/ecommerce/app/entities/client/client.go (*Client).watchSSE
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart
