@@ -24,15 +24,15 @@ func TestMainBannerAfterBind(t *testing.T) {
 	}
 	out := RenderAppSpecMain(bp)
 	if strings.Contains(out, `fmt.Printf("Server starting at http://%s\n", addr)`) {
-		t.Fatal("generated main still prints the banner before framework.Main")
+		t.Fatal("generated main still prints the banner before serving")
 	}
 	if !strings.Contains(out, "fwApp.OnReady(") {
 		t.Fatal("generated main should register the banner via fwApp.OnReady")
 	}
 	ready := strings.Index(out, "fwApp.OnReady(")
-	start := strings.Index(out, "framework.Main(fwApp")
-	if start < ready {
-		t.Fatal("OnReady must be registered before framework.Main is called")
+	start := strings.Index(out, "return fwApp, addr, nil")
+	if start < 0 || start < ready {
+		t.Fatal("OnReady must be registered before buildApp hands the App to framework.MainFunc")
 	}
 }
 

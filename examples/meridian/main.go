@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +46,13 @@ import (
 //	-ldflags "-X 'main.siteOrigin=https://meridian.example.net'"
 var siteOrigin = "https://meridian.example.com"
 
+// main reads the command line before buildApp opens the database, so
+// `migrate --help` and a bad argument answer without one.
 func main() {
+	framework.MainFunc(buildApp)
+}
+
+func buildApp() (*framework.App, string, error) {
 	// Load .env before anything reads the environment, the DB (and
 	// its DATABASE_URL) opens before NewApp's own dotenv auto-load
 	// would run. Existing process env always wins over the files.
@@ -59,14 +64,11 @@ func main() {
 	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
 	runtimeIsolation, err := isolation.Resolve(".")
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	db, err := openDB(runtimeIsolation)
 	if err != nil {
-		log.Fatal(err)
-	}
-	if db != nil {
-		defer db.Close()
+		return nil, "", err
 	}
 
 	// WithLocalePrefixes serves each catalog locale under its own path
@@ -164,7 +166,7 @@ func main() {
 		HasAPITokens:    true,
 		IncludeGated:    true,
 	}); err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	// The admin writes entities under elevation, and its Audit log page and
 	// dashboard read audit_log: record every entity write there
@@ -175,17 +177,17 @@ func main() {
 	fwApp.RegisterBattery(admin.New(admin.Config{PathPrefix: "/admin", Title: appName, AdminRole: "admin", LoginPath: "/login", UI: appUI, DB: db, AuditTable: "audit_log", AllEntities: true, SavedViews: true, Auth: authMgr, Policy: rolePolicy, GrantStore: adminGrantStore(db, rolePolicy), Metrics: adminMetrics, Attention: adminAttention, Queue: adminBrowsable(), BulkJobs: adminBulkJobs, Themes: adminThemes, Pages: append([]admin.Page{revenuePage}, telemetryadmin.Pages(tel, "/admin")...), EmailPreviews: adminEmails(), DashboardNew: "customers"}))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	// Banner fires via OnReady, only after auto-migrate, hooks, and the
-	// port bind all succeeded. Printing before Start would announce a
+	// port bind all succeeded. Printing before serving would announce a
 	// server that may never come up.
 	fwApp.OnReady(func(boundAddr string) {
 		fmt.Printf("Server running at http://%s\n", boundAddr)
 	})
-	if err := fwApp.Start(addr); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	// framework.MainFunc serves the App at addr. `./meridian migrate` instead
+	// applies the schema (auto-migrate and seeds) and exits without serving.
+	return fwApp, addr, nil
 }
 
 func openDB(runtimeIsolation *isolation.Runtime) (*sql.DB, error) {

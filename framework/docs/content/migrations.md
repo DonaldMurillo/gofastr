@@ -106,6 +106,35 @@ A register function can also call `m.Register(migrate.Migration{...})` directly.
 
 The binary has no `down`, `status` or `force`. Run those with the `gofastr migrate` CLI against the same database. The CLI reads the SQL files in `migrations/`, not the Go code that `WithMigrations` registers: without that directory it exits `1` with `directory 'migrations/' not found`, and `down` rolls back only versions that a file there registers, in the same group, with `Down` SQL.
 
+### When setup touches the database: `framework.MainFunc`
+
+`framework.Main` reads the command line only after `main` has built the app. Some setup already writes to the database: `app.WithAuditLog`, an auth manager's `Init` and `queue.NewDBQueue` create their tables when called. With the database down, `./app migrate --help` then fails or panics before it can print the help.
+
+`framework.MainFunc(build)` reads the command line first. `./app migrate --help` and every command line the table above answers with `2` exit without calling `build`. Otherwise it calls `build`, then serves or migrates the App it returns, like `Main`. When `build` returns an error, panics, or returns a nil App, it prints `<binary>: <error>` and exits `1` without serving or migrating. A panic also prints its stack, so the line that panicked is not lost:
+
+<!-- gofastr:compile
+import "database/sql"
+import "github.com/DonaldMurillo/gofastr/framework"
+func openDB() (*sql.DB, error) { return nil, nil }
+-->
+```go
+func main() {
+    framework.MainFunc(buildApp)
+}
+
+func buildApp() (*framework.App, string, error) {
+    db, err := openDB()
+    if err != nil {
+        return nil, "", err
+    }
+    app := framework.NewApp(framework.WithDB(db))
+    app.WithAuditLog(framework.AuditConfig{})
+    return app, ":8080", nil
+}
+```
+
+`gofastr init` and `gofastr generate app` write `main.go` this way. With `Main`, a panic in the setup before it exits `2`, the code Go gives an unrecovered panic.
+
 ## Declarative migration generation
 
 `gofastr migrate generate <name> --from=gofastr.yml` diffs your app spec entities offline against `migrations/schema.snapshot.json`, writes the next numbered `.sql` file, and updates the snapshot. Commit both files, review the SQL, then run `gofastr migrate up`.
