@@ -17,12 +17,13 @@ invariants:
       - core-ui/registry/registry.go
       - framework/uihost/css.go
   - id: raw-viewport-widths-are-checked-in-kit-css
-    rule: GOFASTR1812 finds a raw viewport width in kit CSS, including within a cascade layer or a Go string concatenation, and permits raw lengths in container queries.
+    rule: GOFASTR1812 finds a raw viewport width in kit CSS, including within a cascade layer, Go string concatenation or fmt.Sprintf, and permits raw lengths in container queries.
     enforced_by:
       - contract: GOFASTR1812
       - test: framework/contracts/analyzers.TestKitMediaWidth
       - test: framework/contracts/analyzers.TestKitBuilderMediaWidth
       - test: framework/contracts/analyzers.TestKitMediaWidthAcrossGoConcatenation
+      - test: framework/contracts/analyzers.TestKitMediaWidthInSprintf
     applies:
       - framework/contracts/analyzers/kit_media.go
       - framework/ui/

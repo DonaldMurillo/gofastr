@@ -34,3 +34,16 @@ func TestHostedSafeAreaViewport(t *testing.T) {
 		t.Fatal("full page viewport must opt into safe-area insets")
 	}
 }
+
+func TestHostSkipLinkHasSafeArea(t *testing.T) {
+	_, focus, _ := strings.Cut(frameworkBuiltinCSS, ".skip-link:focus {")
+	declarations, _, _ := strings.Cut(focus, "}")
+	for _, want := range []string{
+		"inset-block-start: calc(var(--spacing-md, 8px) + var(--fui-safe-block-start))",
+		"inset-inline-start: calc(var(--spacing-md, 8px) + var(--fui-safe-inline-start))",
+	} {
+		if !strings.Contains(declarations, want) {
+			t.Errorf("focused host skip link lacks %q", want)
+		}
+	}
+}

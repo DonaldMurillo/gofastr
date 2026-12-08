@@ -52,21 +52,44 @@ func TestCompactTrailSharesWrappingToolbar(t *testing.T) {
 	trail := ui.Breadcrumbs(ui.BreadcrumbsConfig{CompactMobile: true},
 		ui.Crumb{Text: "Home", Href: "/"}, ui.Crumb{Text: "Orders", Href: "/orders"},
 		ui.Crumb{Text: "Order 42", Current: true})
-	toolbar := ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter}, trail,
-		ui.Button(ui.ButtonConfig{Label: "Open the order activity and account information"}))
-	th := theme.Default()
-	head := "<style>" + th.CSSCustomProperties() + ui.ComponentCSS(toolbar, th) + "</style>"
-	srv := themeTestPageWithHead(t, head, `<div style="inline-size:900px">`+string(toolbar)+`</div>`)
-	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1200, 900))
-	var sameLine bool
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
-		const trail = document.querySelector('.fui-breadcrumbs').getBoundingClientRect();
-		const button = document.querySelector('.fui-button').getBoundingClientRect();
-		return trail.width > 0 && button.top < trail.bottom && button.left >= trail.right;
-	})()`, &sameLine)); err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name    string
+		justify ui.Justify
+		buttons []string
+	}{
+		{name: "one action", buttons: []string{"Open the order activity and account information"}},
+		{name: "four actions", buttons: []string{"Export orders as CSV", "Print packing slips", "New order for customer", "Archive"}},
+		{name: "end justified", justify: ui.JustifyEnd, buttons: []string{"Archive"}},
 	}
-	if !sameLine {
-		t.Error("short breadcrumbs push the action off the 900px toolbar")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			children := []render.HTML{trail}
+			for _, label := range tc.buttons {
+				children = append(children, ui.Button(ui.ButtonConfig{Label: label}))
+			}
+			toolbar := ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Justify: tc.justify}, children...)
+			th := theme.Default()
+			head := "<style>" + th.CSSCustomProperties() + ui.ComponentCSS(toolbar, th) + "</style>"
+			srv := themeTestPageWithHead(t, head, `<div style="inline-size:900px">`+string(toolbar)+`</div>`)
+			ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1200, 900))
+			var got struct {
+				Visible        int
+				OneLine, AtEnd bool
+			}
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
+				const trail = document.querySelector('.fui-breadcrumbs').getBoundingClientRect();
+				const toolbar = document.querySelector('.fui-cluster').getBoundingClientRect();
+				const items = Array.from(document.querySelectorAll('.fui-breadcrumbs__item'));
+				const buttons = Array.from(document.querySelectorAll('.fui-button'), el => el.getBoundingClientRect());
+				return { Visible: items.filter(item => item.getClientRects().length > 0).length,
+					OneLine: buttons.every(button => button.top < trail.bottom && button.left >= trail.right),
+					AtEnd: trail.left > toolbar.left && Math.abs(buttons.at(-1).right - toolbar.right) < 1 };
+			})()`, &got)); err != nil {
+				t.Fatal(err)
+			}
+			if got.Visible != 3 || !got.OneLine || (tc.justify == ui.JustifyEnd && !got.AtEnd) {
+				t.Errorf("900px toolbar state = %+v, want all three crumbs, all actions on one line, justify = %q", got, tc.justify)
+			}
+		})
 	}
 }

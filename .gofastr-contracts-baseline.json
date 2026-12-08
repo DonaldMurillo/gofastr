@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-02T02:47:40Z",
+  "generated": "2026-12-08T16:51:43Z",
   "note": "recorded by gofastr verify --baseline-write",
   "counts": {
     "GOFASTR1003": {
@@ -16,6 +16,7 @@
       "framework/ui/combobox.go": 1,
       "framework/ui/commandpalette.go": 2,
       "framework/ui/container.go": 2,
+      "framework/ui/content_row.go": 3,
       "framework/ui/inputgroup.go": 1,
       "framework/ui/list_detail.go": 1,
       "framework/ui/numberinput.go": 1,
