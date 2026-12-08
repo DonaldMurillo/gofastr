@@ -296,8 +296,8 @@ gofastr generate screen reports
 `generate screen` also works after `gofastr init`, with or without the sample
 entity. It creates `screen_<name>.go` and inserts one `site.Register` call
 before the starter's UI host mount in `main.go`. If the mount is ambiguous
-or an existing registration uses a nonliteral route, the CLI generates the
-screen without changing `main.go`. Check for route conflicts before adding
+or an existing registration uses a nonliteral route or a direct
+`RegisterScreen` call, the CLI generates the screen without changing `main.go`. Check for route conflicts before adding
 the suggested line. With `--json`, the line is in `manual_registration` and
 `updated` is empty when the screen still needs wiring.
 Existing screen files and detected route collisions are refused. Use

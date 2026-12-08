@@ -1458,7 +1458,15 @@ func inspectScreenRouteCalls(file *ast.File, routes map[string]bool) bool {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || (sel.Sel.Name != "Register" && sel.Sel.Name != "NewScreen") {
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "RegisterScreen":
+			uncertain = true
+			return true
+		case "Register", "NewScreen":
+		default:
 			return true
 		}
 		if r := appspec.AstString(call.Args[0]); strings.HasPrefix(r, "/") {

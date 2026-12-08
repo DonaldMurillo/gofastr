@@ -150,6 +150,23 @@ func TestStarterScreenRequiresManualRegistrationForNonliteralRoute(t *testing.T)
 	}
 }
 
+func TestStarterScreenRequiresManualRegistrationForRegisterScreen(t *testing.T) {
+	main := strings.Replace(starterWithMount, `site.Register("/", &HomeScreen{}, nil)`, `site.RegisterScreen(&app.Screen{Path: "/about", Component: &HomeScreen{}}, nil)`, 1)
+	dir := starterScreenTestDir(t, main)
+	status, output := runStarterScreen(t, "about", "--json")
+	var result struct {
+		Manual  string   `json:"manual_registration"`
+		Updated []string `json:"updated"`
+	}
+	err := json.Unmarshal([]byte(output), &result)
+	if status != -1 || err != nil || result.Manual != `site.Register("/about", &AboutScreen{}, nil)` || len(result.Updated) != 0 {
+		t.Fatalf("expected manual wiring without updates, got %d %s (%v)", status, output, err)
+	}
+	if !clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != main {
+		t.Fatal("scaffolding changed an existing RegisterScreen route")
+	}
+}
+
 func TestStarterScreenRollsBackWhenMainChanges(t *testing.T) {
 	dir := starterScreenTestDir(t, starterWithMount)
 	root, err := os.OpenRoot(dir)

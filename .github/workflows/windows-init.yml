@@ -44,6 +44,8 @@ jobs:
           -run '^(TestInitFreshDirectory|TestInitWindowsShells|TestInitGoDirectives|TestProjectNameWindowsDevices|TestInitKeepsHigherExistingGoRequirements|TestInitKeepsGoAboveFloor|TestInitRaisesGoBelowFloor|TestScaffoldGoRequirementsToolchainMeetsHigherMinimum)$'
           -count=1 -v
       - name: Starter screen generation
+        env:
+          GOFASTR_TEST_ALL: "1"
         run: >-
           go test ./cmd/gofastr ./cmd/gofastr/internal/appgen
           -run '^(TestGenerateScreenInInitBuilds|TestStarterScreen.*)$'

@@ -54,6 +54,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestStarterScreenUnknownMountStillScaffolds
       - test: cmd/gofastr/internal/appgen.TestStarterScreenPreservesLayoutGuard
       - test: cmd/gofastr/internal/appgen.TestStarterScreenRequiresManualRegistrationForNonliteralRoute
+      - test: cmd/gofastr/internal/appgen.TestStarterScreenRequiresManualRegistrationForRegisterScreen
       - test: cmd/gofastr/internal/appgen.TestStarterScreenRollsBackWhenMainChanges
       - test: cmd/gofastr/internal/appgen.TestStarterScreenLockPreventsOverlappingWrites
       - test: cmd/gofastr/internal/appgen.TestStarterScreenDryRunRefusesReadOnlyMain
