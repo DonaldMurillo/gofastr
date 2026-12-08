@@ -9,6 +9,16 @@ invariants:
     rule: The gate redirects a localhost tab to the address open signs the browser in at, which is 127.0.0.1 for an IPv4 or unspecified IPv4 bind and [::1] for an IPv6 or unspecified IPv6 bind.
     enforced_by:
       - test: battery/service.TestCanonicalRedirectFollowsBrowserAddr
+  - id: run-closes-the-app-db
+    rule: Run closes the app.db that Runtime.AppOptions opened before it returns, whether the run stopped or its builder failed, so no handle outlives the run and Windows can delete the state directory.
+    enforced_by:
+      - test: battery/service.TestRunClosesTheAppDB
+  - id: logs-follow-holds-no-handle
+    rule: logs -f opens the log for each read and closes it again, so uninstall --purge can delete the log on Windows while a follow runs, and the follow then prints the recreated log.
+    enforced_by:
+      - test: battery/service.TestFollowClosesTheLogBetweenReads
+      - test: battery/service.TestFollowReopensRecreatedLog
+      - test: battery/service.TestReadFromRejectsAnotherFile
   - id: tool-output-and-logs-are-scrubbed
     rule: A service tool's output folded into an error and every log line the logs command prints pass through textsafe.ScrubTerminal first.
     enforced_by:

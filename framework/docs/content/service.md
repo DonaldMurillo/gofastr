@@ -38,7 +38,7 @@ func main() {
 }
 ```
 
-Like `battery/desktop`, `battery/service` opens an owner-only state directory (`app.db`, `secret`, `identity` via `framework/localapp`) and listens on loopback behind a local browser-auth gate so other local processes cannot freely call the daemon's UI or API.
+Like `battery/desktop`, `battery/service` opens an owner-only state directory (`app.db`, `secret`, `identity` via `framework/localapp`) and listens on loopback behind a local browser-auth gate so other local processes cannot freely call the daemon's UI or API. `svc.Run` closes the `app.db` that `rt.AppOptions()` opened before it returns, so don't use `app.DB` after `Run`.
 
 ## Verbs
 

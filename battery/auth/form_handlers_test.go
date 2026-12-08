@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,12 +18,7 @@ import (
 
 func setupAuthTestServer(t *testing.T) (*httptest.Server, *AuthManager) {
 	t.Helper()
-	tmpFile, err := os.CreateTemp("", "auth-form-*.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Remove(tmpFile.Name()) })
-	db, err := sql.Open("sqlite3", tmpFile.Name())
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "auth.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

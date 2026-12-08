@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -86,12 +86,7 @@ func TestSessionMiddleware_ClearsUserOnStoreError(t *testing.T) {
 // not a fake). The cookie name is unique per call.
 func newMultiTenantTestMgr(t *testing.T) *AuthManager {
 	t.Helper()
-	tmpFile, err := os.CreateTemp("", "auth-mt-*.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Remove(tmpFile.Name()) })
-	db, err := sql.Open("sqlite3", tmpFile.Name())
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "auth.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

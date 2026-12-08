@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -90,12 +90,7 @@ func TestSessionReadsTryEveryCookieCandidate(t *testing.T) {
 
 func newShadowTestMgr(t *testing.T) (*AuthManager, *sql.DB) {
 	t.Helper()
-	tmpFile, err := os.CreateTemp("", "auth-shadow-*.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Remove(tmpFile.Name()) })
-	db, err := sql.Open("sqlite3", tmpFile.Name())
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "auth.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
