@@ -402,20 +402,10 @@ func baseOf(tag string) string {
 }
 
 func matchAccepted(tag string, available map[string]struct{}, refused []string) string {
-	skippedRefused := false
 	for _, candidate := range tagFallbacks(tag) {
-		if _, ok := available[candidate]; !ok {
-			continue
-		}
-		if slices.Contains(refused, candidate) {
-			skippedRefused = true
-			continue
-		}
-		resolved := retainCalendar(candidate, tag)
-		if skippedRefused && resolved == tag {
+		if _, ok := available[candidate]; ok && !slices.Contains(refused, candidate) {
 			return candidate
 		}
-		return resolved
 	}
 	return ""
 }
@@ -474,7 +464,11 @@ func Negotiate(tr *Translator, r *http.Request, opts ...NegotiateOption) Locale 
 			return Locale{Tag: tag}
 		}
 		if hit := matchCatalog(tag, available); hit != "" {
-			return Locale{Tag: retainCalendar(hit, tag)}
+			preference, err := language.Parse(tag)
+			if err != nil {
+				return Locale{Tag: hit}
+			}
+			return Locale{Tag: retainCalendar(hit, preference, available)}
 		}
 	}
 
@@ -495,19 +489,41 @@ func negotiateAcceptedLocale(tr *Translator, available map[string]struct{}, tags
 		}
 		return Locale{}
 	}
+	preference := acceptedCalendarPreference(tags, refused)
 	for _, want := range tags {
 		if want == "*" {
 			if hit := wildcardMatch(tr.fallback, available, refused); hit != "" {
-				return Locale{Tag: hit}
+				return Locale{Tag: retainCalendar(hit, preference, available)}
 			}
 			continue
 		}
 		if hit := matchAccepted(want, available, refused); hit != "" {
-			return Locale{Tag: hit}
+			return Locale{Tag: retainCalendar(hit, calendarPreferenceForMatch(preference, want, refused), available)}
 		}
 	}
 
-	return Locale{Tag: tr.fallback}
+	return Locale{Tag: retainCalendar(tr.fallback, preference, available)}
+}
+
+func acceptedCalendarPreference(tags, refused []string) language.Tag {
+	for _, want := range tags {
+		if want == "*" || slices.Contains(refused, want) {
+			continue
+		}
+		if preference, err := language.Parse(want); err == nil {
+			return preference
+		}
+	}
+	return language.Und
+}
+
+func calendarPreferenceForMatch(preferred language.Tag, matchedRequest string, refused []string) language.Tag {
+	if strings.Contains(matchedRequest, "-u-") && calendarOverride(preferred) == "" && !slices.Contains(refused, matchedRequest) {
+		if matched, err := language.Parse(matchedRequest); err == nil && calendarOverride(matched) != "" {
+			return matched
+		}
+	}
+	return preferred
 }
 
 func wildcardMatch(fallback string, available map[string]struct{}, refused []string) string {

@@ -48,6 +48,11 @@ func calendarForTag(t language.Tag) Calendar {
 		}
 	}
 	region, _ := t.Region()
+	if override, ok := strings.CutSuffix(t.TypeForKey("rg"), "zzzz"); ok {
+		if specified, err := language.ParseRegion(override); err == nil {
+			region = specified
+		}
+	}
 	if c, ok := cldrCalendarDefaults[region.String()]; ok {
 		return c
 	}
@@ -71,30 +76,35 @@ func calendarOverride(tag language.Tag) string {
 	return strings.Join(parts[i+1:end], "-")
 }
 
-func retainCalendar(matched, requested string) string {
-	if matched == requested || len(requested) > maxCLDRTag {
-		return matched
-	}
-	preference, err := language.Parse(requested)
-	if err != nil {
+func retainCalendar(matched string, preference language.Tag, available map[string]struct{}) string {
+	if matched == "" || preference == language.Und || matched == normalize(preference.String()) {
 		return matched
 	}
 	base, err := language.Parse(matched)
 	if err != nil {
 		return matched
 	}
-	if calendarOverride(preference) == "" {
-		if calendarForTag(preference) != calendarForTag(base) {
-			return normalize(requested)
-		}
+	calendar := calendarForTag(preference)
+	if calendarOverride(preference) == "" && calendar == calendarForTag(base) {
 		return matched
 	}
-	extension, _ := preference.Extension('u')
-	tag, err := language.Compose(base, extension)
+	ca, err := language.ParseExtension("u-ca-" + string(calendar))
+	if err != nil {
+		return matched
+	}
+	parts := []any{base}
+	if extension, ok := preference.Extension('u'); ok {
+		parts = append(parts, extension)
+	}
+	tag, err := language.Compose(append(parts, ca)...)
 	if err != nil || len(tag.String()) > maxCLDRTag {
 		return matched
 	}
-	return strings.ToLower(tag.String())
+	resolved := normalize(tag.String())
+	if matchCatalog(resolved, available) != matchCatalog(matched, available) {
+		return matched
+	}
+	return resolved
 }
 
 // MonthStart returns the first civil day of t's calendar month at midnight in

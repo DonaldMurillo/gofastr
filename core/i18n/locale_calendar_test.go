@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/text/language"
 )
 
 type localeCalendarCase struct {
@@ -93,7 +95,7 @@ func TestRetainCalendarTagLength(t *testing.T) {
 		t.Fatalf("fixture makes a %d-byte tag, want %d", len(want), maxCLDRTag)
 	}
 	for _, tc := range []struct{ matched, want string }{{atLimit, want}, {atLimit + "c", atLimit + "c"}} {
-		if got := retainCalendar(tc.matched, "th-TH-u-ca-gregory"); got != tc.want {
+		if got := retainCalendar(tc.matched, language.Make("th-TH-u-ca-gregory"), nil); got != tc.want {
 			t.Errorf("retainCalendar(%q) = %q, want %q", tc.matched, got, tc.want)
 		}
 	}
@@ -141,14 +143,57 @@ func TestNegotiatedRegionalCalendarKeepsCatalogMatch(t *testing.T) {
 	catalog.Set("en", "hello", Message{Text: "base"})
 	catalog.Set("en-u-ca-buddhist", "hello", Message{Text: "calendar-specific"})
 	catalog.Set("en-TH-u-fw-mon", "hello", Message{Text: "refused"})
+	catalog.Set("iw", "hello", Message{Text: "legacy"})
 	tr := NewTranslator(catalog, "en")
-	for _, header := range []string{"en-TH", "en-TH-u-fw-mon-nu-thai, en-TH-u-fw-mon;q=0"} {
+	for _, tc := range []struct{ header, greeting string }{
+		{"en-TH", "base"},
+		{"en-TH-u-fw-mon-nu-thai, en-TH-u-fw-mon;q=0", "base"},
+		{"iw-IR", "legacy"},
+	} {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Header.Set("Accept-Language", header)
+		r.Header.Set("Accept-Language", tc.header)
 		ctx := WithContext(t.Context(), Negotiate(tr, r))
-		if got := tr.T(ctx, "hello"); got != "base" {
-			t.Errorf("header %q: translation = %q, want base catalog", header, got)
+		if got := tr.T(ctx, "hello"); got != tc.greeting {
+			t.Errorf("header %q: translation = %q, want %q", tc.header, got, tc.greeting)
 		}
+	}
+}
+
+func TestNegotiateRetainsLocaleCalendarWithCatalogFallback(t *testing.T) {
+	catalog := NewMapCatalog()
+	catalog.Set("en", "hello", Message{Text: "hello"})
+	catalog.Set("he", "hello", Message{Text: "שלום"})
+	catalog.Set("en-TH-u-fw-mon", "hello", Message{Text: "refused"})
+	tr := NewTranslator(catalog, "en")
+	for _, tc := range []struct {
+		name, header, catalog, lang string
+		calendar                    Calendar
+	}{
+		{"lower-preference-catalog", "th-TH,th;q=0.9,en;q=0.8", "en", "en-u-ca-buddhist", buddhist},
+		{"fallback-catalog", "th-TH", "en", "en-u-ca-buddhist", buddhist},
+		{"legacy-language", "iw-IR", "he", "he-u-ca-persian", persian},
+		{"private-use", "en-TH-x-foo", "en", "en-u-ca-buddhist", buddhist},
+		{"region-override", "en-TH-u-rg-uszzzz", "en", "en", gregory},
+		{"calendar-before-region", "en-TH-u-ca-buddhist-rg-uszzzz", "en", "en-u-ca-buddhist-rg-uszzzz", buddhist},
+		{"explicit-catalog-preference", "th-TH, en-u-ca-gregory;q=0.8", "en", "en-u-ca-gregory", gregory},
+		{"explicit-highest-preference", "th-TH-u-ca-gregory, en-u-ca-buddhist;q=0.8", "en", "en-u-ca-gregory", gregory},
+		{"refused-catalog", "en-TH-u-fw-mon-nu-thai, en-TH-u-fw-mon;q=0", "en", "en-u-ca-buddhist-fw-mon-nu-thai", buddhist},
+		{"refused-highest-preference", "th-TH, th-TH;q=0, en;q=0.8", "en", "en", gregory},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("Accept-Language", tc.header)
+			ctx := WithTranslator(WithContext(t.Context(), Negotiate(tr, r)), tr)
+			if got := CalendarFor(ctx); got != tc.calendar {
+				t.Errorf("calendar = %s, want %s", got, tc.calendar)
+			}
+			if got := CatalogLocale(ctx); got != tc.catalog {
+				t.Errorf("catalog = %q, want %q", got, tc.catalog)
+			}
+			if got := DocLang(ctx); got != tc.lang {
+				t.Errorf("document language = %q, want %q", got, tc.lang)
+			}
+		})
 	}
 }
 

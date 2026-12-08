@@ -71,6 +71,7 @@ invariants:
       - test: core/i18n.TestNegotiateRetainsCalendarOverride
       - test: core/i18n.TestNegotiateRetainsRegionalCalendar
       - test: core/i18n.TestNegotiatedRegionalCalendarKeepsCatalogMatch
+      - test: core/i18n.TestNegotiateRetainsLocaleCalendarWithCatalogFallback
       - test: core/i18n.TestDateTimeUsesCalendarJoin
       - test: core/i18n.TestCalendarYearMonthLongUsesWideMonth
 decisions:
