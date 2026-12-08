@@ -171,7 +171,7 @@ func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecM
 
 func writeAppSpecMainFunc(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
 	sb.WriteString("// main reads the command line before buildApp opens the database, so\n")
-	sb.WriteString("// `--help` and a bad argument answer without one.\n")
+	sb.WriteString("// `migrate --help` and a bad argument answer without one.\n")
 	sb.WriteString("func main() {\n\tframework.MainFunc(buildApp)\n}\n\n")
 	sb.WriteString("func buildApp() (*framework.App, string, error) {\n")
 	writeAppSpecMainPrelude(sb)

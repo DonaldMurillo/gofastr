@@ -47,7 +47,7 @@ import (
 var siteOrigin = "https://meridian.example.com"
 
 // main reads the command line before buildApp opens the database, so
-// `--help` and a bad argument answer without one.
+// `migrate --help` and a bad argument answer without one.
 func main() {
 	framework.MainFunc(buildApp)
 }

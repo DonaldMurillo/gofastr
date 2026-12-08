@@ -21,9 +21,9 @@ import (
 )
 
 // main reads the command line before buildApp opens the database, so
-// `--help` and a bad argument answer without one. framework.MainFunc then
-// serves the App buildApp returns, or with `migrate` as the first argument
-// applies the schema and exits. A build error exits 1 with one line.
+// `migrate --help` and a bad argument answer without one. framework.MainFunc
+// then serves the App buildApp returns, or with `migrate` as the first
+// argument applies the schema and exits. A build error exits 1.
 func main() {
 	framework.MainFunc(buildApp)
 }
