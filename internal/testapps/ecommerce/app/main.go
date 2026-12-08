@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=f47a67b8bf83fd48
+//gofastr:generated generator=app kind=scaffold version=dev sum=332388c74cf6e8a4
 
 package main
 
@@ -54,11 +54,15 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 
+	translator, err := translatorOption()
+	if err != nil {
+		return nil, "", err
+	}
 	options := []framework.AppOption{
 		framework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix}),
 		// The app's translations (i18n.go): locales/<tag>.json, picked
 		// by the browser's Accept-Language.
-		translatorOption(),
+		translator,
 		// Agent-ready MCP surface: WithMCP mounts /mcp (POST JSON-RPC +
 		// GET SSE) plus the discovery well-knowns (/.well-known/mcp/*);
 		// WithMCPIntrospection adds read-only orientation tools
@@ -99,7 +103,9 @@ func buildApp() (*framework.App, string, error) {
 	fwApp.HookRegistry("order_items").RegisterHook(framework.AfterUpdate, recomputeOrderFromItemUpdateHook)
 	fwApp.HookRegistry("order_items").RegisterHook(framework.AfterDelete, recomputeOrderFromItemDeleteHook)
 	site := uiapp.NewApp(appName)
-	RegisterGenerated(fwApp, site, db)
+	if err := RegisterGenerated(fwApp, site, db); err != nil {
+		return nil, "", err
+	}
 	fwApp.WithSeed(func(ctx context.Context) error { return seedDemoData(ctx, fwApp, db) })
 	// Add app styles in owned .style.css sheets with gofastr gen styles.
 	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcon(appIconPNG()), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
