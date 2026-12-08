@@ -48,11 +48,36 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	locales, err := modernLocales(cache)
+	if err != nil {
+		log.Fatal(err)
+	}
+	sup, err := loadSupplemental(cache)
+	if err != nil {
+		log.Fatal(err)
+	}
+	records, err := loadRecords(cache, locales)
+	if err != nil {
+		log.Fatal(err)
+	}
+	modern, err := addSupplementalRecords(records, locales, sup)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := writeTables(locales, records, sup, modern); err != nil {
+		log.Fatal(err)
+	}
+	if err := generateCalendars(cache, locales); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func modernLocales(cache string) ([]string, error) {
 	var cov struct {
 		EffectiveCoverageLevels map[string]string `json:"effectiveCoverageLevels"`
 	}
 	if err := fetchJSON(cache, "cldr-core/coverageLevels.json", &cov); err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	var locales []string
 	for loc, level := range cov.EffectiveCoverageLevels {
@@ -61,12 +86,10 @@ func main() {
 		}
 	}
 	slices.Sort(locales)
+	return locales, nil
+}
 
-	sup, err := loadSupplemental(cache)
-	if err != nil {
-		log.Fatal(err)
-	}
-
+func loadRecords(cache string, locales []string) ([]record, error) {
 	records := make([]record, len(locales))
 	errs := make([]error, len(locales))
 	var wg sync.WaitGroup
@@ -81,42 +104,49 @@ func main() {
 		}()
 	}
 	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
-		log.Fatal(err)
-	}
+	return records, errors.Join(errs...)
+}
+
+func addSupplementalRecords(records []record, locales []string, sup *supplemental) (map[string]bool, error) {
 	modern := map[string]bool{}
 	for i, loc := range locales {
 		modern[strings.ToLower(loc)] = true
 		r := &records[i]
 		id, ok := sup.pluralID(loc)
 		if !ok {
-			log.Fatalf("%s: no plural rules on its parent chain", loc)
+			return nil, fmt.Errorf("%s: no plural rules on its parent chain", loc)
 		}
 		r.plural = sup.rules[id].conds
 		if usesFlexiblePeriod(r) {
-			if r.periods, err = sup.periodsFor(loc, r.periodNames); err != nil {
-				log.Fatal(err)
+			periods, err := sup.periodsFor(loc, r.periodNames)
+			if err != nil {
+				return nil, err
 			}
+			r.periods = periods
 		}
 	}
+	return modern, nil
+}
 
+func writeTables(locales []string, records []record, sup *supplemental, modern map[string]bool) error {
 	src, err := render(locales, records, sup, modern)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	//gofastr:allow(worldreadable) a generated Go source file checked into the repo is public by nature
 	if err := os.WriteFile(outFile, src, 0o644); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	samples, err := renderSamples(sup)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	//gofastr:allow(worldreadable) a generated Go test file checked into the repo is public by nature
 	if err := os.WriteFile(samplesFile, samples, 0o644); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	log.Printf("cldrgen: %d locales from CLDR %s → %s, %s", len(locales), cldrVersion, outFile, samplesFile)
+	return nil
 }
 
 type record struct {

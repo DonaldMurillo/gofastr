@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
@@ -16,24 +17,70 @@ import (
 
 const datepickerLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-datepicker'])`
 
-func TestDateRangeUsesGregorian(t *testing.T) {
-	for _, language := range []string{"th", "th-u-ca-buddhist", ""} {
-		t.Run(language, func(t *testing.T) {
+func TestDateRangeUsesGridCalendar(t *testing.T) {
+	for _, tc := range []struct{ tag, calendar string }{{"th-TH", "buddhist"}, {"fa-IR", "persian"}, {"th-TH-u-ca-gregory", "gregory"}, {"", "gregory"}} {
+		t.Run(tc.tag, func(t *testing.T) {
+			locale := i18n.WithContext(t.Context(), i18n.Locale{Tag: tc.tag})
 			ctx := datePickerServer(t, func(month string) DatePickerProps {
-				return DatePickerProps{ID: "stay", Label: "Stay", Month: "2026-11",
-					Range:  &DateRange{StartName: "arrival", EndName: "departure", Start: "2026-05-03"},
-					Island: Island{Endpoint: "/island/cal", Signal: "stay-cal"}}
+				return DatePickerProps{ID: "stay", Label: "Stay", Month: "2026-11-12",
+					Strings: DefaultStrings().ForRequest(locale),
+					Range:   &DateRange{StartName: "arrival", EndName: "departure", Start: "2026-05-03"},
+					Island:  Island{Endpoint: "/island/cal", Signal: "stay-cal"}}
 			})
-			chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.documentElement.lang = %q`, language)),
-				chromedp.Click(chromedp.CSS(`[data-hui-date="2026-11-12"]`)))
-			if !pollTrue(ctx, `document.getElementById('stay-status').textContent.includes(
-				document.documentElement.lang ? new Date('2026-05-03T00:00:00Z').toLocaleDateString(
-				  document.documentElement.lang, {dateStyle:'full', timeZone:'UTC', calendar:'gregory'}) : '2026-05-03')`) {
+			chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="2026-11-12"]`)))
+			if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('stay-status').textContent.includes(
+				%q ? new Date('2026-05-03T00:00:00Z').toLocaleDateString(
+				  %q, {dateStyle:'full', timeZone:'UTC', calendar:%q}) : '2026-05-03')`, tc.tag, tc.tag, tc.calendar)) {
 				var status string
 				chromedptest.MustDo(t, ctx, chromedptest.Into(&status, chromedp.Text(chromedp.CSS(`#stay-status`))))
 				t.Fatalf("range announcement uses another calendar or host locale: %q", status)
 			}
 		})
+	}
+}
+
+func TestE2E_DatePickerLocaleCalendarsPostISO(t *testing.T) {
+	for _, tc := range []struct{ tag, calendar, month, year, first, firstDay, picked string }{
+		{"th-TH", "buddhist", "มีนาคม", "2569", "2026-03-01", "1", "2026-03-21"},
+		{"fa-IR", "persian", "فروردین", "۱۴۰۵", "2026-03-21", "۱", "2026-04-02"},
+	} {
+		t.Run(tc.tag, func(t *testing.T) {
+			locale := i18n.WithContext(t.Context(), i18n.Locale{Tag: tc.tag})
+			ctx := datePickerServer(t, func(month string) DatePickerProps {
+				return DatePickerProps{ID: "due", Label: "Due", Name: "due", Month: month, Today: "2026-03-21",
+					Strings: DefaultStrings().ForRequest(locale), Island: Island{Endpoint: "/island/cal", Signal: "due-cal"}}
+			})
+			if !pollTrue(ctx, fmt.Sprintf(`(() => {
+				const grid = document.querySelector('[data-hui-datepicker-grid]');
+				const first = grid.querySelector('[data-hui-date]');
+				const cap = document.querySelector('[data-hui-datepicker-caption]').textContent;
+				return grid.dataset.huiDatepickerCalendarId === %q && first.dataset.huiDate === %q && first.textContent.trim() === %q &&
+				  cap.includes(%q) && cap.includes(%q) && first.getAttribute('aria-label').includes(%q);
+			})()`, tc.calendar, tc.first, tc.firstDay, tc.month, tc.year, tc.year)) {
+				t.Fatalf("the grid did not render %s %s starting at %s", tc.month, tc.year, tc.first)
+			}
+			chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="`+tc.picked+`"]`)), chromedp.Click(chromedp.ID("save")))
+			if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('got')?.textContent === %q`, "due="+tc.picked)) {
+				t.Fatalf("the selected day did not submit as %s", tc.picked)
+			}
+		})
+	}
+}
+
+func TestE2E_DatePickerNavigatesPersianMonths(t *testing.T) {
+	locale := i18n.WithContext(t.Context(), i18n.Locale{Tag: "fa-IR"})
+	ctx := datePickerServerWith(t, func(month string) DatePickerProps {
+		return DatePickerProps{ID: "due", Label: "Due", Name: "due", Month: month, Today: "2026-03-21",
+			Strings: DefaultStrings().ForRequest(locale), Island: Island{Endpoint: "/island/cal", Signal: "due-cal"}}
+	}, 160*time.Millisecond, "")
+	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2026-03-21"]`)), dpKey(kb.PageDown), dpKey(kb.PageDown))
+	if !pollTrue(ctx, `document.activeElement.dataset.huiDate === '2026-05-22' &&
+		document.querySelector('[data-hui-datepicker-caption]').textContent.includes('خرداد')`) {
+		t.Fatal("two PageDown keys did not focus the first of Khordad")
+	}
+	chromedptest.MustDo(t, ctx, dpShiftKey(kb.PageUp))
+	if !pollTrue(ctx, `document.activeElement.dataset.huiDate === '2025-05-22'`) {
+		t.Fatal("Shift+PageUp did not move back one Persian year")
 	}
 }
 

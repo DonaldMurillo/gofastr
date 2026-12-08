@@ -77,7 +77,7 @@ func TestSweepPickersDatePickerMonthNavIsAnIsland(t *testing.T) {
 	}
 	later := string(DatePicker(DatePickerProps{ID: "d", Label: "Due", Name: "due",
 		Month: "2027-03", Min: "2026-11-01", Island: isl}, nil))
-	if !strings.Contains(later, `data-hui-datepicker-nav="prev-year" href="?month=2026-11"`) {
+	if !strings.Contains(later, `data-hui-datepicker-nav="prev-year" data-hui-datepicker-nav-range="2026-11-01/2026-11-30" href="?month=2026-11"`) {
 		t.Errorf("a year back past Min did not land on Min's month")
 	}
 }

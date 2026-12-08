@@ -24,9 +24,8 @@
   // error toast tells the reader), so a move waiting on it must not
   // wait forever.
   const STALE = 5000;
-  // A calendar's month request in flight: { date } is the day the
-  // reader's last key asked for, { nav } the anchor clicked, at its
-  // start time. Per calendar, never module-wide.
+  // In-flight navigation keeps the day or anchor to focus on arrival.
+  // Key presses during a day move replay against the newly rendered grid.
   const pending = new WeakMap();
   // The start a reader picked, { date, name }, for the range sentence.
   const startName = new WeakMap();
@@ -70,19 +69,6 @@
     return iso(parse(s) + n * DAY);
   }
 
-  // The same day n months on, held to the target month's last day:
-  // January 31 plus one month is February 28, not March 3.
-  function addMonths(s, n) {
-    const d = new Date(parse(s));
-    const y = d.getUTCFullYear();
-    const m = d.getUTCMonth() + n;
-    const last = new Date(utc(y, m + 1, 0)).getUTCDate();
-    return iso(utc(y, m, Math.min(d.getUTCDate(), last)));
-  }
-
-  function monthIndex(ym) {
-    return (+ym.slice(0, 4)) * 12 + (+ym.slice(5, 7));
-  }
 
   function input(root, which) {
     return root.querySelector('[data-hui-datepicker-input="' + CSS.escape(which) + '"]');
@@ -167,11 +153,13 @@
   function nameOf(cal, d) {
     const b = cal && cal.querySelector('[data-hui-date="' + CSS.escape(d) + '"]');
     if (b && b.getAttribute('aria-label')) return b.getAttribute('aria-label');
-    const lang = document.documentElement.lang;
+    const grid = cal && cal.querySelector('[data-hui-datepicker-grid]');
+    const lang = grid?.lang || document.documentElement.lang;
+    const calendar = grid?.getAttribute('data-hui-datepicker-calendar-id');
     if (!lang) return d;
     try {
-      return new Date(parse(d)).toLocaleDateString(lang,
-        { dateStyle: 'full', timeZone: 'UTC', calendar: 'gregory' });
+      const formatter = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeZone: 'UTC', calendar: calendar || undefined });
+      return calendar && formatter.resolvedOptions().calendar !== calendar ? d : formatter.format(new Date(parse(d)));
     } catch (_) {
       return d;
     }
@@ -218,68 +206,81 @@
     return p && Date.now() - p.at < STALE ? p : null;
   }
 
-  // moveTo focuses day target: in place when it is drawn, else through
-  // the nav anchor one month or one year away, the swap focusing it.
-  // While a month is in flight the last key wins: its day is recorded,
-  // and the arrival walks on to it, so quick keys are never lost to the
-  // kernel's newest-request-wins abort.
-  function moveTo(root, target) {
-    const cal = calOf(root);
-    if (!cal || !target) return;
-    const p = inFlight(cal);
+  function navLink(cal, which) {
+    return cal.querySelector('[data-hui-datepicker-nav="' + CSS.escape(which) + '"][data-hui-datepicker-nav-range]');
+  }
+
+  function navSpan(a) {
+    return a ? a.getAttribute('data-hui-datepicker-nav-range').split('/') : [];
+  }
+
+  function requestMonth(cal, a, date, keys) {
+    if (!a) return false;
+    a.click();
+    pending.set(cal, { date: date, keys: keys, at: Date.now() });
+    return true;
+  }
+
+  function moveTo(cal, target, keys) {
+    if (!valid(target)) return false;
     const btn = cal.querySelector('[data-hui-date="' + CSS.escape(target) + '"]');
     if (btn) {
       rove(cal, btn);
       btn.focus();
-      if (p) p.date = target;
-      return;
+      return false;
     }
-    if (p) {
-      p.date = target;
-      return;
-    }
-    const grid = cal.querySelector('[data-hui-datepicker-grid]');
-    if (!grid) return;
-    // Step toward the day: a year while it is a year or more away,
-    // else a month. A day further off arrives by several steps, each
-    // arrival walking on.
-    const diff = monthIndex(target.slice(0, 7)) - monthIndex(grid.getAttribute('data-hui-datepicker-grid') || '');
-    if (!diff) return;
-    const which = (diff < 0 ? 'prev-' : 'next-') + (Math.abs(diff) >= 12 ? 'year' : 'month');
-    const a = cal.querySelector('[data-hui-datepicker-nav="' + CSS.escape(which) + '"]');
-    if (!a || a.getAttribute('aria-disabled') === 'true') return;
-    a.click();
-    // After the click: the anchor's own click (below) recorded itself,
-    // and the key's day is what the swap should focus instead.
-    pending.set(cal, { date: target, at: Date.now() });
+    const first = cal.querySelector('[data-hui-date]');
+    if (!first) return false;
+    const prev = target < first.getAttribute('data-hui-date');
+    const dir = prev ? 'prev-' : 'next-';
+    const year = navLink(cal, dir + 'year');
+    const [start, end] = navSpan(year);
+    const useYear = year && (prev ? target <= end : target >= start);
+    return requestMonth(cal, useYear ? year : navLink(cal, dir + 'month'), target, keys);
   }
 
-  document.addEventListener('keydown', function (e) {
-    const btn = closest(e.target, '[data-hui-date]');
-    const root = closest(btn, '[data-hui-datepicker]');
-    if (!root || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
-    // Keys pressed while a month is loading count from the day the
-    // last one asked for, not from the old grid still on screen.
-    const p = inFlight(calOf(root));
-    const d = (p && p.date) || btn.getAttribute('data-hui-date');
+  function movePage(cal, d, key, shift) {
+    const dir = key === 'PageUp' ? 'prev-' : 'next-';
+    const a = navLink(cal, dir + (shift ? 'year' : 'month'));
+    const first = cal.querySelector('[data-hui-date]');
+    if (!a || !first) return;
+    const [start, end] = navSpan(a);
+    const offset = (parse(d) - parse(first.getAttribute('data-hui-date'))) / DAY;
+    requestMonth(cal, a, addDays(start, Math.min(offset, (parse(end) - parse(start)) / DAY)), []);
+  }
+
+  function moveKey(cal, btn, key, shift) {
+    const d = btn.getAttribute('data-hui-date');
     if (!valid(d)) return;
+    if (key === 'PageUp' || key === 'PageDown') {
+      movePage(cal, d, key, shift);
+      return;
+    }
     const rtl = getComputedStyle(btn).direction === 'rtl';
     const row = btn.closest('tr');
     const inRow = row ? row.querySelectorAll('[data-hui-date]') : [];
-    let target = null;
-    switch (e.key) {
+    let target;
+    switch (key) {
       case 'ArrowLeft': target = addDays(d, rtl ? 1 : -1); break;
       case 'ArrowRight': target = addDays(d, rtl ? -1 : 1); break;
       case 'ArrowUp': target = addDays(d, -7); break;
       case 'ArrowDown': target = addDays(d, 7); break;
-      case 'Home': target = inRow.length ? inRow[0].getAttribute('data-hui-date') : null; break;
-      case 'End': target = inRow.length ? inRow[inRow.length - 1].getAttribute('data-hui-date') : null; break;
-      case 'PageUp': target = addMonths(d, e.shiftKey ? -12 : -1); break;
-      case 'PageDown': target = addMonths(d, e.shiftKey ? 12 : 1); break;
-      default: return;
+      case 'Home': target = inRow[0]?.getAttribute('data-hui-date'); break;
+      case 'End': target = inRow[inRow.length - 1]?.getAttribute('data-hui-date'); break;
     }
+    moveTo(cal, target, []);
+  }
+
+  const dayKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+
+  document.addEventListener('keydown', function (e) {
+    const btn = closest(e.target, '[data-hui-date]');
+    const cal = closest(btn, '[data-hui-datepicker-calendar]');
+    if (!cal || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !dayKeys.has(e.key)) return;
     e.preventDefault();
-    moveTo(root, target);
+    const p = inFlight(cal);
+    if (p && p.date) p.keys.push([e.key, e.shiftKey]);
+    else moveKey(cal, btn, e.key, e.shiftKey);
   });
 
   // A nav anchor records itself before the kernel's delegate fetches
@@ -327,23 +328,22 @@
     const active = document.activeElement;
     if (active && active !== document.body && !cal.contains(active)) return;
     let to = p.date ? cal.querySelector('[data-hui-date="' + CSS.escape(p.date) + '"]') : null;
-    if (to) rove(cal, to);
     if (!to && p.date) {
-      // The day is not in this month (a key pressed during the load,
-      // or a year move held at Min or Max): walk on toward it, and
-      // when no step is left, take the same day number in this month.
-      moveTo(root, p.date);
-      if (pending.has(cal)) return;
+      if (moveTo(cal, p.date, p.keys)) return;
       const days = cal.querySelectorAll('[data-hui-date]');
-      to = days[Math.min(+p.date.slice(8), days.length) - 1] || null;
-      if (to) rove(cal, to);
+      const first = days[0];
+      to = first && p.date < first.getAttribute('data-hui-date') ? first : days[days.length - 1];
     }
-    if (!to && p.nav) {
-      to = cal.querySelector('[data-hui-datepicker-nav="' + CSS.escape(p.nav) + '"]');
-      if (to && to.getAttribute('aria-disabled') === 'true') to = null;
-    }
+    if (to) rove(cal, to);
+    if (!to && p.nav) to = navLink(cal, p.nav);
     if (!to) to = cal.querySelector('[data-hui-date][tabindex="0"]');
     if (to) to.focus();
+    for (const [key, shift] of p.keys || []) {
+      const next = inFlight(cal);
+      const day = closest(document.activeElement, '[data-hui-date]');
+      if (next && next.date) next.keys.push([key, shift]);
+      else if (day && cal.contains(day)) moveKey(cal, day, key, shift);
+    }
   }
 
   function watch(cal) {
