@@ -178,6 +178,129 @@ func sortablePointerDragMovesOnRelease(t *testing.T, kind string) {
 	}
 }
 
+const sortableScrollBottom = `(() => {
+	const box = document.getElementById('drag-scroll');
+	return {x: 100, y: (box ? box.getBoundingClientRect().bottom : innerHeight) - 4};
+})()`
+
+const sortableScrollTop = `({x: 100, y: document.getElementById('drag-scroll').getBoundingClientRect().top + 4})`
+
+func sortableScrollPage(t *testing.T, container bool) (context.Context, commitLog, []string) {
+	t.Helper()
+	const layout = `<style>
+		body{margin:0}
+		body:has(#drag-scroll){min-height:150vh}
+		#drag-scroll{height:240px;overflow-y:auto;margin-top:64px}
+		[data-hui-sortable]{margin:0}
+		[data-hui-sortable-item]{height:40px;padding:0}
+	</style>`
+	var items []SortableItem
+	var keys []string
+	for n := range 28 {
+		key := fmt.Sprintf("r%d", n)
+		items = append(items, SortableItem{Key: key, Label: fmt.Sprintf("Row %d", n+1)})
+		keys = append(keys, key)
+	}
+	body := sortablePage(items...)
+	if container {
+		body = `<div id="drag-scroll">` + body + `</div>`
+	}
+	b, commits := sortableServer(t, sortableLayout+layout+body, false)
+	ctx := behaviorPage(t, b)
+	chromedptest.MustDo(t, ctx, chromedp.EmulateViewport(800, 500))
+	return ctx, commits, keys
+}
+
+type sortableEdgeDragCase struct {
+	name, edge        string
+	container, upward bool
+}
+
+func TestE2E_SortablePointerDragScrollsAtEdge(t *testing.T) {
+	for _, c := range []sortableEdgeDragCase{
+		{"viewport bottom", sortableScrollBottom, false, false},
+		{"container bottom", sortableScrollBottom, true, false},
+		{"container top", sortableScrollTop, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			checkSortableEdgeDrop(t, c)
+		})
+	}
+}
+
+func checkSortableEdgeDrop(t *testing.T, c sortableEdgeDragCase) {
+	t.Helper()
+	ctx, commits, keys := sortableScrollPage(t, c.container)
+	first, last := keys[0], keys[len(keys)-1]
+	from, to, marker := first, last, "is-drop-after"
+	want := append(keys[1:], first)
+	if c.upward {
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`{
+			const box = document.getElementById('drag-scroll');
+			box.scrollTop = box.scrollHeight;
+		}`))
+		from, to, marker = last, first, "is-drop-before"
+		want = append([]string{last}, keys[:len(keys)-1]...)
+	}
+	chromedptest.MustDo(t, ctx, pointerPress("mouse", gripOf(from), c.edge))
+	condition := fmt.Sprintf(`!!document.querySelector('[data-hui-sort-key=%q].%s')`, to, marker)
+	chromedptest.MustDof(t, ctx, "the landing marker must follow the scroll under a held pointer",
+		chromedp.Poll[chromedp.Void](condition, chromedp.WithPollingTimeout(4*time.Second)))
+	if c.container && evalString(t, ctx, `String(window.scrollY)`) != "0" {
+		t.Fatal("edge scrolling moved the viewport instead of just the container")
+	}
+	if got := commits.get(); len(got) != 0 {
+		t.Fatalf("scrolling committed %q with the pointer still held", got)
+	}
+	chromedptest.MustDo(t, ctx, pointerRelease("mouse", c.edge))
+	if !waitLive(ctx, "Order saved.") {
+		t.Fatal("the drop never announced the save")
+	}
+	order := strings.Join(want, ",")
+	if shown, saved := evalString(t, ctx, sortOrder), commits.get(); shown != order || len(saved) != 1 || saved[0] != order {
+		t.Fatalf("after drop, shown order is %q and saved orders are %q, want %q shown and saved once", shown, saved, order)
+	}
+}
+
+func TestE2E_SortablePointerDragStopsEdgeScroll(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		end  chromedp.Action[chromedp.Void]
+	}{
+		{"release", pointerRelease("mouse", sortableScrollBottom)},
+		{"escape", sortKey("Escape")},
+		{"lost capture", chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sortable-grip]').releasePointerCapture(1)`)},
+		{"re-render", chromedp.Evaluate[chromedp.Void](`{
+			const list = document.querySelector('[data-hui-sortable]');
+			list.replaceChildren(...Array.from(list.children, row => {
+				const fresh = row.cloneNode(true);
+				fresh.className = '';
+				return fresh;
+			}));
+		}`)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, commits, _ := sortableScrollPage(t, true)
+			const box = `document.getElementById('drag-scroll')`
+			const offset = `String(` + box + `.scrollTop)`
+			chromedptest.MustDo(t, ctx, pointerPress("mouse", gripOf("r0"), sortableScrollBottom),
+				chromedp.Poll[chromedp.Void](box+`.scrollTop > 40`, chromedp.WithPollingTimeout(4*time.Second)), c.end,
+				chromedp.Poll[chromedp.Void](`!document.querySelector('.is-dragging')`, chromedp.WithPollingTimeout(time.Second)))
+			before := evalString(t, ctx, offset)
+			if limit := evalString(t, ctx, `String(`+box+`.scrollHeight - `+box+`.clientHeight)`); before == limit {
+				t.Fatal("the scroller ran out of room before the end of the drag")
+			}
+			chromedptest.MustDo(t, ctx, chromedp.Sleep(150*time.Millisecond))
+			if after := evalString(t, ctx, offset); after != before {
+				t.Fatalf("the scroller moved from %s to %s after %s", before, after, c.name)
+			}
+			if got := commits.get(); c.name != "release" && len(got) != 0 {
+				t.Fatalf("%s committed %q", c.name, got)
+			}
+		})
+	}
+}
+
 // The upper half of a row lands the dragged row before it.
 func TestE2E_SortablePointerDragUpperHalfLandsBefore(t *testing.T) {
 	b, commits := sortableServer(t, sortableLayout+sortablePage(
