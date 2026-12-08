@@ -98,9 +98,7 @@ func TestE2E_TabsLiveIndexSettlesToExistingTab(t *testing.T) {
 		{name: "fractional index", value: "1.5", index: "0", panel: "One panel"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.setSignal('live', `+tc.value+`)`, nil)); err != nil {
-				t.Fatal(err)
-			}
+			chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('live', `+tc.value+`)`))
 			if !pollTrue(ctx, fmt.Sprintf(`(() => {
 				const tab = document.getElementById('live-tab-%[1]s');
 				const panel = document.getElementById('live-panel-%[1]s');
