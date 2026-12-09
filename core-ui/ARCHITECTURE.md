@@ -394,7 +394,8 @@ sheet overrides. The fix shapes are a hook the lower layer declares
 (`data-hui-field-error`, `data-hui-copy-state`), a template the kit
 registers for the lower layer to clone (`registry.RegisterTemplate`,
 `preset.ToastTemplate`), or a module the kit ships itself
-(`framework/ui/searchinput.js`, `filedropzone.js`, `lightbox.js`).
+(`framework/ui/searchinput.js`, `filedropzone.js`, `lightbox.js`, and
+`lightbox-zoom.js`).
 
 SearchInput's kit-owned scanner keeps its clear button in step with the
 input value on input and after a native form reset. The reset update runs

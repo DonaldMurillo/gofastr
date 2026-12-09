@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -192,6 +193,7 @@ func TestE2E_LightboxDesktopZoomPanAndReset(t *testing.T) {
 		t.Fatalf("could not locate the image: %v", point)
 	}
 	x, y := point[0], point[1]
+	assertLightboxRejectsMousePan(t, ctx, "mouse", 0)
 	if err := chromedp.Do(ctx, chromedp.MouseClickXY(x, y, chromedp.ClickCount(2))); err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +205,8 @@ func TestE2E_LightboxDesktopZoomPanAndReset(t *testing.T) {
 	})()`) {
 		t.Fatal("desktop double-click did not zoom and expose the scale to assistive tech")
 	}
+	assertLightboxRejectsMousePan(t, ctx, "touch", 0)
+	assertLightboxRejectsMousePan(t, ctx, "mouse", 2)
 	if err := chromedp.Do(ctx,
 		chromedp.MouseEvent(chromedp.MousePressed, x, y, chromedp.ButtonLeft, chromedp.ClickCount(1)),
 		chromedp.MouseEvent(chromedp.MouseMoved, x-45, y-35, func(p *input.DispatchMouseEventParams) { p.Buttons = 1 }),
@@ -236,6 +240,35 @@ func TestE2E_LightboxDesktopZoomPanAndReset(t *testing.T) {
 	}
 	if !pollJS(ctx, lightboxZoomCleared) || !pollJS(ctx, `document.documentElement.scrollWidth <= innerWidth`) {
 		t.Fatal("resizing a zoomed lightbox did not reset and fit the new window")
+	}
+}
+
+func assertLightboxRejectsMousePan(t *testing.T, ctx context.Context, pointerType string, button int) {
+	t.Helper()
+	// Synthetic PointerEvents cannot acquire pointer capture. Observe the
+	// attempt separately, then check that the gesture leaves the offsets alone.
+	var rejected bool
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(fmt.Sprintf(`(() => {
+		const viewport = document.querySelector('[data-fui-lightbox-viewport]');
+		const image = viewport.querySelector('[data-fui-lightbox-image]');
+		const {scrollLeft, scrollTop} = viewport;
+		const originalCapture = image.setPointerCapture;
+		let captured = false;
+		image.setPointerCapture = () => { captured = true; };
+		try {
+			const pointer = {pointerId: 101, pointerType: %q, button: %d, bubbles: true};
+			image.dispatchEvent(new PointerEvent('pointerdown', {...pointer, clientX: 130, clientY: 110}));
+			image.dispatchEvent(new PointerEvent('pointermove', {...pointer, clientX: 90, clientY: 80}));
+			image.dispatchEvent(new PointerEvent('lostpointercapture', pointer));
+		} finally {
+			image.setPointerCapture = originalCapture;
+		}
+		return !captured && viewport.scrollLeft === scrollLeft && viewport.scrollTop === scrollTop;
+	})()`, pointerType, button), &rejected)); err != nil {
+		t.Fatal(err)
+	}
+	if !rejected {
+		t.Fatalf("unexpected mouse pan for %s pointer, button %d", pointerType, button)
 	}
 }
 

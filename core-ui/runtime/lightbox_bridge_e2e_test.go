@@ -24,15 +24,14 @@ import (
 // framework/ui actually ships, not a copy that would keep passing when
 // the real descriptor drifted.
 
-// lightboxModuleSource returns the module's source as shipped beside
-// its Go.
+// lightboxModuleSource returns a lightbox module's source as shipped beside its Go.
 //
-//gofastr:test-reads framework/ui/lightbox.js framework/ui/lightbox.go
-func lightboxModuleSource(t *testing.T) string {
+//gofastr:test-reads framework/ui/lightbox.js framework/ui/lightbox-zoom.js framework/ui/lightbox.go
+func lightboxModuleSource(t *testing.T, name string) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "framework", "ui", "lightbox.js"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "framework", "ui", name+".js"))
 	if err != nil {
-		t.Fatalf("read framework/ui/lightbox.js (the lightbox module moved there as a registered behaviour): %v", err)
+		t.Fatalf("read framework/ui/%s.js: %v", name, err)
 	}
 	return string(raw)
 }
@@ -68,7 +67,8 @@ func registerFrameworkLightbox(t *testing.T) {
 		opts = append(opts, registry.Interactions(interactions...))
 	}
 	registry.IsolateForTest(t)
-	registry.RegisterBehavior("lightbox", lightboxModuleSource(t), opts...)
+	registry.RegisterBehavior("lightbox-zoom", lightboxModuleSource(t, "lightbox-zoom"), registry.OnRequest())
+	registry.RegisterBehavior("lightbox", lightboxModuleSource(t, "lightbox"), opts...)
 }
 
 // TestLightboxClickBeforeModuleLoadIsReplayed covers the cold-cache gap in

@@ -6,6 +6,8 @@ code:
   - framework/ui/pipeline_image.go
   - framework/ui/gallery.go
   - framework/ui/lightbox.go
+  - framework/ui/lightbox.js
+  - framework/ui/lightbox-zoom.js
   - framework/ui/carousel.go
   - framework/ui/thumbnail.go
   - framework/ui/avatargroup.go
@@ -190,7 +192,7 @@ invariants:
       - test: framework/ui.TestPlaceholderIsNotLazyOrAsync
       - test: framework/ui.TestPipelineImagePlaceholderPaints
   - id: lightbox-registration
-    rule: The lightbox module registers on the [data-fui-lightbox] marker, requires the widgets runtime, and declares its prev/next clicks and arrow keys as interactions for the kernel's bridge.
+    rule: The lightbox module registers on the [data-fui-lightbox] marker, requires the widgets runtime and the on-request lightbox-zoom module, and declares Prev and Next clicks, arrow keys, and Enter in the focused viewport for the kernel's interaction bridge.
     enforced_by:
       - test: framework/ui.TestLightboxBehaviorRegistration
   - id: lightbox-module-binds-by-attribute
