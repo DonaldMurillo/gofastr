@@ -103,6 +103,18 @@ notes:
   - change: "an entity registered with App.GroupEntity(app.Group(\"/\"), ...) is described in /openapi.json at its served path (/items), not under WithAPIPrefix (/api/items); CrudHandlerForEntity's BasePath and the startup banner match"
     guidance: "Regenerate SDKs and clients built from /openapi.json: the old paths returned 404."
     nodetect: "whether an entity is mounted through a root group depends on how the app wires its groups at run time"
+  - change: "BREAKING - mcp.LatestProtocolVersion is now 2026-07-28, a revision with no initialize handshake; the new mcp.LatestHandshakeVersion (2025-11-25) is the newest revision initialize negotiates"
+    breaking: true
+    hits: review
+    guidance: "Code that sends LatestProtocolVersion in an initialize request, or compares a negotiated version with it, uses LatestHandshakeVersion now. SupportedProtocolVersions lists 2026-07-28 first; HandshakeProtocolVersions lists the revisions initialize negotiates."
+    find:
+      uses:
+        - gofastr/core/mcp.LatestProtocolVersion
+        - gofastr/core/mcp.SupportedProtocolVersions
+  - change: "BREAKING - an unknown or gate-hidden MCP tool answers -32602, and an unknown or hidden resource answers -32002 on the handshake revisions and -32602 on 2026-07-28 (both answered -32601); a tools/call whose arguments fail the tool's inputSchema answers an isError result naming the argument instead of a JSON-RPC error"
+    breaking: true
+    guidance: "An MCP client or test that branched on -32601 for a missing tool or resource reads -32602 now, or -32002 for a resource on a handshake revision, and one that expected a JSON-RPC error for bad arguments reads the isError result. CallTool from Go still returns the -32602 *RPCError."
+    nodetect: "the codes are read by MCP clients and tests outside the app's Go source"
   - change: "MCP tools/call answers -32602 when arguments is present and is not an object, \"arguments\": null included"
     guidance: "An MCP client that sent \"arguments\": null for a tool without arguments omits the member or sends {}."
     nodetect: "the request comes from MCP clients outside the app's Go source"
