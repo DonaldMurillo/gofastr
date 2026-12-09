@@ -367,6 +367,17 @@
   function toggleZoom(state, x, y) {
     if (state.scale > 1) clearZoom(state);
     else zoomTo(state, 2, x, y, x, y);
+    announceZoom(state);
+  }
+
+  function announceZoom(state) {
+    if (!state.status) return;
+    const options = { style: 'percent' };
+    let format;
+    try { format = new Intl.NumberFormat(state.viewport.closest('[lang]')?.lang || undefined, options); }
+    catch (_) { format = new Intl.NumberFormat(undefined, options); }
+    const value = format.format(state.scale);
+    if (state.status.textContent !== value) state.status.textContent = value;
   }
 
   function pointInViewport(viewport, clientX, clientY) {
@@ -389,8 +400,11 @@
     if (zoomStates.has(viewport)) return;
     const image = viewport.querySelector('[data-fui-lightbox-image]');
     if (!image) return;
-    const state = { viewport, image, scale: 1, width: 0, height: 0, pinch: null, tap: null, lastTap: null };
+    const status = viewport.querySelector('[data-fui-lightbox-zoom-status]');
+    const state = { viewport, image, status, scale: 1, width: 0, height: 0, pinch: null, tap: null, lastTap: null, drag: null };
     zoomStates.set(viewport, state);
+    announceZoom(state);
+    watchMousePan(state);
 
     // Only a pinch consumes a move. A one-finger drag remains native scrolling.
     viewport.addEventListener('touchstart', function (event) {
@@ -420,6 +434,7 @@
     }, { passive: false });
 
     viewport.addEventListener('touchend', function (event) {
+      if (state.pinch) announceZoom(state);
       state.pinch = null;
       const start = state.tap;
       state.tap = null;
@@ -441,7 +456,8 @@
       }
     }, { passive: false });
 
-    viewport.addEventListener('touchcancel', function (event) {
+    viewport.addEventListener('touchcancel', function () {
+      if (state.pinch) announceZoom(state);
       state.pinch = state.tap = state.lastTap = null;
     });
 
@@ -452,14 +468,47 @@
     });
   }
 
+  function watchMousePan(state) {
+    const { viewport, image } = state;
+    image.addEventListener('pointerdown', function (event) {
+      if (state.scale <= 1 || event.pointerType !== 'mouse' || event.button !== 0) return;
+      image.setPointerCapture(event.pointerId);
+      state.drag = {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        left: viewport.scrollLeft, top: viewport.scrollTop,
+      };
+    });
+    image.addEventListener('pointermove', function (event) {
+      const drag = state.drag;
+      if (!drag || drag.id !== event.pointerId) return;
+      viewport.scrollLeft = drag.left + drag.x - event.clientX;
+      viewport.scrollTop = drag.top + drag.y - event.clientY;
+    });
+    image.addEventListener('lostpointercapture', function (event) {
+      if (state.drag?.id === event.pointerId) state.drag = null;
+    });
+  }
+
+  function resetZoomState(state) {
+    clearZoom(state);
+    if (state.drag && state.image.hasPointerCapture(state.drag.id)) state.image.releasePointerCapture(state.drag.id);
+    state.pinch = state.tap = state.lastTap = state.drag = null;
+    announceZoom(state);
+  }
+
   function resetZoom(modal) {
     modal.querySelectorAll('[data-fui-lightbox-viewport]').forEach(function (viewport) {
       const state = zoomStates.get(viewport);
-      if (!state) return;
-      clearZoom(state);
-      state.pinch = state.tap = state.lastTap = null;
+      if (state) resetZoomState(state);
     });
   }
+
+  window.addEventListener('resize', function () {
+    document.querySelectorAll('[data-fui-lightbox-viewport]').forEach(function (viewport) {
+      const state = zoomStates.get(viewport);
+      if (state?.scale > 1) resetZoomState(state);
+    });
+  });
 
   NS.lightbox = { rescan: scan };
   NS._moduleScanners = NS._moduleScanners || {};

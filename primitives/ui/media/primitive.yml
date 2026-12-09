@@ -385,4 +385,4 @@ decisions:
   - id: lightbox-pans-in-a-scroll-viewport
     date: 2026-12-08
     status: accepted
-    decision: Zoom resizes the image around the gesture point inside a focusable native scroll viewport. One-finger touch motion and keyboard panning use browser scrolling. The module handles two-finger pinch and double-tap while the gallery's Prev, Next and Escape keep their existing behavior.
+    decision: Zoom resizes the image around the gesture point inside a focusable native scroll viewport. One-finger touch motion and keyboard panning use browser scrolling. Mouse drag updates those same scroll offsets. A live status announces completed zoom changes, and resizing the window resets the viewer to fit the new bounds. Prev, Next and Escape keep their existing behavior.

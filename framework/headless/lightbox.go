@@ -89,11 +89,16 @@ func LightboxViewer(p LightboxViewerProps, s Classes) render.HTML {
 	img := Mark(Attrs(map[string]string{"alt": ""}), zoomAttr)
 	image := b.El("img", PartImage, Merge(img, Bind{Signal: "src", Mode: "attr", Attr: "src"}.attrs()))
 	if wired {
+		statusID := p.Name + "-zoom-status"
 		viewport := Attrs(map[string]string{
-			"role": "region", "aria-labelledby": p.Name + "-title", "tabindex": "0", "aria-keyshortcuts": "Enter",
+			"role": "region", "aria-labelledby": p.Name + "-title", "aria-describedby": statusID,
+			"tabindex": "0", "aria-keyshortcuts": "Enter",
 		})
+		status := Attrs(map[string]string{"id": statusID, "role": "status"})
+		//gofastr:allow(layerprefix) Wiring renders the framework lightbox module's zoom announcement
+		zoomStatus := b.El("span", PartStatus, Mark(status, "data-fui-lightbox-zoom-status"))
 		//gofastr:allow(layerprefix) Wiring renders the framework lightbox module's scroll viewport
-		image = b.El("div", PartViewport, Mark(viewport, "data-fui-lightbox-viewport"), image)
+		image = b.El("div", PartViewport, Mark(viewport, "data-fui-lightbox-viewport"), image, zoomStatus)
 	}
 	figKids = append(figKids, image)
 	if p.Caption {
@@ -152,7 +157,7 @@ func lightboxToolbar(p LightboxViewerProps, w *Strings, b Box, wired bool) rende
 func init() {
 	Register(Spec{
 		Name: "LightboxViewer",
-		Anatomy: []Part{PartRoot, PartVisuallyHidden, PartFigure, PartViewport, PartImage, PartCaption,
+		Anatomy: []Part{PartRoot, PartVisuallyHidden, PartFigure, PartViewport, PartImage, PartStatus, PartCaption,
 			PartToolbar, PartPrev, PartNext, PartDownload},
 		Hooks: []string{
 			"data-hui-lightbox",
