@@ -1,5 +1,5 @@
-version: v0.99.1
-title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
+version: v0.100.0
+title: Deploy shape check, MCP 2026-07-28, webhook subscribers and shutdown fixes
 notes:
   - change: "BREAKING - store.Computed refuses conflicting redeclarations"
     breaking: true
