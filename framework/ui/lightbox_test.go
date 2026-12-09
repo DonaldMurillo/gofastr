@@ -181,6 +181,7 @@ func TestLightboxViewerCarriesExactlyOneVocabulary(t *testing.T) {
 		`data-fui-lightbox="lb"`,
 		`data-fui-lightbox-nav="true"`,
 		`data-fui-lightbox-image=""`,
+		`data-fui-lightbox-viewport=""`,
 		`data-fui-lightbox-prev="lb"`,
 		`data-fui-lightbox-next="lb"`,
 	} {
@@ -216,9 +217,9 @@ func TestLightboxViewerCarriesExactlyOneVocabulary(t *testing.T) {
 var lightboxJSLineComment = regexp.MustCompile(`//[^\n]*`)
 var lightboxJSBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
 
-func lightboxJSWithoutComments() string {
+func lightboxZoomJSWithoutComments() string {
 	return lightboxJSLineComment.ReplaceAllString(
-		lightboxJSBlockComment.ReplaceAllString(lightboxJS, " "), " ")
+		lightboxJSBlockComment.ReplaceAllString(lightboxZoomJS, " "), " ")
 }
 
 func TestLightboxZoomTargetAgreesBetweenMarkupAndModule(t *testing.T) {
@@ -226,11 +227,11 @@ func TestLightboxZoomTargetAgreesBetweenMarkupAndModule(t *testing.T) {
 	if !strings.Contains(h, `data-fui-lightbox-image=""`) {
 		t.Errorf("the viewer does not render the zoom target:\n%s", h)
 	}
-	code := lightboxJSWithoutComments()
+	code := lightboxZoomJSWithoutComments()
 	if !strings.Contains(code, "[data-fui-lightbox-image]") {
 		t.Error("the module does not look the zoom target up by [data-fui-lightbox-image] — the attribute the viewer renders; a class selector here is the contract violation the move removed")
 	}
-	if strings.Contains(lightboxJS, ".fui-lightbox__full'") || strings.Contains(lightboxJS, `".fui-lightbox__full"`) {
+	if strings.Contains(lightboxZoomJS, ".fui-lightbox__full'") || strings.Contains(lightboxZoomJS, `".fui-lightbox__full"`) {
 		t.Error("the module targets the image by class — the registered-module contract binds by attribute, never by class")
 	}
 }
@@ -252,12 +253,17 @@ func TestLightboxBehaviorRegistration(t *testing.T) {
 	if want := []string{"[data-fui-lightbox]"}; !reflect.DeepEqual(e.Markers, want) {
 		t.Errorf("markers = %v, want %v (the viewer's own attribute; data-cui-comp keeps its one job, fetching the sheet)", e.Markers, want)
 	}
-	if want := []string{"widgets"}; !reflect.DeepEqual(e.Requires, want) {
-		t.Errorf("requires = %v, want %v (navigation re-opens the widget through openWidget)", e.Requires, want)
+	if want := []string{"widgets", "lightbox-zoom"}; !reflect.DeepEqual(e.Requires, want) {
+		t.Errorf("requires = %v, want %v", e.Requires, want)
+	}
+	zoom, ok := registry.LookupBehavior("lightbox-zoom")
+	if !ok || !zoom.OnRequest {
+		t.Fatal("zoom must load as a dependency of the lightbox behaviour")
 	}
 	want := []registry.Interaction{
 		{Event: "click", Selector: "[data-fui-lightbox-prev],[data-fui-lightbox-next]"},
 		{Event: "keydown", Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]", Keys: []string{"ArrowLeft", "ArrowRight"}},
+		{Event: "keydown", Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus", Keys: []string{"Enter"}},
 	}
 	if !reflect.DeepEqual(e.Interactions, want) {
 		t.Errorf("interactions = %#v, want %#v", e.Interactions, want)

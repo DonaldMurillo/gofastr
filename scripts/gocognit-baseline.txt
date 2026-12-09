@@ -2364,7 +2364,6 @@
 24 framework/headless/harness_test.go TestFilledSlotsKeepTheContract
 39 framework/headless/harness_test.go TestOverridesCannotBreakAComponent
 26 framework/headless/harness_test.go exportedComponents
-23 framework/headless/lightbox.go LightboxViewer
 18 framework/headless/menu.go checkMenuItemCoherence
 19 framework/headless/menu.go checkMenuRowShape
 49 framework/headless/menu.go menuItemEl

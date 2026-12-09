@@ -23,16 +23,8 @@
 //   4. After every open, preload the previous + next image in the
 //      sequence so Arrow-key nav feels instant.
 //
-//   5. Pinch-to-zoom on the image (data-fui-lightbox-image): the
-//      gesture math is behaviour, but it writes presentation state —
-//      style.transform and data-fui-zoomed, both consumed by the
-//      component's stylesheet — so it is ui-layer media handling and
-//      lives here, keyed on the attribute the component owns.
-//
-// The widget surface it depends on (openWidget, the signal store, the
-// triggers' data-cui-deeplink) is declared on the registration as
-// Requires("widgets"). Loaded on demand when a [data-fui-lightbox]
-// marker is in the DOM; its prev/next clicks and arrow keys are
+// The registration loads the widgets runtime and the zoom module first.
+// A [data-fui-lightbox] marker loads navigation. Its clicks and keys are
 // retained through its own cold-cache fetch by the interaction bridge,
 // from the interactions the registration declares.
 (function () {
@@ -49,6 +41,7 @@
   // would install every listener of the first pass a second time.
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
+  const zoom = NS.lightboxZoom;
 
   // Per-instance open state, keyed by the lightbox's modal element
   // ([data-cui-widget]). The previous single module-scoped `state` plus
@@ -166,7 +159,7 @@
     // The modal stays open and its <img> only takes a new src, so the
     // close-time reset never runs: put the zoom and pan back here, or
     // the next picture opens magnified where the last one was left.
-    if (resetZoom) resetZoom(state.modal);
+    zoom.reset(state.modal);
     // Instead of synthesizing a click on the sibling anchor (which can
     // bubble into the default <a target="_blank"> navigation path on
     // some browsers and is generally indirect), call the runtime's
@@ -231,6 +224,7 @@
             setTimeout(function () { recordOpen(modal); }, 0);
           } else {
             states.delete(modal);
+            zoom.reset(modal);
           }
           break;
         }
@@ -254,7 +248,7 @@
       const m = modalOf(v);
       if (m) watch(m);
     });
-    if (typeof pinchScannerHook === 'function') pinchScannerHook(root);
+    within(scope, '[data-fui-lightbox-viewport]').forEach(zoom.watch);
   }
 
   // Prev/Next button clicks, scoped to the lightbox the clicked button
@@ -303,10 +297,15 @@
   // keystroke is the browser's (history back/forward, word and line
   // jumps, selection), so it is neither handled nor cancelled.
   document.addEventListener('keydown', function (ev) {
-    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    const arrow = ev.key === 'ArrowLeft' || ev.key === 'ArrowRight';
+    if (!arrow && ev.key !== 'Enter') return;
     if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const m = topLightbox();
     if (!m) return;
+
+    const viewport = ev.target.closest?.('[data-fui-lightbox-viewport]');
+    if (viewport && m.contains(viewport) && zoom.handleKey(viewport, ev)) return;
+    if (!arrow) return;
     if (!states.get(m)) recordOpen(m);
     const st = states.get(m);
     if (!st || !isOpen(st.modal)) return;
@@ -316,180 +315,6 @@
     const rtl = getComputedStyle(m).direction === 'rtl';
     step(m, (ev.key === 'ArrowLeft') !== rtl ? -1 : 1);
   });
-
-  // ─── Pinch-to-zoom ─────────────────────────────────────────────────
-  // Two-pointer pinch on the [data-fui-lightbox-image] <img>:
-  //   - Scale is bounded to [1.0, 4.0]; below 1.0 snaps back on release.
-  //   - When scaled >1.0, single-pointer drag pans the image.
-  //   - Double-tap toggles 1× ↔ 2×.
-  //
-  // The pinch state is per-viewer instance (one open lightbox at a time
-  // in practice, but we key by the element to stay correct). On modal
-  // close the transform is reset so the next open starts at 1×.
-  //
-  // The image is found by the attribute the component owns, never by a
-  // class: a class map may rename every class, and a module that binds
-  // by class binds markup it cannot see (the registered-module
-  // contract's first rule).
-  function _installPinchZoom() {
-    if (document.__fuiLightboxPinch) return;
-    document.__fuiLightboxPinch = true;
-    const MIN_SCALE = 1;
-    const MAX_SCALE = 4;
-    const TAP_DELAY = 280; // ms
-    const TAP_DISTANCE = 12; // px
-    const zoomStates = new WeakMap();
-    function getState(img) {
-      let s = zoomStates.get(img);
-      if (!s) {
-        s = {
-          scale: 1, tx: 0, ty: 0,
-          pointers: new Map(),
-          pinchStartDist: 0, pinchStartScale: 1,
-          panStartX: 0, panStartY: 0, panStartTx: 0, panStartTy: 0,
-          lastTapTime: 0, lastTapX: 0, lastTapY: 0,
-        };
-        zoomStates.set(img, s);
-      }
-      return s;
-    }
-    function apply(img, st) {
-      img.style.transform =
-        'translate(' + st.tx + 'px, ' + st.ty + 'px) scale(' + st.scale + ')';
-      img.style.transformOrigin = 'center center';
-      img.toggleAttribute('data-fui-zoomed', st.scale > 1.0001);
-    }
-    function reset(img, st) {
-      st.scale = 1; st.tx = 0; st.ty = 0;
-      st.pointers.clear();
-      img.style.transform = '';
-      img.removeAttribute('data-fui-zoomed');
-    }
-    function distance(p1, p2) {
-      const dx = p1.x - p2.x, dy = p1.y - p2.y;
-      return Math.hypot(dx, dy);
-    }
-    function isLightboxImg(target) {
-      return target && target.matches && target.matches('[data-fui-lightbox-image]');
-    }
-    document.addEventListener('pointerdown', (e) => {
-      if (!isLightboxImg(e.target)) return;
-      const img = e.target;
-      const st = getState(img);
-      st.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      try { img.setPointerCapture(e.pointerId); } catch (_) {}
-      // Two pointers → start pinch.
-      if (st.pointers.size === 2) {
-        const [a, b] = Array.from(st.pointers.values());
-        st.pinchStartDist = distance(a, b);
-        st.pinchStartScale = st.scale;
-      } else if (st.pointers.size === 1) {
-        // One pointer → record pan start (only active when zoomed).
-        const p = Array.from(st.pointers.values())[0];
-        st.panStartX = p.x; st.panStartY = p.y;
-        st.panStartTx = st.tx; st.panStartTy = st.ty;
-        // Stash for double-tap detection on pointerup.
-        st._tapCandidate = { x: p.x, y: p.y, t: Date.now() };
-      }
-    }, true);
-    document.addEventListener('pointermove', (e) => {
-      if (!isLightboxImg(e.target)) return;
-      const img = e.target;
-      const st = getState(img);
-      if (!st.pointers.has(e.pointerId)) return;
-      st.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (st.pointers.size === 2) {
-        const [a, b] = Array.from(st.pointers.values());
-        const d = distance(a, b);
-        if (st.pinchStartDist > 0) {
-          let s = st.pinchStartScale * (d / st.pinchStartDist);
-          if (s < MIN_SCALE * 0.6) s = MIN_SCALE * 0.6; // allow brief overshoot
-          if (s > MAX_SCALE) s = MAX_SCALE;
-          st.scale = s;
-          apply(img, st);
-          st._tapCandidate = null;
-        }
-      } else if (st.pointers.size === 1 && st.scale > 1.001) {
-        const p = Array.from(st.pointers.values())[0];
-        const dx = p.x - st.panStartX;
-        const dy = p.y - st.panStartY;
-        st.tx = st.panStartTx + dx;
-        st.ty = st.panStartTy + dy;
-        apply(img, st);
-        st._tapCandidate = null;
-      }
-    }, true);
-    function endPointer(e, cancelled) {
-      if (!isLightboxImg(e.target)) return;
-      const img = e.target;
-      const st = getState(img);
-      const tap = st._tapCandidate;
-      st.pointers.delete(e.pointerId);
-      try { img.releasePointerCapture(e.pointerId); } catch (_) {}
-      // Snap-back below 1×.
-      if (st.pointers.size === 0 && st.scale < MIN_SCALE) {
-        st.scale = MIN_SCALE; st.tx = 0; st.ty = 0;
-        apply(img, st);
-      }
-      if (cancelled) return;
-      // Double-tap detection (single-pointer, didn't move much).
-      if (st.pointers.size === 0 && tap) {
-        const now = Date.now();
-        const movedX = Math.abs(e.clientX - tap.x);
-        const movedY = Math.abs(e.clientY - tap.y);
-        if (movedX < TAP_DISTANCE && movedY < TAP_DISTANCE) {
-          if (now - st.lastTapTime < TAP_DELAY &&
-              Math.abs(tap.x - st.lastTapX) < TAP_DISTANCE &&
-              Math.abs(tap.y - st.lastTapY) < TAP_DISTANCE) {
-            // Toggle 1× ↔ 2×.
-            if (st.scale > 1.001) {
-              st.scale = 1; st.tx = 0; st.ty = 0;
-            } else {
-              st.scale = 2;
-            }
-            apply(img, st);
-            st.lastTapTime = 0;
-            return;
-          }
-          st.lastTapTime = now;
-          st.lastTapX = tap.x;
-          st.lastTapY = tap.y;
-        }
-      }
-    }
-    document.addEventListener('pointerup', (e) => endPointer(e, false), true);
-    document.addEventListener('pointercancel', (e) => endPointer(e, true), true);
-
-    // Reset zoom whenever the lightbox modal closes or steps.
-    resetZoom = function (modal) {
-      modal.querySelectorAll('[data-fui-lightbox-image]').forEach((img) => {
-        const st = zoomStates.get(img);
-        if (st) reset(img, st);
-      });
-    };
-    function resetAllOnClose(modal) {
-      if (!isOpen(modal)) resetZoom(modal);
-    }
-    // Watch the lightbox modal for hidden-attr changes (open/close)
-    // so we reset zoom on close. Runs whenever the main `scan()` finds
-    // a viewer (initial + SPA-nav + MutationObserver re-scan).
-    pinchScannerHook = function (root) {
-      const scope = root && root.querySelectorAll ? root : document;
-      within(scope, '[data-fui-lightbox]').forEach((v) => {
-        const m = modalOf(v);
-        if (!m || m.dataset.cuiLightboxPinchWatched === '1') return;
-        m.dataset.cuiLightboxPinchWatched = '1';
-        new MutationObserver((records) => {
-          for (const r of records) {
-            if (r.attributeName === 'hidden') resetAllOnClose(m);
-          }
-        }).observe(m, { attributes: true });
-      });
-    };
-  }
-  let pinchScannerHook = null;
-  let resetZoom = null;
-  _installPinchZoom();
 
   NS.lightbox = { rescan: scan };
   NS._moduleScanners = NS._moduleScanners || {};
