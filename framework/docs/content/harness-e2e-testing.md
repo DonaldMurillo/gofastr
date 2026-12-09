@@ -57,9 +57,10 @@ Then store your provider key in the credstore with `gofastr harness creds add`
 var for a one-shot run:
 
 ```bash
-# Store in the encrypted credstore:
+# Store in the encrypted credstore (`-` reads the secret from GOFASTR_HARNESS_SECRET or stdin):
 GOFASTR_HARNESS_PASSPHRASE="$GOFASTR_HARNESS_PASSPHRASE" \
-  gofastr harness creds add zai
+  GOFASTR_HARNESS_SECRET="zai_..." \
+  gofastr harness creds add zai default -
 
 # Or pass the key via env var on a one-shot run:
 ZAI_API_KEY=zai_... GOFASTR_HARNESS_PASSPHRASE="$GOFASTR_HARNESS_PASSPHRASE" \
