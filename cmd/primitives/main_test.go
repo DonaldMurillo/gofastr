@@ -22,6 +22,8 @@ func TestCommands(t *testing.T) {
 	}{
 		{nil, 0, "security: "},
 		{[]string{"list", "--all"}, 0, "crud: "},
+		{[]string{"list", "--bogus"}, 2, "usage: primitives list [--all]"},
+		{[]string{"list", "--all", "extra"}, 2, "usage: primitives list [--all]"},
 		{[]string{"about", "http", "endpoint"}, 0, "NORTH STARS (how we work)"},
 		{[]string{"about"}, 2, "usage: primitives about"},
 		{[]string{"show", "security"}, 0, "northstar security: "},
