@@ -24,7 +24,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/middleware`
 - **What:** Standard HTTP middleware primitives (`Pipeline`, `CORSConfig`, `CSRFConfig`, `SecurityHeadersConfig`, `RateLimitConfig`, `IdempotencyConfig`, `Metrics`, `MetricsHandler`, `RouteTimeout`, `GetRequestID`, `SpanFromRequest`).
-- **Use:** Mostly composed by `framework.NewApp` defaults, or direct on custom routers/subrouters. See [security.md](security.md), [rate-limit.md](rate-limit.md), [idempotency.md](idempotency.md), and [observability.md](observability.md). Start at `core/middleware/pipeline.go` (`Pipeline`).
+- **Use:** `framework.NewApp` wires recovery, request IDs, and security headers by default; `CORSConfig`, `CSRFConfig`, `RateLimitConfig`, and `IdempotencyConfig` are opt-in controls configured on the app or custom routers. See [security.md](security.md), [rate-limit.md](rate-limit.md), [idempotency.md](idempotency.md), and [observability.md](observability.md). Start at `core/middleware/middleware.go` (`Pipeline`).
 
 ### `core/mediatype`
 - **What:** Case-insensitive media-type checks for HTTP headers.
@@ -119,7 +119,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct when writing a Go process module; see [process-modules.md](process-modules.md). Start at `core/moduleproto/doc.go`.
 
 ### `core/unmounted`
-- **What:** Runtime registry (`Register`, `List`, `Copy`) recording which GoFastr packages are compiled into the binary as unmounted local copies (surfaced by `gofastr audit deps` and `App.Unmounted`).
+- **What:** Runtime registry (`Register`, `List`, `Copy`) recording which GoFastr packages are compiled into the binary as unmounted local copies (`App.Unmounted` reads this runtime registry; `gofastr audit deps` separately reads `gofastr.settings.yml`, which can list unmounted copies not compiled into the binary).
 - **Use:** Indirect via `gofastr unmount`; see [unmount.md](unmount.md). Start at `core/unmounted/unmounted.go`.
 
 ### `core/yaml`

@@ -117,10 +117,12 @@ registers for the lower layer to clone (`registry.RegisterTemplate`,
 The `data-fui-*` keys that remain are the framework's own modules'
 and hosts': `data-fui-lightbox*` and `data-fui-zoomed` (the kit's
 lightbox module), `data-fui-dropzone-preview*` (its dropzone module),
-`data-fui-pane*` (its pane host), `data-fui-z-tier` (`ui.Sticky`'s
-sheet), `data-fui-network-retry-*`, `data-fui-plugin*`
-(`framework/pluginhost`) and `data-fui-page-loading`
-(`framework/uihost`). Every other attribute the runtime reads is
+`data-fui-local-*` (`framework/localentity`'s `localentity` and
+`localentity-form` behaviours), `data-fui-z-tier` (`ui.Sticky`'s sheet),
+`data-fui-plugin*` (`framework/pluginhost`) and `data-fui-page-loading`
+(`framework/uihost`). (`PaneHost` and `NetworkRetryBanner` moved to
+`framework/headless` and use `data-hui-pane*` and `data-hui-network-retry`
+/ `data-hui-system-offline`.) Every other attribute the runtime reads is
 `data-cui-*`, in the table below.
 
 RPC writes send `Content-Type: application/json` even when an action

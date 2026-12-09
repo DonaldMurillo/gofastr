@@ -210,12 +210,19 @@ design intent without presenting it as shipped behavior):
   advertise `subscribe`) and the GET `/mcp`
   stream sends keepalives only. A client polls the read to follow a
   turn.
-- **Default profile model.** The `default` profile targets `zai:glm-5.1`
-  (first in the ZAI catalog), while the `framework` profile targets
-  `openrouter:anthropic/claude-sonnet-4`.
+- **Slash commands.** The v0.1 TUI locally handles `/help`, `/clear`,
+  `/tasks`, `/web`, `/quit`, `/profile`, `/cost`, and `/health`, and sends
+  control requests for `/model <id>` and `/compact` (whose engine-side
+  handling lands in v0.2). Namespaced commands (`/sessions:*`,
+  `/profiles:*`, `/skills:*`, `/agents:*`, `/mcp:*`, `/permissions*`) are
+  not yet dispatched locally and remain target design.
 
-Where a later section reads as if one of the above is live, treat it as
-design intent, not current behavior.
+Shipped profile defaults: the `default` profile targets `zai:glm-5.1`
+(first in the ZAI catalog), and the `framework` profile targets
+`openrouter:anthropic/claude-sonnet-4`.
+
+Where a later section reads as if one of the unbuilt items above is live,
+treat it as design intent, not current behavior.
 
 ## Threat model
 
