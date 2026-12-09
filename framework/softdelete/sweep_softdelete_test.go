@@ -36,11 +36,12 @@ func TestHelpersWriteOnlyTheNamedRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rawDeletedAt string
-	if err := conn.QueryRow(`SELECT deleted_at FROM notes WHERE id='a'`).Scan(&rawDeletedAt); err != nil {
+	if err := conn.QueryRow(`SELECT deleted_at || '' FROM notes WHERE id='a'`).Scan(&rawDeletedAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := time.Parse(schema.TimestampLayout, rawDeletedAt); err != nil {
-		t.Fatalf("SoftDelete wrote deleted_at=%q, want canonical TimestampLayout (%s): %v", rawDeletedAt, schema.TimestampLayout, err)
+	parsed, err := time.Parse(schema.TimestampLayout, rawDeletedAt)
+	if err != nil || schema.FormatTimestamp(parsed) != rawDeletedAt {
+		t.Fatalf("SoftDelete wrote deleted_at=%q, want canonical UTC TimestampLayout (%s): %v", rawDeletedAt, schema.TimestampLayout, err)
 	}
 	if a, b, n := state(); !a || b || n != 2 {
 		t.Fatalf("after SoftDelete(a): a=%v b=%v rows=%d, want only a stamped and both kept", a, b, n)
