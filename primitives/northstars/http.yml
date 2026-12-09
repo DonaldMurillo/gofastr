@@ -1,0 +1,59 @@
+northstar: http
+summary: HTTP wire contract, flat JSON error envelopes, request body limits, routing, static and file serving, and agent or webhook protocols.
+when:
+  - adding an HTTP endpoint, handler, or middleware
+  - returning JSON error responses or choosing HTTP status codes
+  - capping request body size or checking JSON Content-Type
+  - serving static assets, uploads, downloads, or images
+  - building MCP, A2A, ACP, WebMCP, OpenAPI, or webhook routes
+covers:
+  - handler
+  - router
+  - middleware
+  - bodylimit
+  - headerlist
+  - mediatype
+  - apiversions
+  - openapi
+  - fileserver
+  - static
+  - upload
+  - file
+  - storage
+  - image
+  - a2a
+  - acp
+  - mcp
+  - webmcp
+  - webhook
+  - relay
+  - sdk
+  - sdkdocs
+  - crud
+  - entityui
+  - semantic
+decisions:
+  - id: one-json-error-envelope
+    date: 2026-12-09
+    status: accepted
+    decision: First-party JSON HTTP endpoints build error responses with core/handler.ErrorBody (success, code, error, reason) clamped via handler.ErrorStatus, reserving separate envelopes strictly for JSON-RPC protocols (MCP, A2A, ACP) and RFC 9457 application/problem+json on HTML or agent-ready pages.
+    rejected:
+      - option: Let individual batteries or entityui handlers emit custom {error, reason} or {reason, message} JSON shapes.
+        why: Clients, generated SDKs, and tests break when sibling endpoints disagree on error field names or leak raw err.Error() strings.
+    revisit_if: GoFastr migrates all first-party JSON APIs to RFC 9457 problem+json in a major version.
+  - id: one-json-body-cap-and-content-type-gate
+    date: 2026-12-09
+    status: accepted
+    decision: Standard inbound JSON endpoints enforce the single 1 MiB cap (bodylimit), answer oversize bodies with 413 (never 400), and check Content-Type through handler.IsJSONContentType unless an explicit decision narrows the cap or MIME list for a specific protocol.
+    rejected:
+      - option: Declare private 1 MiB constants, return 400 for oversize bodies, or hand-roll exact application/json string comparisons.
+        why: Private constants drift from bodylimit, 400 hides payload-limit refusals from clients, and exact string checks reject valid +json media types.
+    revisit_if: A public API requires configurable per-route JSON body caps above 1 MiB.
+  - id: consistent-http-failure-statuses
+    date: 2026-12-09
+    status: accepted
+    decision: HTTP failure statuses stay uniform across subsystems - 400 for malformed input, 413 for oversize bodies, 415 for unsupported media types, 401 for unauthenticated, 403 for forbidden, 404 for absent or gated routes, and 500 for contained server or render panics (never 404).
+    rejected:
+      - option: Map render panics to 404 or map oversize JSON bodies to 400 on selected routes.
+        why: Inconsistent status codes mislead monitors, retry logic, and SDK callers.
+    revisit_if: A wire specification requires a different status code on a named protocol endpoint.

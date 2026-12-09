@@ -1076,7 +1076,6 @@
 16 cmd/mutate/interrupt_test.go TestInterruptMidRunRestoresTheSourceAndExits130
 16 cmd/mutate/interrupt_test.go TestInterruptStopsBeforeItRestores
 18 cmd/mutate/run_test.go TestRunRefusesBeforeAnyMutant
-42 cmd/primitives/harness.go docsNotices
 42 cmd/primitives/harness.go stopCheck
 17 cmd/primitives/main.go gen
 34 cmd/primitives/main.go printPrimitive
@@ -3371,13 +3370,9 @@
 50 internal/pgtest/searchpath.go splitKeywordValueDSN
 19 internal/primitives/gen.go (*Registry).Generate
 20 internal/primitives/gen.go (*Registry).Stale
-42 internal/primitives/lint.go (*Registry).Lint
 23 internal/primitives/lint.go (*linter).decisions
 18 internal/primitives/lint.go (*linter).enforcer
-22 internal/primitives/lint.go (*linter).invariants
 20 internal/primitives/lint.go catalogRuleIDs
-19 internal/primitives/registry.go Load
-43 internal/primitives/registry.go parsePrimitive
 29 internal/primitives/repo_test.go TestCoveredPackagesHaveNoUnownedFile
 32 internal/retired/scan.go Scan
 36 internal/retired/scan.go scanAttrs

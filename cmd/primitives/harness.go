@@ -228,69 +228,103 @@ func docsKey(session string) string { return session + "-docs" }
 
 type docsNotice struct{ primitive, text string }
 
+type appliedCollector struct {
+	idx   map[string]int
+	files map[string][]string
+	rules map[string]primitives.Invariant
+}
+
+func (a *appliedCollector) record(c *primitives.Registry, file string, told []string, out *[]docsNotice) {
+	for _, app := range c.AppliedTo(file) {
+		key := app.OwnerID() + "/" + app.Invariant.ID
+		if slices.Contains(told, key) {
+			continue
+		}
+		if _, ok := a.idx[key]; ok {
+			a.files[key] = append(a.files[key], file)
+			continue
+		}
+		a.idx[key] = len(*out)
+		a.files[key] = []string{file}
+		*out = append(*out, docsNotice{primitive: key})
+		a.rules[key] = app.Invariant
+	}
+}
+
+func (a *appliedCollector) finalize(out []docsNotice) {
+	for _, key := range slices.Sorted(maps.Keys(a.idx)) {
+		inv := a.rules[key]
+		text := fmt.Sprintf("You changed %s, which %s also governs: %s", strings.Join(a.files[key], ", "), key, inv.Rule)
+		if inv.Judge != "" {
+			text += "\n  Ask of your change: " + inv.Judge
+		}
+		out[a.idx[key]].text = text
+	}
+}
+
+func primitiveDocsNotice(p *primitives.Primitive, changed []string, goFile bool) (docsNotice, bool) {
+	if len(p.Docs) == 0 && len(p.OnChange) == 0 {
+		return docsNotice{}, false
+	}
+	if !goFile && len(p.OnChange) == 0 {
+		return docsNotice{}, false
+	}
+	docs, touched := docsTouched(p.Docs, changed)
+	if (touched || len(docs) == 0) && len(p.OnChange) == 0 {
+		return docsNotice{}, false
+	}
+	return docsNotice{p.ID, formatDocsNotice(p, docs, touched)}, true
+}
+
+func docsTouched(refs []primitives.Ref, changed []string) ([]string, bool) {
+	var docs []string
+	touched := false
+	for _, ref := range refs {
+		docs = append(docs, ref.Value)
+		touched = touched || slices.Contains(changed, ref.Value)
+	}
+	return docs, touched
+}
+
+func formatDocsNotice(p *primitives.Primitive, docs []string, touched bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You changed %s (%s)", p.ID, strings.TrimSuffix(p.Summary, "."))
+	if len(docs) > 0 && !touched {
+		fmt.Fprintf(&b, ", and none of its docs changed: %s. Update them, or say in your summary why this change needs none.", strings.Join(docs, ", "))
+	} else {
+		b.WriteString(".")
+	}
+	for _, ref := range p.OnChange {
+		fmt.Fprintf(&b, "\n  Also, for this part: %s", ref.Value)
+	}
+	return b.String()
+}
+
 func docsNotices(c *primitives.Registry, changed, told []string) []docsNotice {
 	var out []docsNotice
 	seen := map[string]bool{}
-	applied := map[string]int{}
-	appliedFiles := map[string][]string{}
-	appliedRules := map[string]primitives.Invariant{}
+	col := appliedCollector{
+		idx:   map[string]int{},
+		files: map[string][]string{},
+		rules: map[string]primitives.Invariant{},
+	}
 	for _, file := range changed {
-		for _, a := range c.AppliedTo(file) {
-			key := a.Primitive.ID + "/" + a.Invariant.ID
-			if slices.Contains(told, key) {
-				continue
-			}
-			if _, ok := applied[key]; ok {
-				appliedFiles[key] = append(appliedFiles[key], file)
-				continue
-			}
-			applied[key] = len(out)
-			appliedFiles[key] = []string{file}
-			out = append(out, docsNotice{primitive: key})
-			appliedRules[key] = a.Invariant
-		}
+		col.record(c, file, told, &out)
 		if strings.HasSuffix(file, "_test.go") {
 			continue
 		}
 		goFile := strings.HasSuffix(file, ".go")
 		for _, p := range c.Chain(file) {
-			if seen[p.ID] || slices.Contains(told, p.ID) || (len(p.Docs) == 0 && len(p.OnChange) == 0) {
+			if seen[p.ID] || slices.Contains(told, p.ID) {
 				continue
 			}
-			if !goFile && len(p.OnChange) == 0 {
-				continue
+			if notice, ok := primitiveDocsNotice(p, changed, goFile); ok {
+				seen[p.ID] = true
+				out = append(out, notice)
 			}
-			seen[p.ID] = true
-			var docs []string
-			touched := false
-			for _, ref := range p.Docs {
-				docs = append(docs, ref.Value)
-				touched = touched || slices.Contains(changed, ref.Value)
-			}
-			if (touched || len(docs) == 0) && len(p.OnChange) == 0 {
-				continue
-			}
-			var b strings.Builder
-			fmt.Fprintf(&b, "You changed %s (%s)", p.ID, strings.TrimSuffix(p.Summary, "."))
-			if len(docs) > 0 && !touched {
-				fmt.Fprintf(&b, ", and none of its docs changed: %s. Update them, or say in your summary why this change needs none.", strings.Join(docs, ", "))
-			} else {
-				b.WriteString(".")
-			}
-			for _, ref := range p.OnChange {
-				fmt.Fprintf(&b, "\n  Also, for this part: %s", ref.Value)
-			}
-			out = append(out, docsNotice{p.ID, b.String()})
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(applied)) {
-		inv := appliedRules[key]
-		text := fmt.Sprintf("You changed %s, which %s also governs: %s", strings.Join(appliedFiles[key], ", "), key, inv.Rule)
-		if inv.Judge != "" {
-			text += "\n  Ask of your change: " + inv.Judge
-		}
-		out[applied[key]].text = text
-	}
+	col.finalize(out)
 	return out
 }
 

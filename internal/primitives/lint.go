@@ -17,65 +17,85 @@ import (
 )
 
 // Lint checks every reference in the registry against the tree: owned
-// files, docs, enforcing tests, analyzers and contract rules.
+// files, docs, enforcing tests, analyzers, contract rules, and north stars.
 func (c *Registry) Lint() []Finding {
 	l := &linter{c: c, tests: map[string]map[string]bool{}}
 	owners := map[string][]*Primitive{}
 	for _, p := range c.Primitives {
-		l.p = p
-		if parent := parentID(p.ID); parent != "" && c.byID[parent] == nil && !c.unparsed[parent] {
-			l.errf(p.Line, "parent primitive %q has no %s", parent, PrimitiveFile)
-		}
-		if len(p.Code) == 0 {
-			l.errf(p.Line, "missing code: a primitive owns at least one path")
-		}
-		for _, ref := range p.Code {
-			files, err := l.expand(ref.Value)
-			if err != nil {
-				l.errf(ref.Line, "code %q could not be read in full: %v", ref.Value, err)
-			}
-			if len(files) == 0 {
-				l.errf(ref.Line, "code %q matches no file", ref.Value)
-			}
-			for _, f := range files {
-				if !slices.Contains(owners[f], p) {
-					owners[f] = append(owners[f], p)
-				}
-			}
-		}
-		for _, ref := range p.Docs {
-			if !l.isFile(ref.Value) {
-				l.errf(ref.Line, "docs %q is not a file", ref.Value)
-			}
-		}
-		l.imports(p)
-		for _, twin := range p.Twins {
-			l.twin(twin)
-		}
-		l.invariants(p)
-		l.decisions(p)
+		l.lintPrimitive(p, owners)
 	}
+	l.checkSharedOwnership(owners)
+	for _, ns := range c.NorthStars {
+		l.northStar(ns)
+	}
+	slices.SortFunc(l.out, compareFindings)
+	return l.out
+}
+
+func (l *linter) lintPrimitive(p *Primitive, owners map[string][]*Primitive) {
+	l.p = p
+	l.file = p.File
+	if parent := parentID(p.ID); parent != "" && l.c.byID[parent] == nil && !l.c.unparsed[parent] {
+		l.errf(p.Line, "parent primitive %q has no %s", parent, PrimitiveFile)
+	}
+	l.lintCode(p, owners)
+	for _, ref := range p.Docs {
+		if !l.isFile(ref.Value) {
+			l.errf(ref.Line, "docs %q is not a file", ref.Value)
+		}
+	}
+	l.imports(p)
+	for _, twin := range p.Twins {
+		l.twin(twin)
+	}
+	l.invariants(p)
+	l.decisions(p)
+}
+
+func (l *linter) lintCode(p *Primitive, owners map[string][]*Primitive) {
+	if len(p.Code) == 0 {
+		l.errf(p.Line, "missing code: a primitive owns at least one path")
+		return
+	}
+	for _, ref := range p.Code {
+		files, err := l.expand(ref.Value)
+		if err != nil {
+			l.errf(ref.Line, "code %q could not be read in full: %v", ref.Value, err)
+		}
+		if len(files) == 0 {
+			l.errf(ref.Line, "code %q matches no file", ref.Value)
+		}
+		for _, f := range files {
+			if !slices.Contains(owners[f], p) {
+				owners[f] = append(owners[f], p)
+			}
+		}
+	}
+}
+
+func (l *linter) checkSharedOwnership(owners map[string][]*Primitive) {
 	for _, f := range slices.Sorted(maps.Keys(owners)) {
 		ps := owners[f]
 		for i, a := range ps {
 			for _, b := range ps[i+1:] {
 				if !related(a.ID, b.ID) {
 					l.p = b
+					l.file = b.File
 					l.errf(b.Line, "%s is claimed by both %s and %s: a file has one owner chain", f, a.ID, b.ID)
 				}
 			}
 		}
 	}
-	slices.SortFunc(l.out, func(a, b Finding) int {
-		if n := strings.Compare(a.File, b.File); n != 0 {
-			return n
-		}
-		if a.Line != b.Line {
-			return a.Line - b.Line
-		}
-		return strings.Compare(a.Msg, b.Msg)
-	})
-	return l.out
+}
+
+func compareFindings(a, b Finding) int {
+	if n := strings.Compare(a.File, b.File); n != 0 {
+		return n
+	}
+	if a.Line != b.Line {
+		return a.Line - b.Line
+	}
+	return strings.Compare(a.Msg, b.Msg)
 }
 
 func related(a, b string) bool {
@@ -85,6 +105,7 @@ func related(a, b string) bool {
 type linter struct {
 	c         *Registry
 	p         *Primitive
+	file      string
 	out       []Finding
 	tests     map[string]map[string]bool
 	analyzers map[string]bool
@@ -92,7 +113,11 @@ type linter struct {
 }
 
 func (l *linter) errf(line int, format string, args ...any) {
-	decoder{file: l.p.File, findings: &l.out}.errf(line, format, args...)
+	file := l.file
+	if file == "" && l.p != nil {
+		file = l.p.File
+	}
+	decoder{file: file, findings: &l.out}.errf(line, format, args...)
 }
 
 func (l *linter) isFile(rel string) bool {
@@ -176,31 +201,39 @@ func (l *linter) twin(twin Twin) {
 func (l *linter) invariants(p *Primitive) {
 	seen := map[string]bool{}
 	for _, inv := range p.Invariants {
-		if seen[inv.ID] {
-			l.errf(inv.Line, "invariant %q is declared twice", inv.ID)
+		l.checkInvariantBase(inv, seen)
+		l.checkInvariantApplies(p, inv)
+	}
+}
+
+func (l *linter) checkInvariantBase(inv Invariant, seen map[string]bool) {
+	if seen[inv.ID] {
+		l.errf(inv.Line, "invariant %q is declared twice", inv.ID)
+	}
+	seen[inv.ID] = true
+	if len(inv.EnforcedBy) == 0 && inv.Judge == "" {
+		l.errf(inv.Line, "invariant %q has no enforced_by and no judge: nothing would notice it break", inv.ID)
+	}
+	if inv.Judge != "" && !strings.HasSuffix(inv.Judge, "?") {
+		l.errf(inv.Line, "judge for %q must be a yes/no question where yes means a violation", inv.ID)
+	}
+	for _, e := range inv.EnforcedBy {
+		l.enforcer(e)
+	}
+}
+
+func (l *linter) checkInvariantApplies(p *Primitive, inv Invariant) {
+	for _, ref := range inv.Applies {
+		files, err := l.expand(ref.Value)
+		if err != nil {
+			l.errf(ref.Line, "applies %q could not be read in full: %v", ref.Value, err)
 		}
-		seen[inv.ID] = true
-		if len(inv.EnforcedBy) == 0 && inv.Judge == "" {
-			l.errf(inv.Line, "invariant %q has no enforced_by and no judge: nothing would notice it break", inv.ID)
+		if len(files) == 0 {
+			l.errf(ref.Line, "applies %q matches no file", ref.Value)
+			continue
 		}
-		if inv.Judge != "" && !strings.HasSuffix(inv.Judge, "?") {
-			l.errf(inv.Line, "judge for %q must be a yes/no question where yes means a violation", inv.ID)
-		}
-		for _, e := range inv.EnforcedBy {
-			l.enforcer(e)
-		}
-		for _, ref := range inv.Applies {
-			files, err := l.expand(ref.Value)
-			if err != nil {
-				l.errf(ref.Line, "applies %q could not be read in full: %v", ref.Value, err)
-			}
-			if len(files) == 0 {
-				l.errf(ref.Line, "applies %q matches no file", ref.Value)
-				continue
-			}
-			if !slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(l.c.Chain(f), p) }) {
-				l.errf(ref.Line, "applies %q matches only files %s owns: the rule is shown there already", ref.Value, p.ID)
-			}
+		if !slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(l.c.Chain(f), p) }) {
+			l.errf(ref.Line, "applies %q matches only files %s owns: the rule is shown there already", ref.Value, p.ID)
 		}
 	}
 }

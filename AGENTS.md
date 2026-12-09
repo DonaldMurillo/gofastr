@@ -1,13 +1,6 @@
 # Claude / agent instructions for the GoFastr repo
 
-**Before changing a file, run `go run ./cmd/primitives for <path>`.** It
-prints the primitives that own the file with their invariants (each
-naming the test or analyzer that enforces it) and decisions. The registry
-lives in `primitives/`, one `primitive.yml` per primitive, format in
-`primitives/README.md`; `go run ./cmd/primitives lint` checks it and `gen` writes
-the import tests it declares. A rule or a "why" that would have gone
-into a comment or into this file goes there instead (the `primitives-sweep`
-skill).
+**Before changing a file, run `go run ./cmd/primitives for <path>`, and before starting a type of work run `go run ./cmd/primitives about <work>`.** It prints the governing north stars, existing primitives, invariants (each naming the test or analyzer that enforces it), and decisions. The registry lives in `primitives/` (`northstars/*.yml` and `primitive.yml`, format in `primitives/README.md`); `go run ./cmd/primitives lint` checks it and `gen` writes the import tests it declares. A rule or a "why" that would have gone into a comment or into this file goes there instead (`primitives-sweep`).
 
 Read before you start:
 - UI, the runtime, `framework/uihost`, or anything that emits markup or
