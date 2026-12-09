@@ -107,6 +107,7 @@ var lightboxClasses = headless.Classes{
 	headless.PartFigure:         "fui-lightbox__figure",
 	headless.PartViewport:       "fui-lightbox__viewport",
 	headless.PartImage:          "fui-lightbox__full",
+	headless.PartStatus:         "fui-visually-hidden",
 	headless.PartCaption:        "fui-lightbox__caption",
 	headless.PartToolbar:        "fui-lightbox__toolbar",
 	headless.PartPrev:           "fui-lightbox__nav fui-lightbox__nav--prev",
@@ -183,7 +184,10 @@ func lightboxCSS(_ style.Theme) string {
 [data-cui-comp="ui-lightbox"] .fui-lightbox__full[data-fui-zoomed] {
   max-inline-size: none;
   max-block-size: none;
-  cursor: zoom-out;
+  cursor: grab;
+}
+[data-cui-comp="ui-lightbox"] .fui-lightbox__full[data-fui-zoomed]:active {
+  cursor: grabbing;
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__caption {
   margin: 0;
