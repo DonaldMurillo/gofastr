@@ -20,7 +20,7 @@ import (
 var batteriesImportingInternal = map[string]bool{
 	"admin": true, "cache": true, "desktop": true, "email": true,
 	"log": true, "rtc": true, "search": true, "semantic": true,
-	"service": true, "sitesearch": true, "storage": true, "telemetry": true,
+	"service": true, "sitesearch": true, "telemetry": true,
 }
 
 //gofastr:test-reads battery/

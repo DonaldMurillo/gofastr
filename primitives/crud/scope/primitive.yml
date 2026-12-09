@@ -183,8 +183,9 @@ invariants:
       - test: framework/crud.TestServerWritesSkipBeforeGetScope
 decisions:
   - id: entity-gate-leaves-out-row-scope
+    date: 2026-11-15
     status: accepted
-    decision: canReadEntityGate checks the baseline session and RBAC but not owner or tenant, because the include and pivot loaders scope rows per node and a caller scoped to nothing gets zero rows.
+    decision: canReadEntityGate checks RBAC and (for non-owner-scoped entities) the baseline session, leaving owner and tenant checks out because the include and pivot loaders scope rows per node and a caller scoped to nothing gets zero rows (see crud.relations/anonymous-owner-scoped-include-is-200).
     rejected:
       - option: Fold owner and tenant into the gate.
         why: It turns an empty, scoped result into a 403 for callers legitimately scoped to nothing.

@@ -1886,7 +1886,6 @@
 43 framework/crud/crud_ops.go (*CrudHandler).checkBelongsToScope
 38 framework/crud/crud_ops.go (*CrudHandler).checkForeignKeyTuples
 61 framework/crud/crud_ops.go (*CrudHandler).doCreate
-25 framework/crud/crud_ops.go (*CrudHandler).doDelete
 67 framework/crud/crud_ops.go (*CrudHandler).doUpdate
 19 framework/crud/crud_ops.go (*CrudHandler).updateWrite
 17 framework/crud/crud_ops.go dropEmptyFormValues
@@ -1911,7 +1910,6 @@
 16 framework/crud/eager_filtered.go loadHasManyFiltered
 36 framework/crud/eager_filtered.go loadIncludeNode
 22 framework/crud/eager_filtered.go loadManyToManyFiltered
-17 framework/crud/eager_filtered.go renderFilterClause
 69 framework/crud/error_wire_keys_test.go TestCascadeErrorsUseEachTargetsWireKeys
 31 framework/crud/error_wire_keys_test.go TestWriteErrorsUseWireKeys
 22 framework/crud/event_hidden_owner_security_test.go TestCreateRoutesStampHookOwner
