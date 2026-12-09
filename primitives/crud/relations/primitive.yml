@@ -18,11 +18,13 @@ invariants:
       - test: framework/crud.TestEagerLoadScopesOwner
       - test: framework/crud.TestRelationsSweepManyToManyOwnerScopeIsQualified
   - id: included-child-scope-always-applies
-    rule: An included owner-scoped or multi-tenant child carries the context owner or tenant predicate, even when the caller filters on that column, and matches no row when the context has neither. A caller holding an explicit cross-scope grant for a scope gets no predicate for that scope.
+    rule: An included owner-scoped or multi-tenant child carries the context owner or tenant predicate, even when the caller filters on that column, and matches no row (via IS NULL AND 1 = 0, never binding empty string) when the context has neither. A caller holding an explicit cross-scope grant for a scope gets no predicate for that scope.
     enforced_by:
       - test: framework/crud.TestInclude_ScopedFilterCannotBypassOwnerScope
       - test: framework/crud.TestInclude_RelatedTableTenantScope
       - test: framework/crud.TestInclude_EmptyTenantFailsClosed
+      - test: framework/crud.TestEagerScopeFiltersFailClosedNeverBindEmptyString
+      - test: framework/crud.TestEagerLoadDoesNotMatchEmptyTenantOrOwnerRows
   - id: one-related-scope-builder
     rule: eagerScopeFilters is the only builder of a relation target's owner and tenant predicates, and the include path prepends its output to the caller's filters.
     enforced_by:

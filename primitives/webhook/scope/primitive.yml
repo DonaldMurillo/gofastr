@@ -79,7 +79,7 @@ decisions:
   - id: bridge-withholds-scoped-subscribers-without-a-view
     date: 2026-11-30
     status: accepted
-    decision: The bridge publishes to global subscribers only until a reader's view of the record exists; owner and tenant subscribers get no bridged event.
+    decision: Without WithBridgeProjector configured, the bridge publishes to global subscribers only and withholds bridged events from owner and tenant subscribers; when a projector is set, webhook.bridge/project-scoped-payloads-as-the-subscribers-reader projects each scoped payload as that subscriber's reader.
     rejected:
       - option: Send owner and tenant subscribers the stored record the bus carries.
         why: The stored record holds Mask fields and fields the record's reader may not see.

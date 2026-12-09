@@ -71,9 +71,9 @@ decisions:
       - option: A WebSocket library.
         why: The harness takes no third-party dependency, and the control plane needs text, close and ping frames only.
   - id: token-in-query-for-browsers
-    date: 2026-11-18
+    date: 2026-11-30
     status: accepted
-    decision: The upgrade takes the token from a ?token= query parameter, falling back to X-Harness-Token.
+    decision: The upgrade delegates token extraction to harness.control.gate (X-Harness-Token, then Authorization Bearer, then ?token= query parameter), keeping the ?token= fallback for browsers.
     rejected:
       - option: A header only.
         why: A browser's WebSocket constructor cannot set request headers.

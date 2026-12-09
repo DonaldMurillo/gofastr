@@ -35,7 +35,7 @@ invariants:
       - test: framework/crud.TestJSONDecodeErrorsArePhrasedOverHTTP
   - id: json-body-cap-is-one-constant
     rule: Every inbound JSON request body cap is bodylimit.MaxJSONBodyBytes - crud's exported MaxJSONBodyBytes re-exports it, and the admin ops post, semantic routes and the desktop bridge take their value from it, and auth's own copy equals it (battery/auth.TestBodyRefusalsMatchBodylimit).
-    judge: Does a new inbound JSON request-body cap take bodylimit.MaxJSONBodyBytes instead of declaring its own 1 MiB?
+    judge: Does this change declare a private 1 MiB inbound JSON request-body cap instead of taking bodylimit.MaxJSONBodyBytes?
 decisions:
   - id: refusals-live-under-internal
     date: 2026-11-19

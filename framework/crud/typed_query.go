@@ -511,7 +511,7 @@ func (q *TypedQuery[T]) DeleteAll(ctx context.Context) (int, error) {
 	req := syntheticRequest(ctx, "DELETE", "/")
 	if q.handler.Entity.Config.Scope.SoftDelete {
 		ub := query.Update(q.handler.Entity.GetTable()).
-			Set("deleted_at", time.Now().UTC())
+			Set("deleted_at", schema.FormatTimestamp(time.Now()))
 		if err := q.applyWheres(ctx, func(sql string, args ...any) { ub.Where(sql, args...) }); err != nil {
 			return 0, err
 		}

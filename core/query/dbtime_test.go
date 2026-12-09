@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,22 +90,36 @@ func TestIsPostgres(t *testing.T) {
 }
 
 func TestSafeTableName(t *testing.T) {
-	for _, ok := range []string{"jobs", "_gofastr_queue", "Events2", "a"} {
+	maxOK := strings.Repeat("a", MaxIdentBytes)
+	for _, ok := range []string{"jobs", "_gofastr_queue", "Events2", "a", maxOK} {
 		if !SafeTableName(ok) {
 			t.Errorf("SafeTableName(%q) = false", ok)
 		}
 	}
-	long := make([]byte, 65)
-	for i := range long {
-		long[i] = 'a'
-	}
-	for _, bad := range []string{"", "1tbl", "public.jobs", "jobs;", "jo bs", "select", "USERS", "Sessions", string(long)} {
+	tooLong := strings.Repeat("a", MaxIdentBytes+1)
+	for _, bad := range []string{"", "1tbl", "public.jobs", "jobs;", "jo bs", "select", "USERS", "Sessions", tooLong} {
 		if SafeTableName(bad) {
 			t.Errorf("SafeTableName(%q) = true", bad)
 		}
 	}
-	if !ReservedIdent("DROP") || ReservedIdent("dropped") {
-		t.Error("ReservedIdent must match whole words case-insensitively")
+	if !ReservedIdent("DROP") || ReservedIdent("dropped") || ReservedIdent("u\u017fers") {
+		t.Error("ReservedIdent must match whole words ASCII case-insensitively")
+	}
+}
+
+func TestSanitizeDirectionASCIIOnly(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"asc", "ASC"},
+		{" DESC ", "DESC"},
+		{"de\u017fc", ""},
+		{"a\u017fc", ""},
+		{"sideways", ""},
+	} {
+		if got := sanitizeDirection(tc.in); got != tc.want {
+			t.Errorf("sanitizeDirection(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 

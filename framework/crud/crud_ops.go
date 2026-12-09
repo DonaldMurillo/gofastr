@@ -745,44 +745,17 @@ func (ch *CrudHandler) doDelete(ctx context.Context, r *http.Request, id string)
 	if err := ch.stampRow(ctx, id); err != nil {
 		return err
 	}
-	var affected int64
-	kc, ka := ch.keyWhere(id)
+	var (
+		affected int64
+		err      error
+	)
 	if ch.Entity.Config.Scope.SoftDelete {
-		ub := query.Update(ch.Entity.GetTable()).
-			Set("deleted_at", time.Now().UTC()).
-			Where(kc, ka...)
-		ch.ApplyTenantScopeUpdate(ub, r)
-		ch.ApplyOwnerScopeUpdate(ub, r)
-		ub.Where("deleted_at IS NULL")
-		n, err := ch.execOwn(ctx, id, ub.Matching, func(returning []string) (string, []any) {
-			return ub.Returning(returning...).Build()
-		})
-		if err != nil {
-			return fmt.Errorf("soft delete: %w", err)
-		}
-		affected = n
+		affected, err = ch.execSoftDelete(ctx, r, id)
 	} else {
-		idKey, _ := ch.idVals(id)
-		objs, err := ch.objectsBefore(ctx, r, id, idKey, nil, false)
-		if err != nil {
-			return fmt.Errorf("delete: %w", err)
-		}
-		db := query.Delete(ch.Entity.GetTable()).
-			Where(kc, ka...)
-		ch.ApplyTenantScopeDelete(db, r)
-		ch.ApplyOwnerScopeDelete(db, r)
-		n, err := ch.execOwn(ctx, id, db.Matching, func(returning []string) (string, []any) {
-			return db.Returning(returning...).Build()
-		})
-		if err != nil {
-			return fmt.Errorf("delete: %w", err)
-		}
-		affected = n
-		if n > 0 {
-			if err := ch.releaseObjects(ctx, r, id, idKey, objs, true); err != nil {
-				return fmt.Errorf("delete: %w", err)
-			}
-		}
+		affected, err = ch.execHardDelete(ctx, r, id)
+	}
+	if err != nil {
+		return err
 	}
 	if affected == 0 {
 		return errNotFound
@@ -797,6 +770,48 @@ func (ch *CrudHandler) doDelete(ctx context.Context, r *http.Request, id string)
 		return fmt.Errorf("stage event: %w", err)
 	}
 	return nil
+}
+
+func (ch *CrudHandler) execSoftDelete(ctx context.Context, r *http.Request, id string) (int64, error) {
+	kc, ka := ch.keyWhere(id)
+	ub := query.Update(ch.Entity.GetTable()).
+		Set("deleted_at", schema.FormatTimestamp(time.Now())).
+		Where(kc, ka...)
+	ch.ApplyTenantScopeUpdate(ub, r)
+	ch.ApplyOwnerScopeUpdate(ub, r)
+	ub.Where("deleted_at IS NULL")
+	n, err := ch.execOwn(ctx, id, ub.Matching, func(returning []string) (string, []any) {
+		return ub.Returning(returning...).Build()
+	})
+	if err != nil {
+		return 0, fmt.Errorf("soft delete: %w", err)
+	}
+	return n, nil
+}
+
+func (ch *CrudHandler) execHardDelete(ctx context.Context, r *http.Request, id string) (int64, error) {
+	kc, ka := ch.keyWhere(id)
+	idKey, _ := ch.idVals(id)
+	objs, err := ch.objectsBefore(ctx, r, id, idKey, nil, false)
+	if err != nil {
+		return 0, fmt.Errorf("delete: %w", err)
+	}
+	db := query.Delete(ch.Entity.GetTable()).
+		Where(kc, ka...)
+	ch.ApplyTenantScopeDelete(db, r)
+	ch.ApplyOwnerScopeDelete(db, r)
+	n, err := ch.execOwn(ctx, id, db.Matching, func(returning []string) (string, []any) {
+		return db.Returning(returning...).Build()
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete: %w", err)
+	}
+	if n > 0 {
+		if err := ch.releaseObjects(ctx, r, id, idKey, objs, true); err != nil {
+			return 0, fmt.Errorf("delete: %w", err)
+		}
+	}
+	return n, nil
 }
 
 // selectPreImage reads row id for the audit pre-image; callers ignore a

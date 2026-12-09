@@ -11,10 +11,11 @@ invariants:
       - test: framework/softdelete.TestWithSoftDeleteOnAnEntityWithoutScope
       - test: framework/softdelete.TestTrashedFlagAndFilter
   - id: helpers-touch-one-row
-    rule: SoftDelete stamps deleted_at, Restore clears it and ForceDelete removes the row, each for the one row whose id matches and no other.
+    rule: SoftDelete stamps deleted_at in canonical schema.TimestampLayout, Restore clears it and ForceDelete removes the row, each for the one row whose id matches and no other.
     enforced_by:
       - test: framework/softdelete.TestHelpersWriteOnlyTheNamedRow
       - test: framework/softdelete.TestMixedCaseSoftDeleteRestore
+      - test: framework/crud.TestSoftDeleteStoresCanonicalTimestampLayout
   - id: helpers-refuse-unsafe-tables
     rule: The helpers refuse a table name that is not a safe identifier, and quote the safe ones so a mixed-case table resolves.
     enforced_by:
@@ -39,10 +40,10 @@ decisions:
   - id: deleted-at-bound-not-now
     date: 2026-11-17
     status: accepted
-    decision: SoftDelete binds the current UTC time as a parameter.
+    decision: SoftDelete and CRUD soft-delete paths bind the current UTC time formatted in schema.TimestampLayout as a parameter.
     rejected:
-      - option: SET deleted_at = NOW().
-        why: SQLite has no NOW().
+      - option: SET deleted_at = NOW() or bind driver-formatted time.Time.
+        why: SQLite has no NOW(), and driver-formatted time.Time breaks canonical TimestampLayout comparisons on SQLite entity tables.
     upholds: [helpers-touch-one-row]
   - id: one-update-body
     date: 2026-11-17

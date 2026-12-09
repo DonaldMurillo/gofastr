@@ -206,10 +206,10 @@ decisions:
   - id: wrap-custom-clients
     date: 2026-11-20
     status: accepted
-    decision: A caller-supplied HTTPClient keeps its routing and gets the SSRF guard added through netguard.GuardRoundTripper.
+    decision: A caller-supplied HTTPClient keeps its routing and gets the SSRF guard added through netguard.GuardRoundTripper (dial-time Control on stock transports, pre-dial ResolveGuard on custom dialers or proxies per netguard.transport/wrap-custom-dialers).
     rejected:
       - option: Use a caller-supplied client as-is.
-        why: A proxy, tracing or timeout customization would silently reopen loopback, RFC 1918 and metadata targets through DNS rebinding.
+        why: A tracing, proxy, or timeout customization would otherwise skip outbound SSRF checks completely; callers needing full dial-time DNS-rebinding protection must keep stock dialer and proxy settings so netguard installs its Control guard.
     upholds: [every-client-is-ssrf-guarded]
   - id: newline-joined-signature
     date: 2026-11-20
