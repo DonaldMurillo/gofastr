@@ -91,6 +91,7 @@ If you are new to GoFastr, start with the [Overview](overview.md), then jump to 
 - [WebMCP bridge (experimental)](webmcp.md): exposing server tools to in-browser agents.
 - [Generative UI](generative-ui.md): composing the design system instead of emitting raw markup.
 - [Kiln](kiln.md) and [ACP](acp.md): experimental agent-driven build mode and Agent Client Protocol server.
+- [Agent harness architecture (experimental)](harness-architecture.md) and [Harness E2E testing](harness-e2e-testing.md): design contract and end-to-end testing for `framework/experimental/harness`.
 
 ## Tooling, hosts & testing
 
@@ -102,4 +103,4 @@ If you are new to GoFastr, start with the [Overview](overview.md), then jump to 
 - [Desktop host (experimental)](desktop.md), [OS service host (experimental)](service.md), and [On-disk telemetry (experimental)](telemetry.md).
 - [Core packages](core-packages.md): standalone `core/` utilities without dedicated guides.
 - [Compute workers](compute.md), [Dev livereload](dev-livereload.md), [Runtime minification](runtime-minification.md), [Unmounting packages](unmount.md), and [Auditing deps](audit-deps.md).
-- [Benchmarks](benchmarks.md), [Performance results](perf-results.md), and the [Roadmap](../../../ROADMAP.md).
+- [Benchmarks](benchmarks.md), [Performance results](perf-results.md), release notes ([v0.87](release-0-87.md), [v0.86](release-0-86.md)), and the [Roadmap](../../../ROADMAP.md).

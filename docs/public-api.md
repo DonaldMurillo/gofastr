@@ -36,13 +36,14 @@ wins). The seed:
 
 - **Provisional**: `framework/` (except `framework/experimental/`), `core/`,
   `core-ui/`, `battery/` (except `battery/desktop`, `battery/service` and
-  `battery/telemetry`), `sqlite/`, `cmd/`.
+  `battery/telemetry`), `sqlite/`, `cmd/` (the CLI entrypoints; internal
+  subcommand packages live under `cmd/*/internal/` and are `Internal`).
 - **Experimental**: `framework/experimental/*`, `kiln/`, `codegen/`,
   `battery/desktop`, `battery/service`, `battery/telemetry`.
-- **Internal**: anything under an `internal/` directory, the `stability`
-  gate package, and `assets/` (the project's own brand files).
-- **Excluded**: `examples/`, `benchmarks/`, `evals/`, `dist/`,
-  `internal/testapps/`.
+- **Internal**: anything under an `internal/` directory (including
+  `internal/testapps/`), the `stability` gate package, and `assets/`
+  (the project's own brand files).
+- **Excluded**: `examples/`, `benchmarks/`, `evals/`, `dist/`.
 
 ## Changing a classification
 

@@ -235,7 +235,7 @@ func main() {
 | `core/` | Stdlib-first primitives: router, typed handlers, HTML render, SQL query builder, schema, migrate, OpenAPI, MCP. Usable standalone. |
 | `core-ui/` | Server-driven UI kernel: HTML primitives, islands, widgets, signals, browser-local IndexedDB, and the vanilla JS runtime. |
 | `framework/` | Opinionated full-stack layer (`App`, UI host, component kit, CRUD/hooks/migrations, access control, contracts). |
-| `battery/` | Opt-in infrastructure: auth, admin, cache, email, log, mdns, notify, print, queue, rtc, search, semantic, storage, webhook, plus experimental desktop/service/telemetry hosts. |
+| `battery/` | Opt-in infrastructure: auth, admin, cache, email, log, mdns, notify, print, queue, relay, rtc, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/service/telemetry hosts. |
 | `cmd/gofastr` | CLI for scaffolding (`init`, `generate`), dev server (`dev`), verification (`verify`), migrations, SDK/CLI generation, releases, extensible CLI plugins (`plugin`), and offline docs (`docs`). |
 | `examples/` | Reference apps: [`meridian`](examples/meridian) (flagship SaaS app) and [`site`](examples/site) (docs site and component gallery). |
 
@@ -270,7 +270,7 @@ go test ./...              # SQLite suite (fast)
 go run ./examples/meridian # run the flagship SaaS app locally
 ```
 
-Postgres tests (`make test-pg`), race detection (`make test-race`), git hooks, and architecture guidelines live in [docs/contributing.md](docs/contributing.md).
+Postgres tests (`make test-pg`), race detection (`make test-race`), and git hooks live in [CONTRIBUTING.md](CONTRIBUTING.md); contributor process rules, analyzers, and architecture conventions live in [docs/contributing.md](docs/contributing.md).
 
 ## License
 

@@ -17,7 +17,7 @@ because each release lands the demo + the code together.
 | Full-page composition choice          | `gofastr docs ui-composition-recipes`                           |
 | Widget presets (Modal, Drawer, …)    | `go doc github.com/DonaldMurillo/gofastr/core-ui/widget/preset`  |
 | Runtime data-cui-\* attributes       | [runtime-contract](runtime-contract.md)                          |
-| What's coming / deferred             | [`ROADMAP.md` §2](../../../ROADMAP.md)                                  |
+| What's coming / roadmap              | [`ROADMAP.md`](../../../ROADMAP.md)                              |
 
 The website's components index page lists every component with a
 one-line description ([`examples/site/components.go`](../../../examples/site/components.go)
@@ -877,4 +877,4 @@ and filled rating shapes are separate component drawing code.
 - [`docs/ui-getting-started.md`](ui-getting-started.md): first-time setup for the UI layer.
 - [runtime-contract](runtime-contract.md): the SSR/hydration/island/SSE model + `data-cui-*` attribute reference (embedded extract of `core-ui/ARCHITECTURE.md`).
 - [`framework/ARCHITECTURE.md`](../../../framework/ARCHITECTURE.md): package layout + extraction rules.
-- [`ROADMAP.md` §2](../../../ROADMAP.md): deferred UI components.
+- [`ROADMAP.md`](../../../ROADMAP.md): forward-looking framework roadmap.

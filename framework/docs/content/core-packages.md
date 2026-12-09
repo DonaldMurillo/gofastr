@@ -22,6 +22,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct via `app.Router()`. Start at `core/router/router.go` (`Router`).
 - **Key contracts:** `Param` strips control chars, decoded `/`, and `..` traversal, and panics if the matched pattern declares no wildcard of that name (`handler.Bind` leaves undeclared `path` tags zero so one input struct can serve both `POST /users` and `PUT /users/{id}`). Pre-chain hooks (`SetRouteGate`, `SetServeHook`, `PreRoute`) recover panics themselves since `Recovery` middleware hasn't run yet.
 
+### `core/middleware`
+- **What:** Standard HTTP middleware primitives (`Pipeline`, `CORSConfig`, `CSRFConfig`, `SecurityHeadersConfig`, `RateLimitConfig`, `IdempotencyConfig`, `Metrics`, `MetricsHandler`, `RouteTimeout`, `GetRequestID`, `SpanFromRequest`).
+- **Use:** `framework.NewApp` wires recovery, request IDs, and security headers by default; `CORSConfig`, `CSRFConfig`, `RateLimitConfig`, and `IdempotencyConfig` are opt-in controls configured on the app or custom routers. See [security.md](security.md), [rate-limit.md](rate-limit.md), [idempotency.md](idempotency.md), and [observability.md](observability.md). Start at `core/middleware/middleware.go` (`Pipeline`).
+
 ### `core/mediatype`
 - **What:** Case-insensitive media-type checks for HTTP headers.
 - **Use:** Direct when checking an `Accept` or `Content-Type` header. `Fold` lowercases the value without validating it or removing parameters.
@@ -55,6 +59,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ### `core/openapi`
 - **What:** OpenAPI 3.1 builder (`Spec`, `Build`, `SetDescription`, `Nullable`) plus `Handler` (auth-gated, supports per-request `RequestView` filtering), `PublicHandler`, and script-free HTML `DocsHandler` / `DocsHandlerWith`.
 - **Use:** Mostly indirect (generated from entities/routes via `App.OpenAPISpec`). Start at `core/openapi/spec.go` (`Spec`).
+
+### `core/query`
+- **What:** Parameterized SQL builders (`Select`/`QueryBuilder`, `Insert`/`InsertBuilder`, `Update`/`UpdateBuilder`, `Delete`/`DeleteBuilder`, `Count`/`CountBuilder`), transaction helper (`Transaction`), dialect detection (`IsPostgres`, `ProbePostgres`), and identifier validation/quoting (`SafeIdent`, `SafeQuote`, `QuoteIdent`, `SafeColumns`, `SafeTableName`).
+- **Use:** Direct for custom SQL queries and repositories; `framework/crud` and `framework/migrate` build on it. Start at `core/query/query.go` (`QueryBuilder`).
 
 ### `core/schema`
 - **What:** Entity field definitions, value validation (including precise `json.Number`), and JSON Schema / OpenAPI property generation (`WireName`, character bounds, patterns, enums).
@@ -95,8 +103,28 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Mostly indirect; call `Storable` before raw SQL binds and `ScrubTerminal` before printing untrusted output. Start at `core/textsafe/textsafe.go`.
 
 ### `core/webbotauth`
-- **What:** Experimental RFC 9421 + Ed25519 inbound Web Bot Auth verification and SSRF-guarded key-directory fetching.
+- **What:** RFC 9421 + Ed25519 inbound Web Bot Auth verification and SSRF-guarded key-directory fetching (`Provisional` under `core/`, with inbound verification marked experimental in [web-bot-auth.md](web-bot-auth.md)).
 - **Use:** Indirect via `framework.WithWebBotAuth` / `framework.VerifiedAgent` (see [web-bot-auth.md](web-bot-auth.md)). Start at `core/webbotauth/webbotauth.go` (`Verifier`).
+
+### `core/backoff`
+- **What:** Shared retry-delay policies (`Exponential`, `At`, `Jitter`) used by the outbox, queue, webhook, and log batteries.
+- **Use:** Indirect or direct when building custom retry loops. Start at `core/backoff/backoff.go` (`Exponential`).
+
+### `core/tracing`
+- **What:** OpenTelemetry client spans for SQL (`OpenDB`, `WrapConnector`), outbound HTTP (`Transport`, `PropagateTraceContext`), and background jobs (`Job`), recording on the global `TracerProvider`.
+- **Use:** Direct when instrumenting custom DB connections, HTTP clients, or background workers. See [observability.md](observability.md). Start at `core/tracing/tracing.go`.
+
+### `core/moduleproto`
+- **What:** Newline-delimited JSON-RPC 2.0 wire protocol (`Codec`, `Peer`, `Frame`, `Negotiate`, `WaitForReady`) between the GoFastr host and out-of-process third-party modules.
+- **Use:** Direct when writing a Go process module; see [process-modules.md](process-modules.md). Start at `core/moduleproto/doc.go`.
+
+### `core/unmounted`
+- **What:** Runtime registry (`Register`, `List`, `Copy`) recording which GoFastr packages are compiled into the binary as unmounted local copies (`App.Unmounted` reads this runtime registry; `gofastr audit deps` separately reads `gofastr.settings.yml`, which can list unmounted copies not compiled into the binary).
+- **Use:** Indirect via `gofastr unmount`; see [unmount.md](unmount.md). Start at `core/unmounted/unmounted.go`.
+
+### `core/yaml`
+- **What:** Dependency-free YAML parser (`Parse`, `Node`, `ExpectMap`, `BoolValue`, `FormatKey`) used by `gofastr` for `gofastr.yml`, `gofastr.settings.yml`, and upgrade manifests.
+- **Use:** Indirect or direct when parsing GoFastr-subset YAML without external dependencies. Start at `core/yaml/yaml.go` (`Parse`).
 
 ### `core/fuzzy`
 - **What:** Dependency-free `Levenshtein` edit distance for "did you mean …" suggestions.

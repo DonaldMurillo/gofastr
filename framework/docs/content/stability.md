@@ -2,8 +2,9 @@
 
 GoFastr is pre-v1. Public APIs change between minor releases, and each
 change arrives with the tools to move an app across it. This policy
-applies to exported APIs under `framework/`, `core/`, `core-ui/`, and
-`battery/`, plus app spec keys and documented runtime attributes.
+applies to Provisional exported APIs under `framework/`, `core/`, `core-ui/`,
+`battery/`, `sqlite/`, and `cmd/`, plus app spec keys and documented
+runtime attributes.
 
 ## Before v1.0.0
 
@@ -16,9 +17,11 @@ applies to exported APIs under `framework/`, `core/`, `core-ui/`, and
   naming the old and new spelling, and a note in the `gofastr upgrade`
   registry that finds the affected code in an app and says what to
   write instead. Run `gofastr upgrade` before bumping the version.
-- Packages under a path containing `/experimental/` are exempt. Their
-  docs must identify them as experimental and consumers should pin a
-  version.
+- Packages classified as Experimental — `framework/experimental/`, `kiln/`,
+  `codegen/`, `battery/desktop`, `battery/service`, and `battery/telemetry`
+  (see `stability/stability.go`; paths under `internal/` always classify as
+  `Internal`) — are exempt. Their docs must identify them as experimental
+  and consumers should pin a version.
 
 Security fixes follow the same rule. When the fix changes behavior an
 app relies on, the release notes name the risk, the affected versions,
