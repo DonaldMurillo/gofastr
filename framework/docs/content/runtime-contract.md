@@ -109,7 +109,8 @@ sheet overrides. The fix shapes are a hook the lower layer declares
 (`data-hui-field-error`, `data-hui-copy-state`), a template the kit
 registers for the lower layer to clone (`registry.RegisterTemplate`,
 `preset.ToastTemplate`), or a module the kit ships itself
-(`framework/ui/searchinput.js`, `filedropzone.js`, `lightbox.js`).
+(`framework/ui/searchinput.js`, `filedropzone.js`, `lightbox.js`, and
+`lightbox-zoom.js`).
 
 The `data-fui-*` keys that remain are the framework's own modules'
 and hosts': `data-fui-lightbox*` and `data-fui-zoomed` (the kit's

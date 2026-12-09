@@ -23,13 +23,8 @@
 //   4. After every open, preload the previous + next image in the
 //      sequence so Arrow-key nav feels instant.
 //
-//   5. Resize the image around the zoom point. The viewport owns
-//      panning through its native scroll offsets.
-//
-// The widget surface it depends on (openWidget, the signal store, the
-// triggers' data-cui-deeplink) is declared on the registration as
-// Requires("widgets"). Loaded on demand when a [data-fui-lightbox]
-// marker is in the DOM; its prev/next clicks and arrow keys are
+// The registration loads the widgets runtime and the zoom module first.
+// A [data-fui-lightbox] marker loads navigation. Its clicks and keys are
 // retained through its own cold-cache fetch by the interaction bridge,
 // from the interactions the registration declares.
 (function () {
@@ -46,6 +41,7 @@
   // would install every listener of the first pass a second time.
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
+  const zoom = NS.lightboxZoom;
 
   // Per-instance open state, keyed by the lightbox's modal element
   // ([data-cui-widget]). The previous single module-scoped `state` plus
@@ -163,7 +159,7 @@
     // The modal stays open and its <img> only takes a new src, so the
     // close-time reset never runs: put the zoom and pan back here, or
     // the next picture opens magnified where the last one was left.
-    resetZoom(state.modal);
+    zoom.reset(state.modal);
     // Instead of synthesizing a click on the sibling anchor (which can
     // bubble into the default <a target="_blank"> navigation path on
     // some browsers and is generally indirect), call the runtime's
@@ -228,7 +224,7 @@
             setTimeout(function () { recordOpen(modal); }, 0);
           } else {
             states.delete(modal);
-            resetZoom(modal);
+            zoom.reset(modal);
           }
           break;
         }
@@ -252,7 +248,7 @@
       const m = modalOf(v);
       if (m) watch(m);
     });
-    within(scope, '[data-fui-lightbox-viewport]').forEach(watchZoom);
+    within(scope, '[data-fui-lightbox-viewport]').forEach(zoom.watch);
   }
 
   // Prev/Next button clicks, scoped to the lightbox the clicked button
@@ -308,13 +304,8 @@
     if (!m) return;
 
     const viewport = ev.target.closest?.('[data-fui-lightbox-viewport]');
-    const zoom = viewport && m.contains(viewport) && zoomStates.get(viewport);
-    if (zoom && ev.key === 'Enter') {
-      ev.preventDefault();
-      if (!ev.repeat) toggleZoom(zoom, viewport.clientWidth / 2, viewport.clientHeight / 2);
-      return;
-    }
-    if (!arrow || (zoom && zoom.scale > 1)) return;
+    if (viewport && m.contains(viewport) && zoom.handleKey(viewport, ev)) return;
+    if (!arrow) return;
     if (!states.get(m)) recordOpen(m);
     const st = states.get(m);
     if (!st || !isOpen(st.modal)) return;
@@ -323,191 +314,6 @@
     // is on the right: ArrowRight goes back and ArrowLeft goes on.
     const rtl = getComputedStyle(m).direction === 'rtl';
     step(m, (ev.key === 'ArrowLeft') !== rtl ? -1 : 1);
-  });
-
-  const zoomStates = new WeakMap();
-  const maxScale = 4;
-  const tapDelay = 280;
-  const tapDistance = 12;
-
-  function clearZoom(state) {
-    const { viewport, image } = state;
-    state.scale = 1;
-    viewport.scrollLeft = 0;
-    viewport.scrollTop = 0;
-    viewport.style.removeProperty('inline-size');
-    viewport.style.removeProperty('block-size');
-    image.style.removeProperty('inline-size');
-    image.style.removeProperty('block-size');
-    image.removeAttribute('data-fui-zoomed');
-  }
-
-  function zoomTo(state, scale, anchorX, anchorY, x, y) {
-    const { viewport, image } = state;
-    if (scale === 1) {
-      clearZoom(state);
-      return;
-    }
-    if (state.scale === 1) {
-      const bounds = image.getBoundingClientRect();
-      if (!bounds.width || !bounds.height) return;
-      state.width = bounds.width;
-      state.height = bounds.height;
-      viewport.style.inlineSize = viewport.clientWidth + 'px';
-      viewport.style.blockSize = viewport.clientHeight + 'px';
-    }
-    state.scale = scale;
-    image.setAttribute('data-fui-zoomed', '');
-    image.style.inlineSize = state.width * scale + 'px';
-    image.style.blockSize = state.height * scale + 'px';
-    viewport.scrollLeft = anchorX * scale - x;
-    viewport.scrollTop = anchorY * scale - y;
-  }
-
-  function toggleZoom(state, x, y) {
-    if (state.scale > 1) clearZoom(state);
-    else zoomTo(state, 2, x, y, x, y);
-    announceZoom(state);
-  }
-
-  function announceZoom(state) {
-    if (!state.status) return;
-    const options = { style: 'percent' };
-    let format;
-    try { format = new Intl.NumberFormat(state.viewport.closest('[lang]')?.lang || undefined, options); }
-    catch (_) { format = new Intl.NumberFormat(undefined, options); }
-    const value = format.format(state.scale);
-    if (state.status.textContent !== value) state.status.textContent = value;
-  }
-
-  function pointInViewport(viewport, clientX, clientY) {
-    const bounds = viewport.getBoundingClientRect();
-    return { x: clientX - bounds.left - viewport.clientLeft, y: clientY - bounds.top - viewport.clientTop };
-  }
-
-  function pinchGeometry(event, viewport) {
-    if (event.touches.length !== 2) return null;
-    const first = event.touches[0];
-    const second = event.touches[1];
-    if (!viewport.contains(first.target) || !viewport.contains(second.target)) return null;
-    return {
-      ...pointInViewport(viewport, (first.clientX + second.clientX) / 2, (first.clientY + second.clientY) / 2),
-      distance: Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY),
-    };
-  }
-
-  function watchZoom(viewport) {
-    if (zoomStates.has(viewport)) return;
-    const image = viewport.querySelector('[data-fui-lightbox-image]');
-    if (!image) return;
-    const status = viewport.querySelector('[data-fui-lightbox-zoom-status]');
-    const state = { viewport, image, status, scale: 1, width: 0, height: 0, pinch: null, tap: null, lastTap: null, drag: null };
-    zoomStates.set(viewport, state);
-    announceZoom(state);
-    watchMousePan(state);
-
-    // Only a pinch consumes a move. A one-finger drag remains native scrolling.
-    viewport.addEventListener('touchstart', function (event) {
-      const pinch = pinchGeometry(event, viewport);
-      if (pinch && pinch.distance > 0 && event.cancelable) {
-        event.preventDefault();
-        state.pinch = {
-          distance: pinch.distance, scale: state.scale,
-          x: (viewport.scrollLeft + pinch.x) / state.scale,
-          y: (viewport.scrollTop + pinch.y) / state.scale,
-        };
-        state.tap = state.lastTap = null;
-        return;
-      }
-      state.pinch = null;
-      state.tap = event.touches.length === 1 ? event.touches[0] : null;
-    }, { passive: false });
-
-    viewport.addEventListener('touchmove', function (event) {
-      if (!state.pinch || !event.cancelable) return;
-      const pinch = pinchGeometry(event, viewport);
-      if (!pinch) return;
-      event.preventDefault();
-      const start = state.pinch;
-      const scale = Math.max(1, Math.min(maxScale, start.scale * pinch.distance / start.distance));
-      zoomTo(state, scale, start.x, start.y, pinch.x, pinch.y);
-    }, { passive: false });
-
-    viewport.addEventListener('touchend', function (event) {
-      if (state.pinch) announceZoom(state);
-      state.pinch = null;
-      const start = state.tap;
-      state.tap = null;
-      if (!start || event.touches.length !== 0) return;
-      const end = event.changedTouches[0];
-      if (Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) >= tapDistance) {
-        state.lastTap = null;
-        return;
-      }
-      const now = performance.now();
-      const last = state.lastTap;
-      if (last && now - last.time < tapDelay && Math.hypot(end.clientX - last.x, end.clientY - last.y) < tapDistance) {
-        if (event.cancelable) event.preventDefault();
-        const { x, y } = pointInViewport(viewport, end.clientX, end.clientY);
-        toggleZoom(state, x, y);
-        state.lastTap = null;
-      } else {
-        state.lastTap = { x: end.clientX, y: end.clientY, time: now };
-      }
-    }, { passive: false });
-
-    viewport.addEventListener('touchcancel', function () {
-      if (state.pinch) announceZoom(state);
-      state.pinch = state.tap = state.lastTap = null;
-    });
-
-    viewport.addEventListener('dblclick', function (event) {
-      if (event.sourceCapabilities?.firesTouchEvents) return;
-      const { x, y } = pointInViewport(viewport, event.clientX, event.clientY);
-      toggleZoom(state, x, y);
-    });
-  }
-
-  function watchMousePan(state) {
-    const { viewport, image } = state;
-    image.addEventListener('pointerdown', function (event) {
-      if (state.scale <= 1 || event.pointerType !== 'mouse' || event.button !== 0) return;
-      image.setPointerCapture(event.pointerId);
-      state.drag = {
-        id: event.pointerId, x: event.clientX, y: event.clientY,
-        left: viewport.scrollLeft, top: viewport.scrollTop,
-      };
-    });
-    image.addEventListener('pointermove', function (event) {
-      const drag = state.drag;
-      if (!drag || drag.id !== event.pointerId) return;
-      viewport.scrollLeft = drag.left + drag.x - event.clientX;
-      viewport.scrollTop = drag.top + drag.y - event.clientY;
-    });
-    image.addEventListener('lostpointercapture', function (event) {
-      if (state.drag?.id === event.pointerId) state.drag = null;
-    });
-  }
-
-  function resetZoomState(state) {
-    clearZoom(state);
-    if (state.drag && state.image.hasPointerCapture(state.drag.id)) state.image.releasePointerCapture(state.drag.id);
-    state.pinch = state.tap = state.lastTap = state.drag = null;
-    announceZoom(state);
-  }
-
-  function resetZoom(modal) {
-    modal.querySelectorAll('[data-fui-lightbox-viewport]').forEach(function (viewport) {
-      const state = zoomStates.get(viewport);
-      if (state) resetZoomState(state);
-    });
-  }
-
-  window.addEventListener('resize', function () {
-    document.querySelectorAll('[data-fui-lightbox-viewport]').forEach(function (viewport) {
-      const state = zoomStates.get(viewport);
-      if (state?.scale > 1) resetZoomState(state);
-    });
   });
 
   NS.lightbox = { rescan: scan };

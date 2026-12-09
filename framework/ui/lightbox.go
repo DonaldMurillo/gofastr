@@ -17,9 +17,14 @@ import (
 //go:embed lightbox.js
 var lightboxJS string
 
+//go:embed lightbox-zoom.js
+var lightboxZoomJS string
+
+var _ = registry.RegisterBehavior("lightbox-zoom", lightboxZoomJS, registry.OnRequest())
+
 var _ = registry.RegisterBehavior("lightbox", lightboxJS,
 	registry.Markers("[data-fui-lightbox]"),
-	registry.Requires("widgets"),
+	registry.Requires("widgets", "lightbox-zoom"),
 	registry.Interactions(
 		registry.Interaction{
 			Event:    "click",
