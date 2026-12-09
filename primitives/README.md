@@ -16,23 +16,29 @@ reviewer instead (`judge`).
 ## Read it one level at a time
 
 ```
-go run ./cmd/primitives                 # the top-level primitives, one line each
-go run ./cmd/primitives for <path>...   # what governs these files
-go run ./cmd/primitives show <id>       # one primitive's details and its children
-go run ./cmd/primitives prove           # break the guards your change touched against their named tests
+go run ./cmd/primitives                  # the top-level north stars (or `list --all` for top-level primitives)
+go run ./cmd/primitives about <work>...  # how we work and what is already built for a type of work
+go run ./cmd/primitives for <path>...    # what governs these files
+go run ./cmd/primitives show <id>        # one north star or primitive's details and its children
+go run ./cmd/primitives prove            # break the guards your change touched against their named tests
 ```
+
+Run `primitives about <type of work>` before starting a task when you do not yet
+know which packages exist: it prints the governing north stars' decisions,
+existing primitives already built for that work, and matching decisions.
 
 Run `primitives for` on the files you are about to change. It prints the owner
 chain, outermost first, with its `on_change` notes, import bans, invariants and
-decision summaries. It also shows recorded twins for those files and rules
-other primitives apply to them.
+decision summaries. It also shows recorded twins for those files, rules
+other primitives apply to them, and the governing north stars.
 
-`primitives show` prints one primitive's summary, code and docs paths,
+`primitives show` prints one north star or primitive's summary, code and docs paths,
 `on_change` notes, import bans, invariants with their `applies` patterns,
 each twin's job with whether it is left to merge or kept apart and its
 parity tests, and decisions with their rejected options and revisit
-conditions. It lists the primitive's direct children.
-Read the primitive's `primitive.yml` for the complete entry.
+conditions. It lists the primitive's direct children (or a north star's `when`
+phrases and `covers` primitives).
+Read the primitive's `primitive.yml` or `primitives/northstars/<id>.yml` for the complete entry.
 
 `AGENTS.md` still names the architecture documents to read before adding
 or moving code they cover.
@@ -43,6 +49,12 @@ A primitive is a directory holding `primitive.yml`. Nesting is depth: the
 directory `primitives/crud/include/` is the primitive `crud.include`, a part of
 `crud`. A primitive follows the job, not the package: it may own files in
 several packages, and one package may be split across several primitives.
+
+Top-level north stars live in `primitives/northstars/<id>.yml`. Each north star
+declares `northstar`, `summary`, `when` (types of work it governs), `covers`
+(primitive ids already built for that work), optional `invariants`, and
+`decisions`. Every primitive in the repository is covered by at least one north
+star (`TestEveryPrimitiveHasANorthStar`).
 
 ## primitive.yml
 
@@ -197,6 +209,12 @@ site needs no change.
 - An invariant with neither `enforced_by` nor `judge`.
 - A decision that upholds an invariant that does not exist, or a
   superseded decision that names no successor.
+- A north star under `primitives/northstars/` whose file stem is not
+  kebab-case, whose `northstar` does not match its file name, whose id
+  collides with a primitive, that misses `when`, `covers` or `decisions`,
+  that names an unknown or duplicate primitive under `covers`, whose
+  accepted decision omits `date` or `rejected`, or whose superseded
+  decision carries `upholds` or `revisit_if`.
 
 ## Generated code
 

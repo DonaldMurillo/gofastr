@@ -25,8 +25,10 @@ const (
 
 type Registry struct {
 	Root       string
+	NorthStars []*NorthStar
 	Primitives []*Primitive
 	byID       map[string]*Primitive
+	nsByID     map[string]*NorthStar
 	unparsed   map[string]bool
 	dir        *os.Root
 	fsys       fs.FS
@@ -152,51 +154,77 @@ var idPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 var yamlErrorLine = regexp.MustCompile(`^yaml:(\d+):`)
 
-// Load reads every primitive under root/primitives. Content problems come
-// back as findings; only a tree that cannot be read is an error.
+// Load reads every primitive under root/primitives and every north star under
+// root/primitives/northstars. Content problems come back as findings; only a
+// tree that cannot be read is an error.
 func Load(root string) (*Registry, []Finding, error) {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, nil, err
 	}
-	c := &Registry{Root: root, byID: map[string]*Primitive{}, unparsed: map[string]bool{}, dir: dir, fsys: dir.FS()}
+	c := &Registry{
+		Root:     root,
+		byID:     map[string]*Primitive{},
+		nsByID:   map[string]*NorthStar{},
+		unparsed: map[string]bool{},
+		dir:      dir,
+		fsys:     dir.FS(),
+	}
 	var findings []Finding
-	err = fs.WalkDir(c.fsys, Dir, func(rel string, d fs.DirEntry, err error) error {
+	if err := c.loadPrimitives(&findings); err != nil {
+		return nil, nil, errors.Join(err, dir.Close())
+	}
+	if err := c.loadNorthStars(&findings); err != nil {
+		return nil, nil, errors.Join(err, dir.Close())
+	}
+	return c, findings, nil
+}
+
+func (c *Registry) loadPrimitives(findings *[]Finding) error {
+	err := fs.WalkDir(c.fsys, Dir, func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() || d.Name() != PrimitiveFile {
 			return nil
 		}
-		src, err := fs.ReadFile(c.fsys, rel)
-		if err != nil {
-			return err
-		}
-		segments := strings.Split(strings.Trim(strings.TrimPrefix(path.Dir(rel), Dir), "/"), "/")
-		id := strings.Join(segments, ".")
-		for _, seg := range segments {
-			if seg != "" && !idPattern.MatchString(seg) {
-				findings = append(findings, Finding{File: rel, Line: 1, Msg: fmt.Sprintf("directory %q is not a kebab-case primitive name", seg)})
-			}
-		}
-		if other := c.byID[id]; other != nil {
-			findings = append(findings, Finding{File: rel, Line: 1, Msg: fmt.Sprintf("primitive %q is also declared by %s", id, other.File)})
-			return nil
-		}
-		prim := parsePrimitive(rel, id, src, &findings)
-		if prim == nil {
-			c.unparsed[id] = true
-			return nil
-		}
-		c.Primitives = append(c.Primitives, prim)
-		c.byID[prim.ID] = prim
-		return nil
+		return c.loadPrimitiveFile(rel, findings)
 	})
 	if err != nil {
-		return nil, nil, errors.Join(err, dir.Close())
+		return err
 	}
 	slices.SortFunc(c.Primitives, func(a, b *Primitive) int { return strings.Compare(a.ID, b.ID) })
-	return c, findings, nil
+	return nil
+}
+
+func (c *Registry) loadPrimitiveFile(rel string, findings *[]Finding) error {
+	src, err := fs.ReadFile(c.fsys, rel)
+	if err != nil {
+		return err
+	}
+	id := primitiveIDFromPath(rel, findings)
+	if other := c.byID[id]; other != nil {
+		*findings = append(*findings, Finding{File: rel, Line: 1, Msg: fmt.Sprintf("primitive %q is also declared by %s", id, other.File)})
+		return nil
+	}
+	prim := parsePrimitive(rel, id, src, findings)
+	if prim == nil {
+		c.unparsed[id] = true
+		return nil
+	}
+	c.Primitives = append(c.Primitives, prim)
+	c.byID[prim.ID] = prim
+	return nil
+}
+
+func primitiveIDFromPath(rel string, findings *[]Finding) string {
+	segments := strings.Split(strings.Trim(strings.TrimPrefix(path.Dir(rel), Dir), "/"), "/")
+	for _, seg := range segments {
+		if seg != "" && !idPattern.MatchString(seg) {
+			*findings = append(*findings, Finding{File: rel, Line: 1, Msg: fmt.Sprintf("directory %q is not a kebab-case primitive name", seg)})
+		}
+	}
+	return strings.Join(segments, ".")
 }
 
 func (c *Registry) Primitive(id string) *Primitive { return c.byID[id] }
@@ -336,15 +364,19 @@ func (d decoder) id(n *coreyaml.Node, what string) string {
 	return id
 }
 
+func (d decoder) yamlErr(err error) {
+	line := 1
+	if m := yamlErrorLine.FindStringSubmatch(err.Error()); m != nil {
+		line, _ = strconv.Atoi(m[1])
+	}
+	d.errf(line, "%v", err)
+}
+
 func parsePrimitive(file, id string, src []byte, findings *[]Finding) *Primitive {
 	d := decoder{file: file, lines: strings.Split(string(src), "\n"), findings: findings}
 	root, err := coreyaml.Parse(string(src))
 	if err != nil {
-		line := 1
-		if m := yamlErrorLine.FindStringSubmatch(err.Error()); m != nil {
-			line, _ = strconv.Atoi(m[1])
-		}
-		d.errf(line, "%v", err)
+		d.yamlErr(err)
 		return nil
 	}
 	if !d.mapping(root, "primitive", "primitive", "summary", "code", "docs", "on_change", "imports", "twins", "invariants", "decisions") {
@@ -361,11 +393,20 @@ func parsePrimitive(file, id string, src []byte, findings *[]Finding) *Primitive
 	p.Code = d.refs(root, "code")
 	p.Docs = d.refs(root, "docs")
 	p.OnChange = d.refs(root, "on_change")
+	p.Imports = d.parseImports(root)
+	p.Twins = d.parseTwins(root)
+	p.Invariants = d.parseInvariants(root)
+	p.Decisions = d.parseDecisions(root)
+	return p
+}
+
+func (d decoder) parseImports(root *coreyaml.Node) []ImportRule {
+	var out []ImportRule
 	for _, n := range d.list(root, "imports") {
 		if !d.mapping(n, "imports entry", "deny", "from", "why", "instead") {
 			continue
 		}
-		p.Imports = append(p.Imports, ImportRule{
+		out = append(out, ImportRule{
 			Deny:    d.str(n, "deny", true),
 			From:    d.refs(n, "from"),
 			Why:     d.str(n, "why", true),
@@ -373,62 +414,91 @@ func parsePrimitive(file, id string, src []byte, findings *[]Finding) *Primitive
 			Line:    n.Line,
 		})
 	}
+	return out
+}
+
+func (d decoder) parseTwins(root *coreyaml.Node) []Twin {
+	var out []Twin
 	for _, n := range d.list(root, "twins") {
 		if !d.mapping(n, "twins entry", "job", "why", "status", "parity", "sites") {
 			continue
 		}
-		twin := Twin{Job: d.str(n, "job", true), Why: d.str(n, "why", true), Status: d.str(n, "status", false), Parity: d.refs(n, "parity"), Line: n.Line}
-		if v := n.Map["status"]; v != nil && v.Kind == coreyaml.Scalar && twin.Status == "" {
-			d.errf(v.Line, "status for twins entry %q is empty: write apart, or leave status out while the sites wait to be merged", twin.Job)
-		}
-		for _, s := range d.list(n, "sites") {
-			if !d.mapping(s, "site", "path", "note") {
-				continue
-			}
-			twin.Sites = append(twin.Sites, Site{Path: d.str(s, "path", true), Note: d.str(s, "note", true), Line: s.Line})
-		}
-		p.Twins = append(p.Twins, twin)
+		out = append(out, d.parseTwin(n))
 	}
+	return out
+}
+
+func (d decoder) parseTwin(n *coreyaml.Node) Twin {
+	twin := Twin{Job: d.str(n, "job", true), Why: d.str(n, "why", true), Status: d.str(n, "status", false), Parity: d.refs(n, "parity"), Line: n.Line}
+	if v := n.Map["status"]; v != nil && v.Kind == coreyaml.Scalar && twin.Status == "" {
+		d.errf(v.Line, "status for twins entry %q is empty: write apart, or leave status out while the sites wait to be merged", twin.Job)
+	}
+	for _, s := range d.list(n, "sites") {
+		if !d.mapping(s, "site", "path", "note") {
+			continue
+		}
+		twin.Sites = append(twin.Sites, Site{Path: d.str(s, "path", true), Note: d.str(s, "note", true), Line: s.Line})
+	}
+	return twin
+}
+
+func (d decoder) parseInvariants(root *coreyaml.Node) []Invariant {
+	var out []Invariant
 	for _, n := range d.list(root, "invariants") {
 		if !d.mapping(n, "invariant", "id", "rule", "enforced_by", "judge", "applies") {
 			continue
 		}
 		inv := Invariant{ID: d.id(n, "invariant"), Rule: d.str(n, "rule", true), Judge: d.str(n, "judge", false), Applies: d.refs(n, "applies"), Line: n.Line}
-		for _, e := range d.list(n, "enforced_by") {
-			if !d.mapping(e, "enforced_by entry", KindTest, KindAnalyzer, KindContract) {
-				continue
-			}
-			if len(e.Map) != 1 {
-				d.errf(e.Line, "enforced_by entry names exactly one of test, analyzer, contract")
-				continue
-			}
-			for _, kind := range slices.Sorted(maps.Keys(e.Map)) {
-				inv.EnforcedBy = append(inv.EnforcedBy, Enforcer{Kind: kind, Ref: d.scalar(e.Map[kind], kind), Line: e.Line})
-			}
-		}
-		p.Invariants = append(p.Invariants, inv)
+		inv.EnforcedBy = d.parseEnforcers(n)
+		out = append(out, inv)
 	}
+	return out
+}
+
+func (d decoder) parseEnforcers(n *coreyaml.Node) []Enforcer {
+	var out []Enforcer
+	for _, e := range d.list(n, "enforced_by") {
+		if !d.mapping(e, "enforced_by entry", KindTest, KindAnalyzer, KindContract) {
+			continue
+		}
+		if len(e.Map) != 1 {
+			d.errf(e.Line, "enforced_by entry names exactly one of test, analyzer, contract")
+			continue
+		}
+		for _, kind := range slices.Sorted(maps.Keys(e.Map)) {
+			out = append(out, Enforcer{Kind: kind, Ref: d.scalar(e.Map[kind], kind), Line: e.Line})
+		}
+	}
+	return out
+}
+
+func (d decoder) parseDecisions(root *coreyaml.Node) []Decision {
+	var out []Decision
 	for _, n := range d.list(root, "decisions") {
 		if !d.mapping(n, "decision", "id", "date", "status", "decision", "rejected", "revisit_if", "upholds", "superseded_by") {
 			continue
 		}
-		dec := Decision{
-			ID:           d.id(n, "decision"),
-			Date:         d.str(n, "date", false),
-			Status:       d.str(n, "status", true),
-			Decision:     d.str(n, "decision", true),
-			RevisitIf:    d.str(n, "revisit_if", false),
-			Upholds:      d.refs(n, "upholds"),
-			SupersededBy: d.str(n, "superseded_by", false),
-			Line:         n.Line,
-		}
-		for _, r := range d.list(n, "rejected") {
-			if !d.mapping(r, "rejected entry", "option", "why") {
-				continue
-			}
-			dec.Rejected = append(dec.Rejected, Rejected{Option: d.str(r, "option", true), Why: d.str(r, "why", true)})
-		}
-		p.Decisions = append(p.Decisions, dec)
+		out = append(out, d.parseDecision(n))
 	}
-	return p
+	return out
+}
+
+func (d decoder) parseDecision(n *coreyaml.Node) Decision {
+	dec := Decision{
+		ID:           d.id(n, "decision"),
+		Date:         d.str(n, "date", false),
+		Status:       d.str(n, "status", true),
+		Decision:     d.str(n, "decision", true),
+		RevisitIf:    d.str(n, "revisit_if", false),
+		Upholds:      d.refs(n, "upholds"),
+		SupersededBy: d.str(n, "superseded_by", false),
+		Line:         n.Line,
+	}
+	for _, r := range d.list(n, "rejected") {
+		if !d.mapping(r, "rejected entry", "option", "why") {
+			continue
+		}
+		dec.Rejected = append(dec.Rejected, Rejected{Option: d.str(r, "option", true), Why: d.str(r, "why", true)})
+	}
+	return dec
 }

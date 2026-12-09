@@ -1,0 +1,81 @@
+northstar: operations
+summary: App boot and shutdown lifecycle, deploy-shape safety, realtime fanout, queues, caches, observability, config, and desktop or service hosting.
+when:
+  - wiring App startup, shutdown hooks, or server timeouts
+  - checking multi-replica, ephemeral-disk, or scale-to-zero deploy shape
+  - adding SSE streams, WebSockets, RTC rooms, events, outbox, queues, cron, or caching
+  - adding structured logs, OpenTelemetry traces, metrics, alerts, or email notifications
+  - reading config, environment variables, settings, or feature flags
+  - hosting desktop apps, OS services, or process modules
+covers:
+  - app
+  - stream
+  - fanout
+  - rtc
+  - event
+  - cron
+  - backoff
+  - outbox
+  - queue
+  - cache
+  - notify
+  - email
+  - service
+  - desktop
+  - mdns
+  - localapp
+  - localentity
+  - localrun
+  - dev
+  - config
+  - dotenv
+  - settings
+  - featureflag
+  - tracing
+  - telemetry
+  - log
+  - expiryheap
+  - moduleproto
+  - panicstack
+  - settle
+decisions:
+  - id: spans-record-types-and-codes-never-error-text
+    date: 2026-12-09
+    status: accepted
+    decision: In every environment, trace spans and stored trace summaries record failure status, Go error or panic type, HTTP status, stable declared error codes, and bounded stack frames, while excluding arbitrary Error() and panic message text (which stays in the operator log correlated by trace_id).
+    rejected:
+      - option: Write fn error text into job spans or enable error text in development environments only.
+        why: Job errors wrap SQL and HTTP driver messages via %w and reach the telemetry admin UI, MCP tools, issue grouping, and OTLP vendors, while dev/prod splits hide leaks until a flag slips.
+    revisit_if: Trace stores gain a proven grammar-aware redactor that cannot leak arbitrary application strings.
+  - id: bounded-shutdown-and-log-sinks-last
+    date: 2026-12-09
+    status: accepted
+    decision: Default graceful shutdown is 15 seconds across both App and lifecycle, every stop hook respects the drain deadline (or bounds abandonment explicitly), and every log sink (including battery/telemetry) registers via OnStopFirst so it closes after all other teardown hooks.
+    rejected:
+      - option: Leave lifecycle at a 30-second default, block indefinitely on teardown hooks, or register telemetry log sinks on ordinary OnStop.
+        why: A 30-second timeout starves container pre-stop overhead, unbounded stops hang deploys, and closing a log sink early drops teardown error logs.
+    revisit_if: Container platforms standardize longer default SIGTERM grace windows and lifecycle adopts them explicitly.
+  - id: symmetric-deploy-shape-verdicts
+    date: 2026-12-09
+    status: accepted
+    decision: Deploy-shape checks judge every in-memory store (including in-memory SQLite) symmetrically across Replicas, Disk, and ScaleToZero, refusing broken multi-replica setups and warning on intentional single-replica volatility.
+    rejected:
+      - option: Refuse in-memory SQLite on DiskEphemeral while allowing every other memory store on DiskEphemeral and only warning on ScaleToZero.
+        why: In-memory SQLite never touches disk, so refusing it for ephemeral disk while passing it silently on persistent disk contradicts both reality and sibling memory stores.
+    revisit_if: In-memory SQLite gains durable snapshot backing tied to disk mode.
+  - id: consistent-startup-failure-and-timeout-validation
+    date: 2026-12-09
+    status: accepted
+    decision: Package init() never panics, invalid GOFASTR_* runtime environment variables fail with a clear boot error (exit 1) rather than a stack-trace panic, and non-positive timeouts are refused rather than silently falling back to the longest default.
+    rejected:
+      - option: Panic in init(), panic on bad env vars in NewApp, or silently replace d <= 0 with a 30-second timeout.
+        why: Panicking in init() breaks unrelated CLI subcommands, env-var panics print noisy stack traces, and ignoring non-positive durations hides sign or unit bugs.
+    revisit_if: An exported option explicitly documents zero as inherit-default while still refusing negative values.
+  - id: one-seat-and-backoff-implementation
+    date: 2026-12-09
+    status: accepted
+    decision: Streaming endpoints admit connections through core/stream.AdmitSeat (keyed by /64 and TrustedProxies for anonymous callers) and retry loops use core/backoff rather than rolling private backoff or seat-cap tables.
+    rejected:
+      - option: Keep separate seat-cap managers in islands or private exponential backoff loops in sqlbusy.
+        why: Separate implementations drift on eviction semantics, IPv6 fairness, and deterministic jitter testing.
+    revisit_if: A transport requires a fundamentally different admission model that core/stream cannot parameterize cleanly.
