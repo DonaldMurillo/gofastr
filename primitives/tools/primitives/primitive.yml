@@ -1,8 +1,10 @@
 primitive: tools.primitives
-summary: The primitives command - it lists the registry, says what governs a file, shows one primitive, lints the registry, writes the generated import tests and lists the judged questions for changed files.
+summary: The primitives command - it lists north stars and primitives, answers what we decided and built for a type of work, says what governs a file, shows one north star or primitive, lints the registry, writes generated import tests and lists judged questions for changed files.
 code:
   - cmd/primitives/main.go
+  - cmd/primitives/about.go
   - cmd/primitives/main_test.go
+  - cmd/primitives/about_test.go
 docs:
   - primitives/README.md
 invariants:
@@ -12,9 +14,10 @@ invariants:
       - test: cmd/primitives.TestOnlyLintAndStopRunOnARegistryThatDoesNotParse
       - test: cmd/primitives.TestStopBlocksOnARegistryThatDoesNotParse
   - id: commands-answer-as-documented
-    rule: list, for, show and lint print what primitives/README.md says they print, and an unknown command or a show of an unknown id exits 2 with its usage.
+    rule: list, about, for, show and lint print what primitives/README.md says they print, and an unknown command, an empty about query, or a show of an unknown id exits 2 with its usage.
     enforced_by:
       - test: cmd/primitives.TestCommands
+      - test: cmd/primitives.TestAboutAndNorthStarsCLI
       - test: cmd/primitives.TestAppliedRulesReachForAndStop
       - test: cmd/primitives.TestLintCountsJudgedOnlyInvariants
       - test: cmd/primitives.TestForSeparatesPathsWithOneBlankLine

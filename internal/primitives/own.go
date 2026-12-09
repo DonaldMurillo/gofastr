@@ -36,10 +36,23 @@ func matchesPath(entry, file string) bool {
 	return ok
 }
 
-// Applied is an invariant that governs a file its primitive does not own.
+// Applied is an invariant that governs a file its primitive does not own,
+// or a north-star invariant applied to the file.
 type Applied struct {
 	Primitive *Primitive
+	NorthStar *NorthStar
 	Invariant Invariant
+}
+
+// OwnerID returns the primitive or north-star ID that declares this invariant.
+func (a Applied) OwnerID() string {
+	if a.Primitive != nil {
+		return a.Primitive.ID
+	}
+	if a.NorthStar != nil {
+		return a.NorthStar.ID
+	}
+	return ""
 }
 
 // AppliedTo lists the invariants whose applies covers file, leaving out
@@ -47,6 +60,13 @@ type Applied struct {
 func (c *Registry) AppliedTo(file string) []Applied {
 	chain := c.Chain(file)
 	var out []Applied
+	for _, ns := range c.NorthStars {
+		for _, inv := range ns.Invariants {
+			if matchAny(inv.Applies, file) {
+				out = append(out, Applied{NorthStar: ns, Invariant: inv})
+			}
+		}
+	}
 	for _, p := range c.Primitives {
 		if slices.Contains(chain, p) {
 			continue
@@ -91,27 +111,27 @@ type Check struct {
 func (c *Registry) Checks(changed []string) []Check {
 	index := map[string]int{}
 	var out []Check
-	add := func(p *Primitive, inv Invariant, file string) {
+	addID := func(ownerID string, inv Invariant, file string) {
 		if inv.Judge == "" {
 			return
 		}
-		key := p.ID + "/" + inv.ID
+		key := ownerID + "/" + inv.ID
 		i, ok := index[key]
 		if !ok {
 			i = len(out)
 			index[key] = i
-			out = append(out, Check{Primitive: p.ID, Invariant: inv.ID, Rule: inv.Rule, Question: inv.Judge})
+			out = append(out, Check{Primitive: ownerID, Invariant: inv.ID, Rule: inv.Rule, Question: inv.Judge})
 		}
 		out[i].Files = append(out[i].Files, file)
 	}
 	for _, file := range changed {
 		for _, p := range c.Chain(file) {
 			for _, inv := range p.Invariants {
-				add(p, inv, file)
+				addID(p.ID, inv, file)
 			}
 		}
 		for _, a := range c.AppliedTo(file) {
-			add(a.Primitive, a.Invariant, file)
+			addID(a.OwnerID(), a.Invariant, file)
 		}
 	}
 	return out

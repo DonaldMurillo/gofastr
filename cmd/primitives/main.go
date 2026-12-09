@@ -1,9 +1,10 @@
 // primitives reads the primitives registry under primitives/ (format:
 // primitives/README.md).
 //
-//	primitives                  list the top-level primitives
-//	primitives for <path>...    what governs these files: owner chain, twins, applied rules
-//	primitives show <id>        one primitive's details and its children
+//	primitives                  list the north stars (or top-level primitives with --all)
+//	primitives about <work>...  context on how we work and what is already built for a type of work
+//	primitives for <path>...    what governs these files: owner chain, twins, applied rules, north stars
+//	primitives show <id>        one north star or primitive's details and its children
 //	primitives lint             check every reference in the registry against the tree
 //	primitives gen [--check]    write the generated files, or fail when they are stale
 //	primitives hook             a Claude Code PostToolUse hook: tells the agent, once per
@@ -90,7 +91,9 @@ func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "list":
-		return list(c, stdout)
+		return list(c, args, stdout, stderr)
+	case "about":
+		return about(c, args, stdout, stderr)
 	case "for":
 		return forPaths(c, args, stdout, stderr)
 	case "show":
@@ -108,11 +111,19 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 	case "prove":
 		return prove(c, args, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "primitives: unknown command %q (list, for, show, lint, gen, hook, stop, judge, prove)\n", cmd)
+	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, for, show, lint, gen, hook, stop, judge, prove)\n", cmd)
 	return 2
 }
 
-func list(c *primitives.Registry, stdout io.Writer) int {
+func list(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
+	all := len(args) == 1 && args[0] == "--all"
+	if len(args) > 0 && !all {
+		fmt.Fprintln(stderr, "usage: primitives list [--all]")
+		return 2
+	}
+	if !all && len(c.NorthStars) > 0 {
+		return listNorthStars(c, stdout)
+	}
 	for _, p := range c.Children("") {
 		fmt.Fprintf(stdout, "%s: %s\n", p.ID, p.Summary)
 	}
@@ -135,12 +146,20 @@ func forPaths(c *primitives.Registry, args []string, stdout, stderr io.Writer) i
 }
 
 func show(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 || c.Primitive(args[0]) == nil {
-		fmt.Fprintln(stderr, "usage: primitives show <id>   (primitives lists the top-level ids)")
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, "usage: primitives show <id>   (primitives lists the north stars; list --all lists top-level primitives)")
 		return 2
 	}
-	printPrimitive(c, stdout, c.Primitive(args[0]), true)
-	return 0
+	if ns := c.NorthStar(args[0]); ns != nil {
+		printNorthStar(c, stdout, ns)
+		return 0
+	}
+	if p := c.Primitive(args[0]); p != nil {
+		printPrimitive(c, stdout, p, true)
+		return 0
+	}
+	fmt.Fprintln(stderr, "usage: primitives show <id>   (primitives lists the north stars; list --all lists top-level primitives)")
+	return 2
 }
 
 func lint(c *primitives.Registry, findings []primitives.Finding, stdout, stderr io.Writer) int {
@@ -156,12 +175,30 @@ func lint(c *primitives.Registry, findings []primitives.Finding, stdout, stderr 
 	for _, p := range c.Primitives {
 		n.add(p)
 	}
+	for _, ns := range c.NorthStars {
+		n.addNorthStar(ns)
+	}
+	if len(c.NorthStars) > 0 {
+		fmt.Fprintf(stdout, "primitives: %d north stars, %d primitives, %d invariants (%d judged only), %d decisions, %d twins left to merge, %d kept apart: clean\n",
+			len(c.NorthStars), len(c.Primitives), n.invariants, n.judged, n.decisions, n.twins, n.apart)
+		return 0
+	}
 	fmt.Fprintf(stdout, "primitives: %d primitives, %d invariants (%d judged only), %d decisions, %d twins left to merge, %d kept apart: clean\n",
 		len(c.Primitives), n.invariants, n.judged, n.decisions, n.twins, n.apart)
 	return 0
 }
 
 type registryCounts struct{ invariants, judged, decisions, twins, apart int }
+
+func (n *registryCounts) addNorthStar(ns *primitives.NorthStar) {
+	n.decisions += len(ns.Decisions)
+	for _, inv := range ns.Invariants {
+		n.invariants++
+		if len(inv.EnforcedBy) == 0 {
+			n.judged++
+		}
+	}
+}
 
 func (n *registryCounts) add(p *primitives.Primitive) {
 	n.decisions += len(p.Decisions)
@@ -230,6 +267,7 @@ func printFor(c *primitives.Registry, w io.Writer, file string) {
 		printPrimitive(c, w, p, false)
 	}
 	printApplied(w, applied)
+	printNorthStarRefs(c, w, file)
 	if len(chain) > 0 {
 		fmt.Fprintf(w, "Next: primitives show %s (rejected options and revisit conditions)\n", chain[len(chain)-1].ID)
 	}
@@ -241,7 +279,7 @@ func printApplied(w io.Writer, applied []primitives.Applied) {
 	}
 	fmt.Fprintln(w, "\nAlso governed by rules held elsewhere:")
 	for _, a := range applied {
-		fmt.Fprintf(w, "  %s/%s: %s\n", a.Primitive.ID, a.Invariant.ID, a.Invariant.Rule)
+		fmt.Fprintf(w, "  %s/%s: %s\n", a.OwnerID(), a.Invariant.ID, a.Invariant.Rule)
 		printEnforcers(w, a.Invariant)
 	}
 }

@@ -1,0 +1,68 @@
+northstar: data
+summary: SQL dialects, identifier safety, CRUD scoping, schemas, migrations, search, and structured data formats.
+when:
+  - defining an entity, schema field, or relation
+  - writing SQL queries, filters, pagination, or transactions
+  - writing database migrations, schema diffs, or seeds
+  - handling Postgres versus SQLite dialect differences
+  - adding soft-delete, multi-tenant, or owner scoping
+  - building keyword search, semantic search, or strict JSON and YAML parsing
+covers:
+  - crud
+  - db
+  - entity
+  - entityui
+  - schema
+  - query
+  - migrate
+  - filter
+  - pagination
+  - dsl
+  - search
+  - semantic
+  - sitesearch
+  - fuzzy
+  - localdb
+  - asciicase
+  - jsonexact
+  - jcs
+  - yaml
+  - deepcopy
+  - idslug
+  - inflect
+  - textcut
+  - testdb
+  - isolation
+decisions:
+  - id: boot-dialect-probe-fails-closed
+    date: 2026-12-09
+    status: accepted
+    decision: Boot- and migration-critical dialect detection retries and fails closed on transient database errors; request-time callers never permanently cache a transient failure as SQLite.
+    rejected:
+      - option: Fall back to SQLite on any probe error or cache a single boot-time best-effort boolean forever.
+        why: One transient network blip at startup permanently pins a Postgres deployment to SQLite SQL or lets a boot safety check fail open.
+    revisit_if: Every database driver exposes its dialect statically without a live round trip.
+  - id: ascii-folding-and-63-byte-identifiers
+    date: 2026-12-09
+    status: accepted
+    decision: Every SQL identifier, sort direction, and case-insensitive key folds ASCII A-Z only via internal/asciicase, enforces Postgres's 63-byte identifier limit, validates single-segment identifiers through one shared helper, and quotes declared identifiers with query.QuoteFolded.
+    rejected:
+      - option: Use strings.ToLower or strings.ToUpper, permit 64-byte table names, or duplicate single-segment identifier regexes.
+        why: Unicode case-folding turns non-ASCII runes like U+017F into SQL keywords, 64-byte names silently truncate on Postgres, and copied regexes drift.
+    revisit_if: Postgres raises NAMEDATALEN above 63 bytes by default.
+  - id: sqlite-timestamp-and-write-lock-contract
+    date: 2026-12-09
+    status: accepted
+    decision: Managed CRUD entity tables store and bind timestamps in canonical schema.TimestampLayout (including softdelete deleted_at), battery stores binding driver time.Time values normalize via query.dbtime, and SQLite write transactions acquire locks with BEGIN IMMEDIATE rather than ad-hoc dummy updates.
+    rejected:
+      - option: Bind raw time.Time into CRUD entity columns or mix deferred BeginTx, dummy UPDATEs, and busy retries across sibling write paths.
+        why: Driver-formatted timestamps break lexicographic timestamp comparisons and trigger timestamp_layout 500s, while deferred write upgrades cause avoidable SQLITE_BUSY failures.
+    revisit_if: SQLite adds a native timestamp storage class or Go's database/sql supports BEGIN IMMEDIATE transaction options natively.
+  - id: uniform-scoping-across-reads-and-relations
+    date: 2026-12-09
+    status: accepted
+    decision: Owner, tenant, soft-delete, and read-scope rules apply consistently across top-level routes, eager includes, nested filters, and write target checks, with strict 400 refusal for unknown or hidden filter keys on every query surface.
+    rejected:
+      - option: Let in-process queries, eager loads, or MCP list tools follow divergent fail-open or widening rules.
+        why: Divergent scoping causes the same caller context to see rows on one path and empty sets or unfiltered data on another.
+    revisit_if: An explicit server-side opt-in (AllowCrossOwner or AllowCrossTenant) is required for a documented administrative operation.

@@ -1,0 +1,54 @@
+northstar: platform
+summary: OS boundaries, kernel-contained filesystem reads, atomic owner-only file writes, symlinks, file locks, and cross-platform subprocess handling.
+when:
+  - reading or serving files from disk or untrusted paths
+  - writing secrets, state files, credentials, or logs to disk
+  - setting file permissions, handling symlinks, or stripping UTF-8 BOMs
+  - locking files across processes or checking live PIDs
+  - spawning, signaling, or killing subprocesses and process groups
+  - handling Windows, macOS, or Linux platform differences
+covers:
+  - atomicfile
+  - filelock
+  - fileperm
+  - rootfs
+  - fs-ancestor
+  - bom
+  - procalive
+  - sdlisten
+  - localrun
+  - desktop
+  - service
+decisions:
+  - id: kernel-contained-reads-and-atomic-owner-only-writes
+    date: 2026-12-09
+    status: accepted
+    decision: Disk reads from untrusted or user-supplied paths go through operation-scoped os.Root (internal/rootfs), and secret or state files write via atomic owner-only temp-file-and-rename (internal/atomicfile, internal/fileperm) rather than in-place rewrites or resolve-then-open checks.
+    rejected:
+      - option: Validate paths with filepath.EvalSymlinks before os.Open or hold idle directory handles open on Windows.
+        why: Resolve-then-open leaves a TOCTOU symlink race and idle open directory handles break directory replacement on Windows.
+    revisit_if: A high-frequency local object store explicitly documents and bounds a long-lived os.Root with clean Close semantics.
+  - id: tighten-existing-secret-and-log-handles
+    date: 2026-12-09
+    status: accepted
+    decision: Opening an existing secret or log file tightens its permissions on the open handle (fileperm.OpenOwnerOnly) rather than trusting OpenFile's creation mode, and every primitive accurately distinguishes refusing a symlink leaf (ErrSymlinkLeaf) from replacing it atomically.
+    rejected:
+      - option: Ignore existing file permissions on log files or describe atomic symlink replacement as refusing symlinks.
+        why: A restored or operator-created 0644 log file keeps leaking lines world-readably unless tightened on open, and misstated symlink behavior misleads security reviewers.
+    revisit_if: An OS provides an atomic open flag that enforces mode on existing files without fchmod.
+  - id: pgid-holder-and-no-pdeathsig
+    date: 2026-12-09
+    status: accepted
+    decision: Unix process groups that are signaled as a unit keep a PGID holder process so Kill(-pgid) can never hit a reused group ID after Wait(), and Go code avoids Linux SysProcAttr.Pdeathsig because it fires when the spawning OS thread exits.
+    rejected:
+      - option: Signal -pgid after Wait() without a holder or rely on Linux Pdeathsig from Go goroutines.
+        why: Once a process group's last member is reaped, the OS can immediately reuse its PGID for an unrelated process, and the Go scheduler can exit the OS thread that launched a child while the parent is healthy.
+    revisit_if: Go provides a runtime-safe process-scoped death signal or pidfd-based process group handles across supported kernels.
+  - id: fail-closed-on-unsupported-os
+    date: 2026-12-09
+    status: accepted
+    decision: Security- and integrity-critical OS primitives (process sandboxes, cross-process file locks protecting WAL or settings writes) fail closed on unsupported operating systems rather than silently returning nil.
+    rejected:
+      - option: Return nil no-op stubs for unsupported OS builds.
+        why: Silent no-op locks and sandboxes corrupt state or run untrusted code unconfined without telling the operator.
+    revisit_if: A caller explicitly opts into best-effort locking for an ephemeral cache where corruption is harmless.

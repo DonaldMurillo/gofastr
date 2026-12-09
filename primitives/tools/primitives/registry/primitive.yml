@@ -11,8 +11,15 @@ invariants:
     rule: Every refusal primitives/README.md lists under What lint refuses is a lint finding, and the README's example primitive.yml lints clean.
     enforced_by:
       - test: internal/primitives.TestLintRefuses
+      - test: internal/primitives.TestNorthStarLintRefuses
+      - test: internal/primitives.TestValidNorthStarIsClean
       - test: internal/primitives.TestREADMEExampleLints
       - test: internal/primitives.TestValidRegistryIsClean
+  - id: north-stars-cover-and-answer-about
+    rule: Every primitive in the repo is covered by at least one north star under primitives/northstars/, AppliedTo includes north-star applied rules, and About returns matching north stars and primitives for a work query.
+    enforced_by:
+      - test: internal/primitives.TestEveryPrimitiveHasANorthStar
+      - test: internal/primitives.TestNorthStarOwnershipAndAbout
   - id: an-unparsed-parent-is-not-missing
     rule: A child whose parent's primitive.yml exists but does not parse draws no missing-parent finding, and the parse finding carries the line the YAML parser named.
     enforced_by:
