@@ -58,7 +58,7 @@ decisions:
   - id: unmountable-batteries-and-core-leaves
     date: 2026-12-09
     status: accepted
-    decision: Unmountable batteries import no internal/ package; tiny shared leaves needed across unmountable boundaries (bodylimit, bom, mountpath, settle) belong in core/ rather than forcing apart twins, and the set of unmountable batteries is an explicit decision rather than an accidental grandfather list.
+    decision: Unmountable batteries import no internal/ package; new shared leaves needed across unmountable boundaries belong in core/, existing internal/ leaves (bodylimit, bom, mountpath, settle) migrate to core/ to retire their apart twins rather than adding new pinned copies, and the set of unmountable batteries is an explicit decision rather than an accidental grandfather list.
     rejected:
       - option: Keep leaf helpers under internal/ and maintain pinned copies with parity tests in every unmountable battery.
         why: Copying trivial helpers across batteries solely because they live in internal/ creates avoidable apart twins and drift risk.

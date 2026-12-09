@@ -48,7 +48,7 @@ decisions:
   - id: one-styling-surface-and-token-boundaries
     date: 2026-12-09
     status: accepted
-    decision: First-party UI uses the single token and sheet styling surface with zero bespoke CSS (save explicit dev-loopback operator tools); --fui-* option variables are declared only at theme boundaries and component stylesheets never redeclare them or lower --spacing-touch-target.
+    decision: First-party UI uses the single token and sheet styling surface with zero bespoke CSS (save the explicit exceptions in ui.styling/one-styling-surface, including sandboxed MCP Apps host-variable widgets and dev-loopback operator tools); --fui-* option variables are declared only at theme boundaries and component stylesheets never redeclare them or lower --spacing-touch-target.
     rejected:
       - option: Let component stylesheets override :root option variables or --spacing-touch-target under dense modifiers.
         why: Component-level root overrides silently clobber accessibility skins and break token inheritance guarantees.
