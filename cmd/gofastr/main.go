@@ -95,9 +95,10 @@ func printHelp() {
     mcp                 Launch harness as a stdio MCP server for IDE integration
     creds [add|list|delete]  Manage encrypted API-key credentials
   agents [init|sync|skill]  Generate/refresh AGENTS.md and per-battery detail files
-  desktop run|build|types  Build/run a GoFastr app as a desktop window (experimental):
-                        run  build + launch with dev tools; build  .app on macOS or
-                        .exe + WebView2Loader.dll on Windows/amd64; types  desktop.d.ts
+  desktop run|build|install|uninstall|types|keygen|feed  Build/run a GoFastr app as a desktop window (experimental):
+                        run  build + launch with dev tools; build  package binary/bundle;
+                        install/uninstall  Linux user install; types  desktop.d.ts;
+                        keygen/feed  signed auto-update feeds
   release --version=<v>  Cross-build a CLI or service binary for macOS, Linux and
                         Windows; write archives, checksums.txt and (with --url)
                         install.sh + install.ps1. See "gofastr docs release"

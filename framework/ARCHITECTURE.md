@@ -12,14 +12,14 @@
 
 `framework/` used to be a single 22k-LOC package. It now exposes the same
 public API through a thin **facade** at `framework/`, with the actual
-implementations split across ~44 runtime subpackages (plus a handful of
-test-infra and `experimental/` packages that are out-of-contract, see
-the map). The facade re-exports
-types/funcs via type aliases and `var` bindings so external callers
-(`framework.Entity`, `framework.NewApp`, etc.) keep working unchanged.
-Subpackages communicate via **abstract interfaces** defined in low-level
-packages (`entity.Registry`, `db.Executor`, `db.Beginner`) so no
-subpackage needs to back-import the framework root.
+implementations split across ~48 top-level runtime subpackages (plus nested,
+`internal/`, test-infra, and `experimental/` packages; see the map). The
+facade re-exports types, constants, and functions via `type` aliases, `const`
+bindings, and wrapper `func`s so external callers (`framework.Entity`,
+`framework.EntityConfig`, etc.) keep working unchanged alongside App-spine
+entries like `framework.NewApp`. Subpackages communicate via **abstract
+interfaces** defined in low-level packages (`entity.Registry`, `db.Executor`,
+`db.Beginner`) so no subpackage needs to back-import the framework root.
 
 ---
 
@@ -123,15 +123,24 @@ subpackage via `output_dir`, no `gen/`.) Scaffold-and-own emits an
 idiomatic layout the user owns immediately:
 
 ```
-main.go            # wires App + batteries + Start()           — yours
-app.go             # RegisterGenerated: screens + app wiring    — yours
-screens_register.go # the fixed seam that mounts every screen   — yours
-screen_<name>.go   # one file per screen                        — yours
-extensions.go      # the entityui Extensions the screens share  — yours
-stubs.go           # endpoint/middleware/plugin/seed stubs       — yours
-entities/          # entity registration, models, typed repos   — yours
-migrations/        # versioned SQL (from `migrate generate`)
-gofastr.yml        # the scaffold input: OPTIONAL, deletable once the code is yours
+main.go               # wires App + batteries + framework.MainFunc(buildApp) — yours
+app.go                # RegisterGenerated: screens + app wiring               — yours
+screens_register.go   # the fixed seam that mounts every screen               — yours
+screen_<name>.go      # one file per screen                                   — yours
+extensions.go         # the entityui Extensions the screens share             — yours
+stubs.go              # middleware/plugin/helper/seed/hook stubs              — yours
+view_stubs.go         # view-helper stubs (+ per-entity view files)           — yours
+i18n.go, locales/     # locale setup + starter catalog (module apps)          — yours
+admin_register.go     # optional: when app.admin.enabled                      — yours
+auth_hooks.go         # optional: when a screen hosts an auth form            — yours
+siteheader/, sitefooter/ # optional: copied packages for marketing screens    — yours
+entities/             # entity registration, models, typed repos, client/,
+                      # endpoints.gen.go (derived), <name>_endpoints.go       — yours
+migrations/           # versioned SQL (from `migrate generate`)
+gofastr.settings.yml  # app settings and declared endpoints
+.env, .gitignore      # generated secrets (0600, when present) + ignores
+e2e_test.go, axe_test.go # generated browser + a11y tests (when screens exist)
+gofastr.yml           # the scaffold input: OPTIONAL, deletable once the code is yours
 ```
 
 The emitted app files are a flat `package main` at the root: no
@@ -142,31 +151,36 @@ calls `RegisterGenerated(...)` directly.
 the module root, used by monorepo examples like `internal/testapps/ecommerce`,
 which keeps its app in an owned `app/` subpackage.)
 
-`generate` is **one-shot for the app**: it scaffolds once, refuses to
+`generate app` is **one-shot for the app**: it scaffolds once, refuses to
 overwrite an existing project (`--force` to insist), then you own the
 code and edit it in place. Growth after that is **additive, never a
-merge**: `generate --add` (partial yml) and the `generate entity|screen
-<name>` scaffold subcommands write only files that don't exist yet. An
-owned file is never touched, so there is no re-run/merge loop and the
-app spec never becomes a canonical source you keep regenerating from.
-Anything the additive path can't scaffold, you write in the owned Go.
+merge**: `generate app --add` (partial yml) and the `generate entity|screen
+<name>` scaffold subcommands write only files that don't exist yet (with
+one narrow seam: in a `gofastr init` starter project, `generate screen
+<name>` inserts the route registration into `main.go`). Otherwise an owned
+file is never touched, so there is no re-run/merge loop and the app spec
+never becomes a canonical source you keep regenerating from. Anything the
+additive path can't scaffold, you write in the owned Go.
 
 Two rules fall out, and both are load-bearing:
 
-1. **One-shot refuse, `--force` to overwrite (replaces `clean`).** There
-   is no quarantine dir and no merge machinery. `generate` writes the
-   whole app when the target is empty; if **any** target file already
+1. **One-shot refuse, `--force` to overwrite (replaces `clean` on scaffolds).**
+   There is no quarantine dir and no merge machinery. `generate app` writes
+   the whole app when the target is empty; if **any** target file already
    exists it **refuses**, listing the conflicts, rather than clobbering
-   hand-edited code. Pass `--force` to overwrite the whole set. The
-   emitted code is yours the moment it lands.
-2. **No manifest, no `DO NOT EDIT` headers on owned scaffold.** Tracking
-   "what I generated" re-introduces tool-ownership and slides back to
-   a canonical declaration; use pure content-based conflict detection. The moment
-   `entities/product.go` carries `// Code generated — DO NOT EDIT`, you
-   have told the user it is not theirs. The header survives only on
-   genuinely *derived* build artifacts (`openapi.json`, build-time route
-   tables) that regenerate every build and may live in a build dir.
-   Owned scaffold ≠ build output.
+   hand-edited code. Pass `--force` to overwrite the whole set. (The
+   `--clean` / `--no-clean` flag remains only on derived-artifact
+   `gofastr generate`.) The emitted code is yours the moment it lands.
+2. **No external manifest, no `DO NOT EDIT` headers on owned scaffold.**
+   The moment `entities/product.go` carries `// Code generated — DO NOT EDIT`,
+   you have told the user it is not theirs. That header survives only on
+   genuinely *derived* build artifacts (`entities/endpoints.gen.go`,
+   `openapi.json`, build-time route tables) that regenerate cleanly. Owned
+   scaffold files carry only a lightweight provenance comment
+   (`//gofastr:generated generator=app kind=scaffold version=<ver> sum=<hash>`,
+   omitted on `gofastr.settings.yml`) so `generate app --force` and `pack`'s
+   fidelity check can report which files were hand-edited since scaffolding
+   without claiming ownership over them. Owned scaffold ≠ build output.
 
 ### Why this is the better story to tell
 
@@ -195,23 +209,25 @@ framework/
 │                    mode. Deliberately chromedp-free so production code can
 │                    read it without linking a browser.
 ├── contracts/       Semantic analysis: the rule catalog (stable GOFASTR
-│                    ids, each with Why/Fix + a bad/good example pair) and
-│                    the analyzer runner behind `gofastr verify`. The
-│                    analyzers self-register from `contracts/analyzers`.
+│   │                ids, each with Why/Fix + a bad/good example pair) and
+│   │                the analyzer runner behind `gofastr verify`.
+│   ├── analyzers/   Self-registering contract analyzers
+│   └── internal/    Shared source-text (`codetext/`) and doc-gate (`docgate/`) helpers
 ├── cron/            CronJob / Scheduler: minimal in-process tick loop
 ├── crud/            HTTP CRUD layer, eager loading, includes, nested
 │                    filters, typed query, MCP tool generator,
 │                    JSONCase config, owner/tenant scoping, in-tx helper.
 │                    The biggest pkg.
 ├── db/              Executor + tx context primitives shared across
-│                    crud, slowquery, and the framework root tx wrapper
+│   │                crud, slowquery, and the framework root tx wrapper
+│   └── sqlbusy/     SQLite busy-retry helpers shared by outbox/ and callers
 ├── dev/             Dev-mode-only helpers (livereload, debug surfaces)
 ├── docs/            Embedded doc content (framework/docs/content/*.md) + `gofastr docs`.
-│                    Never imported by package framework (#470): a docs edit
-│                    must not widen the affected test set to every importer.
+│   │                Never imported by package framework (#470): a docs edit
+│   │                must not widen the affected test set to every importer.
 │   └── mcptools/    `Register(*mcp.Server)`: the framework_docs_* MCP tools,
-│                    handed to framework.WithMCPTools. Imports core/mcp,
-│                    never the framework root.
+│                    handed to framework.WithMCPTools. Imports framework/docs
+│                    and core/mcp, never the framework root.
 ├── dsl/             ?dsl=… query string parser/builder
 ├── embed/           Embeddable screens/islands: a customer pastes one
 │                    <script> tag and gets a live, themed, authenticated
@@ -220,6 +236,8 @@ framework/
 │                    and operators (And/Or/Not/Condition/Order),
 │                    relations, validators, EntityDeclaration JSON
 │                    loader, and the shared Registry interface
+├── entityui/        Auto-CRUD UI screens, detail/form/list views, bulk
+│                    actions, and extension seams over framework/ui + crud
 ├── event/           EventBus / Event / EventHandler
 ├── fanout/          Postgres LISTEN/NOTIFY implementation of the
 │                    core/fanout.Fanout interface: one channel, fallback
@@ -237,24 +255,23 @@ framework/
 │                    generation retains the full upstream license notice.
 │                    RenderIconCatalog takes request search/category values;
 │                    ui/icons owns complete category assignments separately from SVG provenance.
-├── headless/        The structure half of a design system: components
-│                    that render tags, roles, labelling and data-hui-*
-│                    hooks with no classes, a Classes value that maps
-│                    parts to classes, the seams (Slots, Overrides,
-│                    Binds, Words, Island) and the harness that pins
-│                    every component.
-│                    Imports core-ui/html, core-ui/interactive (the
-│                    signal-attribute allow-list), core/render and
-│                    agentsinv. No class map or runtime module binds its
-│                    hooks yet; framework/ui does not render through it.
+├── headless/        The structure and behaviour half of the design system:
+│                    components that render tags, roles, labelling and
+│                    data-hui-* hooks with no classes, a Classes value that
+│                    maps parts to classes, the seams (Slots, Overrides,
+│                    Binds, Words, Island), the demand-loaded headless-*
+│                    behaviour modules (registered via core-ui/registry),
+│                    and the harness that pins every component. framework/ui
+│                    renders through it and supplies the .fui-* class maps.
 ├── hook/            HookRegistry / HookType + lifecycle constants
 │                    (BeforeCreate, AfterCreate, etc.)
 ├── i18nui/          Translated default strings for framework UI surfaces
 ├── image/           Image decode/encode, variant pipeline, BlurHash encode
-│                    + decode. A leaf: its only gofastr import is the stdlib-only
-│                    internal/exif, so nothing below it may import IT
-│                    either (see imagefield/ and the framework/ui layering
-│                    test).
+│   │                + decode. Imports only framework/internal/exif,
+│   │                framework/internal/jpegcost, and its own internal/vp8l;
+│   │                nothing below it may import IT (see imagefield/ and the
+│   │                framework/ui layering test).
+│   └── internal/vp8l/ Lossless WebP (VP8L) decoder helpers
 ├── imagefield/      Adapter making framework/image satisfy file.ImageDeriver,
 │                    so a schema.Image upload auto-produces renditions +
 │                    BlurHash. Separate package on purpose: file/ and crud/
@@ -270,14 +287,17 @@ framework/
 │                    image/ and file/ tests; imported by _test.go files only
 ├── internal/layouttest/ bare and sidebar tree layouts for the root's and
 │                    uihost/'s test fixtures
+├── internal/mcpname/ MCP tool-name validation and normalization shared by
+│                    framework root, crud/, and routegroup/
 ├── internal/ownertest/ installs a test owner extractor for a test's user
 │                    type; shared by the root, crud/, entityui/ and pmtestkit
 ├── internal/pmtestkit/ process-module test helpers (child artifact, demo
 │                    binary, broker auth middleware, broker entities, DB and
 │                    CRUD routes) shared by the root and processmoduletest
 │                    tests; imported by _test.go files only
-├── internal/jsonexact/ JSON decode that keeps numbers under `any` exact,
-│                    shared by typed hooks (framework) and typed reads (crud/)
+├── internal/pngtest/ hostile/synthetic PNG test fixtures; _test.go only
+├── internal/testdb/ shared SQLite/Postgres test-DB harness; _test.go only
+├── internal/wstest/ WebSocket test helpers; _test.go only
 ├── lifecycle/       Graceful shutdown contract: drain, flush, stop phases
 ├── localapp/        A one-person app's local state: Open(dir) returns its
 │                    SQLite app.db, session secret and per-installation
@@ -288,9 +308,10 @@ framework/
 │                    name-constrained to local names and private ranges,
 │                    and Server issues and renews the app's certificate
 ├── localentity/     Records kept in the visitor's browser: Define over a
-│                    core-ui/localdb store, Form/List/Count helpers that
-│                    wrap ui components, and the `localentity` (lists)
-│                    and `localentity-form` (forms) behaviours.
+│                    core-ui/localdb store, Form/List/Row/Count helpers that
+│                    wrap caller-supplied render.HTML with core-ui/html
+│                    elements (does not import framework/ui), and the
+│                    `localentity` (lists) and `localentity-form` (forms) behaviours.
 ├── localrun/        Machine-local registry of running Apps: one 0600
 │                    record per run (URL, MCP entry), written by
 │                    App.Start, listed with dead pids pruned
@@ -318,78 +339,112 @@ framework/
 ├── sdk/             Shared contract between `gofastr generate sdk` and the
 │                    serving side (sdkdocs): artifact manifest schema, the
 │                    schema hash both compute for drift detection, and the
-│                    deterministic zip packer. Leaf: entity + core/ only.
+│                    deterministic zip packer. Leaf: entity, core/, and
+│                    module-root internal/jsonexact only.
 ├── sdkdocs/         The SDK docs site: sdkdocs.Mount registers public
-│                    screens (install/auth/errors + a live per-entity API
-│                    reference) on the core-ui app plus artifact download
-│                    routes. Composes framework/ui, which is exactly why it
-│                    is NOT a uihost option: uihost must never import
-│                    framework/ui (always-on styles would leak into every
-│                    host's CSS bundle).
+│   │                screens (install/auth/errors + a live per-entity API
+│   │                reference) on the core-ui app plus artifact download
+│   │                routes. Composes framework/ui, which is exactly why it
+│   │                is NOT a uihost option: uihost must never import
+│   │                framework/ui (always-on styles would leak into every
+│   │                host's CSS bundle).
+│   └── internal/docpage/ Page chrome helpers for sdkdocs screens
 ├── semcov/          Semantic-coverage manifest: records which routes,
 │                    permissions, and entity endpoints a test run actually
 │                    exercised through the real router, as opposed to line
 │                    coverage's "did this statement run".
 ├── slowquery/       SlowQueryLogger: wraps any db.Executor
 ├── softdelete/      SoftDelete / Restore / ForceDelete + filter
+├── static/          Static-site exporter (`Builder.Build` / `Builder.Watch`,
+│                    behind `App.ExportStatic`). HTTP static-file serving
+│                    lives in `core/static`.
 ├── tenant/          TenantConfig / Middleware / GetTenantID / etc.
-├── static/          HTTP static-file serving
 ├── ui/              Server-rendered UI primitives (PageHeader, FormField,
-│                    DataTable, …). The largest UI surface: composes
-│                    core-ui/html (and the headless primitives) into intent-level
-│                    components; see core-ui/ARCHITECTURE.md for the rule
-│                    on when a primitive lives here vs in core-ui/.
+│   │                DataTable, …). The largest UI surface: composes
+│   │                core-ui/html and framework/headless into intent-level
+│   │                components; see core-ui/ARCHITECTURE.md for the rule
+│   │                on when a primitive lives here vs in core-ui/.
+│   ├── icons/       Generated Feather and Lucide SVG data + categories
+│   │                (plus icons/internal/generate for regeneration)
+│   ├── theme/       Typed component options (Button, Field, etc.)
+│   └── internal/treegate/ Source-tree contract gates for framework/ui
 └── uihost/          UI host + page renderer (SEO/Screen wiring)
+    ├── uinoderender/ Renders validated ui.node.v1 trees through framework/ui
+    │                (kept separate so uihost itself never links framework/ui)
+    └── internal/sessiontoken/ Signed session-token codec for uihost
 
-Out-of-contract (NOT part of the layering rules below):
+Out-of-contract (exempt from the layering rules in framework/layering_test.go,
+plus test-only packages and non-framework experimental trees):
   experimental/apiversions   API versioning (URL prefix, deprecation
                              headers, projections). Experimental surface.
-  battery/desktop            Desktop host (experimental, lives under
-                             battery/ but classified Experimental by the
-                             stability manifest): the app inside the OS
-                             WebView from a CGO_ENABLED=0 binary. Its
-                             internal/ffi, internal/fakecgo,
-                             internal/objc, internal/win32, and
-                             internal/gtk packages are the pure-Go
-                             native layer (macOS arm64 and amd64, Windows amd64,
-                             Linux amd64 and arm64); internal/ffi's
-                             self-test guards the runtime hooks it
-                             stands on.
+  experimental/harness       The GoFastr agent harness: a v0.1 experimental
+                             subsystem (lives here so the /experimental/ stability
+                             exemption applies). Not imported by the framework
+                             root; enforced by harness/layering_test.go. Much of
+                             its architecture doc is design intent, not shipped.
   experimental/webmcp        WebMCP bridge: registers server-declared
                              tools on the page's modelContext (the
                              Chrome origin-trial API on Document, with
                              the legacy Navigator binding) and proxies
                              execute() to same-origin endpoints with
                              the visitor's session. Experimental.
-  testkit/, testdata/        Public test helpers + fixtures for host apps.
+  testkit/                   Public test helpers for host apps, plus
+                             testkit/axetest (chromedp axe-core scans),
+                             testkit/cssweight (stylesheet size gates), and
+                             testkit/nojstest (JavaScript-disabled page checks).
+  testdata/                  Fixtures for framework tests (no Go packages).
   factory/                   Rails-style fixture/factory helpers (tests).
   isolation/                 Per-worktree local runtime resource resolution.
-  experimental/harness      The GoFastr agent harness: a v0.1 experimental
-                            subsystem (lives here so the /experimental/ stability
-                            exemption applies). Not imported by the framework
-                            root; enforced by harness/layering_test.go. Much of
-                            its architecture doc is design intent, not shipped.
+  processmoduletest/         External test-only package exercising process
+                             modules through package framework.
+  uie2e/                     External test-only package exercising framework/ui
+                             and framework/entityui end-to-end.
+  battery/desktop            Desktop host (outside framework/, classified
+                             Experimental alongside battery/service,
+                             battery/telemetry, kiln, and codegen in
+                             stability/stability.go): the app inside the OS
+                             WebView from a CGO_ENABLED=0 binary. Its
+                             internal/ffi, internal/fakecgo, internal/objc,
+                             internal/win32, internal/gtk, internal/placement,
+                             internal/update, and internal/windowtest packages
+                             are the pure-Go native layer (macOS arm64 and
+                             amd64, Windows amd64, Linux amd64 and arm64);
+                             internal/ffi's self-test guards the runtime hooks
+                             it stands on.
 ```
 
 The root package `framework/` itself contains:
 
-- **App spine**: `app.go`, `host.go`, `host_http.go`, `plugin.go`, `battery.go`, `module.go`, `registry.go`, `typed_hooks.go`, `role.go`, `setup.go`
-- **App-method-tied helpers**: `audit.go` (App.WithAuditLog),
-  `tx.go` (App.InTx), `flags.go` (App feature-flag store),
-  `health.go` (App health/readiness probes), `i18n.go` (App.WithI18n / T),
-  `seed.go` (App.WithSeed), `metrics.go` (App.Metrics accessor),
-  `export.go` (App.ExportStatic), `export_data.go` / `erase_data.go`
-  (App.ExportData / ImportData / EraseUserData), `dbctx.go`
-  (WithDBContext / DBFromContext), `agents.go`
-  (App agents-inventory wiring)
-- **MCP surfaces**: `mcp_introspection.go` (App.WithMCPIntrospection),
-  `mcp_control.go` (WithMCPControl / WithMCPGate), `mcp_app.go`
-  (WithMCPApp), `mcp_contracts.go` + `mcp_contracts_dev.go` (contract
-  tools), `devmcp_bind.go` (loopback guard for the dev MCP listener)
+- **App spine & lifecycle**: `app.go`, `host.go`, `host_http.go`, `main.go`
+  (`WithMigrations`, `Main`, `MainFunc`), `tls.go` (`TLSConfig`),
+  `shutdown_streams.go`, `inprocess.go` (`InProcessHandler`),
+  `localrun_app.go`, `deployshape.go` (`DeployShape`), `plugin.go`,
+  `battery.go`, `module.go`, `registry.go`, `typed_hooks.go`, `role.go`,
+  `setup.go`, `secret.go`, `unmounted.go`, `api_miss.go`, `localeprefix.go`
+- **Boot validation & entity UI wiring**: `display_check.go`,
+  `endpoint_check.go`, `exposure_check.go`, `entityui_host.go`,
+  `entityui_bulk.go`
+- **App-method-tied helpers**: `audit.go` (`App.WithAuditLog`),
+  `tx.go` (`App.InTx`), `flags.go` (App feature-flag store),
+  `health.go` (App health/readiness probes), `i18n.go` (`App.T` / `App.Translator`),
+  `seed.go` (`App.WithSeed`), `metrics.go` (`App.Metrics` accessor),
+  `export.go` (`App.ExportStatic`), `export_data.go` / `erase_data.go` /
+  `erase_retention.go` / `erase_shared_keys.go`
+  (`App.ExportData` / `ImportData` / `EraseUserData`), `dbctx.go`
+  (`WithDBContext` / `DBFromContext`), `agents.go`
+  (`//go:embed agents.md` registration for package `framework`)
+- **Process modules**: `processmodule*.go` (supervisor, runner, broker,
+  proxy, store, sandbox backends, P1–P7 probes, migration/tool wiring)
+- **MCP surfaces**: `mcp_introspection.go` (`WithMCPIntrospection`),
+  `mcp_control.go` (`WithMCPControl` / `WithMCPGate`), `mcp_app.go`
+  (`WithMCPApp`), `mcp_manifest.go` (`/.well-known/mcp.json`),
+  `mcp_contracts.go` + `mcp_contracts_dev.go` (contract tools),
+  `mcp_dev_collision.go`, `devmcp_bind.go` (loopback guard for the dev MCP
+  listener)
 - **Agent-readiness endpoints**: `wellknown.go`, `agent_extras.go`,
-  `authmd.go`, `oauth_resource.go`
-- **Semantic coverage**: `semanticcoverage.go` (RecordSemanticCoverage)
-- **Test harness**: `testharness.go` (TestApp wraps `*App`)
+  `a2a.go`, `authmd.go`, `oauth_resource.go`
+- **Semantic coverage**: `semanticcoverage.go` (`RecordSemanticCoverage`)
+- **Test harness**: `testharness.go` (`TestApp` wraps `*App`)
 - **Facade re-exports**: `reexports_*.go`, one file per subpackage
   whose symbols are referenced as `framework.X` by external code
 - **Doc**: `doc.go`
@@ -398,63 +453,69 @@ The root package `framework/` itself contains:
 
 ## Layering rules (top imports bottom, reverse is forbidden)
 
-The module-root `internal/casing` package is a stdlib-only leaf. The
-framework and the app generator use its snake↔camel helpers to share the
-default JSON wire-key conversion.
+The module-root `internal/` leaves (`internal/casing`, `internal/jsonexact`,
+etc.) are shared across `framework/` and `cmd/gofastr` without pulling in the
+framework tree. Within `framework/`:
 
 ```
-L1  internal/casing, internal/exif,           (no internal deps; exif is the
-    internal/jpegcost, internal/jsonexact
-                                              leaf TIFF walker and jpegcost
-                                              the JPEG header cost reader,
-                                              both shared by file/ and
-                                              image/ so file never links
-                                              the codecs)
-L2  entity                                   (imports core/ +
-                                              internal/casing only)
-L3  hook, event, file, cron, access, db,    (leaf packages, no framework-
-    pagination, filter, owner, agentsinv,    internal imports at all)
-    axecov, fanout, i18nui,
-    image, lifecycle, ratelimit, semcov,
-    docs, dev, routegroup, headless, localrun,
-    localca
-    dsl, tenant, softdelete, migrate, sdk    (each imports entity)
-    slowquery, outbox, embed, imagefield,    (intra-L3 edges, listed
-    contracts, localapp                       below)
-L4  crud                                     (uses entity, hook, event, db,
-                                              file, filter, pagination,
-                                              tenant, owner, access, embed,
-                                              internal/casing; softdelete
+L1  framework/internal/exif,                 (stdlib-only framework-internal
+    framework/internal/jpegcost,             leaves: exif + jpegcost keep
+    framework/internal/mcpname,              file/ from linking image codecs;
+    db/sqlbusy, image/internal/vp8l,         mcpname is shared by root, crud/
+    ui/icons, ui/theme,                      and routegroup/)
+    uihost/internal/sessiontoken
+L2  entity                                   (imports core/ + module-root
+                                              internal/casing, asciicase,
+                                              jsonexact only)
+L3  access, agentsinv, axecov, cron, db,     (leaf packages: no framework/*
+    dev, docs, fanout, filter, hook,          imports)
+    i18nui, lifecycle, localca, localrun,
+    owner, pagination, ratelimit, semcov
+    file, image, routegroup                   (import L1 framework/internal/*
+                                              leaves only)
+    dsl, migrate, sdk, softdelete, tenant     (import entity, plus narrow L3
+                                              edges listed below)
+    contracts, docs/mcptools, embed, event,   (intra-L3 edges, listed below)
+    headless, imagefield, localapp,
+    outbox, slowquery
+L4  crud                                     (uses access, db, entity, event,
+                                              file, filter, hook,
+                                              internal/mcpname, owner,
+                                              pagination, tenant; softdelete
                                               is inlined, not imported)
-    openapi                                  (uses crud, entity,
-                                              internal/casing, and sits above
-                                              crud within L4)
+    openapi                                  (uses access, crud, entity,
+                                              filter; sits above crud in L4)
 L4+ ui, uihost, and the packages             (the UI stack: same direction
-    composing them: entityui, static,        rule; uihost never imports
-    gallery, sdkdocs, pluginhost,            ui. Edges listed below)
-    localentity
+    composing them: entityui, static,        rule; uihost never imports ui.
+    gallery, sdkdocs, pluginhost,            Edges listed below)
+    localentity, uihost/uinoderender
 L5  framework/  (facade)                     (re-exports everything for
                                               the public API surface)
 ```
 
-(The map above is the real import graph as of v0.64.0. Verify with
-`go list -f '{{join .Imports "\n"}}' ./framework/<pkg>` when in doubt.
-The rule is direction: a package may import packages in lower layers,
-never higher, and intra-layer edges should stay rare and deliberate.
-Today's intra-L3 edges: `slowquery → db`, `softdelete → db`, `outbox → event + db`,
-`event → db` (EmitAsync masks the emitter's transaction with `db.WithoutTx`),
-`embed → db + migrate + tenant`, `imagefield → file + image`,
-`contracts → agentsinv`, `headless → agentsinv`, `localapp → owner` (the
-fallback extractor it installs), `dsl → filter` (the LIKE-escape helpers:
-one canonical `EscapeLikePattern`/`LikeEscapeSuffix`, not a per-package
-re-implementation). Within L4: `openapi → crud`. In the UI stack:
-`ui → i18nui + agentsinv`, `uihost → axecov + dev + embed + image +
-tenant`, `entityui → access + crud + dsl + entity + filter + pagination +
-i18nui + ui`, `static → ui + uihost`,
-`gallery → ui + image + agentsinv`, `localentity → agentsinv` (plus core-ui/localdb, html and registry), `sdkdocs → ui + sdk + entity +
-internal/casing`, and `pluginhost → uihost`. `uihost/uinoderender → ui` is a separate
-package on purpose: the host itself never links `framework/ui`. The
-node renderer that needs the component catalog sits above it.
+(The map above is verified against the real import graph as of v0.99.0; check
+with `go list -f '{{join .Imports "\n"}}' ./framework/<pkg>` when in doubt.
+The rule is direction: a package may import packages in lower layers, never
+higher, and intra-layer edges should stay rare and deliberate.
+Today's intra-L3 edges: `slowquery → db`, `migrate → db + entity`,
+`softdelete → db + entity`, `event → db` (EmitAsync masks the emitter's
+transaction with `db.WithoutTx`), `outbox → db + db/sqlbusy + event`,
+`embed → access + db + migrate + tenant`, `imagefield → file + image`,
+`contracts → agentsinv`, `contracts/analyzers → codegen + contracts + semcov`,
+`docs/mcptools → docs`, `headless → agentsinv`, `localapp → owner` (the
+fallback extractor it installs), `dsl → entity + filter` (the LIKE-escape
+helpers: one canonical `EscapeLikePattern`/`LikeEscapeSuffix`, not a
+per-package re-implementation). Within L4: `openapi → access + crud + entity
++ filter`. In the UI stack: `ui → agentsinv + headless + i18nui + ui/icons +
+ui/theme`, `uihost → access + axecov + dev + embed + image +
+uihost/internal/sessiontoken`, `entityui → access + crud + dsl + entity +
+file + filter + headless + hook + i18nui + pagination + tenant + ui`,
+`static → ui + uihost`, `gallery → agentsinv + headless + image + ui +
+ui/icons + ui/theme`, `localentity → agentsinv` (plus `core-ui/localdb`,
+`core-ui/html`, and `core-ui/registry`), `sdkdocs → crud + entity + filter +
+openapi + sdk + sdkdocs/internal/docpage + ui`, `pluginhost → uihost`, and
+`uihost/uinoderender → i18nui + ui` (kept separate on purpose so `uihost`
+itself never links `framework/ui`).
 `contracts` judges design-system code without linking it: the palette
 its colour rules compare against comes from `core-ui/style`
 (`DefaultTheme` plus `DefaultDarkColors`), and
@@ -465,9 +526,10 @@ The token-scope matcher (`scopeMatches`, backing `auth.HasScope` and the
 exported `auth.ScopeMatch`) delegates to `access.ScopeMatch` so the
 `resource:verb` wildcard algebra has exactly one home. Batteries sit above
 the framework tree, so the edge points downward and introduces no cycle;
-`framework/access` stays a leaf (its only gofastr deps remain
-`core/handler` + `core/query`). `access.Can`, the exact-match RBAC hot
-path, is a different matcher on purpose and never learns wildcards.
+`framework/access` stays a leaf (its only gofastr deps are `core/datexport`,
+`core/fanout`, `core/fuzzy`, `core/handler`, and `core/query`). `access.Can`,
+the exact-match RBAC hot path, is a different matcher on purpose and never
+learns wildcards.
 
 One edge runs the other way and is tracked, not hidden:
 **`framework/pluginhost` → `battery/auth`.** The capability gate
@@ -508,7 +570,7 @@ either require an API redesign or create an unbreakable import cycle.
 | `audit.go` | `(a *App) WithAuditLog(...)` is the public entry; the rest of the file (table creation, hook closures) is intrinsically tied to it. Could be split if the closures move out, but the win is small. |
 | `secret.go` | `WithSecret` + HKDF key derivation for the app-wide secret (`GOFASTR_SECRET`). Subsystem keys are derived per purpose: the uihost session-signing key is handed to a mounted host at `Mount` time through the duck-typed `SetSessionKey([]byte)` seam (same cycle-breaking shape as `SetFanout`: the framework never imports uihost). Fanout attached + no secret = boot panic, because stateless session tokens minted on one replica must verify on every other. |
 | `tx.go` | `(a *App) InTx(...)` is the public entry. The lower-level context helpers already moved to `framework/db`; this file is just App's wrapper. |
-| `testharness.go` | `TestApp.App *App` field is used by tests. Sixteen test files use `TestApp` / `TestHarness` unqualified inside `package framework`. Extracting requires either an interface refactor or qualifying every test. |
+| `testharness.go` | `TestApp.App *App` field is used by tests. Over a hundred test files use `TestApp` / `TestHarness` unqualified inside `package framework`. Extracting requires either an interface refactor or qualifying every test. |
 | `processmodule*.go` | Process-isolated third-party modules (#37). The supervisor, store, runner, sandbox, broker, and proxy are bound to `*App` (spawn under the app's lifecycle drainer, re-dispatch reverse calls through the app router, enforce the app's `RolePolicy`). `RegisterProcessModule` is the single `(a *App)` entry. See the process-module section below. |
 | `role.go` | `Role` (all / serve / worker) + `WithRole` + `resolveRole`. The role decides at boot which responsibilities the binary assumes; the lifecycle engine (`host.go`) consults it to skip worker-scoped consumers (cron, queues, the outbox relay) or the HTTP surface, so it is read directly by the spine. An unknown role fails loudly in `NewApp`. |
 | `setup.go` | `SetupRunner` interface + `WithSetup` first-run setup. framework defines the interface rather than importing `battery/setup` to avoid a layering cycle; the lifecycle engine owns the lifecycle (incomplete → wizard or headless run → atomic swap to the real handler). Only the HTTP host can serve the wizard; every other host refuses an interactive setup. |
@@ -553,14 +615,16 @@ MCP (MCP is an optional module *surface* only). The load-bearing rules:
   host validates (`core-ui/uinodev1`) and renders
   (`framework/uihost/uinoderender`). See `core-ui/ARCHITECTURE.md`.
 - **Sandbox = observable outcomes, not syscalls.** `processmodule_probe.go`
-  defines the P1–P7 conformance suite; per-OS wrapper backends
-  (`bwrap`/`sandbox-exec`/Job-Object, build-tagged linux-vs-not) each
-  declare which probes they enforce on the host and fail closed on the rest.
-  The Linux backend (bwrap for namespaces and mounts, `prlimit` inside
-  them for the rlimits) conforms; stock macOS/Windows do not, and
-  untrusted modules simply refuse to run there. On a root host bwrap
-  starts as uid 65534, because the kernel exempts host root from
-  RLIMIT_NPROC whatever namespace it is in.
+  defines the P1–P7 conformance suite; per-OS wrapper backends live in
+  separate build-tagged files (`_linux.go` using `bwrap` + `prlimit`,
+  `_darwin.go` using `sandbox-exec`, `_windows.go` currently a fail-closed
+  stub pending AppContainer/Job-Object/WFP support, and `_other.go`
+  fail-closed), each declaring which probes it enforces on the host and
+  failing closed on the rest. The Linux backend (bwrap for namespaces and
+  mounts, `prlimit` inside them for the rlimits) conforms; stock
+  macOS/Windows do not, and untrusted modules simply refuse to run there.
+  On a root host bwrap starts as uid 65534, because the kernel exempts host
+  root from RLIMIT_NPROC whatever namespace it is in.
 - **The probe child is the host binary, dispatched from package init
   (#608).** The suite re-executes `os.Executable()`, so in production the
   probe child is the app itself. `processmodule_probe_child.go`'s `init`
@@ -591,9 +655,12 @@ When a subpackage needed something from framework root, the answer was
 // framework/entity/registry.go
 type Registry interface {
     All() map[string]*Entity
+    AllSorted() []*Entity
     Get(name string) (*Entity, error)
 }
 ```
+
+(The companion `entity.VersionedRegistry` adds `GetVersioned(name, version string) (*Entity, error)`.)
 
 `*framework.Registry` satisfies this implicitly. Used by:
 - `migrate.AutoMigrate(db, registry entity.Registry)`
@@ -792,9 +859,10 @@ Why a registry instead of file globs:
 - `cmd/gofastr/internal/agentscmd` blank-imports the batteries it
   inventories, then walks `agentsinv.All()` to write `AGENTS.md` (see
   `framework/agentsinv/inventory.go`).
-- An empty `agents.md` is filed under `MissingMarkdown`; `gofastr agents`
-  prints it as a nonfatal warning. A file the `//go:embed` directive
-  names but that is missing is a Go build error before init ever runs.
+- An empty `agents.md` is filed under `MissingMarkdown`; `gofastr agents
+  init|sync` prints it as a nonfatal warning. A file the `//go:embed`
+  directive names but that is missing is a Go build error before init ever
+  runs.
 
 Per-battery `agents.md` content lives next to the code it documents.
 Treat it as a short "use this when / shape / don't reinvent" reference
@@ -806,7 +874,7 @@ Several `core/` packages share names with what subpackages would want:
 
 | Subpackage rename | Why |
 |---|---|
-| `framework/entity` (not `framework/schema`) | `core/schema` is imported as `schema` in 46 framework files |
+| `framework/entity` (not `framework/schema`) | `core/schema` is imported as `schema` across hundreds of framework files |
 | `framework/migrate` aliases `core/migrate` as `coremig` inside its own files | self-name collision |
 | `framework/openapi` forces `app.go` to alias `core/openapi` as `coreoa` | same as above |
 
@@ -858,11 +926,14 @@ If you add a subpackage, grep `core/` for name conflicts first.
 7. **Keep tests that compose `App` at framework root.** They use the
    facade re-exports; that's the whole point of the facade.
 
-8. **Run the full suite, including external consumers**:
-   `go test ./framework/... ./cmd/... ./kiln/... ./examples/...`.
-   The `examples/site` chromedp suite is the slow one (~2.5 min)
-   and the only thing that exercises the full SSR + island + widget
-   stack end-to-end.
+8. **Run the full suite and repo gates**, including external consumers:
+   `./scripts/test-all.sh` (or `make test`), plus `go run ./cmd/primitives lint`
+   and `go test ./stability/...` (every new package needs a stability
+   classification and primitive ownership). Browser/integration packages
+   (`examples/site`, `examples/meridian`, `core-ui/runtime`,
+   `framework/headless`, `cmd/gofastr` E2E, etc.) run isolated in
+   `scripts/test-all.sh` to exercise the full SSR + island + widget stack
+   end-to-end.
 
 ---
 
