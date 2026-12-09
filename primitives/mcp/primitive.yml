@@ -39,11 +39,12 @@ invariants:
       - test: core/mcp.TestGateHiddenToolIsNotFoundNotToolError
       - test: core/mcp.TestToolCallArgsMatchInputSchema
   - id: not-found-codes
-    rule: tools/call answers an unknown or hidden tool with -32602 and resources/read answers an unknown or hidden resource with -32002 (ErrResourceNotFound); -32601 is kept for an unknown method.
+    rule: tools/call answers an unknown or hidden tool with -32602, and resources/read answers an unknown or hidden resource with -32002 (ErrResourceNotFound) on initialize-negotiated revisions and -32602 on modern 2026-07-28 requests; -32601 is kept for an unknown method.
     enforced_by:
       - test: core/mcp.TestNotFoundCodes
       - test: core/mcp.TestCallTool_UnknownTool
       - test: core/mcp.TestResourcesRead_Unknown
+      - test: core/mcp.TestModernRemovedMethodsAndCodes
   - id: icons-are-safe-urls
     rule: WithToolIcons, WithResourceIcons, WithResourceTemplateIcons and WithPromptIcons panic, and SetServerDetails errors without changing serverInfo, on an icon whose src is not an https URL with a host or a data URI with a payload, or whose theme is not empty, light or dark; SetServerDetails also refuses a websiteUrl that is not https.
     enforced_by:
@@ -225,7 +226,7 @@ decisions:
     decision: Every JSON-RPC decoder (core/mcp, the harness MCP server and client, core/moduleproto, core/acp, core/a2a) refuses duplicate and case-folded keys through handler.CheckTopLevelKeys, UnmarshalStrict and CheckObjectKeys, and only maps the refusal to its own protocol's error.
     rejected:
       - option: Track the decoders as twins of one rule.
-        why: The refusal already has one implementation in core/handler; the sites differ only in each protocol's error answer (an MCP or ACP error object, HTTP 400 for A2A, ErrInvalidFrame for module frames, a failed call in a client), which is intentional. The harness MCP server answering -32602 where core/mcp answers -32600 is the two-MCP-servers drift recorded with the protocol-revision twin.
+        why: The refusal already has one implementation in core/handler; the sites differ only in each protocol's error answer (an MCP or ACP error object, HTTP 400 for A2A, ErrInvalidFrame for module frames, a failed call in a client), which is intentional, and harness-speaks-core-protocol aligns both MCP servers on -32600.
   - id: guarded-reports-callers-map
     date: 2026-11-30
     status: accepted
@@ -270,12 +271,11 @@ decisions:
   - id: spec-error-codes
     date: 2026-11-28
     status: accepted
-    decision: An unknown or gate-hidden tool answers -32602 and an unknown or gate-hidden resource answers -32002, as the 2025-11-25 tools and resources pages specify, instead of the -32601 both answered before.
+    decision: An unknown or gate-hidden tool answers -32602, and an unknown or gate-hidden resource answers -32002 on initialize-negotiated revisions (2025-11-25 and earlier) and -32602 on modern 2026-07-28 requests, instead of the -32601 both answered before.
     rejected:
-      - option: Keep -32601 for both.
-        why: -32601 means the JSON-RPC method does not exist, so a client cannot tell an unknown tool from a server without tools/call; the spec examples name -32602 and -32002.
-    revisit_if: A modern (2026-07-28) request is served, whose resources page names -32602 for an unknown resource.
-    upholds: [not-found-codes]
+      - option: Keep -32601 for both or use one code across both eras.
+        why: -32601 means the JSON-RPC method does not exist, 2025-11-25 specifies -32002 for missing resources, and 2026-07-28 specifies -32602.
+    upholds: [not-found-codes, modern-removed-methods]
   - id: args-refusal-as-tool-error
     date: 2026-11-28
     status: accepted

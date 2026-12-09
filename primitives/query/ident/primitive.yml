@@ -10,9 +10,11 @@ on_change:
   - A change to the keyword set, the folding or the name fitting changes DDL the migrator writes, so check framework/migrate's tests and existing databases' object names.
 invariants:
   - id: one-ascii-fold
-    rule: QuoteFolded and FitIdent's hash fold an identifier with asciicase.Lower, the fold IsKeyword uses, so A-Z become a-z and every other byte, a non-ASCII letter included, stays as it is.
+    rule: QuoteFolded, FitIdent's hash, ReservedIdent and sanitizeDirection fold identifiers and directions with asciicase.Lower, the fold IsKeyword uses, so A-Z become a-z and every other byte, a non-ASCII letter included, stays as it is.
     enforced_by:
       - test: core/query.TestIdentFoldingIsASCIIOnly
+      - test: core/query.TestSafeTableName
+      - test: core/query.TestSanitizeDirectionASCIIOnly
   - id: safe-ident-charset
     rule: SafeIdent accepts only non-empty dot-separated parts that start with a letter or underscore and hold only ASCII letters, digits and underscores.
     enforced_by:
@@ -55,7 +57,7 @@ invariants:
       - test: core/query.TestIndexOnSQLiteQualifiedRuns
       - test: core/query.TestSQLitePragma
   - id: safe-table-name
-    rule: SafeTableName accepts only a dotless SafeIdent of at most 64 bytes that is not a ReservedIdent keyword or system-table name.
+    rule: SafeTableName accepts only a dotless SafeIdent of at most MaxIdentBytes (63) bytes that is not a ReservedIdent keyword or system-table name.
     enforced_by:
       - test: core/query.TestSafeTableName
   - id: refuse-case-kept-table

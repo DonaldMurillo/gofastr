@@ -155,15 +155,15 @@ var reservedSQLIdents = map[string]struct{}{
 	"users": {}, "user": {}, "migrations": {}, "sessions": {}, "accounts": {},
 }
 
-// ReservedIdent reports whether name, case-insensitively, is a SQL keyword or common system-table name refused as a store's table.
+// ReservedIdent reports whether name, ASCII case-insensitively, is a SQL keyword or common system-table name refused as a store's table.
 func ReservedIdent(name string) bool {
-	_, bad := reservedSQLIdents[strings.ToLower(name)]
+	_, bad := reservedSQLIdents[asciicase.Lower(name)]
 	return bad
 }
 
-// SafeTableName reports whether name is a dotless SafeIdent of at most 64 bytes that is not ReservedIdent.
+// SafeTableName reports whether name is a dotless SafeIdent of at most MaxIdentBytes (63) bytes that is not ReservedIdent.
 func SafeTableName(name string) bool {
-	if name == "" || len(name) > 64 || strings.Contains(name, ".") {
+	if name == "" || len(name) > MaxIdentBytes || strings.Contains(name, ".") {
 		return false
 	}
 	if _, err := SafeIdent(name); err != nil {
@@ -235,9 +235,11 @@ func sanitizeColumn(s string) string {
 }
 
 func sanitizeDirection(s string) string {
-	switch strings.ToUpper(strings.TrimSpace(s)) {
-	case "ASC", "DESC":
-		return strings.ToUpper(strings.TrimSpace(s))
+	switch asciicase.Lower(strings.TrimSpace(s)) {
+	case "asc":
+		return "ASC"
+	case "desc":
+		return "DESC"
 	default:
 		return ""
 	}

@@ -20,8 +20,9 @@ import (
 
 // Read-scope operators the filter package does not define.
 const (
-	readOpNeq   filter.FilterOp = "neq"
-	readOpNotIn filter.FilterOp = "not_in"
+	readOpNeq        filter.FilterOp = "neq"
+	readOpNotIn      filter.FilterOp = "not_in"
+	readOpFailClosed filter.FilterOp = "fail_closed"
 )
 
 // entityReadScope returns nil when ent has no Exposure block.
@@ -125,6 +126,8 @@ func renderReadScope(preds []filter.ParsedFilter, qualifier string, startIdx int
 			parts = append(parts, fmt.Sprintf("%s NOT IN ($%d)", col(f.Field), idx))
 			args = append(args, f.BindValue())
 			idx++
+		case readOpFailClosed:
+			parts = append(parts, fmt.Sprintf("%s IS NULL AND 1 = 0", col(f.Field)))
 		default:
 			parts = append(parts, "1 = 0")
 		}
