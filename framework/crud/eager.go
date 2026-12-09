@@ -143,32 +143,45 @@ func eagerScopeFilters(ctx context.Context, target *entity.Entity) []filter.Pars
 		return nil
 	}
 	var out []filter.ParsedFilter
-	if ownerField := target.Config.Scope.OwnerField; ownerField != "" {
-		crossOwner := owner.IsCrossOwner(ctx)
-		if !crossOwner {
-			probe := &CrudHandler{Entity: target}
-			crossOwner = probe.crossOwnerReadGranted(ctx)
-		}
-		if !crossOwner {
-			var val string
-			if id, ok := owner.Get(ctx); ok && id != nil {
-				val = fmt.Sprintf("%v", id)
-			}
-			out = append(out, filter.ParsedFilter{
-				Field: ownerField,
-				Op:    filter.OpEq,
-				Value: val,
-			})
-		}
+	if f, ok := eagerOwnerFilter(ctx, target); ok {
+		out = append(out, f)
 	}
-	if target.Config.Scope.MultiTenant && !tenant.IsCrossTenant(ctx) {
-		out = append(out, filter.ParsedFilter{
-			Field: target.Config.TenantColumn(),
-			Op:    filter.OpEq,
-			Value: tenant.GetTenantID(ctx),
-		})
+	if f, ok := eagerTenantFilter(ctx, target); ok {
+		out = append(out, f)
 	}
 	return out
+}
+
+func eagerOwnerFilter(ctx context.Context, target *entity.Entity) (filter.ParsedFilter, bool) {
+	ownerField := target.Config.Scope.OwnerField
+	if ownerField == "" || owner.IsCrossOwner(ctx) {
+		return filter.ParsedFilter{}, false
+	}
+	probe := &CrudHandler{Entity: target}
+	if probe.crossOwnerReadGranted(ctx) {
+		return filter.ParsedFilter{}, false
+	}
+	var val string
+	if id, ok := owner.Get(ctx); ok && id != nil {
+		val = fmt.Sprintf("%v", id)
+	}
+	op := filter.OpEq
+	if val == "" {
+		op = readOpFailClosed
+	}
+	return filter.ParsedFilter{Field: ownerField, Op: op, Value: val}, true
+}
+
+func eagerTenantFilter(ctx context.Context, target *entity.Entity) (filter.ParsedFilter, bool) {
+	if !target.Config.Scope.MultiTenant || tenant.IsCrossTenant(ctx) {
+		return filter.ParsedFilter{}, false
+	}
+	tenantID := tenant.GetTenantID(ctx)
+	op := filter.OpEq
+	if tenantID == "" {
+		op = readOpFailClosed
+	}
+	return filter.ParsedFilter{Field: target.Config.TenantColumn(), Op: op, Value: tenantID}, true
 }
 
 // scopedTargetQuery builds a one-row target lookup: the caller's

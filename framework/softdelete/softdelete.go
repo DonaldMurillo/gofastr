@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	fwdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
@@ -25,9 +26,9 @@ func WithSoftDelete(ent *entity.Entity) *entity.Entity {
 	return ent
 }
 
-// SoftDelete sets the row's deleted_at to now (UTC) with no tenant, owner or access check; authorise the caller first.
+// SoftDelete sets the row's deleted_at to now (UTC, canonical TimestampLayout) with no tenant, owner or access check; authorise the caller first.
 func SoftDelete(ctx context.Context, db *sql.DB, table string, id string) error {
-	return setDeletedAt(ctx, db, table, id, "deleted_at = $2", time.Now().UTC())
+	return setDeletedAt(ctx, db, table, id, "deleted_at = $2", schema.FormatTimestamp(time.Now()))
 }
 
 // Restore clears the row's deleted_at with no tenant, owner or access check; authorise the caller first.

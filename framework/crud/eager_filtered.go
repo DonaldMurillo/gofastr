@@ -410,48 +410,63 @@ func renderFilterClause(filters []filter.ParsedFilter, table string, startIdx in
 	if len(filters) == 0 {
 		return "", nil
 	}
-	if table != "" && !isSafeTable(table) {
+	if !filtersIdentifiersSafe(filters, table) {
 		return " AND 1 = 0", nil
+	}
+	col := qualifiedCol(table)
+	var parts []string
+	var args []any
+	idx := startIdx
+	for i := 0; i < len(filters); i++ {
+		clause, extra, consumed := renderFilterTerm(filters, i, col, idx)
+		parts = append(parts, clause)
+		args = append(args, extra...)
+		idx += len(extra)
+		i += consumed
+	}
+	return " AND " + strings.Join(parts, " AND "), args
+}
+
+func filtersIdentifiersSafe(filters []filter.ParsedFilter, table string) bool {
+	if table != "" && !isSafeTable(table) {
+		return false
 	}
 	for _, f := range filters {
 		if !isSafeIdentifier(f.Field) {
-			return " AND 1 = 0", nil
+			return false
 		}
 	}
-	col := func(field string) string {
+	return true
+}
+
+func qualifiedCol(table string) func(string) string {
+	return func(field string) string {
 		if table != "" {
 			return query.QuoteKeyword(table + "." + field)
 		}
 		return query.QuoteKeyword(field)
 	}
-	var parts []string
-	var args []any
-	idx := startIdx
-	for i := 0; i < len(filters); i++ {
-		f := filters[i]
-		if f.Op == filter.OpIn {
-			phs := []string{fmt.Sprintf("$%d", idx)}
-			args = append(args, f.BindValue())
-			idx++
-			for i+1 < len(filters) && f.SameINList(filters[i+1]) {
-				i++
-				phs = append(phs, fmt.Sprintf("$%d", idx))
-				args = append(args, filters[i].BindValue())
-				idx++
-			}
-			parts = append(parts, fmt.Sprintf("%s IN (%s)", col(f.Field), strings.Join(phs, ", ")))
-			continue
+}
+
+func renderFilterTerm(filters []filter.ParsedFilter, i int, col func(string) string, idx int) (string, []any, int) {
+	f := filters[i]
+	switch f.Op {
+	case readOpFailClosed:
+		return fmt.Sprintf("%s IS NULL AND 1 = 0", col(f.Field)), nil, 0
+	case filter.OpIn:
+		phs := []string{fmt.Sprintf("$%d", idx)}
+		args := []any{f.BindValue()}
+		consumed := 0
+		for i+consumed+1 < len(filters) && f.SameINList(filters[i+consumed+1]) {
+			consumed++
+			phs = append(phs, fmt.Sprintf("$%d", idx+consumed))
+			args = append(args, filters[i+consumed].BindValue())
 		}
-		if f.Op == filter.OpLike {
-			clause, arg := filter.LikeClause(col(f.Field), idx, f.Value)
-			parts = append(parts, clause)
-			args = append(args, arg)
-			idx++
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("%s %s $%d", col(f.Field), opToSQL(f.Op), idx))
-		args = append(args, f.BindValue())
-		idx++
+		return fmt.Sprintf("%s IN (%s)", col(f.Field), strings.Join(phs, ", ")), args, consumed
+	case filter.OpLike:
+		clause, arg := filter.LikeClause(col(f.Field), idx, f.Value)
+		return clause, []any{arg}, 0
+	default:
+		return fmt.Sprintf("%s %s $%d", col(f.Field), opToSQL(f.Op), idx), []any{f.BindValue()}, 0
 	}
-	return " AND " + strings.Join(parts, " AND "), args
 }
