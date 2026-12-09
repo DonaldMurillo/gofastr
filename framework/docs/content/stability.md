@@ -17,11 +17,11 @@ runtime attributes.
   naming the old and new spelling, and a note in the `gofastr upgrade`
   registry that finds the affected code in an app and says what to
   write instead. Run `gofastr upgrade` before bumping the version.
-- Packages classified as Experimental — any path containing `/experimental/`,
-  plus `kiln/`, `codegen/`, `battery/desktop`, `battery/service`, and
-  `battery/telemetry` (see `stability/stability.go`) — are exempt. Their
-  docs must identify them as experimental and consumers should pin a
-  version.
+- Packages classified as Experimental — `framework/experimental/`, `kiln/`,
+  `codegen/`, `battery/desktop`, `battery/service`, and `battery/telemetry`
+  (see `stability/stability.go`; paths under `internal/` always classify as
+  `Internal`) — are exempt. Their docs must identify them as experimental
+  and consumers should pin a version.
 
 Security fixes follow the same rule. When the fix changes behavior an
 app relies on, the release notes name the risk, the affected versions,

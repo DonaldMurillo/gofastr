@@ -155,9 +155,12 @@ which keeps its app in an owned `app/` subpackage.)
 overwrite an existing project (`--force` to insist), then you own the
 code and edit it in place. Growth after that is **additive, never a
 merge**: `generate app --add` (partial yml) and the `generate entity|screen
-<name>` scaffold subcommands write only files that don't exist yet (with
-one narrow seam: in a `gofastr init` starter project, `generate screen
-<name>` inserts the route registration into `main.go`). Otherwise an owned
+<name>` scaffold subcommands write only files that don't exist yet, with
+two narrow exceptions: in a `gofastr init` starter project, `generate
+screen <name>` inserts the route registration into `main.go`; and when
+`generate app --add` declares new endpoints, it updates the endpoints
+section of `gofastr.settings.yml` and refreshes derived
+`entities/endpoints.gen.go`. Otherwise an owned
 file is never touched, so there is no re-run/merge loop and the app spec
 never becomes a canonical source you keep regenerating from. Anything the
 additive path can't scaffold, you write in the owned Go.
@@ -927,7 +930,8 @@ If you add a subpackage, grep `core/` for name conflicts first.
    facade re-exports; that's the whole point of the facade.
 
 8. **Run the full suite and repo gates**, including external consumers:
-   `./scripts/test-all.sh` (or `make test`), plus `go run ./cmd/primitives lint`
+   `./scripts/test-all.sh` (or `make test-all`; note `make test` runs
+   affected packages with `-short`), plus `go run ./cmd/primitives lint`
    and `go test ./stability/...` (every new package needs a stability
    classification and primitive ownership). Browser/integration packages
    (`examples/site`, `examples/meridian`, `core-ui/runtime`,

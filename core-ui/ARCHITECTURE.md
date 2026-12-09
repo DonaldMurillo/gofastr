@@ -1138,11 +1138,16 @@ static bundle) at build/runtime.
 Two kinds of fragment, and the distinction is a safety rule, not an
 optimization knob:
 
-- **Marker** (`signals`, `compute`, and every `src/*.js` demand module such
-  as `rpc`). Behavior is triggered by a `data-cui-*` marker in the DOM, so a
-  composition that omits the fragment self-heals: the kernel's
+- **Marker** (`signals`, `compute`, and marker-driven `src/*.js` demand
+  modules such as `rpc`). Behavior is triggered by a `data-cui-*` marker in
+  the DOM, so a composition that omits the fragment self-heals: the kernel's
   `_scanForModules` sees the marker and demand-loads it. Safe to omit by
-  default; a resolution miss cannot strand a marker.
+  default; a resolution miss cannot strand a marker. (A few `src/*.js`
+  modules have no DOM marker and load explicitly or internally instead:
+  `ws` and `rtc` via `__gofastr.loadModule`, `desktop` via the desktop
+  host's generated `bridge.js`, `formerrors` via `rpc.js` on a refused form
+  submission, and `action` via `registry.Requires("action")` or
+  `loadModule`.)
 - **Boot** (`kernel`, `nav`, `widgets-boot`, `widgets-boot-static`, `sse`,
   `boot-embed`). These install listeners or boot wiring with no recovery
   marker (`nav`'s `<a>` hijack, `widgets-boot`'s `/__gofastr/widgets`
@@ -1207,9 +1212,10 @@ by the SPA cross-chain swap after it replaces the layout shell.
 
 The viewport scroll lock (`documentElement.style.overflow`) is also
 owned by `doc` but is keyed by owner, not name: the widgets module locks
-with `widget:<name>` per mounted modal; the `panehost` module locks
-with `panehost:<host-id>` while a side pane is open in overlay-drawer
-mode. Any new surface that needs a scroll lock (lightbox zoom, drawer)
+with `widget:<name>` per mounted modal; the `headless-panehost` module locks
+with a per-host-element owner (`panehost:<sequence>`) while a side pane is
+open in overlay-drawer mode. Any new surface that needs a scroll lock
+(lightbox zoom, drawer)
 calls `lockScroll`/`unlockScroll` with its own owner token instead of
 touching the style property.
 
@@ -1257,7 +1263,7 @@ AND a pane is open, the registered `headless-panehost` module sets
 `data-hui-pane-mode="overlay"` on the host. CSS repositions the open
 pane as a fixed right-edge drawer with a backdrop scrim (`::before`);
 the module applies a focus trap (Tab cycles within the pane, reusing
-`NS._focusSel` candidates filtered by `tabIndex >= 0`), a refcounted scroll lock (`doc.lockScroll('panehost:<id>')`),
+`NS._focusSel` candidates filtered by `tabIndex >= 0`), a refcounted per-instance scroll lock (`doc.lockScroll('panehost:<sequence>')`),
 and ESC / backdrop-click-to-close. Widening the viewport or closing the
 pane clears overlay mode and releases the lock. The 768px breakpoint
 literal MUST stay in sync between this module and the `ui-pane-host`
@@ -3250,9 +3256,9 @@ func modalCSS(t style.Theme) string {
 
 type Modal struct { Title string }
 func (m *Modal) Render() render.HTML {
-    return html.Div(
-        html.Div(render.Text(m.Title)).Class("header"),
-        html.Div(render.Text("…")).Class("body"),
+    return html.Div(html.DivConfig{},
+        html.Div(html.DivConfig{Class: "header"}, render.Text(m.Title)),
+        html.Div(html.DivConfig{Class: "body"}, render.Text("…")),
     )
 }
 
