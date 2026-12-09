@@ -43,13 +43,14 @@ any replica serves any request.
 
 ---
 
-## The five scenarios
+## The six scenarios
 
 | Scenario | What runs | What's on the wire |
 |---|---|---|
 | **Initial load** of any URL | Full SSR via `framework/uihost` → `app.RenderPage` → `ScreenLoader.Load(ctx)` → `Screen.RenderCtx(ctx)` | One HTML response with everything inline |
 | **Page → page navigation** (`/a` → `/b`) | Client-side router intercepts `<a>` click, fetches partial via `X-Gofastr-Navigate: 1` + `X-Gofastr-From: /a`, swaps the content cell of the deepest layout layer the two routes share (`X-Gofastr-Swap` names it), caches the previous page for instant back. No shared root → full fetch + shell swap | One small partial HTML response: only the screen content plus whatever layout layers actually differ; shared chrome never re-sent |
-| **In-page state change** (sort, paginate, expand a row, open a tab) | Click on an island element → RPC to the island's handler → server returns new island HTML → runtime swaps just the island's slot | One small RPC response with the changed island HTML |
+| **A list screen's own sort, page or filter** | A query-string link on the same route (`<a href="?p=2">`). The router intercepts it like a page navigation and the server renders the list from the query | The same partial response as a navigation |
+| **In-page state change on an island** (sort or page a region embedded in a page, expand a row, open a tab) | Click on an island element → RPC to the island's handler → server returns new island HTML → runtime swaps just the island's slot | One small RPC response with the changed island HTML |
 | **Passive freshness** (a counter, a status, a dashboard that should stay roughly current) | `data-cui-poll` region (or `Builder.Poll` widget) → interval GET of a server-rendered fragment → runtime swaps the region | One small GET per interval; no connection held, any replica answers |
 | **Server-pushed update** (background event, another user's action) | Server renders fresh island HTML and calls `Manager.PushUpdate` → `island` SSE frame → runtime swaps the matching `[data-island="…"]` region | SSE frames over a single long-lived connection |
 
@@ -64,10 +65,11 @@ An island is a **server-rendered, server-driven component** with its own
 RPC endpoints and (optionally) signal bindings. It owns:
 
 1. Its rendered HTML (SSR).
-2. Its server-side state (in memory or DB).
+2. Its server-side state (in the DB: the interactive layer is stateless, so never in process RAM; any replica serves any request).
 3. Its update logic (handlers that re-render and respond).
 
-Pagination is an island. A sortable table is an island. A "favorite" toggle
+A pager or sortable table embedded in a page is an island (a list
+screen's own pager is query-string links; Hard rule 1). A "favorite" toggle
 on a card is an island. A page header that needs to react to user-scope
 changes is an island. **Inline content that never changes** (a static
 heading, a piece of marketing copy, a footer) is **not** an island; it's
@@ -115,10 +117,12 @@ registers for the lower layer to clone (`registry.RegisterTemplate`,
 The `data-fui-*` keys that remain are the framework's own modules'
 and hosts': `data-fui-lightbox*` and `data-fui-zoomed` (the kit's
 lightbox module), `data-fui-dropzone-preview*` (its dropzone module),
-`data-fui-pane*` (its pane host), `data-fui-z-tier` (`ui.Sticky`'s
-sheet), `data-fui-network-retry-*`, `data-fui-plugin*`
-(`framework/pluginhost`) and `data-fui-page-loading`
-(`framework/uihost`). Every other attribute the runtime reads is
+`data-fui-local-*` (`framework/localentity`'s `localentity` and
+`localentity-form` behaviours), `data-fui-z-tier` (`ui.Sticky`'s sheet),
+`data-fui-plugin*` (`framework/pluginhost`) and `data-fui-page-loading`
+(`framework/uihost`). (`PaneHost` and `NetworkRetryBanner` moved to
+`framework/headless` and use `data-hui-pane*` and `data-hui-network-retry`
+/ `data-hui-system-offline`.) Every other attribute the runtime reads is
 `data-cui-*`, in the table below.
 
 RPC writes send `Content-Type: application/json` even when an action

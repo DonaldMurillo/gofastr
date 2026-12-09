@@ -210,11 +210,19 @@ design intent without presenting it as shipped behavior):
   advertise `subscribe`) and the GET `/mcp`
   stream sends keepalives only. A client polls the read to follow a
   turn.
-- **`--framework` default model.** The default profile targets
-  `zai:glm-5.1`, which is first in the ZAI catalog.
+- **Slash commands.** The v0.1 TUI locally handles `/help`, `/clear`,
+  `/tasks`, `/web`, `/quit`, `/profile`, `/cost`, and `/health`, and sends
+  control requests for `/model <id>` and `/compact` (whose engine-side
+  handling lands in v0.2). Namespaced commands (`/sessions:*`,
+  `/profiles:*`, `/skills:*`, `/agents:*`, `/mcp:*`, `/permissions*`) are
+  not yet dispatched locally and remain target design.
 
-Where a later section reads as if one of the above is live, treat it as
-design intent, not current behavior.
+Shipped profile defaults: the `default` profile targets `zai:glm-5.1`
+(first in the ZAI catalog), and the `framework` profile targets
+`openrouter:anthropic/claude-sonnet-4`.
+
+Where a later section reads as if one of the unbuilt items above is live,
+treat it as design intent, not current behavior.
 
 ## Threat model
 
@@ -388,7 +396,7 @@ posture.
 - Memory: file-based typed memory.
 - Threat model: complete; all defenses listed above active.
 - Profiles: `framework` and `default` shipped. `framework` defaults
-  to `openrouter:claude-sonnet-4` (not Copilot).
+  to `openrouter:anthropic/claude-sonnet-4` (not Copilot).
 
 ### v0.2
 
@@ -467,10 +475,9 @@ agreement).
 ## Package map
 
 ```
-cmd/gofastr/                 `gofastr harness` subcommand (owns CLI flags, profile load,
-│   harness.go                transport + client start, engine bootstrap) + harness_http.go,
-│   harness_creds.go,         harness_mcp.go — the surface New() does not own.
-│   harness_mcp.go
+cmd/gofastr/internal/harnesscmd/   `gofastr harness` subcommand (CLI flags, profile load,
+│   harness.go, harness_http.go,    transport + client start, engine bootstrap, HTTP/MCP/
+│   harness_creds.go, harness_mcp.go creds subcommands) — the surface New() does not own.
 
 framework/experimental/harness/
 ├── harness.go              Harness struct — composes the subsystems New() builds
@@ -2664,7 +2671,7 @@ code-exec hazard; `evil = "/skills:exfiltrate"`). Aliases never
 expand to built-in commands (no shadowing); conflicts at load time
 are rejected with a clear error.
 
-### Built-in commands shipped in v0.1
+### Built-in commands (target design; see § Maturity for v0.1 gaps)
 
 | Command | Effect |
 |---|---|
@@ -2742,8 +2749,9 @@ Components: `engine`, `multiplex`, `provider.<name>`,
 `auth`. Default level `info`; per-component overrides via
 `--log-level engine=debug,provider.copilot=trace`.
 
-The raw-provider-request debug mode is a per-session toggle:
-`harness debug --raw` enables full request/response dumps to a
+The raw-provider-request debug mode is a planned per-session toggle
+(`harness debug --raw`, not yet wired in `cmd/gofastr/internal/harnesscmd`)
+that enables full request/response dumps to a
 session-scoped file at `~/.local/state/gofastr/harness/debug/<SessionID>.jsonl`.
 Dumps are written **before** the redaction middleware on the way in
 and **after** it on the way out, so the debug file contains
@@ -2776,10 +2784,11 @@ encryption as the session log.
 
 ## End
 
-This document is the harness contract: every system it describes is
-implemented in `framework/experimental/harness/` and exercised by tests. There is
-no separate roadmap; future capabilities live in this doc or they do
-not exist.
+This document is the harness design contract: the shipped v0.1 subset
+lives in `framework/experimental/harness/` and is exercised by tests,
+while the unbuilt surfaces listed in [§ Maturity](#maturity-what-is-and-isnt-built)
+remain design intent. There is no separate roadmap; future capabilities
+live in this doc or they do not exist.
 
 Updates require a PR that references the section being changed.
 Breaking changes follow § Protocol versioning & evolution →

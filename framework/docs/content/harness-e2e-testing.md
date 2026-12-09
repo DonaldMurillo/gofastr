@@ -48,18 +48,26 @@ MCP-capable client can drive it. To wire it into Claude Code:
 
 ### Step 1: set the credstore passphrase + provider key
 
+If you already have a credstore, reuse its existing passphrase; generate a
+new one only when creating a store for the first time:
+
 ```bash
 export GOFASTR_HARNESS_PASSPHRASE="$(openssl rand -hex 16)"
 ```
 
-Then put your provider key into the credstore by running the harness
-once interactively (it'll auto-create the credstore file under
-`~/.config/gofastr/harness/creds.enc`):
+Then store your provider key in the encrypted credstore with
+`gofastr harness creds add` (written to
+`$XDG_CONFIG_HOME/gofastr/harness/creds.enc` when `XDG_CONFIG_HOME` is an
+absolute path, or `~/.config/gofastr/harness/creds.enc` otherwise):
 
 ```bash
-# A one-shot interactive run; the credstore is decrypted on first
-# access. We'll add a `creds add` subcommand later; for v0.1, put the
-# key in via env var that the harness reads on boot:
+# Store in the encrypted credstore (`-` reads the secret from GOFASTR_HARNESS_SECRET or stdin):
+GOFASTR_HARNESS_PASSPHRASE="$GOFASTR_HARNESS_PASSPHRASE" \
+  GOFASTR_HARNESS_SECRET="zai_..." \
+  gofastr harness creds add zai default -
+
+# Or, for a standalone one-shot CLI run without storing the key
+# (for the MCP server in Step 2, store it in creds.enc above or also set ZAI_API_KEY in the MCP env block):
 ZAI_API_KEY=zai_... GOFASTR_HARNESS_PASSPHRASE="$GOFASTR_HARNESS_PASSPHRASE" \
   gofastr harness --prompt "ping"
 ```

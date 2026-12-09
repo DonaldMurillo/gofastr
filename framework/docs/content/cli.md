@@ -59,13 +59,13 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
   - `--analyzer <name>`, `--config <file>`, `--no-vet`.
 - **`gofastr audit a11y --url <base>`**: run a live axe-core accessibility scan in light and dark mode (`--email`, `--password -` reads from `GOFASTR_AUDIT_PASSWORD` or stdin).
 - **`gofastr audit deps`**: list dependencies with `init()` global registrations and any [unmounted](unmount.md) packages.
-- **`gofastr audit lint`**: legacy security/SQL scanner (superseded by `gofastr verify security data`).
 
 ## Generators & packages
 
 - **`gofastr validate <gofastr.yml>`**: validate an app spec (including unscoped-PII checks) without writing files.
 - **`gofastr generate app <gofastr.yml>`**: one-shot scaffold of a full app as plain Go you own ([app spec tutorial](tutorial-app-spec.md)). Use `--add`, `generate entity <name>`, or `generate screen <name>` (`--from-a11y=<file>`) to add to an app-spec project. In an `init` starter, `generate screen` creates one new file and adds just the registration to `main.go` when the starter mount and existing routes can be checked. Otherwise, it leaves wiring to you and includes `manual_registration` in `--json` output.
 - **`gofastr generate [--config <file>] [--watch]`**: run configured generators from `gofastr.settings.yml` ([codegen](codegen.md)).
+- **`gofastr generate endpoints`**: regenerate derived `entities/endpoints.gen.go` registrations from `gofastr.settings.yml` ([endpoints](endpoints.md)).
 - **`gofastr generate styles [patterns]`**: check `*.tokens.css` and `*.style.css` files against theme tokens, emit typed `*_tokens.gen.go` / `*_style.gen.go` bindings, and write `.gofastr/tokens.css` for editor completion ([theming](theming.md#app-tokens-in-css-nametokenscss)).
 - **`gofastr generate package [<name>]`**: copy a canonical chrome package (`siteheader`, `sitefooter`, `docpage`) into your module as owned code (`--out`, `--dry-run`).
 - **`gofastr generate client`**: rebuild `entities/client/client.go` from `entities/*.go` (`--force`, `--dry-run`, `--json`).
@@ -87,7 +87,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 ## Telemetry, desktop & extras
 
 - **`gofastr telemetry stats|logs|requests|issues|request`**: inspect on-disk logs and traces written by `battery/telemetry`, even when the app is stopped ([telemetry](telemetry.md)). Supports `--dir`, `--app`, `--since`, `--limit`, `--route`, `--level`, `--grep`, `--failed`, `--slow`, `--json`.
-- **`gofastr desktop build|install|uninstall`**: build pure-Go OS WebView binaries/bundles (`--format=tar.gz` on Linux) and manage per-user Linux installs ([desktop](desktop.md#the-gofastr-desktop-verbs)).
+- **`gofastr desktop run|build|install|uninstall|types|keygen|feed`**: run and package pure-Go OS WebView binaries/bundles (`--format=tar.gz` on Linux), manage per-user Linux installs, emit TypeScript bridge types, mint signing keys, and build signed update feeds ([desktop](desktop.md#the-gofastr-desktop-verbs)).
 - **`gofastr plugin list|add|remove|trust|untrust|doctor`**: register and verify external CLI plugins (such as `gofastr-native`), trust repo-declared extensions in `gofastr.settings.yml`, and opt into command hooks or built-in overrides ([CLI plugins](cli-plugins.md)). Pass `--builtin` (or `GOFASTR_NO_PLUGINS=1`) to run a built-in command directly without plugin hooks or overrides.
 - **`gofastr semantic index|watch|query|stats|clear`**: manage the local semantic search index ([semantic search](semantic-search.md)).
 - **`gofastr harness`**: experimental agent harness (`harness mcp`, `harness creds`).
