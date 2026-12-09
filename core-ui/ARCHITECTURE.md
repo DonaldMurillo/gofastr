@@ -1,136 +1,5 @@
 # GoFastr UI architecture
 
-UIHost chooses between the HTML and Markdown representations before rendering
-the document; see [Markdown content negotiation](../framework/docs/content/agent-ready.md#markdown-content-negotiation).
-Markdown conversion selects the `href`, `src`, and `alt` attributes by
-name from the parsed HTML for links and images.
-
-Strict sitemap origin validation lives in `uihost.InvalidSitemapBaseURL`.
-App-spec validation calls the same check before generation; an omitted
-origin remains valid there because generated apps default to localhost.
-
-After a repeater row removal, focus recovery tries remaining row controls
-in order and verifies that each focus attempt succeeded. Invisible controls
-must not strand focus on the document body; Add is the final fallback.
-
-Entity-form string bounds stay server-side, where length counts Unicode
-code points; native UTF-16 length attributes must not truncate valid text.
-
-Live navigation snapshots scrub transient RPC state from both primary
-content and every kept-layer outlet or area; fetched fill bytes remain
-untouched, and outlet captures never carry document metadata.
-
-The deferred-parts boot handoff consumes envelope-module load failures.
-A missing chunk leaves inline server-rendered content usable without an
-unhandled promise rejection.
-
-A deferred-route cache replay marks loading regions only for part
-addresses it actually requests. Inline boot and leave snapshots with no
-part record retain their rendered outlets; already-armed loading entries
-for unrequested addresses are restored and their timers cancelled.
-
-Typed text/number/date/datetime fields, native Select, and FormRepeater
-take the render context through `Ctx`. Name-derived IDs claim a scoped
-family (hint/error or repeater items), while explicit IDs reserve that
-family unchanged. Sibling controls with the same field name therefore
-keep their own labels and descriptions when rendered with a page scope.
-
-Radio and checkbox groups claim their group, description and indexed
-leaf IDs as one scoped family. Each group exposes its own Go option type,
-and both feed the same internal renderer. Leaf identity is the option index,
-never the value's lossy slug. Standalone radio, checkbox and switch configs
-carry `Ctx` too; a Switch allocates its control ID once and reuses it for
-its message, even when another switch has the same submitted name.
-
-Agent-ready bundles merge nonzero discovery fields into granular llms.txt
-and card settings, preserving omitted fields rather than replacing surfaces.
-Agent-card skills retain per-skill input/output MIME modes across A2A wiring.
-MCP manifest discovery links require an explicitly mounted manifest path;
-an advertised MCP endpoint alone does not imply a well-known manifest.
-
-DatePicker uses the request locale's calendar for month boundaries, captions,
-day numbers, and day labels. It sends the calendar identifier for range
-announcements and the destination month spans for keyboard navigation.
-An undrawn day without a page or grid language keeps its ISO date.
-
-RTC reconnect snapshots retain connected/connecting peer connections only
-with stable signaling. A pending offer rebuilds with tracks and channels,
-so perfect negotiation can accept the remote peer's replacement offer.
-
-Action-script seeding observes SSR script errors and, after document load,
-only retains scripts whose component handlers registered. Failed boot
-scripts remain eligible for the next component scan.
-
-Navigation refreshes a supplied CSRF meta token from full documents and
-partial head carriers. Responses omitting the token retain the current one.
-CSRF tokens are live security state, never page-owned metadata: marked tokens
-survive page-head cleanup, and cache or prefetch replay never restores an
-earlier token. Prefetch replay still reports `cached: false` to navigation
-listeners; its separate head-sync flag skips only CSRF token installation.
-Head synchronization finishes before `gofastr:navigate`, so its listeners can
-submit with the supplied token immediately.
-
-Envelope and core navigation share percent-decoded segment normalization
-and typed-parameter matching, including deferred-region route addresses.
-Layout keys and deferred addresses substitute decoded captured values for both
-plain and typed group parameters, including literal slashes and percent signs.
-
-Widget state hydration refuses cross-origin endpoints without aborting
-mounting: local actions, lifecycle listeners and dismissal remain wired.
-
-An open native modal dialog owns Escape and Tab above an intercepted
-pane. The intercept keyboard handlers stand down until the dialog closes,
-then resume the pane's own dismissal and focus containment.
-When return or Back refetches a pane, focus is restored after replacement:
-prefer the opener's replacement by ID (or the current control on a same-pane
-refresh), otherwise focus the first control in the refreshed pane.
-The native-modal lookup is guarded: browsers rejecting `:modal` still receive
-the pane's Escape dismissal and forward/reverse Tab containment.
-
-Owned-style checking and compilation reject custom media inside
-`@container`, including dark-nested blocks. Container size features and
-style queries remain native CSS; symbolic viewport media belong in `@media`.
-The container scanner exempts the full nested or boolean contents of `style()`;
-custom-media-shaped conditions outside that function remain refused.
-
-The seven form-helper markers demand-load `widgethelpers` on ordinary
-pages, at boot and after insertion; widgets are not a loading prerequisite.
-The demand scanner schedules idle modules directly, without a batching
-queue, keeping those markers inside the existing level-6 byte budget.
-Its level-1 ceiling (`coreCongestionWindowGZ` in `budget_test.go`) stays
-tight enough that the overflow fixture still proves the compression-cliff
-guard.
-
-Tree Enter follows the row's own link on branches as well as leaves;
-Space toggles branches, and Enter toggles only branches without a link.
-
-Scripted comboboxes own Enter even without an active result, so an
-unhighlighted, empty or closed list never submits its no-script GET form.
-
-`interactive.OptimisticUpdate` refuses Action options its headless action
-contract cannot carry, including confirmation, bodies, toasts and effects.
-Its native button uses `type="button"`, so an enclosing form never submits
-before hydration or in a static export.
-Signal display bindings (`BindHTML`, `BindText`, `BindAttr`) and
-`AnimateOnSignal` refuse `__proto__`, `constructor` and `prototype` before
-emitting a binding, just as signal mutation helpers do.
-SectionMenu formats both filtered and total counts through the kernel's
-`formatNumber`, retaining the page language's digits after filtering and
-clearing. The number-fill lint also rejects raw slash-separated count ratios.
-
-`ui.SelectConfig.Selected` preserves stored values absent from its options;
-a nonempty value takes precedence over option-level selection flags.
-
-The CSP source linter accepts comment directives in LF and CRLF files.
-The directive must still occupy its whole comment line.
-Disk-backed UI host static files use operation-scoped `os.Root` handles.
-Each read verifies the original directory identity and retains kernel path
-containment. An idle host does not hold directory handles open on Windows.
-`UIHost.AssetURL` gives a static file a content-hash URL (`?v=<hash>`); the
-host serves a request at the file's current hash with immutable caching.
-RPC success toasts finish before navigation, including the feedback module's
-first lazy load.
-
 > **Read this before writing any UI, runtime, or `framework/uihost` code.**
 > Misunderstanding the model has caused multiple round-trips of rework.
 > This document is the contract.
@@ -161,55 +30,9 @@ of client signals → RPC → poll → SSE push is
 (sessions are signed tokens, state lives in the DB or the client signal
 store), so any replica serves any request.
 
-Recovered component and layout render panics retain their fallback behavior,
-but report the component type, scrubbed panic message, and stack at error
-level. This applies in development and production. In Go test binaries,
-UI host page requests (full pages, navigation partials, fills envelopes,
-and deferred parts) answer 500 after a recovered render panic, keeping
-the existing fallback body. Rendering completes before the first response
-write; the test-only writer selects the status before committing headers.
-These finite responses do not stream. The separate SSE endpoint is unchanged.
-`framework.TestHarness` also attaches a request-local observer that fails
-its test. Generated end-to-end tests inspect captured server logs for the
-same failures, including requests made by their browser. Production and
-`gofastr dev` keep their existing recovery status.
-Tests that deliberately exercise recovery can wrap their own handler with
-`framework/testkit.AllowRenderPanics(t, handler)` to keep production status.
-The exemption ends at `t.Cleanup`, affects no other handler, and is safe
-for parallel tests with separate wrappers and servers. It does not silence
-logs or TestHarness reporters and cannot be selected by an HTTP request.
-
-The same test binaries (and `gofastr dev`) scan every markup response
-the app router serves (pages, partials, island RPC answers, widget
-chrome, and the HTML inside JSON signal values) for names the upgrade
-registry retired — classes and `data-cui-*` attributes — and report
-them through a separate observer; a retired name never changes a
-response's status. Production never scans. See
-`framework/docs/content/testkit.md` § Retired markup.
-
-Document titles append ` — <app name>` only when the screen title does
-not already end with that exact suffix. Full pages, not-found outlet
-outcomes, recovery screens, and partial-navigation title headers follow
-the same rule.
-
-Full pages and navigation partials resolve the screen's trimmed
-`ScreenLang` after `Load`. Empty values and panics use the route language.
-The layout and partial head use the same resolved language.
-
-Custom not-found screens can implement
-`uihost.NotFoundTitler.NotFoundTitle(context.Context, string)` to choose
-the title for the current request path, without storing that path on the
-shared screen. An empty path identifies a missing-outlet outcome. Empty
-custom titles fall back to `app.ScreenTitler.ScreenTitle(ctx)`, then the
-generic not-found title. Full loads and partial navigation use the same
-effective title; a failed route's registered title cannot replace it.
-An unmatched route keeps its request path even when the root layout has
-a `FallbackNotFound` outlet. The empty-path outcome applies only when a
-registered route cannot fill its required outlet.
-
 ---
 
-## The five scenarios
+## The six scenarios
 
 | Scenario | What runs | What's on the wire |
 |---|---|---|
@@ -222,6 +45,70 @@ registered route cannot fill its required outlet.
 
 **Forms and mutations** follow the in-page pattern: POST to the island's
 RPC handler, response carries the new island HTML.
+
+## Host, document & recovery invariants
+
+- **Render-panic observability & test status.** Recovered component and
+  layout render panics retain their fallback behavior, but report the
+  component type, scrubbed panic message, and stack at error level in both
+  development and production. In Go test binaries, UI host page requests
+  (full pages, navigation partials, fills envelopes, and deferred parts)
+  answer 500 after a recovered render panic while keeping the fallback body.
+  Rendering completes before the first response write so the test-only
+  writer selects the status before committing headers; these finite
+  responses do not stream (the separate SSE endpoint is unchanged).
+  `framework.TestHarness` attaches a request-local observer that fails its
+  test, and generated end-to-end tests inspect captured server logs for the
+  same failures (including browser requests). Production and `gofastr dev`
+  keep their recovery status. Tests deliberately exercising recovery wrap
+  their handler with `framework/testkit.AllowRenderPanics(t, handler)`
+  (ended at `t.Cleanup`, safe for parallel tests, cannot be selected by an
+  HTTP request, does not silence logs or `TestHarness` reporters).
+- **Retired-markup scan.** Test binaries and `gofastr dev` scan every
+  markup response the app router serves (pages, partials, island RPC
+  answers, widget chrome, and HTML inside JSON signal values) for names the
+  upgrade registry retired — classes and `data-cui-*` attributes — and
+  report them through a separate observer without changing response status.
+  Production never scans; see `framework/docs/content/testkit.md` § Retired
+  markup.
+- **Document titles & language.** Document titles append ` — <app name>`
+  only when the screen title does not already end with that exact suffix
+  (full pages, not-found outlet outcomes, recovery screens, and
+  partial-navigation title headers). Full pages and navigation partials
+  resolve the screen's trimmed `ScreenLang` after `Load`, falling back to
+  the route language on empty values or panics; the layout and partial head
+  use the same resolved language.
+- **Custom not-found titles.** Custom not-found screens can implement
+  `uihost.NotFoundTitler.NotFoundTitle(context.Context, string)` to choose
+  a title for the current request path without storing it on the shared
+  screen. An empty path identifies a missing-outlet outcome (used only when
+  a registered route cannot fill its required outlet; unmatched routes keep
+  their request path even when the root layout has a `FallbackNotFound`
+  outlet). Empty custom titles fall back to `app.ScreenTitler.ScreenTitle(ctx)`,
+  then the generic not-found title; full loads and partial navigation use
+  the same effective title, and a failed route's registered title cannot
+  replace it.
+- **Static files, asset URLs & CSP linting.** Disk-backed UI host static
+  files use operation-scoped `os.Root` handles: each read verifies the
+  original directory identity and retains kernel path containment, and an
+  idle host holds no directory handles open on Windows. `UIHost.AssetURL`
+  gives a static file a content-hash URL (`?v=<hash>`); the host serves
+  requests at the current hash with immutable caching. The CSP source
+  linter accepts comment directives in both LF and CRLF files when the
+  directive occupies its whole comment line.
+- **Markdown negotiation, sitemaps & agent discovery.** UIHost chooses
+  between HTML and Markdown representations before rendering the document;
+  see [Markdown content negotiation](../framework/docs/content/agent-ready.md#markdown-content-negotiation).
+  Markdown conversion selects `href`, `src`, and `alt` attributes by name
+  from parsed HTML for links and images. Strict sitemap origin validation
+  lives in `uihost.InvalidSitemapBaseURL` (also called by app-spec
+  validation before generation; an omitted origin stays valid there because
+  generated apps default to localhost). Agent-ready bundles merge nonzero
+  discovery fields into granular `llms.txt` and card settings rather than
+  replacing omitted fields; agent-card skills retain per-skill input/output
+  MIME modes across A2A wiring; MCP manifest discovery links require an
+  explicitly mounted manifest path (an advertised MCP endpoint alone does
+  not imply a well-known manifest).
 
 ## Screen render failures: 404 vs 500
 
@@ -407,11 +294,15 @@ still be cleared along with their search results.
 The `data-fui-*` keys that remain are the framework's own modules'
 and hosts': `data-fui-lightbox*` and `data-fui-zoomed` (the kit's
 lightbox module), `data-fui-dropzone-preview*` (its dropzone module),
-`data-fui-pane*` (its pane host), `data-fui-local-*` (`framework/localentity`'s `localentity` and `localentity-form` behaviours: the list, form and count carriers, their row/empty templates, the `-text`/`-delete`/`-edit` hooks inside a row, and the `-item`/`-key`/`-editing`/`-state` marks the module writes), `data-fui-z-tier` (`ui.Sticky`'s
-sheet), `data-fui-network-retry-*`, `data-fui-plugin*`
-(`framework/pluginhost`) and `data-fui-page-loading`
-(`framework/uihost`). Every other attribute the runtime reads is
-`data-cui-*`, in the table below.
+`data-fui-local-*` (`framework/localentity`'s `localentity` and `localentity-form`
+behaviours: the list, form and count carriers, their row/empty templates,
+the `-text`/`-delete`/`-edit` hooks inside a row, and the
+`-item`/`-key`/`-editing`/`-state` marks the module writes),
+`data-fui-z-tier` (`ui.Sticky`'s sheet), `data-fui-plugin*`
+(`framework/pluginhost`) and `data-fui-page-loading` (`framework/uihost`).
+(`PaneHost` and `NetworkRetryBanner` moved to `framework/headless` and use
+`data-hui-pane*` and `data-hui-network-retry` / `data-hui-system-offline`.)
+Every other attribute the runtime reads is `data-cui-*`, in the table below.
 
 | Attribute | Purpose |
 |---|---|
@@ -472,7 +363,7 @@ sheet), `data-fui-network-retry-*`, `data-fui-plugin*`
 | `data-cui-skip-label="<text>"` | Same carrier and same rule as `data-cui-lang`, for the app shell's skip-link text (`App.SkipLabelFor` / `WithSkipLabelFunc`; the default is the `app.skip_to_main` phrase in the request's language): after every SPA swap the runtime writes it into the `[data-skip-link]` link, the first string a keyboard user tabs to, so it speaks the destination page's language (#411). |
 | `data-cui-strings="<json>"` | On the inert `template[data-cui-page-head]` a SPA partial carries (uihost), and on the carrier the runtime builds from a fully fetched page (from its `#gofastr-strings` block): the runtime strings in the destination reader's locale (`runtime.StringsJSON`). A soft navigation keeps the document, so after every swap whose payload has the page-head template the runtime replaces `say()`'s table with this map; an absent attribute means English and clears the previous page's words. |
 | `data-hui-disclosure` / `data-hui-disclosure-trap` / `data-hui-disclosure-dismiss` / `data-hui-disclosure-persist="<key>"` | On a `headless.Disclosure` / `framework/ui.Collapsible` `<details>` (and on menu dropdowns, which compose the same anatomy): `headless-disclosure` (a registered behaviour of `framework/headless`) mirrors `aria-expanded` onto the controller, closes the deepest open disclosure containing focus on Escape with focus returned to its controller, closes non-persistent disclosures on `gofastr:navigate` and when a link inside one is clicked (not a `data-cui-open` link, which opens a widget over the page, so the menu stays and the widget returns focus into it), restores/writes the open state of persistent ones under a namespaced, component-encoded session key, closes an open dismiss disclosure (every menu root, and `Disclosure.Dismiss`) on a click outside it or a touch or pen release on plain content outside it (iOS Safari sends no click for a tap on content with no click handler of its own; a tap on a control closes it through the control's click, so an in-flow panel never collapses before the browser aims that click), opens a dismiss panel its sheet anchors to the trigger (a computed `position-anchor: --hui-disclosure` with `popover` set, which the kit's menu and dropdown sheets set on the `[popover]` panel where the browser has anchor positioning) as a manual popover in the top layer, past every clipping box, as soon as the `open` attribute changes, and removes the `popover` attribute on close; for any other dismiss panel it shifts an opened dismiss disclosure's panel back inside the viewport when it would cross an inline edge (writing `--hui-panel-shift`, which the kit's menu and dropdown panels read as a `translate`), floats an opened dismiss panel that a scrolling ancestor would clip (a table's last-row menu) as `position: fixed` at its trigger's edge, flipped above the trigger when the viewport has no room below and moved with it while anything scrolls, its inline styles cleared on close, and confines Tab inside the topmost open trap disclosure, its summary included (the widget runtime's own containment technique over the kernel's focus selector), arming that containment also for a trap disclosure already open when the module loads. A trap holds only while its disclosure is drawn: one its sheet stops drawing while open (a phone menu hidden from a breakpoint up, after the window widens) is closed and its containment released, so the page is never left inert around a hidden drawer. |
-| `X-Gofastr-Defer: 1` | On a client navigation's PAGE request (with `X-Gofastr-Navigate`/`X-Gofastr-From`) whose destination route has deferred outlets (`app.OutletSpec.Deferred`, listed per route in the manifest's `deferred` array): the server skips those outlets' loaders and ships their `Loading` content in place — kept layers as envelope fills, rendered layers inline in the cells. Without the header (a first load, a whole document) every fill renders inline: nothing depends on JavaScript. Deferral belongs to the OUTLET, not a fill (a candidate can decline at request time, so a per-fill flag cannot tell the manifest in advance).. |
+| `X-Gofastr-Defer: 1` | On a client navigation's PAGE request (with `X-Gofastr-Navigate`/`X-Gofastr-From`) whose destination route has deferred outlets (`app.OutletSpec.Deferred`, listed per route in the manifest's `deferred` array): the server skips those outlets' loaders and ships their `Loading` content in place — kept layers as envelope fills, rendered layers inline in the cells. Without the header (a first load, a whole document) every fill renders inline: nothing depends on JavaScript. Deferral belongs to the OUTLET, not a fill (a candidate can decline at request time, so a per-fill flag cannot tell the manifest in advance). |
 | `X-Gofastr-Part: <addr>` | One deferred outlet's fill, as its own request beside the page fetch: the same URL plus this header (plus `X-Gofastr-Navigate: 1`), read with `text()` so DevTools shows the request with its body, status and timing (streaming was removed for exactly this: Chrome keeps no body for a fetch read through a stream reader). The server runs the policy phase and ONLY the winning fill's loader — no screen `Load`, no other fills, no area builds — and answers one `<template data-cui-fill="<addr>">` plus an optional seed delta (never a session mint; `Cache-Control: no-store`). Parts fetch with priority `low` beside the page's `high`, at most three in flight, the rest queued; parts landing before the page commit wait in a buffer, the commit applies the page then the buffer, later parts apply on land through the region's `data-cui-loadstate` exit (never a second view transition). A whole-page disagreement — the route not resolving, the address not a deferred outlet of it, a policy Redirect/Block, a dead session — answers 409 with `X-Gofastr-Part-Reset: 1` and no body the client applies; the runtime reloads the URL as a whole document, at most once per navigation. A part that fails in transport (a non-2xx answer such as a proxy's 502, 503 or 429, or a dropped connection) is requested once more after a short pause; a second failure puts the region in `data-cui-loadstate="error"`. |
 | `X-Gofastr-Markup: 2` | On every navigation request the runtime makes (the click's partial fetch, the envelope navigator, hover/visible prefetch, intercepted overlays, deferred parts): the markup generation the live kernel reads, from `window.__gofastr._markup` (`runtime.MarkupVersion` in Go; 2 is the `data-cui-*` spelling, 1 the `data-fui-*` one through v0.86). Modules read the kernel's value, so a module loaded into an older kernel sends none. A tab opened before a deploy keeps its runtime, and swapping in markup that kernel cannot read leaves every interactive marker dead (a `data-cui-rpc` form submits as a native GET, its fields in the URL). So when a browser script fetch (`Sec-Fetch-Mode` `cors`, `same-origin` or `no-cors`) names another generation or none, uihost answers 409 with an HTML partial at the swap key the live DOM holds, carrying `<meta http-equiv="refresh">` to the destination and a reload link: every runtime applies an HTML partial the same way, inserting the meta starts the browser's own navigation, and the destination loads whole with the current runtime. Deferred parts reject that mismatch with the existing bodyless 409 `X-Gofastr-Part-Reset: 1` before rendering a fill, including when their page came from cache. A request without Fetch Metadata (curl, a Go test, a browser older than Safari 16.4) gets the ordinary partial. Not covered: an old runtime's cross-chain navigation, which fetches the whole document with no navigate header and cannot be told apart from app code fetching a page; bump the generation in `frag/kernel.js` and `core-ui/runtime/markup.go` together when the attribute vocabulary changes again. |
 | `data-cui-action="close"` | On any element inside a mounted widget: clicking it dismisses the widget (the widget's scoped click handler in `widgets.js`), with no request. `close` is the only value the runtime reads; `headless.ButtonProps.Action` (and so `ui.Button` `ExtraAttrs`) admits exactly that value and refuses any other at render. |
@@ -682,7 +573,10 @@ actions loads (boot marks what its own pass fired). The module also
 fetches the compiled action script of a component such markup brings (retrying one that
 failed to load), then fires that component's mounts once it registers
 (`core-ui/runtime/action_mount_inserted_e2e_test.go`,
-`actionloader_inserted_e2e_test.go`). The host
+`actionloader_inserted_e2e_test.go`). Action-script seeding observes SSR
+script errors and, after document load, retains only scripts whose
+component handlers registered; failed boot scripts remain eligible for
+the next component scan. The host
 compiles a screen's actions at `Mount` and again in `ValidateBoot`, which
 `App.Start` calls after every plugin `Init`, so a screen a plugin registers
 there gets them; a screen registered while the app serves does not.
@@ -748,22 +642,46 @@ browser's own jump: nothing is fetched and the page keeps its state.
 core's navigator and the envelope module's.
 
 Route preloading and interception use the same parameter constraint checks
-as the navigator. Percent-encoded parameter values are decoded one segment
-at a time before checking `int`, `uuid`, `alpha`, or `alnum`. A value
-that fails a constraint falls through to the next route in manifest order;
-an earlier typed entry cannot hide a later route's preload or intercept policy.
+as the navigator. Envelope and core navigation share percent-decoded segment
+normalization and typed-parameter matching, including deferred-region route
+addresses: percent-encoded parameter values are decoded one segment at a
+time before checking `int`, `uuid`, `alpha`, or `alnum`, and layout keys
+and deferred addresses substitute decoded captured values for both plain
+and typed group parameters (including literal slashes and percent signs).
+A value that fails a constraint falls through to the next route in manifest
+order; an earlier typed entry cannot hide a later route's preload or
+intercept policy.
 
 Visible-route preloading disconnects its link observer before each navigation
 rescan, then observes only links in the current document. Detached links and
 their old page subtrees never remain in the observer's target list.
 
-**Cache entry layering and whole-document navigation answers.** A cache
+**Head synchronization and CSRF tokens.** Navigation refreshes a supplied
+CSRF meta token from full documents and partial head carriers; responses
+omitting the token retain the current one. CSRF tokens are live security
+state, never page-owned metadata: marked tokens survive page-head cleanup,
+and cache or prefetch replay never restores an earlier token. Prefetch
+replay still reports `cached: false` to navigation listeners; its separate
+head-sync flag skips only CSRF token installation. Head synchronization
+finishes before `gofastr:navigate`, so its listeners can submit with the
+supplied token immediately.
+
+**Cache entry layering, snapshots, and deferred-part replay.** A cache
 entry records the layer key its HTML renders below, and a replay swaps
 exactly that content cell. Entries keyed shallower than a later
 navigation's swap boundary would destroy kept-layer DOM on replay, so the
 runtime **re-captures the leaving page's entry at each navigation's swap
 boundary** before the first DOM write (the boot capture starts keyed at
-layer 0; a fetch re-keys it deeper as needed). The capture is dropped when
+layer 0; a fetch re-keys it deeper as needed). Live navigation snapshots
+scrub transient RPC state from both primary content and every kept-layer
+outlet or area; fetched fill bytes remain untouched, and outlet captures
+never carry document metadata. The deferred-parts boot handoff consumes
+envelope-module load failures so a missing chunk leaves inline
+server-rendered content usable without an unhandled promise rejection. A
+deferred-route cache replay marks loading regions only for part addresses
+it actually requests: inline boot and leave snapshots with no part record
+retain their rendered outlets, and already-armed loading entries for
+unrequested addresses are restored and their timers cancelled. The capture is dropped when
 the DOM does not show the named page (a superseded navigation's origin
 mismatch), so a mid-flight drop cannot poison the dropped destination's
 entry; the route seed a replay restores comes from the tracked live route
@@ -1172,11 +1090,13 @@ non-empty) names the prefix — the sidebar emits its `MatchPath` there
 (see the attribute table): `/docs` lights up on `/docs` and
 `/docs/getting-started`, never on `/docs-old`.
 
-SectionMenu depends on `activelink` so its navigation listener reads the
-mark after the active-link pass. A retained menu's phone pill uses the
-link marked current by that pass, including its URL normalization.
+`interactive.SectionMenu` depends on `activelink` so its navigation listener
+reads the mark after the active-link pass. A retained menu's phone pill uses
+the link marked current by that pass, including its URL normalization.
 Initial or freshly rendered menus can also use the server's current-page
-mark.
+mark. SectionMenu formats both filtered and total counts through the kernel's
+`formatNumber`, retaining the page language's digits after filtering and
+clearing; the number-fill lint also rejects raw slash-separated count ratios.
 
 **The flow for an in-page update** (e.g. clicking "page 2" on a pagination island):
 
@@ -1201,50 +1121,52 @@ exactly where it was.
 
 ### Fragments (runtime composition)
 
-Every `data-cui-*` attribute is owned by exactly one **fragment**: the
-unit the runtime composer (spec: `SPEC-runtime-composer.md`; declaration:
-`core-ui/runtime/fragments.go`) includes or omits per composition. The goal
-is the same as the component-CSS pipeline: ship only the JavaScript a page
-needs. `fragment_map_test.go` fails the build if any attribute in the runtime
+Every `data-cui-*` attribute is owned by exactly one **fragment** or
+demand module declared in `core-ui/runtime/fragments.go`, which the runtime
+composer includes or omits per composition. The goal is the same as the
+component-CSS pipeline: ship only the JavaScript a page needs.
+`fragment_map_test.go` fails the build if any attribute in the runtime
 sources lacks an owner, or any declared owner has drifted out of the source.
 
 After changing fragment declarations, refresh `frag/SYMBOLS.txt` with
 `GOFASTR_UPDATE_RUNTIME_SYMBOLS=1 go test ./core-ui/runtime/ -run TestComposedRuntimeIsSymbolComplete`,
 then re-run it without the flag. The bundle itself has no checked-in copy:
-it is composed from the fragments at build time.
+it is composed from `core-ui/runtime/frag/*.js` (with `frag/boot.js` or
+`frag/boot-embed.js` as the entry glue, and `frag/rpc-stub.js` for the
+static bundle) at build/runtime.
 
 Two kinds of fragment, and the distinction is a safety rule, not an
 optimization knob:
 
-- **Marker** (`rpc`, `signals`, `compute`, and every `src/*.js` demand
-  module). Behavior is triggered by a `data-cui-*` marker in the DOM, so a
+- **Marker** (`signals`, `compute`, and every `src/*.js` demand module such
+  as `rpc`). Behavior is triggered by a `data-cui-*` marker in the DOM, so a
   composition that omits the fragment self-heals: the kernel's
   `_scanForModules` sees the marker and demand-loads it. Safe to omit by
   default; a resolution miss cannot strand a marker.
-- **Boot** (`kernel`, `nav`, `widgets-boot`, `sse`, `boot-embed`). These
-  install listeners or fetch at boot with no marker to recover from:
-  `nav`'s `<a>` hijack, `widgets-boot`'s `/__gofastr/widgets` catalog fetch,
-  `sse`'s `EventSource`. Omitting one is a deliberate, manifest-driven SSR
-  decision (exactly as `intercept` already is at `_scanForModules`). A boot
-  fragment can NEVER be made marker-driven: that is the silent-failure
-  case, a button that does nothing with no error. `kernel` is always
-  present (the substrate: module loader, the `data-cui-comp` CSS scanner,
-  doc state, `window.__gofastr`).
+- **Boot** (`kernel`, `nav`, `widgets-boot`, `widgets-boot-static`, `sse`,
+  `boot-embed`). These install listeners or boot wiring with no recovery
+  marker (`nav`'s `<a>` hijack, `widgets-boot`'s `/__gofastr/widgets`
+  catalog fetch; `sse`'s live `EventSource` itself now lives in the
+  demand-loaded `src/sse.js` module). Omitting one is a deliberate,
+  manifest-driven SSR decision (exactly as `intercept` already is at
+  `_scanForModules`). A boot fragment can NEVER be made marker-driven: that
+  is the silent-failure case, a button that does nothing with no error.
+  `kernel` is always present (the substrate: module loader, the
+  `data-cui-comp` CSS scanner, doc state, `window.__gofastr`).
 
 Ownership, not reference, decides the map: an attribute belongs to the
-fragment or module whose code implements its handler. The ~55 attributes
+fragment or module whose code implements its handler. The attributes
 that appear in BOTH `runtime.js` and a `src/*.js` module are core's
 load/dispatch glue (`_scanForModules`, `dispatchRPC`'s widget-scoping
 reads), not ownership. Registered behaviours (`registry.RegisterBehavior`,
 "Component behaviour" below) are outside this map on purpose: they own
 their own prefix or — for the ones that bind documented `data-cui-*`
-wiring, like the optimistic/toggle action adapters and the lightbox —
-attributes a registered source reads, not anything in this package;
-the scanner learns their markers from the behaviours block rather than
-from the table. An attribute owned by a `src/<name>.js` module maps
-to that module. `data-cui-compute` is the one overlap to note: it is owned
-by the `compute` core fragment (which step 2 extracts from today's
-`src/compute.js`), not by the module of the same name.
+wiring, like the optimistic/toggle action adapters — attributes a registered
+source reads, not anything in this package; the scanner learns their markers
+from the behaviours block rather than from the table. An attribute owned by
+a `src/<name>.js` module maps to that module; `data-cui-compute` is owned
+by the `compute` fragment entry in `fragments.go` and triggers loading
+`src/compute.js` on demand.
 
 ### Global document state (`__gofastr.doc`)
 
@@ -1279,9 +1201,9 @@ by the SPA cross-chain swap after it replaces the layout shell.
 | `<html>` attr | `lang` | core runtime after an SPA swap (`doc.setHtmlAttr`), copying `data-cui-lang` off the swapped payload's outermost layer; the initial value is server-rendered by the app on `<html lang>` | `documentElement.lang`: screen readers pick pronunciation rules from it (WCAG 3.1.1), indexers pick the language index |
 | `<body>` class | `cui-sse-down` | NOT written by core-ui (the per-widget SSE block that owned it is gone). Kiln's dev-mode reload client (`kiln/live/reload.go`) toggles it on its EventSource `error`; app surfaces should read `window.__gofastr.sseStatus` / `pollStatus` instead | CSS connection-state styling (kiln panel dot) |
 | `<body>` class | `cui-sse-up` | same as `cui-sse-down`: kiln dev-mode reload client only | CSS connection-state styling |
-| `<body>` singleton | `cui-backtotop-sentinel` | backtotop module (`doc.singleton`): one shared scroll sentinel for every BackToTop button | its own IntersectionObserver |
+| `<body>` singleton | `cui-backtotop-sentinel` | `headless-navigation` (`doc.singleton`): one shared scroll sentinel for every BackToTop button | its own IntersectionObserver |
 | `<body>` singleton | `cui-nav-toast` | core `_showNavToast` (`doc.singleton`): nav-failure / static-mode notices | user-visible mini toast; styled by `.cui-nav-toast` in `frameworkBuiltinCSS`; e2e tests target `#cui-nav-toast` |
-| `<body>` singleton | `cui-toast-fallback` | core `_fallbackToast` (`doc.singleton`): the degraded, unstyled toast region used when the toasts module fails to load. Distinct from the styled toast stack by design | user-visible fallback notices; carries `data-cui-toast-fallback` for tests/CSS |
+| `<body>` singleton | `cui-toast-fallback` | core `_fallbackToast` (`doc.singleton`): the degraded, unstyled toast region used when `headless-feedback` fails to load. Distinct from the styled toast stack by design | user-visible fallback notices; carries `data-cui-toast-fallback` for tests/CSS |
 
 The viewport scroll lock (`documentElement.style.overflow`) is also
 owned by `doc` but is keyed by owner, not name: the widgets module locks
@@ -1329,6 +1251,17 @@ links do for modals. Because the server owns first paint, read the
 parameter with `ui.PaneDeepLink` and set `SecondaryOpen`/`TertiaryOpen`
 plus the pane's content from it; skip that and a shared link paints the
 pane closed, then opens and fills it after hydration.
+
+Responsive collapse: when `matchMedia('(max-width: 768px)')` matches
+AND a pane is open, the registered `headless-panehost` module sets
+`data-hui-pane-mode="overlay"` on the host. CSS repositions the open
+pane as a fixed right-edge drawer with a backdrop scrim (`::before`);
+the module applies a focus trap (Tab cycles within the pane, reusing
+`NS._focusSel` candidates filtered by `tabIndex >= 0`), a refcounted scroll lock (`doc.lockScroll('panehost:<id>')`),
+and ESC / backdrop-click-to-close. Widening the viewport or closing the
+pane clears overlay mode and releases the lock. The 768px breakpoint
+literal MUST stay in sync between this module and the `ui-pane-host`
+CSS.
 
 ### Screen groups
 
@@ -1499,16 +1432,14 @@ with its own canonical page; a widget deep link
 pane-host `DeepLinkParam` is for a region of the current page that
 should survive a refresh.
 
-Responsive collapse: when `matchMedia('(max-width: 768px)')` matches
-AND a pane is open, the registered `headless-panehost` module sets
-`data-hui-pane-mode="overlay"` on the host. CSS repositions the open
-pane as a fixed right-edge drawer with a backdrop scrim (`::before`);
-the module applies a focus trap (Tab cycles within the pane, reusing
-`NS._focusSel` candidates filtered by `tabIndex >= 0`), a refcounted scroll lock (`doc.lockScroll('panehost:<id>')`),
-and ESC / backdrop-click-to-close. Widening the viewport or closing the
-pane clears overlay mode and releases the lock. The 768px breakpoint
-literal MUST stay in sync between this module and the `ui-pane-host`
-CSS.
+An open native modal dialog owns Escape and Tab above an intercepted
+pane: the intercept keyboard handlers stand down until the dialog closes,
+then resume the pane's own dismissal and focus containment. The
+native-modal lookup is guarded so browsers rejecting `:modal` still
+receive the pane's Escape dismissal and forward/reverse Tab containment.
+When return or Back refetches a pane, focus is restored after replacement:
+prefer the opener's replacement by ID (or the current control on a
+same-pane refresh), otherwise focus the first control in the refreshed pane.
 
 ### Shared state: the signal store (`core-ui/store`)
 
@@ -1542,6 +1473,9 @@ client-side with no per-consumer round-trip.
   mutated** (it only seeds a global the first time it is seen).
   Both navigators test own store properties when creating global slots:
   `toString` and `valueOf` are valid names, not already-seeded globals.
+  Signal display bindings (`BindHTML`, `BindText`, `BindAttr`) and
+  `AnimateOnSignal` refuse `__proto__`, `constructor` and `prototype`
+  before emitting a binding, just as signal mutation helpers do.
 - **Whole documents.** A full page's flat seed mixes scopes, so the host
   also names its page-scoped keys in an inert
   `<script type="application/json" id="gofastr-signals-page">[name,…]</script>`.
@@ -1592,9 +1526,10 @@ Never write prose straight into a toast, `textContent`, `aria-label` or
 `title`, nor a unit glued to a value (`ms + 'ms'`):
 `core-ui/check.LintRuntimeProse` refuses it, and
 `TestRuntimeSayCallsMatchPhrases` holds every `say('key', 'English'`
-call to a registered phrase with the same English. A client-side
-navigation keeps the block it booted with, so a reader who switches
-locale mid-session sees the old runtime words until the next full load.
+call to a registered phrase with the same English. Soft navigations swap
+`say()`'s table from `data-cui-strings` when the shell updates, and
+switching to a different locale prefix crosses a document boundary and
+performs a full load (see `### Locale prefixes` below).
 
 ### Locale prefixes (`#gofastr-locales`, `__gofastr_locales`)
 
@@ -1809,8 +1744,8 @@ Connect/disconnect transitions also dispatch
 Per-frame updates only touch `lastEventAt` silently. No event is
 fired per message, to avoid a notification storm. The `gofastr:`
 prefix matches the existing `gofastr:navigate` convention. The
-NetworkRetryBanner reads `lastEventAt` for its silence trigger and
-listens for the event to re-probe its health endpoint on reconnect.
+`NetworkRetryBanner` watches `gofastr:sse-status` and marks the SSE
+channel lost when `connected === false && retryCount > 0`.
 
 ### Sequenced WebSocket client (`__gofastr.connectWebSocket`)
 
@@ -1934,10 +1869,11 @@ polite side rebuilds its never-negotiated connection instead of rolling
 back, and rollback is reserved for mid-call collisions. Offers are
 burst-limited per connection. The generation rule on reconnect: peers
 absent from the new snapshot close; peers still `connected`/`connecting`
-keep their peer connection (no renegotiation storm), and the negotiated
-data channels the remote's rebuild closes are recreated on it; anything
-else is rebuilt with tracks and channels re-added, and the remembered
-status is resent. A reconnect that lands under a new self id (the
+with stable signaling keep their peer connection (no renegotiation storm),
+and the negotiated data channels the remote's rebuild closes are recreated
+on it; anything else (including a pending offer) is rebuilt with tracks
+and channels re-added so perfect negotiation can accept the remote peer's
+replacement offer, and the remembered status is resent. A reconnect that lands under a new self id (the
 battery mints one per socket when `Join.PeerID` is empty) rebuilds
 every peer connection: each remote saw the old id leave. A status carried by a snapshot or join fires
 `onStatus` like a live one. The ICE list a snapshot or the server's
@@ -1948,6 +1884,7 @@ Signals are addressed and transient, so they bypass
 `createSequencedReducer`; snapshot, join, leave, status, and
 iceServers go through it. Like `ws`, the module never logs: no SDP, candidate, credential, or
 close reason reaches the console or a status object.
+
 ### Desktop bridge (`__gofastr.desktop`)
 
 The `desktop` demand module (`runtime/src/desktop.js`) is the browser
@@ -1967,6 +1904,8 @@ stay server-driven through `island.Manager.PushUpdate` as today. In a
 plain browser `__gofastr_desktop` is absent, `available` is false, and
 every `call` rejects `{code:"unsupported"}` without a network request.
 See `framework/docs/content/desktop.md`.
+
+### Form validation errors (`formerrors`)
 
 The `formerrors` demand module (`runtime/src/formerrors.js`) is the
 failure half of a `data-cui-rpc` form submission. `rpc.js` loads it the
@@ -2150,6 +2089,31 @@ intercepts a form when you explicitly ask it to, so auth flows,
 file uploads, password-manager UX, and Location-follow redirects
 work the moment you drop a `<form>` into the page.
 
+Form-control invariants:
+- **Scoped IDs (`Ctx`).** Typed text/number/date/datetime fields, native
+  `Select`, and `FormRepeater` take the render context through `Ctx`:
+  name-derived IDs claim a scoped family (hint/error or repeater items),
+  while explicit IDs reserve that family unchanged, so sibling controls
+  with the same field name keep their own labels and descriptions when
+  rendered with a page scope. Radio and checkbox groups claim their group,
+  description, and indexed leaf IDs as one scoped family (each group
+  exposes its own Go option type feeding the shared internal renderer,
+  with leaf identity by option index rather than a lossy value slug).
+  Standalone radio, checkbox, and switch configs carry `Ctx` too; a
+  `Switch` allocates its control ID once and reuses it for its message
+  even when another switch has the same submitted name.
+- **Select values & Unicode bounds.** `ui.SelectConfig.Selected` preserves
+  stored values absent from its options, and a nonempty value takes
+  precedence over option-level selection flags. Entity-form string bounds
+  stay server-side, where length counts Unicode code points; native UTF-16
+  length attributes must not truncate valid text.
+- **Repeater focus recovery.** After a repeater row removal, focus recovery
+  tries remaining row controls in order and verifies that each focus
+  attempt succeeded; invisible controls never strand focus on the document
+  body, with Add as the final fallback.
+- **Success toasts before navigation.** RPC success toasts finish before
+  navigation, including the feedback module's first lazy load.
+
 ### When the runtime intercepts
 
 | Trigger                                | Body sent by runtime                              | Server reads via                    |
@@ -2275,7 +2239,7 @@ POST to `/auth/login` from an SSR login page lands the user on the
 next screen without a hard refresh, and without the host needing
 client-side glue.
 
-## The three failure modes (do not repeat)
+## The four failure modes (do not repeat)
 
 These are the misreadings of the model that have already cost rework.
 Future agents: **if you find yourself doing one of these, stop and re-read this doc.**
@@ -2346,26 +2310,31 @@ completeness test: when it can't, you found the gap.
   generic, not by being tiny in source (the runtime is ~7,400 lines of
   vanilla JS: a core `runtime.js` plus per-feature split modules under
   `core-ui/runtime/src/`), but by being carved and budgeted: a page
-  loads `core.js` (at most `coreGoalGZ`, 16,944 B gzipped at level 6,
-  enforced by `core-ui/runtime/budget_test.go`) plus only the demand modules its
-  components actually use (≤3 KB gzipped each; `widgets` carries a
-  tracked 5 KB override). A second gate pins the *typical-page* payload
-  (core + widgets, since any page mounting a widget loads both) at
-  ≤20 KB so features can't migrate out of core into widgets and bloat
-  the real download while the core number stays pure. None of it
-  re-implements server logic.
+  loads `core.js` (at most `coreGoalGZ` — 17,065 B gzipped at level 6,
+  enforced by `core-ui/runtime/budget_test.go`) plus only the demand modules
+  its components actually use (default ≤3 KB gzipped each; tracked per-module
+  overrides live in `budget_test.go`, including `envelope`, `rpc`,
+  `intercept`, and `widgets` at ~4 KB). A second gate pins the
+  *typical-page* payload (core + widgets, since any page mounting a widget
+  loads both) at `typicalBudgetGZ` (22,087 B gzipped) so features can't
+  migrate out of core into widgets and bloat the real download while the
+  core number stays pure. None of it re-implements server logic.
 
   The budget policy: the core should sit under TCP's initial congestion
   window (~14 KB ≈ 10 packets), so it arrives in the first round trip on
   a cold connection. The level-1 gate, `coreCongestionWindowGZ`, is
-  19,588 B, 5,252 B past that line, and each byte over it is a measured, named entry in
-  `budget_test.go`. That cliff is what the number protects; smaller
-  buys nothing, bigger costs an RTT. When a budget trips, **carve a
-  feature into a demand module, never raise the line.** Carving
-  candidates are features only some pages use (SSE status chrome,
-  flash-on-update, tabs aria mirroring); nav and island RPC must stay
-  in core, because a demand module costs one extra request at first
-  use: fine for drag-dismiss, fatal for the click path.
+  19,737 B (5,401 B past 14,336 B), and each byte over it is a measured,
+  named entry in `budget_test.go` (kept tight enough that the overflow
+  fixture still proves the compression-cliff guard). That cliff is what the
+  number protects; smaller buys nothing, bigger costs an RTT. When a budget
+  trips, **carve a feature into a demand module, never raise the line.**
+  The seven form-helper markers demand-load `widgethelpers` on ordinary
+  pages at boot and after insertion (widgets are not a prerequisite), and
+  the demand scanner schedules idle modules directly without a batching
+  queue to stay inside the level-6 byte budget. `rpc` itself is now a
+  demand module (`src/rpc.js`), leaving only the thin click/submit bridge
+  in `frag/boot.js`, while navigation stays in core so link clicks pay no
+  extra round trip.
 - **Hydration on SSR**: the first paint is a fully-rendered, accessible,
   scrape-able HTML document. Clients without JS get the same content,
   just without the interactivity layer. SEO + accessibility come for free.
@@ -2551,9 +2520,10 @@ knows `Block` still refuses with 404.
 
 The framework's design tokens live in `core-ui/style.Theme`, a
 **typed Go struct** with a fixed canonical field set: `Colors`,
-`Spacing`, `Radii`, `Strokes`, `Leading`, `Tracking`, `Opacities`,
-`Fonts`, `Breakpoints`, `Shadows`, `ZIndex`, `Durations`, `Easings`,
-`Typography`, `FontWeights`, `Layout`, `Code`, plus the `Knobs` map.
+`DarkColors`, `Spacing`, `Radii`, `Strokes`, `Leading`, `Tracking`,
+`Opacities`, `Fonts`, `Breakpoints`, `Shadows`, `ZIndex`, `Durations`,
+`Easings`, `Typography`, `FontWeights`, `Layout`, `Code`, `DarkCode`,
+`Components`, `Extensions`, plus the `Knobs` map.
 Unset slots in `Strokes`, `Leading`, `Tracking`, and `Opacities`
 emit their values from the default theme. `Code` is optional. An
 unset code slot emits no custom property, and code blocks use the
@@ -2586,7 +2556,7 @@ Apps mutate fields directly. There's no MergeThemes helper:
 ```go
 t := style.DefaultTheme()
 t.Colors.Primary = style.Color{Name: "primary", Value: "#14B8A6"}
-app.WithTheme(t)
+site.WithTheme(t) // method on *app.App
 ```
 
 `framework/ui/theme.Default(theme.Overrides{Primary: "#…", Dark: &theme.Overrides{Primary: "#…"}})`
@@ -2694,12 +2664,14 @@ The cascade rule, which is the whole design:
   theme with NO dark palette stays light in dark mode: its light
   declarations block inheritance, by design.
 
-The Button family consumes them now: the `ui-button` sheet's base
+The Button and Field families consume them (`framework/ui/theme` exposes
+`ButtonOptions` and `FieldOptions`): the `ui-button` sheet's base
 rule reads `min-height: var(--fui-density-control-h)`,
 `gap: var(--fui-density-gap)` and
 `border-radius: var(--fui-button-radius)`, and its `.fui-button--primary`
 / `.fui-button--danger` variant rules read the per-variant treatment
 trios (`--fui-button-primary-bg/-fg/-border` and the `-danger` set).
+The Field family similarly reads `field.layout` and `field.radius` options.
 The compiler declares one trio per treated variant rather than one
 un-prefixed trio, so a variant's rule can never inherit another
 variant's drawing.
@@ -2772,8 +2744,13 @@ The host declares the cascade layers in order: `gofastr-reset`,
 live in the first layer. Served kit styles carry the same layer order
 whether the host inlines, bundles, links or lazy-loads them. Owned styles
 remain unlayered by default, so their normal declarations win over kit
-declarations regardless of specificity and load order. Owned styles still
-use `@scope` to restrict which elements they may style.
+declarations regardless of specificity and load order. Owned styles still use `@scope` to restrict which elements they may style.
+Owned-style checking and compilation reject custom media inside
+`@container`, including dark-nested blocks: container size features and
+style queries remain native CSS, while symbolic viewport media belong in
+`@media` (the container scanner exempts the full nested or boolean
+contents of `style()`, while rejecting custom-media-shaped conditions
+outside it).
 Standalone documents, the setup wizard, and print documents use the same
 served kit sheets. Print table defaults sit in `gofastr-reset`, so kit tables
 keep their alignment and cell styles in print.
@@ -2804,7 +2781,7 @@ whose head is small carries its sheets in the document instead of
 linking them (see "First-paint inlining" below); that is the host's
 choice, never a component's or an app's. There is no
 "unscoped component CSS"; global rules (resets, typography, theme
-tokens) live in `theme.css` / `WithCustomCSS`.
+tokens) live in `frameworkBuiltinCSS` and `/__gofastr/app.css` (`WithCustomCSS`).
 
 `registry.AppendAttributes` uses the same root-tag scanner as the
 component marker injector, one walk that reads a start tag as the HTML
@@ -2923,7 +2900,7 @@ component's internals from outside. Give the component a config/variant
 instead (`FormConfig.ExtraAttrs`, a new theme token). See
 "Failure 4" above.
 
-### The model in one paragraph
+### How Component CSS works
 
 A component declares its CSS by calling
 `registry.RegisterStyle(name, fn)` in a package var; the handle's
@@ -3221,8 +3198,16 @@ so adding a signal mutation cannot erase that earlier cancellation.
 Enter picks likewise honor default prevention already set when the
 combobox's document keydown delegate runs, including input listeners and
 document listeners installed before boot. A cancelled Enter does not
-commit selection or close the list. Listeners running after the relevant
+commit selection or close the list. Scripted comboboxes own Enter even
+without an active result, so an unhighlighted, empty, or closed list never
+submits its no-script GET form. Listeners running after the relevant
 runtime delegate cannot undo a pick or navigation already handled.
+Tree Enter follows the row's own link on branches as well as leaves; Space
+toggles branches, and Enter toggles only branches without a link.
+DatePicker uses the request locale's calendar for month boundaries,
+captions, day numbers, and day labels, sending the calendar identifier for
+range announcements and destination month spans for keyboard navigation
+(an undrawn day without a page or grid language keeps its ISO date).
 Modified clicks follow the native `href`. The programmatic navigator's
 same-destination guard resolves against `document.baseURI`, matching
 history writes and fetches, and compares the complete URL, including query
@@ -3242,15 +3227,13 @@ a label or a hook. The layer satisfies every hard rule above the same
 way `framework/ui` does: an in-page state change is an `Island` (the
 `data-cui-rpc` contract on the element that keeps its href for
 no-script), a request is a typed `Action`, and a signal is a typed
-`Bind`; `ExtraAttrs` cannot carry a `data-cui-*` key. The behaviour
-module now exists: `framework/headless/behavior.go` registers its
-JavaScript under the name `headless` through the same seam a
-stylesheet uses, and binds the `data-hui-*` hooks (see "Component
-behaviour: the same seam" below for the mechanism). `framework/ui` is
-the class map that dresses the parts: its buttons, form family and
-Lightbox render through this package (the Lightbox section below is
-the worked example); the components not yet moved are listed in the
-stack's plan. Contract and invariants: `gofastr docs ui-headless`.
+`Bind`; `ExtraAttrs` cannot carry a `data-cui-*` key. `framework/headless/behavior.go` registers its core JavaScript under the
+name `headless` through the same seam a stylesheet uses, alongside 20+
+demand-loaded `headless-*` modules that bind the `data-hui-*` hooks (see
+"Component behaviour: the same seam" below for the mechanism).
+`framework/ui` is the styled layer that renders through `framework/headless`
+and dresses its parts with `.fui-*` class maps across the kit. Contract and
+invariants: `gofastr docs ui-headless` (`framework/docs/content/ui-headless.md`).
 
 ### Adding a styled component
 
@@ -3267,20 +3250,23 @@ func modalCSS(t style.Theme) string {
 
 type Modal struct { Title string }
 func (m *Modal) Render() render.HTML {
-    return render.Tag("div", attrs("modal"), render.HTML(`
-        <div class="header">`+m.Title+`</div>
-        <div class="body">…</div>`))
+    return html.Div(
+        html.Div(render.Text(m.Title)).Class("header"),
+        html.Div(render.Text("…")).Class("body"),
+    )
 }
 
 // at a render site:
 modal.Style.Render(&modal.Modal{Title: "Hi"})
 ```
 
-`registry.RegisterStyle` panics at process startup on conflicting
-re-registration (different StyleFn under the same name) and on
-unscopable selectors (`body`, `html`, `:root`, `*`, `::backdrop`,
-`::view-transition-*`). Authors `go test` a sheet without chromedp
-by building the `ComponentSheet` directly and asserting on bytes.
+`registry.RegisterStyle` stores the `StyleFn` lazily and panics at
+registration on conflicting re-registration (a different `StyleFn` under
+the same name). `style.ComponentSheet.MustBuild()` panics when the sheet
+is built on unscopable selectors (`body`, `html`, `:root`, `*`,
+`::backdrop`, `::view-transition-*`) or raw `@` at-rule selectors. Authors
+`go test` a sheet without chromedp by building the `ComponentSheet`
+directly and asserting on bytes.
 
 Register in a package var, never on first render. The host builds its
 component catalog once (`registry.Freeze`), and the runtime loads sheets
@@ -3319,11 +3305,20 @@ registers it with its markers:
 
 ```go
 // framework/headless/behavior.go
-//go:embed runtime.js
-var runtimeJS string
+//go:embed behavior.js
+var behaviorJS string
 
-var Behavior = registry.RegisterBehavior("headless", runtimeJS,
-    registry.Markers("[data-hui-reveal]", "[data-hui-when]"))
+const BehaviorName = "headless"
+
+var _ = uiregistry.RegisterBehavior(BehaviorName, behaviorJS,
+    uiregistry.Markers("[data-hui-reveal]", "[data-hui-color]",
+        "[data-hui-form-errors]", "[data-hui-action]", "[data-hui-drop]",
+        "[data-hui-system]", "[data-hui-table]", "[data-hui-selection]"),
+    uiregistry.Interactions(
+        uiregistry.Interaction{Event: "click", Selector: "[data-hui-table-sort]"},
+        uiregistry.Interaction{Event: "click", Selector: "[data-hui-page]"},
+    ),
+    uiregistry.Requires("action"))
 ```
 
 From the host down a registered behaviour is a runtime module like the
@@ -3425,7 +3420,7 @@ styled `framework/ui.Lightbox` renders through it dressed with the
 fui-lightbox class map and the `data-fui-lightbox*` wiring instead of
 the hui hooks (a viewer that rendered both would invite a host module
 to double-bind the gallery the framework module steps), and the
-module — registered in the same file — binds `data-cui-*` only (the
+module — registered in the same file — binds `data-fui-*` only (the
 filedropzone rule: a ui-owned module never reads a `data-hui-*` hook),
 pinch-zoom included, which targets the image by
 `data-fui-lightbox-image` and not by the class it wore before the
@@ -3449,7 +3444,10 @@ runs at click time and again on settlement, so a failed commit
 restores the sibling it displaced while a successful one displaces
 every other), and group members that leave the document are pruned on
 `gofastr:navigate` so the registry is not the last reference to a page
-that navigated away.
+that navigated away. `interactive.OptimisticUpdate` refuses `Action`
+options its headless action contract cannot carry (including confirmation,
+bodies, toasts, and effects), and its native button uses `type="button"`
+so an enclosing form never submits before hydration or in a static export.
 
 ### What about widgets?
 
@@ -3590,6 +3588,9 @@ deep-link opens that pass started have settled;
 `TestOpenDuringNavigationSurvivesCommit` waits on it for the commit's
 re-fetch.
 
+Widget state hydration refuses cross-origin endpoints without aborting
+mounting: local actions, lifecycle listeners, and dismissal remain wired.
+
 ---
 
 ## What lives where
@@ -3604,7 +3605,8 @@ core-ui/
   component/   : Component / InteractiveComponent interfaces (the contract
                  every renderable satisfies)
   interactive/ : declarative data-cui-* attribute builders (RPC, signal
-                 bindings, widget chaining) that wrap render.HTML with no JS
+                 bindings, widget chaining, SectionMenu) that wrap
+                 render.HTML with no JS
   node/        : the JSON-clean serializable UI element tree (first-party IR;
                  dependency-free, composed by app spec codegen and Kiln)
   noderender/  : walks a node.Node tree and emits HTML via core-ui/html
@@ -3613,21 +3615,32 @@ core-ui/
                  process-isolated third-party modules (makes runtime-attribute
                  forgery unrepresentable, unlike the first-party node IR)
   compute/     : process-global Web Worker + WebAssembly asset registry
+  localdb/     : browser-local IndexedDB schema declarations + localdb.js
+                 on-request behaviour module
+  ownstyle/    : app-owned scoped CSS sheet parser, validator, and compiler
+                 (`<name>.style.css`)
   widget/      : island/widget builder + registration
   widget/preset/ : opinionated mounting shortcuts:
-                 Modal, Drawer, Popover, ToastStack, Toast, Banner,
+                 Modal, Drawer, Popover, ToastStack, Banner,
                  FloatingPanel, BottomSheet
-  widget/theme/ : page-level theme tokens + utility classes
-  registry/    : process-global catalog of components whose CSS ships as real
-                 stylesheets loaded on demand (RegisterStyle → *Style handle)
+  registry/    : process-global catalog of component styles, registered
+                 behaviour modules, HTML templates, and head data blocks
+                 (`RegisterStyle`, `RegisterBehavior`, `RegisterTemplate`,
+                 `RegisterDataBlock`)
   store/       : typed shared client state (Slices) seeded into the signal bus
                  at SSR; the server-declared reactive-value primitive
   island/      : runtime-side island manager
   seo/         : typed Schema.org structs → JSON-LD blocks for rich results
                  (nil interfaces and typed-nil pointers emit no block)
+  urlprefix/   : HTML URL prefix rewriter for locale-prefixed and static-base
+                 responses
   urlsafe/     : the single URL-scheme allow-list every URL sink runs through;
                  InlineRaster is the inline-image (LQIP placeholder) check
-  runtime/     : runtime.js (client) + Go embed wrapper
+  runtime/     : Go runtime composer + embed wrapper (`StaticJS`, `EmbedJS`,
+                 `EmbedLoaderJS`, full `runtime.js` composed from `frag/*.js`)
+  runtime/frag/ : composable core runtime fragments (`kernel`, `nav`,
+                 `signals`, `widgets-boot`, `boot`, `boot-embed`, `rpc-stub`, …)
+  runtime/minify/ : token-aware Go JS and CSS minifiers
   runtime/src/ : code-split runtime modules (loaded on demand):
                  action, actionloader, activelink, animate, compute,
                  computed, confirm, desktop, dragdismiss, dropdown,
@@ -3638,49 +3651,50 @@ core-ui/
                  Component behaviour that binds a kit class is not
                  here: framework/headless and framework/ui register
                  theirs (headless-*, filedropzone, searchinput,
-                 lightbox) and the kernel serves them by name.
+                 lightbox, lightbox-zoom) and the kernel serves them by name.
   runtime/colorscheme.js : dark/light mode bootstrap (runs sync in <head>
                  before CSS parses, reads localStorage + OS hint,
                  sets data-color-scheme on <html>)
   style/       : theme structs, stylesheet builder, token resolution
-  check/       : .ui.go linter + the no-pattern-BaseCSS / no-inline-* guards
+  check/       : .ui.go / JS / CSS linters + the layer-prefix and
+                 no-inline-style guards
 
 framework/
   uihost/      : wires core-ui app onto framework.App router; serves
                  runtime.js, app.css (the legacy theme.css / styles.css
                  paths return 410 Gone); handles SSE; client-side
                  navigation partial-fetch endpoint
+  uihost/uinoderender/ : renders validated ui.node.v1 trees through
+                 framework/ui (kept separate so uihost never links framework/ui)
   static/      : SSG builder (renders every screen at build time)
-  headless/    : the structure half of a design system: components that
-                 render tags, roles, labelling and data-hui-* hooks with
-                 no classes; a Classes value maps parts to classes; a
-                 caller's
-                 Parts (Attrs, Slots, Binds), Strings and Island are
-                 typed and checked;
-                 a harness pins every component at the nil Classes. See
-                 `gofastr docs ui-headless`.
-  ui/          : opinionated semantic components on top of core-ui
-                 (see full list in the cheat sheet below)
-  ui/theme/    : canonical framework theme tokens
-  ui/icons/    : vendored Feather and Lucide SVGs, constants and name aliases;
-                 ui.Icon owns the shared SVG wrapper and accessibility.
-                 App registrations override exact names before built-in lookup.
-                 sources.json pins each upstream, per-file retrieval time and hashes;
-                 LICENSE.feather, LICENSE.lucide and generated data retain notices.
-                 Categories/CategoryFor expose complete curated grouping without changing SVGs.
-                 gallery.RenderIconCatalog composes Sticky + FilterToolbar for URL-backed
-                 q/category filtering on the server. The site's article uses overflow-x:clip
-                 on phones so the toolbar remains sticky against the window.
-                 Compact + Dropdown on FilterToolbar keeps its search, filter trigger and
-                 tools on one row. The icon browser uses this without a sticky heading or
-                 theme toggle. CopyButton{Tile:true} supplies each whole-tile copy
-                 control, with one 24px glyph above the name; the Grid minimum is 5rem.
-                 --ui-copy-btn-tile-min-height sets its minimum height (default 6rem).
+  headless/    : the structure and behaviour half of the design system:
+                 components that render tags, roles, labelling and data-hui-*
+                 hooks with no classes; a Classes value maps parts to classes;
+                 typed Parts (Attrs, Slots, Binds), Strings and Island;
+                 demand-loaded headless-* modules; golden harness at nil
+                 Classes. See `gofastr docs ui-headless`.
+  ui/          : opinionated semantic components on top of core-ui and
+                 framework/headless (see `framework/ui/doc.go` and the cheat
+                 sheet below)
+  ui/theme/    : canonical framework theme tokens and typed component options
+  ui/icons/    : vendored Feather and Lucide SVGs, constants, name aliases,
+                 and curated categories (`sources.json`, `LICENSE.feather`,
+                 `LICENSE.lucide`); `ui.Icon` owns the shared SVG wrapper
+  i18nui/      : translated default strings for framework UI surfaces
+  entityui/    : auto-CRUD UI screens, tables, forms, and bulk actions over
+                 framework/ui + crud
+  gallery/     : importable `/components` design-system showcase and
+                 `RenderIconCatalog` icon browser
+  localentity/ : browser-local entity forms/lists over core-ui/localdb
+  pluginhost/  : sandboxed-iframe plugin host + postMessage broker
 ```
 
 ---
 
 ## Hard rules
+
+*(UI/runtime hard rules — the repo-wide hard-rule index and primitive
+enforcement live in `AGENTS.md` and `primitives/`.)*
 
 1. **In-page state stays on its route: query params or islands, never a new route.** A list screen's own sort, page and filter live in its query string, and its links are navigations the client router intercepts; a region embedded in a page (a pager inside a card, an expand) is an island, so no `<a href="?p=2">` for it. Neither gets a path of its own.
 2. **Never** re-implement pagination/sort/filter logic in JS. Server-side, always.
@@ -3702,8 +3716,10 @@ framework/
 ## UI primitive cheat sheet
 
 The framework ships base surfaces (`core-ui/widget/preset.*`) and
-opinionated facilities (`framework/ui.*`). Pick the layer that matches
-your need:
+opinionated facilities (`framework/ui.*`). The tables below highlight the
+most common primitives; see `framework/ui/doc.go` and
+`framework/docs/content/ui-capability-map.md` for the full catalog. Pick
+the layer that matches your need:
 
 ### Surfaces (widget presets)
 
@@ -3716,8 +3732,8 @@ your need:
 | Click-triggered help / share / inline expander | `preset.Popover` | Anchored floating surface, no backdrop dim, no focus trap. Escape and click-outside dismiss. While a modal that refuses Escape is open, Escape closes only a popover opened after that modal; one opened before it stays open under the scrim. |
 | Floating panel (non-modal, persistent) | `preset.FloatingPanel` | Bottom-right mounted panel. No backdrop, no focus trap. Use for chat widgets, debug panels, AI assistants. |
 | Mobile-friendly bottom sheet | `preset.BottomSheet` | Bottom-mounted dialog with backdrop, Esc + click-outside close. Use for mobile action sheets, filter panels. |
-| Background events ("Saved", "Build failed") | `preset.ToastStack` + `framework/ui.ToastBus` | Server pushes via SSE; the runtime stacks + auto-dismisses with hover-pause. No URL state. |
-| Dismissible announcement banner | `preset.Banner` + `framework/ui.Banner` | Full-width banner with optional localStorage-persisted dismiss. |
+| Transient notices ("Saved", "Build failed") | `preset.ToastStack` + `framework/ui.AddToast` | Client-side toast stack fed by `X-Gofastr-Toast` response headers, `data-cui-rpc-*-toast`, or `window.__gofastr.toast` (not SSE). Stacks + auto-dismisses with hover-pause; no URL state. |
+| Dismissible announcement banner | `preset.Banner` + `framework/ui.Banner` | Full-width banner with optional session-persisted dismiss (`sessionStorage` + `gofastr.banner-dismiss.<id>` cookie). |
 
 ### Data & visualization
 
@@ -3736,7 +3752,7 @@ your need:
 | Collapsible JSON tree | `framework/ui.JSONViewer` | Nested `<details>`/`<summary>` collapse. No JS. Configurable open depth. |
 | Image gallery | `framework/ui.Gallery` | Grid / strip / masonry layouts. Optional Lightbox or per-item Href click behaviour. |
 | Image lightbox | `framework/ui.Lightbox` | Overlay viewer with Prev/Next nav, gallery groups, arrow-key keyboard nav. |
-| Image carousel / slider | `framework/ui.Carousel` | Renders headless.Carousel: a native scroll-snap track with fragment-anchor controls; the registered `headless-carousel` module binds the active slide, keyboard and rotation. |ev/Next, pagination dots, optional auto-rotate and loop. |
+| Image carousel / slider | `framework/ui.Carousel` | Renders `headless.Carousel`: a native scroll-snap track with fragment-anchor Prev/Next controls, pagination dots, optional auto-rotate and loop; the registered `headless-carousel` module binds active slide, keyboard nav, and rotation. |
 
 ### Navigation & structure
 
@@ -3774,7 +3790,7 @@ your need:
 | Color picker | `framework/ui.ColorPicker` | Styled `<input type="color">`. Browser native UI, framework owns label + swatch. |
 | Time picker | `framework/ui.TimePicker` | Styled `<input type="time">`. Browser native UI, framework owns label + touch target. |
 | Tag / chip input | `framework/ui.TagInput` | Enter/comma to commit chips, Backspace-on-empty to remove. Creates hidden inputs for form POST. |
-| Multi-select with chips | `framework/ui.Multiselect` (pattern) | Checkbox list with chip strip. Runtime rebuilds chips on change. `aria-live="polite"`. |
+| Multi-select with chips | `framework/ui.MultiSelect` | Checkbox list with chip strip on `headless.MultiSelect`. Runtime rebuilds chips on change; `aria-live="polite"`. |
 | Drag-drop file picker | `framework/ui.FileUpload` | Native `<input type="file">` is the source of truth; the headless module's `data-hui-drop` hooks add drag-zone enhancement, list the chosen names and announce the pick. |
 | Drag-drop with image preview | `framework/ui.FileDropzone` | File input + drop zone + FileReader image previews. |
 | Combobox (autocomplete search) | `framework/ui.Combobox` | Typed combobox over the headless primitive: labelled input with `role=combobox` wiring, a GET-form no-script fallback to the same endpoint, an RPC-driven listbox whose options are real links. Used by CommandPalette and GlobalSearch. |
@@ -3785,10 +3801,10 @@ your need:
 | --- | --- | --- |
 | Inline loading indicator | `framework/ui.Spinner` | `role="status"` + `aria-busy`, ring / dots variants. Pairs with `aria-busy` on the containing form during RPC. |
 | Notification bell + dropdown | `framework/ui.NotificationBell` | Bell button + unread badge + `preset.Popover` item list. SSE-driven via signal bindings. |
-| Ephemeral notification toast | `framework/ui.Notification` | Styled toast content (title + body + variant). Drop inside `preset.Toast` or `preset.ToastStack`. |
+| Ephemeral notification toast | `framework/ui.Notification` | Styled toast content (title + body + variant). Used inside `preset.ToastStack` (and cloned from the kit's toast template). |
 | Section break | `framework/ui.Divider` | Native `<hr>` for plain horizontal dividers; `role="separator"` for vertical or labelled (e.g. "OR" between auth options). |
-| Hover/focus hint on a control | `framework/ui.Tooltip` | CSS-only reveal, `aria-describedby` auto-wired. No JavaScript. |
-| Dismissible banner | `framework/ui.Banner` | Full-width banner with optional session-persisted dismiss (`data-hui-system-dismiss`). |
+| Hover/focus hint on a control | `framework/ui.Tooltip` | `aria-describedby` auto-wired; `headless-tooltip` promotes to the top layer, keeps it open on hover, and handles Escape (CSS-only reveal is the no-script fallback). |
+| Dismissible banner | `framework/ui.Banner` | Full-width banner with optional session-persisted dismiss (`data-hui-system-dismiss`; `sessionStorage` + cookie). |
 | Pill: filter chip / applied filter / selection | `framework/ui.Tag` | Status variants, optional `Href` (filter link) or `Dismiss` (× RPC). Distinct from `StatusBadge` (read-only). |
 | Active filters | `framework/ui.FilterChipBar` | Labelled `role="group"` of removable filter chips and an optional "Clear all" action. Both actions default their RPC target to the bar's bound signal when set. |
 | Copy-to-clipboard button | `framework/ui.CopyButton` | Targets any element by id (`data-hui-copy-target`); no clipboard mutation without script. |
@@ -3801,7 +3817,7 @@ your need:
 | Responsive lazy-loaded imagery | `framework/ui.OptimizedImage` | `<picture>` + `srcset`, lazy by default, mandatory `Width`+`Height` to eliminate CLS. |
 | Low-fidelity image placeholder | `Placeholder` on `framework/ui.OptimizedImage` / `PipelineImage` | Takes an inline raster `data:` URI (from `framework/image.BlurHashDataURL` or `Image.Placeholder`) and renders it as a stacked `<img>` behind the real one, positioned by static CSS. Zero JS: a per-instance value cannot go into CSS here (inline style attributes are blocked by the CSP and the `noinlinestyles` linter, and a data URI cannot be enumerated into a class), so an element is the only mechanism. Unusable values are dropped rather than fatal: a placeholder is data, not a caller bug. |
 | Overlapping avatar stack | `framework/ui.AvatarGroup` | Readable 10% negative-margin stack with compact corner presence dots and an adaptive-surface "+N" overflow indicator. Size propagates to children. |
-| Animated number counter | `framework/ui.AnimatedCounter` | Ticks from → to on scroll-into-view. Respects `prefers-reduced-motion`. |
+| Animated number counter | `framework/ui.AnimatedCounter` | Ticks from → to on arrival via `requestAnimationFrame`. Respects `prefers-reduced-motion`. |
 | Text link (inline / action / muted) | `framework/ui.Link` | Three variants: inline prose link, 44px action link, subdued muted link. |
 | Markdown rendered as HTML | `framework/ui.Markdown` | Themed prose wrapper over `core/markdown`. Headings, lists, code blocks get theme tokens. |
 | Keyboard shortcut hint | `framework/ui.ShortcutHint` | Platform-aware mod-key glyphs (⌘ vs Ctrl) via `data-cui-os`. |
@@ -3833,7 +3849,7 @@ Open from a row click that carries per-row data:
 Result: clicking the button opens the modal AND pushes
 `?modal=user-edit&user_id=42` onto the URL. Refresh, share, and the
 browser back button all keep the modal open / closed correctly. The
-signal seed runs before the modal becomes visible so the form is
+layout envelope calls the core document-sync hook after navigation, and
+the `widgetlinks` demand module applies widget deep-link parameters so
+the signal seed runs before the modal becomes visible and the form is
 already filled in.
-
-The layout envelope calls the core document-sync hook after navigation. Widget deep-link parameters are applied by the widgetlinks demand module.

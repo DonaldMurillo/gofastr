@@ -13,11 +13,12 @@ myapp/
 ├── screens_auth.go         # /login and /register screens (skipped with --no-entity)
 ├── entities/               # optional Go entity declarations (skipped with --no-entity)
 │   └── entities.go
-├── migrations/             # versioned SQL migrations
+├── migrations/             # versioned SQL migrations (skipped with --no-entity)
 ├── static/                 # static assets (serve via uihost.WithStaticDir)
 ├── gofastr.settings.yml    # CLI and contract settings
+├── .env, .gitignore        # local secrets (0600) and git ignores
 ├── go.mod
-└── AGENTS.md, CLAUDE.md, DESIGN.md, .agents/   # coding-agent onboarding
+└── AGENTS.md, CLAUDE.md, DESIGN.md, .agents/, .claude/skills/gofastr-host/SKILL.md  # coding-agent onboarding
 ```
 
 Everything generated is plain Go you commit and edit. There is no `gen/` folder and no `DO NOT EDIT` scaffold lock-in. Run `gofastr dev` from the root for hot reload while iterating (use `go run .` only for quick one-off runs).

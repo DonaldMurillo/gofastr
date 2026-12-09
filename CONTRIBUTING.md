@@ -98,16 +98,16 @@ a directive written by hand.
 Selection is per package, so a test belongs in the package whose code it
 covers. `cmd/gofastr` is a dispatcher: each subcommand is its own
 package under `cmd/gofastr/internal/` (`devcmd`, `generatecmd`, …), the
-app generator is `internal/appgen`, and helpers shared by their tests
-live in `internal/clitest`. A change to one subcommand then selects that
+app generator is `cmd/gofastr/internal/appgen`, and helpers shared by their tests
+live in `cmd/gofastr/internal/clitest`. A change to one subcommand then selects that
 package and what imports it, not the whole CLI suite. `cmd/gofastr`
 itself keeps only the tests that cross subcommands, such as the
 end-to-end runs of the built binary.
 
 A test that checks generated code by compiling it builds most of the
 framework into a new binary. A pull request runs one such app build:
-`TestUnionApp` in `internal/appgen`, whose app spec
-(`internal/appgen/testdata/union/gofastr.yml`) uses every generator
+`TestUnionApp` in `cmd/gofastr/internal/appgen`, whose app spec
+(`cmd/gofastr/internal/appgen/testdata/union/gofastr.yml`) uses every generator
 feature that fits in one app. The other generated-app tests call
 `clitest.VariantBuild` and skip unless one of these holds:
 

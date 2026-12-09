@@ -67,7 +67,7 @@ func TestDotenvExamplesLoad(t *testing.T) {
 // Adding a doc raises the count above the floor and still passes; no
 // bump is needed. Lower this only when intentionally removing a doc,
 // and re-count first: ls framework/docs/content/*.md | wc -l
-const MinExpectedTopics = 92
+const MinExpectedTopics = 127
 
 func TestTwoFASecretCompatibilityGuidance(t *testing.T) {
 	body, err := Get("auth")

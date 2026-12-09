@@ -26,25 +26,7 @@ the shape.
 
 ---
 
-## 2. Deferred UI components
-
-- **Calendar component**
-  ([issue 610](https://github.com/DonaldMurillo/gofastr/issues/610)). Dates use the native picker through
-  `ui.DateField` and `ui.DateTimeField`, and that stays the recommended
-  path (`framework/docs/content/form-module.md`, "Dates and times").
-  `ui.DatePicker` covers what the native input cannot do: a range in one
-  control, an always-visible calendar, disabled specific days, and data
-  on the days. It enhances the native input (built on
-  `headless.DatePicker`, bound by the `headless-datepicker` module, month
-  changes an island answered by `ui.DatePickerMonth`), and its e2e tests
-  post a picked day and a picked range through a real form.
-
-**Status:** shipped. Not built, on purpose: a popup calendar for an
-ordinary single date.
-
----
-
-## 3. Validation & adoption: proving the thesis
+## 2. Validation & adoption: proving the thesis
 
 **Status:** in progress. The declaration→surfaces proof shipped;
 external adoption is open.

@@ -167,7 +167,7 @@
 - Approach: render native-summary and caller-owned-trigger variants through Menu, with enabled/all-disabled controls; execute actual menu/disclosure modules and Tab in both directions.
 - Evidence: C19 fix; coordinator passed the real-browser eight-case Tab/Shift+Tab matrix. Native-summary triggers now close the chain without blocking native Tab movement.
 - Next time: establish a natural reachable focus state before counting a keyboard bug, and read TestMenuSpaceActivatesLink before misclassifying multiword type-ahead as swallowed activation.
-- Status: active, fixed locally; implicit-summary focus on caller-owned triggers remains an unvalidated side observation
+- Status: active, fixed (C19); implicit-summary focus on caller-owned triggers remains an unvalidated side observation
 
 ## 2026-11-07 - Inspect stored timestamp bytes when judging archive fidelity
 - Scope: framework/export_data.go, SQLite export/import
@@ -240,7 +240,7 @@
 - Evidence: C16–C18 fixes; coordinator passed `go test -p 2 -count=1 ./core/i18n/...` and reran `go run -p 2 ./core/i18n/internal/cldrgen` with both output SHA-256 values unchanged. NaN, standard currency digits and week data now share the pinned generator.
 - Boundary: UYW is unrecognized by the linked currency library, so its documented two-digit/no-symbol fallback is excluded from the known-currency defect. Do not use arbitrary ICU vintages as the sole oracle.
 - Next time: verify NaN symbols, currency rounding data and regional week tables separately when claiming a CLDR snapshot upgrade.
-- Status: active, fixed locally; nine known-currency precision cases covered, currency symbols remain x/text-sourced
+- Status: active, fixed (C16–C18); nine known-currency precision cases covered, currency symbols remain x/text-sourced
 
 ## 2026-11-07 - Distinguish cron matching from DST dispatch
 - Scope: framework/cron, review adjudication
@@ -263,7 +263,7 @@
 - Approach: return the percent-encoded version header on accepted writes and conflict refreshes; renew only group peers holding the submitted token, and only the refreshed list on reconciliation.
 - Evidence: C20 fix; coordinator passed real-browser three-move/group-conflict tests and flagship persistence/header checks. Sortable gzip grew 113 bytes with explicit budget accounting.
 - Next time: test consecutive accepted moves and stale-peer recovery, not only one successful move; keep the separate delayed-refresh race unclaimed.
-- Status: active, fixed locally
+- Status: active, fixed (C20)
 
 ## 2026-11-07 - Separate token grammar from incorrect examples
 - Scope: core-ui/style, core-ui/ownstyle, review adjudication
@@ -279,7 +279,7 @@
 - Approach: feed real Go catalog/chrome fixtures into the actual widgets.js, alongside an ordinary-name mount/close control; assert inserted roots and lifecycle events, not fetch success alone.
 - Evidence: C15 independent reproduction; deterministic DOM adapter, not browser layout coverage.
 - Next time: inspect own-property membership at every registry read before concluding a registered name is openable end to end.
-- Status: active, review only; not fixed
+- Status: active, fixed in C03/C15 (see entry below)
 
 ## 2026-11-07 - Separate WebSocket close phase budgets
 - Scope: core/stream, review adjudication
@@ -361,7 +361,7 @@
 - Trigger: Metrics promises any-time safety but its handler is allocated only during Init.
 - Approach: call direct Metrics and a retained MetricsHandler before Init, then initialize the same plugin with an in-memory sink and repeat both calls.
 - Evidence: C08 fix publishes the fanout handler atomically and returns zero metrics before Init; coordinator full log suite and the direct/HTTP lifecycle regression pass.
-- Boundary: one narrow lifecycle defect; handler panic is not inherently process termination. The fix is local and uncommitted.
+- Boundary: one narrow lifecycle defect; handler panic is not inherently process termination.
 - Next time: test explicitly documented pre-Init access independently of the normal register-initialize-serve flow.
 - Status: active
 
@@ -563,14 +563,10 @@
 - Next time: after adding a chart, compare its rendered width with its declared width in every layout it appears in.
 - Status: active
 
-- **A kit browser test page has no component styles unless you add them.**
-  `moduleTestCtx` (framework/ui) serves the runtime and the markup, not
-  the registered stylesheets. A layout check on that page passes on
-  unstyled boxes: the first phone-width test written against it passed
-  with all eight fixes reverted. Inject `registry.All()`'s
-  `CSSFor(theme.Default())` in a `<style>`, assert one computed style
-  to prove the page is styled, and revert each fix to watch its check
-  fail (`framework/ui/narrow_layout_e2e_test.go`).
-- **An input's default width depends on the machine's fonts.** A test
-  for a field overflowing its frame must put it in a box narrower than
-  any font would make it (180px), or it reproduces on one machine only.
+## 2026-11-13 - Kit browser tests need explicit component styles and a narrow box for overflow checks
+- Scope: `framework/ui` chromedp browser tests (`moduleTestCtx`, `narrow_layout_e2e_test.go`)
+- Trigger: the first phone-width layout test written against `moduleTestCtx` passed with all eight fixes reverted because no stylesheets were loaded; input overflow checks also depended on host font metrics.
+- Approach:
+  - Inject `registry.All()`'s `CSSFor(theme.Default())` in a `<style>`, assert one computed style to prove the page is styled, and revert each fix to watch its check fail (`framework/ui/narrow_layout_e2e_test.go`).
+  - Put a field-overflow test inside a box narrower than any font would make it (180px) so it reproduces reliably across machines.
+- Status: active
