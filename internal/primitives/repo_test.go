@@ -38,6 +38,11 @@ func TestRepoRegistryIsClean(t *testing.T) {
 			t.Errorf("%s: summary must be one sentence, got %q", p.File, p.Summary)
 		}
 	}
+	for _, ns := range c.NorthStars {
+		if sentenceBreak.MatchString(ns.Summary) {
+			t.Errorf("%s: summary must be one sentence, got %q", ns.File, ns.Summary)
+		}
+	}
 }
 
 // agentsMDMaxLines is the guide/stays-short limit.
@@ -166,6 +171,26 @@ func TestCoveredPackagesHaveNoUnownedFile(t *testing.T) {
 		}
 		if checked == 0 {
 			t.Errorf("%s holds no Go file: the check would pass on an empty tree", tree)
+		}
+	}
+}
+
+// TestEveryPrimitiveHasANorthStar ensures no primitive sits outside the
+// top-level north stars under primitives/northstars/.
+//
+//gofastr:test-reads primitives/
+func TestEveryPrimitiveHasANorthStar(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(c.NorthStars) == 0 {
+		t.Fatal("the repo registry holds no north star under primitives/northstars/")
+	}
+	for _, p := range c.Primitives {
+		if len(c.NorthStarsOf(p.ID)) == 0 {
+			t.Errorf("%s is covered by no north star under %s: add it (or its top-level ancestor) to a north star's covers list", p.ID, NorthStarsDir)
 		}
 	}
 }

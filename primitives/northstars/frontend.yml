@@ -1,0 +1,80 @@
+northstar: frontend
+summary: SSR-first UI, client hydration, reactivity ladder, styling tokens, attribute trust boundaries, accessibility, and internationalization.
+when:
+  - building a UI component, headless primitive, screen, layout, or widget
+  - changing CSS tokens, themes, dark mode, or stylesheets
+  - adding interactivity, islands, polling, SSE, or client-side navigation
+  - working on runtime.js or data-cui attributes
+  - handling HTML escaping, ARIA live regions, focus, or accessibility
+  - adding i18n catalogs, markdown rendering, SEO, PWA, or print documents
+covers:
+  - ui
+  - headless
+  - uihost
+  - uiregistry
+  - runtime
+  - screen
+  - component
+  - node
+  - html
+  - widget
+  - interactive
+  - island
+  - compute
+  - check
+  - render
+  - renderdiag
+  - retired
+  - store
+  - di
+  - i18n
+  - i18nui
+  - markdown
+  - textsafe
+  - print
+  - gallery
+  - docs
+  - attrscan
+decisions:
+  - id: ssr-first-and-reactivity-ladder
+    date: 2026-12-09
+    status: accepted
+    decision: Every page renders full HTML on the server and hydrates in place without re-rendering; client interactivity escalates strictly from signals to island RPC to data-cui-poll to demand-loaded SSE on the single /__gofastr/sse bus, with zero pagination, sort, or filter math in JavaScript.
+    rejected:
+      - option: Open an SSE connection on every page load, ship client-side list math, or fall back to hard full-page reloads.
+        why: Unnecessary SSE connections waste sockets per tab, JS list math duplicates server truth, and hard reloads break client navigation state.
+    revisit_if: Browser transport primitives eliminate per-tab persistent connection overhead.
+    upholds: [uihost/in-page-state-stays-on-its-route, runtime/no-list-math-in-js, runtime/sse-is-push-only, runtime/no-hard-navigation]
+  - id: one-styling-surface-and-token-boundaries
+    date: 2026-12-09
+    status: accepted
+    decision: First-party UI uses the single token and sheet styling surface with zero bespoke CSS (save explicit dev-loopback operator tools); --fui-* option variables are declared only at theme boundaries and component stylesheets never redeclare them or lower --spacing-touch-target.
+    rejected:
+      - option: Let component stylesheets override :root option variables or --spacing-touch-target under dense modifiers.
+        why: Component-level root overrides silently clobber accessibility skins and break token inheritance guarantees.
+    revisit_if: A dedicated theme density boundary replaces component-level dense selectors.
+    upholds: [ui.styling/one-styling-surface, ui/survey-before-building]
+  - id: allowlist-untrusted-attributes
+    date: 2026-12-09
+    status: accepted
+    decision: Untrusted node trees (core-ui/noderender) and component decoration (headless.Safe) enforce an allowlist that strips runtime-privileged data-cui-*, data-fui-*, data-action-*, data-param-*, data-island, and behavior markers; wiring passthrough (SafeCarrierAttrs) is strictly opt-in per component.
+    rejected:
+      - option: Rely on a short attribute denylist or describe ExtraAttrs as open to all data-* attributes package-wide.
+        why: Denylists miss new runtime attributes and overbroad ExtraAttrs claims obscure where untrusted decoration stops and trusted wiring begins.
+    revisit_if: Runtime action and behavior bindings move out of data-* attributes entirely.
+  - id: quiet-load-time-aria-live-regions
+    date: 2026-12-09
+    status: accepted
+    decision: Server-rendered load-time alerts, callouts, and validation messages never emit role=alert (use focus management and a single polite live region instead), and components never double role=alert with aria-live=assertive.
+    rejected:
+      - option: Emit role=alert on load-time warning or danger callouts, auth cards, or banners, or pair role=alert with aria-live=assertive.
+        why: Load-time alerts interrupt screen readers on page navigation and doubling role=alert with aria-live=assertive causes duplicate announcements.
+    revisit_if: WAI-ARIA guidance changes for static versus dynamically inserted alert regions.
+  - id: server-owned-defaults-and-panics-on-bad-config
+    date: 2026-12-09
+    status: accepted
+    decision: Stateful layout chrome defaults to server-owned state with opt-in client persistence, and malformed developer-configured URLs or props panic at render rather than silently degrading into inert markup.
+    rejected:
+      - option: Persist layout chrome in localStorage by default or silently strip bad developer-configured hrefs.
+        why: Default client persistence fights SSR state and silent degradation hides broken configuration until users click dead controls.
+    revisit_if: A component explicitly distinguishes user-supplied runtime URLs (which scrub) from developer-configured routes (which panic).

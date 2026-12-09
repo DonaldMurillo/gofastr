@@ -20,7 +20,11 @@ func TestCommands(t *testing.T) {
 		code int
 		want string
 	}{
-		{nil, 0, "crud: "},
+		{nil, 0, "security: "},
+		{[]string{"list", "--all"}, 0, "crud: "},
+		{[]string{"about", "http", "endpoint"}, 0, "NORTH STARS (how we work)"},
+		{[]string{"about"}, 2, "usage: primitives about"},
+		{[]string{"show", "security"}, 0, "northstar security: "},
 		{[]string{"for", "framework/crud/nested_filter.go"}, 0, "crud.relations.nested-filter: "},
 		{[]string{"for", "core/a2a/store_memory.go"}, 0, "Probe related inputs against the shared rule"},
 		{[]string{"for", "go.mod"}, 0, "no primitive owns this path yet"},

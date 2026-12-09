@@ -1,0 +1,82 @@
+northstar: architecture
+summary: Framework layering, scaffold-and-own code generation, battery unmountability, dependency weight, and registry-over-prose governance.
+when:
+  - starting a new package, primitive, or battery
+  - adding an import, dependency, or moving a helper between internal and core
+  - deciding whether to write a spec, markdown doc, or registry entry
+  - changing code generation, scaffolding, or gofastr pack
+  - merging duplicate implementations or recording an apart twin
+covers:
+  - guide
+  - agentsinv
+  - app
+  - appgen
+  - cliplugin
+  - moduleproto
+  - unmounted
+  - bodylimit
+  - bom
+  - mountpath
+  - settle
+  - docs
+  - sdk
+  - sdkdocs
+  - gallery
+  - image
+  - tools
+invariants:
+  - id: every-primitive-has-a-north-star
+    rule: Every primitive in the registry is covered by at least one north star under primitives/northstars/, so no package or work area sits outside the top-level design rules.
+    enforced_by:
+      - test: internal/primitives.TestEveryPrimitiveHasANorthStar
+decisions:
+  - id: rules-live-in-primitives-not-prose
+    date: 2026-12-09
+    status: accepted
+    decision: Architecture rules, cross-cutting principles, and design trade-offs live as linted YAML in primitives/ backed by tests and queried through cmd/primitives, not in standalone markdown specs or long prose comments.
+    rejected:
+      - option: Maintain design specs and rulebooks in separate markdown files.
+        why: Prose specs drift from code, are not checked by CI, and force contributors to hunt through docs instead of querying one tool.
+    revisit_if: A consumer outside the repository needs a narrative guide that cannot be generated or linked from the registry.
+    upholds: [every-primitive-has-a-north-star, guide/stays-short]
+  - id: scaffold-and-own-not-canonical-yaml
+    date: 2026-12-09
+    status: accepted
+    decision: GoFastr is scaffold-and-own - after generation, owned Go is the sole source of truth and gofastr pack is a one-way, lossy snapshot by policy, never a two-way sync loop.
+    rejected:
+      - option: Treat gofastr.yml as canonical and regenerate into a wiped gen/ directory.
+        why: A canonical declaration must eventually grow into a second programming language and prevents developers from owning and editing generated Go directly.
+    revisit_if: GoFastr adopts a declarative runtime that executes specs directly without emitting Go.
+  - id: unidirectional-layering
+    date: 2026-12-09
+    status: accepted
+    decision: Dependencies flow strictly downward (core-ui and core, then framework, then battery, then cmd), with zero upward edges from framework/ into battery/.
+    rejected:
+      - option: Permit targeted upward imports from framework packages into batteries via contract allow markers.
+        why: Upward edges tangle the core framework with optional batteries, break independent testing, and invite more exemptions once one exists.
+    revisit_if: A battery is promoted permanently into core framework functionality.
+  - id: unmountable-batteries-and-core-leaves
+    date: 2026-12-09
+    status: accepted
+    decision: Unmountable batteries import no internal/ package; tiny shared leaves needed across unmountable boundaries (bodylimit, bom, mountpath, settle) belong in core/ rather than forcing apart twins, and the set of unmountable batteries is an explicit decision rather than an accidental grandfather list.
+    rejected:
+      - option: Keep leaf helpers under internal/ and maintain pinned copies with parity tests in every unmountable battery.
+        why: Copying trivial helpers across batteries solely because they live in internal/ creates avoidable apart twins and drift risk.
+    revisit_if: gofastr unmount rewrites internal/ imports into the target module automatically.
+  - id: heavy-dependencies-stay-opt-in
+    date: 2026-12-09
+    status: accepted
+    decision: Heavy decoders, encoders, and browser drivers (such as framework/image and chromedp) stay out of default app and uihost dependency graphs and are plugged in only by apps that opt into them.
+    rejected:
+      - option: Import framework/image directly from uihost or crud for convenience options such as WithAppIcon.
+        why: Every web app links uihost, so a direct import pulls every image decoder and WebP encoder into every binary regardless of whether the app uses icons.
+    revisit_if: Go's linker strips all transitive image codec init registrations when unused.
+  - id: one-implementation-per-job
+    date: 2026-12-09
+    status: accepted
+    decision: One job has one implementation merged by composition (shared function, embedded type, narrow interface, or func value); apart twins stay only where code genuinely cannot be shared and carry a shared parity test.
+    rejected:
+      - option: Allow waiting twins or merge unrelated callers behind flag-steered helpers.
+        why: Waiting twins drift immediately and flag-steered helpers create the wrong abstraction.
+    revisit_if: A language or build constraint requires a third twin state beyond merged and apart.
+    upholds: [tools.primitives.registry/no-twin-waits-to-be-merged, tools.dupl/only-listed-groups-pass]

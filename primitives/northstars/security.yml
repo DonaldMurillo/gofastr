@@ -1,0 +1,91 @@
+northstar: security
+summary: Trust boundaries, fail-closed defaults, forwarding headers, secrets, tokens, redaction, and network guards.
+when:
+  - adding authentication, authorization, RBAC, or session handling
+  - scoping multi-tenant or per-user owner data
+  - checking Host, Origin, CORS, CSRF, cookies, or outbound SSRF
+  - reading X-Forwarded-For, X-Forwarded-Proto, or client IP addresses
+  - handling secrets, bearer tokens, API keys, or query parameters
+  - recovering panics or redacting logs, errors, and wire responses
+covers:
+  - access
+  - auth
+  - admin
+  - clientip
+  - netguard
+  - ratelimit
+  - relay
+  - urlsafe
+  - webbotauth
+  - embed
+  - pluginhost
+  - setup
+  - gatepath
+  - dsnredact
+  - sqlredact
+  - textsafe
+  - crud
+  - middleware
+  - webhook
+  - uihost
+  - harness
+decisions:
+  - id: fail-closed-on-uncertainty
+    date: 2026-12-09
+    status: accepted
+    decision: Missing authentication, empty tenant or owner context (always IS NULL AND 1=0, never binding empty string), unknown filter keys, unreachable boot stores, and unsupported OS security backends always fail closed and never silently widen or fall open.
+    rejected:
+      - option: Bind empty strings in scope predicates, drop unknown filters, or succeed as a no-op on unsupported platforms.
+        why: Empty-string binds match malformed rows, dropped filters return unfiltered tables, and fail-open stubs silently disable security guarantees.
+    revisit_if: An explicit opt-in caller contract documents and tests a fail-open fallback for a non-security path.
+    upholds: [crud.scope/per-user-entity-is-scoped]
+  - id: forwarding-headers-require-trusted-proxies
+    date: 2026-12-09
+    status: accepted
+    decision: Request scheme (X-Forwarded-Proto), client IP (X-Forwarded-For), and anonymous IPv6 /64 rate or seat bucketing go through internal/clientip and ignore forwarding headers unless r.RemoteAddr is in TrustedProxies.
+    rejected:
+      - option: Trust X-Forwarded-Proto unconditionally in security middleware or key anonymous streams by raw RemoteAddr.
+        why: Unconditional header trust lets any client spoof HTTPS for HSTS or cookies, and raw IPv6 keys allow trivial rotation bypasses while collapsing proxied users into one bucket.
+    revisit_if: Go's net/http adds standard trusted-proxy parsing in the standard library.
+  - id: no-bearer-tokens-in-urls
+    date: 2026-12-09
+    status: accepted
+    decision: Bearer tokens and capability grants travel in HTTP headers or cookies, never in URL query strings where headers are available, so credentials cannot leak into access logs, Referer headers, or browser history.
+    rejected:
+      - option: Accept ?token= across every HTTP and RPC endpoint for uniform convenience.
+        why: Query parameters leak credentials into logs, proxies, and browser history even over TLS.
+    revisit_if: A browser API with no header support requires an explicit, short-lived, single-use query token exchange.
+  - id: uniform-anti-enumeration
+    date: 2026-12-09
+    status: accepted
+    decision: Gated routes and hidden fields answer identically to absent ones (404 for gated routes, identical 400 for hidden and unknown filter keys), never emitting pre-auth 413 or 415 oracles before authentication.
+    rejected:
+      - option: Run body-size or Content-Type checks before auth to hide 401s, or silently widen hidden filters to 200.
+        why: Returning 413 or 415 on a real route reveals route existence just as 401 does, while widening turns a bad probe into an unfiltered data dump.
+    revisit_if: A public endpoint intentionally documents unauthenticated shape validation before auth.
+  - id: one-network-guard
+    date: 2026-12-09
+    status: accepted
+    decision: Outbound SSRF protection, case-insensitive RFC 3986 Host and Origin checks, and loopback authority validation go through core/netguard, and dial-time DNS-rebinding protection is claimed only when netguard controls the dialer.
+    rejected:
+      - option: Roll per-transport case-sensitive host/origin checks or claim dial-time rebinding protection on custom proxy transports.
+        why: Private copies drift into fail-open or case-sensitive bugs, and pre-dial DNS resolution still leaves a TOCTOU rebinding window when a custom dialer or proxy dials separately.
+    revisit_if: A protocol requires an origin grammar outside RFC 3986 that core/netguard cannot express.
+  - id: cut-control-bytes-in-headers
+    date: 2026-12-09
+    status: accepted
+    decision: Single-line HTTP headers and protocol fields neutralize CR, LF, and NUL by cutting at the first control byte rather than deleting it, so surrounding bytes cannot rejoin into a forged header value.
+    rejected:
+      - option: Strip control bytes in place and concatenate the remaining text.
+        why: Stripping CR/LF from injected header payloads lets fragments rejoin into valid header syntax.
+    revisit_if: A sink explicitly requires lossless single-line escaping rather than truncation.
+  - id: error-and-panic-text-only-in-operator-logs
+    date: 2026-12-09
+    status: accepted
+    decision: Every recovered panic (except http.ErrAbortHandler, which re-panics) is logged once at the recover site via textsafe.Recovered (scrubbed and capped) with its Go type, origin stack, and trace_id; returned errors from recover() and all wire responses carry only a fixed message, Go type or code, and trace ID, never the panic payload.
+    rejected:
+      - option: Format raw %v panic values into returned errors or drop the panic value from operator logs altogether.
+        why: Returned errors propagate into admin flashes, job rows, and spans where secrets leak, while type-only operator logs hide programmer diagnostics like unreachable-state messages when stack frames show only pointer words.
+      - option: Use Go generics to constrain what recover() returns.
+        why: Go's recover() always returns any determined dynamically across the whole call stack; type safety belongs on the recovery output wrapper, not the catch site.
+    revisit_if: Compliance requires zero panic values even in operator logs, in which case logs tighten to type and origin stack only.
