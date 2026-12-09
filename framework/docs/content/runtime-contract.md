@@ -109,7 +109,8 @@ sheet overrides. The fix shapes are a hook the lower layer declares
 (`data-hui-field-error`, `data-hui-copy-state`), a template the kit
 registers for the lower layer to clone (`registry.RegisterTemplate`,
 `preset.ToastTemplate`), or a module the kit ships itself
-(`framework/ui/searchinput.js`, `filedropzone.js`, `lightbox.js`).
+(`framework/ui/searchinput.js`, `filedropzone.js`, `lightbox.js`, and
+`lightbox-zoom.js`).
 
 The `data-fui-*` keys that remain are the framework's own modules'
 and hosts': `data-fui-lightbox*` and `data-fui-zoomed` (the kit's
@@ -344,7 +345,9 @@ requests carry no content type. Multipart RPC forms let the browser set
 | `data-cui-drag-dismiss="true"` | On a widget root whose Definition has `DragDismiss=true` (e.g. `preset.BottomSheet`). Driven by the demand-loaded `runtime/src/dragdismiss.js` module (the marker itself is the load trigger: present at boot for SSR-inlined sheets; dynamically-opened chrome is caught by the MutationObserver scan). Drag starts only from the `data-cui-drag-handle` bar; the module follows pointer Y movement with `transform: translateY` and closes the widget on `pointerup` when distance > 80px or downward velocity > 0.5 px/ms. Snaps back otherwise. While dragging, `data-cui-dragging` is set on the root (used by CSS to suppress conflicting animations). |
 | `data-cui-drag-handle="true"` | On the visible handle bar of a drag-dismiss widget. The widget stylesheet shows a `grab` cursor at rest and `grabbing` while an ancestor widget carries `data-cui-dragging`. Pointer handling is delegated from the widget root. |
 | `data-cui-dragging="true"` | Set by the `dragdismiss` runtime module on the widget root while a drag gesture is active, and removed when it ends. The widget stylesheet keys off it to suppress the entrance animation and transitions and to show the handle's `grabbing` cursor. The server never writes it. |
-| `data-fui-zoomed` | Written by the lightbox module onto the viewer's `[data-fui-lightbox-image]` image when the user has pinch-zoomed past 1×. CSS uses it to flip the cursor from `zoom-in` to `grab` and to enable single-pointer panning. Cleared on snap-back, on Prev/Next and on lightbox close. |
+| `data-fui-lightbox-viewport` | Focusable image scroll region rendered by `ui.Lightbox`. Enter toggles zoom, including when pressed during the module's initial fetch. The focused region's arrow keys scroll a zoomed image. Outside the region, Left and Right still step the gallery. One-finger touch panning uses browser scrolling, and dragging the image with a mouse changes the same scroll offsets. Escape closes the lightbox. |
+| `data-fui-lightbox-zoom-status` | The viewport's live status describes the current zoom as a localized percentage. It updates after a zoom gesture ends and when zoom resets. |
+| `data-fui-zoomed` | Written by the lightbox module onto `[data-fui-lightbox-image]` above 1×. CSS removes the image's size caps so the viewport can scroll the enlarged image. Returning to 1×, using Prev or Next, closing, or resizing the window clears the marker and resets the scroll offsets. A direct `openWidget` call changing `src` on an open lightbox preserves zoom. |
 | `data-cui-trusted` | Marks a server-emitted region as trusted to host the legacy `data-kiln-tool` click/submit delegators. Without this ancestor (or `<body class="kiln-app">`), the legacy delegator refuses to dispatch, preventing stored-XSS content from forging authenticated kiln-tool POSTs. Apply only to chrome you fully control. |
 | `data-hui-sidebar` | On `headless.Sidebar`'s root div (rendered by `framework/ui.Sidebar`). The `headless-sidebar` module scopes collapse state and controls to this element (styling keys off `.fui-sidebar` classes). |
 | `data-hui-sidebar-variant="<variant>"` | On the same root: the layout posture (`persistent`, `collapsible`, `off-canvas`, `auto-hide`). The module reads it to skip the collapse restore for off-canvas roots, which have no inline column to restore. |
@@ -1027,8 +1030,10 @@ one user action arrives at both modules twice. The grammar is wider
 than the marker grammar, and deliberately: a marker is parsed back out
 of rendered HTML host-side for preload, while an interaction selector
 only ever reaches the browser's own `querySelector` and `closest`, so
-it may carry combinators, `:not([attr])` and comma lists. What the
-browser throws on is refused at registration, because a throw inside
+it may carry combinators, `:not([attr])`, comma lists and a trailing
+`:focus`. A keydown scope with `:focus` retains a key only while its
+target region has focus. What the browser throws on is refused at
+registration, because a throw inside
 the bridge's document-level listener kills retention silently; class
 and id selectors are refused too, not because they throw but because a
 registered module binds by attribute. Readiness is

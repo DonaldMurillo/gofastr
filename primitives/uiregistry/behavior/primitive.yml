@@ -14,7 +14,7 @@ invariants:
       - test: core-ui/registry.TestRegisterBehaviorRules
       - test: core-ui/registry.TestRegisterBehaviorOnRequest
   - id: interactions-are-validated
-    rule: An interaction is click with a non-empty Selector and no Keys or Scope, or keydown with non-empty Keys, none empty, a Scope and no Selector, each selector a list of attribute selectors, :not([attr]) and combinators across any CSS whitespace; any other event panics, and the Keys slice is copied from the caller.
+    rule: An interaction is click with a non-empty Selector and no Keys or Scope, or keydown with non-empty Keys, none empty, a Scope and no Selector. Both take lists of attribute selectors, :not([attr]) and combinators across any CSS whitespace. Each selector in the list can end in :focus. Any other event panics, and registration copies the Keys slice.
     enforced_by:
       - test: core-ui/registry.TestRegisterBehaviorInteractions
   - id: requires-are-module-names

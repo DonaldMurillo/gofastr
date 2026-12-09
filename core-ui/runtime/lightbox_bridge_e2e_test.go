@@ -24,15 +24,14 @@ import (
 // framework/ui actually ships, not a copy that would keep passing when
 // the real descriptor drifted.
 
-// lightboxModuleSource returns the module's source as shipped beside
-// its Go.
+// lightboxModuleSource returns a lightbox module's source as shipped beside its Go.
 //
-//gofastr:test-reads framework/ui/lightbox.js framework/ui/lightbox.go
-func lightboxModuleSource(t *testing.T) string {
+//gofastr:test-reads framework/ui/lightbox.js framework/ui/lightbox-zoom.js framework/ui/lightbox.go
+func lightboxModuleSource(t *testing.T, name string) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "framework", "ui", "lightbox.js"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "framework", "ui", name+".js"))
 	if err != nil {
-		t.Fatalf("read framework/ui/lightbox.js (the lightbox module moved there as a registered behaviour): %v", err)
+		t.Fatalf("read framework/ui/%s.js: %v", name, err)
 	}
 	return string(raw)
 }
@@ -68,7 +67,8 @@ func registerFrameworkLightbox(t *testing.T) {
 		opts = append(opts, registry.Interactions(interactions...))
 	}
 	registry.IsolateForTest(t)
-	registry.RegisterBehavior("lightbox", lightboxModuleSource(t), opts...)
+	registry.RegisterBehavior("lightbox-zoom", lightboxModuleSource(t, "lightbox-zoom"), registry.OnRequest())
+	registry.RegisterBehavior("lightbox", lightboxModuleSource(t, "lightbox"), opts...)
 }
 
 // TestLightboxClickBeforeModuleLoadIsReplayed covers the cold-cache gap in
@@ -139,6 +139,8 @@ document.addEventListener('click', function (e) {
 });
 document.getElementById('viewer').innerHTML =
   '<div data-cui-comp="ui-lightbox" data-fui-lightbox="viewer" data-fui-lightbox-nav="true">' +
+  '<div id="zoom-viewport" data-fui-lightbox-viewport tabindex="0">' +
+  '<img id="zoom-image" data-fui-lightbox-image width="200" height="200" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>' +
   '<button id="next" type="button" data-fui-lightbox-next>Next</button></div>';
 </script>
 </body></html>`)
@@ -172,12 +174,27 @@ document.getElementById('viewer').innerHTML =
 	if !prevented {
 		t.Fatal("lightbox navigation click was not prevented synchronously while the module was loading")
 	}
+	var enterPrevention []bool
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`['next', 'zoom-viewport'].map(id => {
+		const target = document.getElementById(id);
+		target.focus();
+		const event = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+		target.dispatchEvent(event);
+		return event.defaultPrevented;
+	})`, &enterPrevention)); err != nil {
+		t.Fatalf("chromedp cold-cache Enter: %v", err)
+	}
+	if len(enterPrevention) != 2 || enterPrevention[0] || !enterPrevention[1] {
+		t.Fatalf("cold-cache Enter prevented = %v for Next and viewport, want [false true]", enterPrevention)
+	}
 
 	releaseModule()
 	if err := chromedp.Do(ctx,
 		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.lightbox)`,
 			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
 		chromedp.Poll[chromedp.Void](`window.__lbCall === 'viewer:two.jpg'`,
+			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('zoom-image').hasAttribute('data-fui-zoomed')`,
 			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('next').click()`),
 		chromedp.Poll[chromedp.Void](`window.__lbCallCount === 2`,

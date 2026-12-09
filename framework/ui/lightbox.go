@@ -17,9 +17,14 @@ import (
 //go:embed lightbox.js
 var lightboxJS string
 
+//go:embed lightbox-zoom.js
+var lightboxZoomJS string
+
+var _ = registry.RegisterBehavior("lightbox-zoom", lightboxZoomJS, registry.OnRequest())
+
 var _ = registry.RegisterBehavior("lightbox", lightboxJS,
 	registry.Markers("[data-fui-lightbox]"),
-	registry.Requires("widgets"),
+	registry.Requires("widgets", "lightbox-zoom"),
 	registry.Interactions(
 		registry.Interaction{
 			Event:    "click",
@@ -29,6 +34,11 @@ var _ = registry.RegisterBehavior("lightbox", lightboxJS,
 			Event: "keydown",
 			Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]",
 			Keys:  []string{"ArrowLeft", "ArrowRight"},
+		},
+		registry.Interaction{
+			Event: "keydown",
+			Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus",
+			Keys:  []string{"Enter"},
 		},
 	),
 )
@@ -100,7 +110,9 @@ var lightboxClasses = headless.Classes{
 	headless.PartRoot:           "fui-lightbox cui-slot-bare",
 	headless.PartVisuallyHidden: "fui-visually-hidden",
 	headless.PartFigure:         "fui-lightbox__figure",
+	headless.PartViewport:       "fui-lightbox__viewport",
 	headless.PartImage:          "fui-lightbox__full",
+	headless.PartStatus:         "fui-visually-hidden",
 	headless.PartCaption:        "fui-lightbox__caption",
 	headless.PartToolbar:        "fui-lightbox__toolbar",
 	headless.PartPrev:           "fui-lightbox__nav fui-lightbox__nav--prev",
@@ -144,9 +156,25 @@ func lightboxCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__figure {
   margin: 0;
+  inline-size: 100%;
+  min-inline-size: 0;
   display: grid;
   gap: var(--spacing-sm, 4px);
   place-items: center;
+}
+[data-cui-comp="ui-lightbox"] .fui-lightbox__viewport {
+  max-inline-size: 100%;
+  max-block-size: 75vh;
+  max-block-size: 75dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  direction: ltr;
+  border-radius: var(--radii-md, 8px);
+}
+[data-cui-comp="ui-lightbox"] .fui-lightbox__viewport:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__full {
   display: block;
@@ -154,16 +182,13 @@ func lightboxCSS(_ style.Theme) string {
   max-block-size: 75vh;
   max-block-size: 75dvh;
   object-fit: contain;
-  border-radius: var(--radii-md, 8px);
-  /* touch-action: none lets the pinch-zoom runtime own all gestures
-     on the image without the browser claiming pinch as a page zoom. */
-  touch-action: none;
   user-select: none;
   -webkit-user-drag: none;
-  will-change: transform;
   cursor: zoom-in;
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__full[data-fui-zoomed] {
+  max-inline-size: none;
+  max-block-size: none;
   cursor: grab;
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__full[data-fui-zoomed]:active {
