@@ -179,8 +179,9 @@ func TestChooseEmbedderOllama(t *testing.T) {
 func TestLocalSnapshotDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	dir := localSnapshotDir()
-	if !strings.Contains(dir, ".gofastr") || !strings.Contains(dir, "semantic") {
+	if !strings.Contains(dir, filepath.Join(".local", "state", "gofastr", "semantic")) {
 		t.Fatalf("snapshot dir = %q", dir)
 	}
 	t.Chdir(t.TempDir())
@@ -189,16 +190,63 @@ func TestLocalSnapshotDir(t *testing.T) {
 	}
 }
 
-// Changing the name format orphans every index already on disk.
+// Changing the name format orphans every index already on disk; new indexes
+// live under $XDG_STATE_HOME/gofastr/semantic/<tag> (or ~/.local/state/...)
+// while an existing ~/.gofastr/semantic/<tag> continues to resolve.
 func TestLocalSnapshotDirNameIsPinned(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the pinned cwd is the Unix root")
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	t.Chdir("/")
-	if got, want := localSnapshotDir(), filepath.Join(home, ".gofastr", "semantic", "42099b4af021"); got != want {
-		t.Fatalf("snapshot dir for / = %q, want %q (first 12 hex of sha1(\"/\"))", got, want)
+	wantDefault := filepath.Join(home, ".local", "state", "gofastr", "semantic", "42099b4af021")
+	if got := localSnapshotDir(); got != wantDefault {
+		t.Fatalf("snapshot dir for / = %q, want %q (first 12 hex of sha1(\"/\"))", got, wantDefault)
+	}
+
+	// Absolute XDG_STATE_HOME overrides ~/.local/state; relative XDG_STATE_HOME is ignored.
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	wantXDG := filepath.Join(xdg, "gofastr", "semantic", "42099b4af021")
+	if got := localSnapshotDir(); got != wantXDG {
+		t.Fatalf("XDG_STATE_HOME snapshot dir = %q, want %q", got, wantXDG)
+	}
+	t.Setenv("XDG_STATE_HOME", "relative/state")
+	if got := localSnapshotDir(); got != wantDefault {
+		t.Fatalf("relative XDG_STATE_HOME snapshot dir = %q, want %q", got, wantDefault)
+	}
+
+	// Pre-existing legacy ~/.gofastr/semantic/<tag> is kept when no XDG dir exists yet.
+	t.Setenv("XDG_STATE_HOME", "")
+	legacy := filepath.Join(home, ".gofastr", "semantic", "42099b4af021")
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := localSnapshotDir(); got != legacy {
+		t.Fatalf("existing legacy snapshot dir = %q, want %q", got, legacy)
+	}
+
+	// Once the XDG dir exists, it takes precedence over the legacy dir.
+	if err := os.MkdirAll(wantDefault, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := localSnapshotDir(); got != wantDefault {
+		t.Fatalf("XDG dir should win once present: got %q, want %q", got, wantDefault)
+	}
+
+	// With HOME unset and XDG_STATE_HOME set, no relative .gofastr fallback is consulted.
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_STATE_HOME", xdg)
+	relLegacy := filepath.Join(cwd, ".gofastr", "semantic", filepath.Base(localSnapshotDir()))
+	if err := os.MkdirAll(relLegacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := localSnapshotDir(); !strings.HasPrefix(got, xdg) {
+		t.Fatalf("unset HOME must not fall back to relative .gofastr: got %q", got)
 	}
 }
 

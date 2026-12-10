@@ -40,7 +40,6 @@ func TestRetryBannerAttrs(t *testing.T) {
 	for _, want := range []string{
 		`data-cui-comp="ui-network-retry-banner"`,
 		`role="alert"`,
-		`aria-live="assertive"`,
 		`href="/health"`,
 		`data-hui-network-retry=""`,
 		`data-hui-system-offline=""`,
@@ -50,6 +49,9 @@ func TestRetryBannerAttrs(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q, got: %s", want, got)
 		}
+	}
+	if strings.Contains(got, "aria-live=") {
+		t.Errorf("network retry banner carries aria-live beside role=alert, announcing twice: %s", got)
 	}
 }
 

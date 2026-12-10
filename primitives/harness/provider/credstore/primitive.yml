@@ -48,10 +48,10 @@ decisions:
   - id: machine-key-for-headless
     date: 2026-11-18
     status: accepted
-    decision: A run with no passphrase uses a key derived from machine-stable inputs, and accepts that root on that machine can derive it too.
+    decision: MachineKey derives a machine-stable key for headless and CI library callers with no interactive passphrase (accepting that root on that machine can derive it too), while the interactive CLI requires an explicit operator passphrase or explicit machine-key opt-in and never falls back to a hardcoded default passphrase (cli.harness/no-default-passphrase).
     rejected:
-      - option: Require a passphrase on every run.
-        why: CI and headless runs have nobody to type it.
+      - option: Require an interactive passphrase on every library call.
+        why: CI and headless library callers have nobody to type it.
     upholds: [key-derivation-stable]
   - id: slow-passphrase-derivation
     date: 2026-11-18

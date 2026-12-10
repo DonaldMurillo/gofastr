@@ -71,3 +71,12 @@ invariants:
     rule: A battery that can be unmounted imports no gofastr internal package.
     enforced_by:
       - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal
+decisions:
+  - id: unmountable-battery-boundary
+    date: 2026-12-10
+    status: accepted
+    decision: Standalone leaf batteries (auth, mdns, notify, print, queue, relay, setup, storage, webhook) stay unmountable and import zero internal/ packages, promoting shared helpers to core/ leaves (core/bodylimit, core/bom, core/mountpath, core/settle); framework-integrated batteries that couple to internal runtime/observability/storage seams (admin, cache, desktop, email, log, rtc, search, semantic, service, sitesearch, telemetry) are explicitly non-unmountable and listed in batteriesImportingInternal.
+    rejected:
+      - option: Force every battery to drop internal/ imports or leave the unmountable set undocumented.
+        why: Tightly integrated batteries (admin, telemetry, desktop, log, search/semantic) legitimately share internal/ seams, while an undocumented grandfather list obscures which batteries are contractually unmountable.
+    upholds: [unmountable-batteries]

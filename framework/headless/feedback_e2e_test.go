@@ -19,7 +19,7 @@ import (
 
 func offlineBannerPage() string {
 	return `<div id="wrap" data-hui-system="" data-hui-system-id="net"
-		data-hui-system-offline="" hidden="" role="alert" aria-live="assertive">
+		data-hui-system-offline="" hidden="" role="alert">
 	<p>Connection lost</p>
 	<div><a href="/__hui/health" data-hui-network-retry="">Retry now</a></div>
 </div>`

@@ -19,6 +19,7 @@ func covT_unwritableHome(t *testing.T) {
 	}
 	t.Setenv("HOME", f)
 	t.Setenv("USERPROFILE", f)
+	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("GOFASTR_URL", "")
 	t.Setenv("EMBED_BACKEND", "")
 }

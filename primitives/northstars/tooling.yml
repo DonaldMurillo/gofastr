@@ -35,10 +35,10 @@ decisions:
   - id: posix-cli-exit-codes-and-strict-flags
     date: 2026-12-09
     status: accepted
-    decision: CLI commands exit 0 on success, 1 on runtime or validation failure, and 2 on usage or flag errors, refuse unknown or unwired flags immediately, store user state under XDG directories (never legacy ~/.gofastr/), and never let gofastr generate emit a spec that gofastr validate refuses.
+    decision: CLI commands exit 0 on success, 1 on runtime, validation, or invalid argument-value failures (and linter/vet findings in verify), and 2 on CLI syntax, unknown or removed subcommand/flag, or missing-flag-value errors (plus tool/config/fix-apply failures in verify per standard linter convention); commands refuse unknown or unwired flags immediately, store user state under XDG directories (keeping read fallback for existing legacy ~/.gofastr/semantic indexes), and never let gofastr generate emit an unscoped-PII spec that gofastr validate refuses.
     rejected:
-      - option: Silently ignore unwired flags like --auto-approve, mix exit 1 and 2 across subcommands, or keep legacy dot-directories.
-        why: Ignored security flags surprise operators, inconsistent exit codes break scripts, and mismatched validate/generate gates let broken apps scaffold cleanly.
+      - option: Silently ignore unwired flags like --auto-approve, let removed subcommands split between exit 1 and 2, create new state under legacy ~/.gofastr/, or let generate scaffold specs validate refuses.
+        why: Ignored security flags surprise operators, inconsistent removed-command exit codes break scripts, legacy dot-directories pollute $HOME, and mismatched validate/generate gates let broken apps scaffold cleanly.
     revisit_if: A subcommand documents a standard third-party exit code table (such as diff or grep conventions).
   - id: shared-analyzer-hygiene-and-honest-suppressions
     date: 2026-12-09

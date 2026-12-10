@@ -479,10 +479,10 @@ decisions:
   - id: system-banner-polite-unless-offline
     date: 2026-11-16
     status: accepted
-    decision: A system banner is role=status, and only the offline banner interrupts, with role=alert and aria-live=assertive both, as the framework banner it replaced did.
+    decision: A system banner is role=status, and only the hidden-until-offline banner interrupts, with role=alert alone (without doubling aria-live=assertive, matching ui.feedback/notification-alerts-on-warning-and-danger and frontend/quiet-load-time-aria-live-regions).
     rejected:
-      - option: role=alert for every system message.
-        why: The banner sits at the top of every page, and interrupting would make each page start with a shout.
+      - option: role=alert for every system message, or pairing role=alert with aria-live=assertive.
+        why: The banner sits at the top of every page, so interrupting on non-offline banners would make each page start with a shout, and doubling aria-live=assertive beside role=alert announces twice on screen readers.
     upholds: [system-banner-ships-hidden]
   - id: offline-banner-has-no-dismiss
     date: 2026-11-16
