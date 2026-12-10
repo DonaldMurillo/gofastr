@@ -48,7 +48,7 @@ invariants:
     enforced_by:
       - test: core/mcp.TestLastDisconnectClearsResourceSubscriptions
   - id: seat-caps
-    rule: One caller (the resolved user id, else the peer host without port) holds at most SetSSESeatCap streams, 16 by default, refused 429 or evicting its oldest under SeatOverflowEvictOldest, and the server holds at most SetSSEStreamLimit streams, 1024 by default, where an EvictOldest replacement is still admitted at the limit.
+    rule: One caller (the resolved user id, else the clientip-resolved peer IP with IPv6 grouped by /64) holds at most SetSSESeatCap streams, 16 by default, refused 429 or evicting its oldest under SeatOverflowEvictOldest, and the server holds at most SetSSEStreamLimit streams, 1024 by default, where an EvictOldest replacement is still admitted at the limit.
     enforced_by:
       - test: core/mcp.TestSweepDefaultSeatCapIsSixteen
       - test: core/mcp.TestSSESubscriberSeatsRefusePastCap
@@ -56,6 +56,7 @@ invariants:
       - test: core/mcp.TestSSEGlobalSubscriberBound
       - test: core/mcp.TestSSEStreamLimitIsConfigurable
       - test: core/mcp.TestLoweredSSELimitDoesNotEvictRefusedReplacement
+      - test: core/mcp.TestSSESeatKeyGroupsIPv6PrefixAndHonorsTrustedProxies
 decisions:
   - id: admit-through-stream
     date: 2026-11-30
@@ -95,10 +96,10 @@ decisions:
   - id: sixteen-seats-host-keyed
     date: 2026-11-18
     status: accepted
-    decision: The seat cap defaults to 16 streams per caller, keyed by user id or peer host, with a server-wide limit of 1024.
+    decision: The seat cap defaults to 16 streams per caller, keyed by user id or clientip-resolved peer (IPv4 exact, IPv6 grouped by /64 via clientip.RateKey, honoring clientip.TrustedFrom), with a server-wide limit of 1024.
     rejected:
-      - option: Key anonymous callers by host and port.
-        why: Each HTTP/1.1 stream has its own source port, so every stream got its own bucket and the cap never applied.
+      - option: Key anonymous callers by host and port or raw full IPv6 ignoring TrustedProxies.
+        why: Each HTTP/1.1 stream has its own source port, raw IPv6 lets one /64 client bypass the per-caller cap, and ignoring TrustedProxies merges every proxied user behind one proxy IP.
       - option: Only a per-caller cap.
-        why: Anonymous callers are keyed by host, and one client can hold many IPv6 addresses.
+        why: Many distinct anonymous callers together still need a server-wide bound.
     upholds: [seat-caps]

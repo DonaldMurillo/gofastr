@@ -318,3 +318,36 @@ func TestHandlerAnswersAreNoStore(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPIndex_AcceptsPlusJSONAndUsesErrorBody(t *testing.T) {
+	idx, err := Open(Options{Embedder: NewStubEmbedder(16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(idx, WithInsecureDisabledAuth())
+
+	// +json structured suffix is accepted by handler.IsJSONContentType.
+	req := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(`{"documents":[{"id":"a","text":"alpha"}]}`))
+	req.Header.Set("Content-Type", "application/merge-patch+json; charset=utf-8")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST /index with +json status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Error responses use core/handler.ErrorBody (success, code, error, reason).
+	bad := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(`{"documents":[]}`))
+	bad.Header.Set("Content-Type", "application/json")
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, bad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("empty documents status = %d, want 400", recBad.Code)
+	}
+	var env map[string]any
+	if err := json.Unmarshal(recBad.Body.Bytes(), &env); err != nil {
+		t.Fatalf("invalid error JSON: %v", err)
+	}
+	if env["success"] != false || env["code"] != float64(400) || env["error"] == "" || env["reason"] == "" {
+		t.Fatalf("error envelope missing handler.ErrorBody fields: %v", env)
+	}
+}

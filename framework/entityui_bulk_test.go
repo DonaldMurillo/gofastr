@@ -120,8 +120,13 @@ func TestEntityUIBulkRouteRefusalIsJSON(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		app.Router().ServeHTTP(rec, req)
-		var out map[string]string
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusForbidden || out["error"] == "" {
+		var out struct {
+			Success bool   `json:"success"`
+			Code    int    `json:"code"`
+			Error   string `json:"error"`
+			Reason  string `json:"reason"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusForbidden || out.Success || out.Code != http.StatusForbidden || out.Error == "" || out.Reason == "" {
 			t.Fatalf("unknown action = %d %s (%v)", rec.Code, rec.Body.String(), err)
 		}
 	})

@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 // Property: one caller may not hold unbounded concurrent SSE subscriber
@@ -215,5 +217,53 @@ func TestSSESubscriberSeatsEvictOldest(t *testing.T) {
 	}
 	if got := sseRegistryCount(s); got != 0 {
 		t.Errorf("registry kept %d subscribers after every stream disconnected", got)
+	}
+}
+
+func TestSSESeatKeyGroupsIPv6PrefixAndHonorsTrustedProxies(t *testing.T) {
+	reqA := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	reqA.RemoteAddr = "[2001:db8:abcd:1234::1]:1111"
+	reqB := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	reqB.RemoteAddr = "[2001:db8:abcd:1234::99]:2222"
+	if a, b := sseSeatKey(reqA.Context(), reqA), sseSeatKey(reqB.Context(), reqB); a != b || a != "peer:2001:db8:abcd:1234::/64" {
+		t.Fatalf("IPv6 /64 peers must share one seat key: got %q and %q", a, b)
+	}
+
+	// Untrusted proxy X-Forwarded-For is ignored.
+	spoof := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	spoof.RemoteAddr = "203.0.113.10:5555"
+	spoof.Header.Set("X-Forwarded-For", "198.51.100.7")
+	if got := sseSeatKey(spoof.Context(), spoof); got != "peer:203.0.113.10" {
+		t.Fatalf("untrusted XFF should be ignored: got %q", got)
+	}
+
+	// Trusted proxy X-Forwarded-For resolves the client IP and groups IPv6 by /64.
+	trusted := clientip.ParseProxies([]string{"10.0.0.1"})
+	proxied := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	proxied.RemoteAddr = "10.0.0.1:4444"
+	proxied.Header.Set("X-Forwarded-For", "2001:db8:cafe:1::42")
+	ctx := clientip.WithTrusted(proxied.Context(), trusted)
+	if got := sseSeatKey(ctx, proxied); got != "peer:2001:db8:cafe:1::/64" {
+		t.Fatalf("trusted XFF should resolve client /64: got %q", got)
+	}
+
+	// Trusted proxies attached only to r.Context() are also honored.
+	reqWithTrusted := proxied.WithContext(ctx)
+	if got := sseSeatKey(context.Background(), reqWithTrusted); got != "peer:2001:db8:cafe:1::/64" {
+		t.Fatalf("trusted proxies on r.Context() should resolve client /64: got %q", got)
+	}
+
+	// Trusted proxy without a forwarding header falls back to the peer address.
+	noXFF := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	noXFF.RemoteAddr = "10.0.0.1:4444"
+	if got := sseSeatKey(clientip.WithTrusted(noXFF.Context(), trusted), noXFF); got != "peer:10.0.0.1" {
+		t.Fatalf("trusted proxy without XFF should fall back to peer IP: got %q", got)
+	}
+
+	// Empty RemoteAddr falls back to the shared anonymous bucket.
+	empty := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	empty.RemoteAddr = ""
+	if got := sseSeatKey(empty.Context(), empty); got != "anon" {
+		t.Fatalf("empty RemoteAddr should return anon: got %q", got)
 	}
 }

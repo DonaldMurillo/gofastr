@@ -87,7 +87,7 @@ decisions:
   - id: params-key-walk-is-not-a-twin
     date: 2026-11-30
     status: accepted
-    decision: decodeRequest's UnmarshalStrict on the line and unmarshalMCPObject's CheckObjectKeys on params are two calls of core/handler's one duplicate-key rule, not two implementations, so they are not tracked as twins.
+    decision: decodeRequest's UnmarshalStrict on the line and unmarshalMCPObject's CheckObjectKeys on params are two calls of core/handler's one duplicate-key rule, not two implementations; server-side unmarshalMCPObject retains CheckObjectKeys as defense in depth on untrusted inbound params (unlike harness.mcpclient/check-the-line-not-the-result, which parses trusted server responses once).
     rejected:
       - option: Track the two calls as twins.
         why: Neither holds its own copy of the rule; both call core/handler, and the second call guards a params object a future caller decodes without decodeRequest, as recorded in mcp/duplicate-key-refusal-lives-in-handler.

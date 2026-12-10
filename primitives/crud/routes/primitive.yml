@@ -131,10 +131,10 @@ decisions:
   - id: unadvertised-filters-widen
     date: 2026-11-14
     status: accepted
-    decision: The list tool drops a Hidden or NoQuery field's filter, or an operator the type refuses, and runs the call unfiltered.
+    decision: The MCP list tool projects only schema-advertised arguments into the underlying HTTP query string (ignoring unadvertised params such as Hidden/NoQuery fields or unsupported operators), while HTTP endpoints enforce filter/strict-by-default on raw query strings.
     rejected:
-      - option: Forward it and let the route answer 400.
-        why: Neither is advertised, so only a malformed call sends one, and a wider page leaks no oracle bit about a secret column.
+      - option: Forward unadvertised MCP tool arguments verbatim to the HTTP route.
+        why: MCP tool schemas advertise the exact allowed query contract to LLM callers, and forwarding unadvertised keys bypasses schema projection (HTTP callers still get strict 400 refusals via filter/strict-by-default).
     upholds: [mcp-list-forwards-only-advertised-params]
   - id: llmmd-asks-the-mount
     date: 2026-11-14

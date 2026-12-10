@@ -251,8 +251,8 @@ func TestTransportsCapCommandBodies(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Harness-Token", tok)
 		rec := serve(tc.h, r)
-		if rec.Code != http.StatusBadRequest && rec.Code != http.StatusRequestEntityTooLarge {
-			t.Errorf("%s accepted a %d-byte command body: %d", tc.name, len(big), rec.Code)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Errorf("%s answered %d for a %d-byte command body, want 413", tc.name, rec.Code, len(big))
 		}
 	}
 }

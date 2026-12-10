@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/stream"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 var defaultSSESeatCap = stream.SeatCap(0)
@@ -48,11 +49,24 @@ func sseSeatKey(ctx context.Context, r *http.Request) string {
 			return "user:" + id.GetID()
 		}
 	}
-	if r != nil && r.RemoteAddr != "" {
-		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-			return "peer:" + host
+	if r == nil {
+		return "anon"
+	}
+	trusted := clientip.TrustedFrom(ctx)
+	if trusted.Empty() {
+		trusted = clientip.TrustedFrom(r.Context())
+	}
+	if !trusted.Empty() && trusted.ContainsAddr(r.RemoteAddr) {
+		if fwd, ok := clientip.Forwarded(r.Header, trusted); ok {
+			return "peer:" + clientip.RateKey(fwd.String())
 		}
-		return "peer:" + r.RemoteAddr
+	}
+	if r.RemoteAddr != "" {
+		host := r.RemoteAddr
+		if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			host = h
+		}
+		return "peer:" + clientip.RateKey(host)
 	}
 	return "anon"
 }
