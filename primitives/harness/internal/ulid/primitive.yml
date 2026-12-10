@@ -30,11 +30,3 @@ decisions:
     rejected:
       - option: A third-party ULID module.
         why: The harness needs three operations, not a dependency.
-  - id: parse-is-the-clean-decoder
-    date: 2026-11-30
-    status: accepted
-    decision: Parse is the former parseClean, a right-to-left decode after the length, character and overflow checks; the left-to-right shift-register decode whose result Parse threw away and IsValid's own copy of the checks were removed.
-    rejected:
-      - option: Keep IsValid's own character and overflow checks.
-        why: A second copy of the checks can drift from Parse and let IsValid accept a string Parse refuses.
-    upholds: [one-decoder]

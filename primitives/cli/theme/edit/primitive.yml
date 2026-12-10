@@ -27,6 +27,8 @@ invariants:
       - test: cmd/gofastr/internal/themecmd.TestThemeEditWritebackHTTP
   - id: token-compared-in-constant-time
     rule: checkBearer compares the Authorization header with the expected bearer value through subtle.ConstantTimeCompare.
+    enforced_by:
+      - analyzer: secretcompare
     judge: Does this change compare the bearer token, or anything derived from it, with ==, !=, bytes.Equal or another comparison that returns at the first differing byte?
   - id: token-is-per-session
     rule: The bearer token is 32 fresh random bytes per run, never the harness signing key, and reaches the page only in a meta tag.

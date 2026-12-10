@@ -68,11 +68,3 @@ decisions:
       - option: Drop the places the walk could not follow.
         why: A gate that quietly gives up reads exactly like one that checked and found nothing, which is how a rendered child's server action survived a release.
     upholds: [cli-prints-every-note]
-  - id: one-verdict
-    date: 2026-11-30
-    status: accepted
-    decision: The CLI's main and buildEmbedGate call embedcheck.Verdict, and their two copies of the note loop and the failure messages are deleted; the CLI now scrubs its output for a terminal and prefixes its notes with check-embed, as the build did, and the build now prints the fix line the CLI printed.
-    rejected:
-      - option: Keep the verdict in each caller.
-        why: The two copies already worded the blocking failure differently, and only the build's named the way out.
-    upholds: [one-verdict]

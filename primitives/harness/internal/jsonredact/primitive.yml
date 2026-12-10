@@ -28,7 +28,7 @@ decisions:
     rejected:
       - option: Run the redaction regex over the serialized JSON.
         why: The regex sees escapes instead of text, can swallow a closing quote or start inside an escape, and can leave a payload that no longer parses.
-    upholds: [output-stays-valid-json, untouched-bytes-kept]
+    upholds: [output-stays-valid-json, untouched-bytes-kept, harness.session/maintainer-export-stays-valid-json, harness.session.sqlite/redaction-keeps-payload-json]
   - id: member-name-in-view
     date: 2026-11-18
     status: accepted
