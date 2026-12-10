@@ -48,10 +48,10 @@ decisions:
   - id: one-styling-surface-and-token-boundaries
     date: 2026-12-09
     status: accepted
-    decision: "First-party UI uses the single token and sheet styling surface with zero bespoke CSS (save the explicit exceptions in ui.styling/one-styling-surface, including sandboxed MCP Apps host-variable widgets and dev-loopback operator tools); --fui-* option variables are declared only at :root and theme boundaries (including ContentRow's fine-pointer :root:has(.fui-content-row--dense) boundary, ui.layout/dense-on-the-document-root, which never touches --spacing-touch-target on coarse/touch pointers) and component rules never redeclare them."
+    decision: "First-party UI uses the single token and sheet styling surface with zero bespoke CSS (save the explicit exceptions in ui.styling/one-styling-surface, including sandboxed MCP Apps host-variable widgets and dev-loopback operator tools); --fui-* option variables are declared only at :root and theme boundaries (including ContentRow's @media (pointer: fine) :root:has(.fui-content-row--dense) boundary, ui.layout/dense-on-the-document-root, which leaves --spacing-touch-target untouched when the primary pointer is not fine) and component rules never redeclare them."
     rejected:
-      - option: Let component rules redeclare --fui-* option variables or lower --spacing-touch-target on touch devices.
-        why: Component-level overrides break token inheritance guarantees and lowering touch targets on coarse pointers violates WCAG 2.5.5.
+      - option: Let component rules redeclare --fui-* option variables or lower --spacing-touch-target unconditionally without a fine-pointer media query.
+        why: Component-level overrides break token inheritance guarantees and lowering touch targets on coarse primary pointers violates WCAG 2.5.5.
     revisit_if: A dedicated theme density boundary replaces component-level dense selectors.
     upholds: [ui.styling/one-styling-surface, ui/survey-before-building]
   - id: allowlist-untrusted-attributes

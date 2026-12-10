@@ -246,7 +246,7 @@ decisions:
   - id: extra-attrs-closed-only-to-handlers
     date: 2026-11-16
     status: accepted
-    decision: At the low-level serialization layer scrubAttrs drops on* handlers and control bytes; component constructors route ExtraAttrs through headless.Safe (stripping style, on*, behavior/island/widget/component/bind/action markers, and data-hui-/data-cui-/data-fui-/data-action-/data-param-/data-kiln- prefixes) or html.SafeExtraAttrs (stripping class, id, protected keys, and data-cui-/data-fui- prefixes, without stripping data-action-*), with html.SafeCarrierAttrs opt-in strictly for the pinned carrier components (ui.Button, ui.Link, ui.ListDetail) and ui.Form as the sole documented raw-override exception.
+    decision: "ExtraAttrs filtering depends on the component path: scrubAttrs is a component-specific helper that drops on* handlers and control bytes; components rendering through headless route ExtraAttrs through headless.Safe (stripping style, on*, behavior/island/widget/component/bind/action markers, and data-hui-/data-cui-/data-fui-/data-action-/data-param-/data-kiln- prefixes); direct HTML components such as ui.Hero route through html.SafeExtraAttrs (stripping class, id, protected keys, and data-cui-/data-fui- prefixes, without stripping data-action-* or control bytes); wiring carriers are strictly opt-in (ui.Button splits wiring attributes into Action and passes the remainder through headless.Button/headless.Safe, while ui.Link and ui.ListDetail call html.SafeCarrierAttrs); and ui.Form is the sole documented raw-override exception."
     rejected:
       - option: A typed config field per attribute.
         why: There are too many legitimate attributes to give each its own knob.
