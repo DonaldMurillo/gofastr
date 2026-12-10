@@ -51,6 +51,14 @@ invariants:
     rule: Every twins entry in this repository's registry is status apart, with a why naming what keeps its code from being shared and parity tests; a job done in two places is merged into one implementation that every site calls before it lands.
     enforced_by:
       - test: internal/primitives.TestNoTwinWaitsToBeMerged
+  - id: superseded-decisions-are-retired
+    rule: A superseded decision in this repository holds neither upholds nor revisit_if; its replacement carries the live invariant links.
+    enforced_by:
+      - test: internal/primitives.TestSupersededDecisionsHoldNoUpholdsOrRevisitIf
+  - id: accepted-decisions-record-date-and-rejected
+    rule: Every accepted decision in this repository records a date and at least one rejected alternative, so decisions holds only enduring trade-offs where something lost.
+    enforced_by:
+      - test: internal/primitives.TestAcceptedDecisionsHaveDateAndRejected
   - id: stale-looks-where-go-looks
     rule: Stale never reads a directory below the root whose name starts with a dot or an underscore or is node_modules, dist or testdata, because go builds no package there and other tools rewrite files there as they run.
     enforced_by:
@@ -82,3 +90,12 @@ decisions:
         why: The count went from 0 back to 1 within a day of step 3 closing (#949), and nothing failed.
     revisit_if: The replay eval stops carrying overlays with waiting twins, so lint can hold the rule itself.
     upholds: [no-twin-waits-to-be-merged]
+  - id: decision-hygiene-enforced-by-repo-test
+    date: 2026-12-09
+    status: accepted
+    decision: Superseded-decision retirement and accepted-decision date/rejected requirements are enforced on this repository by internal/primitives repo tests rather than in Lint().
+    rejected:
+      - option: Fail Lint() on undated decisions, empty rejected lists, or stale upholds on superseded entries.
+        why: Historical overlays in evals/primitives carry older entries from before this rule, so putting it in Lint() would break replay eval cells unrelated to the task.
+    revisit_if: Historical replay overlays in evals/primitives are updated or retired so Lint() can enforce decision hygiene directly.
+    upholds: [superseded-decisions-are-retired, accepted-decisions-record-date-and-rejected]

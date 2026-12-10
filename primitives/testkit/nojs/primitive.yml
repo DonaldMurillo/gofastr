@@ -41,6 +41,9 @@ decisions:
     date: 2026-11-17
     status: accepted
     decision: The check runs as a DevTools evaluation, which disabled page script does not block, and reads form controls through HTMLFormElement.prototype so a control named elements cannot shadow them.
+    rejected:
+      - option: Parse the raw SSR HTML in Go without a browser.
+        why: Static HTML parsing misses CSS visibility, form-associated controls, and browser-computed submit targets.
     upholds: [form-needs-a-native-submit]
   - id: budget-per-check
     date: 2026-11-17

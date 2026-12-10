@@ -80,8 +80,8 @@ invariants:
     enforced_by:
       - test: framework/ui.TestCompilerEmitsFieldVariables
   - id: option-variables-only-at-boundaries
-    rule: Component rules read the --fui-* option variables and never redeclare them, and no rule styles a component through a descendant theme selector.
-    judge: Does this change declare a --fui-density, --fui-button or --fui-field option variable inside a component rule, or write a rule such as .cui-theme-x .fui-button?
+    rule: "Component rules read the --fui-* option variables and never redeclare them (except ContentRow's fine-pointer document-root :root:has(.fui-content-row--dense) boundary, ui.layout/dense-on-the-document-root), and no rule styles a component through a descendant theme selector."
+    judge: "Does this change declare a --fui-density, --fui-button or --fui-field option variable inside a component rule (outside :root theme or dense boundaries), or write a rule such as .cui-theme-x .fui-button?"
   - id: extra-attrs-serialize-sorted
     rule: serializeExtraAttrs writes attributes in sorted key order, so a string-built root renders the same bytes every time.
     enforced_by:
@@ -205,7 +205,7 @@ decisions:
   - id: compact-density-is-a-literal
     date: 2026-11-16
     status: accepted
-    decision: Comfortable controls ride --spacing-touch-target and compact controls are a fixed 36px.
+    decision: "Comfortable controls ride --spacing-touch-target and theme compact density sets --fui-density-control-h to a fixed 36px without touching --spacing-touch-target on touch screens (ContentRow.Dense lowers --spacing-touch-target only at :root under @media (pointer: fine), ui.layout/dense-on-the-document-root)."
     rejected:
       - option: Size compact controls from a token too.
         why: Compact is a deliberate squeeze below the 44px WCAG 2.5.5 floor, and the token is what an accessibility skin raises.
@@ -246,7 +246,7 @@ decisions:
   - id: extra-attrs-closed-only-to-handlers
     date: 2026-11-16
     status: accepted
-    decision: ExtraAttrs stays open to data-*, aria-*, dir, lang and the like, and is closed only to on* handlers and control bytes.
+    decision: At the low-level serialization layer scrubAttrs drops on* handlers and control bytes while keeping safe attributes open; component constructors route ExtraAttrs through headless.Safe (which additionally strips data-cui-* and data-action-* runtime prefixes), with only explicit carriers (ui.Link and ui.ListDetail) opting into SafeCarrierAttrs.
     rejected:
       - option: A typed config field per attribute.
         why: There are too many legitimate attributes to give each its own knob.

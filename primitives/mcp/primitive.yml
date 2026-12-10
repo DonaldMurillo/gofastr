@@ -227,14 +227,6 @@ decisions:
     rejected:
       - option: Track the decoders as twins of one rule.
         why: The refusal already has one implementation in core/handler; the sites differ only in each protocol's error answer (an MCP or ACP error object, HTTP 400 for A2A, ErrInvalidFrame for module frames, a failed call in a client), which is intentional, and harness-speaks-core-protocol aligns both MCP servers on -32600.
-  - id: guarded-reports-callers-map
-    date: 2026-11-30
-    status: accepted
-    decision: guarded returns whether fn panicked and leaves the answer to the caller, a bool for listings and notifications, an RPCError for tools and prompts, a masked sentinel for Gated and resource gates.
-    rejected:
-      - option: Keep a deferred recover with its own slog.Error in each of the ten sites.
-        why: The ten blocks were one rule written with drifting log shapes; all ten were removed.
-    upholds: [one-recover-guard]
   - id: listen-on-serve-sse-only
     date: 2026-11-28
     status: accepted

@@ -610,11 +610,13 @@ decisions:
   - id: validate-then-commit-registration
     date: 2026-11-16
     status: accepted
-    decision: Entity registration runs every check before it touches the registry, router or MCP server.
+    decision: Entity registration (validateEntityRegistration) runs every refusal before the commit phase touches the registry, router or MCP server.
     rejected:
       - option: Registering first and rolling back on failure.
         why: The registry has no unregister and the router has no unmount.
-    upholds: [try-entity-is-atomic, group-entity-preflight-before-register]
+      - option: Recover the commit phase's panic into an error.
+        why: The registry entry and routes already published cannot be taken back, so the app is left half registered.
+    upholds: [try-entity-is-atomic, group-entity-preflight-before-register, entity-registration-validated-before-commit]
   - id: session-key-per-boot-only-without-fanout
     date: 2026-11-16
     status: accepted
@@ -753,14 +755,6 @@ decisions:
       - option: Compare patterns as strings, or by normalized shape alone.
         why: ServeMux also refuses overlaps where neither pattern is more specific, which no shape comparison sees.
     upholds: [entity-route-collision-before-commit]
-  - id: entity-validation-split-from-commit
-    date: 2026-11-16
-    status: accepted
-    decision: validateEntityRegistration runs every refusal before the commit phase touches the registry, router or MCP server.
-    rejected:
-      - option: Recover the commit phase's panic into an error.
-        why: The registry entry and routes already published cannot be taken back, so the app is left half registered.
-    upholds: [entity-registration-validated-before-commit]
   - id: endpoint-mcp-twin-defaults-to-signed-in
     date: 2026-11-16
     status: accepted
@@ -796,6 +790,9 @@ decisions:
     date: 2026-11-25
     status: accepted
     decision: Like queue-close-abandoned-at-deadline, the outbox drainer reports that it stopped waiting; the relay can outlive Shutdown until the stuck call returns, and claims expire at claimed_until so another relay can reclaim them for at-least-once delivery.
+    rejected:
+      - option: Wait indefinitely for the relay goroutine to exit before finishing Shutdown.
+        why: A stalled DB or webhook call would hold Shutdown past its deadline and block later stop hooks.
     upholds: [worker-drains-honor-deadline]
   - id: event-bridge-stop-abandoned-at-deadline
     date: 2026-11-26

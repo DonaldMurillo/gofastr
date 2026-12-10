@@ -69,12 +69,3 @@ invariants:
     rule: CacheMiddlewareWithLimit panics on a negative maxBodyBytes.
     enforced_by:
       - test: battery/cache.TestCacheLimitRefusesNegative
-decisions:
-  - id: credential-canon-in-internal
-    date: 2026-11-30
-    status: accepted
-    decision: The credential header list lives in internal/credheader, which battery/cache (already importing internal packages), framework, framework/crud and framework/embed import; framework/embed's GrantHeader is credheader.Embed.
-    rejected:
-      - option: Keep a list in each site and pin them equal with source-reading tests.
-        why: Four lists held one rule, and TestCacheCredentialCanon and TestCredentialCanonsAgree parsed source to keep them equal; the lists in battery/cache, framework/app.go, processmodule_broker.go and framework/crud/mcp.go were removed with those tests.
-    upholds: [one-credential-canon]

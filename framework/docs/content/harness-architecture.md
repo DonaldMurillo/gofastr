@@ -1477,8 +1477,9 @@ it never sees how clients are wired.
   hard rule 11. By default, at least one client with
   `IdentityClass = human` must answer; multiple human acks for the
   same call after the first are no-ops (first-wins, last-loses for
-  audit). `--auto-approve` disables the human-ack requirement and
-  is honest about what it does.
+  audit). A future `--auto-approve` flag will disable the human-ack
+  requirement honestly once multiplexer auto-approve is wired (until
+  then `gofastr harness` refuses the flag with exit 2).
 - **Detach is non-destructive.** The `EngineRun` continues; events
   for the originator's turn keep streaming to remaining clients.
   If no client remains, the engine continues to completion and the
@@ -1516,8 +1517,10 @@ it never sees how clients are wired.
   never framed (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`):
   a page on another site could otherwise load it in an iframe and steer
   the operator's click onto the permission modal.
-- **`--no-listen`**: in-process clients only (engine speaks only
-  through `inproc`). Useful for tests or pure-CLI use.
+- **`--no-listen`** *(planned, currently refused with exit 2 until
+  the Unix-socket control listener ships)*: in-process clients only
+  (engine speaks only through `inproc`). Useful for tests or pure-CLI
+  use.
 - **`gofastr harness mcp`** (v0.2): launches a one-shot stdio MCP
   server bound to a single session; exits when stdin closes.
   Capability token via env var `GOFASTR_HARNESS_TOKEN`; first-run

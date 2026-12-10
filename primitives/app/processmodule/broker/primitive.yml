@@ -90,6 +90,9 @@ decisions:
     date: 2026-11-16
     status: accepted
     decision: A handle minted without withDelegationModule stays unbound and resolves under any module.
+    rejected:
+      - option: Reject MintDelegation calls that omit withDelegationModule immediately.
+        why: Unit tests mint unbound handles directly against the broker without a module proxy wrapper.
     revisit_if: Every MintDelegation caller stamps withDelegationModule, as serveProxy and dispatchToolCall do today, so an unbound handle can be refused.
     upholds: [delegation-handle-resolution]
   - id: tool-calls-delegate-no-authority
@@ -111,6 +114,9 @@ decisions:
     date: 2026-11-16
     status: accepted
     decision: host.search.query and host.event.emit check only the module grant; no caller authority is modelled for them.
+    rejected:
+      - option: Require a delegated user principal for search queries and emitted events.
+        why: Neither the search index nor the event bus models per-user row scoping today, so enforcing caller identity would block valid background module calls without adding isolation.
     revisit_if: Search results or events become owner- or tenant-scoped.
   - id: cross-owner-read-two-checks
     date: 2026-11-16

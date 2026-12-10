@@ -20,14 +20,6 @@ invariants:
     enforced_by:
       - test: core/query.TestTransactionRollsBackOnPanic
 decisions:
-  - id: export-probe-postgres
-    date: 2026-11-30
-    status: accepted
-    decision: core/query exports ProbePostgres, which returns the banner check or the query's error, and the migrator and crud call it instead of reading SELECT version() themselves.
-    rejected:
-      - option: Keep the banner check inline in DetectDialectStrictContext and probeDialect.
-        why: It was one rule written three times; the inline SELECT version() reads in framework/migrate/migrate.go and framework/crud/key.go were removed.
-    upholds: [one-postgres-banner-probe]
   - id: dialect-probe-is-best-effort
     date: 2026-11-18
     status: accepted

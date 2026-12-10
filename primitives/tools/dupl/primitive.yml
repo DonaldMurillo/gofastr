@@ -50,8 +50,6 @@ decisions:
         why: Go practice keeps table cases readable top to bottom rather than DRY; the usual dupl configuration excludes _test.go files.
       - option: Drop test files from the scan.
         why: It would loosen today's gate, which already counts 45 groups in tests.
-    revisit_if: A bug traces to two copies of test setup drifting apart.
-    upholds: [threshold-only-goes-down]
   - id: threshold-stays-at-80
     date: 2026-12-04
     status: accepted

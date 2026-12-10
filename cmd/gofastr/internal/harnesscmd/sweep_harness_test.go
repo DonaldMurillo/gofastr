@@ -147,3 +147,17 @@ func TestHTTPListenerPinsTheBoundAuthority(t *testing.T) {
 		t.Errorf("WebSocket on a rebound Host: %d, want 403", code)
 	}
 }
+
+func TestHarnessRefusesUnwiredFlags(t *testing.T) {
+	for _, flagName := range []string{"--auto-approve", "--no-listen"} {
+		t.Run(flagName, func(t *testing.T) {
+			var code int
+			errOut := clitest.CovT_capStderr(t, func() {
+				code = clitest.CovT_capExit(t, func() { RunHarness([]string{flagName}) })
+			})
+			if code != 2 {
+				t.Fatalf("%s: exit %d (stderr %q), want exit 2", flagName, code, errOut)
+			}
+		})
+	}
+}

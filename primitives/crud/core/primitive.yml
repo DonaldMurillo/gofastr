@@ -263,6 +263,7 @@ invariants:
       - test: framework/crud.TestPooledAndBufferedScannersAgree
 decisions:
   - id: copy-on-write-field-snapshot
+    date: 2026-11-14
     status: accepted
     decision: Derived field maps live in an immutable snapshot swapped under a lock, and the request path never re-reads the live declarations.
     rejected:
@@ -272,6 +273,7 @@ decisions:
         why: It races a host writing them; a mutation reaches requests only at the next single-threaded VisibleFields or a new handler.
     upholds: [snapshot-is-a-copy, visible-fields-republishes-the-snapshot, request-path-reads-fields-from-the-snapshot]
   - id: refuse-legacy-timestamp-comparisons
+    date: 2026-11-14
     status: accepted
     decision: A comparison on a Timestamp column holding text in another layout is refused with 500 timestamp_layout; the fix is rewriting the rows or reading through a view that writes the canonical layout.
     rejected:
@@ -280,6 +282,7 @@ decisions:
     revisit_if: Comparisons parse the stored text as an instant on SQLite.
     upholds: [legacy-timestamp-comparison-refused]
   - id: keyset-binds-stored-text-on-managed-entities
+    date: 2026-11-14
     status: accepted
     decision: On SQLite the keyset reads and binds a Timestamp cursor column's stored text for every entity, managed ones included, at the cost of one extra selected expression per page.
     rejected:
@@ -292,6 +295,7 @@ decisions:
     revisit_if: Filters on a managed entity start checking the stored layout, or SQLite timestamps move to a non-text storage class.
     upholds: [sqlite-timestamp-keyset-binds-stored-text]
   - id: refuse-inexact-sqlite-decimals
+    date: 2026-11-14
     status: accepted
     decision: On SQLite a Decimal the column would round (past schema.SQLiteDecimalDigits or below schema.SQLiteDecimalMinMagnitude) is refused, since SQLite has no exact decimal type.
     rejected:
@@ -300,6 +304,7 @@ decisions:
     revisit_if: SQLite gains an exact decimal storage class, or Decimal columns are stored as TEXT there.
     upholds: [sqlite-decimal-stored-as-sent]
   - id: refuse-floats-past-two-to-the-53
+    date: 2026-11-14
     status: accepted
     decision: Bodies decode with UseNumber, and an integral float at or past ±2^53 bound for an Int column is refused.
     rejected:
@@ -307,6 +312,7 @@ decisions:
         why: 2^53+1 decodes to exactly 2^53, so the row silently stored another number than the caller sent.
     upholds: [int-column-never-stores-a-rounded-number]
   - id: json-string-is-the-document
+    date: 2026-11-14
     status: accepted
     decision: A string written to a JSON field is the document's text and is stored verbatim.
     rejected:
@@ -314,6 +320,7 @@ decisions:
         why: The admin battery's textarea and the image-variants writer send the document as a string, and encoding it again stored it double-quoted.
     upholds: [json-field-round-trips]
   - id: sniff-driver-constraint-messages
+    date: 2026-11-14
     status: accepted
     decision: Unique and foreign-key violations are recognised by their drivers' message text.
     rejected:
@@ -322,6 +329,7 @@ decisions:
     revisit_if: database/sql or the supported drivers expose a shared constraint-violation error.
     upholds: [crud-errors-map-to-statuses]
   - id: text-booleans-are-strict
+    date: 2026-11-14
     status: accepted
     decision: A boolean column's text reads true only for "true" or "1", while a numeric value is true when non-zero.
     rejected:
@@ -329,6 +337,7 @@ decisions:
         why: A driver widening a bool sends a number, never text like "2", so reading such text as true would invent a value the column never held.
     upholds: [bool-columns-read-as-booleans]
   - id: fixed-width-microsecond-timestamps
+    date: 2026-11-14
     status: accepted
     decision: Auto timestamps are written with fixed-width microseconds (schema.FormatTimestamp).
     rejected:
@@ -338,6 +347,7 @@ decisions:
         why: SQLite compares the text, and "…07.5Z" sorts after "…07.5001Z".
     upholds: [timestamps-bind-canonical]
   - id: explicit-stream-refuses
+    date: 2026-11-14
     status: accepted
     decision: Explicit ?stream=true with an include or AfterList hook is refused, and an auto-stream (huge limit) falls back to the buffered list.
     rejected:
@@ -345,12 +355,14 @@ decisions:
         why: Includes would vanish, and an AfterList redactor would be bypassed and leak the fields it hides.
     upholds: [explicit-stream-refuses-what-it-cannot-honour]
   - id: originals-stored-verbatim
+    date: 2026-11-14
     status: accepted
     decision: StripUploadMetadata is off by default, so uploads are stored as sent unless the app opts in (maintainer decision, 2026-09-04).
     rejected:
       - option: Strip EXIF, XMP and text segments from every upload by default.
         why: The maintainer chose to store originals verbatim; the comment that recorded this gave no further reason.
   - id: weak-keyed-dialect-cache
+    date: 2026-11-14
     status: accepted
     decision: The isPostgres answer is cached per *sql.DB under a weak pointer.
     rejected:
@@ -370,12 +382,3 @@ decisions:
         why: It is a data race with a host rewriting a declaration, which TestFieldMutationDuringServeIsRaceFree forbids.
     revisit_if: VisibleFields is called on a hot path, where one snapshot build per call would cost.
     upholds: [visible-fields-republishes-the-snapshot]
-  - id: pooled-scan-shares-the-loop
-    date: 2026-11-30
-    status: accepted
-    decision: scanRowsPooledWithKeysForEntity and scanRowsWithKeysForEntity are thin wrappers over scanEntityRows, which takes the row-map source as a function; the second scan loop is gone.
-    rejected:
-      - option: Keep two loops and a parity test.
-        why: Only the row maps' lifetime differs, which a function argument carries, so one loop serves both.
-    revisit_if: The pooled page needs a scan step the buffered reads must not take.
-    upholds: [one-row-scan-loop]

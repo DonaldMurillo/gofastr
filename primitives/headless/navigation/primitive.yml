@@ -378,7 +378,7 @@ decisions:
     decision: A strip renders at most TabsMaxPanels tabs and refuses more.
     rejected:
       - option: Render any number of tabs.
-        why: The styled layer generates per-index CSS for exactly that many, so a later panel would never show.
+        why: Styled layers such as ui.CodeTabs generate per-index active-tab underline CSS for exactly TabsMaxPanels indices (ui.media/code-tabs-css-covers-every-panel), while panel visibility is owned by hidden="until-found".
     upholds: [tabs-bounded-and-clamped]
   - id: stash-attrs-spelled-per-branch
     date: 2026-11-16

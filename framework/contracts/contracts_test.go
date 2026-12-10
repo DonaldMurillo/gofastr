@@ -420,6 +420,15 @@ func TestSuppressionAcceptsAnalyzerName(t *testing.T) {
 	}
 }
 
+func TestSuppressionRejectsFileScopedAnalyzerName(t *testing.T) {
+	_, sup := probePass(t, map[string]string{
+		"a.go": "//gofastr:allow-file(mapwriter) whole file\npackage a\n\nfunc f() {}\n",
+	})
+	if len(sup.issues) != 1 || sup.issues[0].RuleID != RuleSuppressionMalformed {
+		t.Fatalf("file-scoped analyzer marker issues = %+v, want one %s", sup.issues, RuleSuppressionMalformed)
+	}
+}
+
 func TestFileScopedSuppression(t *testing.T) {
 	_, sup := probePass(t, map[string]string{
 		"a.go": "//gofastr:allow-file(GOFASTR1403) whole file is a fixture\npackage a\n\nfunc f() {}\nfunc g() {}\n",

@@ -78,9 +78,15 @@ decisions:
     date: 2026-11-17
     status: accepted
     decision: Recording is off until Enable, so in a production binary each hook costs one atomic load and a branch.
+    rejected:
+      - option: Guard coverage recording with a mutex-protected map lookup on every call.
+        why: Taking a lock on every semantic hook in production binaries would add contention even when coverage is disabled.
     upholds: [off-until-enabled]
   - id: share-the-axe-override
     date: 2026-11-17
     status: accepted
     decision: DefaultDir also honours GOFASTR_AXE_COVERAGE_DIR, so an app that pinned its axe manifest per app gets the same isolation here without a second setting.
+    rejected:
+      - option: Require a separate environment variable for semantic coverage isolation.
+        why: Test suites running axe and semantic coverage together would have to configure two directory overrides to avoid collisions.
     upholds: [semantic-override-first]

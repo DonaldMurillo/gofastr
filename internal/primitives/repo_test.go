@@ -215,3 +215,67 @@ func TestNoTwinWaitsToBeMerged(t *testing.T) {
 		}
 	}
 }
+
+// TestSupersededDecisionsHoldNoUpholdsOrRevisitIf ensures superseded
+// decisions in this repository never claim to uphold live invariants or carry
+// stale revisit triggers (tooling/registry-records-enduring-trade-offs-only).
+//
+//gofastr:test-reads primitives/
+func TestSupersededDecisionsHoldNoUpholdsOrRevisitIf(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	check := func(owner string, decisions []Decision) {
+		for _, d := range decisions {
+			if d.Status != StatusSuperseded {
+				continue
+			}
+			if len(d.Upholds) > 0 {
+				t.Errorf("%s/%s: superseded decision still upholds %v: move upholds to its replacement (%s) and remove upholds here", owner, d.ID, d.Upholds, d.SupersededBy)
+			}
+			if strings.TrimSpace(d.RevisitIf) != "" {
+				t.Errorf("%s/%s: superseded decision still carries revisit_if %q: remove revisit_if on superseded entries", owner, d.ID, d.RevisitIf)
+			}
+		}
+	}
+	for _, p := range c.Primitives {
+		check(p.ID, p.Decisions)
+	}
+	for _, ns := range c.NorthStars {
+		check("northstars/"+ns.ID, ns.Decisions)
+	}
+}
+
+// TestAcceptedDecisionsHaveDateAndRejected ensures every accepted decision in
+// this repository records both when it was made and at least one rejected
+// alternative (tooling/registry-records-enduring-trade-offs-only).
+//
+//gofastr:test-reads primitives/
+func TestAcceptedDecisionsHaveDateAndRejected(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	check := func(owner string, decisions []Decision) {
+		for _, d := range decisions {
+			if d.Status != StatusAccepted {
+				continue
+			}
+			if strings.TrimSpace(d.Date) == "" {
+				t.Errorf("%s/%s: accepted decision has no date", owner, d.ID)
+			}
+			if len(d.Rejected) == 0 {
+				t.Errorf("%s/%s: accepted decision has no rejected option (record a decision only where something lost)", owner, d.ID)
+			}
+		}
+	}
+	for _, p := range c.Primitives {
+		check(p.ID, p.Decisions)
+	}
+	for _, ns := range c.NorthStars {
+		check("northstars/"+ns.ID, ns.Decisions)
+	}
+}

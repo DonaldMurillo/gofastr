@@ -26,6 +26,41 @@ import (
 	xterm "golang.org/x/term"
 )
 
+type harnessFlags struct {
+	useFramework      bool
+	profilePath       string
+	web               bool
+	noWeb             bool
+	listen            string
+	allowProjectHooks bool
+	strictPerms       bool
+	allowRepoSecrets  bool
+	logToStderr       bool
+	logLevel          string
+	prompt            string
+}
+
+func parseHarnessFlags(args []string, out io.Writer) (harnessFlags, error) {
+	var f harnessFlags
+	fs := flag.NewFlagSet("harness", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.BoolVar(&f.useFramework, "framework", false, "use the framework preset profile")
+	fs.StringVar(&f.profilePath, "profile", "", "explicit profile TOML path")
+	fs.BoolVar(&f.web, "web", false, "force-enable the web sidecar (default: on for interactive sessions)")
+	fs.BoolVar(&f.noWeb, "no-web", false, "disable the web sidecar")
+	fs.StringVar(&f.listen, "listen", "", "bind control-plane TCP listener on a loopback host:port")
+	fs.BoolVar(&f.allowProjectHooks, "allow-project-hooks", false, "enable hooks defined in the project repo")
+	fs.BoolVar(&f.strictPerms, "strict-permissions", false, "disable the quiet-mode permission preset")
+	fs.BoolVar(&f.allowRepoSecrets, "allow-repo-secrets", false, "use provider keys from this repository's .harness-secrets/env for this run without asking")
+	fs.BoolVar(&f.logToStderr, "log-to-stderr", false, "also write logs to stderr")
+	fs.StringVar(&f.logLevel, "log-level", "", "per-component level overrides (engine=debug,...)")
+	fs.StringVar(&f.prompt, "prompt", "", "send a single prompt and exit (handy for smoke tests)")
+	if err := fs.Parse(args); err != nil {
+		return harnessFlags{}, err
+	}
+	return f, nil
+}
+
 func RunHarness(args []string) {
 	if cli.HasHelpFlag(args) {
 		printHarnessUsage()
@@ -39,25 +74,15 @@ func RunHarness(args []string) {
 		runHarnessCreds(args[1:])
 		return
 	}
-	fs := flag.NewFlagSet("harness", flag.ExitOnError)
-	useFramework := fs.Bool("framework", false, "use the framework preset profile")
-	profilePath := fs.String("profile", "", "explicit profile TOML path")
-	web := fs.Bool("web", false, "force-enable the web sidecar (default: on for interactive sessions)")
-	noWeb := fs.Bool("no-web", false, "disable the web sidecar")
-	listen := fs.String("listen", "", "bind control-plane TCP listener on a loopback host:port")
-	noListen := fs.Bool("no-listen", false, "disable Unix socket; in-process only")
-	allowProjectHooks := fs.Bool("allow-project-hooks", false, "enable hooks defined in the project repo")
-	autoApprove := fs.Bool("auto-approve", false, "bypass human-ack permission requirement")
-	strictPerms := fs.Bool("strict-permissions", false, "disable the quiet-mode permission preset")
-	allowRepoSecrets := fs.Bool("allow-repo-secrets", false, "use provider keys from this repository's .harness-secrets/env for this run without asking")
-	logToStderr := fs.Bool("log-to-stderr", false, "also write logs to stderr")
-	logLevel := fs.String("log-level", "", "per-component level overrides (engine=debug,...)")
-	prompt := fs.String("prompt", "", "send a single prompt and exit (handy for smoke tests)")
-	_ = fs.Parse(args)
+	f, err := parseHarnessFlags(args, os.Stderr)
+	if err != nil {
+		cli.OsExit(2)
+		return
+	}
+	runHarnessBoot(f)
+}
 
-	_ = noListen
-	_ = autoApprove
-
+func runHarnessBoot(f harnessFlags) {
 	xdgConfig, xdgState, err := harnessDirs()
 	if err != nil {
 		cli.Fprintf(os.Stderr, "gofastr harness: %v\n", err)
@@ -65,15 +90,15 @@ func RunHarness(args []string) {
 		return
 	}
 
-	loadRepoSecrets(xdgConfig, *allowRepoSecrets, isTTY(os.Stdin) && isTTY(os.Stderr), os.Stdin, os.Stderr)
+	loadRepoSecrets(xdgConfig, f.allowRepoSecrets, isTTY(os.Stdin) && isTTY(os.Stderr), os.Stdin, os.Stderr)
 
-	prof, err := loadProfile(*useFramework, *profilePath)
+	prof, err := loadProfile(f.useFramework, f.profilePath)
 	if err != nil {
 		cli.Fprintln(os.Stderr, err)
 		cli.OsExit(1)
 	}
 
-	logger := buildLogger(xdgState, *logToStderr, *logLevel)
+	logger := buildLogger(xdgState, f.logToStderr, f.logLevel)
 	logger.Info("boot", "profile", prof.Name, "model", prof.DefaultModel)
 
 	machineKey, err := machineKeyFromEnv()
@@ -88,7 +113,7 @@ func RunHarness(args []string) {
 		XDGConfig:         xdgConfig,
 		XDGState:          xdgState,
 		Logger:            logger,
-		AllowProjectHooks: *allowProjectHooks,
+		AllowProjectHooks: f.allowProjectHooks,
 		CredstorePass:     os.Getenv("GOFASTR_HARNESS_PASSPHRASE"),
 		MachineKey:        machineKey,
 	}
@@ -104,10 +129,13 @@ func RunHarness(args []string) {
 	}
 	defer h.Shutdown()
 
-	if *strictPerms {
+	if f.strictPerms {
 		h.Perms.StrictPermissions = true
 	}
+	runHarnessSession(h, prof, logger, f)
+}
 
+func runHarnessSession(h *xharness.Harness, prof *profile.Profile, logger *logging.Logger, f harnessFlags) {
 	prov, modelID := resolveDefaultModel(h, prof)
 	if prov == nil {
 		cli.Fprintf(os.Stderr, "harness: no provider matches %q\n", prof.DefaultModel)
@@ -127,26 +155,13 @@ func RunHarness(args []string) {
 	}
 	defer c.Close()
 
-	webURL := ""
-	webToken := ""
-	if wantWebSidecar(*listen, *web, *noWeb, *prompt, isTTY(os.Stdin)) {
-		bind := *listen
-		if bind == "" {
-			bind = "127.0.0.1:0"
-		}
-		url, token, shutdown, err := startHTTPListener(h, sess, bind)
-		if err != nil {
-			cli.Fprintln(os.Stderr, "harness: http listener:", err)
-			cli.OsExit(1)
-		}
+	webURL, webToken, shutdown := maybeStartWebSidecar(h, sess, logger, f)
+	if shutdown != nil {
 		defer shutdown()
-		webURL = url
-		webToken = token
-		logger.Info("http-listener", "url", url)
 	}
 
-	if *prompt != "" {
-		runSingle(c, sess, *prompt)
+	if f.prompt != "" {
+		runSingle(c, sess, f.prompt)
 		return
 	}
 	if isTTY(os.Stdin) {
@@ -161,6 +176,23 @@ func RunHarness(args []string) {
 		return
 	}
 	runREPL(c, sess)
+}
+
+func maybeStartWebSidecar(h *xharness.Harness, sess ids.SessionID, logger *logging.Logger, f harnessFlags) (string, string, func()) {
+	if !wantWebSidecar(f.listen, f.web, f.noWeb, f.prompt, isTTY(os.Stdin)) {
+		return "", "", nil
+	}
+	bind := f.listen
+	if bind == "" {
+		bind = "127.0.0.1:0"
+	}
+	url, token, shutdown, err := startHTTPListener(h, sess, bind)
+	if err != nil {
+		cli.Fprintln(os.Stderr, "harness: http listener:", err)
+		cli.OsExit(1)
+	}
+	logger.Info("http-listener", "url", url)
+	return url, token, shutdown
 }
 
 // wantWebSidecar reports whether the harness binds its HTTP control plane.

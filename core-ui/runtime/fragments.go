@@ -21,7 +21,6 @@ var fragments = map[string]fragmentDef{
 	"nav":                 {name: "nav", class: bootClass, deps: []string{"kernel", "signals"}},
 	"widgets-boot":        {name: "widgets-boot", class: bootClass, deps: []string{"kernel"}},
 	"widgets-boot-static": {name: "widgets-boot-static", class: bootClass, deps: []string{"kernel"}},
-	"sse":                 {name: "sse", class: bootClass, deps: []string{"kernel"}},
 	"compute":             {name: "compute", class: markerClass, deps: []string{"kernel"}},
 	"boot-embed":          {name: "boot-embed", class: bootClass, deps: []string{"kernel"}},
 }

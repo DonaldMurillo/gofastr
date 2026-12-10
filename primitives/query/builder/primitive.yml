@@ -98,14 +98,6 @@ invariants:
     enforced_by:
       - test: core/query.TestUpdateWithoutAssignmentsPanics
 decisions:
-  - id: one-column-list-helper
-    date: 2026-11-30
-    status: accepted
-    decision: Every builder renders a column list with columnList in update.go.
-    rejected:
-      - option: Keep a scrub-quote-join loop in each of InsertBuilder.Build, UpdateBuilder.Build, DeleteBuilder.Build and selectVerb.
-        why: The four loops were one rule; the loops in insert.go, update.go's Build and delete.go were removed and selectVerb's became columnList.
-    upholds: [one-column-list]
   - id: renumber-by-position
     date: 2026-11-18
     status: accepted

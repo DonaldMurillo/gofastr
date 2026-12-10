@@ -93,7 +93,7 @@ decisions:
     decision: Third-party module trees use a closed type of per-component prop structs decoded with unknown fields refused, separate from core-ui/node.Node.
     rejected:
       - option: Render module trees through core-ui/noderender.
-        why: Its extraAttrs passthrough drops only style, srcdoc and on* and forwards every other prop, so a module could forge data-cui-rpc and the other attributes the runtime trusts, which CSP does not catch.
+        why: core-ui/node.Node is an open first-party IR without closed per-component prop structs, byte/depth/node caps, or host-owned action_ref resolution, so third-party module JSON needs its own closed wire schema.
     upholds: [unknown-keys-are-unrepresentable]
   - id: host-assigns-identity
     date: 2026-11-20
