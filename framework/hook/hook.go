@@ -2,8 +2,7 @@ package hook
 
 import (
 	"context"
-	"log/slog"
-	"runtime/debug"
+	"fmt"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -75,21 +74,18 @@ func (hr *HookRegistry) ExecuteHooks(ctx context.Context, hookType HookType, dat
 	return nil
 }
 
-// PanicError is a hook's panic, a server error rather than a refusal; Error scrubs control bytes.
+// PanicError is a hook's panic, a server error rather than a refusal; Error carries only the Go type, never Value.
 type PanicError struct {
 	// Value is what the hook passed to panic.
 	Value any
 }
 
-func (e *PanicError) Error() string { return "hook panic: " + textsafe.Recovered(e.Value) }
+func (e *PanicError) Error() string { return fmt.Sprintf("hook panic (%T)", e.Value) }
 
 func runHookSafely(ctx context.Context, fn HookFunc, data any) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Default().ErrorContext(ctx, "hook: lifecycle hook panicked; the operation fails",
-				"panic", textsafe.Recovered(r),
-				"stack", string(debug.Stack()),
-			)
+			textsafe.LogRecovered(ctx, nil, "hook: lifecycle hook panicked; the operation fails", r, nil)
 			err = &PanicError{Value: r}
 		}
 	}()

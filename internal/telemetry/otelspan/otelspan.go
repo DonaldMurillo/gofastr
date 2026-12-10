@@ -6,7 +6,9 @@ package otelspan
 
 import (
 	"context"
+	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.opentelemetry.io/otel/codes"
@@ -50,29 +52,9 @@ func (p *Processor) OnEnd(s sdktrace.ReadOnlySpan) {
 	if parent.IsValid() {
 		e.Span.ParentID = parent.SpanID().String()
 	}
-	if e.Error {
-		e.Err = s.Status().Description
-		for _, ev := range s.Events() {
-			if e.Err != "" {
-				break
-			}
-			for _, kv := range ev.Attributes {
-				if ev.Name == "exception" && kv.Key == "exception.message" {
-					e.Err = kv.Value.AsString()
-				}
-			}
-		}
-		for _, ev := range s.Events() {
-			for _, kv := range ev.Attributes {
-				if ev.Name == "exception" && kv.Key == "exception.stacktrace" && e.Stack == "" {
-					e.Stack = kv.Value.AsString()
-				}
-			}
-		}
-	}
 	attrs := s.Attributes()
 	e.Span.Attrs = make([]telemetry.Attr, 0, len(attrs))
-	var method, route string
+	var method, route, errCode, errType string
 	for _, kv := range attrs {
 		switch kv.Key {
 		case "http.status_code", "http.response.status_code":
@@ -83,11 +65,18 @@ func (p *Processor) OnEnd(s sdktrace.ReadOnlySpan) {
 			route = kv.Value.AsString()
 		case "http.target", "url.path":
 			e.Path = kv.Value.AsString()
+		case "error.code":
+			errCode = kv.Value.AsString()
+		case "error.type":
+			errType = kv.Value.AsString()
 		case "exception.stacktrace":
 			e.Stack = kv.Value.AsString()
 			continue
 		}
 		e.Span.Attrs = append(e.Span.Attrs, telemetry.Attr{Key: string(kv.Key), Value: kv.Value.Emit()})
+	}
+	if e.Error {
+		e.Err, e.Stack = spanFailureMeta(s.Events(), e.Status, errCode, errType, e.Stack)
 	}
 	if route != "" {
 		e.Route = route
@@ -107,6 +96,41 @@ func (*Processor) Shutdown(context.Context) error { return nil }
 
 // ForceFlush has nothing to flush.
 func (*Processor) ForceFlush(context.Context) error { return nil }
+
+func spanFailureMeta(events []sdktrace.Event, status int, errCode, errType, stack string) (string, string) {
+	errMeta := firstNonEmpty(errCode, errType)
+	evType, evStack := exceptionEventMeta(events)
+	errMeta = firstNonEmpty(errMeta, evType)
+	stack = firstNonEmpty(stack, evStack)
+	if status >= 400 && (errMeta == "" || errMeta == strconv.Itoa(status)) {
+		errMeta = firstNonEmpty(http.StatusText(status), strconv.Itoa(status))
+	}
+	return errMeta, stack
+}
+
+func exceptionEventMeta(events []sdktrace.Event) (errType, stack string) {
+	for _, ev := range events {
+		if ev.Name != "exception" {
+			continue
+		}
+		for _, kv := range ev.Attributes {
+			switch kv.Key {
+			case "exception.type":
+				errType = firstNonEmpty(errType, kv.Value.AsString())
+			case "exception.stacktrace":
+				stack = firstNonEmpty(stack, kv.Value.AsString())
+			}
+		}
+	}
+	return errType, stack
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
 
 func readableRoute(route string) string {
 	if method, found := strings.CutSuffix(route, "unmatched"); found && (method == "" || strings.HasSuffix(method, " ")) {

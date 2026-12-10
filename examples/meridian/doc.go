@@ -20,7 +20,7 @@
 // two owned trees; it belongs in the hand-maintained part of the app.
 //
 // Everything else in this package is hand-maintained: inkTheme,
-// appIconPNG, the sdkdocs mount, the appUI builders' app-side options
+// appIcons, the sdkdocs mount, the appUI builders' app-side options
 // (the customers list's Quick add action, the customer record's Related
 // tab), the quick-add customer modal, the keyboard / visual / API-token
 // test suites, and every screen and app file at the root. For those

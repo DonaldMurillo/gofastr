@@ -13,7 +13,7 @@ invariants:
     enforced_by:
       - test: framework/hook.TestExecuteHooksStopsAtFirstError
   - id: panic-is-a-panic-error
-    rule: A panicking hook makes ExecuteHooks return a *PanicError holding the panic value, and crud treats it as a server error, never as a hook's refusal.
+    rule: A panicking hook is logged via textsafe.LogRecovered and makes ExecuteHooks return a *PanicError whose Error() carries only the Go type (never the panic payload); crud treats it as a server error, never as a hook's refusal.
     enforced_by:
       - test: framework/hook.TestExecuteHooksRecoversPanicShapes
       - test: framework/crud.TestHookPanicIsNotARefusal

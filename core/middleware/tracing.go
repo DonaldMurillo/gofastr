@@ -42,49 +42,61 @@ func Tracing() Middleware {
 					attribute.String("http.target", textsafe.ScrubControlBytes(r.URL.Path)),
 				),
 			)
+			noteRecoverySpanContext(ctx)
 			defer span.End()
 
 			prop.Inject(ctx, propagation.HeaderCarrier(w.Header()))
 			ww := newStatusWriter(w)
-			finish := func(status int) {
-				route := r.Pattern
-				if route == "" || strings.HasSuffix(route, "/") || strings.HasSuffix(route, "...}") {
-					if noted := note.load(); noted != "" {
-						route = noted
-					}
-				}
-				if route == "" {
-					route = "unmatched"
-				}
-				span.SetName(fmt.Sprintf("HTTP %s %s", textsafe.ScrubControlBytes(r.Method), textsafe.ScrubControlBytes(route)))
-				span.SetAttributes(
-					attribute.String("http.route", textsafe.ScrubControlBytes(route)),
-					attribute.Int("http.status_code", status),
-				)
-				if status >= 500 {
-					span.SetStatus(codes.Error, http.StatusText(status))
-					span.SetAttributes(attribute.String("error.type", strconv.Itoa(status)))
-				}
-			}
 			defer func() {
 				if v := recover(); v != nil {
-					finish(panickedStatus(w, ww.wroteHeader, ww.status))
-					span.SetStatus(codes.Error, textsafe.Recovered(v))
-					_, stack, _ := unwrapPanic(v)
-					if stack == nil {
-						stack = debug.Stack()
-					}
-					span.SetAttributes(
-						attribute.String("error.type", tracing.ErrorTypePanic),
-						attribute.String("exception.stacktrace", panicOrigin(stack)),
-					)
+					finishTracingSpan(span, r, note, panickedStatus(w, ww.wroteHeader, ww.status))
+					markPanickedSpan(span, v)
+					span.End()
 					panic(v)
 				}
 			}()
 			next.ServeHTTP(ww, r.WithContext(ctx))
-			finish(ww.status)
+			finishTracingSpan(span, r, note, ww.status)
 		})
 	}
+}
+
+func finishTracingSpan(span trace.Span, r *http.Request, note *routeNote, status int) {
+	route := resolveTracingRoute(r.Pattern, note)
+	span.SetName(fmt.Sprintf("HTTP %s %s", textsafe.ScrubControlBytes(r.Method), textsafe.ScrubControlBytes(route)))
+	span.SetAttributes(
+		attribute.String("http.route", textsafe.ScrubControlBytes(route)),
+		attribute.Int("http.status_code", status),
+	)
+	if status >= 500 {
+		span.SetStatus(codes.Error, "")
+		span.SetAttributes(attribute.String("error.type", strconv.Itoa(status)))
+	}
+}
+
+func resolveTracingRoute(pattern string, note *routeNote) string {
+	route := pattern
+	if route == "" || strings.HasSuffix(route, "/") || strings.HasSuffix(route, "...}") {
+		if noted := note.load(); noted != "" {
+			route = noted
+		}
+	}
+	if route == "" {
+		return "unmatched"
+	}
+	return route
+}
+
+func markPanickedSpan(span trace.Span, v any) {
+	span.SetStatus(codes.Error, "")
+	_, stack, _ := unwrapPanic(v)
+	if stack == nil {
+		stack = debug.Stack()
+	}
+	span.SetAttributes(
+		attribute.String("error.type", tracing.ErrorTypePanic),
+		attribute.String("exception.stacktrace", panicOrigin(stack)),
+	)
 }
 
 func extractTraceContext(parent context.Context, global, w3c propagation.TextMapPropagator, carrier propagation.TextMapCarrier) context.Context {

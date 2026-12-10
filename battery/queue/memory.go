@@ -446,7 +446,7 @@ func (q *MemoryQueue) awaitHandler(ctx context.Context, handler Handler, job Job
 	type outcome struct{ err error }
 	done := make(chan outcome, 1)
 	job.Payload = slices.Clone(job.Payload)
-	go func() { done <- outcome{invokeRecovering(ctx, handler, job)} }()
+	go func() { done <- outcome{invokeRecovering(ctx, q.logger, handler, job)} }()
 	timer := time.NewTimer(q.handlerTimeout)
 	defer timer.Stop()
 	select {

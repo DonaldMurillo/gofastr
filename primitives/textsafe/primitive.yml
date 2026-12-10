@@ -73,7 +73,7 @@ invariants:
     applies:
       - battery/email/smtp.go
   - id: recovered-is-scrubbed-and-capped
-    rule: Recovered applies StripUnsafe to the rendered panic value, keeping a valid subdivision flag's tags and dropping every other IsUnsafe codepoint, then caps it at 4 KiB with Truncate, and LogPanic logs that value and the stack once per panic and nothing without one.
+    rule: Recovered applies StripUnsafe to the rendered panic value, keeping a valid subdivision flag's tags and dropping every other IsUnsafe codepoint, then caps it at 4 KiB with Truncate, and LogRecovered/LogPanic log that value, its Go type, and the bounded origin stack once per panic and nothing without one.
     enforced_by:
       - test: core/textsafe.TestRecoveredStripsControlBytes
       - test: core/textsafe.TestRecoveredCapsAtFourKiBOnARuneBoundary

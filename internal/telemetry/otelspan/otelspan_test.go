@@ -204,11 +204,11 @@ func TestStackReachesTheTrace(t *testing.T) {
 
 	long := "app.handler(...)\n\t/app/h.go:12 +0x2\n" + strings.Repeat("y", 3000)
 	_, span := tracer.Start(context.Background(), "HTTP GET", trace.WithSpanKind(trace.SpanKindServer))
-	span.SetStatus(codes.Error, "index out of range")
-	span.SetAttributes(attribute.String("exception.stacktrace", long), attribute.String("http.route", "/a"))
+	span.SetStatus(codes.Error, "secret panic text must not be copied")
+	span.SetAttributes(attribute.String("error.type", "panic"), attribute.String("exception.stacktrace", long), attribute.String("http.route", "/a"))
 	span.End()
-	if len(kept) != 1 || kept[0].Stack != long || kept[0].Err != "index out of range" {
-		t.Fatalf("from the attribute: %d traces, stack of %d bytes, err %q", len(kept), len(kept[0].Stack), kept[0].Err)
+	if len(kept) != 1 || kept[0].Stack != long || kept[0].Err != "panic" {
+		t.Fatalf("from the attribute: %d traces, stack of %d bytes, err %q (want %q)", len(kept), len(kept[0].Stack), kept[0].Err, "panic")
 	}
 	for _, a := range kept[0].Spans[0].Attrs {
 		if a.Key == "exception.stacktrace" {
@@ -218,11 +218,11 @@ func TestStackReachesTheTrace(t *testing.T) {
 
 	kept = nil
 	_, span = tracer.Start(context.Background(), "job", trace.WithSpanKind(trace.SpanKindConsumer))
-	span.RecordError(errors.New("disk full"), trace.WithStackTrace(true))
+	span.RecordError(errors.New("disk full secret"), trace.WithStackTrace(true))
 	span.SetStatus(codes.Error, "")
 	span.End()
-	if len(kept) != 1 || !strings.Contains(kept[0].Stack, "TestStackReachesTheTrace") || kept[0].Err != "disk full" {
-		t.Fatalf("from a recorded error: %+v", kept)
+	if len(kept) != 1 || !strings.Contains(kept[0].Stack, "TestStackReachesTheTrace") || kept[0].Err != "*errors.errorString" {
+		t.Fatalf("from a recorded error: want exception.type *errors.errorString (never exception.message), got %+v", kept)
 	}
 
 	// A span that did not fail brings no stack, whatever it carries.
@@ -313,5 +313,53 @@ func TestTraceRouteIsStoredReadable(t *testing.T) {
 	}
 	if want := []string{"GET /", "GET (no route)", "GET /orders/{id}"}; !slices.Equal(got, want) {
 		t.Errorf("routes stored as %q, want %q", got, want)
+	}
+}
+
+// Guards on spanFailureMeta: numeric HTTP error.type upgrades to its standard
+// HTTP phrase, non-exception events are ignored, and declared error.code wins.
+func TestSpanFailureMetadataGuards(t *testing.T) {
+	var kept []telemetry.Trace
+	c, err := telemetry.NewCollector(telemetry.Config{Dir: "unused", SampleRate: 1}, func(tr telemetry.Trace) error {
+		kept = append(kept, tr)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(otelspan.New(c))).Tracer("test")
+
+	// Status 503 with error.type="503" yields "Service Unavailable".
+	_, s1 := tracer.Start(context.Background(), "HTTP GET", trace.WithSpanKind(trace.SpanKindServer))
+	s1.SetAttributes(attribute.Int("http.status_code", 503), attribute.String("error.type", "503"))
+	s1.SetStatus(codes.Error, "")
+	s1.End()
+
+	// Non-exception "diagnostic" event does not supply Err or Stack.
+	_, s2 := tracer.Start(context.Background(), "job", trace.WithSpanKind(trace.SpanKindConsumer))
+	s2.AddEvent("diagnostic", trace.WithAttributes(
+		attribute.String("exception.type", "fake.Type"),
+		attribute.String("exception.stacktrace", "fake.Stack()"),
+	))
+	s2.SetStatus(codes.Error, "")
+	s2.End()
+
+	// Control: declared error.code takes precedence over HTTP status.
+	_, s3 := tracer.Start(context.Background(), "HTTP POST", trace.WithSpanKind(trace.SpanKindServer))
+	s3.SetAttributes(attribute.Int("http.status_code", 500), attribute.String("error.code", "card_declined"), attribute.String("error.type", "500"))
+	s3.SetStatus(codes.Error, "")
+	s3.End()
+
+	if len(kept) != 3 {
+		t.Fatalf("got %d traces, want 3", len(kept))
+	}
+	if kept[0].Err != "Service Unavailable" {
+		t.Errorf("status 503 + error.type=503: Err = %q, want %q", kept[0].Err, "Service Unavailable")
+	}
+	if kept[1].Err != "" || kept[1].Stack != "" {
+		t.Errorf("diagnostic event supplied Err=%q Stack=%q, want empty", kept[1].Err, kept[1].Stack)
+	}
+	if kept[2].Err != "card_declined" {
+		t.Errorf("declared error.code: Err = %q, want %q", kept[2].Err, "card_declined")
 	}
 }

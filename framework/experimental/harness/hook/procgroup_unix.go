@@ -1,24 +1,30 @@
-//go:build !windows
+//go:build unix
 
 package hook
 
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/DonaldMurillo/gofastr/internal/procgroup"
 )
 
-func setProcGroup(cmd *exec.Cmd) {
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.Setpgid = true
-	cmd.Cancel = func() error {
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-	}
+type hookGroup struct {
+	g *procgroup.Group
 }
 
-func killProcGroup(cmd *exec.Cmd) {
-	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+func startProcGroup(cmd *exec.Cmd) (*hookGroup, error) {
+	g, err := procgroup.New()
+	if err != nil {
+		return nil, err
 	}
+	g.Join(cmd)
+	cmd.Cancel = func() error {
+		return g.Signal(syscall.SIGTERM)
+	}
+	return &hookGroup{g: g}, nil
+}
+
+func (h *hookGroup) release(sweep bool) {
+	h.g.Release(sweep)
 }

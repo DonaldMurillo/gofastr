@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"runtime/debug"
 	"slices"
 	"sort"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 // Battery is a Plugin that declares dependencies at registration, and
@@ -218,7 +219,7 @@ func (bm *BatteryManager) InitAll(app *App) error {
 func callModuleSafe(log *slog.Logger, kind, name, phase string, call func() error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = recoveredPanic(log, fmt.Sprintf("%s %q %s", kind, name, phase), fmt.Sprintf("%T", v))
+			err = recoveredPanic(context.Background(), log, fmt.Sprintf("%s %q %s", kind, name, phase), v)
 		}
 	}()
 	if e := call(); e != nil {
@@ -227,13 +228,15 @@ func callModuleSafe(log *slog.Logger, kind, name, phase string, call func() erro
 	return nil
 }
 
-// recoveredPanic logs the stack and returns the error; call it from the
-// deferred recover, passing the panic value's type name, never the value.
-func recoveredPanic(log *slog.Logger, what, panicType string) error {
+// recoveredPanic logs the scrubbed panic value, type, and origin stack once to
+// the operator log and returns an error carrying only the operation and type,
+// never the panic value.
+func recoveredPanic(ctx context.Context, log *slog.Logger, what string, v any) error {
 	if log == nil {
 		log = slog.Default()
 	}
-	log.Error("framework: recovered panic", "in", what, "panic_type", panicType, "stack", string(debug.Stack()))
+	panicType := fmt.Sprintf("%T", v)
+	textsafe.LogRecovered(ctx, log, "framework: recovered panic", v, nil, "in", what)
 	if loc, ok := log.Handler().(interface{ LogLocation() string }); ok {
 		if where := loc.LogLocation(); where != "" {
 			return fmt.Errorf("%s panicked (panic type %s); its stack is logged to %q", what, panicType, where)

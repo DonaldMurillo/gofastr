@@ -410,7 +410,7 @@ func joinErrors(first, second error) error {
 func (a *App) stopHost(ctx context.Context, host Host) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = fmt.Errorf("stopping host: %w", recoveredPanic(a.Logger(), "host stop", fmt.Sprintf("%T", v)))
+			err = fmt.Errorf("stopping host: %w", recoveredPanic(ctx, a.Logger(), "host stop", v))
 		}
 	}()
 	if err := host.Stop(ctx); err != nil {

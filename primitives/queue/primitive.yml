@@ -88,9 +88,10 @@ invariants:
       - test: battery/queue.TestSchedulerNextWakeBounds
       - test: battery/queue.TestSchedulerFiresJobsRegisteredAfterStart
   - id: handler-panic-is-an-error
-    rule: invokeRecovering turns a handler panic into an error the job's retry path handles, so the worker survives it.
+    rule: invokeRecovering logs a handler panic via textsafe.LogRecovered and turns it into a type-only error (never carrying the panic payload) that the job's retry path handles, so the worker survives it.
     enforced_by:
       - test: battery/queue.TestDBWorkerSurvivesHandlerPanic
+      - test: battery/queue.TestHandlerPanicErrorExcludesPayload
   - id: span-names-the-error-type
     rule: A failed job's span records the error's type as error.type, never its message, which can quote the payload.
     enforced_by:

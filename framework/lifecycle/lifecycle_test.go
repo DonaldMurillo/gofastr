@@ -1,7 +1,9 @@
 package lifecycle_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -210,6 +212,11 @@ func TestRegisterAfterShutdownRejected(t *testing.T) {
 }
 
 func TestDrainerPanicIsolated(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
 	lc := lifecycle.New()
 	var secondCalled atomic.Bool
 
@@ -229,9 +236,16 @@ func TestDrainerPanicIsolated(t *testing.T) {
 	if !secondCalled.Load() {
 		t.Error("second drainer not called after first panicked")
 	}
-	// The recovered panic value should surface in the error.
-	if !strings.Contains(err.Error(), "boom") {
-		t.Errorf("error %q missing panic value 'boom'", err.Error())
+	// The returned error carries only the panic's Go type, never the payload;
+	// the scrubbed diagnostic and stack go to the operator log.
+	if strings.Contains(err.Error(), "boom") {
+		t.Errorf("SECURITY: error %q leaked panic value 'boom'", err.Error())
+	}
+	if !strings.Contains(err.Error(), "(string)") {
+		t.Errorf("error %q missing panic type '(string)'", err.Error())
+	}
+	if !strings.Contains(logs.String(), "boom") || !strings.Contains(logs.String(), "panic_type=string") {
+		t.Errorf("operator log missing scrubbed panic value or type:\n%s", logs.String())
 	}
 }
 

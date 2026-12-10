@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os/exec"
 	"runtime"
@@ -46,17 +47,17 @@ func groupIdIsHeldUntilRelease(t *testing.T, holderDiesFirst bool) {
 	}()
 	member, stdin := startMember(t, context.Background(), group)
 	pgid, err := syscall.Getpgid(member.Process.Pid)
-	if err != nil || pgid != group.holder.Process.Pid {
-		t.Errorf("go test runs in group %d (%v), want the holder's group %d", pgid, err, group.holder.Process.Pid)
+	if err != nil || pgid != group.PGID() {
+		t.Errorf("go test runs in group %d (%v), want the holder's group %d", pgid, err, group.PGID())
 	}
 	if holderDiesFirst {
 		// As on an interrupt: the holder dies first and stays
 		// unreaped until release.
-		_ = group.holder.Process.Kill()
+		_ = group.KillHolder()
 	}
 	_ = stdin.Close()
 	_ = member.Wait()
-	if err := syscall.Kill(-group.holder.Process.Pid, 0); err != nil {
+	if err := syscall.Kill(-group.PGID(), 0); errors.Is(err, syscall.ESRCH) {
 		t.Errorf("the group id is free once go test is reaped (%v), so a later kill could reach a group that reused it", err)
 	}
 	group.release(false)

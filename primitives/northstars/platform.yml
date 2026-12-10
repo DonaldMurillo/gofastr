@@ -15,6 +15,7 @@ covers:
   - fs-ancestor
   - bom
   - procalive
+  - procgroup
   - sdlisten
   - localrun
   - desktop
