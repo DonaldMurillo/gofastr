@@ -29,6 +29,7 @@ func appIconPath(size int) string {
 func WithAppIcons(icons map[int][]byte) Option {
 	return func(ds *UIHost) {
 		if len(icons) == 0 {
+			slog.Default().Warn("uihost: WithAppIcons received empty icon map; skipping icons")
 			return
 		}
 		served := make(map[string][]byte, len(appIconSizes))

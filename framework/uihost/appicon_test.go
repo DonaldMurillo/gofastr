@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/color"
 	"image/png"
+	"log/slog"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -84,10 +85,19 @@ func TestWithAppIconsServesFaviconICO(t *testing.T) {
 func TestWithAppIconsEmptyOrIncompleteIsSkipped(t *testing.T) {
 	for name, icons := range map[string]map[int][]byte{
 		"nil":        nil,
+		"empty":      {},
 		"incomplete": {32: pngtest.Solid(t, 32, 32, color.NRGBA{A: 255})},
 	} {
 		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(prev)
+
 			ds := newAppIconHost(t, WithAppIcons(icons))
+			if !strings.Contains(logs.String(), "level=WARN") {
+				t.Errorf("expected WARN log for %s icons, got %q", name, logs.String())
+			}
 			w := httptest.NewRecorder()
 			ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 			if strings.Contains(w.Body.String(), "/__gofastr/icons/") {
@@ -101,6 +111,17 @@ func TestWithAppIconsEmptyOrIncompleteIsSkipped(t *testing.T) {
 			}
 		})
 	}
+	t.Run("complete-no-warning", func(t *testing.T) {
+		var logs bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		defer slog.SetDefault(prev)
+
+		_ = newAppIconHost(t, WithAppIcons(testAppIcons(t)))
+		if strings.Contains(logs.String(), "WithAppIcons") {
+			t.Errorf("complete icon map should not warn, got %q", logs.String())
+		}
+	})
 }
 
 func TestWithAppIconsFeedsPWAManifest(t *testing.T) {

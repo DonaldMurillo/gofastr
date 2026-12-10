@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -92,6 +93,52 @@ func TestUnregisterTools_removesFromServerAndOwner(t *testing.T) {
 	}
 	if !srv.HasTool("module.demo.ping") {
 		t.Error("re-registered module.demo.ping not found on mcp.Server")
+	}
+}
+
+func runToolRegLoop(t *testing.T, wg *sync.WaitGroup, label string, fn func() error) {
+	t.Helper()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 25 {
+			if err := fn(); err != nil {
+				t.Errorf("%s: %v", label, err)
+			}
+		}
+	}()
+}
+
+func TestRegisterAndUnregisterTools_concurrentSerialized(t *testing.T) {
+	srv := mcp.NewServer()
+	reg := NewModuleToolRegistry(srv, nil)
+	tools := []moduleproto.Tool{
+		{ID: "a", Description: "a"},
+		{ID: "b", Description: "b"},
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		runToolRegLoop(t, &wg, "RegisterTools", func() error { return reg.RegisterTools("demo", tools) })
+		runToolRegLoop(t, &wg, "UnregisterTools", func() error { return reg.UnregisterTools("demo") })
+	}
+	wg.Wait()
+	if err := reg.UnregisterTools("demo"); err != nil {
+		t.Fatalf("final UnregisterTools: %v", err)
+	}
+	if srv.HasTool("module.demo.a") || srv.HasTool("module.demo.b") {
+		t.Fatal("tools still registered after final UnregisterTools")
+	}
+}
+
+func TestDispatchToolCall_refusesDisabledModule(t *testing.T) {
+	sup := &ProcessModuleSupervisor{
+		slots: map[string]*moduleSlot{
+			"demo": {name: "demo", state: StateReady, enabled: false},
+		},
+	}
+	_, err := sup.dispatchToolCall(context.Background(), "demo", "ping", nil)
+	if err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("dispatchToolCall on disabled Ready module = %v, want disabled error", err)
 	}
 }
 
