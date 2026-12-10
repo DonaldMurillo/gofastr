@@ -73,7 +73,7 @@ decisions:
   - id: server-owned-defaults-and-panics-on-bad-config
     date: 2026-12-09
     status: accepted
-    decision: Headless stateful chrome defaults to server-owned state with opt-in client persistence (while the high-level ui.Sidebar wrapper defaults to SidebarCollapseAuto for zero-config drop-in apps), and malformed developer-configured URLs or props panic at render rather than silently degrading (save the explicit documented exceptions in headless.Button.Href, which degrades to aria-disabled, and ui.SignOut, which falls back to /auth/logout).
+    decision: Headless stateful chrome defaults to server-owned state with opt-in client persistence (while the high-level ui.Sidebar wrapper defaults to SidebarCollapseAuto for zero-config drop-in apps), and malformed developer-configured URLs or props panic at render rather than silently degrading (save the explicit documented exceptions in headless.Button.Href, which degrades to aria-disabled, headless.ComboboxOption.Href, which drops the unsafe option URL while keeping the option, and ui.SignOut, which falls back to /auth/logout).
     rejected:
       - option: Persist headless state in localStorage by default or let components silently strip bad developer-configured hrefs without an explicit documented contract.
         why: Headless default persistence fights SSR hosts, and undocumented silent degradation hides broken configuration until users click dead controls.
