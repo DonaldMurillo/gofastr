@@ -38,6 +38,22 @@ func WithAdvisoryLockKey(ctx context.Context, db *sql.DB, dialect Dialect, key i
 
 var errLeaseLost = errors.New("lease lost to another process")
 
+// AcquireGate acquires an in-process serialize gate (a buffered chan struct{}
+// of capacity 1), honoring ctx cancellation while waiting and releasing the
+// gate if ctx is already done on acquisition.
+func AcquireGate(ctx context.Context, gate chan struct{}) (func(), error) {
+	select {
+	case gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		<-gate
+		return nil, err
+	}
+	return func() { <-gate }, nil
+}
+
 func withLeasedLock(ctx context.Context, db *sql.DB, dialect Dialect, key int64, fn func(conn *sql.Conn, keep func(context.Context) error) error) error {
 	noKeep := func(context.Context) error { return nil }
 	if db == nil {
@@ -45,16 +61,11 @@ func withLeasedLock(ctx context.Context, db *sql.DB, dialect Dialect, key int64,
 	}
 
 	if dialect == DialectSQLite {
-		const waitError = "migrate lock: waiting for SQLite process lock: %w"
-		select {
-		case sqliteMigrateGate <- struct{}{}:
-			defer func() { <-sqliteMigrateGate }()
-		case <-ctx.Done():
-			return fmt.Errorf(waitError, ctx.Err())
+		releaseGate, err := AcquireGate(ctx, sqliteMigrateGate)
+		if err != nil {
+			return fmt.Errorf("migrate lock: waiting for SQLite process lock: %w", err)
 		}
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf(waitError, err)
-		}
+		defer releaseGate()
 	}
 
 	conn, err := db.Conn(ctx)

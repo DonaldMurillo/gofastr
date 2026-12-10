@@ -4,27 +4,6 @@ code:
   - battery/webhook/
 docs:
   - framework/docs/content/webhooks.md
-twins:
-  - job: List or claim due deliveries in the same order.
-    why: MemoryStore sorts an in-process map snapshot in Go under its mutex, while SQLStore orders rows in an ORDER BY clause the database runs, so the order is written once in Go and once in SQL; SQLite and Postgres share that one clause.
-    status: apart
-    parity:
-      - battery/webhook.TestDueDeliveryOrderParity
-    sites:
-      - path: battery/webhook/memory.go
-        note: MemoryStore sorts the due snapshot with dueDeliveryLess before applying its limit.
-      - path: battery/webhook/sql.go
-        note: dueOrder, shared by the due list, both claim selections and the Postgres claim result.
-  - job: Store a subscriber and read it back with the paused state it was given.
-    why: MemoryStore keeps the Subscriber struct, while SQLStore keeps one active column that other replicas read and derives Paused from it on the scan, so the two cannot share the round trip.
-    status: apart
-    parity:
-      - battery/webhook.TestPausedSubscriberSurvivesReadModifySubscribe
-    sites:
-      - path: battery/webhook/memory.go
-        note: MemoryStore, which hands back the struct it was given.
-      - path: battery/webhook/sql.go
-        note: scanSubscriber, which sets Paused from the active column.
 invariants:
   - id: due-order-is-stable-across-stores
     rule: Due lists and returned claims put unset deadlines first, then order by earliest due instant and break ties by delivery ID in byte order.

@@ -4,17 +4,6 @@ code:
   - core/mcp/transport.go
 docs:
   - framework/docs/content/mcp.md
-twins:
-  - job: Answer a JSON-RPC response that cannot be encoded with -32603 under the request id instead of no line.
-    why: core/mcp and the harness control plane are separate JSON-RPC servers that encode different response types, core/mcp's Response with an any id and the harness's rpcResponse with a raw JSON id, so each falls back on its own type; core/mcp also needs a null-id last resort the raw id never needs.
-    status: apart
-    parity:
-      - framework/experimental/harness/control/mcpserver.TestUnencodableResultParity
-    sites:
-      - path: core/mcp/transport.go
-        note: encodeResponse.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: Server.write.
 invariants:
   - id: one-sse-data-framing
     rule: core/mcp's streams and core/a2a frame a payload with mcp.StreamSSE, which turns CRLF and CR into LF and writes every line as its own data line, so a payload is one event with only data fields and reaches the client byte for byte.
@@ -60,9 +49,10 @@ invariants:
       - test: core/mcp.TestStdioNotificationGetsNoReply
       - test: core/mcp.TestIDLessInvalidRequestAnswered
   - id: unencodable-response-answered
-    rule: A response JSON cannot encode is answered with -32603 "internal error" under the request's id, or a null id when the id cannot encode, never with an empty body or no line.
+    rule: Both core/mcp and the harness control plane encode JSON-RPC lines through MarshalJSONRPCLine, which answers any unencodable response with -32603 under the request's id (or a null id when the id cannot encode), never with an empty body or no line.
     enforced_by:
       - test: core/mcp.TestUnencodableResponseAnswered
+      - test: framework/experimental/harness/control/mcpserver.TestUnencodableResultParity
   - id: origin-and-host-checked
     rule: Every HTTP entry point, the SSE GET stream included, answers 403 when an Origin header names another authority and is not in SetAllowedOrigins, when SetAllowedHosts is set and Host is not in it, or when SetRequireLoopbackHost is set and Host is not loopback.
     enforced_by:

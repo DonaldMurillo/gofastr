@@ -289,3 +289,28 @@ func TestWithAdvisoryLock_PostgresLockAcquireError(t *testing.T) {
 		t.Fatal("fn must not run when the lock cannot be acquired")
 	}
 }
+
+func TestAcquireGate(t *testing.T) {
+	gate := make(chan struct{}, 1)
+	release, err := AcquireGate(context.Background(), gate)
+	if err != nil {
+		t.Fatalf("AcquireGate free gate: %v", err)
+	}
+	// Busy gate honors context cancellation.
+	busyCtx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+	defer cancel()
+	if _, err := AcquireGate(busyCtx, gate); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("busy gate got %v, want DeadlineExceeded", err)
+	}
+	release()
+
+	// Already-canceled context on a free gate leaves the gate released.
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if _, err := AcquireGate(canceledCtx, gate); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled gate got %v, want Canceled", err)
+	}
+	if len(gate) != 0 {
+		t.Fatalf("gate leaked after canceled acquire: len=%d", len(gate))
+	}
+}

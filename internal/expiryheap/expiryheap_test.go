@@ -73,3 +73,37 @@ func TestHeapKeepsOrderAndSlots(t *testing.T) {
 		}
 	}
 }
+
+func TestHeapDrain(t *testing.T) {
+	base := time.Unix(1000, 0)
+	var h Heap[*item]
+	a := &item{at: base.Add(1 * time.Second), slot: -1}
+	b := &item{at: base.Add(2 * time.Second), slot: -1}
+	c := &item{at: base.Add(5 * time.Second), slot: -1}
+	h.Push(c)
+	h.Push(a)
+	h.Push(b)
+
+	now := base.Add(2 * time.Second)
+	var drained []*item
+	checks := 0
+	h.Drain(
+		func(e *item) bool {
+			checks++
+			return !now.Before(e.at)
+		},
+		func(e *item) {
+			drained = append(drained, e)
+			h.Remove(e)
+		},
+	)
+	if len(drained) != 2 || drained[0] != a || drained[1] != b {
+		t.Fatalf("drained = %v, want [a, b]", drained)
+	}
+	if a.slot != -1 || b.slot != -1 || c.slot != 0 || h.Len() != 1 {
+		t.Fatalf("unexpected post-drain state: slots=(%d,%d,%d) len=%d", a.slot, b.slot, c.slot, h.Len())
+	}
+	if checks != 3 {
+		t.Fatalf("checks = %d, want 3 (2 expired + 1 live stop)", checks)
+	}
+}
