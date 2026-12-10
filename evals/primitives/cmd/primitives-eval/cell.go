@@ -565,7 +565,14 @@ func guideFile(root *os.Root) string {
 // and deny rules would otherwise run in every condition. A condition
 // that tests hooks writes its own settings afterwards.
 func isolate(root *os.Root) error {
-	for _, p := range []string{"evals/primitives", ".claude/settings.json", ".claude/settings.local.json"} {
+	for _, p := range []string{
+		"evals/primitives",
+		".claude/settings.json",
+		".claude/settings.local.json",
+		".codex/hooks.json",
+		".agents/hooks.json",
+		".omp/extensions/primitives.ts",
+	} {
 		if err := root.RemoveAll(p); err != nil {
 			return err
 		}

@@ -399,3 +399,37 @@ func TestNonExecutableCodexIsNotFound(t *testing.T) {
 		})
 	}
 }
+
+func TestPromptIncludesPrimitivesCheckPacket(t *testing.T) {
+	script, codex, repo := setup(t, [3]string{approve, approve, approve})
+	// Capture the stdin prompt handed to the first codex run.
+	captured := filepath.Join(filepath.Dir(codex), "prompt.txt")
+	captureCodex := "#!/bin/sh\nout=\"\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = \"-o\" ] && out=$2; shift; done\ncat >\"" + captured + "\"\nn=$(basename \"$out\" .txt | sed 's/^run//')\ncat \"$(dirname \"$0\")/answer$n.json\" > \"$out\"\n"
+	if err := os.WriteFile(codex, []byte(captureCodex), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Give the fixture repo a minimal primitives/ + cmd/primitives/main.go stub.
+	for name, body := range map[string]string{
+		"go.mod":                     "module example.test/m\n\ngo 1.24\n",
+		"primitives/x/primitive.yml": "primitive: x\n",
+		"cmd/primitives/main.go":     "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"TWINS: fixture-twin-check\") }\n",
+	} {
+		p := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, out := run(t, script, codex, repo); got != 0 {
+		t.Fatalf("exit %d, want 0\n%s", got, out)
+	}
+	prompt, err := os.ReadFile(captured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prompt), "TWINS: fixture-twin-check") {
+		t.Fatalf("prompt did not include primitives check output:\n%s", prompt)
+	}
+}

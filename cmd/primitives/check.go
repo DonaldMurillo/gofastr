@@ -1,0 +1,275 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"os/exec"
+	"slices"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
+)
+
+type checkNorthStar struct {
+	ID        string          `json:"id"`
+	Summary   string          `json:"summary"`
+	Decisions []checkDecision `json:"decisions,omitempty"`
+}
+
+type checkDecision struct {
+	ID       string `json:"id"`
+	Decision string `json:"decision"`
+}
+
+type checkTwin struct {
+	Job    string   `json:"job"`
+	Status string   `json:"status,omitempty"`
+	Why    string   `json:"why"`
+	Sites  []string `json:"sites"`
+	Parity []string `json:"parity,omitempty"`
+}
+
+type checkNotice struct {
+	Owner string `json:"owner"`
+	Text  string `json:"text"`
+}
+
+type checkReport struct {
+	Scope      string             `json:"scope"`
+	Changed    []string           `json:"changed"`
+	Problems   []string           `json:"problems,omitempty"`
+	NorthStars []checkNorthStar   `json:"north_stars,omitempty"`
+	Twins      []checkTwin        `json:"twins,omitempty"`
+	Notices    []checkNotice      `json:"notices,omitempty"`
+	Judged     []primitives.Check `json:"judged,omitempty"`
+}
+
+func checkCmd(c *primitives.Registry, loadFindings []primitives.Finding, args []string, stdout, stderr io.Writer) int {
+	staged, base, asJSON, ok := parseCheckArgs(args)
+	if !ok {
+		fmt.Fprintln(stderr, "usage: primitives check [--staged | --base <ref>] [--json]")
+		return 2
+	}
+	changed, scope, err := resolveCheckFiles(c.Root, staged, base)
+	if err != nil {
+		fmt.Fprintf(stderr, "primitives: %v\n", err)
+		return 2
+	}
+	report := buildCheckReport(c, loadFindings, scope, changed)
+	if err := writeCheckReport(stdout, report, asJSON); err != nil {
+		fmt.Fprintf(stderr, "primitives: %v\n", err)
+		return 2
+	}
+	if len(report.Problems) > 0 {
+		return 1
+	}
+	return 0
+}
+
+func parseCheckArgs(args []string) (staged bool, base string, asJSON, ok bool) {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--staged":
+			staged = true
+		case args[i] == "--json":
+			asJSON = true
+		case args[i] == "--base" && i+1 < len(args):
+			i++
+			base = args[i]
+		default:
+			return false, "", false, false
+		}
+	}
+	if staged && base != "" {
+		return false, "", false, false
+	}
+	return staged, base, asJSON, true
+}
+
+func resolveCheckFiles(root string, staged bool, base string) ([]string, string, error) {
+	if staged {
+		files, err := stagedFiles(root)
+		return files, "staged", err
+	}
+	if base == "" {
+		base = defaultBaseRef(root)
+	}
+	files, err := changedFiles(root, base)
+	if err != nil {
+		return nil, "", err
+	}
+	files = slices.DeleteFunc(files, func(file string) bool { return commentOnly(root, base, file) })
+	return files, base, nil
+}
+
+func defaultBaseRef(root string) string {
+	if err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "origin/main").Run(); err == nil {
+		return "origin/main"
+	}
+	return "HEAD"
+}
+
+func stagedFiles(root string) ([]string, error) {
+	cmd := exec.Command("git", "diff", "--cached", "--name-only", "-z")
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff --cached --name-only -z: %w", err)
+	}
+	seen := map[string]bool{}
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name != "" {
+			seen[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen)), nil
+}
+
+func buildCheckReport(c *primitives.Registry, loadFindings []primitives.Finding, scope string, changed []string) checkReport {
+	report := checkReport{
+		Scope:      scope,
+		Changed:    changed,
+		Problems:   lintAndStaleProblems(c, loadFindings),
+		NorthStars: collectCheckNorthStars(c, changed),
+		Twins:      collectCheckTwins(c, changed),
+		Judged:     c.Checks(changed),
+	}
+	for _, n := range docsNotices(c, changed, nil) {
+		report.Notices = append(report.Notices, checkNotice{Owner: n.primitive, Text: n.text})
+	}
+	return report
+}
+
+func collectCheckNorthStars(c *primitives.Registry, changed []string) []checkNorthStar {
+	seen := map[string]bool{}
+	var out []checkNorthStar
+	for _, file := range changed {
+		for _, ns := range c.NorthStarsForFile(file) {
+			if seen[ns.ID] {
+				continue
+			}
+			seen[ns.ID] = true
+			entry := checkNorthStar{ID: ns.ID, Summary: ns.Summary}
+			for _, d := range ns.Decisions {
+				if d.Status == primitives.StatusSuperseded {
+					continue
+				}
+				entry.Decisions = append(entry.Decisions, checkDecision{ID: d.ID, Decision: d.Decision})
+			}
+			out = append(out, entry)
+		}
+	}
+	slices.SortFunc(out, func(a, b checkNorthStar) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+func collectCheckTwins(c *primitives.Registry, changed []string) []checkTwin {
+	seen := map[string]bool{}
+	var out []checkTwin
+	for _, file := range changed {
+		for _, twin := range c.TwinsOf(file) {
+			if seen[twin.Job] {
+				continue
+			}
+			seen[twin.Job] = true
+			entry := checkTwin{Job: twin.Job, Status: twin.Status, Why: twin.Why}
+			for _, s := range twin.Sites {
+				entry.Sites = append(entry.Sites, fmt.Sprintf("%s: %s", s.Path, s.Note))
+			}
+			for _, p := range twin.Parity {
+				entry.Parity = append(entry.Parity, p.Value)
+			}
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+func writeCheckReport(w io.Writer, report checkReport, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
+	}
+	writeCheckProblems(w, report.Problems)
+	writeCheckTwins(w, report.Twins)
+	writeCheckNotices(w, report.Notices)
+	writeCheckJudged(w, report.Judged, report.Notices)
+	writeCheckNorthStars(w, report.NorthStars)
+	return nil
+}
+
+func writeCheckProblems(w io.Writer, problems []string) {
+	if len(problems) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "REGISTRY PROBLEMS (blocking):")
+	for _, p := range problems {
+		fmt.Fprintf(w, "  - %s\n", p)
+	}
+	fmt.Fprintln(w)
+}
+
+func writeCheckTwins(w io.Writer, twins []checkTwin) {
+	if len(twins) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "TWINS (same job in several places — verify all sites stay in lockstep):")
+	for _, t := range twins {
+		fmt.Fprintf(w, "  - %s\n", t.Job)
+		for _, s := range t.Sites {
+			fmt.Fprintf(w, "      site: %s\n", s)
+		}
+		for _, p := range t.Parity {
+			fmt.Fprintf(w, "      parity: %s\n", p)
+		}
+	}
+	fmt.Fprintln(w)
+}
+
+func writeCheckNotices(w io.Writer, notices []checkNotice) {
+	if len(notices) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "APPLIED RULES, DOCS, AND ON_CHANGE OBLIGATIONS:")
+	for _, n := range notices {
+		fmt.Fprintf(w, "  - %s\n", strings.ReplaceAll(n.Text, "\n", "\n    "))
+	}
+	fmt.Fprintln(w)
+}
+
+func writeCheckJudged(w io.Writer, judged []primitives.Check, notices []checkNotice) {
+	shown := map[string]bool{}
+	for _, n := range notices {
+		shown[n.Owner] = true
+	}
+	var extra []primitives.Check
+	for _, j := range judged {
+		if !shown[j.Primitive+"/"+j.Invariant] {
+			extra = append(extra, j)
+		}
+	}
+	if len(extra) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "JUDGED INVARIANTS (yes = violation):")
+	for _, j := range extra {
+		fmt.Fprintf(w, "  - %s/%s (%s): %s\n    Ask: %s\n", j.Primitive, j.Invariant, strings.Join(j.Files, ", "), j.Rule, j.Question)
+	}
+	fmt.Fprintln(w)
+}
+
+func writeCheckNorthStars(w io.Writer, stars []checkNorthStar) {
+	if len(stars) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "GOVERNING NORTH STARS:")
+	for _, ns := range stars {
+		fmt.Fprintf(w, "  - %s: %s\n", ns.ID, ns.Summary)
+		for _, d := range ns.Decisions {
+			fmt.Fprintf(w, "      %s: %s\n", d.ID, d.Decision)
+		}
+	}
+}

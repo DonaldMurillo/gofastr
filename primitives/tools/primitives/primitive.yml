@@ -3,11 +3,20 @@ summary: The primitives command - it lists north stars and primitives, answers w
 code:
   - cmd/primitives/main.go
   - cmd/primitives/about.go
+  - cmd/primitives/check.go
   - cmd/primitives/main_test.go
   - cmd/primitives/about_test.go
+  - cmd/primitives/check_test.go
 docs:
   - primitives/README.md
 invariants:
+  - id: check-and-multi-harness-hooks
+    rule: check exits 1 on registry lint or stale generated files and prints twins, docs/on_change notices, judged invariants, and governing north stars; hook and stop speak both Claude/Codex snake_case and Antigravity camelCase protojson wire formats.
+    enforced_by:
+      - test: cmd/primitives.TestCheckCommand
+      - test: cmd/primitives.TestAntigravityHookAndStopWireFormat
+      - test: cmd/primitives.TestCodexHookAndStopWireFormat
+      - test: internal/reviewgate.TestPromptIncludesPrimitivesCheckPacket
   - id: only-lint-and-stop-run-on-a-broken-registry
     rule: Every command but lint and stop refuses with exit 1 and the findings when the registry does not parse; lint prints the findings and exits 1, and stop turns them into a block once the session has changed a package, module, registry file or governed file, staying silent when it changed none.
     enforced_by:

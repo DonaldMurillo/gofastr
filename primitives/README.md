@@ -20,8 +20,25 @@ go run ./cmd/primitives                  # the top-level north stars (or `list -
 go run ./cmd/primitives about <work>...  # how we work and what is already built for a type of work
 go run ./cmd/primitives for <path>...    # what governs these files
 go run ./cmd/primitives show <id>        # one north star or primitive's details and its children
+go run ./cmd/primitives check [--staged] # lint, gen --check, and the review packet (twins, docs, on_change, judged, north stars)
 go run ./cmd/primitives prove            # break the guards your change touched against their named tests
 ```
+
+## Enforcement across harnesses
+
+`.githooks/pre-commit` enforces `primitives lint` and `primitives gen --check`
+on every commit and feeds `primitives check --staged` into the 3-way pre-commit
+model review (`.claude/skills/review-gate/review3.py`), so every harness and
+human hits the same gate at commit time.
+
+For earlier in-session twin notices (`primitives hook`) and end-of-turn checks
+(`primitives stop`), the repo ships thin hook configs for all four supported
+harnesses:
+
+- Claude Code: `.claude/settings.json` (`PostToolUse` + `Stop`)
+- Codex CLI: `.codex/hooks.json` (`PostToolUse` + `Stop`)
+- Antigravity: `.agents/hooks.json` (`PreInvocation` + `Stop`, camelCase protojson)
+- Oh My Pi (`omp`): `.omp/extensions/primitives.ts` (`tool_result` + `agent_end`)
 
 Run `primitives about <type of work>` before starting a task when you do not yet
 know which packages exist: it prints the governing north stars' decisions,

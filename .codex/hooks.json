@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$(git rev-parse --show-toplevel)\" && go run ./cmd/primitives hook",
+            "statusMessage": "Checking primitives twins..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$(git rev-parse --show-toplevel)\" && go run ./cmd/primitives stop",
+            "timeout": 420,
+            "statusMessage": "Checking primitives registry and tests..."
+          }
+        ]
+      }
+    ]
+  }
+}
