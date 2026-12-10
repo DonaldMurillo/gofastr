@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -182,26 +184,39 @@ func readRuleVersions(root string, opts checkOptions, scope, file string) (befor
 	if left, right, ok := resolveRangeEndpoints(root, opts.diffSpec); ok {
 		return gitShowFile(root, left+":"+file), gitShowFile(root, right+":"+file)
 	}
-	before = gitShowFile(root, scope+":"+file)
+	beforeRef := scope
+	if opts.diffSpec == "" {
+		beforeRef = gitMergeBase(root, scope, "HEAD")
+	}
+	before = gitShowFile(root, beforeRef+":"+file)
 	dir, err := os.OpenRoot(root)
 	if err != nil {
-		return before, nil
+		return nil, nil
 	}
 	defer dir.Close()
-	if b, err := dir.ReadFile(file); err == nil {
-		after = b
+	after, err = dir.ReadFile(file)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
 	return before, after
 }
 
 func resolveRangeEndpoints(root, spec string) (left, right string, ok bool) {
 	if a, b, ok := strings.Cut(spec, "..."); ok {
+		a, b = defaultHead(a), defaultHead(b)
 		return gitMergeBase(root, a, b), b, true
 	}
 	if a, b, ok := strings.Cut(spec, ".."); ok {
-		return a, b, true
+		return defaultHead(a), defaultHead(b), true
 	}
 	return "", "", false
+}
+
+func defaultHead(ref string) string {
+	if ref == "" {
+		return "HEAD"
+	}
+	return ref
 }
 
 func gitMergeBase(root, a, b string) string {

@@ -195,7 +195,9 @@ in `.claude/settings.json`).
   changed it shows the `on_change` lines, and names the `docs` when none
   of them changed. For each changed file, including test files, it shows
   once per session every rule another primitive `applies` to it, with its
-  `judge` question.
+  `judge` question. If the session edited, removed, or superseded an
+  existing invariant or accepted decision, it also reminds the agent once
+  per session to escalate unless the user explicitly approved the change.
 - **Deny rules** cover what cannot be taken back: a forced push, a push
   to `main`, discarding the whole working tree (`git reset --hard`,
   `git clean`, `git checkout .`, `git restore .`), and reading `.env`

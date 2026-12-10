@@ -15,6 +15,15 @@ invariants:
     rule: Original invariant rule.
     enforced_by:
       - test: sample.TestKeep
+    applies:
+      - other/x.go
+  - id: applies-rule
+    rule: Cross-file rule.
+    enforced_by:
+      - test: sample.TestApplies
+    applies:
+      - other/a.go
+      - other/b.go
   - id: reword-rule
     rule: Original wording.
     enforced_by:
@@ -45,6 +54,13 @@ decisions:
     date: 2026-12-01
     status: accepted
     decision: Removed decision.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: status-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Status-changed decision.
     rejected:
       - option: Other
         why: Worse
@@ -87,6 +103,16 @@ invariants:
     enforced_by:
       - test: sample.TestKeep
       - test: sample.TestExtra
+    applies:
+      - other/x.go
+      - other/y.go
+  - id: applies-rule
+    rule: Cross-file rule.
+    enforced_by:
+      - test: sample.TestApplies
+    applies:
+      - other/a.go
+      - other/b.go
   - id: reword-rule
     rule: Original wording.
     enforced_by:
@@ -124,6 +150,13 @@ decisions:
     rejected:
       - option: Other
         why: Worse
+  - id: status-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Status-changed decision.
+    rejected:
+      - option: Other
+        why: Worse
   - id: already-old
     date: 2026-11-01
     status: superseded
@@ -144,6 +177,14 @@ invariants:
     rule: Original invariant rule.
     enforced_by:
       - test: sample.TestOther
+    applies:
+      - other/x.go
+  - id: applies-rule
+    rule: Cross-file rule.
+    enforced_by:
+      - test: sample.TestApplies
+    applies:
+      - other/a.go
   - id: reword-rule
     rule: Weakened wording.
     enforced_by:
@@ -164,16 +205,25 @@ decisions:
     status: superseded
     superseded_by: accepted-dec
     decision: Old decision.
+  - id: status-dec
+    date: 2026-12-01
+    status: draft
+    decision: Status-changed decision.
+    rejected:
+      - option: Other
+        why: Worse
 `)
 	got := DiffRules("primitives/sample/primitive.yml", basePrim, edited)
 	want := []RuleEdit{
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "keep-rule", Change: "edited"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "applies-rule", Change: "edited"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "reword-rule", Change: "edited"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "judged-rule", Change: "edited"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "drop-me", Change: "removed"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "accepted-dec", Change: "edited"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "supersede-me", Change: "superseded"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "remove-dec", Change: "removed"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "status-dec", Change: "edited"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("DiffRules primitive:\ngot  %+v\nwant %+v", got, want)

@@ -95,11 +95,24 @@ func diffInvariants(rel, owner string, before, after []Invariant) []RuleEdit {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "invariant", ID: prev.ID, Change: "removed"})
 			continue
 		}
-		if cur.Rule != prev.Rule || (prev.Judge != "" && cur.Judge != prev.Judge) || enforcerRemoved(prev.EnforcedBy, cur.EnforcedBy) {
+		if cur.Rule != prev.Rule || (prev.Judge != "" && cur.Judge != prev.Judge) || enforcerRemoved(prev.EnforcedBy, cur.EnforcedBy) || refRemoved(prev.Applies, cur.Applies) {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "invariant", ID: prev.ID, Change: "edited"})
 		}
 	}
 	return edits
+}
+
+func refRemoved(before, after []Ref) bool {
+	present := make(map[string]bool, len(after))
+	for _, r := range after {
+		present[r.Value] = true
+	}
+	for _, r := range before {
+		if !present[r.Value] {
+			return true
+		}
+	}
+	return false
 }
 
 func enforcerRemoved(before, after []Enforcer) bool {
@@ -134,7 +147,7 @@ func diffDecisions(rel, owner string, before, after []Decision) []RuleEdit {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "decision", ID: prev.ID, Change: "superseded"})
 			continue
 		}
-		if cur.Decision != prev.Decision {
+		if cur.Decision != prev.Decision || cur.Status != prev.Status {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "decision", ID: prev.ID, Change: "edited"})
 		}
 	}
