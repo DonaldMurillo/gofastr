@@ -3,7 +3,7 @@ summary: The settlectx analyzer, which reports an outcome write made on the canc
 code:
   - internal/analyzers/settlectx/
 on_change:
-  - The fix this analyzer points at is internal/settle (primitive settle); a change to what counts as detached and bounded is checked against settle.Context.
+  - The fix this analyzer points at is core/settle (primitive settle); a change to what counts as detached and bounded is checked against settle.Context.
 invariants:
   - id: work-is-a-callback-or-a-claim
     rule: Work is a call of a func-typed parameter, field or map entry (not a local bound to a literal in the same body, not an interface method) under a live context, a call to a function that runs one under its context parameter (a runsCallback fact, to a fixed point), or a claim-named call (claim, dequeue, acquire, lease, lock, reserve); a spawned go call is not work.

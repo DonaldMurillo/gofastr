@@ -4,8 +4,8 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/internal/bodylimit"
 )
 
 // decodeBody caps r.Body at limit and decodes it with

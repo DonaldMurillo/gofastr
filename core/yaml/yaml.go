@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/DonaldMurillo/gofastr/core/bom"
 )
 
 type Kind int
@@ -33,7 +35,7 @@ type line struct {
 }
 
 func Parse(input string) (*Node, error) {
-	input = strings.TrimPrefix(input, "\ufeff")
+	input = bom.Trim(input)
 	lines, err := lexLines(input)
 	if err != nil {
 		return nil, err

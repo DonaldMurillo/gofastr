@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"github.com/DonaldMurillo/gofastr/framework/contracts/internal/codetext"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/names"
-	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
 
 type suppression struct {

@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/internal/bom"
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"io/fs"
 	"path"
 	"sort"

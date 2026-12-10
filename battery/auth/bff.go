@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -97,7 +98,7 @@ func validateBFFOrigins(values []string) map[string]struct{} {
 }
 
 func normalizeBFFPrefix(prefix string) string {
-	return "/" + strings.TrimPrefix(cleanAPIPrefix(prefix), "/")
+	return "/" + strings.TrimPrefix(mountpath.NormalizePrefix(prefix), "/")
 }
 
 func bffOriginGuard(prefix func() string, allowed map[string]struct{}, tokenPrefix, authBase string) func(http.Handler) http.Handler {

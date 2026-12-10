@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/internal/mcpname"
-	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 type GroupOption func(*RouteGroup)

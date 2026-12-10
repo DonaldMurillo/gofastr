@@ -3,6 +3,7 @@ package markdown
 import (
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -20,7 +21,7 @@ type Document struct {
 
 // Render parses Markdown source and returns the rendered Document.
 func Render(input string) Document {
-	fm, body := splitFrontmatter(strings.TrimPrefix(input, "\ufeff"))
+	fm, body := splitFrontmatter(bom.Trim(input))
 	html, title := renderBody(body)
 	if title == "" {
 		title = fm["title"]

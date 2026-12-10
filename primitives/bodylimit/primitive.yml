@@ -1,26 +1,10 @@
 primitive: bodylimit
-summary: The repo's inbound JSON request body cap and standard body-refusal status and phrase, in internal/bodylimit.
+summary: The repo's inbound JSON request body cap and standard body-refusal status and phrase, in core/bodylimit.
 code:
-  - internal/bodylimit/
-twins:
-  - job: Map a refused auth request body (over the cap, unreadable, undecodable, bad form) to its status and phrase, and cap it at 1 MiB.
-    why: gofastr unmount refuses a battery that imports a gofastr internal/ package, and battery/auth and battery/webhook must stay unmountable, so each keeps its own copy of the refusal mapping; the parity tests run the same refusals through each copy and through bodylimit.
-    status: apart
-    parity:
-      - battery/auth.TestBodyRefusalsMatchBodylimit
-      - battery/webhook.TestIngestReadRefusalMatchesBodylimit
-    sites:
-      - path: internal/bodylimit/bodylimit.go
-        note: MaxJSONBodyBytes, ReadRefusal, DecodeRefusal, FormRefusal.
-      - path: battery/auth/json_limit.go
-        note: maxAuthBodyBytes and decodeJSONLimited.
-      - path: battery/auth/form_decode.go
-        note: parseAuthFormOrRefuse.
-      - path: battery/webhook/inbound.go
-        note: IngestHandler's read refusal; webhook stays unmountable too.
+  - core/bodylimit/
 invariants:
   - id: body-refusal-mapping-is-one
-    rule: Bodylimit supplies the standard status and phrase for a refused request body (413 with the status phrase for overflow, 400 body_unreadable for a failed read, 400 invalid_json_body for a failed decode, and 400 invalid_form for a failed form parse), with exceptions for the pinned copies under twins and the admin ops envelope, which answers overflow with a 303 redirect and result=body-too-large for a plain form post or a 413 with the localized admin body-too-large message for a form RPC.
+    rule: Bodylimit supplies the standard status and phrase for a refused request body (413 with the status phrase for overflow, 400 body_unreadable for a failed read, 400 invalid_json_body for a failed decode, and 400 invalid_form for a failed form parse), with an exception for the admin ops envelope, which answers overflow with a 303 redirect and result=body-too-large for a plain form post or a 413 with the localized admin body-too-large message for a form RPC.
     enforced_by:
       - test: battery/auth.TestBodyRefusalsMatchBodylimit
       - test: battery/webhook.TestIngestReadRefusalMatchesBodylimit
@@ -34,17 +18,25 @@ invariants:
       - test: battery/admin.TestOpsOversizeBodyAnswersTheOpsEnvelope
       - test: framework/crud.TestJSONDecodeErrorsArePhrasedOverHTTP
   - id: json-body-cap-is-one-constant
-    rule: Every inbound JSON request body cap is bodylimit.MaxJSONBodyBytes - crud's exported MaxJSONBodyBytes re-exports it, and the admin ops post, semantic routes and the desktop bridge take their value from it, and auth's own copy equals it (battery/auth.TestBodyRefusalsMatchBodylimit).
-    judge: Does this change declare a private inbound JSON request-body cap of any size instead of taking bodylimit.MaxJSONBodyBytes (excluding the parity-tested auth copy maxAuthBodyBytes when it matches the shared constant)?
+    rule: Every inbound JSON request body cap is core/bodylimit.MaxJSONBodyBytes - crud's exported MaxJSONBodyBytes re-exports it, and auth, admin ops post, semantic routes, and the desktop bridge take their value from it directly.
+    judge: Does this change declare a private inbound JSON request-body cap of any size instead of taking bodylimit.MaxJSONBodyBytes?
 decisions:
   - id: refusals-live-under-internal
     date: 2026-11-19
-    status: accepted
-    decision: Common MaxBytesReader refusal mapping lives in internal/bodylimit, with pinned copies for unmountable batteries and a dedicated admin ops envelope for plain form redirects and localized form RPC errors.
+    status: superseded
+    superseded_by: refusals-live-under-core
+    decision: Common MaxBytesReader refusal mapping previously lived in internal/bodylimit with pinned copies for unmountable batteries; superseded by refusals-live-under-core.
     rejected:
       - option: core/handler or core/i18n, beside the phrases
-        why: Both directories are owned by open PRs, while every layer can import an internal package.
-    upholds: [body-refusal-mapping-is-one]
+        why: Both directories were owned by open PRs at the time.
+  - id: refusals-live-under-core
+    date: 2026-12-09
+    status: accepted
+    decision: Common MaxBytesReader refusal mapping and MaxJSONBodyBytes live in core/bodylimit so every layer, including unmountable batteries (auth and webhook), calls one shared implementation directly while admin ops keeps its dedicated form redirect and localized form RPC envelope.
+    rejected:
+      - option: Keep internal/bodylimit with pinned apart twins in battery/auth and battery/webhook.
+        why: Maintaining copied refusal helpers solely because the leaf sat under internal/ created avoidable apart twins.
+    upholds: [body-refusal-mapping-is-one, json-body-cap-is-one-constant]
   - id: json-cap-narrowed-to-request-bodies
     date: 2026-11-19
     status: accepted
