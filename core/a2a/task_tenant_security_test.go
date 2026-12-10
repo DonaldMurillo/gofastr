@@ -213,9 +213,12 @@ func TestStreamEndsOnTenantSwitch(t *testing.T) {
 			return "A"
 		}
 	})
+	emit := make(chan struct{})
 	release := make(chan struct{})
 	defer close(release)
 	h.setHandler(func(ctx context.Context, tc TaskContext) error {
+		<-emit
+		_ = tc.Artifact(Artifact{Name: "tick", Parts: []Part{TextPart("same-tenant")}}, false)
 		select {
 		case <-release:
 		case <-ctx.Done():
@@ -225,6 +228,10 @@ func TestStreamEndsOnTenantSwitch(t *testing.T) {
 	r := h.openStream("alice", MethodSendStreamingMessage, streamSendParams(""))
 	if _, sr := r.nextResult(2 * time.Second); sr.Task == nil {
 		t.Fatalf("no task snapshot: %+v", sr)
+	}
+	close(emit)
+	if _, sr := r.nextResult(2 * time.Second); sr.ArtifactUpdate == nil {
+		t.Fatalf("same-tenant stream should deliver live update before switch, got %+v", sr)
 	}
 	switched.Store(true)
 	r.eof(2 * time.Second)

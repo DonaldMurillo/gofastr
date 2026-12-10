@@ -157,7 +157,9 @@ func TestCheckUsageAndWriteErrors(t *testing.T) {
 		{"check", "--staged", "--base", "HEAD"},
 		{"check", "--unknown"},
 		{"check", "--base"},
+		{"check", "--base", "--json"},
 		{"check", "--range"},
+		{"check", "--range", "--output=x"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(root, bad, strings.NewReader(""), &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage: primitives check") {
@@ -436,8 +438,12 @@ func verifyOpenEndedAndIOErrors(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "checkout", "--", "primitives/northstars/architecture.yml")
+	verifyRenamedRuleFiles(t, root, nsPath)
+}
 
-	// Renaming a rule file (--no-renames) still surfaces the old path's removals.
+func verifyRenamedRuleFiles(t *testing.T, root, nsPath string) {
+	t.Helper()
+	// Renaming a rule file (--no-renames) still surfaces the old path's removals across --staged, --base, and --range.
 	renamedNS := filepath.Join(root, "primitives/northstars/renamed.yml")
 	renamedBody := strings.Replace(mustRead(t, nsPath), "northstar: architecture", "northstar: renamed", 1)
 	if err := os.WriteFile(renamedNS, []byte(renamedBody), 0o600); err != nil {
@@ -447,9 +453,19 @@ func verifyOpenEndedAndIOErrors(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "add", "-A")
-	renamedReport := runCheckJSON(t, root, "check", "--staged", "--json")
-	if len(renamedReport.RuleEdits) != 1 || renamedReport.RuleEdits[0].Change != "removed" || renamedReport.RuleEdits[0].ID != "keep-a-clean" {
-		t.Fatalf("renamed rule file should report removal of old path's decision, got %+v", renamedReport.RuleEdits)
+	for _, args := range [][]string{
+		{"check", "--staged", "--json"},
+		{"check", "--base", "HEAD", "--json"},
+	} {
+		renamedReport := runCheckJSON(t, root, args...)
+		if len(renamedReport.RuleEdits) != 1 || renamedReport.RuleEdits[0].Change != "removed" || renamedReport.RuleEdits[0].ID != "keep-a-clean" {
+			t.Fatalf("%v on renamed rule file should report removal of old path's decision, got %+v", args, renamedReport.RuleEdits)
+		}
+	}
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "rename ns")
+	rangeRenamed := runCheckJSON(t, root, "check", "--range", "HEAD~1...HEAD", "--json")
+	if len(rangeRenamed.RuleEdits) != 1 || rangeRenamed.RuleEdits[0].Change != "removed" || rangeRenamed.RuleEdits[0].ID != "keep-a-clean" {
+		t.Fatalf("--range on renamed rule file should report removal of old path's decision, got %+v", rangeRenamed.RuleEdits)
 	}
 }
 

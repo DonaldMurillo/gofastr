@@ -37,7 +37,7 @@ decisions:
   - id: boot-dialect-probe-fails-closed
     date: 2026-12-09
     status: accepted
-    decision: Boot- and migration-critical dialect detection retries and fails closed on transient database errors; request-time callers never permanently cache a transient failure as SQLite.
+    decision: Boot- and migration-critical dialect detection (migrate, auth.store, crud.core) retries or avoids permanently caching a transient database error as SQLite, while query.IsPostgres stays a best-effort non-boot helper for callers that pick SQL text without blocking construction (query/dialect-probe-is-best-effort).
     rejected:
       - option: Fall back to SQLite on any probe error or cache a single boot-time best-effort boolean forever.
         why: One transient network blip at startup permanently pins a Postgres deployment to SQLite SQL or lets a boot safety check fail open.
@@ -53,9 +53,9 @@ decisions:
   - id: sqlite-timestamp-and-write-lock-contract
     date: 2026-12-09
     status: accepted
-    decision: Managed CRUD entity tables store and bind timestamps in canonical schema.TimestampLayout (including softdelete deleted_at), battery stores binding driver time.Time values normalize via query.dbtime, and SQLite write transactions acquire locks with BEGIN IMMEDIATE rather than ad-hoc dummy updates.
+    decision: Managed CRUD entity tables store and bind timestamps in canonical schema.TimestampLayout (including softdelete deleted_at), battery stores binding driver time.Time values normalize via query.dbtime, and SQLite write transactions acquire locks upfront — via BEGIN IMMEDIATE on pinned connections (outbox.delivery, webhook) or via a write-lock-acquiring dummy UPDATE inside caller-injectable database/sql BeginTx transactions (crud.write/sqlite-write-lock-before-move-read).
     rejected:
-      - option: Bind raw time.Time into CRUD entity columns or mix deferred BeginTx, dummy UPDATEs, and busy retries across sibling write paths.
+      - option: Bind raw time.Time into CRUD entity columns or rely on deferred BeginTx read-then-upgrades and ad-hoc busy retries across sibling write paths.
         why: Driver-formatted timestamps break lexicographic timestamp comparisons and trigger timestamp_layout 500s, while deferred write upgrades cause avoidable SQLITE_BUSY failures.
     revisit_if: SQLite adds a native timestamp storage class or Go's database/sql supports BEGIN IMMEDIATE transaction options natively.
   - id: uniform-scoping-across-reads-and-relations

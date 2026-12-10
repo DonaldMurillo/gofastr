@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
@@ -23,7 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/sseframe"
 )
 
-const maxMCPBodyBytes = 1 << 20
+const maxMCPBodyBytes = int(bodylimit.MaxJSONBodyBytes)
 
 const sseWriteTimeout = 10 * time.Second
 
@@ -34,7 +35,7 @@ func decodeMCPRequest(w http.ResponseWriter, r *http.Request, req *Request) (ok,
 		i18n.HTTPError(w, r, http.StatusUnsupportedMediaType, i18n.StatusPhrase(http.StatusUnsupportedMediaType))
 		return false, false
 	}
-	body := http.MaxBytesReader(w, r.Body, maxMCPBodyBytes)
+	body := http.MaxBytesReader(w, r.Body, int64(maxMCPBodyBytes))
 	defer body.Close()
 	raw, err := io.ReadAll(body)
 	if err != nil {

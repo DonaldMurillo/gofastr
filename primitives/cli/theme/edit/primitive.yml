@@ -152,3 +152,11 @@ decisions:
       - option: Compute contrast in Go.
         why: The repository's Go helper reads hex only and returns 0 for the oklch values real themes use.
     upholds: [contrast-check-can-fail]
+  - id: sixty-four-kib-apply-cap
+    date: 2026-12-10
+    status: accepted
+    decision: The theme editor's apply endpoint caps inbound JSON at 64 KiB, narrower than core/bodylimit.MaxJSONBodyBytes (1 MiB), because a theme override map holds only token key-value pairs.
+    rejected:
+      - option: Accept the full 1 MiB default bodylimit cap on /__theme/apply.
+        why: Theme token edits are tiny JSON maps and a tighter 64 KiB cap bounds per-apply parsing and validation work on the loopback dev tool.
+    upholds: [apply-boundary]
