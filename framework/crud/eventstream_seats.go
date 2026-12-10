@@ -10,14 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-const defaultEventStreamSeats = 16
-
-func eventStreamSeatsFor(n int) int {
-	if n == 0 {
-		return defaultEventStreamSeats
-	}
-	return n
-}
+var defaultEventStreamSeats = stream.SeatCap(0)
 
 // streamSeat is one admitted EventStream connection; done is closed when
 // an EvictOldest admission takes its seat.
@@ -71,7 +64,7 @@ func (r *streamSeatRegistry) admit(principal string, cap int, overflow stream.Se
 	if q := r.order[principal]; len(q) > 0 {
 		oldest = q[0]
 	}
-	seat, ok := stream.AdmitSeat(r.order, principal, eventStreamSeatsFor(cap), overflow,
+	seat, ok := stream.AdmitSeat(r.order, principal, cap, overflow,
 		func(p string) *streamSeat { return &streamSeat{principal: p, done: make(chan struct{}), cut: cut} })
 	r.mu.Unlock()
 	if oldest != nil {

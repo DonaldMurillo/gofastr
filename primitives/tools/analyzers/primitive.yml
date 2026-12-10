@@ -8,14 +8,14 @@ on_change:
   - A new analyzer is registered in internal/analyzers/suite and gets its own child here, with the shape it fires on and the shape it stays quiet on as invariants.
 invariants:
   - id: test-files-follow-explicit-policy
-    rule: Repo analyzers skip _test.go files by default because tests intentionally construct fixtures and error paths; the seven analyzers that also inspect _test.go (asciifold, callbackunderlock, discardmutator, emitident, fmtformat, multipartparse, reqparamlimit) do so explicitly for bug patterns that should not appear in test helpers either.
+    rule: Repo analyzers skip _test.go files by default because tests intentionally construct fixtures and error paths; the six analyzers that also inspect _test.go (asciifold, callbackunderlock, discardmutator, emitident, fmtformat, reqparamlimit) do so explicitly for bug patterns that should not appear in test helpers either.
     judge: Does this change add a new analyzer that checks _test.go files without updating tools.analyzers/test-files-follow-explicit-policy (or silently change an existing analyzer's _test.go handling)?
 decisions:
   - id: test-file-skip-policy
     date: 2026-12-09
     status: accepted
-    decision: The default skip-_test.go policy and the explicit list of seven analyzers that inspect _test.go files live once in tools.analyzers instead of leaving unlisted outliers silent.
+    decision: The default skip-_test.go policy and the explicit list of six analyzers that inspect _test.go files live once in tools.analyzers instead of leaving unlisted outliers silent.
     rejected:
-      - option: Require every analyzer to either inspect _test.go or leave the seven outliers undocumented across 71 child files.
+      - option: Require every analyzer to either inspect _test.go or leave the six outliers undocumented across 71 child files.
         why: Inspecting _test.go in every analyzer breaks legitimate security and error-path tests, while undocumented outliers make it unclear whether missing test filters were intentional.
     upholds: [test-files-follow-explicit-policy]

@@ -89,7 +89,7 @@ func seatWaitUntil(t *testing.T, cond func() bool) {
 func TestEventStreamPerUserIsBounded(t *testing.T) {
 	ch := seatCapFeedHandler(t)
 
-	const streams = defaultEventStreamSeats + 8
+	streams := defaultEventStreamSeats + 8
 	cancels := make([]context.CancelFunc, 0, streams)
 	dones := make([]chan struct{}, 0, streams)
 	results := make([]chan seatStreamResult, 0, streams)
