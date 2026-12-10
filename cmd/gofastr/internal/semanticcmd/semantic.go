@@ -136,13 +136,41 @@ func resolveWithLegacySnapshotDir(xdgDir, legacy string, readOnly bool) (string,
 	if readOnly {
 		return legacy, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(xdgDir), 0o700); err != nil {
-		return "", err
-	}
-	if err := os.Rename(legacy, xdgDir); err != nil {
+	if err := migrateLegacySnapshotDir(legacy, xdgDir); err != nil {
 		return "", err
 	}
 	return xdgDir, nil
+}
+
+func migrateLegacySnapshotDir(legacy, xdgDir string) error {
+	if err := checkLegacyIndexUnlocked(legacy); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(xdgDir), 0o700); err != nil {
+		return err
+	}
+	return os.Rename(legacy, xdgDir)
+}
+
+func checkLegacyIndexUnlocked(legacy string) error {
+	root, err := os.OpenRoot(legacy)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	lock, err := root.OpenFile(indexLockName, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("open legacy index lock: %w", err)
+	}
+	defer lock.Close()
+	held, err := filelock.TryLock(lock)
+	if err != nil {
+		return fmt.Errorf("lock legacy index: %w", err)
+	}
+	if !held {
+		return errors.New("another process has the legacy index open for writing (a running `gofastr semantic watch`?); stop it before migrating")
+	}
+	return nil
 }
 
 func openLocalIndex(readOnly bool) (semantic.Index, error) {

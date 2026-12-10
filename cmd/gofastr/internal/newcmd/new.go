@@ -77,7 +77,7 @@ func RunNew(args []string) {
 	case "entity":
 		cli.Fail("`gofastr new entity` has been removed.")
 		cli.Info("Declare entities in a gofastr.yml app spec instead. See `gofastr docs app-spec`.")
-		cli.OsExit(1)
+		cli.OsExit(2)
 	case "handler":
 		runNewHandler(rest, overwrite)
 	case "route":

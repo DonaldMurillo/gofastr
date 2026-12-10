@@ -268,7 +268,28 @@ func assertLegacySnapshotFallback(t *testing.T, home, wantDefault string) {
 	assertSnapshotDir(t, true, wantXDG, "explicit XDG_STATE_HOME read with legacy")
 	t.Setenv("XDG_STATE_HOME", "")
 
-	// Writable open migrates legacy into XDG, preserving existing files.
+	// An active legacy writer (semantic watch) blocks migration without moving the directory.
+	active, err := semantic.Open(semantic.Options{
+		Embedder: semantic.NewStubEmbedder(16),
+		Keyword:  semantic.NewMemoryKeyword(),
+		Path:     legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveSnapshotDir(false); err == nil {
+		_ = active.Close()
+		t.Fatal("writable open migrated legacy dir while an active writer held its lock")
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		_ = active.Close()
+		t.Fatalf("legacy dir disappeared while active writer held its lock: %v", err)
+	}
+	if err := active.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Writable open migrates legacy into XDG once unlocked, preserving existing files.
 	assertSnapshotDir(t, false, wantDefault, "write migrates legacy to XDG")
 	if _, err := os.Stat(filepath.Join(wantDefault, "marker")); err != nil {
 		t.Fatalf("migrated XDG dir missing legacy contents: %v", err)
