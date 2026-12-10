@@ -17,17 +17,21 @@ func Recovered(v any) string {
 	return Truncate(StripUnsafe(safeSprint(v)), maxRecoveredLen)
 }
 
-func safeSprint(v any) string {
+func safeSprint(v any) (out string) {
 	if v == nil {
 		return "<nil>"
 	}
-	switch v.(type) {
-	case string, error, fmt.Stringer, []byte:
-		return fmt.Sprint(v)
+	if s, ok := v.(string); ok {
+		return s
 	}
 	if !isSafeToFormat(reflect.ValueOf(v), 0, nil) {
 		return fmt.Sprintf("<%T>", v)
 	}
+	defer func() {
+		if recover() != nil {
+			out = fmt.Sprintf("<%T>", v)
+		}
+	}()
 	return fmt.Sprint(v)
 }
 
