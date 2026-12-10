@@ -5,12 +5,12 @@ import (
 	"strings"
 )
 
-// RuleEdit reports an edit, removal, or superseding of an existing invariant
-// or accepted decision in a primitives YAML file.
+// RuleEdit reports an edit, removal, or superseding of an existing code entry,
+// invariant, or accepted decision in a primitives YAML file.
 type RuleEdit struct {
 	File   string `json:"file"`
 	Owner  string `json:"owner"`
-	Kind   string `json:"kind"` // "invariant" or "decision"
+	Kind   string `json:"kind"` // "code", "invariant", or "decision"
 	ID     string `json:"id"`
 	Change string `json:"change"` // "edited", "removed", or "superseded"
 }

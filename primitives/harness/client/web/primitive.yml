@@ -17,7 +17,7 @@ invariants:
       - test: framework/experimental/harness/client/web.TestInputRejectsCrossOrigin
       - test: framework/experimental/harness/client/web.TestInputRefusesANullOrigin
   - id: input-decoded-strictly
-    rule: POST /input reads at most maxWebSendBody bytes and decodes with handler.DecodeStrict, so a duplicate, case-folded or oversized body gets 400 and never reaches the session.
+    rule: POST /input reads at most maxWebSendBody (bodylimit.MaxJSONBodyBytes) bytes and decodes with handler.DecodeStrict, so a duplicate or case-folded body gets 400, an oversized body gets 413, and none reaches the session.
     enforced_by:
       - test: framework/experimental/harness/client/web.TestWebInputRejectsDuplicateKeys
       - test: framework/experimental/harness/client/web.TestWebInputRejectsCaseFoldedKeys
