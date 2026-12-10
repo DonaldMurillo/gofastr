@@ -1067,7 +1067,6 @@
 16 cmd/mutate/interrupt_test.go TestInterruptMidRunRestoresTheSourceAndExits130
 16 cmd/mutate/interrupt_test.go TestInterruptStopsBeforeItRestores
 18 cmd/mutate/run_test.go TestRunRefusesBeforeAnyMutant
-42 cmd/primitives/harness.go stopCheck
 17 cmd/primitives/main.go gen
 34 cmd/primitives/main.go printPrimitive
 26 cmd/primitives/main_test.go TestAppliedRulesReachForAndStop

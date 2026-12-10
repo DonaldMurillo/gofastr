@@ -399,3 +399,48 @@ func TestNonExecutableCodexIsNotFound(t *testing.T) {
 		})
 	}
 }
+
+func TestPromptIncludesPrimitivesCheckPacket(t *testing.T) {
+	script, codex, repo := setup(t, [3]string{approve, approve, approve})
+	// Capture each run's stdin prompt into its own file so concurrent runs never race.
+	promptDir := filepath.Dir(codex)
+	captureCodex := "#!/bin/sh\nout=\"\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = \"-o\" ] && out=$2; shift; done\nn=$(basename \"$out\" .txt | sed 's/^run//')\ncat >\"" + promptDir + "/prompt-$n.txt\"\ncat \"$(dirname \"$0\")/answer$n.json\" > \"$out\"\n"
+	if err := os.WriteFile(codex, []byte(captureCodex), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Give the fixture repo a minimal primitives/ + cmd/primitives/main.go stub,
+	// and verify a literal {primitives} token in the diff is not substituted twice.
+	for name, body := range map[string]string{
+		"go.mod":                     "module example.test/m\n\ngo 1.24\n",
+		"primitives/x/primitive.yml": "primitive: x\n",
+		"cmd/primitives/main.go":     "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"TWINS: fixture-twin-check\") }\n",
+		"x.go":                       "package x\n\nvar Literal = \"{primitives}\"\n",
+	} {
+		p := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("git", "add", "x.go")
+	cmd.Dir = repo
+	cmd.Env = gitless(os.Environ())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add x.go: %v\n%s", err, out)
+	}
+	if got, out := run(t, script, codex, repo); got != 0 {
+		t.Fatalf("exit %d, want 0\n%s", got, out)
+	}
+	prompt, err := os.ReadFile(filepath.Join(promptDir, "prompt-1.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(prompt), "TWINS: fixture-twin-check") != 1 {
+		t.Fatalf("expected primitives check output exactly once in prompt:\n%s", prompt)
+	}
+	if !strings.Contains(string(prompt), `var Literal = "{primitives}"`) {
+		t.Fatalf("literal {primitives} inside diff was corrupted:\n%s", prompt)
+	}
+}

@@ -7,10 +7,14 @@
 //	primitives show <id>        one north star or primitive's details and its children
 //	primitives lint             check every reference in the registry against the tree
 //	primitives gen [--check]    write the generated files, or fail when they are stale
-//	primitives hook             a Claude Code PostToolUse hook: tells the agent, once per
-//	                            session, what else does the job of a file it changed
-//	primitives stop             a Claude Code Stop hook: sends the agent back while the
-//	                            packages it changed fail vet or their tests
+//	primitives check [--staged | --base <ref> | --range <a...b>] [--json]
+//	                            harness-agnostic check: lint, gen --check, and the review
+//	                            packet (twins, docs, on_change, judged rules, north stars)
+//	primitives hook             PostToolUse (Claude Code, Codex, omp) or PreInvocation
+//	                            (Antigravity) hook: tells the agent, once per session, what
+//	                            else does the job of a file it changed
+//	primitives stop             Stop hook (Claude Code, Codex, Antigravity, omp): sends the
+//	                            agent back while changed packages fail vet/tests or rules
 //	primitives judge [--base <ref>] [--json]
 //	                            list the judged questions that apply to the changed files
 //	primitives prove [--base <ref>] [--plan]
@@ -102,6 +106,8 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 		return lint(c, findings, stdout, stderr)
 	case "gen":
 		return gen(c, args, stdout, stderr)
+	case "check":
+		return checkCmd(c, args, stdout, stderr)
 	case "hook":
 		return hook(c, stdin, stdout)
 	case "stop":
@@ -111,7 +117,7 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 	case "prove":
 		return prove(c, args, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, for, show, lint, gen, hook, stop, judge, prove)\n", cmd)
+	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, for, show, lint, gen, check, hook, stop, judge, prove)\n", cmd)
 	return 2
 }
 
