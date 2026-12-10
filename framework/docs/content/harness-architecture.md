@@ -122,7 +122,9 @@ engine itself knows about *clients*, never about transports.
     cannot self-approve a permission for a turn it originated:
     `AnswerPermission` from the same `Client.Principal()` that
     originated the turn is rejected, from any of its connections. By default, at least one `human` ack is
-    required; `--auto-approve` bypasses, honestly named. A REST
+    required; a future `--auto-approve` flag will bypass it once
+    multiplexer auto-approve is wired (until then `gofastr harness`
+    refuses the flag with exit 2). A REST
     request has no connection to attach, so it dispatches as its
     token: the token's `identity_class`, and one `Client.ID()` for
     every request made with that token.
@@ -2470,7 +2472,7 @@ forever:
 | In-memory caches (AGENTS.md, skill bodies, model catalogs, MCP schemas, activated-skill tier-2 bodies) | LRU bounded at **32 MB total** across the harness; evict on overflow; per-cache size + eviction counters readable at `harness/v1://runtime`. Each cache declares its weight via a single shared budget so no individual cache can dominate. |
 | Provider HTTP connection pools | `IdleConnTimeout` set to 90 s explicitly; no unbounded `keep-alive`. |
 
-A long-running `--no-listen` daemon may run for weeks without
+A long-running in-process daemon may run for weeks without
 unbounded growth.
 
 ### Credential-helper supervision

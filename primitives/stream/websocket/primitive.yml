@@ -166,3 +166,11 @@ decisions:
     rejected:
       - option: Allocate the declared length up front.
         why: Twelve header bytes would pin ReadLimit of heap per socket.
+  - id: frame-codec-in-internal-wsframe
+    date: 2026-11-30
+    status: accepted
+    decision: The RFC 6455 header and payload codec and the accept key live in internal/wsframe, which core/stream and the harness control socket share without exposing frame-level primitives on core/stream.
+    rejected:
+      - option: Export a frame-level codec from WebSocketConn.
+        why: It would add public API to core/stream for two callers inside the module.
+    upholds: [one-frame-codec]

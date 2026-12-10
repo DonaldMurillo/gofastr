@@ -263,7 +263,7 @@ invariants:
       - test: framework/crud.TestPooledAndBufferedScannersAgree
 decisions:
   - id: copy-on-write-field-snapshot
-    date: 2026-11-14
+    date: 2026-11-15
     status: accepted
     decision: Derived field maps live in an immutable snapshot swapped under a lock, and the request path never re-reads the live declarations.
     rejected:
@@ -362,7 +362,7 @@ decisions:
       - option: Strip EXIF, XMP and text segments from every upload by default.
         why: The maintainer chose to store originals verbatim; the comment that recorded this gave no further reason.
   - id: weak-keyed-dialect-cache
-    date: 2026-11-14
+    date: 2026-11-15
     status: accepted
     decision: The isPostgres answer is cached per *sql.DB under a weak pointer.
     rejected:

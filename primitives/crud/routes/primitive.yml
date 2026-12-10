@@ -145,7 +145,7 @@ decisions:
         why: Exposure cannot say that App.View mounts an entity read-only or that an entity has no DB, so the docs advertised routes that answer 404 or 405.
     upholds: [llmmd-describes-the-mount]
   - id: flat-mcp-tool-names
-    date: 2026-11-14
+    date: 2026-11-15
     status: accepted
     decision: An entity with no MCP namespace keeps the flat "<entity>_<action>" tool names; a namespace gives "<ns>.<entity>.<action>".
     rejected:

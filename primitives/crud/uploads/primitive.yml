@@ -108,7 +108,7 @@ decisions:
       - option: Import framework/image from crud or file.
         why: Every binary would link every image codec, whether or not the app touches images.
   - id: body-too-large-by-text
-    date: 2026-11-14
+    date: 2026-11-15
     status: accepted
     decision: A body over its cap is recognised as *http.MaxBytesError and, failing that, by the error text "request body too large".
     rejected:

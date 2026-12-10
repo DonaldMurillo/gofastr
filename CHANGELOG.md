@@ -27,6 +27,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **Reject ineffective `//gofastr:allow-file(<analyzer>)` directives and unwired `gofastr harness` flags.**
+  `gofastr verify` now flags `//gofastr:allow-file(<analyzer>)` with `GOFASTR0004` (vettool analyzers only honor line-level `//gofastr:allow(<analyzer>)`), and `gofastr harness` now refuses the unwired `--auto-approve` and `--no-listen` flags with exit 2 instead of silently ignoring them.
 - **Promoted `bodylimit`, `bom`, `mountpath`, and `settle` from `internal/` to `core/`.**
   Unmountable batteries (`auth`, `queue`, `relay`, `webhook`) and unmountable
   `core/` readers (`dotenv`, `markdown`, `yaml`) now call `core/bodylimit`,
