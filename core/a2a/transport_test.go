@@ -39,6 +39,14 @@ func TestBodyOverLimit413(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want 413", resp.StatusCode)
 	}
+	var e env
+	dec := json.NewDecoder(resp.Body)
+	if err := dec.Decode(&e); err != nil || e.Error == nil || e.Error.Code != CodeInvalidRequest {
+		t.Fatalf("413 body decode err=%v env=%+v", err, e)
+	}
+	if dec.More() {
+		t.Fatal("413 response wrote a second envelope after rejecting oversize body")
+	}
 }
 
 // TestBatchArray32600 pins the no-batches rule.
@@ -84,6 +92,32 @@ func TestWrongContentType415(t *testing.T) {
 		_ = resp.Body.Close()
 		if resp.StatusCode != tc.want {
 			t.Errorf("content type %q: status = %d, want %d", tc.ct, resp.StatusCode, tc.want)
+		}
+	}
+}
+
+// TestAuthRunsBeforeBodyAndMediaChecks pins that unauthenticated callers
+// always receive 401 before Content-Type (415) or body-size (413) checks run.
+func TestAuthRunsBeforeBodyAndMediaChecks(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, tc := range []struct {
+		name string
+		ct   string
+		body string
+	}{
+		{"wrong-content-type", "text/plain", "hello"},
+		{"oversize-body", "application/json", strings.Repeat("x", 2<<20)},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, h.ts.URL, strings.NewReader(tc.body))
+		req.Header.Set("X-Owner", "refuse")
+		req.Header.Set("Content-Type", tc.ct)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s: status = %d, want 401", tc.name, resp.StatusCode)
 		}
 	}
 }

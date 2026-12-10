@@ -10,6 +10,7 @@ func TestDiffRules(t *testing.T) {
 summary: Example primitive.
 code:
   - sample/
+  - sample/extra.go
 invariants:
   - id: keep-rule
     rule: Original invariant rule.
@@ -73,6 +74,24 @@ decisions:
         why: Worse
       - option: Second
         why: Also worse
+    revisit_if: Condition holds.
+    upholds: [keep-rule]
+  - id: drop-upholds-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep upholds.
+    rejected:
+      - option: Other
+        why: Worse
+    upholds: [keep-rule]
+  - id: drop-revisit-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep revisit.
+    rejected:
+      - option: Other
+        why: Worse
+    revisit_if: Still needed.
   - id: already-old
     date: 2026-11-01
     status: superseded
@@ -106,6 +125,7 @@ decisions:
 summary: Example primitive.
 code:
   - sample/
+  - sample/extra.go
 invariants:
   - id: keep-rule
     rule: Original invariant rule.
@@ -177,6 +197,24 @@ decisions:
         why: Also worse
       - option: Third
         why: Newly documented
+    revisit_if: Condition holds.
+    upholds: [keep-rule, reword-rule]
+  - id: drop-upholds-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep upholds.
+    rejected:
+      - option: Other
+        why: Worse
+    upholds: [keep-rule]
+  - id: drop-revisit-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep revisit.
+    rejected:
+      - option: Other
+        why: Worse
+    revisit_if: Still needed.
   - id: already-old
     date: 2026-11-01
     status: superseded
@@ -239,9 +277,26 @@ decisions:
     rejected:
       - option: First
         why: Worse
+    revisit_if: Condition holds.
+    upholds: [keep-rule]
+  - id: drop-upholds-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep upholds.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: drop-revisit-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep revisit.
+    rejected:
+      - option: Other
+        why: Worse
 `)
 	got := DiffRules("primitives/sample/primitive.yml", basePrim, edited)
 	want := []RuleEdit{
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "code", ID: "sample/extra.go", Change: "removed"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "keep-rule", Change: "edited"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "applies-rule", Change: "edited"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "reword-rule", Change: "edited"},
@@ -252,6 +307,8 @@ decisions:
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "remove-dec", Change: "removed"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "status-dec", Change: "edited"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "drop-rej-dec", Change: "edited"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "drop-upholds-dec", Change: "edited"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "drop-revisit-dec", Change: "edited"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("DiffRules primitive:\ngot  %+v\nwant %+v", got, want)

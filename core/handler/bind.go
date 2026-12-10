@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
@@ -87,7 +88,7 @@ func IsJSONContentType(ct string) bool {
 	return strings.HasSuffix(mt, "+json")
 }
 
-const maxBodyBytes = 1 << 20 // 1 MB
+const maxBodyBytes = int(bodylimit.MaxJSONBodyBytes)
 
 func bindBody(r *http.Request, dst any) error {
 	if r.Body == nil {
@@ -95,7 +96,7 @@ func bindBody(r *http.Request, dst any) error {
 	}
 	defer r.Body.Close()
 
-	limited := http.MaxBytesReader(nil, r.Body, maxBodyBytes)
+	limited := http.MaxBytesReader(nil, r.Body, int64(maxBodyBytes))
 	body, err := io.ReadAll(limited)
 	if err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {

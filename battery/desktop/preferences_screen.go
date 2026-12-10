@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -181,61 +181,77 @@ func (b *Battery) handlePreferencesForm() http.HandlerFunc {
 			writePreferencesEnvelope(w, r, http.StatusServiceUnavailable, reasonPrefsNeedHost, nil)
 			return
 		}
-		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-			writePreferencesEnvelope(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType, nil)
+		form, ok := readPreferencesForm(w, r)
+		if !ok {
 			return
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCallBody))
-		if err != nil {
-			writePreferencesEnvelope(w, r, http.StatusBadRequest, i18n.ReasonBodyUnreadable, nil)
-			return
-		}
-		var form map[string]json.RawMessage
-		if len(body) > 0 {
-			if err := handler.UnmarshalStrict(body, &form); err != nil || form == nil {
-				writePreferencesEnvelope(w, r, http.StatusBadRequest, reasonPrefsNotObject, nil)
-				return
-			}
-		}
-
-		p := b.prefs
-		values := make(map[string]json.RawMessage, len(form))
-		fieldErrs := make(map[string]*preferenceError)
-		for _, name := range slices.Sorted(maps.Keys(form)) {
-			if name == csrfFormSkip {
-				continue
-			}
-			d, ok := p.index[name]
-			if !ok {
-				fieldErrs[name] = &preferenceError{key: name, reason: reasonPrefUndeclared}
-				continue
-			}
-			if p.decls[d].Kind == PreferenceInt && string(form[name]) == `""` {
-				continue // blank number input: keep what is stored
-			}
-			values[name] = form[name]
-		}
+		values, fieldErrs := collectPreferenceValues(b.prefs, form)
 		if len(fieldErrs) > 0 {
 			writePreferencesEnvelope(w, r, http.StatusBadRequest, reasonPrefsInvalid, fieldErrs)
 			return
 		}
-		if _, err := p.setValues(values, true); err != nil {
-			var pe *preferenceError
-			if errors.As(err, &pe) {
-				writePreferencesEnvelope(w, r, http.StatusBadRequest, reasonPrefsInvalid,
-					map[string]*preferenceError{pe.key: pe})
-				return
-			}
-			var de *Error
-			if errors.As(err, &de) && de.Code == CodeUnsupported {
-				writePreferencesEnvelope(w, r, http.StatusServiceUnavailable, reasonPrefsNeedHost, nil)
-				return
-			}
-			writePreferencesEnvelope(w, r, http.StatusInternalServerError, reasonPrefsSaveFailed, nil)
+		if _, err := b.prefs.setValues(values, true); err != nil {
+			writePreferencesSaveError(w, r, err)
 			return
 		}
 		writePreferencesEnvelope(w, r, http.StatusOK, i18n.Phrase{}, nil)
 	}
+}
+
+func readPreferencesForm(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, bool) {
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		writePreferencesEnvelope(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType, nil)
+		return nil, false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCallBody))
+	if err != nil {
+		status, reason := bodylimit.ReadRefusal(err)
+		writePreferencesEnvelope(w, r, status, reason, nil)
+		return nil, false
+	}
+	var form map[string]json.RawMessage
+	if len(body) > 0 {
+		if err := handler.UnmarshalStrict(body, &form); err != nil || form == nil {
+			writePreferencesEnvelope(w, r, http.StatusBadRequest, reasonPrefsNotObject, nil)
+			return nil, false
+		}
+	}
+	return form, true
+}
+
+func collectPreferenceValues(p *Preferences, form map[string]json.RawMessage) (map[string]json.RawMessage, map[string]*preferenceError) {
+	values := make(map[string]json.RawMessage, len(form))
+	fieldErrs := make(map[string]*preferenceError)
+	for _, name := range slices.Sorted(maps.Keys(form)) {
+		if name == csrfFormSkip {
+			continue
+		}
+		d, ok := p.index[name]
+		if !ok {
+			fieldErrs[name] = &preferenceError{key: name, reason: reasonPrefUndeclared}
+			continue
+		}
+		if p.decls[d].Kind == PreferenceInt && string(form[name]) == `""` {
+			continue // blank number input: keep what is stored
+		}
+		values[name] = form[name]
+	}
+	return values, fieldErrs
+}
+
+func writePreferencesSaveError(w http.ResponseWriter, r *http.Request, err error) {
+	var pe *preferenceError
+	if errors.As(err, &pe) {
+		writePreferencesEnvelope(w, r, http.StatusBadRequest, reasonPrefsInvalid,
+			map[string]*preferenceError{pe.key: pe})
+		return
+	}
+	var de *Error
+	if errors.As(err, &de) && de.Code == CodeUnsupported {
+		writePreferencesEnvelope(w, r, http.StatusServiceUnavailable, reasonPrefsNeedHost, nil)
+		return
+	}
+	writePreferencesEnvelope(w, r, http.StatusInternalServerError, reasonPrefsSaveFailed, nil)
 }
 
 const csrfFormSkip = "_csrf"

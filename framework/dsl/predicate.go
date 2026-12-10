@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
@@ -72,35 +73,43 @@ func ParseSort(text string, fields []schema.Field) ([]filter.ParsedSort, error) 
 
 	sorts := make([]filter.ParsedSort, 0, len(parts))
 	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			return nil, i18n.NewError(reasonSortEmptyKey)
-		}
-		toks := strings.Fields(part)
-		if len(toks) > 2 {
-			return nil, i18n.NewError(reasonSortBadTerm, map[string]any{"term": strconv.Quote(textsafe.SanitizeControlBytes(part))})
-		}
-		name := toks[0]
-		if !dslIdentRe.MatchString(name) {
-			return nil, i18n.NewError(reasonSortBadFieldName, map[string]any{"name": strconv.Quote(textsafe.SanitizeControlBytes(name))})
-		}
-		desc := false
-		if len(toks) == 2 {
-			switch asciicase.Lower(toks[1]) {
-			case "asc":
-			case "desc":
-				desc = true
-			default:
-				return nil, i18n.NewError(reasonSortBadDirection, map[string]any{"dir": strconv.Quote(textsafe.SanitizeControlBytes(toks[1]))})
-			}
-		}
-		col, err := idx.Column(name, reasonInvalidSortField, reasonNotSortable)
+		s, err := parseSortPart(part, idx)
 		if err != nil {
 			return nil, err
 		}
-		sorts = append(sorts, filter.ParsedSort{Field: col, Desc: desc})
+		sorts = append(sorts, s)
 	}
 	return sorts, nil
+}
+
+func parseSortPart(part string, idx filter.SortIndex) (filter.ParsedSort, error) {
+	part = strings.TrimSpace(part)
+	if part == "" {
+		return filter.ParsedSort{}, i18n.NewError(reasonSortEmptyKey)
+	}
+	toks := strings.Fields(part)
+	if len(toks) > 2 {
+		return filter.ParsedSort{}, i18n.NewError(reasonSortBadTerm, map[string]any{"term": strconv.Quote(textsafe.SanitizeControlBytes(part))})
+	}
+	name := toks[0]
+	if !query.IsSafeSingleIdent(name) {
+		return filter.ParsedSort{}, i18n.NewError(reasonSortBadFieldName, map[string]any{"name": strconv.Quote(textsafe.SanitizeControlBytes(name))})
+	}
+	desc := false
+	if len(toks) == 2 {
+		switch asciicase.Lower(toks[1]) {
+		case "asc":
+		case "desc":
+			desc = true
+		default:
+			return filter.ParsedSort{}, i18n.NewError(reasonSortBadDirection, map[string]any{"dir": strconv.Quote(textsafe.SanitizeControlBytes(toks[1]))})
+		}
+	}
+	col, err := idx.Column(name, reasonInvalidSortField, reasonNotSortable)
+	if err != nil {
+		return filter.ParsedSort{}, err
+	}
+	return filter.ParsedSort{Field: col, Desc: desc}, nil
 }
 
 type predParser struct {

@@ -57,6 +57,19 @@ func TestSafeIdent_Invalid(t *testing.T) {
 	}
 }
 
+func TestIsSafeSingleIdent(t *testing.T) {
+	for _, valid := range []string{"users", "auth_users", "_private", "a", "A1"} {
+		if !IsSafeSingleIdent(valid) {
+			t.Errorf("IsSafeSingleIdent(%q) = false, want true", valid)
+		}
+	}
+	for _, bad := range []string{"", "schema.table", "1bad", "a-b", "a b", "users;drop"} {
+		if IsSafeSingleIdent(bad) {
+			t.Errorf("IsSafeSingleIdent(%q) = true, want false", bad)
+		}
+	}
+}
+
 func TestQuoteIdent(t *testing.T) {
 	tests := []struct {
 		input, want string

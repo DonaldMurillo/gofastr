@@ -90,11 +90,11 @@ func parseCheckArgs(args []string) (checkOptions, bool) {
 			modes++
 		case args[i] == "--json":
 			opts.asJSON = true
-		case args[i] == "--base" && i+1 < len(args):
+		case args[i] == "--base" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
 			i++
 			opts.base = args[i]
 			modes++
-		case args[i] == "--range" && i+1 < len(args):
+		case args[i] == "--range" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
 			i++
 			opts.diffSpec = args[i]
 			modes++

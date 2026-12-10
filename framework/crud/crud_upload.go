@@ -51,17 +51,17 @@ func isMultipart(r *http.Request) bool {
 
 var errCrossSiteForm = errors.New("cross-site form write")
 
-// enforceJSONContentType admits application/json, and multipart/form-data
-// that passes the cross-site guard.
+// enforceJSONContentType admits application/json (and +json media types), and
+// multipart/form-data that passes the cross-site guard.
 func enforceJSONContentType(r *http.Request) error {
+	if handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		return nil
+	}
 	mediaType, err := writeMediaType(r)
 	if err != nil {
 		return err
 	}
-	switch mediaType {
-	case "application/json":
-		return nil
-	case "multipart/form-data":
+	if mediaType == "multipart/form-data" {
 		if handler.IsCrossSiteRequest(r) {
 			return errCrossSiteForm
 		}
@@ -70,10 +70,9 @@ func enforceJSONContentType(r *http.Request) error {
 	return errUnsupportedMediaType
 }
 
-// enforceJSONOnly admits application/json only, for _batch and transitions.
+// enforceJSONOnly admits application/json and +json media types only, for _batch and transitions.
 func enforceJSONOnly(r *http.Request) error {
-	mediaType, err := writeMediaType(r)
-	if err != nil || mediaType != "application/json" {
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		return errUnsupportedMediaType
 	}
 	return nil

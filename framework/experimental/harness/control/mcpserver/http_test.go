@@ -284,8 +284,8 @@ func TestHTTPPOSTSessionIDStripsNewlines(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
-	if rec.Header().Get("Mcp-Session-Id") != "sessowned" {
-		t.Fatalf("SECURITY: [mcp-http] POST /mcp reflected newline-bearing session id %q. Attack: response-header/session fixation injection.", rec.Header().Get("Mcp-Session-Id"))
+	if rec.Header().Get("Mcp-Session-Id") != "sess" {
+		t.Fatalf("SECURITY: [mcp-http] POST /mcp reflected newline-bearing session id %q (want cut at newline).", rec.Header().Get("Mcp-Session-Id"))
 	}
 }
 
@@ -307,7 +307,7 @@ func TestHTTPGETSessionIDStripsNewlines(t *testing.T) {
 	cancel()
 	<-done
 
-	if rec.Header().Get("Mcp-Session-Id") != "sessowned" {
-		t.Fatalf("SECURITY: [mcp-http] GET /mcp reflected newline-bearing session id %q. Attack: SSE response-header/session fixation injection.", rec.Header().Get("Mcp-Session-Id"))
+	if rec.Header().Get("Mcp-Session-Id") != "sess" {
+		t.Fatalf("SECURITY: [mcp-http] GET /mcp reflected newline-bearing session id %q (want cut at newline).", rec.Header().Get("Mcp-Session-Id"))
 	}
 }

@@ -15,7 +15,7 @@ invariants:
       - test: battery/desktop.TestCallRefusedBeforeRun
       - test: battery/desktop.TestCapsNotEnumerableBeforeRun
   - id: chokepoint-order
-    rule: handleCall checks in order the frozen registry (404), the application/json content type (415), the strict cross-site predicate that also refuses an opaque Origin null (403), the 1 MiB body cap (400), the capability and method lookup (404), the body shape and NUL scan (400), then the permission gate, then the handler.
+    rule: handleCall checks in order the frozen registry (404), JSON content type via handler.IsJSONContentType (415), the strict cross-site predicate that also refuses an opaque Origin null (403), the 1 MiB body cap (413), the capability and method lookup (404), the body shape and NUL scan (400), then the permission gate, then the handler.
     enforced_by:
       - test: battery/desktop.TestChokepointMethodAndContentTypeChecks
       - test: battery/desktop.TestChokepointCrossSiteByOrigin

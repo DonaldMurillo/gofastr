@@ -25,14 +25,19 @@ func TestParseDSL_AfterStripsControlBytes(t *testing.T) {
 }
 
 func TestParseDSL_RejectsExcessiveLimit(t *testing.T) {
-	if _, err := ParseDSL("Post.limit(9999999)"); err == nil {
-		t.Fatal("SECURITY: [dsl] excessive limit accepted. Attack: unbounded query size via DSL limit().")
+	for _, expr := range []string{"Post.limit(9999999)", "Post.limit(0)", "Post.limit(abc)"} {
+		if _, err := ParseDSL(expr); err == nil {
+			t.Fatalf("SECURITY: [dsl] invalid limit %q accepted.", expr)
+		}
 	}
 }
 
 func TestParseDSL_RejectsUnsafeIncludeName(t *testing.T) {
 	if _, err := ParseDSL("Post.include('; DROP TABLE posts; --')"); err == nil {
 		t.Fatal("SECURITY: [dsl] unsafe include name accepted. Attack: metachar-bearing relation names survive parser.")
+	}
+	if _, err := ParseDSL("Post.order(bad-col)"); err == nil {
+		t.Fatal("SECURITY: [dsl] unsafe order field accepted.")
 	}
 }
 

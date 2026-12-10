@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,10 +18,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-var safeIdentifierRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
 func isSafeIdentifier(s string) bool {
-	return safeIdentifierRE.MatchString(s)
+	return query.IsSafeSingleIdent(s)
 }
 
 // isSafeTable reports whether s is an identifier or a schema-qualified one.
