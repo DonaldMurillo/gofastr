@@ -56,18 +56,42 @@ func TestModuleToolNamespace_roundTrips(t *testing.T) {
 	}
 }
 
-// ---- UnregisterTools (tracking-only no-op in v1) ----
+// ---- UnregisterTools ----
 
-func TestUnregisterTools_isNoOp(t *testing.T) {
-	reg := NewModuleToolRegistry(mcp.NewServer(), nil)
-	if err := reg.UnregisterTools("demo"); err != nil {
-		t.Errorf("UnregisterTools returned %v; it is a v1 tracking-only no-op", err)
+func TestUnregisterTools_removesFromServerAndOwner(t *testing.T) {
+	srv := mcp.NewServer()
+	reg := NewModuleToolRegistry(srv, nil)
+	if err := reg.UnregisterTools("unknown"); err != nil {
+		t.Fatalf("UnregisterTools(unknown) returned %v, want nil", err)
 	}
-	// owner map is intentionally preserved (gate keeps refusing).
-	reg.owner["module.demo.x"] = "demo"
-	_ = reg.UnregisterTools("demo")
-	if _, ok := reg.owner["module.demo.x"]; !ok {
-		t.Error("UnregisterTools cleared owner[] — it must stay populated in v1")
+	demoTool := []moduleproto.Tool{{ID: "ping", Description: "ping"}}
+	otherTool := []moduleproto.Tool{{ID: "pong", Description: "pong"}}
+	if err := reg.RegisterTools("demo", demoTool); err != nil {
+		t.Fatalf("RegisterTools(demo): %v", err)
+	}
+	if err := reg.RegisterTools("other", otherTool); err != nil {
+		t.Fatalf("RegisterTools(other): %v", err)
+	}
+	if err := reg.UnregisterTools("demo"); err != nil {
+		t.Fatalf("UnregisterTools(demo): %v", err)
+	}
+	if _, ok := reg.ModuleFor("module.demo.ping"); ok {
+		t.Error("ModuleFor(module.demo.ping) still reported an owner after UnregisterTools")
+	}
+	if srv.HasTool("module.demo.ping") {
+		t.Error("mcp.Server still holds module.demo.ping after UnregisterTools")
+	}
+	if mod, ok := reg.ModuleFor("module.other.pong"); !ok || mod != "other" {
+		t.Errorf("ModuleFor(module.other.pong) = (%q, %v), want (other, true)", mod, ok)
+	}
+	if !srv.HasTool("module.other.pong") {
+		t.Error("UnregisterTools(demo) removed another module's tool")
+	}
+	if err := reg.RegisterTools("demo", demoTool); err != nil {
+		t.Fatalf("re-registering demo after UnregisterTools failed: %v", err)
+	}
+	if !srv.HasTool("module.demo.ping") {
+		t.Error("re-registered module.demo.ping not found on mcp.Server")
 	}
 }
 

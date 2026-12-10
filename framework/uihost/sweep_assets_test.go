@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	stdimage "image"
-	"image/color"
-	"image/png"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -267,33 +264,8 @@ func TestSweepAssetsAssetURLLeavesUncleanPath(t *testing.T) {
 	}
 }
 
-func TestSweepAssetsAppIconCropsNotStretches(t *testing.T) {
-	src := stdimage.NewNRGBA(stdimage.Rect(0, 0, 300, 100))
-	for y := range 100 {
-		for x := range 300 {
-			c := color.NRGBA{B: 255, A: 255}
-			if x >= 100 && x < 200 {
-				c = color.NRGBA{R: 255, A: 255}
-			}
-			src.Set(x, y, c)
-		}
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, src); err != nil {
-		t.Fatal(err)
-	}
-	ds := newAppIconHost(t, WithAppIcon(buf.Bytes()))
-	icon, err := png.Decode(bytes.NewReader(ds.AppIconAssets()["/__gofastr/icons/icon-32.png"]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r, _, b, _ := icon.At(1, 16).RGBA(); r < b {
-		t.Fatal("the icon's left edge is not the source's red centre: the source was stretched, not centre-cropped")
-	}
-}
-
 func TestSweepAssetsAppIconAssetsCarryFavicon(t *testing.T) {
-	ds := newAppIconHost(t, WithAppIcon(testIconPNG(t, 64, 64)))
+	ds := newAppIconHost(t, WithAppIcons(testAppIcons(t)))
 	assets := ds.AppIconAssets()
 	if fav := assets["/favicon.ico"]; len(fav) == 0 || !bytes.Equal(fav, assets["/__gofastr/icons/icon-32.png"]) {
 		t.Fatal("AppIconAssets lacks a /favicon.ico equal to the 32 px icon")

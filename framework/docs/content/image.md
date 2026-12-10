@@ -15,7 +15,7 @@ if err != nil {
 thumb, err := img.Resize(400, 400).JPEG(image.JPEGOptions{Quality: 85}).Bytes()
 ```
 
-Generate a branded gradient placeholder (useful with `uihost.WithAppIcon` before you have a logo):
+Generate a branded gradient placeholder (useful with `image.AppIcons` + `uihost.WithAppIcons` before you have a logo):
 
 ```go
 placeholder, err := image.NewGradient(512, 512, "#4338CA", "#0E7C86")
@@ -41,7 +41,7 @@ Decoding untrusted user uploads is a classic memory-exhaustion vector (a tiny co
 ## Using with uploads and icons
 
 - Pair `framework/image` with `schema.Image` hooks or a background `battery/queue` job to generate thumbnails and responsive variants after upload (see [Uploads](uploads.md)).
-- `uihost.WithAppIcon(logoBytes)` uses `framework/image` internally to derive 32/180/192/512px PNGs and `/favicon.ico` from one source image (see [SEO](seo.md)).
+- `image.AppIcons(logoBytes)` (or `image.DeriveAppIcons(logoBytes)`) derives 32/180/192/512px PNGs from one source image to pass to `uihost.WithAppIcons`, keeping `framework/image` opt-in for apps that want icon derivation (see [SEO](seo.md)).
 
 ## Common mistakes
 

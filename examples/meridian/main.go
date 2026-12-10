@@ -149,7 +149,7 @@ func buildApp() (*framework.App, string, error) {
 	// admin, and framework internals out of the index.
 	siteHost = uihost.New(site,
 		uihost.WithStaticDir("static"),
-		uihost.WithAppIcon(appIconPNG()),
+		uihost.WithAppIcons(appIcons()),
 		uihost.WithFontPreload("", meridianFonts...),
 		uihost.WithCustomCSS(fontFaceCSS+appBaseCSS()+uihost.ReadCustomCSSFile("static/app.css")),
 		uihost.WithDescription("Meridian is the revenue console for modern SaaS: customers, subscriptions, invoices, and live MRR in one calm place."),

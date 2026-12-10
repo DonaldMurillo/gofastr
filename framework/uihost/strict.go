@@ -59,7 +59,7 @@ type StrictConfig struct {
 	ScreenDescriptions StrictLevel
 	// SiteDescription: [WithDescription] or a description tag in [WithHeadHTML].
 	SiteDescription StrictLevel
-	// SiteIcon: [WithAppIcon] or [WithFavicon] configured.
+	// SiteIcon: [WithAppIcons] or [WithFavicon] configured.
 	SiteIcon StrictLevel
 	// Sitemap: [WithSitemap] configured with a valid BaseURL.
 	Sitemap StrictLevel
@@ -240,7 +240,7 @@ func (ds *UIHost) strictSiteFindings() []strictFinding {
 		out = append(out, strictFinding{strictCheckSiteDescription, "site: no description: add uihost.WithDescription"})
 	}
 	if ds.faviconURL == "" && len(ds.appIcons) == 0 {
-		out = append(out, strictFinding{strictCheckSiteIcon, "site: no icon: add uihost.WithAppIcon (one source image) or uihost.WithFavicon"})
+		out = append(out, strictFinding{strictCheckSiteIcon, "site: no icon: add uihost.WithAppIcons (e.g. uihost.WithAppIcons(image.AppIcons(src))) or uihost.WithFavicon"})
 	}
 	switch {
 	case ds.sitemapConfig == nil:

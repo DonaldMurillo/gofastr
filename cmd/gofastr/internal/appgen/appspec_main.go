@@ -347,7 +347,7 @@ func writeAppSpecSeedFuncs(sb *strings.Builder, bp appspec.AppSpec, p appSpecMai
 
 func writeAppSpecMainMount(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
 	extraUIOpts := fmt.Sprintf(", uihost.WithDescription(%q)", AppSpecSiteDescription(bp))
-	extraUIOpts += ", uihost.WithAppIcon(appIconPNG())"
+	extraUIOpts += ", uihost.WithAppIcons(fwimage.AppIcons(appIconPNG()))"
 	sitemapExclude := ""
 	robotsDisallow := `"/__gofastr/"`
 	if bp.App.Admin.Enabled {
@@ -441,15 +441,15 @@ func writeAppSpecOpenDB(sb *strings.Builder, p appSpecMainPlan) {
 func writeAppSpecIconAndBaseURL(sb *strings.Builder, bp appspec.AppSpec) {
 	iconFrom, iconTo := appSpecIconStops(bp)
 	sb.WriteString("// appIconPNG generates the app's icon source at startup: a diagonal\n")
-	sb.WriteString("// gradient in the app spec's primary color. uihost.WithAppIcon derives\n")
-	sb.WriteString("// /favicon.ico, the sized PNGs, and the head links from this one image.\n")
+	sb.WriteString("// gradient in the app spec's primary color. fwimage.AppIcons derives\n")
+	sb.WriteString("// the sized PNGs passed to uihost.WithAppIcons for /favicon.ico and head links.\n")
 	sb.WriteString("// Have a real logo? Embed it and return those bytes instead:\n")
 	sb.WriteString("//\n")
 	sb.WriteString("//\t//go:embed logo.png\n")
 	sb.WriteString("//\tvar logo []byte\n")
 	sb.WriteString("func appIconPNG() []byte {\n")
 	sb.WriteString(fmt.Sprintf("\timg, err := fwimage.NewGradient(512, 512, %q, %q)\n", iconFrom, iconTo))
-	sb.WriteString("\tif err != nil {\n\t\treturn nil // WithAppIcon warns and skips on undecodable input\n\t}\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn nil // fwimage.AppIcons warns and skips on undecodable input\n\t}\n")
 	sb.WriteString("\tb, err := img.PNG().Bytes()\n")
 	sb.WriteString("\tif err != nil {\n\t\treturn nil\n\t}\n")
 	sb.WriteString("\treturn b\n")

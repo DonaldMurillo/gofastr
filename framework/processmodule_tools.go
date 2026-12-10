@@ -191,10 +191,35 @@ func (r *ModuleToolRegistry) RegisterTools(moduleName string, tools []moduleprot
 	return nil
 }
 
-// UnregisterTools does nothing: core/mcp cannot remove a tool, and the call
-// gate hides a disabled module's tools.
+// UnregisterTools removes every tool registered for moduleName from the host
+// MCP server before clearing its ownership record so no concurrent call can
+// see an installed tool without a module owner.
 func (r *ModuleToolRegistry) UnregisterTools(moduleName string) error {
-	_ = moduleName
+	r.mu.Lock()
+	names := make([]string, 0, len(r.byModule[moduleName]))
+	for ns := range r.byModule[moduleName] {
+		names = append(names, ns)
+	}
+	r.mu.Unlock()
+
+	if r.server != nil {
+		for _, ns := range names {
+			r.server.UnregisterTool(ns)
+		}
+	}
+
+	r.mu.Lock()
+	tracked := r.byModule[moduleName]
+	for _, ns := range names {
+		if r.owner[ns] == moduleName {
+			delete(r.owner, ns)
+		}
+		delete(tracked, ns)
+	}
+	if len(tracked) == 0 {
+		delete(r.byModule, moduleName)
+	}
+	r.mu.Unlock()
 	return nil
 }
 

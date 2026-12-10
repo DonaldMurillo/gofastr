@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 )
 
 // The HIGH-3 fix: an unscoped session caller must NOT inherit every
@@ -44,7 +44,7 @@ func TestAllow_WildcardGrant(t *testing.T) {
 
 // A scoped API token restricts BELOW the plugin grant (intersection).
 func TestAllow_ScopedTokenIntersectsGrant(t *testing.T) {
-	ctx := auth.WithTokenScopes(context.Background(), []string{"document:write"})
+	ctx := access.WithHeldScopes(context.Background(), []string{"document:write"})
 	granted := []string{"document:write", "upload:images"}
 	if !Allow(ctx, granted, "document:write") {
 		t.Error("granted ∩ token both allow document:write")
@@ -56,7 +56,7 @@ func TestAllow_ScopedTokenIntersectsGrant(t *testing.T) {
 
 // The plugin grant is the CEILING: even a *:* token cannot exceed it.
 func TestAllow_PluginGrantIsCeiling(t *testing.T) {
-	ctx := auth.WithTokenScopes(context.Background(), []string{"*:*"})
+	ctx := access.WithHeldScopes(context.Background(), []string{"*:*"})
 	if Allow(ctx, []string{"document:read"}, "document:write") {
 		t.Error("plugin granted only document:read → document:write must be denied even with a *:* token")
 	}
