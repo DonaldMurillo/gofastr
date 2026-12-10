@@ -10,10 +10,8 @@ import (
 //gofastr:test-reads /core/dotenv/ /core/markdown/ /core/yaml/
 
 // TestUnmountableReadersSkipBOMPackage holds the readers that
-// `gofastr unmount` can copy out of the module to their own BOM trim.
-// An unmounted copy cannot import a gofastr internal package, so these
-// spell the one-line trim inline and TestReadersIgnoreBOM checks they
-// agree with Trim.
+// `gofastr unmount` can copy out of the module free of internal/ imports.
+// They share core/bom directly without importing any gofastr internal/ package.
 func TestUnmountableReadersSkipBOMPackage(t *testing.T) {
 	for _, dir := range []string{"core/dotenv", "core/markdown", "core/yaml"} {
 		pkg, err := build.ImportDir(filepath.Join("..", "..", dir), 0)

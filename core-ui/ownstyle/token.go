@@ -2,7 +2,7 @@
 package ownstyle
 
 import (
-	"github.com/DonaldMurillo/gofastr/internal/bom"
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"strings"
 	"unicode/utf8"
 )

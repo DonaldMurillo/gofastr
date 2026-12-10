@@ -14,12 +14,12 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/uihost/internal/sessiontoken"
-	"github.com/DonaldMurillo/gofastr/internal/bodylimit"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 

@@ -30,7 +30,6 @@
 16 battery/auth/account_claim.go (*AuthManager).claimAccount
 24 battery/auth/accounts.go (*AccountsPlugin).unlinkHandler
 20 battery/auth/apitoken_identity_test.go TestSQLAPITokenStore_AdminListAndRevoke
-17 battery/auth/apitoken_middleware.go RequireAPIScopes
 27 battery/auth/apitoken_middleware.go TokenMiddleware
 21 battery/auth/apitoken_middleware.go resolveTokenOwner
 16 battery/auth/apitoken_mint_security_test.go TestTokenUnreadableRevokedAtFailsClosed
@@ -347,7 +346,6 @@
 18 battery/queue/db.go (*DBQueue).ListJobs
 16 battery/queue/db.go (*DBQueue).deadLetterExpiredFinalClaims
 21 battery/queue/db.go (*DBQueue).ensureTable
-45 battery/queue/db.go (*DBQueue).workerLoop
 23 battery/queue/db_worker_log_security_test.go TestWorkerRespawnBacksOff
 18 battery/queue/durable_scheduler.go (*DurableScheduler).Start
 19 battery/queue/durable_scheduler.go (*DurableScheduler).commitOccurrences
@@ -410,7 +408,6 @@
 16 battery/queue/unique_test.go TestMemoryUniqueKeyLifecycle
 27 battery/relay/proxy.go guardedDialContext
 27 battery/relay/relay.go New
-16 battery/relay/relay.go validateSegments
 18 battery/relay/relay.go validateUpstreamURL
 19 battery/relay/security_test.go TestHostileTailsRejectedOrStayOnHost
 18 battery/relay/tail.go validateTail
@@ -532,8 +529,6 @@
 25 battery/webhook/delivery_security_test.go TestStaleSettleCannotResurrectDelivered
 27 battery/webhook/delivery_security_test.go TestTransientLookupKeepsDeliveryRetryable
 22 battery/webhook/format.go (SignatureFormat).Validate
-59 battery/webhook/inbound.go IngestHandler
-30 battery/webhook/inbound.go ProcessInbound
 17 battery/webhook/inbound_retry_test.go TestFailedEnvelopeRetryIsRecorded
 50 battery/webhook/inbound_stale_settle_security_test.go TestInboundRedStaleSettleFenced
 19 battery/webhook/pause_count_test.go TestOnlyALandedDeadWriteCounts
@@ -3361,7 +3356,6 @@
 35 internal/linuxbundle/open_linux_test.go TestOpenDirectoryRefusesAnUnsafeChain
 22 internal/localstoragetest/localstoragetest.go (Suite).LegacyKeysStayReachable
 48 internal/localstoragetest/localstoragetest.go (Suite).RefusesMidResolvePlant
-16 internal/mountpath/mountpath.go ValidateSegments
 50 internal/pgtest/searchpath.go splitKeywordValueDSN
 19 internal/primitives/gen.go (*Registry).Generate
 20 internal/primitives/gen.go (*Registry).Stale

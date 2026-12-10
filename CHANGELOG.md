@@ -27,6 +27,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **Promoted `bodylimit`, `bom`, `mountpath`, and `settle` from `internal/` to `core/`.**
+  Unmountable batteries (`auth`, `queue`, `relay`, `webhook`) and unmountable
+  `core/` readers (`dotenv`, `markdown`, `yaml`) now call `core/bodylimit`,
+  `core/bom`, `core/mountpath`, and `core/settle` directly, retiring all five
+  unmount `apart` twins.
 - **BREAKING: `uihost.WithAppIcon` is replaced by `uihost.WithAppIcons` + opt-in `framework/image.AppIcons`.**
   `framework/uihost` no longer imports `framework/image`, keeping heavy image
   decoders and the WebP encoder out of web apps that do not derive icons at

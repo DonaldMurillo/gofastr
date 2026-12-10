@@ -21,6 +21,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/backoff"
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/core/settle"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/db/sqlbusy"
 )
@@ -1073,20 +1074,21 @@ func (q *DBQueue) runWorker(ctx context.Context, lane string) (clean bool) {
 	return true
 }
 
-func (q *DBQueue) workerLoop(ctx context.Context, lane string) {
-	backoff := 100 * time.Millisecond
-	wait := func() bool {
-		t := time.NewTimer(backoff)
-		defer t.Stop()
-		select {
-		case <-q.stop:
-			return true
-		case <-ctx.Done():
-			return true
-		case <-t.C:
-			return false
-		}
+func (q *DBQueue) waitPoll(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-q.stop:
+		return true
+	case <-ctx.Done():
+		return true
+	case <-t.C:
+		return false
 	}
+}
+
+func (q *DBQueue) workerLoop(ctx context.Context, lane string) {
+	const pollInterval = 100 * time.Millisecond
 	for {
 		select {
 		case <-q.stop:
@@ -1097,90 +1099,120 @@ func (q *DBQueue) workerLoop(ctx context.Context, lane string) {
 		}
 		types := q.eligibleTypes()
 		if len(types) == 0 {
-			if wait() {
+			if q.waitPoll(ctx, pollInterval) {
 				return
 			}
 			continue
 		}
 		job, err := q.dequeue(ctx, lane, types)
 		if err != nil {
-			if !errors.Is(err, ErrNoJob) && ctx.Err() == nil {
-				q.noteClaimErr(err)
-			} else if errors.Is(err, ErrNoJob) {
-				q.noteClaimOK()
-			}
-			if wait() {
+			q.recordDequeueError(ctx, err)
+			if q.waitPoll(ctx, pollInterval) {
 				return
 			}
 			continue
 		}
 		q.noteClaimOK()
-		if q.afterClaim != nil {
-			//gofastr:allow(recovercallback) package-test seam, nil in production; a panicking test hook should fail its test
-			q.afterClaim(job)
-		}
-		h, ok := q.handlerFor(job.Type)
-		if !ok {
-			settleCtx, cancel := settleContext(ctx)
-			if dead, err := q.settleFailure(settleCtx, job, fmt.Errorf("%w: no handler registered for job type %q", ErrPermanent, job.Type)); err != nil {
-				q.logger.Warn("queue: dead-lettering a job with no handler failed; it reruns when its lease expires",
-					"job_id", job.ID, "err", err)
-			} else if dead {
-				q.logger.Error("queue: no handler registered; job dead-lettered",
-					"job_id", job.ID, "job_type", job.Type)
-			}
-			cancel()
-			continue
-		}
-		q.mu.RLock()
-		gate := q.gate
-		q.mu.RUnlock()
-		if gate != nil && !gateAllows(q.logger, gate, job.Type, job.ID) {
-			q.handBack(ctx, job)
-			continue
-		}
-		if ctx.Err() != nil {
-			q.handBack(ctx, job)
+		if q.runClaimedJob(ctx, job) {
 			return
 		}
-		if err := q.runHandler(ctx, h, job); err != nil {
-			if ctx.Err() != nil && !errors.Is(err, ErrPermanent) {
-				q.logger.Info("queue: shutdown interrupted a handler; job handed back",
-					"job_id", job.ID, "job_type", job.Type, "err", err)
-				q.handBack(ctx, job)
-				return
-			}
-			q.logger.Warn("queue: handler failed",
-				"job_id", job.ID,
-				"job_type", job.Type,
-				"attempt", job.Attempts,
-				"max_attempts", job.MaxAttempts,
-				"err", err)
-			settleCtx, cancel := settleContext(ctx)
-			dead, serr := q.settleFailure(settleCtx, job, err)
-			cancel()
-			if serr != nil {
-				q.logger.Warn("queue: nack failed", "job_id", job.ID, "err", serr)
-			} else if dead {
-				q.logger.Error("queue: job dead-lettered",
-					"job_id", job.ID,
-					"job_type", job.Type,
-					"attempt", job.Attempts,
-					"max_attempts", job.MaxAttempts,
-					"err", err)
-			}
-			continue
-		}
-		settleCtx, cancel := settleContext(ctx)
-		if err := q.Ack(settleCtx, job); err != nil {
-			q.logger.Warn("queue: ack failed", "job_id", job.ID, "err", err)
-		}
-		cancel()
 	}
 }
 
+func (q *DBQueue) recordDequeueError(ctx context.Context, err error) {
+	if errors.Is(err, ErrNoJob) {
+		q.noteClaimOK()
+		return
+	}
+	if ctx.Err() == nil {
+		q.noteClaimErr(err)
+	}
+}
+
+func (q *DBQueue) runClaimedJob(ctx context.Context, job Job) bool {
+	if q.afterClaim != nil {
+		//gofastr:allow(recovercallback) package-test seam, nil in production; a panicking test hook should fail its test
+		q.afterClaim(job)
+	}
+	h, ok := q.handlerFor(job.Type)
+	if !ok {
+		q.settleMissingHandler(ctx, job)
+		return false
+	}
+	if !q.jobGateAllows(job) {
+		q.handBack(ctx, job)
+		return false
+	}
+	if ctx.Err() != nil {
+		q.handBack(ctx, job)
+		return true
+	}
+	if err := q.runHandler(ctx, h, job); err != nil {
+		return q.handleJobFailure(ctx, job, err)
+	}
+	settleCtx, cancel := settle.Context(ctx)
+	if err := q.Ack(settleCtx, job); err != nil {
+		q.logger.Warn("queue: ack failed", "job_id", job.ID, "err", err)
+	}
+	cancel()
+	return false
+}
+
+func (q *DBQueue) jobGateAllows(job Job) bool {
+	q.mu.RLock()
+	gate := q.gate
+	q.mu.RUnlock()
+	return gate == nil || gateAllows(q.logger, gate, job.Type, job.ID)
+}
+
+func (q *DBQueue) settleMissingHandler(ctx context.Context, job Job) {
+	settleCtx, cancel := settle.Context(ctx)
+	defer cancel()
+	dead, err := q.settleFailure(settleCtx, job, fmt.Errorf("%w: no handler registered for job type %q", ErrPermanent, job.Type))
+	if err != nil {
+		q.logger.Warn("queue: dead-lettering a job with no handler failed; it reruns when its lease expires",
+			"job_id", job.ID, "err", err)
+		return
+	}
+	if dead {
+		q.logger.Error("queue: no handler registered; job dead-lettered",
+			"job_id", job.ID, "job_type", job.Type)
+	}
+}
+
+func (q *DBQueue) handleJobFailure(ctx context.Context, job Job, err error) bool {
+	if ctx.Err() != nil && !errors.Is(err, ErrPermanent) {
+		q.logger.Info("queue: shutdown interrupted a handler; job handed back",
+			"job_id", job.ID, "job_type", job.Type, "err", err)
+		q.handBack(ctx, job)
+		return true
+	}
+	q.logger.Warn("queue: handler failed",
+		"job_id", job.ID,
+		"job_type", job.Type,
+		"attempt", job.Attempts,
+		"max_attempts", job.MaxAttempts,
+		"err", err)
+	settleCtx, cancel := settle.Context(ctx)
+	dead, serr := q.settleFailure(settleCtx, job, err)
+	cancel()
+	if serr != nil {
+		q.logger.Warn("queue: nack failed", "job_id", job.ID, "err", serr)
+		return false
+	}
+	if dead {
+		q.logger.Error("queue: job dead-lettered",
+			"job_id", job.ID,
+			"job_type", job.Type,
+			"attempt", job.Attempts,
+			"max_attempts", job.MaxAttempts,
+			"err", err)
+	}
+	return false
+}
+
 func (q *DBQueue) handBack(ctx context.Context, job Job) {
-	settleCtx, cancel := settleContext(ctx)
+	settleCtx, cancel := settle.Context(ctx)
 	defer cancel()
 	if err := q.release(settleCtx, job); err != nil {
 		q.logger.Warn("queue: handing back an unstarted job failed; it reruns when its lease expires",
@@ -1199,15 +1231,6 @@ func (q *DBQueue) noteClaimOK() {
 	if q.claimFailing.CompareAndSwap(true, false) {
 		q.logger.Info("queue: claiming jobs recovered", "table", q.table)
 	}
-}
-
-// settleTimeout bounds one ack or nack write after a handler returns.
-// It equals internal/settle.Timeout; queue keeps its own copy so it stays
-// unmountable (TestSettleTimeoutMatchesSettle).
-const settleTimeout = 10 * time.Second
-
-func settleContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 }
 
 func (q *DBQueue) runHandler(ctx context.Context, h Handler, job Job) (err error) {

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
@@ -222,7 +223,7 @@ func (p *OAuth2Plugin) formPostCallbackHandler() http.HandlerFunc {
 			writeAuthError(w, r, http.StatusBadRequest, reasonUnknownOauthProvider)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
 		if !parseAuthFormOrRefuse(w, r) {
 			return
 		}

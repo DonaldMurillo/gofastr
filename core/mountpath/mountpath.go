@@ -65,15 +65,8 @@ func Validate(what, p string) error {
 // to an already-absolute p.
 func ValidateSegments(what, p string) error {
 	for i := range len(p) {
-		c := p[i]
-		if c <= 0x20 || c == 0x7f {
-			return fmt.Errorf("%s %q contains a control character or space", what, p)
-		}
-		if c == '{' || c == '}' || c == '$' {
-			return fmt.Errorf("%s %q must be a literal path without ServeMux metacharacters", what, p)
-		}
-		if c == '%' || c == '#' || c == '?' || c == '\\' {
-			return fmt.Errorf("%s %q contains %q; percent-encoding and fragments are not valid here", what, p, string(c))
+		if err := validatePathByte(what, p, p[i]); err != nil {
+			return err
 		}
 	}
 	for seg := range strings.SplitSeq(p[1:], "/") {
@@ -83,6 +76,19 @@ func ValidateSegments(what, p string) error {
 		if seg == "." || seg == ".." {
 			return fmt.Errorf("%s %q contains a traversal segment", what, p)
 		}
+	}
+	return nil
+}
+
+func validatePathByte(what, p string, c byte) error {
+	if c <= 0x20 || c == 0x7f {
+		return fmt.Errorf("%s %q contains a control character or space", what, p)
+	}
+	if c == '{' || c == '}' || c == '$' {
+		return fmt.Errorf("%s %q must be a literal path without ServeMux metacharacters", what, p)
+	}
+	if c == '%' || c == '#' || c == '?' || c == '\\' {
+		return fmt.Errorf("%s %q contains %q; percent-encoding and fragments are not valid here", what, p, string(c))
 	}
 	return nil
 }

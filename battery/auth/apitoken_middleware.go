@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
 
@@ -189,7 +190,7 @@ func emitTokenEvent(sink AuditSink, ctx context.Context, r *http.Request, kind, 
 
 // RequireAPIScopes refuses a token caller under apiPrefix lacking <resource>:read for GET and HEAD or <resource>:write otherwise.
 func RequireAPIScopes(apiPrefix string) middleware.Middleware {
-	prefix := cleanAPIPrefix(apiPrefix)
+	prefix := mountpath.NormalizePrefix(apiPrefix)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			held, tokenAuthed := TokenScopes(r.Context())
@@ -202,19 +203,26 @@ func RequireAPIScopes(apiPrefix string) middleware.Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-			verb := "write"
-			if r.Method == http.MethodGet || r.Method == http.MethodHead {
-				verb = "read"
-			}
-			for _, resource := range apiScopeResources(r, prefix, rest) {
-				if !scopeMatches(held, resource+":"+verb) {
-					writeAuthError(w, r, http.StatusForbidden, reasonInsufficientTokenScope)
-					return
-				}
+			if !tokenScopesPermitRequest(held, r, prefix, rest) {
+				writeAuthError(w, r, http.StatusForbidden, reasonInsufficientTokenScope)
+				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func tokenScopesPermitRequest(held []string, r *http.Request, prefix, rest string) bool {
+	verb := "write"
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		verb = "read"
+	}
+	for _, resource := range apiScopeResources(r, prefix, rest) {
+		if !scopeMatches(held, resource+":"+verb) {
+			return false
+		}
+	}
+	return true
 }
 
 func apiScopeResources(r *http.Request, prefix, rest string) []string {

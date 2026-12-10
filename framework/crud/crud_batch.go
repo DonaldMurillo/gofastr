@@ -11,11 +11,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
-	"github.com/DonaldMurillo/gofastr/internal/bodylimit"
 )
 
 // MaxBatchSize caps how many items a single _batch request may contain.

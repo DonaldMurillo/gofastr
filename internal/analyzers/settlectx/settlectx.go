@@ -5,7 +5,7 @@
 // work runs again. It also reports an audit event written on the request's
 // context after the change it records, and a host interface handed
 // context.WithoutCancel with no bound. Record the outcome under
-// context.WithTimeout(context.WithoutCancel(ctx), d), as internal/settle's
+// context.WithTimeout(context.WithoutCancel(ctx), d), as core/settle's
 // Context does.
 package settlectx
 

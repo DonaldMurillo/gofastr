@@ -9,19 +9,15 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
-	"github.com/DonaldMurillo/gofastr/internal/bodylimit"
 )
 
-// auth keeps its own body cap and refusal answers so it stays
-// unmountable (a copy may not import gofastr internal/ packages); this
-// pins them to internal/bodylimit, which the other surfaces call.
+// auth uses core/bodylimit directly for its body cap and refusal answers;
+// this exercises every refusal branch end-to-end against bodylimit.
 func TestBodyRefusalsMatchBodylimit(t *testing.T) {
-	if maxAuthBodyBytes != bodylimit.MaxJSONBodyBytes {
-		t.Errorf("maxAuthBodyBytes = %d, bodylimit says %d", maxAuthBodyBytes, bodylimit.MaxJSONBodyBytes)
-	}
-	big := strings.Repeat("a", int(maxAuthBodyBytes)+1)
-	overCap := &http.MaxBytesError{Limit: maxAuthBodyBytes}
+	big := strings.Repeat("a", int(bodylimit.MaxJSONBodyBytes)+1)
+	overCap := &http.MaxBytesError{Limit: bodylimit.MaxJSONBodyBytes}
 	other := errors.New("other")
 	for _, tc := range []struct {
 		name string
@@ -39,7 +35,7 @@ func TestBodyRefusalsMatchBodylimit(t *testing.T) {
 		rec := httptest.NewRecorder()
 		if tc.form {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			req.Body = http.MaxBytesReader(rec, req.Body, maxAuthBodyBytes)
+			req.Body = http.MaxBytesReader(rec, req.Body, bodylimit.MaxJSONBodyBytes)
 			parseAuthFormOrRefuse(rec, req)
 		} else {
 			req.Header.Set("Content-Type", "application/json")

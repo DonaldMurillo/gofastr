@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/bom"
 )
 
 var errExpansionBudget = errors.New("dotenv: expansion budget exceeded")
@@ -29,7 +31,7 @@ func parse(r io.Reader, shadow map[string]string, envFn func(string) (string, bo
 		lineNum++
 		raw := scanner.Text()
 		if lineNum == 1 {
-			raw = strings.TrimPrefix(raw, "\ufeff")
+			raw = bom.Trim(raw)
 		}
 		consumed += len(raw) + 1
 		key, valRaw, err := validatedAssignment(raw)

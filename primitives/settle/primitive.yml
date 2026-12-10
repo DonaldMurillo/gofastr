@@ -1,36 +1,22 @@
 primitive: settle
-summary: The bounded, detached context an outcome write runs on after its unit of work returned, and the timeout that bounds it, in internal/settle.
+summary: The bounded, detached context an outcome write runs on after its unit of work returned, and the timeout that bounds it, in core/settle.
 code:
-  - internal/settle/
-twins:
-  - job: Bound an outcome write after its unit of work returned at 10s on a context detached from the caller.
-    why: battery/queue and battery/webhook must stay unmountable, and gofastr unmount refuses a package that imports a gofastr internal/ package, so neither can call internal/settle; each keeps a settleTimeout pinned to settle.Timeout, and the settlectx analyzer holds the detach.
-    status: apart
-    parity:
-      - battery/queue.TestSettleTimeoutMatchesSettle
-      - battery/webhook.TestSettleTimeoutMatchesSettle
-    sites:
-      - path: internal/settle/settle.go
-        note: Timeout and Context.
-      - path: battery/queue/db.go
-        note: settleTimeout and settleContext.
-      - path: battery/webhook/webhook.go
-        note: settleTimeout, also used by inbound.go's ProcessInbound.
+  - core/settle/
 invariants:
   - id: settle-context-is-detached-and-bounded
-    rule: An outcome write after its handler, delivery or run returned runs on settle.Context - WithoutCancel plus a Timeout bound - and framework/entityui takes the timeout and helper from here; queue and webhook keep copies whose timeout equals settle.Timeout.
+    rule: An outcome write after its handler, delivery or run returned runs on core/settle.Context - WithoutCancel plus a Timeout bound - across framework/entityui, battery/queue, and battery/webhook.
     enforced_by:
       - analyzer: settlectx
-      - test: battery/queue.TestSettleTimeoutMatchesSettle
-      - test: battery/webhook.TestSettleTimeoutMatchesSettle
       - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal
-    judge: Does a new settle-style outcome write take its context and timeout from internal/settle instead of declaring its own?
+    judge: Does a new settle-style outcome write declare its own detached timeout or helper instead of taking core/settle.Context and core/settle.Timeout?
 decisions:
   - id: one-settle-owner
-    date: 2026-11-19
+    date: 2026-12-09
     status: accepted
-    decision: The 10s settle timeout and the WithoutCancel helper moved to internal/settle, deleting entityui's bulkSettleTimeout and webhook's inboundSettleTimeout (folded into webhook's settleTimeout); queue and webhook keep one pinned copy each so they stay unmountable.
+    decision: The 10s settle timeout and WithoutCancel helper live in core/settle so framework/entityui and unmountable batteries (queue and webhook) share one implementation directly with zero apart twins.
     rejected:
+      - option: Keep internal/settle with pinned settleTimeout copies in battery/queue and battery/webhook.
+        why: Promoting settle to core/settle keeps queue and webhook unmountable while eliminating duplicate timeout constants and helpers.
       - option: battery/queue exports the const and helper
         why: framework/entityui cannot import a battery package, and no framework package should grow one.
     upholds: [settle-context-is-detached-and-bounded]
