@@ -33,15 +33,21 @@ func TestHSTSDefaultOnTLS(t *testing.T) {
 	}
 }
 
-// Behind a TLS-terminating proxy the app sees plain HTTP; the standard
-// X-Forwarded-Proto signal must count as HTTPS.
+// Behind a trusted TLS-terminating proxy the app sees plain HTTP; the
+// X-Forwarded-Proto signal counts as HTTPS when the peer is in TrustedProxies.
 func TestHSTSHonorsForwardedProto(t *testing.T) {
-	got := hstsFor(t, SecurityHeadersConfig{}, func(r *http.Request) {
+	got := hstsFor(t, SecurityHeadersConfig{TrustedProxies: []string{"192.0.2.1"}}, func(r *http.Request) {
 		r.TLS = nil
 		r.Header.Set("X-Forwarded-Proto", "https")
 	})
 	if got != "max-age=31536000" {
-		t.Fatalf("X-Forwarded-Proto: https should emit HSTS, got %q", got)
+		t.Fatalf("X-Forwarded-Proto: https from trusted proxy should emit HSTS, got %q", got)
+	}
+	if untrusted := hstsFor(t, SecurityHeadersConfig{}, func(r *http.Request) {
+		r.TLS = nil
+		r.Header.Set("X-Forwarded-Proto", "https")
+	}); untrusted != "" {
+		t.Fatalf("X-Forwarded-Proto: https from untrusted peer must not emit HSTS, got %q", untrusted)
 	}
 }
 
@@ -64,7 +70,7 @@ func TestHSTSExplicitOptOut(t *testing.T) {
 // same HSTS treatment as one sending "https" (uihost already compares
 // case-insensitively; the three call sites must agree).
 func TestHSTSForwardedProtoCaseInsensitive(t *testing.T) {
-	got := hstsFor(t, SecurityHeadersConfig{}, func(r *http.Request) {
+	got := hstsFor(t, SecurityHeadersConfig{TrustedProxies: []string{"192.0.2.1"}}, func(r *http.Request) {
 		r.TLS = nil
 		r.Header.Set("X-Forwarded-Proto", "HTTPS")
 	})

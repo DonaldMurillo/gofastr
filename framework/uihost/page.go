@@ -215,14 +215,14 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Vary", "Cookie")
-	sessionID, live := ds.verifySessionToken(readSessionCookie(r))
+	sessionID, live := ds.verifySessionToken(readSessionCookieWith(r, ds.trustedFor(r)))
 	switch {
 	case !live && mintRefused(ctx):
 		sessionID = ""
 	case !live:
 		sess := ds.CreateSession()
 		sessionID = sess.ID
-		setSessionCookie(w, r, sess.Token)
+		setSessionCookieWith(w, r, sess.Token, ds.trustedFor(r))
 	}
 
 	out := injectConfirmTemplate(string(page), r)

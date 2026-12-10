@@ -15,7 +15,7 @@ invariants:
     enforced_by:
       - test: core/middleware.TestStatusWrappersLatchAlike
   - id: one-https-test
-    rule: SecurityHeaders and CSRF decide that a request is secure with requestIsHTTPS, true for TLS, an X-Forwarded-Proto of exactly https in any case, or their override flag.
+    rule: SecurityHeaders and CSRF decide that a request is secure with requestIsHTTPS, which delegates to clientip.IsHTTPS (direct TLS, or X-Forwarded-Proto of exactly https under ASCII case folding from a peer in cfg.TrustedProxies or clientip.TrustedFrom(r.Context())), or their override flag.
     enforced_by:
       - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
   - id: one-low-water-shed
@@ -66,9 +66,9 @@ decisions:
         why: They recorded the same status as statusRecorder by a second rule; both were removed, and a superfluous WriteHeader after the final status is now dropped instead of forwarded to net/http, which ignored it.
     upholds: [one-status-latch]
   - id: one-https-helper
-    date: 2026-11-30
+    date: 2026-12-09
     status: accepted
-    decision: SecurityHeaders and CSRF call requestIsHTTPS with their own override flag.
+    decision: SecurityHeaders and CSRF call requestIsHTTPS, which delegates to internal/clientip.IsHTTPS using cfg.TrustedProxies or clientip.TrustedFrom(r.Context()) so untrusted X-Forwarded-Proto headers never spoof HTTPS.
     rejected:
       - option: Inline the TLS, X-Forwarded-Proto and override test in each middleware.
         why: It was one rule written twice; both inline tests were removed.

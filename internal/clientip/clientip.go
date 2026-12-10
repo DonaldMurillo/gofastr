@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // Proxies is a parsed trusted-proxy list. The zero value trusts nothing.
@@ -152,4 +154,17 @@ func Scheme(r *http.Request, trusted Proxies) (scheme string, ok bool) {
 	default:
 		return scheme, false
 	}
+}
+
+// IsHTTPS reports whether r arrived over direct TLS, or via a peer listed in
+// trusted whose X-Forwarded-Proto header is exactly "https" (ASCII
+// case-insensitive, rejecting non-ASCII homoglyphs and comma-separated lists).
+func IsHTTPS(r *http.Request, trusted Proxies) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !trusted.ContainsAddr(r.RemoteAddr) {
+		return false
+	}
+	return asciicase.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }

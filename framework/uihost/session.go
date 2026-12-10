@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/uihost/internal/sessiontoken"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
@@ -88,11 +89,8 @@ const sessionCookieSecureName = "__Host-gofastr-session"
 
 const sessionCookieDevName = "gofastr-session"
 
-func requestIsSecure(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
-	}
-	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+func requestIsSecure(r *http.Request, trusted clientip.Proxies) bool {
+	return clientip.IsHTTPS(r, trusted)
 }
 
 func requestIsLoopback(r *http.Request) bool {
@@ -108,23 +106,27 @@ func requestIsLoopback(r *http.Request) bool {
 	return false
 }
 
-func useSecureSessionCookie(r *http.Request) bool {
-	return requestIsSecure(r) || !requestIsLoopback(r)
+func useSecureSessionCookie(r *http.Request, trusted clientip.Proxies) bool {
+	return requestIsSecure(r, trusted) || !requestIsLoopback(r)
 }
 
 var plaintextRemoteWarnOnce sync.Once
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, id string) {
-	secure := useSecureSessionCookie(r)
+	setSessionCookieWith(w, r, id, clientip.TrustedFrom(r.Context()))
+}
+
+func setSessionCookieWith(w http.ResponseWriter, r *http.Request, id string, trusted clientip.Proxies) {
+	secure := useSecureSessionCookie(r, trusted)
 	name := sessionCookieDevName
 	if secure {
 		name = sessionCookieSecureName
 	}
-	if secure && !requestIsSecure(r) {
+	if secure && !requestIsSecure(r, trusted) {
 		plaintextRemoteWarnOnce.Do(func() {
 			slog.Default().Warn("uihost: session cookie sent Secure over a plaintext non-loopback origin: browsers will drop it and every session check will 401",
 				"host", textsafe.ScrubControlBytes(r.Host),
-				"fix", "serve over TLS (or a reverse proxy setting X-Forwarded-Proto), or use http://localhost for development")
+				"fix", "serve over TLS (or a trusted reverse proxy listed in TrustedProxies setting X-Forwarded-Proto), or use http://localhost for development")
 		})
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -138,8 +140,12 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func readSessionCookie(r *http.Request) string {
+	return readSessionCookieWith(r, clientip.TrustedFrom(r.Context()))
+}
+
+func readSessionCookieWith(r *http.Request, trusted clientip.Proxies) string {
 	name := sessionCookieDevName
-	if useSecureSessionCookie(r) {
+	if useSecureSessionCookie(r, trusted) {
 		name = sessionCookieSecureName
 	}
 	if c, err := r.Cookie(name); err == nil && c.Value != "" {
@@ -162,7 +168,7 @@ func mintRefused(ctx context.Context) bool {
 const maxMutatingBodyBytes = 64 * 1024
 
 func (ds *UIHost) requireValidSession(w http.ResponseWriter, r *http.Request) (string, bool) {
-	id, ok := ds.verifySessionToken(readSessionCookie(r))
+	id, ok := ds.verifySessionToken(readSessionCookieWith(r, ds.trustedFor(r)))
 	if !ok {
 		i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
 		return "", false
@@ -216,7 +222,7 @@ func (ds *UIHost) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := ds.CreateSession()
-	setSessionCookie(w, r, sess.Token)
+	setSessionCookieWith(w, r, sess.Token, ds.trustedFor(r))
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"sessionId": sess.ID})
 }

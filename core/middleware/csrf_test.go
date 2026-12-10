@@ -155,35 +155,44 @@ func TestCSRFCookieHostPrefixedBehindProxy(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			// A host-supplied cookie name, which is what battery/auth
-			// passes; the branch the per-request resolution skipped.
-			h := CSRF(CSRFConfig{CookieName: "auth_csrf"})(
-				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			if c.header != "" {
-				req.Header.Set("X-Forwarded-Proto", c.header)
-			}
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-
-			var got *http.Cookie
-			for _, ck := range rec.Result().Cookies() {
-				if strings.HasSuffix(ck.Name, "auth_csrf") {
-					got = ck
-				}
-			}
-			if got == nil {
-				t.Fatalf("no CSRF cookie set: %v", rec.Result().Cookies())
-			}
-			hasPrefix := strings.HasPrefix(got.Name, "__Host-")
-			if hasPrefix != c.wantPrefix {
-				t.Errorf("SECURITY: [csrf] cookie name %q (__Host- = %v), want __Host- = %v — the name must follow the same per-request secure signal as the Secure flag (%v)",
-					got.Name, hasPrefix, c.wantPrefix, got.Secure)
-			}
-			if got.Secure != c.wantPrefix {
-				t.Errorf("Secure flag = %v, want %v — the two signals disagree again", got.Secure, c.wantPrefix)
-			}
+			assertCSRFCookieHostPrefix(t, c.header, c.wantPrefix)
 		})
 	}
+}
+
+func assertCSRFCookieHostPrefix(t *testing.T, header string, wantPrefix bool) {
+	t.Helper()
+	// A host-supplied cookie name, which is what battery/auth
+	// passes; the branch the per-request resolution skipped.
+	h := CSRF(CSRFConfig{CookieName: "auth_csrf", TrustedProxies: []string{"192.0.2.1"}})(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if header != "" {
+		req.Header.Set("X-Forwarded-Proto", header)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	got := findCookieWithSuffix(rec.Result().Cookies(), "auth_csrf")
+	if got == nil {
+		t.Fatalf("no CSRF cookie set: %v", rec.Result().Cookies())
+	}
+	hasPrefix := strings.HasPrefix(got.Name, "__Host-")
+	if hasPrefix != wantPrefix {
+		t.Errorf("SECURITY: [csrf] cookie name %q (__Host- = %v), want __Host- = %v — the name must follow the same per-request secure signal as the Secure flag (%v)",
+			got.Name, hasPrefix, wantPrefix, got.Secure)
+	}
+	if got.Secure != wantPrefix {
+		t.Errorf("Secure flag = %v, want %v — the two signals disagree again", got.Secure, wantPrefix)
+	}
+}
+
+func findCookieWithSuffix(cookies []*http.Cookie, suffix string) *http.Cookie {
+	for _, ck := range cookies {
+		if strings.HasSuffix(ck.Name, suffix) {
+			return ck
+		}
+	}
+	return nil
 }
