@@ -127,6 +127,30 @@ func TestParse_DuplicateKeyLastWins(t *testing.T) {
 	mustEq(t, got["FOO"], "two")
 }
 
+func TestSplitLine(t *testing.T) {
+	key, val, ok, err := dotenv.SplitLine("  export FOO = bar  ")
+	mustOK(t, err)
+	if !ok || key != "FOO" || val != "bar" {
+		t.Fatalf("got (%q, %q, %v), want (FOO, bar, true)", key, val, ok)
+	}
+	key, val, ok, err = dotenv.SplitLine("export\tTAB_KEY=baz")
+	mustOK(t, err)
+	if !ok || key != "TAB_KEY" || val != "baz" {
+		t.Fatalf("tab export got (%q, %q, %v)", key, val, ok)
+	}
+	for _, blank := range []string{"", "   \t\r\n", "  # comment"} {
+		if _, _, ok, err := dotenv.SplitLine(blank); err != nil || ok {
+			t.Fatalf("blank/comment %q: got ok=%v err=%v", blank, ok, err)
+		}
+	}
+	if _, _, _, err := dotenv.SplitLine("NO_EQUALS"); err == nil {
+		t.Fatal("expected error for missing '='")
+	}
+	if _, _, _, err := dotenv.SplitLine("FOO=a\x00b"); err == nil {
+		t.Fatal("expected error for NUL byte")
+	}
+}
+
 func mustOK(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

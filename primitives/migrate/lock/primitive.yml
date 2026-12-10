@@ -24,8 +24,9 @@ invariants:
       - test: core/migrate.TestWithAdvisoryLock_PostgresCtxCancelWhileWaiting
       - test: core/migrate.TestPG_AdvisoryLockCtxCancelWhileWaiting
   - id: sqlite-process-lock-wait-honors-ctx
-    rule: 'SQLite migrations are serialized within the process, but a caller whose context ends while waiting for the process lock returns "migrate lock: waiting for SQLite process lock:" followed by the wrapped context error, without running its callback or waiting for the holder to finish.'
+    rule: 'SQLite migrations and seeds acquire their own in-process serialize gate through AcquireGate; a caller whose context ends while waiting for the process lock returns its wrapped context error without running its callback or waiting for the holder to finish.'
     enforced_by:
+      - test: core/migrate.TestAcquireGate
       - test: core/migrate.TestWithAdvisoryLock_SQLiteContextDoneWhileWaiting
       - test: core/migrate.TestWithAdvisoryLock_SQLiteAlreadyCanceledWithFreeGate
   - id: sqlite-process-lock-released-on-cancel
@@ -62,19 +63,6 @@ invariants:
     rule: AcquireSQLiteLease renews its row every third of the lease until release, so work longer than the lease keeps it.
     enforced_by:
       - test: core/migrate.TestSweepMigrateHeartbeatOutlivesTheLease
-twins:
-  - job: Wait for an in-process SQLite serialize gate until the caller's context ends.
-    why: Seed and migrate must not share one gate (decision separate-seed-key); a shared wait helper would only carry the caller's error prefix.
-    status: apart
-    parity:
-      - core/migrate.TestWithAdvisoryLock_SQLiteContextDoneWhileWaiting
-      - framework/migrate.TestRunSeeds_SQLiteDeadlineWhileWaiting
-      - framework/migrate.TestRunSeeds_SQLiteCancelWhileWaiting
-    sites:
-      - path: core/migrate/lock.go
-        note: withLeasedLock waits on sqliteMigrateGate.
-      - path: framework/migrate/seed.go
-        note: RunSeeds calls runSQLiteSeeds, which waits on sqliteSeedGate.
 decisions:
   - id: poll-not-block
     date: 2026-11-19

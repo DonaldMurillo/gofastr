@@ -73,3 +73,58 @@ func TestHeapKeepsOrderAndSlots(t *testing.T) {
 		}
 	}
 }
+
+func TestHeapDrain(t *testing.T) {
+	base := time.Unix(1000, 0)
+	var h Heap[*item]
+	a := &item{at: base.Add(1 * time.Second), slot: -1}
+	b := &item{at: base.Add(2 * time.Second), slot: -1}
+	c := &item{at: base.Add(5 * time.Second), slot: -1}
+	h.Push(c)
+	h.Push(a)
+	h.Push(b)
+
+	now := base.Add(2 * time.Second)
+	var drained []*item
+	checks := 0
+	h.Drain(
+		func(e *item) bool {
+			checks++
+			return !now.Before(e.at)
+		},
+		func(e *item) {
+			drained = append(drained, e)
+			h.Remove(e)
+		},
+	)
+	if len(drained) != 2 || drained[0] != a || drained[1] != b {
+		t.Fatalf("drained = %v, want [a, b]", drained)
+	}
+	if a.slot != -1 || b.slot != -1 || c.slot != 0 || h.Len() != 1 {
+		t.Fatalf("unexpected post-drain state: slots=(%d,%d,%d) len=%d", a.slot, b.slot, c.slot, h.Len())
+	}
+	if checks != 3 {
+		t.Fatalf("checks = %d, want 3 (2 expired + 1 live stop)", checks)
+	}
+
+	// Drain must pop entries itself even when onRemove does not call h.Remove (or is nil).
+	var h2 Heap[*item]
+	x := &item{at: base.Add(1 * time.Second), slot: -1}
+	y := &item{at: base.Add(2 * time.Second), slot: -1}
+	h2.Push(x)
+	h2.Push(y)
+	seen := 0
+	h2.Drain(func(e *item) bool { return !e.at.After(now) }, func(*item) { seen++ })
+	if seen != 2 || h2.Len() != 0 || x.slot != -1 || y.slot != -1 {
+		t.Fatalf("Drain without Remove in callback: seen=%d len=%d slots=(%d,%d)", seen, h2.Len(), x.slot, y.slot)
+	}
+	h2.Push(x)
+	h2.Drain(nil, nil)
+	if h2.Len() != 1 || x.slot != 0 {
+		t.Fatalf("Drain with nil predicate: len=%d slot=%d", h2.Len(), x.slot)
+	}
+	h2.Drain(func(*item) bool { return true }, nil)
+	if h2.Len() != 0 || x.slot != -1 {
+		t.Fatalf("Drain with nil callback: len=%d slot=%d", h2.Len(), x.slot)
+	}
+}

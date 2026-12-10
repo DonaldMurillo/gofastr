@@ -311,7 +311,7 @@ Use `RegisterFromReader` to load directive `.sql` files from an `embed.FS`.
 ## Production safety & database concurrency
 
 - **Cross-replica locking:** Postgres uses `pg_advisory_lock`; SQLite uses a leased lock row in `_gofastr_migrate_lock` (60s lease renewed per migration). Dialect detection fails closed if the DB is unreachable rather than silently guessing SQLite.
-- **SQLite lock waits:** SQLite migrations in the same process are serialized, even across different databases. Waiting for that lock returns the caller's context error (wrapped) if the context is canceled or reaches its deadline. SQLite `RunSeeds` honors context the same way but waits on a separate process lock, so seeds do not contend for the migration process lock. SQLite still allows only one writer at a time.
+- **SQLite lock waits:** SQLite migrations in the same process are serialized through `core/migrate.AcquireGate`, even across different databases. Waiting for that lock returns the caller's context error (wrapped) if the context is canceled or reaches its deadline. SQLite `RunSeeds` uses `AcquireGate` on a separate process lock, so seeds do not contend for the migration process lock. SQLite still allows only one writer at a time.
 - **Atomicity & immutability:** Auto-migrate runs in one transaction; each versioned migration runs in its own transaction (unless `NoTransaction`). Applied migrations are SHA-256 checksummed in `_migrations`—editing an applied file fails with `ChecksumMismatchError`.
 - **SQLite vs. Postgres:** SQLite serializes writes—set `MaxOpenConns(1)` for SQLite and switch to Postgres for concurrent write workloads. For pure-Go builds without CGO (smaller binaries, scratch containers), import `_ "modernc.org/sqlite"`.
 

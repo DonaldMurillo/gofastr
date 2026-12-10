@@ -60,6 +60,20 @@ func (h *Heap[E]) Replace(old, e E) {
 // Entries is the heap's backing slice in heap order, for inspection only.
 func (h *Heap[E]) Entries() []E { return h.items }
 
+// Drain removes leading entries from h while expired returns true and invokes
+// onRemove (when non-nil) for each removed entry.
+func (h *Heap[E]) Drain(expired func(E) bool, onRemove func(E)) {
+	if expired == nil {
+		return
+	}
+	for e, ok := h.Min(); ok && expired(e); e, ok = h.Min() {
+		h.Remove(e)
+		if onRemove != nil {
+			onRemove(e)
+		}
+	}
+}
+
 // Reset empties the heap without touching the entries' slots.
 func (h *Heap[E]) Reset() { h.items = nil }
 

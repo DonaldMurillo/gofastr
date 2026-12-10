@@ -7,10 +7,12 @@ code:
 docs:
   - framework/docs/content/webhooks.md
 twins:
-  - job: Claim due deliveries, settle them behind the terminal and claim fences, hand back unstarted claims, reset dead ones and reap successful ones.
-    why: MemoryStore guards a map with a mutex in process while SQLStore expresses the same fences as WHERE predicates every replica shares, so each operation is written once in Go and once in SQL; the fence rules themselves are one set of functions (settleFence, claimFenced, leaseFenced).
+  - job: Store subscribers with paused state, order and claim due deliveries, settle them behind terminal and claim fences, release unstarted claims, reset dead ones, and reap successful ones.
+    why: MemoryStore operates on an in-process map under a mutex (sorting snapshots in Go and storing Subscriber structs directly), while SQLStore expresses the same ordering, active-column projection, and write fences in SQL so every replica shares one database state; the fence rules themselves are shared functions (settleFence, claimFenced, leaseFenced).
     status: apart
     parity:
+      - battery/webhook.TestDueDeliveryOrderParity
+      - battery/webhook.TestPausedSubscriberSurvivesReadModifySubscribe
       - battery/webhook.TestDeadNeverOverwritesSuccess
       - battery/webhook.TestStaleRetryKeepsLiveLease
       - battery/webhook.TestStaleDeadSettleKeepsReplay
@@ -19,9 +21,9 @@ twins:
       - battery/webhook.TestResetAndReapTouchOnlyTheirRowsOnEveryStore
     sites:
       - path: battery/webhook/memory.go
-        note: MemoryStore.UpdateDelivery, ClaimDueDeliveries, releaseClaim, ResetDelivery and ReapTerminalBefore.
+        note: MemoryStore subscriber storage, dueDeliveryLess ordering, UpdateDelivery, ClaimDueDeliveries, releaseClaim, ResetDelivery and ReapTerminalBefore.
       - path: battery/webhook/sql.go
-        note: SQLStore.UpdateDelivery, claimPostgres, claimSqlite, releaseClaim, ResetDelivery and ReapTerminalBefore.
+        note: SQLStore scanSubscriber, dueOrder, UpdateDelivery, claimPostgres, claimSqlite, releaseClaim, ResetDelivery and ReapTerminalBefore.
 invariants:
   - id: memory-store-judges-the-deploy-shape
     rule: MemoryStore refuses more than one replica and a host that scales to zero.

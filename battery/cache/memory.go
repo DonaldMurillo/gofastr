@@ -94,9 +94,10 @@ func (mc *MemoryCache) evictExpiredLocked() {
 			return
 		}
 		now := time.Now()
-		for entry, ok := mc.expiries.Min(); ok && mc.checkExpiry(entry, now); entry, ok = mc.expiries.Min() {
-			mc.removeLocked(entry.lru.Value.(string), entry)
-		}
+		mc.expiries.Drain(
+			func(entry *memoryEntry) bool { return mc.checkExpiry(entry, now) },
+			func(entry *memoryEntry) { mc.removeLocked(entry.lru.Value.(string), entry) },
+		)
 		return
 	}
 

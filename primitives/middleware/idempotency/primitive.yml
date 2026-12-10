@@ -16,28 +16,20 @@ twins:
         note: memoryIdempotencyStore.Begin and reapLocked.
       - path: core/middleware/idempotency_sql.go
         note: SQLIdempotencyStore.Begin, its rate-limited reap and Finish.
-  - job: Reap expired in-memory entries from the expiry heap without scanning live entries.
-    why: The heap is shared, but the idempotency store expires a claim at its deadline while MemoryCache keeps it live at equality and treats a zero deadline as immortal.
-    status: apart
-    parity:
-      - core/middleware.TestMemoryIdempotencyEvictsExpiredBeforeLive
-      - battery/cache.TestMemoryCachePopsExpiredHeapEntriesAtCapacity
-    sites:
-      - path: core/middleware/idempotency.go
-        note: memoryIdempotencyStore.reapLocked counts expiry checks through checkExpiry.
-      - path: battery/cache/memory.go
-        note: MemoryCache.evictExpiredLocked uses the heap when capped; battery/cache.TestMemoryCacheSetAtCapacityBoundsExpiryChecks pins the Set expiry-check budget.
 invariants:
   - id: memory-store-judges-the-deploy-shape
     rule: The in-memory idempotency store refuses more than one replica and warns on a host that scales to zero.
     enforced_by:
       - test: core/middleware.TestMemoryIdempotencyStoreDeployShape
   - id: one-expiry-heap
-    rule: The memory idempotency store and the memory cache keep their deadlines in internal/expiryheap's Heap, which orders entries earliest first, keeps each entry's slot equal to its position and sets it to -1 once the entry leaves.
+    rule: The memory idempotency store and the memory cache keep their deadlines in internal/expiryheap's Heap (draining expired leading entries through Heap.Drain), which orders entries earliest first, keeps each entry's slot equal to its position and sets it to -1 once the entry leaves.
     enforced_by:
       - test: internal/expiryheap.TestHeapKeepsOrderAndSlots
+      - test: internal/expiryheap.TestHeapDrain
       - test: core/middleware.TestMemoryIdempotencyExpiryIndexFollowsEntryRemoval
+      - test: core/middleware.TestMemoryIdempotencyEvictsExpiredBeforeLive
       - test: battery/cache.TestMemoryCacheExpiryHeapTracksEntryChanges
+      - test: battery/cache.TestMemoryCachePopsExpiredHeapEntriesAtCapacity
   - id: expired-idempotency-entries-leave-both-stores
     rule: An idempotency entry past its TTL no longer answers a Begin on either store; both stores schedule a periodic reap at most once per idemReapEvery; the memory store reaps without scanning live entries for expiration.
     enforced_by:
