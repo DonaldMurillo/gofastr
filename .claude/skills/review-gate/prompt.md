@@ -7,7 +7,7 @@ The change is `git diff {range}`. Its commits:
 {log}
 
 {diff}
-
+{primitives}
 Decide whether this change can be pushed. Request changes only for a
 concrete defect you can point to: code that does the wrong thing, breaks
 a caller, or fails on an input it will meet. Name the file and line.

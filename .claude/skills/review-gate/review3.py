@@ -23,6 +23,7 @@ import contextlib
 import glob
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -35,6 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = 3
 DIFF_CAP = 120_000  # characters of diff pasted into the prompt
+PRIMITIVES_CAP = 24_000  # characters of primitives check context pasted into the prompt
 MAC_APPS = "/Applications"  # a module name, so the tests can move it
 
 # Live codex processes, so a SIGTERM (the hook giving up) stops them
@@ -185,6 +187,44 @@ def default_range():
     return None
 
 
+def primitives_context(top, rng, mode):
+    """Collect the harness-agnostic primitives review packet (twins, docs,
+    on_change, judged invariants, and governing north stars) when the repo
+    ships cmd/primitives. Never fails the review if unavailable."""
+    if not (os.path.isdir(os.path.join(top, "primitives"))
+            and os.path.isfile(os.path.join(top, "cmd", "primitives", "main.go"))):
+        return ""
+    go_bin = shutil.which("go")
+    if not go_bin:
+        return ""
+    args = [go_bin, "run", "./cmd/primitives", "check"]
+    if mode == "staged":
+        args.append("--staged")
+    elif mode == "uncommitted":
+        args.extend(["--base", "HEAD"])
+    else:
+        args.extend(["--range", rng])
+    try:
+        out = subprocess.run(args, cwd=top, capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    body = (out.stdout or "").strip()
+    if not body and out.returncode != 0:
+        body = (out.stderr or "").strip()
+    if not body:
+        return ""
+    if len(body) > PRIMITIVES_CAP:
+        body = body[:PRIMITIVES_CAP] + "\n... (truncated; run `go run ./cmd/primitives check` for full output)"
+    return (
+        "\nGoverning primitives, twins, on_change obligations, judged invariants, "
+        "and North Star decisions for the changed files:\n\n"
+        + body
+        + "\n\nFlag any concrete violation of these rules, missed twin site, or "
+          "answered-yes judged invariant as a blocking finding.\n"
+    )
+
+
 def build_prompt(rng, mode, diff_file=None):
     """The filled prompt. A diff past DIFF_CAP is summarized: the reviewer
     reads the rest with git, or from diff_file when it cannot run git."""
@@ -211,10 +251,11 @@ def build_prompt(rng, mode, diff_file=None):
         diff = (f"The diff is too long to paste here. Its summary is below; {how}.\n\n" + stat)
     else:
         diff = "```diff\n" + diff + "\n```"
+    prim = primitives_context(top, rng, mode)
     with open(os.path.join(HERE, "prompt.md"), encoding="utf-8") as f:
         text = f.read()
-    for key, val in (("{repo}", repo), ("{range}", rng), ("{log}", log), ("{diff}", diff)):
-        text = text.replace(key, val)
+    values = {"{repo}": repo, "{range}": rng, "{log}": log, "{diff}": diff, "{primitives}": prim}
+    text = re.sub(r"\{(?:repo|range|log|diff|primitives)\}", lambda m: values[m.group(0)], text)
     return text, rng
 
 

@@ -1,12 +1,12 @@
 primitive: tools.primitives.harness
-summary: The Claude Code hooks behind primitives hook and primitives stop - the same-job notice after a tool call, and the stop check that runs vet and tests over changed packages and asks what else a change needs.
+summary: The multi-harness hooks behind primitives hook and primitives stop (Claude Code, Codex CLI, Antigravity, and omp) - the same-job notice after edits, and the stop check that runs vet and tests over changed packages and asks what else a change needs.
 code:
   - cmd/primitives/harness.go
   - cmd/primitives/run_test.go
 docs:
   - primitives/README.md
 on_change:
-  - The hooks are wired in .claude/settings.json and again in evals/primitives/cmd/primitives-eval/tasks.go for the hook and harness conditions; a change to how they are invoked, or to the stop timeout, changes both.
+  - "The hooks are wired in .claude/settings.json, .codex/hooks.json, .agents/hooks.json, .omp/extensions/primitives.ts, and evals/primitives/cmd/primitives-eval/tasks.go for the hook and harness conditions; a change to how they are invoked, or to the stop timeout, changes all of them. (The four harness config files stay out of code: because evals/primitives isolate() strips them from eval cells.)"
 invariants:
   - id: stop-speaks-through-stdout
     rule: stop always exits 0 and sends an agent back only by printing a block decision as JSON on stdout, because the hook runs through go run, which reports every failing exit as 1, and Claude Code blocks only on 2.
@@ -15,10 +15,11 @@ invariants:
       - test: cmd/primitives.TestStopBlocksOnARegistryThatCannotBeRead
       - test: cmd/primitives.TestStopBlocksWhenGeneratedFilesCannotBeChecked
   - id: a-session-is-sent-back-once
-    rule: An event with stop_hook_active set is let go without a check, including when the registry cannot be read, so a failure the agent cannot fix does not hold the session forever.
+    rule: An event with stop_hook_active or continuationActive set is let go without a check, including when the registry cannot be read, so a failure the agent cannot fix does not hold the session forever.
     enforced_by:
       - test: cmd/primitives.TestStop
       - test: cmd/primitives.TestStopBlocksOnARegistryThatCannotBeRead
+      - test: cmd/primitives.TestAntigravityHookAndStopWireFormat
   - id: broken-registry-blocks
     rule: stop blocks on a registry that cannot be read, that does not parse, whose lint has findings, or whose generated files are stale or cannot be checked.
     enforced_by:

@@ -143,7 +143,15 @@ func TestPrepareBareCellFromRepositoryGuides(t *testing.T) {
 
 func TestIsolateDropsHarnessAndProjectSettings(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{".claude/settings.json", ".claude/skills/x/SKILL.md", "evals/primitives/README.md", "evals/other/README.md"} {
+	for _, name := range []string{
+		".claude/settings.json",
+		".codex/hooks.json",
+		".agents/hooks.json",
+		".omp/extensions/primitives.ts",
+		".claude/skills/x/SKILL.md",
+		"evals/primitives/README.md",
+		"evals/other/README.md",
+	} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -160,7 +168,13 @@ func TestIsolateDropsHarnessAndProjectSettings(t *testing.T) {
 	if err := isolate(root); err != nil {
 		t.Fatal(err)
 	}
-	for _, gone := range []string{".claude/settings.json", "evals/primitives"} {
+	for _, gone := range []string{
+		".claude/settings.json",
+		".codex/hooks.json",
+		".agents/hooks.json",
+		".omp/extensions/primitives.ts",
+		"evals/primitives",
+	} {
 		if _, err := root.Stat(gone); err == nil {
 			t.Errorf("%s survived: a cell would inherit it", gone)
 		}
@@ -168,6 +182,30 @@ func TestIsolateDropsHarnessAndProjectSettings(t *testing.T) {
 	for _, kept := range []string{".claude/skills/x/SKILL.md", "evals/other/README.md"} {
 		if _, err := root.Stat(kept); err != nil {
 			t.Errorf("%s was removed: %v", kept, err)
+		}
+	}
+}
+
+func TestIsolateKeepsHarnessPrimitiveManifestConsistent(t *testing.T) {
+	manifest, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "primitives", "tools", "primitives", "harness", "primitive.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// None of the project hook files stripped by isolate() may appear under code:,
+	// or primitives lint / stop inside a non-bare eval cell will fail on missing files.
+	inCode := false
+	for line := range strings.SplitSeq(string(manifest), "\n") {
+		if !strings.HasPrefix(line, " ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
+			inCode = strings.TrimSpace(line) == "code:"
+			continue
+		}
+		if !inCode {
+			continue
+		}
+		for _, stripped := range []string{".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json", ".omp/extensions/primitives.ts"} {
+			if strings.Contains(line, stripped) {
+				t.Errorf("harness primitive.yml lists stripped file %q under code:; isolate() removes it from eval cells", stripped)
+			}
 		}
 	}
 }

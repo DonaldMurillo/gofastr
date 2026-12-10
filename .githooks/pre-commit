@@ -126,6 +126,15 @@ echo ""
 ./scripts/gocognit.sh || { fail "Cognitive complexity gate (scripts/gocognit.sh)"; exit 1; }
 pass "Cognitive complexity gate"
 
+# ---- 2c. Primitives registry ----
+# Harness-agnostic registry gate: every commit must keep primitives/ clean
+# and its generated import-ban tests up to date, regardless of which coding
+# harness or human made the edit.
+echo ""
+go run ./cmd/primitives lint >/dev/null || { fail "Primitives registry lint (go run ./cmd/primitives lint)"; exit 1; }
+go run ./cmd/primitives gen --check || { fail "Primitives generated files stale (run: go run ./cmd/primitives gen)"; exit 1; }
+pass "Primitives registry clean"
+
 # ---- 3. Secret/credential scanning ----
 echo ""
 echo "  Scanning for secrets..."

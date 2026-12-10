@@ -1,0 +1,18 @@
+{
+  "primitives": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "top=$(git rev-parse --show-toplevel) && cd \"$top\" && go run ./cmd/primitives hook",
+        "timeout": 30
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "top=$(git rev-parse --show-toplevel) && cd \"$top\" && go run ./cmd/primitives stop",
+        "timeout": 420
+      }
+    ]
+  }
+}
