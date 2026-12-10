@@ -181,18 +181,22 @@ func TestLoggedErrorReadsOnlyErrorsInsideATrace(t *testing.T) {
 		entry []byte
 		text  string
 	}{
-		"err attribute":    {line("ERROR", `,"err":"card declined"`), "card declined"},
-		"error attribute":  {line("ERROR", `,"error":"gateway down"`), "gateway down"},
-		"only a message":   {line("ERROR", ``), "payment failed"},
-		"above ERROR":      {line("ERROR+4", `,"err":"fatal"`), "fatal"},
-		"an empty err":     {line("ERROR", `,"err":""`), "payment failed"},
-		"a panic and err":  {line("ERROR", `,"err":"wrapped","panic":"boom"`), "boom"},
-		"a debug line":     {line("DEBUG", `,"err":"x"`), ""},
-		"a warning":        {line("WARN", `,"err":"slow"`), ""},
-		"info":             {line("INFO", `,"err":"x"`), ""},
-		"no trace":         {[]byte(`{"time":"2026-11-13T00:00:00Z","level":"ERROR","msg":"boot failed","err":"x"}`), ""},
-		"a short trace ID": {[]byte(`{"time":"x","level":"ERROR","msg":"m","trace_id":"abc","err":"x"}`), ""},
-		"not json":         {[]byte(`ERROR something`), ""},
+		"error_code attribute": {line("ERROR", `,"error_code":"card_declined","err":"card 4411 declined"`), "card_declined"},
+		"error.code attribute": {line("ERROR", `,"error.code":"gateway_timeout"`), "gateway_timeout"},
+		"panic_type attribute": {line("ERROR", `,"panic_type":"runtime.boundsError","panic":"secret payload"`), "runtime.boundsError"},
+		"error_type attribute": {line("ERROR", `,"error_type":"*url.Error","err":"secret dsn"`), "*url.Error"},
+		"above ERROR":          {line("ERROR+4", `,"error_code":"fatal_code"`), "fatal_code"},
+		"panic without type":   {line("ERROR", `,"err":"wrapped","panic":"secret boom"`), "panic"},
+		"arbitrary err only":   {line("ERROR", `,"err":"postgres://secret"`), ""},
+		"arbitrary error only": {line("ERROR", `,"error":"gateway down"`), ""},
+		"message only":         {line("ERROR", ``), ""},
+		"empty error_code":     {line("ERROR", `,"error_code":""`), ""},
+		"a debug line":         {line("DEBUG", `,"error_code":"x"`), ""},
+		"a warning":            {line("WARN", `,"error_code":"slow"`), ""},
+		"info":                 {line("INFO", `,"error_code":"x"`), ""},
+		"no trace":             {[]byte(`{"time":"2026-11-13T00:00:00Z","level":"ERROR","msg":"boot failed","error_code":"x"}`), ""},
+		"a short trace ID":     {[]byte(`{"time":"x","level":"ERROR","msg":"m","trace_id":"abc","error_code":"x"}`), ""},
+		"not json":             {[]byte(`ERROR something`), ""},
 	} {
 		gotID, text, _, ok := LoggedError(c.entry)
 		if text != c.text || ok != (c.text != "") || (ok && gotID != id) {
@@ -286,46 +290,53 @@ func TestTraceCarriesWhereItFailed(t *testing.T) {
 
 // The log plugin recovers a panic inside the request and logs one line
 // for it: "http.panic" for every panic, the value under "panic", the
-// stack under "stack". The failure is named by the value, and the trace
-// carries the stack from the function that panicked on. A stack logged
-// by a request that goes on to succeed is nobody's failure.
+// stack under "stack". The trace summary carries the panic sentinel (or
+// panic_type) and the origin stack, never the raw panic message text.
 func TestLoggedPanicNamesTheFailureAndBringsItsStack(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	stack := `goroutine 9 [running]:\nruntime/debug.Stack()\n\t/go/debug/stack.go:26 +0x5e\nlog.recoveryMiddleware.func1()\n\t/log/middleware.go:106 +0x1\npanic({0x1, 0x2})\n\t/go/runtime/panic.go:860 +0x13a\napp.lookUp(...)\n\t/app/orders.go:41 +0x2\n`
 	entry := []byte(`{"time":"2026-11-10T00:00:00Z","level":"ERROR","msg":"http.panic","trace_id":"` + id + `","panic":"runtime error: index out of range [3] with length 0","method":"GET","stack":"` + stack + `"}`)
 	gotID, text, gotStack, ok := LoggedError(entry)
-	if !ok || gotID != id || text != "runtime error: index out of range [3] with length 0" {
-		t.Fatalf("read %q, %q, %v", gotID, text, ok)
+	if !ok || gotID != id || text != "panic" {
+		t.Fatalf("read %q, %q, %v; want %q", gotID, text, ok, "panic")
 	}
 	if want := "app.lookUp(...)\n\t/app/orders.go:41 +0x2\n"; gotStack != want {
 		t.Fatalf("stack %q, want %q", gotStack, want)
 	}
-	// A line with no stack has none, and "err" still names an error
-	// that is not a panic.
-	if _, text, st, ok := LoggedError([]byte(`{"time":"x","level":"ERROR","msg":"payment failed","trace_id":"` + id + `","err":"declined"}`)); !ok || text != "declined" || st != "" {
-		t.Fatalf("an ordinary error line: %q, %q, %v", text, st, ok)
+	// A line with a declared error_code and no stack records the code, while
+	// arbitrary err text stays out of the trace summary.
+	if _, text, st, ok := LoggedError([]byte(`{"time":"x","level":"ERROR","msg":"payment failed","trace_id":"` + id + `","error_code":"card_declined","err":"card 4411 declined"}`)); !ok || text != "card_declined" || st != "" {
+		t.Fatalf("declared error_code line: %q, %q, %v", text, st, ok)
+	}
+	if _, text, st, ok := LoggedError([]byte(`{"time":"x","level":"ERROR","msg":"payment failed","trace_id":"` + id + `","err":"card 4411 declined"}`)); ok || text != "" || st != "" {
+		t.Fatalf("arbitrary err line leaked into trace summary: %q, %q, %v", text, st, ok)
 	}
 
 	for name, failed := range map[string]bool{"a request that fails": true, "a request that succeeds": false} {
-		var got Trace
-		c, err := NewCollector(Config{Dir: "unused", SampleRate: 1}, func(tr Trace) error { got = tr; return nil })
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.NoteError(id, text, gotStack)
-		c.NoteError(id, "a later error", "a later stack")
-		status := 200
-		if failed {
-			status = 500
-		}
-		c.SpanEnded(SpanEnd{TraceID: id, Start: day0, Root: true, Error: failed, Err: "Internal Server Error", Route: "GET /a", Status: status, Span: Span{SpanID: "01", Name: "root"}})
-		wantStack, wantErr := "", ""
-		if failed {
-			wantStack, wantErr = gotStack, text
-		}
-		if got.Stack != wantStack || got.Err != wantErr {
-			t.Errorf("%s: err %q, stack %q", name, got.Err, got.Stack)
-		}
+		assertLoggedPanicTrace(t, name, id, text, gotStack, failed)
+	}
+}
+
+func assertLoggedPanicTrace(t *testing.T, name, id, text, gotStack string, failed bool) {
+	t.Helper()
+	var got Trace
+	c, err := NewCollector(Config{Dir: "unused", SampleRate: 1}, func(tr Trace) error { got = tr; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.NoteError(id, text, gotStack)
+	c.NoteError(id, "a later error", "a later stack")
+	status := 200
+	if failed {
+		status = 500
+	}
+	c.SpanEnded(SpanEnd{TraceID: id, Start: day0, Root: true, Error: failed, Err: "Internal Server Error", Route: "GET /a", Status: status, Span: Span{SpanID: "01", Name: "root"}})
+	wantStack, wantErr := "", ""
+	if failed {
+		wantStack, wantErr = gotStack, text
+	}
+	if got.Stack != wantStack || got.Err != wantErr {
+		t.Errorf("%s: err %q, stack %q", name, got.Err, got.Stack)
 	}
 }
 

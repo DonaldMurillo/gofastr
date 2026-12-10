@@ -295,7 +295,7 @@ func (a *App) sqliteShapeFindings(ctx context.Context, s DeployShape) []DeployFi
 			Fix:     "Use Postgres, or run 1 replica.",
 		})
 	}
-	if s.Disk == DiskEphemeral {
+	if file != "" && s.Disk == DiskEphemeral {
 		out = append(out, DeployFinding{
 			Refuse:  true,
 			Problem: "The data in " + where + " is lost on every redeploy of an ephemeral disk.",

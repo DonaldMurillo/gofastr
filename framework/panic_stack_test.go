@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-// A recovered module panic logs where it happened. GOTRACEBACK prints
-// nothing for a panic that was recovered, so the stack must reach the
-// log or the error names a panic nobody can find. The panic value stays
-// out of both: it may hold a secret.
+// A recovered module panic logs where it happened and the scrubbed panic value
+// with its type to the operator log. GOTRACEBACK prints nothing for a panic
+// that was recovered, so the stack must reach the log or the error names a
+// panic nobody can find. The panic value stays out of the returned error.
 func TestModulePanicLogsStack(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
@@ -31,8 +31,11 @@ func TestModulePanicLogsStack(t *testing.T) {
 	if !strings.Contains(log, "panicBattery).Init") {
 		t.Errorf("the log does not carry the panicking frame:\n%s", log)
 	}
-	if strings.Contains(log+err.Error(), "init kaboom") {
-		t.Errorf("SECURITY: the panic value reached the log or the error:\n%s\n%v", log, err)
+	if !strings.Contains(log, "init kaboom") || !strings.Contains(log, "panic_type=string") {
+		t.Errorf("the operator log lacks the scrubbed panic diagnostic or type:\n%s", log)
+	}
+	if strings.Contains(err.Error(), "init kaboom") {
+		t.Errorf("SECURITY: the panic value reached the returned error:\n%v", err)
 	}
 }
 

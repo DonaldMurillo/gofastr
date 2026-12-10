@@ -62,9 +62,10 @@ func start(t *testing.T, cfg telemetry.Config) appUnderTest {
 		case "boom":
 			w.WriteHeader(500)
 		case "declined":
-			// The commonest failure: log what went wrong, answer 500,
-			// with no step of the request marked failed.
-			logger.ErrorContext(r.Context(), "payment failed", "err", "card 4411 declined")
+			// Log a declared error_code alongside arbitrary error text: the
+			// declared code names the trace/issue while the raw error text
+			// stays in the operator log correlated by trace_id.
+			logger.ErrorContext(r.Context(), "payment failed", "error_code", "card_declined", "err", "card 4411 declined")
 			w.WriteHeader(500)
 		}
 	}))
@@ -288,9 +289,9 @@ func TestPluginWrapsMissingHomeError(t *testing.T) {
 	}
 }
 
-// A handler that logs an error and answers 500 has its failure named by
-// what it logged, not by "Internal Server Error": that is what tells
-// one issue from another.
+// A handler that logs a declared error_code and answers 500 has its failure
+// named by that stable code (not by arbitrary error text, which stays in the
+// operator log correlated by trace_id), while an unexplained 500 carries "500".
 func TestFailureIsNamedByTheErrorTheAppLogged(t *testing.T) {
 	a := start(t, telemetry.Config{SampleRate: 1})
 	a.get("/orders/declined")
@@ -303,8 +304,11 @@ func TestFailureIsNamedByTheErrorTheAppLogged(t *testing.T) {
 	byErr := map[string]int{}
 	for _, is := range issues {
 		byErr[is.Err] = is.Count
+		if strings.Contains(is.Err, "4411") || strings.Contains(is.Example, "4411") {
+			t.Errorf("SECURITY: arbitrary error text leaked into trace issue: %+v", is)
+		}
 	}
-	if byErr["card N declined"] != 2 || byErr["Internal Server Error"] != 1 {
+	if byErr["card_declined"] != 2 || byErr["Internal Server Error"] != 1 {
 		t.Fatalf("issues: %v", byErr)
 	}
 }
@@ -365,15 +369,68 @@ func TestPanicLeavesItsStackOnTheRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(tr.Err, "index out of range [3] with length 0") {
-		t.Errorf("what went wrong: %q", tr.Err)
+	if tr.Err != "panic" {
+		t.Errorf("what went wrong: %q, want %q (never raw panic text)", tr.Err, "panic")
 	}
 	if !strings.HasPrefix(tr.Stack, "github.com/DonaldMurillo/gofastr/battery/telemetry_test.lookUpOrder(") || !strings.Contains(tr.Stack, "telemetry_test.go:") {
 		t.Errorf("where it failed:\n%s", tr.Stack)
 	}
-	// The issue it groups under is named by the panic, numbers aside.
+	// The issue it groups under is named by error.type ("panic"), never the raw panic message.
 	issues, _, err := a.store.Issues(time.Time{}, time.Time{}, 10)
-	if err != nil || len(issues) != 1 || !strings.Contains(issues[0].Err, "index out of range [N] with length N") {
+	if err != nil || len(issues) != 1 || issues[0].Err != "panic" {
 		t.Fatalf("issues: %+v, %v", issues, err)
+	}
+}
+
+// Telemetry closes its log sink via OnStopFirst so ordinary OnStop hooks
+// (including ones registered before telemetry.Init) can still write teardown
+// logs during Shutdown.
+func TestLogSinkStaysOpenForOtherStopHooks(t *testing.T) {
+	dir := t.TempDir()
+	tel := telemetry.New(telemetry.Config{Dir: dir, ExternalTracerProvider: true, SampleRate: 1})
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
+	var beforeErr, afterErr error
+	// Registered BEFORE telemetry: under LIFO OnStop, this runs AFTER any
+	// ordinary OnStop registered by telemetry, so it succeeds only if
+	// telemetry registered via OnStopFirst.
+	app.OnStop(func() error {
+		beforeErr = tel.LogSink().Write([]byte(`{"time":"2026-11-13T00:00:00Z","level":"INFO","msg":"teardown.before"}` + "\n"))
+		return nil
+	})
+	app.RegisterPlugin(tel)
+	app.RegisterPlugin(log.New(log.Config{Sinks: []log.Sink{tel.LogSink()}, Console: log.ConsoleOff}))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatalf("InitPlugins: %v", err)
+	}
+	app.OnStop(func() error {
+		afterErr = tel.LogSink().Write([]byte(`{"time":"2026-11-13T00:00:00Z","level":"INFO","msg":"teardown.after"}` + "\n"))
+		return nil
+	})
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if beforeErr != nil || afterErr != nil {
+		t.Fatalf("telemetry log sink closed before ordinary OnStop hook ran: before=%v after=%v", beforeErr, afterErr)
+	}
+	// Because telemetry registered before battery/log and OnStopFirst runs in
+	// reverse order, battery/log writes app.stop before telemetry closes.
+	store, err := itel.Open(itel.Config{Dir: dir})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+	lines, err := store.TailLogs(50, slog.LevelDebug)
+	if err != nil {
+		t.Fatalf("TailLogs: %v", err)
+	}
+	foundStop := false
+	for _, e := range lines {
+		if strings.Contains(string(e.Line), `"msg":"app.stop"`) {
+			foundStop = true
+			break
+		}
+	}
+	if !foundStop {
+		t.Fatalf("app.stop was dropped because telemetry closed before battery/log; got %d lines", len(lines))
 	}
 }

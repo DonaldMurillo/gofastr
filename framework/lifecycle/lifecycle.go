@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 // ErrShuttingDown is returned by a registration made after Shutdown has begun.
@@ -44,11 +46,11 @@ type Lifecycle struct {
 // New creates a new Lifecycle manager.
 func New() *Lifecycle {
 	return &Lifecycle{
-		timeout: 30 * time.Second,
+		timeout: 15 * time.Second,
 	}
 }
 
-// WithTimeout sets the drain timeout (default 30s); d <= 0 keeps the current one.
+// WithTimeout sets the drain timeout (default 15s); d <= 0 keeps the current one.
 func WithTimeout(d time.Duration) func(*Lifecycle) {
 	return func(lc *Lifecycle) {
 		if d > 0 {
@@ -115,7 +117,8 @@ func (lc *Lifecycle) Shutdown(ctx context.Context) error {
 		func(d Drainer) {
 			defer func() {
 				if r := recover(); r != nil {
-					recordErr(fmt.Errorf("drain panicked: %v", r))
+					textsafe.LogRecovered(drainCtx, nil, "lifecycle: drainer panicked", r, nil)
+					recordErr(fmt.Errorf("drain panicked (%T)", r))
 				}
 			}()
 			if err := d.Drain(drainCtx); err != nil {

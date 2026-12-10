@@ -1,0 +1,20 @@
+primitive: procgroup
+summary: Shared Unix process-group holder in internal/procgroup that reserves a PGID until Release sweeps remaining members and reaps the holder, preventing post-Wait PGID-reuse kills.
+code:
+  - internal/procgroup/
+invariants:
+  - id: pgid-held-until-release
+    rule: Every process joined to a Group runs in the holder's process group, the PGID stays reserved after the child's Wait (even if the holder was killed earlier) until Release sweeps and reaps the holder, Signal is a no-op after Release, and a second Release is harmless.
+    enforced_by:
+      - test: internal/procgroup.TestGroupHoldsPGIDUntilRelease
+      - test: cmd/mutate.TestAGoTestsGroupIdIsHeldUntilRelease
+      - test: cmd/mutate.TestASecondReleaseIsHarmless
+decisions:
+  - id: shared-pgid-holder
+    date: 2026-12-09
+    status: accepted
+    decision: Extract the holder-backed Unix process group into internal/procgroup so cmd/mutate and framework/experimental/harness/hook share one PGID-reuse-safe implementation.
+    rejected:
+      - option: Call syscall.Kill(-cmd.Process.Pid, SIGKILL) after cmd.Run returns without a holder.
+        why: cmd.Run calls Wait and releases the child's PID to the OS before returning, so a later kill to -pid can hit an unrelated process group that reused the ID.
+    upholds: [pgid-held-until-release]

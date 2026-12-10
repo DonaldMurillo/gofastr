@@ -239,10 +239,10 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	c.kept.Add(1)
 }
 
-// NoteError records an error the app logged inside a trace, and the
-// stack its line carried; the trace keeps the first of each.
+// NoteError records declared failure metadata (code or Go type) and the
+// origin stack from a log line inside a trace; the trace keeps the first of each.
 func (c *Collector) NoteError(traceID, text, stack string) {
-	if text == "" {
+	if text == "" && stack == "" {
 		return
 	}
 	text = cut(text, maxErrLen)
@@ -256,7 +256,7 @@ func (c *Collector) NoteError(traceID, text, stack string) {
 		c.open[traceID] = ot
 	}
 	var cost int64
-	if ot.logErr == "" {
+	if ot.logErr == "" && text != "" {
 		ot.logErr = text
 		cost += int64(160 + len(text))
 	}
@@ -271,9 +271,10 @@ func (c *Collector) NoteError(traceID, text, stack string) {
 	}
 }
 
-// LoggedError reads a log entry at ERROR or above inside a trace for
-// the error it names (its "panic", "err" or "error" attribute, else its
-// message) and the origin of its "stack".
+// LoggedError reads a log entry at ERROR or above inside a trace for declared
+// failure metadata ("error_code", "error.code", "panic_type", "error_type",
+// "error.type", or a "panic" marker as the constant "panic" — never arbitrary
+// error or panic message text) and the origin of its "stack".
 func LoggedError(entry []byte) (traceID, text, stack string, ok bool) {
 	lv, found := stringField(entry, `"level":`)
 	if !found || len(lv) < 5 || lv[:5] != "ERROR" {
@@ -282,13 +283,19 @@ func LoggedError(entry []byte) (traceID, text, stack string, ok bool) {
 	if traceID, found = stringField(entry, `"trace_id":`); !found || len(traceID) != 32 {
 		return "", "", "", false
 	}
-	for _, key := range []string{`"panic":`, `"err":`, `"error":`, `"msg":`} {
-		if text, found = stringField(entry, key); found && text != "" {
-			if st, has := stringField(entry, `"stack":`); has {
-				stack = panicstack.Origin(st)
-			}
-			return traceID, text, stack, true
+	if st, has := stringField(entry, `"stack":`); has && st != "" {
+		stack = panicstack.Origin(st)
+	}
+	for _, key := range []string{`"error_code":`, `"error.code":`, `"panic_type":`, `"error_type":`, `"error.type":`} {
+		if val, has := stringField(entry, key); has && val != "" {
+			return traceID, val, stack, true
 		}
+	}
+	if val, has := stringField(entry, `"panic":`); has && val != "" {
+		return traceID, "panic", stack, true
+	}
+	if stack != "" {
+		return traceID, "", stack, true
 	}
 	return "", "", "", false
 }

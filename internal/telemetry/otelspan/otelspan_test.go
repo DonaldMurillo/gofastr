@@ -204,11 +204,11 @@ func TestStackReachesTheTrace(t *testing.T) {
 
 	long := "app.handler(...)\n\t/app/h.go:12 +0x2\n" + strings.Repeat("y", 3000)
 	_, span := tracer.Start(context.Background(), "HTTP GET", trace.WithSpanKind(trace.SpanKindServer))
-	span.SetStatus(codes.Error, "index out of range")
-	span.SetAttributes(attribute.String("exception.stacktrace", long), attribute.String("http.route", "/a"))
+	span.SetStatus(codes.Error, "secret panic text must not be copied")
+	span.SetAttributes(attribute.String("error.type", "panic"), attribute.String("exception.stacktrace", long), attribute.String("http.route", "/a"))
 	span.End()
-	if len(kept) != 1 || kept[0].Stack != long || kept[0].Err != "index out of range" {
-		t.Fatalf("from the attribute: %d traces, stack of %d bytes, err %q", len(kept), len(kept[0].Stack), kept[0].Err)
+	if len(kept) != 1 || kept[0].Stack != long || kept[0].Err != "panic" {
+		t.Fatalf("from the attribute: %d traces, stack of %d bytes, err %q (want %q)", len(kept), len(kept[0].Stack), kept[0].Err, "panic")
 	}
 	for _, a := range kept[0].Spans[0].Attrs {
 		if a.Key == "exception.stacktrace" {
@@ -218,11 +218,11 @@ func TestStackReachesTheTrace(t *testing.T) {
 
 	kept = nil
 	_, span = tracer.Start(context.Background(), "job", trace.WithSpanKind(trace.SpanKindConsumer))
-	span.RecordError(errors.New("disk full"), trace.WithStackTrace(true))
+	span.RecordError(errors.New("disk full secret"), trace.WithStackTrace(true))
 	span.SetStatus(codes.Error, "")
 	span.End()
-	if len(kept) != 1 || !strings.Contains(kept[0].Stack, "TestStackReachesTheTrace") || kept[0].Err != "disk full" {
-		t.Fatalf("from a recorded error: %+v", kept)
+	if len(kept) != 1 || !strings.Contains(kept[0].Stack, "TestStackReachesTheTrace") || kept[0].Err != "*errors.errorString" {
+		t.Fatalf("from a recorded error: want exception.type *errors.errorString (never exception.message), got %+v", kept)
 	}
 
 	// A span that did not fail brings no stack, whatever it carries.
