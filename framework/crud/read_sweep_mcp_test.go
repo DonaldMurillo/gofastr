@@ -12,20 +12,51 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-// The list tool forwards only the params its schema advertises: an
-// operator the field's type refuses, and ?q= on an entity with no
-// SearchFields, are dropped (a wider page, never a narrower one).
-func TestMCPListToolDropsUnadvertisedParams(t *testing.T) {
+// The list tool refuses any param its schema does not advertise (an
+// operator the field's type refuses, a JSON field, ?q= on an entity with
+// no SearchFields, or an unknown key) instead of silently widening the page.
+func TestMCPListToolRefusesUnadvertisedParams(t *testing.T) {
 	ent := entity.Define("flags", entity.EntityConfig{Name: "flags", Table: "flags",
-		Fields: []schema.Field{{Name: "on", Type: schema.Bool}}}.WithTimestamps(false))
+		Fields: []schema.Field{
+			{Name: "on", Type: schema.Bool},
+			{Name: "meta", Type: schema.JSON},
+		}}.WithTimestamps(false))
+	ls := listToolSchema(ent, nil)
+	if ap, ok := ls["additionalProperties"].(bool); !ok || ap {
+		t.Fatalf("listToolSchema additionalProperties = %v, want false", ls["additionalProperties"])
+	}
+	props, _ := ls["properties"].(map[string]any)
+	if _, hasMeta := props["meta"]; hasMeta {
+		t.Fatalf("listToolSchema advertised JSON field meta: %v", props["meta"])
+	}
+	onProp, _ := props["on"].(map[string]any)
+	if desc, _ := onProp["description"].(string); strings.Contains(desc, "bracket form") {
+		t.Fatalf("ordinary field 'on' received control-named bracket description: %q", desc)
+	}
 	ch := &CrudHandler{Entity: ent}
+	var called bool
 	var query string
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
 		query = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[]}`))
 	})
-	if _, err := ch.listTool(router)(context.Background(), map[string]any{"on_gt": true, "q": "x", "on": true}); err != nil {
+	for _, bad := range []map[string]any{
+		{"on_gt": true, "on": true},
+		{"meta": "x", "on": true},
+		{"q": "x", "on": true},
+		{"bogus": "y"},
+	} {
+		called = false
+		if _, err := ch.listTool(router)(context.Background(), bad); err == nil {
+			t.Fatalf("unadvertised params %v succeeded, want refusal", bad)
+		}
+		if called {
+			t.Fatalf("unadvertised params %v reached the router", bad)
+		}
+	}
+	if _, err := ch.listTool(router)(context.Background(), map[string]any{"on": true}); err != nil {
 		t.Fatal(err)
 	}
 	if query != "on=true" {

@@ -1236,7 +1236,10 @@ prompts.
 
 `POST /v1/sessions/{id}/input` accepts either a one-shot synchronous
 mode (`?wait=turn`) or the streaming default (returns 202; events
-flow via SSE).
+flow via SSE). Command POST bodies exceeding `gate.MaxCommandBytes`
+(4 MiB) are refused with `413` (`BodyTooLarge`), matching the MCP HTTP
+transport; malformed or duplicate/case-folded JSON bodies are refused
+with `400` (`InvalidBody`).
 
 ### WebSocket API
 

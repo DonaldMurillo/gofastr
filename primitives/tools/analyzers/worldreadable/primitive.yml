@@ -51,7 +51,7 @@ decisions:
   - id: restrict-arm-needs-a-restrict
     date: 2026-10-28
     status: accepted
-    decision: The restrict arm fires only where a fileperm.Restrict follows the open, since that call shows the author meant the file to be owner-only even when it already existed (log handles that require tightening do so directly via fileperm.RestrictOpenFile per harness.logging/chmod-the-handle).
+    decision: The restrict arm fires only where a fileperm.Restrict follows the open, since that call shows the author meant the file to be owner-only even when it already existed (log handles that require tightening open through fileperm.OpenOwnerOnly, which wraps OpenNoFollow and RestrictOpenFile, per harness.logging/chmod-the-handle).
     rejected:
       - option: fire on every owner-only OpenFile without O_EXCL
         why: Lock files and caller-mode opens do not all claim to tighten pre-existing files, so firing on every OpenFile without a Restrict signal would produce false positives.

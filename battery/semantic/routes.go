@@ -30,8 +30,8 @@ func Handler(idx Index, opts ...HandlerOption) http.Handler {
 	}
 	mux := http.NewServeMux()
 	auth := requireAuth(cfg)
-	mux.Handle("POST /index", limitBody(requireJSON(auth(indexHandler(idx)))))
-	mux.Handle("POST /query", limitBody(requireJSON(auth(queryHandler(idx)))))
+	mux.Handle("POST /index", auth(limitBody(requireJSON(indexHandler(idx)))))
+	mux.Handle("POST /query", auth(limitBody(requireJSON(queryHandler(idx)))))
 	mux.Handle("GET /stats", auth(statsHandler(idx)))
 	mux.Handle("DELETE /doc/{id}", auth(deleteHandler(idx)))
 	mux.Handle("DELETE /doc", auth(deleteHandler(idx)))

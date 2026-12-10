@@ -36,7 +36,7 @@ decisions:
   - id: pin-host-to-the-bound-authority
     date: 2026-11-28
     status: accepted
-    decision: Local servers that own their listener (CLI servers and the harness web sidecar) pin Host to LoopbackGuards of the exact bound authority; listener-agnostic HTTP handlers that do not know their bound port (such as core/mcp.SetRequireLoopbackHost and kiln.cli) use IsLoopbackAuthority paired with a loopback bind.
+    decision: Local servers that own their listener (CLI servers and the harness web sidecar) pin Host to LoopbackGuards of the exact bound authority; listener-agnostic HTTP handlers that do not know their bound port (such as core/mcp.SetRequireLoopbackHost), and kiln.cli when bound to loopback (kiln.cli/host-pin-only-on-loopback), use IsLoopbackAuthority paired with a loopback bind.
     rejected:
       - option: Accept any request that reaches the loopback listener.
         why: A page on a domain the attacker points at 127.0.0.1 is same-origin to the browser and can read responses, such as the harness chat page with its bearer token; the rebound request still names the attacker's host, so the pin refuses it.

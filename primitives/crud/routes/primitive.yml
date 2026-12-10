@@ -59,11 +59,11 @@ invariants:
     enforced_by:
       - test: framework/crud.TestMCPDevImpliedMarksWriteToolsOnly
   - id: mcp-list-forwards-only-advertised-params
-    rule: The list tool forwards exactly the params listToolSchema advertises (no Hidden or NoQuery field, no operator the type refuses, q only with SearchFields), and refuses an empty or comma-holding _in list, a list for a scalar key and the plain key of a JSON field.
+    rule: The list tool forwards only the params listToolSchema advertises (with additionalProperties false), refuses any unadvertised, Hidden, NoQuery, unsupported-operator, or unknown parameter identically instead of widening the page, and refuses an empty or comma-holding _in list, a list for a scalar key, and the plain key of a JSON field.
     enforced_by:
       - test: framework/crud.TestMCP_ListToolOmitsHiddenFieldFilters
-      - test: framework/crud.TestMCPListToolDropsNoQueryArguments
-      - test: framework/crud.TestMCPListToolDropsUnadvertisedParams
+      - test: framework/crud.TestMCPListToolRefusesNoQueryArguments
+      - test: framework/crud.TestMCPListToolRefusesUnadvertisedParams
       - test: framework/crud.TestMCPListToolFilterShapes
       - test: framework/crud.TestToolFilterValuesRefusesOffSchemaShapes
       - test: framework/crud.TestMCPSchemaMatchesOpMatrix
@@ -128,13 +128,13 @@ decisions:
     rejected:
       - option: Check capabilities inside Redispatch.
         why: The broker owns the module-grant check, and a second one here would drift from it.
-  - id: unadvertised-filters-widen
-    date: 2026-11-14
+  - id: unadvertised-filters-refused
+    date: 2026-12-10
     status: accepted
-    decision: The MCP list tool projects only schema-advertised arguments into the underlying HTTP query string (ignoring unadvertised params such as Hidden/NoQuery fields or unsupported operators), while HTTP endpoints enforce filter/strict-by-default on raw query strings.
+    decision: The MCP list tool sets additionalProperties false in listToolSchema and refuses any unadvertised, Hidden, NoQuery, or unknown argument with an identical invalid-params error instead of silently dropping it and returning an unfiltered list.
     rejected:
-      - option: Forward unadvertised MCP tool arguments verbatim to the HTTP route.
-        why: MCP tool schemas advertise the exact allowed query contract to LLM callers, and forwarding unadvertised keys bypasses schema projection (HTTP callers still get strict 400 refusals via filter/strict-by-default).
+      - option: Silently drop unadvertised arguments and return a wider page.
+        why: Dropping an unknown or hidden filter widens the query to an unfiltered 200 list, contradicting data/uniform-scoping-across-reads-and-relations and security/uniform-anti-enumeration.
     upholds: [mcp-list-forwards-only-advertised-params]
   - id: llmmd-asks-the-mount
     date: 2026-11-14
