@@ -10,11 +10,11 @@ invariants:
     enforced_by:
       - test: core/bom.TestTrimDropsOneMark
   - id: every-reader-ignores-the-mark
-    rule: Every reader TestReadersIgnoreBOM lists reads a file with a leading mark through core/bom as it reads the file without one.
+    rule: Every reader TestReadersIgnoreBOM lists returns the same result for a file with a leading mark as for the same file without one.
     enforced_by:
       - test: core/bom.TestReadersIgnoreBOM
   - id: unmountable-readers-import-no-internal
-    rule: core/dotenv, core/markdown and core/yaml import no gofastr internal package.
+    rule: core/dotenv, core/markdown and core/yaml import core/bom directly and import no gofastr internal package.
     enforced_by:
       - test: core/bom.TestUnmountableReadersSkipBOMPackage
 decisions:
