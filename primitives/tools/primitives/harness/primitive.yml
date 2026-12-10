@@ -3,14 +3,10 @@ summary: The multi-harness hooks behind primitives hook and primitives stop (Cla
 code:
   - cmd/primitives/harness.go
   - cmd/primitives/run_test.go
-  - .claude/settings.json
-  - .codex/hooks.json
-  - .agents/hooks.json
-  - .omp/extensions/primitives.ts
 docs:
   - primitives/README.md
 on_change:
-  - The hooks are wired in .claude/settings.json, .codex/hooks.json, .agents/hooks.json, .omp/extensions/primitives.ts, and evals/primitives/cmd/primitives-eval/tasks.go for the hook and harness conditions; a change to how they are invoked, or to the stop timeout, changes all of them.
+  - "The hooks are wired in .claude/settings.json, .codex/hooks.json, .agents/hooks.json, .omp/extensions/primitives.ts, and evals/primitives/cmd/primitives-eval/tasks.go for the hook and harness conditions; a change to how they are invoked, or to the stop timeout, changes all of them. (The four harness config files stay out of code: because evals/primitives isolate() strips them from eval cells.)"
 invariants:
   - id: stop-speaks-through-stdout
     rule: stop always exits 0 and sends an agent back only by printing a block decision as JSON on stdout, because the hook runs through go run, which reports every failing exit as 1, and Claude Code blocks only on 2.

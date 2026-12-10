@@ -133,13 +133,6 @@ func TestCheckCommand(t *testing.T) {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 
-	// Bad flags exit 2.
-	stdout.Reset()
-	stderr.Reset()
-	if code := run(root, []string{"check", "--staged", "--base", "HEAD"}, strings.NewReader(""), &stdout, &stderr); code != 2 {
-		t.Fatalf("conflicting flags exited %d, want 2", code)
-	}
-
 	// A lint violation fails check with exit 1.
 	badManifest := strings.Replace(mustRead(t, filepath.Join(root, "primitives/a/primitive.yml")), "docs/a.md", "docs/missing.md", 1)
 	if err := os.WriteFile(filepath.Join(root, "primitives/a/primitive.yml"), []byte(badManifest), 0o600); err != nil {
@@ -152,6 +145,25 @@ func TestCheckCommand(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "REGISTRY PROBLEMS") {
 		t.Errorf("expected REGISTRY PROBLEMS in stdout:\n%s", stdout.String())
+	}
+}
+
+func TestCheckUsageAndWriteErrors(t *testing.T) {
+	root := initCheckFixture(t)
+	for _, bad := range [][]string{
+		{"check", "--staged", "--base", "HEAD"},
+		{"check", "--unknown"},
+		{"check", "--base"},
+		{"check", "--range"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(root, bad, strings.NewReader(""), &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage: primitives check") {
+			t.Fatalf("%v exited %d (stderr=%q), want exit 2 with usage", bad, code, stderr.String())
+		}
+	}
+	var stderr bytes.Buffer
+	if code := run(root, []string{"check", "--base", "HEAD"}, strings.NewReader(""), errWriter{}, &stderr); code != 2 {
+		t.Fatalf("write error exited %d, want 2", code)
 	}
 }
 
@@ -288,6 +300,57 @@ func TestCheckRangeAndStaleGeneratedFile(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "primitives gen") {
 		t.Fatalf("expected stale generated file problem, got:\n%s", stdout.String())
+	}
+}
+
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+func TestOMPExtensionGuards(t *testing.T) {
+	bunBin, err := exec.LookPath("bun")
+	if err != nil {
+		t.Skip("bun not installed")
+	}
+	extPath, err := filepath.Abs(filepath.Join("..", "..", ".omp", "extensions", "primitives.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := initCheckFixture(t)
+	if err := os.WriteFile(filepath.Join(root, "a/a.go"), []byte("package a\n\nfunc A() int { return 2 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Provide a fake `go` on PATH that echoes predictable Claude-format hook/stop JSON
+	// so we exercise the TypeScript extension guards without waiting for `go run`.
+	binDir := t.TempDir()
+	fakeGo := filepath.Join(binDir, "go")
+	script := `#!/bin/sh
+case "$3" in
+  hook) printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"twin-notice"}}\n' ;;
+  stop) printf '{"decision":"block","reason":"stop-reason"}\n' ;;
+esac
+`
+	if err := os.WriteFile(fakeGo, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	js := `
+import ext from ` + "`" + filepath.ToSlash(extPath) + "`" + `;
+const handlers = new Map();
+ext({ on(ev, fn) { handlers.set(ev, fn); } });
+const ctx = { cwd: ` + "`" + filepath.ToSlash(root) + "`" + `, sessionManager: { getSessionId: () => "omp-1" } };
+const r1 = await handlers.get("tool_result")({ toolName: "read" }, ctx);
+if (r1 !== undefined) throw new Error("read tool should be skipped");
+const r2 = await handlers.get("tool_result")({ toolName: "edit" }, ctx);
+if (r2?.additionalContext !== "twin-notice") throw new Error("edit should return additionalContext: " + JSON.stringify(r2));
+const s1 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_active: true }, ctx);
+if (s1 !== undefined) throw new Error("stop_hook_active should skip");
+const s2 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_active: false }, ctx);
+if (s2?.decision !== "block" || s2?.reason !== "stop-reason") throw new Error("session_stop should return block: " + JSON.stringify(s2));
+`
+	cmd := exec.Command(bunBin, "-e", js)
+	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bun extension test failed: %v\n%s", err, out)
 	}
 }
 

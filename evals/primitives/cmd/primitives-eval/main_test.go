@@ -186,6 +186,30 @@ func TestIsolateDropsHarnessAndProjectSettings(t *testing.T) {
 	}
 }
 
+func TestIsolateKeepsHarnessPrimitiveManifestConsistent(t *testing.T) {
+	manifest, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "primitives", "tools", "primitives", "harness", "primitive.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// None of the project hook files stripped by isolate() may appear under code:,
+	// or primitives lint / stop inside a non-bare eval cell will fail on missing files.
+	inCode := false
+	for line := range strings.SplitSeq(string(manifest), "\n") {
+		if !strings.HasPrefix(line, " ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
+			inCode = strings.TrimSpace(line) == "code:"
+			continue
+		}
+		if !inCode {
+			continue
+		}
+		for _, stripped := range []string{".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json", ".omp/extensions/primitives.ts"} {
+			if strings.Contains(line, stripped) {
+				t.Errorf("harness primitive.yml lists stripped file %q under code:; isolate() removes it from eval cells", stripped)
+			}
+		}
+	}
+}
+
 func TestGradingIgnoresWhatTheAgentCommitted(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {

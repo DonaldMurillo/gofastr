@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -213,12 +214,14 @@ func writeCheckReport(w io.Writer, report checkReport, asJSON bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(report)
 	}
-	writeCheckProblems(w, report.Problems)
-	writeCheckTwins(w, report.Twins)
-	writeCheckNotices(w, report.Notices)
-	writeCheckJudged(w, report.Judged, report.Notices)
-	writeCheckNorthStars(w, report.NorthStars)
-	return nil
+	var buf bytes.Buffer
+	writeCheckProblems(&buf, report.Problems)
+	writeCheckTwins(&buf, report.Twins)
+	writeCheckNotices(&buf, report.Notices)
+	writeCheckJudged(&buf, report.Judged, report.Notices)
+	writeCheckNorthStars(&buf, report.NorthStars)
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 func writeCheckProblems(w io.Writer, problems []string) {
