@@ -14,12 +14,13 @@ invariants:
     enforced_by:
       - test: core/middleware.TestDefaultCSPBoundsFormAndObject
   - id: hsts-only-over-https
-    rule: Strict-Transport-Security is sent only over TLS, an X-Forwarded-Proto of exactly https in any case, or Secure true, with a one-year max-age by default and none at HSTSMaxAge -1.
+    rule: Strict-Transport-Security is sent only over direct TLS, an X-Forwarded-Proto of exactly https (ASCII case-insensitive) from a trusted proxy (SecurityHeadersConfig.TrustedProxies or AppConfig.TrustedProxies via request context), or Secure true, with a one-year max-age by default and none at HSTSMaxAge -1.
     enforced_by:
       - test: core/middleware.TestHSTSDefaultOnTLS
       - test: core/middleware.TestHSTSHonorsForwardedProto
       - test: core/middleware.TestHSTSAbsentOnPlainHTTP
       - test: core/middleware.TestHSTSForwardedProtoExactValueOnly
+      - test: framework.TestAppProxiesReachUIHost
   - id: cross-origin-isolation-by-default
     rule: Cross-Origin-Resource-Policy and Cross-Origin-Opener-Policy default to same-origin.
     enforced_by:

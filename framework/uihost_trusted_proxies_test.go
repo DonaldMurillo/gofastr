@@ -45,5 +45,9 @@ func TestAppProxiesReachUIHost(t *testing.T) {
 		if link := get("/").Header().Get("Link"); !strings.Contains(link, "<"+c.want+"/.well-known/agent-card.json>") {
 			t.Errorf("peer %s: Link wants origin %s, Link: %q", c.remote, c.want, link)
 		}
+		wantHSTS := strings.HasPrefix(c.want, "https://")
+		if gotHSTS := get("/").Header().Get("Strict-Transport-Security") != ""; gotHSTS != wantHSTS {
+			t.Errorf("peer %s: HSTS present=%v, want %v", c.remote, gotHSTS, wantHSTS)
+		}
 	}
 }

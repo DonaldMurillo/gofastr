@@ -13,11 +13,12 @@ invariants:
     enforced_by:
       - test: core/middleware.TestCSRFLetsCSPReportsThrough
   - id: host-prefix-on-secure-requests
-    rule: On a request that is secure by CookieSecure, TLS or X-Forwarded-Proto https in any case, the cookie name, a custom CookieName included, carries the __Host- prefix unless NoHostPrefix is set, and a CookiePath other than "/" without NoHostPrefix panics at construction.
+    rule: On a request that is secure by CookieSecure, direct TLS, or X-Forwarded-Proto https (ASCII case-insensitive) from a trusted proxy (CSRFConfig.TrustedProxies or AppConfig.TrustedProxies via request context), the cookie name, a custom CookieName included, carries the __Host- prefix unless NoHostPrefix is set, and a CookiePath other than "/" without NoHostPrefix panics at construction.
     enforced_by:
       - test: core/middleware.TestCustomCSRFNameGetsHostPrefix
       - test: core/middleware.TestPlantedPlainCookieRefused
       - test: core/middleware.TestCSRFCookieSecureBehindProxy
+      - test: core/middleware.TestCSRFCookieIgnoresUntrustedForwardedProto
       - test: core/middleware.TestHostPrefixNeedsRootPath
   - id: unsafe-request-needs-signed-matching-token
     rule: An unsafe request passes only when its header or form token, unmasked, equals the cookie in constant time and the cookie's HMAC verifies under SecretKey or an AdditionalKeys entry.

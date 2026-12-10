@@ -20,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 func logSlogWarnDefault(msg string) {
@@ -32,8 +33,14 @@ type CSRFConfig struct {
 	HeaderName string
 	CookiePath string
 
-	// CookieSecure marks the cookie Secure on every request, not only TLS or X-Forwarded-Proto: https ones.
+	// CookieSecure marks the cookie Secure on every request, not only direct TLS or X-Forwarded-Proto: https from a trusted proxy.
 	CookieSecure bool
+
+	// TrustedProxies lists peer IPs or CIDRs whose X-Forwarded-Proto: https
+	// header is honored; when empty, falls back to AppConfig.TrustedProxies on
+	// the request context (clientip.TrustedFrom) and trusts no proxy when
+	// neither is configured.
+	TrustedProxies []string
 
 	// NoHostPrefix keeps CookieName without the __Host- prefix on secure requests, for a CookiePath other than "/".
 	NoHostPrefix bool
@@ -93,8 +100,7 @@ func ensureCSRFKey(cfg *CSRFConfig) {
 	cfg.SecretKey = csrfAutoKey
 }
 
-// CSRF returns middleware that sets a signed token cookie on safe methods and answers 403 to an unsafe method whose header or form token does not match a validly signed cookie.
-func CSRF(cfg CSRFConfig) Middleware {
+func normalizeCSRFConfig(cfg *CSRFConfig) {
 	if cfg.HeaderName == "" {
 		cfg.HeaderName = "X-CSRF-Token"
 	}
@@ -110,86 +116,112 @@ func CSRF(cfg CSRFConfig) Middleware {
 	if cfg.CookiePath != "/" && (!cfg.NoHostPrefix || strings.HasPrefix(cfg.CookieName, "__Host-")) {
 		panic(fmt.Sprintf("csrf: CookiePath %q cannot carry the __Host- prefix, which needs Path=/; set NoHostPrefix to accept a cookie a sibling subdomain can plant", cfg.CookiePath))
 	}
-	ensureCSRFKey(&cfg)
-	resolveCookieName := func(secure bool) string {
-		if cfg.CookieName != "" {
-			if secure && !cfg.NoHostPrefix && !strings.HasPrefix(cfg.CookieName, "__Host-") {
-				return "__Host-" + cfg.CookieName
-			}
-			return cfg.CookieName
+	ensureCSRFKey(cfg)
+}
+
+func csrfCookieName(cfg CSRFConfig, secure bool) string {
+	if cfg.CookieName != "" {
+		if secure && !cfg.NoHostPrefix && !strings.HasPrefix(cfg.CookieName, "__Host-") {
+			return "__Host-" + cfg.CookieName
 		}
-		if secure && !cfg.NoHostPrefix {
-			return "__Host-csrf"
-		}
-		return "csrf_token"
+		return cfg.CookieName
 	}
+	if secure && !cfg.NoHostPrefix {
+		return "__Host-csrf"
+	}
+	return "csrf_token"
+}
+
+func handleSafeCSRF(w http.ResponseWriter, r *http.Request, next http.Handler, cfg CSRFConfig, cookieName string, secure bool) {
+	if TokenFromContext(r.Context()) != "" {
+		next.ServeHTTP(w, r)
+		return
+	}
+	token, ok := existingValidCSRFCookie(r, cookieName, cfg)
+	if !ok {
+		tok, err := generateSignedCSRFToken(cfg.SecretKey)
+		if err != nil {
+			i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+			return
+		}
+		token = tok
+		//gofastr:allow(GOFASTR1404) the double-submit pattern requires a JS-readable cookie: the client reads this value to set the matching header, and an attacker on another origin can do neither. Secure and SameSite are set below.
+		http.SetCookie(w, &http.Cookie{
+			Name:     cookieName,
+			Value:    tok,
+			Path:     cfg.CookiePath,
+			HttpOnly: false,
+			Secure:   secure,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+	ctx := context.WithValue(r.Context(), csrfTokenCtxKey{}, token)
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func existingValidCSRFCookie(r *http.Request, cookieName string, cfg CSRFConfig) (string, bool) {
+	existing, err := r.Cookie(cookieName)
+	if err != nil || !verifySignedTokenAny(existing.Value, cfg.SecretKey, cfg.AdditionalKeys) {
+		return "", false
+	}
+	return existing.Value, true
+}
+
+func handleUnsafeCSRF(w http.ResponseWriter, r *http.Request, next http.Handler, cfg CSRFConfig, cookieName string) {
+	cookie, err := r.Cookie(cookieName)
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusForbidden, reasonCSRFMissingCookie)
+		return
+	}
+	submitted, ok := readSubmittedCSRFToken(w, r, cfg)
+	if !ok {
+		return
+	}
+	submitted = unmaskCSRFToken(submitted)
+	if submitted == "" || subtle.ConstantTimeCompare([]byte(submitted), []byte(cookie.Value)) != 1 {
+		i18n.HTTPError(w, r, http.StatusForbidden, reasonCSRFTokenMismatch)
+		return
+	}
+	if !verifySignedTokenAny(cookie.Value, cfg.SecretKey, cfg.AdditionalKeys) {
+		i18n.HTTPError(w, r, http.StatusForbidden, reasonCSRFBadSignature)
+		return
+	}
+	ctx := context.WithValue(r.Context(), csrfSubmissionKey{}, csrfSubmission{header: cfg.HeaderName, token: submitted})
+	ctx = context.WithValue(ctx, csrfTokenCtxKey{}, cookie.Value)
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func readSubmittedCSRFToken(w http.ResponseWriter, r *http.Request, cfg CSRFConfig) (string, bool) {
+	submitted := r.Header.Get(cfg.HeaderName)
+	if submitted != "" || !isFormContentType(r) {
+		return submitted, true
+	}
+	buf, err := readAndBufferCapped(r, cfg.MaxFormBytes)
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, reasonCSRFFormTooLarge)
+		return "", false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(buf))
+	return parseFormField(buf, r.Header.Get("Content-Type"), cfg.FormField), true
+}
+
+// CSRF returns middleware that sets a signed token cookie on safe methods and answers 403 to an unsafe method whose header or form token does not match a validly signed cookie.
+func CSRF(cfg CSRFConfig) Middleware {
+	normalizeCSRFConfig(&cfg)
+	trusted := clientip.ParseProxies(cfg.TrustedProxies)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if (cfg.Skip != nil && cfg.Skip(r)) || isCSPReportPost(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			secure := requestIsHTTPS(r, cfg.CookieSecure)
-			cookieName := resolveCookieName(secure)
-
+			secure := requestIsHTTPS(r, cfg.CookieSecure, trusted)
+			cookieName := csrfCookieName(cfg, secure)
 			if isSafeMethod(r.Method) {
-				if TokenFromContext(r.Context()) != "" {
-					next.ServeHTTP(w, r)
-					return
-				}
-				var token string
-				if existing, err := r.Cookie(cookieName); err == nil &&
-					verifySignedTokenAny(existing.Value, cfg.SecretKey, cfg.AdditionalKeys) {
-					token = existing.Value
-				} else {
-					tok, err := generateSignedCSRFToken(cfg.SecretKey)
-					if err != nil {
-						i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-						return
-					}
-					token = tok
-					//gofastr:allow(GOFASTR1404) the double-submit pattern requires a JS-readable cookie: the client reads this value to set the matching header, and an attacker on another origin can do neither. Secure and SameSite are set below.
-					http.SetCookie(w, &http.Cookie{
-						Name:     cookieName,
-						Value:    tok,
-						Path:     cfg.CookiePath,
-						HttpOnly: false,
-						Secure:   secure,
-						SameSite: http.SameSiteLaxMode,
-					})
-				}
-				ctx := context.WithValue(r.Context(), csrfTokenCtxKey{}, token)
-				next.ServeHTTP(w, r.WithContext(ctx))
+				handleSafeCSRF(w, r, next, cfg, cookieName, secure)
 				return
 			}
-
-			cookie, err := r.Cookie(cookieName)
-			if err != nil {
-				i18n.HTTPError(w, r, http.StatusForbidden, reasonCSRFMissingCookie)
-				return
-			}
-			submitted := r.Header.Get(cfg.HeaderName)
-			if submitted == "" && isFormContentType(r) {
-				buf, err := readAndBufferCapped(r, cfg.MaxFormBytes)
-				if err != nil {
-					i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, reasonCSRFFormTooLarge)
-					return
-				}
-				submitted = parseFormField(buf, r.Header.Get("Content-Type"), cfg.FormField)
-				r.Body = io.NopCloser(bytes.NewReader(buf))
-			}
-			submitted = unmaskCSRFToken(submitted)
-			if submitted == "" || subtle.ConstantTimeCompare([]byte(submitted), []byte(cookie.Value)) != 1 {
-				i18n.HTTPError(w, r, http.StatusForbidden, reasonCSRFTokenMismatch)
-				return
-			}
-			if !verifySignedTokenAny(cookie.Value, cfg.SecretKey, cfg.AdditionalKeys) {
-				i18n.HTTPError(w, r, http.StatusForbidden, reasonCSRFBadSignature)
-				return
-			}
-			ctx := context.WithValue(r.Context(), csrfSubmissionKey{}, csrfSubmission{header: cfg.HeaderName, token: submitted})
-			ctx = context.WithValue(ctx, csrfTokenCtxKey{}, cookie.Value)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			handleUnsafeCSRF(w, r, next, cfg, cookieName)
 		})
 	}
 }
