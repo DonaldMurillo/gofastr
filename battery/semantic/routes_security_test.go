@@ -91,7 +91,7 @@ func TestHTTPDelete_RequiresAuthentication(t *testing.T) {
 }
 
 func TestHTTPIndex_RejectsTextPlainJSON(t *testing.T) {
-	h := Handler(errIndex{})
+	h := Handler(errIndex{}, WithInsecureDisabledAuth())
 	req := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(`{"documents":[{"id":"a","text":"alpha"}]}`))
 	req.Header.Set("Content-Type", "text/plain")
 	rec := httptest.NewRecorder()
@@ -103,7 +103,7 @@ func TestHTTPIndex_RejectsTextPlainJSON(t *testing.T) {
 }
 
 func TestHTTPIndex_RejectsMissingContentType(t *testing.T) {
-	h := Handler(errIndex{})
+	h := Handler(errIndex{}, WithInsecureDisabledAuth())
 	req := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(`{"documents":[{"id":"a","text":"alpha"}]}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -114,7 +114,7 @@ func TestHTTPIndex_RejectsMissingContentType(t *testing.T) {
 }
 
 func TestHTTPQuery_RejectsTextPlainJSON(t *testing.T) {
-	h := Handler(errIndex{})
+	h := Handler(errIndex{}, WithInsecureDisabledAuth())
 	req := httptest.NewRequest(http.MethodPost, "/query", bytes.NewBufferString(`{"text":"alpha","k":1}`))
 	req.Header.Set("Content-Type", "text/plain")
 	rec := httptest.NewRecorder()
@@ -126,13 +126,41 @@ func TestHTTPQuery_RejectsTextPlainJSON(t *testing.T) {
 }
 
 func TestHTTPQuery_RejectsMissingContentType(t *testing.T) {
-	h := Handler(errIndex{})
+	h := Handler(errIndex{}, WithInsecureDisabledAuth())
 	req := httptest.NewRequest(http.MethodPost, "/query", bytes.NewBufferString(`{"text":"alpha","k":1}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("SECURITY: [semantic] POST /query accepted JSON body without Content-Type (%d). Attack: ambiguous parser acceptance.", rec.Code)
+	}
+}
+
+func TestHTTPAuthRunsBeforeBodyAndMediaChecks(t *testing.T) {
+	oversize := `{"text":"` + strings.Repeat("A", 2<<20) + `"}`
+	for _, h := range []http.Handler{
+		Handler(errIndex{}),
+		Handler(errIndex{}, WithAuthToken("secret")),
+	} {
+		for _, path := range []string{"/index", "/query"} {
+			for _, tc := range []struct {
+				name, ct, body string
+			}{
+				{"text/plain", "text/plain", `{"x":1}`},
+				{"missing-ct", "", `{"x":1}`},
+				{"oversize", "application/json", oversize},
+			} {
+				req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(tc.body))
+				if tc.ct != "" {
+					req.Header.Set("Content-Type", tc.ct)
+				}
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if rec.Code != http.StatusUnauthorized {
+					t.Errorf("unauthenticated POST %s (%s) = %d, want 401 (no pre-auth 413/415 oracle)", path, tc.name, rec.Code)
+				}
+			}
+		}
 	}
 }
 
@@ -316,5 +344,43 @@ func TestHandlerAnswersAreNoStore(t *testing.T) {
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 			t.Errorf("%s %s Cache-Control = %q, want no-store", c.method, c.path, got)
 		}
+	}
+}
+
+func TestHTTPIndex_AcceptsPlusJSONAndUsesErrorBody(t *testing.T) {
+	idx, err := Open(Options{Embedder: NewStubEmbedder(16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(idx, WithInsecureDisabledAuth())
+
+	// +json structured suffix is accepted by handler.IsJSONContentType.
+	req := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(`{"documents":[{"id":"a","text":"alpha"}]}`))
+	req.Header.Set("Content-Type", "application/merge-patch+json; charset=utf-8")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST /index with +json status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Error responses use core/handler.ErrorBody (success, code, error, reason).
+	bad := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(`{"documents":[]}`))
+	bad.Header.Set("Content-Type", "application/json")
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, bad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("empty documents status = %d, want 400", recBad.Code)
+	}
+	var env struct {
+		Success bool   `json:"success"`
+		Code    int    `json:"code"`
+		Error   string `json:"error"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.Unmarshal(recBad.Body.Bytes(), &env); err != nil {
+		t.Fatalf("invalid error JSON: %v", err)
+	}
+	if env.Success || env.Code != http.StatusBadRequest || env.Error == "" || env.Reason == "" {
+		t.Fatalf("error envelope missing handler.ErrorBody fields: %+v (raw=%s)", env, recBad.Body.String())
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/backoff"
 )
 
 // Is reports whether err is SQLITE_BUSY (or its table-locked cousin).
@@ -34,8 +36,9 @@ func Retry(ctx context.Context, fn func(context.Context) error) error {
 		ctx, cancel = context.WithTimeout(ctx, DefaultBudget)
 		defer cancel()
 	}
-	delay := 5 * time.Millisecond
-	for {
+	const baseDelay = 5 * time.Millisecond
+	for attempt := 1; ; attempt++ {
+		delay := backoff.Exponential(baseDelay, maxDelay, attempt)
 		pause := delay/2 + rand.N(delay/2+1)
 		t := time.NewTimer(pause)
 		select {
@@ -50,7 +53,6 @@ func Retry(ctx context.Context, fn func(context.Context) error) error {
 		if err = fn(ctx); err == nil || !Is(err) {
 			return err
 		}
-		delay = min(delay*2, maxDelay)
 	}
 }
 

@@ -36,12 +36,12 @@ decisions:
   - id: pin-host-to-the-bound-authority
     date: 2026-11-28
     status: accepted
-    decision: The CLI's local servers compare Host against the authorities of the address they bound, which is the DNS-rebinding defence.
+    decision: Local servers that own their listener (CLI servers and the harness web sidecar) pin Host to LoopbackGuards of the exact bound authority; listener-agnostic HTTP handlers that do not know their bound port (such as core/mcp.SetRequireLoopbackHost), and kiln.cli when bound to loopback (kiln.cli/host-pin-only-on-loopback), use IsLoopbackAuthority paired with a loopback bind.
     rejected:
       - option: Accept any request that reaches the loopback listener.
         why: A page on a domain the attacker points at 127.0.0.1 is same-origin to the browser and can read responses, such as the harness chat page with its bearer token; the rebound request still names the attacker's host, so the pin refuses it.
-      - option: Accept any loopback host name, as the harness web sidecar did.
-        why: Pinning the exact authority also refuses a request for another loopback port or IP.
+      - option: Accept any loopback host name even when the server owns its listener, as the harness web sidecar did.
+        why: When the bound port is known, pinning the exact authority also refuses a request for another loopback port or IP.
     upholds: [loopback-and-wildcard-binds-admit-loopback-names, other-bind-allows-only-itself, empty-allow-list-allows-nothing]
   - id: loopback-guards-in-netguard
     date: 2026-11-30

@@ -911,24 +911,31 @@ func TestMCP_ListToolOmitsHiddenFieldFilters(t *testing.T) {
 	})
 	ch, _ := setupSecurityTestHandler(t, cfg, ddl)
 
+	var called bool
 	var gotQuery url.Values
 	rec := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
 		gotQuery = r.URL.Query()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[],"total":0}`))
 	})
 
 	handler := ch.listTool(rec)
-	_, _ = handler(context.Background(), map[string]any{
-		"name":               "visible",     // visible field, allowed
-		"password_hash":      "$2a$10$abc",  // hidden eq probe
-		"password_hash_like": "$2a$10$abc%", // hidden LIKE probe
-	})
-
 	for _, k := range []string{"password_hash", "password_hash_like"} {
-		if gotQuery.Has(k) {
-			t.Errorf("SECURITY: [mcp] _list tool forwarded hidden-field filter %q=%q. Attack: hidden-column value-disclosure oracle.", k, gotQuery.Get(k))
+		called = false
+		_, err := handler(context.Background(), map[string]any{
+			"name": "visible",
+			k:      "$2a$10$abc",
+		})
+		if err == nil {
+			t.Errorf("SECURITY: [mcp] _list tool accepted hidden-field filter %q instead of failing closed", k)
 		}
+		if called {
+			t.Errorf("SECURITY: [mcp] _list tool forwarded hidden-field filter %q to router (%v). Attack: hidden-column value-disclosure oracle.", k, gotQuery)
+		}
+	}
+	if _, err := handler(context.Background(), map[string]any{"name": "visible"}); err != nil {
+		t.Fatalf("visible filter 'name' was refused: %v", err)
 	}
 	if !gotQuery.Has("name") {
 		t.Errorf("visible filter 'name' was dropped — filter forwarding too aggressive")

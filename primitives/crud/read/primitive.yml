@@ -236,9 +236,9 @@ decisions:
   - id: typed-query-gates-tenant-not-owner
     date: 2026-11-14
     status: accepted
-    decision: A TypedQuery refuses a MultiTenant read with no tenant on ctx but reads across owners when ctx has no owner.
+    decision: A top-level TypedQuery refuses a MultiTenant read with no tenant on ctx but reads across owners when ctx has no owner (whereas nested-filter subqueries across scoped relations always narrow through eagerScopeFilters unless owner.AllowCrossOwner is set, per crud.relations.nested-filter/narrow-not-refuse).
     rejected:
-      - option: Gate owner scope too.
+      - option: Gate top-level owner scope too.
         why: Typed repositories are trusted in-process code, and an admin or system caller with no owner reads across owners on purpose (TestTypedQuery_AdminCallerWithoutOwnerSeesAll).
     upholds: [typed-reads-match-http-reads]
   - id: typed-first-runs-after-get

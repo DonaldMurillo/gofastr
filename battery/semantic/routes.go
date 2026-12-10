@@ -30,8 +30,8 @@ func Handler(idx Index, opts ...HandlerOption) http.Handler {
 	}
 	mux := http.NewServeMux()
 	auth := requireAuth(cfg)
-	mux.Handle("POST /index", limitBody(requireJSON(auth(indexHandler(idx)))))
-	mux.Handle("POST /query", limitBody(requireJSON(auth(queryHandler(idx)))))
+	mux.Handle("POST /index", auth(limitBody(requireJSON(indexHandler(idx)))))
+	mux.Handle("POST /query", auth(limitBody(requireJSON(queryHandler(idx)))))
 	mux.Handle("GET /stats", auth(statsHandler(idx)))
 	mux.Handle("DELETE /doc/{id}", auth(deleteHandler(idx)))
 	mux.Handle("DELETE /doc", auth(deleteHandler(idx)))
@@ -90,11 +90,7 @@ func WithInsecureDisabledAuth() HandlerOption {
 
 func requireJSON(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ct := r.Header.Get("Content-Type")
-		if semi := strings.IndexByte(ct, ';'); semi >= 0 {
-			ct = ct[:semi]
-		}
-		if strings.ToLower(strings.TrimSpace(ct)) != "application/json" {
+		if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 			writeErr(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
 			return
 		}
@@ -242,8 +238,8 @@ func writeJSON(w http.ResponseWriter, r *http.Request, code int, v any) {
 	if err := json.NewEncoder(&buf).Encode(v); err != nil {
 		buf.Reset()
 		p := i18n.StatusPhrase(http.StatusInternalServerError)
-		_ = json.NewEncoder(&buf).Encode(errorResponse{Error: p.Text(r.Context()), Reason: p.Code()})
 		code = http.StatusInternalServerError
+		_ = json.NewEncoder(&buf).Encode(handler.ErrorBody(code, p.Text(r.Context()), p.Code())) //gofastr:allow(discardeddecode) a fixed status phrase and code hold nothing that can fail to encode
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -251,11 +247,7 @@ func writeJSON(w http.ResponseWriter, r *http.Request, code int, v any) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-type errorResponse struct {
-	Error  string `json:"error"`
-	Reason string `json:"reason"`
-}
-
 func writeErr(w http.ResponseWriter, r *http.Request, code int, reason i18n.Phrase, params ...map[string]any) {
-	writeJSON(w, r, code, errorResponse{Error: reason.Text(r.Context(), params...), Reason: reason.Code()})
+	code = handler.ErrorStatus(code)
+	writeJSON(w, r, code, handler.ErrorBody(code, reason.Text(r.Context(), params...), reason.Code()))
 }

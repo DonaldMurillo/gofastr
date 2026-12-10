@@ -69,7 +69,7 @@ func TestEventStreamRunsResponseHook(t *testing.T) {
 	}
 }
 
-func TestMCPListToolDropsNoQueryArguments(t *testing.T) {
+func TestMCPListToolRefusesNoQueryArguments(t *testing.T) {
 	parent, db := setupNoQueryRelated(t)
 	authors, err := parent.Registry.Get("nq_authors")
 	if err != nil {
@@ -77,22 +77,28 @@ func TestMCPListToolDropsNoQueryArguments(t *testing.T) {
 	}
 	ch := NewCrudHandler(authors, db)
 
+	var called bool
 	var got url.Values
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
 		got = r.URL.Query()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[],"total":0}`))
 	})
-	_, err = ch.listTool(router)(context.Background(), map[string]any{
-		"name":        "alice",
-		"secret":      "SECRET-042",
-		"secret_like": "SECRET-0",
-	})
-	if err != nil {
-		t.Fatal(err)
+	for _, key := range []string{"secret", "secret_like"} {
+		called = false
+		if _, err := ch.listTool(router)(context.Background(), map[string]any{
+			"name": "alice",
+			key:    "SECRET-042",
+		}); err == nil {
+			t.Fatalf("MCP accepted NoQuery argument %q, want refusal", key)
+		}
+		if called {
+			t.Fatalf("MCP forwarded NoQuery argument %q to router: %v", key, got)
+		}
 	}
-	if got.Has("secret") || got.Has("secret_like") {
-		t.Fatalf("MCP forwarded NoQuery arguments: %v", got)
+	if _, err := ch.listTool(router)(context.Background(), map[string]any{"name": "alice"}); err != nil {
+		t.Fatalf("MCP refused queryable argument: %v", err)
 	}
 	if got.Get("name") != "alice" {
 		t.Fatalf("MCP dropped queryable argument: %v", got)

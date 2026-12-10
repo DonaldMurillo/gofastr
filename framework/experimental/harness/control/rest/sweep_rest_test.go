@@ -2,6 +2,7 @@ package rest
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
@@ -39,8 +41,17 @@ func TestRestRefusesOversizeBody(t *testing.T) {
 	req.Header.Set("X-Harness-Token", tok)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != 400 {
-		t.Fatalf("status = %d, want 400", rec.Code)
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "BodyTooLarge") {
+		t.Fatalf("status = %d body = %q, want 413 BodyTooLarge", rec.Code, rec.Body.String())
+	}
+
+	// A non-MaxBytesError read failure stays 400 InvalidBody.
+	badReq := httptest.NewRequest("POST", "/v1/sessions/"+string(sess)+"/input", iotest.ErrReader(errors.New("broken stream")))
+	badReq.Header.Set("X-Harness-Token", tok)
+	badRec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest || !strings.Contains(badRec.Body.String(), "InvalidBody") {
+		t.Fatalf("read error status = %d body = %q, want 400 InvalidBody", badRec.Code, badRec.Body.String())
 	}
 }
 

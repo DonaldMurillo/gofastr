@@ -142,47 +142,9 @@ func (ch *CrudHandler) mcpBase() string {
 
 func (ch *CrudHandler) listTool(router http.Handler) mcp.ToolHandler {
 	return func(ctx context.Context, params map[string]any) (any, error) {
-		values := make(url.Values)
-		for _, key := range listToolControls {
-			if v, ok := params[key]; ok {
-				values[key] = toolParamValues(v)
-			}
-		}
-		fields := ch.snapshotFields()
-		spell := filter.SpellerFor(fields)
-		for _, field := range fields {
-			if field.Hidden || field.NoQuery {
-				continue
-			}
-			eqKey := spell.Key(mcpFieldKey(field), filter.OpEq)
-			if v, ok := params[eqKey]; ok {
-				if !filter.OpSuitsType(filter.OpEq, field.Type) {
-					return nil, toolArgError("param %q: a json field takes no filter", eqKey)
-				}
-				vs, err := toolFilterValues(eqKey, false, v)
-				if err != nil {
-					return nil, err
-				}
-				values[eqKey] = vs
-			}
-			for _, s := range filter.FilterSuffixes {
-				if !filter.OpSuitsType(s.Op, field.Type) {
-					continue
-				}
-				key := spell.Key(mcpFieldKey(field), s.Op)
-				if v, ok := params[key]; ok {
-					vs, err := toolFilterValues(key, s.Op == filter.OpIn, v)
-					if err != nil {
-						return nil, err
-					}
-					values[key] = vs
-				}
-			}
-		}
-		if len(ch.Entity.Config.SearchFields) > 0 {
-			if v, ok := params["q"]; ok {
-				values["q"] = toolParamValues(v)
-			}
+		values, err := ch.buildListToolQuery(params)
+		if err != nil {
+			return nil, err
 		}
 		path := ch.mcpBase()
 		if encoded := values.Encode(); encoded != "" {
@@ -190,6 +152,77 @@ func (ch *CrudHandler) listTool(router http.Handler) mcp.ToolHandler {
 		}
 		return runToolRequest(ctx, router, http.MethodGet, path, nil)
 	}
+}
+
+func (ch *CrudHandler) buildListToolQuery(params map[string]any) (url.Values, error) {
+	values := make(url.Values)
+	for _, key := range listToolControls {
+		if v, ok := params[key]; ok {
+			values[key] = toolParamValues(v)
+		}
+	}
+	if err := ch.addListFieldFilters(values, params); err != nil {
+		return nil, err
+	}
+	if len(ch.Entity.Config.SearchFields) > 0 {
+		if v, ok := params["q"]; ok {
+			values["q"] = toolParamValues(v)
+		}
+	}
+	if err := rejectUnknownListParams(params, values); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func (ch *CrudHandler) addListFieldFilters(values url.Values, params map[string]any) error {
+	fields := ch.snapshotFields()
+	spell := filter.SpellerFor(fields)
+	for _, field := range fields {
+		if field.Hidden || field.NoQuery {
+			continue
+		}
+		if err := addListFieldFilter(values, params, spell, field); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func addListFieldFilter(values url.Values, params map[string]any, spell filter.KeySpeller, field schema.Field) error {
+	if filter.OpSuitsType(filter.OpEq, field.Type) {
+		eqKey := spell.Key(mcpFieldKey(field), filter.OpEq)
+		if v, ok := params[eqKey]; ok {
+			vs, err := toolFilterValues(eqKey, false, v)
+			if err != nil {
+				return err
+			}
+			values[eqKey] = vs
+		}
+	}
+	for _, s := range filter.FilterSuffixes {
+		if !filter.OpSuitsType(s.Op, field.Type) {
+			continue
+		}
+		key := spell.Key(mcpFieldKey(field), s.Op)
+		if v, ok := params[key]; ok {
+			vs, err := toolFilterValues(key, s.Op == filter.OpIn, v)
+			if err != nil {
+				return err
+			}
+			values[key] = vs
+		}
+	}
+	return nil
+}
+
+func rejectUnknownListParams(params map[string]any, accepted url.Values) error {
+	for _, k := range slices.Sorted(maps.Keys(params)) {
+		if _, ok := accepted[k]; !ok {
+			return toolArgError("unknown filter parameter %q", k)
+		}
+	}
+	return nil
 }
 
 // listToolControls are the list tool's control arguments besides q.
@@ -520,30 +553,38 @@ func listToolSchema(ent *entity.Entity, reg entity.Registry) map[string]any {
 		if field.Hidden || field.NoQuery {
 			continue
 		}
-		if filter.OpSuitsType(filter.OpEq, field.Type) {
-			ps := tf.schema(field)
-			if key, ok := controlNamedKey(ent, field); ok && key == mcpFieldKey(field) {
-				ps = maps.Clone(ps)
-				ps["description"] = "Exact match on " + key + " (bracket form: a bare " + key + " is the list control)"
-			}
-			props[spell.Key(mcpFieldKey(field), filter.OpEq)] = ps
-		}
-		for _, s := range filter.FilterSuffixes {
-			if !filter.OpSuitsType(s.Op, field.Type) {
-				continue
-			}
-			ps := tf.schema(field)
-			if s.Op == filter.OpLike {
-				ps = map[string]any{"type": "string"}
-			}
-			if s.Op == filter.OpIn {
-				ps = map[string]any{"type": "array", "items": tf.schema(field), "minItems": 1}
-			}
-			ps["description"] = fmt.Sprintf("Filter by %s: %s.", field.Name, filterOpLabel(s.Op))
-			props[spell.Key(mcpFieldKey(field), s.Op)] = ps
-		}
+		addListFieldFilterSchemas(props, ent, tf, spell, field)
 	}
-	return map[string]any{"type": "object", "properties": props}
+	return map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+}
+
+func addListFieldFilterSchemas(props map[string]any, ent *entity.Entity, tf toolFields, spell filter.KeySpeller, field schema.Field) {
+	if filter.OpSuitsType(filter.OpEq, field.Type) {
+		ps := tf.schema(field)
+		if key, ok := controlNamedKey(ent, field); ok && key == mcpFieldKey(field) {
+			ps = maps.Clone(ps)
+			ps["description"] = "Exact match on " + key + " (bracket form: a bare " + key + " is the list control)"
+		}
+		props[spell.Key(mcpFieldKey(field), filter.OpEq)] = ps
+	}
+	for _, s := range filter.FilterSuffixes {
+		if !filter.OpSuitsType(s.Op, field.Type) {
+			continue
+		}
+		props[spell.Key(mcpFieldKey(field), s.Op)] = filterSuffixSchema(tf, field, s.Op)
+	}
+}
+
+func filterSuffixSchema(tf toolFields, field schema.Field, op filter.FilterOp) map[string]any {
+	ps := tf.schema(field)
+	switch op {
+	case filter.OpLike:
+		ps = map[string]any{"type": "string"}
+	case filter.OpIn:
+		ps = map[string]any{"type": "array", "items": tf.schema(field), "minItems": 1}
+	}
+	ps["description"] = fmt.Sprintf("Filter by %s: %s.", field.Name, filterOpLabel(op))
+	return ps
 }
 
 // filterOpLabel names a filter operator in plain English, for the agent

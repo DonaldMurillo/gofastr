@@ -82,9 +82,14 @@ func TestWriteJSONEncodeFailureIs500(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
-	var e errorResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Reason == "" {
-		t.Fatalf("body %q is not an error response (%v)", rec.Body.String(), err)
+	var e struct {
+		Success bool   `json:"success"`
+		Code    int    `json:"code"`
+		Error   string `json:"error"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Success || e.Code != http.StatusInternalServerError || e.Error == "" || e.Reason == "" {
+		t.Fatalf("body %q is not a handler.ErrorBody 500 response (%v)", rec.Body.String(), err)
 	}
 }
 

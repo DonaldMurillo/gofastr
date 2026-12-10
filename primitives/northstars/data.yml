@@ -61,8 +61,8 @@ decisions:
   - id: uniform-scoping-across-reads-and-relations
     date: 2026-12-09
     status: accepted
-    decision: Owner, tenant, soft-delete, and read-scope rules apply consistently across top-level routes, eager includes, nested filters, and write target checks, with strict 400 refusal for unknown or hidden filter keys on every query surface.
+    decision: Owner, tenant, soft-delete, and read-scope rules apply consistently across top-level HTTP routes, MCP tools, eager includes, nested filters, and write target checks, with strict refusal for unknown or hidden filter keys on every query surface; trusted in-process top-level TypedQuery still gates MultiTenant unconditionally and scopes by owner whenever a caller is on ctx, reading across owners only when ctx carries no caller (crud.read/typed-query-gates-tenant-not-owner).
     rejected:
-      - option: Let in-process queries, eager loads, or MCP list tools follow divergent fail-open or widening rules.
-        why: Divergent scoping causes the same caller context to see rows on one path and empty sets or unfiltered data on another.
-    revisit_if: An explicit server-side opt-in (AllowCrossOwner or AllowCrossTenant) is required for a documented administrative operation.
+      - option: Let HTTP routes, eager loads, or MCP list tools follow divergent fail-open or filter-widening rules.
+        why: Divergent scoping or silent filter dropping causes the same caller context to see unfiltered data on one external surface while being refused on another.
+    revisit_if: TypedQuery switches to requiring explicit owner.AllowCrossOwner for every background or administrative Go call without a caller on ctx.

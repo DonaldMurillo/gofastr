@@ -1927,10 +1927,8 @@
 26 framework/crud/mask_roundtrip_test.go TestMaskedUpsertEchoFollowsAHookChangedKey
 19 framework/crud/mask_roundtrip_test.go TestPGMaskedUpsertEchoFollowsAHookChangedKey
 27 framework/crud/mask_security_test.go TestMaskChangedAfterConstructionAppliesOnRepublish
-45 framework/crud/mcp.go (*CrudHandler).listTool
 20 framework/crud/mcp.go (*CrudHandler).mcpToolGate
 34 framework/crud/mcp.go bodyToolSchema
-22 framework/crud/mcp.go listToolSchema
 22 framework/crud/mcp.go runToolRequest
 18 framework/crud/mcp.go toolFieldsOf
 26 framework/crud/mcp_filter_shapes_test.go TestMCPListToolFilterShapes
@@ -2078,7 +2076,6 @@
 41 framework/entityui/bulk.go (*UI).BulkHandler
 49 framework/entityui/bulk.go (*UI).RunBulkJob
 17 framework/entityui/bulk.go (*UI).bulkActions
-36 framework/entityui/bulk_export.go (*UI).ExportHandler
 25 framework/entityui/bulk_readhook_security_test.go TestBulkHonorsBeforeGet
 19 framework/entityui/extensions.go (Extension).check
 20 framework/entityui/extensions.go (Extensions).check

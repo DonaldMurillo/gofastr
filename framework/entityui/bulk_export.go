@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
@@ -45,57 +47,71 @@ func (u *UI) ExportHandler(entityName string) http.Handler {
 		q, err := filter.ParseQueryStrict(r.URL.RawQuery)
 		if err != nil {
 			text, code := i18n.ErrorText(r.Context(), err, reasonExportBadQuery)
-			writeBulkJSON(w, http.StatusBadRequest, map[string]string{"error": text, "reason": code})
+			writeBulkJSON(w, http.StatusBadRequest, handler.ErrorBody(http.StatusBadRequest, text, code))
 			return
 		}
-		key := q.Get(exportKeyParam)
-		q.Del(exportKeyParam)
-		own := &listState{m: m, key: key, p: listParamsFor(key)}
-		for _, name := range slices.Sorted(maps.Keys(q)) {
-			if name == own.p.q && strings.TrimSpace(q.Get(name)) == "" {
-				continue
-			}
-			if name != exportIDParam && !own.exportParam(name) {
-				writeBulkError(w, r, http.StatusBadRequest, reasonExportUnknownParam, map[string]any{"name": name})
-				return
-			}
+		key, badParam := validateExportParams(m, q)
+		if badParam != "" {
+			writeBulkError(w, r, http.StatusBadRequest, reasonExportUnknownParam, map[string]any{"name": badParam})
+			return
 		}
 		cols := exportColumns(m)
 		fields := append(slices.Clone(m.keys), cols...)
-		var rows []map[string]any
-		if named := q[exportIDParam]; len(named) > 0 {
-			rows, err = u.namedRows(ctx, m, named, fields)
-		} else {
-			rows, err = u.matchRows(crud.WithReadHooks(ctx), m, key, q, fields, true)
-		}
+		rows, err := u.exportRows(ctx, m, key, q, fields)
 		if err != nil {
 			writeBulkRefusal(ctx, w, r, m, "entityui: export read", err)
 			return
 		}
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+exportFilename(m.e.GetTable())+`.csv"`)
-		cw := csv.NewWriter(w)
-		header := make([]string, len(fields))
-		copy(header, m.keys)
-		for i, f := range cols {
-			header[len(m.keys)+i] = csvSafe(m.label(ctx, f))
+		writeExportCSV(ctx, w, m, cols, fields, rows)
+	})
+}
+
+func validateExportParams(m *meta, q url.Values) (key, badParam string) {
+	key = q.Get(exportKeyParam)
+	q.Del(exportKeyParam)
+	own := &listState{m: m, key: key, p: listParamsFor(key)}
+	for _, name := range slices.Sorted(maps.Keys(q)) {
+		if name == own.p.q && strings.TrimSpace(q.Get(name)) == "" {
+			continue
 		}
-		if err := cw.Write(header); err != nil {
+		if name != exportIDParam && !own.exportParam(name) {
+			return key, name
+		}
+	}
+	return key, ""
+}
+
+func (u *UI) exportRows(ctx context.Context, m *meta, key string, q url.Values, fields []string) ([]map[string]any, error) {
+	if named := q[exportIDParam]; len(named) > 0 {
+		return u.namedRows(ctx, m, named, fields)
+	}
+	return u.matchRows(crud.WithReadHooks(ctx), m, key, q, fields, true)
+}
+
+func writeExportCSV(ctx context.Context, w http.ResponseWriter, m *meta, cols, fields []string, rows []map[string]any) {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+exportFilename(m.e.GetTable())+`.csv"`)
+	cw := csv.NewWriter(w)
+	header := make([]string, len(fields))
+	copy(header, m.keys)
+	for i, f := range cols {
+		header[len(m.keys)+i] = csvSafe(m.label(ctx, f))
+	}
+	if err := cw.Write(header); err != nil {
+		slog.Debug("entityui: export write", "error", err)
+		return
+	}
+	rec := make([]string, len(fields))
+	for _, row := range rows {
+		for i, f := range fields {
+			rec[i] = csvCell(m, f, fieldtext.Cell(m.rowValue(row, f)))
+		}
+		if err := cw.Write(rec); err != nil {
 			slog.Debug("entityui: export write", "error", err)
 			return
 		}
-		rec := make([]string, len(fields))
-		for _, row := range rows {
-			for i, f := range fields {
-				rec[i] = csvCell(m, f, fieldtext.Cell(m.rowValue(row, f)))
-			}
-			if err := cw.Write(rec); err != nil {
-				slog.Debug("entityui: export write", "error", err)
-				return
-			}
-		}
-		cw.Flush()
-	})
+	}
+	cw.Flush()
 }
 
 func (s *listState) exportParam(name string) bool {

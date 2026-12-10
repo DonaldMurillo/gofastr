@@ -128,7 +128,7 @@ func TestSavedViewsCrossSiteRefused(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("a cross-site save answered %d, want 403", w.Code)
 	}
-	if got, want := strings.TrimSpace(w.Body.String()), `{"error":"forbidden","reason":"forbidden"}`; got != want {
+	if got, want := strings.TrimSpace(w.Body.String()), `{"code":403,"error":"forbidden","reason":"forbidden","success":false}`; got != want {
 		t.Errorf("the cross-site refusal changed body: got %s, want %s", got, want)
 	}
 }
@@ -146,7 +146,7 @@ func TestSavedViewsCrossSiteJSONRefused(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("a cross-site JSON save answered %d (%s), want 403", w.Code, w.Body.String())
 	}
-	if got, want := strings.TrimSpace(w.Body.String()), `{"error":"forbidden","reason":"forbidden"}`; got != want {
+	if got, want := strings.TrimSpace(w.Body.String()), `{"code":403,"error":"forbidden","reason":"forbidden","success":false}`; got != want {
 		t.Errorf("the refusal is not the one the saved-views handler answers: got %s, want %s", got, want)
 	}
 	if views, _ := store.List(asUser(context.Background(), "u1"), "orders"); len(views) != 0 {
