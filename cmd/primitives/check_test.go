@@ -380,10 +380,56 @@ func verifyDivergedRuleRange(t *testing.T, root string) {
 	if len(sym.RuleEdits) != 1 || sym.RuleEdits[0].ID != "a-positive" {
 		t.Fatalf("base-div...feat-div expected only a-positive, got %+v", sym.RuleEdits)
 	}
+	// --base base-div on feat-div also diffs from merge-base (no false positives from base-div's northstar edit).
+	baseReport := runCheckJSON(t, root, "check", "--base", "base-div", "--json")
+	if len(baseReport.RuleEdits) != 1 || baseReport.RuleEdits[0].ID != "a-positive" {
+		t.Fatalf("--base base-div expected only a-positive, got %+v", baseReport.RuleEdits)
+	}
+	// Single-ref --range base-div compares base-div directly to working tree (sees both edits).
+	singleDiv := runCheckJSON(t, root, "check", "--range", "base-div", "--json")
+	if len(singleDiv.RuleEdits) != 2 {
+		t.Fatalf("--range base-div expected 2 rule edits, got %+v", singleDiv.RuleEdits)
+	}
 	// Two-dot range base-div..feat-div compares tree-to-tree (2 edits: a-positive and keep-a-clean).
 	twoDot := runCheckJSON(t, root, "check", "--range", "base-div..feat-div", "--json")
 	if len(twoDot.RuleEdits) != 2 {
 		t.Fatalf("base-div..feat-div expected 2 rule edits, got %+v", twoDot.RuleEdits)
+	}
+	verifyOpenEndedAndIOErrors(t, root)
+}
+
+func verifyOpenEndedAndIOErrors(t *testing.T, root string) {
+	t.Helper()
+	// Stage a second edit in the index (not HEAD) so open-ended "base-div..."
+	// proves it resolves the omitted right side to HEAD (1 edit), not the index (2 edits).
+	primPath := filepath.Join(root, "primitives/a/primitive.yml")
+	staged := strings.Replace(mustRead(t, primPath), "A never hides errors.", "Staged weakening.", 1)
+	if err := os.WriteFile(primPath, []byte(staged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "primitives/a/primitive.yml")
+	openSym := runCheckJSON(t, root, "check", "--range", "base-div...", "--json")
+	if len(openSym.RuleEdits) != 1 || openSym.RuleEdits[0].ID != "a-positive" {
+		t.Fatalf("base-div... expected 1 HEAD edit (not staged index), got %+v", openSym.RuleEdits)
+	}
+	gitRun(t, root, "reset", "-q", "--hard", "HEAD")
+
+	// Deleting a northstar file reports its decision as removed, whereas a non-ENOENT
+	// read error (a directory at that path) does not falsely report removals.
+	nsPath := filepath.Join(root, "primitives/northstars/architecture.yml")
+	if err := os.Remove(nsPath); err != nil {
+		t.Fatal(err)
+	}
+	before, after := readRuleVersions(root, checkOptions{base: "HEAD"}, "HEAD", "primitives/northstars/architecture.yml")
+	if len(before) == 0 || len(after) != 0 {
+		t.Fatalf("deleted file readRuleVersions got before=%d after=%d, want non-empty before and empty after", len(before), len(after))
+	}
+	if err := os.Mkdir(nsPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before, after = readRuleVersions(root, checkOptions{base: "HEAD"}, "HEAD", "primitives/northstars/architecture.yml")
+	if len(before) != 0 || len(after) != 0 {
+		t.Fatalf("non-ENOENT readRuleVersions got before=%d after=%d, want empty/empty", len(before), len(after))
 	}
 }
 

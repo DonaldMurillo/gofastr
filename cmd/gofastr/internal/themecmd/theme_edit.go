@@ -404,9 +404,9 @@ func (s *ThemeEditServer) handleWriteback(w http.ResponseWriter, r *http.Request
 }
 
 func (s *ThemeEditServer) checkBearer(w http.ResponseWriter, r *http.Request) bool {
-	got := r.Header.Get("Authorization")
-	want := "Bearer " + s.Token
-	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+	gotBearer := r.Header.Get("Authorization")
+	wantBearer := "Bearer " + s.Token
+	if subtle.ConstantTimeCompare([]byte(gotBearer), []byte(wantBearer)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return false
 	}
