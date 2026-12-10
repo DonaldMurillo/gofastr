@@ -115,18 +115,21 @@ invariants:
       - test: framework/crud.TestListToolNotesControlNamedField
 decisions:
   - id: mcp-dispatches-through-the-router
+    date: 2026-11-14
     status: accepted
     decision: MCP tool calls and Redispatch are served through the app router, never the bare CRUD handler, so the full middleware chain runs on them.
     rejected:
       - option: Call the CRUD handler directly.
         why: It skips auth, recovery, logging and scope middleware.
   - id: redispatch-is-caller-authority-only
+    date: 2026-11-14
     status: accepted
     decision: Redispatch carries only the caller's authority; the process-module broker applies the module grant before calling it.
     rejected:
       - option: Check capabilities inside Redispatch.
         why: The broker owns the module-grant check, and a second one here would drift from it.
   - id: unadvertised-filters-widen
+    date: 2026-11-14
     status: accepted
     decision: The list tool drops a Hidden or NoQuery field's filter, or an operator the type refuses, and runs the call unfiltered.
     rejected:
@@ -134,6 +137,7 @@ decisions:
         why: Neither is advertised, so only a malformed call sends one, and a wider page leaks no oracle bit about a secret column.
     upholds: [mcp-list-forwards-only-advertised-params]
   - id: llmmd-asks-the-mount
+    date: 2026-11-14
     status: accepted
     decision: The llm.md page and index describe the mount the app performed (MountInfo, LLMMDOptions), not the entity declaration.
     rejected:
@@ -141,6 +145,7 @@ decisions:
         why: Exposure cannot say that App.View mounts an entity read-only or that an entity has no DB, so the docs advertised routes that answer 404 or 405.
     upholds: [llmmd-describes-the-mount]
   - id: flat-mcp-tool-names
+    date: 2026-11-15
     status: accepted
     decision: An entity with no MCP namespace keeps the flat "<entity>_<action>" tool names; a namespace gives "<ns>.<entity>.<action>".
     rejected:

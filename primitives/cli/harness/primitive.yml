@@ -53,6 +53,10 @@ invariants:
     rule: The HTTP control plane binds when --listen or --web is given, or on an interactive terminal without --no-web or --prompt.
     enforced_by:
       - test: cmd/gofastr/internal/harnesscmd.TestWantWebSidecar
+  - id: unwired-flags-refused
+    rule: gofastr harness refuses unwired flags (--auto-approve, --no-listen) with exit 2 instead of silently ignoring them.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestHarnessRefusesUnwiredFlags
 decisions:
   - id: no-default-passphrase
     date: 2026-11-28
@@ -72,9 +76,18 @@ decisions:
     upholds: [built-in-profiles-come-from-the-binary]
   - id: unwired-flags-accepted
     date: 2026-11-28
-    status: accepted
+    status: superseded
+    superseded_by: unwired-flags-refused
     decision: --no-listen and --auto-approve are parsed and ignored, because the Unix-socket listener and the multiplexer's auto-approve they would switch do not exist in the CLI yet.
     rejected:
       - option: Remove the flags until they work.
         why: Scripts written against the documented flag set would fail to parse.
+  - id: unwired-flags-refused
+    date: 2026-12-09
+    status: accepted
+    decision: gofastr harness refuses --no-listen and --auto-approve with exit 2 until the Unix-socket listener and multiplexer auto-approve exist and are wired.
+    rejected:
+      - option: Parse and silently discard unwired security-sensitive flags.
+        why: Silently swallowing --auto-approve misleads operators about the active permission posture and violates tooling/posix-cli-exit-codes-and-strict-flags.
     revisit_if: The multiplexer gains auto-approve or the CLI starts the Unix-socket control listener.
+    upholds: [unwired-flags-refused]

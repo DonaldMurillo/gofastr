@@ -180,7 +180,6 @@ decisions:
     rejected:
       - option: Scan every pixel through At.
         why: It is a per-pixel interface call on every Metadata read.
-    upholds: [has-alpha-reads-visible-pixels]
     superseded_by: has-alpha-checks-opacity
   - id: has-alpha-checks-opacity
     date: 2026-11-19
@@ -190,12 +189,3 @@ decisions:
       - option: Sample the corners and centre.
         why: An interior pixel away from the samples can be the only transparent one.
     upholds: [has-alpha-reads-visible-pixels]
-  - id: jpeg-guard-in-jpegcost
-    date: 2026-11-30
-    status: accepted
-    decision: The JPEG decode guards live in framework/internal/jpegcost.CheckDecode with CountScans and the default caps; image's countJPEGScans and jpegScanBudget and strip's stripMax* constants and inline checks are gone. The checks that need only the bytes run before the frame size is read, the order strip had, so a header image/jpeg cannot read still meets the coefficient cap first.
-    rejected:
-      - option: Keep strip's copies pinned by its budget tests.
-        why: framework/file may not import framework/image, but both already import jpegcost, so nothing kept them apart.
-    revisit_if: framework/file needs caps other than the defaults.
-    upholds: [one-jpeg-decode-guard]

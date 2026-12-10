@@ -101,12 +101,3 @@ decisions:
       - option: Drop it with the other APPn segments.
         why: Without it a CMYK JPEG no longer decodes and RGB cannot be told from YCbCr.
     upholds: [jpeg-segments]
-  - id: orientation-bake-in-internal-exif
-    date: 2026-11-30
-    status: accepted
-    decision: The orientation transform lives in framework/internal/exif.Orient, beside the orientation parse both packages already import; strip.go's orientedCoordinates loop and AutoOrient's Rotate, Flip and Flop composition are gone, and each caller passes its own raster (strip keeps the source's depth, the pipeline draws RGBA).
-    rejected:
-      - option: Keep two transforms pinned by TestStripOrientationBakeMatchesPipeline.
-        why: framework/file may not import framework/image, but both may import framework/internal/exif, so the import rule never kept them apart.
-    revisit_if: The pipeline needs an orientation path with per-format fast paths the strip path cannot share.
-    upholds: [one-orientation-bake]

@@ -23,7 +23,7 @@ decisions:
   - id: deadline-is-a-file-convention
     date: 2026-11-29
     status: accepted
-    decision: A context deadline anywhere in the file credits every client in it, as unboundedbody's cap check credits a file, since the deadline is conventionally set beside the client it governs.
+    decision: A context deadline anywhere in the file credits every client in it, since clienttimeout is a hygiene regression gate (not a per-path security cap like unboundedbody) and request deadlines are conventionally set beside the client they govern.
     rejected:
       - option: Require Client.Timeout on every literal.
         why: A client whose every request carries a context deadline, as core/webbotauth's does, needs no Timeout field, and the field would only add noise.

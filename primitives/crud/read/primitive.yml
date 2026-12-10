@@ -219,12 +219,14 @@ decisions:
         why: A readable row edited out of the search would stop marking a position, where a plain ?field= filter never did.
     upholds: [cursor-anchor-is-scoped]
   - id: cursor-page-has-no-total
+    date: 2026-11-15
     status: accepted
     decision: A keyset page omits total and ignores ?sort=; the cursor fields own ORDER BY.
     rejected:
       - option: Count the matches as an offset page does.
         why: Skipping the COUNT scan is what keyset paging is for.
   - id: stream-envelope-left-open
+    date: 2026-11-14
     status: accepted
     decision: A stream that fails after its status is sent leaves the JSON envelope unclosed.
     rejected:
@@ -232,6 +234,7 @@ decisions:
         why: It would pass a truncated list off as complete; left open it fails to parse.
     upholds: [stream-envelope]
   - id: typed-query-gates-tenant-not-owner
+    date: 2026-11-14
     status: accepted
     decision: A TypedQuery refuses a MultiTenant read with no tenant on ctx but reads across owners when ctx has no owner.
     rejected:
@@ -239,6 +242,7 @@ decisions:
         why: Typed repositories are trusted in-process code, and an admin or system caller with no owner reads across owners on purpose (TestTypedQuery_AdminCallerWithoutOwnerSeesAll).
     upholds: [typed-reads-match-http-reads]
   - id: typed-first-runs-after-get
+    date: 2026-11-14
     status: accepted
     decision: TypedQuery.First runs AfterGet, the chain GET /entity/{id} runs.
     rejected:

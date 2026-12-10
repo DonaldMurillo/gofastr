@@ -149,4 +149,7 @@ decisions:
     date: 2026-11-16
     status: accepted
     decision: ModuleManifest.MigrationGroup is shown in introspection and never checked against the registered migration groups.
+    rejected:
+      - option: Refuse module registration when MigrationGroup is not found in the migration registry.
+        why: Modules can declare a logical migration group before migrations are attached or run in an app that manages schema externally.
     revisit_if: A module's migrations need to be gated or rolled back with the module.

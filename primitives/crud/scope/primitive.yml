@@ -191,6 +191,7 @@ decisions:
         why: It turns an empty, scoped result into a 403 for callers legitimately scoped to nothing.
     upholds: [entity-gate-only-beside-row-scope]
   - id: scope-text-compares-as-text
+    date: 2026-11-14
     status: accepted
     decision: The _events evaluator compares a value as text after the coercion the SQL side applies, with Decimals as exact rationals.
     rejected:
@@ -198,6 +199,7 @@ decisions:
         why: A record's numbers are int64 in process and float64 after the fanout bridge's JSON round trip.
     upholds: [events-read-scope-fails-closed]
   - id: read-scope-identifiers-validated-not-quoted
+    date: 2026-11-14
     status: accepted
     decision: Read-scope columns are validated and written as the DDL wrote them, quoting only keywords.
     rejected:
@@ -213,6 +215,7 @@ decisions:
         why: It was a second copy of the access rule, and its own comment said it would drift.
     upholds: [one-scope-gate]
   - id: read-scope-binds-reads-only
+    date: 2026-11-14
     status: accepted
     decision: ReadScope filters reads only; update, delete and upsert statements do not carry it, and the read-back of a write is cut to the primary key instead.
     rejected:
@@ -221,6 +224,7 @@ decisions:
     revisit_if: Writes ever need read-scope gating.
     upholds: [write-read-back-hidden-by-scope]
   - id: own-read-scope-renderer
+    date: 2026-11-14
     status: accepted
     decision: Read-scope predicates have their own SQL renderer and their own Go evaluator for the event stream.
     rejected:

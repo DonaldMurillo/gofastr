@@ -167,7 +167,6 @@ decisions:
     rejected:
       - option: Import framework/crud's writer.
         why: Batteries may not import framework/crud.
-    upholds: [json-envelope-encodes-first]
   - id: auth-errors-use-handler-body
     date: 2026-11-30
     status: accepted
@@ -175,4 +174,4 @@ decisions:
     rejected:
       - option: Keep the battery's own map.
         why: The battery already imports core/handler, so only work kept it, and the copy had drifted on the empty reason.
-    upholds: [handler/one-envelope-builder]
+    upholds: [handler/one-envelope-builder, json-envelope-encodes-first]

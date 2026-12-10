@@ -476,6 +476,9 @@ decisions:
     date: 2026-11-16
     status: accepted
     decision: scriptTagRe is assembled from string fragments so the no-inline-scripts check in core-ui/check does not read headdata.go as emitting an inline script tag.
+    rejected:
+      - option: Suppress the entire file with an ignore directive.
+        why: File-wide suppression would hide a genuine inline script added elsewhere in headdata.go.
     revisit_if: The no-inline-scripts check learns to skip regular-expression literals.
   - id: default-toast-stack
     date: 2026-11-16

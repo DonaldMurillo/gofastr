@@ -48,9 +48,15 @@ decisions:
     date: 2026-11-17
     status: accepted
     decision: An inline sheet is gzipped on its own, though it travels inside the document's one gzip stream, so its figure runs a little high but moves only when the CSS does.
+    rejected:
+      - option: Measure the delta of gzipping the whole HTML document with and without the inline sheet.
+        why: Unrelated prose edits in the document body would shift the shared gzip dictionary and cause false CSS budget regressions.
     upholds: [gzip-per-sheet]
   - id: refuse-rather-than-weigh-wrong
     date: 2026-11-17
     status: accepted
     decision: An error page, a redirect to a login page and an @import are errors rather than measured, since weighing them would pass a cap for the wrong reason; matching @import inside a comment errs on the safe side.
+    rejected:
+      - option: Follow redirects or silently ignore @import directives while measuring CSS weight.
+        why: Redirecting to a tiny login page or hiding stylesheets behind @import would pass a tight CSS budget without measuring the real page.
     upholds: [only-a-200-is-weighed, import-refused]

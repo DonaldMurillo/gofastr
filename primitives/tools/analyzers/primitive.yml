@@ -6,3 +6,18 @@ docs:
   - internal/analyzers/README.md
 on_change:
   - A new analyzer is registered in internal/analyzers/suite and gets its own child here, with the shape it fires on and the shape it stays quiet on as invariants.
+invariants:
+  - id: test-files-follow-explicit-policy
+    rule: Repo analyzers skip _test.go files by default because tests intentionally construct fixtures and error paths; the six analyzers that also inspect _test.go (asciifold, callbackunderlock, discardmutator, emitident, fmtformat, reqparamlimit) do so explicitly for bug patterns that should not appear in test helpers either.
+    judge: Does this change add a new analyzer that checks _test.go files without updating tools.analyzers/test-files-follow-explicit-policy (or silently change an existing analyzer's _test.go handling)?
+decisions:
+  - id: test-file-skip-policy
+    date: 2026-12-09
+    status: accepted
+    decision: The default skip-_test.go policy and the explicit list of six analyzers that inspect _test.go files live once in tools.analyzers instead of leaving unlisted outliers silent.
+    rejected:
+      - option: Run every analyzer on _test.go files.
+        why: Tests intentionally build fixtures and exercise error paths that security and hygiene analyzers flag in production code.
+      - option: Leave the six _test.go-inspecting analyzers undocumented across 71 child files.
+        why: Undocumented exceptions make it unclear whether a missing _test.go filter is deliberate or an oversight.
+    upholds: [test-files-follow-explicit-policy]

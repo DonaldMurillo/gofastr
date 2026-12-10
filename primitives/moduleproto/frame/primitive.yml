@@ -42,14 +42,6 @@ invariants:
     enforced_by:
       - test: core/moduleproto.TestReadFrameRejectsAmbiguousKeysRed
 decisions:
-  - id: export-encode-frame
-    date: 2026-11-30
-    status: accepted
-    decision: core/moduleproto exports EncodeFrame, the marshal and cap check the codec writes with, and the proxy calls it on a frame carrying the widest id before answering 413.
-    rejected:
-      - option: Keep a second marshal and length comparison in moduleHTTPFrameFits.
-        why: It restated the codec's cap rule; the proxy's own comparison was removed.
-    upholds: [one-frame-cap-check]
   - id: id-is-a-pointer
     date: 2026-11-19
     status: accepted

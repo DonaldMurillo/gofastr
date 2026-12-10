@@ -52,8 +52,6 @@ decisions:
         why: Lowering one function would leave room to raise another unseen, the hole a-list-not-a-count closed for dupl.
       - option: A written reason on every line, as dupl's baseline has.
         why: 1093 reasons written at once would be boilerplate. A line added later shows in review as the one new line in the file.
-    revisit_if: Lines are added by hand faster than they fall, or a bug traces to a function listed here.
-    upholds: [scores-only-fall, threshold-only-goes-down]
   - id: fifteen-and-every-edit
     date: 2026-12-05
     status: accepted
@@ -66,7 +64,7 @@ decisions:
       - option: Make a change that touches a file bring every listed function in that file under.
         why: In the three months before 2026-12-05 that would have hit 64% of commits with a median of 4 and up to 19 rewrites each; holding the edited functions hits 46% with a median of 1, and puts each rewrite in the code being changed.
     revisit_if: Rewrites forced by edits start to cause bugs of their own, or a rerun of the study moves the first rise.
-    upholds: [edited-functions-come-under, threshold-only-goes-down]
+    upholds: [scores-only-fall, edited-functions-come-under, threshold-only-goes-down]
   - id: the-gate-runs-before-each-commit
     date: 2026-12-05
     status: accepted

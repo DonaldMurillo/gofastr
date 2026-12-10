@@ -195,7 +195,6 @@ decisions:
     rejected:
       - option: Full quality-value ranking.
         why: The only question asked is whether the client wants the representation at all.
-    upholds: [accept-q-zero-refuses]
   - id: compare-markdown-with-html
     date: 2026-11-20
     status: superseded
@@ -204,7 +203,6 @@ decisions:
     rejected:
       - option: Treat any positive Markdown q as a preference over HTML.
         why: A client can accept Markdown while explicitly preferring HTML.
-    upholds: [markdown-respects-accept-weights, accept-q-zero-refuses]
   - id: compare-error-format-weights
     date: 2026-11-20
     status: accepted

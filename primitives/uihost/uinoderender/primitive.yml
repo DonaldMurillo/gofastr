@@ -58,7 +58,7 @@ decisions:
     decision: Module trees render through the closed uinodev1 type and a host-side mapping that assigns every id, class, ARIA attribute, variant and data-cui-rpc URL.
     rejected:
       - option: Rendering module output through core-ui/noderender.
-        why: It is a denylist over first-party IR, and a third party could forge the data-cui-* attributes the runtime acts on through its extra-attribute passthrough.
+        why: core-ui/noderender renders an open first-party IR with raw slots and generic prop maps; third-party modules need a closed typed schema with per-component caps and host-assigned action_ref resolution.
     upholds: [unmapped-shape-is-an-error, action-ref-fails-closed]
   - id: guard-not-recover
     date: 2026-11-16

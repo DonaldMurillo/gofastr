@@ -106,9 +106,10 @@ invariants:
     enforced_by:
       - test: internal/analyzers/allow.TestGuardDropsMarkedLinesOnly
   - id: vet-file-marker-silences-nothing
-    rule: An `allow-file` directive waives contracts rules only and silences no vet analyzer.
+    rule: An `allow-file` directive waives contracts rules only, silences no vet analyzer, and is reported as GOFASTR0004 when it names a vet analyzer.
     enforced_by:
       - test: internal/analyzers/allow.TestGuardDropsMarkedLinesOnly
+      - test: framework/contracts.TestSuppressionRejectsFileScopedAnalyzerName
   - id: vet-marker-mentioned-in-prose-is-not-live
     rule: A vettool marker counts only as the first thing in its comment, so prose that mentions one silences nothing.
     enforced_by:

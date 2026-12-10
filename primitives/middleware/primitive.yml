@@ -73,11 +73,3 @@ decisions:
       - option: Inline the TLS, X-Forwarded-Proto and override test in each middleware.
         why: It was one rule written twice; both inline tests were removed.
     upholds: [one-https-test]
-  - id: one-shed-helper
-    date: 2026-11-30
-    status: accepted
-    decision: bucketStore.evictLocked and memoryIdempotencyStore.evictLocked pass their ranking to shedToLowWater.
-    rejected:
-      - option: Keep the 90 percent low-water loop in each evictLocked.
-        why: The cap and low-water shape was copied; both loops were removed and only the rankings stayed with the stores.
-    upholds: [one-low-water-shed]

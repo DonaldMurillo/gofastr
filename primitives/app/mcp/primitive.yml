@@ -156,14 +156,6 @@ invariants:
       - kiln/agent/mcp/mcp.go
       - kiln/protocol/descriptors.go
 decisions:
-  - id: export-dialect-label
-    date: 2026-11-30
-    status: accepted
-    decision: framework/migrate exports DialectLabel, which the app_routines tool calls.
-    rejected:
-      - option: Keep a private copy in framework beside migrate's unexported dialectString.
-        why: The two were one rule; dialectStringForTool was removed and dialectString became the exported DialectLabel.
-    upholds: [one-dialect-label]
   - id: control-separate-from-introspection
     date: 2026-11-16
     status: accepted
@@ -227,7 +219,7 @@ decisions:
   - id: contract-dev-tools-absent-in-production
     date: 2026-11-16
     status: accepted
-    decision: contracts_verify and contracts_fix exist only in the dev loop, and the always-on contract tools only read the rule catalog.
+    decision: contracts_verify and contracts_fix exist only in the dev loop, while the read-only contract catalog tools register only under WithMCPIntrospection or the dev loop (introspection-is-opt-in).
     rejected:
       - option: Register them everywhere behind a gate.
         why: A deployed binary has no source tree, and the schema in tools/list would still tell callers the server reads local files on request.

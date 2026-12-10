@@ -131,11 +131,3 @@ decisions:
       - option: Hide /compact until the engine compacts history.
         why: The verb is in the slash catalog, so hiding it here would leave a listed command doing nothing visible.
     revisit_if: The engine implements history compaction for the compact verb.
-  - id: entry-markers-in-one-table
-    date: 2026-11-30
-    status: accepted
-    decision: The entry glyphs and their colours live in one entryMarkers table that every reader walks; splitColoredMarker's and the fence tracker's literal lists were removed, along with the "⚙" glyph nothing writes.
-    rejected:
-      - option: Keep a literal list at each reader.
-        why: The lists had drifted, so a tool call, written as "●", was not split from markdown styling and its arguments could be italicised.
-    upholds: [one-entry-marker-list]

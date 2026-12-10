@@ -297,7 +297,6 @@ decisions:
     rejected:
       - option: An aria-live region updated in place.
         why: The node is inserted rather than updated, and a polite region would not interrupt.
-    upholds: [field-describes-error-then-hint]
   - id: refusal-is-read-from-one-polite-region
     date: 2026-11-19
     status: accepted
@@ -312,8 +311,8 @@ decisions:
     status: accepted
     decision: A reserved error node's contract is its visible text and its place in the description; whether filling it also interrupts depends on the engine and is not relied on.
     rejected:
-      - option: Promise that filling the reserved node announces like an inserted alert.
-        why: Engines differ on whether a node that was empty and hidden announces when filled.
+      - option: Promise that filling the reserved node announces like a live role=alert region.
+        why: Engines differ on whether a node that was empty and hidden announces when filled, and refusal announcements belong to the document's one polite region (refusal-is-read-from-one-polite-region).
     upholds: [field-reserved-error-is-wired]
   - id: conditional-renders-visible
     date: 2026-11-16

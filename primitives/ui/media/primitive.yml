@@ -268,7 +268,7 @@ decisions:
     decision: The placeholder is an <img> carrying the data URI, stacked behind the real image by static rules.
     rejected:
       - option: A CSS background set per instance.
-        why: Inline style is blocked by the default CSP and the noinlinestyles linter, a data URI cannot be enumerated into a class, and attr() works only in content.
+        why: Inline style is blocked by the default CSP and the noinlinestyles linter, a data URI cannot be enumerated into a class, and CSS attr() cannot construct a url() image from a data URI.
       - option: Script that paints the placeholder.
         why: It would paint after the image it stands in for.
     upholds: [placeholder-paints-first]
@@ -383,8 +383,10 @@ decisions:
         why: A pinch begins as a scroll gesture in the browser, which would cancel the pointers and break pinch-zoom before the module can scale.
       - option: Pan the zoomed image in a native scroll container.
         why: It is the better model, but it replaces the pinch, pan and double-tap module and can only be judged on a real touch device.
-    revisit_if: The lightbox's zoom is rebuilt as a scroll container with native panning.
   - id: lightbox-pans-in-a-scroll-viewport
     date: 2026-12-08
     status: accepted
     decision: Zoom resizes the image around the gesture point inside a focusable native scroll viewport. One-finger touch motion and keyboard panning use browser scrolling. Mouse drag updates those same scroll offsets. A live status announces completed zoom changes, and resizing the window resets the viewer to fit the new bounds. Prev, Next and Escape keep their existing behavior.
+    rejected:
+      - option: Keep CSS-transform panning with touch-action none in the pinch-zoom script.
+        why: Re-implementing scroll physics, momentum, overscroll, and keyboard panning in script fought native touch scrolling and lacked native keyboard scroll support.

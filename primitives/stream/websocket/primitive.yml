@@ -169,10 +169,8 @@ decisions:
   - id: frame-codec-in-internal-wsframe
     date: 2026-11-30
     status: accepted
-    decision: The RFC 6455 header and payload codec and the accept key live in internal/wsframe, which core/stream and the harness control socket call; the harness's own header parse, chunked payload read, header writer and accept-key hash are removed, so the harness now also closes on reserved bits and non-minimal lengths.
+    decision: The RFC 6455 header and payload codec and the accept key live in internal/wsframe, which core/stream and the harness control socket share without exposing frame-level primitives on core/stream.
     rejected:
       - option: Export a frame-level codec from WebSocketConn.
         why: It would add public API to core/stream for two callers inside the module.
-      - option: Keep the harness's codec because it hijacks the connection and reads on its own command loop.
-        why: Hijacking and the loop stay the harness's; only the byte-level parse and write moved, and they hold no connection state.
     upholds: [one-frame-codec]
