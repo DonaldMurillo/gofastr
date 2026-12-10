@@ -68,14 +68,6 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestNavHrefServed
       - test: cmd/gofastr/internal/appgen.TestNavHrefStaticUnderOutDir
 decisions:
-  - id: one-chrome-href-classifier
-    date: 2026-11-30
-    status: accepted
-    decision: internal/chromehref.Classify returns both the escaped and the decoded path; the nav lint reads the escaped one and the strict boot the decoded one.
-    rejected:
-      - option: Keep navInternalPath beside uihost's unexported internalRoutePath, pinned by one table run through both.
-        why: The two were one rule that differed only in which path they returned; both copies were removed.
-    upholds: [nav-classification-matches-uihost]
   - id: lints-are-warnings
     date: 2026-11-28
     status: accepted

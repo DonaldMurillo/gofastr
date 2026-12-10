@@ -12,12 +12,3 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/session/sqlite.TestDefaultRedactorIsTheSharedList
       - test: framework/experimental/harness/session.TestDeepPassCoversEveryOnWritePattern
-decisions:
-  - id: secret-shapes-in-one-package
-    date: 2026-11-30
-    status: accepted
-    decision: The on-write redactionSubs of session/sqlite and the export's own deepPatterns copy were replaced by secretpat.Secrets, which both import; the deep pass keeps only its e-mail and hex patterns on top.
-    rejected:
-      - option: Keep both lists and pin them with a parity test.
-        why: Nothing stops two lists from sharing code here, and they had drifted - the deep pass missed gho_ tokens, sk- keys shorter than 30 characters and NAME_API_KEY=value assignments, and named fine-grained GitHub tokens and provider keys differently.
-    upholds: [one-secret-list]

@@ -38,13 +38,6 @@ decisions:
       - option: A scrubber per type.
         why: A new type would ship ungated until someone remembered to write its scrubber, and the ld+json block sits in the same head as the gated og and twitter tags.
     upholds: [url-fields-pass-the-head-gate]
-  - id: script-tags-in-separate-literals
-    date: 2026-11-20
-    status: accepted
-    decision: Render writes the opening and closing script tags as separate string literals.
-    rejected:
-      - option: One literal holding the whole element.
-        why: The inline-script contract (GOFASTR1805) reads each literal and would flag JSON-LD, which is inert data the browser never runs.
   - id: ship-through-screen-schema
     date: 2026-11-20
     status: accepted

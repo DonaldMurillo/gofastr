@@ -44,6 +44,17 @@ few lines, and link the PR or the docs page for the rest.
   derivation, or pass a pre-rendered `map[int][]byte` for sizes 32, 180, 192,
   and 512 without importing `framework/image`.
 
+### Security
+
+- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.64.0` are the minimum floor.**
+  `go.mod` and `battery/print/chromepdf/go.mod` now declare `go 1.27.5` and
+  `golang.org/x/net v0.64.0` (with `golang.org/x/crypto v0.60.0`), clearing
+  GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and
+  GO-2026-7052 in `net/http`, `encoding/json`, `mime/multipart`, and
+  `golang.org/x/net`. With default `GOTOOLCHAIN=auto`, Go downloads 1.27.5;
+  with `GOTOOLCHAIN=local`, install Go 1.27.5 first. `gofastr init` now writes
+  `go 1.27.5`.
+
 ### Fixed
 
 - **`framework/pluginhost` has zero upward edges into `battery/auth`.**
