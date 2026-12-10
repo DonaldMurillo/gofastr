@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"database/sql"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/internal/bom"
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"io"
 	"regexp"
 	"sort"

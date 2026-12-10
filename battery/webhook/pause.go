@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/settle"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
@@ -32,7 +33,7 @@ func (m *Manager) recordOutcome(ctx context.Context, sub Subscriber, event strin
 	if !ok {
 		return
 	}
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	recordCtx, cancel := settle.Context(ctx)
 	defer cancel()
 	paused, err := fc.RecordOutcome(recordCtx, sub.ID, dead, m.opts.AutoPauseAfter)
 	if err != nil {

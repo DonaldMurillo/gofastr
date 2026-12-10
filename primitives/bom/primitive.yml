@@ -1,43 +1,30 @@
 primitive: bom
-summary: Dropping the UTF-8 byte order mark a Windows editor saves at the start of a hand-written text file, before any reader parses it, in internal/bom.
+summary: Dropping the UTF-8 byte order mark a Windows editor saves at the start of a hand-written text file, before any reader parses it, in core/bom.
 code:
-  - internal/bom/
+  - core/bom/
 on_change:
-  - A reader of a hand-written text file (.env, YAML, CSS, a migration, frontmatter) strips the mark through Trim or TrimBytes and gets a case in TestReadersIgnoreBOM.
-twins:
-  - job: Drop one leading U+FEFF from a hand-written text file before parsing it.
-    why: gofastr unmount can copy core/dotenv, core/markdown and core/yaml out of the module, where an import of internal/bom would not build, so each spells the trim inline; TestReadersIgnoreBOM feeds every reader, internal/bom's through migrate.RoutinesFS, the same input with and without the mark.
-    status: apart
-    parity:
-      - internal/bom.TestReadersIgnoreBOM
-    sites:
-      - path: internal/bom/bom.go
-        note: Trim and TrimBytes.
-      - path: core/dotenv/dotenv.go
-        note: Parse's inline TrimPrefix.
-      - path: core/markdown/markdown.go
-        note: the inline TrimPrefix before splitFrontmatter.
-      - path: core/yaml/yaml.go
-        note: the inline TrimPrefix at the start of decoding.
+  - A reader of a hand-written text file (.env, YAML, CSS, a migration, frontmatter) strips the mark through core/bom.Trim or TrimBytes and gets a case in TestReadersIgnoreBOM.
 invariants:
   - id: one-mark-dropped
     rule: Trim and TrimBytes drop exactly one leading U+FEFF and leave every other byte.
     enforced_by:
-      - test: internal/bom.TestTrimDropsOneMark
+      - test: core/bom.TestTrimDropsOneMark
   - id: every-reader-ignores-the-mark
-    rule: Every reader TestReadersIgnoreBOM lists, the three inline copies included, reads a file with a leading mark as it reads the file without one.
+    rule: Every reader TestReadersIgnoreBOM lists returns the same result for a file with a leading mark as for the same file without one.
     enforced_by:
-      - test: internal/bom.TestReadersIgnoreBOM
+      - test: core/bom.TestReadersIgnoreBOM
   - id: unmountable-readers-import-no-internal
-    rule: core/dotenv, core/markdown and core/yaml import no gofastr internal package.
+    rule: core/dotenv, core/markdown and core/yaml import core/bom directly and import no gofastr internal package.
     enforced_by:
-      - test: internal/bom.TestUnmountableReadersSkipBOMPackage
+      - test: core/bom.TestUnmountableReadersSkipBOMPackage
 decisions:
   - id: strip-before-parsing
     date: 2026-11-29
     status: accepted
-    decision: The mark is dropped before parsing, as YAML 1.2 section 5.2 and CSS decoding do.
+    decision: The mark is dropped before parsing via core/bom, as YAML 1.2 section 5.2 and CSS decoding do.
     rejected:
       - option: Read it as content.
         why: It glues U+FEFF onto the first token, so line 1 of a .env file is an invalid key, a migration's first directive is not one, and a frontmatter fence is not a fence.
+      - option: Keep internal/bom and inline TrimPrefix copies in core/dotenv, core/markdown, and core/yaml.
+        why: Promoting bom to core/bom lets unmountable core readers share one helper without importing internal/.
     upholds: [every-reader-ignores-the-mark]

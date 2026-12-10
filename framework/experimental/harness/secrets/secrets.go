@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
-	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
 
 // LoadRepo is LoadFrom the working directory.

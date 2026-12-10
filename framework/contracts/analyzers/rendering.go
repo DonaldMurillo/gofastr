@@ -9,9 +9,9 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/codegen"
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"github.com/DonaldMurillo/gofastr/core/fuzzy"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
-	"github.com/DonaldMurillo/gofastr/internal/bom"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/check"
 	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"

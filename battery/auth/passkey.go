@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -487,7 +488,7 @@ func registrationBinding(challenge string, sess *Session) string {
 type optionsBody map[string]json.RawMessage
 
 func readOptions(w http.ResponseWriter, r *http.Request) optionsBody {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAuthBodyBytes))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes))
 	if err != nil {
 		return nil
 	}

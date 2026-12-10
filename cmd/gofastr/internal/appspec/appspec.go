@@ -3,9 +3,9 @@ package appspec
 import (
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework"
-	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 type AppSpec struct {

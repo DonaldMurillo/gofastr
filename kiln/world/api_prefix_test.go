@@ -3,7 +3,7 @@ package world
 import (
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/internal/mountpath"
+	"github.com/DonaldMurillo/gofastr/core/mountpath"
 )
 
 func TestAPIPrefixIsTheFrameworkMount(t *testing.T) {

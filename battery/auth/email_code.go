@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 )
@@ -192,7 +193,7 @@ func (p *EmailCodePlugin) setChallengeCookie(w http.ResponseWriter, token string
 
 func readField(w http.ResponseWriter, r *http.Request, isForm bool, name string) (string, bool) {
 	if isForm {
-		r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
 		if !parseAuthFormOrRefuse(w, r) {
 			return "", false
 		}

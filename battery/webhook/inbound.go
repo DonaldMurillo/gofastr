@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/queue"
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/settle"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
@@ -140,17 +142,8 @@ type IngestConfig struct {
 // IngestHandler builds the inbound handler: verify, dedupe, persist, then
 // enqueue when a Queue is wired.
 func IngestHandler(cfg IngestConfig) (http.Handler, error) {
-	if cfg.Source == "" {
-		return nil, errors.New("webhook: IngestConfig.Source required")
-	}
-	if cfg.Verifier == nil {
-		return nil, errors.New("webhook: IngestConfig.Verifier required")
-	}
-	if cfg.Store == nil {
-		return nil, errors.New("webhook: IngestConfig.Store required")
-	}
-	if cfg.Queue != nil && cfg.JobType == "" {
-		return nil, errors.New("webhook: IngestConfig.JobType required when Queue is set")
+	if err := validateIngestConfig(cfg); err != nil {
+		return nil, err
 	}
 	maxBody := cfg.MaxBodyBytes
 	if maxBody <= 0 {
@@ -160,113 +153,158 @@ func IngestHandler(cfg IngestConfig) (http.Handler, error) {
 	if logf == nil {
 		logf = log.Printf
 	}
-
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			i18n.HTTPError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-				i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
-				return
-			}
-			i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonBodyUnreadable)
-			return
-		}
-
-		if verr := cfg.Verifier(r, body); verr != nil {
-			i18n.HTTPError(w, r, http.StatusUnauthorized, reasonVerifyFailed)
-			return
-		}
-
-		var dedupeKey string
-		if cfg.DedupeKeyFunc != nil {
-			dedupeKey = cfg.DedupeKeyFunc(r, body)
-		}
-		if dedupeKey != "" && !textsafe.Storable(dedupeKey) {
-			i18n.HTTPError(w, r, http.StatusBadRequest, reasonUnstorableText)
-			return
-		}
-		if dedupeKey != "" {
-			seen, serr := cfg.Store.SeenDedupeKey(r.Context(), cfg.Source, dedupeKey)
-			if serr != nil {
-				i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-				return
-			}
-			if seen {
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-		}
-
-		env := InboundEnvelope{
-			ID:         newID(),
-			Source:     cfg.Source,
-			Headers:    allowlistedHeaders(r, cfg.KeepHeaders),
-			Payload:    cloneBytes(body),
-			Status:     InboundStatusReceived,
-			ReceivedAt: time.Now().UTC(),
-			UpdatedAt:  time.Now().UTC(),
-		}
-		if cfg.Owner != nil {
-			owner := cfg.Owner(r, body)
-			if !textsafe.Storable(owner) {
-				i18n.HTTPError(w, r, http.StatusBadRequest, reasonUnstorableText)
-				return
-			}
-			env.Owner = owner
-		}
-		if cfg.Queue == nil {
-			env.DedupeKey = dedupeKey
-		}
-		if perr := cfg.Store.AddEnvelope(r.Context(), env); perr != nil {
-			i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-
-		if cfg.Queue != nil {
-			payload, _ := json.Marshal(map[string]string{
-				"envelope_id": env.ID,
-				"source":      cfg.Source,
-			})
-			if qerr := cfg.Queue.Enqueue(r.Context(), queue.Job{
-				Type:    cfg.JobType,
-				Payload: payload,
-			}); qerr != nil {
-				env.Status = InboundStatusFailed
-				env.LastError = "enqueue failed: " + qerr.Error()
-				env.UpdatedAt = time.Now().UTC()
-				if uerr := cfg.Store.UpdateEnvelope(r.Context(), env); uerr != nil {
-					logf("webhook: envelope %s: marking enqueue failure failed too (row stays received): %v", env.ID, uerr)
-				}
-				i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-				return
-			}
-			if dedupeKey != "" {
-				var uerr error
-				if reg, ok := cfg.Store.(dedupeKeyRegistrar); ok {
-					uerr = reg.RegisterDedupeKey(r.Context(), env.ID, dedupeKey)
-				} else {
-					env.DedupeKey = dedupeKey
-					env.UpdatedAt = time.Now().UTC()
-					uerr = cfg.Store.UpdateEnvelope(r.Context(), env)
-				}
-				if uerr != nil {
-					logf("webhook: envelope %s: dedupe key not registered after enqueue (redelivery will duplicate): %v", env.ID, uerr)
-				}
-			}
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(map[string]string{"id": env.ID})
+		serveIngestRequest(w, r, cfg, maxBody, logf)
 	}), nil
+}
+
+func validateIngestConfig(cfg IngestConfig) error {
+	if cfg.Source == "" {
+		return errors.New("webhook: IngestConfig.Source required")
+	}
+	if cfg.Verifier == nil {
+		return errors.New("webhook: IngestConfig.Verifier required")
+	}
+	if cfg.Store == nil {
+		return errors.New("webhook: IngestConfig.Store required")
+	}
+	if cfg.Queue != nil && cfg.JobType == "" {
+		return errors.New("webhook: IngestConfig.JobType required when Queue is set")
+	}
+	return nil
+}
+
+func serveIngestRequest(w http.ResponseWriter, r *http.Request, cfg IngestConfig, maxBody int64, logf func(string, ...any)) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		i18n.HTTPError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+
+	body, ok := readAndVerifyInbound(w, r, cfg, maxBody)
+	if !ok {
+		return
+	}
+	dedupeKey, proceed := resolveInboundDedupe(w, r, cfg, body)
+	if !proceed {
+		return
+	}
+	env, ok := buildInboundEnvelope(w, r, cfg, body, dedupeKey)
+	if !ok {
+		return
+	}
+	if perr := cfg.Store.AddEnvelope(r.Context(), env); perr != nil {
+		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
+	if cfg.Queue != nil && !enqueueInboundEnvelope(w, r, cfg, env, dedupeKey, logf) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]string{"id": env.ID})
+}
+
+func readAndVerifyInbound(w http.ResponseWriter, r *http.Request, cfg IngestConfig, maxBody int64) ([]byte, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		status, phrase := bodylimit.ReadRefusal(err)
+		i18n.HTTPError(w, r, status, phrase)
+		return nil, false
+	}
+	if verr := cfg.Verifier(r, body); verr != nil {
+		i18n.HTTPError(w, r, http.StatusUnauthorized, reasonVerifyFailed)
+		return nil, false
+	}
+	return body, true
+}
+
+func resolveInboundDedupe(w http.ResponseWriter, r *http.Request, cfg IngestConfig, body []byte) (string, bool) {
+	if cfg.DedupeKeyFunc == nil {
+		return "", true
+	}
+	dedupeKey := cfg.DedupeKeyFunc(r, body)
+	if dedupeKey == "" {
+		return "", true
+	}
+	if !textsafe.Storable(dedupeKey) {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonUnstorableText)
+		return "", false
+	}
+	seen, serr := cfg.Store.SeenDedupeKey(r.Context(), cfg.Source, dedupeKey)
+	if serr != nil {
+		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return "", false
+	}
+	if seen {
+		w.WriteHeader(http.StatusOK)
+		return "", false
+	}
+	return dedupeKey, true
+}
+
+func buildInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestConfig, body []byte, dedupeKey string) (InboundEnvelope, bool) {
+	env := InboundEnvelope{
+		ID:         newID(),
+		Source:     cfg.Source,
+		Headers:    allowlistedHeaders(r, cfg.KeepHeaders),
+		Payload:    cloneBytes(body),
+		Status:     InboundStatusReceived,
+		ReceivedAt: time.Now().UTC(),
+		UpdatedAt:  time.Now().UTC(),
+	}
+	if cfg.Owner != nil {
+		owner := cfg.Owner(r, body)
+		if !textsafe.Storable(owner) {
+			i18n.HTTPError(w, r, http.StatusBadRequest, reasonUnstorableText)
+			return InboundEnvelope{}, false
+		}
+		env.Owner = owner
+	}
+	if cfg.Queue == nil {
+		env.DedupeKey = dedupeKey
+	}
+	return env, true
+}
+
+func enqueueInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestConfig, env InboundEnvelope, dedupeKey string, logf func(string, ...any)) bool {
+	payload, _ := json.Marshal(map[string]string{
+		"envelope_id": env.ID,
+		"source":      cfg.Source,
+	})
+	if qerr := cfg.Queue.Enqueue(r.Context(), queue.Job{
+		Type:    cfg.JobType,
+		Payload: payload,
+	}); qerr != nil {
+		env.Status = InboundStatusFailed
+		env.LastError = "enqueue failed: " + qerr.Error()
+		env.UpdatedAt = time.Now().UTC()
+		if uerr := cfg.Store.UpdateEnvelope(r.Context(), env); uerr != nil {
+			logf("webhook: envelope %s: marking enqueue failure failed too (row stays received): %v", env.ID, uerr)
+		}
+		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return false
+	}
+	if dedupeKey != "" {
+		registerInboundDedupeKey(r.Context(), cfg.Store, env, dedupeKey, logf)
+	}
+	return true
+}
+
+func registerInboundDedupeKey(ctx context.Context, store InboundStore, env InboundEnvelope, dedupeKey string, logf func(string, ...any)) {
+	var uerr error
+	if reg, ok := store.(dedupeKeyRegistrar); ok {
+		uerr = reg.RegisterDedupeKey(ctx, env.ID, dedupeKey)
+	} else {
+		env.DedupeKey = dedupeKey
+		env.UpdatedAt = time.Now().UTC()
+		uerr = store.UpdateEnvelope(ctx, env)
+	}
+	if uerr != nil {
+		logf("webhook: envelope %s: dedupe key not registered after enqueue (redelivery will duplicate): %v", env.ID, uerr)
+	}
 }
 
 func allowlistedHeaders(r *http.Request, keep []string) map[string]string {
@@ -300,64 +338,78 @@ func ProcessInbound(store InboundStore, fn func(ctx context.Context, e InboundEn
 	}
 	logf := o.logger
 	return func(ctx context.Context, job queue.Job) error {
-		var p inboundJobPayload
-		if err := json.Unmarshal(job.Payload, &p); err != nil {
-			return fmt.Errorf("webhook: unmarshal inbound job payload: %w", err)
-		}
-		if p.EnvelopeID == "" {
-			return errors.New("webhook: inbound job payload missing envelope_id")
-		}
-		env, err := store.GetEnvelope(ctx, p.EnvelopeID)
-		if err != nil {
-			return fmt.Errorf("webhook: load envelope %q: %w", p.EnvelopeID, err)
-		}
-		if env == nil {
-			return fmt.Errorf("webhook: envelope %q not found", p.EnvelopeID)
-		}
-		if env.Status == InboundStatusProcessed {
-			return nil
-		}
-
-		env.Status = InboundStatusProcessing
-		env.LastError = ""
-		env.UpdatedAt = time.Now().UTC()
-		if claimer, ok := store.(envelopeProcessingClaimer); ok {
-			admitted, err := claimer.MarkEnvelopeProcessing(ctx, env.ID)
-			if err != nil {
-				return fmt.Errorf("webhook: mark envelope processing: %w", err)
-			}
-			if !admitted {
-				return nil
-			}
-		} else {
-			env.Attempts++
-			if err := store.UpdateEnvelope(ctx, *env); err != nil {
-				return fmt.Errorf("webhook: mark envelope processing: %w", err)
-			}
-		}
-
-		err = fn(ctx, *env)
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
-		defer cancel()
-		if err != nil {
-			failed := *env
-			failed.Status = InboundStatusFailed
-			failed.LastError = err.Error()
-			failed.UpdatedAt = time.Now().UTC()
-			if uerr := store.UpdateEnvelope(settleCtx, failed); uerr != nil {
-				logf("webhook: envelope %s: mark failed after handler error lost (state left stale; queue retries): %v", env.ID, uerr)
-			}
+		env, err := loadInboundEnvelope(ctx, store, job)
+		if err != nil || env == nil {
 			return err
 		}
-
-		done := *env
-		done.Status = InboundStatusProcessed
-		done.UpdatedAt = time.Now().UTC()
-		if err := store.UpdateEnvelope(settleCtx, done); err != nil {
-			return fmt.Errorf("webhook: mark envelope processed: %w", err)
+		admitted, err := claimInboundProcessing(ctx, store, env)
+		if err != nil || !admitted {
+			return err
 		}
-		return nil
+		err = fn(ctx, *env)
+		settleCtx, cancel := settle.Context(ctx)
+		defer cancel()
+		return settleInboundOutcome(settleCtx, store, *env, err, logf)
 	}
+}
+
+func loadInboundEnvelope(ctx context.Context, store InboundStore, job queue.Job) (*InboundEnvelope, error) {
+	var p inboundJobPayload
+	if err := json.Unmarshal(job.Payload, &p); err != nil {
+		return nil, fmt.Errorf("webhook: unmarshal inbound job payload: %w", err)
+	}
+	if p.EnvelopeID == "" {
+		return nil, errors.New("webhook: inbound job payload missing envelope_id")
+	}
+	env, err := store.GetEnvelope(ctx, p.EnvelopeID)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: load envelope %q: %w", p.EnvelopeID, err)
+	}
+	if env == nil {
+		return nil, fmt.Errorf("webhook: envelope %q not found", p.EnvelopeID)
+	}
+	if env.Status == InboundStatusProcessed {
+		return nil, nil
+	}
+	return env, nil
+}
+
+func claimInboundProcessing(ctx context.Context, store InboundStore, env *InboundEnvelope) (bool, error) {
+	env.Status = InboundStatusProcessing
+	env.LastError = ""
+	env.UpdatedAt = time.Now().UTC()
+	if claimer, ok := store.(envelopeProcessingClaimer); ok {
+		admitted, err := claimer.MarkEnvelopeProcessing(ctx, env.ID)
+		if err != nil {
+			return false, fmt.Errorf("webhook: mark envelope processing: %w", err)
+		}
+		return admitted, nil
+	}
+	env.Attempts++
+	if err := store.UpdateEnvelope(ctx, *env); err != nil {
+		return false, fmt.Errorf("webhook: mark envelope processing: %w", err)
+	}
+	return true, nil
+}
+
+func settleInboundOutcome(settleCtx context.Context, store InboundStore, env InboundEnvelope, fnErr error, logf func(string, ...any)) error {
+	if fnErr != nil {
+		failed := env
+		failed.Status = InboundStatusFailed
+		failed.LastError = fnErr.Error()
+		failed.UpdatedAt = time.Now().UTC()
+		if uerr := store.UpdateEnvelope(settleCtx, failed); uerr != nil {
+			logf("webhook: envelope %s: mark failed after handler error lost (state left stale; queue retries): %v", env.ID, uerr)
+		}
+		return fnErr
+	}
+	done := env
+	done.Status = InboundStatusProcessed
+	done.UpdatedAt = time.Now().UTC()
+	if err := store.UpdateEnvelope(settleCtx, done); err != nil {
+		return fmt.Errorf("webhook: mark envelope processed: %w", err)
+	}
+	return nil
 }
 
 // ProcessInboundOption configures ProcessInbound.
