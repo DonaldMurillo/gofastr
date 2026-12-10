@@ -16,3 +16,10 @@ notes:
       uses:
         - gofastr/core/middleware.SecurityHeaders
         - gofastr/core/middleware.CSRF
+  - change: "the module requires Go 1.27.5 and golang.org/x/net v0.64.0"
+    breaking: true
+    hits: edit
+    guidance: "go.mod names go 1.27.5 (up from 1.27.4) and golang.org/x/net v0.64.0 (with golang.org/x/crypto v0.60.0), clearing GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and GO-2026-7052 in net/http, encoding/json, mime/multipart, and golang.org/x/net. `go get` of this release raises your go directive to 1.27.5, and GOTOOLCHAIN=auto (the default) downloads that toolchain. With GOTOOLCHAIN=local, install Go 1.27.5 first. Nothing in your code changes."
+    find:
+      gomod:
+        go_below: "1.27.5"

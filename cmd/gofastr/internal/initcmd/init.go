@@ -512,8 +512,8 @@ go get command that must be run before go mod tidy.`)
 }
 
 const (
-	frameworkGoDirective = "1.27.4"
-	frameworkToolchain   = "go1.27.4"
+	frameworkGoDirective = "1.27.5"
+	frameworkToolchain   = "go1.27.5"
 )
 
 func writeMainGo(name, appName, modulePath string, noEntity bool, dbDriver, dbURL string) {

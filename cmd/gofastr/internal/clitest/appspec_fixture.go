@@ -27,6 +27,9 @@ entities:
   - name: users
     access:
       read: users:read
+      create: users:write
+      update: users:write
+      delete: users:admin
     fields:
       - name: email
         type: string
