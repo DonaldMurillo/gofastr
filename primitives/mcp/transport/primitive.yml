@@ -52,6 +52,7 @@ invariants:
     rule: Both core/mcp and the harness control plane encode JSON-RPC lines through MarshalJSONRPCLine, which answers any unencodable response with -32603 under the request's id (or a null id when the id cannot encode), never with an empty body or no line.
     enforced_by:
       - test: core/mcp.TestUnencodableResponseAnswered
+      - test: core/mcp.TestMarshalJSONRPCLine
       - test: framework/experimental/harness/control/mcpserver.TestUnencodableResultParity
   - id: origin-and-host-checked
     rule: Every HTTP entry point, the SSE GET stream included, answers 403 when an Origin header names another authority and is not in SetAllowedOrigins, when SetAllowedHosts is set and Host is not in it, or when SetRequireLoopbackHost is set and Host is not loopback.

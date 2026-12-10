@@ -291,6 +291,13 @@ func TestWithAdvisoryLock_PostgresLockAcquireError(t *testing.T) {
 }
 
 func TestAcquireGate(t *testing.T) {
+	if _, err := AcquireGate(context.Background(), nil); err == nil {
+		t.Fatal("expected error for nil gate")
+	}
+	if _, err := AcquireGate(context.Background(), make(chan struct{})); err == nil {
+		t.Fatal("expected error for unbuffered gate")
+	}
+
 	gate := make(chan struct{}, 1)
 	release, err := AcquireGate(context.Background(), gate)
 	if err != nil {
@@ -302,15 +309,29 @@ func TestAcquireGate(t *testing.T) {
 	if _, err := AcquireGate(busyCtx, gate); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("busy gate got %v, want DeadlineExceeded", err)
 	}
+	// Repeated release calls must be safe and must not steal a later holder's lock.
+	release()
 	release()
 
-	// Already-canceled context on a free gate leaves the gate released.
+	release2, err := AcquireGate(context.Background(), gate)
+	if err != nil {
+		t.Fatalf("AcquireGate after double release: %v", err)
+	}
+	release() // stale call from first holder must not release release2
+	if len(gate) != 1 {
+		t.Fatalf("stale release stole active gate: len=%d", len(gate))
+	}
+	release2()
+
+	// Already-canceled context on a free gate always leaves the gate released.
 	canceledCtx, cancelNow := context.WithCancel(context.Background())
 	cancelNow()
-	if _, err := AcquireGate(canceledCtx, gate); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled gate got %v, want Canceled", err)
-	}
-	if len(gate) != 0 {
-		t.Fatalf("gate leaked after canceled acquire: len=%d", len(gate))
+	for range 100 {
+		if _, err := AcquireGate(canceledCtx, gate); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled gate got %v, want Canceled", err)
+		}
+		if len(gate) != 0 {
+			t.Fatalf("gate leaked after canceled acquire: len=%d", len(gate))
+		}
 	}
 }

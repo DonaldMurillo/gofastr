@@ -39,9 +39,13 @@ func WithAdvisoryLockKey(ctx context.Context, db *sql.DB, dialect Dialect, key i
 var errLeaseLost = errors.New("lease lost to another process")
 
 // AcquireGate acquires an in-process serialize gate (a buffered chan struct{}
-// of capacity 1), honoring ctx cancellation while waiting and releasing the
-// gate if ctx is already done on acquisition.
+// of capacity >= 1), honoring ctx cancellation while waiting and releasing the
+// gate if ctx is already done on acquisition. The returned release function is
+// idempotent.
 func AcquireGate(ctx context.Context, gate chan struct{}) (func(), error) {
+	if gate == nil || cap(gate) == 0 {
+		return nil, errors.New("migrate: invalid serialize gate")
+	}
 	select {
 	case gate <- struct{}{}:
 	case <-ctx.Done():
@@ -51,7 +55,8 @@ func AcquireGate(ctx context.Context, gate chan struct{}) (func(), error) {
 		<-gate
 		return nil, err
 	}
-	return func() { <-gate }, nil
+	var once sync.Once
+	return func() { once.Do(func() { <-gate }) }, nil
 }
 
 func withLeasedLock(ctx context.Context, db *sql.DB, dialect Dialect, key int64, fn func(conn *sql.Conn, keep func(context.Context) error) error) error {

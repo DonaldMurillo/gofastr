@@ -106,4 +106,21 @@ func TestHeapDrain(t *testing.T) {
 	if checks != 3 {
 		t.Fatalf("checks = %d, want 3 (2 expired + 1 live stop)", checks)
 	}
+
+	// Drain must pop entries itself even when onRemove does not call h.Remove (or is nil).
+	var h2 Heap[*item]
+	x := &item{at: base.Add(1 * time.Second), slot: -1}
+	y := &item{at: base.Add(2 * time.Second), slot: -1}
+	h2.Push(x)
+	h2.Push(y)
+	seen := 0
+	h2.Drain(func(e *item) bool { return !e.at.After(now) }, func(*item) { seen++ })
+	if seen != 2 || h2.Len() != 0 || x.slot != -1 || y.slot != -1 {
+		t.Fatalf("Drain without Remove in callback: seen=%d len=%d slots=(%d,%d)", seen, h2.Len(), x.slot, y.slot)
+	}
+	h2.Push(x)
+	h2.Drain(func(*item) bool { return true }, nil)
+	if h2.Len() != 0 || x.slot != -1 {
+		t.Fatalf("Drain with nil callback: len=%d slot=%d", h2.Len(), x.slot)
+	}
 }
