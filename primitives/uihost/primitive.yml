@@ -33,10 +33,10 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestOutlet404BeatsComponentStatus
   - id: app-icon-reconciled-after-options
-    rule: New reconciles WithAppIcon with WithPWA after every option has run, so the generated icons reach a PWA manifest that names none of its own.
+    rule: New reconciles WithAppIcons with WithPWA after every option has run, so the configured icons reach a PWA manifest that names none of its own.
     enforced_by:
-      - test: framework/uihost.TestWithAppIconFeedsPWAManifest
-      - test: framework/uihost.TestWithAppIconDoesNotOverrideExplicitPWAIcons
+      - test: framework/uihost.TestWithAppIconsFeedsPWAManifest
+      - test: framework/uihost.TestWithAppIconsDoesNotOverrideExplicitPWAIcons
   - id: dev-scripts-follow-dev-env
     rule: New adds the livereload script to every page exactly when dev.LiveReloadEnabled reports true.
     enforced_by:

@@ -5,16 +5,20 @@ import (
 	"encoding/json"
 	"net/http"
 
-	//gofastr:allow(GOFASTR1301) known upward edge, kept deliberately for now. Allow needs both halves of the scope check: ScopeMatch (whose algebra lives in framework/access, reachable downward) and HasScope, which reads the caller's token out of the request context and is genuinely battery/auth's. Splitting them means inverting HasScope through an interface defined in pluginhost — a real change to a security chokepoint, not a rename. Tracked rather than hidden: this is the only violation in the tree.
-	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 )
 
 // Allow reports whether both granted and the caller's scopes allow required.
 func Allow(ctx context.Context, granted []string, required string) bool {
-	if !auth.ScopeMatch(granted, required) {
+	perms := make([]access.Permission, len(granted))
+	for i, g := range granted {
+		perms[i] = access.Permission(g)
+	}
+	want := access.Permission(required)
+	if !access.ScopeMatch(perms, want) {
 		return false
 	}
-	return auth.HasScope(ctx, required)
+	return access.ScopeAllows(ctx, want)
 }
 
 // Guard runs next only when [Allow] permits, else [WriteCapabilityDenied].

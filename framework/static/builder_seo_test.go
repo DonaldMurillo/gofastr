@@ -17,12 +17,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
-// testIconPNGStatic returns PNG bytes of a solid 512×512 image.
-func testIconPNGStatic(t *testing.T) []byte {
+// testAppIconsStatic returns a 32/180/192/512 PNG icon map without linking framework/image.
+func testAppIconsStatic(t *testing.T) map[int][]byte {
 	t.Helper()
-	img := stdimage.NewNRGBA(stdimage.Rect(0, 0, 512, 512))
-	for y := range 512 {
-		for x := range 512 {
+	img := stdimage.NewNRGBA(stdimage.Rect(0, 0, 32, 32))
+	for y := range 32 {
+		for x := range 32 {
 			img.Set(x, y, color.NRGBA{R: 30, G: 90, B: 200, A: 255})
 		}
 	}
@@ -30,7 +30,11 @@ func testIconPNGStatic(t *testing.T) []byte {
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatalf("encode test icon: %v", err)
 	}
-	return buf.Bytes()
+	out := make(map[int][]byte, len(uihost.AppIconSizes()))
+	for _, size := range uihost.AppIconSizes() {
+		out[size] = buf.Bytes()
+	}
+	return out
 }
 
 func TestBuildWritesSitemapAndRobots(t *testing.T) {
@@ -206,7 +210,7 @@ func TestBuildKeepsUserSuppliedRobotsAndSitemap(t *testing.T) {
 func TestBuildDumpsAppIcons(t *testing.T) {
 	a := coreapp.NewApp("SSGTest")
 	a.Register("/", &homeScreen{}, nil)
-	host := uihost.New(a, uihost.WithAppIcon(testIconPNGStatic(t)))
+	host := uihost.New(a, uihost.WithAppIcons(testAppIconsStatic(t)))
 
 	out := t.TempDir()
 	res, err := (&Builder{Host: host, OutDir: out}).Build(context.Background())

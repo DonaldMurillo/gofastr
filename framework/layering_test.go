@@ -1,7 +1,6 @@
 package framework_test
 
 import (
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -36,17 +35,9 @@ func outOfContract(pkg string) bool {
 
 // The framework root package is the facade: it imports the subpackages,
 // never the reverse. A subpackage that pulls the root into its dependency
-// closure closes a cycle the facade pattern exists to prevent. One edge is
-// sanctioned: pluginhost imports battery/auth (the //gofastr:allow(GOFASTR1301)
-// exception in pluginhost/gate.go), and battery/auth links the root, so
-// pluginhost is pinned here as the only package allowed to carry the root
-// transitively. If that edge ever goes away, this test fails too, so the
-// exemption cannot outlive its reason.
-//
-//gofastr:test-reads framework/pluginhost/gate.go
+// closure closes a cycle the facade pattern exists to prevent.
 func TestFrameworkPkgsDontImportRoot(t *testing.T) {
 	root := modRoot + "/framework"
-	sanctioned := map[string]bool{root + "/pluginhost": true}
 	out, err := exec.Command("go", "list",
 		"-f", "{{.ImportPath}}: {{join .Deps \" \"}}",
 		root+"/...").CombinedOutput()
@@ -58,44 +49,13 @@ func TestFrameworkPkgsDontImportRoot(t *testing.T) {
 		if !ok || pkg == root || outOfContract(pkg) {
 			continue
 		}
-		hasRoot := false
 		for dep := range strings.FieldsSeq(deps) {
 			if dep == root {
-				hasRoot = true
+				t.Errorf("%s depends on the framework root facade — move the "+
+					"shared code into a subpackage both sides can import", pkg)
+				break
 			}
 		}
-		switch {
-		case hasRoot && !sanctioned[pkg]:
-			t.Errorf("%s depends on the framework root facade — move the "+
-				"shared code into a subpackage both sides can import", pkg)
-		case !hasRoot && sanctioned[pkg]:
-			t.Errorf("%s no longer depends on the root — delete its exemption "+
-				"from this test so the allowlist cannot rot", pkg)
-		}
-	}
-
-	// The exemption is valid only via the documented route: pluginhost's
-	// direct battery/auth import, annotated //gofastr:allow(GOFASTR1301) in
-	// gate.go. If the route or its annotation is gone, the root dependency
-	// arrived some other way and must not ride the old carve-out.
-	imp, err := exec.Command("go", "list", "-f", "{{join .Imports \" \"}}",
-		root+"/pluginhost").CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list pluginhost imports: %v\n%s", err, imp)
-	}
-	if !strings.Contains(" "+string(imp)+" ", " "+modRoot+"/battery/auth ") {
-		t.Error("pluginhost no longer imports battery/auth — its root exemption " +
-			"above no longer describes reality; re-derive how the root enters " +
-			"its closure and cut or re-sanction that edge")
-	}
-	gate, err := os.ReadFile("pluginhost/gate.go")
-	if err != nil {
-		t.Fatalf("read pluginhost/gate.go: %v", err)
-	}
-	if !strings.Contains(string(gate), "gofastr:allow(GOFASTR1301)") {
-		t.Error("pluginhost/gate.go lost its gofastr:allow(GOFASTR1301) " +
-			"annotation — the sanctioned edge this test exempts is no longer " +
-			"marked in code")
 	}
 }
 

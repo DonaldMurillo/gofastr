@@ -82,8 +82,8 @@ decisions:
     status: accepted
     decision: Without --icon the CLI generates a flat square with framework/image as the icon source.
     rejected:
-      - option: Take a default icon from uihost.WithAppIcon.
-        why: WithAppIcon has no default icon of its own.
+      - option: Take a default icon from uihost.WithAppIcons.
+        why: WithAppIcons has no default icon of its own.
       - option: Ship a default icon file in the CLI.
         why: The CLI carries no binary assets, and a generated square needs none.
     upholds: [icons-from-one-source]

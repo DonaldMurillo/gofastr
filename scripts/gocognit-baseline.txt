@@ -797,7 +797,6 @@
 26 cmd/gofastr/internal/appspec/decode_entity.go mergeEntityScopeDeclaration
 23 cmd/gofastr/internal/appspec/doc_examples_test.go TestRewrittenAppSpecDocExamplesLoad
 19 cmd/gofastr/internal/appspec/entity_llmmd_test.go TestDecodeEntityLLMMD
-43 cmd/gofastr/internal/appspec/framework_routes_test.go TestFrameworkRoutePatternsMatchRegistrations
 16 cmd/gofastr/internal/appspec/framework_routes_test.go TestScreenAtFrameworkRouteRefused
 62 cmd/gofastr/internal/appspec/generated_app.go ReadGeneratedApp
 17 cmd/gofastr/internal/appspec/lint_pii.go LintUnscopedPII
@@ -2432,7 +2431,6 @@
 17 framework/json_upload_security_test.go TestUpload_JSONUpdateRejectsUnsafeURL
 27 framework/jsoncase_contract_test.go TestSnakeCaseAppAnswersAndDocumentsSnakeKeys
 64 framework/keyword_columns_test.go TestKeywordColumnsCRUD
-18 framework/layering_test.go TestFrameworkPkgsDontImportRoot
 16 framework/list_paging_test.go TestListAllSortOnTiesCoversAll
 28 framework/list_paging_test.go TestSuffixNamedFieldFiltersEverywhere
 19 framework/llmmd_test.go TestEntityLLMMD_BasicEntity

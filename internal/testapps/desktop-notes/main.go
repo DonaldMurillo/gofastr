@@ -188,7 +188,7 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 	app.Router().Get("/desktop-notes.js", uihost.ScriptHandler(pageJS))
 	app.Mount(uihost.New(site,
 		uihost.WithExtraScripts(uihost.ScriptURL("/desktop-notes.js", pageJS)),
-		uihost.WithAppIcon(appIconPNG()),
+		uihost.WithAppIcons(fwimage.AppIcons(appIconPNG())),
 	))
 
 	app.RegisterBattery(d)

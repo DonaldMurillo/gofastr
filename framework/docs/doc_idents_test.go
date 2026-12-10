@@ -557,7 +557,7 @@ func repoDocSkipDir(rel, name string) bool {
 		return true
 	}
 	switch rel {
-	case "framework/docs/content", "changelog", "kiln", "framework/experimental", ".claude/worktrees", ".claude/projects":
+	case "framework/docs/content", "changelog", "kiln", "framework/experimental", ".claude/worktrees", ".claude/projects", "evals/upgrade-fixtures/fixtures":
 		return true
 	}
 	return false

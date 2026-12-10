@@ -25,6 +25,27 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING: `uihost.WithAppIcon` is replaced by `uihost.WithAppIcons` + opt-in `framework/image.AppIcons`.**
+  `framework/uihost` no longer imports `framework/image`, keeping heavy image
+  decoders and the WebP encoder out of web apps that do not derive icons at
+  startup. Pass `uihost.WithAppIcons(image.AppIcons(src))` (or
+  `image.DeriveAppIcons(src)` for explicit errors) to keep single-source icon
+  derivation, or pass a pre-rendered `map[int][]byte` for sizes 32, 180, 192,
+  and 512 without importing `framework/image`.
+
+### Fixed
+
+- **`framework/pluginhost` has zero upward edges into `battery/auth`.**
+  `pluginhost.Allow` now reads caller scopes through `framework/access`
+  (`ScopeMatch` and `ScopeAllows`), removing the last `GOFASTR1301` exemption
+  and the last `framework` root carve-out in `framework/layering_test.go`.
+- **`ModuleToolRegistry.UnregisterTools` removes module tools from `core/mcp.Server`.**
+  Unregistering a process module now calls `mcp.Server.UnregisterTool` before
+  clearing ownership records so removed tools are no longer leaked or left
+  unowned during concurrent calls.
+
 ## [0.100.0] - 2026-12-09
 
 **BREAKING.** Run `gofastr upgrade` to find the breaking changes that
