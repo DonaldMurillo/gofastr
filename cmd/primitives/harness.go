@@ -279,7 +279,7 @@ func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, e
 	if state != "" {
 		rememberTold(c.Root, "stop-pass", []string{state})
 	}
-	return collectStopReminders(c, event.sessionID(), scope.changed), ""
+	return collectStopReminders(c, event.sessionID(), scope.base, scope.changed), ""
 }
 
 func stopTreeState(root, base string, changed []string) string {
@@ -347,11 +347,14 @@ func runGoCommand(ctx context.Context, dir string, args ...string) (string, erro
 	return "", nil
 }
 
-func collectStopReminders(c *primitives.Registry, session string, changed []string) string {
+func collectStopReminders(c *primitives.Registry, session, base string, changed []string) string {
 	if !sessionName.MatchString(session) {
 		return ""
 	}
 	var lines []string
+	if notice := ruleEditStopNotice(c.Root, session, base, changed); notice != "" {
+		lines = append(lines, notice)
+	}
 	if len(toldFiles(c.Root, siblingsKey(session))) == 0 {
 		rememberTold(c.Root, siblingsKey(session), []string{"asked"})
 		lines = append(lines, siblingsQuestion)
@@ -373,6 +376,30 @@ func collectStopReminders(c *primitives.Registry, session string, changed []stri
 
 const siblingsQuestion = "Does any other code path do the same job as the one you changed: a sibling handler, another mode or spelling of the same input, the layer above or below? " +
 	"Check them for the same defect or the same missing change. Fix what you find, or list in your summary the paths you checked and why each needs nothing."
+
+func ruleEditStopNotice(root, session, base string, changed []string) string {
+	edits := collectRuleEdits(root, checkOptions{base: base}, base, changed)
+	told := toldFiles(root, ruleEditsKey(session))
+	var fresh []string
+	var freshKeys []string
+	for _, e := range edits {
+		key := fmt.Sprintf("%s:%s/%s:%s", e.Kind, e.Owner, e.ID, e.Change)
+		if slices.Contains(told, key) {
+			continue
+		}
+		freshKeys = append(freshKeys, key)
+		fresh = append(fresh, fmt.Sprintf("  - %s %s %s/%s (%s)", e.Change, e.Kind, e.Owner, e.ID, e.File))
+	}
+	if len(fresh) == 0 {
+		return ""
+	}
+	rememberTold(root, ruleEditsKey(session), append(told, freshKeys...))
+	return "You edited or removed existing registry rule(s) or accepted decision(s):\n" +
+		strings.Join(fresh, "\n") +
+		"\nNever rewrite or weaken an existing invariant or accepted decision to make a violating change pass — confirm the user explicitly requested this change, or revert it and escalate."
+}
+
+func ruleEditsKey(session string) string { return session + "-rule-edits" }
 
 func siblingsKey(session string) string { return session + "-siblings" }
 

@@ -62,13 +62,6 @@ invariants:
       - test: framework/experimental/harness/control/rest.TestRestJSONRedNoStore
       - test: framework/experimental/harness/control/rest.TestRestUnencodableBodyIs500
 decisions:
-  - id: token-in-query-for-eventsource
-    date: 2026-12-10
-    status: accepted
-    decision: The transport delegates token extraction to harness.control.gate (X-Harness-Token, then Authorization Bearer, then ?token= query parameter), keeping the ?token= fallback for browser EventSource.
-    rejected:
-      - option: Headers only.
-        why: A browser EventSource cannot set request headers, so the SSE stream would be unreachable from the bundled web client.
   - id: originless-requests-pass
     date: 2026-11-18
     status: accepted

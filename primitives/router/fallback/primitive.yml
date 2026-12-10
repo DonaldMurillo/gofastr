@@ -96,11 +96,3 @@ decisions:
       - option: Chain both handlers automatically.
         why: The router cannot know which handler the author meant to answer first.
     upholds: [notfound-replacement-warns]
-  - id: one-wrap-fallback
-    date: 2026-11-30
-    status: accepted
-    decision: WrapNotFound and WrapMethodNotAllowed call wrapFallback, and the second copy of the unwrap-or-delegate body is deleted.
-    rejected:
-      - option: Keep one body per fallback.
-        why: The two bodies differed only in the field and the default, and the 405 one had no test that its previous handler was unwrapped from its chain.
-    upholds: [one-wrap-fallback]

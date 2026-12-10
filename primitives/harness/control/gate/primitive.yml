@@ -64,3 +64,4 @@ decisions:
       - option: Let each transport keep its own subset of sources.
         why: A token is valid on every transport, so which header carried it adds no protection, and the browser clients of rest and ws need the query because EventSource and WebSocket cannot set headers.
     revisit_if: A transport must refuse tokens in URLs, for example once one is served off loopback without TLS.
+    upholds: [one-token-reader]

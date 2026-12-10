@@ -59,11 +59,3 @@ decisions:
       - option: An open registry where plugins add their own kinds.
         why: The handshake could no longer list every kind, and a client could not tell an unknown kind from a malformed frame.
     upholds: [unknown-kind-is-refused, kind-lists-match-codecs]
-  - id: session-and-cursor-in-the-protocol
-    date: 2026-11-30
-    status: accepted
-    decision: The protocol package owns CommandSession and ParseEventID; ws's and mcpserver's commandSession type switches and rest's lastEventID, ws's inline lastEventId parse and mcpserver's since= parse were removed.
-    rejected:
-      - option: Let each transport name a command's session and parse its own cursor.
-        why: The copies drifted - mcpserver's commandSession had no AttachSession, DetachSession or CustomCommand case - and a cursor rule fixed in one transport missed the others.
-    upholds: [one-command-session, one-resume-cursor]

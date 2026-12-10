@@ -1,0 +1,223 @@
+package primitives
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestDiffRules(t *testing.T) {
+	basePrim := []byte(`primitive: sample
+summary: Example primitive.
+code:
+  - sample/
+invariants:
+  - id: keep-rule
+    rule: Original invariant rule.
+    enforced_by:
+      - test: sample.TestKeep
+  - id: reword-rule
+    rule: Original wording.
+    enforced_by:
+      - test: sample.TestReword
+  - id: judged-rule
+    rule: Judged invariant rule.
+    judge: Does this change break it?
+  - id: drop-me
+    rule: Removed invariant rule.
+    enforced_by:
+      - test: sample.TestDrop
+decisions:
+  - id: accepted-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Original accepted decision.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: supersede-me
+    date: 2026-12-01
+    status: accepted
+    decision: Old decision.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: remove-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Removed decision.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: already-old
+    date: 2026-11-01
+    status: superseded
+    superseded_by: accepted-dec
+    decision: Already superseded.
+`)
+
+	// New file (empty before) produces no edits.
+	if got := DiffRules("primitives/sample/primitive.yml", nil, basePrim); len(got) != 0 {
+		t.Fatalf("new file produced edits: %+v", got)
+	}
+	// Non-registry file is ignored even when it holds valid primitive YAML.
+	if got := RuleFiles([]string{"primitives/README.md", "primitives/other.yml", "primitives/sample/primitive.yml", "primitives/northstars/security.yml"}); !slices.Equal(got, []string{"primitives/sample/primitive.yml", "primitives/northstars/security.yml"}) {
+		t.Fatalf("RuleFiles mismatch: %v", got)
+	}
+	if got := DiffRules("primitives/other.yml", basePrim, []byte("primitive: sample\nsummary: x\ncode:\n  - sample/\n")); len(got) != 0 {
+		t.Fatalf("non-registry file produced edits: %+v", got)
+	}
+	// Unparseable before or after (primitive or northstar) returns nil cleanly.
+	if got := DiffRules("primitives/sample/primitive.yml", []byte(":::bad"), basePrim); len(got) != 0 {
+		t.Fatalf("unparseable before produced edits: %+v", got)
+	}
+	if got := DiffRules("primitives/sample/primitive.yml", basePrim, []byte(":::bad")); len(got) != 0 {
+		t.Fatalf("unparseable after produced edits: %+v", got)
+	}
+	if got := DiffRules("primitives/northstars/security.yml", []byte(":::bad"), basePrim); len(got) != 0 {
+		t.Fatalf("unparseable northstar before produced edits: %+v", got)
+	}
+	// Adding an extra enforcer or a brand-new invariant/decision does NOT flag existing entries.
+	additive := []byte(`primitive: sample
+summary: Example primitive.
+code:
+  - sample/
+invariants:
+  - id: keep-rule
+    rule: Original invariant rule.
+    enforced_by:
+      - test: sample.TestKeep
+      - test: sample.TestExtra
+  - id: reword-rule
+    rule: Original wording.
+    enforced_by:
+      - test: sample.TestReword
+  - id: judged-rule
+    rule: Judged invariant rule.
+    judge: Does this change break it?
+  - id: drop-me
+    rule: Removed invariant rule.
+    enforced_by:
+      - test: sample.TestDrop
+  - id: brand-new
+    rule: Newly added invariant.
+    enforced_by:
+      - test: sample.TestNew
+decisions:
+  - id: accepted-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Original accepted decision.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: supersede-me
+    date: 2026-12-01
+    status: accepted
+    decision: Old decision.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: remove-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Removed decision.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: already-old
+    date: 2026-11-01
+    status: superseded
+    superseded_by: accepted-dec
+    decision: Reworded already-superseded decision.
+`)
+	if got := DiffRules("primitives/sample/primitive.yml", basePrim, additive); len(got) != 0 {
+		t.Fatalf("purely additive edits + superseded rewording should not trigger: %+v", got)
+	}
+
+	// Editing rule text, removing an enforcer, removing an invariant, editing/superseding/removing decisions all report.
+	edited := []byte(`primitive: sample
+summary: Example primitive.
+code:
+  - sample/
+invariants:
+  - id: keep-rule
+    rule: Original invariant rule.
+    enforced_by:
+      - test: sample.TestOther
+  - id: reword-rule
+    rule: Weakened wording.
+    enforced_by:
+      - test: sample.TestReword
+  - id: judged-rule
+    rule: Judged invariant rule.
+    judge: Relaxed judge question?
+decisions:
+  - id: accepted-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Relaxed decision.
+    rejected:
+      - option: Other
+        why: Worse
+  - id: supersede-me
+    date: 2026-12-01
+    status: superseded
+    superseded_by: accepted-dec
+    decision: Old decision.
+`)
+	got := DiffRules("primitives/sample/primitive.yml", basePrim, edited)
+	want := []RuleEdit{
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "keep-rule", Change: "edited"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "reword-rule", Change: "edited"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "judged-rule", Change: "edited"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "drop-me", Change: "removed"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "accepted-dec", Change: "edited"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "supersede-me", Change: "superseded"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "remove-dec", Change: "removed"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("DiffRules primitive:\ngot  %+v\nwant %+v", got, want)
+	}
+
+	// North star edits are detected too, and deleting a file reports removals.
+	nsBefore := []byte(`northstar: security
+summary: Security rules.
+when:
+  - auth
+covers:
+  - auth
+decisions:
+  - id: fail-closed
+    date: 2026-12-09
+    status: accepted
+    decision: Always fail closed.
+    rejected:
+      - option: Fail open
+        why: Unsafe
+`)
+	nsAfter := []byte(`northstar: security
+summary: Security rules.
+when:
+  - auth
+covers:
+  - auth
+decisions:
+  - id: fail-closed
+    date: 2026-12-09
+    status: accepted
+    decision: Sometimes fail open.
+    rejected:
+      - option: Fail open
+        why: Unsafe
+`)
+	gotNS := DiffRules("primitives/northstars/security.yml", nsBefore, nsAfter)
+	wantNS := []RuleEdit{{File: "primitives/northstars/security.yml", Owner: "northstar:security", Kind: "decision", ID: "fail-closed", Change: "edited"}}
+	if !slices.Equal(gotNS, wantNS) {
+		t.Fatalf("DiffRules northstar:\ngot  %+v\nwant %+v", gotNS, wantNS)
+	}
+	gotDeleted := DiffRules("primitives/northstars/security.yml", nsBefore, nil)
+	wantDeleted := []RuleEdit{{File: "primitives/northstars/security.yml", Owner: "northstar:security", Kind: "decision", ID: "fail-closed", Change: "removed"}}
+	if !slices.Equal(gotDeleted, wantDeleted) {
+		t.Fatalf("DiffRules deleted northstar:\ngot  %+v\nwant %+v", gotDeleted, wantDeleted)
+	}
+}

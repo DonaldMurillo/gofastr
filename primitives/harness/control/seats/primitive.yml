@@ -38,11 +38,3 @@ decisions:
       - option: No cap.
         why: Each stream parks a handler goroutine, a bus subscription and a revocation watcher, so one token could hold unbounded resident state.
     upholds: [default-cap-matches-core-stream]
-  - id: cap-resolved-in-core-stream
-    date: 2026-11-30
-    status: accepted
-    decision: control's own seatsFor was removed, and AcquireSeat leaves a cap of 0 for stream.SeatCap to resolve.
-    rejected:
-      - option: Keep seatsFor resolving 0 to DefaultStreamSeats before AdmitSeat resolves it again.
-        why: Two resolutions of one default drift apart the day one number changes; only a test pinned them together.
-    upholds: [one-default-cap]

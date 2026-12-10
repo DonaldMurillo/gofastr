@@ -127,14 +127,6 @@ invariants:
     enforced_by:
       - test: core/middleware.TestEraseRemovesCachedReplays
 decisions:
-  - id: shared-expiry-heap
-    date: 2026-11-30
-    status: accepted
-    decision: The idempotency store and the memory cache use the generic internal/expiryheap.Heap for their deadlines.
-    rejected:
-      - option: Keep idemExpiryHeap in core/middleware and expiryHeap in battery/cache.
-        why: They were one container/heap adapter written twice; both were removed, and the idempotency entries now also get slot -1 when they leave the heap as the cache's did.
-    upholds: [one-expiry-heap]
   - id: unconfigured-principal-disables-caching
     date: 2026-11-18
     status: accepted
