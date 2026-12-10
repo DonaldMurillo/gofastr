@@ -183,6 +183,11 @@ func (s *Server) handlePOST(w http.ResponseWriter, r *http.Request, sessID ids.S
 	r.Body = http.MaxBytesReader(w, r.Body, gate.MaxCommandBytes)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			writeError(w, http.StatusRequestEntityTooLarge, "BodyTooLarge", "request body exceeds maximum size")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "InvalidBody", err.Error())
 		return
 	}

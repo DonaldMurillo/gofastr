@@ -27,7 +27,7 @@ invariants:
       - test: framework/experimental/harness/control/rest.TestPastSessionScopeBeforeCap
       - test: framework/experimental/harness/control/rest.TestSessionsWithoutClaimsIs403
   - id: strict-bounded-command-body
-    rule: A command body over 4 MiB, or with a duplicate or case-folded key, is refused 400 and never dispatched.
+    rule: A command body over 4 MiB is refused 413 (BodyTooLarge), a body with a duplicate or case-folded key is refused 400, and neither is ever dispatched.
     enforced_by:
       - test: framework/experimental/harness/control/rest.TestRestRefusesOversizeBody
       - test: framework/experimental/harness/control/rest.TestRestInputRejectsDuplicateKeys
@@ -63,9 +63,9 @@ invariants:
       - test: framework/experimental/harness/control/rest.TestRestUnencodableBodyIs500
 decisions:
   - id: token-in-query-for-eventsource
-    date: 2026-11-18
+    date: 2026-12-10
     status: accepted
-    decision: The token is read from X-Harness-Token, then Authorization Bearer, then a ?token= query parameter.
+    decision: The transport delegates token extraction to harness.control.gate (X-Harness-Token, then Authorization Bearer, then ?token= query parameter), keeping the ?token= fallback for browser EventSource.
     rejected:
       - option: Headers only.
         why: A browser EventSource cannot set request headers, so the SSE stream would be unreachable from the bundled web client.

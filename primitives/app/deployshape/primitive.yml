@@ -135,10 +135,10 @@ decisions:
   - id: sqlite-probe-not-dialect
     date: 2026-12-07
     status: accepted
-    decision: The check knows a database is SQLite only when PRAGMA database_list answers, because the dialect probe falls back to SQLite when it cannot reach the database and would refuse a Postgres app on a bad network.
+    decision: The deployshape check queries PRAGMA database_list directly (which both identifies SQLite and inspects whether it is file-backed or in-memory), whereas schema migrations use migrate.DetectDialectStrictContext (migrate/dialect-uncertainty-is-an-error) to fail closed when the database is unreachable.
     rejected:
       - option: Reuse core/query.IsPostgres to classify the database at boot.
-        why: query.IsPostgres treats any transient query error as SQLite, which would falsely refuse a Postgres app during a momentary network blip.
+        why: query.IsPostgres treats any transient query error as SQLite, which would falsely refuse a Postgres app during a momentary network blip, and cannot distinguish file-backed from in-memory SQLite.
   - id: shape-resolves-at-boot
     date: 2026-12-07
     status: accepted

@@ -29,6 +29,7 @@ mux.Handle("/semantic/", http.StripPrefix("/semantic",
 
 - Configure a token with `WithAuthToken` (or `Plugin.WithAuthToken`) and send `Authorization: Bearer <token>` (compared in constant time).
 - `WithInsecureDisabledAuth()` disables auth for local development only — never use it on an exposed listener.
+- `POST /index` and `POST /query` accept `application/json` and `+json` media types (`415` otherwise), cap request bodies at 1 MiB (`413` past the cap), and return all error responses in the standard `core/handler.ErrorBody` envelope (`success`, `code`, `error`, `reason`). Authentication runs before media-type and body-size checks so unauthenticated callers always receive `401`.
 
 ## CLI integration
 

@@ -867,6 +867,7 @@ const BulkRetention = 30 * 24 * time.Hour
 
 func writeBulkJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		slog.Debug("entityui: bulk response write", "error", err)
@@ -874,10 +875,8 @@ func writeBulkJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeBulkError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase, params ...map[string]any) {
-	if status < 400 || status > 599 {
-		status = http.StatusInternalServerError
-	}
-	writeBulkJSON(w, status, map[string]string{"error": reason.Text(r.Context(), params...), "reason": reason.Code()})
+	status = handler.ErrorStatus(status)
+	writeBulkJSON(w, status, handler.ErrorBody(status, reason.Text(r.Context(), params...), reason.Code()))
 }
 
 // writeBulkRefusal answers err on the bulk envelope: a *bulkRefusal
