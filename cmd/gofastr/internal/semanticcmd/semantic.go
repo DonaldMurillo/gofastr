@@ -94,7 +94,7 @@ func printSemanticHelp() {
 }
 
 func localSnapshotDir() string {
-	dir, _ := resolveSnapshotDir(false)
+	dir, _ := resolveSnapshotDir(true)
 	return dir
 }
 
@@ -113,26 +113,33 @@ func resolveSnapshotDir(readOnly bool) (string, error) {
 		return "", fmt.Errorf("cannot resolve semantic state directory: set XDG_STATE_HOME or HOME")
 	}
 	xdgDir := filepath.Join(home, ".local", "state", "gofastr", "semantic", tag)
-	if readOnly {
-		return resolveReadSnapshotDir(xdgDir, filepath.Join(home, ".gofastr", "semantic", tag))
-	}
-	return xdgDir, nil
+	legacy := filepath.Join(home, ".gofastr", "semantic", tag)
+	return resolveWithLegacySnapshotDir(xdgDir, legacy, readOnly)
 }
 
-func resolveReadSnapshotDir(xdgDir, legacy string) (string, error) {
+func resolveWithLegacySnapshotDir(xdgDir, legacy string, readOnly bool) (string, error) {
 	if _, err := os.Stat(xdgDir); err == nil {
 		return xdgDir, nil
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
 	info, err := os.Stat(legacy)
-	if err == nil {
-		if info.IsDir() {
-			return legacy, nil
+	if err != nil {
+		if os.IsNotExist(err) {
+			return xdgDir, nil
 		}
+		return "", err
+	}
+	if !info.IsDir() {
 		return xdgDir, nil
 	}
-	if !os.IsNotExist(err) {
+	if readOnly {
+		return legacy, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(xdgDir), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Rename(legacy, xdgDir); err != nil {
 		return "", err
 	}
 	return xdgDir, nil
@@ -359,7 +366,7 @@ func failSemanticJSON(err error) {
 }
 
 func embedClear() {
-	dir, err := resolveSnapshotDir(false)
+	dir, err := resolveSnapshotDir(true)
 	if err != nil {
 		cli.Fail("clear: %v", err)
 		cli.OsExit(1)
