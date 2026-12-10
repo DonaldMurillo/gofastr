@@ -58,6 +58,9 @@ func TestEmbedStatsOpenErrorExits(t *testing.T) {
 func TestEmbedClearSucceedsOnMissing(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_STATE_HOME", "")
+	clitest.CovT_chdir(t, t.TempDir())
 	// No snapshot exists yet → RemoveAll is a no-op success.
 	clitest.CovT_capStdout(t, func() { embedClear() })
 }

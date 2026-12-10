@@ -94,38 +94,45 @@ func printSemanticHelp() {
 }
 
 func localSnapshotDir() string {
+	dir, _ := resolveSnapshotDir(false)
+	return dir
+}
+
+func resolveSnapshotDir(readOnly bool) (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = "unknown"
 	}
 	h := sha1.Sum([]byte(cwd))
 	tag := hex.EncodeToString(h[:6])
-	home, _ := os.UserHomeDir()
-	xdgBase := semanticStateBase(home)
-	xdgDir := filepath.Join(xdgBase, "gofastr", "semantic", tag)
-	if home != "" {
-		legacy := filepath.Join(home, ".gofastr", "semantic", tag)
+	if state := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(state) {
+		return filepath.Join(state, "gofastr", "semantic", tag), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", fmt.Errorf("cannot resolve semantic state directory: set XDG_STATE_HOME or HOME")
+	}
+	xdgDir := filepath.Join(home, ".local", "state", "gofastr", "semantic", tag)
+	if readOnly {
 		if _, err := os.Stat(xdgDir); os.IsNotExist(err) {
-			if _, lerr := os.Stat(legacy); lerr == nil {
-				return legacy
+			legacy := filepath.Join(home, ".gofastr", "semantic", tag)
+			if info, lerr := os.Stat(legacy); lerr == nil && info.IsDir() {
+				return legacy, nil
 			}
 		}
 	}
-	return xdgDir
-}
-
-func semanticStateBase(home string) string {
-	if state := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(state) {
-		return state
-	}
-	return filepath.Join(home, ".local", "state")
+	return xdgDir, nil
 }
 
 func openLocalIndex(readOnly bool) (semantic.Index, error) {
+	dir, err := resolveSnapshotDir(readOnly)
+	if err != nil {
+		return nil, err
+	}
 	idx, err := semantic.Open(semantic.Options{
 		Embedder: chooseEmbedder(),
 		Keyword:  semantic.NewMemoryKeyword(),
-		Path:     localSnapshotDir(),
+		Path:     dir,
 		ReadOnly: readOnly,
 	})
 	return idx, err
@@ -338,7 +345,12 @@ func failSemanticJSON(err error) {
 }
 
 func embedClear() {
-	dir := localSnapshotDir()
+	dir, err := resolveSnapshotDir(false)
+	if err != nil {
+		cli.Fail("clear: %v", err)
+		cli.OsExit(1)
+		return
+	}
 	if err := clearIndexDir(dir); err != nil {
 		cli.Fail("clear %s: %v", dir, err)
 		cli.OsExit(1)

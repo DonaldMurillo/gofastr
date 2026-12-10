@@ -76,12 +76,12 @@ decisions:
   - id: kill-the-build-group
     date: 2026-11-28
     status: accepted
-    decision: On Unix killBuild SIGKILLs the build's process group by its id and the leader directly before Wait() reaps the leader, in case the group signal was refused.
+    decision: On Unix killBuild SIGKILLs the build's process group by its id and the leader directly when interrupted, in case the group signal was refused.
     rejected:
       - option: Kill only the go process.
         why: The compiler, the linker and cgo's C toolchain outlive it and keep the build's output pipe open.
-      - option: Avoid kill(-pid) for fear of signalling another group that reused the id.
-        why: killBuild is called before <-done completes cmd.Wait(), so the leader process is still alive or unreaped and the kernel cannot reuse its PID/PGID yet (unlike signaling after Wait(), which tools.mutate/a-holder-process-keeps-the-group-id forbids).
+      - option: Avoid kill(-pid) altogether.
+        why: Interrupting an active go build needs to stop compiler/linker children holding the output pipe; note buildCmd.Wait() runs concurrently, so strict post-exit PGID pinning would require a holder process as in tools.mutate/a-holder-process-keeps-the-group-id.
     upholds: [interrupt-ends-the-build]
   - id: taskkill-then-kill
     date: 2026-11-28
