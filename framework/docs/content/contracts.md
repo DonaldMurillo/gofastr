@@ -68,7 +68,7 @@ r.Handle("POST", "/hooks/stripe", stripeWebhook)
 
 - A real reason is mandatory (`GOFASTR0001` flags missing reasons, `GOFASTR0003` unknown rules, `GOFASTR0002` stale suppressions that match nothing—clean dead ones with `gofastr verify --rule GOFASTR0002 --fix`).
 - A directive at the end of a line covers that line. One on a line of its own covers its line and the next non-blank line (a comment-only line counts as non-blank). `gofastr verify`, the vettool and the core-ui source lints `check-csp` runs read the same scope.
-- `//gofastr:allow-file(RULE) reason` covers a whole file. `//gofastr:allow(all)` is rejected.
+- `//gofastr:allow-file(RULE) reason` covers a whole file for contract rules (`GOFASTR*` rule IDs). Vet analyzer names only honor line-level `//gofastr:allow(<analyzer>) reason`, so `//gofastr:allow-file(<analyzer>)` is rejected as `GOFASTR0004`. `//gofastr:allow(all)` is rejected.
 - In CSS files (`*.style.css` or `.css`), use `/* gofastr:allow(GOFASTR1809) reason */` (must precede the first rule for `GOFASTR1809`). In JS files, use `// gofastr:allow(GOFASTR1802) reason`.
 
 ### Project config (`gofastr.settings.yml`)

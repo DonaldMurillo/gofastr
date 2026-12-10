@@ -114,6 +114,14 @@ decisions:
       - option: Keep sanitizeSSEData and defangSSEDirectives in the harness.
         why: Prefixing every line with data is what stops a second event or directive; deleting CR and NUL merged lines and rewrote event, id, retry and data inside the payload, corrupting it. Both functions were removed.
     upholds: [one-sse-data-framing]
+  - id: mcp-posts-use-handler-json-gate
+    date: 2026-11-30
+    status: accepted
+    decision: Both MCP POST handlers call handler.IsJSONContentType, which accepts a +json suffix on any media type, as handler.Bind and the auth battery already do.
+    rejected:
+      - option: Accept only application/*+json.
+        why: A type such as text/calendar+json is not a CORS-safelisted Content-Type, so a cross-site page cannot send it without a preflight, and narrowing the shared gate would also change handler.Bind for every app.
+    upholds: [one-json-media-type-gate]
   - id: unpinned-host-by-default
     date: 2026-11-18
     status: accepted

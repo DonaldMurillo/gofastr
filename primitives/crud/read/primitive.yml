@@ -219,7 +219,7 @@ decisions:
         why: A readable row edited out of the search would stop marking a position, where a plain ?field= filter never did.
     upholds: [cursor-anchor-is-scoped]
   - id: cursor-page-has-no-total
-    date: 2026-11-14
+    date: 2026-11-15
     status: accepted
     decision: A keyset page omits total and ignores ?sort=; the cursor fields own ORDER BY.
     rejected:
