@@ -101,7 +101,24 @@ func localSnapshotDir() string {
 	h := sha1.Sum([]byte(cwd))
 	tag := hex.EncodeToString(h[:6])
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gofastr", "semantic", tag)
+	xdgBase := semanticStateBase(home)
+	xdgDir := filepath.Join(xdgBase, "gofastr", "semantic", tag)
+	if home != "" {
+		legacy := filepath.Join(home, ".gofastr", "semantic", tag)
+		if _, err := os.Stat(xdgDir); os.IsNotExist(err) {
+			if _, lerr := os.Stat(legacy); lerr == nil {
+				return legacy
+			}
+		}
+	}
+	return xdgDir
+}
+
+func semanticStateBase(home string) string {
+	if state := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(state) {
+		return state
+	}
+	return filepath.Join(home, ".local", "state")
 }
 
 func openLocalIndex(readOnly bool) (semantic.Index, error) {

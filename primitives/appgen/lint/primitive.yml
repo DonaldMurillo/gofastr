@@ -15,11 +15,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestPostFormFollowsMountedScreenPatterns
   - id: lints-warn-never-block
-    rule: Every app-spec lint is a warning that gofastr generate prints and then goes on to write the app, and with --json none of them reaches stdout, which holds one JSON value.
+    rule: Advisory app-spec lints warn and let gofastr generate continue writing the app (while appspec.LintUnscopedPII fails closed with exit 1, per cli.validate/unscoped-pii-fails), and with --json warnings stay off stdout, which holds one JSON value.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestAppSpecLintsNeverBlockGenerate
       - test: cmd/gofastr/internal/appgen.TestAppSpecLintsStayOffJSONOutput
-      - test: cmd/gofastr/internal/appgen.TestGeneratePIIWarnsNotFatal
   - id: unscoped-read-names-accepted-remedies
     rule: The unscoped-read warning names owner_field and an access.read permission as remedies, and never multi_tenant, which cli.appspec.validate refuses for a generated app.
     enforced_by:
@@ -80,10 +79,10 @@ decisions:
   - id: lints-are-warnings
     date: 2026-11-28
     status: accepted
-    decision: The route, form, upload, scoping and module-path lints warn from gofastr validate and gofastr generate and never fail either.
+    decision: Advisory route, form, upload, non-PII scoping and module-path lints warn from gofastr validate and gofastr generate without blocking; appspec.LintUnscopedPII fails both gofastr validate and gofastr generate with exit 1 (cli.validate/unscoped-pii-fails).
     rejected:
-      - option: Fail generation on a finding.
-        why: Each finding can be fixed in owned Go after generation (a handler for a form, storage wired in main.go, a catalog added later, a deliberately global unique handle), which the spec cannot see.
+      - option: Fail generation on every advisory finding, or let generate emit unscoped PII that validate refuses.
+        why: Advisory findings can be fixed in owned Go after generation (a handler for a form, storage wired in main.go, a catalog added later), whereas unscoped PII must fail closed on both validate and generate.
     upholds: [lints-warn-never-block]
   - id: locale-lint-reads-the-shape
     date: 2026-11-28

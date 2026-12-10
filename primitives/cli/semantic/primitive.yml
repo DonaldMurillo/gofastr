@@ -1,5 +1,5 @@
 primitive: cli.semantic
-summary: gofastr semantic - index, watch, query, stats and clear a battery/semantic index kept per working directory under ~/.gofastr/semantic, or with GOFASTR_URL set send query and stats to a running server.
+summary: gofastr semantic - index, watch, query, stats and clear a battery/semantic index kept per working directory under $XDG_STATE_HOME/gofastr/semantic (with legacy ~/.gofastr/semantic read fallback), or with GOFASTR_URL set send query and stats to a running server.
 code:
   - cmd/gofastr/internal/semanticcmd/
 docs:
@@ -8,7 +8,7 @@ on_change:
   - Changing how localSnapshotDir names the index directory orphans every index already on disk; keep the format, or migrate the old directories in the same change.
 invariants:
   - id: one-index-per-directory
-    rule: The local index lives at ~/.gofastr/semantic/<first 12 hex of sha1(cwd)>, so two working directories never share one.
+    rule: The local index lives at $XDG_STATE_HOME/gofastr/semantic/<first 12 hex of sha1(cwd)> (defaulting to ~/.local/state/gofastr/semantic/<tag>, with automatic fallback to an existing ~/.gofastr/semantic/<tag> so pre-existing indexes are not orphaned), so two working directories never share one.
     enforced_by:
       - test: cmd/gofastr/internal/semanticcmd.TestLocalSnapshotDir
       - test: cmd/gofastr/internal/semanticcmd.TestLocalSnapshotDirNameIsPinned

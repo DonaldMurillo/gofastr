@@ -86,6 +86,10 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestModuleMismatchErrors
       - test: cmd/gofastr/internal/appgen.TestModuleDerivedFromGoMod
       - test: cmd/gofastr/internal/appgen.TestModuleKeptWithoutGoMod
+  - id: unscoped-pii-refused-on-generate
+    rule: GenerateFromAppSpec refuses any spec that appspec.LintUnscopedPII flags with exit 1 before writing files, matching gofastr validate.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGenerateRefusesUnscopedPII
 decisions:
   - id: pin-the-framework-before-tidy
     date: 2026-11-28

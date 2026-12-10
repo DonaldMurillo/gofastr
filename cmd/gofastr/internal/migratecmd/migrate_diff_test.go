@@ -13,7 +13,7 @@ func TestRemovedMigrateDiffExitsNonZero(t *testing.T) {
 	code := clitest.CovT_capExit(t, func() {
 		clitest.CovT_capStdout(t, func() { RunMigrate([]string{"diff"}) })
 	})
-	if code != 1 {
-		t.Fatalf("`gofastr migrate diff` exit code = %d, want 1", code)
+	if code != 2 {
+		t.Fatalf("`gofastr migrate diff` exit code = %d, want 2", code)
 	}
 }

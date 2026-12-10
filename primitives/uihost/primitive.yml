@@ -5,6 +5,15 @@ code:
   - framework/internal/layouttest/
 docs:
   - core-ui/ARCHITECTURE.md
+imports:
+  - deny: framework/gallery
+    from: [framework/uihost]
+    why: The component gallery is a showcase catalog (which pulls image/demo code); uihost is linked into every app and must not pull the gallery in.
+    instead: Mount gallery routes from the host app or cmd/gofastr theme editor instead of importing framework/gallery inside framework/uihost.
+  - deny: framework/sdkdocs
+    from: [framework/uihost]
+    why: The SDK reference documentation site is opt-in host content; uihost must stay free of documentation pages and their assets.
+    instead: Mount framework/sdkdocs from the host app rather than importing it from framework/uihost.
 invariants:
   - id: layouttest-only-in-tests
     rule: Only _test.go files import framework/internal/layouttest, so its fixture layouts never link into a binary.

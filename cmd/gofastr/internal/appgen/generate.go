@@ -634,7 +634,21 @@ func GenerateFromAppSpec(options GenerateOptions) {
 	if refuseStarterAppSpecAdd(bp, options) {
 		return
 	}
+	refuseUnscopedPII(bp, options)
 	generateAppSpec(bp, options)
+}
+
+func refuseUnscopedPII(bp appspec.AppSpec, options GenerateOptions) {
+	findings := appspec.LintUnscopedPII(bp)
+	if len(findings) == 0 {
+		return
+	}
+	msgs := make([]string, len(findings))
+	for i, f := range findings {
+		msgs[i] = f.Message()
+	}
+	failGenerate(options.json, fmt.Errorf("%s", strings.Join(msgs, "\n")))
+	cli.OsExit(1)
 }
 
 func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {

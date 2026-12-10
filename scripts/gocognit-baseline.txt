@@ -2356,7 +2356,6 @@
 61 framework/headless/strings_test.go TestHeadlessSaysNothingInEnglishOutsideStrings
 44 framework/headless/surface.go Card
 18 framework/headless/surface.go holdsInteractiveContent
-17 framework/headless/system.go SystemBanner
 27 framework/headless/table.go Table
 21 framework/headless/table.go tableHeaderCell
 57 framework/headless/tabs.go Tabs

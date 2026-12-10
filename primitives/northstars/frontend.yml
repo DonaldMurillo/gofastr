@@ -65,16 +65,16 @@ decisions:
   - id: quiet-load-time-aria-live-regions
     date: 2026-12-09
     status: accepted
-    decision: Server-rendered load-time alerts, callouts, and validation messages never emit role=alert (use focus management and a single polite live region instead), and components never double role=alert with aria-live=assertive.
+    decision: Components never double role=alert with aria-live=assertive (role=alert already implies assertive), and standing or neutral load-time banners and alerts (Alert default, Banner, Callout with Standing, non-offline SystemBanner) stay silent or polite; role=alert is reserved for urgent interruptions (warning/danger Notification, non-standing warning/danger Callout, AuthCard.Alert, focusable ValidationSummary, and the hidden-until-offline SystemBanner).
     rejected:
-      - option: Emit role=alert on load-time warning or danger callouts, auth cards, or banners, or pair role=alert with aria-live=assertive.
-        why: Load-time alerts interrupt screen readers on page navigation and doubling role=alert with aria-live=assertive causes duplicate announcements.
+      - option: Emit role=alert on standing load-time banners or pair role=alert with aria-live=assertive.
+        why: Standing load-time alerts interrupt screen readers on page navigation and doubling role=alert with aria-live=assertive causes duplicate announcements.
     revisit_if: WAI-ARIA guidance changes for static versus dynamically inserted alert regions.
   - id: server-owned-defaults-and-panics-on-bad-config
     date: 2026-12-09
     status: accepted
-    decision: Stateful layout chrome defaults to server-owned state with opt-in client persistence, and malformed developer-configured URLs or props panic at render rather than silently degrading into inert markup.
+    decision: Headless stateful chrome defaults to server-owned state with opt-in client persistence (while the high-level ui.Sidebar wrapper defaults to SidebarCollapseAuto for zero-config drop-in apps), and malformed developer-configured URLs or props panic at render rather than silently degrading (save the explicit documented exceptions in headless.Button.Href, which degrades to aria-disabled, and ui.SignOut, which falls back to /auth/logout).
     rejected:
-      - option: Persist layout chrome in localStorage by default or silently strip bad developer-configured hrefs.
-        why: Default client persistence fights SSR state and silent degradation hides broken configuration until users click dead controls.
+      - option: Persist headless state in localStorage by default or let components silently strip bad developer-configured hrefs without an explicit documented contract.
+        why: Headless default persistence fights SSR hosts, and undocumented silent degradation hides broken configuration until users click dead controls.
     revisit_if: A component explicitly distinguishes user-supplied runtime URLs (which scrub) from developer-configured routes (which panic).
