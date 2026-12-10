@@ -250,15 +250,16 @@ func (c *Collector) NoteError(traceID, text, stack string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ot := c.open[traceID]
+	var cost int64
 	if ot == nil {
 		ot = &openTrace{id: traceID, first: c.now()}
 		ot.elem = c.order.PushBack(ot)
 		c.open[traceID] = ot
+		cost += 160
 	}
-	var cost int64
 	if ot.logErr == "" && text != "" {
 		ot.logErr = text
-		cost += int64(160 + len(text))
+		cost += int64(len(text))
 	}
 	if ot.stack == "" && stack != "" {
 		ot.stack = stack

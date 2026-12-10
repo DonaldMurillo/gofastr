@@ -26,7 +26,5 @@ func startProcGroup(cmd *exec.Cmd) (*hookGroup, error) {
 }
 
 func (h *hookGroup) release(sweep bool) {
-	if h != nil && h.g != nil {
-		h.g.Release(sweep)
-	}
+	h.g.Release(sweep)
 }

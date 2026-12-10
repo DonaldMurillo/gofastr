@@ -2394,6 +2394,9 @@ func (a *App) runStopHooks(ctx context.Context) error {
 	defer cancel()
 	err1 := a.lc.Shutdown(drainCtx)
 	err2 := a.lateLC.Shutdown(drainCtx)
+	if err1 != nil && err2 != nil {
+		return errors.Join(err1, err2)
+	}
 	if err1 != nil {
 		return err1
 	}

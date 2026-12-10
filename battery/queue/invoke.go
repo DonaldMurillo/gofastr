@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -13,7 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 )
 
-func invokeRecovering(ctx context.Context, h Handler, job Job) (err error) {
+func invokeRecovering(ctx context.Context, log *slog.Logger, h Handler, job Job) (err error) {
 	jobType := textsafe.ScrubControlBytes(job.Type)
 	ctx, span := otel.Tracer("github.com/DonaldMurillo/gofastr/battery/queue").Start(ctx, "process "+jobType,
 		trace.WithSpanKind(trace.SpanKindConsumer),
@@ -29,7 +30,7 @@ func invokeRecovering(ctx context.Context, h Handler, job Job) (err error) {
 	)
 	defer func() {
 		if r := recover(); r != nil {
-			textsafe.LogRecovered(ctx, nil, "queue: job handler panicked", r, nil,
+			textsafe.LogRecovered(ctx, log, "queue: job handler panicked", r, nil,
 				"job_type", jobType,
 				"job_id", textsafe.ScrubControlBytes(job.ID),
 			)

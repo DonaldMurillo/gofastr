@@ -362,3 +362,22 @@ func TestLoggedStackIsBoundedAndCounted(t *testing.T) {
 		t.Fatalf("%d bytes still counted after the trace was written", left)
 	}
 }
+
+// Stack-only NoteError calls still allocate an openTrace entry and must incur
+// the 160-byte per-trace overhead so unfinished stack-only traces stay within
+// MaxMemoryBytes.
+func TestStackOnlyLoggedErrorsRespectBufferCap(t *testing.T) {
+	c, err := NewCollector(Config{Dir: "unused", MaxMemoryBytes: 32 << 10}, func(Trace) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5000 {
+		c.NoteError(fmt.Sprintf("%032x", i), "", "x")
+		if st := c.Stats(); st.BufferedBytes > 32<<10 {
+			t.Fatalf("after %d stack-only logs buffer holds %d bytes, over 32 KiB cap", i+1, st.BufferedBytes)
+		}
+	}
+	if st := c.Stats(); st.Dropped == 0 || st.OpenTraces > 250 {
+		t.Fatalf("5000 stack-only logs left %d traces open and dropped %d", st.OpenTraces, st.Dropped)
+	}
+}

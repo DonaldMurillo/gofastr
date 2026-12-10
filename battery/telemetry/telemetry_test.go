@@ -382,23 +382,39 @@ func TestPanicLeavesItsStackOnTheRequest(t *testing.T) {
 	}
 }
 
-// Telemetry closes its log sink via OnStopFirst so ordinary OnStop hooks
-// (including ones registered before telemetry.Init) can still write teardown
-// logs during Shutdown.
+// Telemetry closes its log sink via OnStopFirst and coordinates with
+// battery/log so ordinary OnStop hooks and battery/log's app.stop event succeed
+// regardless of which plugin was registered first.
 func TestLogSinkStaysOpenForOtherStopHooks(t *testing.T) {
+	for _, logFirst := range []bool{false, true} {
+		name := "telemetry-before-log"
+		if logFirst {
+			name = "log-before-telemetry"
+		}
+		t.Run(name, func(t *testing.T) {
+			assertTelemetryStopOrder(t, logFirst)
+		})
+	}
+}
+
+func assertTelemetryStopOrder(t *testing.T, logFirst bool) {
+	t.Helper()
 	dir := t.TempDir()
 	tel := telemetry.New(telemetry.Config{Dir: dir, ExternalTracerProvider: true, SampleRate: 1})
+	logPlugin := log.New(log.Config{Sinks: []log.Sink{tel.LogSink()}, Console: log.ConsoleOff})
 	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
 	var beforeErr, afterErr error
-	// Registered BEFORE telemetry: under LIFO OnStop, this runs AFTER any
-	// ordinary OnStop registered by telemetry, so it succeeds only if
-	// telemetry registered via OnStopFirst.
 	app.OnStop(func() error {
 		beforeErr = tel.LogSink().Write([]byte(`{"time":"2026-11-13T00:00:00Z","level":"INFO","msg":"teardown.before"}` + "\n"))
 		return nil
 	})
-	app.RegisterPlugin(tel)
-	app.RegisterPlugin(log.New(log.Config{Sinks: []log.Sink{tel.LogSink()}, Console: log.ConsoleOff}))
+	if logFirst {
+		app.RegisterPlugin(logPlugin)
+		app.RegisterPlugin(tel)
+	} else {
+		app.RegisterPlugin(tel)
+		app.RegisterPlugin(logPlugin)
+	}
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("InitPlugins: %v", err)
 	}
@@ -412,8 +428,11 @@ func TestLogSinkStaysOpenForOtherStopHooks(t *testing.T) {
 	if beforeErr != nil || afterErr != nil {
 		t.Fatalf("telemetry log sink closed before ordinary OnStop hook ran: before=%v after=%v", beforeErr, afterErr)
 	}
-	// Because telemetry registered before battery/log and OnStopFirst runs in
-	// reverse order, battery/log writes app.stop before telemetry closes.
+	assertAppStopRecorded(t, dir)
+}
+
+func assertAppStopRecorded(t *testing.T, dir string) {
+	t.Helper()
 	store, err := itel.Open(itel.Config{Dir: dir})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -423,14 +442,10 @@ func TestLogSinkStaysOpenForOtherStopHooks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TailLogs: %v", err)
 	}
-	foundStop := false
 	for _, e := range lines {
 		if strings.Contains(string(e.Line), `"msg":"app.stop"`) {
-			foundStop = true
-			break
+			return
 		}
 	}
-	if !foundStop {
-		t.Fatalf("app.stop was dropped because telemetry closed before battery/log; got %d lines", len(lines))
-	}
+	t.Fatalf("app.stop was dropped during shutdown; got %d lines", len(lines))
 }

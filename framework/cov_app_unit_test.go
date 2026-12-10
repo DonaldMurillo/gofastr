@@ -302,7 +302,8 @@ func TestCovUseNoMiddleware(t *testing.T) {
 	}
 }
 
-// OnStopFirst runs LAST under reverse iteration.
+// OnStopFirst runs LAST under reverse iteration, and Shutdown preserves both
+// an ordinary OnStop error and an OnStopFirst error.
 func TestCovOnStopFirstRunsLast(t *testing.T) {
 	app := NewApp(WithoutDefaultMiddleware())
 	var order []string
@@ -313,5 +314,15 @@ func TestCovOnStopFirstRunsLast(t *testing.T) {
 	}
 	if len(order) != 2 || order[len(order)-1] != "first-registered-last-run" {
 		t.Fatalf("OnStopFirst should run last, order=%v", order)
+	}
+
+	app2 := NewApp(WithoutDefaultMiddleware())
+	errNormal := errors.New("ordinary hook failed")
+	errLate := errors.New("telemetry flush failed")
+	app2.OnStop(func() error { return errNormal })
+	app2.OnStopFirst(func() error { return errLate })
+	err := app2.Shutdown(context.Background())
+	if !errors.Is(err, errNormal) || !errors.Is(err, errLate) {
+		t.Fatalf("Shutdown err = %v, want both %v and %v preserved", err, errNormal, errLate)
 	}
 }

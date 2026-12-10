@@ -263,23 +263,40 @@ func (a *App) heldShapeValues() ([]any, error) {
 	return held, nil
 }
 
-// sqliteFile reports whether the app's database is SQLite and, when it is
-// a file, its path. A database that is not SQLite fails the pragma.
-func (a *App) sqliteFile(ctx context.Context) (isSQLite bool, file string) {
+// sqliteDatabases reports whether the app's database is SQLite, the first
+// non-empty file path among its main or attached databases, and whether the
+// main database is in memory. A database that is not SQLite fails the pragma.
+func (a *App) sqliteDatabases(ctx context.Context) (isSQLite bool, file string, mainInMemory bool) {
 	if a.DB == nil {
-		return false, ""
+		return false, "", false
 	}
-	var seq int
-	var name string
-	err := a.DB.QueryRowContext(ctx, "PRAGMA database_list").Scan(&seq, &name, &file)
+	rows, err := a.DB.QueryContext(ctx, "PRAGMA database_list")
 	if err != nil {
-		return false, ""
+		return false, "", false
 	}
-	return true, file
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var name, f string
+		if err := rows.Scan(&seq, &name, &f); err != nil {
+			continue
+		}
+		isSQLite = true
+		if name == "main" && f == "" {
+			mainInMemory = true
+		}
+		if file == "" && f != "" {
+			file = f
+		}
+	}
+	if rows.Err() != nil {
+		return false, "", false
+	}
+	return isSQLite, file, mainInMemory
 }
 
 func (a *App) sqliteShapeFindings(ctx context.Context, s DeployShape) []DeployFinding {
-	isSQLite, file := a.sqliteFile(ctx)
+	isSQLite, file, mainInMemory := a.sqliteDatabases(ctx)
 	if !isSQLite {
 		return nil
 	}
@@ -302,7 +319,7 @@ func (a *App) sqliteShapeFindings(ctx context.Context, s DeployShape) []DeployFi
 			Fix:     "Use Postgres, or put the file on a persistent volume and declare the disk persistent.",
 		})
 	}
-	if file == "" && s.ScaleToZero {
+	if mainInMemory && s.ScaleToZero {
 		out = append(out, DeployFinding{
 			Problem: "The data in an in-memory SQLite database is lost each time the host stops the idle app.",
 			Fix:     "Use Postgres, or a SQLite file on a persistent volume.",

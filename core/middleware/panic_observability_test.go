@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 	"github.com/DonaldMurillo/gofastr/internal/scrubtest"
@@ -265,5 +267,47 @@ func TestPanicOriginCutsAndBounds(t *testing.T) {
 	long := panicOrigin([]byte(top + "panic(1)\n\t/p.go:1\n" + strings.Repeat("app.deep(...)\n\t/app/deep.go:1 +0x1\n", 2000)))
 	if len(long) > maxSpanStackLen+64 || !strings.HasPrefix(long, "app.deep(") {
 		t.Errorf("a deep stack is %d bytes, over the %d a span carries", len(long), maxSpanStackLen)
+	}
+}
+
+type traceIDCaptureHandler struct {
+	slog.Handler
+	traceID string
+}
+
+func (h *traceIDCaptureHandler) Handle(ctx context.Context, r slog.Record) error {
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		h.traceID = sc.TraceID().String()
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// TestRecoveryLogCarriesTracingSpanContext asserts that when Recovery wraps
+// Tracing (the framework's default chain order), Recovery's error log still
+// receives Tracing's span context so operators can correlate the log and trace.
+func TestRecoveryLogCarriesTracingSpanContext(t *testing.T) {
+	prev := otel.GetTracerProvider()
+	sr := tracetest.NewSpanRecorder()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr)))
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	capHandler := &traceIDCaptureHandler{Handler: &scrubtest.Sink{}}
+	h := RecoveryFn(func() *slog.Logger { return slog.New(capHandler) })(
+		Tracing()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			panic("correlated kaboom")
+		})),
+	)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	spans := sr.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("spans = %d, want 1", len(spans))
+	}
+	wantTraceID := spans[0].SpanContext().TraceID().String()
+	if capHandler.traceID != wantTraceID {
+		t.Fatalf("recovery log trace_id = %q, want ended span trace_id %q", capHandler.traceID, wantTraceID)
 	}
 }

@@ -315,3 +315,51 @@ func TestTraceRouteIsStoredReadable(t *testing.T) {
 		t.Errorf("routes stored as %q, want %q", got, want)
 	}
 }
+
+// Guards on spanFailureMeta: numeric HTTP error.type upgrades to its standard
+// HTTP phrase, non-exception events are ignored, and declared error.code wins.
+func TestSpanFailureMetadataGuards(t *testing.T) {
+	var kept []telemetry.Trace
+	c, err := telemetry.NewCollector(telemetry.Config{Dir: "unused", SampleRate: 1}, func(tr telemetry.Trace) error {
+		kept = append(kept, tr)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(otelspan.New(c))).Tracer("test")
+
+	// Status 503 with error.type="503" yields "Service Unavailable".
+	_, s1 := tracer.Start(context.Background(), "HTTP GET", trace.WithSpanKind(trace.SpanKindServer))
+	s1.SetAttributes(attribute.Int("http.status_code", 503), attribute.String("error.type", "503"))
+	s1.SetStatus(codes.Error, "")
+	s1.End()
+
+	// Non-exception "diagnostic" event does not supply Err or Stack.
+	_, s2 := tracer.Start(context.Background(), "job", trace.WithSpanKind(trace.SpanKindConsumer))
+	s2.AddEvent("diagnostic", trace.WithAttributes(
+		attribute.String("exception.type", "fake.Type"),
+		attribute.String("exception.stacktrace", "fake.Stack()"),
+	))
+	s2.SetStatus(codes.Error, "")
+	s2.End()
+
+	// Control: declared error.code takes precedence over HTTP status.
+	_, s3 := tracer.Start(context.Background(), "HTTP POST", trace.WithSpanKind(trace.SpanKindServer))
+	s3.SetAttributes(attribute.Int("http.status_code", 500), attribute.String("error.code", "card_declined"), attribute.String("error.type", "500"))
+	s3.SetStatus(codes.Error, "")
+	s3.End()
+
+	if len(kept) != 3 {
+		t.Fatalf("got %d traces, want 3", len(kept))
+	}
+	if kept[0].Err != "Service Unavailable" {
+		t.Errorf("status 503 + error.type=503: Err = %q, want %q", kept[0].Err, "Service Unavailable")
+	}
+	if kept[1].Err != "" || kept[1].Stack != "" {
+		t.Errorf("diagnostic event supplied Err=%q Stack=%q, want empty", kept[1].Err, kept[1].Stack)
+	}
+	if kept[2].Err != "card_declined" {
+		t.Errorf("declared error.code: Err = %q, want %q", kept[2].Err, "card_declined")
+	}
+}
