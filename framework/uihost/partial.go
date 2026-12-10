@@ -31,7 +31,7 @@ func (ds *UIHost) handlePartRequest(w http.ResponseWriter, r *http.Request, path
 		ds.writePartReset(w, partResetAny)
 		return
 	}
-	if _, live := ds.verifySessionToken(readSessionCookie(r)); !live {
+	if _, live := ds.verifySessionToken(readSessionCookieWith(r, ds.trustedFor(r))); !live {
 		ds.writePartReset(w, partResetSession)
 		return
 	}
@@ -76,14 +76,14 @@ func (ds *UIHost) writePartReset(w http.ResponseWriter, reason string) {
 // minted.
 func (ds *UIHost) partialSession(w http.ResponseWriter, r *http.Request) (minted time.Time, done bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	token := readSessionCookie(r)
+	token := readSessionCookieWith(r, ds.trustedFor(r))
 	if _, live := ds.verifySessionToken(token); !live {
 		if r.Header.Get("X-Gofastr-Prefetch") == "1" {
 			w.WriteHeader(http.StatusNoContent)
 			return time.Time{}, true
 		}
 		if sess := ds.CreateSession(); sess.Token != "" {
-			setSessionCookie(w, r, sess.Token)
+			setSessionCookieWith(w, r, sess.Token, ds.trustedFor(r))
 			w.Header().Set("X-Gofastr-Session", sess.ID)
 		}
 	} else if r.Header.Get("X-Gofastr-Prefetch") == "1" {

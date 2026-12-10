@@ -5,11 +5,21 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
-// requestIsHTTPS reports whether r came over TLS or with X-Forwarded-Proto: https in any case, or force is set.
-func requestIsHTTPS(r *http.Request, force bool) bool {
-	return force || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+// requestIsHTTPS reports whether r came over TLS, via a trusted proxy sending
+// X-Forwarded-Proto: https (ASCII case-insensitive), or force is set.
+// When trusted is empty, it falls back to clientip.TrustedFrom(r.Context()).
+func requestIsHTTPS(r *http.Request, force bool, trusted clientip.Proxies) bool {
+	if force {
+		return true
+	}
+	if trusted.Empty() {
+		trusted = clientip.TrustedFrom(r.Context())
+	}
+	return clientip.IsHTTPS(r, trusted)
 }
 
 // SecurityHeadersConfig controls defensive HTTP response headers.
@@ -30,8 +40,14 @@ type SecurityHeadersConfig struct {
 	HSTSIncludeSub bool
 	HSTSPreload    bool
 
-	// Secure sends HSTS on plain HTTP too; false keeps auto-detection (TLS or X-Forwarded-Proto: https), and HSTSMaxAge: -1 is the off switch.
+	// Secure sends HSTS on plain HTTP too; false keeps auto-detection (direct TLS or X-Forwarded-Proto: https from a trusted proxy), and HSTSMaxAge: -1 is the off switch.
 	Secure bool
+
+	// TrustedProxies lists peer IPs or CIDRs whose X-Forwarded-Proto: https
+	// header is honored; when empty, falls back to AppConfig.TrustedProxies on
+	// the request context (clientip.TrustedFrom) and trusts no proxy when
+	// neither is configured.
+	TrustedProxies []string
 
 	// CSPReportURI, when set, is where browsers send policy violation reports: it is named
 	// CSPReportEndpoint in Reporting-Endpoints (beside any endpoints already set), each policy
@@ -51,81 +67,105 @@ type SecurityHeadersConfig struct {
 // requires one for every HTML and script sink and allows only this name and TrustedTypesPolicies.
 const TrustedTypesPolicy = "gofastr"
 
-// SecurityHeaders sets CSP, nosniff, referrer, frame, permissions, CORP, COOP and HTTPS-only HSTS headers, each with a strict default.
-func SecurityHeaders(cfg SecurityHeadersConfig) Middleware {
-	csp := cfg.ContentSecurityPolicy
+type resolvedSecurityHeaders struct {
+	csp                string
+	reportingEndpoints string
+	referrer           string
+	frameOptions       string
+	permissions        string
+	corp               string
+	coop               string
+	hstsValue          string
+	secure             bool
+	trusted            clientip.Proxies
+}
+
+func resolveSecurityHeaders(cfg SecurityHeadersConfig) resolvedSecurityHeaders {
 	reportURI := strings.TrimSpace(cfg.CSPReportURI)
 	if reportURI != "" && !validCSPReportURI(reportURI) {
 		panic("middleware: SecurityHeadersConfig.CSPReportURI " + strconv.Quote(reportURI) +
 			" is not a bare URL: it may not hold a space, quote, comma, semicolon, backslash or control byte")
 	}
+	csp := cfg.ContentSecurityPolicy
 	if csp == "" {
-		src := "'self'"
-		if reportURI != "" {
-			src += " 'report-sample'"
-		}
-		csp = "default-src " + src + "; img-src 'self' data:; object-src 'none'; worker-src 'self'; " +
-			"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-		if !cfg.NoTrustedTypes {
-			csp += "; " + TrustedTypesDirectives(cfg.TrustedTypesPolicies...)
-		}
+		csp = defaultCSP(reportURI, cfg.NoTrustedTypes, cfg.TrustedTypesPolicies)
 	}
 	reportingEndpoints := ""
 	if reportURI != "" {
 		csp = withCSPReporting(csp, reportURI)
 		reportingEndpoints = CSPReportEndpoint + `="` + reportURI + `"`
 	}
-	referrer := cfg.ReferrerPolicy
-	if referrer == "" {
-		referrer = "no-referrer"
+	return resolvedSecurityHeaders{
+		csp:                csp,
+		reportingEndpoints: reportingEndpoints,
+		referrer:           defaultString(cfg.ReferrerPolicy, "no-referrer"),
+		frameOptions:       defaultString(cfg.FrameOptions, "DENY"),
+		permissions:        defaultString(cfg.PermissionsPolicy, "geolocation=(), microphone=(), camera=()"),
+		corp:               defaultString(cfg.CrossOriginResourcePolicy, "same-origin"),
+		coop:               defaultString(cfg.CrossOriginOpenerPolicy, "same-origin"),
+		hstsValue:          buildHSTSHeader(cfg.HSTSMaxAge, cfg.HSTSIncludeSub, cfg.HSTSPreload),
+		secure:             cfg.Secure,
+		trusted:            clientip.ParseProxies(cfg.TrustedProxies),
 	}
-	frameOptions := cfg.FrameOptions
-	if frameOptions == "" {
-		frameOptions = "DENY"
-	}
-	permissions := cfg.PermissionsPolicy
-	if permissions == "" {
-		permissions = "geolocation=(), microphone=(), camera=()"
-	}
-	corp := cfg.CrossOriginResourcePolicy
-	if corp == "" {
-		corp = "same-origin"
-	}
-	coop := cfg.CrossOriginOpenerPolicy
-	if coop == "" {
-		coop = "same-origin"
-	}
-	hstsMaxAge := cfg.HSTSMaxAge
-	if hstsMaxAge == 0 {
-		hstsMaxAge = 31536000
-	}
+}
 
+func defaultString(val, fallback string) string {
+	if val == "" {
+		return fallback
+	}
+	return val
+}
+
+func defaultCSP(reportURI string, noTrustedTypes bool, extraPolicies []string) string {
+	src := "'self'"
+	if reportURI != "" {
+		src += " 'report-sample'"
+	}
+	csp := "default-src " + src + "; img-src 'self' data:; object-src 'none'; worker-src 'self'; " +
+		"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	if !noTrustedTypes {
+		csp += "; " + TrustedTypesDirectives(extraPolicies...)
+	}
+	return csp
+}
+
+func buildHSTSHeader(maxAge int, includeSub, preload bool) string {
+	if maxAge == 0 {
+		maxAge = 31536000
+	}
+	if maxAge <= 0 {
+		return ""
+	}
+	val := "max-age=" + strconv.Itoa(maxAge)
+	if includeSub {
+		val += "; includeSubDomains"
+	}
+	if preload {
+		val += "; preload"
+	}
+	return val
+}
+
+// SecurityHeaders sets CSP, nosniff, referrer, frame, permissions, CORP, COOP and HTTPS-only HSTS headers, each with a strict default.
+func SecurityHeaders(cfg SecurityHeadersConfig) Middleware {
+	sh := resolveSecurityHeaders(cfg)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := w.Header()
-			h.Set("Content-Security-Policy", csp)
-			if reportingEndpoints != "" {
-				addReportingEndpoint(h, reportingEndpoints)
+			h.Set("Content-Security-Policy", sh.csp)
+			if sh.reportingEndpoints != "" {
+				addReportingEndpoint(h, sh.reportingEndpoints)
 			}
 			h.Set("X-Content-Type-Options", "nosniff")
-			h.Set("Referrer-Policy", referrer)
-			h.Set("X-Frame-Options", frameOptions)
-			h.Set("Permissions-Policy", permissions)
-			h.Set("Cross-Origin-Resource-Policy", corp)
-			h.Set("Cross-Origin-Opener-Policy", coop)
+			h.Set("Referrer-Policy", sh.referrer)
+			h.Set("X-Frame-Options", sh.frameOptions)
+			h.Set("Permissions-Policy", sh.permissions)
+			h.Set("Cross-Origin-Resource-Policy", sh.corp)
+			h.Set("Cross-Origin-Opener-Policy", sh.coop)
 			h.Set("X-XSS-Protection", "0")
-
-			if requestIsHTTPS(r, cfg.Secure) && hstsMaxAge > 0 {
-				val := "max-age=" + strconv.Itoa(hstsMaxAge)
-				if cfg.HSTSIncludeSub {
-					val += "; includeSubDomains"
-				}
-				if cfg.HSTSPreload {
-					val += "; preload"
-				}
-				h.Set("Strict-Transport-Security", val)
+			if sh.hstsValue != "" && requestIsHTTPS(r, sh.secure, sh.trusted) {
+				h.Set("Strict-Transport-Security", sh.hstsValue)
 			}
-
 			next.ServeHTTP(w, r)
 		})
 	}

@@ -28,12 +28,13 @@ invariants:
       - test: framework/uihost/internal/sessiontoken.TestNoRespellingSharesASigningInput
       - test: framework/uihost/internal/sessiontoken.TestMintTokenCarriesExactlyWhatMACCovers
   - id: cookie-name-follows-origin
-    rule: The session cookie is the Secure __Host-gofastr-session on a TLS or non-loopback origin and the plain gofastr-session only on a plaintext loopback origin, and a request reads only the name its origin uses.
+    rule: The session cookie is the Secure __Host-gofastr-session on a direct TLS, trusted-proxy X-Forwarded-Proto https (WithTrustedProxies or AppConfig.TrustedProxies), or non-loopback origin, and the plain gofastr-session on a plaintext loopback origin (ignoring untrusted X-Forwarded-Proto); a request reads only the name its origin uses.
     enforced_by:
       - test: framework/uihost.TestUIHost_SessionCookieUsesHostPrefix
       - test: framework/uihost.TestUIHost_PageSessionCookieUsesSecureFlag
       - test: framework/uihost.TestLoopbackDevCookieRoundTrips
       - test: framework/uihost.TestSweepAssetsReadsOnlyTheOriginsCookieName
+      - test: framework/uihost.TestSessionCookieIgnoresUntrustedForwardedProto
   - id: cookie-attributes
     rule: The session cookie is HttpOnly and SameSite=Strict.
     enforced_by:

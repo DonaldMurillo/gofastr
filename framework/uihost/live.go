@@ -21,7 +21,7 @@ func (ds *UIHost) handleSSE(w http.ResponseWriter, r *http.Request) {
 		i18n.HTTPError(w, r, http.StatusBadRequest, reasonSessionMissing)
 		return
 	}
-	cookieID, ok := ds.verifySessionToken(readSessionCookie(r))
+	cookieID, ok := ds.verifySessionToken(readSessionCookieWith(r, ds.trustedFor(r)))
 	if !ok || cookieID != sessionID {
 		i18n.HTTPError(w, r, http.StatusUnauthorized, reasonUnknownSession)
 		return

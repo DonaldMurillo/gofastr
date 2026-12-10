@@ -110,7 +110,7 @@ func (ds *UIHost) ServeNotFound(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Gofastr-Part") != "" {
 		w.Header().Set("Cache-Control", "no-store")
 		reason := partResetAny
-		if _, live := ds.verifySessionToken(readSessionCookie(r)); !live && !staleMarkupClient(r) {
+		if _, live := ds.verifySessionToken(readSessionCookieWith(r, ds.trustedFor(r))); !live && !staleMarkupClient(r) {
 			reason = partResetSession
 		}
 		ds.writePartReset(w, reason)

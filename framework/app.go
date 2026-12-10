@@ -1372,15 +1372,15 @@ func (a *App) checkCustomChainOptions() {
 }
 
 func (a *App) installMiddleware() {
-	if !a.noDefaults {
-		a.router.Use(DefaultMiddleware(a)...)
-	}
 	if proxies := a.trustedProxies; !proxies.Empty() {
 		a.router.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				next.ServeHTTP(w, r.WithContext(clientip.WithTrusted(r.Context(), proxies)))
 			})
 		})
+	}
+	if !a.noDefaults {
+		a.router.Use(DefaultMiddleware(a)...)
 	}
 	if a.idempotency != nil {
 		a.router.UseInner(middleware.Idempotency(*a.idempotency))

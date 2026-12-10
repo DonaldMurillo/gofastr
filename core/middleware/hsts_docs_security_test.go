@@ -28,7 +28,8 @@ func TestSecureDocumentsHSTSOverride(t *testing.T) {
 	}{
 		{name: "plain"},
 		{name: "tls", tls: true, want: true},
-		{name: "proxy", forwarded: "https", want: true},
+		{name: "trusted proxy", config: SecurityHeadersConfig{TrustedProxies: []string{"192.0.2.1"}}, forwarded: "https", want: true},
+		{name: "untrusted proxy", forwarded: "https", want: false},
 		{name: "forced", config: SecurityHeadersConfig{Secure: true}, want: true},
 		{name: "disabled tls", config: SecurityHeadersConfig{HSTSMaxAge: -1}, tls: true},
 		{name: "disabled forced", config: SecurityHeadersConfig{Secure: true, HSTSMaxAge: -1}},
