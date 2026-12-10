@@ -114,12 +114,26 @@ func resolveSnapshotDir(readOnly bool) (string, error) {
 	}
 	xdgDir := filepath.Join(home, ".local", "state", "gofastr", "semantic", tag)
 	if readOnly {
-		if _, err := os.Stat(xdgDir); os.IsNotExist(err) {
-			legacy := filepath.Join(home, ".gofastr", "semantic", tag)
-			if info, lerr := os.Stat(legacy); lerr == nil && info.IsDir() {
-				return legacy, nil
-			}
+		return resolveReadSnapshotDir(xdgDir, filepath.Join(home, ".gofastr", "semantic", tag))
+	}
+	return xdgDir, nil
+}
+
+func resolveReadSnapshotDir(xdgDir, legacy string) (string, error) {
+	if _, err := os.Stat(xdgDir); err == nil {
+		return xdgDir, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	info, err := os.Stat(legacy)
+	if err == nil {
+		if info.IsDir() {
+			return legacy, nil
 		}
+		return xdgDir, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", err
 	}
 	return xdgDir, nil
 }

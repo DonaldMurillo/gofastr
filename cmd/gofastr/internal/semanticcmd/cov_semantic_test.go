@@ -207,7 +207,23 @@ func TestLocalSnapshotDirNameIsPinned(t *testing.T) {
 	assertSnapshotDir(t, false, wantDefault, "default /")
 	assertLegacySnapshotFallback(t, home, wantDefault)
 	assertXDGSnapshotOverrides(t, wantDefault)
+	assertReadSnapshotStatErrors(t)
 	assertUnsetHomeSnapshotError(t)
+}
+
+func assertReadSnapshotStatErrors(t *testing.T) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "absent")
+	if _, err := resolveReadSnapshotDir(filepath.Join(file, "child"), missing); err == nil {
+		t.Fatal("non-NotExist error on XDG stat was swallowed")
+	}
+	if _, err := resolveReadSnapshotDir(missing, filepath.Join(file, "child")); err == nil {
+		t.Fatal("non-NotExist error on legacy stat was swallowed")
+	}
 }
 
 func assertSnapshotDir(t *testing.T, readOnly bool, want, label string) {
