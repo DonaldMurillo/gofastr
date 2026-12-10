@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
@@ -21,7 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 )
 
-const maxWebSendBody = 1 << 20
+const maxWebSendBody = bodylimit.MaxJSONBodyBytes
 
 // Server is the bundled web client.
 type Server struct {
@@ -120,7 +121,8 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxWebSendBody)
 	if err := handler.DecodeStrict(r.Body, &body); err != nil {
-		i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonInvalidJSONBody)
+		status, reason := bodylimit.DecodeRefusal(err)
+		i18n.HTTPError(w, r, status, reason)
 		return
 	}
 	if body.Text == "" {

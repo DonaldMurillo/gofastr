@@ -217,7 +217,11 @@ func TestStreamEndsOnTenantSwitch(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	h.setHandler(func(ctx context.Context, tc TaskContext) error {
-		<-emit
+		select {
+		case <-emit:
+		case <-ctx.Done():
+			return nil
+		}
 		_ = tc.Artifact(Artifact{Name: "tick", Parts: []Part{TextPart("same-tenant")}}, false)
 		select {
 		case <-release:
