@@ -112,14 +112,6 @@ invariants:
     rule: "Values from a tools/call `_meta` are never logged, echoed in an error or used as an identity by core/mcp."
     judge: "Does this change log, echo in an error message, persist, or authorize on a value read from a tools/call `_meta`?"
 decisions:
-  - id: one-snapshot-helper
-    date: 2026-11-30
-    status: accepted
-    decision: gatedSnapshot takes the registry, a clone and a keep function, and the tool listings pass the call gate, read under the lock, inside keep.
-    rejected:
-      - option: Keep the snapshot-and-filter loops in listTools, listToolsUnfiltered and gatedListResponse.
-        why: The three loops were one rule; the two tool loops became toolSnapshot over gatedSnapshot, and gatedListResponse's loop was removed.
-    upholds: [one-gated-snapshot]
   - id: minimal-schema-validator
     date: 2026-11-18
     status: accepted

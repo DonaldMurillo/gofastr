@@ -136,6 +136,9 @@ decisions:
     date: 2026-12-07
     status: accepted
     decision: The check knows a database is SQLite only when PRAGMA database_list answers, because the dialect probe falls back to SQLite when it cannot reach the database and would refuse a Postgres app on a bad network.
+    rejected:
+      - option: Reuse core/query.IsPostgres to classify the database at boot.
+        why: query.IsPostgres treats any transient query error as SQLite, which would falsely refuse a Postgres app during a momentary network blip.
   - id: shape-resolves-at-boot
     date: 2026-12-07
     status: accepted
@@ -161,12 +164,21 @@ decisions:
     date: 2026-12-07
     status: accepted
     decision: A finding refuses the boot when the setup is wrong on that shape - a feature fails when its requests reach different replicas or cross a redeploy (a session, a wizard token, an AutoCert challenge, a call), work runs once per replica (a cron job), a record the app saved is missing on another replica, a security check is weaker than configured (a nonce or revoked grant that replays on another replica), or work the app accepted is lost on a routine event of the shape with no one told (a queued job at a stop, an upload at a redeploy) - and warns when it only degrades - a rate limit N times looser, a cache, flag or module toggle stale until it expires or the app restarts, a search index, live update or job that reaches one replica while its source is still saved, history lost, a heartbeat that stops, or state in progress lost where the user sees it and can redo it (a session or an A2A task at a stop, a setup wizard, an MCP list page after the first). An in-memory SQLite database on scale to zero is warned, since the app chose to keep its data in memory.
+    rejected:
+      - option: Refuse every per-process store uniformly on multi-replica or scale-to-zero shapes.
+        why: Refusing degraded-only components like local caches or rate limiters would block legitimate small deployments that accept looser limits.
   - id: shared-disk
     date: 2026-12-07
     status: accepted
     decision: GOFASTR_DISK takes shared, a persistent volume every replica mounts, so local file storage is accepted on several replicas only when the operator says they share it; SQLite is refused on several replicas whatever the disk, since several writers on a network volume corrupt it.
+    rejected:
+      - option: Allow SQLite on a shared network disk, or treat persistent disk as shared across replicas.
+        why: SQLite corrupts over network filesystems with multiple writers, and ordinary persistent disks attach to one replica at a time.
   - id: not-checked
     date: 2026-12-07
     status: accepted
     decision: Some per-process state is documented in scaling.md instead of checked, because the app never holds it or nothing replica-safe exists yet - auth.CSRF's random key (a middleware closure; set WithCSRFSecret), core/middleware.RateLimit, the per-principal stream seat caps, the auth mail queue (drained on a graceful stop until the shutdown deadline), the OAuth2 used-state set, entity events sent with EmitAsync, bus.Subscribe handlers under a fanout, stream.StateChannel and MCP notifications without a fanout, semantic.Watcher, uihost theme variants, a ratelimit.Limiter used only as middleware, a flag store that Flags builds after boot, and a component wired by hand that is not passed to AddDeployShapeChecker.
+    rejected:
+      - option: Reflect into middleware closures or require every helper to register global hooks on App.
+        why: Closures cannot be inspected reliably at boot, and forcing every helper onto App would bloat core registration for components without a shared backend yet.
     revisit_if: One of them gets a value the app holds or a shared store.

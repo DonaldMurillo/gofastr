@@ -49,18 +49,10 @@ invariants:
       - test: framework/experimental/harness/control/gate.TestStreamEventsWithoutASeatOpensNothing
       - test: framework/experimental/harness/client/web.TestEventsSeesAnEventPublishedAsTheStreamOpens
 decisions:
-  - id: one-gate-for-the-transports
-    date: 2026-11-30
-    status: accepted
-    decision: The transports' own checks were removed in favour of this package - rest's and ws's hostOK and originOK, rest's verifyToken, ws's inline token lookup, mcpserver's verifyBearer, the three seatTable methods and their 429 headers, ws's revocationWatch and the MCP keepalive's token check, maxRESTBody, wsMessageLimit and the MCP LimitReader, and the web sidecar's and rest's SSE loops - and the scope checks of all three moved to auth.Claims.Authorize.
-    rejected:
-      - option: Keep a copy of each check per transport.
-        why: They had drifted - the MCP HTTP handler checked no Host or Origin, read only a Bearer token and rechecked revocation only on its 15 s keepalive, ws took no Bearer and allowed 16 MiB messages, and rest's SSE answered no-cache.
-    upholds: [transports-gate-alike, one-token-reader, one-scope-check, one-stream-seat, one-revocation-recheck, one-command-body-cap, one-sse-writer]
   - id: strictest-shared-behaviour
     date: 2026-11-30
     status: accepted
-    decision: Where the transports differed the shared rule takes the stricter answer - the MCP HTTP handler now checks AllowedHosts and AllowedOrigins (an empty AllowedOrigins refusing every browser Origin), a ws message is capped at 4 MiB like a command POST, an oversize MCP POST is refused 413 instead of truncated, and every stream answers no-store.
+    decision: Where the transports differed the shared rule takes the stricter answer - the MCP HTTP handler now checks AllowedHosts and AllowedOrigins (matching ASCII case-insensitively without Unicode homoglyph folding, and with an empty AllowedOrigins refusing every browser Origin because control transports are non-browser APIs unless the web sidecar explicitly registers its origin), a ws message is capped at 4 MiB like a command POST, an oversize MCP POST is refused 413 instead of truncated, and every stream answers no-store.
     rejected:
       - option: Keep each transport's own limit and header.
         why: One token works on all three transports, so the loosest one set the real limit for all of them.

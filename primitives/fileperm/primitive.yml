@@ -105,7 +105,7 @@ decisions:
     decision: On Unix Restrict and RestrictDirectoryTree do nothing and leave confinement under root to the caller, because the 0600 and 0700 modes callers pass already say owner-only; Windows ignores mode bits and needs an explicit protected DACL.
     rejected:
       - option: Check that path is under root on Unix too, as the Windows RestrictDirectoryTree does.
-        why: Nothing is changed on Unix, so there is nothing to keep under root; the callers, core/upload and battery/storage, build dir under root before they call.
+        why: Nothing is changed on Unix, so there is nothing to keep under root; callers such as core/upload build dir under root before they call.
     upholds: [restrict-is-a-no-op-on-unix, windows-tree-stays-under-root]
   - id: reopen-for-write-dac
     date: 2026-11-29

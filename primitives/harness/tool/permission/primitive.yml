@@ -133,19 +133,6 @@ decisions:
     rejected:
       - option: TOML presets.
         why: Writing them would pull in a TOML writer beside the reader the harness already ships.
-  - id: merge-rule-file-writers
-    date: 2026-11-30
-    status: accepted
-    decision: SavePreset's and savePersistent's own fixed ".tmp" write and rename were merged into writeRuleFile on fileperm.ReplaceOwnerOnly, whose random temporary name does not follow a symlink planted at the fixed one.
-    rejected:
-      - option: Keep a writer per file format.
-        why: The two differed only in their JSON wrapper, which the caller now passes in.
-    upholds: [one-rule-file-writer, rule-files-owner-only]
-  - id: merge-answer-mapping
-    date: 2026-11-30
-    status: accepted
-    decision: The Decision-to-action switch AnswerToRuleWithPersist had copied for ScopeAlways was removed; both callers use answerAction.
-    upholds: [one-answer-mapping]
   - id: argv-format-beside-its-parser
     date: 2026-11-30
     status: accepted

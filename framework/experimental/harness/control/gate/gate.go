@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/stream"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
@@ -30,15 +30,26 @@ var (
 	ErrNoEncoder     = errors.New("gate: no token encoder configured")
 )
 
-// CheckHostOrigin refuses a Host not in a non-empty hosts and an Origin not in origins; a request with no Origin passes.
+// CheckHostOrigin refuses a Host not in a non-empty hosts and an Origin not in
+// origins (matching ASCII case-insensitively without Unicode homoglyph folding);
+// a request with no Origin passes.
 func CheckHostOrigin(r *http.Request, hosts, origins []string) error {
-	if len(hosts) > 0 && !slices.Contains(hosts, r.Host) {
+	if len(hosts) > 0 && !containsASCIIFold(hosts, r.Host) {
 		return ErrHostRefused
 	}
-	if origin := r.Header.Get("Origin"); origin != "" && !slices.Contains(origins, origin) {
+	if origin := r.Header.Get("Origin"); origin != "" && !containsASCIIFold(origins, origin) {
 		return ErrOriginRefused
 	}
 	return nil
+}
+
+func containsASCIIFold(list []string, target string) bool {
+	for _, item := range list {
+		if asciicase.EqualFold(item, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // Token returns r's capability token from X-Harness-Token, then Authorization Bearer, then the token query parameter.

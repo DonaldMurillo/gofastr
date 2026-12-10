@@ -67,13 +67,3 @@ invariants:
     enforced_by:
       - test: kiln/world.TestAPIPrefixIsTheFrameworkMount
       - test: kiln/render.TestPWADenyListNamesTheMountedAPIPrefix
-decisions:
-  - id: api-prefix-on-mountpath
-    date: 2026-11-30
-    status: accepted
-    decision: Kiln's hand-written strings.Trim of api_prefix, in kiln/world, kiln/render, kiln/protocol and kiln/freeze, is gone; every site calls world.CleanAPIPrefix over mountpath.NormalizePrefix, so v1//api is /v1/api everywhere as it is in framework.App.
-    rejected:
-      - option: Keep the trims and pin them with a parity test.
-        why: The trims kept v1//api while the framework mounted /v1/api, so the PWA deny list and the route checks named a path nothing served.
-    revisit_if: framework.App stops canonicalizing APIPrefix through mountpath.NormalizePrefix.
-    upholds: [one-api-prefix-spelling]

@@ -198,14 +198,6 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestSweepCoreRawTableIsOnlyItsColumns
 decisions:
-  - id: bulk-reader-takes-a-queryer
-    date: 2026-11-30
-    status: accepted
-    decision: readLiveColumnsBulkPostgres takes a queryer, and readEntityColumnsQ reads one table through it on the lock-holding transaction.
-    rejected:
-      - option: Keep the foldedOnly branch of readLiveColumnsPostgresQ for the re-read under the lock.
-        why: It restated the bulk reader's folded-name filter in a second query; the foldedOnly branch was removed.
-    upholds: [one-postgres-entity-column-read]
   - id: column-readers-share-one-parser
     date: 2026-11-16
     status: accepted

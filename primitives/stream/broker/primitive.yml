@@ -24,7 +24,7 @@ invariants:
       - test: core/stream.TestSweepEvictOldestSeatsTheNewStream
       - test: core/stream.TestSweepAdmitSeatPolicies
   - id: one-seat-admission
-    rule: SSEBroker.Subscribe, core/mcp's notification stream, battery/rtc's room sockets and kiln/live's ServeSSE seat a stream through stream.AdmitSeatFunc and free it with SpliceSeat, so every per-principal cap is SeatCap's and each site adds only what its eviction tears down.
+    rule: SSEBroker.Subscribe, core/mcp's notification stream, core/a2a's SSE stream, battery/rtc's room sockets, framework/crud's event stream, framework/experimental/harness/control's SeatTable and kiln/live's ServeSSE seat a stream through stream.AdmitSeat or stream.AdmitSeatFunc and free it with SpliceSeat, so every per-principal cap is SeatCap's and each site adds only what its eviction tears down.
     enforced_by:
       - test: core/stream.TestSSEPerPrincipalSubscriberCap
       - test: core/stream.TestSweepEvictOldestSeatsTheNewStream
@@ -34,7 +34,10 @@ invariants:
       - test: kiln/live.TestSSESeatsRefuseAtTheSharedCap
     applies:
       - core/mcp/notifications.go
+      - core/a2a/seats.go
       - battery/rtc/seats.go
+      - framework/crud/eventstream_seats.go
+      - framework/experimental/harness/control/seats.go
       - kiln/live/sse.go
   - id: admit-seat-policies
     rule: AdmitSeat refuses at the cap under Refuse, splices the oldest member and closes its SeatDone channel under EvictOldest, counts each principal apart, and never refuses under a negative cap; SpliceSeat deletes an emptied key.

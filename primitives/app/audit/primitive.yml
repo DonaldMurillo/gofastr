@@ -103,7 +103,6 @@ decisions:
         why: A misbehaving callback would erase audit evidence.
       - option: Fail the write.
         why: A bug in an audit callback would take the app's writes down.
-    upholds: [redact-cannot-erase-evidence, callbacks-cannot-abort-the-write]
   - id: masked-row-on-redaction-failure
     date: 2026-11-16
     status: accepted

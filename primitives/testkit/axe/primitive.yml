@@ -132,4 +132,7 @@ decisions:
     date: 2026-11-17
     status: accepted
     decision: A page with fewer than five elements under body counts as blank; the floor is a tripwire for an empty or error shell, not a content minimum.
+    rejected:
+      - option: Accept any page with at least one element under body.
+        why: An empty shell or minimal error stub passes axe cleanly with zero violations and would mask a broken route.
     upholds: [blank-page-refused]

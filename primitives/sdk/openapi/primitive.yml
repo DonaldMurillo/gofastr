@@ -276,13 +276,3 @@ decisions:
       - option: Run every entry.
         why: Flags such as --module or --name would apply to SDKs they were not meant for; gofastr generate already runs every entry.
     upholds: [one-entry-per-run]
-  - id: one-js-send-do
-    date: 2026-11-30
-    status: accepted
-    decision: The entity client.js's own do was removed; both JS clients emit jsSendDo, the entity one declaring tokenHeader Authorization and tokenPrefix Bearer, so the entity client now refuses redirects as the OpenAPI client and both Go SDKs already did, watch()'s _sse included, which opens its stream through _send with an abort signal rather than its own fetch, and the OpenAPI client's do now sends Accept application/json and passes a FormData body through.
-    rejected:
-      - option: Keep the entity do following redirects.
-        why: The token rides every request; refusing a 3xx is the safer of the two behaviours and the one the entity Go client already had.
-      - option: Keep the two do methods apart because the token schemes differ.
-        why: The scheme is two module constants the shared _send already reads, so the entity file only has to declare them.
-    upholds: [one-js-send-do]

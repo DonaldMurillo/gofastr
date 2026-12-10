@@ -104,5 +104,8 @@ decisions:
     date: 2026-11-16
     status: accepted
     decision: The Windows probe bodies report the stub backend honestly, so untrusted modules fail closed on Windows.
+    rejected:
+      - option: Report conformance on Windows using partial process isolation or allow untrusted modules without a sandbox.
+        why: Failing open would run untrusted module binaries unsandboxed on Windows hosts.
     revisit_if: A Windows backend with AppContainer tokens, Job Objects and per-SID WFP rules lands.
     upholds: [windows-stub-never-conforms]

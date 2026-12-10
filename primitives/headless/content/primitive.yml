@@ -381,7 +381,7 @@ decisions:
     decision: Gap, Min, Max and Size take a step name from the scale that the class map resolves, never a length.
     rejected:
       - option: A free-form length, as framework/ui's Grid took for Min.
-        why: That Grid wrote a data attribute no stylesheet read, so every value did nothing; a named step either has a rule or shows as a typo.
+        why: Free-form lengths require typed CSS attr() or a multi-step fallback ladder (ui.layout/grid-min-through-attr); a named step maps directly to a class and surfaces typos immediately.
     upholds: [layout-modifiers-independent]
   - id: modifiers-keyed-per-axis
     date: 2026-11-16
@@ -522,11 +522,17 @@ decisions:
     date: 2026-11-16
     status: accepted
     decision: The tree behaviour's keyboard path clicks the same toggle a pointer does, so it requires the rpc module that lazy toggles fire.
+    rejected:
+      - option: Re-implement lazy branch expansion inside the keyboard handler.
+        why: Duplicating the pointer toggle path would drift from the rpc module's error handling and ARIA state updates.
     upholds: [behaviours-markers-and-requires, tree-lazy-branch]
   - id: sortable-commits-through-its-own-fetch
     date: 2026-11-16
     status: accepted
     decision: The sortable behaviour commits through its own CSRF-headered form POST and does not require the rpc module.
+    rejected:
+      - option: Pull in the rpc module solely to post the reordered id list.
+        why: Sortable commits a single ordered form field without signal swaps or dialog contracts, so loading rpc would add unnecessary script weight.
     upholds: [behaviours-markers-and-requires]
   - id: sortable-row-is-the-focusable-element
     date: 2026-11-16
@@ -566,6 +572,9 @@ decisions:
     date: 2026-11-16
     status: accepted
     decision: A rotating carousel renders its live region off and the behaviour makes it polite while the rotation is paused (the APG carousel).
+    rejected:
+      - option: Keep aria-live polite while auto-rotating.
+        why: Every automatic slide tick would interrupt screen reader users reading other parts of the page.
     upholds: [carousel-live-region]
   - id: carousel-controls-are-buttons
     date: 2026-11-23

@@ -62,7 +62,7 @@ invariants:
       - test: core-ui/runtime.TestBehaviorShadowingAnEmbeddedModuleIsRefused
     judge: Does this change add a package-level registry to core-ui/registry without saving and restoring it in IsolateForTest?
   - id: one-theme-hash
-    rule: Component CSS and app.css are keyed on style.ThemeHash, and the registry calls it rather than hashing a theme itself.
+    rule: Component CSS in core-ui/registry is keyed on style.ThemeHash, and the registry calls it rather than hashing a theme itself (served app.css theme variants are fingerprinted separately over the composed sheet in uihost.assets/variant-key-is-the-sheet).
     judge: Does this change hash a theme in core-ui/registry some other way than style.ThemeHash?
   - id: package-lock-before-entry-lock
     rule: Where both are held, the package mutex is taken before an entry's mutex, and no entry method takes the package mutex.

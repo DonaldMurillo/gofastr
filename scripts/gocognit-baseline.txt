@@ -902,7 +902,6 @@
 17 cmd/gofastr/internal/generatecmd/watch_styles_test.go TestWatchTracksOwnedStyleInputs
 21 cmd/gofastr/internal/harnesscmd/creds_parity_test.go TestCredsAddIsReadByTheHarness
 18 cmd/gofastr/internal/harnesscmd/creds_parity_test.go TestHarnessAndMCPReadTheXDGConfigDirectory
-25 cmd/gofastr/internal/harnesscmd/harness.go RunHarness
 17 cmd/gofastr/internal/harnesscmd/profile_cwd_security_test.go TestLoadProfileIgnoresWorkingDirectoryCopy
 23 cmd/gofastr/internal/harnesscmd/sweep_harness_test.go TestHTTPListenerPinsTheBoundAuthority
 31 cmd/gofastr/internal/initcmd/agent_preflight_security_test.go TestInitChecksAgentPathsBeforeWrites
@@ -1820,7 +1819,6 @@
 17 framework/contracts/report_api_test.go TestStaleSuppressionAutofixDeletesOnlyTheDirective
 21 framework/contracts/rule.go validateRule
 27 framework/contracts/scope_parity_test.go TestAllowScopeParity
-16 framework/contracts/suppress.go (*suppressionSet).add
 16 framework/contracts/suppress.go collectSuppressions
 16 framework/contracts/sweep_engine_test.go TestSweepEngineCapabilityFiltersRulesAndWaivers
 16 framework/contracts/sweep_engine_test.go TestSweepEngineRuleIDsAreNeverRecycled

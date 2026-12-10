@@ -194,8 +194,23 @@ func (s *suppressionSet) add(p *Pass, sup *suppression, rules []string) {
 		return
 	}
 
+	s.addRules(p, sup, directive, rules)
+	if len(sup.Rules) > 0 {
+		s.byFile[file] = append(s.byFile[file], sup)
+	}
+}
+
+func (s *suppressionSet) addRules(p *Pass, sup *suppression, directive string, rules []string) {
+	file, line := sup.File, sup.Comment.Line
 	for _, r := range rules {
 		if names.Known(r) {
+			if sup.IsFile {
+				s.issues = append(s.issues, Diagnostic{
+					RuleID: RuleSuppressionMalformed, File: file, Line: line,
+					Message: fmt.Sprintf("`//gofastr:allow-file(%s)` is not supported: vet analyzer %q only honors line-level `//gofastr:allow(%s)`", r, r, r),
+					Snippet: p.Line(file, line),
+				})
+			}
 			continue
 		}
 		if _, ok := LookupRule(r); !ok {
@@ -211,9 +226,6 @@ func (s *suppressionSet) add(p *Pass, sup *suppression, rules []string) {
 			continue
 		}
 		sup.Rules = append(sup.Rules, r)
-	}
-	if len(sup.Rules) > 0 {
-		s.byFile[file] = append(s.byFile[file], sup)
 	}
 }
 

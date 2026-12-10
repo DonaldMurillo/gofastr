@@ -137,6 +137,7 @@ invariants:
       - test: framework/crud.TestCascadeLinkRefusesInexactIntID
 decisions:
   - id: foreign-key-skips-relation-reachable
+    date: 2026-11-14
     status: accepted
     decision: A BelongsTo foreign-key write checks the target's read scope but not relationReachable, which stays on many-to-many links only.
     rejected:

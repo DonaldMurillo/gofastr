@@ -32,14 +32,6 @@ invariants:
     enforced_by:
       - test: internal/analyzers/rootwrite.TestRootWrite
 decisions:
-  - id: os-root-first
-    date: 2026-09-04
-    status: accepted
-    decision: The fix of first resort for a write or read under a root is an *os.Root, whose methods are no sink of either analyzer, because the kernel enforces containment with no check-to-use window.
-    rejected:
-      - option: an EvalSymlinks and prefix check before the write
-        why: It still leaves a window in which a link swapped in between wins, so it is accepted only when the write goes through the resolved, checked path.
-    upholds: [only-resolution-gates]
   - id: no-sanitizer-shield
     date: 2026-09-04
     status: accepted
@@ -47,20 +39,4 @@ decisions:
     rejected:
       - option: let a result-replacing sanitizer shield the write
         why: A sanitizer strips "..", it cannot see a symlinked directory; with both EvalSymlinks calls removed from core/upload Save the rule stayed silent behind sanitizeKey.
-    upholds: [only-resolution-gates]
-  - id: contained-resolution-narrowed
-    date: 2026-11-20
-    status: accepted
-    decision: A resolution counts only when the sink uses the EvalSymlinks result and a containment check of that result against the root dominates the sink.
-    rejected:
-      - option: any EvalSymlinks call on the chain
-        why: That says where a path points and confines nothing; replays of six quiet fixtures escaped (#665).
-    upholds: [only-resolution-gates]
-  - id: guards-judged-by-body
-    date: 2026-10-27
-    status: accepted
-    decision: A guard counts when its body runs an O_NOFOLLOW open, an Lstat consulted with ModeSymlink or another verified guard on the sink's own path, and crosses packages as a symlinkGuard fact.
-    rejected:
-      - option: any call whose name contains symlink
-        why: It gated every write in the function whatever the guard did and whatever path it was handed.
     upholds: [only-resolution-gates]

@@ -63,11 +63,3 @@ decisions:
     rejected:
       - option: Scope the asset request on the page path.
         why: The asset fetch's URL is the asset's own path; the page path is not in the request.
-  - id: one-text-asset-handler
-    date: 2026-11-30
-    status: accepted
-    decision: manifestHandler and privateTextHandler are merged into textAssetHandler, which takes the Cache-Control; the private assets now carry the public assets' length-and-hash ETag, and the public ones now send Content-Length and answer HEAD without a body like the private ones did.
-    rejected:
-      - option: Keep a public and a private handler.
-        why: They differed only in Cache-Control and ETag spelling, and the public one sent no Content-Length on HEAD.
-    upholds: [one-text-asset-handler]

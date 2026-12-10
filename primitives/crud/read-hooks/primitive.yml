@@ -89,6 +89,7 @@ invariants:
       - test: framework/crud.TestMaskedUpsertEchoFollowsAHookChangedKey
 decisions:
   - id: match-by-primary-key
+    date: 2026-11-14
     status: accepted
     decision: Child hook results are matched to attached rows by primary key.
     rejected:
@@ -99,6 +100,7 @@ decisions:
     revisit_if: A documented mask shape stops preserving the primary key.
     upholds: [child-hook-results-match-by-primary-key]
   - id: read-hooks-opt-in
+    date: 2026-11-14
     status: accepted
     decision: In-process read hooks are opt-in per call, through WithReadHooks, at display sites.
     rejected:
@@ -106,6 +108,7 @@ decisions:
         why: A read-modify-write persists the mask over the real column, aggregates sum masked values, and AfterGet recurses into itself.
     upholds: [in-process-reads-raw-by-default, hooks-never-see-the-opt-in]
   - id: identity-on-hook-failure
+    date: 2026-11-14
     status: accepted
     decision: A write whose response hook fails answers with the primary key only.
     rejected:

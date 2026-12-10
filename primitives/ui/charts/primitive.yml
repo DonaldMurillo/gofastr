@@ -198,7 +198,7 @@ decisions:
     decision: A chart given no rows renders a calm placeholder, since a data-bound chart for a new user legitimately has none.
     rejected:
       - option: Panic on empty data as on other misuse.
-        why: It crashes the whole screen, and behind the SSR host's panic recovery the first page a new user sees answers 404.
+        why: It crashes the whole screen, and behind the SSR host's panic recovery the first page a new user sees answers 500.
     upholds: [empty-data-is-a-state]
   - id: empty-height-is-a-token
     date: 2026-11-16
@@ -327,19 +327,3 @@ decisions:
       - option: A chart of bars alone.
         why: Assistive tech reads nothing from a picture, and a color tells nothing to someone who cannot see it or tell red from black.
     upholds: [waterfall-bars-stay-on-the-axis]
-  - id: one-series-tone
-    date: 2026-11-30
-    status: accepted
-    decision: LineChart and PieChart resolve a series Color through seriesTone like BarChart and ScatterChart; their inline resolution, which wrote any non-palette value verbatim as the stroke or fill, is removed.
-    rejected:
-      - option: Keep the verbatim stroke and fill in LineChart and PieChart.
-        why: A status variant name or a typo became an invalid SVG color that drew black, where the bar and scatter charts drew the accent or the palette.
-    upholds: [series-color-parity, series-color-falls-back]
-  - id: one-chart-root
-    date: 2026-11-30
-    status: accepted
-    decision: Every SVG chart opens its root with chartRoot.write; the six string builders that each wrote size, class, id, accessible name, component mark and extras are removed, and Sparkline's FullWidth is a field of the shared root.
-    rejected:
-      - option: Keep a root builder in each chart.
-        why: Six copies of the accessible-name and extras rules drift one chart at a time.
-    upholds: [svg-root-parity]

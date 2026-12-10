@@ -61,6 +61,7 @@ invariants:
       - test: framework/crud.TestNestedFilterSurfacesAgree
 decisions:
   - id: narrow-not-refuse
+    date: 2026-11-14
     status: accepted
     decision: A nested filter across a scoped target is narrowed with the eagerScopeFilters predicates, always, in-process calls included.
     rejected:
@@ -71,6 +72,7 @@ decisions:
     revisit_if: Server code needs cross-owner reads through a nested filter; it must use owner.AllowCrossOwner or tenant.AllowCrossTenant, not a context marker.
     upholds: [subquery-carries-target-scope]
   - id: own-identifier-pattern
+    date: 2026-11-14
     status: accepted
     decision: Nested-filter field names and key columns use their own single-segment pattern, separate from core/query's, while relation table names go through query.SafeIdent.
     rejected:
@@ -79,12 +81,14 @@ decisions:
     revisit_if: Multi-level field paths are ever allowed.
     upholds: [single-segment-identifiers]
   - id: nested-filter-uses-exists
+    date: 2026-11-14
     status: accepted
     decision: A nested filter is one EXISTS subquery per filter, the same SQL for every relation type.
     rejected:
       - option: A JOIN.
         why: It duplicates parent rows through has_many and many_to_many relations.
   - id: nested-posture-http-only
+    date: 2026-11-14
     status: accepted
     decision: The may-read posture check runs for HTTP nested filters only, while the scope predicates run on both surfaces.
     rejected:
