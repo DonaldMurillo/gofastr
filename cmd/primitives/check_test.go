@@ -155,6 +155,15 @@ func TestCheckCommand(t *testing.T) {
 	}
 }
 
+func runHookCmd(t *testing.T, root, subcmd, input string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := run(root, []string{subcmd}, strings.NewReader(input), &stdout, &stderr); code != 0 {
+		t.Fatalf("%s exited %d: %s", subcmd, code, stderr.String())
+	}
+	return stdout.String()
+}
+
 func TestAntigravityHookAndStopWireFormat(t *testing.T) {
 	root := initCheckFixture(t)
 	if err := os.WriteFile(filepath.Join(root, "a/a.go"), []byte("package a\n\nfunc A() int { return 2 }\n"), 0o600); err != nil {
@@ -162,11 +171,8 @@ func TestAntigravityHookAndStopWireFormat(t *testing.T) {
 	}
 
 	// First PreInvocation injects a strict protojson systemMessage step.
-	var stdout, stderr bytes.Buffer
 	in := `{"conversationId":"conv-1","hookEventName":"PreInvocation","invocationNum":1}`
-	if code := run(root, []string{"hook"}, strings.NewReader(in), &stdout, &stderr); code != 0 {
-		t.Fatalf("antigravity hook exited %d: %s", code, stderr.String())
-	}
+	out := runHookCmd(t, root, "hook", in)
 	var hookRes struct {
 		InjectSteps []struct {
 			SystemMessage struct {
@@ -174,57 +180,40 @@ func TestAntigravityHookAndStopWireFormat(t *testing.T) {
 			} `json:"systemMessage"`
 		} `json:"injectSteps"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &hookRes); err != nil {
-		t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+	if err := json.Unmarshal([]byte(out), &hookRes); err != nil {
+		t.Fatalf("invalid JSON %q: %v", out, err)
 	}
 	if len(hookRes.InjectSteps) != 1 || !strings.Contains(hookRes.InjectSteps[0].SystemMessage.SystemMessage, "Compute the constant.") {
 		t.Fatalf("unexpected injectSteps: %+v", hookRes)
 	}
 
 	// Second PreInvocation in same conversation returns empty JSON object {}.
-	stdout.Reset()
-	if code := run(root, []string{"hook"}, strings.NewReader(in), &stdout, &stderr); code != 0 {
-		t.Fatalf("repeat hook exited %d", code)
-	}
-	if strings.TrimSpace(stdout.String()) != "{}" {
-		t.Fatalf("expected {} on repeat PreInvocation, got %q", stdout.String())
+	if got := strings.TrimSpace(runHookCmd(t, root, "hook", in)); got != "{}" {
+		t.Fatalf("expected {} on repeat PreInvocation, got %q", got)
 	}
 
-	// Stop on USER_CANCELED skips and returns {}.
-	stdout.Reset()
-	cancelIn := `{"conversationId":"conv-1","hookEventName":"Stop","continuationActive":false,"terminationReason":"USER_CANCELED"}`
-	if code := run(root, []string{"stop"}, strings.NewReader(cancelIn), &stdout, &stderr); code != 0 {
-		t.Fatalf("cancel stop exited %d", code)
-	}
-	if strings.TrimSpace(stdout.String()) != "{}" {
-		t.Fatalf("expected {} on USER_CANCELED, got %q", stdout.String())
+	// Stop skips on non-NO_TOOL_CALL reasons or while background tasks run (fullyIdle:false).
+	for _, skipIn := range []string{
+		`{"conversationId":"conv-1","hookEventName":"Stop","continuationActive":false,"terminationReason":"USER_CANCELED"}`,
+		`{"conversationId":"conv-1","hookEventName":"Stop","continuationActive":false,"terminationReason":"NO_TOOL_CALL","fullyIdle":false}`,
+		`{"conversationId":"conv-1","hookEventName":"Stop","continuationActive":true,"terminationReason":"NO_TOOL_CALL"}`,
+	} {
+		if got := strings.TrimSpace(runHookCmd(t, root, "stop", skipIn)); got != "{}" {
+			t.Fatalf("expected {} for %s, got %q", skipIn, got)
+		}
 	}
 
 	// Stop on NO_TOOL_CALL emits decision:"continue" with reminders.
-	stdout.Reset()
-	stopIn := `{"conversationId":"conv-1","hookEventName":"Stop","continuationActive":false,"terminationReason":"NO_TOOL_CALL"}`
-	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &stdout, &stderr); code != 0 {
-		t.Fatalf("stop exited %d: %s", code, stderr.String())
-	}
+	stopOut := runHookCmd(t, root, "stop", `{"conversationId":"conv-1","hookEventName":"Stop","continuationActive":false,"terminationReason":"NO_TOOL_CALL"}`)
 	var stopRes struct {
 		Decision string `json:"decision"`
 		Reason   string `json:"reason"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &stopRes); err != nil {
-		t.Fatalf("invalid stop JSON %q: %v", stdout.String(), err)
+	if err := json.Unmarshal([]byte(stopOut), &stopRes); err != nil {
+		t.Fatalf("invalid stop JSON %q: %v", stopOut, err)
 	}
 	if stopRes.Decision != "continue" || !strings.Contains(stopRes.Reason, "docs/a.md") {
 		t.Fatalf("unexpected stop response: %+v", stopRes)
-	}
-
-	// Stop with continuationActive:true returns {} so it does not loop.
-	stdout.Reset()
-	contIn := `{"conversationId":"conv-1","hookEventName":"Stop","continuationActive":true,"terminationReason":"NO_TOOL_CALL"}`
-	if code := run(root, []string{"stop"}, strings.NewReader(contIn), &stdout, &stderr); code != 0 {
-		t.Fatalf("continuation stop exited %d", code)
-	}
-	if strings.TrimSpace(stdout.String()) != "{}" {
-		t.Fatalf("expected {} when continuationActive is true, got %q", stdout.String())
 	}
 }
 

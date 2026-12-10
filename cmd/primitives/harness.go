@@ -34,6 +34,7 @@ type hookEvent struct {
 	ConversationID     string `json:"conversationId"`
 	ContinuationActive bool   `json:"continuationActive"`
 	TerminationReason  string `json:"terminationReason"`
+	FullyIdle          *bool  `json:"fullyIdle"`
 }
 
 func (e hookEvent) antigravity() bool {
@@ -58,7 +59,15 @@ func (e hookEvent) skipStop() bool {
 	if e.Active || e.ContinuationActive {
 		return true
 	}
-	return e.antigravity() && e.TerminationReason != "" && e.TerminationReason != "NO_TOOL_CALL"
+	if e.antigravity() {
+		if e.FullyIdle != nil && !*e.FullyIdle {
+			return true
+		}
+		if e.TerminationReason != "" && e.TerminationReason != "NO_TOOL_CALL" {
+			return true
+		}
+	}
+	return false
 }
 
 func readHookEvent(stdin io.Reader) (hookEvent, error) {
