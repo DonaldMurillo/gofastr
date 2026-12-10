@@ -328,8 +328,9 @@ func TestCheckAndStopDetectRuleEdits(t *testing.T) {
 		t.Fatalf("expected 2 staged rule edits, got %+v", report.RuleEdits)
 	}
 
-	// stop surfaces the escalation reminder once per session, then stays quiet on repeat.
-	stopIn := `{"hook_event_name":"Stop","session_id":"rule-edit-1","stop_hook_active":false}`
+	// stop surfaces the escalation reminder once per session (including 75-char session IDs), then stays quiet on repeat.
+	longID := strings.Repeat("s", 75)
+	stopIn := `{"hook_event_name":"Stop","session_id":"` + longID + `","stop_hook_active":false}`
 	firstStop := runHookCmd(t, root, "stop", stopIn)
 	if !strings.Contains(firstStop, "a/a-positive") || !strings.Contains(firstStop, "northstar:architecture/keep-a-clean") || !strings.Contains(firstStop, "escalate") {
 		t.Fatalf("first stop missing rule-edit escalation:\n%s", firstStop)
@@ -430,6 +431,25 @@ func verifyOpenEndedAndIOErrors(t *testing.T, root string) {
 	before, after = readRuleVersions(root, checkOptions{base: "HEAD"}, "HEAD", "primitives/northstars/architecture.yml")
 	if len(before) != 0 || len(after) != 0 {
 		t.Fatalf("non-ENOENT readRuleVersions got before=%d after=%d, want empty/empty", len(before), len(after))
+	}
+	if err := os.Remove(nsPath); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "checkout", "--", "primitives/northstars/architecture.yml")
+
+	// Renaming a rule file (--no-renames) still surfaces the old path's removals.
+	renamedNS := filepath.Join(root, "primitives/northstars/renamed.yml")
+	renamedBody := strings.Replace(mustRead(t, nsPath), "northstar: architecture", "northstar: renamed", 1)
+	if err := os.WriteFile(renamedNS, []byte(renamedBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(nsPath); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "-A")
+	renamedReport := runCheckJSON(t, root, "check", "--staged", "--json")
+	if len(renamedReport.RuleEdits) != 1 || renamedReport.RuleEdits[0].Change != "removed" || renamedReport.RuleEdits[0].ID != "keep-a-clean" {
+		t.Fatalf("renamed rule file should report removal of old path's decision, got %+v", renamedReport.RuleEdits)
 	}
 }
 

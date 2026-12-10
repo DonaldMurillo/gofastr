@@ -64,6 +64,15 @@ decisions:
     rejected:
       - option: Other
         why: Worse
+  - id: drop-rej-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep rejected options.
+    rejected:
+      - option: First
+        why: Worse
+      - option: Second
+        why: Also worse
   - id: already-old
     date: 2026-11-01
     status: superseded
@@ -157,6 +166,17 @@ decisions:
     rejected:
       - option: Other
         why: Worse
+  - id: drop-rej-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep rejected options.
+    rejected:
+      - option: First
+        why: Worse
+      - option: Second
+        why: Also worse
+      - option: Third
+        why: Newly documented
   - id: already-old
     date: 2026-11-01
     status: superseded
@@ -212,6 +232,13 @@ decisions:
     rejected:
       - option: Other
         why: Worse
+  - id: drop-rej-dec
+    date: 2026-12-01
+    status: accepted
+    decision: Keep rejected options.
+    rejected:
+      - option: First
+        why: Worse
 `)
 	got := DiffRules("primitives/sample/primitive.yml", basePrim, edited)
 	want := []RuleEdit{
@@ -224,6 +251,7 @@ decisions:
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "supersede-me", Change: "superseded"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "remove-dec", Change: "removed"},
 		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "status-dec", Change: "edited"},
+		{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "decision", ID: "drop-rej-dec", Change: "edited"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("DiffRules primitive:\ngot  %+v\nwant %+v", got, want)

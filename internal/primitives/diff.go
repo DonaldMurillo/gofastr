@@ -147,9 +147,22 @@ func diffDecisions(rel, owner string, before, after []Decision) []RuleEdit {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "decision", ID: prev.ID, Change: "superseded"})
 			continue
 		}
-		if cur.Decision != prev.Decision || cur.Status != prev.Status {
+		if cur.Decision != prev.Decision || cur.Status != prev.Status || rejectedRemoved(prev.Rejected, cur.Rejected) {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "decision", ID: prev.ID, Change: "edited"})
 		}
 	}
 	return edits
+}
+
+func rejectedRemoved(before, after []Rejected) bool {
+	present := make(map[string]bool, len(after))
+	for _, r := range after {
+		present[r.Option] = true
+	}
+	for _, r := range before {
+		if !present[r.Option] {
+			return true
+		}
+	}
+	return false
 }
