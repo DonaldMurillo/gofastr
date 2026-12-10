@@ -119,6 +119,10 @@ func TestHeapDrain(t *testing.T) {
 		t.Fatalf("Drain without Remove in callback: seen=%d len=%d slots=(%d,%d)", seen, h2.Len(), x.slot, y.slot)
 	}
 	h2.Push(x)
+	h2.Drain(nil, nil)
+	if h2.Len() != 1 || x.slot != 0 {
+		t.Fatalf("Drain with nil predicate: len=%d slot=%d", h2.Len(), x.slot)
+	}
 	h2.Drain(func(*item) bool { return true }, nil)
 	if h2.Len() != 0 || x.slot != -1 {
 		t.Fatalf("Drain with nil callback: len=%d slot=%d", h2.Len(), x.slot)

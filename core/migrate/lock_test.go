@@ -291,11 +291,13 @@ func TestWithAdvisoryLock_PostgresLockAcquireError(t *testing.T) {
 }
 
 func TestAcquireGate(t *testing.T) {
-	if _, err := AcquireGate(context.Background(), nil); err == nil {
-		t.Fatal("expected error for nil gate")
+	shortCtx, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort()
+	if _, err := AcquireGate(shortCtx, nil); err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("nil gate got %v, want immediate invalid-gate error", err)
 	}
-	if _, err := AcquireGate(context.Background(), make(chan struct{})); err == nil {
-		t.Fatal("expected error for unbuffered gate")
+	if _, err := AcquireGate(shortCtx, make(chan struct{})); err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unbuffered gate got %v, want immediate invalid-gate error", err)
 	}
 
 	gate := make(chan struct{}, 1)
