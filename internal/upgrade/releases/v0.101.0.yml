@@ -8,3 +8,11 @@ notes:
     find:
       uses:
         - gofastr/framework/uihost.WithAppIcon
+  - change: "BREAKING - X-Forwarded-Proto: https is no longer trusted unconditionally by middleware.SecurityHeaders (HSTS), middleware.CSRF (Secure and __Host- cookies), or uihost session cookies unless the TCP peer is listed in TrustedProxies"
+    breaking: true
+    hits: review
+    guidance: "Behind a TLS-terminating reverse proxy, list the proxy IP or CIDR in AppConfig.TrustedProxies (which framework.App propagates to default middleware and mounted hosts), or set SecurityHeadersConfig.TrustedProxies, CSRFConfig.TrustedProxies, or uihost.WithTrustedProxies — or set SecurityHeadersConfig.Secure: true / CSRFConfig.CookieSecure: true when every deployment is HTTPS. Apps serving direct TLS or plain-HTTP local dev are unaffected."
+    find:
+      uses:
+        - gofastr/core/middleware.SecurityHeaders
+        - gofastr/core/middleware.CSRF

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 // The app's own security headers reach admin pages unchanged; the battery
@@ -61,28 +62,50 @@ func TestAdminKeepsTheAppSecurityHeaders(t *testing.T) {
 		t.Errorf("admin did not fill the missing CSP: %q", w.Header().Get("Content-Security-Policy"))
 	}
 
-	// The fill follows the request: HSTS goes out over TLS and behind a TLS proxy.
-	for _, secure := range []func(*http.Request){
-		func(r *http.Request) { r.TLS = &tls.ConnectionState{} },
-		func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "https") },
-	} {
-		r := httptest.NewRequest(http.MethodGet, "/admin/posts", nil)
-		secure(r)
-		w = httptest.NewRecorder()
-		onlyCSP.ServeHTTP(w, r)
-		if w.Header().Get("Strict-Transport-Security") == "" {
-			t.Errorf("an HTTPS admin answer under the app's own CSP lacks HSTS (TLS %v, proto %q)", r.TLS != nil, r.Header.Get("X-Forwarded-Proto"))
-		}
-	}
-	w = httptest.NewRecorder()
-	onlyCSP.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/posts", nil))
-	if w.Header().Get("Strict-Transport-Security") != "" {
-		t.Error("a plain-HTTP admin answer carries HSTS")
-	}
+	assertAdminHSTSFill(t, onlyCSP)
 
 	w = httptest.NewRecorder()
 	page.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/posts", nil))
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "require-trusted-types-for") || w.Header().Get("X-Frame-Options") != "DENY" {
 		t.Errorf("with no app chain the admin page lacks the default headers: CSP %q", csp)
+	}
+}
+
+func assertAdminHSTSFill(t *testing.T, onlyCSP http.Handler) {
+	t.Helper()
+	trusted := clientip.ParseProxies([]string{"192.0.2.1"})
+	// The fill follows the request: HSTS goes out over TLS and behind a trusted TLS proxy.
+	for _, makeReq := range []func() *http.Request{
+		func() *http.Request {
+			r := httptest.NewRequest(http.MethodGet, "/admin/posts", nil)
+			r.TLS = &tls.ConnectionState{}
+			return r
+		},
+		func() *http.Request {
+			r := httptest.NewRequest(http.MethodGet, "/admin/posts", nil)
+			r.Header.Set("X-Forwarded-Proto", "https")
+			return r.WithContext(clientip.WithTrusted(r.Context(), trusted))
+		},
+	} {
+		r := makeReq()
+		w := httptest.NewRecorder()
+		onlyCSP.ServeHTTP(w, r)
+		if w.Header().Get("Strict-Transport-Security") == "" {
+			t.Errorf("an HTTPS admin answer under the app's own CSP lacks HSTS (TLS %v, proto %q)", r.TLS != nil, r.Header.Get("X-Forwarded-Proto"))
+		}
+	}
+	for _, r := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/admin/posts", nil),
+		func() *http.Request {
+			r := httptest.NewRequest(http.MethodGet, "/admin/posts", nil)
+			r.Header.Set("X-Forwarded-Proto", "https")
+			return r
+		}(),
+	} {
+		w := httptest.NewRecorder()
+		onlyCSP.ServeHTTP(w, r)
+		if w.Header().Get("Strict-Transport-Security") != "" {
+			t.Errorf("a non-HTTPS or untrusted-proxy admin answer carries HSTS (proto %q)", r.Header.Get("X-Forwarded-Proto"))
+		}
 	}
 }

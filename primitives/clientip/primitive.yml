@@ -26,6 +26,13 @@ invariants:
     enforced_by:
       - test: framework/ratelimit.TestIPKeyCollapsesIPv6ToSlash64
       - test: framework/ratelimit.TestMiddlewareLimitsAWholeSlash64
+  - id: is-https-requires-trusted-peer
+    rule: IsHTTPS returns true only over direct TLS or when r.RemoteAddr is in trusted and X-Forwarded-Proto equals https under ASCII-only case folding (refusing untrusted peers, comma-separated lists and Unicode homoglyphs).
+    enforced_by:
+      - test: internal/clientip.TestIsHTTPSRequiresTrustedPeer
+      - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
+      - test: framework/uihost.TestSessionCookieIgnoresUntrustedForwardedProto
+      - test: framework.TestAppProxiesReachUIHost
 decisions:
   - id: rightmost-untrusted-hop
     date: 2026-11-29
@@ -46,7 +53,8 @@ decisions:
   - id: proxies-ride-the-request
     date: 2026-11-29
     status: accepted
-    decision: framework.App stamps its parsed TrustedProxies on every request with WithTrusted, and a package mounted on the App's router reads them with TrustedFrom.
+    decision: framework.App stamps its parsed TrustedProxies on every request with WithTrusted before DefaultMiddleware runs, and middleware and mounted hosts read them with TrustedFrom.
     rejected:
       - option: Hand each package its own copy of the list.
         why: A package such as framework/pluginhost's framed assets holds no App, and a second list could disagree with the first.
+    upholds: [is-https-requires-trusted-peer]

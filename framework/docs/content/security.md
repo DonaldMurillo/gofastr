@@ -71,7 +71,7 @@ middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
 
 If you supply a custom `ContentSecurityPolicy`, it replaces the default whole. Keep `object-src 'none'`, `form-action 'self'`, `worker-src 'self'`, `base-uri 'none'` and the Trusted Types directives (`middleware.TrustedTypesDirectives()` returns them)—`default-src` does not cover `form-action` or `object-src`.
 
-**HSTS** is emitted automatically on direct TLS and proxy-terminated HTTPS (`X-Forwarded-Proto: https`), never on plain-HTTP local dev. Set `HSTSMaxAge: -1` to disable, or set `HSTSIncludeSub` / `HSTSPreload`.
+**HSTS** is emitted automatically on direct TLS and on proxy-terminated HTTPS (`X-Forwarded-Proto: https`) **when the peer is listed in `AppConfig.TrustedProxies` or `SecurityHeadersConfig.TrustedProxies`** (never from untrusted peers or plain-HTTP local dev). Set `Secure: true` to emit HSTS unconditionally behind an unlisted proxy, `HSTSMaxAge: -1` to disable, or set `HSTSIncludeSub` / `HSTSPreload`.
 
 **First-paint inline hashes:** To paint on the first response, `uihost` inlines small (≤16 KiB compressed) head resources (color-scheme bootstrap, matched component CSS, `app.css`) and appends their `'sha256-...'` hashes to the response CSP header. If a reverse proxy or CDN overwrites CSP outside Go, pass `uihost.WithNoInlineFirstPaint()` so all head assets stay external links. Avoid adding `'strict-dynamic'` unless you also allow third-party script hosts—`'strict-dynamic'` causes CSP3 browsers to ignore `'self'`, blocking `/__gofastr/runtime.js` unless you hash or nonce every script tag.
 
@@ -169,7 +169,7 @@ middleware.CSRF(middleware.CSRFConfig{
 - Sets a signed cookie on safe requests and requires a matching header (`X-CSRF-Token`) or form field on mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`).
 - `SkipBearerAuth()` skips CSRF for `Authorization: Bearer ...` and `X-API-Key` (never for Basic/Negotiate, which browsers auto-attach).
 - **Always set `SecretKey` in production.** Rotate keys without breaking in-flight forms by listing retiring keys in `AdditionalKeys`. Safe-method requests automatically self-heal stale or invalid CSRF cookies.
-- Over HTTPS, cookies get the `__Host-` prefix (blocking sibling-subdomain cookie tossing) unless `NoHostPrefix: true`.
+- Over HTTPS (direct TLS, `CookieSecure: true`, or `X-Forwarded-Proto: https` from a peer listed in `AppConfig.TrustedProxies` or `CSRFConfig.TrustedProxies`), cookies get the `__Host-` prefix and `Secure` flag (blocking sibling-subdomain cookie tossing) unless `NoHostPrefix: true`.
 
 ### Masked tokens
 

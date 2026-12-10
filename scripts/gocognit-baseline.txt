@@ -7,7 +7,6 @@
 17 battery/admin/audit.go (*Battery).scopedSides
 25 battery/admin/dashboard_create_security_test.go TestDashboardHonorsCreateGate
 17 battery/admin/entities.go (*Battery).entitiesToExpose
-16 battery/admin/headers_csp_test.go TestAdminKeepsTheAppSecurityHeaders
 16 battery/admin/jobs.go AuthPrincipal
 40 battery/admin/jobs_recovery_security_test.go TestBulkLeaseRetriesAreDelayed
 17 battery/admin/metrics.go (*Battery).checkMetric
@@ -1490,9 +1489,7 @@
 34 core/middleware/compress_readfrom_test.go TestCompressEmptyCopyKeepsStatus
 38 core/middleware/compress_readfrom_test.go TestCompressKeepsIdentityReadFrom
 43 core/middleware/cors.go CORS
-57 core/middleware/csrf.go CSRF
 17 core/middleware/csrf_stale_cookie_test.go TestCSRF_GetReplacesMalformedCookie
-20 core/middleware/csrf_test.go TestCSRFCookieHostPrefixedBehindProxy
 70 core/middleware/idempotency.go Idempotency
 22 core/middleware/idempotency_context_done_test.go TestIdempotencyUnwrittenResponseAndEndedContext
 20 core/middleware/idempotency_eviction_test.go BenchmarkMemoryIdempotencyBeginCapacity
@@ -1509,7 +1506,6 @@
 19 core/middleware/ratelimit.go RateLimit
 18 core/middleware/ratelimit_full_clock_test.go TestRateLimitFullBucketRestartsClock
 20 core/middleware/ratelimit_security_test.go TestStripPort_PreservesBareIPv6
-29 core/middleware/security.go SecurityHeaders
 16 core/middleware/statuswriter.go copyResponse
 65 core/middleware/timeout.go Timeout
 36 core/middleware/timeout_security_test.go TestTimeoutFlushTimerNeverInterleaves
@@ -2822,7 +2818,6 @@
 24 framework/uihost/isagentic_test.go TestMarkdown404OnlyLinksMounted
 16 framework/uihost/llmmd_seo.go screenSEOFrontMatter
 16 framework/uihost/manifestjs.go (*UIHost).manifestFor
-29 framework/uihost/mount.go (*UIHost).Mount
 25 framework/uihost/mount.go (*UIHost).mountPageLLMMD
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta

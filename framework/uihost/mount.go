@@ -58,66 +58,77 @@ func (ds *UIHost) Mount(r *router.Router) {
 	r.Get("/__gofastr/widget/{id}", http.HandlerFunc(ds.handleWidgetJS))
 	r.Get("/__gofastr/comp/{path...}", http.HandlerFunc(ds.handleComponentCSS))
 	r.Get("/__gofastr/comp-bundle.css", http.HandlerFunc(ds.handleCompBundleCSS))
-	r.Get("/__gofastr/widgets", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if token := req.Header.Get(embedGrantHeader); token != "" {
-			g, ok := ds.embedGrant(req)
-			if !ok {
-				i18n.HTTPError(w, req, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
-				return
-			}
-			credheader.StripAmbient(req.Header)
-			path := ds.embedSurfacePath(g)
-			if path == "" {
-				path = "\x00none"
-			}
-			q := req.URL.Query()
-			q.Set("page", (&url.URL{Path: path}).EscapedPath())
-			scoped := req.Clone(req.Context())
-			scoped.URL.RawQuery = q.Encode()
-			widget.ServeWidgetList(w, scoped)
-			return
-		}
-		if _, ok := ds.requireValidSession(w, req); !ok {
-			return
-		}
-		widget.ServeWidgetList(w, req)
-	}))
+	r.Get("/__gofastr/widgets", http.HandlerFunc(ds.handleWidgetList))
 
-	widget.SetSessionCheck(func(req *http.Request) bool {
-		if token := req.Header.Get(embedGrantHeader); token != "" {
-			g, ok := ds.embedGrant(req)
-			if !ok {
-				return false
-			}
-			def, found := widget.GatedWidget(req)
-			if !found {
-				return false
-			}
-			path := ds.embedSurfacePath(g)
-			return path != "" && def.IsAvailableOn(path)
-		}
-		_, ok := ds.verifySessionToken(readSessionCookie(req))
-		return ok
-	})
-
-	widget.SetAuthenticatedCheck(func(req *http.Request) bool {
-		if req.Header.Get(embedGrantHeader) != "" {
-			return false
-		}
-		if _, scoped := access.HeldScopes(req.Context()); scoped {
-			return false
-		}
-		u, ok := handler.GetUser(req.Context())
-		return ok && u != nil
-	})
+	widget.SetSessionCheck(ds.widgetSessionAllowed)
+	widget.SetAuthenticatedCheck(ds.widgetAuthenticated)
 
 	r.Get("/__gofastr/runtime/{name}", http.HandlerFunc(widget.ServeRuntimeModule))
 	r.Get("/__gofastr/compute/{name}", http.HandlerFunc(widget.ServeComputeAsset))
 
+	ds.mountDiscoveryAndPWA(r)
+
+	r.NotFound(http.HandlerFunc(ds.serveOrRender))
+	r.MethodNotAllowed(http.HandlerFunc(ds.serveMethodNotAllowed))
+}
+
+func (ds *UIHost) handleWidgetList(w http.ResponseWriter, req *http.Request) {
+	if token := req.Header.Get(embedGrantHeader); token != "" {
+		g, ok := ds.embedGrant(req)
+		if !ok {
+			i18n.HTTPError(w, req, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
+			return
+		}
+		credheader.StripAmbient(req.Header)
+		path := ds.embedSurfacePath(g)
+		if path == "" {
+			path = "\x00none"
+		}
+		q := req.URL.Query()
+		q.Set("page", (&url.URL{Path: path}).EscapedPath())
+		scoped := req.Clone(req.Context())
+		scoped.URL.RawQuery = q.Encode()
+		widget.ServeWidgetList(w, scoped)
+		return
+	}
+	if _, ok := ds.requireValidSession(w, req); !ok {
+		return
+	}
+	widget.ServeWidgetList(w, req)
+}
+
+func (ds *UIHost) widgetSessionAllowed(req *http.Request) bool {
+	if token := req.Header.Get(embedGrantHeader); token != "" {
+		g, ok := ds.embedGrant(req)
+		if !ok {
+			return false
+		}
+		def, found := widget.GatedWidget(req)
+		if !found {
+			return false
+		}
+		path := ds.embedSurfacePath(g)
+		return path != "" && def.IsAvailableOn(path)
+	}
+	_, ok := ds.verifySessionToken(readSessionCookieWith(req, ds.trustedFor(req)))
+	return ok
+}
+
+func (ds *UIHost) widgetAuthenticated(req *http.Request) bool {
+	if req.Header.Get(embedGrantHeader) != "" {
+		return false
+	}
+	if _, scoped := access.HeldScopes(req.Context()); scoped {
+		return false
+	}
+	u, ok := handler.GetUser(req.Context())
+	return ok && u != nil
+}
+
+func (ds *UIHost) mountDiscoveryAndPWA(r *router.Router) {
 	if ds.App != nil && ds.llmMDPublic {
 		ds.mountPageLLMMD(r)
 	}
-
 	if ds.sitemapConfig != nil {
 		r.Get("/sitemap.xml", http.HandlerFunc(ds.handleSitemap))
 		r.Get("/sitemap/{part}", http.HandlerFunc(ds.handleSitemapPart))
@@ -135,9 +146,6 @@ func (ds *UIHost) Mount(r *router.Router) {
 		r.Get("/__gofastr/pwa/offline", http.HandlerFunc(ds.handlePWAOffline))
 	}
 	ds.mountAgentReady(r)
-
-	r.NotFound(http.HandlerFunc(ds.serveOrRender))
-	r.MethodNotAllowed(http.HandlerFunc(ds.serveMethodNotAllowed))
 }
 
 // RoutePatterns returns the screen patterns the host serves, redirects excluded.

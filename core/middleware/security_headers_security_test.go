@@ -163,14 +163,15 @@ func hstsForPlainHTTP(t *testing.T, cfg SecurityHeadersConfig, xfp string) strin
 // a missing-header gap, not a contradicted contract (the doc promises
 // only exact "https"), so it is pinned as-is for a ruling.
 func TestHSTSForwardedProtoExactValueOnly(t *testing.T) {
-	for _, v := range []string{"https,http", "https://", "httpsx", "https ", "http"} {
+	cfg := SecurityHeadersConfig{TrustedProxies: []string{"192.0.2.1"}}
+	for _, v := range []string{"https,http", "https://", "httpsx", "https ", "http", "http\u017f"} {
 		t.Run(v, func(t *testing.T) {
-			if got := hstsForPlainHTTP(t, SecurityHeadersConfig{}, v); got != "" {
+			if got := hstsForPlainHTTP(t, cfg, v); got != "" {
 				t.Fatalf("X-Forwarded-Proto %q must not mint HSTS on plain HTTP, got %q", v, got)
 			}
 		})
 	}
-	if got := hstsForPlainHTTP(t, SecurityHeadersConfig{}, ""); got != "" {
+	if got := hstsForPlainHTTP(t, cfg, ""); got != "" {
 		t.Fatalf("no X-Forwarded-Proto must not mint HSTS on plain HTTP, got %q", got)
 	}
 }

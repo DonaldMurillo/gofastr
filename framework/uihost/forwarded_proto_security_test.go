@@ -111,3 +111,41 @@ func TestForwardedProtoReadsAppProxies(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionCookieIgnoresUntrustedForwardedProto(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		trusted    []string
+		remote     string
+		wantSecure bool
+	}{
+		{"untrusted peer on loopback", nil, "198.51.100.7:4444", false},
+		{"trusted proxy on loopback", []string{"10.0.0.0/8"}, "10.1.2.3:4444", true},
+		{"unlisted peer with proxy config", []string{"10.0.0.0/8"}, "198.51.100.7:4444", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts []Option
+			if tc.trusted != nil {
+				opts = append(opts, WithTrustedProxies(tc.trusted...))
+			}
+			ds := newISOHost(opts...)
+			req := httptest.NewRequest(http.MethodPost, "http://localhost:8080/__gofastr/session", nil)
+			req.Host = "localhost:8080"
+			req.RemoteAddr = tc.remote
+			req.Header.Set("X-Forwarded-Proto", "https")
+			rec := httptest.NewRecorder()
+			ds.ServeHTTP(rec, req)
+			cookies := rec.Result().Cookies()
+			if len(cookies) != 1 {
+				t.Fatalf("cookies = %v, want 1", cookies)
+			}
+			wantName := sessionCookieDevName
+			if tc.wantSecure {
+				wantName = sessionCookieSecureName
+			}
+			if cookies[0].Secure != tc.wantSecure || cookies[0].Name != wantName {
+				t.Errorf("cookie = %q Secure=%v, want %q Secure=%v", cookies[0].Name, cookies[0].Secure, wantName, tc.wantSecure)
+			}
+		})
+	}
+}

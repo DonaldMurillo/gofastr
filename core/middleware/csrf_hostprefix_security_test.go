@@ -41,7 +41,7 @@ func TestNoHostPrefixKeepsName(t *testing.T) {
 // under the plain name, sent with the matching header on a secure
 // request, is refused because the middleware reads the prefixed name.
 func TestPlantedPlainCookieRefused(t *testing.T) {
-	cfg := CSRFConfig{CookieName: "fui_csrf", SecretKey: []byte("0123456789abcdef0123456789abcdef")}
+	cfg := CSRFConfig{CookieName: "fui_csrf", SecretKey: []byte("0123456789abcdef0123456789abcdef"), TrustedProxies: []string{"192.0.2.1"}}
 	tok, err := generateSignedCSRFToken(cfg.SecretKey)
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +84,9 @@ func TestHostPrefixNeedsRootPath(t *testing.T) {
 // csrfCookieSet runs one GET and returns the name of the CSRF cookie set.
 func csrfCookieSet(t *testing.T, cfg CSRFConfig, secure bool) string {
 	t.Helper()
+	if secure && len(cfg.TrustedProxies) == 0 {
+		cfg.TrustedProxies = []string{"192.0.2.1"}
+	}
 	h := CSRF(cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	if secure {
