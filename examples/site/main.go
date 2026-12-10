@@ -44,6 +44,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/docs"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/gallery"
+	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -188,7 +189,7 @@ func setupServer() *framework.App {
 		// Content negotiation itself is turned on by the bundle's
 		// ContentNegotiation field below.
 		uihost.WithPublicLLMMD(),
-		uihost.WithAppIcon(brand.IconPNG()),
+		uihost.WithAppIcons(fwimage.AppIcons(brand.IconPNG())),
 		uihost.WithDescription("Go from idea to a full-stack app, fastr. Simple for humans to understand. Optimized for agents and the agentic ecosystem. Stay barebones or turn on SSR UI, auth, SQLite or Postgres, and MCP in one Go binary."),
 		uihost.WithOpenGraph(uihost.OG{
 			Title: "GoFastr",

@@ -534,23 +534,16 @@ the framework tree, so the edge points downward and introduces no cycle;
 the exact-match RBAC hot path, is a different matcher on purpose and never
 learns wildcards.
 
-One edge runs the other way and is tracked, not hidden:
-**`framework/pluginhost` → `battery/auth`.** The capability gate
-(`pluginhost.Allow`) needs both halves of the scope check:
-`access.ScopeMatch` (reachable downward) and `auth.HasScope`, which reads
-the caller's token out of the request context and is genuinely
-battery/auth's. The import carries a `//gofastr:allow(GOFASTR1301)`
-annotation in `pluginhost/gate.go` and is the only upward edge in the
-tree.
-
-**No subpackage may import `framework/`.** If a subpackage needs a type
-defined in framework root (App, Registry, CrudHandler), one of three
-patterns applies. See "Cycle-breaking interfaces" below. This invariant
-is enforced mechanically by `framework/layering_test.go`, which also
-asserts that `uihost`'s dependency closure excludes `framework/ui` and
-that no `core-ui` package imports `framework`. The test pins one
-sanctioned carve-out: `pluginhost` carries the root in its closure
-transitively, through the `battery/auth` edge above, and only there.
+**No subpackage may import `battery/` or `framework/`.** The former
+`framework/pluginhost` → `battery/auth` upward edge was eliminated once
+`framework/access` gained `WithHeldScopes` / `ScopeAllows`; `pluginhost.Allow`
+reads the caller's held scopes from `framework/access` directly, leaving zero
+upward edges in the tree. If a subpackage needs a type defined in framework
+root (App, Registry, CrudHandler), one of three patterns applies. See
+"Cycle-breaking interfaces" below. This invariant is enforced mechanically by
+`framework/layering_test.go`, which also asserts that `uihost`'s dependency
+closure excludes `framework/ui` and that no `core-ui` package imports
+`framework`.
 
 ---
 

@@ -11,7 +11,7 @@ host := uihost.New(site,
 	uihost.WithTwitterCard(uihost.TwitterCard{Card: "summary_large_image", Site: "@freightline"}),
 	uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://freightline.example"}),
 	uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
-	uihost.WithAppIcon(logoPNG), // derives 32/180/192/512px PNGs, /favicon.ico, and PWA icons
+	uihost.WithAppIcons(image.AppIcons(logoPNG)), // serves 32/180/192/512px PNGs, /favicon.ico, and PWA icons
 )
 ```
 
@@ -30,7 +30,7 @@ Implement individual interfaces (`ScreenTitle`, `ScreenDescription`, `ScreenCano
 
 - **`WithSitemap`:** lists every registered route (expanding dynamic routes via `StaticPathsProvider` and per-locale routes under `WithLocalePrefixes`), skips screens blocked/redirected for anonymous visitors, splits automatically into `/sitemap/<n>.xml` indexes past 50,000 URLs / 50 MiB, and writes directly to static exports (`gofastr export`).
 - **`WithRobots`:** serves `/robots.txt` with `Sitemap:` derived from `SitemapConfig.BaseURL` (and AI crawler rules when `WithAgentReady` is enabled).
-- **`WithAppIcon(source)`:** center-crops one PNG/JPEG (respecting JPEG EXIF orientation) into 32/180/192/512px PNGs, `/favicon.ico`, and default PWA icons. Need a quick placeholder? Generate one with `image.NewGradient(512, 512, "#4338CA", "#0E7C86")`.
+- **`WithAppIcons(icons)`:** serves pre-rendered 32/180/192/512px PNGs, `/favicon.ico`, and default PWA icons without linking `framework/image`. To derive all four sizes from one PNG/JPEG (respecting JPEG EXIF orientation and center-cropping to square), pass `image.AppIcons(source)` directly, or call `icons, err := image.DeriveAppIcons(source)`, check `err`, and pass `icons` to `uihost.WithAppIcons(icons)`. Need a quick placeholder? Generate one with `image.NewGradient(512, 512, "#4338CA", "#0E7C86")`.
 
 Turn missing SEO metadata into boot failures with `uihost.WithStrict()` (see [Strict mode](strict-mode.md)).
 
@@ -40,4 +40,4 @@ Turn missing SEO metadata into boot failures with `uihost.WithStrict()` (see [St
 - **Forgetting `StaticPathsProvider` on dynamic routes (`/posts/:slug`):** dynamic screens disappear from `/sitemap.xml` and static exports without it.
 - **Expecting per-screen `SEO.Robots` to override sitewide `WithRobotsMeta("noindex")`:** both emit and crawlers apply the stricter directive; drop `WithRobotsMeta` in production.
 - **Injecting `<script>` / JSON-LD via `WithHeadHTML`:** `WithHeadHTML` scrubs active tags (`<script>`, `<style>`, `<iframe>`, `on*=`); use `core-ui/seo` and `ScreenSchema`.
-- **Declaring `PWAConfig.Icons` and expecting `WithAppIcon` to merge:** explicit manifest icons win wholesale.
+- **Declaring `PWAConfig.Icons` and expecting `WithAppIcons` to merge:** explicit manifest icons win wholesale.

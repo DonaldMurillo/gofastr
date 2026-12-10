@@ -17,7 +17,7 @@ func TestAppSpecMainEmitsAppIcon(t *testing.T) {
 		},
 	}
 	got := RenderAppSpecMain(bp)
-	clitest.AssertContains(t, got, `uihost.WithAppIcon(appIconPNG())`)
+	clitest.AssertContains(t, got, `uihost.WithAppIcons(fwimage.AppIcons(appIconPNG()))`)
 	clitest.AssertContains(t, got, `func appIconPNG() []byte`)
 	clitest.AssertContains(t, got, `fwimage "github.com/DonaldMurillo/gofastr/framework/image"`)
 	// Gradient stops derive from the app spec's primary theme color.

@@ -82,47 +82,71 @@ func TestFrameworkRoutePatternsMatchRegistrations(t *testing.T) {
 	for _, entities := range []bool{false, true} {
 		for _, optional := range []bool{false, true} {
 			t.Run(fmt.Sprintf("entities=%t/optional=%t", entities, optional), func(t *testing.T) {
-				bp := AppSpec{App: AppSpecApp{Name: "Routes"}}
-				bp.App.PWA.Enabled = optional
-				bp.App.LLMMD = optional
-				fw := framework.NewApp(framework.WithMCP(), framework.WithoutDefaultMiddleware())
-				if entities {
-					decl := framework.EntityDeclaration{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
-					bp.Entities = []framework.EntityDeclaration{decl}
-					cfg, err := decl.Config()
-					if err != nil {
-						t.Fatal(err)
-					}
-					fw.Entity(decl.Name, cfg)
-				}
-				var icon bytes.Buffer
-				if err := png.Encode(&icon, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
-					t.Fatal(err)
-				}
-				opts := []uihost.Option{uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://example.com"}), uihost.WithRobots(uihost.RobotsConfig{}), uihost.WithAppIcon(icon.Bytes())}
-				if optional {
-					opts = append(opts, uihost.WithPWA(uihost.PWAConfig{Name: "Routes"}), uihost.WithPublicLLMMD())
-				}
-				fw.Mount(uihost.New(app.NewApp("Routes"), opts...))
-				var registered []router.RegisteredRoute
-				host := routeTableHost{inspect: func() { registered = fw.Router().Routes() }}
-				if err := fw.Run(context.Background(), host); err != nil {
-					t.Fatal(err)
-				}
-				got := map[string]bool{}
-				for _, route := range registered {
-					if route.Method == "GET" || route.Method == "" {
-						got[route.Pattern] = true
-					}
-				}
-				for _, pattern := range AppSpecFrameworkRoutePatterns(bp) {
-					if !got[pattern] {
-						t.Errorf("framework table claims GET %s, but framework did not register it", pattern)
-					}
-				}
+				assertFrameworkRoutePatternsMatch(t, entities, optional)
 			})
 		}
 	}
+}
+
+func assertFrameworkRoutePatternsMatch(t *testing.T, entities, optional bool) {
+	t.Helper()
+	bp := AppSpec{App: AppSpecApp{Name: "Routes"}}
+	bp.App.PWA.Enabled = optional
+	bp.App.LLMMD = optional
+	fw := framework.NewApp(framework.WithMCP(), framework.WithoutDefaultMiddleware())
+	if entities {
+		decl := framework.EntityDeclaration{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
+		bp.Entities = []framework.EntityDeclaration{decl}
+		cfg, err := decl.Config()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fw.Entity(decl.Name, cfg)
+	}
+	opts := []uihost.Option{
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://example.com"}),
+		uihost.WithRobots(uihost.RobotsConfig{}),
+		uihost.WithAppIcons(testAppIconsMap(t)),
+	}
+	if optional {
+		opts = append(opts, uihost.WithPWA(uihost.PWAConfig{Name: "Routes"}), uihost.WithPublicLLMMD())
+	}
+	fw.Mount(uihost.New(app.NewApp("Routes"), opts...))
+	got := registeredGETRoutePatterns(t, fw)
+	for _, pattern := range AppSpecFrameworkRoutePatterns(bp) {
+		if !got[pattern] {
+			t.Errorf("framework table claims GET %s, but framework did not register it", pattern)
+		}
+	}
+}
+
+func testAppIconsMap(t *testing.T) map[int][]byte {
+	t.Helper()
+	var icon bytes.Buffer
+	if err := png.Encode(&icon, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	icons := make(map[int][]byte, len(uihost.AppIconSizes()))
+	for _, size := range uihost.AppIconSizes() {
+		icons[size] = icon.Bytes()
+	}
+	return icons
+}
+
+func registeredGETRoutePatterns(t *testing.T, fw *framework.App) map[string]bool {
+	t.Helper()
+	var registered []router.RegisteredRoute
+	host := routeTableHost{inspect: func() { registered = fw.Router().Routes() }}
+	if err := fw.Run(context.Background(), host); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, route := range registered {
+		if route.Method == "GET" || route.Method == "" {
+			got[route.Pattern] = true
+		}
+	}
+	return got
 }
 
 type routeTableHost struct{ inspect func() }

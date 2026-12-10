@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/color"
 	"image/png"
+	"log/slog"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -13,10 +14,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/internal/pngtest"
 )
 
-// testIconPNG returns PNG bytes of a solid w×h image.
-func testIconPNG(t *testing.T, w, h int) []byte {
+// testAppIcons returns a full 32/180/192/512 PNG icon map without linking framework/image.
+func testAppIcons(t *testing.T) map[int][]byte {
 	t.Helper()
-	return pngtest.Solid(t, w, h, color.NRGBA{R: 30, G: 90, B: 200, A: 255})
+	out := make(map[int][]byte, len(appIconSizes))
+	c := color.NRGBA{R: 30, G: 90, B: 200, A: 255}
+	for _, size := range appIconSizes {
+		out[size] = pngtest.Solid(t, size, size, c)
+	}
+	return out
 }
 
 func newAppIconHost(t *testing.T, opts ...Option) *UIHost {
@@ -26,8 +32,8 @@ func newAppIconHost(t *testing.T, opts ...Option) *UIHost {
 	return New(a, opts...)
 }
 
-func TestWithAppIconEmitsHeadLinks(t *testing.T) {
-	ds := newAppIconHost(t, WithAppIcon(testIconPNG(t, 512, 512)))
+func TestWithAppIconsEmitsHeadLinks(t *testing.T) {
+	ds := newAppIconHost(t, WithAppIcons(testAppIcons(t)))
 	w := httptest.NewRecorder()
 	ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	body := w.Body.String()
@@ -42,9 +48,9 @@ func TestWithAppIconEmitsHeadLinks(t *testing.T) {
 	}
 }
 
-func TestWithAppIconServesGeneratedPNGs(t *testing.T) {
-	ds := newAppIconHost(t, WithAppIcon(testIconPNG(t, 512, 512)))
-	for _, size := range []int{32, 180, 192, 512} {
+func TestWithAppIconsServesPNGs(t *testing.T) {
+	ds := newAppIconHost(t, WithAppIcons(testAppIcons(t)))
+	for _, size := range AppIconSizes() {
 		url := "/__gofastr/icons/icon-" + strconv.Itoa(size) + ".png"
 		w := httptest.NewRecorder()
 		ds.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
@@ -64,52 +70,63 @@ func TestWithAppIconServesGeneratedPNGs(t *testing.T) {
 	}
 }
 
-func TestWithAppIconServesFaviconICO(t *testing.T) {
-	ds := newAppIconHost(t, WithAppIcon(testIconPNG(t, 512, 512)))
+func TestWithAppIconsServesFaviconICO(t *testing.T) {
+	ds := newAppIconHost(t, WithAppIcons(testAppIcons(t)))
 	w := httptest.NewRecorder()
 	ds.ServeHTTP(w, httptest.NewRequest("GET", "/favicon.ico", nil))
 	if w.Code != 200 {
-		t.Fatalf("expected 200 for /favicon.ico with WithAppIcon, got %d", w.Code)
+		t.Fatalf("expected 200 for /favicon.ico with WithAppIcons, got %d", w.Code)
 	}
 	if _, err := png.Decode(bytes.NewReader(w.Body.Bytes())); err != nil {
 		t.Errorf("/favicon.ico body is not a decodable PNG: %v", err)
 	}
 }
 
-func TestWithAppIconSquaresNonSquareSource(t *testing.T) {
-	ds := newAppIconHost(t, WithAppIcon(testIconPNG(t, 640, 320)))
-	w := httptest.NewRecorder()
-	ds.ServeHTTP(w, httptest.NewRequest("GET", "/__gofastr/icons/icon-192.png", nil))
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d", w.Code)
+func TestWithAppIconsEmptyOrIncompleteIsSkipped(t *testing.T) {
+	for name, icons := range map[string]map[int][]byte{
+		"nil":        nil,
+		"empty":      {},
+		"incomplete": {32: pngtest.Solid(t, 32, 32, color.NRGBA{A: 255})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(prev)
+
+			ds := newAppIconHost(t, WithAppIcons(icons))
+			if !strings.Contains(logs.String(), "level=WARN") {
+				t.Errorf("expected WARN log for %s icons, got %q", name, logs.String())
+			}
+			w := httptest.NewRecorder()
+			ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+			if strings.Contains(w.Body.String(), "/__gofastr/icons/") {
+				t.Errorf("invalid icons must not emit icon links:\n%s", w.Body.String())
+			}
+			// /favicon.ico keeps the 204 no-favicon fallback.
+			w = httptest.NewRecorder()
+			ds.ServeHTTP(w, httptest.NewRequest("GET", "/favicon.ico", nil))
+			if w.Code != 204 {
+				t.Errorf("expected 204 fallback for /favicon.ico, got %d", w.Code)
+			}
+		})
 	}
-	img, err := png.Decode(bytes.NewReader(w.Body.Bytes()))
-	if err != nil {
-		t.Fatalf("not a PNG: %v", err)
-	}
-	if b := img.Bounds(); b.Dx() != 192 || b.Dy() != 192 {
-		t.Errorf("non-square source must yield square icon, got %dx%d", b.Dx(), b.Dy())
-	}
+	t.Run("complete-no-warning", func(t *testing.T) {
+		var logs bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		defer slog.SetDefault(prev)
+
+		_ = newAppIconHost(t, WithAppIcons(testAppIcons(t)))
+		if strings.Contains(logs.String(), "WithAppIcons") {
+			t.Errorf("complete icon map should not warn, got %q", logs.String())
+		}
+	})
 }
 
-func TestWithAppIconInvalidSourceIsSkipped(t *testing.T) {
-	ds := newAppIconHost(t, WithAppIcon([]byte("not an image")))
-	w := httptest.NewRecorder()
-	ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
-	if strings.Contains(w.Body.String(), "/__gofastr/icons/") {
-		t.Errorf("invalid source must not emit icon links:\n%s", w.Body.String())
-	}
-	// /favicon.ico keeps the 204 no-favicon fallback.
-	w = httptest.NewRecorder()
-	ds.ServeHTTP(w, httptest.NewRequest("GET", "/favicon.ico", nil))
-	if w.Code != 204 {
-		t.Errorf("expected 204 fallback for /favicon.ico, got %d", w.Code)
-	}
-}
-
-func TestWithAppIconFeedsPWAManifest(t *testing.T) {
+func TestWithAppIconsFeedsPWAManifest(t *testing.T) {
 	ds := newAppIconHost(t,
-		WithAppIcon(testIconPNG(t, 512, 512)),
+		WithAppIcons(testAppIcons(t)),
 		WithPWA(PWAConfig{}),
 	)
 	w := httptest.NewRecorder()
@@ -123,15 +140,15 @@ func TestWithAppIconFeedsPWAManifest(t *testing.T) {
 		`/__gofastr/icons/icon-512.png`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("manifest missing generated icon %s, got:\n%s", want, body)
+			t.Errorf("manifest missing icon %s, got:\n%s", want, body)
 		}
 	}
 }
 
-func TestWithAppIconDoesNotOverrideExplicitPWAIcons(t *testing.T) {
+func TestWithAppIconsDoesNotOverrideExplicitPWAIcons(t *testing.T) {
 	ds := newAppIconHost(t,
 		WithPWA(PWAConfig{Icons: []PWAIcon{{Src: "/static/mine-192.png", Sizes: "192x192", Type: "image/png"}}}),
-		WithAppIcon(testIconPNG(t, 512, 512)),
+		WithAppIcons(testAppIcons(t)),
 	)
 	w := httptest.NewRecorder()
 	ds.ServeHTTP(w, httptest.NewRequest("GET", "/manifest.webmanifest", nil))
@@ -140,6 +157,6 @@ func TestWithAppIconDoesNotOverrideExplicitPWAIcons(t *testing.T) {
 		t.Errorf("explicit PWA icons must win, got:\n%s", body)
 	}
 	if strings.Contains(body, "/__gofastr/icons/") {
-		t.Errorf("generated icons must not be injected when explicit icons exist:\n%s", body)
+		t.Errorf("app icons must not be injected when explicit icons exist:\n%s", body)
 	}
 }

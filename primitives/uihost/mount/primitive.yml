@@ -104,7 +104,7 @@ invariants:
     rule: /favicon.ico, and a WithFavicon URL, answers 204 when no route or static file serves it.
     enforced_by:
       - test: framework/uihost.TestWithFaviconServesNoContentWhenFileMissing
-      - test: framework/uihost.TestWithAppIconInvalidSourceIsSkipped
+      - test: framework/uihost.TestWithAppIconsEmptyOrIncompleteIsSkipped
   - id: unsafe-method-on-screen-stops-early
     rule: A method other than GET or HEAD to a screen path no route serves answers 405 before the screen's policy, Load or session minting runs, and a declared redirect's path is not a screen path.
     enforced_by:

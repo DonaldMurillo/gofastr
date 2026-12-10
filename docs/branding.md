@@ -53,8 +53,8 @@ either browser theme; use it instead of squeezing `fastr` into a favicon.
 
 `assets/brand` embeds the canonical adaptive SVG and 512px icon. `brand.SVG()`
 returns trusted static markup for inline rendering; `brand.IconPNG()` returns
-an independent byte copy for `uihost.WithAppIcon`. These are brand assets,
-not a runtime font or image-generation dependency.
+an independent byte copy for `image.AppIcons` + `uihost.WithAppIcons`. These
+are brand assets, not a runtime font or image-generation dependency.
 
 The site header inherits its theme's text color, including explicit theme
 selection. Its version capsule remains intact. UIHost derives the site's
