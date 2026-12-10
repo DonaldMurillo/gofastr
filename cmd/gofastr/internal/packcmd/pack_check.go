@@ -15,8 +15,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/codegen"
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
-	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
 
 type packCheck struct {

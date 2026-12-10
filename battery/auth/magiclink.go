@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -503,7 +504,7 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	if rejectCrossSiteForm(w, r) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
 	if !parseAuthFormOrRefuse(w, r) {
 		return
 	}

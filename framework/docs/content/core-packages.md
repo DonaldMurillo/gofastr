@@ -31,6 +31,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct when checking an `Accept` or `Content-Type` header. `Fold` lowercases the value without validating it or removing parameters.
 - **Key contracts:** `AcceptsAny` compares an `Accept` field to lowercase media types without ranking parameters or honoring quoted commas. `AcceptsAnyHeader` applies that same check to every nonblank `Accept` field line and reports both whether a type matched and whether any nonblank line was present. Auth session redirects and Kiln's live HTML fallback use this check. `AcceptRanges` splits the field on commas outside quoted parameters.
 
+### `core/bodylimit`
+- **What:** Standard inbound JSON request body cap (`MaxJSONBodyBytes`) and `http.MaxBytesError` refusal mapping (`TooLarge`, `TooLargeRefusal`, `ReadRefusal`, `FormRefusal`, `DecodeRefusal`) returning the canonical HTTP status and `core/i18n` phrase.
+- **Use:** Direct or indirect (shared by `framework/crud`, `framework/entityui`, `framework/uihost`, `battery/auth`, `battery/webhook`, `battery/admin`, `battery/semantic`, and `battery/desktop`). Start at `core/bodylimit/bodylimit.go` (`go doc github.com/DonaldMurillo/gofastr/core/bodylimit`).
+
 ## Real-time
 
 ### `core/stream`
@@ -129,6 +133,18 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ### `core/fuzzy`
 - **What:** Dependency-free `Levenshtein` edit distance for "did you mean …" suggestions.
 - **Use:** Indirect. Start at `core/fuzzy/fuzzy.go` (`Levenshtein`).
+
+### `core/bom`
+- **What:** Drops a single leading UTF-8 byte order mark (`UTF8`) from hand-written text files (`Trim`, `TrimBytes`) before parsing.
+- **Use:** Direct when parsing developer-edited text files (used by `core/dotenv`, `core/markdown`, `core/yaml`, `core/migrate`, and `core-ui/ownstyle`). Start at `core/bom/bom.go` (`go doc github.com/DonaldMurillo/gofastr/core/bom`).
+
+### `core/mountpath`
+- **What:** Path-only prefix canonicalization (`NormalizePrefix`) and literal battery mount-path validation (`Validate`, `ValidateSegments`) enforcing clean absolute paths clear of reserved `/__gofastr` routes.
+- **Use:** Direct or indirect (shared by `framework.App`, `framework/routegroup`, `battery/auth`, `battery/relay`, `battery/rtc`, and generators). Start at `core/mountpath/mountpath.go` (`go doc github.com/DonaldMurillo/gofastr/core/mountpath`).
+
+### `core/settle`
+- **What:** Bounded, cancellation-detached context (`Timeout`, `Context`) for post-work outcome writes (acks, nacks, delivery records, bulk job settlement) so shutdown does not drop an outcome write or hang indefinitely.
+- **Use:** Direct for post-handler outcome writes (used by `framework/entityui`, `battery/queue`, and `battery/webhook`; paired with the `settlectx` analyzer). Start at `core/settle/settle.go` (`go doc github.com/DonaldMurillo/gofastr/core/settle`).
 
 ## Common mistakes
 

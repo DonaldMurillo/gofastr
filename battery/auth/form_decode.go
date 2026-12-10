@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"unicode"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -33,7 +34,7 @@ func isFormRequest(r *http.Request) bool {
 
 func decodeAuthCredentials(w http.ResponseWriter, r *http.Request, canonicalize func(string) (string, error)) (email, password string, form bool, ok bool) {
 	if isFormRequest(r) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
 		if !parseAuthFormOrRefuse(w, r) {
 			return "", "", true, false
 		}
@@ -71,7 +72,7 @@ func parseAuthForm(r *http.Request) error {
 	if bareContentType(r) != "multipart/form-data" {
 		return r.ParseForm()
 	}
-	if err := r.ParseMultipartForm(maxAuthBodyBytes); err != nil {
+	if err := r.ParseMultipartForm(bodylimit.MaxJSONBodyBytes); err != nil {
 		return err
 	}
 	if r.MultipartForm != nil && len(r.MultipartForm.File) > 0 {
@@ -86,16 +87,13 @@ func parseAuthFormOrRefuse(w http.ResponseWriter, r *http.Request) bool {
 	if err == nil {
 		return true
 	}
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		writeAuthError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
-		return false
-	}
-	writeAuthError(w, r, http.StatusBadRequest, i18n.ReasonInvalidForm)
+	status, phrase := bodylimit.FormRefusal(err)
+	writeAuthError(w, r, status, phrase)
 	return false
 }
 
 func decodeFormFields(w http.ResponseWriter, r *http.Request, fields ...string) (map[string]string, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
 	if !parseAuthFormOrRefuse(w, r) {
 		return nil, false
 	}
@@ -209,7 +207,7 @@ func emailWithinLimit(w http.ResponseWriter, r *http.Request, email string) bool
 func successRedirect(w http.ResponseWriter, r *http.Request, fallback string) string {
 	next := r.URL.Query().Get("next")
 	if next == "" {
-		r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
 		if err := parseAuthForm(r); err == nil {
 			next = r.PostFormValue("next")
 		}

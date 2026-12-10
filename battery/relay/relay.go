@@ -11,19 +11,13 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
 // DefaultPath is the mount prefix used when Config.Path is empty.
 const DefaultPath = "/__gofastr/t"
-
-var reservedGoFastrSegments = map[string]bool{
-	"sse": true, "session": true, "action": true, "widgets": true,
-	"widget": true, "embed": true, "embed.js": true, "embed-runtime.js": true,
-	"runtime.js": true, "runtime": true, "app.css": true, "comp": true,
-	"color-scheme.js": true, "compute": true, "pwa": true, "icons": true,
-}
 
 const defaultMaxBodyBytes int64 = 8 << 20
 
@@ -190,54 +184,9 @@ func (r *Relay) Init(app *framework.App) error {
 }
 
 func validatePath(p string) {
-	if !strings.HasPrefix(p, "/") {
-		panic(fmt.Sprintf("relay: Config.Path %q must be absolute (start with /)", p))
+	if err := mountpath.Validate("Config.Path", p); err != nil {
+		panic("relay: " + err.Error())
 	}
-	if p == "/" {
-		panic(`relay: Config.Path "/" would capture the whole app`)
-	}
-	if strings.HasSuffix(p, "/") {
-		panic(fmt.Sprintf("relay: Config.Path %q must not end with a slash", p))
-	}
-	if err := validateSegments("Config.Path", p); err != nil {
-		panic(err.Error())
-	}
-	if p == "/__gofastr" {
-		panic(`relay: Config.Path "/__gofastr" is the framework's reserved namespace root; mount under a subpath like "/__gofastr/t" or a custom path`)
-	}
-	if rest, ok := strings.CutPrefix(p, "/__gofastr/"); ok && rest != "" {
-		seg := rest
-		if i := strings.IndexByte(rest, '/'); i >= 0 {
-			seg = rest[:i]
-		}
-		if reservedGoFastrSegments[seg] {
-			panic(fmt.Sprintf("relay: Config.Path %q collides with the reserved framework route /__gofastr/%s", p, seg))
-		}
-	}
-}
-
-func validateSegments(what, p string) error {
-	for i := range len(p) {
-		c := p[i]
-		if c <= 0x20 || c == 0x7f {
-			return fmt.Errorf("relay: %s %q contains a control character or space", what, p)
-		}
-		if c == '{' || c == '}' || c == '$' {
-			return fmt.Errorf("relay: %s %q must be a literal path without ServeMux metacharacters", what, p)
-		}
-		if c == '%' || c == '#' || c == '?' || c == '\\' {
-			return fmt.Errorf("relay: %s %q contains %q; percent-encoding and fragments are not valid here", what, p, string(c))
-		}
-	}
-	for _, seg := range strings.Split(p[1:], "/") {
-		if seg == "" {
-			return fmt.Errorf("relay: %s %q contains an empty path segment", what, p)
-		}
-		if seg == "." || seg == ".." {
-			return fmt.Errorf("relay: %s %q contains a traversal segment", what, p)
-		}
-	}
-	return nil
 }
 
 func validatePrefix(prefix string) {
@@ -251,8 +200,8 @@ func validatePrefix(prefix string) {
 	if name == "" {
 		panic(`relay: route prefix "/" would shadow the whole mount path`)
 	}
-	if err := validateSegments("route prefix", "/"+name); err != nil {
-		panic(err.Error())
+	if err := mountpath.ValidateSegments("route prefix", "/"+name); err != nil {
+		panic("relay: " + err.Error())
 	}
 }
 

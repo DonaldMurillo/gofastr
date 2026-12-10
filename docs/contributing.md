@@ -108,9 +108,8 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   (`framework/contracts`, `gofastr verify`), which already owns bespoke
   CSS, hard navigation, bespoke EventSource, and inline style/script.
   Every reader of a hand-written text file strips a leading byte order
-  mark through `internal/bom` (core/dotenv, core/markdown and core/yaml
-  inline the trim so `gofastr unmount` can copy them); a new reader joins
-  `TestReadersIgnoreBOM`.
+  mark through `core/bom` (including `core/dotenv`, `core/markdown`, and
+  `core/yaml`); a new reader joins `TestReadersIgnoreBOM`.
 
   Every registration is wrapped in `allow.Guard`
   (`internal/analyzers/allow`): a site that is the shape ON PURPOSE

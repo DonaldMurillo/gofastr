@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/backoff"
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
+	"github.com/DonaldMurillo/gofastr/core/settle"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 )
@@ -810,7 +811,7 @@ func (m *Manager) releaseClaims(ctx context.Context, r claimReleaser, ds []Deliv
 		}
 	}()
 	now := m.nowFn()
-	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	settleCtx, cancel := settle.Context(ctx)
 	defer cancel()
 	for _, d := range ds {
 		if err := r.releaseClaim(settleCtx, d, now); err != nil {
@@ -1071,7 +1072,7 @@ func (m *Manager) saveDelivery(d Delivery) (applied bool) {
 			m.logf("webhook: delivery %s: persist %s state panicked (row may be stale → duplicate delivery): %s", d.ID, d.Status, textsafe.Recovered(v))
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), settle.Timeout)
 	defer cancel()
 	var err error
 	if fc, ok := m.store.(FailureCounter); ok && m.opts.AutoPauseAfter > 0 {
@@ -1086,12 +1087,6 @@ func (m *Manager) saveDelivery(d Delivery) (applied bool) {
 	}
 	return applied
 }
-
-// settleTimeout bounds a delivery's state write, a claim release and an
-// inbound envelope's outcome write after the work detaches them from its
-// own context. It equals internal/settle.Timeout; webhook keeps its own
-// copy so it stays unmountable (TestSettleTimeoutMatchesSettle).
-const settleTimeout = 10 * time.Second
 
 func (m *Manager) schedule(d *Delivery) {
 	if d.Attempts >= m.opts.MaxAttempts {

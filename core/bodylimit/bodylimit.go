@@ -29,7 +29,8 @@ func TooLargeRefusal() (int, i18n.Phrase) {
 // body that could not be read.
 func ReadRefusal(err error) (int, i18n.Phrase) {
 	if TooLarge(err) {
-		return TooLargeRefusal()
+		status, phrase := TooLargeRefusal()
+		return status, phrase
 	}
 	return http.StatusBadRequest, i18n.ReasonBodyUnreadable
 }
@@ -38,7 +39,8 @@ func ReadRefusal(err error) (int, i18n.Phrase) {
 // its cap, else 400 naming invalid form data.
 func FormRefusal(err error) (int, i18n.Phrase) {
 	if TooLarge(err) {
-		return TooLargeRefusal()
+		status, phrase := TooLargeRefusal()
+		return status, phrase
 	}
 	return http.StatusBadRequest, i18n.ReasonInvalidForm
 }
@@ -48,7 +50,8 @@ func FormRefusal(err error) (int, i18n.Phrase) {
 // invalid JSON.
 func DecodeRefusal(err error) (int, i18n.Phrase) {
 	if TooLarge(err) {
-		return TooLargeRefusal()
+		status, phrase := TooLargeRefusal()
+		return status, phrase
 	}
 	return http.StatusBadRequest, i18n.ReasonInvalidJSONBody
 }

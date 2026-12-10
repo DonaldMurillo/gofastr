@@ -3,7 +3,6 @@ summary: Scoped API tokens and service accounts, TokenMiddleware, the scope gate
 code:
   - battery/auth/apitoken.go
   - battery/auth/apitoken_middleware.go
-  - battery/auth/apiprefix.go
   - battery/auth/apitoken_routes.go
   - battery/auth/apitoken_sql.go
   - battery/auth/mcp_gate.go
@@ -42,15 +41,11 @@ invariants:
       - test: battery/auth.TestTokenMiddleware_ExposesTokenID
       - test: battery/auth.TestTokenMiddleware_LastUsedThrottle
       - test: battery/auth.TestEventStreamClosesOnRevocation
-  - id: battery-prefix-copy-matches-mountpath
-    rule: cleanAPIPrefix returns what mountpath.NormalizePrefix returns for every prefix spelling, so the auth battery stays unmountable without its guards drifting from the mount the framework serves.
-    enforced_by:
-      - test: battery/auth.TestCleanAPIPrefixMatchesMountpath
-      - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal
   - id: api-scopes-clean-the-prefix
-    rule: RequireAPIScopes cleans its prefix with cleanAPIPrefix, the battery's copy of mountpath.NormalizePrefix that framework.WithAPIPrefix uses, so a prefix such as v1//api scopes the /v1/api mount the entity API answers at rather than a path no request takes.
+    rule: RequireAPIScopes cleans its prefix with core/mountpath.NormalizePrefix, the same helper framework.WithAPIPrefix uses, so a prefix such as v1//api scopes the /v1/api mount the entity API answers at rather than a path no request takes.
     enforced_by:
       - test: battery/auth.TestAPIScopesCleanThePrefix
+      - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal
   - id: api-scopes-from-the-route
     rule: RequireAPIScopes requires <resource>:read for GET and HEAD and <resource>:write otherwise, from every candidate resource of an unrouted path.
     enforced_by:
@@ -103,14 +98,3 @@ decisions:
       - option: Put them on the interface.
         why: The plugin's self-service routes take an APITokenStore and must never reach every owner's tokens.
     upholds: [revoke-is-owner-scoped]
-twins:
-  - job: Canonicalize an API prefix to the path the framework mounts the entity API at.
-    why: gofastr unmount copies the auth battery into an app, where it cannot import the gofastr module's internal packages, so the battery keeps its own copy of mountpath.NormalizePrefix for RequireAPIScopes and WithBFFPosture.
-    status: apart
-    parity:
-      - battery/auth.TestCleanAPIPrefixMatchesMountpath
-    sites:
-      - path: battery/auth/apiprefix.go
-        note: cleanAPIPrefix, used by RequireAPIScopes and normalizeBFFPrefix.
-      - path: internal/mountpath/mountpath.go
-        note: NormalizePrefix, used by framework.App and the generators.

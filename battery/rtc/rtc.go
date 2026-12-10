@@ -19,11 +19,11 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/stream"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
-	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -90,7 +90,7 @@ type Config struct {
 	Authorize func(r *http.Request) (Join, error)
 
 	// "/__gofastr/rtc". Validated by the shared mount-path rules
-	// (internal/mountpath, the same as relay.Config.Path): absolute,
+	// (core/mountpath, the same as relay.Config.Path): absolute,
 	// no trailing slash, no traversal, no percent-encoding, no
 	// ServeMux metacharacters, no reserved /__gofastr route.
 	Path string
@@ -263,7 +263,7 @@ func (s *Signaler) Init(app *framework.App) error {
 }
 
 // validatePath enforces the mount contract through the shared
-// internal/mountpath rules, the same ones relay.Config.Path applies.
+// core/mountpath rules, the same ones relay.Config.Path applies.
 func validatePath(p string) error {
 	if err := mountpath.Validate("Config.Path", p); err != nil {
 		return fmt.Errorf("rtc: %w", err)

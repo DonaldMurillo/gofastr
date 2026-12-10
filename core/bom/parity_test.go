@@ -8,12 +8,12 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/secrets"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
-	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
 
 // TestReadersIgnoreBOM feeds each reader of a hand-written text file the

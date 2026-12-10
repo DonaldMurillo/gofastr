@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/secrets"
-	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
 
 func TestHarnessMCPReadsRepoSecretsAfterLongLine(t *testing.T) {
