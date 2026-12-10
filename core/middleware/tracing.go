@@ -42,6 +42,7 @@ func Tracing() Middleware {
 					attribute.String("http.target", textsafe.ScrubControlBytes(r.URL.Path)),
 				),
 			)
+			noteRecoverySpanContext(ctx)
 			defer span.End()
 
 			prop.Inject(ctx, propagation.HeaderCarrier(w.Header()))

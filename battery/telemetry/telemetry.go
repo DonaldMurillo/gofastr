@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -102,6 +103,11 @@ type Plugin struct {
 	quiet         []string
 	unwritten     atomic.Int64
 	stopped       atomic.Bool
+	closeMu       sync.Mutex
+	logBound      bool
+	logClosed     bool
+	telStopped    bool
+	filesClosed   bool
 }
 
 // New returns the plugin.
@@ -194,8 +200,20 @@ func (p *Plugin) Init(app *framework.App) error {
 	run, stopRun := context.WithCancel(context.Background())
 	p.run = run
 	go p.watch(app, w, counts, alerts, stopAlerts, alertsDone)
+	p.registerShutdown(app, w, counts, provider, stopRun, stopAlerts, alertsDone)
+	return nil
+}
+
+func (p *Plugin) registerShutdown(
+	app *framework.App,
+	w *itel.Writer,
+	counts *itel.Rollup,
+	provider *sdktrace.TracerProvider,
+	stopRun context.CancelFunc,
+	stopAlerts chan struct{},
+	alertsDone <-chan struct{},
+) {
 	app.OnStopFirst(func() error {
-		p.stopped.Store(true)
 		stopRun()
 		close(stopAlerts)
 		<-alertsDone
@@ -205,9 +223,31 @@ func (p *Plugin) Init(app *framework.App) error {
 			_ = provider.Shutdown(ctx)
 		}
 		flushed := w.FlushStats(counts, true)
-		return errors.Join(flushed, w.Close(), store.Close())
+		p.closeMu.Lock()
+		p.telStopped = true
+		var closeErr error
+		if !p.logBound || p.logClosed {
+			closeErr = p.closeFilesLocked()
+		}
+		p.closeMu.Unlock()
+		return errors.Join(flushed, closeErr)
 	})
-	return nil
+}
+
+func (p *Plugin) closeFilesLocked() error {
+	if p.filesClosed {
+		return nil
+	}
+	p.filesClosed = true
+	p.stopped.Store(true)
+	var errs []error
+	if w := p.writer.Load(); w != nil {
+		errs = append(errs, w.Close())
+	}
+	if s := p.store.Load(); s != nil {
+		errs = append(errs, s.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // DefaultDir returns $XDG_STATE_HOME/<app>/telemetry or ~/.local/state/<app>/telemetry.
@@ -276,8 +316,25 @@ func (s logSink) Write(entry []byte) error {
 	return w.WriteLog(entry)
 }
 
-// Close does nothing: the plugin closes the files when the app stops.
-func (logSink) Close() error { return nil }
+// BoundToLogger records that battery/log manages this sink so telemetry waits
+// for battery/log to write app.stop and close it before closing day files.
+func (s logSink) BoundToLogger() {
+	s.p.closeMu.Lock()
+	s.p.logBound = true
+	s.p.closeMu.Unlock()
+}
+
+// Close closes telemetry's files if the telemetry shutdown hook already ran;
+// otherwise it signals that battery/log has finished writing app.stop.
+func (s logSink) Close() error {
+	s.p.closeMu.Lock()
+	defer s.p.closeMu.Unlock()
+	s.p.logClosed = true
+	if !s.p.telStopped {
+		return nil
+	}
+	return s.p.closeFilesLocked()
+}
 
 // SpanProcessor returns the processor that records finished spans.
 func (p *Plugin) SpanProcessor() sdktrace.SpanProcessor { return spanProcessor{p} }

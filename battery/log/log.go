@@ -262,6 +262,11 @@ func (p *Plugin) registerLifecycle(app *framework.App, cfg Config, handler *fano
 			return p.closeReporter(handler.close())
 		})
 	}
+	for _, s := range handler.sinks {
+		if b, ok := s.(interface{ BoundToLogger() }); ok {
+			b.BoundToLogger()
+		}
+	}
 }
 
 type fanoutHandler struct {

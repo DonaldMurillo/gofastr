@@ -26,7 +26,7 @@ type Group struct {
 // process also closes the holder's stdin pipe, so the holder exits even if
 // the parent crashes without calling Release.
 func New() (*Group, error) {
-	holder := exec.Command("sh", "-c", "read line")
+	holder := exec.Command("/bin/sh", "-c", "read line")
 	holder.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if _, err := holder.StdinPipe(); err != nil {
 		return nil, fmt.Errorf("procgroup: start holder: %w", err)

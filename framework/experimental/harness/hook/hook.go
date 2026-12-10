@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 // Event names a point in a session where hooks run.
@@ -107,6 +110,8 @@ func (r *Runner) Run(ctx context.Context, e Event, env []string) []Result {
 
 const killGrace = 5 * time.Second
 
+var newHookProcGroup = startProcGroup
+
 func runOne(ctx context.Context, h Hook, env []string) Result {
 	timeout := h.Timeout
 	//gofastr:allow(optzero) Register rejects a negative Timeout before a hook can reach runOne
@@ -121,12 +126,17 @@ func runOne(ctx context.Context, h Hook, env []string) Result {
 	if len(env) > 0 {
 		cmd.Env = append(cmd.Environ(), env...)
 	}
-	pg, pgErr := startProcGroup(cmd)
+	start := time.Now()
+	pg, pgErr := newHookProcGroup(cmd)
 	if pgErr != nil {
+		msg := textsafe.ScrubControlBytes(pgErr.Error())
+		slog.Default().ErrorContext(ctx, "hook: start process group failed", "event", h.Event, "err", msg)
 		return Result{
 			Event:    h.Event,
 			Command:  h.Command,
 			ExitCode: -1,
+			Output:   "hook: start process group: " + msg,
+			Duration: time.Since(start),
 		}
 	}
 	cmd.WaitDelay = killGrace
@@ -135,7 +145,6 @@ func runOne(ctx context.Context, h Hook, env []string) Result {
 	cmd.Stdout = capped(&buf, 64*1024)
 	cmd.Stderr = cmd.Stdout
 
-	start := time.Now()
 	err := cmd.Run()
 	dur := time.Since(start)
 	timedOut := cmdCtx.Err() == context.DeadlineExceeded

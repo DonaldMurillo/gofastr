@@ -359,6 +359,24 @@ func TestDeployShapeAllowsInMemorySQLiteOnEphemeralDisk(t *testing.T) {
 	if err := app.checkDeployShape(context.Background(), true); err != nil {
 		t.Fatalf("in-memory SQLite should not be refused on ephemeral disk (it never touches disk): %v", err)
 	}
+
+	// Attaching a file-backed SQLite database to an in-memory main database
+	// must still refuse on ephemeral disk and keep the scale-to-zero warning.
+	db := openTestDB(t, DialectSQLite)
+	db.SetMaxOpenConns(1)
+	attached := filepath.Join(t.TempDir(), "attached.db")
+	if _, err := db.Exec(`ATTACH DATABASE ? AS aux`, attached); err != nil {
+		t.Fatalf("ATTACH DATABASE: %v", err)
+	}
+	var attachedLogs bytes.Buffer
+	appAttached := shapeApp(t, db, &attachedLogs, WithDeployShape(DeployShape{Replicas: 1, Disk: DiskEphemeral, ScaleToZero: true}))
+	err := appAttached.checkDeployShape(context.Background(), true)
+	if err == nil || !strings.Contains(err.Error(), "lost on every redeploy") {
+		t.Fatalf("attached SQLite file on ephemeral disk = %v, want refusal", err)
+	}
+	if !strings.Contains(attachedLogs.String(), "lost each time the host stops the idle app") {
+		t.Fatalf("in-memory main with attached file lost its scale-to-zero warning:\n%s", attachedLogs.String())
+	}
 }
 
 // shapeStoreBattery refuses until its Init has run, as a battery whose

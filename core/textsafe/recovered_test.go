@@ -36,6 +36,35 @@ func TestRecoveredRendersErrors(t *testing.T) {
 	}
 }
 
+func TestRecoveredHandlesCyclicAndDeepValues(t *testing.T) {
+	m := map[string]any{}
+	m["self"] = m
+	if got := Recovered(m); got != "<map[string]interface {}>" {
+		t.Fatalf("Recovered(cyclic map) = %q, want type fallback", got)
+	}
+	s := make([]any, 1)
+	s[0] = s
+	if got := Recovered(s); got != "<[]interface {}>" {
+		t.Fatalf("Recovered(cyclic slice) = %q, want type fallback", got)
+	}
+	type node struct{ next *node }
+	n := &node{}
+	n.next = n
+	if got := Recovered(n); got != "<*textsafe.node>" {
+		t.Fatalf("Recovered(cyclic ptr) = %q, want type fallback", got)
+	}
+	// Non-cyclic map/struct still formats normally.
+	if got := Recovered(map[string]int{"a": 1}); got != "map[a:1]" {
+		t.Fatalf("Recovered(plain map) = %q, want map[a:1]", got)
+	}
+	if got := Recovered([1]int{7}); got != "[7]" {
+		t.Fatalf("Recovered(array) = %q, want [7]", got)
+	}
+	if got := Recovered(nil); got != "<nil>" {
+		t.Fatalf("Recovered(nil) = %q, want <nil>", got)
+	}
+}
+
 type errString string
 
 func (e errString) Error() string { return string(e) }

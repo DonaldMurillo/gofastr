@@ -1238,13 +1238,13 @@ func (q *DBQueue) runHandler(ctx context.Context, h Handler, job Job) (err error
 	timeout := q.handlerTimeout
 	q.mu.RUnlock()
 	if timeout <= 0 {
-		return invokeRecovering(ctx, h, job)
+		return invokeRecovering(ctx, q.logger, h, job)
 	}
 	hctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	type outcome struct{ err error }
 	done := make(chan outcome, 1)
-	go func() { done <- outcome{invokeRecovering(hctx, h, job)} }()
+	go func() { done <- outcome{invokeRecovering(hctx, q.logger, h, job)} }()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {

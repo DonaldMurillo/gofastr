@@ -94,7 +94,14 @@ func TestLogRecoveredNilCtxAndExplicitStack(t *testing.T) {
 	log := slog.New(slog.NewJSONHandler(&output, nil))
 	//nolint:staticcheck // intentionally testing nil ctx fallback
 	LogRecovered(nil, log, "explicit stack", "kaboom", []byte("goroutine 1:\npanic(1)\n\tp.go:1\napp.fn()\n\tf.go:9\n"), "in", "test")
-	if !strings.Contains(output.String(), `"panic":"kaboom"`) || !strings.Contains(output.String(), `"panic_type":"string"`) || !strings.Contains(output.String(), `"in":"test"`) {
-		t.Fatalf("unexpected log record: %s", output.String())
+	var record map[string]any
+	if err := json.Unmarshal(output.Bytes(), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record["panic"] != "kaboom" || record["panic_type"] != "string" || record["in"] != "test" {
+		t.Fatalf("unexpected log record: %v", record)
+	}
+	if want := "app.fn()\n\tf.go:9\n"; record["stack"] != want {
+		t.Fatalf("stack = %q, want supplied origin %q", record["stack"], want)
 	}
 }

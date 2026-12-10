@@ -2,12 +2,14 @@ package middleware
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"runtime/debug"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -26,13 +28,15 @@ func RecoveryFn(getLogger func() *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rw := &recoveryWriter{statusRecorder: statusRecorder{ResponseWriter: w}}
+			spanSlot := &recoverySpanSlot{}
+			r = r.WithContext(context.WithValue(r.Context(), recoverySpanSlotKey{}, spanSlot))
 			defer func() {
 				if err := recover(); err != nil {
 					if err == http.ErrAbortHandler {
 						panic(err)
 					}
 					err, stack, cut := unwrapPanic(err)
-					logRecoveredHTTPPanic(r, getLogger, err, stack)
+					logRecoveredHTTPPanic(spanSlot.ctx(r.Context()), r, getLogger, err, stack)
 					if cut || rw.started() {
 						panic(http.ErrAbortHandler)
 					}
@@ -41,6 +45,35 @@ func RecoveryFn(getLogger func() *slog.Logger) Middleware {
 			}()
 			next.ServeHTTP(rw, r)
 		})
+	}
+}
+
+type recoverySpanSlotKey struct{}
+
+type recoverySpanSlot struct {
+	mu  sync.Mutex
+	val context.Context
+}
+
+func (s *recoverySpanSlot) set(ctx context.Context) {
+	s.mu.Lock()
+	s.val = ctx
+	s.mu.Unlock()
+}
+
+func (s *recoverySpanSlot) ctx(fallback context.Context) context.Context {
+	s.mu.Lock()
+	c := s.val
+	s.mu.Unlock()
+	if c != nil {
+		return c
+	}
+	return fallback
+}
+
+func noteRecoverySpanContext(ctx context.Context) {
+	if s, ok := ctx.Value(recoverySpanSlotKey{}).(*recoverySpanSlot); ok && s != nil {
+		s.set(ctx)
 	}
 }
 
@@ -53,11 +86,11 @@ func resolveRecoveryLogger(getLogger func() *slog.Logger) *slog.Logger {
 	return slog.Default()
 }
 
-func logRecoveredHTTPPanic(r *http.Request, getLogger func() *slog.Logger, err any, stack []byte) {
+func logRecoveredHTTPPanic(ctx context.Context, r *http.Request, getLogger func() *slog.Logger, err any, stack []byte) {
 	if stack == nil {
 		stack = debug.Stack()
 	}
-	resolveRecoveryLogger(getLogger).ErrorContext(r.Context(), "panic recovered",
+	resolveRecoveryLogger(getLogger).ErrorContext(ctx, "panic recovered",
 		"error", textsafe.Truncate(textsafe.ScrubControlBytes(fmt.Sprint(err)), maxRecoveryPanicLen),
 		"panic_type", fmt.Sprintf("%T", err),
 		"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),

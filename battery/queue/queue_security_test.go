@@ -94,16 +94,15 @@ func TestMemoryWorkerSurvivesHandlerPanic(t *testing.T) {
 }
 
 // TestHandlerPanicErrorExcludesPayload asserts invokeRecovering logs the
-// scrubbed panic diagnostic and type to the operator log while keeping the
-// panic payload out of the returned error (which is persisted on job rows).
+// scrubbed panic diagnostic and type to the configured queue logger while
+// keeping the panic payload out of the returned error (which is persisted on
+// job rows).
 func TestHandlerPanicErrorExcludesPayload(t *testing.T) {
 	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	custom := slog.New(slog.NewTextHandler(&logs, nil))
 
 	const secret = "postgres://admin:hunter2@10.0.0.1/app"
-	err := invokeRecovering(context.Background(), func(context.Context, Job) error {
+	err := invokeRecovering(context.Background(), custom, func(context.Context, Job) error {
 		panic(secret)
 	}, Job{ID: "job-1", Type: "sync"})
 	if err == nil {
@@ -116,7 +115,7 @@ func TestHandlerPanicErrorExcludesPayload(t *testing.T) {
 		t.Errorf("queue panic error %q missing Go type '(string)'", err.Error())
 	}
 	if !strings.Contains(logs.String(), "hunter2") || !strings.Contains(logs.String(), "panic_type=string") {
-		t.Errorf("operator log missing scrubbed panic value or type:\n%s", logs.String())
+		t.Errorf("configured queue logger missing scrubbed panic value or type:\n%s", logs.String())
 	}
 }
 
