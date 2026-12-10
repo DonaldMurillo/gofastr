@@ -2472,8 +2472,10 @@ forever:
 | In-memory caches (AGENTS.md, skill bodies, model catalogs, MCP schemas, activated-skill tier-2 bodies) | LRU bounded at **32 MB total** across the harness; evict on overflow; per-cache size + eviction counters readable at `harness/v1://runtime`. Each cache declares its weight via a single shared budget so no individual cache can dominate. |
 | Provider HTTP connection pools | `IdleConnTimeout` set to 90 s explicitly; no unbounded `keep-alive`. |
 
-A long-running in-process daemon may run for weeks without
-unbounded growth.
+A long-running in-process daemon is designed to run for weeks without
+unbounded growth once the idle-cleanup policy above is implemented
+*(design goal; not yet implemented — sessions currently remain in
+memory until `Shutdown`)*.
 
 ### Credential-helper supervision
 
