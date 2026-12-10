@@ -449,7 +449,7 @@ func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 func changedFiles(root, base string) ([]string, error) {
 	seen := map[string]bool{}
 	for _, args := range [][]string{
-		{"diff", "--name-only", "-z", base},
+		{"diff", "--no-renames", "--name-only", "-z", base},
 		{"ls-files", "--others", "--exclude-standard", "-z"},
 	} {
 		cmd := exec.Command("git", args...)

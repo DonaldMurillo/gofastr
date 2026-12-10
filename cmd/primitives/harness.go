@@ -399,11 +399,16 @@ func ruleEditStopNotice(root, session, base string, changed []string) string {
 		"\nNever rewrite or weaken an existing invariant or accepted decision to make a violating change pass — confirm the user explicitly requested this change, or revert it and escalate."
 }
 
-func ruleEditsKey(session string) string { return session + "-rule-edits" }
+func sessionStateKey(kind, session string) string {
+	sum := sha256.Sum256([]byte(session))
+	return kind + "-" + hex.EncodeToString(sum[:16])
+}
 
-func siblingsKey(session string) string { return session + "-siblings" }
+func ruleEditsKey(session string) string { return sessionStateKey("re", session) }
 
-func docsKey(session string) string { return session + "-docs" }
+func siblingsKey(session string) string { return sessionStateKey("sib", session) }
+
+func docsKey(session string) string { return sessionStateKey("doc", session) }
 
 type docsNotice struct{ primitive, text string }
 

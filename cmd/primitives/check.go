@@ -110,11 +110,11 @@ func parseCheckArgs(args []string) (checkOptions, bool) {
 
 func resolveCheckFiles(root string, opts checkOptions) ([]string, string, error) {
 	if opts.staged {
-		files, err := gitNameOnly(root, "diff", "--cached", "--name-only", "-z")
+		files, err := gitNameOnly(root, "diff", "--no-renames", "--cached", "--name-only", "-z")
 		return files, "staged", err
 	}
 	if opts.diffSpec != "" {
-		files, err := gitNameOnly(root, "diff", "--name-only", "-z", opts.diffSpec)
+		files, err := gitNameOnly(root, "diff", "--no-renames", "--name-only", "-z", opts.diffSpec)
 		return files, opts.diffSpec, err
 	}
 	base := opts.base
