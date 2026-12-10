@@ -143,7 +143,15 @@ func TestPrepareBareCellFromRepositoryGuides(t *testing.T) {
 
 func TestIsolateDropsHarnessAndProjectSettings(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{".claude/settings.json", ".claude/skills/x/SKILL.md", "evals/primitives/README.md", "evals/other/README.md"} {
+	for _, name := range []string{
+		".claude/settings.json",
+		".codex/hooks.json",
+		".agents/hooks.json",
+		".omp/extensions/primitives.ts",
+		".claude/skills/x/SKILL.md",
+		"evals/primitives/README.md",
+		"evals/other/README.md",
+	} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -160,7 +168,13 @@ func TestIsolateDropsHarnessAndProjectSettings(t *testing.T) {
 	if err := isolate(root); err != nil {
 		t.Fatal(err)
 	}
-	for _, gone := range []string{".claude/settings.json", "evals/primitives"} {
+	for _, gone := range []string{
+		".claude/settings.json",
+		".codex/hooks.json",
+		".agents/hooks.json",
+		".omp/extensions/primitives.ts",
+		"evals/primitives",
+	} {
 		if _, err := root.Stat(gone); err == nil {
 			t.Errorf("%s survived: a cell would inherit it", gone)
 		}

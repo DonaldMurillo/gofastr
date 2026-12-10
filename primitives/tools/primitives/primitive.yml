@@ -14,6 +14,7 @@ invariants:
     rule: check exits 1 on registry lint or stale generated files and prints twins, docs/on_change notices, judged invariants, and governing north stars; hook and stop speak both Claude/Codex snake_case and Antigravity camelCase protojson wire formats.
     enforced_by:
       - test: cmd/primitives.TestCheckCommand
+      - test: cmd/primitives.TestCheckRangeAndStaleGeneratedFile
       - test: cmd/primitives.TestAntigravityHookAndStopWireFormat
       - test: cmd/primitives.TestCodexHookAndStopWireFormat
       - test: internal/reviewgate.TestPromptIncludesPrimitivesCheckPacket

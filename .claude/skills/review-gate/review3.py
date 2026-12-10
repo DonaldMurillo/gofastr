@@ -23,6 +23,7 @@ import contextlib
 import glob
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -202,15 +203,15 @@ def primitives_context(top, rng, mode):
     elif mode == "uncommitted":
         args.extend(["--base", "HEAD"])
     else:
-        base = rng.split("...", 1)[0].split("..", 1)[0]
-        if base:
-            args.extend(["--base", base])
+        args.extend(["--range", rng])
     try:
         out = subprocess.run(args, cwd=top, capture_output=True, text=True,
                              encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     body = (out.stdout or "").strip()
+    if not body and out.returncode != 0:
+        body = (out.stderr or "").strip()
     if not body:
         return ""
     if len(body) > PRIMITIVES_CAP:
@@ -253,8 +254,8 @@ def build_prompt(rng, mode, diff_file=None):
     prim = primitives_context(top, rng, mode)
     with open(os.path.join(HERE, "prompt.md"), encoding="utf-8") as f:
         text = f.read()
-    for key, val in (("{repo}", repo), ("{range}", rng), ("{log}", log), ("{diff}", diff), ("{primitives}", prim)):
-        text = text.replace(key, val)
+    values = {"{repo}": repo, "{range}": rng, "{log}": log, "{diff}": diff, "{primitives}": prim}
+    text = re.sub(r"\{(?:repo|range|log|diff|primitives)\}", lambda m: values[m.group(0)], text)
     return text, rng
 
 

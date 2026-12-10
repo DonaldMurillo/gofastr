@@ -7,7 +7,7 @@
 //	primitives show <id>        one north star or primitive's details and its children
 //	primitives lint             check every reference in the registry against the tree
 //	primitives gen [--check]    write the generated files, or fail when they are stale
-//	primitives check [--staged | --base <ref>] [--json]
+//	primitives check [--staged | --base <ref> | --range <a...b>] [--json]
 //	                            harness-agnostic check: lint, gen --check, and the review
 //	                            packet (twins, docs, on_change, judged rules, north stars)
 //	primitives hook             PostToolUse (Claude Code, Codex, omp) or PreInvocation
@@ -107,7 +107,7 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 	case "gen":
 		return gen(c, args, stdout, stderr)
 	case "check":
-		return checkCmd(c, findings, args, stdout, stderr)
+		return checkCmd(c, args, stdout, stderr)
 	case "hook":
 		return hook(c, stdin, stdout)
 	case "stop":

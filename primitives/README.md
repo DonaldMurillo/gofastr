@@ -173,7 +173,11 @@ site needs no change.
 
 ## What the harness enforces
 
-`.claude/settings.json` holds what must happen whatever an agent decides.
+`.githooks/pre-commit` enforces the registry on every commit across all harnesses,
+while `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, and
+`.omp/extensions/primitives.ts` wire the same in-session `primitives hook` and
+`primitives stop` checks for each supported harness (with Claude Code deny rules
+in `.claude/settings.json`).
 
 - **`primitives hook`** runs after every tool call that can change a
   file. It looks at what the working tree changed and, once per session,

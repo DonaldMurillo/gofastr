@@ -242,6 +242,55 @@ func TestCodexHookAndStopWireFormat(t *testing.T) {
 	}
 }
 
+func TestCheckRangeAndStaleGeneratedFile(t *testing.T) {
+	root := initCheckFixture(t)
+
+	// Commit a change to a/a.go, then leave an unrelated dirty edit in b/b.go;
+	// --range HEAD~1...HEAD must inspect only the committed change.
+	if err := os.WriteFile(filepath.Join(root, "a/a.go"), []byte("package a\n\nfunc A() int { return 3 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"add", "a/a.go"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "change a"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "b/b.go"), []byte("package b\n\nfunc B() int { return 99 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run(root, []string{"check", "--range", "HEAD~1...HEAD", "--json"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("check --range exited %d: %s", code, stderr.String())
+	}
+	var report checkReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("json decode: %v", err)
+	}
+	if len(report.Changed) != 1 || report.Changed[0] != "a/a.go" {
+		t.Fatalf("expected only committed a/a.go in --range, got %v", report.Changed)
+	}
+
+	// Adding an import ban without running `primitives gen` fails check with exit 1.
+	manifestPath := filepath.Join(root, "primitives/a/primitive.yml")
+	withBan := mustRead(t, manifestPath) + "imports:\n  - deny: b\n    from: [a]\n    why: Keep a decoupled.\n    instead: Pass an interface.\n"
+	if err := os.WriteFile(manifestPath, []byte(withBan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run(root, []string{"check", "--base", "HEAD"}, strings.NewReader(""), &stdout, &stderr); code != 1 {
+		t.Fatalf("stale generated file exited %d, want 1\nstdout=%s\nstderr=%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "primitives gen") {
+		t.Fatalf("expected stale generated file problem, got:\n%s", stdout.String())
+	}
+}
+
 func mustRead(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)

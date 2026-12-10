@@ -46,19 +46,19 @@ type checkReport struct {
 	Judged     []primitives.Check `json:"judged,omitempty"`
 }
 
-func checkCmd(c *primitives.Registry, loadFindings []primitives.Finding, args []string, stdout, stderr io.Writer) int {
-	staged, base, asJSON, ok := parseCheckArgs(args)
+func checkCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
+	opts, ok := parseCheckArgs(args)
 	if !ok {
-		fmt.Fprintln(stderr, "usage: primitives check [--staged | --base <ref>] [--json]")
+		fmt.Fprintln(stderr, "usage: primitives check [--staged | --base <ref> | --range <a...b>] [--json]")
 		return 2
 	}
-	changed, scope, err := resolveCheckFiles(c.Root, staged, base)
+	changed, scope, err := resolveCheckFiles(c.Root, opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "primitives: %v\n", err)
 		return 2
 	}
-	report := buildCheckReport(c, loadFindings, scope, changed)
-	if err := writeCheckReport(stdout, report, asJSON); err != nil {
+	report := buildCheckReport(c, scope, changed)
+	if err := writeCheckReport(stdout, report, opts.asJSON); err != nil {
 		fmt.Fprintf(stderr, "primitives: %v\n", err)
 		return 2
 	}
@@ -68,31 +68,51 @@ func checkCmd(c *primitives.Registry, loadFindings []primitives.Finding, args []
 	return 0
 }
 
-func parseCheckArgs(args []string) (staged bool, base string, asJSON, ok bool) {
+type checkOptions struct {
+	staged   bool
+	base     string
+	diffSpec string
+	asJSON   bool
+}
+
+func parseCheckArgs(args []string) (checkOptions, bool) {
+	var opts checkOptions
+	modes := 0
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--staged":
-			staged = true
+			opts.staged = true
+			modes++
 		case args[i] == "--json":
-			asJSON = true
+			opts.asJSON = true
 		case args[i] == "--base" && i+1 < len(args):
 			i++
-			base = args[i]
+			opts.base = args[i]
+			modes++
+		case args[i] == "--range" && i+1 < len(args):
+			i++
+			opts.diffSpec = args[i]
+			modes++
 		default:
-			return false, "", false, false
+			return checkOptions{}, false
 		}
 	}
-	if staged && base != "" {
-		return false, "", false, false
+	if modes > 1 {
+		return checkOptions{}, false
 	}
-	return staged, base, asJSON, true
+	return opts, true
 }
 
-func resolveCheckFiles(root string, staged bool, base string) ([]string, string, error) {
-	if staged {
-		files, err := stagedFiles(root)
+func resolveCheckFiles(root string, opts checkOptions) ([]string, string, error) {
+	if opts.staged {
+		files, err := gitNameOnly(root, "diff", "--cached", "--name-only", "-z")
 		return files, "staged", err
 	}
+	if opts.diffSpec != "" {
+		files, err := gitNameOnly(root, "diff", "--name-only", "-z", opts.diffSpec)
+		return files, opts.diffSpec, err
+	}
+	base := opts.base
 	if base == "" {
 		base = defaultBaseRef(root)
 	}
@@ -111,12 +131,12 @@ func defaultBaseRef(root string) string {
 	return "HEAD"
 }
 
-func stagedFiles(root string) ([]string, error) {
-	cmd := exec.Command("git", "diff", "--cached", "--name-only", "-z")
+func gitNameOnly(root string, args ...string) ([]string, error) {
+	cmd := exec.Command("git", args...)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git diff --cached --name-only -z: %w", err)
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	seen := map[string]bool{}
 	for name := range strings.SplitSeq(string(out), "\x00") {
@@ -127,11 +147,11 @@ func stagedFiles(root string) ([]string, error) {
 	return slices.Sorted(maps.Keys(seen)), nil
 }
 
-func buildCheckReport(c *primitives.Registry, loadFindings []primitives.Finding, scope string, changed []string) checkReport {
+func buildCheckReport(c *primitives.Registry, scope string, changed []string) checkReport {
 	report := checkReport{
 		Scope:      scope,
 		Changed:    changed,
-		Problems:   lintAndStaleProblems(c, loadFindings),
+		Problems:   lintAndStaleProblems(c, nil),
 		NorthStars: collectCheckNorthStars(c, changed),
 		Twins:      collectCheckTwins(c, changed),
 		Judged:     c.Checks(changed),
