@@ -13,10 +13,11 @@ invariants:
       - test: framework.TestModuleToolRegistry_Collides
       - test: framework.TestRegisterTools_shadowedByNonModuleTool
   - id: tool-gate-follows-enabled
-    rule: A module tool is omitted and refused unless its module is registered and enabled.
+    rule: A module tool is omitted and refused unless its module is registered and enabled, and UnregisterTools removes the module's tools from the MCP server before clearing their ownership record.
     enforced_by:
       - test: framework.TestModuleToolRegistry_DisabledGate
       - test: framework.TestGateForModule_nilSupervisorErrors
+      - test: framework.TestUnregisterTools_removesFromServerAndOwner
   - id: tool-digest-is-canonical
     rule: ModuleToolDigest hashes the JSON of id, name, description and input_schema in that order, then annotations only when the tool sets them, so any change to one of them changes the digest and a tool that sends no annotations key hashes as it did before the key was read.
     enforced_by:
@@ -70,12 +71,19 @@ invariants:
 decisions:
   - id: unregister-tools-is-a-no-op
     date: 2026-11-16
-    status: accepted
-    decision: UnregisterTools leaves the tool installed and its owner recorded, and the call gate hides it.
+    status: superseded
+    superseded_by: unregister-tools-removes-before-clearing-owner
+    decision: UnregisterTools previously left tools installed and owners recorded before core/mcp gained UnregisterTool; superseded by unregister-tools-removes-before-clearing-owner.
     rejected:
-      - option: Clear the tool's owner on unregister.
+      - option: Clear the tool's owner on unregister while leaving the tool installed on mcp.Server.
         why: A tool with no owner falls through to the in-process gate, which passes it.
-    revisit_if: core/mcp gains a tool-removal API.
+  - id: unregister-tools-removes-before-clearing-owner
+    date: 2026-12-09
+    status: accepted
+    decision: UnregisterTools removes each of the module's tools from core/mcp.Server via UnregisterTool first, and clears r.owner and r.byModule only afterward.
+    rejected:
+      - option: Clear r.owner before calling mcp.Server.UnregisterTool, or leave UnregisterTools as a no-op.
+        why: Clearing r.owner first opens a race window where a still-registered tool bypasses the module gate, while a no-op leaks tools forever after module teardown.
     upholds: [tool-gate-follows-enabled]
   - id: two-layer-gate
     date: 2026-11-16

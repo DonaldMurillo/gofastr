@@ -88,6 +88,7 @@ type ModuleToolRegistry struct {
 	server *mcp.Server
 	sup    *ProcessModuleSupervisor
 
+	opMu     sync.Mutex
 	mu       sync.Mutex
 	byModule map[string]map[string]struct{}
 	owner    map[string]string
@@ -130,6 +131,11 @@ func (r *ModuleToolRegistry) GateForModule(moduleName string) error {
 	return nil
 }
 
+type pendingModuleTool struct {
+	namespaced string
+	tool       moduleproto.Tool
+}
+
 // RegisterTools installs each tool under `module.<name>.<tool>`. A tool
 // already installed for this module is left in place; a name owned by
 // another module or by a non-module tool is an error.
@@ -137,64 +143,103 @@ func (r *ModuleToolRegistry) RegisterTools(moduleName string, tools []moduleprot
 	if moduleName == "" {
 		return errors.New("processmodule: RegisterTools: empty module name")
 	}
-	r.mu.Lock()
-	if r.byModule[moduleName] == nil {
-		r.byModule[moduleName] = make(map[string]struct{}, len(tools))
-	}
-	tracked := r.byModule[moduleName]
-	type pending struct {
-		namespaced string
-		tool       moduleproto.Tool
-	}
-	var toInstall []pending
-	for _, t := range tools {
-		ns := moduleToolNamespace(moduleName, t.ID)
-		if _, already := tracked[ns]; already {
-			continue
-		}
-		if owner, taken := r.owner[ns]; taken && owner != moduleName {
-			r.mu.Unlock()
-			return fmt.Errorf("processmodule: tool %q collides with module %q", ns, owner)
-		}
-		toInstall = append(toInstall, pending{namespaced: ns, tool: t})
-	}
-	r.mu.Unlock()
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
 
+	toInstall, err := r.planToolInstall(moduleName, tools)
+	if err != nil {
+		return err
+	}
 	for _, p := range toInstall {
 		if err := validModuleToolAnnotations(p.tool.Annotations); err != nil {
 			return fmt.Errorf("processmodule: tool %q: %w", p.namespaced, err)
 		}
 	}
 	for _, p := range toInstall {
-		schema := decodeModuleToolSchema(p.tool.InputSchema)
-		h := r.newToolHandler(moduleName, p.tool.ID)
-		var opts []mcp.ToolOption
-		if a := p.tool.Annotations; a != nil {
-			opts = append(opts, mcp.WithAnnotations(mcp.Annotations{
-				Title:           a.Title,
-				ReadOnlyHint:    a.ReadOnlyHint,
-				DestructiveHint: a.DestructiveHint,
-				IdempotentHint:  a.IdempotentHint,
-				OpenWorldHint:   a.OpenWorldHint,
-			}))
+		if err := r.installTool(moduleName, p); err != nil {
+			return err
 		}
-		if r.server != nil {
-			if err := r.server.RegisterTool(p.namespaced, p.tool.Description, schema, h, opts...); err != nil {
-				return fmt.Errorf("processmodule: register tool %q: %w", p.namespaced, err)
-			}
-		}
-		r.mu.Lock()
-		r.byModule[moduleName][p.namespaced] = struct{}{}
-		r.owner[p.namespaced] = moduleName
-		r.mu.Unlock()
 	}
 	return nil
 }
 
-// UnregisterTools does nothing: core/mcp cannot remove a tool, and the call
-// gate hides a disabled module's tools.
+func (r *ModuleToolRegistry) planToolInstall(moduleName string, tools []moduleproto.Tool) ([]pendingModuleTool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.byModule[moduleName] == nil {
+		r.byModule[moduleName] = make(map[string]struct{}, len(tools))
+	}
+	tracked := r.byModule[moduleName]
+	var toInstall []pendingModuleTool
+	for _, t := range tools {
+		ns := moduleToolNamespace(moduleName, t.ID)
+		if _, already := tracked[ns]; already {
+			continue
+		}
+		if owner, taken := r.owner[ns]; taken && owner != moduleName {
+			return nil, fmt.Errorf("processmodule: tool %q collides with module %q", ns, owner)
+		}
+		toInstall = append(toInstall, pendingModuleTool{namespaced: ns, tool: t})
+	}
+	return toInstall, nil
+}
+
+func (r *ModuleToolRegistry) installTool(moduleName string, p pendingModuleTool) error {
+	schema := decodeModuleToolSchema(p.tool.InputSchema)
+	h := r.newToolHandler(moduleName, p.tool.ID)
+	var opts []mcp.ToolOption
+	if a := p.tool.Annotations; a != nil {
+		opts = append(opts, mcp.WithAnnotations(mcp.Annotations{
+			Title:           a.Title,
+			ReadOnlyHint:    a.ReadOnlyHint,
+			DestructiveHint: a.DestructiveHint,
+			IdempotentHint:  a.IdempotentHint,
+			OpenWorldHint:   a.OpenWorldHint,
+		}))
+	}
+	if r.server != nil {
+		if err := r.server.RegisterTool(p.namespaced, p.tool.Description, schema, h, opts...); err != nil {
+			return fmt.Errorf("processmodule: register tool %q: %w", p.namespaced, err)
+		}
+	}
+	r.mu.Lock()
+	r.byModule[moduleName][p.namespaced] = struct{}{}
+	r.owner[p.namespaced] = moduleName
+	r.mu.Unlock()
+	return nil
+}
+
+// UnregisterTools removes every tool registered for moduleName from the host
+// MCP server before clearing its ownership record so no concurrent call can
+// see an installed tool without a module owner.
 func (r *ModuleToolRegistry) UnregisterTools(moduleName string) error {
-	_ = moduleName
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	r.mu.Lock()
+	names := make([]string, 0, len(r.byModule[moduleName]))
+	for ns := range r.byModule[moduleName] {
+		names = append(names, ns)
+	}
+	r.mu.Unlock()
+
+	if r.server != nil {
+		for _, ns := range names {
+			r.server.UnregisterTool(ns)
+		}
+	}
+
+	r.mu.Lock()
+	tracked := r.byModule[moduleName]
+	for _, ns := range names {
+		if r.owner[ns] == moduleName {
+			delete(r.owner, ns)
+		}
+		delete(tracked, ns)
+	}
+	if len(tracked) == 0 {
+		delete(r.byModule, moduleName)
+	}
+	r.mu.Unlock()
 	return nil
 }
 
@@ -252,6 +297,9 @@ func (s *ProcessModuleSupervisor) dispatchToolCall(ctx context.Context, moduleNa
 	snap := sl.snapshot()
 	if !servingState(snap.state, snap.leaseFailing) {
 		return nil, ErrModuleToolNotReady
+	}
+	if !snap.enabled {
+		return nil, errors.New("processmodule: module disabled")
 	}
 	peer := snap.peer
 	if peer == nil {

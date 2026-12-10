@@ -79,7 +79,7 @@ var frameworkRoutes = []struct {
 	{"/robots.txt", routeExact, "uihost.WithRobots", nil, nil},
 	{"/sitemap.xml", routeExact, "uihost.WithSitemap", nil, nil},
 	{"/sitemap", routeUnder, "uihost.WithSitemap's sitemap parts", nil, []string{"/sitemap/{part}"}},
-	{"/favicon.ico", routeExact, "uihost.WithAppIcon", nil, nil},
+	{"/favicon.ico", routeExact, "uihost.WithAppIcons", nil, nil},
 	{"/mcp", routeAtOrUnder, "the MCP endpoint, framework.WithMCP", nil, []string{"/mcp", "/mcp/server-card"}},
 	{"/.well-known", routeAtOrUnder, "the well-known discovery documents", nil, []string{
 		"/.well-known/mcp/catalog.json", "/.well-known/mcp/server-card.json", "/.well-known/mcp.json", "/.well-known/agent-skills/index.json",

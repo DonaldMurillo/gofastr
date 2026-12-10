@@ -59,6 +59,15 @@ index 4181027..2499058 100644
  
  	"example.com/upgrade-fixture/entities"
  )
+@@ -87,7 +87,7 @@ func main() {
+ 		}
+ 		return nil
+ 	})
+-	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS+appBaseCSS()), uihost.WithDescription("UpgradeFixture — manage users, tasks, and tags."), uihost.WithAppIcon(appIconPNG()), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
++	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS+appBaseCSS()), uihost.WithDescription("UpgradeFixture — manage users, tasks, and tags."), uihost.WithAppIcons(fwimage.AppIcons(appIconPNG())), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
+ 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
+ 	if err != nil {
+ 		log.Fatal(err)
 diff --git a/resource.go b/resource.go
 --- a/resource.go
 +++ b/resource.go

@@ -14,6 +14,11 @@ code:
   - framework/uihost/themevariant.go
 docs:
   - framework/docs/content/theming.md
+imports:
+  - deny: framework/image
+    from: [framework/uihost]
+    why: framework/image links every image decoder and the WebP encoder, and framework/uihost is in every web app's dependency graph.
+    instead: Derive sized PNG icons in framework/image (image.AppIcons or image.DeriveAppIcons) and pass the map to uihost.WithAppIcons.
 invariants:
   - id: static-fs-files-can-be-non-seekable
     rule: A regular file from StaticFS without a seekable handle streams a full response without advertising ranges. Seekable files keep range handling. StaticFS and StaticDir answer If-Match, If-Unmodified-Since, If-None-Match and If-Modified-Since in net/http's order with the same status through core/static's shared rule, reading every field line of If-Match and If-None-Match, 412 for a failed If-Match or If-Unmodified-Since, matching an ETag a wrapper already set on the response strongly for If-Match and weakly for If-None-Match.
@@ -149,19 +154,23 @@ invariants:
     rule: A static-FS path naming a directory is not served and falls through to the screens.
     enforced_by:
       - test: framework/uihost.TestStaticFSDirectoryFallsThroughToScreen
-  - id: app-icon-derivation
-    rule: WithAppIcon orients the source by its EXIF tag and centre-crops it before resizing, serves the 32 px icon as /favicon.ico and in AppIconAssets, and fills the PWA icons only when none are declared.
+  - id: app-icon-serving
+    rule: WithAppIcons serves the configured 32, 180, 192 and 512 px PNG icons, serves the 32 px icon as /favicon.ico and in AppIconAssets, and fills the PWA icons only when none are declared; derivation from a single source image (EXIF orientation and centre square crop) lives opt-in in framework/image.
     enforced_by:
-      - test: framework/uihost.TestAppIconFollowsOrientation
-      - test: framework/uihost.TestSweepAssetsAppIconCropsNotStretches
-      - test: framework/uihost.TestWithAppIconServesFaviconICO
+      - test: framework/image.TestAppIconsFollowsOrientation
+      - test: framework/image.TestAppIconsCropsNotStretches
+      - test: framework/image.TestAppIconsSquaresNonSquareSource
+      - test: framework/uihost.TestWithAppIconsEmitsHeadLinks
+      - test: framework/uihost.TestWithAppIconsServesPNGs
+      - test: framework/uihost.TestWithAppIconsServesFaviconICO
       - test: framework/uihost.TestSweepAssetsAppIconAssetsCarryFavicon
-      - test: framework/uihost.TestWithAppIconFeedsPWAManifest
-      - test: framework/uihost.TestWithAppIconDoesNotOverrideExplicitPWAIcons
+      - test: framework/uihost.TestWithAppIconsFeedsPWAManifest
+      - test: framework/uihost.TestWithAppIconsDoesNotOverrideExplicitPWAIcons
   - id: app-icon-never-fails-boot
-    rule: An undecodable WithAppIcon source logs a warning and leaves the host without icons; it never fails startup.
+    rule: An empty, nil, or incomplete WithAppIcons map (including nil returned by image.AppIcons on an undecodable source) logs a warning and leaves the host without icons; it never fails startup.
     enforced_by:
-      - test: framework/uihost.TestWithAppIconInvalidSourceIsSkipped
+      - test: framework/uihost.TestWithAppIconsEmptyOrIncompleteIsSkipped
+      - test: framework/image.TestAppIconsInvalidSourceReturnsNil
   - id: manifest-served-by-hash
     rule: manifest.js serves the locale body whose hash ?v= names, searching only the app's locales, and building a body closes script registration.
     enforced_by:
@@ -227,8 +236,16 @@ decisions:
   - id: app-icon-warns
     date: 2026-11-16
     status: accepted
-    decision: A bad WithAppIcon source is a warning and an iconless host.
+    decision: A bad image.AppIcons source or incomplete WithAppIcons map is a warning and an iconless host.
     rejected:
       - option: Fail startup.
         why: Icons are decoration, and /favicon.ico still answers 204 without them.
     upholds: [app-icon-never-fails-boot]
+  - id: app-icon-derivation-lives-in-image
+    date: 2026-12-09
+    status: accepted
+    decision: uihost.WithAppIcons takes pre-rendered PNG bytes keyed by pixel size, while single-source EXIF orientation, square cropping, and resizing live opt-in in framework/image (AppIcons and DeriveAppIcons).
+    rejected:
+      - option: Keep WithAppIcon(source []byte) inside framework/uihost importing framework/image.
+        why: Every web app links framework/uihost, so importing framework/image pulled WebP/TIFF/BMP decoders and encoders into every binary regardless of whether the app derived icons at startup.
+    upholds: [app-icon-serving]

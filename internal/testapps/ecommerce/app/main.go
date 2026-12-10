@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=332388c74cf6e8a4
+//gofastr:generated generator=app kind=scaffold version=dev sum=0f4f3e7b35ca43a8
 
 package main
 
@@ -108,7 +108,7 @@ func buildApp() (*framework.App, string, error) {
 	}
 	fwApp.WithSeed(func(ctx context.Context) error { return seedDemoData(ctx, fwApp, db) })
 	// Add app styles in owned .style.css sheets with gofastr gen styles.
-	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcon(appIconPNG()), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
+	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcons(fwimage.AppIcons(appIconPNG())), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
 		return nil, "", err
@@ -153,8 +153,8 @@ func getEnv(key, fallback string) string {
 }
 
 // appIconPNG generates the app's icon source at startup: a diagonal
-// gradient in the app spec's primary color. uihost.WithAppIcon derives
-// /favicon.ico, the sized PNGs, and the head links from this one image.
+// gradient in the app spec's primary color. fwimage.AppIcons derives
+// the sized PNGs passed to uihost.WithAppIcons for /favicon.ico and head links.
 // Have a real logo? Embed it and return those bytes instead:
 //
 //	//go:embed logo.png
@@ -162,7 +162,7 @@ func getEnv(key, fallback string) string {
 func appIconPNG() []byte {
 	img, err := fwimage.NewGradient(512, 512, "#2563EB", "#143681")
 	if err != nil {
-		return nil // WithAppIcon warns and skips on undecodable input
+		return nil // fwimage.AppIcons warns and skips on undecodable input
 	}
 	b, err := img.PNG().Bytes()
 	if err != nil {

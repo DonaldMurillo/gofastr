@@ -1,0 +1,10 @@
+version: v0.101.0
+title: Decoupled uihost app icons from framework/image and architecture north-star cleanups
+notes:
+  - change: "BREAKING - uihost.WithAppIcon is replaced by uihost.WithAppIcons (taking pre-rendered PNG bytes keyed by pixel size) and opt-in framework/image.AppIcons / DeriveAppIcons"
+    breaking: true
+    hits: edit
+    guidance: "Replace uihost.WithAppIcon(src) with uihost.WithAppIcons(image.AppIcons(src)) (importing github.com/DonaldMurillo/gofastr/framework/image when you derive icons at startup), or pass a pre-rendered map[int][]byte for sizes 32, 180, 192 and 512 without importing framework/image."
+    find:
+      uses:
+        - gofastr/framework/uihost.WithAppIcon

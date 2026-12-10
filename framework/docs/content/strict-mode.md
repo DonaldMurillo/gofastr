@@ -8,7 +8,7 @@ Generated apps enable strict mode by default. Opt in on any app:
 host := uihost.New(ui,
 	uihost.WithStrict(),
 	uihost.WithDescription("A tiny notes app."),
-	uihost.WithAppIcon(iconPNG),
+	uihost.WithAppIcons(image.AppIcons(iconPNG)),
 	uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://notes.example"}),
 	uihost.WithRobots(uihost.RobotsConfig{}),
 )
@@ -21,7 +21,7 @@ host := uihost.New(ui,
 | `ScreenTitles` | Every page screen | `WithTitle` or `ScreenTitler` |
 | `ScreenDescriptions` | Every page screen | `ScreenDescriber` or `ScreenSEO` (returning zero-value `SEO` explicitly opts a page out) |
 | `SiteDescription` | Host | `WithDescription` or description meta in `WithHeadHTML` |
-| `SiteIcon` | Host | `WithAppIcon` or `WithFavicon` |
+| `SiteIcon` | Host | `WithAppIcons` or `WithFavicon` |
 | `Sitemap` | Host | `WithSitemap` with valid bare `http(s)` origin `BaseURL` (`uihost.InvalidSitemapBaseURL`) |
 | `Robots` | Host | `WithRobots` |
 | `InternalLinks` | Layout chrome (at boot) | Every internal `href` in header/sidebar/footer resolves to a registered screen, static asset, or router path once `App.Start` finishes building routes |

@@ -6,7 +6,7 @@
 
 ```go
 fwApp.Mount(uihost.New(site,
-	uihost.WithAppIcon(logoPNG), // automatically derives 192px + 512px PWA icons when Icons is empty
+	uihost.WithAppIcons(image.AppIcons(logoPNG)), // automatically populates 192px + 512px PWA icons when Icons is empty
 	uihost.WithPWA(uihost.PWAConfig{
 		ShortName:  "Meridian",
 		ThemeColor: "#4f46e5",
@@ -28,7 +28,7 @@ Key `PWAConfig` fields: `Name`, `ShortName`, `Description`, `StartURL`, `Scope`,
 
 ## Common mistakes
 
-- **Declaring `Icons` paths that 404:** `cache.addAll` rejects and the service worker fails to install. Use `uihost.WithAppIcon` or verify icon files exist in your static dir.
+- **Declaring `Icons` paths that 404:** `cache.addAll` rejects and the service worker fails to install. Use `uihost.WithAppIcons` (for example with `image.AppIcons`) or verify icon files exist in your static dir.
 - **Adding `/api/...` to `Precache`:** stripped automatically by the deny list; add custom API prefixes to `DenyPaths` too.
 - **Putting per-user content into a custom `OfflineScreen`:** precached at install time; keep it generic and layout-free.
 - **Calling `skipWaiting()` unconditionally:** yanks open tabs onto a new asset graph mid-session; prompt the user via `gofastr:pwa-update` instead.

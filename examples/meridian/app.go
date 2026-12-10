@@ -139,20 +139,19 @@ func marketingFooter(ctx context.Context) render.HTML {
 	})
 }
 
-// appIconPNG generates Meridian's app-icon source at startup, a diagonal
-// indigo→teal gradient in the brand's primary/secondary hues.
-// uihost.WithAppIcon derives /favicon.ico, the sized PNGs, and the head
-// links from this one image, so no binary icon assets live in the repo.
-func appIconPNG() []byte {
+// appIcons generates Meridian's app-icon source at startup, a diagonal
+// indigo→teal gradient in the brand's primary/secondary hues, and derives the
+// sized PNGs for uihost.WithAppIcons so no binary icon assets live in the repo.
+func appIcons() map[int][]byte {
 	img, err := fwimage.NewGradient(512, 512, "#4338CA", "#0E7C86")
 	if err != nil {
-		return nil // WithAppIcon warns and skips on undecodable input
+		return nil // WithAppIcons skips on empty/nil map
 	}
 	b, err := img.PNG().Bytes()
 	if err != nil {
 		return nil
 	}
-	return b
+	return fwimage.AppIcons(b)
 }
 
 func appTheme() style.Theme {
