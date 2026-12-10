@@ -353,6 +353,14 @@ func TestDeployShapeWarnsInMemorySQLiteScaledToZero(t *testing.T) {
 	}
 }
 
+func TestDeployShapeAllowsInMemorySQLiteOnEphemeralDisk(t *testing.T) {
+	var logs bytes.Buffer
+	app := shapeApp(t, openTestDB(t, DialectSQLite), &logs, WithDeployShape(DeployShape{Replicas: 1, Disk: DiskEphemeral}))
+	if err := app.checkDeployShape(context.Background(), true); err != nil {
+		t.Fatalf("in-memory SQLite should not be refused on ephemeral disk (it never touches disk): %v", err)
+	}
+}
+
 // shapeStoreBattery refuses until its Init has run, as a battery whose
 // store a plugin replaces in Init does.
 type shapeStoreBattery struct{ ready *bool }

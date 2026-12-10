@@ -97,7 +97,8 @@ func joinFill(ctx context.Context, key string, fill func(context.Context) (fillR
 func runFlight(ctx context.Context, key string, f *flight, fill func(context.Context) (fillResult, error)) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			f.err = fmt.Errorf("cache: loader panicked: %s", textsafe.Recovered(rec))
+			textsafe.LogRecovered(ctx, nil, "cache: loader panicked", rec, nil)
+			f.err = fmt.Errorf("cache: loader panicked (%T)", rec)
 		}
 		flights.Lock()
 		if flights.m[key] == f {

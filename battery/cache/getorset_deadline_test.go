@@ -1,8 +1,11 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -80,8 +83,14 @@ func TestGetOrSetCallerLeavesAtDeadline(t *testing.T) {
 
 // A loader panic ran on the caller's goroutine and reached its recover;
 // the fill now runs on its own goroutine, where a panic would kill the
-// process. It comes back as each caller's error.
+// process. It comes back as each caller's error (type only, never the payload)
+// and logs the scrubbed diagnostic to the operator log.
 func TestGetOrSetLoaderPanicIsAnError(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
 	mc := NewMemoryCache(WithMaxEntries(16))
 	defer mc.Close()
 	var v string
@@ -90,5 +99,14 @@ func TestGetOrSetLoaderPanicIsAnError(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("a panicking loader returned no error")
+	}
+	if strings.Contains(err.Error(), "loader blew up") {
+		t.Errorf("SECURITY: returned error leaked panic payload: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "(string)") {
+		t.Errorf("returned error %q missing panic type '(string)'", err.Error())
+	}
+	if !strings.Contains(logs.String(), "loader blew up") || !strings.Contains(logs.String(), "panic_type=string") {
+		t.Errorf("operator log missing scrubbed panic value or type:\n%s", logs.String())
 	}
 }

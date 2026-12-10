@@ -1,10 +1,12 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,6 +90,33 @@ func TestMemoryWorkerSurvivesHandlerPanic(t *testing.T) {
 
 	if good.Load() < 1 {
 		t.Fatalf("memory worker died after handler panic — good job never processed")
+	}
+}
+
+// TestHandlerPanicErrorExcludesPayload asserts invokeRecovering logs the
+// scrubbed panic diagnostic and type to the operator log while keeping the
+// panic payload out of the returned error (which is persisted on job rows).
+func TestHandlerPanicErrorExcludesPayload(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	const secret = "postgres://admin:hunter2@10.0.0.1/app"
+	err := invokeRecovering(context.Background(), func(context.Context, Job) error {
+		panic(secret)
+	}, Job{ID: "job-1", Type: "sync"})
+	if err == nil {
+		t.Fatal("expected error from panicking handler")
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("SECURITY: queue panic error leaked payload: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "(string)") {
+		t.Errorf("queue panic error %q missing Go type '(string)'", err.Error())
+	}
+	if !strings.Contains(logs.String(), "hunter2") || !strings.Contains(logs.String(), "panic_type=string") {
+		t.Errorf("operator log missing scrubbed panic value or type:\n%s", logs.String())
 	}
 }
 

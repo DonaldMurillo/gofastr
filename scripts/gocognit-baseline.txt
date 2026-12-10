@@ -1017,7 +1017,6 @@
 29 cmd/gofastr/internal/themecmd/theme_init_symlink_security_test.go TestThemeInitRefusesALinkOutOfTheProject
 16 cmd/gofastr/internal/themecmd/theme_output_escape_security_test.go TestThemeCommandsPrintRepoPathsInert
 21 cmd/gofastr/internal/themecmd/theme_symlink_security_test.go TestThemeWritesStayInsideTheProject
-29 cmd/gofastr/internal/unmountcmd/battery_internal_imports_test.go TestUnmountableBatteriesImportNoInternal
 20 cmd/gofastr/internal/unmountcmd/unmount.go embeddedDir
 21 cmd/gofastr/internal/unmountcmd/unmount.go parseUnmountArgs
 28 cmd/gofastr/internal/unmountcmd/unmount.go planImportRewire
@@ -1508,17 +1507,14 @@
 17 core/middleware/logging_readfrom_test.go TestLoggingReadFromMiddlewareChainWire
 34 core/middleware/logging_security_test.go TestLogSinksScrubAndBound
 24 core/middleware/metrics.go MetricsHandler
-33 core/middleware/panic_observability_test.go TestTracingMarksPanickedSpan
 19 core/middleware/ratelimit.go RateLimit
 18 core/middleware/ratelimit_full_clock_test.go TestRateLimitFullBucketRestartsClock
 20 core/middleware/ratelimit_security_test.go TestStripPort_PreservesBareIPv6
-36 core/middleware/recovery.go RecoveryFn
 29 core/middleware/security.go SecurityHeaders
 16 core/middleware/statuswriter.go copyResponse
 65 core/middleware/timeout.go Timeout
 36 core/middleware/timeout_security_test.go TestTimeoutFlushTimerNeverInterleaves
 23 core/middleware/timeout_streaming_test.go TestTimeoutStreamDisconnectAfterDeadline
-28 core/middleware/tracing.go Tracing
 26 core/middleware/tracing_security_test.go TestTracing_InjectedHeadersNoCtrlBytes
 57 core/migrate/emptydown_test.go TestDownRefusesMigrationWithoutDown
 38 core/migrate/migrate.go parseMigration
@@ -1591,8 +1587,6 @@
 18 core/stream/websocket_utf8_security_test.go TestStateChannelRefusesInvalidUTF8
 26 core/stream/ws_hijackbuf_security_test.go TestWSRedHijackCoalescedFrame
 20 core/textsafe/controlbytes.go ScrubControlBytes
-27 core/textsafe/panic_test.go TestLogPanicRecoversAndScrubs
-20 core/tracing/job_test.go TestJobIsATraceOfItsOwn
 20 core/upload/dirkey_test.go TestDirectoryKeyIsNotAnObject
 18 core/upload/keyfold.go RefuseFoldedKey
 18 core/upload/keyfold.go foldedEntryName
@@ -1642,7 +1636,6 @@
 24 framework/app.go (*App).TryEntity
 50 framework/app.go (*App).finalizeRoutes
 29 framework/app.go (*App).printStartupBanner
-22 framework/app.go (*App).shutdown
 30 framework/app.go (*App).validateEntityRegistration
 27 framework/app.go DefaultMiddleware
 45 framework/app_security_test.go TestDevMCPRefusesExposedStartLive
@@ -2381,7 +2374,6 @@
 29 framework/headless/validation.go Timeline
 26 framework/health.go runReadinessChecks
 18 framework/health_test.go TestReadiness_FailingCheckReturns503
-18 framework/hook/hook_security_test.go TestExecuteHooksRecoversPanicShapes
 32 framework/host_lifecycle_test.go TestRunCancelledDatabaseWorkIsGraceful
 22 framework/host_lifecycle_test.go TestRunReportsBootAndTeardownFailures
 16 framework/host_lifecycle_test.go TestRunReportsIndependentBootErrorDuringStop
@@ -3388,7 +3380,6 @@
 23 internal/telemetry/issues.go stableErr
 18 internal/telemetry/issues_test.go TestTraceErrComesFromWhoeverSaysItBest
 23 internal/telemetry/otelspan/bench_test.go benchRequest
-35 internal/telemetry/otelspan/otelspan.go (*Processor).OnEnd
 16 internal/telemetry/otelspan/otelspan_test.go TestLogsAndCollectorAgreeOnQuietPaths
 16 internal/telemetry/otelspan/otelspan_test.go TestSpansBecomeOneTraceLine
 24 internal/telemetry/query.go (*Store).LogsWithin

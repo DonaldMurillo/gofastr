@@ -9,7 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/lifecycle"
 )
 
-func TestDefaultDrainTimeoutIsThirtySeconds(t *testing.T) {
+func TestDefaultDrainTimeoutIsFifteenSeconds(t *testing.T) {
 	lc := lifecycle.New()
 	var left time.Duration
 	lc.RegisterDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
@@ -18,8 +18,8 @@ func TestDefaultDrainTimeoutIsThirtySeconds(t *testing.T) {
 		return nil
 	}))
 	_ = lc.Shutdown(context.Background())
-	if left < 29*time.Second || left > 30*time.Second {
-		t.Fatalf("drain deadline %v away, want thirty seconds", left)
+	if left < 14*time.Second || left > 15*time.Second {
+		t.Fatalf("drain deadline %v away, want fifteen seconds", left)
 	}
 }
 

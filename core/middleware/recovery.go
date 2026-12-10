@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/panicstack"
 )
 
 const (
@@ -31,36 +32,47 @@ func RecoveryFn(getLogger func() *slog.Logger) Middleware {
 						panic(err)
 					}
 					err, stack, cut := unwrapPanic(err)
-					cut = cut || rw.started()
-					if stack == nil {
-						stack = debug.Stack()
-					}
-					logger := slog.Default()
-					if getLogger != nil {
-						if l := getLogger(); l != nil {
-							logger = l
-						}
-					}
-					logger.Error("panic recovered",
-						"error", textsafe.Truncate(textsafe.ScrubControlBytes(fmt.Sprint(err)), maxRecoveryPanicLen),
-						"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
-						"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
-						"stack", textsafe.Truncate(string(stack), maxRecoveryStackLen),
-					)
-					if cut {
+					logRecoveredHTTPPanic(r, getLogger, err, stack)
+					if cut || rw.started() {
 						panic(http.ErrAbortHandler)
 					}
-					h := w.Header()
-					for _, k := range recoveryDroppedHeaders {
-						h.Del(k)
-					}
-					h.Set("Cache-Control", "no-store")
-					i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+					writeRecovery500(w, r)
 				}
 			}()
 			next.ServeHTTP(rw, r)
 		})
 	}
+}
+
+func resolveRecoveryLogger(getLogger func() *slog.Logger) *slog.Logger {
+	if getLogger != nil {
+		if l := getLogger(); l != nil {
+			return l
+		}
+	}
+	return slog.Default()
+}
+
+func logRecoveredHTTPPanic(r *http.Request, getLogger func() *slog.Logger, err any, stack []byte) {
+	if stack == nil {
+		stack = debug.Stack()
+	}
+	resolveRecoveryLogger(getLogger).ErrorContext(r.Context(), "panic recovered",
+		"error", textsafe.Truncate(textsafe.ScrubControlBytes(fmt.Sprint(err)), maxRecoveryPanicLen),
+		"panic_type", fmt.Sprintf("%T", err),
+		"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
+		"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
+		"stack", textsafe.Truncate(panicstack.Origin(string(stack)), maxRecoveryStackLen),
+	)
+}
+
+func writeRecovery500(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	for _, k := range recoveryDroppedHeaders {
+		h.Del(k)
+	}
+	h.Set("Cache-Control", "no-store")
+	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 }
 
 var recoveryDroppedHeaders = [...]string{

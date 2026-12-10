@@ -133,36 +133,43 @@ func TestTracingMarksPanickedSpan(t *testing.T) {
 			if len(spans) != 1 {
 				t.Fatalf("spans = %d, want 1", len(spans))
 			}
-			span := spans[0]
-			if span.Status().Code != codes.Error {
-				t.Fatalf("span status %v, want Error", span.Status().Code)
-			}
-			var status int64
-			var errorType string
-			for _, kv := range span.Attributes() {
-				switch kv.Key {
-				case "http.status_code":
-					status = kv.Value.AsInt64()
-				case "error.type":
-					errorType = kv.Value.AsString()
-				}
-			}
-			if status != tc.want {
-				t.Fatalf("span http.status_code = %d, want %d", status, tc.want)
-			}
-			if errorType != tracing.ErrorTypePanic {
-				t.Errorf("span error.type = %q, want %q", errorType, tracing.ErrorTypePanic)
-			}
-			exceptions := 0
-			for _, ev := range span.Events() {
-				if ev.Name == "exception" {
-					exceptions++
-				}
-			}
-			if exceptions != 1 {
-				t.Fatalf("span has %d exception events for the panic, want 1", exceptions)
-			}
+			assertPanickedSpan(t, spans[0], tc.want)
 		})
+	}
+}
+
+func assertPanickedSpan(t *testing.T, span sdktrace.ReadOnlySpan, wantStatus int64) {
+	t.Helper()
+	if span.Status().Code != codes.Error || span.Status().Description != "" {
+		t.Fatalf("span status %+v, want Error with empty description (never panic text)", span.Status())
+	}
+	var status int64
+	var errorType string
+	for _, kv := range span.Attributes() {
+		switch kv.Key {
+		case "http.status_code":
+			status = kv.Value.AsInt64()
+		case "error.type":
+			errorType = kv.Value.AsString()
+		}
+	}
+	if status != wantStatus {
+		t.Fatalf("span http.status_code = %d, want %d", status, wantStatus)
+	}
+	if errorType != tracing.ErrorTypePanic {
+		t.Errorf("span error.type = %q, want %q", errorType, tracing.ErrorTypePanic)
+	}
+	assertNoExceptionMessage(t, span)
+}
+
+func assertNoExceptionMessage(t *testing.T, span sdktrace.ReadOnlySpan) {
+	t.Helper()
+	for _, ev := range span.Events() {
+		for _, kv := range ev.Attributes {
+			if kv.Key == "exception.message" {
+				t.Fatalf("SECURITY: panicked span leaked panic text in exception.message: %q", kv.Value.AsString())
+			}
+		}
 	}
 }
 

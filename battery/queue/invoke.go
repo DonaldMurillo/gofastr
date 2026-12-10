@@ -29,7 +29,11 @@ func invokeRecovering(ctx context.Context, h Handler, job Job) (err error) {
 	)
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("queue: handler for %q panicked: %v", job.Type, r)
+			textsafe.LogRecovered(ctx, nil, "queue: job handler panicked", r, nil,
+				"job_type", jobType,
+				"job_id", textsafe.ScrubControlBytes(job.ID),
+			)
+			err = fmt.Errorf("queue: handler for %q panicked (%T)", jobType, r)
 			span.SetAttributes(attribute.String("error.type", tracing.ErrorTypePanic))
 			span.SetStatus(codes.Error, "")
 		} else if err != nil {

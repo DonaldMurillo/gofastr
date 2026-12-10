@@ -36,7 +36,7 @@ invariants:
       - test: core/tracing.TestJobSpanCarriesErrorType
     judge: Does this change set a panic span's error.type from a string literal instead of tracing.ErrorTypePanic?
   - id: job-is-its-own-trace
-    rule: Job opens an internal root span named by the scrubbed name, parents fn's spans under it, sets fn's error type as error.type and its text, scrubbed and capped, as its status, and on a panic sets error.type to tracing.ErrorTypePanic and records the value and the panicking function's stack, ends the span and panics on.
+    rule: Job opens an internal root span named by the scrubbed name, parents fn's spans under it, sets fn's error type as error.type with an empty status description (never the error's message), and on a panic sets error.type to tracing.ErrorTypePanic with an empty status description and the panicking function's stack, ends the span and panics on.
     enforced_by:
       - test: core/tracing.TestJobIsATraceOfItsOwn
       - test: core/tracing.TestJobWithNoTracerIsACall
@@ -57,10 +57,17 @@ decisions:
     upholds: [client-error-is-a-type]
   - id: job-records-error-text
     date: 2026-11-19
-    status: accepted
-    decision: Job sets fn's error text as its span status, since a scheduled run's operator needs to see what failed and nobody else reads the trace store.
+    status: superseded
+    superseded_by: job-spans-record-metadata-only
+    decision: Job previously wrote fn's error text into its span status description.
     rejected:
       - option: Record only the error type, as the client spans do.
-        why: A failed nightly job would show *errors.errorString and nothing an operator could act on.
-    revisit_if: A Job caller's errors quote data that must not be stored; that caller sets its own span today.
+        why: Originally rejected out of concern that *errors.errorString would not be actionable without log correlation.
+  - id: job-spans-record-metadata-only
+    date: 2026-12-09
+    status: accepted
+    decision: Job spans set an empty status description and record only error.type (and bounded stack frames on panic), matching SQL, HTTP, and queue spans per operations/spans-record-types-and-codes-never-error-text.
+    rejected:
+      - option: Keep writing fn's error text or panic text into the Job span status.
+        why: Job errors wrap SQL and HTTP driver messages via %w and reach the telemetry store, admin UI, MCP tools, and OTLP vendors; operator logs correlated by trace_id hold the full message.
     upholds: [job-is-its-own-trace]

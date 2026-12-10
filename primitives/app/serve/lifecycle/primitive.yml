@@ -10,10 +10,10 @@ invariants:
     enforced_by:
       - test: framework/lifecycle.TestPrependDrainerRunsFirst
   - id: drain-under-one-shared-timeout
-    rule: All drainers share one drain context whose deadline is the shutdown timeout from Shutdown's start, thirty seconds unless set, and a non-positive timeout keeps the current one.
+    rule: All drainers share one drain context whose deadline is the shutdown timeout from Shutdown's start, fifteen seconds unless set, and a non-positive timeout keeps the current one.
     enforced_by:
       - test: framework/lifecycle.TestDrainTimesOut
-      - test: framework/lifecycle.TestDefaultDrainTimeoutIsThirtySeconds
+      - test: framework/lifecycle.TestDefaultDrainTimeoutIsFifteenSeconds
       - test: framework/lifecycle.TestNonPositiveShutdownTimeoutKeepsDefault
   - id: shutdown-doc-names-the-order
     rule: Shutdown's doc says drainers run in registration order under one shared timeout and never says concurrently.
@@ -32,7 +32,7 @@ invariants:
     rule: whileLive checks the shutdown flag again after taking the lock, so a registration racing Shutdown's snapshot is refused rather than added after it.
     judge: Does this change add to drainers or checkers without whileLive, or drop its check under the lock?
   - id: first-error-and-panics-are-errors
-    rule: Shutdown returns the first drainer error, and a panicking drainer is recovered into an error while the rest still run.
+    rule: Shutdown returns the first drainer error, and a panicking drainer is logged via textsafe.LogRecovered and recovered into a type-only error (never carrying the panic payload) while the rest still run.
     enforced_by:
       - test: framework/lifecycle.TestShutdownReturnsTheFirstDrainError
       - test: framework/lifecycle.TestDrainerPanicIsolated

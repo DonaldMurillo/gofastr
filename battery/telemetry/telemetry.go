@@ -194,7 +194,7 @@ func (p *Plugin) Init(app *framework.App) error {
 	run, stopRun := context.WithCancel(context.Background())
 	p.run = run
 	go p.watch(app, w, counts, alerts, stopAlerts, alertsDone)
-	app.OnStop(func() error {
+	app.OnStopFirst(func() error {
 		p.stopped.Store(true)
 		stopRun()
 		close(stopAlerts)

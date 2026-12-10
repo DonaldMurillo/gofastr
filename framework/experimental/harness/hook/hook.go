@@ -121,7 +121,14 @@ func runOne(ctx context.Context, h Hook, env []string) Result {
 	if len(env) > 0 {
 		cmd.Env = append(cmd.Environ(), env...)
 	}
-	setProcGroup(cmd)
+	pg, pgErr := startProcGroup(cmd)
+	if pgErr != nil {
+		return Result{
+			Event:    h.Event,
+			Command:  h.Command,
+			ExitCode: -1,
+		}
+	}
 	cmd.WaitDelay = killGrace
 
 	var buf bytes.Buffer
@@ -131,6 +138,8 @@ func runOne(ctx context.Context, h Hook, env []string) Result {
 	start := time.Now()
 	err := cmd.Run()
 	dur := time.Since(start)
+	timedOut := cmdCtx.Err() == context.DeadlineExceeded
+	pg.release(timedOut)
 
 	res := Result{
 		Event:    h.Event,
@@ -138,9 +147,8 @@ func runOne(ctx context.Context, h Hook, env []string) Result {
 		Output:   buf.String(),
 		Duration: dur,
 	}
-	if cmdCtx.Err() == context.DeadlineExceeded {
+	if timedOut {
 		res.TimedOut = true
-		killProcGroup(cmd)
 		return res
 	}
 	if err != nil {
