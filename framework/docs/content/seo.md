@@ -30,7 +30,7 @@ Implement individual interfaces (`ScreenTitle`, `ScreenDescription`, `ScreenCano
 
 - **`WithSitemap`:** lists every registered route (expanding dynamic routes via `StaticPathsProvider` and per-locale routes under `WithLocalePrefixes`), skips screens blocked/redirected for anonymous visitors, splits automatically into `/sitemap/<n>.xml` indexes past 50,000 URLs / 50 MiB, and writes directly to static exports (`gofastr export`).
 - **`WithRobots`:** serves `/robots.txt` with `Sitemap:` derived from `SitemapConfig.BaseURL` (and AI crawler rules when `WithAgentReady` is enabled).
-- **`WithAppIcons(icons)`:** serves pre-rendered 32/180/192/512px PNGs, `/favicon.ico`, and default PWA icons without linking `framework/image`. To derive all four sizes from one PNG/JPEG (respecting JPEG EXIF orientation and center-cropping to square), pass `image.AppIcons(source)` (or `image.DeriveAppIcons(source)` for explicit error handling). Need a quick placeholder? Generate one with `image.NewGradient(512, 512, "#4338CA", "#0E7C86")`.
+- **`WithAppIcons(icons)`:** serves pre-rendered 32/180/192/512px PNGs, `/favicon.ico`, and default PWA icons without linking `framework/image`. To derive all four sizes from one PNG/JPEG (respecting JPEG EXIF orientation and center-cropping to square), pass `image.AppIcons(source)` directly, or call `icons, err := image.DeriveAppIcons(source)`, check `err`, and pass `icons` to `uihost.WithAppIcons(icons)`. Need a quick placeholder? Generate one with `image.NewGradient(512, 512, "#4338CA", "#0E7C86")`.
 
 Turn missing SEO metadata into boot failures with `uihost.WithStrict()` (see [Strict mode](strict-mode.md)).
 

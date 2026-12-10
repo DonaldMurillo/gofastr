@@ -2,6 +2,7 @@ package image_test
 
 import (
 	"bytes"
+	"errors"
 	stdimage "image"
 	"image/color"
 	"image/jpeg"
@@ -109,7 +110,11 @@ func TestAppIconsInvalidSourceReturnsNil(t *testing.T) {
 	if got := fwimage.AppIcons([]byte("not an image")); got != nil {
 		t.Fatalf("AppIcons(invalid) = %v, want nil", got)
 	}
-	if _, err := fwimage.DeriveAppIcons(pngtest.Solid(t, 32, 32, color.NRGBA{A: 255}), 0); err == nil {
+	small := pngtest.Solid(t, 32, 32, color.NRGBA{A: 255})
+	if _, err := fwimage.DeriveAppIcons(small, 0); err == nil {
 		t.Fatal("DeriveAppIcons(size=0) returned nil error, want refusal")
+	}
+	if _, err := fwimage.DeriveAppIcons(small, 10000); !errors.Is(err, fwimage.ErrTargetTooLarge) {
+		t.Fatalf("DeriveAppIcons(size=10000) err = %v, want ErrTargetTooLarge", err)
 	}
 }

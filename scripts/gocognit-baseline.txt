@@ -2623,7 +2623,6 @@
 34 framework/processmodule_store.go (*SQLProcessModuleStore).RemoveEffectiveGrants
 35 framework/processmodule_supervisor.go (*moduleSlot).reconcile
 16 framework/processmodule_supervisor.go (*moduleSlot).verifyToolSurface
-19 framework/processmodule_tools.go (*ModuleToolRegistry).RegisterTools
 16 framework/processmodule_upgrade_migrations_test.go checkUpgradeStamp
 18 framework/processmoduletest/gate_test.go TestGate_GenerationBumpResetsCircuit
 20 framework/ratelimit/limiter.go (*Limiter).evictLocked

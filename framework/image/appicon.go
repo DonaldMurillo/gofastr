@@ -29,6 +29,9 @@ func DeriveAppIcons(source []byte, sizes ...int) (map[int][]byte, error) {
 	sq := squareCrop(src.AutoOrient())
 	icons := make(map[int][]byte, len(sizes))
 	for _, size := range sizes {
+		if err := sq.checkResize(size, size); err != nil {
+			return nil, fmt.Errorf("image: DeriveAppIcons size %dpx: %w", size, err)
+		}
 		b, err := sq.Resize(size, size).PNG().Bytes()
 		if err != nil {
 			return nil, fmt.Errorf("image: DeriveAppIcons encode %dpx: %w", size, err)
