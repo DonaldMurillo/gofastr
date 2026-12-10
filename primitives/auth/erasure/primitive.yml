@@ -36,12 +36,3 @@ invariants:
     rule: Init registers an eraser for the manager's in-memory stores, which OnStop removes.
     enforced_by:
       - test: battery/auth.TestMemoryStoresReachedByErasure
-decisions:
-  - id: one-table-resolution
-    date: 2026-11-30
-    status: accepted
-    decision: authDataTables holds the five auth table names; the canonical defaults and the configured stores' lookup each fill it once, and registerExporters and registerTableErasers read it.
-    rejected:
-      - option: Name each table in both registerCanonicalExporters and registerCanonicalErasers, and look up each configured store in both resolveExportTables and resolveEraseTables.
-        why: The two registries take different records but name the same tables; the per-plane names and store lookups were removed, and the token, rate-limit and identity registrations stay erase-only.
-    upholds: [one-table-resolution]

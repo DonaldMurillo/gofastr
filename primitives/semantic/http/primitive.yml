@@ -21,6 +21,8 @@ invariants:
       - test: battery/semantic.TestHTTPAuthRunsBeforeBodyAndMediaChecks
   - id: bearer-compare-is-constant-time
     rule: requireAuth compares the SHA-256 digests of the presented bearer and the configured token with subtle.ConstantTimeCompare, so the time it takes depends on neither the token's bytes nor its length.
+    enforced_by:
+      - analyzer: secretcompare
     judge: Does requireAuth compare the bearer and the token in any other way, raw bytes through ConstantTimeCompare included, so a guess's timing can show how much of it, or its length, is right?
   - id: bodies-are-json-and-capped
     rule: /index and /query accept application/json and +json media types through handler.IsJSONContentType (refusing anything else with 415), cap bodies at 1 MiB (413 past it, unknown length included), and emit errors via handler.ErrorBody.

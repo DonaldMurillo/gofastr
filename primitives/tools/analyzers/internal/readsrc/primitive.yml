@@ -17,12 +17,3 @@ invariants:
     enforced_by:
       - test: internal/analyzers/unboundedresp.TestUnboundedResp
       - test: internal/analyzers/unboundedbody.TestUnboundedBody
-decisions:
-  - id: one-eof-read-table
-    date: 2026-11-30
-    status: accepted
-    decision: The switch in unboundedresp's run and unboundedbody's sinks map are replaced by ReadToEOF; unboundedresp drops a copy whose writer keeps no bytes, and unboundedbody adds io.ReadFull, which reads a buffer's length rather than to EOF.
-    rejected:
-      - option: Keep a sink table in each analyzer.
-        why: The two tables named the same seven calls, so a new decoder added to one stayed invisible to the other.
-    upholds: [one-eof-read-table]

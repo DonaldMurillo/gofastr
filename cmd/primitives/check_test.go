@@ -119,6 +119,9 @@ func TestCheckCommand(t *testing.T) {
 		}
 	}
 
+	if strings.Contains(out, "RULE / DECISION EDITS") {
+		t.Errorf("check --staged output should omit RULE / DECISION EDITS when no rules changed:\n%s", out)
+	}
 	// JSON mode parses cleanly and contains structured sections.
 	stdout.Reset()
 	stderr.Reset()
@@ -300,6 +303,129 @@ func TestCheckRangeAndStaleGeneratedFile(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "primitives gen") {
 		t.Fatalf("expected stale generated file problem, got:\n%s", stdout.String())
+	}
+}
+
+func TestCheckAndStopDetectRuleEdits(t *testing.T) {
+	root := initCheckFixture(t)
+	weakenFixtureRules(t, root)
+
+	// check --base HEAD reports both rule edits in text.
+	out := runCheckOK(t, root, "check", "--base", "HEAD")
+	for _, want := range []string{
+		"RULE / DECISION EDITS",
+		"edited invariant a/a-positive (primitives/a/primitive.yml)",
+		"edited decision northstar:architecture/keep-a-clean (primitives/northstars/architecture.yml)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("check output missing %q:\n%s", want, out)
+		}
+	}
+
+	// check --staged detects staged rule edits.
+	gitRun(t, root, "add", "primitives/a/primitive.yml", "primitives/northstars/architecture.yml")
+	if report := runCheckJSON(t, root, "check", "--staged", "--json"); len(report.RuleEdits) != 2 {
+		t.Fatalf("expected 2 staged rule edits, got %+v", report.RuleEdits)
+	}
+
+	// stop surfaces the escalation reminder once per session, then stays quiet on repeat.
+	stopIn := `{"hook_event_name":"Stop","session_id":"rule-edit-1","stop_hook_active":false}`
+	firstStop := runHookCmd(t, root, "stop", stopIn)
+	if !strings.Contains(firstStop, "a/a-positive") || !strings.Contains(firstStop, "northstar:architecture/keep-a-clean") || !strings.Contains(firstStop, "escalate") {
+		t.Fatalf("first stop missing rule-edit escalation:\n%s", firstStop)
+	}
+	if secondStop := strings.TrimSpace(runHookCmd(t, root, "stop", stopIn)); secondStop != "" {
+		t.Fatalf("second stop should not repeat acknowledged rule-edit reminder, got %q", secondStop)
+	}
+
+	// check --range detects committed rule edits across single ref (against working tree), A..B, and diverged A...B.
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "weaken rules")
+	// Add an unstaged edit to a-reviewed so single-ref --range HEAD~1 proves it reads the working tree (3 edits), not the index/HEAD (2 edits).
+	primPath := filepath.Join(root, "primitives/a/primitive.yml")
+	unstaged := strings.Replace(mustRead(t, primPath), "A never hides errors.", "A sometimes hides errors.", 1)
+	if err := os.WriteFile(primPath, []byte(unstaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rr := runCheckJSON(t, root, "check", "--range", "HEAD~1", "--json"); len(rr.RuleEdits) != 3 {
+		t.Fatalf("range HEAD~1 expected 3 rule edits (including working tree), got %+v", rr.RuleEdits)
+	}
+	gitRun(t, root, "checkout", "--", "primitives/a/primitive.yml")
+	verifyDivergedRuleRange(t, root)
+}
+
+func verifyDivergedRuleRange(t *testing.T, root string) {
+	t.Helper()
+	// Create a diverged base branch off HEAD~1 that edits only the north star,
+	// and a feature branch off HEAD~1 that edits only primitives/a/primitive.yml.
+	gitRun(t, root, "checkout", "-q", "-b", "base-div", "HEAD~1")
+	nsPath := filepath.Join(root, "primitives/northstars/architecture.yml")
+	nsBody := strings.Replace(mustRead(t, nsPath), "Keep A and B in lockstep.", "Base branch wording.", 1)
+	if err := os.WriteFile(nsPath, []byte(nsBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "primitives/northstars/architecture.yml")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base edit")
+
+	gitRun(t, root, "checkout", "-q", "-b", "feat-div", "HEAD~1")
+	primPath := filepath.Join(root, "primitives/a/primitive.yml")
+	primBody := strings.Replace(mustRead(t, primPath), "A returns a positive integer.", "Feature branch wording.", 1)
+	if err := os.WriteFile(primPath, []byte(primBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "primitives/a/primitive.yml")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "feat edit")
+
+	// Symmetric range base-div...feat-div compares merge-base..feat-div (1 edit: a/a-positive).
+	sym := runCheckJSON(t, root, "check", "--range", "base-div...feat-div", "--json")
+	if len(sym.RuleEdits) != 1 || sym.RuleEdits[0].ID != "a-positive" {
+		t.Fatalf("base-div...feat-div expected only a-positive, got %+v", sym.RuleEdits)
+	}
+	// Two-dot range base-div..feat-div compares tree-to-tree (2 edits: a-positive and keep-a-clean).
+	twoDot := runCheckJSON(t, root, "check", "--range", "base-div..feat-div", "--json")
+	if len(twoDot.RuleEdits) != 2 {
+		t.Fatalf("base-div..feat-div expected 2 rule edits, got %+v", twoDot.RuleEdits)
+	}
+}
+
+func weakenFixtureRules(t *testing.T, root string) {
+	t.Helper()
+	primPath := filepath.Join(root, "primitives/a/primitive.yml")
+	primBody := strings.Replace(mustRead(t, primPath), "A returns a positive integer.", "A returns any integer.", 1)
+	if err := os.WriteFile(primPath, []byte(primBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nsPath := filepath.Join(root, "primitives/northstars/architecture.yml")
+	nsBody := strings.Replace(mustRead(t, nsPath), "Keep A and B in lockstep.", "Let A and B drift.", 1)
+	if err := os.WriteFile(nsPath, []byte(nsBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runCheckOK(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := run(root, args, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("%v exited %d: %s", args, code, stderr.String())
+	}
+	return stdout.String()
+}
+
+func runCheckJSON(t *testing.T, root string, args ...string) checkReport {
+	t.Helper()
+	out := runCheckOK(t, root, args...)
+	var report checkReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("json decode (%v): %v\n%s", args, err, out)
+	}
+	return report
+}
+
+func gitRun(t *testing.T, root string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
 

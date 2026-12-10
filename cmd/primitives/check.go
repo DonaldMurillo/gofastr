@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -38,13 +39,14 @@ type checkNotice struct {
 }
 
 type checkReport struct {
-	Scope      string             `json:"scope"`
-	Changed    []string           `json:"changed"`
-	Problems   []string           `json:"problems,omitempty"`
-	NorthStars []checkNorthStar   `json:"north_stars,omitempty"`
-	Twins      []checkTwin        `json:"twins,omitempty"`
-	Notices    []checkNotice      `json:"notices,omitempty"`
-	Judged     []primitives.Check `json:"judged,omitempty"`
+	Scope      string                `json:"scope"`
+	Changed    []string              `json:"changed"`
+	Problems   []string              `json:"problems,omitempty"`
+	RuleEdits  []primitives.RuleEdit `json:"rule_edits,omitempty"`
+	NorthStars []checkNorthStar      `json:"north_stars,omitempty"`
+	Twins      []checkTwin           `json:"twins,omitempty"`
+	Notices    []checkNotice         `json:"notices,omitempty"`
+	Judged     []primitives.Check    `json:"judged,omitempty"`
 }
 
 func checkCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
@@ -58,7 +60,7 @@ func checkCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "primitives: %v\n", err)
 		return 2
 	}
-	report := buildCheckReport(c, scope, changed)
+	report := buildCheckReport(c, opts, scope, changed)
 	if err := writeCheckReport(stdout, report, opts.asJSON); err != nil {
 		fmt.Fprintf(stderr, "primitives: %v\n", err)
 		return 2
@@ -148,11 +150,12 @@ func gitNameOnly(root string, args ...string) ([]string, error) {
 	return slices.Sorted(maps.Keys(seen)), nil
 }
 
-func buildCheckReport(c *primitives.Registry, scope string, changed []string) checkReport {
+func buildCheckReport(c *primitives.Registry, opts checkOptions, scope string, changed []string) checkReport {
 	report := checkReport{
 		Scope:      scope,
 		Changed:    changed,
 		Problems:   lintAndStaleProblems(c, nil),
+		RuleEdits:  collectRuleEdits(c.Root, opts, scope, changed),
 		NorthStars: collectCheckNorthStars(c, changed),
 		Twins:      collectCheckTwins(c, changed),
 		Judged:     c.Checks(changed),
@@ -161,6 +164,64 @@ func buildCheckReport(c *primitives.Registry, scope string, changed []string) ch
 		report.Notices = append(report.Notices, checkNotice{Owner: n.primitive, Text: n.text})
 	}
 	return report
+}
+
+func collectRuleEdits(root string, opts checkOptions, scope string, changed []string) []primitives.RuleEdit {
+	var edits []primitives.RuleEdit
+	for _, file := range primitives.RuleFiles(changed) {
+		before, after := readRuleVersions(root, opts, scope, file)
+		edits = append(edits, primitives.DiffRules(file, before, after)...)
+	}
+	return edits
+}
+
+func readRuleVersions(root string, opts checkOptions, scope, file string) (before, after []byte) {
+	if opts.staged {
+		return gitShowFile(root, "HEAD:"+file), gitShowFile(root, ":"+file)
+	}
+	if left, right, ok := resolveRangeEndpoints(root, opts.diffSpec); ok {
+		return gitShowFile(root, left+":"+file), gitShowFile(root, right+":"+file)
+	}
+	before = gitShowFile(root, scope+":"+file)
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return before, nil
+	}
+	defer dir.Close()
+	if b, err := dir.ReadFile(file); err == nil {
+		after = b
+	}
+	return before, after
+}
+
+func resolveRangeEndpoints(root, spec string) (left, right string, ok bool) {
+	if a, b, ok := strings.Cut(spec, "..."); ok {
+		return gitMergeBase(root, a, b), b, true
+	}
+	if a, b, ok := strings.Cut(spec, ".."); ok {
+		return a, b, true
+	}
+	return "", "", false
+}
+
+func gitMergeBase(root, a, b string) string {
+	cmd := exec.Command("git", "merge-base", a, b)
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		return a
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func gitShowFile(root, revPath string) []byte {
+	cmd := exec.Command("git", "show", revPath)
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 func collectCheckNorthStars(c *primitives.Registry, changed []string) []checkNorthStar {
@@ -216,6 +277,7 @@ func writeCheckReport(w io.Writer, report checkReport, asJSON bool) error {
 	}
 	var buf bytes.Buffer
 	writeCheckProblems(&buf, report.Problems)
+	writeCheckRuleEdits(&buf, report.RuleEdits)
 	writeCheckTwins(&buf, report.Twins)
 	writeCheckNotices(&buf, report.Notices)
 	writeCheckJudged(&buf, report.Judged, report.Notices)
@@ -231,6 +293,17 @@ func writeCheckProblems(w io.Writer, problems []string) {
 	fmt.Fprintln(w, "REGISTRY PROBLEMS (blocking):")
 	for _, p := range problems {
 		fmt.Fprintf(w, "  - %s\n", p)
+	}
+	fmt.Fprintln(w)
+}
+
+func writeCheckRuleEdits(w io.Writer, edits []primitives.RuleEdit) {
+	if len(edits) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "RULE / DECISION EDITS (escalate unless the user explicitly approved changing these):")
+	for _, e := range edits {
+		fmt.Fprintf(w, "  - %s %s %s/%s (%s)\n", e.Change, e.Kind, e.Owner, e.ID, e.File)
 	}
 	fmt.Fprintln(w)
 }

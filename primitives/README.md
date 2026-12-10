@@ -20,7 +20,7 @@ go run ./cmd/primitives                  # the top-level north stars (or `list -
 go run ./cmd/primitives about <work>...  # how we work and what is already built for a type of work
 go run ./cmd/primitives for <path>...    # what governs these files
 go run ./cmd/primitives show <id>        # one north star or primitive's details and its children
-go run ./cmd/primitives check [--staged] # lint, gen --check, and the review packet (twins, docs, on_change, judged, north stars)
+go run ./cmd/primitives check [--staged] # lint, gen --check, and the review packet (rule edits, twins, docs, on_change, judged, north stars)
 go run ./cmd/primitives prove            # break the guards your change touched against their named tests
 ```
 

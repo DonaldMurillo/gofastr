@@ -1,6 +1,6 @@
 # Claude / agent instructions for the GoFastr repo
 
-**Before changing a file, run `go run ./cmd/primitives for <path>`, and before starting a type of work run `go run ./cmd/primitives about <work>`.** Before committing, run `go run ./cmd/primitives check` (`.githooks/pre-commit` also enforces `lint`, `gen --check`, and feeds the check packet to the model review across every harness). The registry lives in `primitives/` (`northstars/*.yml` and `primitive.yml`, format in `primitives/README.md`); `go run ./cmd/primitives lint` checks it and `gen` writes the import tests it declares. A rule or a "why" that would have gone into a comment or into this file goes there instead (`primitives-sweep`).
+**Before changing a file, run `go run ./cmd/primitives for <path>`, and before starting a type of work run `go run ./cmd/primitives about <work>`.** Before committing, run `go run ./cmd/primitives check` (`.githooks/pre-commit` also enforces `lint`, `gen --check`, and feeds the check packet to the model review across every harness). Never edit or weaken an existing invariant or accepted decision to make a violating change pass — escalate to the user instead. The registry lives in `primitives/` (`northstars/*.yml` and `primitive.yml`, format in `primitives/README.md`); `go run ./cmd/primitives lint` checks it and `gen` writes the import tests it declares. A rule or a "why" that would have gone into a comment or into this file goes there instead (`primitives-sweep`).
 
 Read before you start:
 - UI, the runtime, `framework/uihost`, or anything that emits markup or
