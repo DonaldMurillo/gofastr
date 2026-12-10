@@ -45,14 +45,6 @@ invariants:
       - test: framework/experimental/harness/session.TestExportMaintainerIncludesReport
       - test: framework/experimental/harness/session.TestDeepRedactCountsHits
 decisions:
-  - id: redact-decoded-strings
-    date: 2026-11-18
-    status: accepted
-    decision: Redaction, on write and at export, walks the payload's decoded JSON strings and re-encodes them, falling back to the raw text only for a payload that is not JSON.
-    rejected:
-      - option: Run the regexes over the serialized JSON bytes.
-        why: A match that starts inside an escape such as < or runs into a closing quote leaves the stored or exported event unparseable.
-    upholds: [maintainer-export-stays-valid-json, harness.session.sqlite/redaction-keeps-payload-json]
   - id: standard-export-trusts-on-write-redaction
     date: 2026-11-18
     status: accepted

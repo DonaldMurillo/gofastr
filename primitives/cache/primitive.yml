@@ -45,14 +45,6 @@ invariants:
     enforced_by:
       - test: battery/cache.TestGetOrSetLoaderErrorNotCached
 decisions:
-  - id: ttl-rule-in-config
-    date: 2026-11-30
-    status: accepted
-    decision: The effective TTL of a Set is resolved once, by config.ttlFor, which both backends call.
-    rejected:
-      - option: Resolve the TTL in each backend's own Set.
-        why: The two copies were one rule written twice, held equal only by a negative-TTL test per backend; the copies in MemoryCache.Set and RedisCache.Set were removed.
-    upholds: [one-ttl-rule]
   - id: detach-the-fill
     date: 2026-11-20
     status: accepted

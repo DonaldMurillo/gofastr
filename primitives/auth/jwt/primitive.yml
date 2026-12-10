@@ -23,6 +23,8 @@ invariants:
       - test: battery/auth.TestJWTGenerateAndValidate
   - id: signatures-compared-in-constant-time
     rule: A token's signature and its credential tag are compared in constant time, never with == or bytes.Equal.
+    enforced_by:
+      - analyzer: secretcompare
     judge: Does this change compare a JWT signature or credential tag with anything but hmac.Equal or subtle.ConstantTimeCompare?
   - id: owner-from-the-fresh-row
     rule: With a user store set, RequireAuth takes identity and roles from the owner's fresh row on every request, answers 401 for a missing owner, and ends an open stream when the token or owner lapses.

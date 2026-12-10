@@ -62,8 +62,9 @@ func decodeToken(secret, issuer string, tokenString string) (Claims, error) {
 	}
 
 	signingInput := parts[0] + "." + parts[1]
+	gotSig := parts[2]
 	expectedSig := signHMAC(secret, signingInput)
-	if !hmac.Equal([]byte(parts[2]), []byte(expectedSig)) {
+	if !hmac.Equal([]byte(gotSig), []byte(expectedSig)) {
 		return Claims{}, fmt.Errorf("invalid signature")
 	}
 

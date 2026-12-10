@@ -103,14 +103,6 @@ invariants:
       - test: framework/access.TestZeroTTLWaitersShareFlight
       - test: framework/access.TestInvalidatedFlightNotShared
 decisions:
-  - id: one-decider-switch
-    date: 2026-11-30
-    status: accepted
-    decision: askDecider is the one switch on a Decider's verdict; each entrypoint keeps its own scope check, fallback and reported path.
-    rejected:
-      - option: Switch on the verdict in each entrypoint.
-        why: CanResource, CanResourceExact and requireResource each held a copy of the switch; the three copies were removed.
-    upholds: [one-decider-consultation]
   - id: can-stays-exact
     date: 2026-11-17
     status: accepted

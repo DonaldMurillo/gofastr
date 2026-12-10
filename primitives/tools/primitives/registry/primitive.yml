@@ -63,6 +63,10 @@ invariants:
     rule: Stale never reads a directory below the root whose name starts with a dot or an underscore or is node_modules, dist or testdata, because go builds no package there and other tools rewrite files there as they run.
     enforced_by:
       - test: internal/primitives.TestStaleDoesNotReadWhereGoWouldNotLook
+  - id: diff-rules-detects-rule-edits
+    rule: DiffRules reports edited or removed invariants and edited, removed, or superseded accepted decisions in primitive and north star YAML files while ignoring newly added files, newly added entries, and already-superseded decisions.
+    enforced_by:
+      - test: internal/primitives.TestDiffRules
 decisions:
   - id: a-twin-is-marked-apart-by-status
     date: 2026-11-29

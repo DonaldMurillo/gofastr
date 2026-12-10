@@ -32,11 +32,3 @@ decisions:
     rejected:
       - option: Add the builtin arm to QualifiedCallee.
         why: Its other callers (mapwriter, emitident) would start seeing "len" and "delete" where they now see "", a change their tests do not cover.
-  - id: recovercallback-uses-plumbing-helpers
-    date: 2026-11-30
-    status: accepted
-    decision: recovercallback's isCallbackType calls astx.IsPrintfFunc, IsClockFunc and IsCancelFunc, and its private isPrintfType, isClockType and isCancelFunc are deleted.
-    rejected:
-      - option: Keep a private copy in recovercallback.
-        why: The copies matched the helpers line for line, so a fix to one would have missed the other.
-    upholds: [one-plumbing-classifier]
