@@ -18,7 +18,7 @@ gofastr build
 gofastr build --pkg ./cmd/server
 ```
 
-- **Go toolchain:** GoFastr targets `go 1.27.4` (minimum security floor for `crypto/x509` and `net/http` fixes, plus 1.27 stdlib features). With default `GOTOOLCHAIN=auto`, Go downloads it automatically.
+- **Go toolchain:** GoFastr targets `go 1.27.5` (minimum security floor for `crypto/x509`, `encoding/json`, `mime/multipart`, and `net/http` fixes, plus 1.27 stdlib features). With default `GOTOOLCHAIN=auto`, Go downloads it automatically.
 - **SQLite vs. Postgres:** `CGO_ENABLED=0` works with pure-Go Postgres (`jackc/pgx` stdlib driver) and `modernc.org/sqlite`. If you use CGO `mattn/go-sqlite3`, build with `CGO_ENABLED=1` and run on a base image with libc.
 
 ## One server over SSH: `gofastr deploy`
