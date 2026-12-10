@@ -113,7 +113,7 @@ func TestImportNamesAssumedNames(t *testing.T) {
 
 func TestScaffoldHandlerDeclaredImportName(t *testing.T) {
 	dir := t.TempDir()
-	writeGo(t, dir, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeGo(t, dir, "go.mod", "module example.com/app\n\ngo 1.27.5\n")
 	if err := os.Mkdir(filepath.Join(dir, "gopher-lua"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestScaffoldHandlerImportResolutionFallback(t *testing.T) {
 	for _, missingGo := range []bool{false, true} {
 		t.Run(strconv.FormatBool(missingGo), func(t *testing.T) {
 			dir := t.TempDir()
-			writeGo(t, dir, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+			writeGo(t, dir, "go.mod", "module example.com/app\n\ngo 1.27.5\n")
 			writeGo(t, dir, "main.go", "package main\nimport \"example.invalid/go-missing/v2\"\n")
 			t.Setenv("GOPROXY", "off")
 			if missingGo {

@@ -56,7 +56,7 @@ func TestPublicListingsOnlyActive(t *testing.T) {
 	app, database := realEstateApp(t)
 	statuses := []string{"draft", "active", "pending", "sold", "rented", "withdrawn"}
 	for index, status := range statuses {
-		if _, err := database.Exec(`INSERT INTO properties (id, title, slug, property_type, listing_type, price, address, city, status) VALUES (?, ?, ?, 'house', 'sale', 1, 'Test address', 'Test city', ?)`, listingID(index), status, status, status); err != nil {
+		if _, err := database.Exec(`INSERT INTO properties (id, title, slug, property_type, listing_type, price, location, city, status) VALUES (?, ?, ?, 'house', 'sale', 1, 'Test location', 'Test city', ?)`, listingID(index), status, status, status); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -11,7 +11,7 @@ This tutorial walks through the optional `gofastr.yml` scaffolder from scratch:
 
 ## 0. Prerequisites
 
-- Go 1.27.4+ (see [Deploy](deploy.md))
+- Go 1.27.5+ (see [Deploy](deploy.md))
 - The `gofastr` CLI:
 
 ```bash
