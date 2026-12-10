@@ -266,7 +266,8 @@ type App struct {
 
 	seedHooks []func(ctx context.Context) error
 
-	lc *lifecycle.Lifecycle
+	lc     *lifecycle.Lifecycle
+	lateLC *lifecycle.Lifecycle
 
 	health *healthState
 
@@ -1193,6 +1194,7 @@ func newAppShell() *App {
 		events:        event.NewEventBus(),
 		hooks:         make(map[string]*hook.HookRegistry),
 		lc:            lifecycle.New(),
+		lateLC:        lifecycle.New(),
 		startupOutput: os.Stdout,
 	}
 	a.Registry.handlerFor = a.CrudHandlerForEntity
@@ -2125,9 +2127,10 @@ func (a *App) OnStop(fn func() error) *App {
 }
 
 // OnStopFirst registers a stop hook that runs after every OnStop hook,
-// whenever either was registered.
+// in reverse registration order among OnStopFirst hooks, so a log sink
+// registered before battery/log stays open until app.stop is written.
 func (a *App) OnStopFirst(fn func() error) *App {
-	a.lc.AppendDrainer(stopHookDrainer(fn))
+	a.lateLC.PrependDrainer(stopHookDrainer(fn))
 	return a
 }
 
@@ -2192,7 +2195,7 @@ func (a *App) runStartHooks() error {
 func (a *App) runHookSafe(kind string, fn func(ctx context.Context) error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = recoveredPanic(a.Logger(), kind, fmt.Sprintf("%T", v))
+			err = recoveredPanic(a.appCtx, a.Logger(), kind, v)
 		}
 	}()
 	return fn(a.appCtx)
@@ -2231,7 +2234,7 @@ func (a *App) drainWithDeadline(ctx context.Context, what string, drain func() e
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
-				done <- recoveredPanic(a.Logger(), what, fmt.Sprintf("%T", v))
+				done <- recoveredPanic(ctx, a.Logger(), what, v)
 			}
 		}()
 		done <- drain()
@@ -2348,18 +2351,8 @@ func (a *App) shutdown(ctx context.Context) error {
 			firstErr = err
 		}
 	}
-	if swept != nil {
-		select {
-		case <-swept:
-		case <-ctx.Done():
-			select {
-			case <-swept:
-			default:
-				if firstErr == nil {
-					firstErr = fmt.Errorf("retention sweep join abandoned after the shutdown deadline: %w", ctx.Err())
-				}
-			}
-		}
+	if err := a.awaitRetentionSweep(ctx, swept); err != nil && firstErr == nil {
+		firstErr = err
 	}
 	if a.processModules != nil {
 		_ = a.processModules.Drain(ctx)
@@ -2367,10 +2360,47 @@ func (a *App) shutdown(ctx context.Context) error {
 	if err := a.Batteries.StopAll(ctx); err != nil && firstErr == nil {
 		firstErr = fmt.Errorf("stopping batteries: %w", err)
 	}
-	if err := a.lc.Shutdown(ctx); err != nil && firstErr == nil {
+	if err := a.runStopHooks(ctx); err != nil && firstErr == nil {
 		firstErr = fmt.Errorf("running stop hooks: %w", err)
 	}
 	return firstErr
+}
+
+func (a *App) awaitRetentionSweep(ctx context.Context, swept <-chan struct{}) error {
+	if swept == nil {
+		return nil
+	}
+	select {
+	case <-swept:
+		return nil
+	case <-ctx.Done():
+		select {
+		case <-swept:
+			return nil
+		default:
+			return fmt.Errorf("retention sweep join abandoned after the shutdown deadline: %w", ctx.Err())
+		}
+	}
+}
+
+func (a *App) runStopHooks(ctx context.Context) error {
+	timeout := defaultShutdownTimeout
+	if a.Config.ShutdownTimeout > 0 {
+		timeout = a.Config.ShutdownTimeout
+		a.lc.SetShutdownTimeout(timeout)
+		a.lateLC.SetShutdownTimeout(timeout)
+	}
+	drainCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err1 := a.lc.Shutdown(drainCtx)
+	err2 := a.lateLC.Shutdown(drainCtx)
+	if err1 != nil && err2 != nil {
+		return errors.Join(err1, err2)
+	}
+	if err1 != nil {
+		return err1
+	}
+	return err2
 }
 
 func (a *App) migrateAndSeed() error {
@@ -2753,7 +2783,7 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 func (a *App) runReadyHookSafe(fn func(addr string), addr string) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = recoveredPanic(a.Logger(), "ready hook", fmt.Sprintf("%T", v))
+			err = recoveredPanic(a.appCtx, a.Logger(), "ready hook", v)
 		}
 	}()
 	fn(addr)

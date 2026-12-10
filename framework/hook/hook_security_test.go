@@ -5,6 +5,7 @@ package hook
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -66,44 +67,54 @@ func TestExecuteHooksRecoversPanicShapes(t *testing.T) {
 	}
 	for _, s := range shapes {
 		t.Run(s.name, func(t *testing.T) {
-			hr := NewHookRegistry()
-			hr.RegisterHook(AfterUpdate, func(context.Context, any) error {
-				s.fire()
-				return nil
-			})
-			var err error
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						t.Fatalf("SECURITY: [hook] panic escaped ExecuteHooks: %v", r)
-					}
-				}()
-				err = hr.ExecuteHooks(context.Background(), AfterUpdate, map[string]any{})
-			}()
-			if err == nil {
-				t.Fatal("expected the recovered panic as an error")
-			}
-			// Typed, so a caller that answers a Before hook's refusal with
-			// its text can tell a fault from a refusal (crud answers 500).
-			if _, ok := errors.AsType[*PanicError](err); !ok {
-				t.Errorf("recovered panic = %T, want *PanicError", err)
-			}
-
-			// Registry still usable after the recovered panic: the panicking hook
-			// keeps firing (converted to an error every time), and a healthy hook
-			// registered on another type runs normally.
-			ran := false
-			hr.RegisterHook(AfterCreate, func(context.Context, any) error {
-				ran = true
-				return nil
-			})
-			if err := hr.ExecuteHooks(context.Background(), AfterCreate, map[string]any{}); err != nil {
-				t.Fatalf("ExecuteHooks on a healthy type after a recovered panic: %v", err)
-			}
-			if !ran {
-				t.Error("hook registered after a panic never ran (registry wedged)")
-			}
+			assertHookPanicShapeRecovered(t, s.fire)
 		})
+	}
+}
+
+func assertHookPanicShapeRecovered(t *testing.T, fire func()) {
+	t.Helper()
+	hr := NewHookRegistry()
+	hr.RegisterHook(AfterUpdate, func(context.Context, any) error {
+		fire()
+		return nil
+	})
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("SECURITY: [hook] panic escaped ExecuteHooks: %v", r)
+			}
+		}()
+		err = hr.ExecuteHooks(context.Background(), AfterUpdate, map[string]any{})
+	}()
+	if err == nil {
+		t.Fatal("expected the recovered panic as an error")
+	}
+	// Typed, so a caller that answers a Before hook's refusal with
+	// its text can tell a fault from a refusal (crud answers 500).
+	if _, ok := errors.AsType[*PanicError](err); !ok {
+		t.Errorf("recovered panic = %T, want *PanicError", err)
+	}
+	// Returned error carries only the panic's Go type, never the payload.
+	if strings.Contains(err.Error(), "boom") {
+		t.Errorf("SECURITY: PanicError.Error() leaked panic payload: %q", err.Error())
+	}
+	assertRegistryUsableAfterPanic(t, hr)
+}
+
+func assertRegistryUsableAfterPanic(t *testing.T, hr *HookRegistry) {
+	t.Helper()
+	ran := false
+	hr.RegisterHook(AfterCreate, func(context.Context, any) error {
+		ran = true
+		return nil
+	})
+	if err := hr.ExecuteHooks(context.Background(), AfterCreate, map[string]any{}); err != nil {
+		t.Fatalf("ExecuteHooks on a healthy type after a recovered panic: %v", err)
+	}
+	if !ran {
+		t.Error("hook registered after a panic never ran (registry wedged)")
 	}
 }
 

@@ -285,7 +285,7 @@ An in-memory SQLite database on a host that scales to zero is warned: an app tha
 | Setup | Shape | Result |
 | --- | --- | --- |
 | SQLite database (file or in-memory) | replicas | refused: each copy has its own data, even on a shared disk |
-| SQLite database | ephemeral disk | refused: the data is lost on redeploy |
+| File-backed SQLite database | ephemeral disk | refused: the data is lost on redeploy (in-memory SQLite never touches disk, so 1 replica on an ephemeral disk is allowed) |
 | In-memory SQLite database | scales to zero | warning: the data is lost at each stop |
 | A mounted UI host (`uihost`) with no `GOFASTR_SECRET` or `WithSecret`, outside `GOFASTR_ROLE=worker` | replicas | refused: sessions signed on one replica fail on the others |
 | `WithMCP` with no app secret | replicas | warning: an MCP list page after the first fails on another replica. With a secret every replica signs list cursors with the same key. |

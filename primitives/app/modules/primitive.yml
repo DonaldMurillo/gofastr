@@ -37,7 +37,7 @@ invariants:
       - test: framework.TestSweepModulesStopAllStopsEveryBattery
       - test: framework.TestBatteryOnStopPanicContained
   - id: module-panic-is-an-error
-    rule: A panic in a plugin or battery Init, OnStart or OnStop becomes an error naming the module and phase, its stack goes to the App's logger, the panic value reaches neither the log nor the error, and a log location the handler reports is quoted in the error.
+    rule: A panic in a plugin or battery Init, OnStart or OnStop becomes an error naming the module, phase, and panic Go type (never the panic payload); its scrubbed value, type, and origin stack go to the App's logger, and a log location the handler reports is quoted in the error.
     enforced_by:
       - test: framework.TestModulePanicLogsStack
       - test: framework.TestModulePanicLogsToAppLogger
@@ -131,13 +131,19 @@ decisions:
     upholds: [remote-toggle-is-refresh]
   - id: panic-logs-type-not-value
     date: 2026-11-16
-    status: accepted
-    decision: A recovered module panic logs its stack and the panic value's type name, and the error names where the stack was logged.
+    status: superseded
+    superseded_by: panic-logs-scrubbed-value-error-carries-type
+    decision: A recovered module panic logged only its stack and type name, omitting the value from the log.
     rejected:
       - option: Log or return the panic value.
-        why: A panic(config) would leak a secret and panicked-on bytes could forge log lines.
-      - option: Rely on GOTRACEBACK.
-        why: It prints nothing for a recovered panic.
+        why: Originally rejected both to guard against forged log lines and leaked secrets.
+  - id: panic-logs-scrubbed-value-error-carries-type
+    date: 2026-12-09
+    status: accepted
+    decision: A recovered module panic logs its scrubbed value, Go type, and origin stack once via textsafe.LogRecovered, while the returned error carries only the module, phase, Go type, and log location (matching security/error-and-panic-text-only-in-operator-logs).
+    rejected:
+      - option: Drop the panic value from operator logs or return the raw panic value in the error.
+        why: Dropping the value hides programmer diagnostics when stack frames show only interface words, while returning the value lets secrets propagate to admin flashes, job rows, or responses.
     upholds: [module-panic-is-an-error]
   - id: migration-group-informational
     date: 2026-11-16

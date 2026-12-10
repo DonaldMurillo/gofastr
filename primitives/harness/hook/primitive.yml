@@ -20,11 +20,12 @@ invariants:
       - test: framework/experimental/harness/hook.TestProjectHookSkippedByDefault
       - test: framework/experimental/harness/hook.TestProjectHookAllowedWithFlag
   - id: timeout-signals-process-group
-    rule: On Unix a hook runs in its own process group; at its deadline the group gets SIGTERM, Run returns within the 5s WaitDelay grace even when a descendant holds the output pipe or ignores SIGTERM, and the group then gets SIGKILL, so a TERM-ignoring descendant is gone within 5s of the deadline.
+    rule: On Unix a hook runs in a holder-backed process group (internal/procgroup); at its deadline the group gets SIGTERM, Run returns within the 5s WaitDelay grace even when a descendant holds the output pipe or ignores SIGTERM, and Release sends SIGKILL to the group before reaping the holder so the PGID cannot be reused before the sweep lands.
     enforced_by:
       - test: framework/experimental/harness/hook.TestRunTimeoutReturnsPromptly
       - test: framework/experimental/harness/hook.TestRunTimeout
       - test: framework/experimental/harness/hook.TestRunTimeoutKillsTermIgnoringDescendant
+      - test: internal/procgroup.TestGroupHoldsPGIDUntilRelease
   - id: output-capped-with-one-marker
     rule: A hook's combined stdout and stderr is cut at 64 KiB and carries exactly one truncation marker, whatever the write sizes.
     enforced_by:
@@ -47,8 +48,10 @@ decisions:
   - id: term-the-group-via-cancel
     date: 2026-11-18
     status: accepted
-    decision: The deadline is enforced by exec.Cmd.Cancel sending SIGTERM to the hook's process group, cmd.WaitDelay as the 5s grace, and a SIGKILL to the group once Run returns.
+    decision: The deadline is enforced by running the hook inside internal/procgroup's holder-backed process group, with exec.Cmd.Cancel sending SIGTERM to the group, cmd.WaitDelay as the 5s grace, and Release sending SIGKILL to the group before reaping the holder once Run returns.
     rejected:
       - option: Let CommandContext SIGKILL the shell and send SIGTERM and SIGKILL to it after Run returns.
         why: The shell was already dead, a backgrounded child kept the pipe open until WaitDelay, and the after-the-fact grace held every timed-out hook for another 5s while the child survived.
+      - option: Call syscall.Kill(-cmd.Process.Pid, SIGKILL) after cmd.Run without a holder process.
+        why: cmd.Run calls Wait and releases the child's PID to the OS, so a post-Wait kill to -pid can hit an unrelated process group that reused the ID.
     upholds: [timeout-signals-process-group]

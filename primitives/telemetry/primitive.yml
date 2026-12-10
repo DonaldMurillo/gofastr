@@ -27,6 +27,10 @@ invariants:
     enforced_by:
       - test: battery/telemetry.TestExternalTracerProviderIsLeftAlone
       - test: battery/telemetry.TestInitInstallsATracerProvider
+  - id: log-sink-closes-last
+    rule: Telemetry registers its shutdown hook via App.OnStopFirst and coordinates with battery/log so its log sink stays open until all ordinary OnStop teardown hooks finish and battery/log writes app.stop, in either plugin registration order.
+    enforced_by:
+      - test: battery/telemetry.TestLogSinkStaysOpenForOtherStopHooks
 decisions:
   - id: battery-aliases-internal-alert-kinds
     date: 2026-11-19

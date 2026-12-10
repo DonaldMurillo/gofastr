@@ -2,15 +2,18 @@ package middleware
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"runtime/debug"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/panicstack"
 )
 
 const (
@@ -25,42 +28,84 @@ func RecoveryFn(getLogger func() *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rw := &recoveryWriter{statusRecorder: statusRecorder{ResponseWriter: w}}
+			spanSlot := &recoverySpanSlot{}
+			r = r.WithContext(context.WithValue(r.Context(), recoverySpanSlotKey{}, spanSlot))
 			defer func() {
 				if err := recover(); err != nil {
 					if err == http.ErrAbortHandler {
 						panic(err)
 					}
 					err, stack, cut := unwrapPanic(err)
-					cut = cut || rw.started()
-					if stack == nil {
-						stack = debug.Stack()
-					}
-					logger := slog.Default()
-					if getLogger != nil {
-						if l := getLogger(); l != nil {
-							logger = l
-						}
-					}
-					logger.Error("panic recovered",
-						"error", textsafe.Truncate(textsafe.ScrubControlBytes(fmt.Sprint(err)), maxRecoveryPanicLen),
-						"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
-						"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
-						"stack", textsafe.Truncate(string(stack), maxRecoveryStackLen),
-					)
-					if cut {
+					logRecoveredHTTPPanic(spanSlot.ctx(r.Context()), r, getLogger, err, stack)
+					if cut || rw.started() {
 						panic(http.ErrAbortHandler)
 					}
-					h := w.Header()
-					for _, k := range recoveryDroppedHeaders {
-						h.Del(k)
-					}
-					h.Set("Cache-Control", "no-store")
-					i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+					writeRecovery500(w, r)
 				}
 			}()
 			next.ServeHTTP(rw, r)
 		})
 	}
+}
+
+type recoverySpanSlotKey struct{}
+
+type recoverySpanSlot struct {
+	mu  sync.Mutex
+	val context.Context
+}
+
+func (s *recoverySpanSlot) set(ctx context.Context) {
+	s.mu.Lock()
+	s.val = ctx
+	s.mu.Unlock()
+}
+
+func (s *recoverySpanSlot) ctx(fallback context.Context) context.Context {
+	s.mu.Lock()
+	c := s.val
+	s.mu.Unlock()
+	if c != nil {
+		return c
+	}
+	return fallback
+}
+
+func noteRecoverySpanContext(ctx context.Context) {
+	if s, ok := ctx.Value(recoverySpanSlotKey{}).(*recoverySpanSlot); ok && s != nil {
+		s.set(ctx)
+	}
+}
+
+func resolveRecoveryLogger(getLogger func() *slog.Logger) *slog.Logger {
+	if getLogger != nil {
+		if l := getLogger(); l != nil {
+			return l
+		}
+	}
+	return slog.Default()
+}
+
+func logRecoveredHTTPPanic(ctx context.Context, r *http.Request, getLogger func() *slog.Logger, err any, stack []byte) {
+	if stack == nil {
+		stack = debug.Stack()
+	}
+	resolveRecoveryLogger(getLogger).ErrorContext(ctx, "panic recovered",
+		"error", textsafe.Truncate(textsafe.ScrubControlBytes(fmt.Sprint(err)), maxRecoveryPanicLen),
+		"panic_type", fmt.Sprintf("%T", err),
+		"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
+		"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
+		"stack", textsafe.Truncate(panicstack.Origin(string(stack)), maxRecoveryStackLen),
+	)
+}
+
+func writeRecovery500(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	for _, k := range recoveryDroppedHeaders {
+		h.Del(k)
+	}
+	h.Set("Cache-Control", "no-store")
+	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 }
 
 var recoveryDroppedHeaders = [...]string{

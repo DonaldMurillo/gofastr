@@ -103,7 +103,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Indirect (used by webhooks, A2A, harness, Web Bot Auth, MCP). Start at `core/netguard/netguard.go` (`IsInternal`).
 
 ### `core/textsafe`
-- **What:** Text safety primitives: invisible/bidi/C0/C1/tag-character checks (`IsInvisible`, `IsUnsafe`, `StripInvisible`, `StripUnsafe`, preserving valid flag tag sequences), terminal sanitization (`ScrubTerminal`, and `StripANSI`, which removes whole escape sequences with their parameters), Postgres-safe text validation (`Storable`—valid UTF-8 without NUL), and panic logging (`Recovered`, `LogPanic`—call directly as `defer textsafe.LogPanic(ctx, msg)`).
+- **What:** Text safety primitives: invisible/bidi/C0/C1/tag-character checks (`IsInvisible`, `IsUnsafe`, `StripInvisible`, `StripUnsafe`, preserving valid flag tag sequences), terminal sanitization (`ScrubTerminal`, and `StripANSI`, which removes whole escape sequences with their parameters), Postgres-safe text validation (`Storable`—valid UTF-8 without NUL), and panic logging (`Recovered`, `PanicOrigin`, `LogRecovered`, `LogPanic`—call directly as `defer textsafe.LogPanic(ctx, msg)`).
 - **Use:** Mostly indirect; call `Storable` before raw SQL binds and `ScrubTerminal` before printing untrusted output. Start at `core/textsafe/textsafe.go`.
 
 ### `core/webbotauth`

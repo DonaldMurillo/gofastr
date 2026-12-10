@@ -31,6 +31,13 @@ func jobThatPanics(context.Context) error { panic("nightly export: nil ledger") 
 // steps under it, failed when the work returns an error, and failed with
 // the stack when it panics. The panic still reaches the caller.
 func TestJobIsATraceOfItsOwn(t *testing.T) {
+	assertJobSuccessSpan(t)
+	assertJobErrorSpan(t)
+	assertJobPanicSpan(t)
+}
+
+func assertJobSuccessSpan(t *testing.T) {
+	t.Helper()
 	sr := recordSpans(t)
 	outer, parent := otel.Tracer("test").Start(context.Background(), "a request")
 
@@ -61,19 +68,25 @@ func TestJobIsATraceOfItsOwn(t *testing.T) {
 	if job.SpanKind() != trace.SpanKindInternal || job.Status().Code == codes.Error {
 		t.Fatalf("kind %v, status %v", job.SpanKind(), job.Status())
 	}
+}
 
-	sr = recordSpans(t)
+func assertJobErrorSpan(t *testing.T) {
+	t.Helper()
+	sr := recordSpans(t)
 	long := strings.Repeat("x", 2000)
 	want := errors.New("ledger closed\x07" + long)
 	if err := Job(context.Background(), "cron close", func(context.Context) error { return want }); err != want {
 		t.Fatalf("returned %v", err)
 	}
 	st := sr.Ended()[0].Status()
-	if st.Code != codes.Error || !strings.HasPrefix(st.Description, "ledger closed") || strings.Contains(st.Description, "\x07") || len(st.Description) > maxJobErrLen+64 {
-		t.Fatalf("a failed job's status: %v, %d bytes", st.Code, len(st.Description))
+	if st.Code != codes.Error || st.Description != "" {
+		t.Fatalf("a failed job's status = %+v, want Error with empty description (never error text)", st)
 	}
+}
 
-	sr = recordSpans(t)
+func assertJobPanicSpan(t *testing.T) {
+	t.Helper()
+	sr := recordSpans(t)
 	var recovered any
 	func() {
 		defer func() { recovered = recover() }()
@@ -92,7 +105,7 @@ func TestJobIsATraceOfItsOwn(t *testing.T) {
 			stack = kv.Value.AsString()
 		}
 	}
-	if sp.Status().Code != codes.Error || sp.Status().Description != "nightly export: nil ledger" ||
+	if sp.Status().Code != codes.Error || sp.Status().Description != "" ||
 		!strings.HasPrefix(stack, "github.com/DonaldMurillo/gofastr/core/tracing.jobThatPanics(") {
 		t.Fatalf("a panicked job: status %+v, stack:\n%s", sp.Status(), stack)
 	}

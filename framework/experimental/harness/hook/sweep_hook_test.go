@@ -3,7 +3,10 @@ package hook
 import (
 	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -105,4 +108,41 @@ func procAlive(pid int) bool {
 		return false
 	}
 	return s[i+2] != 'Z'
+}
+
+func TestRunSucceedsWithEmptyPATH(t *testing.T) {
+	skipWindows(t)
+	t.Setenv("PATH", "")
+	r := New()
+	_ = r.Register(Hook{Event: EventSessionStart, Command: "exit 0", Source: "user"})
+	res := r.Run(context.Background(), EventSessionStart, nil)
+	if len(res) != 1 || res[0].ExitCode != 0 || res[0].TimedOut {
+		t.Fatalf("hook with empty PATH failed: %+v", res)
+	}
+}
+
+func TestRunPreservesHolderStartError(t *testing.T) {
+	var logs bytes.Buffer
+	prevLog := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prevLog) })
+
+	prevFn := newHookProcGroup
+	newHookProcGroup = func(*exec.Cmd) (*hookGroup, error) {
+		return nil, errors.New("pipe limit reached")
+	}
+	t.Cleanup(func() { newHookProcGroup = prevFn })
+
+	r := New()
+	_ = r.Register(Hook{Event: EventSessionStart, Command: "exit 0", Source: "user"})
+	res := r.Run(context.Background(), EventSessionStart, nil)
+	if len(res) != 1 || res[0].ExitCode != -1 {
+		t.Fatalf("res = %+v, want ExitCode -1", res)
+	}
+	if !strings.Contains(res[0].Output, "pipe limit reached") {
+		t.Errorf("Result.Output = %q, want preserved holder error", res[0].Output)
+	}
+	if !strings.Contains(logs.String(), "pipe limit reached") {
+		t.Errorf("operator log missing holder start error:\n%s", logs.String())
+	}
 }

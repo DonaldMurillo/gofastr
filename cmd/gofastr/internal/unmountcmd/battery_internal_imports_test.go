@@ -15,8 +15,8 @@ import (
 
 // Batteries that already import a gofastr internal/ package, so unmount
 // refuses them. Every other battery stays unmountable: a shared helper
-// it needs is copied into it and pinned to the internal package by a
-// parity test, never imported (framework/docs/content/unmount.md).
+// it needs is promoted to a stdlib-only core/ leaf (never imported from
+// internal/, see framework/docs/content/unmount.md).
 var batteriesImportingInternal = map[string]bool{
 	"admin": true, "cache": true, "desktop": true, "email": true,
 	"log": true, "rtc": true, "search": true, "semantic": true,
@@ -35,29 +35,42 @@ func TestUnmountableBatteriesImportNoInternal(t *testing.T) {
 		if !e.IsDir() || batteriesImportingInternal[e.Name()] {
 			continue
 		}
-		err := filepath.WalkDir(filepath.Join(root, e.Name()), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && (d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_")) {
+		checkBatteryNoInternalImports(t, filepath.Join(root, e.Name()), e.Name(), internal)
+	}
+}
+
+func checkBatteryNoInternalImports(t *testing.T, dir, name, internal string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_") {
 				return filepath.SkipDir
 			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-			if err != nil {
-				return err
-			}
-			for _, imp := range f.Imports {
-				if p, _ := strconv.Unquote(imp.Path.Value); strings.HasPrefix(p, internal) {
-					t.Errorf("%s imports %s: battery/%s would stop being unmountable; copy the helper and pin it with a parity test", path, p, e.Name())
-				}
-			}
 			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		return checkFileNoInternalImports(t, path, name, internal)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkFileNoInternalImports(t *testing.T, path, name, internal string) error {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+	if err != nil {
+		return err
+	}
+	for _, imp := range f.Imports {
+		if p, _ := strconv.Unquote(imp.Path.Value); strings.HasPrefix(p, internal) {
+			t.Errorf("%s imports %s: battery/%s would stop being unmountable; promote the helper to a core/ leaf instead", path, p, name)
 		}
 	}
+	return nil
 }

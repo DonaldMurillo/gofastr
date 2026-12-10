@@ -38,7 +38,7 @@ invariants:
       - test: internal/telemetry.TestCollectorKeepsErrorsSlowAndTheSampledShare
       - test: internal/telemetry.TestLoggedPanicNamesTheFailureAndBringsItsStack
   - id: logged-error-reads-error-lines-only
-    rule: LoggedError reads only a line at ERROR or above carrying a 32-character trace_id, and names its error by the panic attribute, then err, then error, then the message.
+    rule: LoggedError reads only a line at ERROR or above carrying a 32-character trace_id, and extracts only declared metadata (error_code, error.code, panic_type, error_type, error.type, or the constant "panic" when panic is present) plus the origin stack — never arbitrary err, error, panic, or msg text.
     enforced_by:
       - test: internal/telemetry.TestLoggedErrorReadsOnlyErrorsInsideATrace
   - id: sink-runs-outside-the-lock
@@ -50,7 +50,7 @@ invariants:
     enforced_by:
       - test: internal/telemetry.TestStoreDoesNotLinkTheOTelSDK
   - id: otelspan-reads-the-span
-    rule: otelspan makes a span with no parent or a remote parent a root, names a request by method and route (the pattern alone when it already holds the method) made readable, marks a client-kind root Stray and a root that is not server-kind a Job, and takes the error from the status text, then the exception message, and the stack from the exception.stacktrace attribute, then the event's.
+    rule: otelspan makes a span with no parent or a remote parent a root, names a request by method and route (the pattern alone when it already holds the method) made readable, marks a client-kind root Stray and a root that is not server-kind a Job, and takes the failure metadata from error.code, error.type, exception.type, or the standard HTTP status phrase (never status description or exception.message) and the stack from the exception.stacktrace attribute, then the event's.
     enforced_by:
       - test: internal/telemetry/otelspan.TestSpansBecomeOneTraceLine
       - test: internal/telemetry/otelspan.TestStackReachesTheTrace
