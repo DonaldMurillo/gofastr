@@ -92,7 +92,7 @@ func TestVerifyDisablesDuplicatePassesOnlyInSuiteStage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(toolDir, "go"), []byte(`#!/bin/sh
 case "$1" in
   vet) printf '%s\n' "$*" >> "$GOFASTR_TEST_VET_CALLS" ;;
-  env) printf '%s\n' go1.27.4 ;;
+  env) printf '%s\n' go1.27.5 ;;
 esac
 `), 0o700); err != nil {
 		t.Fatal(err)

@@ -707,13 +707,10 @@ func TestMigrateBuiltinRefusesFilteredDB(t *testing.T) {
 	}
 }
 
-func TestProjectPluginTrustBuildsGoPackage(t *testing.T) {
-	isolatePluginEnv(t)
-	t.Setenv("GOWORK", "off")
-	dir := t.TempDir()
-	t.Chdir(dir)
+func writeProjectPluginFixture(t *testing.T) {
+	t.Helper()
 	for path, body := range map[string]string{
-		"go.mod":  "module example.com/helper\n\ngo 1.27.4\n",
+		"go.mod":  "module example.com/helper\n\ngo 1.27.5\n",
 		"main.go": mockSeamPluginSrc,
 		"gofastr.settings.yml": `version: 1
 plugins:
@@ -728,15 +725,17 @@ plugins:
 			t.Fatal(err)
 		}
 	}
+}
 
-	cached := filepath.Join(".gofastr", "plugins", "seamer.exe")
-	assertMissing := func() {
-		t.Helper()
-		if _, err := os.Stat(cached); !os.IsNotExist(err) {
-			t.Fatalf("plugin cache should not exist, stat returned %v", err)
-		}
+func assertPluginCacheMissing(t *testing.T, cached string) {
+	t.Helper()
+	if _, err := os.Stat(cached); !os.IsNotExist(err) {
+		t.Fatalf("plugin cache should not exist, stat returned %v", err)
 	}
+}
 
+func assertProjectPluginUntrusted(t *testing.T, cached string) {
+	t.Helper()
 	for _, args := range [][]string{{"seamer"}, {"plugin", "doctor", "seamer"}} {
 		out, stderr, code := runDispatch(t, args...)
 		if code == 0 || !strings.Contains(out+stderr, "not trusted") ||
@@ -744,19 +743,29 @@ plugins:
 			t.Fatalf("%v should show how to trust the source plugin: %d: %s%s", args, code, out, stderr)
 		}
 	}
-	assertMissing()
+	assertPluginCacheMissing(t, cached)
 	out, stderr, code := runDispatch(t, "plugin", "trust", "seamer")
 	if code == 0 || !strings.Contains(out+stderr, "--allow-override validate") ||
 		!strings.Contains(out+stderr, "example.com/helper") || strings.Contains(out, "Building project plugin") {
 		t.Fatalf("trust without grants = %d: %s%s", code, out, stderr)
 	}
-	assertMissing()
+	assertPluginCacheMissing(t, cached)
+}
 
-	_, stderr, code = runDispatch(t, "plugin", "trust", "seamer", "--allow-override", "validate")
+func TestProjectPluginTrustBuildsGoPackage(t *testing.T) {
+	isolatePluginEnv(t)
+	t.Setenv("GOWORK", "off")
+	t.Chdir(t.TempDir())
+	writeProjectPluginFixture(t)
+
+	cached := filepath.Join(".gofastr", "plugins", "seamer.exe")
+	assertProjectPluginUntrusted(t, cached)
+
+	_, stderr, code := runDispatch(t, "plugin", "trust", "seamer", "--allow-override", "validate")
 	if code != 0 {
 		t.Fatalf("explicit trust = %d: %s", code, stderr)
 	}
-	out, stderr, code = runDispatch(t, "validate")
+	out, stderr, code := runDispatch(t, "validate")
 	if code != 0 || !strings.Contains(out, "OVERRIDDEN:validate") {
 		t.Fatalf("override = %d: %s%s", code, out, stderr)
 	}

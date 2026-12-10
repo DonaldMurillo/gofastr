@@ -72,30 +72,35 @@ func TestInitKeepsHigherExistingGoRequirements(t *testing.T) {
 	cli.Version = "dev"
 	t.Cleanup(func() { cli.Version = oldVersion })
 	t.Setenv("GOTOOLCHAIN", "local")
-	for _, toolchain := range []string{"go1.27.5", "default"} {
+	for _, toolchain := range []string{"go1.27.6", "default"} {
 		t.Run(toolchain, func(t *testing.T) {
-			dir := t.TempDir()
-			clitest.CovT_chdir(t, dir)
-			initial := "module local/existing\n\ngo 1.27.4\n\ntoolchain " + toolchain + "\n\nrequire example.com/existing v1.0.0\n"
-			if err := os.WriteFile("go.mod", []byte(initial), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			clitest.CovT_capStdout(t, func() { RunInit([]string{".", "--module=local/existing", "--no-entity"}) })
-			data, err := os.ReadFile("go.mod")
-			if err != nil {
-				t.Fatal(err)
-			}
-			mod, err := modfile.Parse("go.mod", data, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if mod.Go.Version != "1.27.4" || mod.Toolchain == nil || mod.Toolchain.Name != toolchain {
-				t.Fatalf("init . changed existing Go requirements:\n%s", data)
-			}
-			if len(mod.Require) != 1 || mod.Require[0].Mod.Path != "example.com/existing" {
-				t.Fatalf("init . lost an existing dependency:\n%s", data)
-			}
+			assertInitKeepsExistingGoRequirements(t, toolchain)
 		})
+	}
+}
+
+func assertInitKeepsExistingGoRequirements(t *testing.T, toolchain string) {
+	t.Helper()
+	dir := t.TempDir()
+	clitest.CovT_chdir(t, dir)
+	initial := "module local/existing\n\ngo 1.27.5\n\ntoolchain " + toolchain + "\n\nrequire example.com/existing v1.0.0\n"
+	if err := os.WriteFile("go.mod", []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clitest.CovT_capStdout(t, func() { RunInit([]string{".", "--module=local/existing", "--no-entity"}) })
+	data, err := os.ReadFile("go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mod.Go.Version != "1.27.5" || mod.Toolchain == nil || mod.Toolchain.Name != toolchain {
+		t.Fatalf("init . changed existing Go requirements:\n%s", data)
+	}
+	if len(mod.Require) != 1 || mod.Require[0].Mod.Path != "example.com/existing" {
+		t.Fatalf("init . lost an existing dependency:\n%s", data)
 	}
 }
 
