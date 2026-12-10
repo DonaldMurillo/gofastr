@@ -38,7 +38,7 @@ func TestSystemBannerIsQuietUnlessOffline(t *testing.T) {
 	no := false
 	off := SystemBanner(SystemBannerProps{ID: "sys", Title: "Connection lost", Offline: true, Tone: "warning", Dismiss: &no}, nil)
 	has(t, off, `role="alert"`, "losing the connection is not announced as urgent")
-	has(t, off, `aria-live="assertive"`, "the offline banner does not say how urgent it is")
+	hasNot(t, off, "aria-live", "role=alert implies assertive; doubling aria-live announces twice")
 	has(t, off, `data-hui-system-offline=""`, "the runtime cannot find the banner it owns")
 }
 

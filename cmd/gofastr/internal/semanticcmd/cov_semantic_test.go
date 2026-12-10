@@ -23,6 +23,7 @@ func covT_embedSandbox(t *testing.T) string {
 	// Unix. Keep both pointed at the test sandbox so snapshot/WAL files never
 	// touch the developer's real index (or collide with another process).
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	if got, err := os.UserHomeDir(); err != nil || filepath.Clean(got) != filepath.Clean(home) {
 		t.Fatalf("embed sandbox did not isolate user home: got=%q err=%v want=%q", got, err, home)
 	}
@@ -179,8 +180,10 @@ func TestChooseEmbedderOllama(t *testing.T) {
 func TestLocalSnapshotDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	dir := localSnapshotDir()
-	if !strings.Contains(dir, ".gofastr") || !strings.Contains(dir, "semantic") {
+	if !strings.Contains(dir, filepath.Join(".local", "state", "gofastr", "semantic")) {
 		t.Fatalf("snapshot dir = %q", dir)
 	}
 	t.Chdir(t.TempDir())
@@ -189,16 +192,128 @@ func TestLocalSnapshotDir(t *testing.T) {
 	}
 }
 
-// Changing the name format orphans every index already on disk.
+// Changing the name format orphans every index already on disk; new indexes
+// live under $XDG_STATE_HOME/gofastr/semantic/<tag> (or ~/.local/state/...)
+// while read-only operations fall back to an existing ~/.gofastr/semantic/<tag>.
 func TestLocalSnapshotDirNameIsPinned(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the pinned cwd is the Unix root")
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	t.Chdir("/")
-	if got, want := localSnapshotDir(), filepath.Join(home, ".gofastr", "semantic", "42099b4af021"); got != want {
-		t.Fatalf("snapshot dir for / = %q, want %q (first 12 hex of sha1(\"/\"))", got, want)
+	wantDefault := filepath.Join(home, ".local", "state", "gofastr", "semantic", "42099b4af021")
+	assertSnapshotDir(t, false, wantDefault, "default /")
+	assertLegacySnapshotFallback(t, home, wantDefault)
+	assertXDGSnapshotOverrides(t, wantDefault)
+	assertReadSnapshotStatErrors(t)
+	assertUnsetHomeSnapshotError(t)
+}
+
+func assertReadSnapshotStatErrors(t *testing.T) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "absent")
+	if _, err := resolveWithLegacySnapshotDir(filepath.Join(file, "child"), missing, true); err == nil {
+		t.Fatal("non-NotExist error on XDG stat was swallowed")
+	}
+	if _, err := resolveWithLegacySnapshotDir(missing, filepath.Join(file, "child"), true); err == nil {
+		t.Fatal("non-NotExist error on legacy stat was swallowed")
+	}
+	legacyDir := t.TempDir()
+	if _, err := resolveWithLegacySnapshotDir(filepath.Join(file, "sub", "tag"), legacyDir, false); err == nil {
+		t.Fatal("migration MkdirAll error was swallowed")
+	}
+	// Renaming a directory into its own descendant fails with EINVAL, proving Rename error propagation.
+	if _, err := resolveWithLegacySnapshotDir(filepath.Join(legacyDir, "child"), legacyDir, false); err == nil {
+		t.Fatal("migration Rename error was swallowed")
+	}
+}
+
+func assertSnapshotDir(t *testing.T, readOnly bool, want, label string) {
+	t.Helper()
+	if got, err := resolveSnapshotDir(readOnly); err != nil || got != want {
+		t.Fatalf("%s (readOnly=%v) = %q (%v), want %q", label, readOnly, got, err, want)
+	}
+}
+
+func assertLegacySnapshotFallback(t *testing.T, home, wantDefault string) {
+	t.Helper()
+	legacy := filepath.Join(home, ".gofastr", "semantic", "42099b4af021")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertSnapshotDir(t, true, wantDefault, "non-dir legacy ignored")
+	if err := os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "marker"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertSnapshotDir(t, true, legacy, "read-only legacy fallback")
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	wantXDG := filepath.Join(xdg, "gofastr", "semantic", "42099b4af021")
+	assertSnapshotDir(t, false, wantXDG, "explicit XDG_STATE_HOME write with legacy")
+	assertSnapshotDir(t, true, wantXDG, "explicit XDG_STATE_HOME read with legacy")
+	t.Setenv("XDG_STATE_HOME", "")
+
+	// An active legacy writer (semantic watch) blocks migration without moving the directory.
+	active, err := semantic.Open(semantic.Options{
+		Embedder: semantic.NewStubEmbedder(16),
+		Keyword:  semantic.NewMemoryKeyword(),
+		Path:     legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveSnapshotDir(false); err == nil {
+		_ = active.Close()
+		t.Fatal("writable open migrated legacy dir while an active writer held its lock")
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		_ = active.Close()
+		t.Fatalf("legacy dir disappeared while active writer held its lock: %v", err)
+	}
+	if err := active.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Writable open migrates legacy into XDG once unlocked, preserving existing files.
+	assertSnapshotDir(t, false, wantDefault, "write migrates legacy to XDG")
+	if _, err := os.Stat(filepath.Join(wantDefault, "marker")); err != nil {
+		t.Fatalf("migrated XDG dir missing legacy contents: %v", err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy dir still present after migration: %v", err)
+	}
+}
+
+func assertXDGSnapshotOverrides(t *testing.T, wantDefault string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", "relative/state")
+	assertSnapshotDir(t, false, wantDefault, "relative XDG_STATE_HOME ignored")
+
+	t.Setenv("XDG_STATE_HOME", "")
+	assertSnapshotDir(t, true, wantDefault, "XDG dir wins once present")
+}
+
+func assertUnsetHomeSnapshotError(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	if got, err := resolveSnapshotDir(false); err == nil {
+		t.Fatalf("unset HOME and XDG_STATE_HOME returned %q, want error", got)
 	}
 }
 

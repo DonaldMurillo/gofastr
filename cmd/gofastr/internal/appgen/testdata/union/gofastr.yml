@@ -72,6 +72,8 @@ entities:
   # Relations, cursors, indices, MCP and a public read.
   - name: authors
     crud: true
+    access:
+      read: authors:read
     fields:
       - name: email
         type: string
@@ -195,7 +197,7 @@ entities:
       - name: grade
         type: string
         required: true
-      - name: contact_email
+      - name: contact_note
         type: string
 
   # A state machine with a stamp and a system move, display views and

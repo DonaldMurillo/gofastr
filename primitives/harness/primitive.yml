@@ -97,4 +97,4 @@ decisions:
     rejected:
       - option: Run the TOFU gate and spawn MCP servers inside New.
         why: There is no approval store yet and the CLI decides which transports and clients run, so New would need flags it cannot honour.
-    revisit_if: An approval store or a permission preset file format lands.
+    revisit_if: Embedded non-CLI harness callers need programmatic TOFU approval and preset loading directly inside harness.New.

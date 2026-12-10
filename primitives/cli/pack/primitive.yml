@@ -82,7 +82,7 @@ decisions:
     rejected:
       - option: Leave the env-backed fields empty.
         why: The packed spec would no longer regenerate the app it came from.
-    revisit_if: The app spec gains a way to name a secret by environment variable instead of value.
+    revisit_if: gofastr pack adds an opt-in mode to emit ${KEY} environment placeholders instead of concrete .env values.
     upholds: [secret-output-is-owner-only, env-read-as-the-app-reads-it]
   - id: fragment-writes-no-app-section
     date: 2026-11-28

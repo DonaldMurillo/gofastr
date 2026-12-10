@@ -100,4 +100,3 @@ decisions:
         why: Framework code cannot import an example.
       - option: An exported framework package.
         why: The generated Style handle would become framework API.
-    revisit_if: framework/ui ships a docs page layout.

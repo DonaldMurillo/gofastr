@@ -10,6 +10,8 @@ import (
 
 func TestPrimitiveImports(t *testing.T) {
 	importcheck.Run(t,
+		importcheck.Ban{Deny: "github.com/DonaldMurillo/gofastr/framework/gallery", Primitive: "uihost", Why: "The component gallery is a showcase catalog (which pulls image/demo code); uihost is linked into every app and must not pull the gallery in.", Instead: "Mount gallery routes from the host app or cmd/gofastr theme editor instead of importing framework/gallery inside framework/uihost."},
 		importcheck.Ban{Deny: "github.com/DonaldMurillo/gofastr/framework/image", Primitive: "uihost.assets", Why: "framework/image links every image decoder and the WebP encoder, and framework/uihost is in every web app's dependency graph.", Instead: "Derive sized PNG icons in framework/image (image.AppIcons or image.DeriveAppIcons) and pass the map to uihost.WithAppIcons."},
+		importcheck.Ban{Deny: "github.com/DonaldMurillo/gofastr/framework/sdkdocs", Primitive: "uihost", Why: "The SDK reference documentation site is opt-in host content; uihost must stay free of documentation pages and their assets.", Instead: "Mount framework/sdkdocs from the host app rather than importing it from framework/uihost."},
 	)
 }

@@ -160,10 +160,10 @@ decisions:
   - id: framework-theme-is-adaptive
     date: 2026-11-16
     status: accepted
-    decision: theme.Default ships a complete dark palette while core-ui's lower-level style.DefaultTheme stays light-only.
+    decision: theme.Default ships a complete dark palette while core-ui's lower-level style.DefaultTheme stays light-only; theme-less generated apps with marketing chrome use theme.Default (non-marketing theme-less apps fall back to style.DefaultTheme), and apps declaring app.theme start from style.DefaultTheme — seeding the dark palette from theme.Default only when app.theme.dark is declared so stock dark tokens do not override a light-only brand palette (appgen.app.shell/adaptive-theme-only-without-a-palette).
     rejected:
       - option: Make style.DefaultTheme adaptive.
-        why: The lower-level core-ui theme stays light-only for compatibility; host apps and generated projects use theme.Default.
+        why: The lower-level core-ui theme stays light-only for compatibility and as the baseline for declared light-only palettes; host apps and theme-less marketing projects use theme.Default.
     upholds: [default-theme-is-adaptive]
   - id: dark-is-not-copied-from-light
     date: 2026-11-16

@@ -25,6 +25,8 @@ app:
     url: file:demo.db
 entities:
   - name: users
+    access:
+      read: users:read
     fields:
       - name: email
         type: string

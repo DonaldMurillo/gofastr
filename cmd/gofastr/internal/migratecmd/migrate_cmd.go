@@ -55,7 +55,7 @@ func RunMigrate(args []string) {
 	case "diff":
 		cli.Fail("`gofastr migrate diff` has been removed.")
 		cli.Info("It applied an app spec directly onto a live DB. Use `gofastr migrate generate <name>` to emit a reviewable migration, then `gofastr migrate up`. See `gofastr docs migrations`.")
-		cli.OsExit(1)
+		cli.OsExit(2)
 	case "generate":
 		runMigrateGenerate(rest)
 	case "force":
