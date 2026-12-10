@@ -736,7 +736,7 @@ a message about the system, shown by the server's own render: role=status so it 
 
 === SystemBanner / offline ===
 the built-in connection message, and the one system banner worth interrupting for: assertive, marked as the runtime's, shipped hidden because the runtime — not the page — shows it, and carrying no dismiss because its ending is the reconnect
-<div aria-live="assertive" data-hui-system="" data-hui-system-id="sys-offline" data-hui-system-offline="" hidden="" role="alert"><p data-cui-internal=""><span>Warning: </span>Connection lost</p><p data-cui-internal="">Changes are paused until the connection comes back.</p></div>
+<div data-hui-system="" data-hui-system-id="sys-offline" data-hui-system-offline="" hidden="" role="alert"><p data-cui-internal=""><span>Warning: </span>Connection lost</p><p data-cui-internal="">Changes are paused until the connection comes back.</p></div>
 
 === SystemBanner / new version ===
 a dismissable message the page did not show: it ships hidden for an island swap or the runtime to reveal, and the id is what keeps it from being shown twice

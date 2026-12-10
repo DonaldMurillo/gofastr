@@ -38,11 +38,11 @@ decisions:
   - id: standalone-sidecar-page
     date: 2026-11-18
     status: accepted
-    decision: The web client is a dev-only page on a random loopback port with its CSS and script inline and its own SSE /events stream, opted out of check-csp by directive.
+    decision: The standalone web sidecar is a dev-only loopback page for remote or headless harness servers with inline CSS/script and its own SSE /events stream (distinct from cli.harness.web/inline-chat-page, which serves the in-process CLI chat page), opted out of check-csp by directive.
     rejected:
       - option: Build it as a GoFastr app with islands, the styling surface and the /__gofastr/sse bus.
         why: That puts the whole framework app stack inside the harness process for a single-user operator page.
-    revisit_if: The web client is wired into gofastr harness or becomes the dogfooded GoFastr app the architecture doc plans.
+    revisit_if: harness/client/web and cli/harness/web consolidate onto one shared GoFastr browser client app.
   - id: origin-optional
     date: 2026-11-18
     status: accepted

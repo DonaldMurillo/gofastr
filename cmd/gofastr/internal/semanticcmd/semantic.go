@@ -94,21 +94,94 @@ func printSemanticHelp() {
 }
 
 func localSnapshotDir() string {
+	dir, _ := resolveSnapshotDir(true)
+	return dir
+}
+
+func resolveSnapshotDir(readOnly bool) (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = "unknown"
 	}
 	h := sha1.Sum([]byte(cwd))
 	tag := hex.EncodeToString(h[:6])
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gofastr", "semantic", tag)
+	if state := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(state) {
+		return filepath.Join(state, "gofastr", "semantic", tag), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", fmt.Errorf("cannot resolve semantic state directory: set XDG_STATE_HOME or HOME")
+	}
+	xdgDir := filepath.Join(home, ".local", "state", "gofastr", "semantic", tag)
+	legacy := filepath.Join(home, ".gofastr", "semantic", tag)
+	return resolveWithLegacySnapshotDir(xdgDir, legacy, readOnly)
+}
+
+func resolveWithLegacySnapshotDir(xdgDir, legacy string, readOnly bool) (string, error) {
+	if _, err := os.Stat(xdgDir); err == nil {
+		return xdgDir, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	info, err := os.Stat(legacy)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return xdgDir, nil
+		}
+		return "", err
+	}
+	if !info.IsDir() {
+		return xdgDir, nil
+	}
+	if readOnly {
+		return legacy, nil
+	}
+	if err := migrateLegacySnapshotDir(legacy, xdgDir); err != nil {
+		return "", err
+	}
+	return xdgDir, nil
+}
+
+func migrateLegacySnapshotDir(legacy, xdgDir string) error {
+	if err := checkLegacyIndexUnlocked(legacy); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(xdgDir), 0o700); err != nil {
+		return err
+	}
+	return os.Rename(legacy, xdgDir)
+}
+
+func checkLegacyIndexUnlocked(legacy string) error {
+	root, err := os.OpenRoot(legacy)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	lock, err := root.OpenFile(indexLockName, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("open legacy index lock: %w", err)
+	}
+	defer lock.Close()
+	held, err := filelock.TryLock(lock)
+	if err != nil {
+		return fmt.Errorf("lock legacy index: %w", err)
+	}
+	if !held {
+		return errors.New("another process has the legacy index open for writing (a running `gofastr semantic watch`?); stop it before migrating")
+	}
+	return nil
 }
 
 func openLocalIndex(readOnly bool) (semantic.Index, error) {
+	dir, err := resolveSnapshotDir(readOnly)
+	if err != nil {
+		return nil, err
+	}
 	idx, err := semantic.Open(semantic.Options{
 		Embedder: chooseEmbedder(),
 		Keyword:  semantic.NewMemoryKeyword(),
-		Path:     localSnapshotDir(),
+		Path:     dir,
 		ReadOnly: readOnly,
 	})
 	return idx, err
@@ -321,7 +394,12 @@ func failSemanticJSON(err error) {
 }
 
 func embedClear() {
-	dir := localSnapshotDir()
+	dir, err := resolveSnapshotDir(true)
+	if err != nil {
+		cli.Fail("clear: %v", err)
+		cli.OsExit(1)
+		return
+	}
 	if err := clearIndexDir(dir); err != nil {
 		cli.Fail("clear %s: %v", dir, err)
 		cli.OsExit(1)

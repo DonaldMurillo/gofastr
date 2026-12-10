@@ -42,27 +42,12 @@ type SystemBannerProps struct {
 	Strings *Strings
 }
 
-// SystemBanner renders the message: role=status, or role=alert with
-// aria-live=assertive when Offline.
+// SystemBanner renders the message: role=status, or role=alert when Offline
+// (role=alert implies aria-live=assertive without doubling the announcement).
 func SystemBanner(p SystemBannerProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
-	if p.ID == "" {
-		panic("headless: SystemBanner requires ID — it is the message's identity, so the same message is not shown twice")
-	}
-	if p.Title == "" {
-		panic("headless: SystemBanner requires Title")
-	}
-	tone := orDefault(p.Tone, "info")
-	if _, known := systemTones[tone]; !known {
-		panic("headless: SystemBanner unknown Tone " + tone)
-	}
+	tone := validateSystemBannerProps(p)
 	word := toneWord(tone, p.Strings.Resolve())
-	if p.Offline && p.Shown {
-		panic("headless: SystemBanner Offline is the runtime's — it shows the banner when the connection is lost, so it cannot ship shown")
-	}
-	if p.Offline && (p.Dismiss == nil || *p.Dismiss) {
-		panic("headless: an Offline SystemBanner carries no Dismiss — its ending is the reconnect, and a remembered dismissal would hide the next outage")
-	}
 
 	own := Merge(Safe(p.ExtraAttrs, "role", "aria-live", "hidden"), Attrs(map[string]string{
 		"data-hui-system-id": p.ID,
@@ -70,7 +55,6 @@ func SystemBanner(p SystemBannerProps, s Classes) render.HTML {
 	Mark(own, "data-hui-system")
 	if p.Offline {
 		own["role"] = "alert"
-		own["aria-live"] = "assertive"
 		Mark(own, "data-hui-system-offline", "hidden")
 	} else {
 		own["role"] = "status"
@@ -87,6 +71,31 @@ func SystemBanner(p SystemBannerProps, s Classes) render.HTML {
 		b.El("span", PartVisuallyHidden, nil, render.Text(word+": ")),
 		render.Text(p.Title),
 	}
+	kids := systemBannerKids(b, p, title)
+	return b.El("div", PartRoot, own, kids...)
+}
+
+func validateSystemBannerProps(p SystemBannerProps) string {
+	if p.ID == "" {
+		panic("headless: SystemBanner requires ID — it is the message's identity, so the same message is not shown twice")
+	}
+	if p.Title == "" {
+		panic("headless: SystemBanner requires Title")
+	}
+	tone := orDefault(p.Tone, "info")
+	if _, known := systemTones[tone]; !known {
+		panic("headless: SystemBanner unknown Tone " + tone)
+	}
+	if p.Offline && p.Shown {
+		panic("headless: SystemBanner Offline is the runtime's — it shows the banner when the connection is lost, so it cannot ship shown")
+	}
+	if p.Offline && (p.Dismiss == nil || *p.Dismiss) {
+		panic("headless: an Offline SystemBanner carries no Dismiss — its ending is the reconnect, and a remembered dismissal would hide the next outage")
+	}
+	return tone
+}
+
+func systemBannerKids(b Box, p SystemBannerProps, title []render.HTML) []render.HTML {
 	kids := []render.HTML{}
 	if p.Icon != "" {
 		kids = append(kids, b.El("span", PartIcon,
@@ -107,7 +116,7 @@ func SystemBanner(p SystemBannerProps, s Classes) render.HTML {
 		}), "data-hui-system-dismiss"))
 		kids = append(kids, b.El("button", PartDismiss, dismiss, render.Text("×")))
 	}
-	return b.El("div", PartRoot, own, kids...)
+	return kids
 }
 
 func init() {

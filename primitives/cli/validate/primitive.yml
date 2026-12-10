@@ -23,11 +23,12 @@ invariants:
       - test: cmd/gofastr/internal/validatecmd.TestValidateRunsTheRender
       - test: cmd/gofastr/internal/validatecmd.TestValidateFetchesNoFonts
   - id: unscoped-pii-fails
-    rule: An entity that appspec.LintUnscopedPII flags makes validate exit 1, where gofastr generate only warns.
+    rule: An entity that appspec.LintUnscopedPII flags makes both gofastr validate and gofastr generate exit 1 before writing files.
     enforced_by:
       - test: cmd/gofastr/internal/validatecmd.TestValidatePIIExits1
       - test: cmd/gofastr/internal/validatecmd.TestValidateAuthOnPIIExits1
       - test: cmd/gofastr/internal/validatecmd.TestValidatePIIOwnerFieldOk
+      - test: cmd/gofastr/internal/appgen.TestGenerateRefusesUnscopedPII
   - id: common-lints-warn
     rule: validate prints every appgen.CommonLintFindings message as a warning prefixed with the spec path and still exits 0.
     enforced_by:

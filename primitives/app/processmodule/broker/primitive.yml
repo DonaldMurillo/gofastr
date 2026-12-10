@@ -93,7 +93,7 @@ decisions:
     rejected:
       - option: Reject MintDelegation calls that omit withDelegationModule immediately.
         why: Unit tests mint unbound handles directly against the broker without a module proxy wrapper.
-    revisit_if: Every MintDelegation caller stamps withDelegationModule, as serveProxy and dispatchToolCall do today, so an unbound handle can be refused.
+    revisit_if: The MintDelegation(nil, ...) ambient-mint contract is removed or replaced with an explicit module-binding parameter and direct broker unit tests stamp withDelegationModule (production request callers serveProxy and dispatchToolCall already do) so unbound handles can be refused unconditionally.
     upholds: [delegation-handle-resolution]
   - id: tool-calls-delegate-no-authority
     date: 2026-11-16

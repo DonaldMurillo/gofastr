@@ -27,7 +27,7 @@ invariants:
       - test: cmd/gofastr/internal/migratecmd.TestMigrateDownRefusesBadCount
       - test: cmd/gofastr/internal/migratecmd.TestMigrateForceRefusesBadVersion
   - id: diff-is-removed
-    rule: migrate diff exits 1 and names migrate generate.
+    rule: migrate diff exits 2 (matching removed generators and unknown subcommands) and names migrate generate.
     enforced_by:
       - test: cmd/gofastr/internal/migratecmd.TestRemovedMigrateDiffExitsNonZero
   - id: create-db-checks-first
