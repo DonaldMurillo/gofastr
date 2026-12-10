@@ -1,6 +1,7 @@
 package textsafe
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,24 @@ func TestRecoveredHandlesCyclicAndDeepValues(t *testing.T) {
 	if got := Recovered(n); got != "<*textsafe.node>" {
 		t.Fatalf("Recovered(cyclic ptr) = %q, want type fallback", got)
 	}
+	// Acyclic value exceeding maxRecoveredDepth falls back to type name.
+	var deep *node
+	for range maxRecoveredDepth + 2 {
+		deep = &node{next: deep}
+	}
+	if got := Recovered(deep); got != "<*textsafe.node>" {
+		t.Fatalf("Recovered(deep acyclic ptr) = %q, want type fallback", got)
+	}
+	// Cyclic fmt.Stringer falls back without calling String().
+	cs := &cyclicStringer{}
+	cs.self = cs
+	if got := Recovered(cs); got != "<*textsafe.cyclicStringer>" {
+		t.Fatalf("Recovered(cyclic Stringer) = %q, want type fallback", got)
+	}
+	// Panicking fmt.Stringer (including nested panic) never escapes Recovered.
+	if got := Recovered(nestedPanicStringer{}); got == "" {
+		t.Fatalf("Recovered(panicking Stringer) returned empty string")
+	}
 	// Non-cyclic map/struct still formats normally.
 	if got := Recovered(map[string]int{"a": 1}); got != "map[a:1]" {
 		t.Fatalf("Recovered(plain map) = %q, want map[a:1]", got)
@@ -64,6 +83,14 @@ func TestRecoveredHandlesCyclicAndDeepValues(t *testing.T) {
 		t.Fatalf("Recovered(nil) = %q, want <nil>", got)
 	}
 }
+
+type cyclicStringer struct{ self *cyclicStringer }
+
+func (c *cyclicStringer) String() string { return fmt.Sprint(c.self) }
+
+type nestedPanicStringer struct{}
+
+func (nestedPanicStringer) String() string { panic(nestedPanicStringer{}) }
 
 type errString string
 

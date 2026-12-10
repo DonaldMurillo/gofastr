@@ -132,3 +132,50 @@ func TestModulePanicNamesLogFile(t *testing.T) {
 		t.Errorf("the boot error carries a live control byte: %q", err)
 	}
 }
+
+type stopValPanicBattery struct {
+	countBattery
+	val any
+}
+
+func (b *stopValPanicBattery) OnStart(context.Context) error { return nil }
+func (b *stopValPanicBattery) OnStop(context.Context) error  { panic(b.val) }
+
+type badStringer struct{}
+
+func (badStringer) String() string { panic(badStringer{}) }
+
+// StopAll continues stopping remaining batteries even when an earlier battery
+// panics with a cyclic value or a panicking fmt.Stringer.
+func TestBatteryStopAllSurvivesFormattingPanic(t *testing.T) {
+	cyclic := map[string]any{}
+	cyclic["self"] = cyclic
+	for name, val := range map[string]any{"cyclic-map": cyclic, "panicking-stringer": badStringer{}} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			app := NewApp(WithLogger(slog.New(slog.NewTextHandler(&buf, nil))))
+			var secondStopped bool
+			second := &stopTrackBattery{countBattery: countBattery{name: "a-second"}, onStop: func() { secondStopped = true }}
+			first := &stopValPanicBattery{countBattery: countBattery{name: "z-first"}, val: val}
+			_ = app.Batteries.Register(second)
+			_ = app.Batteries.Register(first)
+			if err := app.Batteries.InitAll(app); err != nil {
+				t.Fatal(err)
+			}
+			if err := app.Batteries.StopAll(context.Background()); err == nil {
+				t.Fatal("expected error from panicking OnStop")
+			}
+			if !secondStopped {
+				t.Fatal("StopAll aborted before stopping remaining battery")
+			}
+		})
+	}
+}
+
+type stopTrackBattery struct {
+	countBattery
+	onStop func()
+}
+
+func (b *stopTrackBattery) OnStart(context.Context) error { return nil }
+func (b *stopTrackBattery) OnStop(context.Context) error  { b.onStop(); return nil }
