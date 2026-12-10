@@ -117,12 +117,3 @@ decisions:
         why: A shell the adapter backgrounded outlives the turn and keeps editing the world.
     revisit_if: A supported platform reuses a process-group id while members of the old group still run.
     upholds: [turn-kills-its-group]
-  - id: capped-output-in-internal
-    date: 2026-11-30
-    status: accepted
-    decision: cmd/kiln's and codegen's cappedBuffer types are gone; both use internal/cappedbuf.Buffer.
-    rejected:
-      - option: Keep the two unexported copies.
-        why: Both packages may import internal/, so only the missing package kept them apart.
-    revisit_if: One caller needs to fail the write past its limit.
-    upholds: [one-capped-output-buffer]

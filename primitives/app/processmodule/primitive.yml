@@ -60,6 +60,9 @@ decisions:
     date: 2026-11-16
     status: accepted
     decision: Operator approval is the ApprovedGrants set the caller passes to RegisterProcessModule, not an install UI.
+    rejected:
+      - option: Build an interactive install approval screen before supporting process modules.
+        why: Programmatic code-level approval keeps module grants reviewable in source control and avoids blocking headless deployments.
     revisit_if: An install tool with an approval screen ships.
   - id: misconfiguration-panics
     date: 2026-11-16

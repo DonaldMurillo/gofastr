@@ -27,12 +27,3 @@ decisions:
       - option: LRU.
         why: It adds bookkeeping to every lookup, and the cap already covers real column-name working sets.
     upholds: [caches-are-bounded]
-  - id: casing-cache-type
-    date: 2026-11-30
-    status: accepted
-    decision: The camel and snake caches are two values of one cache type holding its map, lock and converter; the second copy of the lookup, evict and store steps, and evictOne, are gone.
-    rejected:
-      - option: Keep the package-level maps and mutexes the tests reset by name.
-        why: The tests reset through the type instead, so nothing needs the copies.
-    revisit_if: One conversion needs a cache policy the other does not.
-    upholds: [one-bounded-cache]

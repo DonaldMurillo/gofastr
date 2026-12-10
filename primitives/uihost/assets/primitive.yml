@@ -228,7 +228,7 @@ decisions:
   - id: static-dir-through-os-root
     date: 2026-11-16
     status: accepted
-    decision: Every static-directory read goes through an os.Root opened on first use.
+    decision: Every static-directory read goes through a rootfs.Root initialised on first use, which reopens an os.Root per operation (rootfs/reopen-per-operation).
     rejected:
       - option: A filepath.Abs and HasPrefix check before the open.
         why: The check is lexical, so a symlinked directory or file served bytes from outside the tree.

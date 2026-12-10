@@ -125,7 +125,7 @@ decisions:
   - id: no-live-channel-is-opt-out
     date: 2026-11-16
     status: accepted
-    decision: Every page opens the island EventSource unless the host opts out with WithNoLiveChannel.
+    decision: Every session-bearing page emits the gofastr-sse meta tag so pages with a live island or offline banner can demand-load sse.js and open the EventSource, unless the host opts out with WithNoLiveChannel.
     rejected:
       - option: No way to drop the EventSource.
         why: A long-lived EventSource is an in-flight request forever, so a host with no live islands could never reach a networkidle wait in end-to-end tests.

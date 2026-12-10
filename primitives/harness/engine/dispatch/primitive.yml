@@ -14,8 +14,3 @@ invariants:
     rule: An error from the tool middleware chain comes back as an IsError tool result with an Error event, never as a Dispatch error.
     enforced_by:
       - test: framework/experimental/harness/engine.TestDispatchMiddlewareErrorBecomesErrorResult
-decisions:
-  - id: argv-summary-lives-with-its-parser
-    date: 2026-11-30
-    status: accepted
-    decision: FormatArgvSummary and its quoting moved out of the engine into permission.ArgvSummary, beside quiet mode's parser of the same strings, and the engine copy was removed; see harness.tool.permission/one-argv-format.

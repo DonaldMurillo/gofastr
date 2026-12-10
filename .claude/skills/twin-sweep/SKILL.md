@@ -172,9 +172,11 @@ Work the families in `twins.md` by finding count, highest first
 2. **Pick one, and record it in `twins.md` and in the registry:**
    - **Merge (preferred).** One function, which every site calls. Delete
      the copies in the same change, with no shim
-     ([[feedback_no_legacy_no_deprecation]]). Delete the `twins` entry,
-     add an invariant saying there is one implementation, and a decision
-     naming the copy that was removed. The model is
+     ([[feedback_no_legacy_no_deprecation]]). Delete the `twins` entry
+     and add an invariant saying there is one implementation; add a
+     decision only when the merge chose an enduring trade-off or
+     boundary (not a changelog naming the deleted copy; see
+     `tooling/registry-records-enduring-trade-offs-only`). The model is
      `primitives/crud/scope/primitive.yml` (`one-scope-gate`).
    - **Parity test.** Use it only when the sites cannot share code (Go vs
      `runtime.js`, Postgres vs SQLite SQL). One table of inputs runs

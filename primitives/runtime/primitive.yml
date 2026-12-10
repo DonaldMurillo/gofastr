@@ -246,6 +246,7 @@ decisions:
         why: Every runtime script URL is built from a fixed /__gofastr/ prefix and a name the loader already pins, and the check cost 29 bytes at level 1 in a core already at its window.
     upholds: [sinks-go-through-the-trusted-types-policy]
   - id: poll-before-push
+    date: 2026-11-15
     status: accepted
     decision: Passive freshness (dashboards, counters, statuses) polls with data-cui-poll; SSE is the last rung.
     rejected:
@@ -292,10 +293,10 @@ decisions:
   - id: one-manual-popover-step
     date: 2026-11-30
     status: accepted
-    decision: The show-as-manual-popover step with its refusal drop lives once, as the kernel's _raise; the copies in the popover module's place(), headless-feedback's syncLayer and headless-disclosure's lift were removed.
+    decision: The show-as-manual-popover step with its refusal drop lives once, as the kernel's _raise; headless-tooltip and framework/dev's overlay stay off _raise because both keep the popover attribute on a refused show.
     rejected:
       - option: Keep a copy in each module because each loads on its own.
-        why: Every runtime module and headless behaviour is loaded by the kernel's loadModule, so the kernel is always there first, as the headless modules' existing calls to NS._isTabStop and NS._html already assume; the cost is 50 bytes of core gzip, itemised in the core budget.
+        why: Every runtime module and headless behaviour is loaded by the kernel's loadModule, so the kernel is always there first; the cost is 50 bytes of core gzip, itemised in the core budget.
       - option: Have headless-tooltip call _raise too.
         why: A tooltip keeps its popover attribute when a show is refused and stays closed until the next hover or focus, because the upgrade turned the sheet's hover reveal off; dropping the attribute would change that, so its show is a different step.
       - option: Have the dev layout layer call _raise.

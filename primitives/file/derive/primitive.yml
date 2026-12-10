@@ -58,12 +58,3 @@ decisions:
       - option: Run it only on values that look like a scheme attack.
         why: A remote https tracker URL passed and was persisted through an image column.
     upholds: [placeholder-is-raster-data-url]
-  - id: placeholder-check-in-urlsafe
-    date: 2026-11-30
-    status: accepted
-    decision: framework/file's isRasterDataURL and framework/ui's placeholderUsable and hasDataScheme are gone; both call urlsafe.InlineRaster, a dependency-free leaf framework/file may import. Validate takes the render sink's stricter rule, so a placeholder carrying %0d, %0a or a backslash, which it used to store and the page never painted, is refused.
-    rejected:
-      - option: Keep the file copy and pin it with TestPlaceholderAllowListsAgree.
-        why: The copy had drifted from the sink on percent-encoded line breaks and backslashes.
-    revisit_if: framework/file must stop importing core-ui.
-    upholds: [one-placeholder-check]

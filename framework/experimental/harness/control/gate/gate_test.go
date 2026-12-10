@@ -12,7 +12,7 @@ import (
 )
 
 func TestCheckHostOrigin(t *testing.T) {
-	hosts, origins := []string{"127.0.0.1:9"}, []string{"http://127.0.0.1:9"}
+	hosts, origins := []string{"127.0.0.1:9", "localhost:9"}, []string{"http://127.0.0.1:9", "http://localhost:9"}
 	for _, tc := range []struct {
 		host, origin string
 		hosts        []string
@@ -20,6 +20,9 @@ func TestCheckHostOrigin(t *testing.T) {
 	}{
 		{"127.0.0.1:9", "", hosts, nil},
 		{"127.0.0.1:9", "http://127.0.0.1:9", hosts, nil},
+		{"LOCALHOST:9", "HTTP://LOCALHOST:9", hosts, nil},
+		{"localho\u017ft:9", "", hosts, ErrHostRefused},
+		{"localhost:9", "http://localho\u017ft:9", hosts, ErrOriginRefused},
 		{"evil.example:9", "", hosts, ErrHostRefused},
 		{"127.0.0.1:9", "http://evil.example", hosts, ErrOriginRefused},
 		{"127.0.0.1:9", "null", hosts, ErrOriginRefused},

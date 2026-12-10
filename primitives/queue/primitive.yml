@@ -97,14 +97,6 @@ invariants:
     enforced_by:
       - test: battery/queue.TestMemoryJobSpans
 decisions:
-  - id: one-retry-function
-    date: 2026-11-30
-    status: accepted
-    decision: retryAt in queue.go is the one retry decision; each backend only reads the job's state from its own store and writes the outcome back.
-    rejected:
-      - option: Keep the budget, ErrPermanent, RetryAfterError and MaxAge checks inline in each backend.
-        why: They were four copies of one rule and had drifted; the inline checks in db.go, memory.go and redis.go were removed, and MemoryQueue.Nack, which skipped the budget for a negative MaxAttempts and requeued such a job forever, now dead-letters it as its worker path did.
-    upholds: [one-retry-decision]
   - id: stress-soak-scales-under-race
     date: 2026-11-16
     status: accepted

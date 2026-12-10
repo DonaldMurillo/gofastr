@@ -320,11 +320,3 @@ decisions:
       - option: Field's shape, the hint kept visible beside the error.
         why: A choice has no rule paragraph to keep beside the violation, and a message inside the label would join the control's accessible name.
     upholds: [choice-error-sits-outside-the-label]
-  - id: one-csrf-hidden-input
-    date: 2026-11-30
-    status: accepted
-    decision: The hidden _csrf input is rendered by middleware.CSRFHiddenInput in core/middleware, which framework/ui and battery/auth both import; Form's csrfHiddenInput and battery/auth's renderCSRFInput are removed.
-    rejected:
-      - option: Keep a copy in framework/ui because it cannot import battery/auth.
-        why: The markup belongs next to the CSRF middleware that reads the field, a package both already import.
-    upholds: [one-csrf-hidden-input]

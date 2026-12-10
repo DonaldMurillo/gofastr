@@ -1,5 +1,5 @@
 primitive: runtime.fragmentmap
-summary: The declared runtime fragment set (kernel, signals, nav, widgets-boot, sse, compute, boot-embed and the static variants) with their class and dependencies, and the tables that give every data-cui-* attribute in the runtime sources one owning fragment or demand module.
+summary: The declared runtime fragment set (kernel, signals, nav, widgets-boot, compute, boot-embed and the static variants) with their class and dependencies, and the tables that give every data-cui-* attribute in the runtime sources one owning fragment or demand module.
 code:
   - core-ui/runtime/fragments.go
 docs:
@@ -21,7 +21,7 @@ invariants:
       - test: core-ui/runtime.TestFragmentDepsAcyclic
   - id: boot-class-stays-boot
     rule: A fragment that installs listeners or fetches at boot with no DOM marker to recover from is boot class and is never made marker-driven.
-    judge: Does this change move a boot-class fragment's behaviour (nav's link hijack, widgets-boot's catalog fetch and delegators, sse's bootstrap, the kernel) behind a DOM marker, or change a fragment's class?
+    judge: Does this change move a boot-class fragment's behaviour (nav's link hijack, widgets-boot's catalog fetch and delegators, the kernel) behind a DOM marker, or change a fragment's class?
 decisions:
   - id: owner-implements-the-handler
     date: 2026-11-20

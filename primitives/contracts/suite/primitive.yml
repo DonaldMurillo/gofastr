@@ -3,17 +3,13 @@ summary: The registered analyzer set in internal/analyzers/suite, which cmd/vett
 code:
   - internal/analyzers/suite/
 on_change:
-  - A newly registered analyzer gets its tools.analyzers child, an allow.Names entry and a line in internal/analyzers/README.md.
+  - A newly registered analyzer gets its tools.analyzers child, a names.Analyzers entry and a line in internal/analyzers/README.md.
 invariants:
   - id: every-analyzer-registered-or-held-back
     rule: Every exported *analysis.Analyzer declared under internal/analyzers is registered in repoAnalyzers or held back by a comment line in suite.go that opens with its name, an em dash and the reason.
     enforced_by:
       - test: internal/analyzers/suite.TestEveryAnalyzerIsWiredOrExplained
       - test: internal/analyzers/suite.TestConstructorAnalyzerDeclared
-  - id: allow-names-match-registration
-    rule: allow.Names lists exactly the registered repo analyzers, so a //gofastr:allow marker can name every analyzer that runs and none that does not.
-    enforced_by:
-      - test: internal/analyzers/suite.TestAllowNamesMatchRegistration
   - id: repo-analyzers-are-guarded
     rule: Each repo analyzer is registered wrapped in allow.Guard, so a //gofastr:allow marker silences its site.
     enforced_by:

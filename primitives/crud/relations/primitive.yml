@@ -122,6 +122,7 @@ decisions:
         why: They were a second copy of the rule and had already drifted once, over the cross-owner exemption.
     upholds: [one-related-scope-builder]
   - id: served-columns-allow-list
+    date: 2026-11-14
     status: accepted
     decision: Included rows serve an allow-list of declared columns.
     rejected:
@@ -180,12 +181,18 @@ decisions:
     date: 2026-11-15
     status: accepted
     decision: An anonymous include of an owner-scoped target answers 200 with an empty relation, where the target's own route answers 401, because canReadEntityGate skips the session check for owner-scoped targets.
+    rejected:
+      - option: Fail the parent response with 401 when an anonymous caller requests an owner-scoped include.
+        why: canReadEntityGate does not separate owner-only session checks from entity RBAC, and the parent entity itself is readable while the empty-owner scope predicate returns zero child rows safely.
     revisit_if: canReadEntityGate gains a mode that applies the session check to owner-scoped targets, so the two status codes can match.
     upholds: [included-child-scope-always-applies]
   - id: write-checks-use-the-read-builder
     date: 2026-11-15
     status: accepted
     decision: The foreign-key and cascade write checks build their target predicates with eagerScopeFilters, so a caller may reference exactly the target rows it may read.
+    rejected:
+      - option: Maintain a separate scope-predicate builder for foreign-key and cascade checks.
+        why: Two builders drift on tenant, owner, and soft-delete rules, risking cross-tenant foreign-key references.
     upholds: [one-related-scope-builder]
   - id: memoise-conversion-by-map
     date: 2026-11-15

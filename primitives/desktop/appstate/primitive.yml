@@ -53,6 +53,6 @@ decisions:
     decision: The state file and fs.writeText share internal/atomicfile.WriteFileNoFollow; cap_fs.go's writeFileAtomic and persist's own temp-and-rename are gone.
     rejected:
       - option: Use atomicfile.WriteFile.
-        why: It writes through a symlink at the target, which both callers refuse.
+        why: It follows a symlink at the target when writing, whereas WriteFileNoFollow atomically replaces the link with a new regular file (atomicfile/no-follow-replaces-the-link) so a planted symlink cannot redirect writes outside the target directory.
     revisit_if: battery/desktop must become unmountable and so stop importing internal/.
     upholds: [one-no-follow-writer]

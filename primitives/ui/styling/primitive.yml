@@ -137,6 +137,7 @@ invariants:
       - test: framework/ui.TestRequiredMarkKeepsAFallback
 decisions:
   - id: generator-ships-no-css
+    date: 2026-11-15
     status: accepted
     decision: The app generator emits no CSS; a surface that needs styling the kit lacks gets a component, layout or token upstream.
     rejected:

@@ -96,7 +96,7 @@ decisions:
     decision: "BREAKING: Unquoted 0x and 0o integer spellings now read as numbers, so enum values such as [0x01, 0x02] can become strings 1 and 2, a string default of 0x10 can fail as integer 16, and unquoted strings in older Pack or Kiln snapshots can read back as integers; quote each value meant to stay a string."
     rejected:
       - option: Keep reading unquoted hex and octal integers as strings.
-        why: That preserves old specs but disagrees with the YAML 1.2 core schema chosen in D-30.
+        why: That preserves old specs but disagrees with the YAML 1.2 core schema (core-schema-integers).
     upholds: [core-schema-integers]
   - id: in-house-subset
     date: 2026-11-18

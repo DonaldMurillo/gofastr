@@ -28,12 +28,3 @@ invariants:
     enforced_by:
       - test: core/stream.TestHubStopClosesConnections
       - test: core/stream.TestHubRegisterAfterStop
-decisions:
-  - id: shared-connection-set
-    date: 2026-11-30
-    status: accepted
-    decision: Hub and StateChannel hold their connections in one generic connSet, Hub with no value and StateChannel with each connection's role; each one's own map, watcher map, watcher goroutine and stop-branch close loop are removed.
-    rejected:
-      - option: Keep two registrations because StateChannel registers on its Run loop after the snapshot read and keeps a role.
-        why: Where and when put is called stays each owner's choice, and the role is the set's value, so the registration itself had nothing to differ on.
-    upholds: [one-connection-set]

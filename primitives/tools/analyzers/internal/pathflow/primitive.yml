@@ -73,11 +73,3 @@ decisions:
     rejected:
       - option: Credit os.MkdirAll and os.CreateTemp under a contained parent too.
         why: os.MkdirAll stats the leaf, follows a link to a directory and returns nil, so the next write through it lands outside; os.CreateTemp's argument is a directory it enters, so a linked one leads out the same way.
-  - id: one-caller-params-walk
-    date: 2026-11-30
-    status: accepted
-    decision: rootwrite's callerParams and rootread's scopeOf and collectParams are replaced by CallerParams, which takes rootwrite's wider reading; rootread keeps only the walk up the enclosing literals that decides whether the scope serves HTTP.
-    rejected:
-      - option: Count only the literals that enclose the sink, as rootread did.
-        why: A closure can hand its parameter to an outer local the sink reads, and that reading stayed silent on it.
-    upholds: [one-caller-params]

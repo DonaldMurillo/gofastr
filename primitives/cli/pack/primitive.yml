@@ -30,7 +30,7 @@ invariants:
       - test: cmd/gofastr/internal/packcmd.TestPackUnionOmitsDerivedDescription
       - test: cmd/gofastr/internal/packcmd.TestPackDropsTheSynthesizedOwnerColumn
   - id: synthesized-screens-dropped
-    rule: The login screen generate adds for an app with auth and no login form, and the create and edit screens it adds for a list, are dropped; an edit form's omitted fields go back to the fields allowlist, and a composite-key record route folds back to its {id}.
+    rule: The login screen generate adds for an app with auth and no login form, and the create screen it adds for a list (plus any legacy synthesized edit screen in older generated apps; cli.appspec.synth/no-synthesized-edit-screen), are dropped; an edit form's omitted fields go back to the fields allowlist, and a composite-key record route folds back to its {id}.
     enforced_by:
       - test: cmd/gofastr/internal/packcmd.TestEditFormPacksBack
       - test: cmd/gofastr/internal/packcmd.TestPackRoundTripPerScreenFiles

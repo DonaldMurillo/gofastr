@@ -41,13 +41,3 @@ invariants:
     rule: ParseSort and filter.ParseSortValues check each sort name through filter.SortIndex.Column, so both resolve a wire name to its column, treat a hidden name as unknown and refuse a no_query one, each under its own phrase keys.
     enforced_by:
       - test: framework/dsl.TestSortFieldRulesMatchFilter
-decisions:
-  - id: sort-names-on-filter-sortindex
-    date: 2026-11-30
-    status: accepted
-    decision: ParseSort's own allowed, noQuery and alias maps are gone; it and filter.ParseSortValues call filter.SortIndex.Column, which takes the two refusal phrases so dsl.* and filter.* keys stay as they were.
-    rejected:
-      - option: Keep two indexes because the phrase keys differ.
-        why: The keys are an argument; the rule they report is one.
-    revisit_if: The filter text and ?sort= need different sort rules.
-    upholds: [one-sort-name-rule]
