@@ -560,9 +560,10 @@ func responseBytes(resp *IdempotentResponse) int {
 const idemReapEvery = time.Minute
 
 func (s *memoryIdempotencyStore) reapLocked(now time.Time) {
-	for e, ok := s.expiries.Min(); ok && s.checkExpiry(e, now); e, ok = s.expiries.Min() {
-		s.removeLocked(e)
-	}
+	s.expiries.Drain(
+		func(e *idemEntry) bool { return s.checkExpiry(e, now) },
+		s.removeLocked,
+	)
 }
 
 func (s *memoryIdempotencyStore) checkExpiry(e *idemEntry, now time.Time) bool {

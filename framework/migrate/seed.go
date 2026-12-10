@@ -117,16 +117,11 @@ func RunSeeds(ctx context.Context, db *sql.DB, registry entity.Registry) error {
 }
 
 func runSQLiteSeeds(ctx context.Context, db *sql.DB, merged map[string]*entity.Entity) error {
-	const waitError = "seed: waiting for SQLite process lock: %w"
-	select {
-	case sqliteSeedGate <- struct{}{}:
-		defer func() { <-sqliteSeedGate }()
-	case <-ctx.Done():
-		return fmt.Errorf(waitError, ctx.Err())
+	releaseGate, err := coremig.AcquireGate(ctx, sqliteSeedGate)
+	if err != nil {
+		return fmt.Errorf("seed: waiting for SQLite process lock: %w", err)
 	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf(waitError, err)
-	}
+	defer releaseGate()
 	release, err := coremig.AcquireSQLiteLease(ctx, db, "_gofastr_seed_lock", seedLease, "seed")
 	if err != nil {
 		return fmt.Errorf("seed: acquire sqlite seed lock: %w", err)

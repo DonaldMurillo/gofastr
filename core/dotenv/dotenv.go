@@ -70,17 +70,28 @@ func ValidateLine(line string) error {
 	return nil
 }
 
-func validatedAssignment(raw string) (string, string, error) {
+// SplitLine validates a raw line for NUL bytes, skips blank lines and '#'
+// comments, and splits a non-comment line into its trimmed key and raw value
+// (stripping an optional export prefix). ok is false for blank/comment lines.
+func SplitLine(raw string) (key, val string, ok bool, err error) {
 	if err := ValidateLine(raw); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-		return "", "", nil
+		return "", "", false, nil
 	}
-	key, val, ok := SplitAssignment(trimmed)
+	key, val, ok = SplitAssignment(trimmed)
 	if !ok {
-		return "", "", errors.New("missing '='")
+		return "", "", false, errors.New("missing '='")
+	}
+	return key, val, true, nil
+}
+
+func validatedAssignment(raw string) (string, string, error) {
+	key, val, ok, err := SplitLine(raw)
+	if err != nil || !ok {
+		return "", "", err
 	}
 	if !isValidKey(key) {
 		return "", "", errors.New("invalid key (want [A-Za-z_][A-Za-z0-9_]*)")

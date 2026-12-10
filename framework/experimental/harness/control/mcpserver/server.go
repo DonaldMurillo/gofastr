@@ -331,17 +331,10 @@ func (s *Server) route(ctx context.Context, req rpcRequest) {
 
 func (s *Server) write(resp rpcResponse) {
 	resp.JSONRPC = "2.0"
-	body, err := json.Marshal(resp)
-	if err != nil {
-		body, _ = json.Marshal(rpcResponse{ //gofastr:allow(discardeddecode) a fixed error under a wire-decoded RawMessage id holds nothing that can fail to encode
-			JSONRPC: "2.0", ID: resp.ID,
-			Error: &rpcError{Code: -32603, Message: "internal error: the result could not be encoded"},
-		})
-	}
+	line := mcp.MarshalJSONRPCLine(resp, resp.ID, "internal error: the result could not be encoded")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, _ = s.out.Write(body)
-	_, _ = s.out.Write([]byte{'\n'})
+	_, _ = s.out.Write(line)
 }
 
 func (s *Server) handleInitialize(req rpcRequest) {

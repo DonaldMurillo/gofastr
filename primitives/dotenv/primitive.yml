@@ -5,22 +5,13 @@ code:
   - core/dotenv/expand.go
 docs:
   - framework/docs/content/dotenv.md
-twins:
-  - job: Read dotenv-style assignments from a file.
-    status: apart
-    why: The readers share assignment and value syntax, but the harness caps the whole file, accepts only provider keys, keeps the first nonempty duplicate, and does not expand references.
-    parity:
-      - framework/experimental/harness/secrets.TestRepoSecretsMatchesDotenvSyntax
-    sites:
-      - path: core/dotenv/dotenv.go
-        note: Parse reads dotenv files.
-      - path: framework/experimental/harness/secrets/secrets.go
-        note: parsePending reads repository secrets before consent.
 invariants:
   - id: split-assignment
-    rule: SplitAssignment trims the key and value and splits at the first equals sign after removing an optional export prefix followed by a space or tab.
+    rule: SplitLine validates NUL bytes, skips blank and comment lines, and delegates to SplitAssignment, which trims the key and value and splits at the first equals sign after removing an optional export prefix followed by a space or tab; both Parse and harness/secrets share SplitLine and ParseLiteralValue.
     enforced_by:
       - test: core/dotenv.TestSplitAssignment
+      - test: core/dotenv.TestSplitLine
+      - test: framework/experimental/harness/secrets.TestRepoSecretsMatchesDotenvSyntax
   - id: parse-literal-value
     rule: ParseLiteralValue applies dotenv quoting and escapes without expanding variable references.
     enforced_by:

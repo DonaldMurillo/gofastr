@@ -4,6 +4,7 @@ code:
   - internal/expiryheap/
 invariants:
   - id: slots-follow-positions
-    rule: After every Push, Remove, Fix and Replace the entries are in min-heap order by Deadline, each entry's slot equals its position, and an entry that left the heap has slot -1.
+    rule: After every Push, Remove, Fix, Replace, and Drain the entries are in min-heap order by Deadline, each entry's slot equals its position, and an entry that left the heap has slot -1.
     enforced_by:
       - test: internal/expiryheap.TestHeapKeepsOrderAndSlots
+      - test: internal/expiryheap.TestHeapDrain

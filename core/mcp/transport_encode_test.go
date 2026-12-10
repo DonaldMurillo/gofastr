@@ -70,3 +70,49 @@ func TestUnencodableResponseAnswered(t *testing.T) {
 		assertInternal(t, "ServeStdio", out.String())
 	})
 }
+
+func assertFallbackLine(t *testing.T, label string, got []byte, wantID, wantMsg string) {
+	t.Helper()
+	if len(got) == 0 || got[len(got)-1] != '\n' {
+		t.Fatalf("%s: missing newline in %q", label, got)
+	}
+	var wire struct {
+		ID    json.RawMessage `json:"id"`
+		Error *RPCError       `json:"error"`
+	}
+	if err := json.Unmarshal(got, &wire); err != nil {
+		t.Fatalf("%s: invalid JSON %q: %v", label, got, err)
+	}
+	if string(wire.ID) != wantID || wire.Error == nil || wire.Error.Code != ErrInternalError || wire.Error.Message != wantMsg {
+		t.Fatalf("%s: got %s, want id=%s code=-32603 message=%q", label, got, wantID, wantMsg)
+	}
+}
+
+func TestMarshalJSONRPCLine(t *testing.T) {
+	got := MarshalJSONRPCLine(Response{JSONRPC: "2.0", ID: 7, Result: "ok"}, 7, "fallback")
+	if len(got) == 0 || got[len(got)-1] != '\n' {
+		t.Fatalf("missing trailing newline: %q", got)
+	}
+	var resp Response
+	if err := json.Unmarshal(got, &resp); err != nil || resp.Result != "ok" {
+		t.Fatalf("unexpected encoded response %q (err=%v)", got, err)
+	}
+
+	bad := Response{JSONRPC: "2.0", Result: math.NaN()}
+	for _, tc := range []struct {
+		name   string
+		id     any
+		wantID string
+	}{
+		{"int", 7, "7"},
+		{"string", "req-1", `"req-1"`},
+		{"raw number", json.RawMessage(`-3`), "-3"},
+		{"nil raw", json.RawMessage(nil), "null"},
+	} {
+		assertFallbackLine(t, tc.name, MarshalJSONRPCLine(bad, tc.id, "custom fallback"), tc.wantID, "custom fallback")
+	}
+
+	for _, id := range []any{math.NaN(), func() {}, json.RawMessage{}, json.RawMessage("{")} {
+		assertFallbackLine(t, "unencodable id", MarshalJSONRPCLine(bad, id, "last resort"), "null", "last resort")
+	}
+}

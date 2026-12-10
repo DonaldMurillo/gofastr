@@ -118,16 +118,9 @@ func parsePending(body, path string) ([]pair, error) {
 }
 
 func parseCredential(raw string) (pair, error) {
-	if err := dotenv.ValidateLine(raw); err != nil {
+	key, valRaw, ok, err := dotenv.SplitLine(raw)
+	if err != nil || !ok {
 		return pair{}, err
-	}
-	line := strings.TrimSpace(raw)
-	if line == "" || strings.HasPrefix(line, "#") {
-		return pair{}, nil
-	}
-	key, valRaw, ok := dotenv.SplitAssignment(line)
-	if !ok {
-		return pair{}, errors.New("missing '='")
 	}
 	if !isProviderCredentialKey(key) {
 		return pair{}, nil

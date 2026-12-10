@@ -60,17 +60,24 @@ func writeEnvelopeError(w http.ResponseWriter, resp Response) {
 	_, _ = w.Write(encodeResponse(resp))
 }
 
-func encodeResponse(resp Response) []byte {
-	b, err := json.Marshal(resp)
+// MarshalJSONRPCLine encodes msg as a newline-terminated JSON line. If msg
+// cannot be marshaled, it logs the error and falls back to a JSON-RPC -32603
+// internal error response under id (or a null id if id itself cannot marshal).
+func MarshalJSONRPCLine(msg, id any, fallbackMsg string) []byte {
+	b, err := json.Marshal(msg)
 	if err == nil {
 		return append(b, '\n')
 	}
 	slog.Error("mcp: response encode failed", slog.String("err", err.Error()))
-	b, err = json.Marshal(newErrorResponse(resp.ID, ErrInternalError, "internal error"))
+	b, err = json.Marshal(newErrorResponse(id, ErrInternalError, fallbackMsg))
 	if err != nil {
-		b, _ = json.Marshal(newErrorResponse(nil, ErrInternalError, "internal error")) //gofastr:allow(discardeddecode) the last-resort reply: a null id and a fixed message hold nothing that can fail to encode
+		b, _ = json.Marshal(newErrorResponse(nil, ErrInternalError, fallbackMsg)) //gofastr:allow(discardeddecode) the last-resort reply: a null id and a fixed message hold nothing that can fail to encode
 	}
 	return append(b, '\n')
+}
+
+func encodeResponse(resp Response) []byte {
+	return MarshalJSONRPCLine(resp, resp.ID, "internal error")
 }
 
 // DecodeEnvelope decodes one JSON-RPC message into dst with numbers kept exact, answering -32700 for bytes that are not
