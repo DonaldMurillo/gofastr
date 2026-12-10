@@ -300,7 +300,7 @@ invariants:
       - test: framework/headless.TestSystemBannerOfflineRefusesShown
       - test: framework/headless.TestSystemBannerOfflineCarriesNoDismiss
   - id: system-banner-ships-hidden
-    rule: A SystemBanner ships hidden unless Shown, as role=status, and an Offline one ships hidden as role=alert with aria-live=assertive.
+    rule: A SystemBanner ships hidden unless Shown, as role=status, and an Offline one ships hidden as role=alert with no aria-live.
     enforced_by:
       - test: framework/headless.TestSystemBannerShipsHiddenUntilShown
       - test: framework/headless.TestSystemBannerIsQuietUnlessOffline

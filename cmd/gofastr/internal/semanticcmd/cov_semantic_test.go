@@ -23,6 +23,7 @@ func covT_embedSandbox(t *testing.T) string {
 	// Unix. Keep both pointed at the test sandbox so snapshot/WAL files never
 	// touch the developer's real index (or collide with another process).
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	if got, err := os.UserHomeDir(); err != nil || filepath.Clean(got) != filepath.Clean(home) {
 		t.Fatalf("embed sandbox did not isolate user home: got=%q err=%v want=%q", got, err, home)
 	}
@@ -179,6 +180,7 @@ func TestChooseEmbedderOllama(t *testing.T) {
 func TestLocalSnapshotDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_STATE_HOME", "")
 	dir := localSnapshotDir()
 	if !strings.Contains(dir, filepath.Join(".local", "state", "gofastr", "semantic")) {
@@ -192,7 +194,7 @@ func TestLocalSnapshotDir(t *testing.T) {
 
 // Changing the name format orphans every index already on disk; new indexes
 // live under $XDG_STATE_HOME/gofastr/semantic/<tag> (or ~/.local/state/...)
-// while an existing ~/.gofastr/semantic/<tag> continues to resolve.
+// while read-only operations fall back to an existing ~/.gofastr/semantic/<tag>.
 func TestLocalSnapshotDirNameIsPinned(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the pinned cwd is the Unix root")
@@ -202,51 +204,63 @@ func TestLocalSnapshotDirNameIsPinned(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Chdir("/")
 	wantDefault := filepath.Join(home, ".local", "state", "gofastr", "semantic", "42099b4af021")
-	if got := localSnapshotDir(); got != wantDefault {
-		t.Fatalf("snapshot dir for / = %q, want %q (first 12 hex of sha1(\"/\"))", got, wantDefault)
-	}
+	assertSnapshotDir(t, false, wantDefault, "default /")
+	assertLegacySnapshotFallback(t, home, wantDefault)
+	assertXDGSnapshotOverrides(t, wantDefault)
+	assertUnsetHomeSnapshotError(t)
+}
 
-	// Absolute XDG_STATE_HOME overrides ~/.local/state; relative XDG_STATE_HOME is ignored.
-	xdg := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", xdg)
-	wantXDG := filepath.Join(xdg, "gofastr", "semantic", "42099b4af021")
-	if got := localSnapshotDir(); got != wantXDG {
-		t.Fatalf("XDG_STATE_HOME snapshot dir = %q, want %q", got, wantXDG)
+func assertSnapshotDir(t *testing.T, readOnly bool, want, label string) {
+	t.Helper()
+	if got, err := resolveSnapshotDir(readOnly); err != nil || got != want {
+		t.Fatalf("%s (readOnly=%v) = %q (%v), want %q", label, readOnly, got, err, want)
 	}
-	t.Setenv("XDG_STATE_HOME", "relative/state")
-	if got := localSnapshotDir(); got != wantDefault {
-		t.Fatalf("relative XDG_STATE_HOME snapshot dir = %q, want %q", got, wantDefault)
-	}
+}
 
-	// Pre-existing legacy ~/.gofastr/semantic/<tag> is kept when no XDG dir exists yet.
-	t.Setenv("XDG_STATE_HOME", "")
+func assertLegacySnapshotFallback(t *testing.T, home, wantDefault string) {
+	t.Helper()
 	legacy := filepath.Join(home, ".gofastr", "semantic", "42099b4af021")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertSnapshotDir(t, true, wantDefault, "non-dir legacy ignored")
+	if err := os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(legacy, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := localSnapshotDir(); got != legacy {
-		t.Fatalf("existing legacy snapshot dir = %q, want %q", got, legacy)
-	}
+	assertSnapshotDir(t, true, legacy, "read-only legacy fallback")
+	assertSnapshotDir(t, false, wantDefault, "write targets XDG even with legacy")
+}
 
-	// Once the XDG dir exists, it takes precedence over the legacy dir.
+func assertXDGSnapshotOverrides(t *testing.T, wantDefault string) {
+	t.Helper()
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	wantXDG := filepath.Join(xdg, "gofastr", "semantic", "42099b4af021")
+	assertSnapshotDir(t, false, wantXDG, "explicit XDG_STATE_HOME write")
+	assertSnapshotDir(t, true, wantXDG, "explicit XDG_STATE_HOME read")
+
+	t.Setenv("XDG_STATE_HOME", "relative/state")
+	assertSnapshotDir(t, false, wantDefault, "relative XDG_STATE_HOME ignored")
+
+	t.Setenv("XDG_STATE_HOME", "")
 	if err := os.MkdirAll(wantDefault, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := localSnapshotDir(); got != wantDefault {
-		t.Fatalf("XDG dir should win once present: got %q, want %q", got, wantDefault)
-	}
+	assertSnapshotDir(t, true, wantDefault, "XDG dir beats legacy once present")
+}
 
-	// With HOME unset and XDG_STATE_HOME set, no relative .gofastr fallback is consulted.
-	cwd := t.TempDir()
-	t.Chdir(cwd)
+func assertUnsetHomeSnapshotError(t *testing.T) {
+	t.Helper()
 	t.Setenv("HOME", "")
-	t.Setenv("XDG_STATE_HOME", xdg)
-	relLegacy := filepath.Join(cwd, ".gofastr", "semantic", filepath.Base(localSnapshotDir()))
-	if err := os.MkdirAll(relLegacy, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if got := localSnapshotDir(); !strings.HasPrefix(got, xdg) {
-		t.Fatalf("unset HOME must not fall back to relative .gofastr: got %q", got)
+	t.Setenv("XDG_STATE_HOME", "")
+	if got, err := resolveSnapshotDir(false); err == nil {
+		t.Fatalf("unset HOME and XDG_STATE_HOME returned %q, want error", got)
 	}
 }
 

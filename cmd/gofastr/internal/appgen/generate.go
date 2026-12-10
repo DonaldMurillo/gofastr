@@ -643,11 +643,19 @@ func refuseUnscopedPII(bp appspec.AppSpec, options GenerateOptions) {
 	if len(findings) == 0 {
 		return
 	}
-	msgs := make([]string, len(findings))
+	errs := make([]error, len(findings))
 	for i, f := range findings {
-		msgs[i] = f.Message()
+		errs[i] = fmt.Errorf("%s", f.Message())
 	}
-	failGenerate(options.json, fmt.Errorf("%s", strings.Join(msgs, "\n")))
+	if options.json {
+		func() {
+			defer cli.BeginJSON()()
+			printGeneratedErrorsJSON(errs...)
+		}()
+	}
+	for _, err := range errs {
+		cli.Fail("%v", err)
+	}
 	cli.OsExit(1)
 }
 
