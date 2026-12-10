@@ -143,7 +143,7 @@ entities:
   - name: properties
     crud: true
     mcp: true
-    # A listing's address is the public product, not personal PII; reads
+    # A listing's location is the public product, not personal PII; reads
     # expose active listings only. Staff holding properties:write can
     # also read private statuses; signing in alone never lifts the scope.
     # Writes stay RBAC-gated so visitors cannot mutate listings.
@@ -206,7 +206,7 @@ entities:
         type: enum
         values: [total, per_month, per_sqft]
         default: total
-      - name: address
+      - name: location
         type: string
         required: true
         max: 300
@@ -565,7 +565,7 @@ screens:
         text: New Property
         entity: properties
         mode: create
-        fields: [title, slug, property_type, listing_type, price, address, city, bedrooms, bathrooms, sqft, description]
+        fields: [title, slug, property_type, listing_type, price, location, city, bedrooms, bathrooms, sqft, description]
 
   - name: property_detail
     route: /properties/{id}
@@ -660,7 +660,7 @@ seed:
         listing_type: sale
         status: active
         price: 750000
-        address: 123 Main St, Apt 4B
+        location: 123 Main St, Apt 4B
         city: San Francisco
         state: California
         bedrooms: 2
@@ -677,7 +677,7 @@ seed:
         listing_type: sale
         status: active
         price: 3200000
-        address: 456 Pacific Coast Hwy
+        location: 456 Pacific Coast Hwy
         city: Malibu
         state: California
         bedrooms: 4
@@ -696,7 +696,7 @@ seed:
         status: active
         price: 2500
         price_unit: per_month
-        address: 789 Park Ave
+        location: 789 Park Ave
         city: San Francisco
         state: California
         bedrooms: 0

@@ -4,7 +4,7 @@ One binary covers scaffolding, hot reload, migrations, contract verification, SD
 
 ## Install
 
-With Go 1.27.4+:
+With Go 1.27.5+:
 
 ```bash
 go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest

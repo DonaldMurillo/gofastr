@@ -112,12 +112,14 @@ func (j *JWTAuth) credentialCurrent(ctx context.Context, c Claims, user User) bo
 	if err != nil {
 		return false
 	}
+	gotCredMAC := c.cred
 	ok := false
 	for _, secret := range append([]string{j.Secret}, j.PreviousSecrets...) {
 		if secret == "" {
 			continue
 		}
-		if hmac.Equal([]byte(c.cred), []byte(credentialTag(secret, user.GetID(), hash))) {
+		expectedCredMAC := credentialTag(secret, user.GetID(), hash)
+		if hmac.Equal([]byte(gotCredMAC), []byte(expectedCredMAC)) {
 			ok = true
 		}
 	}

@@ -58,14 +58,6 @@ invariants:
       - test: core/mcp.TestLoweredSSELimitDoesNotEvictRefusedReplacement
       - test: core/mcp.TestSSESeatKeyGroupsIPv6PrefixAndHonorsTrustedProxies
 decisions:
-  - id: admit-through-stream
-    date: 2026-11-30
-    status: accepted
-    decision: core/stream exports AdmitSeatFunc, AdmitSeat with an evict callback, and SeatCap, and core/mcp admits its SSE subscribers through them.
-    rejected:
-      - option: Keep addSSESubscriber's own cap check, oldest-seat splice and the 16 in seatCapLocked.
-        why: They restated AdmitSeat because AdmitSeat could only close a done channel; the inline admission and the second default were removed once eviction became a callback.
-    upholds: [one-seat-admission]
   - id: connection-agnostic-subscriptions
     date: 2026-11-18
     status: accepted

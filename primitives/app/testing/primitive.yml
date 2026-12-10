@@ -43,14 +43,6 @@ invariants:
       - test: framework.TestSweepServeEntityForPatternPrefersTheLastSegment
       - test: framework.TestEntityForPatternResolvesThroughTheTableName
 decisions:
-  - id: one-coverage-installer
-    date: 2026-11-30
-    status: accepted
-    decision: installSemanticCoverage enables recording and installs every observer; the serving path passes a flush to run after each recorded route.
-    rejected:
-      - option: Install the observers separately in each entrypoint.
-        why: The two copies differed only in the flush; the observer setup in RecordSemanticCoverage and enableSemanticCoverageFromEnv was removed.
-    upholds: [one-coverage-installer]
   - id: coverage-flush-per-test
     date: 2026-11-16
     status: accepted

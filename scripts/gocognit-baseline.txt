@@ -309,7 +309,6 @@
 18 battery/email/email_security_test.go TestEmail_Base64Encoding
 17 battery/email/email_test.go TestBuildMessageSimple
 24 battery/email/header_encoding_test.go TestNonASCIIHeadersAreEncoded
-46 battery/email/header_fold_test.go TestLongHeadersFoldUnder998
 74 battery/email/message.go buildMessage
 31 battery/email/message.go encodeParam
 19 battery/email/message.go qWords
@@ -915,7 +914,6 @@
 28 cmd/gofastr/internal/initcmd/init_symlink_security_test.go TestInitRefusesGoModLinkedOutside
 62 cmd/gofastr/internal/initcmd/init_symlink_security_test.go TestOnboardingWritersRefuseLinksOutOfTheProject
 23 cmd/gofastr/internal/initcmd/init_windows_regression_test.go TestInitGoDirectives
-18 cmd/gofastr/internal/initcmd/init_windows_regression_test.go TestInitKeepsHigherExistingGoRequirements
 22 cmd/gofastr/internal/migratecmd/generate_security_test.go TestGenerateRejectsInvalidEntities
 26 cmd/gofastr/internal/migratecmd/migrate_cmd.go runMigrateStatus
 22 cmd/gofastr/internal/migratecmd/migrate_generate.go runMigrateGenerate
@@ -1041,7 +1039,6 @@
 16 cmd/gofastr/migrate_generate_test.go TestMigrateGenerate_EndToEnd
 29 cmd/gofastr/plugin_integration_test.go TestNativePluginLifecycle
 16 cmd/gofastr/plugin_integration_test.go TestOptInHooksOverridesAndBuiltinBypass
-21 cmd/gofastr/plugin_integration_test.go TestProjectPluginTrustBuildsGoPackage
 21 cmd/gofastr/provenance_test.go TestGeneratedAppFilesAreMarked
 30 cmd/gofastr/read_scope_appspec_test.go TestExampleReadScopeBoots
 16 cmd/gofastr/readme_quickstart_test.go TestReadmeGoQuickstartRuns

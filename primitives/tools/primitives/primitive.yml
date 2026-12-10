@@ -18,6 +18,10 @@ invariants:
       - test: cmd/primitives.TestAntigravityHookAndStopWireFormat
       - test: cmd/primitives.TestCodexHookAndStopWireFormat
       - test: internal/reviewgate.TestPromptIncludesPrimitivesCheckPacket
+  - id: check-and-stop-flag-rule-edits
+    rule: check and stop flag diffs that edit, remove, or supersede an existing invariant or accepted decision in a primitive.yml or northstar file, so rule weakening is escalated rather than slipped past lint.
+    enforced_by:
+      - test: cmd/primitives.TestCheckAndStopDetectRuleEdits
   - id: only-lint-and-stop-run-on-a-broken-registry
     rule: Every command but lint and stop refuses with exit 1 and the findings when the registry does not parse; lint prints the findings and exits 1, and stop turns them into a block once the session has changed a package, module, registry file or governed file, staying silent when it changed none.
     enforced_by:

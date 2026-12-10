@@ -20,7 +20,7 @@ go run ./cmd/primitives                  # the top-level north stars (or `list -
 go run ./cmd/primitives about <work>...  # how we work and what is already built for a type of work
 go run ./cmd/primitives for <path>...    # what governs these files
 go run ./cmd/primitives show <id>        # one north star or primitive's details and its children
-go run ./cmd/primitives check [--staged] # lint, gen --check, and the review packet (twins, docs, on_change, judged, north stars)
+go run ./cmd/primitives check [--staged] # lint, gen --check, and the review packet (rule edits, twins, docs, on_change, judged, north stars)
 go run ./cmd/primitives prove            # break the guards your change touched against their named tests
 ```
 
@@ -195,7 +195,9 @@ in `.claude/settings.json`).
   changed it shows the `on_change` lines, and names the `docs` when none
   of them changed. For each changed file, including test files, it shows
   once per session every rule another primitive `applies` to it, with its
-  `judge` question.
+  `judge` question. If the session edited, removed, or superseded an
+  existing invariant or accepted decision, it also reminds the agent once
+  per session to escalate unless the user explicitly approved the change.
 - **Deny rules** cover what cannot be taken back: a forced push, a push
   to `main`, discarding the whole working tree (`git reset --hard`,
   `git clean`, `git checkout .`, `git restore .`), and reading `.env`

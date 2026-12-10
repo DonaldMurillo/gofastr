@@ -84,11 +84,3 @@ decisions:
     rejected:
       - option: A RevocationList that writes itself to disk.
         why: The auth package would then own a file path and a format that the harness composition already owns for its other state.
-  - id: claim-defaults-in-one-helper
-    date: 2026-11-30
-    status: accepted
-    decision: Claims.withDefaults is the one place a claim set gets its version, JTI and 24-hour expiry; the inline copies in Issuer.Begin and ClaimsFor were removed.
-    rejected:
-      - option: Keep Encode, Begin and ClaimsFor each filling the fields.
-        why: Three copies of the TTL and the JTI rule; Begin already skipped Ver and left it for Encode to fill later.
-    upholds: [one-claim-defaults]

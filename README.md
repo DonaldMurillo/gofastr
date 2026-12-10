@@ -28,7 +28,7 @@ It is designed so both you and your coding agents can move fast without creating
 
 ## Quickstart
 
-Requires Go 1.27.4+. Install the CLI:
+Requires Go 1.27.5+. Install the CLI:
 
 ```bash
 go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest

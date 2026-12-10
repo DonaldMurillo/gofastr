@@ -35,7 +35,7 @@ func postAs(app *framework.App, ctx context.Context, path, body string) *httptes
 func TestVisitorCannotSetLeadStatus(t *testing.T) {
 	app, database := realEstateApp(t)
 	const property = "00000000-0000-4000-8000-000000000001"
-	if _, err := database.Exec(`INSERT INTO properties (id, title, slug, property_type, listing_type, price, address, city, status) VALUES (?, 'Home', 'home', 'house', 'sale', 1, 'Test address', 'Test city', 'active')`, property); err != nil {
+	if _, err := database.Exec(`INSERT INTO properties (id, title, slug, property_type, listing_type, price, location, city, status) VALUES (?, 'Home', 'home', 'house', 'sale', 1, 'Test location', 'Test city', 'active')`, property); err != nil {
 		t.Fatal(err)
 	}
 	leads := []leadForm{
