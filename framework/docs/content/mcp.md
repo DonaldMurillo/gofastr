@@ -302,7 +302,7 @@ srv.NotifyResourceUpdated("docs://api/quickstart")
 
 - Call `NotifyToolsListChanged()`, `NotifyPromptsListChanged()`, or `NotifyResourcesListChanged()` manually when caller permissions change without a registration.
 - Notifications respect both `SetGate` and per-item gates, re-checking caller principals every delivery and every 15s keep-alive (`handler.RecheckPrincipal`).
-- Bounds: 16 buffered notifications per stream (slow clients are dropped), 16 concurrent streams per caller (`SetSSESeatCap`, `SetSSESeatOverflow(mcp.SeatOverflowEvictOldest)`), 1024 total streams (`SetSSEStreamLimit`), and per-process subscription caps. Notifications are process-local (and no-ops on stdio).
+- Bounds: 16 buffered notifications per stream (slow clients are dropped), 16 concurrent streams per caller (`SetSSESeatCap`, `SetSSESeatOverflow(mcp.SeatOverflowEvictOldest)`), 1024 total streams (`SetSSEStreamLimit`), and per-process subscription caps. Anonymous callers are keyed by peer IP via `internal/clientip` — grouping IPv6 peers by `/64` prefix and honoring `X-Forwarded-For` only from `AppConfig.TrustedProxies`. Notifications are process-local (and no-ops on stdio).
 
 ### Pagination
 

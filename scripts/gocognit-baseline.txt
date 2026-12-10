@@ -1927,10 +1927,8 @@
 26 framework/crud/mask_roundtrip_test.go TestMaskedUpsertEchoFollowsAHookChangedKey
 19 framework/crud/mask_roundtrip_test.go TestPGMaskedUpsertEchoFollowsAHookChangedKey
 27 framework/crud/mask_security_test.go TestMaskChangedAfterConstructionAppliesOnRepublish
-45 framework/crud/mcp.go (*CrudHandler).listTool
 20 framework/crud/mcp.go (*CrudHandler).mcpToolGate
 34 framework/crud/mcp.go bodyToolSchema
-22 framework/crud/mcp.go listToolSchema
 22 framework/crud/mcp.go runToolRequest
 18 framework/crud/mcp.go toolFieldsOf
 26 framework/crud/mcp_filter_shapes_test.go TestMCPListToolFilterShapes

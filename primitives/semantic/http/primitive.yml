@@ -18,6 +18,7 @@ invariants:
       - test: battery/semantic.TestHandler_WrongBearerTokenRejected
       - test: battery/semantic.TestHTTPStats_RequiresAuthentication
       - test: battery/semantic.TestHTTPDelete_RequiresAuthentication
+      - test: battery/semantic.TestHTTPAuthRunsBeforeBodyAndMediaChecks
   - id: bearer-compare-is-constant-time
     rule: requireAuth compares the SHA-256 digests of the presented bearer and the configured token with subtle.ConstantTimeCompare, so the time it takes depends on neither the token's bytes nor its length.
     judge: Does requireAuth compare the bearer and the token in any other way, raw bytes through ConstantTimeCompare included, so a guess's timing can show how much of it, or its length, is right?
@@ -41,13 +42,14 @@ invariants:
       - test: battery/semantic.TestHandlerAnswersAreNoStore
       - analyzer: nostore
 decisions:
-  - id: shape-checks-before-auth
-    date: 2026-11-20
+  - id: auth-before-shape-checks
+    date: 2026-12-10
     status: accepted
-    decision: The body-size cap and Content-Type gate run before authentication on /index and /query so oversize payloads and non-JSON media types are rejected cheaply before reading or checking credentials.
+    decision: requireAuth runs outermost on every route, before limitBody and requireJSON, so unauthenticated requests always answer 401 without touching the body or emitting 413/415 pre-auth oracles (upholding security/uniform-anti-enumeration).
     rejected:
-      - option: Authenticate before capping body size and media type.
-        why: Unauthenticated callers could stream arbitrary non-JSON or oversize payloads into the handler chain before the size cap and media-type gate rejected them.
+      - option: Run the body-size cap and Content-Type gate before authentication.
+        why: requireAuth only inspects the Authorization header without reading r.Body, and rejecting non-JSON or oversize requests before auth creates pre-auth 413/415 oracles that contradict unconfigured-auth-fails-closed.
+    upholds: [unconfigured-auth-fails-closed]
   - id: hash-both-sides-before-comparing
     date: 2026-11-21
     status: accepted
