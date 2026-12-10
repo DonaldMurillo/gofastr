@@ -22,10 +22,11 @@ invariants:
     rule: requireAuth compares the SHA-256 digests of the presented bearer and the configured token with subtle.ConstantTimeCompare, so the time it takes depends on neither the token's bytes nor its length.
     judge: Does requireAuth compare the bearer and the token in any other way, raw bytes through ConstantTimeCompare included, so a guess's timing can show how much of it, or its length, is right?
   - id: bodies-are-json-and-capped
-    rule: /index and /query refuse a Content-Type other than application/json with 415 and a body past 1 MiB with 413, a body of unknown length included.
+    rule: /index and /query accept application/json and +json media types through handler.IsJSONContentType (refusing anything else with 415), cap bodies at 1 MiB (413 past it, unknown length included), and emit errors via handler.ErrorBody.
     enforced_by:
       - test: battery/semantic.TestHTTPIndex_RejectsTextPlainJSON
       - test: battery/semantic.TestHTTPIndex_RejectsOversizedChunkedBody
+      - test: battery/semantic.TestHTTPIndex_AcceptsPlusJSONAndUsesErrorBody
   - id: bodies-decode-strictly
     rule: /index and /query refuse a repeated or case-folded JSON key.
     enforced_by:
@@ -43,10 +44,10 @@ decisions:
   - id: shape-checks-before-auth
     date: 2026-11-20
     status: accepted
-    decision: The body-size and Content-Type checks run before authentication.
+    decision: The body-size cap and Content-Type gate run before authentication on /index and /query so oversize payloads and non-JSON media types are rejected cheaply before reading or checking credentials.
     rejected:
-      - option: Authenticate first.
-        why: A 401 for a malformed request would let a probe learn which routes exist.
+      - option: Authenticate before capping body size and media type.
+        why: Unauthenticated callers could stream arbitrary non-JSON or oversize payloads into the handler chain before the size cap and media-type gate rejected them.
   - id: hash-both-sides-before-comparing
     date: 2026-11-21
     status: accepted

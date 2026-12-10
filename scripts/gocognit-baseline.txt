@@ -2078,7 +2078,6 @@
 41 framework/entityui/bulk.go (*UI).BulkHandler
 49 framework/entityui/bulk.go (*UI).RunBulkJob
 17 framework/entityui/bulk.go (*UI).bulkActions
-36 framework/entityui/bulk_export.go (*UI).ExportHandler
 25 framework/entityui/bulk_readhook_security_test.go TestBulkHonorsBeforeGet
 19 framework/entityui/extensions.go (Extension).check
 20 framework/entityui/extensions.go (Extensions).check

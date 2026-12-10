@@ -37,6 +37,8 @@ invariants:
       - test: framework/db/sqlbusy.TestExecReportsRowsOfTheAttemptThatLanded
   - id: settles-are-fenced
     rule: Every settle that retries through sqlbusy is fenced on its claim, so a late retry that lost the race changes nothing.
+    enforced_by:
+      - contract: GOFASTR1409
     judge: Does this change add a retried settle (an UPDATE or DELETE through sqlbusy.Retry or Exec) whose WHERE does not check the claim it settles?
     applies:
       - battery/queue/db.go

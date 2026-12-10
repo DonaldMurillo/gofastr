@@ -275,7 +275,7 @@ func TestTrashWriteCrossSiteRefused(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("a cross-site purge answered %d, want 403", w.Code)
 	}
-	if got, want := strings.TrimSpace(w.Body.String()), `{"error":"forbidden","reason":"forbidden"}`; got != want {
+	if got, want := strings.TrimSpace(w.Body.String()), `{"code":403,"error":"forbidden","reason":"forbidden","success":false}`; got != want {
 		t.Errorf("the cross-site refusal changed body: got %s, want %s", got, want)
 	}
 	if !strings.Contains(listHTML(t, x.ui.List("notes").Deleted(), x.ctx("/notes", "?view=deleted")), "dead one") {
@@ -297,7 +297,7 @@ func TestTrashWriteCrossSiteJSONRefused(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("a cross-site JSON purge answered %d (%s), want 403", w.Code, w.Body.String())
 	}
-	if got, want := strings.TrimSpace(w.Body.String()), `{"error":"forbidden","reason":"forbidden"}`; got != want {
+	if got, want := strings.TrimSpace(w.Body.String()), `{"code":403,"error":"forbidden","reason":"forbidden","success":false}`; got != want {
 		t.Errorf("the refusal is not the one the trash handlers answer: got %s, want %s", got, want)
 	}
 	if !strings.Contains(listHTML(t, x.ui.List("notes").Deleted(), x.ctx("/notes", "?view=deleted")), "dead one") {

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/stream"
@@ -93,18 +91,7 @@ type resourceSubKey struct{ caller, uri string }
 
 func subscriptionCaller(ctx context.Context) string {
 	r, _ := RequestFromContext(ctx)
-	caller := sseSeatKey(ctx, r)
-	const peer = "peer:"
-	if !strings.HasPrefix(caller, peer) {
-		return caller
-	}
-	host := strings.TrimPrefix(caller, peer)
-	ip := net.ParseIP(host)
-	if ip == nil || ip.To4() != nil || ip.To16() == nil {
-		return caller
-	}
-	mask := net.CIDRMask(64, 128)
-	return peer + ip.Mask(mask).String()
+	return sseSeatKey(ctx, r)
 }
 
 func (s *Server) notifySubscribers(n sseNotification) {
