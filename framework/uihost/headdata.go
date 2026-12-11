@@ -104,7 +104,7 @@ func runtimeStringsScript(ctx context.Context) string {
 	return `<script type="application/json" id="gofastr-strings">` + escapeJSONForScript(strs) + `</script>`
 }
 
-func injectHeadData(ctx context.Context, page string) string {
+func headDataBlock(ctx context.Context, page string) string {
 	seed := store.SeedFor(ctx, page)
 	block := signalsJSONScript(seed)
 	if names := signalPageNamesScript(seed); names != "" {
@@ -116,6 +116,11 @@ func injectHeadData(ctx context.Context, page string) string {
 		}
 		block += strs
 	}
+	return block
+}
+
+func injectHeadData(ctx context.Context, page string) string {
+	block := headDataBlock(ctx, page)
 	if block == "" {
 		return page
 	}
@@ -164,7 +169,29 @@ func runtimeModuleManifestScript() string {
 }
 
 func runtimeModulePreloadLinks(pageHTML string, skip ...string) string {
+	return runtimeModulePreloadLinksExtra(pageHTML, "", skip...)
+}
+
+func mergeNeededModules(pageHTML, extraHTML string) []string {
 	mods := runtime.NeededModules(pageHTML)
+	if extraHTML == "" {
+		return mods
+	}
+	extra := runtime.NeededModules(extraHTML)
+	if len(extra) == 0 {
+		return mods
+	}
+	for _, m := range extra {
+		if !slices.Contains(mods, m) {
+			mods = append(mods, m)
+		}
+	}
+	slices.Sort(mods)
+	return mods
+}
+
+func runtimeModulePreloadLinksExtra(pageHTML, extraHTML string, skip ...string) string {
+	mods := mergeNeededModules(pageHTML, extraHTML)
 	if len(mods) == 0 {
 		return ""
 	}

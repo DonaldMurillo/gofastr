@@ -156,9 +156,12 @@ func (s *Style) Name() string { return s.e.Name }
 func (s *Style) Entry() *Entry { return s.e }
 
 var (
-	mu      sync.Mutex
-	entries = map[string]*Entry{}
-	frozen  bool
+	mu               sync.RWMutex
+	entries          = map[string]*Entry{}
+	eagerCache       []string
+	behaviorsCache   []*BehaviorEntry
+	markerIndexCache map[string][]BehaviorMarkerMatch
+	frozen           bool
 )
 
 // Freeze marks the catalog built; RegisterStyle and RegisterBehavior then refuse new names.
@@ -201,6 +204,7 @@ func registerStyle(name string, fn func(style.Theme) string, late bool, opts []O
 		panic(fmt.Sprintf("registry: style %q registered after the component catalog froze; register styles at package init", name))
 	}
 	entries[name] = e
+	eagerCache = nil
 	return &Style{e: e}
 }
 
@@ -211,19 +215,20 @@ func RegisterRuntimeStyle(name string, fn func(style.Theme) string, opts ...Opti
 
 // Lookup returns the entry registered under name.
 func Lookup(name string) (*Entry, bool) {
-	mu.Lock()
-	defer mu.Unlock()
+	mu.RLock()
 	e, ok := entries[name]
+	mu.RUnlock()
 	return e, ok
 }
 
 // All returns a snapshot of every registered entry, sorted by name.
 func All() []*Entry {
-	mu.Lock()
-	defer mu.Unlock()
-	return slices.SortedFunc(maps.Values(entries), func(a, b *Entry) int {
+	mu.RLock()
+	out := slices.SortedFunc(maps.Values(entries), func(a, b *Entry) int {
 		return strings.Compare(a.Name, b.Name)
 	})
+	mu.RUnlock()
+	return out
 }
 
 // EvictTheme drops every entry's caches for hash.
@@ -244,6 +249,9 @@ func reset() {
 	entries = map[string]*Entry{}
 	behaviors = map[string]*BehaviorEntry{}
 	behaviorMarkerAttrs = map[string]bool{}
+	eagerCache = nil
+	behaviorsCache = nil
+	markerIndexCache = nil
 	templates = newTemplates()
 	frozen = false
 }
@@ -265,6 +273,9 @@ func IsolateForTest(t testCleanup) {
 	entries = map[string]*Entry{}
 	behaviors = map[string]*BehaviorEntry{}
 	behaviorMarkerAttrs = map[string]bool{}
+	eagerCache = nil
+	behaviorsCache = nil
+	markerIndexCache = nil
 	templates = newTemplates()
 	frozen = false
 	reservedBehaviorNames = map[string]bool{}
@@ -277,6 +288,9 @@ func IsolateForTest(t testCleanup) {
 		reservedBehaviorNames = savedReserved
 		templates = savedTemplates
 		dataBlocks = savedDataBlocks
+		eagerCache = nil
+		behaviorsCache = nil
+		markerIndexCache = nil
 		frozen = savedFrozen
 		mu.Unlock()
 	})

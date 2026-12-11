@@ -312,6 +312,9 @@ func (b *RegionBatch) ReserveRendered(i int, hs ...HTML) {
 }
 
 func writtenIDs(s string) []string {
+	if !mayContainIDAttr(s) {
+		return nil
+	}
 	var out []string
 	z := html.NewTokenizer(strings.NewReader(s))
 	for {
@@ -319,19 +322,59 @@ func writtenIDs(s string) []string {
 		case html.ErrorToken:
 			return out
 		case html.StartTagToken, html.SelfClosingTagToken:
-			_, more := z.TagName()
-			for more {
-				var key, value []byte
-				key, value, more = z.TagAttr()
-				if string(key) == "id" {
-					if id := string(value); id != "" && !containsToken(id) {
-						out = append(out, id)
-					}
-					break
-				}
+			if id := readStartTagID(z); id != "" {
+				out = append(out, id)
 			}
 		}
 	}
+}
+
+func readStartTagID(z *html.Tokenizer) string {
+	if !mayContainIDAttrBytes(z.Raw()) {
+		return ""
+	}
+	_, more := z.TagName()
+	for more {
+		var key, value []byte
+		key, value, more = z.TagAttr()
+		if string(key) == "id" {
+			if id := string(value); id != "" && !containsToken(id) {
+				return id
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+func mayContainIDAttr(s string) bool {
+	for i := 0; i+2 < len(s); i++ {
+		if (s[i] == 'i' || s[i] == 'I') && (s[i+1] == 'd' || s[i+1] == 'D') {
+			j := i + 2
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r' || s[j] == '\f') {
+				j++
+			}
+			if j < len(s) && s[j] == '=' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func mayContainIDAttrBytes(b []byte) bool {
+	for i := 0; i+2 < len(b); i++ {
+		if (b[i] == 'i' || b[i] == 'I') && (b[i+1] == 'd' || b[i+1] == 'D') {
+			j := i + 2
+			for j < len(b) && (b[j] == ' ' || b[j] == '\t' || b[j] == '\n' || b[j] == '\r' || b[j] == '\f') {
+				j++
+			}
+			if j < len(b) && b[j] == '=' {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func containsToken(s string) bool {

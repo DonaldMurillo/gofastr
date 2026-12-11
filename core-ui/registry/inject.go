@@ -210,18 +210,28 @@ func spliceAttrs(html string, start int, attrs string) string {
 	if slash >= 0 {
 		insertAt = slash
 	}
-	head, mid := html[:insertAt], ""
-	if has && last.eq && last.quote == 0 && last.valStart == last.valEnd {
-		head, mid = html[:last.valStart], `""`+html[last.valStart:insertAt]
+	emptyEq := has && last.eq && last.quote == 0 && last.valStart == last.valEnd
+	var b strings.Builder
+	b.Grow(len(html) + len(attrs) + 4)
+	if emptyEq {
+		b.WriteString(html[:last.valStart])
+		b.WriteString(`""`)
+		b.WriteString(html[last.valStart:insertAt])
+		if insertAt == last.valStart || !isHTMLSpace(html[insertAt-1]) {
+			b.WriteByte(' ')
+		}
+	} else {
+		b.WriteString(html[:insertAt])
+		if insertAt == 0 || !isHTMLSpace(html[insertAt-1]) {
+			b.WriteByte(' ')
+		}
 	}
-	sep := " "
-	if mid == "" && insertAt > 0 && isHTMLSpace(html[insertAt-1]) || mid != "" && isHTMLSpace(mid[len(mid)-1]) {
-		sep = ""
-	}
+	b.WriteString(attrs)
 	if slash >= 0 && insertAt > 0 && html[insertAt-1] == ' ' {
-		attrs += " "
+		b.WriteByte(' ')
 	}
-	return head + mid + sep + attrs + html[insertAt:]
+	b.WriteString(html[insertAt:])
+	return b.String()
 }
 
 func spliceAttr(html string, start int, name, value string) string {

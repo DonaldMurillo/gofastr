@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -101,6 +102,24 @@ func (tw *timeoutWriter) Write(p []byte) (int, error) {
 		return tw.w.Write(p)
 	}
 	return tw.body.Write(p)
+}
+
+func (tw *timeoutWriter) WriteString(s string) (int, error) {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	if tw.timedOut {
+		return 0, http.ErrHandlerTimeout
+	}
+	if tw.returned {
+		return 0, errWriteAfterReturn
+	}
+	if !tw.wroteHeader {
+		tw.wroteHeader = true
+	}
+	if tw.streaming {
+		return io.WriteString(tw.w, s)
+	}
+	return tw.body.WriteString(s)
 }
 
 func (tw *timeoutWriter) Flush() {

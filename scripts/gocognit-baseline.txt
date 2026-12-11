@@ -1234,7 +1234,6 @@
 40 core-ui/ownstyle/tokensfile.go GenerateTokensFile
 43 core-ui/ownstyle/tokensfile.go ParseTokens
 23 core-ui/ownstyle/tokensfile.go parseProperty
-58 core-ui/registry/behavior.go RegisterBehavior
 17 core-ui/registry/datablock_test.go TestRuntimeIDsReserved
 29 core-ui/registry/inject.go walkTag
 19 core-ui/registry/inject_test.go TestAddAttributeToken
@@ -1475,9 +1474,7 @@
 30 core/mcp/version_header_test.go TestVersionHeaderRefusesUnsupported
 30 core/mcp/widgetclient_test.go TestWidgetClientJS_ChannelContract
 21 core/mediatype/accept.go acceptRanges
-22 core/middleware/compress.go (*compressWriter).Write
 21 core/middleware/compress.go (*compressWriter).finish
-20 core/middleware/compress.go acceptsGzip
 46 core/middleware/compress_readfrom_test.go TestCompressCopyKeepsFinalReadError
 34 core/middleware/compress_readfrom_test.go TestCompressEmptyCopyKeepsStatus
 38 core/middleware/compress_readfrom_test.go TestCompressKeepsIdentityReadFrom
@@ -1531,7 +1528,6 @@
 30 core/query/orwhere_scope_security_test.go TestWhereChainsMatchALeftFoldOnSQLite
 58 core/query/query.go renumberCondition
 30 core/render/ids.go containsToken
-16 core/render/ids.go writtenIDs
 19 core/router/bench_test.go BenchmarkRouter_Lookup
 30 core/router/callback_recover_security_test.go TestRouterHookPanicParity
 22 core/router/fallback.go (*Router).ServeHTTP
@@ -2306,7 +2302,6 @@
 33 framework/headless/behavior_test.go TestEveryDeclaredHookIsBoundOrForTheStylesheet
 28 framework/headless/behavior_test.go TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers
 19 framework/headless/behavior_test.go TestEveryRenderedHookInGoIsDeclared
-19 framework/headless/box.go (Box).El
 32 framework/headless/button.go Button
 64 framework/headless/button.go actionAttrs
 37 framework/headless/carousel.go Carousel
@@ -2806,7 +2801,6 @@
 25 framework/uihost/mount.go (*UIHost).mountPageLLMMD
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta
-76 framework/uihost/page.go (*UIHost).injectChromeDoc
 21 framework/uihost/page.go (*UIHost).screenOwnHead
 19 framework/uihost/partial.go (*UIHost).handlePartialPage
 25 framework/uihost/partial.go (*UIHost).writePartialResult
