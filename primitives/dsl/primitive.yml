@@ -80,7 +80,7 @@ decisions:
     decision: The DSL and sort parser check single-segment identifiers through core/query.IsSafeSingleIdent rather than a private regex.
     rejected:
       - option: Keep a private single-name regex in framework/dsl.
-        why: Copied identifier regexes drift from sibling callers and contradict data/ascii-folding-and-63-byte-identifiers.
+        why: Copied identifier regexes drift from sibling callers and contradict query.ident/safe-ident-charset.
       - option: Reuse core/query.SafeIdent directly.
         why: SafeIdent allows dotted schema.table paths, a looser shape than a DSL name.
     upholds: [identifiers-are-single-names]

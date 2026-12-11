@@ -29,6 +29,8 @@ few lines, and link the PR or the docs page for the rest.
 
 - **BREAKING: `ui.FilterToolbar.Action` and non-empty `ui.SearchInput.Action` now panic at render on URLs refused by `urlsafe.CleanAnchor`.**
   Matching `headless.Form`, `ui.Form`, and `ui.StepWizard`, malformed or unsafe developer-configured form actions fail closed at render instead of silently degrading to `action="#"`.
+- **Standardized JSON media-type, body-limit, and auth-order responses across `core/a2a`, `framework/crud`, `battery/desktop`, and the harness web client.**
+  `core/a2a` now checks `Config.Owner` (401) before media-type (415) and body-size (413) validation; `framework/crud` JSON routes and `battery/desktop` routes now accept RFC 6839 `+json` media types via `handler.IsJSONContentType`; and `battery/desktop` bridge/preferences and `framework/experimental/harness/client/web` now return HTTP `413` instead of `400` when a request body exceeds `bodylimit.MaxJSONBodyBytes`.
 - **BREAKING: `X-Forwarded-Proto: https` now requires `TrustedProxies` in `middleware.SecurityHeaders`, `middleware.CSRF`, and `uihost` session cookies.**
   Spoofed `X-Forwarded-Proto: https` headers from untrusted peers are now ignored instead of minting HSTS or `__Host-`/Secure cookies. Behind a TLS-terminating reverse proxy, configure `AppConfig.TrustedProxies` (automatically propagated before default middleware), `SecurityHeadersConfig.TrustedProxies`, `CSRFConfig.TrustedProxies`, `uihost.WithTrustedProxies`, or set `Secure: true` / `CookieSecure: true`.
 - **Reject ineffective `//gofastr:allow-file(<analyzer>)` directives and unwired `gofastr harness` flags.**
