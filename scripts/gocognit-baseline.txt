@@ -2714,7 +2714,6 @@
 16 framework/ui/entrylist.go EntryList
 65 framework/ui/extraattrs_contract_test.go TestEveryComponentConfigHasExtraAttrs
 67 framework/ui/extraattrs_contract_test.go TestExtraAttrsForwardingIsSanitized
-57 framework/ui/filtertoolbar.go FilterToolbar
 20 framework/ui/filtertoolbar_test.go TestFacetKeepsUnlistedValue
 16 framework/ui/form.go Form
 21 framework/ui/form.go ValidationSummary
@@ -2770,7 +2769,6 @@
 19 framework/ui/token_references_test.go TestEveryThemeTokenReferenceResolves
 16 framework/ui/tooltip_toplayer_e2e_test.go withoutBlock
 21 framework/ui/ui_datatable_card_security_test.go TestDataTable_QueryCarrySurvivesSortHref
-21 framework/ui/ui_link_form_security_test.go TestFormActionSinksRejectUnsafeURL
 29 framework/ui/video.go Video
 22 framework/ui/waterfall.go Waterfall
 16 framework/ui/waterfall_test.go TestWaterfallKeepsEveryBarInsideTheAxis

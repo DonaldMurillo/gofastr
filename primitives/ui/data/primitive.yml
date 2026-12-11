@@ -67,7 +67,7 @@ invariants:
     enforced_by:
       - test: framework/ui.TestSweepDataTableStatusIsVisuallyHidden
   - id: toolbar-action-sanitized
-    rule: FilterToolbar passes Action through urlsafe.CleanAnchor before it reaches the form and the Reset link, a rejected action becoming "#", and ExtraAttrs cannot set the form's action.
+    rule: FilterToolbar checks Action with urlsafe.CleanAnchor and panics at render on a URL the anchor policy refuses rather than silently degrading to "#", and ExtraAttrs cannot override the form's action.
     enforced_by:
       - test: framework/ui.TestFormActionSinksRejectUnsafeURL
       - test: framework/ui.TestFilterToolbarExtraAttrsCannotOverrideAction

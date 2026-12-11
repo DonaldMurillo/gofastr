@@ -334,8 +334,13 @@ func (r *sseReader) next(timeout time.Duration) (sseEvent, bool) {
 // JSON-RPC response whose result is a StreamResponse.
 func (r *sseReader) nextResult(timeout time.Duration) (*env, StreamResponse) {
 	r.t.Helper()
+	deadline := time.Now().Add(timeout)
 	for {
-		ev, ok := r.next(timeout)
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			r.t.Fatalf("timed out after %v waiting for a data event", timeout)
+		}
+		ev, ok := r.next(rem)
 		if !ok {
 			r.t.Fatalf("stream ended before a data event arrived")
 		}
