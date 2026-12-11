@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.27-bookworm AS builder
+WORKDIR /src
+COPY benchmarks/compare/apps/htmx /src/htmx
+WORKDIR /src/htmx
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/pulsebench-htmx .
+RUN curl -fsSL "https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" -o /out/htmx.min.js
+
+FROM debian:bookworm-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/pulsebench-htmx /usr/local/bin/pulsebench-htmx
+COPY --from=builder /out/htmx.min.js /opt/pulsebench/htmx.min.js
+ENV PORT=18080
+ENV BENCH_STATS=1
+ENV HTMX_JS_PATH=/opt/pulsebench/htmx.min.js
+EXPOSE 18080
+ENTRYPOINT ["/usr/local/bin/pulsebench-htmx"]
