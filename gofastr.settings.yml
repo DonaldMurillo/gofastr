@@ -19,6 +19,15 @@ contracts:
     # against fixtures that reproduce the bug it exists to catch, so the
     # fixtures carry the exact strings the contract rules also match.
     - internal/analyzers/**/testdata/**
+    # Competitor benchmark apps (HTMX, Next.js, Astro) are non-GoFastr
+    # frameworks used for apples-to-apples comparisons, so GoFastr-only rules
+    # (stylesheet ownership, CSRFInputFromCtx) do not apply to them. The
+    # GoFastr benchmark apps remain fully subject to contracts.
+    - benchmarks/compare/apps/htmx/**
+    - benchmarks/compare/apps/nextjs/**
+    - benchmarks/compare/full-ui/apps/htmx/**
+    - benchmarks/compare/full-ui/apps/nextjs/**
+    - benchmarks/compare/full-ui/apps/astro/**
 
   rules:
     GOFASTR1801: # rendering/bespoke-css

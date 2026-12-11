@@ -1,0 +1,50 @@
+# PulseBench Full-UI: Apples-to-Apples Rich UI Benchmark
+
+While the parent [`benchmarks/compare/`](../README.md) suite measures a minimal barebones 4-route baseline, **this `full-ui` suite compares equal, production-grade UI capability** across four real-world stacks inside a constrained **1 vCPU / 1 GiB RAM (no swap)** environment:
+
+| Stack | How it delivers the UI & behaviors |
+|---|---|
+| **`gofastr`** | Built-in `framework/ui` kit + `app.NewLayout` / `RouteArea` + `ThemeToggle` + `CommandPalette` + `FilterToolbar` + `DataTable` + `Pagination` + `ToggleAction` + `WithConfirmDialog` + Toasts + `LineChart` + `Tabs` + `Collapsible` + `CopyButton` + `PasswordInput` + `Form` validation/focus management. **Zero npm dependencies, zero bundler.** |
+| **`htmx`** | Go `net/http` + `html/template` + **HTMX 2.0.4** + **Alpine.js 3.14** + **`@alpinejs/focus`** + **Tailwind CSS 4** (compiled & minified) + pooled gzip. The real stack teams assemble when an HTMX app needs dark mode, focus-trapped modals, command palette, toasts, keyboard tabs, and a design system. |
+| **`nextjs`** | **Next.js 15.5** App Router (`output: "standalone"`) + **Tailwind CSS 4** + **Radix UI** (`AlertDialog`, `Tabs`, `Collapsible`) + **cmdk** (Command Palette) + **sonner** (Toasts) + **lucide-react** — the standard shadcn/Next.js stack. |
+| **`astro`** | **Astro 5.9** SSR (`@astrojs/node`) + **View Transitions (`ClientRouter` + `transition:persist`)** + **Tailwind CSS 4** + **React Islands** (`Radix UI`, `cmdk`, `sonner`, `lucide-react`) + gzip wrapper. |
+
+## Shared Rich-UI Behavioral Contract (Verified in Chromium)
+
+Every stack must pass the same automated Chromium assertions (not just return HTTP 200):
+
+1. **Theme Toggle:** Light ↔ Dark toggle on `/` with zero network requests and no FOUC on reload.
+2. **Command Palette (`Ctrl+K` / trigger):** Opens modal dialog, filters live (`"Gamma"`), closes on `Escape`.
+3. **Client-side Navigation (`/` → `/catalog` → `/items/{id}` → `/settings`):** Preserves the `<header>` DOM node (`header === prevHeader`) and updates breadcrumbs per route.
+4. **Filter + Paginate + Favorite Toggle:** Query filtering (`q=alpha`), pagination (`page=2`), and per-row favorite server mutation (`aria-pressed` flip).
+5. **Accessible Modal Confirm Dialog + Toast:** Clicking `Archive` opens a focus-trapped modal dialog; pressing `Escape` closes it **and restores focus to the trigger**; confirming mutates `/api/items/{id}/archive` and displays a Toast notification.
+6. **Chart + WAI-ARIA Keyboard Tabs + Disclosure + Copy Button:** `/items/{id}` renders a 12-point 24h latency SVG chart, switches tabs on keyboard **`ArrowRight`** (`0` network requests), expands the disclosure (`0` requests), and copies the slug with `"Copied"` feedback (`0` requests).
+7. **Complex Validated Form:** `/settings` toggles password visibility (`password` ↔ `text`, `0` requests), rejects empty `workspace_name` with HTTP `400` **and moves focus to the invalid input**, and saves valid input with a Toast notification.
+
+## Both UI-Side and Server-Side Metrics
+
+- **UI-side Chromium CDP (both `loopback` AND `mobile4g` 1.6 Mbps / 150 ms RTT):** TTFB, FCP, Load, Total Blocking Time (TBT), main-thread `ScriptDuration` & `LayoutDuration`, client tab `JSHeapUsedSize`, DOM node count, wire bytes (HTML / CSS / JS), unused CSS %, unused JS %, and full interactive journey totals.
+- **Server-side constrained load (1 vCPU / 1 GiB, no swap):** Clean build time, deployable artifact size, direct npm deps, app LOC, cold start, idle/peak `VmRSS`/`VmHWM`, RPS, p50/p95/p99, CPU ms per 1k requests, and Go allocs/mallocs/GC.
+
+## Running
+
+```bash
+# macOS / Linux with 1 vCPU / 1 GiB Lima VM
+./benchmarks/compare/full-ui/run.sh --runtime lima
+
+# macOS / Linux with 1 vCPU / 1 GiB Docker containers
+./benchmarks/compare/full-ui/run.sh --runtime docker
+```
+
+```powershell
+# Windows with 1 vCPU / 1 GiB Docker containers
+.\benchmarks\compare\full-ui\run.ps1
+```
+
+## Committed Results & Transparency Notes
+
+- Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/x86_64`): [`results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](results/2026-12-11-docker-1vcpu-1gib/REPORT.md) (with raw JSON captures alongside it).
+- **Methodological notes for reviewers:**
+  - **Astro `security.checkOrigin: false`:** Disabled in `apps/astro/astro.config.mjs` solely so the headless HTTP `loadgen` client (which does not send browser `Origin` headers on `POST /api/items/1/favorite`) can test the same endpoint as `gofastr`, `htmx`, and `nextjs` without false 403s.
+  - **Plain HTTP/1.1 transport:** All four stacks run over unencrypted HTTP/1.1 inside the benchmark container. Because `gofastr` serves per-component CSS/JS modules without a bundler, HTTP/1.1 connection limits increase request fan-out on subsequent navigations (visible in the 4G nav timing column), whereas HTTP/2+ multiplexing in production amortizes small module requests.
+  - **All results reported honestly:** The report includes areas where GoFastr wins (zero npm deps, smallest app LOC, lowest first-load JS / client heap / Script CPU, fastest 4G FCP, 2× lower peak server RSS and 3.7×–26× higher throughput than Next.js) alongside areas where competitors win (raw `html/template` + HTMX SSR throughput/allocs, single-bundle HTTP/1.1 journey request count).

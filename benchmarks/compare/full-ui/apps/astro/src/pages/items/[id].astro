@@ -1,0 +1,85 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import {
+  CopySlugButton,
+  DetailFavoriteButton,
+  ItemInteractivePanels,
+} from "../../components/ItemDetailWidgets";
+import { getItem } from "../../lib/store";
+
+const id = Number.parseInt(Astro.params.id || "", 10);
+const it = Number.isFinite(id) ? getItem(id) : undefined;
+if (!it) {
+  return new Response("Not Found", { status: 404 });
+}
+
+function statusClass(status: string) {
+  if (status === "healthy") return "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300";
+  if (status === "degraded") return "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300";
+  return "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300";
+}
+
+const maxVal = Math.max(1, ...it.latencyHistory);
+const w = 640;
+const h = 200;
+const pad = 24;
+const pts = it.latencyHistory.map((v, i) => {
+  const x = pad + (i / (it.latencyHistory.length - 1)) * (w - 2 * pad);
+  const y = h - pad - (v / maxVal) * (h - 2 * pad);
+  return `${x.toFixed(1)},${y.toFixed(1)}`;
+});
+const area = `${pad.toFixed(1)},${(h - pad).toFixed(1)} ${pts.join(" ")} ${(w - pad).toFixed(1)},${(h - pad).toFixed(1)}`;
+---
+<BaseLayout
+  title={`${it.name} — PulseBench`}
+  crumbs={[{ text: "Overview", href: "/" }, { text: "Catalog", href: "/catalog" }, { text: it.name }]}
+>
+  <div class="flex flex-col gap-6">
+    <div class="rounded-xl border border-slate-200 dark:border-slate-800 p-6">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 class="text-2xl font-bold">{it.name}</h1>
+          <p class="mt-1 text-sm text-slate-500">
+            {it.category} · {it.region} · {it.version}
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <CopySlugButton client:load slug={it.slug} />
+          <DetailFavoriteButton client:load id={it.id} initialFavorited={it.favorited} />
+        </div>
+      </div>
+      <div class="mt-4 flex flex-wrap items-center gap-2">
+        <span class={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusClass(it.status)}`}>
+          {it.status}
+        </span>
+        <span class="rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 px-2.5 py-0.5 text-xs font-semibold">
+          {it.latencyMs} ms p50
+        </span>
+        <span class="rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 px-2.5 py-0.5 text-xs font-semibold">
+          Owner: {it.owner}
+        </span>
+        <code id="service-slug" class="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs">
+          {it.slug}
+        </code>
+      </div>
+    </div>
+
+    <div class="rounded-xl border border-slate-200 dark:border-slate-800 p-6">
+      <h2 class="text-base font-semibold mb-3">24h Latency (ms)</h2>
+      <div data-bench-chart="1">
+        <svg viewBox="0 0 640 200" class="w-full h-48 text-teal-600 dark:text-teal-400" role="img" aria-label="24h latency chart">
+          <polygon points={area} fill="currentColor" fill-opacity="0.12" />
+          <polyline points={pts.join(" ")} fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+        </svg>
+      </div>
+    </div>
+
+    <ItemInteractivePanels
+      client:load
+      overview={`${it.name} serves traffic in ${it.region} under the ${it.owner} team.`}
+      metrics={`Steady-state p50 latency is ${it.latencyMs} ms across 1 vCPU / 1 GiB nodes.`}
+      audit={`Release ${it.version} verified with zero failing health checks.`}
+      specs={`Slug: ${it.slug} | Category: ${it.category} | Region: ${it.region} | Version: ${it.version}`}
+    />
+  </div>
+</BaseLayout>
