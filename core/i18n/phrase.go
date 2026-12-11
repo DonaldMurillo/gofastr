@@ -87,7 +87,10 @@ func (p Phrase) Text(ctx context.Context, params ...map[string]any) string {
 	if p.key == "" {
 		return ""
 	}
-	merged := translateParams(ctx, mergeParams(params))
+	var merged map[string]any
+	if len(params) > 0 {
+		merged = translateParams(ctx, mergeParams(params))
+	}
 	tr := TranslatorFrom(ctx)
 	if tr == nil {
 		tr = Default()
@@ -96,6 +99,9 @@ func (p Phrase) Text(ctx context.Context, params ...map[string]any) string {
 		if s := tr.T(ctx, p.key, merged); s != p.key {
 			return s
 		}
+	}
+	if len(merged) == 0 {
+		return p.english
 	}
 	return fill(p.english, merged, cldrEnglish().loc)
 }
@@ -147,7 +153,11 @@ func NewError(p Phrase, params ...map[string]any) *Error {
 // Wrap returns an *Error for p whose {{detail}} is err, which it wraps.
 func Wrap(p Phrase, err error, params ...map[string]any) *Error {
 	m := mergeParams(params)
-	m["detail"] = err
+	if m == nil {
+		m = map[string]any{"detail": err}
+	} else {
+		m["detail"] = err
+	}
 	return &Error{Reason: p, Params: m, Err: err}
 }
 

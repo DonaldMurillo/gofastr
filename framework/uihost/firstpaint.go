@@ -12,7 +12,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
@@ -131,7 +130,9 @@ type firstPaintCache struct {
 	app            inlineBlock
 	appOK          bool
 	bundles        sync.Map // bundleKey → bundleBlock
+	fastBundles    sync.Map // bundleKey{names, themeHash} → bundleBlock
 	n              atomic.Int32
+	nFast          atomic.Int32
 	subsets        sync.Map // subsetKey → bundleBlock
 	nSubsets       atomic.Int32
 	behaviorOnce   sync.Once
@@ -186,8 +187,12 @@ func (ds *UIHost) fullInlineHeadFits(comp inlineBlock) bool {
 }
 
 func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
-	theme := ds.activeTheme()
-	th := style.ThemeHash(theme)
+	theme, th := ds.activeThemeHash()
+	c := &ds.firstPaint
+	fastKey := bundleKey{names: strings.Join(names, ","), version: th}
+	if v, ok := c.fastBundles.Load(fastKey); ok {
+		return v.(bundleBlock)
+	}
 	kept := make([]string, 0, len(names))
 	entries := make([]*registry.Entry, 0, len(names))
 	versions := make([]string, 0, len(names))
@@ -201,9 +206,10 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 		versions = append(versions, e.VersionForHash(theme, th))
 	}
 	key := bundleKey{names: strings.Join(kept, ","), version: hashStrings(versions...)}
-	c := &ds.firstPaint
 	if v, ok := c.bundles.Load(key); ok {
-		return v.(bundleBlock)
+		blk := v.(bundleBlock)
+		storeFastBundle(c, fastKey, blk)
+		return blk
 	}
 	b := borrowBuilder()
 	defer returnBuilder(b)
@@ -223,7 +229,16 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 			c.n.Add(1)
 		}
 	}
+	storeFastBundle(c, fastKey, out)
 	return out
+}
+
+func storeFastBundle(c *firstPaintCache, key bundleKey, blk bundleBlock) {
+	if c.nFast.Load() < maxCachedBundles {
+		if _, loaded := c.fastBundles.LoadOrStore(key, blk); !loaded {
+			c.nFast.Add(1)
+		}
+	}
 }
 
 type firstPaintPlan struct {
@@ -321,19 +336,57 @@ type cspDirective struct {
 	srcs []string
 }
 
+type cspCacheKey struct {
+	policy  string
+	styles  string
+	scripts string
+}
+
+type cspCacheVal struct {
+	out string
+	ok  bool
+}
+
+const maxCSPCacheEntries = 512
+
+var (
+	cspAllowCache  sync.Map
+	cspAllowCacheN atomic.Int32
+)
+
 func cspAllowInline(policy string, styles, scripts []string) (string, bool) {
 	if strings.TrimSpace(policy) == "" {
 		return policy, true
+	}
+	key := cspCacheKey{
+		policy:  policy,
+		styles:  strings.Join(styles, " "),
+		scripts: strings.Join(scripts, " "),
+	}
+	if v, ok := cspAllowCache.Load(key); ok {
+		cv := v.(cspCacheVal)
+		return cv.out, cv.ok
 	}
 	parts := strings.Split(policy, ",")
 	for i, part := range parts {
 		np, ok := patchPolicy(part, styles, scripts)
 		if !ok {
+			storeCSPCache(key, cspCacheVal{ok: false})
 			return "", false
 		}
 		parts[i] = np
 	}
-	return strings.Join(parts, ", "), true
+	res := strings.Join(parts, ", ")
+	storeCSPCache(key, cspCacheVal{out: res, ok: true})
+	return res, true
+}
+
+func storeCSPCache(key cspCacheKey, val cspCacheVal) {
+	if cspAllowCacheN.Load() < maxCSPCacheEntries {
+		if _, loaded := cspAllowCache.LoadOrStore(key, val); !loaded {
+			cspAllowCacheN.Add(1)
+		}
+	}
 }
 
 func patchPolicy(policy string, styles, scripts []string) (string, bool) {

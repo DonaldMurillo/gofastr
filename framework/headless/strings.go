@@ -229,12 +229,19 @@ type Strings struct {
 	// DatePickerMonthFailed is said when the month could not be loaded.
 	DatePickerMonthFailed string
 
-	ctx context.Context
+	ctx      context.Context
+	complete bool
 }
 
 // ForRequest returns a copy of w whose numbers follow ctx's locale; nil w
 // yields the English words.
 func (w *Strings) ForRequest(ctx context.Context) *Strings {
+	if w == nil && stringsProbe == nil {
+		out := defaultStrings
+		out.ctx = ctx
+		out.complete = true
+		return &out
+	}
 	out := w.Resolve()
 	if out == stringsProbe {
 		c := *out
@@ -464,6 +471,9 @@ var stringsProbe *Strings
 // s is nil and a probe is set, and the English defaults otherwise.
 func (s *Strings) Resolve() *Strings {
 	if s != nil {
+		if s.complete {
+			return s
+		}
 		return s.withDefaults()
 	}
 	if stringsProbe != nil {

@@ -420,12 +420,15 @@ func colorSchemeHash() string {
 }
 
 func (ds *UIHost) componentCSSTags(page string, bundle bool, always ...string) string {
-	names, held := pageSheetNames(page, always...)
+	return ds.componentCSSTagsWithTemplate(page, "", bundle, always...)
+}
+
+func (ds *UIHost) componentCSSTagsWithTemplate(page, confirmTpl string, bundle bool, always ...string) string {
+	names, held := pageSheetNamesWithTemplate(page, confirmTpl, always...)
 	if len(names) == 0 && len(held) == 0 {
 		return ""
 	}
-	theme := ds.activeTheme()
-	th := style.ThemeHash(theme)
+	theme, th := ds.activeThemeHash()
 	links := ds.stylesheetLinks(names, bundle, theme, th)
 	prefetch := prefetchLinks(held, setOf(names), theme, th)
 	if links != "" && prefetch != "" {
@@ -435,7 +438,26 @@ func (ds *UIHost) componentCSSTags(page string, bundle bool, always ...string) s
 }
 
 func pageSheetNames(page string, always ...string) (names, held []string) {
+	return pageSheetNamesWithTemplate(page, "", always...)
+}
+
+func pageSheetNamesWithTemplate(page, confirmTpl string, always ...string) (names, held []string) {
 	used, held := registry.ScanSplit(page)
+	if confirmTpl != "" {
+		tLive, tHeld := registry.ScanSplit(confirmTpl)
+		used = append(used, tLive...)
+		if len(tHeld) > 0 {
+			seenHeld := setOf(held)
+			for _, n := range tHeld {
+				seenHeld[n] = struct{}{}
+			}
+			held = make([]string, 0, len(seenHeld))
+			for n := range seenHeld {
+				held = append(held, n)
+			}
+			sort.Strings(held)
+		}
+	}
 	eager := registry.EagerNames()
 	seen := setOf(used)
 	for _, n := range eager {
@@ -616,6 +638,29 @@ func (ds *UIHost) activeTheme() style.Theme {
 		return *ds.App.Theme
 	}
 	return style.DefaultTheme()
+}
+
+func (ds *UIHost) activeThemeHash() (style.Theme, string) {
+	var ptr *style.Theme
+	if ds.App != nil {
+		ptr = ds.App.Theme
+	}
+	ds.themeHashMu.RLock()
+	if ds.themeHashSet && ds.themeHashPtr == ptr {
+		th := ds.themeHashVal
+		ds.themeHashMu.RUnlock()
+		return ds.activeTheme(), th
+	}
+	ds.themeHashMu.RUnlock()
+
+	theme := ds.activeTheme()
+	th := style.ThemeHash(theme)
+	ds.themeHashMu.Lock()
+	ds.themeHashPtr = ptr
+	ds.themeHashVal = th
+	ds.themeHashSet = true
+	ds.themeHashMu.Unlock()
+	return theme, th
 }
 
 func loadModeString(m registry.LoadMode) string {

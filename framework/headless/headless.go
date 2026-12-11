@@ -5,7 +5,6 @@
 package headless
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -54,12 +53,14 @@ func (s Classes) Variant(p Part, variant string) string {
 
 // El renders one element carrying the part's class joined to own's class.
 func El(tag string, s Classes, p Part, own html.Attrs, children ...render.HTML) render.HTML {
-	attrs := html.Attrs{}
-	for k, v := range own {
-		attrs[k] = v
-	}
-	if cls := joinClasses(s.Class(p), attrs["class"]); cls != "" {
-		attrs["class"] = cls
+	partCls := s.Class(p)
+	attrs := own
+	if partCls != "" {
+		attrs = make(html.Attrs, len(own)+1)
+		for k, v := range own {
+			attrs[k] = v
+		}
+		attrs["class"] = joinClasses(partCls, attrs["class"])
 	}
 	if isVoid(tag) {
 		return render.VoidTag(tag, attrs)
@@ -67,18 +68,15 @@ func El(tag string, s Classes, p Part, own html.Attrs, children ...render.HTML) 
 	return render.Tag(tag, attrs, children...)
 }
 
-// Attrs copies pairs in key order, dropping empty values; set a presence
-// attribute with Mark or Flag.
+// Attrs copies pairs dropping empty values; set a presence attribute with Mark or Flag.
 func Attrs(pairs map[string]string) html.Attrs {
-	out := html.Attrs{}
-	keys := make([]string, 0, len(pairs))
-	for k := range pairs {
-		keys = append(keys, k)
+	if len(pairs) == 0 {
+		return html.Attrs{}
 	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if pairs[k] != "" {
-			out[k] = pairs[k]
+	out := make(html.Attrs, len(pairs))
+	for k, v := range pairs {
+		if v != "" {
+			out[k] = v
 		}
 	}
 	return out

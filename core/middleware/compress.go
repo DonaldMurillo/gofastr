@@ -39,7 +39,16 @@ func Compress() Middleware {
 }
 
 func serveCompressed(next http.Handler, w http.ResponseWriter, r *http.Request) {
-	accepts := acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ","))
+	vals := r.Header.Values("Accept-Encoding")
+	var accepts bool
+	switch len(vals) {
+	case 0:
+		accepts = false
+	case 1:
+		accepts = acceptsGzip(vals[0])
+	default:
+		accepts = acceptsGzip(strings.Join(vals, ","))
+	}
 	cw := &compressWriter{
 		rw:             w,
 		accepts:        accepts,
@@ -88,6 +97,13 @@ func acceptsGzip(header string) bool {
 	if header == "" {
 		return false
 	}
+	if header == "gzip" || header == "gzip, deflate, br" || header == "gzip, deflate, br, zstd" {
+		return true
+	}
+	return parseAcceptsGzip(header)
+}
+
+func parseAcceptsGzip(header string) bool {
 	gzipQ, starQ := -1.0, -1.0
 	for part := range strings.SplitSeq(header, ",") {
 		coding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
@@ -95,17 +111,7 @@ func acceptsGzip(header string) bool {
 		if coding != "gzip" && coding != "x-gzip" && coding != "*" {
 			continue
 		}
-		q := 1.0
-		for p := range strings.SplitSeq(params, ";") {
-			k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
-			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
-				f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-				if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-					f = 0
-				}
-				q = f
-			}
-		}
+		q := parseQValue(params)
 		if coding == "*" {
 			starQ = max(starQ, q)
 		} else {
@@ -116,6 +122,21 @@ func acceptsGzip(header string) bool {
 		return gzipQ > 0
 	}
 	return starQ > 0
+}
+
+func parseQValue(params string) float64 {
+	q := 1.0
+	for p := range strings.SplitSeq(params, ";") {
+		k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+			f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+				f = 0
+			}
+			q = f
+		}
+	}
+	return q
 }
 
 func stripGzipETags(inm string) string {
@@ -168,7 +189,7 @@ func compressibleType(ct string) bool {
 }
 
 var gzipWriters = sync.Pool{New: func() any {
-	zw, _ := gzip.NewWriterLevel(nil, gzip.DefaultCompression)
+	zw, _ := gzip.NewWriterLevel(nil, gzip.BestSpeed)
 	return zw
 }}
 
@@ -212,29 +233,7 @@ func (w *compressWriter) Write(p []byte) (int, error) {
 	}
 	w.wroteHeader = true
 	if !w.decided {
-		w.buf.Write(p)
-		if w.needsSniff() {
-			if w.buf.Len() < sniffLen {
-				return len(p), nil
-			}
-			w.sniff()
-		}
-		if !w.eligible() {
-			if err := w.decide(false); err != nil {
-				return 0, err
-			}
-			return len(p), nil
-		}
-		switch {
-		case w.buf.Len() > compressCacheMaxBody:
-			_ = w.decide(true)
-			if w.held {
-				w.spill(false)
-			}
-		case w.buf.Len() >= compressMinBytes && !w.holdsWhole():
-			_ = w.decide(true)
-		}
-		return len(p), nil
+		return w.writeUndecided(p)
 	}
 	if w.passthrough {
 		return w.rw.Write(p)
@@ -247,6 +246,53 @@ func (w *compressWriter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return w.zw.Write(p)
+}
+
+func (w *compressWriter) writeUndecided(p []byte) (int, error) {
+	if w.canFastStream(p) {
+		return w.fastStreamWrite(p)
+	}
+	w.buf.Write(p)
+	if w.needsSniff() {
+		if w.buf.Len() < sniffLen {
+			return len(p), nil
+		}
+		w.sniff()
+	}
+	if !w.eligible() {
+		if err := w.decide(false); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
+	w.maybeDecideBuffered()
+	return len(p), nil
+}
+
+func (w *compressWriter) canFastStream(p []byte) bool {
+	return w.buf.Len() == 0 && len(p) >= compressMinBytes && !w.needsSniff() && w.eligible() && !w.holdsWhole()
+}
+
+func (w *compressWriter) fastStreamWrite(p []byte) (int, error) {
+	if err := w.decide(true); err != nil {
+		return 0, err
+	}
+	if w.passthrough {
+		return w.rw.Write(p)
+	}
+	return w.zw.Write(p)
+}
+
+func (w *compressWriter) maybeDecideBuffered() {
+	switch {
+	case w.buf.Len() > compressCacheMaxBody:
+		_ = w.decide(true)
+		if w.held {
+			w.spill(false)
+		}
+	case w.buf.Len() >= compressMinBytes && !w.holdsWhole():
+		_ = w.decide(true)
+	}
 }
 
 func (w *compressWriter) ReadFrom(source io.Reader) (int64, error) {
