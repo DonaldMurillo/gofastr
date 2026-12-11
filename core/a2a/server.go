@@ -54,7 +54,9 @@ type Config struct {
 	// Router picks the skill for a message. Nil means DefaultRouter.
 	Router Router
 	// Owner resolves the caller for every request; ok=false answers 401.
-	// Nil is a NewServer error.
+	// Owner runs before media-type and body-size checks so unauthenticated
+	// callers cannot probe content-type or body-limit errors, and must not
+	// read r.Body. Nil is a NewServer error.
 	Owner func(r *http.Request) (owner string, ok bool)
 	// Scopes reports the scopes the caller's credential is narrowed to, or
 	// false for an unscoped caller. A scoped caller reaches only the tasks

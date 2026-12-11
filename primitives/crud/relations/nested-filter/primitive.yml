@@ -84,7 +84,7 @@ decisions:
       - option: Reuse query.SafeIdent directly for field names.
         why: SafeIdent admits dotted schema.table names, which would loosen the single-segment field rule.
       - option: Keep private single-segment regexes in framework/crud and framework/dsl.
-        why: Copied regexes drift across subsystems and contradict data/ascii-folding-and-63-byte-identifiers.
+        why: Copied regexes drift across subsystems and contradict query.ident/safe-ident-charset.
     revisit_if: Multi-level field paths are ever allowed.
     upholds: [single-segment-identifiers]
   - id: nested-filter-uses-exists

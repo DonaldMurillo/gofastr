@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
 func initCheckFixture(t *testing.T) string {
@@ -559,6 +561,39 @@ if (s2?.decision !== "block" || s2?.reason !== "stop-reason") throw new Error("s
 	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bun extension test failed: %v\n%s", err, out)
+	}
+}
+
+func TestCodeRemovalExcludedFromEscalationAndStopNotice(t *testing.T) {
+	var buf bytes.Buffer
+	writeCheckRuleEdits(&buf, []primitives.RuleEdit{
+		{File: "primitives/demo/primitive.yml", Owner: "demo", Kind: "code", ID: "demo/old.go", Change: "removed"},
+	})
+	got := buf.String()
+	if strings.Contains(got, "RULE / DECISION EDITS") {
+		t.Fatalf("code removal should not appear under RULE / DECISION EDITS:\n%s", got)
+	}
+	if !strings.Contains(got, "REMOVED CODE REFERENCES") || !strings.Contains(got, "demo/old.go") {
+		t.Fatalf("expected code removal under REMOVED CODE REFERENCES:\n%s", got)
+	}
+
+	root := initCheckFixture(t)
+	primPath := filepath.Join(root, "primitives", "demo", "primitive.yml")
+	if err := os.MkdirAll(filepath.Dir(primPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := "primitive: demo\nsummary: Demo.\ncode:\n  - demo/a.go\n  - demo/b.go\n"
+	if err := os.WriteFile(primPath, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", ".")
+	gitRun(t, root, "commit", "-m", "add demo")
+	after := "primitive: demo\nsummary: Demo.\ncode:\n  - demo/a.go\n"
+	if err := os.WriteFile(primPath, []byte(after), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if notice := ruleEditStopNotice(root, "sess-code-only", "HEAD", []string{"primitives/demo/primitive.yml"}); notice != "" {
+		t.Fatalf("code-only removal should not trigger stop escalation notice, got:\n%s", notice)
 	}
 }
 

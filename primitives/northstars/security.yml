@@ -82,7 +82,7 @@ decisions:
   - id: error-and-panic-text-only-in-operator-logs
     date: 2026-12-09
     status: accepted
-    decision: Every recovered panic (except http.ErrAbortHandler, which re-panics) is logged once at the recover site via textsafe.Recovered (scrubbed and capped) with its Go type, origin stack, and trace_id — save queued auth mail delivery in battery/auth/mailqueue.go (auth.magiclink/mail-queue-bounded), which withholds the panic payload so mailed auth links cannot reach operator logs — and returned errors from recover() and all wire responses carry only a fixed message, Go type or code, and trace ID, never the panic payload.
+    decision: Every recovered panic (except http.ErrAbortHandler, which re-panics) is logged once at the recover site via textsafe.Recovered (scrubbed and capped) with its Go type, origin stack, and trace_id — save queued auth mail deliveries that run directly under the queue worker's recovery in battery/auth/mailqueue.go (auth.magiclink/mail-queue-bounded), which withhold the panic payload so mailed auth links cannot reach operator logs (whereas queued duplicate-registration and passkey notices wrapped by scrubbedNoticeSend log textsafe.Recovered before worker recovery) — and returned errors from recover() and all wire responses carry only a fixed message, Go type or code, and trace ID, never the panic payload.
     rejected:
       - option: Format raw %v panic values into returned errors or drop the panic value from operator logs altogether.
         why: Returned errors propagate into admin flashes, job rows, and spans where secrets leak, while type-only operator logs hide programmer diagnostics like unreachable-state messages when stack frames show only pointer words.

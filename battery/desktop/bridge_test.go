@@ -137,9 +137,12 @@ func TestChokepointMethodAndContentTypeChecks(t *testing.T) {
 	if status, _ := postCall(t, srv, "/__gofastr/desktop/call/testcap/ungated", "application/x-www-form-urlencoded", "a=b"); status != 415 {
 		t.Fatalf("form-encoded: %d, want 415", status)
 	}
-	// A charset parameter on the right type is fine.
+	// A charset parameter or +json subtype on the right type is fine.
 	if status, body := postCall(t, srv, "/__gofastr/desktop/call/testcap/ungated", "application/json; charset=utf-8", "{}"); status != 200 || !strings.Contains(body, `"ok":true`) {
 		t.Fatalf("json+charset: %d %s", status, body)
+	}
+	if status, body := postCall(t, srv, "/__gofastr/desktop/call/testcap/ungated", "application/vnd.gofastr+json", "{}"); status != 200 || !strings.Contains(body, `"ok":true`) {
+		t.Fatalf("+json: %d %s", status, body)
 	}
 }
 
