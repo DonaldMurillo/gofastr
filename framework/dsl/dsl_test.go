@@ -208,3 +208,15 @@ func TestParseDSLRequiresCompleteCallSeparators(t *testing.T) {
 		}
 	}
 }
+
+func TestDSLRejectsDottedIdentifiers(t *testing.T) {
+	if _, err := ParseDSL("Post.where(a.b = 1)"); err == nil {
+		t.Fatal("ParseDSL accepted dotted column identifier a.b")
+	}
+	if _, err := ParseDSL("Post.order(a.b ASC)"); err == nil {
+		t.Fatal("ParseDSL accepted dotted order identifier a.b")
+	}
+	if _, err := ParseSort("a.b ASC", []schema.Field{{Name: "a", Type: schema.String}}); err == nil {
+		t.Fatal("ParseSort accepted dotted identifier a.b")
+	}
+}

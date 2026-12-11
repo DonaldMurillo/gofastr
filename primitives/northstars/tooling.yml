@@ -35,7 +35,7 @@ decisions:
   - id: posix-cli-exit-codes-and-strict-flags
     date: 2026-12-09
     status: accepted
-    decision: CLI commands exit 0 on success, 1 on runtime, validation, or invalid argument-value failures (and linter/vet findings in verify), and 2 on CLI syntax, unknown or removed subcommand/flag, or missing-flag-value errors (plus tool/config/fix-apply failures in verify per standard linter convention); commands refuse unknown or unwired flags immediately, store user state under XDG directories (keeping read fallback for existing legacy ~/.gofastr/semantic indexes), and never let gofastr generate emit an unscoped-PII spec that gofastr validate refuses.
+    decision: CLI commands exit 0 on success, 1 on runtime, validation, or linter/vet finding failures, and 2 on CLI syntax, unknown or removed subcommand/flag, missing-flag-value, or invalid CLI argument/flag-value usage errors (plus tool/config/fix-apply failures in verify per standard linter convention; cli.init and cli.migrate retain exit 1 on their legacy value checks); commands refuse unknown or unwired flags immediately, store user state under XDG directories (keeping read fallback for existing legacy ~/.gofastr/semantic indexes), and never let gofastr generate emit an unscoped-PII spec that gofastr validate refuses.
     rejected:
       - option: Silently ignore unwired flags like --auto-approve, let removed subcommands split between exit 1 and 2, create new state under legacy ~/.gofastr/, or let generate scaffold specs validate refuses.
         why: Ignored security flags surprise operators, inconsistent removed-command exit codes break scripts, legacy dot-directories pollute $HOME, and mismatched validate/generate gates let broken apps scaffold cleanly.
@@ -45,7 +45,7 @@ decisions:
     status: accepted
     decision: Analyzers share one hoisted _test.go policy (explicitly documenting any analyzer that checks tests), never grant file-wide suppression credit for path-sensitive security checks, and reject ineffective //gofastr:allow-file(<analyzer>) directives instead of silently ignoring them.
     rejected:
-      - option: Copy-paste test-file invariants across 60+ analyzers, credit an entire file when one handler sets a deadline, or silently skip file-level analyzer allow markers.
+      - option: Copy-paste test-file invariants across 60+ analyzers, credit an entire file for a path-sensitive security cap like unboundedbody when one handler bounds its body, or silently skip file-level analyzer allow markers.
         why: Copied rules hide silent outliers, file-wide credit hides unguarded sibling handlers, and silent no-op allow markers give developers false confidence.
     revisit_if: vettool adds first-class file-level suppression support matching contracts.
   - id: registry-records-enduring-trade-offs-only

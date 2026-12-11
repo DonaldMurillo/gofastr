@@ -76,13 +76,13 @@ func TestEventsRefusesPastTheSeatCap(t *testing.T) {
 
 func TestInputRefusesABodyPastTheCap(t *testing.T) {
 	s := newWiredServer(t)
-	body := `{"text":"` + strings.Repeat("a", maxWebSendBody) + `"}`
+	body := `{"text":"` + strings.Repeat("a", int(maxWebSendBody)) + `"}`
 	req := httptest.NewRequest(http.MethodPost, "/input", strings.NewReader(body))
 	req.Host = "127.0.0.1:8901"
 	rec := httptest.NewRecorder()
 	s.handleInput(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST /input with a body past maxWebSendBody = %d, want 400", rec.Code)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("POST /input with a body past maxWebSendBody = %d, want 413", rec.Code)
 	}
 }
 

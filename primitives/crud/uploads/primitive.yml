@@ -14,7 +14,7 @@ imports:
     instead: Implement file.ImageDeriver in framework/imagefield.
 invariants:
   - id: json-or-multipart-only
-    rule: A write endpoint accepts only application/json or multipart/form-data, and a multipart write also passes the cross-site guard.
+    rule: A write endpoint accepts only JSON (application/json or a +json media type via handler.IsJSONContentType) or multipart/form-data, and a multipart write also passes the cross-site guard.
     enforced_by:
       - test: framework/crud.TestEnforceJSONContentType
       - test: framework/crud.TestJSONSurfacesRejectNonJSONContentType

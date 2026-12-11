@@ -137,9 +137,12 @@ func TestChokepointMethodAndContentTypeChecks(t *testing.T) {
 	if status, _ := postCall(t, srv, "/__gofastr/desktop/call/testcap/ungated", "application/x-www-form-urlencoded", "a=b"); status != 415 {
 		t.Fatalf("form-encoded: %d, want 415", status)
 	}
-	// A charset parameter on the right type is fine.
+	// A charset parameter or +json subtype on the right type is fine.
 	if status, body := postCall(t, srv, "/__gofastr/desktop/call/testcap/ungated", "application/json; charset=utf-8", "{}"); status != 200 || !strings.Contains(body, `"ok":true`) {
 		t.Fatalf("json+charset: %d %s", status, body)
+	}
+	if status, body := postCall(t, srv, "/__gofastr/desktop/call/testcap/ungated", "application/vnd.gofastr+json", "{}"); status != 200 || !strings.Contains(body, `"ok":true`) {
+		t.Fatalf("+json: %d %s", status, body)
 	}
 }
 
@@ -216,13 +219,25 @@ func TestChokepointOversizeBody(t *testing.T) {
 	srv := serveBridge(t, b)
 	big := `{"x":"` + strings.Repeat("a", 2<<20) + `"}`
 	status, body := postCall(t, srv, "/__gofastr/desktop/call/testcap/ungated", "application/json", big)
-	if status != http.StatusBadRequest {
-		t.Fatalf("oversize: %d %s, want 400", status, body)
+	if status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize: %d %s, want 413", status, body)
 	}
 	if !strings.Contains(body, `"invalid_input"`) {
 		t.Fatalf("oversize body: %s", body)
 	}
+	// A non-MaxBytes read error still answers 400 rather than 413.
+	req := httptest.NewRequest(http.MethodPost, "/__gofastr/desktop/call/testcap/ungated", brokenBodyReader{})
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	b.handleCall(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unreadable body: %d %s, want 400", rec.Code, rec.Body.String())
+	}
 }
+
+type brokenBodyReader struct{}
+
+func (brokenBodyReader) Read([]byte) (int, error) { return 0, errors.New("broken body") }
 
 func TestChokepointUnknownCapabilityAndMethodIdenticalBodies(t *testing.T) {
 	b, _, _ := newChokepointBattery(t)

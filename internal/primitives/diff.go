@@ -5,12 +5,12 @@ import (
 	"strings"
 )
 
-// RuleEdit reports an edit, removal, or superseding of an existing invariant
-// or accepted decision in a primitives YAML file.
+// RuleEdit reports an edit, removal, or superseding of an existing code entry,
+// invariant, or accepted decision in a primitives YAML file.
 type RuleEdit struct {
 	File   string `json:"file"`
 	Owner  string `json:"owner"`
-	Kind   string `json:"kind"` // "invariant" or "decision"
+	Kind   string `json:"kind"` // "code", "invariant", or "decision"
 	ID     string `json:"id"`
 	Change string `json:"change"` // "edited", "removed", or "superseded"
 }
@@ -35,42 +35,65 @@ func IsRuleFile(rel string) bool {
 	return strings.HasPrefix(clean, Dir+"/") && path.Base(clean) == PrimitiveFile
 }
 
+type rulesSnapshot struct {
+	owner string
+	code  []Ref
+	invs  []Invariant
+	decs  []Decision
+}
+
 // DiffRules compares the before and after YAML contents of a registry file
 // (primitives/<path>/primitive.yml or primitives/northstars/<id>.yml) and
-// reports any existing invariant whose rule text or judge prompt was edited or
-// had an enforcer removed, or any previously accepted decision that was edited,
-// removed, or superseded. Newly added files and newly added entries return nothing.
+// reports any removed code entries, existing invariants whose rule text or
+// judge prompt was edited or had an enforcer or applies entry removed, or
+// previously accepted decisions that were edited, removed, or superseded.
+// Newly added files and newly added entries return nothing.
 func DiffRules(rel string, before, after []byte) []RuleEdit {
-	owner, beforeInvs, beforeDecs, _ := parseRulesSnapshot(rel, before)
-	_, afterInvs, afterDecs, ok := parseRulesSnapshot(rel, after)
-	if !ok && len(after) > 0 {
+	prev, _ := parseRulesSnapshot(rel, before)
+	cur, ok := parseRulesSnapshot(rel, after)
+	if !ok {
 		return nil
 	}
 	var edits []RuleEdit
-	edits = append(edits, diffInvariants(rel, owner, beforeInvs, afterInvs)...)
-	edits = append(edits, diffDecisions(rel, owner, beforeDecs, afterDecs)...)
+	edits = append(edits, diffRemovedCode(rel, prev.owner, prev.code, cur.code)...)
+	edits = append(edits, diffInvariants(rel, prev.owner, prev.invs, cur.invs)...)
+	edits = append(edits, diffDecisions(rel, prev.owner, prev.decs, cur.decs)...)
 	return edits
 }
 
-func parseRulesSnapshot(rel string, src []byte) (owner string, invs []Invariant, decs []Decision, ok bool) {
+func diffRemovedCode(rel, owner string, before, after []Ref) []RuleEdit {
+	present := make(map[string]bool, len(after))
+	for _, r := range after {
+		present[r.Value] = true
+	}
+	var edits []RuleEdit
+	for _, r := range before {
+		if !present[r.Value] {
+			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "code", ID: r.Value, Change: "removed"})
+		}
+	}
+	return edits
+}
+
+func parseRulesSnapshot(rel string, src []byte) (rulesSnapshot, bool) {
 	clean := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
 	var findings []Finding
 	if name, isNS := northStarIDFromPath(clean); isNS {
 		ns := parseNorthStar(clean, name, src, &findings)
 		if ns == nil {
-			return "", nil, nil, false
+			return rulesSnapshot{}, false
 		}
-		return "northstar:" + ns.ID, ns.Invariants, ns.Decisions, true
+		return rulesSnapshot{owner: "northstar:" + ns.ID, invs: ns.Invariants, decs: ns.Decisions}, true
 	}
 	if !strings.HasPrefix(clean, Dir+"/") || path.Base(clean) != PrimitiveFile {
-		return "", nil, nil, false
+		return rulesSnapshot{}, false
 	}
 	id := primitiveIDFromPath(clean, &findings)
 	p := parsePrimitive(clean, id, src, &findings)
 	if p == nil {
-		return "", nil, nil, false
+		return rulesSnapshot{}, false
 	}
-	return p.ID, p.Invariants, p.Decisions, true
+	return rulesSnapshot{owner: p.ID, code: p.Code, invs: p.Invariants, decs: p.Decisions}, true
 }
 
 func northStarIDFromPath(clean string) (string, bool) {
@@ -147,7 +170,7 @@ func diffDecisions(rel, owner string, before, after []Decision) []RuleEdit {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "decision", ID: prev.ID, Change: "superseded"})
 			continue
 		}
-		if cur.Decision != prev.Decision || cur.Status != prev.Status || rejectedRemoved(prev.Rejected, cur.Rejected) {
+		if cur.Decision != prev.Decision || cur.Status != prev.Status || rejectedRemoved(prev.Rejected, cur.Rejected) || refRemoved(prev.Upholds, cur.Upholds) || (prev.RevisitIf != "" && cur.RevisitIf == "") {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "decision", ID: prev.ID, Change: "edited"})
 		}
 	}

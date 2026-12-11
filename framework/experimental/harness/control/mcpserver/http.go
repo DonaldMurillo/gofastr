@@ -90,22 +90,10 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func sanitizeSessionID(s string) string {
-	if s == "" {
-		return s
+	if i := strings.IndexAny(s, "\r\n\x00"); i >= 0 {
+		return s[:i]
 	}
-	if !strings.ContainsAny(s, "\r\n\x00") {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\r' || c == '\n' || c == 0 {
-			continue
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
+	return s
 }
 
 func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID string, claims *auth.Claims) {

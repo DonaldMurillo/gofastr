@@ -160,3 +160,11 @@ decisions:
     rejected:
       - option: Mount them at Prefix + "/tenant".
         why: The standard mux cannot rank /webhooks/tenant/{id} against /webhooks/{id}/deliveries and panics on registration.
+  - id: sixty-four-kib-body-cap
+    date: 2026-12-10
+    status: accepted
+    decision: Webhook subscription management routes cap inbound JSON request bodies at 64 KiB, narrower than core/bodylimit.MaxJSONBodyBytes (1 MiB), because payloads hold only subscriber URLs, event names, and small metadata.
+    rejected:
+      - option: Accept the full 1 MiB default bodylimit cap on webhook management routes.
+        why: User-facing subscription routes never need megabyte payloads, so a tighter 64 KiB cap bounds per-request memory and parsing work on abuse-prone endpoints.
+    upholds: [requests-are-same-site-json]

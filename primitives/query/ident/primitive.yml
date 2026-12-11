@@ -16,10 +16,11 @@ invariants:
       - test: core/query.TestSafeTableName
       - test: core/query.TestSanitizeDirectionASCIIOnly
   - id: safe-ident-charset
-    rule: SafeIdent accepts only non-empty dot-separated parts that start with a letter or underscore and hold only ASCII letters, digits and underscores.
+    rule: SafeIdent accepts only non-empty dot-separated parts that start with a letter or underscore and hold only ASCII letters, digits and underscores, and IsSafeSingleIdent accepts only one dotless part of that grammar.
     enforced_by:
       - test: core/query.TestSafeIdent_Invalid
       - test: core/query.TestSafeIdent_Valid
+      - test: core/query.TestIsSafeSingleIdent
       - test: core/query.TestMustIdent
       - test: core/query.TestSafeQuote
   - id: fold-before-quote

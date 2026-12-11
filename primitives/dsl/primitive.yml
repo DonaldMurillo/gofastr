@@ -71,12 +71,18 @@ invariants:
 decisions:
   - id: own-identifier-regex
     date: 2026-11-17
+    status: superseded
+    superseded_by: shared-single-ident-helper
+    decision: The DSL previously checked identifiers with its own single-name regex.
+  - id: shared-single-ident-helper
+    date: 2026-12-10
     status: accepted
-    decision: The DSL checks identifiers with its own single-name regex.
+    decision: The DSL and sort parser check single-segment identifiers through core/query.IsSafeSingleIdent rather than a private regex.
     rejected:
-      - option: Reuse core/query's identifier regex.
-        why: It allows dotted schema.table paths, a looser shape than a DSL name.
-    revisit_if: core/query gains a single-segment identifier check.
+      - option: Keep a private single-name regex in framework/dsl.
+        why: Copied identifier regexes drift from sibling callers and contradict query.ident/safe-ident-charset.
+      - option: Reuse core/query.SafeIdent directly.
+        why: SafeIdent allows dotted schema.table paths, a looser shape than a DSL name.
     upholds: [identifiers-are-single-names]
   - id: random-eviction
     date: 2026-11-17

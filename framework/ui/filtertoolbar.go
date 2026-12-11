@@ -81,7 +81,8 @@ type HiddenField struct {
 
 // FilterToolbarConfig configures a FilterToolbar.
 type FilterToolbarConfig struct {
-	// Action is the list route the form GETs. Required.
+	// Action is the list route the form GETs. Required; one the anchor
+	// policy refuses panics.
 	Action string
 	// ClientNavigation submits through the client navigator; leave it
 	// false when a kept layout renders filter-dependent content.
@@ -129,8 +130,44 @@ func FilterToolbar(cfg FilterToolbarConfig) render.HTML {
 	if cfg.Dropdown {
 		cfg.Class = cls(cfg.Class, "fui-filter-toolbar--dropdown")
 	}
+	ctx, action := validateFilterToolbar(&cfg)
+
+	label := cfg.Label
+	if label == "" {
+		label = i18nui.FilterToolbarLabel.Text(ctx)
+	}
+
+	controls, search, applied := renderFilterToolbarControls(ctx, cfg)
+	actions := renderFilterToolbarActions(ctx, cfg, action)
+	hidden := renderFilterToolbarHidden(cfg)
+	row := assembleFilterToolbarRow(ctx, cfg, label, applied, hidden, controls, search, actions)
+
+	formAttrs := html.Attrs{
+		"class":      cls("fui-filter-toolbar", cfg.Class),
+		"method":     "GET",
+		"action":     action,
+		"role":       "search",
+		"aria-label": label,
+	}
+	if cfg.ClientNavigation {
+		formAttrs["data-cui-spa"] = ""
+	}
+	if cfg.ID != "" {
+		formAttrs["id"] = cfg.ID
+	}
+	maps.Copy(formAttrs, html.SafeExtraAttrs(cfg.ExtraAttrs, "action", "method", "role", "aria-label"))
+	formAttrs["action"] = action
+
+	return filterToolbarStyle.WrapHTML(render.Tag("form", flattenAttrs(formAttrs), row...))
+}
+
+func validateFilterToolbar(cfg *FilterToolbarConfig) (context.Context, string) {
 	if cfg.Action == "" {
 		panic("ui: FilterToolbar requires Action")
+	}
+	action := urlsafe.CleanAnchor(cfg.Action)
+	if action == "" {
+		panic("ui: FilterToolbar Action " + strconv.Quote(cfg.Action) + " is not a URL the anchor policy allows")
 	}
 	if len(cfg.Facets) == 0 && cfg.Search == nil && len(cfg.Sort) == 0 && len(cfg.Extra) == 0 {
 		panic("ui: FilterToolbar requires at least one of Facets, Search, Sort or Extra")
@@ -153,36 +190,17 @@ func FilterToolbar(cfg FilterToolbarConfig) render.HTML {
 	if cfg.ID != "" {
 		ctx = render.WithIDNamespace(ctx, cfg.ID)
 	}
-	action := urlsafe.CleanAnchor(cfg.Action)
-	if action == "" {
-		action = "#"
-	}
+	return ctx, action
+}
 
-	label := cfg.Label
-	if label == "" {
-		label = i18nui.FilterToolbarLabel.Text(ctx)
-	}
-
+func renderFilterToolbarControls(ctx context.Context, cfg FilterToolbarConfig) ([]render.HTML, render.HTML, int) {
 	controls := make([]render.HTML, 0, len(cfg.Facets)+len(cfg.Extra)+3)
 	applied := cfg.Applied
 
 	for _, f := range cfg.Facets {
-		if f.Name == "" {
-			panic("ui: FilterToolbar Facet requires Name")
-		}
-		if f.Label == "" {
-			panic("ui: FilterToolbar Facet requires Label")
-		}
-		if len(f.Options) == 0 {
-			panic("ui: FilterToolbar Facet requires at least one Option")
-		}
+		controls = append(controls, renderFilterToolbarFacet(ctx, f))
 		if f.Value != "" {
 			applied++
-		}
-		if f.Kind == FacetPills {
-			controls = append(controls, renderPillFacet(ctx, f))
-		} else {
-			controls = append(controls, renderSelectFacet(ctx, f))
 		}
 	}
 
@@ -203,7 +221,26 @@ func FilterToolbar(cfg FilterToolbarConfig) render.HTML {
 	for _, x := range cfg.Extra {
 		controls = append(controls, html.Div(html.DivConfig{Class: "fui-filter-toolbar__facet"}, x))
 	}
+	return controls, search, applied
+}
 
+func renderFilterToolbarFacet(ctx context.Context, f Facet) render.HTML {
+	if f.Name == "" {
+		panic("ui: FilterToolbar Facet requires Name")
+	}
+	if f.Label == "" {
+		panic("ui: FilterToolbar Facet requires Label")
+	}
+	if len(f.Options) == 0 {
+		panic("ui: FilterToolbar Facet requires at least one Option")
+	}
+	if f.Kind == FacetPills {
+		return renderPillFacet(ctx, f)
+	}
+	return renderSelectFacet(ctx, f)
+}
+
+func renderFilterToolbarActions(ctx context.Context, cfg FilterToolbarConfig, action string) render.HTML {
 	applyLabel := cfg.ApplyLabel
 	if applyLabel == "" {
 		applyLabel = i18nui.FilterApply.Text(ctx)
@@ -234,6 +271,13 @@ func FilterToolbar(cfg FilterToolbarConfig) render.HTML {
 			ExtraAttrs: resetAttrs,
 		}))
 	}
+	return html.Div(html.DivConfig{
+		Class:      "fui-filter-toolbar__actions",
+		ExtraAttrs: html.Attrs{"data-cui-internal": ""},
+	}, actionsKids...)
+}
+
+func renderFilterToolbarHidden(cfg FilterToolbarConfig) []render.HTML {
 	owned := map[string]bool{}
 	if cfg.Search != nil {
 		owned[cfg.Search.Name] = true
@@ -254,10 +298,17 @@ func FilterToolbar(cfg FilterToolbarConfig) render.HTML {
 		}
 		hidden = append(hidden, html.Input(html.InputConfig{Type: "hidden", Name: h.Name, Value: h.Value, ExtraAttrs: html.Attrs{"data-cui-internal": ""}}))
 	}
-	actions := html.Div(html.DivConfig{
-		Class:      "fui-filter-toolbar__actions",
-		ExtraAttrs: html.Attrs{"data-cui-internal": ""},
-	}, actionsKids...)
+	return hidden
+}
+
+func assembleFilterToolbarRow(
+	ctx context.Context,
+	cfg FilterToolbarConfig,
+	label string,
+	applied int,
+	hidden, controls []render.HTML,
+	search, actions render.HTML,
+) []render.HTML {
 	var row []render.HTML
 	if cfg.Dropdown {
 		row = append(hidden, search)
@@ -286,24 +337,7 @@ func FilterToolbar(cfg FilterToolbarConfig) render.HTML {
 	if len(cfg.Tools) > 0 {
 		row = append(row, html.Div(html.DivConfig{Class: "fui-filter-toolbar__tools"}, cfg.Tools...))
 	}
-
-	formAttrs := html.Attrs{
-		"class":      cls("fui-filter-toolbar", cfg.Class),
-		"method":     "GET",
-		"action":     action,
-		"role":       "search",
-		"aria-label": label,
-	}
-	if cfg.ClientNavigation {
-		formAttrs["data-cui-spa"] = ""
-	}
-	if cfg.ID != "" {
-		formAttrs["id"] = cfg.ID
-	}
-	maps.Copy(formAttrs, html.SafeExtraAttrs(cfg.ExtraAttrs, "action", "method", "role", "aria-label"))
-	formAttrs["action"] = action
-
-	return filterToolbarStyle.WrapHTML(render.Tag("form", flattenAttrs(formAttrs), row...))
+	return row
 }
 
 func renderSelectFacet(ctx context.Context, f Facet) render.HTML {

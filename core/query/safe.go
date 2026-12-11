@@ -10,7 +10,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
-var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`)
+var (
+	identRe       = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`)
+	singleIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
+// IsSafeSingleIdent reports whether s is a single dotless ASCII SQL identifier
+// matching [A-Za-z_][A-Za-z0-9_]*.
+func IsSafeSingleIdent(s string) bool {
+	return singleIdentRe.MatchString(s)
+}
 
 // SafeIdent returns s unchanged when it is dot-separated parts of [A-Za-z_][A-Za-z0-9_]*, and an error otherwise.
 func SafeIdent(s string) (string, error) {

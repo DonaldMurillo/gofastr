@@ -383,6 +383,9 @@ func ruleEditStopNotice(root, session, base string, changed []string) string {
 	var fresh []string
 	var freshKeys []string
 	for _, e := range edits {
+		if e.Kind == "code" {
+			continue
+		}
 		key := fmt.Sprintf("%s:%s/%s:%s", e.Kind, e.Owner, e.ID, e.Change)
 		if slices.Contains(told, key) {
 			continue

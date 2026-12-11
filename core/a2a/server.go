@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
@@ -29,7 +30,7 @@ import (
 
 // Defaults for Config's zero fields.
 const (
-	defaultMaxBodyBytes              = 1 << 20
+	defaultMaxBodyBytes              = bodylimit.MaxJSONBodyBytes
 	defaultTaskTimeout               = 5 * time.Minute
 	defaultMaxHistory                = 200
 	defaultDefaultPageSize           = 50
@@ -53,7 +54,9 @@ type Config struct {
 	// Router picks the skill for a message. Nil means DefaultRouter.
 	Router Router
 	// Owner resolves the caller for every request; ok=false answers 401.
-	// Nil is a NewServer error.
+	// Owner runs before media-type and body-size checks so unauthenticated
+	// callers cannot probe content-type or body-limit errors, and must not
+	// read r.Body. Nil is a NewServer error.
 	Owner func(r *http.Request) (owner string, ok bool)
 	// Scopes reports the scopes the caller's credential is narrowed to, or
 	// false for an unscoped caller. A scoped caller reaches only the tasks
@@ -308,8 +311,8 @@ type rpcResponse struct {
 }
 
 // ServeHTTP answers one JSON-RPC request: POST only, same-origin or
-// allow-listed Origin, a JSON content type, a capped body, and a caller
-// Config.Owner resolves, before any method runs.
+// allow-listed Origin, caller authentication via Config.Owner, then JSON
+// content type and capped body decoding before any method runs.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -322,11 +325,43 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Errorf(CodeUnauthorized, "cross-origin request refused"))
 		return
 	}
+	owner, ok := s.owner(r)
+	if !ok || !textsafe.Storable(owner) {
+		s.writeTransport(w, http.StatusUnauthorized, ErrUnauthenticated())
+		return
+	}
+	req, ok := s.readRPCRequest(w, r)
+	if !ok {
+		return
+	}
+	if s.tenant != nil {
+		r = r.WithContext(context.WithValue(r.Context(), connectTenantKey{}, s.tenant(r)))
+	}
+	s.dispatch(w, r, &req, owner)
+}
+
+func (s *Server) readRPCRequest(w http.ResponseWriter, r *http.Request) (rpcRequest, bool) {
 	if !isJSONContentType(r.Header.Get("Content-Type")) {
 		s.writeTransport(w, http.StatusUnsupportedMediaType,
 			Errorf(CodeContentTypeNotSupported, "content type must be application/json or application/a2a+json"))
-		return
+		return rpcRequest{}, false
 	}
+	raw, ok := s.readRawBody(w, r)
+	if !ok {
+		return rpcRequest{}, false
+	}
+	var req rpcRequest
+	if err := handler.UnmarshalStrict(raw, &req); err != nil {
+		s.writeTransport(w, http.StatusBadRequest, Errorf(CodeParseError, "parse request: %v", err))
+		return rpcRequest{}, false
+	}
+	if !s.validateRPCEnvelope(w, &req) {
+		return rpcRequest{}, false
+	}
+	return req, true
+}
+
+func (s *Server) readRawBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	body := http.MaxBytesReader(w, r.Body, s.maxBody)
 	raw, err := io.ReadAll(body)
 	if err != nil {
@@ -334,47 +369,37 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &maxErr) {
 			s.writeTransport(w, http.StatusRequestEntityTooLarge,
 				Errorf(CodeInvalidRequest, "request body exceeds %d bytes", s.maxBody))
-			return
+			return nil, false
 		}
 		s.writeTransport(w, http.StatusBadRequest, Errorf(CodeParseError, "read body: %v", err))
-		return
+		return nil, false
 	}
 	if !utf8.Valid(raw) {
 		s.writeTransport(w, http.StatusBadRequest, Errorf(CodeParseError, "request body is not valid UTF-8"))
-		return
+		return nil, false
 	}
-	trimmed := strings.TrimLeft(string(raw), " \t\r\n")
-	if strings.HasPrefix(trimmed, "[") {
+	if strings.HasPrefix(strings.TrimLeft(string(raw), " \t\r\n"), "[") {
 		s.writeTransport(w, http.StatusBadRequest,
 			Errorf(CodeInvalidRequest, "batch requests are not supported"))
-		return
+		return nil, false
 	}
-	var req rpcRequest
-	if err := handler.UnmarshalStrict(raw, &req); err != nil {
-		s.writeTransport(w, http.StatusBadRequest, Errorf(CodeParseError, "parse request: %v", err))
-		return
-	}
+	return raw, true
+}
+
+func (s *Server) validateRPCEnvelope(w http.ResponseWriter, req *rpcRequest) bool {
 	if len(req.ID) == 0 || string(req.ID) == "null" {
 		s.writeResult(w, nil, nil, Errorf(CodeInvalidRequest, "request id required"))
-		return
+		return false
 	}
 	if c := req.ID[0]; c != '"' && c != '-' && (c < '0' || c > '9') {
 		s.writeResult(w, nil, nil, Errorf(CodeInvalidRequest, "request id must be a string or a number"))
-		return
+		return false
 	}
 	if req.JSONRPC != "2.0" {
 		s.writeResult(w, req.ID, nil, Errorf(CodeInvalidRequest, `jsonrpc must be "2.0"`))
-		return
+		return false
 	}
-	owner, ok := s.owner(r)
-	if !ok || !textsafe.Storable(owner) {
-		s.writeTransport(w, http.StatusUnauthorized, ErrUnauthenticated())
-		return
-	}
-	if s.tenant != nil {
-		r = r.WithContext(context.WithValue(r.Context(), connectTenantKey{}, s.tenant(r)))
-	}
-	s.dispatch(w, r, &req, owner)
+	return true
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, req *rpcRequest, owner string) {
