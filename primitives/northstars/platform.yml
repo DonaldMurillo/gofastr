@@ -24,7 +24,7 @@ decisions:
   - id: kernel-contained-reads-and-atomic-owner-only-writes
     date: 2026-12-09
     status: accepted
-    decision: Disk reads from untrusted or user-supplied paths go through operation-scoped os.Root (internal/rootfs), and secret or state files write via atomic owner-only temp-file-and-rename (internal/atomicfile, internal/fileperm) rather than in-place rewrites or resolve-then-open checks.
+    decision: Disk reads from untrusted or user-supplied paths go through operation-scoped os.Root (internal/rootfs) — with an explicit carve-out in desktop.fs for native-picker exact single-file grants that have no directory root (picked directories still use os.Root) — and secret or state files write via atomic owner-only temp-file-and-rename (internal/atomicfile, internal/fileperm) rather than in-place rewrites or resolve-then-open checks.
     rejected:
       - option: Validate paths with filepath.EvalSymlinks before os.Open or hold idle directory handles open on Windows.
         why: Resolve-then-open leaves a TOCTOU symlink race and idle open directory handles break directory replacement on Windows.

@@ -48,7 +48,7 @@ invariants:
     enforced_by:
       - test: battery/desktop.TestPreferencesSetRefusesWholeCall
   - id: form-route-contract
-    rule: The form route answers 503 before the store is open, 415 off application/json, skips the CSRF field and a blank int, refuses an undeclared field in the validation envelope, and saves through the same all-or-nothing writer.
+    rule: The form route answers 503 before the store is open, 415 off JSON (handler.IsJSONContentType), 413 past the 1 MiB body cap, skips the CSRF field and a blank int, refuses an undeclared field in the validation envelope, and saves through the same all-or-nothing writer.
     enforced_by:
       - test: battery/desktop.TestPreferencesFormRouteRefusals
       - test: battery/desktop.TestPreferencesFormSavesThroughTheRoute

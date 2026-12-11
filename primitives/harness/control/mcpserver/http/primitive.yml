@@ -32,7 +32,7 @@ invariants:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTRejectsTextPlain
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTRejectsMissingContentType
   - id: session-id-header-sanitized
-    rule: CR, LF and NUL are stripped from Mcp-Session-Id before it is echoed in a response header.
+    rule: Mcp-Session-Id is cut at the first CR, LF or NUL before it is echoed in a response header so surrounding bytes cannot rejoin.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTSessionIDStripsNewlines
       - test: framework/experimental/harness/control/mcpserver.TestHTTPGETSessionIDStripsNewlines

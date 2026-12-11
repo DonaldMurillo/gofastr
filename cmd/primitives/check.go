@@ -90,11 +90,11 @@ func parseCheckArgs(args []string) (checkOptions, bool) {
 			modes++
 		case args[i] == "--json":
 			opts.asJSON = true
-		case args[i] == "--base" && i+1 < len(args):
+		case args[i] == "--base" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
 			i++
 			opts.base = args[i]
 			modes++
-		case args[i] == "--range" && i+1 < len(args):
+		case args[i] == "--range" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
 			i++
 			opts.diffSpec = args[i]
 			modes++
@@ -313,14 +313,28 @@ func writeCheckProblems(w io.Writer, problems []string) {
 }
 
 func writeCheckRuleEdits(w io.Writer, edits []primitives.RuleEdit) {
-	if len(edits) == 0 {
-		return
-	}
-	fmt.Fprintln(w, "RULE / DECISION EDITS (escalate unless the user explicitly approved changing these):")
+	var rules, code []primitives.RuleEdit
 	for _, e := range edits {
-		fmt.Fprintf(w, "  - %s %s %s/%s (%s)\n", e.Change, e.Kind, e.Owner, e.ID, e.File)
+		if e.Kind == "code" {
+			code = append(code, e)
+		} else {
+			rules = append(rules, e)
+		}
 	}
-	fmt.Fprintln(w)
+	if len(rules) > 0 {
+		fmt.Fprintln(w, "RULE / DECISION EDITS (escalate unless the user explicitly approved changing these):")
+		for _, e := range rules {
+			fmt.Fprintf(w, "  - %s %s %s/%s (%s)\n", e.Change, e.Kind, e.Owner, e.ID, e.File)
+		}
+		fmt.Fprintln(w)
+	}
+	if len(code) > 0 {
+		fmt.Fprintln(w, "REMOVED CODE REFERENCES (verify intentional move or removal):")
+		for _, e := range code {
+			fmt.Fprintf(w, "  - %s %s %s/%s (%s)\n", e.Change, e.Kind, e.Owner, e.ID, e.File)
+		}
+		fmt.Fprintln(w)
+	}
 }
 
 func writeCheckTwins(w io.Writer, twins []checkTwin) {

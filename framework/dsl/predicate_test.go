@@ -360,6 +360,7 @@ func TestParseSortRefuses(t *testing.T) {
 		{"hidden field", "secret ASC"},
 		{"noquery field", "card ASC"},
 		{"bad direction", "status sideways"},
+		{"too many tokens", "status ASC extra"},
 		{"not an identifier", "status;-- ASC"},
 		{"empty key", "status ASC, "},
 		{"too many keys", strings.Repeat("status ASC, ", maxSortTerms) + "kind ASC"},

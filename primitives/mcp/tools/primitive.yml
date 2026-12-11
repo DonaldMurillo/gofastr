@@ -54,7 +54,7 @@ invariants:
     enforced_by:
       - test: core/mcp.TestGatedValidationOrderAndIdentity
   - id: disabled-tool-is-unknown
-    rule: A tool the call gate (SetCallGate) refuses answers -32601 "tool %q not found", exactly as an unregistered name, and is left out of tools/list and ListTools.
+    rule: A tool the call gate (SetCallGate) refuses answers -32602 "tool %q not found", exactly as an unregistered name, and is left out of tools/list and ListTools.
     enforced_by:
       - test: core/mcp.TestCallGateGenericRefusalMessage
       - test: core/mcp.TestListToolsExcludesGated

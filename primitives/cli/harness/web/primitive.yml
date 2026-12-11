@@ -48,7 +48,7 @@ decisions:
     rejected:
       - option: Build it on the framework's strict-CSP app stack with external assets.
         why: It would need a build step or an extra round trip for a single-user page on a random loopback port.
-    revisit_if: The harness's browser client becomes a GoFastr app, as harness.client.web's decision plans.
+    revisit_if: The harness's browser client consolidates onto the GoFastr app stack (mirroring harness.client.web's revisit_if).
   - id: pin-and-bind-loopback
     date: 2026-11-28
     status: accepted

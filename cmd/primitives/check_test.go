@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
 func initCheckFixture(t *testing.T) string {
@@ -157,7 +159,9 @@ func TestCheckUsageAndWriteErrors(t *testing.T) {
 		{"check", "--staged", "--base", "HEAD"},
 		{"check", "--unknown"},
 		{"check", "--base"},
+		{"check", "--base", "--json"},
 		{"check", "--range"},
+		{"check", "--range", "--output=x"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(root, bad, strings.NewReader(""), &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage: primitives check") {
@@ -436,8 +440,12 @@ func verifyOpenEndedAndIOErrors(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "checkout", "--", "primitives/northstars/architecture.yml")
+	verifyRenamedRuleFiles(t, root, nsPath)
+}
 
-	// Renaming a rule file (--no-renames) still surfaces the old path's removals.
+func verifyRenamedRuleFiles(t *testing.T, root, nsPath string) {
+	t.Helper()
+	// Renaming a rule file (--no-renames) still surfaces the old path's removals across --staged, --base, and --range.
 	renamedNS := filepath.Join(root, "primitives/northstars/renamed.yml")
 	renamedBody := strings.Replace(mustRead(t, nsPath), "northstar: architecture", "northstar: renamed", 1)
 	if err := os.WriteFile(renamedNS, []byte(renamedBody), 0o600); err != nil {
@@ -447,9 +455,19 @@ func verifyOpenEndedAndIOErrors(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "add", "-A")
-	renamedReport := runCheckJSON(t, root, "check", "--staged", "--json")
-	if len(renamedReport.RuleEdits) != 1 || renamedReport.RuleEdits[0].Change != "removed" || renamedReport.RuleEdits[0].ID != "keep-a-clean" {
-		t.Fatalf("renamed rule file should report removal of old path's decision, got %+v", renamedReport.RuleEdits)
+	for _, args := range [][]string{
+		{"check", "--staged", "--json"},
+		{"check", "--base", "HEAD", "--json"},
+	} {
+		renamedReport := runCheckJSON(t, root, args...)
+		if len(renamedReport.RuleEdits) != 1 || renamedReport.RuleEdits[0].Change != "removed" || renamedReport.RuleEdits[0].ID != "keep-a-clean" {
+			t.Fatalf("%v on renamed rule file should report removal of old path's decision, got %+v", args, renamedReport.RuleEdits)
+		}
+	}
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "rename ns")
+	rangeRenamed := runCheckJSON(t, root, "check", "--range", "HEAD~1...HEAD", "--json")
+	if len(rangeRenamed.RuleEdits) != 1 || rangeRenamed.RuleEdits[0].Change != "removed" || rangeRenamed.RuleEdits[0].ID != "keep-a-clean" {
+		t.Fatalf("--range on renamed rule file should report removal of old path's decision, got %+v", rangeRenamed.RuleEdits)
 	}
 }
 
@@ -543,6 +561,39 @@ if (s2?.decision !== "block" || s2?.reason !== "stop-reason") throw new Error("s
 	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bun extension test failed: %v\n%s", err, out)
+	}
+}
+
+func TestCodeRemovalExcludedFromEscalationAndStopNotice(t *testing.T) {
+	var buf bytes.Buffer
+	writeCheckRuleEdits(&buf, []primitives.RuleEdit{
+		{File: "primitives/demo/primitive.yml", Owner: "demo", Kind: "code", ID: "demo/old.go", Change: "removed"},
+	})
+	got := buf.String()
+	if strings.Contains(got, "RULE / DECISION EDITS") {
+		t.Fatalf("code removal should not appear under RULE / DECISION EDITS:\n%s", got)
+	}
+	if !strings.Contains(got, "REMOVED CODE REFERENCES") || !strings.Contains(got, "demo/old.go") {
+		t.Fatalf("expected code removal under REMOVED CODE REFERENCES:\n%s", got)
+	}
+
+	root := initCheckFixture(t)
+	primPath := filepath.Join(root, "primitives", "demo", "primitive.yml")
+	if err := os.MkdirAll(filepath.Dir(primPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := "primitive: demo\nsummary: Demo.\ncode:\n  - demo/a.go\n  - demo/b.go\n"
+	if err := os.WriteFile(primPath, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", ".")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "add demo")
+	after := "primitive: demo\nsummary: Demo.\ncode:\n  - demo/a.go\n"
+	if err := os.WriteFile(primPath, []byte(after), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if notice := ruleEditStopNotice(root, "sess-code-only", "HEAD", []string{"primitives/demo/primitive.yml"}); notice != "" {
+		t.Fatalf("code-only removal should not trigger stop escalation notice, got:\n%s", notice)
 	}
 }
 

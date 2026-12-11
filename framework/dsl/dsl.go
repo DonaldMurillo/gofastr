@@ -2,7 +2,6 @@ package dsl
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +17,6 @@ import (
 )
 
 const maxDSLLimit = 10_000
-
-var dslIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // DSLQuery is the parsed representation of a GoFastr query DSL string.
 type DSLQuery struct {
@@ -105,7 +102,7 @@ func parseDSLUncached(input string) (DSLQuery, error) {
 	if ent == "" {
 		return DSLQuery{}, i18n.NewError(reasonEntityRequired)
 	}
-	if !dslIdentRe.MatchString(ent) {
+	if !query.IsSafeSingleIdent(ent) {
 		return DSLQuery{}, i18n.NewError(reasonInvalidEntity, map[string]any{"name": strconv.Quote(ent)})
 	}
 	out := DSLQuery{Entity: ent}
@@ -115,73 +112,105 @@ func parseDSLUncached(input string) (DSLQuery, error) {
 	if rest == "" {
 		return DSLQuery{}, i18n.NewError(reasonExpectedCall, map[string]any{"input": strconv.Quote(input)})
 	}
-
-	for rest != "" {
-		name, args, tail, err := nextDSLCall(rest)
-		if err != nil {
-			return DSLQuery{}, err
-		}
-		switch name {
-		case "where":
-			filters, err := parseDSLFilters(args)
-			if err != nil {
-				return DSLQuery{}, err
-			}
-			for _, f := range filters {
-				if !dslIdentRe.MatchString(f.Field) {
-					return DSLQuery{}, i18n.NewError(reasonInvalidFilterField, map[string]any{"name": strconv.Quote(f.Field)})
-				}
-			}
-			out.Filters = append(out.Filters, filters...)
-		case "include":
-			includes, err := splitDSLArgs(args)
-			if err != nil {
-				return DSLQuery{}, err
-			}
-			for _, inc := range includes {
-				name := trimDSLValue(inc)
-				if !dslIdentRe.MatchString(name) {
-					return DSLQuery{}, i18n.NewError(reasonInvalidInclude, map[string]any{"name": strconv.Quote(name)})
-				}
-				out.Includes = append(out.Includes, name)
-			}
-		case "order":
-			order, err := parseDSLOrder(args)
-			if err != nil {
-				return DSLQuery{}, err
-			}
-			if !dslIdentRe.MatchString(order.Field) {
-				return DSLQuery{}, i18n.NewError(reasonInvalidOrderField, map[string]any{"name": strconv.Quote(order.Field)})
-			}
-			out.Orders = append(out.Orders, order)
-		case "limit":
-			n, err := strconv.Atoi(strings.TrimSpace(args))
-			if err != nil || n < 1 {
-				return DSLQuery{}, i18n.NewError(reasonLimitNotPositive)
-			}
-			if n > maxDSLLimit {
-				return DSLQuery{}, i18n.NewError(reasonLimitOverMax, map[string]any{"limit": n, "max": maxDSLLimit})
-			}
-			out.Limit = n
-		case "after":
-			out.After = textsafe.SanitizeControlBytes(trimDSLValue(args))
-		default:
-			return DSLQuery{}, i18n.NewError(reasonUnknownCall, map[string]any{"name": strconv.Quote(name)})
-		}
-		if tail == "" {
-			break
-		}
-		var ok bool
-		rest, ok = strings.CutPrefix(tail, ".")
-		if !ok || rest == "" {
-			return DSLQuery{}, i18n.NewError(reasonExpectedCall, map[string]any{"input": strconv.Quote(tail)})
-		}
+	if err := parseDSLChain(&out, rest); err != nil {
+		return DSLQuery{}, err
 	}
-
 	if len(out.Orders) > maxSortTerms {
 		return DSLQuery{}, i18n.NewError(reasonOrderTooMany, map[string]any{"count": len(out.Orders), "max": maxSortTerms})
 	}
 	return out, nil
+}
+
+func parseDSLChain(out *DSLQuery, rest string) error {
+	for rest != "" {
+		name, args, tail, err := nextDSLCall(rest)
+		if err != nil {
+			return err
+		}
+		if err := applyDSLCall(out, name, args); err != nil {
+			return err
+		}
+		if tail == "" {
+			return nil
+		}
+		var ok bool
+		rest, ok = strings.CutPrefix(tail, ".")
+		if !ok || rest == "" {
+			return i18n.NewError(reasonExpectedCall, map[string]any{"input": strconv.Quote(tail)})
+		}
+	}
+	return nil
+}
+
+func applyDSLCall(out *DSLQuery, name, args string) error {
+	switch name {
+	case "where":
+		return applyDSLWhere(out, args)
+	case "include":
+		return applyDSLInclude(out, args)
+	case "order":
+		return applyDSLOrder(out, args)
+	case "limit":
+		return applyDSLLimit(out, args)
+	case "after":
+		out.After = textsafe.SanitizeControlBytes(trimDSLValue(args))
+		return nil
+	default:
+		return i18n.NewError(reasonUnknownCall, map[string]any{"name": strconv.Quote(name)})
+	}
+}
+
+func applyDSLWhere(out *DSLQuery, args string) error {
+	filters, err := parseDSLFilters(args)
+	if err != nil {
+		return err
+	}
+	for _, f := range filters {
+		if !query.IsSafeSingleIdent(f.Field) {
+			return i18n.NewError(reasonInvalidFilterField, map[string]any{"name": strconv.Quote(f.Field)})
+		}
+	}
+	out.Filters = append(out.Filters, filters...)
+	return nil
+}
+
+func applyDSLInclude(out *DSLQuery, args string) error {
+	includes, err := splitDSLArgs(args)
+	if err != nil {
+		return err
+	}
+	for _, inc := range includes {
+		name := trimDSLValue(inc)
+		if !query.IsSafeSingleIdent(name) {
+			return i18n.NewError(reasonInvalidInclude, map[string]any{"name": strconv.Quote(name)})
+		}
+		out.Includes = append(out.Includes, name)
+	}
+	return nil
+}
+
+func applyDSLOrder(out *DSLQuery, args string) error {
+	order, err := parseDSLOrder(args)
+	if err != nil {
+		return err
+	}
+	if !query.IsSafeSingleIdent(order.Field) {
+		return i18n.NewError(reasonInvalidOrderField, map[string]any{"name": strconv.Quote(order.Field)})
+	}
+	out.Orders = append(out.Orders, order)
+	return nil
+}
+
+func applyDSLLimit(out *DSLQuery, args string) error {
+	n, err := strconv.Atoi(strings.TrimSpace(args))
+	if err != nil || n < 1 {
+		return i18n.NewError(reasonLimitNotPositive)
+	}
+	if n > maxDSLLimit {
+		return i18n.NewError(reasonLimitOverMax, map[string]any{"limit": n, "max": maxDSLLimit})
+	}
+	out.Limit = n
+	return nil
 }
 
 // BuildDSLQuery validates a DSL query against registry and returns its

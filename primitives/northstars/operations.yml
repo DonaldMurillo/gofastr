@@ -66,11 +66,11 @@ decisions:
   - id: consistent-startup-failure-and-timeout-validation
     date: 2026-12-09
     status: accepted
-    decision: Package init() never panics, invalid GOFASTR_* runtime environment variables fail with a clear boot error (exit 1) rather than a stack-trace panic, and non-positive timeouts are refused rather than silently falling back to the longest default.
+    decision: Package init() never panics; Start() returns boot errors (exit 1) for runtime/deploy-shape env vars (GOFASTR_REPLICAS, GOFASTR_DISK), while NewApp (which returns *App) fails fast by panicking on invalid construction-time invariants (GOFASTR_ROLE, GOFASTR_SECRET < 32 chars, malformed dotenv, conflicting options); explicit config validators that validate durations refuse non-positive timeouts (while email.SMTPConfig.Validate checks only Host and Port and Send applies the default to non-positive DialTimeout), and functional timeout options (lifecycle, broker, outbox.WithHandlerTimeout/WithPollInterval, queue, fanout) treat d <= 0 as keeping the documented default (explicit zero-capable options such as outbox.WithHandlerGrace(0) store zero).
     rejected:
-      - option: Panic in init(), panic on bad env vars in NewApp, or silently replace d <= 0 with a 30-second timeout.
-        why: Panicking in init() breaks unrelated CLI subcommands, env-var panics print noisy stack traces, and ignoring non-positive durations hides sign or unit bugs.
-    revisit_if: An exported option explicitly documents zero as inherit-default while still refusing negative values.
+      - option: Panic in init(), return silent no-ops for invalid Start() deploy-shape env vars, or omit documenting when functional duration options treat d <= 0 as keep-default.
+        why: Panicking in init() breaks unrelated CLI subcommands, silent deploy-shape failures mask broken production topology, and undocumented duration fallbacks hide sign or unit bugs.
+    revisit_if: NewApp gains an error return or functional duration options split zero (inherit default) from negative (error/panic).
   - id: one-seat-and-backoff-implementation
     date: 2026-12-09
     status: accepted

@@ -33,7 +33,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/bodylimit`
 - **What:** Standard inbound JSON request body cap (`MaxJSONBodyBytes`) and `http.MaxBytesError` refusal mapping (`TooLarge`, `TooLargeRefusal`, `ReadRefusal`, `FormRefusal`, `DecodeRefusal`) returning the canonical HTTP status and `core/i18n` phrase.
-- **Use:** Direct or indirect (shared by `framework/crud`, `framework/entityui`, `framework/uihost`, `battery/auth`, `battery/webhook`, `battery/admin`, `battery/semantic`, and `battery/desktop`). Start at `core/bodylimit/bodylimit.go` (`go doc github.com/DonaldMurillo/gofastr/core/bodylimit`).
+- **Use:** Direct or indirect (shared by `core/handler`, `core/mcp`, `core/a2a`, `framework/crud`, `framework/entityui`, `framework/uihost`, `battery/auth`, `battery/webhook`, `battery/admin`, `battery/semantic`, and `battery/desktop`). Start at `core/bodylimit/bodylimit.go` (`go doc github.com/DonaldMurillo/gofastr/core/bodylimit`).
 
 ## Real-time
 
@@ -65,7 +65,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Mostly indirect (generated from entities/routes via `App.OpenAPISpec`). Start at `core/openapi/spec.go` (`Spec`).
 
 ### `core/query`
-- **What:** Parameterized SQL builders (`Select`/`QueryBuilder`, `Insert`/`InsertBuilder`, `Update`/`UpdateBuilder`, `Delete`/`DeleteBuilder`, `Count`/`CountBuilder`), transaction helper (`Transaction`), dialect detection (`IsPostgres`, `ProbePostgres`), and identifier validation/quoting (`SafeIdent`, `SafeQuote`, `QuoteIdent`, `SafeColumns`, `SafeTableName`).
+- **What:** Parameterized SQL builders (`Select`/`QueryBuilder`, `Insert`/`InsertBuilder`, `Update`/`UpdateBuilder`, `Delete`/`DeleteBuilder`, `Count`/`CountBuilder`), transaction helper (`Transaction`), dialect detection (`IsPostgres`, `ProbePostgres`), and identifier validation/quoting (`SafeIdent`, `IsSafeSingleIdent`, `SafeQuote`, `QuoteIdent`, `SafeColumns`, `SafeTableName`).
 - **Use:** Direct for custom SQL queries and repositories; `framework/crud` and `framework/migrate` build on it. Start at `core/query/query.go` (`QueryBuilder`).
 
 ### `core/schema`

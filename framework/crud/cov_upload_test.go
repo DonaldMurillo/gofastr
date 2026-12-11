@@ -51,6 +51,15 @@ func TestEnforceJSONContentType(t *testing.T) {
 	if err := enforceJSONContentType(mk("application/json")); err != nil {
 		t.Errorf("json should pass: %v", err)
 	}
+	if err := enforceJSONContentType(mk("application/merge-patch+json")); err != nil {
+		t.Errorf("+json should pass: %v", err)
+	}
+	if err := enforceJSONOnly(mk("application/merge-patch+json")); err != nil {
+		t.Errorf("enforceJSONOnly +json should pass: %v", err)
+	}
+	if err := enforceJSONOnly(mk("text/plain")); err == nil {
+		t.Errorf("enforceJSONOnly text/plain should fail")
+	}
 	if err := enforceJSONContentType(mk("multipart/form-data; boundary=x")); err != nil {
 		t.Errorf("multipart should pass: %v", err)
 	}

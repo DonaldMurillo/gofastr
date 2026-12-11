@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"mime"
 	"net/http"
 	"regexp"
 	"slices"
@@ -74,7 +73,12 @@ func httpStatusFor(code string) int {
 
 //gofastr:allow(rawtext) the bridge answers the app's own JS: code is the stable Code and message developer detail, never shown to a user
 func writeBridgeError(w http.ResponseWriter, code, message string) {
-	writeBridgeJSON(w, httpStatusFor(code), map[string]any{
+	writeBridgeErrorStatus(w, httpStatusFor(code), code, message)
+}
+
+//gofastr:allow(rawtext) the bridge answers the app's own JS: code is the stable Code and message developer detail, never shown to a user
+func writeBridgeErrorStatus(w http.ResponseWriter, status int, code, message string) {
+	writeBridgeJSON(w, status, map[string]any{
 		"ok":    false,
 		"error": map[string]any{"code": code, "message": message},
 	})
@@ -124,8 +128,7 @@ func (b *Battery) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeNotFound(w)
 		return
 	}
-
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusUnsupportedMediaType)
@@ -133,64 +136,30 @@ func (b *Battery) handleCall(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"ok":false,"error":{"code":"invalid_input","message":"content-type must be application/json"}}`)
 		return
 	}
-
 	if handler.IsCrossSiteRequestStrict(r) {
 		writeBridgeError(w, CodeDenied, "cross-site requests are not allowed")
 		return
 	}
-
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCallBody))
-	if err != nil {
-		writeBridgeError(w, CodeInvalidInput, "request body too large or unreadable")
-		return
-	}
-
-	capName := router.Param(r, "cap")
-	methodName := router.Param(r, "method")
-	cap, ok := b.reg.lookup(capName)
+	body, ok := readBridgeBody(w, r)
 	if !ok {
-		writeNotFound(w)
 		return
 	}
-	var method Method
-	found := false
-	for _, m := range cap.Methods {
-		if m.Name == methodName {
-			method, found = m, true
-			break
-		}
-	}
+	capName, methodName := router.Param(r, "cap"), router.Param(r, "method")
+	cap, method, found := b.lookupBridgeMethod(capName, methodName)
 	if !found {
 		writeNotFound(w)
 		return
 	}
-
-	input := json.RawMessage(`{}`)
-	if len(body) > 0 {
-		var probe map[string]json.RawMessage
-		if err := handler.UnmarshalStrict(body, &probe); err != nil ||
-			!json.Valid(body) {
-			writeBridgeError(w, CodeInvalidInput, "request body must be a JSON object")
-			return
-		}
-		if probe == nil {
-			writeBridgeError(w, CodeInvalidInput, "request body must be a JSON object")
-			return
-		}
-		if bodyHasNUL(body) {
-			writeBridgeError(w, CodeInvalidInput, "request body must not contain a NUL character")
-			return
-		}
-		input = json.RawMessage(body)
+	input, ok := decodeBridgeInput(w, body)
+	if !ok {
+		return
 	}
 
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(callBudget))
-
 	if proceed, derr := b.authorizeCall(r.Context(), cap, method); !proceed {
 		writeBridgeError(w, derr, bridgeDenyMessage(derr))
 		return
 	}
-
 	result, err := method.Handler(context.WithValue(r.Context(), windowIDCtxKey{}, windowIDFromRequest(r)), input)
 	if err != nil {
 		code, msg := b.bridgeError(capName, methodName, err)
@@ -198,6 +167,45 @@ func (b *Battery) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeBridgeResult(w, http.StatusOK, map[string]any{"ok": true, "result": result})
+}
+
+func readBridgeBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCallBody))
+	if err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			writeBridgeErrorStatus(w, http.StatusRequestEntityTooLarge, CodeInvalidInput, "request body too large")
+			return nil, false
+		}
+		writeBridgeError(w, CodeInvalidInput, "request body unreadable")
+		return nil, false
+	}
+	return body, true
+}
+
+func (b *Battery) lookupBridgeMethod(capName, methodName string) (Capability, Method, bool) {
+	cap, _ := b.reg.lookup(capName)
+	for _, m := range cap.Methods {
+		if m.Name == methodName {
+			return cap, m, true
+		}
+	}
+	return Capability{}, Method{}, false
+}
+
+func decodeBridgeInput(w http.ResponseWriter, body []byte) (json.RawMessage, bool) {
+	if len(body) == 0 {
+		return json.RawMessage(`{}`), true
+	}
+	var probe map[string]json.RawMessage
+	if err := handler.UnmarshalStrict(body, &probe); err != nil || !json.Valid(body) || probe == nil {
+		writeBridgeError(w, CodeInvalidInput, "request body must be a JSON object")
+		return nil, false
+	}
+	if bodyHasNUL(body) {
+		writeBridgeError(w, CodeInvalidInput, "request body must not contain a NUL character")
+		return nil, false
+	}
+	return json.RawMessage(body), true
 }
 
 func bodyHasNUL(body []byte) bool {

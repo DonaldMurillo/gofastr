@@ -371,7 +371,46 @@ func TestPreferencesFormRouteRefusals(t *testing.T) {
 		t.Fatalf("a save before Run opened the store = %d, want 503", got)
 	}
 	b.state.Store(appstate.Open(filepath.Join(t.TempDir(), "state.json"), testLogger(t)))
-	if got := post("text/plain"); got != http.StatusUnsupportedMediaType {
-		t.Fatalf("a text/plain save = %d, want 415", got)
+	postBody := func(contentType, payload string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, preferencesFormPath, strings.NewReader(payload))
+		req.Header.Set("Content-Type", contentType)
+		rec := httptest.NewRecorder()
+		b.handlePreferencesForm()(rec, req)
+		return rec
+	}
+	if rec := postBody("text/plain", `{}`); rec.Code != http.StatusUnsupportedMediaType || !strings.HasSuffix(strings.TrimSpace(rec.Body.String()), `}`) || strings.Count(rec.Body.String(), `"ok"`) != 1 {
+		t.Fatalf("a text/plain save = %d body=%q, want single 415 envelope", rec.Code, rec.Body.String())
+	}
+	if rec := postBody("application/merge-patch+json", `{}`); rec.Code != http.StatusOK {
+		t.Fatalf("a +json save = %d, want 200", rec.Code)
+	}
+	if rec := postBody("application/json", ""); rec.Code != http.StatusOK {
+		t.Fatalf("an empty body save = %d, want 200", rec.Code)
+	}
+	if rec := postBody("application/json", `{"undeclared_key":1}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("an undeclared key save = %d, want 400", rec.Code)
+	}
+	if rec := postBody("application/json", `{"x":"`+strings.Repeat("a", 2<<20)+`"}`); rec.Code != http.StatusRequestEntityTooLarge || strings.Count(rec.Body.String(), `"ok"`) != 1 {
+		t.Fatalf("an oversize save = %d body=%q, want single 413 envelope", rec.Code, rec.Body.String())
+	}
+	verifyPreferenceSaveErrorStatuses(t)
+}
+
+func verifyPreferenceSaveErrorStatuses(t *testing.T) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, preferencesFormPath, nil)
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{&preferenceError{key: "k", reason: reasonPrefUndeclared}, http.StatusBadRequest},
+		{&Error{Code: CodeUnsupported, Message: "host closed"}, http.StatusServiceUnavailable},
+		{errors.New("disk error"), http.StatusInternalServerError},
+	} {
+		rec := httptest.NewRecorder()
+		writePreferencesSaveError(rec, req, tc.err)
+		if rec.Code != tc.want {
+			t.Errorf("writePreferencesSaveError(%T) = %d, want %d", tc.err, rec.Code, tc.want)
+		}
 	}
 }

@@ -820,6 +820,43 @@ func extractAttr(htmlStr, attrName string) string {
 // must be scheme-allow-listed like every other sink. A SignOut fix should
 // degrade a rejected action to its "/auth/logout" default rather than "#"
 // (a "#"-action form submits to the page itself).
+func captureRenderRefusal(renderFn func() render.HTML) (out render.HTML, refused bool) {
+	defer func() {
+		if recover() != nil {
+			refused = true
+		}
+	}()
+	return renderFn(), false
+}
+
+func assertFormActionSink(t *testing.T, name string, expectPanic bool, unsafe []string, renderFn func(string) render.HTML) {
+	t.Helper()
+	refusals := 0
+	for _, action := range unsafe {
+		out, refused := captureRenderRefusal(func() render.HTML { return renderFn(action) })
+		if refused {
+			refusals++
+			continue
+		}
+		h := string(out)
+		if strings.Contains(h, action) {
+			t.Errorf("SECURITY: %s rendered unsafe form action %q verbatim:\n%s", name, action, h)
+		}
+		if scheme := schemeOf(action); scheme != "" && strings.Contains(h, scheme+":") {
+			t.Errorf("SECURITY: %s kept dangerous scheme %q in output:\n%s", name, scheme, h)
+		}
+	}
+	if expectPanic && refusals != len(unsafe) {
+		t.Errorf("%s refused %d of %d unsafe actions at render — a malformed developer-configured Action must panic", name, refusals, len(unsafe))
+	}
+	// A valid relative action must round-trip unchanged: the guard
+	// is a scheme allow-list, not a blanket reject.
+	h := string(renderFn("/search"))
+	if !strings.Contains(h, `action="/search"`) {
+		t.Errorf("%s dropped a valid relative action:\n%s", name, h)
+	}
+}
+
 func TestFormActionSinksRejectUnsafeURL(t *testing.T) {
 	unsafe := []string{
 		"javascript:alert(1)",
@@ -827,71 +864,34 @@ func TestFormActionSinksRejectUnsafeURL(t *testing.T) {
 		"data:text/html,<script>alert(1)</script>",
 		"//evil.com/x",
 	}
-	// The StepWizard sink refuses at render; the counter proves every
-	// unsafe action met the refusal rather than an empty render that
-	// would pass the verbatim check while proving nothing. Declared
-	// before the table because the sink closure writes to it.
-	stepWizardRefusals := 0
 	sinks := []struct {
-		name   string
-		render func(action string) render.HTML
+		name        string
+		expectPanic bool
+		render      func(action string) render.HTML
 	}{
-		{"SearchInput", func(a string) render.HTML {
+		{"SearchInput", true, func(a string) render.HTML {
 			return ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "q", Action: a})
 		}},
-		{"FilterToolbar", func(a string) render.HTML {
+		{"FilterToolbar", true, func(a string) render.HTML {
 			return ui.FilterToolbar(ui.FilterToolbarConfig{
 				Action: a, HideReset: true,
 				Sort: []ui.SortOption{{Value: "x", Label: "X"}},
 			})
 		}},
-		{"SignOut", func(a string) render.HTML {
+		{"SignOut", false, func(a string) render.HTML {
 			return ui.SignOut(ui.SignOutConfig{Action: a})
 		}},
-		{"StepWizard", func(a string) render.HTML {
-			// The headless primitive refuses a rejected action at
-			// render, the posture every configured href in that
-			// package keeps. The refusal is RECORDED, not swallowed:
-			// stepWizardRefused tells the unsafe loop below that the
-			// panic happened, and a render that somehow came back
-			// without refusing returns its markup for the verbatim
-			// check to see.
-			var out render.HTML
-			func() {
-				defer func() {
-					if recover() != nil {
-						stepWizardRefusals++
-					}
-				}()
-				out = ui.StepWizard(ui.StepWizardConfig{Action: a,
-					Steps: []ui.StepWizardStep{{Heading: "H"}}})
-			}()
-			return out
+		{"StepWizard", true, func(a string) render.HTML {
+			return ui.StepWizard(ui.StepWizardConfig{
+				Action: a,
+				Steps:  []ui.StepWizardStep{{Heading: "H"}},
+			})
 		}},
 	}
 	for _, s := range sinks {
 		t.Run(s.name, func(t *testing.T) {
-			for _, action := range unsafe {
-				h := string(s.render(action))
-				if strings.Contains(h, action) {
-					t.Errorf("SECURITY: %s rendered unsafe form action %q verbatim:\n%s", s.name, action, h)
-				}
-				if scheme := schemeOf(action); scheme != "" && strings.Contains(h, scheme+":") {
-					t.Errorf("SECURITY: %s kept dangerous scheme %q in output:\n%s", s.name, scheme, h)
-				}
-			}
-			// A valid relative action must round-trip unchanged: the guard
-			// is a scheme allow-list, not a blanket reject.
-			h := string(s.render("/search"))
-			if !strings.Contains(h, `action="/search"`) {
-				t.Errorf("%s dropped a valid relative action:\n%s", s.name, h)
-			}
+			assertFormActionSink(t, s.name, s.expectPanic, unsafe, s.render)
 		})
-	}
-	// All four unsafe actions met the render refusal — not an empty
-	// render that would pass the verbatim check while proving nothing.
-	if stepWizardRefusals != len(unsafe) {
-		t.Errorf("StepWizard refused %d of %d unsafe actions at render — a swallowed panic proves nothing", stepWizardRefusals, len(unsafe))
 	}
 }
 

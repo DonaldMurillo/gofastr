@@ -73,11 +73,18 @@ decisions:
     upholds: [subquery-carries-target-scope]
   - id: own-identifier-pattern
     date: 2026-11-14
+    status: superseded
+    superseded_by: shared-single-ident-helper
+    decision: Nested-filter field names and key columns used their own single-segment pattern, separate from core/query's, while relation table names went through query.SafeIdent.
+  - id: shared-single-ident-helper
+    date: 2026-12-10
     status: accepted
-    decision: Nested-filter field names and key columns use their own single-segment pattern, separate from core/query's, while relation table names go through query.SafeIdent.
+    decision: Single-segment identifier checks in nested filters and the query DSL share core/query.IsSafeSingleIdent rather than private regexes, while schema-qualified table names stay on query.SafeIdent.
     rejected:
-      - option: Reuse core/query's identifier pattern.
-        why: It admits a dotted schema.table, which would loosen the single-segment field rule.
+      - option: Reuse query.SafeIdent directly for field names.
+        why: SafeIdent admits dotted schema.table names, which would loosen the single-segment field rule.
+      - option: Keep private single-segment regexes in framework/crud and framework/dsl.
+        why: Copied regexes drift across subsystems and contradict query.ident/safe-ident-charset.
     revisit_if: Multi-level field paths are ever allowed.
     upholds: [single-segment-identifiers]
   - id: nested-filter-uses-exists

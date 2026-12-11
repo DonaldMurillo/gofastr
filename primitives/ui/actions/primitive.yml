@@ -163,7 +163,7 @@ invariants:
     enforced_by:
       - test: framework/ui.TestSweepActionsSearchInputLabelTargetsInput
   - id: search-action-is-cleaned
-    rule: "A SearchInput Action that urlsafe refuses renders as action=\"#\"."
+    rule: A non-empty SearchInput Action that urlsafe.CleanAnchor refuses panics at render rather than silently degrading to "#".
     enforced_by:
       - test: framework/ui.TestSweepActionsSearchInputRefusesUnsafeAction
   - id: search-css-on-the-class
