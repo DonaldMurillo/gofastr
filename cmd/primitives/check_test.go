@@ -587,7 +587,7 @@ func TestCodeRemovalExcludedFromEscalationAndStopNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "add", ".")
-	gitRun(t, root, "commit", "-m", "add demo")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "add demo")
 	after := "primitive: demo\nsummary: Demo.\ncode:\n  - demo/a.go\n"
 	if err := os.WriteFile(primPath, []byte(after), 0o644); err != nil {
 		t.Fatal(err)
