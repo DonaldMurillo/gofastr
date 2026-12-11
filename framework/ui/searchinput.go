@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"maps"
+	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -27,7 +28,7 @@ type SearchInputConfig struct {
 	// Placeholder defaults to "Search...".
 	Placeholder string
 	// Action, when set, wraps the field in a <form> inside a <search>
-	// landmark.
+	// landmark. A non-empty Action that the anchor policy refuses panics.
 	Action string
 	// Method is "GET" (default) or "POST".
 	Method string
@@ -101,7 +102,7 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	if cfg.Action != "" {
 		action := urlsafe.CleanAnchor(cfg.Action)
 		if action == "" {
-			action = "#"
+			panic("ui: SearchInput Action " + strconv.Quote(cfg.Action) + " is not a URL the anchor policy allows")
 		}
 		return searchInputStyle.WrapHTML(render.Tag("search", map[string]string{"class": "fui-search__landmark"},
 			render.Tag("form", map[string]string{

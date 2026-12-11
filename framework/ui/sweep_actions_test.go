@@ -173,9 +173,10 @@ func TestSweepActionsSearchInputLabelTargetsInput(t *testing.T) {
 }
 
 func TestSweepActionsSearchInputRefusesUnsafeAction(t *testing.T) {
-	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "find", Action: "javascript:alert(1)"}))
-	if strings.Contains(h, "javascript:") || !strings.Contains(h, `action="#"`) {
-		t.Errorf("an unsafe Action reached the form:\n%s", h)
+	for _, action := range []string{"javascript:alert(1)", "//evil.example/q"} {
+		sweepActionsPanics(t, "SearchInput unsafe Action "+action, func() {
+			SearchInput(SearchInputConfig{Name: "q", ID: "find", Action: action})
+		})
 	}
 }
 

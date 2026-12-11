@@ -23,3 +23,11 @@ notes:
     find:
       gomod:
         go_below: "1.27.5"
+  - change: "ui.FilterToolbar and ui.SearchInput panic at render when Action fails urlsafe.CleanAnchor instead of silently falling back to \"#\""
+    breaking: true
+    hits: review
+    guidance: "Ensure every developer-configured FilterToolbarConfig.Action and non-empty SearchInputConfig.Action is a valid relative or http(s) URL allowed by urlsafe.CleanAnchor. Both now match headless.Form, ui.Form, and ui.StepWizard by failing closed at render."
+    find:
+      uses:
+        - gofastr/framework/ui.FilterToolbar
+        - gofastr/framework/ui.SearchInput

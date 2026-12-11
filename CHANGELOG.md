@@ -27,6 +27,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: `ui.FilterToolbar.Action` and non-empty `ui.SearchInput.Action` now panic at render on URLs refused by `urlsafe.CleanAnchor`.**
+  Matching `headless.Form`, `ui.Form`, and `ui.StepWizard`, malformed or unsafe developer-configured form actions fail closed at render instead of silently degrading to `action="#"`.
 - **BREAKING: `X-Forwarded-Proto: https` now requires `TrustedProxies` in `middleware.SecurityHeaders`, `middleware.CSRF`, and `uihost` session cookies.**
   Spoofed `X-Forwarded-Proto: https` headers from untrusted peers are now ignored instead of minting HSTS or `__Host-`/Secure cookies. Behind a TLS-terminating reverse proxy, configure `AppConfig.TrustedProxies` (automatically propagated before default middleware), `SecurityHeadersConfig.TrustedProxies`, `CSRFConfig.TrustedProxies`, `uihost.WithTrustedProxies`, or set `Secure: true` / `CookieSecure: true`.
 - **Reject ineffective `//gofastr:allow-file(<analyzer>)` directives and unwired `gofastr harness` flags.**

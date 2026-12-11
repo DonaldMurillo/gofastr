@@ -219,6 +219,8 @@ func TestStreamEndsOnTenantSwitch(t *testing.T) {
 	h.setHandler(func(ctx context.Context, tc TaskContext) error {
 		select {
 		case <-emit:
+		case <-release:
+			return nil
 		case <-ctx.Done():
 			return nil
 		}

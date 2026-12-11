@@ -50,7 +50,7 @@ decisions:
   - id: no-bearer-tokens-in-urls
     date: 2026-12-09
     status: accepted
-    decision: Bearer tokens and capability grants travel in HTTP headers or cookies, never in URL query strings where headers are available, so credentials cannot leak into access logs, Referer headers, or browser history (save the loopback-only harness.control.gate ?token= fallback documented for browser EventSource and WebSocket clients that cannot send custom headers).
+    decision: Bearer tokens and capability grants travel in HTTP headers or cookies, never in URL query strings where headers are available, so credentials cannot leak into access logs, Referer headers, or browser history (save harness.control.gate/one-token-source-order, which accepts ?token= across its REST, WebSocket, and MCP HTTP control transports because one token works on all three and browser EventSource/WebSocket cannot set custom headers, with its revisit_if for off-loopback serving).
     rejected:
       - option: Accept ?token= across every HTTP and RPC endpoint for uniform convenience.
         why: Query parameters leak credentials into logs, proxies, and browser history even over TLS.
@@ -82,7 +82,7 @@ decisions:
   - id: error-and-panic-text-only-in-operator-logs
     date: 2026-12-09
     status: accepted
-    decision: Every recovered panic (except http.ErrAbortHandler, which re-panics) is logged once at the recover site via textsafe.Recovered (scrubbed and capped) with its Go type, origin stack, and trace_id — save secret-bearing auth mail delivery in auth.magiclink/mail-queue-bounded, which withholds the panic payload so live login links cannot reach operator logs — and returned errors from recover() and all wire responses carry only a fixed message, Go type or code, and trace ID, never the panic payload.
+    decision: Every recovered panic (except http.ErrAbortHandler, which re-panics) is logged once at the recover site via textsafe.Recovered (scrubbed and capped) with its Go type, origin stack, and trace_id — save queued auth mail delivery in battery/auth/mailqueue.go (auth.magiclink/mail-queue-bounded), which withholds the panic payload so mailed auth links cannot reach operator logs — and returned errors from recover() and all wire responses carry only a fixed message, Go type or code, and trace ID, never the panic payload.
     rejected:
       - option: Format raw %v panic values into returned errors or drop the panic value from operator logs altogether.
         why: Returned errors propagate into admin flashes, job rows, and spans where secrets leak, while type-only operator logs hide programmer diagnostics like unreachable-state messages when stack frames show only pointer words.
