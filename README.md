@@ -6,9 +6,9 @@
   <img src="assets/brand/gofastr-logo-light.svg" alt="GoFastr" width="240">
 </picture>
 
-**Go from idea to a full-stack app, fastr.**
+**Full-stack Go with runtime tree-shaking across HTML, CSS, and JS—zero bundler.**
 
-Simple for humans to understand. Optimized for agents and the agentic ecosystem.
+Server-rendered UI that ships only what each page uses and loads only what's missing on navigation. Plain Go you own, built for humans and coding agents alike.
 
 [![CI](https://github.com/DonaldMurillo/gofastr/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DonaldMurillo/gofastr/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/DonaldMurillo/gofastr)](https://github.com/DonaldMurillo/gofastr/releases)
@@ -22,33 +22,60 @@ Simple for humans to understand. Optimized for agents and the agentic ecosystem.
 
 ---
 
-GoFastr is a full-stack Go framework for prototypes and small-to-medium apps. Stay as barebones as a stdlib router and HTML helper. Or turn on the whole stack—server-rendered UI with interactive islands (no React or Node), auth, SQLite or Postgres, background jobs, search, and MCP—in one binary of plain Go you own.
+GoFastr is a full-stack Go framework built around **runtime tree-shaking and progressive hydration** across HTML, CSS, and JavaScript—with zero bundler. Every page ships only the markup, scoped styles, and scripts it actually uses, computed at runtime from one Go binary, and navigation or updates fetch only the HTML delta plus any CSS and JS the browser doesn't already have.
 
-It is designed so both you and your coding agents can move fast without creating a mess: plain Go on disk, live app introspection during development, automated contract checks before you ship, and built-in MCP and `llm.md` support for the agents your users bring.
+It is built for **flexibility** from day one: everything stays plain Go you own in one binary (`CGO_ENABLED=0`), so you can use a single barebones package, drop down to `net/http` or `database/sql` on any route, or turn on the full stack (auth, SQLite or Postgres, MCP, and opt-in batteries) only when you want it.
 
-## Quickstart
+## What GoFastr does differently: runtime tree-shaking & progressive hydration
 
-Requires Go 1.27.5+. Install the CLI:
+Most web stacks make you pick a side: add a build-time bundler (Vite, Webpack, esbuild) to get code splitting and CSS tree-shaking, or go zero-build with HTML templates and HTMX and ship one global stylesheet and script upfront.
 
-```bash
-go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest
+GoFastr skips that trade-off by writing UI as typed Go components (`core-ui/` and `framework/ui/`) instead of plain HTML string templates. Each component registers its own scoped CSS and small JS behavior modules right beside its Go code, so GoFastr knows the exact HTML, CSS, and JS dependencies of every render—and can check your layouts statically.
+
+1. **Runtime tree-shaking on first load (CSS + JS + HTML, zero bundler).**
+   Components own their scoped styles (`core-ui/ownstyle`, `registry.RegisterStyle`) and small JS behavior modules (`registry.RegisterBehavior`). On the first request, the server scans the rendered page and tree-shakes away everything unused—combining active component CSS into one content-hashed stylesheet, or inlining it into `<head>` when it fits the 16 KiB compressed first-paint budget (automatically pruning unused component classes and adding CSP SHA-256 hashes). Static HTML pays zero JavaScript cost.
+2. **Delta navigation and on-demand island hydration.**
+   Clicking a link or updating an island fetches only the changed HTML fragment—no full-page reload. Before painting, the small client runtime scans the incoming markup, fetches only the missing CSS and JS deltas the browser hasn't loaded yet (deduped for the session and cached by content hash, preventing any unstyled flash), and hydrates only newly mounted interactive islands and `data-cui-*` / `data-hui-*` behaviors on demand.
+3. **Enforced static shells with `Layout` and `RouteArea`.**
+   With `app.NewLayout`, shared chrome (header, sidebar, footer) renders once and stays in the DOM while only the changing parts swap: `l.Primary()` (the route's screen), named outlets (`l.Place`), and `l.RouteArea` (URL-derived chrome like breadcrumbs). Nested `ScreenGroup` layers keep outer panes intact across sibling routes. GoFastr's `layoutfunc` static analyzer flags reads of route or query state inside static layout chrome outside a `RouteArea`, catching stale-shell bugs before they ship.
+4. **Static export and runtime deltas working together.**
+   For pages that don't depend on per-user state, `gofastr export` renders the same screens to static HTML with content-hashed per-component CSS and minimal JS ready for a CDN. In live interactive apps, browser and CDN caching handle fixed stylesheets and modules while runtime deltas pull in only the new pieces a user triggers.
+
+| | JS Bundlers (Vite / Next / Astro) | HTML Templates + HTMX | GoFastr |
+|---|---|---|---|
+| **Build step** | Compile-time JS/CSS bundler | Template codegen (`templ`) or none | `go build` only — zero bundler |
+| **CSS per page** | Split at build time | Global stylesheet upfront | Scoped and tree-shaken at runtime per page |
+| **JS & CSS on navigation** | Pre-built route chunks | Upfront bundle or manual OOB tags | Missing CSS & JS deltas loaded on demand |
+| **Shared layouts** | Client router / component tree | Full swaps or manual targets | Enforced static shells (`Layout` + `RouteArea`) |
+
+```go
+toolbar := app.NewOutlet("toolbar")
+
+shell := app.NewLayout("shell", app.LayoutSpec{
+	Outlets: []*app.Outlet{toolbar},
+	Areas:   []app.AreaSpec{{Name: "crumbs"}},
+}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
+	return ui.Stack(ui.StackConfig{},
+		headerChrome(),                    // static: stays put across navigations
+		l.RouteArea("crumbs", crumbsArea), // refreshed when the URL changes
+		l.Place(toolbar),                  // per-screen slot
+		l.Primary(),                       // active screen's <main>
+	)
+})
 ```
 
-Prebuilt binaries and install scripts are also attached to [GitHub Releases](https://github.com/DonaldMurillo/gofastr/releases) (see [cli](framework/docs/content/cli.md)).
+Read more in [layouts](framework/docs/content/layouts.md), [reactivity](framework/docs/content/reactivity.md), [runtime contract](framework/docs/content/runtime-contract.md), and [static export](framework/docs/content/static-export.md).
 
-### Start a full-stack app in seconds
+## Built for flexibility
 
-```bash
-gofastr init myapp
-cd myapp
-gofastr dev
-```
+GoFastr is layered so you never have to buy the whole framework to start, and you never get trapped by it:
 
-`gofastr init` scaffolds plain Go you own—server-rendered screens, auth, SQLite, hot reload, and onboarding files for coding agents. Prefer declaring an entire app in one file first? Scaffold it with `gofastr generate app gofastr.yml` ([app spec tutorial](framework/docs/content/tutorial-app-spec.md)), then keep and edit the generated Go.
+- **Use one layer or the whole stack.** Pull in `core/` standalone as a stdlib-first router, HTML helper, and typed handler kit; step up to `framework/` for managed UI, layouts, and MCP; or opt into `battery/` packages (auth, queues, search, storage, admin UI, webhooks, and more) backed by pure-Go SQLite or Postgres.
+- **Plain Go you own, easy to drop down.** No reflection discovery, no Node toolchain, no split frontend/backend repo. Drop down to `net/http` or `database/sql` on any route whenever custom logic is simpler.
+- **Built to work smoothly with coding agents too.** `gofastr dev` exposes live routes, config, docs, and logs over MCP, and `gofastr verify` checks your app against 86 contract rules covering routing, layouts, permissions, security, rendering, and accessibility ([contracts](framework/docs/content/contracts.md)).
 
-## As barebones or as productive as you want
-
-GoFastr is layered so you never have to buy the whole framework just to start—and you can always drop back to `net/http` or `database/sql` in the same app.
+<details>
+<summary>Runnable example: Core only (stdlib router, HTML helper, typed JSON)</summary>
 
 ### Core only
 
@@ -86,6 +113,11 @@ func main() {
 	http.ListenAndServe(":8080", r)
 }
 ```
+
+</details>
+
+<details>
+<summary>Runnable example: Framework (managed server, styled UI, typed routes, MCP)</summary>
 
 ### Framework
 
@@ -141,6 +173,11 @@ func main() {
 	log.Fatal(fw.Start(":8080")) // HTML at /, JSON at /api/hello, MCP at /mcp
 }
 ```
+
+</details>
+
+<details>
+<summary>Runnable example: Full stack (screens, SEO, llm.md, scoped CRUD, MCP, auth)</summary>
 
 ### Full stack
 
@@ -219,21 +256,32 @@ func main() {
 
 `GET /` renders HTML, anonymous `GET /api/notes` returns `401`, `/auth/register` and `/auth/login` work out of the box, and `/mcp` enforces the exact same per-user scope as the HTTP API.
 
-## Why GoFastr
+</details>
 
-- **Simple to read, easy to drop down.** Everything stays plain Go on disk—no reflection discovery, no black-box runtime, no split frontend/backend repo. Start flat and grow into `internal/<domain>/` when boundaries appear ([project structure](framework/docs/content/project-structure.md)).
-- **Interactive UI without a JS framework.** Write screens and components in Go (`core-ui/` and `framework/ui`). Pages server-render on first load and hydrate with a small JS runtime for client-side navigation, server islands, signals, polling, and SSE ([reactivity](framework/docs/content/reactivity.md)). No React, Vue, or bundler required.
-- **Optimized for coding agents.** `gofastr dev` gives Claude Code or Codex live access to your app's routes, config, docs, and logs over MCP. `gofastr verify` checks your app against 86 contract rules covering routing, permissions, security, rendering, and accessibility ([contracts](framework/docs/content/contracts.md)), catching agent mistakes early.
-- **Ready for the agentic web.** Ship `/mcp` tools behind the same sessions, RBAC, and owner/tenant scopes as your HTTP API, along with opt-in per-screen `llm.md`, `/llms.txt`, and discovery endpoints ([agent-ready](framework/docs/content/agent-ready.md)).
-- **Opt-in batteries, one binary.** Pull in `battery/` packages only as you need them—auth, queues, search, email, storage, admin UI, webhooks, notifications, telemetry—backed by SQLite (pure Go, `CGO_ENABLED=0`) or Postgres.
-- **Grow beyond a web server when needed.** Generate typed Go/TS SDKs or a customer CLI from your app, run headless in-process with `framework.ServicesHost()`, or package as a local OS service or pure-Go desktop app (experimental).
+## Quickstart
+
+Requires Go 1.27.5+. Install the CLI:
+
+```bash
+go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest
+```
+
+Prebuilt binaries and install scripts are also attached to [GitHub Releases](https://github.com/DonaldMurillo/gofastr/releases) (see [cli](framework/docs/content/cli.md)).
+
+```bash
+gofastr init myapp
+cd myapp
+gofastr dev
+```
+
+`gofastr init` scaffolds plain Go you own—server-rendered screens, auth, SQLite, hot reload, and onboarding files for coding agents. Prefer declaring an app in one file first? Scaffold it with `gofastr generate app gofastr.yml` ([app spec tutorial](framework/docs/content/tutorial-app-spec.md)), then keep and edit the generated Go.
 
 ## What's in the repo
 
 | Directory | Role |
 |---|---|
 | `core/` | Stdlib-first primitives: router, typed handlers, HTML render, SQL query builder, schema, migrate, OpenAPI, MCP. Usable standalone. |
-| `core-ui/` | Server-driven UI kernel: HTML primitives, islands, widgets, signals, browser-local IndexedDB, and the vanilla JS runtime. |
+| `core-ui/` | Server-driven UI kernel: HTML primitives, layouts (`NewLayout`, `RouteArea`), owned styles (`ownstyle`), islands, widgets, signals, and the vanilla JS runtime. |
 | `framework/` | Opinionated full-stack layer (`App`, UI host, component kit, CRUD/hooks/migrations, access control, contracts). |
 | `battery/` | Opt-in infrastructure: auth, admin, cache, email, log, mdns, notify, print, queue, relay, rtc, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/service/telemetry hosts. |
 | `cmd/gofastr` | CLI for scaffolding (`init`, `generate`), dev server (`dev`), verification (`verify`), migrations, SDK/CLI generation, releases, extensible CLI plugins (`plugin`), and offline docs (`docs`). |
@@ -249,8 +297,9 @@ func main() {
 
 Browse online at **[donaldmurillo.github.io/gofastr](https://donaldmurillo.github.io/gofastr/)**, offline in your terminal with `gofastr docs`, or start here in the repo ([full index](framework/docs/content/README.md)):
 
+- [UI getting started](framework/docs/content/ui-getting-started.md), [layouts](framework/docs/content/layouts.md), and [reactivity](framework/docs/content/reactivity.md)
+- [Static export](framework/docs/content/static-export.md) and [components](framework/docs/content/ui-new-components.md)
 - [CLI reference](framework/docs/content/cli.md)
-- [UI getting started](framework/docs/content/ui-getting-started.md) and [components](framework/docs/content/ui-new-components.md)
 - [Entity declarations](framework/docs/content/entity-declarations.md) and [app spec tutorial](framework/docs/content/tutorial-app-spec.md)
 - [Auth](framework/docs/content/auth.md) and [access control](framework/docs/content/access-control.md)
 - [Agent-ready apps & MCP](framework/docs/content/agent-ready.md)
