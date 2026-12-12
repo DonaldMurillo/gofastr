@@ -5,14 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
+	nethtml "golang.org/x/net/html"
 )
 
 // ErrNoFill is returned by a fill component's Load to DECLINE the candidate: the outlet falls
@@ -102,6 +107,17 @@ func (f *fillSet) set(addr string, tf treeFill) {
 		f.entries = make(map[string]treeFill)
 	}
 	f.entries[addr] = tf
+}
+
+func (f *fillSet) clone() *fillSet {
+	if f == nil {
+		return nil
+	}
+	return &fillSet{
+		entries:        maps.Clone(f.entries),
+		failures:       slices.Clone(f.failures),
+		notFoundOutlet: f.notFoundOutlet,
+	}
 }
 
 func newComponentInstance(c component.Component) component.Component {
@@ -408,40 +424,20 @@ func recordRetainedLayer(ctx context.Context, rl retainedLayer) {
 }
 
 func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, error)) (RenderResult, error) {
-	res, _, err := withPageIDsTracked(ctx, fn)
-	return res, err
-}
-
-func withPageIDsTracked(ctx context.Context, fn func(context.Context) (RenderResult, error)) (RenderResult, int, error) {
 	ids := render.NewRegionBatch(ctx, 1)
-	var retained []retainedLayer
-	rctx := context.WithValue(ids.Context(0), retainedHTMLKey{}, &retained)
+	rctx := ids.Context(0)
 	render.ReserveID(rctx, "cui-route-announce")
 	res, err := fn(rctx)
 	ids.ReserveRendered(0, res.HTML)
-	for _, rl := range retained {
-		ids.ReserveRendered(0, rl.html)
-	}
 	for _, f := range res.Fills {
 		ids.ReserveRendered(0, f.HTML)
-	}
-	if err == nil && hasRetainedDerivedIDs(retained) {
-		if conflict := firstRetainedIDConflict(retained, ids.Preview(0)); conflict > 0 {
-			return res, conflict, nil
-		} else if conflict == 0 {
-			settle := ids.Settle(0)
-			res.HTML = settle(res.HTML)
-			res.SwapLayer = ""
-			res.Fills = nil
-			return res, 0, nil
-		}
 	}
 	settle := ids.Settle(0)
 	res.HTML = settle(res.HTML)
 	for i := range res.Fills {
 		res.Fills[i].HTML = settle(res.Fills[i].HTML)
 	}
-	return res, -1, err
+	return res, err
 }
 
 func hasRetainedDerivedIDs(retained []retainedLayer) bool {
@@ -453,14 +449,26 @@ func hasRetainedDerivedIDs(retained []retainedLayer) bool {
 	return false
 }
 
-func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML) render.HTML) int {
+type derivedIDPattern struct {
+	prefix  string
+	settled string
+	suffix  string
+}
+
+type retainedBaseline struct {
+	html    render.HTML
+	derived []derivedIDPattern
+}
+
+func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill) int {
 	baseline := baselineRetainedChrome(retained)
+	incomingIDs := collectSettledIDs(preview, incomingHTML, incomingFills)
 	conflict := -1
 	for i, rl := range retained {
 		if !strings.Contains(string(rl.html), "gofastr-idref-") {
 			continue
 		}
-		if preview(rl.html) != baseline[i] {
+		if preview(rl.html) != baseline[i].html || anyDerivedPatternCollides(baseline[i].derived, incomingIDs) {
 			if conflict < 0 || rl.layer < conflict {
 				conflict = rl.layer
 			}
@@ -469,8 +477,8 @@ func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML)
 	return conflict
 }
 
-func baselineRetainedChrome(retained []retainedLayer) []render.HTML {
-	baseCtx := render.WithIDScope(retained[0].ctx)
+func baselineRetainedChrome(retained []retainedLayer) []retainedBaseline {
+	baseCtx := store.WithValues(render.WithIDScope(retained[0].ctx))
 	ids := render.NewRegionBatch(baseCtx, 1)
 	rctx := ids.Context(0)
 	render.ReserveID(rctx, "cui-route-announce")
@@ -486,18 +494,195 @@ func baselineRetainedChrome(retained []retainedLayer) []render.HTML {
 			fills:      &fillSet{},
 			guards:     rl.guards,
 			collect:    true,
-			baseline:   true,
 			outermost:  rl.layer == 0,
 		}
 		raw[i] = containedBuild(rctx, rl.layout.build, t)
 		ids.ReserveRendered(0, raw[i])
 	}
 	settle := ids.Settle(0)
-	out := make([]render.HTML, len(raw))
+	out := make([]retainedBaseline, len(raw))
 	for i, h := range raw {
-		out[i] = settle(h)
+		out[i] = retainedBaseline{
+			html:    settle(h),
+			derived: extractDerivedIDPatterns(string(h), settle),
+		}
 	}
 	return out
+}
+
+func collectSettledIDs(preview func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill) map[string]struct{} {
+	ids := map[string]struct{}{}
+	collectHTMLIDs(string(preview(incomingHTML)), ids)
+	for _, f := range incomingFills {
+		collectHTMLIDs(string(preview(f.HTML)), ids)
+	}
+	return ids
+}
+
+func collectHTMLIDs(markup string, out map[string]struct{}) {
+	if !strings.Contains(markup, "id") && !strings.Contains(markup, "ID") {
+		return
+	}
+	z := nethtml.NewTokenizer(strings.NewReader(markup))
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			return
+		}
+		if tt != nethtml.StartTagToken && tt != nethtml.SelfClosingTagToken {
+			continue
+		}
+		if id := firstTagIDAttr(z); id != "" {
+			out[id] = struct{}{}
+		}
+	}
+}
+
+func firstTagIDAttr(z *nethtml.Tokenizer) string {
+	_, more := z.TagName()
+	for more {
+		k, v, next := z.TagAttr()
+		more = next
+		if string(k) == "id" {
+			return string(v)
+		}
+	}
+	return ""
+}
+
+func extractDerivedIDPatterns(rawHTML string, settle func(render.HTML) render.HTML) []derivedIDPattern {
+	var out []derivedIDPattern
+	z := nethtml.NewTokenizer(strings.NewReader(rawHTML))
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			return out
+		}
+		if tt != nethtml.StartTagToken && tt != nethtml.SelfClosingTagToken {
+			continue
+		}
+		val := firstTagIDAttr(z)
+		start, end, ok := derivedIDTokenSpan(val)
+		if !ok {
+			continue
+		}
+		out = append(out, derivedIDPattern{
+			prefix:  val[:start],
+			settled: string(settle(render.HTML(val[start:end]))),
+			suffix:  val[end:],
+		})
+	}
+}
+
+func derivedIDTokenSpan(s string) (int, int, bool) {
+	const prefix = "gofastr-idref-"
+	start := strings.Index(s, prefix)
+	if start < 0 {
+		return 0, 0, false
+	}
+	end, kind, ok := scanIDRefToken(s, start+len(prefix))
+	if !ok {
+		return 0, 0, false
+	}
+	if kind == 'z' {
+		return start, end, true
+	}
+	if kind == 'p' {
+		sTok := s[start:end-1] + "s"
+		if sIdx := strings.Index(s[end:], sTok); sIdx >= 0 {
+			return start, end + sIdx + len(sTok), true
+		}
+	}
+	return 0, 0, false
+}
+
+func scanIDRefToken(s string, pos int) (int, byte, bool) {
+	i := pos
+	for n := 0; n < 3; n++ {
+		j := i
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j == i {
+			return 0, 0, false
+		}
+		i = j
+		if n < 2 {
+			if i >= len(s) || s[i] != 'x' {
+				return 0, 0, false
+			}
+			i++
+		}
+	}
+	if i >= len(s) || (s[i] != 'z' && s[i] != 'p' && s[i] != 's') {
+		return 0, 0, false
+	}
+	return i + 1, s[i], true
+}
+
+func anyDerivedPatternCollides(patterns []derivedIDPattern, incomingIDs map[string]struct{}) bool {
+	for _, p := range patterns {
+		if derivedPatternCollides(p, incomingIDs) {
+			return true
+		}
+	}
+	return false
+}
+
+func derivedPatternCollides(p derivedIDPattern, incomingIDs map[string]struct{}) bool {
+	minLen := len(p.prefix) + len(p.suffix)
+	for id := range incomingIDs {
+		if len(id) < minLen || !strings.HasPrefix(id, p.prefix) || !strings.HasSuffix(id, p.suffix) {
+			continue
+		}
+		core := id[len(p.prefix) : len(id)-len(p.suffix)]
+		if derivedCoreMatches(p.settled, core) {
+			return true
+		}
+	}
+	return false
+}
+
+func derivedCoreMatches(settled, candidate string) bool {
+	if candidate == settled {
+		return true
+	}
+	if strings.HasPrefix(candidate, settled+"-") && canonicalIntAtLeast(candidate[len(settled)+1:], 2) {
+		return true
+	}
+	if stem, n, ok := splitCanonicalSuffix(settled); ok && n >= 2 {
+		return strings.HasPrefix(candidate, stem+"-") && canonicalIntAtLeast(candidate[len(stem)+1:], n)
+	}
+	return false
+}
+
+func splitCanonicalSuffix(s string) (string, int, bool) {
+	dash := strings.LastIndexByte(s, '-')
+	if dash <= 0 || dash+1 >= len(s) {
+		return "", 0, false
+	}
+	tail := s[dash+1:]
+	if tail[0] == '0' {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(tail)
+	if err != nil || n < 2 {
+		return "", 0, false
+	}
+	return s[:dash], n, true
+}
+
+func canonicalIntAtLeast(s string, minVal int) bool {
+	if len(s) == 0 || s[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= minVal
 }
 
 func (a *App) containedFillError(ctx context.Context, path string, params map[string]string, slot fillSlot, failedIdx int, failed component.Component, err error) render.HTML {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -870,5 +871,143 @@ func TestPartialNavigationEscalatesWhenScreenClaimsRetainedLayoutDerivedID(t *te
 	}
 	if partUnscoped.SwapLayer != "g:/docs/:sub" {
 		t.Errorf("unscoped multi-layer partial without conflict should stay on g:/docs/:sub, got %q", partUnscoped.SwapLayer)
+	}
+}
+
+type countingExplicitIDScreen struct {
+	component.ContextOnly
+	id        string
+	loads     *int
+	key       *Key[string]
+	bindSlice *store.Slice[string]
+}
+
+func (s *countingExplicitIDScreen) Load(ctx context.Context) error {
+	if s.loads != nil {
+		*s.loads++
+	}
+	if s.key != nil {
+		if _, err := s.key.Get(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *countingExplicitIDScreen) RenderNode(ctx context.Context) render.Node {
+	if s.bindSlice != nil {
+		return render.Group(
+			render.El("div", map[string]string{"id": s.id}, render.TextNode("explicit-screen")),
+			s.bindSlice.BindHTML(ctx, "span", nil),
+		)
+	}
+	return render.El("div", map[string]string{"id": s.id}, render.TextNode("explicit-screen"))
+}
+
+var retainedAnchorSlice = store.New("retained").String("anchor", "")
+
+func TestPartialNavigationRetainedIDEdgeCases(t *testing.T) {
+	// P2 #1: destination claims a suffixed retained ID (_k-l_3ashell--shared-2) that
+	// could already be held by the retained shell header from an earlier page.
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			render.El("header", map[string]string{"id": render.UniqueID(ctx, "shared")}, render.TextNode("nav")),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testExplicitIDNodeScreen{id: "_k-l_3ashell--shared"}), nil)
+	a.RegisterScreen(NewScreen("/b", testExplicitIDNodeScreen{id: "_k-l_3ashell--shared-2"}), nil)
+
+	partSuffixed, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial suffixed /b <- /a: %v", err)
+	}
+	if partSuffixed.SwapLayer != "" || len(partSuffixed.Fills) != 0 {
+		t.Errorf("suffixed retained-ID collision must force shell swap, got SwapLayer=%q fills=%d", partSuffixed.SwapLayer, len(partSuffixed.Fills))
+	}
+
+	// P2 #4: baseline comparison must not overwrite live request signal seeds with
+	// disposable placeholders.
+	sApp := NewApp("SeedApp")
+	sApp.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		id := render.UniqueID(ctx, "shared")
+		retainedAnchorSlice.Seed(ctx, id)
+		return render.Group(
+			render.El("header", map[string]string{"id": id}, render.TextNode("nav")),
+			l.PrimaryNode(),
+		)
+	}))
+	sApp.RegisterScreen(NewScreen("/a", &countingExplicitIDScreen{id: "a", bindSlice: retainedAnchorSlice}), nil)
+	sApp.RegisterScreen(NewScreen("/b", &countingExplicitIDScreen{id: "b", bindSlice: retainedAnchorSlice}), nil)
+
+	seedCtx := store.WithValues(render.WithIDScope(context.Background()))
+	partSeed, err := sApp.RenderPartialFromResult(seedCtx, "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial seed /b <- /a: %v", err)
+	}
+	seedVal, _ := store.SeedFor(seedCtx, string(partSeed.HTML))["retained.anchor"].(string)
+	if seedVal != "_k-l_3ashell--shared" || strings.Contains(seedVal, "gofastr-idref-") {
+		t.Errorf("retained.anchor seed = %q, want settled _k-l_3ashell--shared", seedVal)
+	}
+
+	// P2 #5: nested conflict recovery must not re-run ScreenLoader or resolvers.
+	var loads, resolves int
+	docKey := NewKey[string]("doc-res")
+	docRes := docKey.From(func(context.Context) (string, error) {
+		resolves++
+		return "ok", nil
+	})
+	b := NewApp("CountApp")
+	b.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+		return l.PrimaryNode()
+	}))
+	subLayout := NewNodeLayout("sub", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			render.El("aside", map[string]string{"id": render.UniqueID(ctx, "shared")}, render.TextNode("sub")),
+			l.PrimaryNode(),
+		)
+	})
+	g := NewScreenGroup("/docs", subLayout)
+	g.Resolve(docRes)
+	g.Screen(NewScreen("a", testNodeScreen{}), nil)
+	g.Screen(NewScreen("b", &countingExplicitIDScreen{
+		id:    "_k-g_3a_2fdocs_2f_3asub--shared",
+		loads: &loads,
+		key:   docKey,
+	}), nil)
+	b.Router.ScreenGroup(g)
+
+	partDocsB, err := b.RenderPartialFromResult(render.WithIDScope(context.Background()), "/docs/b", "/docs/a")
+	if err != nil {
+		t.Fatalf("partial counting /docs/b <- /docs/a: %v", err)
+	}
+	if partDocsB.SwapLayer != "l:site" {
+		t.Fatalf("SwapLayer = %q, want l:site", partDocsB.SwapLayer)
+	}
+	if loads != 1 || resolves != 1 {
+		t.Errorf("nested conflict recovery ran loads=%d resolves=%d, want 1 and 1", loads, resolves)
+	}
+
+	// P2 #6: unchanged RouteArea deriving an ID before unscoped layout chrome derives
+	// the same base must not trigger false shell replacement.
+	rApp := NewApp("RouteAreaApp")
+	rApp.SetDefaultLayout(NewLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{Name: "bar"}},
+	}, func(ctx context.Context, l *LayoutTree) render.HTML {
+		area := l.RouteArea("bar", func(ctx context.Context, _ Match) render.HTML {
+			return render.Raw(`<nav id="` + render.UniqueID(ctx, "nav") + `">bar</nav>`)
+		})
+		return area + render.Raw(`<header id="`+render.UniqueID(ctx, "nav")+`">hdr</header>`) + l.Primary()
+	}))
+	rApp.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	rApp.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	partArea, err := rApp.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial route area /b <- /a: %v", err)
+	}
+	if partArea.SwapLayer != "l:shell" || len(partArea.Fills) != 1 {
+		t.Errorf("unchanged RouteArea caused false escalation: SwapLayer=%q fills=%d", partArea.SwapLayer, len(partArea.Fills))
 	}
 }

@@ -6,7 +6,8 @@ param(
     [int]$BrowserRuns = 3,
     [int]$Port = 18080,
     [string]$OutDir = "",
-    [switch]$UseCache
+    [switch]$UseCache,
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,6 +20,12 @@ if (-not $OutDir) {
     $OutDir = Join-Path $ScriptDir "results\$Ts-docker"
 } elseif (-not [System.IO.Path]::IsPathRooted($OutDir)) {
     $OutDir = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $OutDir))
+}
+if ((Test-Path $OutDir) -and -not $Force) {
+    $existing = @(Get-ChildItem -Force -Path $OutDir -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 0) {
+        throw "Refusing to reuse non-empty output directory '$OutDir'. Pass a fresh -OutDir or -Force to overwrite."
+    }
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
@@ -62,6 +69,7 @@ $EnvObj = @{
     duration     = $Duration
     warmup       = $Warmup
     browser_runs = $BrowserRuns
+    stacks       = @($Stacks)
     host         = "Windows/$([System.Environment]::OSVersion.Version)"
     git_sha      = $GitSha.Trim()
 }

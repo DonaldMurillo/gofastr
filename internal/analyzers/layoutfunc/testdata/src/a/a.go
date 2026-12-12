@@ -401,3 +401,42 @@ func capturedLocalBuild() *app.Layout {
 	}
 	return makeLayout()
 }
+
+// Captured write inside a closure invoked after a later outer-function assignment must not be pruned.
+func closureMutatesLocalBuild() *app.Layout {
+	var build func(context.Context, *app.LayoutTree) app.Node
+	install := func() {
+		build = func(ctx context.Context, l *app.LayoutTree) app.Node {
+			_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+			return l.PrimaryNode()
+		}
+	}
+	build = func(_ context.Context, l *app.LayoutTree) app.Node { return l.PrimaryNode() }
+	install()
+	return app.NewNodeLayout("closure-mutates", app.LayoutSpec{}, build)
+}
+
+// Restoring a previously saved callback via an alias must still resolve the earlier definition.
+func restoredSavedBuild() *app.Layout {
+	build := func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+		return l.PrimaryNode()
+	}
+	saved := build
+	build = func(_ context.Context, l *app.LayoutTree) app.Node { return l.PrimaryNode() }
+	build = saved
+	return app.NewNodeLayout("restored-saved", app.LayoutSpec{}, build)
+}
+
+// An unsafe definition unconditionally overwritten before closure creation stays silent.
+func capturedOverwrittenBeforeClosure() *app.Layout {
+	build := func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_ = app.QueryFromContext(ctx).Get("q")
+		return l.PrimaryNode()
+	}
+	build = func(_ context.Context, l *app.LayoutTree) app.Node { return l.PrimaryNode() }
+	makeLayout := func() *app.Layout {
+		return app.NewNodeLayout("captured-overwritten", app.LayoutSpec{}, build)
+	}
+	return makeLayout()
+}
