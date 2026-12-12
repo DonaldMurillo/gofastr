@@ -369,111 +369,25 @@ func TestReserveRenderedEdges(t *testing.T) {
 	}
 }
 
-func TestNamespacedRegionExplicitIDWins(t *testing.T) {
+func TestNamespacedRegionIsIsolatedFromOuterExplicitID(t *testing.T) {
 	ctx := WithIDScope(context.Background())
-	b := NewRegionBatch(ctx, 1)
-	rctx := b.Context(0)
-	kctx := WithIDNamespaceKind(rctx, 'k', "l:shell")
-	h := HTML(`<header id="` + UniqueID(kctx, "shared") + `"></header><span id="_k-l_3ashell--shared"></span>`)
+	ReserveID(ctx, "_l-shell-aside--features")
+	ns := WithIDNamespaceKind(ctx, 'l', "shell-aside")
+	b := NewRegionBatch(ns, 1)
+	h := HTML(`<section id="` + UniqueID(b.Context(0), "features") + `"></section>`)
 	b.ReserveRendered(0, h)
-	got := string(b.Settle(0)(h))
-	want := `<header id="_k-l_3ashell--shared-2"></header><span id="_k-l_3ashell--shared"></span>`
-	if got != want {
-		t.Errorf("namespaced explicit collision:\ngot:  %s\nwant: %s", got, want)
-	}
-}
-
-func TestGeneratedNamespaceResolvesPlaceholderBeforeEncoding(t *testing.T) {
-	ctx := WithIDScope(context.Background())
-	b := NewRegionBatch(ctx, 1)
-	rctx := b.Context(0)
-	parent := UniqueID(rctx, "toolbar")
-	child := UniqueID(WithIDNamespace(rctx, parent), "search")
-	h := HTML(`<div id="` + parent + `"><input id="` + child + `"></div>`)
-	b.ReserveRendered(0, h)
-	got := string(b.Settle(0)(h))
-	want := `<div id="toolbar"><input id="toolbar--search"></div>`
-	if got != want {
-		t.Errorf("generated namespace leaked placeholder:\ngot:  %s\nwant: %s", got, want)
+	if got := string(b.Settle(0)(h)); got != `<section id="_l-shell-aside--features"></section>` {
+		t.Errorf("namespaced region = %s, want _l-shell-aside--features (namespace-per-island)", got)
 	}
 
-	// Colliding explicit "toolbar" suffixes parent to toolbar-2 and resolves namespace to toolbar-2--search.
-	ctx2 := WithIDScope(context.Background())
-	b2 := NewRegionBatch(ctx2, 1)
-	rctx2 := b2.Context(0)
-	parent2 := UniqueID(rctx2, "toolbar")
-	child2 := UniqueID(WithIDNamespace(rctx2, parent2), "search")
-	h2 := HTML(`<div id="` + parent2 + `"><input id="` + child2 + `"></div><span id="toolbar"></span>`)
+	// Explicit ID inside the namespace itself still wins.
+	ns2 := WithIDNamespaceKind(ctx, 'k', "l:shell")
+	b2 := NewRegionBatch(ns2, 1)
+	h2 := HTML(`<header id="` + UniqueID(b2.Context(0), "shared") + `"></header><span id="_k-l_3ashell--shared"></span>`)
 	b2.ReserveRendered(0, h2)
-	got2 := string(b2.Settle(0)(h2))
-	want2 := `<div id="toolbar-2"><input id="toolbar-2--search"></div><span id="toolbar"></span>`
-	if got2 != want2 {
-		t.Errorf("collided generated namespace:\ngot:  %s\nwant: %s", got2, want2)
-	}
-}
-
-func TestNestedBatchGeneratedNamespaceResolvesPlaceholder(t *testing.T) {
-	for _, collide := range []bool{false, true} {
-		page := WithIDScope(context.Background())
-		outer := NewRegionBatch(page, 1)
-		inner := NewRegionBatch(outer.Context(0), 1)
-		ictx := inner.Context(0)
-		if collide {
-			ReserveID(ictx, "toolbar")
-		}
-		toolbar := UniqueID(ictx, "toolbar")
-		nsCtx := WithIDNamespace(ictx, toolbar)
-		search := UniqueID(nsCtx, "search")
-		raw := HTML(`<div id="` + toolbar + `"><input id="` + search + `"></div>`)
-		innerOut := inner.Settle(0)(raw)
-		got := outer.Settle(0)(innerOut)
-		want := HTML(`<div id="toolbar"><input id="toolbar--search"></div>`)
-		if collide {
-			want = HTML(`<div id="toolbar-2"><input id="toolbar-2--search"></div>`)
-		}
-		if got != want {
-			t.Errorf("collide=%v:\ngot:  %s\nwant: %s", collide, got, want)
-		}
-	}
-}
-
-func TestDerivedIDFromNamespacedIDResolvesPlaceholder(t *testing.T) {
-	page := WithIDScope(context.Background())
-	b := NewRegionBatch(page, 1)
-	rctx := b.Context(0)
-	ReserveID(rctx, "cart--title-help")
-	ReserveID(rctx, "cart--title&help")
-	title := UniqueID(WithIDNamespace(rctx, "cart"), "title")
-	help := UniqueID(rctx, title+"-help")
-	unsafeHelp := UniqueID(rctx, title+"&help")
-	raw := HTML(`<h2 id="` + title + `"></h2><p id="` + help + `"></p><span id="` + Escape(unsafeHelp) + `"></span>`)
-
-	settled := b.Settle(0)(raw)
-	want := HTML(`<h2 id="cart--title"></h2><p id="cart--title-help-2"></p><span id="cart--title&amp;help-2"></span>`)
-	if settled != want {
-		t.Errorf("settled = %s, want %s", settled, want)
-	}
-	if got := SettleIDs(page, help); got != "cart--title-help-2" {
-		t.Errorf("SettleIDs(help) = %q, want cart--title-help-2", got)
-	}
-}
-
-func TestResolvePendingTokenTerminatesOnSelfAndCyclicRefs(t *testing.T) {
-	page := WithIDScope(context.Background())
-	p := tokenPrefix + "99x0x"
-	selfRep := &tokenReplacer{
-		prefix: p,
-		tokens: []settledToken{
-			{z: p + "0z-extra", hasZ: true},
-			{z: p + "2z", hasZ: true},
-			{z: p + "1z", hasZ: true},
-		},
-	}
-	if got := resolvePendingToken(page, selfRep, p+"0z"); got != p+"0z-extra" {
-		t.Errorf("self-reference expansion = %q, want %q", got, p+"0z-extra")
-	}
-	if got := resolvePendingToken(page, selfRep, p+"1z"); got != p+"1z" {
-		t.Errorf("cyclic expansion = %q, want %q", got, p+"1z")
+	want2 := `<header id="_k-l_3ashell--shared-2"></header><span id="_k-l_3ashell--shared"></span>`
+	if got := string(b2.Settle(0)(h2)); got != want2 {
+		t.Errorf("namespaced explicit collision:\ngot:  %s\nwant: %s", got, want2)
 	}
 }
 

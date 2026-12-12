@@ -19,8 +19,6 @@ type idScope struct {
 	last    map[string]int
 	rec     *regionLog
 	ns      string
-	rawNS   string
-	nsKind  byte
 	outer   context.Context
 	settled *settledLog
 }
@@ -121,7 +119,6 @@ type idOp struct {
 	children []string
 	reserve  bool
 	split    bool
-	target   *idScope
 }
 
 func (r *regionLog) add(op idOp) int {
@@ -153,7 +150,7 @@ func WithIDScope(ctx context.Context) context.Context {
 // WithIDNamespace returns ctx carrying a fresh scope whose derived ids read "<encoded ns>--<id>", suffixed within the namespace and reserved in ctx's scope too; an empty ns gives a plain fresh scope.
 func WithIDNamespace(ctx context.Context, ns string) context.Context {
 	s := newIDScope(scopeOf(ctx))
-	s.rawNS, s.ns, s.outer = ns, encodeNamespace(ns), ctx
+	s.ns, s.outer = encodeNamespace(ns), ctx
 	return context.WithValue(ctx, idScopeKey{}, s)
 }
 
@@ -166,7 +163,7 @@ func WithIDNamespaceKind(ctx context.Context, kind byte, ns string) context.Cont
 		panic("render: WithIDNamespaceKind needs a namespace")
 	}
 	s := newIDScope(scopeOf(ctx))
-	s.rawNS, s.nsKind, s.ns, s.outer = ns, kind, "_"+string(kind)+"-"+encodeNamespace(ns), ctx
+	s.ns, s.outer = "_"+string(kind)+"-"+encodeNamespace(ns), ctx
 	return context.WithValue(ctx, idScopeKey{}, s)
 }
 
@@ -192,105 +189,39 @@ func encodeNamespace(ns string) string {
 	return b.String()
 }
 
-func recordingScopeOf(ctx context.Context) *idScope {
-	for cur := scopeOf(ctx); cur != nil; cur = scopeOf(cur.outer) {
-		if cur.rec != nil {
-			return cur
-		}
-	}
-	return nil
-}
-
 // UniqueID returns id, or id-2, id-3 on a repeat in ctx's scope, taking id and each id+child; with no scope or an empty id it returns id, and in a region a placeholder Settle replaces.
 func UniqueID(ctx context.Context, id string, children ...string) string {
 	s := scopeOf(ctx)
 	if s == nil || id == "" {
 		return id
 	}
-	if rec := recordingScopeOf(ctx); rec != nil && tokenSafe(id, children) {
-		var target *idScope
-		if rec != s {
-			target = s
-		}
-		rec.mu.Lock()
-		defer rec.mu.Unlock()
-		i := rec.rec.add(idOp{id: id, children: children, target: target})
-		return rec.rec.prefix + strconv.Itoa(i) + "z"
+	if s.rec != nil && tokenSafe(id, children) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		i := s.rec.add(idOp{id: id, children: children})
+		return s.rec.prefix + strconv.Itoa(i) + "z"
 	}
 	pre, suf := s.split(id, children)
 	return pre + id + suf
 }
 
 func (s *idScope) split(id string, children []string) (pre, suf string) {
+	s.mu.Lock()
 	if s.rec != nil {
-		s.mu.Lock()
 		k := strconv.Itoa(s.rec.add(idOp{id: id, children: children, split: true}))
 		s.mu.Unlock()
 		return s.rec.prefix + k + "p", s.rec.prefix + k + "s"
 	}
-	if rec := recordingScopeOf(s.outer); rec != nil {
-		rec.mu.Lock()
-		k := strconv.Itoa(rec.rec.add(idOp{id: id, children: children, split: true, target: s}))
-		rec.mu.Unlock()
-		return rec.rec.prefix + k + "p", rec.rec.prefix + k + "s"
+	if s.ns != "" {
+		pre = s.ns + "--"
 	}
-	return s.splitAgainst(s.outer, id, children, nil)
-}
-
-func (s *idScope) effectiveNS(resolve func(string) string) string {
-	if s.rawNS == "" || resolve == nil || !containsToken(s.rawNS) {
-		return s.ns
-	}
-	resolved := resolve(s.rawNS)
-	if s.nsKind != 0 {
-		return "_" + string(s.nsKind) + "-" + encodeNamespace(resolved)
-	}
-	return encodeNamespace(resolved)
-}
-
-func (s *idScope) splitAgainst(outer context.Context, id string, children []string, resolve func(string) string) (pre, suf string) {
-	parent := scopeOf(outer)
-	s.mu.Lock()
-	if ns := s.effectiveNS(resolve); ns != "" {
-		pre = ns + "--"
-	}
-	final := s.nextAgainst(parent, pre+id, children)
+	final := s.next(pre+id, children)
+	outer := s.outer
 	s.mu.Unlock()
 	if outer != nil {
 		ReserveID(outer, final, children...)
 	}
 	return pre, final[len(pre)+len(id):]
-}
-
-func (s *idScope) isFreeIn(parent *idScope, id string, children []string) bool {
-	if !s.free(id, children) {
-		return false
-	}
-	if parent == nil || parent == s {
-		return true
-	}
-	parent.mu.Lock()
-	ok := parent.free(id, children)
-	parent.mu.Unlock()
-	return ok
-}
-
-func (s *idScope) nextAgainst(parent *idScope, id string, children []string) string {
-	if s.last[id] == 0 && s.isFreeIn(parent, id, children) {
-		s.last[id] = 1
-		s.take(id, children)
-		return id
-	}
-	n := max(s.last[id], 1)
-	for {
-		n++
-		cand := id + "-" + strconv.Itoa(n)
-		if s.isFreeIn(parent, cand, children) {
-			s.last[id] = n
-			s.take(cand, children)
-			return cand
-		}
-	}
 }
 
 func (s *idScope) free(id string, children []string) bool {
@@ -432,155 +363,18 @@ func (b *RegionBatch) settleInto(parent context.Context, i int) (*tokenReplacer,
 		if op.reserve {
 			continue
 		}
-		curRep := &tokenReplacer{prefix: r.rec.prefix, tokens: tokens[:k]}
-		resolvePrev := func(raw string) string {
-			return resolvePendingToken(parent, curRep, raw)
+		if op.split {
+			pre, suf := scopeOf(parent).split(op.id, op.children)
+			tokens[k] = settledToken{p: pre, s: suf, hasSplit: true}
+		} else {
+			tokens[k] = settledToken{z: UniqueID(parent, op.id, op.children...), hasZ: true}
 		}
-		tokens[k] = settleRegionOp(parent, op, resolvePrev)
 		hasAny = true
 	}
 	if !hasAny {
 		return nil, false
 	}
 	return &tokenReplacer{prefix: r.rec.prefix, tokens: tokens}, true
-}
-
-type tokenRef struct {
-	prefix string
-	idx    int
-	kind   byte
-}
-
-const maxTokenExpansions = 1024
-
-func resolvePendingToken(parent context.Context, curRep *tokenReplacer, raw string) string {
-	if !strings.Contains(raw, tokenPrefix) {
-		return raw
-	}
-	var reps []*tokenReplacer
-	if sc := scopeOf(parent); sc != nil && sc.settled != nil {
-		sc.settled.mu.Lock()
-		reps = append(reps, sc.settled.reps...)
-		sc.settled.mu.Unlock()
-	}
-	if curRep != nil && len(curRep.tokens) > 0 {
-		reps = append(reps, curRep)
-	}
-	if len(reps) == 0 {
-		return raw
-	}
-	byPrefix := make(map[string]*tokenReplacer, len(reps))
-	for _, tr := range reps {
-		byPrefix[tr.prefix] = tr
-	}
-	budget := maxTokenExpansions
-	return expandTokens(raw, byPrefix, map[tokenRef]bool{}, &budget)
-}
-
-func expandTokens(s string, byPrefix map[string]*tokenReplacer, visiting map[tokenRef]bool, budget *int) string {
-	idx := strings.Index(s, tokenPrefix)
-	if idx < 0 || *budget <= 0 {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	pos := 0
-	for {
-		b.WriteString(s[pos:idx])
-		if ref, val, nextPos, ok := matchAnyToken(s, idx, byPrefix); ok && !visiting[ref] && *budget > 0 {
-			*budget--
-			visiting[ref] = true
-			b.WriteString(expandTokens(val, byPrefix, visiting, budget))
-			delete(visiting, ref)
-			pos = nextPos
-		} else {
-			b.WriteString(tokenPrefix)
-			pos = idx + len(tokenPrefix)
-		}
-		rel := strings.Index(s[pos:], tokenPrefix)
-		if rel < 0 {
-			b.WriteString(s[pos:])
-			return b.String()
-		}
-		idx = pos + rel
-	}
-}
-
-func matchAnyToken(s string, start int, byPrefix map[string]*tokenReplacer) (tokenRef, string, int, bool) {
-	i := start + len(tokenPrefix)
-	for n := 0; n < 2; n++ {
-		j := i
-		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
-			j++
-		}
-		if j == i || j >= len(s) || s[j] != 'x' {
-			return tokenRef{}, "", 0, false
-		}
-		i = j + 1
-	}
-	tr := byPrefix[s[start:i]]
-	if tr == nil {
-		return tokenRef{}, "", 0, false
-	}
-	val, nextPos, ok := tr.matchAt(s, i)
-	if !ok {
-		return tokenRef{}, "", 0, false
-	}
-	k, _ := strconv.Atoi(s[i : nextPos-1])
-	return tokenRef{prefix: tr.prefix, idx: k, kind: s[nextPos-1]}, val, nextPos, true
-}
-
-func resolveOpStrings(op idOp, resolve func(string) string) (string, []string) {
-	id := op.id
-	if resolve != nil && containsToken(id) {
-		id = resolve(id)
-	}
-	children := op.children
-	cloned := false
-	for i, c := range children {
-		if resolve != nil && containsToken(c) {
-			if !cloned {
-				children = slices.Clone(op.children)
-				cloned = true
-			}
-			children[i] = resolve(c)
-		}
-	}
-	return id, children
-}
-
-func settleRegionOp(parent context.Context, op idOp, resolve func(string) string) settledToken {
-	if op.target != nil {
-		return settleNamespacedOp(parent, op, resolve)
-	}
-	id, children := op.id, op.children
-	if recordingScopeOf(parent) == nil {
-		id, children = resolveOpStrings(op, resolve)
-	}
-	if op.split {
-		pre, suf := scopeOf(parent).split(id, children)
-		return settledToken{p: pre, s: suf, hasSplit: true}
-	}
-	return settledToken{z: UniqueID(parent, id, children...), hasZ: true}
-}
-
-func settleNamespacedOp(parent context.Context, op idOp, resolve func(string) string) settledToken {
-	if rec := recordingScopeOf(parent); rec != nil {
-		rec.mu.Lock()
-		i := rec.rec.add(idOp{id: op.id, children: op.children, split: op.split, target: op.target})
-		rec.mu.Unlock()
-		k := strconv.Itoa(i)
-		if op.split {
-			return settledToken{p: rec.rec.prefix + k + "p", s: rec.rec.prefix + k + "s", hasSplit: true}
-		}
-		return settledToken{z: rec.rec.prefix + k + "z", hasZ: true}
-	}
-	id, children := resolveOpStrings(op, resolve)
-	pre, suf := op.target.splitAgainst(parent, id, children, resolve)
-	if op.split {
-		return settledToken{p: pre, s: suf, hasSplit: true}
-	}
-	return settledToken{z: pre + id + suf, hasZ: true}
 }
 
 // ReserveRendered reserves for region i every id attribute written in hs; call it before the first Settle, after which it reserves in the parent scope at once.

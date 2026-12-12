@@ -705,7 +705,7 @@ func (a *App) renderPartialFrom(ctx context.Context, path, fromPath string, defe
 		if target, _, ok := a.Router.Resolve(path); ok {
 			ctx = withResolverState(ctx, target)
 		}
-		res, err := a.renderPartial(ctx, path, nil)
+		res, err := a.renderPartialIDs(ctx, path, nil)
 		if err != nil || (res.Kind != DecisionAllow && res.Kind != DecisionRenderAlt) {
 			return res, err
 		}

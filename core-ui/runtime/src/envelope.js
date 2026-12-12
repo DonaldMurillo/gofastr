@@ -218,7 +218,6 @@
     if (!cur || !newRoot) return null;
     const el = document.importNode(newRoot, true);
     cur.replaceWith(el);
-    NS.invalidate('*');
     NS.doc.reattach();
     mergeSeedFromDOM(el);
     // The parent: the new shell root itself carries its layout's
