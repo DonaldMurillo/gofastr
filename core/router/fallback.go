@@ -192,7 +192,13 @@ func (r *Router) WrapMethodNotAllowed(mw func(next http.Handler) http.Handler) {
 }
 
 func (r *Router) wrapFallback(slot *http.Handler, own func(*Router) http.Handler, def http.Handler, mw func(next http.Handler) http.Handler) {
+	r.installFallback(slot, own, def, mw)
+	r.registerFallback()
+}
+
+func (r *Router) installFallback(slot *http.Handler, own func(*Router) http.Handler, def http.Handler, mw func(next http.Handler) http.Handler) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	prev := *slot
 	next := def
 	switch {
@@ -206,8 +212,6 @@ func (r *Router) wrapFallback(slot *http.Handler, own func(*Router) http.Handler
 		next = r.delegateFallback(own, def)
 	}
 	*slot = newCachedRoute(mw(next), r, "", "")
-	r.mu.Unlock()
-	r.registerFallback()
 }
 
 type dispatcherKey struct{}

@@ -101,6 +101,11 @@ transaction has already committed.
 | Create/update HTTP responses | Runs `BeforeGet`/`AfterGet` on the returned body (if `BeforeGet` hides the written row, responds with its ID only). |
 | In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | Skips read hooks by default so background code and read-modify-write see stored values. Pass `crud.WithReadHooks(ctx)` whenever rows reach an end user (generated `entityui` screens opt in automatically). |
 
+`SumAll` and `GroupCountAll` accept a column name or its configured JSON
+name. For example, with default casing, `total_cents` and `totalCents`
+select the same field. With read hooks enabled, aggregating a masked field
+or a collection with an `AfterList` hook returns `crud.ErrAggregateMasked`.
+
 ## Typed hooks
 
 For generated or custom Go structs, use the typed helpers instead of `map[string]any`:

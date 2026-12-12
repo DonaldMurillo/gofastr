@@ -288,37 +288,59 @@ func (d EntityDeclaration) Config() (EntityConfig, error) {
 			exposure.ReadScope = rs
 		}
 	}
-	var primaryKey []string
-	if d.PrimaryKey != nil {
-		primaryKey = append([]string{}, d.PrimaryKey...)
-	}
 	cfg := EntityConfig{
 		Name:         d.Name,
 		Table:        d.Table,
 		Fields:       fields,
-		PrimaryKey:   primaryKey,
-		Relations:    d.Relations,
-		Endpoints:    d.Endpoints,
+		PrimaryKey:   slices.Clone(d.PrimaryKey),
+		Relations:    copyRelations(d.Relations),
+		Endpoints:    copyEndpoints(d.Endpoints),
 		Scope:        scope,
 		Pagination:   pagination,
 		Exposure:     exposure,
-		SearchFields: d.SearchFields,
+		SearchFields: slices.Clone(d.SearchFields),
 		Timestamps:   d.Timestamps,
-		Indices:      d.Indices,
+		Indices:      copyIndices(d.Indices),
 		Properties:   d.Properties,
 		Renames:      d.Renames,
-		Display:      d.Display,
-		States:       d.States,
+		Display:      copyDisplayConfig(d.Display),
+		States:       copyStatesConfig(d.States),
 	}
-	if primaryKey != nil {
-		if err := cfg.keyColumnsErr(); err != nil {
-			return EntityConfig{}, err
-		}
-		if err := cfg.keyServedErr(); err != nil {
-			return EntityConfig{}, err
-		}
+	if cfg.PrimaryKey == nil {
+		return cfg, nil
+	}
+	if err := cfg.keyColumnsErr(); err != nil {
+		return EntityConfig{}, err
+	}
+	if err := cfg.keyServedErr(); err != nil {
+		return EntityConfig{}, err
 	}
 	return cfg, nil
+}
+
+func copyEndpoints(endpoints []Endpoint) []Endpoint {
+	out := slices.Clone(endpoints)
+	for i := range out {
+		out[i].InputSchema = copyEndpointFields(out[i].InputSchema)
+		out[i].OutputSchema = copyEndpointFields(out[i].OutputSchema)
+	}
+	return out
+}
+
+func copyEndpointFields(fields []schema.Field) []schema.Field {
+	out := slices.Clone(fields)
+	for i := range out {
+		out[i].Values = slices.Clone(out[i].Values)
+	}
+	return out
+}
+
+func copyIndices(indices []Index) []Index {
+	out := slices.Clone(indices)
+	for i := range out {
+		out[i].Columns = slices.Clone(out[i].Columns)
+	}
+	return out
 }
 
 func readScopePredicates(preds []RowPredicateDeclaration) []RowPredicate {

@@ -119,6 +119,13 @@ invariants:
       - test: core/migrate.TestLostLeaseStopsRun
       - test: core/migrate.TestLostLeaseStopsRollback
       - test: core/migrate.TestPoolOneRunKeepsLease
+  - id: preflight-selected-rollbacks
+    rule: Down leaves all selected versions applied if any selected registration is missing or a Down body contains only whitespace, comments or separators.
+    applies:
+      - core/migrate/split.go
+    enforced_by:
+      - test: core/migrate.TestDownChecksEveryTargetBeforeRollback
+      - test: core/migrate.TestDownRefusesMigrationWithoutDown
 decisions:
   - id: groups-only-when-used
     date: 2026-11-19
@@ -168,3 +175,11 @@ decisions:
       - option: Keep a group-aware and a plain statement at each site.
         why: The halves drift, as the owned-group rule had already been written three ways.
     upholds: [owned-groups-only, tracking-table-shape]
+  - id: preflight-before-rollback
+    date: 2026-12-12
+    status: accepted
+    decision: Check all selected groups and versions with the dialect-aware statement splitter before executing the first rollback.
+    rejected:
+      - option: Look up each version and check for nonblank text as it runs.
+        why: A missing registration can surface after a newer rollback commits, and a comment alone has no SQL to undo the migration.
+    upholds: [preflight-selected-rollbacks]

@@ -162,7 +162,7 @@ func (qb *QueryBuilder) Cursor(field string, value any, dir string) *QueryBuilde
 }
 
 func sameOrderColumn(a, b string) bool {
-	if a == b {
+	if a == b || identSlot(a) == identSlot(b) {
 		return true
 	}
 	if identRe.MatchString(a) {

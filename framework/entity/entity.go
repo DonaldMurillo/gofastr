@@ -637,11 +637,16 @@ func (c EntityConfig) normalizeSubConfigs() EntityConfig {
 	c.Display = copyDisplayConfig(c.Display)
 	c.States = copyStatesConfig(c.States)
 	c.Fields = c.States.withStateDefault(c.Fields)
-	c.Relations = slices.Clone(c.Relations)
-	for index := range c.Relations {
-		c.Relations[index].ForeignKey = slices.Clone(c.Relations[index].ForeignKey)
-	}
+	c.Relations = copyRelations(c.Relations)
 	return c
+}
+
+func copyRelations(relations []Relation) []Relation {
+	out := slices.Clone(relations)
+	for i := range out {
+		out[i].ForeignKey = slices.Clone(out[i].ForeignKey)
+	}
+	return out
 }
 
 // SetDB sets the database connection for this entity.

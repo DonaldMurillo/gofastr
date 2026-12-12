@@ -9,6 +9,7 @@ invariants:
   - id: each-replica-sees-an-event-once
     rule: An event emitted on one bus reaches each other bridged bus's handlers at most once and its own bus's handlers only through the local emit - the origin drops its own node's envelopes and a remote re-emit carries the IsRemote marker, which the tap never republishes; delivery is best-effort, since the queue drops envelopes and a failed Publish is not retried.
     enforced_by:
+      - test: framework/event.TestBridgeReattachDropsDelayedSelfEcho
       - test: framework/event.TestBridgeThreeBusExactlyOnce
       - test: framework/event.TestBridgeTwoBusCrossDelivery
       - test: framework/event.TestDerivedEventGatedExactlyOnce
@@ -47,4 +48,12 @@ decisions:
     rejected:
       - option: A fanout topic per event type.
         why: Each bridge would need to subscribe to every type any replica might emit.
+    upholds: [each-replica-sees-an-event-once]
+  - id: node-id-per-bus
+    date: 2026-12-12
+    status: accepted
+    decision: Use one origin ID for the lifetime of the bus, including later bridge attachments.
+    rejected:
+      - option: Allocate a new node ID for every attachment.
+        why: A delayed message from the old subscription would then repeat a local event.
     upholds: [each-replica-sees-an-event-once]

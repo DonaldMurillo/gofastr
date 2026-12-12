@@ -144,13 +144,13 @@ func (s *statusRecorder) ReadFrom(src io.Reader) (int64, error) {
 	return io.Copy(s.ResponseWriter, src)
 }
 
-func (s *statusRecorder) Flush() {
+func (s *statusRecorder) Flush() { _ = s.FlushError() }
+
+func (s *statusRecorder) FlushError() error {
 	if s.status == 0 {
 		s.status = http.StatusOK
 	}
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(s.ResponseWriter).Flush()
 }
 
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }

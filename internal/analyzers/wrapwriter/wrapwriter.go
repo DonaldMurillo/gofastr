@@ -1,4 +1,5 @@
-// Package wrapwriter reports three http.ResponseWriter wrapper mistakes.
+// Package wrapwriter reports http.ResponseWriter wrapper mistakes, including
+// Flush methods that hide errors from http.ResponseController.
 // A wrapper that intercepts Write or WriteHeader with no
 // Unwrap() http.ResponseWriter hides the connection from
 // http.ResponseController, so Flush, Hijack and write deadlines fail
@@ -24,7 +25,7 @@ import (
 
 var Analyzer = &analysis.Analyzer{
 	Name: "wrapwriter",
-	Doc:  "report ResponseWriter wrappers with no Unwrap (ResponseController cannot reach the connection), header mutations after the next handler ran, and wrappers whose Flush/ReadFrom skip the latch Write/WriteHeader set (or that hide ReadFrom)",
+	Doc:  "report ResponseWriter wrappers that hide the connection or flush errors from http.ResponseController, header mutations after the next handler ran, and wrappers whose Flush/ReadFrom skip the latch Write/WriteHeader set (or that hide ReadFrom)",
 	Run:  run,
 }
 
@@ -37,10 +38,14 @@ func run(pass *analysis.Pass) (any, error) {
 	methods := indexMethods(pass)
 	recoverReads := recoverReadFields(pass)
 	reported := map[ast.Node]bool{}
-	for name, named := range dispatchedWrappers(pass, rw, dispatched) {
+	for name, named := range dispatchedWrappers(pass, rw, dispatched.named) {
 		mset := types.NewMethodSet(types.NewPointer(named))
 		checkLatch(pass, name.Name, mset, methods, recoverReads, reported)
 		checkUnwrap(pass, name, named, mset)
+		if dispatched.flushOnly[named] {
+			pass.Reportf(name.Pos(),
+				"wrapwriter: %s exposes Flush() without FlushError() error on the dispatched writer. http.ResponseController.Flush returns nil before trying Unwrap. Implement FlushError() error on that receiver and return the underlying flush error", name.Name)
+		}
 	}
 	for _, f := range pass.Files {
 		if pathflow.IsTestFile(pass, f) {
@@ -117,77 +122,106 @@ func checkUnwrap(pass *analysis.Pass, name *ast.Ident, named *types.Named, mset 
 	}
 }
 
-func dispatchedTypes(pass *analysis.Pass) map[*types.Named]bool {
-	assigned := map[types.Object][]types.Type{}
+type dispatchIndex struct {
+	named     map[*types.Named]bool
+	flushOnly map[*types.Named]bool
+}
+
+func dispatchedTypes(pass *analysis.Pass) dispatchIndex {
+	args, assigned := dispatchInputs(pass)
 	decls := astx.FuncDecls(pass)
+	out := dispatchIndex{named: map[*types.Named]bool{}, flushOnly: map[*types.Named]bool{}}
+	for _, arg := range args {
+		out.record(pass.TypesInfo.TypeOf(arg))
+		switch x := ast.Unparen(arg).(type) {
+		case *ast.Ident:
+			for _, t := range assigned[pass.TypesInfo.ObjectOf(x)] {
+				out.record(t)
+			}
+		case *ast.CallExpr:
+			if fn, ok := astx.CalleeFunc(pass, x.Fun); ok {
+				out.recordReturns(pass, decls[fn.Origin()])
+			}
+		}
+	}
+	return out
+}
+
+func (d dispatchIndex) recordReturns(pass *analysis.Pass, fd *ast.FuncDecl) {
+	if fd == nil {
+		return
+	}
+	ast.Inspect(fd.Body, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			for _, res := range n.Results {
+				d.record(pass.TypesInfo.TypeOf(res))
+			}
+		}
+		return true
+	})
+}
+
+func (d dispatchIndex) record(t types.Type) {
+	t = types.Unalias(t)
+	if n, ok := types.Unalias(astx.Deref(t)).(*types.Named); ok {
+		name := n.Origin()
+		d.named[name] = true
+		d.flushOnly[name] = d.flushOnly[name] || dropsFlushError(t)
+	}
+}
+
+var (
+	flushSignature      = types.NewSignatureType(nil, nil, nil, nil, nil, false)
+	flushErrorSignature = types.NewSignatureType(nil, nil, nil, nil,
+		types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Universe.Lookup("error").Type())), false)
+)
+
+func dropsFlushError(t types.Type) bool {
+	methods := types.NewMethodSet(t)
+	flush := methods.Lookup(nil, "Flush")
+	if flush == nil || !types.Identical(flush.Type(), flushSignature) {
+		return false
+	}
+	withError := methods.Lookup(nil, "FlushError")
+	return withError == nil || !types.Identical(withError.Type(), flushErrorSignature)
+}
+
+func dispatchInputs(pass *analysis.Pass) ([]ast.Expr, map[types.Object][]types.Type) {
+	assigned := map[types.Object][]types.Type{}
 	var args []ast.Expr
 	for _, f := range pass.Files {
 		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			switch n := n.(type) {
+		for node := range ast.Preorder(f) {
+			switch n := node.(type) {
 			case *ast.AssignStmt:
-				if len(n.Lhs) == len(n.Rhs) {
-					for i, lhs := range n.Lhs {
-						if id, ok := lhs.(*ast.Ident); ok {
-							if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-								assigned[obj] = append(assigned[obj], pass.TypesInfo.TypeOf(n.Rhs[i]))
-							}
-						}
-					}
-				}
+				recordAssignments(pass, assigned, n.Lhs, n.Rhs)
 			case *ast.ValueSpec:
-				if len(n.Names) == len(n.Values) {
-					for i, id := range n.Names {
-						if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-							assigned[obj] = append(assigned[obj], pass.TypesInfo.TypeOf(n.Values[i]))
-						}
-					}
-				}
+				recordAssignments(pass, assigned, n.Names, n.Values)
 			case *ast.CallExpr:
 				if isDispatch(pass, n) {
 					args = append(args, n.Args[0])
 				}
 			}
-			return true
-		})
-	}
-	out := map[*types.Named]bool{}
-	add := func(t types.Type) {
-		if t == nil {
-			return
-		}
-		if n, ok := astx.Deref(t).(*types.Named); ok {
-			out[n.Origin()] = true
 		}
 	}
-	for _, a := range args {
-		add(pass.TypesInfo.TypeOf(a))
-		switch x := ast.Unparen(a).(type) {
-		case *ast.Ident:
-			for _, t := range assigned[pass.TypesInfo.ObjectOf(x)] {
-				add(t)
-			}
-		case *ast.CallExpr:
-			if fn, ok := astx.CalleeFunc(pass, x.Fun); ok {
-				if fd := decls[fn.Origin()]; fd != nil {
-					ast.Inspect(fd.Body, func(n ast.Node) bool {
-						if _, ok := n.(*ast.FuncLit); ok {
-							return false
-						}
-						if ret, ok := n.(*ast.ReturnStmt); ok {
-							for _, res := range ret.Results {
-								add(pass.TypesInfo.TypeOf(res))
-							}
-						}
-						return true
-					})
-				}
-			}
+	return args, assigned
+}
+
+func recordAssignments[E ast.Expr](pass *analysis.Pass, assigned map[types.Object][]types.Type, lhs []E, rhs []ast.Expr) {
+	if len(lhs) != len(rhs) {
+		return
+	}
+	for i, expr := range lhs {
+		if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
+			obj := pass.TypesInfo.ObjectOf(id)
+			assigned[obj] = append(assigned[obj], pass.TypesInfo.TypeOf(rhs[i]))
 		}
 	}
-	return out
 }
 
 func wrapsWriter(st *types.Struct, rw *types.Interface) bool {

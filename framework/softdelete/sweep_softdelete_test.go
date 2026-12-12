@@ -17,7 +17,11 @@ import (
 
 func notesDB(t *testing.T) *sql.DB {
 	t.Helper()
-	conn := sqltest.OpenMemory(t)
+	return seedNotes(t, sqltest.OpenMemory(t))
+}
+
+func seedNotes(t *testing.T, conn *sql.DB) *sql.DB {
+	t.Helper()
 	if _, err := conn.Exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, deleted_at TIMESTAMP); INSERT INTO notes (id) VALUES ('a'), ('b')`); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +29,12 @@ func notesDB(t *testing.T) *sql.DB {
 }
 
 func TestHelpersWriteOnlyTheNamedRow(t *testing.T) {
-	conn := notesDB(t)
+	t.Run("sqlite", func(t *testing.T) { checkNamedRow(t, notesDB(t)) })
+	t.Run("positional", func(t *testing.T) { checkNamedRow(t, seedNotes(t, sqltest.OpenPositional(t))) })
+}
+
+func checkNamedRow(t *testing.T, conn *sql.DB) {
+	t.Helper()
 	ctx := context.Background()
 	state := func() (deletedA, deletedB bool, rows int) {
 		if err := conn.QueryRow(`SELECT COUNT(CASE WHEN id='a' AND deleted_at IS NOT NULL THEN 1 END), COUNT(CASE WHEN id='b' AND deleted_at IS NOT NULL THEN 1 END), COUNT(*) FROM notes`).Scan(&deletedA, &deletedB, &rows); err != nil {

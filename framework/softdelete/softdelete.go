@@ -39,21 +39,21 @@ func WithSoftDelete(ent *entity.Entity) *entity.Entity {
 
 // SoftDelete sets the row's deleted_at to now (UTC, canonical TimestampLayout) with no tenant, owner or access check; authorise the caller first.
 func SoftDelete(ctx context.Context, db *sql.DB, table string, id string) error {
-	return setDeletedAt(ctx, db, table, id, "deleted_at = $2", schema.FormatTimestamp(time.Now()))
+	return setDeletedAt(ctx, db, table, id, schema.FormatTimestamp(time.Now()))
 }
 
 // Restore clears the row's deleted_at with no tenant, owner or access check; authorise the caller first.
 func Restore(ctx context.Context, db *sql.DB, table string, id string) error {
-	return setDeletedAt(ctx, db, table, id, "deleted_at = NULL")
+	return setDeletedAt(ctx, db, table, id, nil)
 }
 
-func setDeletedAt(ctx context.Context, db *sql.DB, table, id, setExpr string, setArgs ...any) error {
+func setDeletedAt(ctx context.Context, db *sql.DB, table, id string, stamp any) error {
 	safeTable, err := query.SafeIdent(table)
 	if err != nil {
 		return fmt.Errorf("softdelete: %w", err)
 	}
-	q := fmt.Sprintf("UPDATE %s SET %s WHERE id = $1", query.QuoteFolded(safeTable), setExpr)
-	_, err = conn(ctx, db).ExecContext(ctx, q, append([]any{id}, setArgs...)...)
+	q, args := query.Update(query.QuoteFolded(safeTable)).Set("deleted_at", stamp).Where("id = $1", id).Build()
+	_, err = conn(ctx, db).ExecContext(ctx, q, args...)
 	return err
 }
 

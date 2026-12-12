@@ -25,3 +25,16 @@ invariants:
     enforced_by:
       - test: battery/log.TestWebhookGiveUpWarningHidesURLCredential
       - test: battery/log.TestWebhookRequestBuildErrorHidesURL
+  - id: queued-entries-own-their-bytes
+    rule: A log producer can reuse its buffer immediately after a webhook Write without changing a queued entry.
+    enforced_by:
+      - test: battery/log.TestWebhookBatchesAndPosts
+decisions:
+  - id: clone-on-enqueue
+    date: 2026-12-12
+    status: accepted
+    decision: Copy each entry when the sink accepts it into the batch.
+    rejected:
+      - option: Borrow the caller’s slice until the batch is sent.
+        why: Reusing a buffer for the next log line would overwrite earlier entries.
+    upholds: [queued-entries-own-their-bytes]

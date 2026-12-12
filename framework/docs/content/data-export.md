@@ -11,6 +11,14 @@ These tools complement — and do **not** replace — native database backups (`
 - **Privileged operator tool, NOT a user-portability endpoint:** `ExportData` does **not** filter by tenant or user and does **not** redact `Hidden` columns (such as password hashes or secrets). Never return its output directly to an end user or tenant admin.
 - **Streaming:** rows stream sequentially in pages (`WithExportPageSize`, default 1000) rather than loading entire tables into RAM.
 
+The exporter skips absent tables. On SQLite it refuses to export an
+existing table if a registered column is missing. Implicit row identifiers
+do not count as declared columns.
+
+PostgreSQL and SQLite in WAL mode use a shared snapshot. For SQLite in
+rollback journal mode, pause writes during the export to keep pages and
+tables consistent.
+
 For a raw table, `datexport.Register` includes missing primary key columns
 automatically. It matches ASCII letters case-insensitively and keeps the
 declared column spelling. A key named `ID` with `id` already in `Columns`

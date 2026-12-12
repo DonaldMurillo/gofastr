@@ -69,6 +69,10 @@ invariants:
     rule: The probe mux that resolves a miss's allowed methods is rebuilt only when the route count changed since the last build.
     enforced_by:
       - test: core/router.TestUnmatchedPathWorkIsBounded
+  - id: fallback-retry-after-construction-panic
+    rule: If a 404 or 405 wrapper panics during construction, the router releases its lock and accepts a replacement wrapper.
+    enforced_by:
+      - test: core/router.TestFallbackConstructionPanicAllowsRetry
 decisions:
   - id: memoise-probe-mux
     date: 2026-11-18

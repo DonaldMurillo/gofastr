@@ -369,22 +369,21 @@ func (w *writer) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-func (w *writer) Flush() {
-	if w.buffering {
-		return
-	}
+func (w *writer) Flush() { _ = w.FlushError() }
+
+func (w *writer) FlushError() error {
 	if !w.headed {
 		w.WriteHeader(http.StatusOK)
-		if w.buffering {
-			return
-		}
 	}
 	if w.pending {
-		if w.settle() != nil || w.buffering {
-			return
+		if err := w.settle(); err != nil {
+			return err
 		}
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	if w.buffering {
+		return nil
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // Unwrap lets http.ResponseController reach the underlying writer.

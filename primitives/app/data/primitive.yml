@@ -62,6 +62,7 @@ invariants:
   - id: sqlite-read-only-is-real
     rule: A read-only InTx on SQLite refuses writes, and the connection it used goes back to the pool writable.
     enforced_by:
+      - test: framework.TestReadOnlyTxResetsPragmaOnInterruptedSetup
       - test: framework.TestInTxReadOnlyRefusesWrites
       - test: framework.TestReadOnlyTxLeavesPoolWritable
   - id: dialect-probe-failure-not-cached
@@ -72,6 +73,10 @@ invariants:
     rule: WithDBContext with a nil DB returns the context unchanged, so a request through an App with no DB carries no DB.
     enforced_by:
       - test: framework.TestWithDBContextNilDBIsNoOp
+  - id: sqlite-release-before-after-commit
+    rule: A successful read-only SQLite transaction releases its connection before after-commit callbacks run, so a callback can write with a one-connection pool.
+    enforced_by:
+      - test: framework.TestReadOnlyTxReturnsConnectionBeforeAfterCommit
 decisions:
   - id: embed-two-purposes
     date: 2026-11-16
@@ -127,3 +132,19 @@ decisions:
     rejected:
       - option: A package-level *sql.DB captured in main.
         why: A shared screen package could not be reused across apps.
+  - id: drain-after-connection-release
+    date: 2026-12-12
+    status: accepted
+    decision: App.InTx drains the commit queue once the outer transaction helper returns.
+    rejected:
+      - option: Drain the queue immediately after Commit inside the transaction helper.
+        why: A callback that needs the only connection would wait for the helper that called it.
+    upholds: [sqlite-release-before-after-commit]
+  - id: arm-cleanup-before-query-only
+    date: 2026-12-12
+    status: accepted
+    decision: Register the SQLite reset before enabling query_only and use a cleanup context independent of the request.
+    rejected:
+      - option: Register cleanup only if the enabling statement succeeds.
+        why: A driver can report cancellation after SQLite has already changed the connection.
+    upholds: [sqlite-read-only-is-real]

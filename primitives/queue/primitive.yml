@@ -12,6 +12,7 @@ twins:
     status: apart
     parity:
       - battery/queue.TestBrowseAndReplayParity
+      - battery/queue.TestBrowseAndReplayParityConcurrent
     sites:
       - path: battery/queue/memory.go
         note: MemoryQueue.Stats, ListJobs, pendingDepth and ReplayJob.
@@ -43,6 +44,8 @@ invariants:
     rule: ReplayJob on DBQueue, MemoryQueue and RedisQueue answers true only when it queued a failed job again, and false with a nil error for an unknown id, a job that is not failed and a second replay.
     enforced_by:
       - test: battery/queue.TestReplayJobReportsWhetherItQueued
+      - test: battery/queue.TestBrowseAndReplayParityConcurrent
+      - test: battery/queue.TestMemoryReplayWhileFirstReplayIsReturning
     judge: Does this change give a backend's Replay a body of its own instead of calling its ReplayJob and dropping the report?
   - id: stats-count-what-list-jobs-lists
     rule: On the memory, Redis and SQL queues every Stats key counts exactly the jobs ListJobs lists under that status and the keys sum to what ListJobs lists in all, so on MemoryQueue and RedisQueue, which list dead-letter jobs only, a waiting or delayed job appears under no key.

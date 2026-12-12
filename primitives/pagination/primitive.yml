@@ -71,6 +71,10 @@ invariants:
     enforced_by:
       - test: framework/pagination.TestOffsetPageRoundsTotalPagesUp
       - test: framework/entityui.TestPagesForLargeCount
+  - id: cursor-presence-overrides-page
+    rule: ParsePagination uses offset zero whenever the cursor parameter is present, including an empty first cursor.
+    enforced_by:
+      - test: framework/pagination.TestParsePaginationCursorOverridesPage
 decisions:
   - id: values-not-scrubbed
     date: 2026-11-17
@@ -80,3 +84,11 @@ decisions:
       - option: Scrub values as names are scrubbed.
         why: Values are bound args, so scrubbing hardens nothing, and a key holding U+200B would no longer resume at its own row.
     upholds: [cursor-names-stripped-values-verbatim]
+  - id: start-cursor-walk-by-presence
+    date: 2026-12-12
+    status: accepted
+    decision: Choose cursor pagination by parameter presence.
+    rejected:
+      - option: Require a nonempty cursor value.
+        why: A retained page=3 with limit=10 would skip the first twenty rows of a new walk.
+    upholds: [cursor-presence-overrides-page]

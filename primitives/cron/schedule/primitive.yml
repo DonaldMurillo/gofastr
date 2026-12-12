@@ -37,4 +37,5 @@ invariants:
   - id: skipday-agrees-with-a-minute-walk
     rule: A search stepping with SkipDay finds the same firings as one stepping a minute at a time.
     enforced_by:
+      - test: framework/cron.TestScheduleNextWhenFallBackReturnsToSaturday
       - test: framework/cron.TestSkipDayMatchesMinuteWalk

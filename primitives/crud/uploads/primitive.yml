@@ -30,6 +30,7 @@ invariants:
   - id: body-caps-by-media-type
     rule: A multipart body, its media type matched case-insensitively, is capped at MaxMultipartBodyBytes and any other body at MaxJSONBodyBytes, and a body over its cap answers 413.
     enforced_by:
+      - test: framework/crud.TestMultipartPartLimitIsBodyTooLarge
       - test: framework/crud.TestMultipartMixedCaseTypeLargeFile
       - test: framework/crud.TestMultipartCreateAcceptsLargeFile
       - test: framework/crud.TestMultipartCreateOverWireCapIs413
