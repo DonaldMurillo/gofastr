@@ -55,6 +55,7 @@ err := q.Enqueue(ctx, queue.Job{
 ## Retries, permanent errors, and dead-letter replay
 
 - Return a normal error to retry with exponential backoff and jitter (up to `MaxRetries`, then moved to dead-letter `failed` state).
+- A panic records its Go type in the job error. The separate panic diagnostic includes the panic value and stack. Keep sensitive data out of panic values and returned errors.
 - Wrap non-retryable failures (bad payload, deleted target) in `queue.Permanent(err)` (matching `queue.ErrPermanent`) to dead-letter immediately.
 - Return `queue.RetryAfter(delay, err)` to respect upstream rate-limit `Retry-After` headers.
 - Set `MaxAge` to drop stale jobs instead of running them hours late.

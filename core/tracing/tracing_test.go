@@ -3,6 +3,8 @@ package tracing_test
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -223,5 +225,34 @@ func TestTransportMarksDialErrors(t *testing.T) {
 	}
 	if s := spanNamed(t, rec, "HTTP GET"); s.Status().Code != codes.Error {
 		t.Errorf("status = %v, want error", s.Status())
+	}
+}
+
+type failingTransport struct{ err error }
+
+func (rt failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, rt.err
+}
+
+func TestTransportErrorPrivacy(t *testing.T) {
+	rec := recordSpans(t)
+	const marker = "private-marker"
+	cause := errors.New("connection failed: " + marker)
+	client := &http.Client{Transport: tracing.Transport(failingTransport{cause})}
+	if _, err := client.Get("https://user:private-marker@example.test/hook?token=private-marker#private-marker"); !errors.Is(err, cause) {
+		t.Fatalf("transport error = %v, want original cause", err)
+	}
+	s := spanNamed(t, rec, "HTTP GET")
+	if s.Status().Code != codes.Error || s.Status().Description != "" {
+		t.Errorf("status = %v, want error without a description", s.Status())
+	}
+	if v, _ := attr(s, "url.full"); v.AsString() != "https://example.test/hook" {
+		t.Errorf("url.full = %q", v.AsString())
+	}
+	if v, _ := attr(s, "error.type"); v.AsString() != fmt.Sprintf("%T", cause) {
+		t.Errorf("error.type = %q", v.AsString())
+	}
+	if strings.Contains(fmt.Sprint(s.Attributes(), s.Events(), s.Status().Description), marker) {
+		t.Error("span contains private request or error data")
 	}
 }

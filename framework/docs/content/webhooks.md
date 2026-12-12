@@ -356,7 +356,7 @@ Because customers supply webhook destination URLs, outbound delivery enforces st
 ## Retries, backoff, and circuit breaking
 
 - Non-2xx responses and transport timeouts retry up to `Options.MaxAttempts` (default `6`) using the `Options.Backoff` duration schedule (defaults: `30s`, `1m`, `5m`, `15m`, `1h`, `3h`).
-- Each delivery attempt is logged (status code, latency, truncated error) for customer debugging and replay.
+- For subscriber lookup, request construction and transport failures, `Delivery.LastError` records a category such as `webhook request timed out`. These categories omit the subscriber URL and underlying error text from `LastError`. Receiver response bodies can still contain sensitive information.
 - Endpoints that fail continuously can be paused automatically: set `Options.AutoPauseAfter` to N and a subscriber is paused once N of its deliveries in a row died after their retries (a success resets the count). What counts is a delivery that died on the endpoint's account: after its retries (an HTTP failure or a transport or address refusal), with a stored credential refused before sending, or with its attempt budget used up by crashed workers. A delivery dead-lettered because its subscriber was gone, paused, or refused by `AuthorizeScoped` does not count. A delivery counts only once its dead write lands: a settle fenced as stale (another worker already delivered it) or failed by the store does not count. Test sends (`TestIn`) neither count nor reset the run. `Options.OnAutoPause` runs once per pause, on the worker; tell the owner from there:
 
   ```go

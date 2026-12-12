@@ -480,7 +480,7 @@ func (c *LoggerChannel) Name() string { return c.name }
 
 // Send writes a one-line record to the logger.
 func (c *LoggerChannel) Send(_ context.Context, n Notification, r Rendered) error {
-	c.log.Printf("[notify] type=%s to_user=%q to_email=%q subject=%q text=%q",
-		n.Type, n.To.UserID, n.To.Email, email.RedactBody(r.Subject), email.RedactBody(r.TextBody))
+	c.log.Printf("[notify] type=%s has_user=%t has_email=%t subject=%q text=%q",
+		n.Type, n.To.UserID != "", n.To.Email != "", email.RedactBody(r.Subject), email.RedactBody(r.TextBody))
 	return nil
 }

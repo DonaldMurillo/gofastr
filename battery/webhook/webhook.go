@@ -866,7 +866,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	if err != nil {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
-		d.LastError = fmt.Sprintf("subscriber lookup failed: %v", err)
+		d.LastError = "subscriber lookup failed"
 		m.schedule(&d)
 		m.saveDelivery(d)
 		return
@@ -879,12 +879,18 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		m.saveDelivery(d)
 		return
 	}
+	if m.authorizedForAttempt(ctx, sub, d) {
+		m.sendAttempt(ctx, sub, d)
+	}
+}
+
+func (m *Manager) authorizedForAttempt(ctx context.Context, sub *Subscriber, d Delivery) bool {
 	allowed := true
 	if m.asksAuthorization(*sub) {
 		budget := m.authorizeBudget(d)
 		if budget <= 0 {
 			m.refundShutdown(ctx, d)
-			return
+			return false
 		}
 		var answered bool
 		allowed, answered = m.askAuthorize(ctx, *sub, d.Event, budget)
@@ -892,13 +898,13 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 			if budget < m.authorizeTimeout {
 				m.logf("webhook: delivery %s: AuthorizeScoped did not answer within the %s its claim could spare; handed back", d.ID, budget)
 				m.refundShutdown(ctx, d)
-				return
+				return false
 			}
 			m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", budget, sub.ID)
 		}
 		if ctx.Err() != nil || m.claimTooShortToSendAuthorized(d) {
 			m.refundShutdown(ctx, d)
-			return
+			return false
 		}
 	}
 	if !allowed {
@@ -908,15 +914,20 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.NextAttemptAt = time.Time{}
 		d.UpdatedAt = m.nowFn()
 		m.saveDelivery(d)
-		return
+		return false
 	}
+	return true
+}
+
+func (m *Manager) sendAttempt(ctx context.Context, sub *Subscriber, d Delivery) {
 	d.UpdatedAt = m.nowFn()
 	body := bytes.NewReader(d.Payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.URL, body)
 	if err != nil {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
-		d.LastError = err.Error()
+		d.LastError = "invalid webhook request"
+		d.ResponseStatus, d.ResponseBody = 0, ""
 		m.settleFailure(ctx, *sub, &d)
 		return
 	}

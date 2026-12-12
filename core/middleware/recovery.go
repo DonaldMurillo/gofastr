@@ -100,12 +100,15 @@ func logRecoveredHTTPPanic(ctx context.Context, r *http.Request, getLogger func(
 }
 
 func writeRecovery500(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
+	prepareErrorHeaders(w.Header())
+	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+}
+
+func prepareErrorHeaders(h http.Header) {
 	for _, k := range recoveryDroppedHeaders {
 		h.Del(k)
 	}
 	h.Set("Cache-Control", "no-store")
-	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 }
 
 var recoveryDroppedHeaders = [...]string{

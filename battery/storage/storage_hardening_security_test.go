@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/storage"
 	"github.com/DonaldMurillo/gofastr/core/upload"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 	"github.com/DonaldMurillo/gofastr/internal/teststorage"
 )
 
@@ -37,7 +39,7 @@ func saveAndStatPerm(t *testing.T, key, rel string) os.FileMode {
 func TestLocalStorage_DefaultFilesAreNotWorldReadable(t *testing.T) {
 	requirePOSIXPermissions(t)
 	t.Parallel()
-	if perm := saveAndStatPerm(t, "private/report.txt", "private/report.txt"); perm&0o044 != 0 {
+	if perm := saveAndStatPerm(t, "private/report.txt", "private/report.txt"); perm&0o077 != 0 {
 		t.Fatalf("SECURITY: [storage-local] default saved file mode is too permissive: %o", perm)
 	}
 }
@@ -45,7 +47,7 @@ func TestLocalStorage_DefaultFilesAreNotWorldReadable(t *testing.T) {
 func TestLocalStorage_DefaultDirectoriesAreNotWorldTraversable(t *testing.T) {
 	requirePOSIXPermissions(t)
 	t.Parallel()
-	if perm := saveAndStatPerm(t, "tenant-a/private/report.txt", "tenant-a/private"); perm&0o055 != 0 {
+	if perm := saveAndStatPerm(t, "tenant-a/private/report.txt", "tenant-a/private"); perm&0o077 != 0 {
 		t.Fatalf("SECURITY: [storage-local] default directory mode is too permissive: %o", perm)
 	}
 }
@@ -163,6 +165,40 @@ func TestServeHandlerErrorContractBackends(t *testing.T) {
 
 			if rec.Code != tc.want {
 				t.Fatalf("SECURITY: [upload-serve-contract] GET %q through %s: got %d, want %d (body %q). Attack surface: the documented 404/400 classification of ServeHandler is false for the documented battery/storage wiring — untyped backend errors fall to the 500 arm, so gone and broken are indistinguishable to clients and caches (serveStoreError matches only upload.ErrNotFound/upload.ErrInvalidKey sentinels).", tc.key, tc.name, rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+type inspectStagingFile func()
+
+func (inspect inspectStagingFile) Read([]byte) (int, error) {
+	inspect()
+	return 0, io.EOF
+}
+
+func TestLocalStorageStagingPermissionsBeforeCopy(t *testing.T) {
+	for _, name := range []string{"default", "external"} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			stage := base
+			var opts []storage.LocalOption
+			if name == "external" {
+				stage = t.TempDir()
+				opts = append(opts, storage.WithTempDir(stage))
+			}
+			ls := newTestLocalStorage(t, base, opts...)
+			checked := false
+			err := ls.Save(context.Background(), "report.txt", inspectStagingFile(func() {
+				files, err := filepath.Glob(filepath.Join(stage, ".gofastr-tmp-*"))
+				if err != nil || len(files) != 1 {
+					t.Fatalf("staging files = %v, err = %v", files, err)
+				}
+				filepermtest.AssertOwnerOnly(t, files[0], 0o600)
+				checked = true
+			}))
+			if err != nil || !checked {
+				t.Fatalf("Save: %v, checked=%v", err, checked)
 			}
 		})
 	}

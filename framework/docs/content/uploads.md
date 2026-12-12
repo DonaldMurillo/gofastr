@@ -2,6 +2,8 @@
 
 Declare `schema.File` or `schema.Image` fields on an entity (or use `core/upload` directly) to accept multipart uploads, validate MIME types and sizes by content sniffing, store files via `battery/storage`, and serve them safely.
 
+The standalone `upload.Handler` returns a sanitized display name in `originalName`. Use `key` for storage lookups.
+
 ## Quickstart
 
 1. Wire a storage backend (`battery/storage` — local disk for single-node, S3 for multi-replica):

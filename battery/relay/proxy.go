@@ -274,7 +274,6 @@ func (r *Relay) modifyResponse(rt *routeRuntime, resp *http.Response) {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") != "" {
 		r.logger.Warn("relay: refused upstream redirect",
 			"status", resp.StatusCode,
-			"location", resp.Header.Get("Location"),
 			"upstream", rt.upstream.Host)
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		_ = resp.Body.Close()

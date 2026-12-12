@@ -312,6 +312,9 @@ func (s *LocalStorage) mode() os.FileMode {
 }
 
 func (s *LocalStorage) fill(tmp *os.File, r io.Reader) error {
+	if err := fileperm.RestrictOpenFile(tmp); err != nil {
+		return fmt.Errorf("storage: restrict temp file: %w", scrubPathError(err, "<file>"))
+	}
 	if _, err := io.Copy(tmp, r); err != nil {
 		return fmt.Errorf("storage: write temp file: %w", scrubPathError(err, "<file>"))
 	}
