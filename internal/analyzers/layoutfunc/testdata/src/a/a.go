@@ -257,6 +257,11 @@ var pkgMixedBad, pkgMixedArea = func(ctx context.Context, l *app.LayoutTree) app
 
 var pkgMixedLayout = app.NewNodeLayout("pkg-mixed", app.LayoutSpec{}, pkgMixedBad)
 
+var pkgMixedAreaLayout = app.NewNodeLayout("pkg-mixed-area", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) app.Node {
+	_ = l.RouteAreaNode("crumbs", pkgMixedArea)
+	return l.PrimaryNode()
+})
+
 func localInferredNodeLayout() *app.Layout {
 	var localBad = func(ctx context.Context, l *app.LayoutTree) app.Node {
 		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
@@ -274,4 +279,20 @@ func localInferredNodeLayout() *app.Layout {
 		return l.PrimaryNode()
 	}
 	return app.NewNodeLayout("local-node", app.LayoutSpec{}, localBad)
+}
+
+func shortDeclAliasNodeLayout() *app.Layout {
+	build := func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+		area := func(ctx context.Context, m app.Match) app.Node {
+			_, _ = app.MatchFromContext(ctx)
+			_ = m.Path()
+			return nil
+		}
+		areaAlias := area
+		_ = l.RouteAreaNode("crumbs", areaAlias)
+		return l.PrimaryNode()
+	}
+	alias := build
+	return app.NewNodeLayout("short-alias", app.LayoutSpec{}, alias)
 }

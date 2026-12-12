@@ -621,3 +621,54 @@ func assertEmptyAreaFill(t *testing.T, fills []Fill, addr string) {
 	}
 	t.Errorf("partial omitted %s fill, leaving stale content visible: %+v", addr, fills)
 }
+
+func TestNodeLayoutMixedRouteAreaHTMLFullAndPartialIDParity(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{Name: "crumbs"}},
+	}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			l.RouteArea("crumbs", func(ctx context.Context, m Match) render.HTML {
+				id := render.UniqueID(ctx, "shared")
+				return render.Render(render.El("div", map[string]string{"id": id}, render.TextNode(m.Path()+":"+id)))
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testSharedIDNodeScreen{label: "screen-a"}), nil)
+	a.RegisterScreen(NewScreen("/b", testSharedIDNodeScreen{label: "screen-b"}), nil)
+
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("full /b: %v", err)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+
+	wantScreen := `<div id="shared">screen-b</div>`
+	if !strings.Contains(string(fullB.HTML), wantScreen) {
+		t.Errorf("full /b missing screen %q: %s", wantScreen, fullB.HTML)
+	}
+	if !strings.Contains(string(partB.HTML), wantScreen) {
+		t.Errorf("partial /b missing screen %q: %s", wantScreen, partB.HTML)
+	}
+	if strings.Contains(string(fullB.HTML), `id="shared-2"`) || strings.Contains(string(partB.HTML), `id="shared-2"`) {
+		t.Errorf("unexpected shared-2 collision across full/partial:\nfull=%s\npart=%s", fullB.HTML, partB.HTML)
+	}
+
+	var areaFill render.HTML
+	for _, f := range partB.Fills {
+		if f.Addr == "l:shell~crumbs" {
+			areaFill = f.HTML
+		}
+	}
+	if areaFill == "" {
+		t.Fatalf("partial /b missing l:shell~crumbs fill: %+v", partB.Fills)
+	}
+	wantArea := `<div data-cui-area="l:shell~crumbs">` + string(areaFill) + `</div>`
+	if !strings.Contains(string(fullB.HTML), wantArea) {
+		t.Errorf("full /b area markup differs from partial fill:\nwant substring: %s\nfull: %s", wantArea, fullB.HTML)
+	}
+}

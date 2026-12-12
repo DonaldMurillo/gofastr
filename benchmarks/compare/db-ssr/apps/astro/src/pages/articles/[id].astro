@@ -2,9 +2,10 @@
 import { marked } from "marked";
 import Base from "../../layouts/Base.astro";
 import { getArticle } from "../../lib/db.mjs";
+import { parsePositiveIntId } from "../../lib/validation.mjs";
 
-const id = Number.parseInt(Astro.params.id || "0", 10);
-const data = getArticle(id);
+const id = parsePositiveIntId(Astro.params.id);
+const data = id !== null ? getArticle(id) : null;
 if (!data) {
   return new Response("Not found", { status: 404 });
 }

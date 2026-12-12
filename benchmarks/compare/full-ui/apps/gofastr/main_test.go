@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -57,5 +58,15 @@ func TestHandleSettingsJSONValidationContract(t *testing.T) {
 	}
 	if got := store.Settings(); got.WorkspaceName != "ééé" || got.Region != "us-east" {
 		t.Errorf("stored settings = %+v, want WorkspaceName=ééé Region=us-east", got)
+	}
+}
+
+func TestCatalogRefreshURLPreservesQueryAndPage(t *testing.T) {
+	q := url.Values{"q": {"alpha"}}
+	if got := catalogRefreshURL(q, 2); got != "/catalog?page=2&q=alpha" {
+		t.Errorf("catalogRefreshURL(q=alpha, 2) = %q, want /catalog?page=2&q=alpha", got)
+	}
+	if got := catalogRefreshURL(url.Values{}, 1); got != "/catalog" {
+		t.Errorf("catalogRefreshURL(empty, 1) = %q, want /catalog", got)
 	}
 }

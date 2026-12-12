@@ -21,6 +21,7 @@ BROWSER_RUNS=3
 PORT=18080
 LIMA_VM="pulsebench"
 OUT_DIR=""
+LOADGEN_BIN=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -71,7 +72,7 @@ mkdir -p "${OUT_DIR}"
 OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
 
 if [[ "${RUNTIME}" == "lima" ]]; then
-  LOADGEN_BIN="${OUT_DIR}/loadgen"
+  LOADGEN_BIN="$(mktemp "${OUT_DIR}/loadgen.XXXXXX")"
   (cd "${COMPARE_DIR}/harness/loadgen" && go build -o "${LOADGEN_BIN}" .)
 else
   NET_NAME="pulsebench-fullui-net"
@@ -180,7 +181,9 @@ EOF
   trap - EXIT
 done
 
-rm -f "${LOADGEN_BIN:-}"
+if [[ "${RUNTIME}" == "lima" && -n "${LOADGEN_BIN}" ]]; then
+  rm -f "${LOADGEN_BIN}"
+fi
 if [[ "${RUNTIME}" == "docker" ]]; then
   docker network rm "${NET_NAME}" >/dev/null 2>&1 || true
 fi

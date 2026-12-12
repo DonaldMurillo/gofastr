@@ -3,7 +3,9 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import {
   waitForNetworkQuiet,
+  matchesEndpoint,
   matchesCurrentBreadcrumb,
+  collectVisibleToastTexts,
   hasNewVisibleToast,
 } from "../../harness/browser/harness-checks.mjs";
 
@@ -246,19 +248,46 @@ async function runSingleIteration(browser, base, profile) {
   }
 
   async function getVisibleToastTexts() {
-    return page.evaluate(() => {
-      const nodes = document.querySelectorAll('[data-bench-toast], [data-sonner-toast], [data-hui-toast-item], #cui-toast-fallback');
-      return Array.from(nodes)
-        .filter((el) => {
-          if (el.closest("[hidden]")) return false;
-          const st = window.getComputedStyle(el);
-          if (st.display === "none" || st.visibility === "hidden" || Number.parseFloat(st.opacity) === 0) return false;
-          const r = el.getBoundingClientRect();
-          return r.width > 0 && r.height > 0;
-        })
-        .map((el) => (el.textContent || "").trim())
-        .filter(Boolean);
+    const snapshots = await page.evaluate(() => {
+      const boxInfo = (el) => {
+        const st = window.getComputedStyle(el);
+        return {
+          hidden: Boolean(el.hidden),
+          display: st.display,
+          visibility: st.visibility,
+          opacity: st.opacity,
+        };
+      };
+      const snapshotTree = (node) => {
+        if (node.nodeType === 3) {
+          return { type: "text", text: node.nodeValue || "" };
+        }
+        if (node.nodeType !== 1) return null;
+        const children = [];
+        for (const child of Array.from(node.childNodes)) {
+          const snap = snapshotTree(child);
+          if (snap) children.push(snap);
+        }
+        return { type: "element", ...boxInfo(node), children };
+      };
+      const nodes = document.querySelectorAll(
+        '[data-bench-toast], [data-sonner-toast], [data-hui-toast-item], #cui-toast-fallback'
+      );
+      return Array.from(nodes).map((el) => {
+        const r = el.getBoundingClientRect();
+        const ancestors = [];
+        for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+          ancestors.push(boxInfo(cur));
+        }
+        return {
+          width: r.width,
+          height: r.height,
+          ancestors,
+          tree: snapshotTree(el),
+        };
+      });
     });
+    return collectVisibleToastTexts(snapshots);
   }
 
   async function checkShellAndCrumbs(expectedCrumb) {
@@ -531,12 +560,14 @@ async function runSingleIteration(browser, base, profile) {
   }
 
   // Open again and confirm
+  await markShell();
+  const beforeArchiveUrl = new URL(page.url());
   await archBtn.click();
   await waitUntil(async () => (await page.locator(dialogSelector).first().isVisible().catch(() => false)));
   const acceptSelector = 'dialog[open] [data-cui-confirm-part="accept-danger"], [data-bench-confirm-accept]';
   const beforeArchiveToasts = await getVisibleToastTexts();
   const archiveRespPromise = page.waitForResponse(
-    (resp) => resp.url().includes(`/api/items/${archId}/archive`) && resp.request().method() === "POST",
+    (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, `/api/items/${archId}/archive`, "POST"),
     { timeout: 10000 }
   );
   await page.locator(acceptSelector).first().click();
@@ -545,7 +576,25 @@ async function runSingleIteration(browser, base, profile) {
     throw new Error(`archive POST for item ${archId} returned HTTP ${archiveResp.status()}, want 2xx`);
   }
   await waitUntil(async () => hasNewVisibleToast(beforeArchiveToasts, await getVisibleToastTexts(), "archived"));
+  await waitUntil(async () => (await page.locator(`[data-bench-archive="${archId}"]`).count()) === 0);
   await settle();
+  const afterArchiveUrl = new URL(page.url());
+  if (
+    afterArchiveUrl.pathname !== beforeArchiveUrl.pathname ||
+    afterArchiveUrl.searchParams.get("q") !== beforeArchiveUrl.searchParams.get("q") ||
+    afterArchiveUrl.searchParams.get("page") !== beforeArchiveUrl.searchParams.get("page")
+  ) {
+    throw new Error(
+      `archive did not preserve catalog query/page: before=${beforeArchiveUrl.pathname}${beforeArchiveUrl.search} after=${afterArchiveUrl.pathname}${afterArchiveUrl.search}`
+    );
+  }
+  const archiveCheck = await checkShellAndCrumbs("Catalog");
+  if (!archiveCheck.shell_preserved) {
+    throw new Error("archive refresh did not preserve <header> shell");
+  }
+  if (!archiveCheck.crumbs_updated) {
+    throw new Error(`archive refresh lost Catalog breadcrumb (got ${JSON.stringify(archiveCheck.crumbs_text)})`);
+  }
   const confirmMs = performance.now() - tConfirm;
 
   // --- Step 7: Navigate /catalog -> /items/{id} + Chart + Keyboard Tabs + Disclosure + Copy ---
@@ -655,7 +704,7 @@ async function runSingleIteration(browser, base, profile) {
   await page.fill('[data-bench-input="workspace_name"]', "");
   const tInvalid = performance.now();
   const invalidRespPromise = page.waitForResponse(
-    (resp) => resp.url().includes("/settings") && resp.request().method() === "POST",
+    (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, "/api/settings", "POST"),
     { timeout: 10000 }
   );
   await page.click('[data-bench-form] button[type="submit"]');
@@ -683,7 +732,7 @@ async function runSingleIteration(browser, base, profile) {
   const beforeSaveToasts = await getVisibleToastTexts();
   const tValid = performance.now();
   const validRespPromise = page.waitForResponse(
-    (resp) => resp.url().includes("/settings") && resp.request().method() === "POST",
+    (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, "/api/settings", "POST"),
     { timeout: 10000 }
   );
   await page.click('[data-bench-form] button[type="submit"]');

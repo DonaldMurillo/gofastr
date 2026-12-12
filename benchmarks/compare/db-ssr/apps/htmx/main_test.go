@@ -22,7 +22,11 @@ func TestClosedDBReturns500WithoutLeakingDiagnostics(t *testing.T) {
 	if recClamp.Code != http.StatusOK {
 		t.Fatalf("GET /articles?page=999 status = %d, want 200", recClamp.Code)
 	}
-	if strings.Contains(recClamp.Body.String(), "Page 999") {
+	clampBody := recClamp.Body.String()
+	if !strings.Contains(clampBody, "(page 25 of 25)") {
+		t.Errorf("GET /articles?page=999 missing clamped page text '(page 25 of 25)' in response")
+	}
+	if strings.Contains(strings.ToLower(clampBody), "page 999") {
 		t.Errorf("GET /articles?page=999 displayed unclamped page 999 in response")
 	}
 

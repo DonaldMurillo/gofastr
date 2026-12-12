@@ -363,7 +363,15 @@ func (t *LayoutTree) Place(o *Outlet) render.HTML {
 // RouteArea renders a declared route area, addressed data-cui-area="<layer key>~<name>".
 func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
 	addr := t.key + "~" + name
-	area := t.resolveRouteAreaBody(addr, fn)
+	areaCtx := t.ctx
+	if t.layout != nil && t.layout.nodeBuild != nil {
+		areaCtx = routeAreaCtx(t.ctx, addr)
+	}
+	return t.renderRouteAreaHTML(name, addr, areaCtx, fn)
+}
+
+func (t *LayoutTree) renderRouteAreaHTML(name, addr string, areaCtx context.Context, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
+	area := t.resolveRouteAreaBody(addr, areaCtx, fn)
 	if t.fills != nil {
 		t.fills.set(addr, treeFill{layer: t.layer, html: area})
 	}
@@ -381,20 +389,20 @@ func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match
 	return render.Join(cell, loadingTemplate(t.ctx, addr, ld))
 }
 
-func (t *LayoutTree) resolveRouteAreaBody(addr string, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
+func (t *LayoutTree) resolveRouteAreaBody(addr string, areaCtx context.Context, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
 	if d, ok := t.guards[addr]; ok {
 		switch d.kind {
 		case DecisionBlock:
 			return ""
 		case DecisionRenderAlt:
 			if d.factory != nil {
-				return containedGuardAltHTML(t.ctx, d.factory)
+				return containedGuardAltHTML(areaCtx, d.factory)
 			}
 			return ""
 		}
 	}
-	m, _ := MatchFromContext(t.ctx)
-	return containedArea(t.ctx, fn, m)
+	m, _ := MatchFromContext(areaCtx)
+	return containedArea(areaCtx, fn, m)
 }
 
 var layoutAreaStyle = registry.RegisterStyle("cui-layout-area", func(_ style.Theme) string {

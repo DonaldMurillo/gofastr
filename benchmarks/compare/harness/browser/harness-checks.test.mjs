@@ -2,10 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   waitForNetworkQuiet,
+  matchesEndpoint,
   matchesCurrentBreadcrumb,
+  collectVisibleToastTexts,
   hasNewVisibleToast,
-  trimSettingsField,
 } from "./harness-checks.mjs";
+import * as bareNextValidation from "../../apps/nextjs/src/lib/validation.ts";
+import * as fullNextValidation from "../../full-ui/apps/nextjs/src/lib/validation.ts";
+import * as fullAstroValidation from "../../full-ui/apps/astro/src/lib/validation.ts";
+import * as dbNextValidation from "../../db-ssr/apps/nextjs/lib/validation.mjs";
+import * as dbAstroValidation from "../../db-ssr/apps/astro/src/lib/validation.mjs";
 
 test("waitForNetworkQuiet rejects inherited prior quiet time and waits full fresh window", async () => {
   let clock = 5000;
@@ -76,6 +82,18 @@ test("waitForNetworkQuiet catches short request starting and ending between poll
   assert.ok(clock >= 190, `expected quiet window to restart from 70ms -> >=190ms, got ${clock}ms`);
 });
 
+test("matchesEndpoint enforces exact origin, pathname, and HTTP method", () => {
+  const base = "http://127.0.0.1:18080";
+  assert.equal(matchesEndpoint(`${base}/api/settings`, "POST", base, "/api/settings", "POST"), true);
+  assert.equal(matchesEndpoint(`${base}/api/settings?x=1`, "POST", base, "/api/settings", "POST"), true);
+  assert.equal(matchesEndpoint(`${base}/api/settings/analytics`, "POST", base, "/api/settings", "POST"), false);
+  assert.equal(matchesEndpoint(`${base}/telemetry?ref=/api/settings`, "POST", base, "/api/settings", "POST"), false);
+  assert.equal(matchesEndpoint("http://other.example/api/settings", "POST", base, "/api/settings", "POST"), false);
+  assert.equal(matchesEndpoint(`${base}/api/settings`, "GET", base, "/api/settings", "POST"), false);
+  assert.equal(matchesEndpoint(`${base}/api/items/42/archive`, "POST", base, "/api/items/42/archive", "POST"), true);
+  assert.equal(matchesEndpoint(`${base}/api/items/42/archive/extra`, "POST", base, "/api/items/42/archive", "POST"), false);
+});
+
 test("matchesCurrentBreadcrumb requires single aria-current=page and exact label", () => {
   assert.equal(matchesCurrentBreadcrumb(["Item #42"], ["Alpha 042", "Item #42"]).ok, true);
   assert.equal(matchesCurrentBreadcrumb(["  Item   #42  "], ["Item #42"]).ok, true);
@@ -84,6 +102,58 @@ test("matchesCurrentBreadcrumb requires single aria-current=page and exact label
   // Rejects missing or duplicate aria-current="page"
   assert.equal(matchesCurrentBreadcrumb([], ["Item #42"]).ok, false);
   assert.equal(matchesCurrentBreadcrumb(["Catalog", "Item #42"], ["Item #42"]).ok, false);
+});
+
+test("collectVisibleToastTexts rejects opacity:0 ancestors and ignores hidden descendants", () => {
+  const visibleBox = { hidden: false, display: "block", visibility: "visible", opacity: "1" };
+  const hiddenOpacityAncestor = { hidden: false, display: "block", visibility: "visible", opacity: "0" };
+  const hiddenDisplayDesc = { hidden: false, display: "none", visibility: "visible", opacity: "1" };
+  const hiddenOpacityDesc = { hidden: false, display: "inline", visibility: "visible", opacity: "0" };
+
+  // Toast with opacity:0 ancestor must be excluded even though toast itself has opacity:1
+  const fadedAncestorToast = {
+    width: 240,
+    height: 48,
+    ancestors: [visibleBox, hiddenOpacityAncestor, visibleBox],
+    tree: {
+      type: "element",
+      ...visibleBox,
+      children: [{ type: "text", text: "Settings saved" }],
+    },
+  };
+  assert.deepEqual(collectVisibleToastTexts([fadedAncestorToast]), []);
+
+  // Visible toast whose only matching text is inside display:none or opacity:0 descendants must not leak hidden text
+  const hiddenChildToast = {
+    width: 240,
+    height: 48,
+    ancestors: [visibleBox, visibleBox],
+    tree: {
+      type: "element",
+      ...visibleBox,
+      children: [
+        { type: "element", ...hiddenDisplayDesc, children: [{ type: "text", text: "Settings saved" }] },
+        { type: "element", ...hiddenOpacityDesc, children: [{ type: "text", text: "Service archived" }] },
+      ],
+    },
+  };
+  assert.deepEqual(collectVisibleToastTexts([hiddenChildToast]), []);
+
+  // Truly visible toast with nested visible span + ignored hidden sibling passes with only visible text
+  const mixedVisibleToast = {
+    width: 240,
+    height: 48,
+    ancestors: [visibleBox, visibleBox],
+    tree: {
+      type: "element",
+      ...visibleBox,
+      children: [
+        { type: "element", ...visibleBox, children: [{ type: "text", text: "Service archived" }] },
+        { type: "element", ...hiddenDisplayDesc, children: [{ type: "text", text: "hidden detail" }] },
+      ],
+    },
+  };
+  assert.deepEqual(collectVisibleToastTexts([mixedVisibleToast]), ["Service archived"]);
 });
 
 test("hasNewVisibleToast rejects stale or hidden toasts and accepts newly visible ones", () => {
@@ -96,18 +166,42 @@ test("hasNewVisibleToast rejects stale or hidden toasts and accepts newly visibl
   assert.equal(hasNewVisibleToast(["Settings saved"], ["Settings saved", "Settings saved"], "settings saved"), true);
 });
 
-test("trimSettingsField matches Go Unicode whitespace/BOM/NEL contract in linear time", () => {
-  assert.equal(trimSettingsField("\uFEFFab"), "ab");
-  assert.equal(trimSettingsField("\u0085ab"), "ab");
-  assert.equal(trimSettingsField("\uFEFFééé\u0085"), "ééé");
-  assert.equal(Array.from(trimSettingsField("éé")).length, 2);
-  assert.equal(Array.from(trimSettingsField("ééé")).length, 3);
+test("production JS/TS validation modules enforce linear Unicode trim, strict IDs, and repeated query params", () => {
+  const settingsModules = [
+    ["apps/nextjs", bareNextValidation],
+    ["full-ui/apps/nextjs", fullNextValidation],
+    ["full-ui/apps/astro", fullAstroValidation],
+  ];
+  for (const [label, mod] of settingsModules) {
+    assert.equal(mod.trimSettingsField("\uFEFFab"), "ab", `${label}: BOM trim`);
+    assert.equal(mod.trimSettingsField("\u0085ab"), "ab", `${label}: NEL trim`);
+    assert.equal(mod.trimSettingsField("\uFEFFééé\u0085"), "ééé", `${label}: Unicode trim`);
+    assert.equal(Array.from(mod.trimSettingsField("éé")).length, 2, `${label}: 2-rune count`);
+    assert.equal(Array.from(mod.trimSettingsField("ééé")).length, 3, `${label}: 3-rune count`);
 
-  // Linear worst-case check: 100k interior spaces followed by non-space must finish instantly
-  const pathological = "a" + " ".repeat(100000) + "b";
-  const t0 = performance.now();
-  const out = trimSettingsField(pathological);
-  const elapsed = performance.now() - t0;
-  assert.equal(out.length, pathological.length);
-  assert.ok(elapsed < 50, `trimSettingsField took ${elapsed}ms, expected linear time`);
+    const pathological = "a" + " ".repeat(100000) + "b";
+    const t0 = performance.now();
+    const out = mod.trimSettingsField(pathological);
+    const elapsed = performance.now() - t0;
+    assert.equal(out.length, pathological.length, `${label}: pathological length`);
+    assert.ok(elapsed < 50, `${label}: trimSettingsField took ${elapsed}ms, expected linear time`);
+  }
+
+  const allModules = [
+    ...settingsModules,
+    ["db-ssr/apps/nextjs", dbNextValidation],
+    ["db-ssr/apps/astro", dbAstroValidation],
+  ];
+  for (const [label, mod] of allModules) {
+    assert.equal(mod.parsePositiveIntId("42"), 42, `${label}: valid id`);
+    assert.equal(mod.parsePositiveIntId("1"), 1, `${label}: min id`);
+    for (const bad of ["42abc", "0", "-1", "01", " 42", "42 ", "1e2", "99999999999999999999", "", undefined]) {
+      assert.equal(mod.parsePositiveIntId(bad), null, `${label}: reject ${JSON.stringify(bad)}`);
+    }
+
+    assert.equal(mod.firstQueryParam("alpha"), "alpha", `${label}: single param`);
+    assert.equal(mod.firstQueryParam(["alpha", "beta"]), "alpha", `${label}: repeated param picks first`);
+    assert.equal(mod.firstQueryParam([]), "", `${label}: empty array param`);
+    assert.equal(mod.firstQueryParam(undefined), "", `${label}: missing param`);
+  }
 });

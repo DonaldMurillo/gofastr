@@ -2,6 +2,7 @@ import Form from "next/form";
 import Link from "next/link";
 import { RowActions } from "@/components/RowActions";
 import { listItems } from "@/lib/store";
+import { firstQueryParam } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -22,12 +23,12 @@ function statusClass(status: string) {
 export default async function CatalogPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; category?: string; page?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  const q = (sp.q || "").trim();
-  const category = (sp.category || "").trim();
-  const page = Number.parseInt(sp.page || "1", 10) || 1;
+  const q = firstQueryParam(sp.q).trim();
+  const category = firstQueryParam(sp.category).trim();
+  const page = Number.parseInt(firstQueryParam(sp.page) || "1", 10) || 1;
 
   const data = listItems(q, category, page, 20);
   const pageNums = Array.from({ length: data.totalPages }, (_, i) => i + 1);

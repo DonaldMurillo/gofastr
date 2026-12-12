@@ -30,6 +30,19 @@ export function normalizeText(s) {
   return String(s || "").trim().replace(/\s+/g, " ");
 }
 
+export function matchesEndpoint(urlStr, method, base, expectedPathname, expectedMethod) {
+  if (String(method || "").toUpperCase() !== String(expectedMethod || "").toUpperCase()) {
+    return false;
+  }
+  try {
+    const u = new URL(urlStr);
+    const b = new URL(base);
+    return u.origin === b.origin && u.pathname === expectedPathname;
+  } catch {
+    return false;
+  }
+}
+
 export function matchesCurrentBreadcrumb(currentTexts, expectedLabels) {
   const list = Array.isArray(currentTexts) ? currentTexts : [];
   if (list.length !== 1) {
@@ -40,6 +53,34 @@ export function matchesCurrentBreadcrumb(currentTexts, expectedLabels) {
     .map(normalizeText)
     .filter(Boolean);
   return { ok: wants.some((w) => actual === w), text: actual };
+}
+
+export function isBoxVisible(box) {
+  if (!box || box.hidden) return false;
+  if (box.display === "none" || box.visibility === "hidden" || box.visibility === "collapse") {
+    return false;
+  }
+  const opacity = Number.parseFloat(String(box.opacity ?? "1"));
+  return Number.isFinite(opacity) && opacity > 0;
+}
+
+export function extractVisibleSnapshotText(node) {
+  if (!node) return "";
+  if (node.type === "text") return String(node.text || "");
+  if (node.type !== "element" || !isBoxVisible(node)) return "";
+  return (node.children || []).map(extractVisibleSnapshotText).join("");
+}
+
+export function collectVisibleToastTexts(snapshots) {
+  const out = [];
+  for (const snap of snapshots || []) {
+    if (!snap || !(snap.width > 0 && snap.height > 0)) continue;
+    const ancestors = Array.isArray(snap.ancestors) ? snap.ancestors : [];
+    if (ancestors.length === 0 || !ancestors.every(isBoxVisible)) continue;
+    const txt = normalizeText(extractVisibleSnapshotText(snap.tree));
+    if (txt) out.push(txt);
+  }
+  return out;
 }
 
 export function countMatchingVisibleToasts(visibleTexts, needle) {
@@ -58,17 +99,4 @@ export function hasNewVisibleToast(beforeVisibleTexts, afterVisibleTexts, needle
     countMatchingVisibleToasts(afterVisibleTexts, needle) >
     countMatchingVisibleToasts(beforeVisibleTexts, needle)
   );
-}
-
-function isSettingsSpace(ch) {
-  return ch === "\u0085" || ch === "\uFEFF" || /\s/.test(ch);
-}
-
-export function trimSettingsField(s) {
-  const str = String(s || "");
-  let start = 0;
-  let end = str.length;
-  while (start < end && isSettingsSpace(str[start])) start++;
-  while (end > start && isSettingsSpace(str[end - 1])) end--;
-  return str.slice(start, end);
 }

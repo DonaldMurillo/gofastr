@@ -109,9 +109,7 @@ func (t *LayoutTree) writePrimaryShell(w *render.Buf, tag string, attrs html.Att
 func (t *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m Match) render.Node) render.Node {
 	addr := t.key + "~" + name
 	if t.collect || t.fills != nil {
-		sub := *t
-		sub.ctx = routeAreaCtx(t.ctx, addr)
-		return sub.RouteArea(name, func(ctx context.Context, m Match) render.HTML {
+		return t.renderRouteAreaHTML(name, addr, routeAreaCtx(t.ctx, addr), func(ctx context.Context, m Match) render.HTML {
 			if fn == nil {
 				return ""
 			}

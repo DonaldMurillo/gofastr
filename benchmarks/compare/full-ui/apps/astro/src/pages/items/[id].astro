@@ -6,9 +6,10 @@ import {
   ItemInteractivePanels,
 } from "../../components/ItemDetailWidgets";
 import { getItem } from "../../lib/store";
+import { parsePositiveIntId } from "../../lib/validation";
 
-const id = Number.parseInt(Astro.params.id || "", 10);
-const it = Number.isFinite(id) ? getItem(id) : undefined;
+const id = parsePositiveIntId(Astro.params.id);
+const it = id !== null ? getItem(id) : undefined;
 if (!it) {
   return new Response("Not Found", { status: 404 });
 }

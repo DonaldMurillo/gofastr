@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
-import { waitForNetworkQuiet, matchesCurrentBreadcrumb } from "./harness-checks.mjs";
+import { waitForNetworkQuiet, matchesEndpoint, matchesCurrentBreadcrumb } from "./harness-checks.mjs";
 
 function parseArgs(argv) {
   const args = {
@@ -432,7 +432,7 @@ async function runSingleIteration(browser, base) {
   await page.fill('[data-bench-input="workspace_name"]', "");
   const tInvalid = performance.now();
   const invalidRespPromise = page.waitForResponse(
-    (resp) => resp.url().includes("/settings") && resp.request().method() === "POST",
+    (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, "/api/settings", "POST"),
     { timeout: 10000 }
   );
   await page.click('[data-bench-form] button[type="submit"]');
@@ -452,7 +452,7 @@ async function runSingleIteration(browser, base) {
   await page.fill('[data-bench-input="workspace_name"]', "PulseBench Verified");
   const tValid = performance.now();
   const validRespPromise = page.waitForResponse(
-    (resp) => resp.url().includes("/settings") && resp.request().method() === "POST",
+    (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, "/api/settings", "POST"),
     { timeout: 10000 }
   );
   await page.click('[data-bench-form] button[type="submit"]');
