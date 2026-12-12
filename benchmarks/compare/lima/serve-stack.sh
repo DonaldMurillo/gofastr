@@ -5,6 +5,20 @@ set -euo pipefail
 
 STACK="${1:?stack required: gofastr|htmx|nextjs}"
 ACTION="${2:?action required: build|start|stop}"
+case "${STACK}" in
+  gofastr|htmx|nextjs) ;;
+  *)
+    echo "unknown stack: ${STACK}" >&2
+    exit 2
+    ;;
+esac
+case "${ACTION}" in
+  build|start|stop) ;;
+  *)
+    echo "unknown action: ${ACTION}" >&2
+    exit 2
+    ;;
+esac
 WORKDIR="/var/tmp/pulsebench"
 PIDFILE="${WORKDIR}/server.pid"
 METAFILE="${WORKDIR}/${STACK}.build.json"

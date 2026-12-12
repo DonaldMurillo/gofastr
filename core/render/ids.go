@@ -451,12 +451,14 @@ func advanceWrittenIDMarkup(s string, ltPos int, out *[]string) (int, bool, bool
 	switch {
 	case next == '!':
 		return skipBangMarkup(s, ltPos+2), false, false
-	case next == '?' || next == '/':
+	case next == '?':
 		gt := strings.IndexByte(s[ltPos+2:], '>')
 		if gt < 0 {
 			return len(s), true, false
 		}
 		return ltPos + 2 + gt + 1, false, false
+	case next == '/':
+		return skipClosingTag(s, ltPos+2)
 	case isASCIIAlpha(next):
 		return scanWrittenIDTag(s, ltPos+1, out)
 	default:
@@ -480,6 +482,19 @@ func scanWrittenIDTag(s string, nameStart int, out *[]string) (int, bool, bool) 
 		return next, false, false
 	}
 	return end, false, false
+}
+
+func skipClosingTag(s string, start int) (int, bool, bool) {
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '>':
+			return i + 1, false, false
+		case '"', '\'', '=', '<':
+			// Non-simple closing tag with attributes/quotes: defer to x/net/html.
+			return 0, false, true
+		}
+	}
+	return len(s), true, false
 }
 
 func skipBangMarkup(s string, after int) int {
@@ -671,23 +686,36 @@ func skipRawTextEnd(s string, from int, tagName string) (int, bool) {
 	}
 	isScript := strings.EqualFold(tagName, "script")
 	n := len(tagName)
+	scanFrom := from
 	for i := from; i+2+n <= len(s); {
 		off := strings.Index(s[i:], "</")
 		if off < 0 {
 			return len(s), true
 		}
-		if isScript && strings.Contains(s[from:i+off], "<!--") {
+		if isScript && scriptChunkHasCommentOpen(s, from, scanFrom, i+off) {
 			// HTML5 script data escaped / double-escaped state ("<!--" inside <script>)
 			// can nest <script>...</script> before closing; defer to x/net/html.
 			return 0, false
 		}
 		pos := i + off + 2
+		scanFrom = pos
 		if end, matched := matchRawTextClose(s, pos, tagName); matched {
 			return end, true
 		}
 		i = pos
 	}
 	return len(s), true
+}
+
+func scriptChunkHasCommentOpen(s string, from, scanFrom, end int) bool {
+	lo := scanFrom - 3
+	if lo < from {
+		lo = from
+	}
+	if end <= lo {
+		return false
+	}
+	return strings.Contains(s[lo:end], "<!--")
 }
 
 func matchRawTextClose(s string, pos int, tagName string) (int, bool) {

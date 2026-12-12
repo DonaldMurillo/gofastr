@@ -31,6 +31,10 @@ func TestNodeBuildersMatchHTMLBuilders(t *testing.T) {
 		Heading(HeadingConfig{Level: 2, Class: "ttl"}, "Hello World"); got != want {
 		t.Errorf("HeadingNode mismatch:\ngot:  %s\nwant: %s", got, want)
 	}
+	if got, want := render.Render(HeadingNode(HeadingConfig{Level: 2}, "A &amp; B")),
+		Heading(HeadingConfig{Level: 2}, render.Text("A &amp; B")); got != want {
+		t.Errorf("HeadingNode literal entity mismatch:\ngot:  %s\nwant: %s", got, want)
+	}
 	if got, want := render.Render(LinkNode(LinkConfig{Href: "/docs", Text: "Docs"})),
 		Link(LinkConfig{Href: "/docs", Text: "Docs"}); got != want {
 		t.Errorf("LinkNode fast path mismatch:\ngot:  %s\nwant: %s", got, want)

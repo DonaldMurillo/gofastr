@@ -58,6 +58,11 @@ func TestStringsForRequestDoesNotAliasReceiver(t *testing.T) {
 	if got := b.Number(1234); got != "1.234" {
 		t.Errorf("b.Number(1234) = %q, want 1.234", got)
 	}
+	// Mutating a public request dictionary must still restore cleared defaults on Resolve().
+	a.ActionFailed = ""
+	if got := a.Resolve().ActionFailed; got == "" {
+		t.Errorf("cleared ActionFailed on ForRequest copy was not defaulted by Resolve()")
+	}
 }
 
 // TestEveryWordHasADefault: an empty field is a word nobody translated

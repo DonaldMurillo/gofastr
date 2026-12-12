@@ -30,7 +30,8 @@ func assertPrecompressedGzipBody(t *testing.T, rec *httptest.ResponseRecorder, s
 	if !bytes.Contains(rec.Body.Bytes(), styleFlate) {
 		t.Fatalf("expected precompressed deflate bytes in wire output")
 	}
-	zr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	br := bytes.NewReader(rec.Body.Bytes())
+	zr, err := gzip.NewReader(br)
 	if err != nil {
 		t.Fatalf("gzip.NewReader: %v", err)
 	}
@@ -44,8 +45,8 @@ func assertPrecompressedGzipBody(t *testing.T, rec *httptest.ResponseRecorder, s
 	if string(dec) != want {
 		t.Fatalf("decoded len=%d, want len=%d", len(dec), len(want))
 	}
-	if _, err := zr.Read(make([]byte, 1)); err != io.EOF {
-		t.Fatalf("expected EOF after single gzip member, got %v", err)
+	if br.Len() != 0 {
+		t.Fatalf("expected zero unread bytes after single gzip member, got %d trailing bytes", br.Len())
 	}
 }
 
@@ -153,18 +154,19 @@ func TestCompressWriteString(t *testing.T) {
 	}
 }
 
-type failFirstWriteRW struct {
+type failNthWriteRW struct {
 	header http.Header
+	failAt int
 	writes int
 	buf    bytes.Buffer
 	err    error
 }
 
-func (f *failFirstWriteRW) Header() http.Header { return f.header }
-func (f *failFirstWriteRW) WriteHeader(int)     {}
-func (f *failFirstWriteRW) Write(p []byte) (int, error) {
+func (f *failNthWriteRW) Header() http.Header { return f.header }
+func (f *failNthWriteRW) WriteHeader(int)     {}
+func (f *failNthWriteRW) Write(p []byte) (int, error) {
 	f.writes++
-	if f.writes == 1 {
+	if f.writes == f.failAt {
 		return 0, f.err
 	}
 	return f.buf.Write(p)
@@ -172,7 +174,7 @@ func (f *failFirstWriteRW) Write(p []byte) (int, error) {
 
 func TestCompressGzipHeaderWriteErrorPropagates(t *testing.T) {
 	errBoom := errors.New("broken pipe on header")
-	fw := &failFirstWriteRW{header: http.Header{}, err: errBoom}
+	fw := &failNthWriteRW{header: http.Header{}, failAt: 1, err: errBoom}
 	large := strings.Repeat("<p>streaming payload</p>", 120)
 
 	var firstErr, secondErr error
@@ -194,5 +196,34 @@ func TestCompressGzipHeaderWriteErrorPropagates(t *testing.T) {
 	}
 	if fw.buf.Len() != 0 {
 		t.Fatalf("expected no body or trailer written after gzip header failure, got %d bytes", fw.buf.Len())
+	}
+}
+
+func TestCompressBlockWriteErrorIsSticky(t *testing.T) {
+	errBlock := errors.New("block write failed")
+	styleRaw := "<style>" + strings.Repeat(".a{color:red}", 200) + "</style>\n"
+	styleFlate, styleCRC := deflateSyncOnce(styleRaw)
+
+	fw := &failNthWriteRW{header: http.Header{}, failAt: 2, err: errBlock}
+	var preErr, suffixErr error
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		pw := w.(precompressedFlateWriter)
+		_, preErr = pw.WritePrecompressedDeflate(styleFlate, styleCRC, styleRaw)
+		_, suffixErr = io.WriteString(w, "<p>trailing suffix</p>")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	Compress()(handler).ServeHTTP(fw, req)
+
+	if !errors.Is(preErr, errBlock) {
+		t.Fatalf("precompressed write err = %v, want %v", preErr, errBlock)
+	}
+	if !errors.Is(suffixErr, errBlock) {
+		t.Fatalf("suffix write after block failure err = %v, want %v", suffixErr, errBlock)
+	}
+	if fw.buf.Len() != len(gzipHeaderBytes) {
+		t.Fatalf("expected only the 10-byte header written before sticky error, got %d bytes", fw.buf.Len())
 	}
 }

@@ -147,7 +147,11 @@ type Error struct {
 
 // NewError returns an *Error for p with params.
 func NewError(p Phrase, params ...map[string]any) *Error {
-	return &Error{Reason: p, Params: mergeParams(params)}
+	m := mergeParams(params)
+	if m == nil {
+		m = map[string]any{}
+	}
+	return &Error{Reason: p, Params: m}
 }
 
 // Wrap returns an *Error for p whose {{detail}} is err, which it wraps.

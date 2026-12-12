@@ -53,12 +53,13 @@ type heroNode struct {
 
 func (n heroNode) RenderTo(w *render.Buf) {
 	label := orDefaultStr(n.cfg.AriaLabel, n.cfg.Title)
+	hasMedia := isNonEmptyNode(n.cfg.Media)
 	w.WriteString(`<section`)
 	if label != "" {
 		w.WriteAttr("aria-label", label)
 	}
 	w.WriteString(` class="fui-hero`)
-	if n.cfg.Media != nil {
+	if hasMedia {
 		w.WriteString(" fui-hero--split")
 	}
 	if n.cfg.Class != "" {
@@ -70,7 +71,7 @@ func (n heroNode) RenderTo(w *render.Buf) {
 		w.WriteAttrs(extra)
 	}
 	w.PutByte('>')
-	if n.cfg.Media != nil {
+	if hasMedia {
 		w.WriteString(`<div class="fui-hero__grid">`)
 		n.writeCopy(w)
 		w.WriteString(`<div class="fui-hero__media">`)
@@ -83,7 +84,7 @@ func (n heroNode) RenderTo(w *render.Buf) {
 }
 
 func (n heroNode) writeCopy(w *render.Buf) {
-	partsOwn := len(n.cfg.Actions) > 0 || n.cfg.Lede != nil || n.cfg.Footer != nil
+	partsOwn := hasAnyNonEmptyNode(n.cfg.Actions) || isNonEmptyNode(n.cfg.Lede) || isNonEmptyNode(n.cfg.Footer)
 	w.WriteString(`<div class="fui-hero__copy"`)
 	if !partsOwn {
 		w.WriteString(` data-cui-internal=""`)
@@ -106,7 +107,7 @@ func (n heroNode) writeCopy(w *render.Buf) {
 }
 
 func (n heroNode) writeLedeAndTail(w *render.Buf, partsOwn bool) {
-	if n.cfg.Lede != nil {
+	if isNonEmptyNode(n.cfg.Lede) {
 		w.WriteString(`<p class="fui-hero__lede">`)
 		n.cfg.Lede.RenderTo(w)
 		w.WriteString(`</p>`)
@@ -119,12 +120,12 @@ func (n heroNode) writeLedeAndTail(w *render.Buf, partsOwn bool) {
 		w.WriteEscaped(n.cfg.Subtitle)
 		w.WriteString(`</p>`)
 	}
-	if len(n.cfg.Actions) > 0 {
+	if hasAnyNonEmptyNode(n.cfg.Actions) {
 		w.WriteString(`<div class="fui-hero__actions">`)
 		renderNodes(w, n.cfg.Actions)
 		w.WriteString(`</div>`)
 	}
-	if n.cfg.Footer != nil {
+	if isNonEmptyNode(n.cfg.Footer) {
 		w.WriteString(`<div class="fui-hero__footer">`)
 		n.cfg.Footer.RenderTo(w)
 		w.WriteString(`</div>`)

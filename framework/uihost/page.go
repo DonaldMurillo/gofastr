@@ -234,7 +234,7 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 		confirmTpl: confirmTpl,
 	}
 	parts := ds.buildChromeParts(ctx, page, path, sessionID, boundedPresenceParam(r), true, comp, inline, status)
-	headData := headDataBlock(ctx, parts.page)
+	headData := headDataBlock(ctx, parts.page, parts.headOpenInsert, parts.headMeta.String(), parts.headAfterComp.String(), confirmTpl, widgets)
 
 	ds.writeAgentLinkHeaders(ctx, w, r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

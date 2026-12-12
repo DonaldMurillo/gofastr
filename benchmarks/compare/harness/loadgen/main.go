@@ -419,21 +419,35 @@ func waitReady(url string, timeout time.Duration) int64 {
 }
 
 func resetServer(client *http.Client, base string) {
-	req, _ := http.NewRequest("POST", base+"/__bench/reset", nil)
+	req, err := http.NewRequest("POST", base+"/__bench/reset", nil)
+	if err != nil {
+		fatalf("build reset request: %v", err)
+	}
 	resp, err := client.Do(req)
-	if err == nil {
-		resp.Body.Close()
+	if err != nil {
+		fatalf("POST %s/__bench/reset failed: %v", base, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		fatalf("POST %s/__bench/reset returned HTTP %d", base, resp.StatusCode)
 	}
 }
 
 func fetchStats(client *http.Client, base string) BenchStats {
 	resp, err := client.Get(base + "/__bench/stats")
 	if err != nil {
-		return BenchStats{}
+		fatalf("GET %s/__bench/stats failed: %v", base, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		fatalf("GET %s/__bench/stats returned HTTP %d", base, resp.StatusCode)
+	}
 	var s BenchStats
-	_ = json.NewDecoder(resp.Body).Decode(&s)
+	if err := json.NewDecoder(resp.Body).Decode(&s); err != nil {
+		fatalf("decode %s/__bench/stats: %v", base, err)
+	}
 	return s
 }
 

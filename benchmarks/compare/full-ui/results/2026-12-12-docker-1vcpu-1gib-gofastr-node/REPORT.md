@@ -8,7 +8,7 @@
 
 ## 1. Build, Code Footprint & Server Resources (1 vCPU / 1 GiB)
 
-| Stack | Direct npm deps | App LOC | Clean build | Artifact size | Cold start | Idle RSS | Peak RSS (VmHWM) | End Heap |
+| Stack | Direct npm deps | App LOC | Clean build | Artifact size | Ready probe | Idle RSS | Peak RSS (VmHWM) | End Heap |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **gofastr** | 0 | 930 | 58.2 s | 33.54 MiB | 8 ms | 32.38 MiB | 60.95 MiB | 8.83 MiB |
 
@@ -28,7 +28,7 @@
 
 | Stack | Theme toggle | Cmd Palette | `/` → `/catalog` | Confirm Modal + Toast | `/catalog` → `/items/{id}` | Tabs (ArrowRight) + Disclosure + Copy | Settings Invalid Focus | Shell kept? | Journey Total (Loopback) | Journey Total (4G Load) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **gofastr** | 0r (47ms) | 11.7 KiB (252ms) | 41.1 KiB (17r, 261ms) | escFocus=✓, toast=✓ | 19.6 KiB (10r, 198ms) | 0r (179ms) | ✓ | yes | 168.4 KiB (67r) | 168.4 KiB (nav 1314ms) |
+| **gofastr** | 0r (47ms) | 11.7 KiB (252ms) | 41.1 KiB (17r, 261ms) | escFocus=✓, toast=✓ | 19.6 KiB (10r, 198ms) | 0r (179ms) | ✓ | yes | 168.4 KiB (67r) | 168.4 KiB (nav 3312ms) |
 
 ## 5. Sustained Constrained Server Load (1 vCPU / 1 GiB)
 

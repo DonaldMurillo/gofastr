@@ -75,6 +75,42 @@ func TestDroppableClassesReadsEverySelector(t *testing.T) {
 	}
 }
 
+func TestCSSPrunePlanMatchesPruneCSSWithoutReparsing(t *testing.T) {
+	css := `@layer base{}@layer ui{.fui-a{color:red}.fui-a.fui-b,.fui-c{color:blue}.plain,.fui-d{color:green}@media (min-width:40rem){.fui-b{display:flex}.fui-e{display:none}}}`
+	plan := compileCSSPrunePlan(css)
+	if plan == nil {
+		t.Fatalf("compileCSSPrunePlan returned nil")
+	}
+	idx, _ := buildDroppableIndex(plan.droppable, nil)
+	for _, active := range [][]string{
+		nil,
+		{"fui-a"},
+		{"fui-a", "fui-b"},
+		{"fui-c"},
+		{"fui-b", "fui-e"},
+	} {
+		present := make([]byte, len(plan.droppable))
+		for i := range present {
+			present[i] = '0'
+		}
+		activeSet := map[string]bool{}
+		for _, c := range active {
+			activeSet[c] = true
+			if pos, ok := idx[c]; ok {
+				present[pos] = '1'
+			}
+		}
+		got := plan.prune(present)
+		want, ok := pruneCSS(css, func(tok string) bool { return activeSet[tok] })
+		if !ok {
+			t.Fatalf("pruneCSS failed")
+		}
+		if got != want {
+			t.Errorf("active=%v mismatch:\ngot:  %s\nwant: %s", active, got, want)
+		}
+	}
+}
+
 func TestClassTokens(t *testing.T) {
 	got := classTokens(`<p class="fui-a fui-a--x"><template><i class="fui-t"></i></template><b data-k="{fui-j}">`, nil)
 	for _, want := range []string{"fui-a", "fui-a--x", "fui-t", "fui-j"} {

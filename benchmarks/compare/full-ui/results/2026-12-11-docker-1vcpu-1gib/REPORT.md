@@ -8,7 +8,7 @@
 
 ## 1. Build, Code Footprint & Server Resources (1 vCPU / 1 GiB)
 
-| Stack | Direct npm deps | App LOC | Clean build | Artifact size | Cold start | Idle RSS | Peak RSS (VmHWM) | End Heap |
+| Stack | Direct npm deps | App LOC | Clean build | Artifact size | Ready probe | Idle RSS | Peak RSS (VmHWM) | End Heap |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **gofastr** | 0 | 917 | 42.2 s | 33.04 MiB | 8 ms | 31.75 MiB | 68.52 MiB | 4.97 MiB |
 | **htmx** | 5 | 1161 | 19.6 s | 9.05 MiB | 3 ms | 9.38 MiB | 40.29 MiB | 9.39 MiB |
@@ -37,10 +37,10 @@
 
 | Stack | Theme toggle | Cmd Palette | `/` → `/catalog` | Confirm Modal + Toast | `/catalog` → `/items/{id}` | Tabs (ArrowRight) + Disclosure + Copy | Settings Invalid Focus | Shell kept? | Journey Total (Loopback) | Journey Total (4G Load) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **gofastr** | 0r (47ms) | 11.3 KiB (236ms) | 40.8 KiB (17r, 263ms) | escFocus=✓, toast=✓ | 19.3 KiB (10r, 216ms) | 0r (181ms) | ✓ | yes | 164.7 KiB (67r) | 164.7 KiB (nav 1318ms) |
-| **htmx** | 0r (47ms) | — (213ms) | 2.6 KiB (1r, 217ms) | escFocus=✓, toast=✓ | 1.6 KiB (1r, 186ms) | 0r (183ms) | ✓ | yes | 63.7 KiB (17r) | 63.7 KiB (nav 355ms) |
-| **nextjs** | 0r (40ms) | — (193ms) | 19.6 KiB (15r, 263ms) | escFocus=✓, toast=✓ | 10.6 KiB (5r, 231ms) | 0r (168ms) | ✓ | yes | 230.7 KiB (79r) | 230.7 KiB (nav 1022ms) |
-| **astro** | 0r (41ms) | — (196ms) | 8.2 KiB (2r, 215ms) | escFocus=✓, toast=✓ | 9.8 KiB (2r, 386ms) | 0r (278ms) | ✓ | yes | 146.2 KiB (25r) | 146.2 KiB (nav 554ms) |
+| **gofastr** | 0r (47ms) | 11.3 KiB (236ms) | 40.8 KiB (17r, 263ms) | escFocus=✓, toast=✓ | 19.3 KiB (10r, 216ms) | 0r (181ms) | ✓ | yes | 164.7 KiB (67r) | 164.7 KiB (nav 3305ms) |
+| **htmx** | 0r (47ms) | — (213ms) | 2.6 KiB (1r, 217ms) | escFocus=✓, toast=✓ | 1.6 KiB (1r, 186ms) | 0r (183ms) | ✓ | yes | 63.7 KiB (17r) | 63.7 KiB (nav 1069ms) |
+| **nextjs** | 0r (40ms) | — (193ms) | 19.6 KiB (15r, 263ms) | escFocus=✓, toast=✓ | 10.6 KiB (5r, 231ms) | 0r (168ms) | ✓ | yes | 230.7 KiB (79r) | 230.7 KiB (nav 3008ms) |
+| **astro** | 0r (41ms) | — (196ms) | 8.2 KiB (2r, 215ms) | escFocus=✓, toast=✓ | 9.8 KiB (2r, 386ms) | 0r (278ms) | ✓ | yes | 146.2 KiB (25r) | 146.2 KiB (nav 1774ms) |
 
 ## 5. Sustained Constrained Server Load (1 vCPU / 1 GiB)
 

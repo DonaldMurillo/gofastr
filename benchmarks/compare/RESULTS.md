@@ -30,7 +30,7 @@ Single-route microbenchmarks mislead because they either omit real UI complexity
 
 ## 2. Index of All Committed Test Runs & Raw Artifacts
 
-Every number in this document comes verbatim from the committed reports and raw JSON captures below:
+All benchmark tables in Sections 3, 4, 5, and 7 come verbatim from the committed reports and raw JSON captures below (any unrecorded post-capture follow-up or prototype observations are explicitly labeled as such):
 
 | Suite | Run & Scope | Date (UTC) | Commit | Report | Raw JSON Directory | Runner |
 |---|---|---|---|---|---|---|
@@ -39,7 +39,7 @@ Every number in this document comes verbatim from the committed reports and raw 
 | **Suite 2: Full-UI** | Post-optimization `gofastr` (`render.Node` single-buffer streaming) | 2026-12-12 | `c23c175a0` + `12ed00070`\* | [`REPORT.md`](full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md) | [`full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/`](full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/) | [`full-ui/run.ps1`](full-ui/run.ps1) |
 | **Suite 3: DB + Markdown SSR** | 4-stack FieldNotes (`gofastr`, `htmx`, `nextjs`, `astro`) — SQLite WAL + live GFM Markdown | 2026-12-12 | `58b58b3a2` | [`REPORT.md`](db-ssr/results/2026-12-12-docker-1vcpu-1gib/REPORT.md) | [`db-ssr/results/2026-12-12-docker-1vcpu-1gib/`](db-ssr/results/2026-12-12-docker-1vcpu-1gib/) | [`db-ssr/run.ps1`](db-ssr/run.ps1) |
 
-*\*Transparency note on the post-optimization Full-UI capture:* `2026-12-12-docker-1vcpu-1gib-gofastr-node` was recorded on an idle host right before committing `12ed00070` (`env.json` records `HEAD` = `c23c175a0` with the `12ed00070` working tree). Commit `58b58b3a2` then unified `Hero`, `StatStrip`, `Markdown`, `CardNode`, `StatCardNode`, and `CollapsibleNode` onto `render.Node`, reducing deterministic per-request allocations even further on the exact same app (`ssr_overview`: `103.3 KiB / 678` mallocs → `86.2 KiB / 581` mallocs; `ssr_item_detail`: `177.0 KiB / 930` mallocs → `141.7 KiB / 854` mallocs).
+*\*Transparency note on the post-optimization Full-UI capture:* `2026-12-12-docker-1vcpu-1gib-gofastr-node` was recorded on an idle host right before committing `12ed00070` (`env.json` records `HEAD` = `c23c175a0` with the `12ed00070` working tree). Commit `58b58b3a2` subsequently unified `Hero`, `StatStrip`, `Markdown`, `CardNode`, `StatCardNode`, and `CollapsibleNode` onto `render.Node` (no separate Full-UI capture JSON is committed for `58b58b3a2`; its committed benchmark capture is Suite 3 below).
 
 ---
 
@@ -56,7 +56,7 @@ This is the clearest apples-to-apples view because all four stacks ship the same
 | **Next.js 15 + Radix + TW4** | 15 | 1,303 | 58.98 MiB | 130 ms | 91.66 MiB | 141.13 MiB |
 | **Astro 5 + React Islands** | 17 | 1,241 | 207.39 MiB | 23 ms | 84.75 MiB | 132.21 MiB |
 
-*\*`Ready Probe` (`ready_ms`) measures readiness polling from the load-generator container after the app container has already been launched; it is a post-launch health-check delay rather than full container cold-start time.*
+*\*`Ready Probe` (`ready_ms`) measures readiness polling from the load-generator container after the app container has already been launched; it is a post-launch health-check delay rather than full container cold-start time. `App LOC` values above are reproduced from the committed `2026-12-11` and `2026-12-12` reports, which were generated before `report-full.mjs` included `.mjs` entrypoints/configs (e.g., Astro's `server.mjs`).*
 
 ### 3.2 UI-Side Browser Metrics on First Load `/` (Chromium CDP, Throttled 4G: 1.6 Mbps / 150 ms RTT)
 
@@ -79,7 +79,7 @@ This is the clearest apples-to-apples view because all four stacks ship the same
 | `interactive_favorite` (`POST`) | 14,811.1 req/s | **12,038.7 req/s** (`0.57 ms` p50) | 17,986.5 req/s | 3,165.3 req/s | 747.0 req/s | **3.8×** Astro / **16.1×** Next.js |
 | `interactive_settings` (`POST`) | 17,910.0 req/s | **10,153.3 req/s** (`0.61 ms` p50) | 19,466.4 req/s | 2,552.9 req/s | 675.8 req/s | **4.0×** Astro / **15.0×** Next.js |
 
-> **Allocation highlight:** On the heavy 20-row `ssr_catalog_filter` route, GoFastr (`render.Node`) dropped from `3.42 MiB / 17,300 mallocs` per request down to **`321.1 KiB / 1,723 mallocs`** — **fewer heap allocations per request than hand-written Go `html/template` + HTMX (`2,483 mallocs`)**, while reaching **51.5%** of bare `html/template` RPS with full design-system markup, CSP nonces, timeout/session middleware, and first-paint CSS pruning still enabled.
+> **Allocation highlight:** On the heavy 20-row `ssr_catalog_filter` route, GoFastr (`render.Node`) dropped from `3.42 MiB / 17,300 mallocs` per request down to **`321.1 KiB / 1,723 mallocs`** — **fewer heap allocations per request than hand-written Go `html/template` + HTMX (`2,483 mallocs`)**, while reaching **51.5%** of bare `html/template` RPS with full design-system markup, security headers + SHA-256 CSP hashes, timeout/session middleware, and first-paint CSS pruning still enabled.
 
 ---
 
@@ -99,7 +99,7 @@ When real database queries, live GFM Markdown compilation, and transactional wri
 
 1. **Live Markdown-to-HTML SSR:** GoFastr renders the 1.84 KiB (`1,881`-byte) `/articles/42` GFM document (with syntax-highlighted code blocks, copy buttons, and scrollable table wrappers via `ui.MarkdownNode`) at **`913.8 req/s` (`7.30 ms` p50)** — **1.6× faster than Astro 5** (`575.6 req/s`, `24.25 ms` p50) and **9.1× faster than Next.js 15** (`99.9 req/s`, `147.52 ms` p50).
 2. **Transactional DB Writes:** GoFastr finishes **#1 overall at `4,197.8 req/s`** (`1.27 ms` p50, `48.78 ms` p99) — slightly edging out HTMX+Go (`4,060.7 req/s`, `88.91 ms` p99), **4.1× faster than Astro**, and **7.0× faster than Next.js**.
-3. **Why Astro beats pure-Go SQLite on `LIKE` scans (`ssr_catalog_db`):** Node 22's built-in `node:sqlite` binds directly to native C `libsqlite3`, whereas GoFastr and HTMX+Go use pure-Go (`CGO_ENABLED=0`) `modernc.org/sqlite` (ccgo-transpiled SQLite). On query-dominated `LIKE` table scans, native C SQLite gives Astro an edge (`896.9` vs. GoFastr's `501.0 req/s`). Even so, GoFastr performs **fewer heap mallocs per request than bare HTMX+Go** on both `ssr_home` (`1,055` vs. `1,161`) and `ssr_catalog_db` (`1,397` vs. `1,425`), and beats Next.js by **6.3–6.5×** on both read routes.
+3. **Where Astro leads on `ssr_catalog_db` (`LIKE` scans):** Node 22's built-in `node:sqlite` binds directly to native C `libsqlite3`, whereas GoFastr and HTMX+Go use pure-Go (`CGO_ENABLED=0`) `modernc.org/sqlite` (ccgo-transpiled SQLite). Notably, HTMX+Go *also* uses pure-Go `modernc.org/sqlite` and still reaches `1,163.3 req/s` vs. Astro's `896.9 req/s` and GoFastr's `501.0 req/s`, so GoFastr's gap relative to Astro on `ssr_catalog_db` reflects the combination of pure-Go SQLite query overhead and GoFastr's full SSR framework/design-system cost rather than the SQLite driver alone. Even so, GoFastr performs **fewer heap mallocs per request than bare HTMX+Go** on both `ssr_home` (`1,055` vs. `1,161`) and `ssr_catalog_db` (`1,397` vs. `1,425`), and beats Next.js by **6.3–6.5×** on both read routes.
 
 ---
 
@@ -114,20 +114,20 @@ From [`results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](results/2026-12-11-docke
 
 ## 6. How We Accelerated GoFastr SSR (3.7×–6.2× Gain, Commit by Commit)
 
-Profiling the Full-UI baseline exposed where GoFastr was spending CPU and heap allocations per request (`17,300` mallocs on `/catalog`). Over five focused commits — without dropping a single default security check, CSP nonce, timeout guard, or design-system feature — we cut per-request allocations by **10×–14×**:
+Profiling the Full-UI baseline exposed where GoFastr was spending CPU and heap allocations per request (`17,300` mallocs on `/catalog`). Over five focused commits — without dropping a single default security check, CSP policy header/hash, timeout guard, or design-system feature — we cut per-request allocations by **10×–14×**:
 
 | Milestone Commit | Key Changes | Full-UI `/` (`ssr_overview`) | Full-UI `/catalog` (`ssr_catalog_filter`) | Full-UI `/items/42` (`ssr_item_detail`) |
 |---|---|---:|---:|---:|
 | **`55125a5f5`** (Baseline) | String-concatenating `render.HTML` builders, per-request `x/net/html` tokenization, per-request CSS pruning & regex/map churn | `427.6 req/s`<br>`1.18 MiB` / `4,105` mallocs | `122.7 req/s`<br>`3.42 MiB` / `17,300` mallocs | `302.5 req/s`<br>`1.46 MiB` / `5,270` mallocs |
 | **`3ee9945ee`** (Phases 1–3) | Cached theme/registry/CSP lookups, single-pass streaming, fast attribute rendering | — | — | — |
 | **`b2fea84f8`** (Phases 4–5) | Pooled timeout workers, pre-deflated stitched CSS blocks, lower headless/table allocs | — | — | — |
-| **`c23c175a0`** (Hot-path pass) | Zero-alloc `writtenIDs` HTML scanner (fuzz-verified 243,677 execs vs. `x/net/html`), SIMD `strings.Replacer` token settle, bitmask first-paint CSS pruning, zero-alloc gzip `WriteString` | — | — | — |
+| **`c23c175a0`** (Hot-path pass) | Zero-alloc `writtenIDs` HTML scanner (fuzz-verified against `x/net/html`), fast token settle, first-paint CSS pruning cache, zero-alloc gzip `WriteString` | — | — | — |
 | **`12ed00070`** (`render.Node`) | Single-buffer streaming `render.Node` tree (`Buf`, `El`, `Group`, `DataTableNode`), `NewNodeLayout`, `StreamComponent` + `render.Func` escape hatch | **`1,591.3 req/s`** (**3.7×**)<br>`103.3 KiB` / `678` mallocs | **`756.4 req/s`** (**6.2×**)<br>`321.1 KiB` / `1,723` mallocs | **`869.1 req/s`** (**2.9×**)<br>`177.0 KiB` / `930` mallocs |
-| **`58b58b3a2`** (Unified UI nodes) | Unified `Hero`, `StatStrip`, `Markdown` onto `render.Node`; added `CardNode`, `StatCardNode`, `CollapsibleNode` | Further alloc cut:<br>**`86.2 KiB` / `581` mallocs** | **`322.2 KiB` / `1,723` mallocs** | Further alloc cut:<br>**`141.7 KiB` / `854` mallocs** |
+| **`58b58b3a2`** (Unified UI nodes) | Unified `Hero`, `StatStrip`, `Markdown` onto `render.Node`; added `CardNode`, `StatCardNode`, `CollapsibleNode` | — *(captured in Suite 3)* | — *(captured in Suite 3)* | — *(captured in Suite 3)* |
 
 **Two-tier SSR API design:**
-- **Default (`render.Node`):** Clean, declarative, composable Go structs (`ui.HeroNode`, `ui.StatStripNode`, `ui.CardNode`, `ui.DataTableNode`, `ui.MarkdownNode`) that stream directly into one pooled `render.Buf` with zero intermediate `string` concatenation.
-- **Extreme-speed escape hatch (`render.Func` / `component.StreamComponent` / `DataTableNode.RenderRow`):** For hot inner loops (such as high-cardinality tables), writing cells directly into `*render.Buf` eliminates per-cell struct slices altogether (pushing Full-UI `/catalog` up to `~960 req/s` in prototype testing — ~65% of bare `html/template`).
+- **Default (`render.Node`):** Clean, declarative, composable Go structs (`ui.HeroNode`, `ui.StatStripNode`, `ui.CardNode`, `ui.DataTableNode`, `ui.MarkdownNode`) that stream directly into pooled `*render.Buf` buffers without intermediate subtree `string` concatenation.
+- **Extreme-speed escape hatch (`render.Func` / `component.StreamComponent` / `DataTableNode.RenderRow`):** For hot inner loops (such as high-cardinality tables), writing cells directly into `*render.Buf` avoids per-cell struct slices altogether.
 
 ---
 
@@ -154,9 +154,9 @@ Throughput numbers are easier to reason about as **concurrent active human users
 
 We want this benchmark to survive tough external scrutiny. Here is where each competitor beats GoFastr and what caveats apply:
 
-1. **Where bare Go + HTMX wins:** Raw server-side SSR RPS (`1.9×–2.6×` higher than GoFastr on full-page SSR) and smaller deployable binary (`9 MiB` vs. `33.5 MiB`). GoFastr pays a deliberate ~0.25–0.30 ms per-request floor for always-on security headers, per-request CSP nonce generation, request timeout protection, session/CSRF plumbing, first-paint CSS subset stitching, and a full design-system component tree. When you don't want or need a full framework/design system, hand-written `html/template` + HTMX is faster on raw CPU.
+1. **Where bare Go + HTMX wins:** Raw server-side SSR RPS (`1.9×–4.9×` higher than GoFastr across Suite 2 and Suite 3 full-page SSR routes, including `1.94×` on Full-UI `/catalog`, `2.36×` on Full-UI `/`, `4.92×` on Full-UI `/items/42`, and `2.3×–2.9×` across Suite 3 DB read routes) and smaller deployable binary (`9 MiB` vs. `33.5 MiB`). GoFastr pays a deliberate per-request floor for always-on security headers, SHA-256 CSP hash emission, request timeout protection, session/CSRF plumbing, first-paint CSS subset stitching, and a full design-system component tree. When you don't want or need a full framework/design system, hand-written `html/template` + HTMX is faster on raw CPU.
 2. **Where single-bundle stacks win on HTTP/1.1 multi-page journeys:** All containers are benchmarked over plain **HTTP/1.1**. Because GoFastr serves unbundled per-component CSS/JS modules on demand without a JS bundler, completing the full 4-route journey triggers `67` total requests (`3,312 ms` cumulative 4G navigation median across `/catalog` + `/items/{id}` + `/settings`, including `1,314 ms` for `/catalog`) versus HTMX's `17` requests (`1,069 ms` cumulative 4G nav), Astro's `25` (`1,774 ms`), and Next.js's `79` (`3,008 ms`). Production HTTP/2+ multiplexing amortizes small module requests significantly, and coalescing component chunks is a clear future optimization opportunity for GoFastr.
-3. **Where Astro 5 wins:** Static/content-heavy sites with minimal interactivity, and — specifically in Suite 3's `ssr_catalog_db` (`LIKE` scan) — Node 22's native C `node:sqlite` driver outruns pure-Go `modernc.org/sqlite` (`896.9` vs. `501.0 req/s`). Switching GoFastr/HTMX to a CGo SQLite driver (`mattn/go-sqlite3`) or PostgreSQL over a network socket changes that database bottleneck.
+3. **Where Astro 5 wins:** Static/content-heavy sites with minimal interactivity, and — in Suite 3's `ssr_home` (`696.1` vs. `541.1 req/s`) and `ssr_catalog_db` (`896.9` vs. `501.0 req/s`) — where Node 22's native C `node:sqlite` combined with lighter page markup outruns GoFastr's pure-Go `modernc.org/sqlite` plus full framework/design-system rendering (while HTMX+Go on the same pure-Go `modernc.org/sqlite` driver still reaches `1,554.0` and `1,163.3 req/s`). Switching GoFastr to a CGo SQLite driver (`mattn/go-sqlite3`) or PostgreSQL over a network socket changes only the SQLite portion of that gap.
 4. **No SSG or response caching:** Every Next.js route sets `export const dynamic = "force-dynamic"`, every Astro route uses `@astrojs/node` SSR, and no stack caches compiled Markdown HTML or full SSR responses. Workloads that can be pre-rendered statically (`next build` SSG, Astro static mode, or `gofastr export`) are a different problem.
 5. **Single-machine Docker Desktop:** All runs execute on Docker Desktop (`linux/amd64`) on Windows with `--cpus=1 --memory=1g --memory-swap=1g`. Absolute RPS scales with host single-core IPC, so cross-stack **ratios** and deterministic counters (`Alloc/req`, `Mallocs/req`, wire bytes, RSS, DOM nodes, JS heap) are more portable than raw RPS alone.
 6. **PRs welcome:** If you spot a fairer or faster idiomatic way to write the `htmx`, `nextjs`, or `astro` apps — or a flaw in the harness — open an issue or PR directly against `benchmarks/compare/`.

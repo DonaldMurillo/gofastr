@@ -7,14 +7,33 @@ export async function POST(req: Request) {
   let email = "";
   const ct = req.headers.get("content-type") || "";
   if (ct.includes("application/json")) {
-    const body = (await req.json().catch(() => ({}))) as {
-      workspace_name?: string;
-      region?: string;
-      alerts_email?: string;
-    };
-    name = (body.workspace_name || "").trim();
-    region = body.region || "us-east";
-    email = (body.alerts_email || "").trim();
+    let raw: unknown;
+    try {
+      raw = await req.json();
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid JSON payload.",
+          fields: { workspace_name: ["Workspace name must be at least 3 characters."] },
+        },
+        { status: 400 }
+      );
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid JSON payload.",
+          fields: { workspace_name: ["Workspace name must be at least 3 characters."] },
+        },
+        { status: 400 }
+      );
+    }
+    const body = raw as Record<string, unknown>;
+    name = typeof body.workspace_name === "string" ? body.workspace_name.trim() : "";
+    region = typeof body.region === "string" && body.region ? body.region : "us-east";
+    email = typeof body.alerts_email === "string" ? body.alerts_email.trim() : "";
   } else {
     const fd = await req.formData();
     name = String(fd.get("workspace_name") || "").trim();

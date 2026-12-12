@@ -37,7 +37,7 @@ function countAppLOCAndDeps(fullUIDir, stack) {
       if (ent.name === "node_modules" || ent.name === ".next" || ent.name === "dist" || ent.name === ".astro") continue;
       const p = path.join(d, ent.name);
       if (ent.isDirectory()) walk(p);
-      else if (/\.(go|ts|tsx|astro|js|css)$/.test(ent.name) && !ent.name.endsWith(".min.js") && ent.name !== "app.css") {
+      else if (/\.(go|ts|tsx|astro|js|mjs|css)$/.test(ent.name) && !ent.name.endsWith(".min.js") && ent.name !== "app.css") {
         files++;
         const text = fs.readFileSync(p, "utf8");
         loc += text.split("\n").filter((l) => l.trim().length > 0).length;
@@ -71,16 +71,25 @@ function main() {
   );
 
   const data = Object.fromEntries(
-    stacks.map((s) => [
-      s,
-      {
-        build: readJSON(path.join(dir, `${s}.build.json`)),
-        load: readJSON(path.join(dir, `${s}.load.json`)),
-        loopback: readJSON(path.join(dir, `${s}.browser-loopback.json`)),
-        mobile4g: readJSON(path.join(dir, `${s}.browser-mobile4g.json`)),
-        code: countAppLOCAndDeps(fullUIDir, s),
-      },
-    ])
+    stacks.map((s) => {
+      const build = readJSON(path.join(dir, `${s}.build.json`));
+      const fallbackCode = countAppLOCAndDeps(fullUIDir, s);
+      const code = {
+        loc: Number.isFinite(build?.loc) ? build.loc : fallbackCode.loc,
+        files: Number.isFinite(build?.files) ? build.files : fallbackCode.files,
+        npmDeps: Number.isFinite(build?.npm_deps) ? build.npm_deps : fallbackCode.npmDeps,
+      };
+      return [
+        s,
+        {
+          build,
+          load: readJSON(path.join(dir, `${s}.load.json`)),
+          loopback: readJSON(path.join(dir, `${s}.browser-loopback.json`)),
+          mobile4g: readJSON(path.join(dir, `${s}.browser-mobile4g.json`)),
+          code,
+        },
+      ];
+    })
   );
 
   const lines = [];
@@ -136,7 +145,11 @@ function main() {
     const m = data[s].loopback?.median;
     const m4g = data[s].mobile4g?.median;
     if (!m) continue;
-    const shellAll = m.nav_catalog.shell_preserved && m.nav_item.shell_preserved && m.nav_settings.shell_preserved;
+    const shellAll =
+      m.nav_catalog.shell_preserved &&
+      m.catalog_filter_paginate.shell_preserved &&
+      m.nav_item.shell_preserved &&
+      m.nav_settings.shell_preserved;
     const cell = (step) => `${fmtBytes(step.transfer_bytes)} (${step.requests}r, ${fmtNum(step.duration_ms, 0)}ms)`;
     const a11yConfirm = `escFocus=${m.confirm_dialog.focus_restored_on_escape ? "✓" : "✗"}, toast=${m.confirm_dialog.toast_shown ? "✓" : "✗"}`;
     const errFocus = m.settings_invalid.focus_moved_to_invalid ? "✓" : "✗";

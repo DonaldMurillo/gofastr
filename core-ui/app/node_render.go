@@ -100,7 +100,7 @@ func (t *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m M
 }
 
 func (a *App) canRenderNodePage(screen *Screen, chain []LayoutLayer) bool {
-	if screen.Type != ScreenPage || screen.Article || screen.ownStyle != nil {
+	if screen.Type != ScreenPage || screen.ownStyle != nil {
 		return false
 	}
 	if len(chain) != 1 || chain[0].Layout == nil || chain[0].Layout.nodeBuild == nil {
@@ -220,6 +220,23 @@ func (a *App) streamNodeDocument(
 	l := chain[0].Layout
 	key := chain[0].Key()
 
+	// Render the primary screen BEFORE building the layout shell so generated IDs
+	// (render.UniqueID) allocate in the exact same order as full HTML rendering
+	// and partial navigation (screen first, retained layout shell second).
+	screenBuf := render.AcquireBuf(16 << 10)
+	defer render.ReleaseBuf(screenBuf)
+	article := isArticle(screen, comp)
+	if article {
+		screenBuf.WriteString("<article>")
+	}
+	if renderErr := renderScreenToBuf(ctx, comp, screenBuf); renderErr != nil {
+		return RenderResult{}, true, screenRenderPanicError(path, renderErr)
+	}
+	if article {
+		screenBuf.WriteString("</article>")
+	}
+	screenBytes := screenBuf.Bytes()
+
 	w := render.AcquireBuf(24 << 10)
 	defer render.ReleaseBuf(w)
 
@@ -228,7 +245,6 @@ func (a *App) streamNodeDocument(
 	bodyStart := w.Len()
 
 	var (
-		renderErr    error
 		primaryCalls int
 		primStart    int
 		primEnd      int
@@ -252,20 +268,14 @@ func (a *App) streamNodeDocument(
 				primStart = out.Len()
 				hasStreamed = true
 			}
-			err := renderScreenToBuf(ctx, comp, out)
+			out.WriteBytes(screenBytes)
 			if out == w {
 				primEnd = out.Len()
-			}
-			if renderErr == nil {
-				renderErr = err
 			}
 		},
 	}
 	if layoutErr := runContainedNodeBuild(ctx, l.nodeBuild, tree, w); layoutErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, layoutErr)
-	}
-	if renderErr != nil {
-		return RenderResult{}, true, screenRenderPanicError(path, renderErr)
 	}
 	if invErr := checkNodeBuildInventory(l, key, w.Bytes()[bodyStart:], primaryCalls, hasStreamed, primStart-bodyStart, primEnd-bodyStart, tree.primaryCaptured); invErr != nil {
 		return RenderResult{}, true, invErr

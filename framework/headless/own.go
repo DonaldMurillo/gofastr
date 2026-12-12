@@ -30,6 +30,11 @@ func Own(h render.HTML) render.HTML {
 	return render.HTML(b.String())
 }
 
+// OwnedSlot reports whether h consists exclusively of elements marked owned
+// via [Own] (data-cui-internal), matching the slot ownership rule used by
+// [Disclosure] and [Card].
+func OwnedSlot(h render.HTML) bool { return ownedSlot(h) }
+
 func ownedSlot(h render.HTML) bool {
 	tags, text := scanTop(string(h))
 	if len(tags) == 0 || text {

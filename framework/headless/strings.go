@@ -229,8 +229,15 @@ type Strings struct {
 	// DatePickerMonthFailed is said when the month could not be loaded.
 	DatePickerMonthFailed string
 
-	ctx      context.Context
-	complete bool
+	ctx context.Context
+}
+
+var immutableDefaultStrings = defaultStrings
+
+// ReadOnlyDefaultStrings returns the shared immutable English default
+// dictionary for internal read-only callers that never mutate fields.
+func ReadOnlyDefaultStrings() *Strings {
+	return &immutableDefaultStrings
 }
 
 // ForRequest returns a copy of w whose numbers follow ctx's locale; nil w
@@ -239,11 +246,10 @@ func (w *Strings) ForRequest(ctx context.Context) *Strings {
 	if w == nil && stringsProbe == nil {
 		out := defaultStrings
 		out.ctx = ctx
-		out.complete = true
 		return &out
 	}
 	out := w.Resolve()
-	if out == w || out == stringsProbe {
+	if out == w || out == stringsProbe || out == &immutableDefaultStrings {
 		c := *out
 		out = &c
 	}
@@ -471,7 +477,7 @@ var stringsProbe *Strings
 // s is nil and a probe is set, and the English defaults otherwise.
 func (s *Strings) Resolve() *Strings {
 	if s != nil {
-		if s.complete {
+		if s == &immutableDefaultStrings {
 			return s
 		}
 		return s.withDefaults()

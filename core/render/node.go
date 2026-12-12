@@ -54,6 +54,9 @@ func (w *Buf) Truncate(n int) {
 // WriteString appends raw trusted bytes to w.
 func (w *Buf) WriteString(s string) { w.b = append(w.b, s...) }
 
+// WriteBytes appends raw trusted bytes to w without copying to a string.
+func (w *Buf) WriteBytes(p []byte) { w.b = append(w.b, p...) }
+
 // PutByte appends a single byte to w.
 func (w *Buf) PutByte(c byte) { w.b = append(w.b, c) }
 

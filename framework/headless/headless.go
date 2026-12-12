@@ -342,6 +342,9 @@ func joinClasses(parts ...string) string {
 	return strings.Join(out, " ")
 }
 
+// IsVoidTag reports whether tag is an HTML void element (emits no children or closing tag).
+func IsVoidTag(tag string) bool { return isVoid(tag) }
+
 func isVoid(tag string) bool {
 	switch tag {
 	case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr":

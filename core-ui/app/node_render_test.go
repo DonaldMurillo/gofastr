@@ -199,3 +199,84 @@ func TestNodeLayoutValidatesPrimarySlotAndAreas(t *testing.T) {
 		}
 	})
 }
+
+type testArticleNodeScreen struct {
+	component.ContextOnly
+}
+
+func (testArticleNodeScreen) ScreenArticle() ArticleMeta {
+	return ArticleMeta{Headline: "Article"}
+}
+
+func (testArticleNodeScreen) RenderNode(context.Context) render.Node {
+	return render.El("p", map[string]string{"id": "art-body"}, render.TextNode("article body"))
+}
+
+type testSharedIDNodeScreen struct {
+	component.ContextOnly
+	label string
+}
+
+func (s testSharedIDNodeScreen) RenderNode(ctx context.Context) render.Node {
+	id := render.UniqueID(ctx, "shared")
+	return render.El("div", map[string]string{"id": id}, render.TextNode(s.label))
+}
+
+func TestNodeLayoutPreservesScreenArticleWrapper(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+		return l.PrimaryNode()
+	}))
+	a.RegisterScreen(NewScreen("/article", testArticleNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/alt", testNodeScreen{}).WithPolicy(PolicyFunc(func(context.Context) Decision {
+		return Decision{Kind: DecisionRenderAlt, AltFactory: func() component.Component { return testArticleNodeScreen{} }}
+	})), nil)
+
+	for _, path := range []string{"/article", "/alt"} {
+		full, err := a.RenderPageResult(context.Background(), path)
+		if err != nil {
+			t.Fatalf("full %s: %v", path, err)
+		}
+		if !strings.Contains(string(full.HTML), `<article><p id="art-body">article body</p></article>`) {
+			t.Errorf("full %s missing <article> wrapper: %s", path, full.HTML)
+		}
+		part, err := a.RenderPartialResult(context.Background(), path)
+		if err != nil {
+			t.Fatalf("partial %s: %v", path, err)
+		}
+		if !strings.Contains(string(part.HTML), `<article><p id="art-body">article body</p></article>`) {
+			t.Errorf("partial %s missing <article> wrapper: %s", path, part.HTML)
+		}
+	}
+}
+
+func TestNodeLayoutIDOrderMatchesPartialNavigation(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		headerID := render.UniqueID(ctx, "shared")
+		return render.Group(
+			render.El("header", map[string]string{"id": headerID}, render.TextNode("nav")),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testSharedIDNodeScreen{label: "A"}), nil)
+	a.RegisterScreen(NewScreen("/b", testSharedIDNodeScreen{label: "B"}), nil)
+
+	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("RenderPageResult(/a): %v", err)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("RenderPartialFromResult(/b <- /a): %v", err)
+	}
+	if !strings.Contains(string(fullA.HTML), `<header id="shared-2">`) {
+		t.Errorf("retained layout header should receive shared-2, got: %s", fullA.HTML)
+	}
+	if !strings.Contains(string(fullA.HTML), `<div id="shared">A</div>`) {
+		t.Errorf("full screen /a should receive shared, got: %s", fullA.HTML)
+	}
+	if !strings.Contains(string(partB.HTML), `<div id="shared">B</div>`) {
+		t.Errorf("partial screen /b should receive shared, got: %s", partB.HTML)
+	}
+}

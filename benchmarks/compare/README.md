@@ -4,7 +4,7 @@ This directory contains **three** reproducible, auditable benchmark suites runni
 
 1. **Barebones baseline (this directory):** GoFastr vs bare Go `html/template` + HTMX (minimal 1.9 KiB CSS) vs bare Next.js App Router (minimal 2.5 KiB CSS). Measures the raw floor without a third-party UI library.
 2. **[Full-UI apples-to-apples suite (`full-ui/`)](full-ui/README.md):** GoFastr vs **Go + HTMX + Alpine.js + Tailwind 4** vs **Next.js 15 + Radix UI + cmdk + sonner + Tailwind 4** vs **Astro 5 SSR + React Islands + Tailwind 4** — all implementing the exact same rich design system, dark mode, command palette, focus-trapped confirm dialog, toasts, SVG chart, WAI-ARIA keyboard tabs, copy button, password toggle, and validated form, measured on both **loopback** and **throttled 4G mobile**.
-3. **[FieldNotes SQLite DB + Live Markdown-to-HTML SSR suite (`db-ssr/`)](db-ssr/README.md):** GoFastr vs **HTMX + Go (`goldmark`)** vs **Next.js 15 (`node:sqlite` + `marked`)** vs **Astro 5 (`node:sqlite` + `marked`)** over an identical seeded SQLite WAL database (500 articles with ~3.2 KiB GFM Markdown bodies, 1,500 comments, indexed queries, and real transactional writes).
+3. **[FieldNotes SQLite DB + Live Markdown-to-HTML SSR suite (`db-ssr/`)](db-ssr/README.md):** GoFastr vs **HTMX + Go (`goldmark`)** vs **Next.js 15 (`node:sqlite` + `marked`)** vs **Astro 5 (`node:sqlite` + `marked`)** over an identical seeded SQLite WAL database (500 articles with 1.84 KiB / 1,881-byte GFM Markdown bodies, 1,500 comments, indexed queries, and real transactional writes).
 
 Every line of every app, VM/container config, load generator, and Chromium CDP harness is committed here so anyone can inspect, reproduce, critique, or open a PR to tune any competitor stack.
 

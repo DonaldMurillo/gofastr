@@ -105,8 +105,8 @@ func runtimeStringsScript(ctx context.Context) string {
 	return `<script type="application/json" id="gofastr-strings">` + escapeJSONForScript(strs) + `</script>`
 }
 
-func headDataBlock(ctx context.Context, page string) string {
-	seed := store.SeedFor(ctx, page)
+func headDataBlock(ctx context.Context, fragments ...string) string {
+	seed := store.SeedForFragments(ctx, fragments...)
 	block := signalsJSONScript(seed)
 	if names := signalPageNamesScript(seed); names != "" {
 		block += "\n" + names

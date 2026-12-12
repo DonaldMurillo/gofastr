@@ -2329,7 +2329,6 @@
 18 framework/headless/notification.go Toast
 35 framework/headless/own.go scanStartTag
 38 framework/headless/own.go scanTop
-16 framework/headless/page.go StatCard
 31 framework/headless/sidebar.go Sidebar
 33 framework/headless/sidebar.go sidebarItem
 19 framework/headless/sortablelist_version_e2e_test.go (*versionBoard).routes
