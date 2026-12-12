@@ -96,7 +96,8 @@ func handleHome(store *ArticleDB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		counts, featured, recent, err := store.HomeData(r.Context())
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			log.Printf("home query failed: %v", err)
+			http.Error(w, "database error", http.StatusInternalServerError)
 			return
 		}
 		renderPage(w, r, "Home", "home", map[string]any{
@@ -118,8 +119,12 @@ func handleArticles(store *ArticleDB) http.HandlerFunc {
 		}
 		items, total, totalPages, err := store.SearchArticles(r.Context(), search, cat, page, 20)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			log.Printf("search articles failed: %v", err)
+			http.Error(w, "database error", http.StatusInternalServerError)
 			return
+		}
+		if page > totalPages {
+			page = totalPages
 		}
 		renderPage(w, r, "Articles", "articles", map[string]any{
 			"Search":     search,
@@ -141,7 +146,8 @@ func handleArticleDetail(store *ArticleDB) http.HandlerFunc {
 		}
 		ar, comments, ok, err := store.GetArticle(r.Context(), id)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			log.Printf("get article %d failed: %v", id, err)
+			http.Error(w, "database error", http.StatusInternalServerError)
 			return
 		}
 		if !ok {

@@ -1,8 +1,16 @@
 import { NextResponse } from "next/server";
 import { updateSettings } from "@/lib/store";
 
+function isSettingsSpace(ch: string): boolean {
+  return ch === "\u0085" || ch === "\uFEFF" || /\s/.test(ch);
+}
+
 function trimSettingsField(s: string): string {
-  return s.replace(/^[\s\u0085\uFEFF]+|[\s\u0085\uFEFF]+$/g, "");
+  let start = 0;
+  let end = s.length;
+  while (start < end && isSettingsSpace(s[start])) start++;
+  while (end > start && isSettingsSpace(s[end - 1])) end--;
+  return s.slice(start, end);
 }
 
 export async function POST(req: Request) {

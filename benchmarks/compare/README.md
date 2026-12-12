@@ -32,11 +32,13 @@ Two equivalent constrained runners are provided:
 
 ## Running
 
-### macOS / Linux with Lima (1 vCPU / 1 GiB VM)
+### macOS with Lima (1 vCPU / 1 GiB VM, `vmType: "vz"`)
 
 ```bash
 ./benchmarks/compare/run.sh --runtime lima
 ```
+
+*(Linux hosts should use `--runtime docker` below, or override `vmType: "qemu"` in `lima/bench.yaml`.)*
 
 ### macOS / Linux with Docker (1 vCPU / 1 GiB container)
 

@@ -244,6 +244,19 @@ func init() {
 	}
 }
 
+func namedAreaCallback(ctx context.Context, m app.Match) app.Node {
+	_, _ = app.MatchFromContext(ctx)
+	return nil
+}
+
+// Package-level mixed ValueSpec: the literal belongs to pkgMixedBad, not pkgMixedArea.
+var pkgMixedBad, pkgMixedArea = func(ctx context.Context, l *app.LayoutTree) app.Node {
+	_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+	return l.PrimaryNode()
+}, namedAreaCallback
+
+var pkgMixedLayout = app.NewNodeLayout("pkg-mixed", app.LayoutSpec{}, pkgMixedBad)
+
 func localInferredNodeLayout() *app.Layout {
 	var localBad = func(ctx context.Context, l *app.LayoutTree) app.Node {
 		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
@@ -253,6 +266,11 @@ func localInferredNodeLayout() *app.Layout {
 			return nil
 		}
 		_ = l.RouteAreaNode("crumbs", localArea)
+		var label, area = func() string {
+			return app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+		}, namedAreaCallback
+		_ = label()
+		_ = l.RouteAreaNode("mixed", area)
 		return l.PrimaryNode()
 	}
 	return app.NewNodeLayout("local-node", app.LayoutSpec{}, localBad)

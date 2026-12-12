@@ -90,13 +90,15 @@ func (w *walker) indexNodeDecl(n ast.Node) bool {
 
 func (w *walker) indexValueSpec(vs *ast.ValueSpec) {
 	for i, name := range vs.Names {
-		if i < len(vs.Values) {
-			if fl, ok := ast.Unparen(vs.Values[i]).(*ast.FuncLit); ok {
-				w.decls[name.Pos()] = fl
-				continue
-			}
+		if i >= len(vs.Values) {
+			continue
 		}
-		w.decls[name.Pos()] = vs
+		switch rhs := ast.Unparen(vs.Values[i]).(type) {
+		case *ast.FuncLit:
+			w.decls[name.Pos()] = rhs
+		case *ast.Ident, *ast.SelectorExpr:
+			w.decls[name.Pos()] = rhs
+		}
 	}
 }
 
@@ -272,6 +274,10 @@ func (w *walker) walkAssignStmt(n *ast.AssignStmt) {
 }
 
 func (w *walker) resolveFn(expr ast.Expr) ast.Node {
+	return w.resolveFnVisited(expr, nil)
+}
+
+func (w *walker) resolveFnVisited(expr ast.Expr, seen map[token.Pos]bool) ast.Node {
 	switch e := ast.Unparen(expr).(type) {
 	case *ast.FuncLit:
 		return e
@@ -280,19 +286,23 @@ func (w *walker) resolveFn(expr ast.Expr) ast.Node {
 		if obj == nil {
 			return nil
 		}
-		return w.declBody(obj)
+		return w.declBody(obj, seen)
 	case *ast.SelectorExpr:
 		obj := w.pass.TypesInfo.Uses[e.Sel]
 		if obj == nil {
 			return nil
 		}
-		return w.declBody(obj)
+		return w.declBody(obj, seen)
 	}
 	return nil
 }
 
-func (w *walker) declBody(obj types.Object) ast.Node {
-	decl, ok := w.decls[obj.Pos()]
+func (w *walker) declBody(obj types.Object, seen map[token.Pos]bool) ast.Node {
+	pos := obj.Pos()
+	if seen[pos] {
+		return nil
+	}
+	decl, ok := w.decls[pos]
 	if !ok {
 		return nil
 	}
@@ -304,12 +314,12 @@ func (w *walker) declBody(obj types.Object) ast.Node {
 		return d
 	case *ast.FuncLit:
 		return d
-	case *ast.ValueSpec:
-		for _, v := range d.Values {
-			if fl, ok := v.(*ast.FuncLit); ok {
-				return fl
-			}
+	case ast.Expr:
+		if seen == nil {
+			seen = map[token.Pos]bool{}
 		}
+		seen[pos] = true
+		return w.resolveFnVisited(d, seen)
 	}
 	return nil
 }

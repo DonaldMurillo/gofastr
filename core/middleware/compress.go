@@ -317,11 +317,18 @@ func (w *compressWriter) writeStringUndecided(s string) (int, error) {
 	return len(s), nil
 }
 
+var flateChunkPool = sync.Pool{
+	New: func() any {
+		return new([4096]byte)
+	},
+}
+
 func (w *compressWriter) writeFlateString(s string) (int, error) {
 	if len(s) == 0 {
 		return 0, nil
 	}
-	var chunk [4096]byte
+	chunk := flateChunkPool.Get().(*[4096]byte)
+	defer flateChunkPool.Put(chunk)
 	total := 0
 	for len(s) > 0 {
 		n := copy(chunk[:], s)

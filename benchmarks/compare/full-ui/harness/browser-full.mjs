@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import {
+  waitForNetworkQuiet,
+  matchesCurrentBreadcrumb,
+  hasNewVisibleToast,
+} from "../../harness/browser/harness-checks.mjs";
 
 // Reuse playwright-core installed in benchmarks/compare/harness/browser/node_modules
 const require = createRequire(import.meta.url);
@@ -215,20 +220,14 @@ async function runSingleIteration(browser, base, profile) {
 
   async function settle() {
     const maxMs = profile === "mobile4g" ? 8000 : 3000;
-    const quietMs = 120;
-    const deadline = Date.now() + maxMs;
-    while (Date.now() < deadline) {
-      if (inFlight.size === 0 && Date.now() - lastActivityAt >= quietMs) {
-        return;
-      }
-      await page.waitForTimeout(25);
-    }
-    if (inFlight.size === 0 && Date.now() - lastActivityAt >= quietMs) {
-      return;
-    }
-    throw new Error(
-      `network did not stay quiet for ${quietMs}ms within ${maxMs}ms (inFlight=${inFlight.size}, quiet=${Date.now() - lastActivityAt}ms on ${page.url()})`
-    );
+    await waitForNetworkQuiet({
+      getInFlight: () => inFlight.size,
+      getLastActivityAt: () => lastActivityAt,
+      sleep: (ms) => page.waitForTimeout(ms),
+      quietMs: 120,
+      maxMs,
+      url: page.url(),
+    });
   }
 
   async function waitUntil(fn, timeoutMs = 15000) {
@@ -246,19 +245,38 @@ async function runSingleIteration(browser, base, profile) {
     });
   }
 
+  async function getVisibleToastTexts() {
+    return page.evaluate(() => {
+      const nodes = document.querySelectorAll('[data-bench-toast], [data-sonner-toast], [data-hui-toast-item], #cui-toast-fallback');
+      return Array.from(nodes)
+        .filter((el) => {
+          if (el.closest("[hidden]")) return false;
+          const st = window.getComputedStyle(el);
+          if (st.display === "none" || st.visibility === "hidden" || Number.parseFloat(st.opacity) === 0) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        })
+        .map((el) => (el.textContent || "").trim())
+        .filter(Boolean);
+    });
+  }
+
   async function checkShellAndCrumbs(expectedCrumb) {
-    const wants = Array.isArray(expectedCrumb) ? expectedCrumb.filter(Boolean) : [expectedCrumb].filter(Boolean);
-    return page.evaluate((targets) => {
+    const raw = await page.evaluate(() => {
       const header = document.querySelector("[data-bench-header]");
       const crumbsEl = document.querySelector("[data-bench-crumbs]");
-      const currentEl = crumbsEl ? crumbsEl.querySelector('[aria-current="page"]') : null;
-      const text = ((currentEl ? currentEl.textContent : crumbsEl?.textContent) || "").trim();
+      const currentEls = crumbsEl ? Array.from(crumbsEl.querySelectorAll('[aria-current="page"]')) : [];
       return {
         shell_preserved: Boolean(header && window.__benchHeaderRef && header === window.__benchHeaderRef),
-        crumbs_updated: targets.some((w) => text.includes(w)),
-        crumbs_text: text,
+        current_texts: currentEls.map((el) => el.textContent || ""),
       };
-    }, wants);
+    });
+    const m = matchesCurrentBreadcrumb(raw.current_texts, expectedCrumb);
+    return {
+      shell_preserved: raw.shell_preserved,
+      crumbs_updated: m.ok,
+      crumbs_text: m.text,
+    };
   }
 
   // --- Step 1: First load (/) ---
@@ -516,14 +534,17 @@ async function runSingleIteration(browser, base, profile) {
   await archBtn.click();
   await waitUntil(async () => (await page.locator(dialogSelector).first().isVisible().catch(() => false)));
   const acceptSelector = 'dialog[open] [data-cui-confirm-part="accept-danger"], [data-bench-confirm-accept]';
+  const beforeArchiveToasts = await getVisibleToastTexts();
+  const archiveRespPromise = page.waitForResponse(
+    (resp) => resp.url().includes(`/api/items/${archId}/archive`) && resp.request().method() === "POST",
+    { timeout: 10000 }
+  );
   await page.locator(acceptSelector).first().click();
-  await waitUntil(async () => {
-    const toastTxt = await page.evaluate(() => {
-      const nodes = document.querySelectorAll('[data-bench-toast], [data-sonner-toast], [data-hui-toast-item], [role="status"], #cui-toast-fallback');
-      return Array.from(nodes).map((n) => n.textContent || "").join(" ");
-    });
-    return toastTxt.toLowerCase().includes("archived");
-  });
+  const archiveResp = await archiveRespPromise;
+  if (archiveResp.status() < 200 || archiveResp.status() >= 300) {
+    throw new Error(`archive POST for item ${archId} returned HTTP ${archiveResp.status()}, want 2xx`);
+  }
+  await waitUntil(async () => hasNewVisibleToast(beforeArchiveToasts, await getVisibleToastTexts(), "archived"));
   await settle();
   const confirmMs = performance.now() - tConfirm;
 
@@ -656,24 +677,27 @@ async function runSingleIteration(browser, base, profile) {
     throw new Error("invalid settings submit did not move focus to workspace_name input");
   }
 
-  // Valid submit -> verify status + toast
+  // Valid submit -> verify HTTP 2xx + status + newly visible toast
   const settingsValidNet = startStepNet();
   await page.fill('[data-bench-input="workspace_name"]', "PulseBench Verified");
+  const beforeSaveToasts = await getVisibleToastTexts();
   const tValid = performance.now();
+  const validRespPromise = page.waitForResponse(
+    (resp) => resp.url().includes("/settings") && resp.request().method() === "POST",
+    { timeout: 10000 }
+  );
   await page.click('[data-bench-form] button[type="submit"]');
+  const validResp = await validRespPromise;
+  if (validResp.status() < 200 || validResp.status() >= 300) {
+    throw new Error(`valid settings submit returned HTTP ${validResp.status()}, want 2xx`);
+  }
   await waitUntil(async () => {
     const loc = page.locator("[data-bench-form-status]");
     if ((await loc.count()) === 0) return false;
     const t = (await loc.first().textContent()) || "";
     return t.includes("PulseBench Verified");
   });
-  await waitUntil(async () => {
-    const toastTxt = await page.evaluate(() => {
-      const nodes = document.querySelectorAll('[data-bench-toast], [data-sonner-toast], [data-hui-toast-item], #cui-toast-fallback');
-      return Array.from(nodes).map((n) => n.textContent || "").join(" ");
-    });
-    return toastTxt.toLowerCase().includes("settings saved");
-  });
+  await waitUntil(async () => hasNewVisibleToast(beforeSaveToasts, await getVisibleToastTexts(), "settings saved"));
   await settle();
   const validMs = performance.now() - tValid;
 

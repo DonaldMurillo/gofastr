@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { waitForNetworkQuiet, matchesCurrentBreadcrumb } from "./harness-checks.mjs";
 
 function parseArgs(argv) {
   const args = {
@@ -167,21 +168,14 @@ async function runSingleIteration(browser, base) {
   });
 
   async function settle() {
-    const maxMs = 3000;
-    const quietMs = 120;
-    const deadline = Date.now() + maxMs;
-    while (Date.now() < deadline) {
-      if (inFlight.size === 0 && Date.now() - lastActivityAt >= quietMs) {
-        return;
-      }
-      await page.waitForTimeout(25);
-    }
-    if (inFlight.size === 0 && Date.now() - lastActivityAt >= quietMs) {
-      return;
-    }
-    throw new Error(
-      `network did not stay quiet for ${quietMs}ms within ${maxMs}ms (inFlight=${inFlight.size}, quiet=${Date.now() - lastActivityAt}ms on ${page.url()})`
-    );
+    await waitForNetworkQuiet({
+      getInFlight: () => inFlight.size,
+      getLastActivityAt: () => lastActivityAt,
+      sleep: (ms) => page.waitForTimeout(ms),
+      quietMs: 120,
+      maxMs: 3000,
+      url: page.url(),
+    });
   }
 
   // --- Step 1: First load (/) ---
@@ -310,18 +304,21 @@ async function runSingleIteration(browser, base) {
   }
 
   async function checkShellAndCrumbs(expectedCrumb) {
-    const wants = Array.isArray(expectedCrumb) ? expectedCrumb.filter(Boolean) : [expectedCrumb].filter(Boolean);
-    return page.evaluate((targets) => {
+    const raw = await page.evaluate(() => {
       const header = document.querySelector("[data-bench-header]");
       const crumbsEl = document.querySelector("[data-bench-crumbs]");
-      const currentEl = crumbsEl ? crumbsEl.querySelector('[aria-current="page"]') : null;
-      const text = ((currentEl ? currentEl.textContent : crumbsEl?.textContent) || "").trim();
+      const currentEls = crumbsEl ? Array.from(crumbsEl.querySelectorAll('[aria-current="page"]')) : [];
       return {
         shell_preserved: Boolean(header && window.__benchHeaderRef && header === window.__benchHeaderRef),
-        crumbs_updated: targets.some((w) => text.includes(w)),
-        crumbs_text: text,
+        current_texts: currentEls.map((el) => el.textContent || ""),
       };
-    }, wants);
+    });
+    const m = matchesCurrentBreadcrumb(raw.current_texts, expectedCrumb);
+    return {
+      shell_preserved: raw.shell_preserved,
+      crumbs_updated: m.ok,
+      crumbs_text: m.text,
+    };
   }
 
   // --- Step 2: Navigate / -> /catalog ---
@@ -333,6 +330,9 @@ async function runSingleIteration(browser, base) {
   await settle();
   const navCatalogMs = performance.now() - tNavCatalog;
   const navCatalogCheck = await checkShellAndCrumbs("Catalog");
+  if (!navCatalogCheck.shell_preserved) {
+    throw new Error("navigation to /catalog did not preserve <header> shell");
+  }
   if (!navCatalogCheck.crumbs_updated) {
     throw new Error(`navigation to /catalog did not update breadcrumbs to Catalog (got ${JSON.stringify(navCatalogCheck.crumbs_text)})`);
   }
@@ -353,6 +353,12 @@ async function runSingleIteration(browser, base) {
   await settle();
   const filterMs = performance.now() - tFilter;
   const filterCheck = await checkShellAndCrumbs("Catalog");
+  if (!filterCheck.shell_preserved) {
+    throw new Error("catalog filter/pagination did not preserve <header> shell");
+  }
+  if (!filterCheck.crumbs_updated) {
+    throw new Error(`catalog filter/pagination lost Catalog breadcrumb (got ${JSON.stringify(filterCheck.crumbs_text)})`);
+  }
 
   // --- Step 4: Interactive favorite toggle ---
   const favNet = startStepNet();
@@ -382,6 +388,9 @@ async function runSingleIteration(browser, base) {
   await settle();
   const navItemMs = performance.now() - tNavItem;
   const navItemCheck = await checkShellAndCrumbs([expectedItemName, expectedItemId ? `Item #${expectedItemId}` : ""]);
+  if (!navItemCheck.shell_preserved) {
+    throw new Error("navigation to /items/{id} did not preserve <header> shell");
+  }
   if (!navItemCheck.crumbs_updated) {
     throw new Error(
       `navigation to /items/${expectedItemId} did not update breadcrumbs to item ${JSON.stringify(expectedItemName)} (got ${JSON.stringify(navItemCheck.crumbs_text)})`
@@ -411,15 +420,26 @@ async function runSingleIteration(browser, base) {
   await settle();
   const navSettingsMs = performance.now() - tNavSettings;
   const navSettingsCheck = await checkShellAndCrumbs("Settings");
+  if (!navSettingsCheck.shell_preserved) {
+    throw new Error("navigation to /settings did not preserve <header> shell");
+  }
   if (!navSettingsCheck.crumbs_updated) {
     throw new Error(`navigation to /settings did not update breadcrumbs to Settings (got ${JSON.stringify(navSettingsCheck.crumbs_text)})`);
   }
 
-  // Invalid submit
+  // Invalid submit -> verify HTTP 400 + validation error markup
   const settingsInvalidNet = startStepNet();
   await page.fill('[data-bench-input="workspace_name"]', "");
   const tInvalid = performance.now();
+  const invalidRespPromise = page.waitForResponse(
+    (resp) => resp.url().includes("/settings") && resp.request().method() === "POST",
+    { timeout: 10000 }
+  );
   await page.click('[data-bench-form] button[type="submit"]');
+  const invalidResp = await invalidRespPromise;
+  if (invalidResp.status() !== 400) {
+    throw new Error(`invalid settings submit returned HTTP ${invalidResp.status()}, want 400`);
+  }
   await waitUntil(async () => {
     const count = await page.locator('[data-bench-form-error], [data-hui-field-error]:not(:empty), [aria-invalid="true"]').count();
     return count > 0;
@@ -427,11 +447,19 @@ async function runSingleIteration(browser, base) {
   await settle();
   const invalidMs = performance.now() - tInvalid;
 
-  // Valid submit
+  // Valid submit -> verify HTTP 2xx + confirmation status
   const settingsValidNet = startStepNet();
   await page.fill('[data-bench-input="workspace_name"]', "PulseBench Verified");
   const tValid = performance.now();
+  const validRespPromise = page.waitForResponse(
+    (resp) => resp.url().includes("/settings") && resp.request().method() === "POST",
+    { timeout: 10000 }
+  );
   await page.click('[data-bench-form] button[type="submit"]');
+  const validResp = await validRespPromise;
+  if (validResp.status() < 200 || validResp.status() >= 300) {
+    throw new Error(`valid settings submit returned HTTP ${validResp.status()}, want 2xx`);
+  }
   await waitUntil(async () => {
     const loc = page.locator("[data-bench-form-status]");
     if ((await loc.count()) === 0) return false;
