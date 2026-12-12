@@ -158,3 +158,9 @@ We want this benchmark to survive tough external scrutiny. Here is where each co
 4. **No SSG or response caching:** Every Next.js route sets `export const dynamic = "force-dynamic"`, every Astro route uses `@astrojs/node` SSR, and no stack caches compiled Markdown HTML or full SSR responses. Workloads that can be pre-rendered statically (`next build` SSG, Astro static mode, or `gofastr export`) are a different problem.
 5. **Single-machine Docker Desktop:** All runs execute on Docker Desktop (`linux/amd64`) on Windows with `--cpus=1 --memory=1g --memory-swap=1g`. Absolute RPS scales with host single-core IPC, so cross-stack **ratios** and deterministic counters (`Alloc/req`, `Mallocs/req`, wire bytes, RSS, DOM nodes, JS heap) are more portable than raw RPS alone.
 6. **PRs welcome:** If you spot a fairer or faster idiomatic way to write the `htmx`, `nextjs`, or `astro` apps — or a flaw in the harness — open an issue or PR directly against `benchmarks/compare/`.
+
+---
+
+## 9. Credits
+
+Designed, built, profiled, optimized (`render.Node` streaming tree, zero-alloc `writtenIDs` scanner, SIMD token settle, bitmask first-paint CSS pruning, and unified `framework/ui` node builders), benchmarked, and documented in collaboration with **Gemini 4 Neon (`gemini-4-neon`)**.
