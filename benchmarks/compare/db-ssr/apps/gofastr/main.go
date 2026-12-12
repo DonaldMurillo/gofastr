@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -127,12 +129,18 @@ func handleAddComment(store *ArticleDB) http.Handler {
 			http.Error(w, "invalid id", http.StatusBadRequest)
 			return
 		}
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "application/json" {
+			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+			return
+		}
 		var payload struct {
 			AuthorName string `json:"author_name"`
 			Body       string `json:"body"`
 		}
-		if err := handler.DecodeStrict(http.MaxBytesReader(w, r.Body, 64<<10), &payload); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if err := handler.DecodeStrict(http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes), &payload); err != nil {
+			status, _ := bodylimit.DecodeRefusal(err)
+			http.Error(w, http.StatusText(status), status)
 			return
 		}
 		author := strings.TrimSpace(payload.AuthorName)

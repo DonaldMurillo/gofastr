@@ -726,3 +726,55 @@ func TestNodeLayoutPartialNavigationReservesRetainedChromeAndMainIDs(t *testing.
 		}
 	}
 }
+
+func TestNodeLayoutNamespacedDerivedIDsAvoidExplicitCollisions(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{Name: "crumbs"}},
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
+		headerID := render.UniqueID(ctx, "shared")
+		return render.Group(
+			render.El("header", map[string]string{"id": headerID}, render.TextNode("derived-chrome")),
+			render.El("span", map[string]string{"id": "_k-l_3ashell--shared"}, render.TextNode("explicit-chrome")),
+			l.RouteAreaNode("crumbs", func(ctx context.Context, m Match) render.Node {
+				areaID := render.UniqueID(ctx, "shared")
+				return render.Group(
+					render.El("nav", map[string]string{"id": areaID}, render.TextNode(m.Path())),
+					render.El("span", map[string]string{"id": "_r-l_3ashell_7ecrumbs--shared"}, render.TextNode("explicit-area")),
+				)
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("full /b: %v", err)
+	}
+	if !strings.Contains(string(fullB.HTML), `<header id="_k-l_3ashell--shared-2">derived-chrome</header>`) {
+		t.Errorf("full /b chrome derived ID collided with explicit sibling: %s", fullB.HTML)
+	}
+	if !strings.Contains(string(fullB.HTML), `<span id="_k-l_3ashell--shared">explicit-chrome</span>`) {
+		t.Errorf("full /b explicit chrome ID was rewritten: %s", fullB.HTML)
+	}
+	if !strings.Contains(string(fullB.HTML), `<nav id="_r-l_3ashell_7ecrumbs--shared-2">/b</nav>`) {
+		t.Errorf("full /b area derived ID collided with explicit sibling: %s", fullB.HTML)
+	}
+
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+	var areaFill string
+	for _, f := range partB.Fills {
+		if f.Addr == "l:shell~crumbs" {
+			areaFill = string(f.HTML)
+		}
+	}
+	if !strings.Contains(areaFill, `<nav id="_r-l_3ashell_7ecrumbs--shared-2">/b</nav>`) ||
+		!strings.Contains(areaFill, `<span id="_r-l_3ashell_7ecrumbs--shared">explicit-area</span>`) {
+		t.Errorf("partial /b area fill did not suffix derived ID around explicit ID: %s", areaFill)
+	}
+}

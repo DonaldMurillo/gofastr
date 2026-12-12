@@ -55,6 +55,44 @@ func TestArticlesClampAndCommentValidation(t *testing.T) {
 	}
 }
 
+func TestCommentBodyRefusalContracts(t *testing.T) {
+	store, err := OpenArticleDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("OpenArticleDB: %v", err)
+	}
+	defer store.db.Close()
+	h := newMux(store, true)
+
+	trailingSpaces := `{"author_name":"Ada","body":"Note"}` + strings.Repeat(" ", (1<<20)+16)
+	cases := []struct {
+		name string
+		ct   string
+		body string
+		want int
+	}{
+		{"text/plain rejected", "text/plain", `{"author_name":"Ada","body":"Note"}`, http.StatusUnsupportedMediaType},
+		{"multiple json objects", "application/json", `{"author_name":"Ada","body":"Note"}{}`, http.StatusBadRequest},
+		{"trailing garbage", "application/json", `{"author_name":"Ada","body":"Note"} trailing`, http.StatusBadRequest},
+		{"oversized trailing whitespace", "application/json", trailingSpaces, http.StatusRequestEntityTooLarge},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/api/articles/42/comments", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", tc.ct)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.name, rec.Code, tc.want)
+		}
+	}
+	var count int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM comments`).Scan(&count); err != nil {
+		t.Fatalf("count comments: %v", err)
+	}
+	if count != 1500 {
+		t.Errorf("comment count after refused POSTs = %d, want 1500", count)
+	}
+}
+
 func TestClosedDBReturns500WithoutLeakingDiagnostics(t *testing.T) {
 	store, err := OpenArticleDB(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

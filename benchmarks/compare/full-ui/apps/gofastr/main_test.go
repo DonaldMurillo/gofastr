@@ -87,6 +87,8 @@ func TestHandleSettingsMediaTypesAndFormErrors(t *testing.T) {
 	h := handleSettings(store)
 	wantSaved := store.Settings()
 
+	oversizedJSON := `{"workspace_name":"` + strings.Repeat("a", (1<<20)+16) + `"}`
+	oversizedForm := "workspace_name=" + strings.Repeat("a", (1<<20)+16)
 	cases := []struct {
 		name   string
 		target string
@@ -97,6 +99,8 @@ func TestHandleSettingsMediaTypesAndFormErrors(t *testing.T) {
 		{"text/plain with query", "/api/settings?workspace_name=Saved", "text/plain", "", http.StatusUnsupportedMediaType},
 		{"malformed urlencoded", "/api/settings", "application/x-www-form-urlencoded", "workspace_name=Saved&region=%ZZ", http.StatusBadRequest},
 		{"query param ignored", "/api/settings?workspace_name=QueryOnly", "application/x-www-form-urlencoded", "", http.StatusBadRequest},
+		{"oversized json", "/api/settings", "application/json", oversizedJSON, http.StatusRequestEntityTooLarge},
+		{"oversized form", "/api/settings", "application/x-www-form-urlencoded", oversizedForm, http.StatusRequestEntityTooLarge},
 		{"mixed-case json", "/api/settings", "Application/JSON; charset=utf-8", `{"workspace_name":"MixedCase"}`, http.StatusOK},
 	}
 	for _, tc := range cases {

@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -206,27 +207,29 @@ func trimSettingsField(s string) string {
 	})
 }
 
-func parseSettingsFormBody(w http.ResponseWriter, r *http.Request, mediaType string, allowedFields []string) (url.Values, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+var errNonStringFormField = errors.New("form field must be a string")
+
+func parseSettingsFormBody(w http.ResponseWriter, r *http.Request, mediaType string, allowedFields []string) (url.Values, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
 	if mediaType == "application/x-www-form-urlencoded" {
 		if err := r.ParseForm(); err != nil {
-			return nil, false
+			return nil, err
 		}
-		return r.PostForm, true
+		return r.PostForm, nil
 	}
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		return nil, false
+	if err := r.ParseMultipartForm(bodylimit.MaxJSONBodyBytes); err != nil {
+		return nil, err
 	}
 	if r.MultipartForm != nil {
 		defer func() { _ = r.MultipartForm.RemoveAll() }()
 		for _, k := range allowedFields {
 			if len(r.MultipartForm.File[k]) > 0 {
-				return nil, false
+				return nil, errNonStringFormField
 			}
 		}
-		return url.Values(r.MultipartForm.Value), true
+		return url.Values(r.MultipartForm.Value), nil
 	}
-	return url.Values{}, true
+	return url.Values{}, nil
 }
 
 func handleSettings(store *Store) http.Handler {
@@ -246,14 +249,16 @@ func handleSettings(store *Store) http.Handler {
 		}
 		switch mediaType {
 		case "application/json":
-			if err := handler.DecodeStrict(http.MaxBytesReader(w, r.Body, 1<<20), &payload); err != nil {
-				writeValidationError(w, map[string][]string{"workspace_name": {"Invalid JSON body."}}, "Invalid form submission.")
+			if err := handler.DecodeStrict(http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes), &payload); err != nil {
+				status, _ := bodylimit.DecodeRefusal(err)
+				writeValidationErrorStatus(w, status, map[string][]string{"workspace_name": {"Invalid JSON body."}}, http.StatusText(status))
 				return
 			}
 		case "application/x-www-form-urlencoded", "multipart/form-data":
-			vals, ok := parseSettingsFormBody(w, r, mediaType, allowedFields)
-			if !ok {
-				writeValidationError(w, map[string][]string{"workspace_name": {"Invalid form submission."}}, "Invalid form submission.")
+			vals, err := parseSettingsFormBody(w, r, mediaType, allowedFields)
+			if err != nil {
+				status, _ := bodylimit.FormRefusal(err)
+				writeValidationErrorStatus(w, status, map[string][]string{"workspace_name": {"Invalid form submission."}}, http.StatusText(status))
 				return
 			}
 			payload.WorkspaceName = nonNullString(vals.Get("workspace_name"))
@@ -290,8 +295,12 @@ func handleSettings(store *Store) http.Handler {
 }
 
 func writeValidationError(w http.ResponseWriter, fields map[string][]string, msg string) {
+	writeValidationErrorStatus(w, http.StatusBadRequest, fields, msg)
+}
+
+func writeValidationErrorStatus(w http.ResponseWriter, status int, fields map[string][]string, msg string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusBadRequest)
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"success": false,
 		"error":   msg,

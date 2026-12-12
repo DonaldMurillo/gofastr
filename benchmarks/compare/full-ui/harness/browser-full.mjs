@@ -559,7 +559,8 @@ async function runSingleIteration(browser, base, profile) {
   await settle();
   const favMs = performance.now() - tFav;
 
-  // Verify the reverse direction (untoggle) also persists via POST 2xx and flips aria-pressed back
+  // Verify the reverse direction (untoggle) in its own network bucket so favNet matches favMs 1:1
+  const unfavVerifyNet = startStepNet();
   const unfavRespPromise = page.waitForResponse(
     (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, `/api/items/${favId}/favorite`, "POST"),
     { timeout: 10000 }
@@ -574,6 +575,9 @@ async function runSingleIteration(browser, base, profile) {
     return cur === beforePressed;
   });
   await settle();
+  if (unfavVerifyNet.requests < 1 || unfavVerifyNet.failed_requests > 0) {
+    throw new Error(`favorite untoggle network verification failed: ${JSON.stringify(unfavVerifyNet)}`);
+  }
 
   // --- Step 6: Destructive Confirm Dialog (Escape cancel + focus restore, then Confirm + Toast) ---
   const confirmNet = startStepNet();

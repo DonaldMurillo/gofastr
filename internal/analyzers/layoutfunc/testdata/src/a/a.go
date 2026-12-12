@@ -348,3 +348,43 @@ func chromeCallbackReassignedToArea(cond bool) *app.Layout {
 		return l.PrimaryNode()
 	})
 }
+
+// Forward-declared layout method: used before its method declaration appears in source.
+type forwardShell struct{}
+
+var forwardMethodLayout = app.NewNodeLayout("fwd-method", app.LayoutSpec{}, forwardShell{}.build)
+
+func (forwardShell) build(ctx context.Context, l *app.LayoutTree) app.Node {
+	_ = app.RequestFromContext(ctx) // want `layout build reads route state outside a RouteArea`
+	return l.PrimaryNode()
+}
+
+// Reassigned alias branches: backtracking cycle detection must still reach the later unsafe definition of a.
+func reassignedAliasBranches(cond bool) *app.Layout {
+	a := func(_ context.Context, l *app.LayoutTree) app.Node { return l.PrimaryNode() }
+	chosen := a
+	a = func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+		return l.PrimaryNode()
+	}
+	if cond {
+		chosen = a
+	}
+	return app.NewNodeLayout("reassigned-alias", app.LayoutSpec{}, chosen)
+}
+
+// Shared RouteArea callback invoked from a second RouteArea closure stays exempt (no false positive).
+func sharedAreaCallbackReuse() *app.Layout {
+	return app.NewNodeLayout("shared-area-reuse", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) app.Node {
+		shared := func(ctx context.Context, m app.Match) app.Node {
+			_, _ = app.MatchFromContext(ctx)
+			_ = m.Path()
+			return nil
+		}
+		_ = l.RouteAreaNode("a", shared)
+		_ = l.RouteAreaNode("b", func(ctx context.Context, m app.Match) app.Node {
+			return shared(ctx, m)
+		})
+		return l.PrimaryNode()
+	})
+}

@@ -369,6 +369,20 @@ func TestReserveRenderedEdges(t *testing.T) {
 	}
 }
 
+func TestNamespacedRegionExplicitIDWins(t *testing.T) {
+	ctx := WithIDScope(context.Background())
+	b := NewRegionBatch(ctx, 1)
+	rctx := b.Context(0)
+	kctx := WithIDNamespaceKind(rctx, 'k', "l:shell")
+	h := HTML(`<header id="` + UniqueID(kctx, "shared") + `"></header><span id="_k-l_3ashell--shared"></span>`)
+	b.ReserveRendered(0, h)
+	got := string(b.Settle(0)(h))
+	want := `<header id="_k-l_3ashell--shared-2"></header><span id="_k-l_3ashell--shared"></span>`
+	if got != want {
+		t.Errorf("namespaced explicit collision:\ngot:  %s\nwant: %s", got, want)
+	}
+}
+
 func writtenIDsReference(s string) []string {
 	var out []string
 	z := html.NewTokenizer(strings.NewReader(s))
