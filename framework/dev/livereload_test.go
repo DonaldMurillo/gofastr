@@ -67,7 +67,10 @@ func TestRegisterServesScript(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d, want 200", rr.Code)
 	}
-	if ct := rr.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+	if got := rr.Result().Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("live reload script Cache-Control = %q, want no-store", got)
+	}
+	if ct := rr.Result().Header.Get("Content-Type"); !strings.Contains(ct, "javascript") {
 		t.Fatalf("content-type=%q, want javascript", ct)
 	}
 	body := rr.Body.String()

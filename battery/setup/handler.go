@@ -77,6 +77,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request, healthz, readyz
 }
 
 func (r *Runner) handleTokenExchange(w http.ResponseWriter, req *http.Request, tok string) {
+	w.Header().Set("Cache-Control", "no-store")
 	if (req.Method == http.MethodGet || req.Method == http.MethodHead) && handler.NeedsSameSiteHop(req) {
 		if target, ok := sameOriginTarget(req); ok && topLevelNavigation(req) {
 			r.renderHop(w, req, handler.SameSiteHopTarget(req, target))

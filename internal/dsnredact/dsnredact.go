@@ -9,52 +9,40 @@ import (
 
 // Redact returns dsn with its password removed for safe logging.
 func Redact(dsn string) string {
-	if !HasSecret(dsn) {
+	// Strip keyword credentials before URL parsing can encode the spaces
+	// separating them from a network path.
+	dsn = withoutKeywordPasswords(dsn)
+	if !hasURLSecret(dsn) {
 		return dsn
 	}
 	if ambiguousURLUserinfo(dsn) {
-		return dsn[:strings.Index(dsn, "://")+3]
+		return dsn[:authorityStart(dsn)]
 	}
-	if u, err := url.Parse(dsn); err == nil && (u.Scheme != "" || u.User != nil) {
+	if u, err := url.Parse(dsn); err == nil && (u.Scheme != "" || u.Host != "" || u.User != nil) {
 		if u.User != nil {
 			u.User = url.User(u.User.Username())
 		}
-		query, err := url.ParseQuery(u.RawQuery)
-		if err != nil {
-			u.RawQuery = ""
-		} else if query.Has("password") || query.Has("sslpassword") {
-			query.Del("password")
-			query.Del("sslpassword")
-			u.RawQuery = query.Encode()
-		}
+		u.RawQuery, _ = redactQuery(u.RawQuery)
 		return u.String()
 	}
-	if i := strings.Index(dsn, "://"); i >= 0 {
-		rest := dsn[i+3:]
-		if at := strings.LastIndexByte(rest, '@'); at >= 0 {
-			if separator := strings.IndexAny(rest, "/?#"); separator >= 0 && strings.IndexByte(rest, '@') < separator && separator < at {
-				return dsn[:i+3]
-			}
-			user := rest[:at]
-			if colon := strings.IndexByte(user, ':'); colon >= 0 {
-				user = user[:colon]
-			}
-			rest = user + "@" + rest[at+1:]
-		}
-		if query := strings.IndexAny(rest, "?#"); query >= 0 {
-			rest = rest[:query]
-		}
-		return dsn[:i+3] + rest
+	if i := authorityStart(dsn); i >= 0 {
+		return redactMalformedURL(dsn, i)
 	}
+	return dsn
+}
+
+func withoutKeywordPasswords(dsn string) string {
 	fields := splitFields(dsn)
 	kept := fields[:0]
-	for _, f := range fields {
-		key, _, _ := strings.Cut(f, "=")
-		key = strings.TrimSpace(key)
-		if key == "password" || key == "sslpassword" {
+	for _, field := range fields {
+		key, _, found := strings.Cut(field, "=")
+		if found && passwordKey(strings.TrimSpace(key)) {
 			continue
 		}
-		kept = append(kept, f)
+		kept = append(kept, field)
+	}
+	if len(kept) == len(fields) {
+		return dsn
 	}
 	return strings.Join(kept, " ")
 }
@@ -62,43 +50,84 @@ func Redact(dsn string) string {
 // HasSecret reports whether dsn carries a credential, failing closed on a
 // URL url.Parse rejects that has a userinfo section or a query.
 func HasSecret(dsn string) bool {
-	if dsn == "" {
-		return false
-	}
+	return withoutKeywordPasswords(dsn) != dsn || hasURLSecret(dsn)
+}
+
+func hasURLSecret(dsn string) bool {
 	if ambiguousURLUserinfo(dsn) {
 		return true
 	}
-	for _, field := range splitFields(dsn) {
-		key, _, found := strings.Cut(field, "=")
-		key = strings.TrimSpace(key)
-		if found && (key == "password" || key == "sslpassword") {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		i := authorityStart(dsn)
+		return i >= 0 && strings.ContainsAny(dsn[i:], "@?")
+	}
+	if u.User != nil {
+		if _, has := u.User.Password(); has {
 			return true
 		}
 	}
-	if u, err := url.Parse(dsn); err == nil {
-		if u.Scheme != "" {
-			query, err := url.ParseQuery(u.RawQuery)
-			if err != nil || query.Has("password") || query.Has("sslpassword") {
-				return true
-			}
-		}
-		if u.User != nil {
-			if _, has := u.User.Password(); has {
-				return true
-			}
-		}
-	} else if i := strings.Index(dsn, "://"); i >= 0 && strings.ContainsAny(dsn[i+3:], "@?") {
-		return true
+	if u.Scheme == "" && u.Host == "" {
+		return false
 	}
-	return false
+	_, secret := redactQuery(u.RawQuery)
+	return secret
+}
+
+func passwordKey(key string) bool {
+	return strings.EqualFold(key, "password") || strings.EqualFold(key, "sslpassword")
+}
+
+func redactQuery(raw string) (string, bool) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return "", true
+	}
+	original := len(query)
+	for key := range query {
+		if passwordKey(key) {
+			query.Del(key)
+		}
+	}
+	if len(query) == original {
+		return raw, false
+	}
+	return query.Encode(), true
+}
+
+func redactMalformedURL(dsn string, i int) string {
+	rest := dsn[i:]
+	if at := strings.LastIndexByte(rest, '@'); at >= 0 {
+		user := rest[:at]
+		if colon := strings.IndexByte(user, ':'); colon >= 0 {
+			user = user[:colon]
+		}
+		rest = user + "@" + rest[at+1:]
+	}
+	if query := strings.IndexAny(rest, "?#"); query >= 0 {
+		rest = rest[:query]
+	}
+	return dsn[:i] + rest
+}
+
+// A quoted keyword value may itself contain a URL.
+func authorityStart(dsn string) int {
+	if strings.HasPrefix(dsn, "//") {
+		return 2
+	}
+	i := strings.Index(dsn, "://")
+	if i < 0 || strings.Contains(dsn[:i], "=") {
+		return -1
+	}
+	return i + 3
 }
 
 func ambiguousURLUserinfo(dsn string) bool {
-	scheme := strings.Index(dsn, "://")
-	if scheme < 0 {
+	start := authorityStart(dsn)
+	if start < 0 {
 		return false
 	}
-	remainder := dsn[scheme+3:]
+	remainder := dsn[start:]
 	separator := strings.IndexAny(remainder, "/?#")
 	return separator >= 0 && strings.LastIndexByte(remainder, '@') > separator
 }

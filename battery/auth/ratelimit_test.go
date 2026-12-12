@@ -333,3 +333,15 @@ func TestRateLimit_DevModeRelaxesPerIPLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthLimitRoundsUpRetryAfter(t *testing.T) {
+	rl := NewRateLimiter(RateLimiterConfig{MaxAttempts: 1, BlockDuration: 1250 * time.Millisecond})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if !rl.guard(httptest.NewRecorder(), req) {
+		t.Fatal("first request blocked")
+	}
+	w := httptest.NewRecorder()
+	if rl.guard(w, req) || w.Code != http.StatusTooManyRequests || w.Result().Header.Get("Retry-After") != "2" {
+		t.Errorf("expected 429 with Retry-After 2, got %d %v", w.Code, w.Header())
+	}
+}

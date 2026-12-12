@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -229,8 +230,8 @@ func TestRelay_PanickingConsumer_GoesDead(t *testing.T) {
 	if d.Attempts != 3 {
 		t.Errorf("attempts = %d, want 3 (panic must be retried like an error)", d.Attempts)
 	}
-	if d.LastError == "" {
-		t.Error("LastError empty, want the recovered panic")
+	if !strings.Contains(d.LastError, "panicked (string)") || strings.Contains(d.LastError, "consumer exploded") {
+		t.Errorf("expected the panic type without its value, got %q", d.LastError)
 	}
 	if got := calls.Load(); got != 3 {
 		t.Errorf("handler invoked %d times, want 3", got)

@@ -28,7 +28,10 @@ const DefaultMaxSize int64 = 32 << 20
 // timestamp and 16 random hex characters before its extension, cut to fit
 // MaxFilenameBytes. The result is always a key LocalStorage.Save accepts.
 func UniqueFilename(filename string) string {
-	safe := SanitizeFilename(filename)
+	return uniqueSanitizedFilename(SanitizeFilename(filename))
+}
+
+func uniqueSanitizedFilename(safe string) string {
 	ext := filepath.Ext(safe)
 	name := strings.TrimSuffix(safe, ext)
 	if ext == "." {
@@ -70,7 +73,7 @@ type Storage interface {
 
 // Metadata holds information about an uploaded file.
 type Metadata struct {
-	OriginalName string    `json:"originalName"`
+	OriginalName string    `json:"originalName"` // Sanitized display name.
 	Size         int64     `json:"size"`
 	MimeType     string    `json:"mimeType"`
 	UploadedAt   time.Time `json:"uploadedAt"`
@@ -88,83 +91,86 @@ type Config struct {
 // Handler stores the multipart "file" field of a POST under a
 // UniqueFilename key and answers 200 with its JSON Metadata.
 func Handler(cfg Config) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			i18n.HTTPError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
+	return cfg.handleUpload
+}
 
-		maxSize := cfg.MaxSize
-		if maxSize <= 0 {
-			maxSize = DefaultMaxSize
-		}
-		bodyCap := maxSize
-		if maxSize <= math.MaxInt64-multipartFramingSlack {
-			bodyCap = maxSize + multipartFramingSlack
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, bodyCap)
-
-		if err := r.ParseMultipartForm(maxMultipartMemory); err != nil {
-			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-				i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, reasonFileTooLarge)
-				return
-			}
-			i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonInvalidForm)
-			return
-		}
-		defer func() {
-			if r.MultipartForm != nil {
-				_ = r.MultipartForm.RemoveAll()
-			}
-		}()
-
-		file, header, err := r.FormFile("file")
-		if err != nil {
-			i18n.HTTPError(w, r, http.StatusBadRequest, reasonMissingFile)
-			return
-		}
-		defer file.Close()
-
-		if err := ValidateExt(header.Filename, cfg.AllowedExts); err != nil {
-			i18n.HTTPErrorFor(w, r, http.StatusBadRequest, err)
-			return
-		}
-
-		if err := ValidateSize(header.Size, maxSize); err != nil {
-			i18n.HTTPErrorFor(w, r, http.StatusRequestEntityTooLarge, err)
-			return
-		}
-
-		if err := ValidateMIME(file, cfg.AllowedTypes); err != nil {
-			i18n.HTTPErrorFor(w, r, http.StatusUnsupportedMediaType, err)
-			return
-		}
-
-		detectedMime, err := sniffContentType(file)
-		if err != nil {
-			i18n.HTTPError(w, r, http.StatusBadRequest, reasonSniffFailed)
-			return
-		}
-
-		key := UniqueFilename(header.Filename)
-
-		if err := cfg.Storage.Save(r.Context(), key, file); err != nil {
-			i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-
-		meta := Metadata{
-			OriginalName: header.Filename,
-			Size:         header.Size,
-			MimeType:     detectedMime,
-			UploadedAt:   time.Now().UTC(),
-			Key:          key,
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(meta)
+func (cfg Config) handleUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		i18n.HTTPError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
+		return
 	}
+
+	maxSize := cfg.MaxSize
+	if maxSize <= 0 {
+		maxSize = DefaultMaxSize
+	}
+	bodyCap := maxSize
+	if maxSize <= math.MaxInt64-multipartFramingSlack {
+		bodyCap = maxSize + multipartFramingSlack
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, bodyCap)
+
+	if err := r.ParseMultipartForm(maxMultipartMemory); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, reasonFileTooLarge)
+			return
+		}
+		i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonInvalidForm)
+		return
+	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonMissingFile)
+		return
+	}
+	defer file.Close()
+
+	if err := ValidateExt(header.Filename, cfg.AllowedExts); err != nil {
+		i18n.HTTPErrorFor(w, r, http.StatusBadRequest, err)
+		return
+	}
+
+	if err := ValidateSize(header.Size, maxSize); err != nil {
+		i18n.HTTPErrorFor(w, r, http.StatusRequestEntityTooLarge, err)
+		return
+	}
+
+	if err := ValidateMIME(file, cfg.AllowedTypes); err != nil {
+		i18n.HTTPErrorFor(w, r, http.StatusUnsupportedMediaType, err)
+		return
+	}
+
+	detectedMime, err := sniffContentType(file)
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonSniffFailed)
+		return
+	}
+
+	name := SanitizeFilename(header.Filename)
+	key := uniqueSanitizedFilename(name)
+
+	if err := cfg.Storage.Save(r.Context(), key, file); err != nil {
+		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
+
+	meta := Metadata{
+		OriginalName: name,
+		Size:         header.Size,
+		MimeType:     detectedMime,
+		UploadedAt:   time.Now().UTC(),
+		Key:          key,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(meta)
 }
 
 func sniffContentType(f io.ReadSeeker) (string, error) {

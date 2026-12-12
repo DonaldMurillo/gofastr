@@ -125,3 +125,30 @@ func TestRedactIdempotent(t *testing.T) {
 		t.Errorf("Redact not idempotent on key=value: %q → %q", kv, again)
 	}
 }
+
+func TestQueryPasswords(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"file:/tmp/my  data.db?password=one&_fk=1", "file:/tmp/my%20%20data.db?_fk=1"},
+		{"//db/app?PASSWORD=one", "//db/app"},
+		{"//db/app password=fixture", "//db/app"},
+		{"//db password=fixture", "//db"},
+		{"//u:bad%zz@db/app sslpassword=fixture", "//u@db/app"},
+		{"//u:fixture@db/app?password=one PASSWORD = 'two words'", "//u@db/app"}, // not-a-secret: mixed DSN fixture
+		{"//u:bad%zz@db/app?password=one", "//u@db/app"},
+		{"//db/app?password=one%zz", "//db/app"},
+		{"//u:bad/part@db/app", "//"},
+		{"postgres://db/app?SSLPASSWORD=one", "postgres://db/app"},
+		{"postgres://db/app?password=one", "postgres://db/app"},
+		{"postgres://db/app?%70assword=two&sslmode=require", "postgres://db/app?sslmode=require"},
+		{"postgres://u:p=@db/app?password=one&opt=a%20b&PASSWORD=two", "postgres://u@db/app?opt=a+b"},
+		{"postgres://u:bad%zz@db/app?password=x%zz&sslmode=require", "postgres://u@db/app"},
+		{"host=db password='https://example.test/?password=one' user=u", "host=db user=u"}, // not-a-secret: quoted URL fixture
+	} {
+		if !HasSecret(tc.in) {
+			t.Errorf("missed credential in %q", tc.in)
+		}
+		if got := Redact(tc.in); got != tc.want || Redact(got) != got {
+			t.Errorf("Redact(%q) = %q, want stable %q", tc.in, got, tc.want)
+		}
+	}
+}

@@ -354,3 +354,49 @@ func TestAudit_RedactUnmarshalableUpdateValueDoesNotEraseDiff(t *testing.T) {
 		}
 	})
 }
+
+func TestAuditUpdateMasksOnlyFailedImage(t *testing.T) {
+	row := map[string]any{"title": "private"}
+	bad := map[string]any{"value": make(chan int)}
+	good := map[string]any{"title": "public"}
+	for _, tc := range []struct {
+		old, newRow map[string]any
+		want        string
+	}{
+		{bad, good, `{"new":{"title":"public"},"old":{"title":"[redaction failed]"}}`},
+		{good, bad, `{"new":{"title":"[redaction failed]"},"old":{"title":"public"}}`},
+	} {
+		if got := string(buildAuditUpdateDiff(tc.old, tc.newRow, row, row, nil)); got != tc.want {
+			t.Errorf("diff = %s, want %s", got, tc.want)
+		}
+	}
+}
+
+type auditEncodeOnce struct{ calls int }
+
+func (v *auditEncodeOnce) MarshalJSON() ([]byte, error) {
+	v.calls++
+	if v.calls == 1 {
+		return nil, &json.UnsupportedValueError{Str: "cannot encode fixture"}
+	}
+	return []byte(`"private"`), nil
+}
+
+func TestAuditUpdateDoesNotRetryFailedEncoder(t *testing.T) {
+	value := new(auditEncodeOnce)
+	row := map[string]any{"title": value}
+	got := buildAuditUpdateDiff(nil, row, nil, row, nil)
+	if value.calls != 1 || string(got) != `{"new":{"title":"[redaction failed]"}}` {
+		t.Fatalf("calls = %d, diff = %s, want one call and a masked row", value.calls, got)
+	}
+}
+
+func TestAuditUpdateDoesNotRetryOldEncoder(t *testing.T) {
+	value := new(auditEncodeOnce)
+	old := map[string]any{"title": value}
+	current := map[string]any{"title": "public"}
+	got := buildAuditUpdateDiff(old, current, old, current, nil)
+	if value.calls != 1 || string(got) != `{"new":{"title":"public"},"old":{"title":"[redaction failed]"}}` {
+		t.Fatalf("calls = %d, diff = %s, want one call, masked old and preserved new", value.calls, got)
+	}
+}

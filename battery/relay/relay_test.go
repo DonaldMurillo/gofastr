@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -663,14 +664,19 @@ func (c *closeRecorder) Close() error { c.closed = true; return nil }
 
 func TestRefusedRedirectClosesUpstreamBody(t *testing.T) {
 	r := New(defaultCfg("http://127.0.0.1:1/base"))
+	var logs bytes.Buffer
+	r.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	rt := r.routes[0]
 	body := &closeRecorder{Reader: strings.NewReader("moved")}
 	resp := &http.Response{
 		StatusCode: http.StatusFound,
-		Header:     http.Header{"Location": []string{"https://vendor.example/next"}},
+		Header:     http.Header{"Location": []string{"https://vendor.example/next?token=private-marker"}},
 		Body:       body,
 	}
 	r.modifyResponse(rt, resp)
+	if got := logs.String(); !strings.Contains(got, "refused upstream redirect") || !strings.Contains(got, "status=302") || strings.Contains(got, "private-marker") || strings.Contains(got, "vendor.example") {
+		t.Errorf("unexpected redirect warning: %q", got)
+	}
 	if !body.closed {
 		t.Fatal("refused redirect left the upstream body open")
 	}
