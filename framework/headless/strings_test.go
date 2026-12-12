@@ -12,6 +12,7 @@ package headless
 // win, which is why WithSeams is rendered with its own probe too.
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -20,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
 func TestNilStringsResolveFreshDefaults(t *testing.T) {
@@ -33,6 +36,27 @@ func TestNilStringsResolveFreshDefaults(t *testing.T) {
 	first.Previous += " (edited)"
 	if got := missing.Resolve().Previous; got != want {
 		t.Fatalf("second Resolve().Previous = %q, want %q", got, want)
+	}
+}
+
+func TestStringsForRequestDoesNotAliasReceiver(t *testing.T) {
+	probe := stringsProbe
+	stringsProbe = nil
+	t.Cleanup(func() { stringsProbe = probe })
+
+	ctxEN := i18n.WithContext(context.Background(), i18n.Locale{Tag: "en-US"})
+	ctxDE := i18n.WithContext(context.Background(), i18n.Locale{Tag: "de-DE"})
+
+	a := (*Strings)(nil).ForRequest(ctxEN)
+	b := a.ForRequest(ctxDE)
+	if a == b {
+		t.Fatalf("ForRequest aliased its receiver when complete == true")
+	}
+	if got := a.Number(1234); got != "1,234" {
+		t.Errorf("a.Number(1234) = %q after b := a.ForRequest(de-DE), want 1,234", got)
+	}
+	if got := b.Number(1234); got != "1.234" {
+		t.Errorf("b.Number(1234) = %q, want 1.234", got)
 	}
 }
 

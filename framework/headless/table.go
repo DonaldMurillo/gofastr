@@ -197,6 +197,11 @@ func tableRootAttrs(p TableProps, w *Strings) html.Attrs {
 	return own
 }
 
+// CaptionID returns the caption element ID [Table] uses for p.Caption.
+func (p TableProps) CaptionID() string {
+	return tableCaptionID(p)
+}
+
 // TableAnnouncement returns the localized sort announcement combined with
 // p.Summary, matching the data-hui-table-announcement attribute emitted by [Table].
 func TableAnnouncement(p TableProps) string {

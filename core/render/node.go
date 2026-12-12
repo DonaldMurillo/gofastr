@@ -40,6 +40,10 @@ func ReleaseBuf(w *Buf) {
 // Len returns the number of bytes written so far.
 func (w *Buf) Len() int { return len(w.b) }
 
+// Bytes returns the underlying written bytes for read-only inspection prior to
+// [ReleaseBuf]; callers must not retain the slice past release or mutation.
+func (w *Buf) Bytes() []byte { return w.b }
+
 // Truncate discards bytes written past n, used to roll back partial output on panic.
 func (w *Buf) Truncate(n int) {
 	if n >= 0 && n <= len(w.b) {

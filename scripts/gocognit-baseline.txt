@@ -2298,8 +2298,6 @@
 33 framework/headless/behavior_test.go TestEveryDeclaredHookIsBoundOrForTheStylesheet
 28 framework/headless/behavior_test.go TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers
 19 framework/headless/behavior_test.go TestEveryRenderedHookInGoIsDeclared
-32 framework/headless/button.go Button
-64 framework/headless/button.go actionAttrs
 37 framework/headless/carousel.go Carousel
 33 framework/headless/collections.go Repeater
 51 framework/headless/combobox.go Combobox

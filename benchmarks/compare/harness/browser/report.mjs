@@ -63,7 +63,7 @@ function main() {
   // 1. Build & Footprint
   lines.push("## 1. Build, Artifact & Server Footprint (1 vCPU / 1 GiB)");
   lines.push("");
-  lines.push("| Stack | Clean build | Artifact size | Cold start | Idle RSS | Peak RSS (VmHWM) | End Heap |");
+  lines.push("| Stack | Clean build | Artifact size | Ready probe | Idle RSS | Peak RSS (VmHWM) | End Heap |");
   lines.push("|---|---:|---:|---:|---:|---:|---:|");
   for (const s of stacks) {
     const b = data[s].build;

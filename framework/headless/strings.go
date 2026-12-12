@@ -243,7 +243,7 @@ func (w *Strings) ForRequest(ctx context.Context) *Strings {
 		return &out
 	}
 	out := w.Resolve()
-	if out == stringsProbe {
+	if out == w || out == stringsProbe {
 		c := *out
 		out = &c
 	}

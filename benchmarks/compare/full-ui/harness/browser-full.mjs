@@ -370,6 +370,9 @@ async function runSingleIteration(browser, base, profile) {
   });
   const themeMs = performance.now() - tTheme;
   const themeNet = { ...stepNet };
+  if (themeNet.requests !== 0) {
+    throw new Error(`theme toggle triggered ${themeNet.requests} network requests, want 0`);
+  }
 
   // Command palette open, filter, close
   resetStepNet();
@@ -402,6 +405,9 @@ async function runSingleIteration(browser, base, profile) {
   await settle();
   const navCatalogMs = performance.now() - tNavCatalog;
   const navCatalogCheck = await checkShellAndCrumbs("Catalog");
+  if (!navCatalogCheck.shell_preserved) {
+    throw new Error("navigation to /catalog did not preserve <header> shell");
+  }
   const navCatalog = {
     duration_ms: round(navCatalogMs),
     ...stepNet,
@@ -469,6 +475,9 @@ async function runSingleIteration(browser, base, profile) {
     const active = document.activeElement;
     return Boolean(active && active.getAttribute("data-bench-archive") === id);
   }, archId);
+  if (!focusRestored) {
+    throw new Error(`confirm dialog Escape did not restore focus to trigger [data-bench-archive="${archId}"]`);
+  }
 
   // Open again and confirm
   await archBtn.click();
@@ -500,7 +509,13 @@ async function runSingleIteration(browser, base, profile) {
   await settle();
   const navItemMs = performance.now() - tNavItem;
   const navItemCheck = await checkShellAndCrumbs("Catalog");
+  if (!navItemCheck.shell_preserved) {
+    throw new Error("navigation to /items/{id} did not preserve <header> shell");
+  }
   const hasChartSVG = (await page.locator("[data-bench-chart] svg").count()) > 0;
+  if (!hasChartSVG) {
+    throw new Error("item detail page did not render an SVG chart inside [data-bench-chart]");
+  }
   const navItem = {
     duration_ms: round(navItemMs),
     has_chart_svg: hasChartSVG,
@@ -552,6 +567,9 @@ async function runSingleIteration(browser, base, profile) {
   await settle();
   const navSettingsMs = performance.now() - tNavSettings;
   const navSettingsCheck = await checkShellAndCrumbs("Settings");
+  if (!navSettingsCheck.shell_preserved) {
+    throw new Error("navigation to /settings did not preserve <header> shell");
+  }
   const navSettings = {
     duration_ms: round(navSettingsMs),
     ...stepNet,
@@ -565,12 +583,23 @@ async function runSingleIteration(browser, base, profile) {
   await pwToggle.click();
   await waitUntil(async () => (await pwInput.getAttribute("type")) === "text");
   const pwToggleReqs = stepNet.requests;
+  if (pwToggleReqs !== 0) {
+    throw new Error(`password toggle triggered ${pwToggleReqs} network requests, want 0`);
+  }
 
-  // Invalid submit -> verify error + focus moved to invalid input
+  // Invalid submit -> verify HTTP 400 + error text + focus moved to invalid input
   resetStepNet();
   await page.fill('[data-bench-input="workspace_name"]', "");
   const tInvalid = performance.now();
+  const invalidRespPromise = page.waitForResponse(
+    (resp) => resp.url().includes("/settings") && resp.request().method() === "POST",
+    { timeout: 10000 }
+  );
   await page.click('[data-bench-form] button[type="submit"]');
+  const invalidResp = await invalidRespPromise;
+  if (invalidResp.status() !== 400) {
+    throw new Error(`invalid settings submit returned HTTP ${invalidResp.status()}, want 400`);
+  }
   await waitUntil(async () => {
     const txt = (await page.locator("main, body").first().textContent({ timeout: 500 }).catch(() => "")) || "";
     return txt.toLowerCase().includes("at least 3");
@@ -581,8 +610,12 @@ async function runSingleIteration(browser, base, profile) {
     const el = document.activeElement;
     return Boolean(el && el.getAttribute("name") === "workspace_name");
   });
+  if (!focusMovedToInvalid) {
+    throw new Error("invalid settings submit did not move focus to workspace_name input");
+  }
   const settingsInvalid = {
     duration_ms: round(invalidMs),
+    status: invalidResp.status(),
     pw_toggle_requests: pwToggleReqs,
     focus_moved_to_invalid: focusMovedToInvalid,
     ...stepNet,

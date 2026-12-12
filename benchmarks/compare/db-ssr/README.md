@@ -11,7 +11,7 @@ The `barebones` and `full-ui` suites use an in-memory Go/JS slice so framework r
 Every stack seeds an identical SQLite database at startup (`WAL` mode, `synchronous=NORMAL`, `busy_timeout=5000`, `cache_size=-16000`, identical indexes):
 
 - `authors` (6 rows)
-- `articles` (500 rows across 4 categories, each with a ~3.2 KiB GFM Markdown document containing `##`/`###` headings, blockquote, fenced Go code block, 5×4 Markdown table, and operational checklist)
+- `articles` (500 rows across 4 categories, each with a 1.84 KiB / 1,881-byte GFM Markdown document containing `##`/`###` headings, blockquote, fenced Go code block, 5×4 Markdown table, and operational checklist)
 - `comments` (1,500 initial rows, reset after each workload via `/__bench/reset`)
 
 | Stack | SQLite Driver | Markdown-to-HTML Engine | SSR Layer |

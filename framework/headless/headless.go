@@ -257,6 +257,12 @@ func refused(key string) bool {
 	return false
 }
 
+// SafeKey reports whether a lowercased extra-attribute key passes [Safe]
+// filtering (not class, id, an owned key, or a refused prefix/key).
+func SafeKey(key string, owned ...string) bool {
+	return key != "class" && key != "id" && !isOwnedKey(key, owned) && !refused(key)
+}
+
 // Safe copies caller extras with keys lowercased, dropping class, id, the
 // owned keys and every refused key; one key under two spellings panics.
 func Safe(extra html.Attrs, owned ...string) html.Attrs {
@@ -266,7 +272,7 @@ func Safe(extra html.Attrs, owned ...string) html.Attrs {
 	out := make(html.Attrs, len(extra))
 	for k, v := range extra {
 		key := strings.ToLower(k)
-		if key == "class" || key == "id" || isOwnedKey(key, owned) || refused(key) {
+		if !SafeKey(key, owned...) {
 			continue
 		}
 		if _, twice := out[key]; twice {
