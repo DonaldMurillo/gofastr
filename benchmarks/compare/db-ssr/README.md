@@ -28,6 +28,11 @@ Every stack seeds an identical SQLite database at startup (`WAL` mode, `synchron
 3. **`ssr_article_md` (`GET /articles/42`):** article + author `JOIN` + latest 20 comments + **live server-side Markdown-to-HTML compilation** on every request (no pre-rendered HTML cache).
 4. **`db_comment_write` (`POST /api/articles/42/comments`):** JSON decode + transactional SQLite `INSERT` in WAL mode (`201 Created`).
 
+## Committed Results
+
+- Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/amd64`): [`results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib/REPORT.md) (with raw `*.load.json` captures alongside it).
+- Unified findings across all three suites: [`../FINDINGS.md`](../FINDINGS.md).
+
 ## Reproducing
 
 ```powershell
