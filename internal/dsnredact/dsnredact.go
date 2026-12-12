@@ -12,8 +12,11 @@ func Redact(dsn string) string {
 	// Strip keyword credentials before URL parsing can encode the spaces
 	// separating them from a network path.
 	stripped := withoutKeywordPasswords(dsn)
-	if start := authorityStart(stripped); stripped != dsn && start >= 0 &&
-		strings.Count(urlAuthority(stripped), "@") < strings.Count(urlAuthority(dsn), "@") {
+	removedAt := stripped != dsn && strings.Count(stripped, "@") < strings.Count(dsn, "@")
+	if hasEmbeddedURLSecret(stripped, removedAt) {
+		return "[REDACTED]"
+	}
+	if start := authorityStart(stripped); removedAt && start >= 0 {
 		// Keyword removal can consume the userinfo terminator. The
 		// remaining authority may still contain part of the password.
 		return stripped[:start]
@@ -57,7 +60,25 @@ func withoutKeywordPasswords(dsn string) string {
 // HasSecret reports whether dsn carries a credential, failing closed on a
 // URL url.Parse rejects that has a userinfo section or a query.
 func HasSecret(dsn string) bool {
-	return withoutKeywordPasswords(dsn) != dsn || hasURLSecret(dsn)
+	return withoutKeywordPasswords(dsn) != dsn || hasURLSecret(dsn) || hasEmbeddedURLSecret(dsn, false)
+}
+
+// Pasted assignments and mixed DSNs can contain a URI after a keyword.
+func hasEmbeddedURLSecret(dsn string, removedAt bool) bool {
+	if authorityStart(dsn) >= 0 {
+		return false
+	}
+	for {
+		before, after, found := strings.Cut(dsn, "://")
+		if !found {
+			return false
+		}
+		start := strings.LastIndexAny(before, "= \t\n\r\v\f'\"") + 1
+		if start > 0 && (removedAt || hasURLSecret(dsn[start:])) {
+			return true
+		}
+		dsn = after
+	}
 }
 
 func hasURLSecret(dsn string) bool {
@@ -127,18 +148,6 @@ func authorityStart(dsn string) int {
 		return -1
 	}
 	return i + 3
-}
-
-func urlAuthority(dsn string) string {
-	start := authorityStart(dsn)
-	if start < 0 {
-		return ""
-	}
-	remainder := dsn[start:]
-	if end := strings.IndexAny(remainder, "/?#"); end >= 0 {
-		return remainder[:end]
-	}
-	return remainder
 }
 
 func ambiguousURLUserinfo(dsn string) bool {
