@@ -1,0 +1,20 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { SettingsForm } from "../components/SettingsForm";
+import { getSettings } from "../lib/store";
+
+const initial = getSettings();
+---
+<BaseLayout title="Settings — PulseBench" crumbs={[{ text: "Overview", href: "/" }, { text: "Settings" }]}>
+  <div class="flex flex-col gap-5">
+    <h1 class="text-2xl font-bold">Workspace Settings</h1>
+    <div class="rounded-xl border border-slate-200 dark:border-slate-800 p-6">
+      <h3 class="font-semibold">General</h3>
+      <p class="text-sm text-slate-500 mt-1">
+        Server-validated workspace configuration with accessible focus management and toast
+        feedback.
+      </p>
+      <SettingsForm client:load initial={initial} />
+    </div>
+  </div>
+</BaseLayout>

@@ -1234,7 +1234,6 @@
 40 core-ui/ownstyle/tokensfile.go GenerateTokensFile
 43 core-ui/ownstyle/tokensfile.go ParseTokens
 23 core-ui/ownstyle/tokensfile.go parseProperty
-58 core-ui/registry/behavior.go RegisterBehavior
 17 core-ui/registry/datablock_test.go TestRuntimeIDsReserved
 29 core-ui/registry/inject.go walkTag
 19 core-ui/registry/inject_test.go TestAddAttributeToken
@@ -1247,7 +1246,6 @@
 20 core-ui/runtime/envelope_seed_replay_e2e_test.go envelopeSeedServer
 17 core-ui/runtime/fragment_composition_test.go TestComposedRuntimeIsSymbolComplete
 21 core-ui/runtime/fragment_composition_test.go TestCompositionsShareByteIdenticalFragments
-32 core-ui/runtime/host_transport_e2e_test.go TestJSFetchesThroughHost
 32 core-ui/runtime/hosttest/strings_test.go TestRuntimeSayCallsMatchPhrases
 27 core-ui/runtime/integrity_test.go TestModuleSourcesAreCleanText
 18 core-ui/runtime/intercept_return_e2e_test.go TestUncoveredStaleContentAsksNavigationGuards
@@ -1475,9 +1473,6 @@
 30 core/mcp/version_header_test.go TestVersionHeaderRefusesUnsupported
 30 core/mcp/widgetclient_test.go TestWidgetClientJS_ChannelContract
 21 core/mediatype/accept.go acceptRanges
-22 core/middleware/compress.go (*compressWriter).Write
-21 core/middleware/compress.go (*compressWriter).finish
-20 core/middleware/compress.go acceptsGzip
 46 core/middleware/compress_readfrom_test.go TestCompressCopyKeepsFinalReadError
 34 core/middleware/compress_readfrom_test.go TestCompressEmptyCopyKeepsStatus
 38 core/middleware/compress_readfrom_test.go TestCompressKeepsIdentityReadFrom
@@ -1500,7 +1495,6 @@
 18 core/middleware/ratelimit_full_clock_test.go TestRateLimitFullBucketRestartsClock
 20 core/middleware/ratelimit_security_test.go TestStripPort_PreservesBareIPv6
 16 core/middleware/statuswriter.go copyResponse
-65 core/middleware/timeout.go Timeout
 36 core/middleware/timeout_security_test.go TestTimeoutFlushTimerNeverInterleaves
 23 core/middleware/timeout_streaming_test.go TestTimeoutStreamDisconnectAfterDeadline
 26 core/middleware/tracing_security_test.go TestTracing_InjectedHeadersNoCtrlBytes
@@ -1531,7 +1525,6 @@
 30 core/query/orwhere_scope_security_test.go TestWhereChainsMatchALeftFoldOnSQLite
 58 core/query/query.go renumberCondition
 30 core/render/ids.go containsToken
-16 core/render/ids.go writtenIDs
 19 core/router/bench_test.go BenchmarkRouter_Lookup
 30 core/router/callback_recover_security_test.go TestRouterHookPanicParity
 22 core/router/fallback.go (*Router).ServeHTTP
@@ -2302,13 +2295,9 @@
 23 framework/gallery/icon_demo_test.go TestIconCatalogSearchAndCategory
 27 framework/gap_tests_test.go TestGap_CursorWithIntegerPK
 18 framework/gap_tests_test.go TestGap_SSE_ConcurrentSubscribersBothReceive
-17 framework/headless/action.go renderAction
 33 framework/headless/behavior_test.go TestEveryDeclaredHookIsBoundOrForTheStylesheet
 28 framework/headless/behavior_test.go TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers
 19 framework/headless/behavior_test.go TestEveryRenderedHookInGoIsDeclared
-19 framework/headless/box.go (Box).El
-32 framework/headless/button.go Button
-64 framework/headless/button.go actionAttrs
 37 framework/headless/carousel.go Carousel
 33 framework/headless/collections.go Repeater
 51 framework/headless/combobox.go Combobox
@@ -2340,7 +2329,6 @@
 18 framework/headless/notification.go Toast
 35 framework/headless/own.go scanStartTag
 38 framework/headless/own.go scanTop
-16 framework/headless/page.go StatCard
 31 framework/headless/sidebar.go Sidebar
 33 framework/headless/sidebar.go sidebarItem
 19 framework/headless/sortablelist_version_e2e_test.go (*versionBoard).routes
@@ -2348,7 +2336,6 @@
 61 framework/headless/strings_test.go TestHeadlessSaysNothingInEnglishOutsideStrings
 44 framework/headless/surface.go Card
 18 framework/headless/surface.go holdsInteractiveContent
-27 framework/headless/table.go Table
 21 framework/headless/table.go tableHeaderCell
 57 framework/headless/tabs.go Tabs
 21 framework/headless/tree.go treeNode
@@ -2806,7 +2793,6 @@
 25 framework/uihost/mount.go (*UIHost).mountPageLLMMD
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta
-76 framework/uihost/page.go (*UIHost).injectChromeDoc
 21 framework/uihost/page.go (*UIHost).screenOwnHead
 19 framework/uihost/partial.go (*UIHost).handlePartialPage
 25 framework/uihost/partial.go (*UIHost).writePartialResult
@@ -3058,7 +3044,6 @@
 93 internal/analyzers/laxenvelope/laxenvelope.go run
 48 internal/analyzers/layoutfunc/layoutfunc.go (*walker).indexDeclarations
 35 internal/analyzers/layoutfunc/layoutfunc.go (*walker).walkBuild
-54 internal/analyzers/layoutfunc/layoutfunc.go (*walker).walkFiles
 32 internal/analyzers/listheader/listheader.go boundLocal
 30 internal/analyzers/listheader/listheader.go computeSplitters
 30 internal/analyzers/listheader/listheader.go tokenUse

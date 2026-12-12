@@ -5,7 +5,7 @@
 package headless
 
 import (
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -54,31 +54,153 @@ func (s Classes) Variant(p Part, variant string) string {
 
 // El renders one element carrying the part's class joined to own's class.
 func El(tag string, s Classes, p Part, own html.Attrs, children ...render.HTML) render.HTML {
-	attrs := html.Attrs{}
-	for k, v := range own {
-		attrs[k] = v
+	partCls := s.Class(p)
+	if partCls == "" {
+		if isVoid(tag) {
+			return render.VoidTag(tag, own)
+		}
+		return render.Tag(tag, own, children...)
 	}
-	if cls := joinClasses(s.Class(p), attrs["class"]); cls != "" {
-		attrs["class"] = cls
-	}
-	if isVoid(tag) {
-		return render.VoidTag(tag, attrs)
-	}
-	return render.Tag(tag, attrs, children...)
+	return elWithClass(tag, partCls, "", own, children...)
 }
 
-// Attrs copies pairs in key order, dropping empty values; set a presence
-// attribute with Mark or Flag.
-func Attrs(pairs map[string]string) html.Attrs {
-	out := html.Attrs{}
-	keys := make([]string, 0, len(pairs))
-	for k := range pairs {
+func elWithClass(tag, partCls, extraCls string, own html.Attrs, children ...render.HTML) render.HTML {
+	safeName := safeElTagName(tag)
+	ownCls, hasOwnCls := own["class"]
+	addClass := partCls != "" || extraCls != "" || hasOwnCls
+	mergedCls := joinClasses3(partCls, ownCls, extraCls)
+	void := isVoid(tag)
+
+	var b strings.Builder
+	b.Grow(estimateElSize(safeName, own, mergedCls, addClass, void, children))
+	b.WriteByte('<')
+	b.WriteString(safeName)
+	writeElAttrs(&b, own, mergedCls, addClass, hasOwnCls)
+	b.WriteByte('>')
+	if void {
+		return render.HTML(b.String())
+	}
+	for _, child := range children {
+		b.WriteString(string(child))
+	}
+	b.WriteString("</")
+	b.WriteString(safeName)
+	b.WriteByte('>')
+	return render.HTML(b.String())
+}
+
+func safeElTagName(name string) string {
+	if name == "" {
+		return "span"
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+		case c >= 'A' && c <= 'Z':
+		case i > 0 && (c >= '0' && c <= '9' || c == '-'):
+		default:
+			return "span"
+		}
+	}
+	return name
+}
+
+func writeElAttr(b *strings.Builder, key, val string) {
+	if !render.SafeAttrName(key) {
+		return
+	}
+	b.WriteByte(' ')
+	b.WriteString(key)
+	b.WriteString(`="`)
+	b.WriteString(render.Escape(val))
+	b.WriteByte('"')
+}
+
+func writeElAttrs(b *strings.Builder, own html.Attrs, mergedCls string, addClass, hasOwnCls bool) {
+	n := len(own)
+	if addClass && !hasOwnCls {
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	if n == 1 && addClass && !hasOwnCls {
+		writeElAttr(b, "class", mergedCls)
+		return
+	}
+	var stack [16]string
+	var keys []string
+	if n <= len(stack) {
+		keys = stack[:0]
+	} else {
+		keys = make([]string, 0, n)
+	}
+	for k := range own {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	if addClass && !hasOwnCls {
+		keys = append(keys, "class")
+	}
+	slices.Sort(keys)
 	for _, k := range keys {
-		if pairs[k] != "" {
-			out[k] = pairs[k]
+		if k == "class" && addClass {
+			writeElAttr(b, k, mergedCls)
+		} else {
+			writeElAttr(b, k, own[k])
+		}
+	}
+}
+
+func estimateElSize(name string, own html.Attrs, mergedCls string, addClass, void bool, children []render.HTML) int {
+	total := len(name) + 2
+	if !void {
+		total += len(name) + 3
+		for _, child := range children {
+			total += len(child)
+		}
+	}
+	for k, v := range own {
+		total += len(k) + len(v) + 4
+	}
+	if addClass {
+		total += len(mergedCls) + 10
+	}
+	return total
+}
+
+func joinClasses3(a, b, c string) string {
+	switch {
+	case a == "":
+		return joinClasses2(b, c)
+	case b == "":
+		return joinClasses2(a, c)
+	case c == "":
+		return a + " " + b
+	default:
+		return a + " " + b + " " + c
+	}
+}
+
+func joinClasses2(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + " " + b
+}
+
+// Attrs copies pairs dropping empty values; set a presence attribute with Mark or Flag.
+func Attrs(pairs map[string]string) html.Attrs {
+	if len(pairs) == 0 {
+		return html.Attrs{}
+	}
+	out := make(html.Attrs, len(pairs))
+	for k, v := range pairs {
+		if v != "" {
+			out[k] = v
 		}
 	}
 	return out
@@ -135,17 +257,22 @@ func refused(key string) bool {
 	return false
 }
 
+// SafeKey reports whether a lowercased extra-attribute key passes [Safe]
+// filtering (not class, id, an owned key, or a refused prefix/key).
+func SafeKey(key string, owned ...string) bool {
+	return key != "class" && key != "id" && !isOwnedKey(key, owned) && !refused(key)
+}
+
 // Safe copies caller extras with keys lowercased, dropping class, id, the
 // owned keys and every refused key; one key under two spellings panics.
 func Safe(extra html.Attrs, owned ...string) html.Attrs {
-	blocked := map[string]bool{"class": true, "id": true}
-	for _, k := range owned {
-		blocked[strings.ToLower(k)] = true
+	if len(extra) == 0 {
+		return html.Attrs{}
 	}
-	out := html.Attrs{}
+	out := make(html.Attrs, len(extra))
 	for k, v := range extra {
 		key := strings.ToLower(k)
-		if blocked[key] || refused(key) {
+		if !SafeKey(key, owned...) {
 			continue
 		}
 		if _, twice := out[key]; twice {
@@ -156,9 +283,18 @@ func Safe(extra html.Attrs, owned ...string) html.Attrs {
 	return out
 }
 
+func isOwnedKey(key string, owned []string) bool {
+	for _, o := range owned {
+		if strings.EqualFold(key, o) {
+			return true
+		}
+	}
+	return false
+}
+
 // Merge returns a copy of a with b written over it.
 func Merge(a, b html.Attrs) html.Attrs {
-	out := html.Attrs{}
+	out := make(html.Attrs, len(a)+len(b))
 	for k, v := range a {
 		out[k] = v
 	}
@@ -187,6 +323,16 @@ func Describe(id, hint, errText string) (describedBy, hintID, errID string) {
 }
 
 func joinClasses(parts ...string) string {
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	case 2:
+		return joinClasses2(parts[0], parts[1])
+	case 3:
+		return joinClasses3(parts[0], parts[1], parts[2])
+	}
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p != "" {
@@ -195,6 +341,9 @@ func joinClasses(parts ...string) string {
 	}
 	return strings.Join(out, " ")
 }
+
+// IsVoidTag reports whether tag is an HTML void element (emits no children or closing tag).
+func IsVoidTag(tag string) bool { return isVoid(tag) }
 
 func isVoid(tag string) bool {
 	switch tag {

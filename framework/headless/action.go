@@ -49,8 +49,17 @@ func safeActionExtras(extra html.Attrs) html.Attrs {
 	return Safe(extra, actionLifecycleAttrs...)
 }
 
+func hasLifecycleAttr(a html.Attrs) bool {
+	for k := range a {
+		if slices.Contains(actionLifecycleAttrs, strings.ToLower(k)) {
+			return true
+		}
+	}
+	return false
+}
+
 func stripLifecycleAttrs(a html.Attrs) html.Attrs {
-	out := html.Attrs{}
+	out := make(html.Attrs, len(a))
 	for k, v := range a {
 		if !slices.Contains(actionLifecycleAttrs, strings.ToLower(k)) {
 			out[k] = v
@@ -176,9 +185,9 @@ func OptimisticAction(p OptimisticActionProps, s Classes) render.HTML {
 	}, s)
 }
 
-// ToggleAction renders a toggle button whose aria-pressed carries the state
-// and whose accessible name stays IdleLabel unless the caller set aria-label.
-func ToggleAction(p ToggleActionProps, s Classes) render.HTML {
+// Validate checks p's endpoints, labels and HTTP method with the same rules as
+// [ToggleAction] and returns the normalized method ("" for POST).
+func (p ToggleActionProps) Validate() string {
 	checkActionEndpoint("ToggleAction", "Endpoint", p.Endpoint)
 	if p.IdleLabel == "" {
 		panic("headless: ToggleAction requires IdleLabel")
@@ -190,13 +199,20 @@ func ToggleAction(p ToggleActionProps, s Classes) render.HTML {
 	if p.UntoggleEndpoint != "" {
 		checkActionEndpoint("ToggleAction", "UntoggleEndpoint", p.UntoggleEndpoint)
 	}
+	return actionMethod("ToggleAction", p.Method)
+}
+
+// ToggleAction renders a toggle button whose aria-pressed carries the state
+// and whose accessible name stays IdleLabel unless the caller set aria-label.
+func ToggleAction(p ToggleActionProps, s Classes) render.HTML {
+	method := p.Validate()
 	state, pressed := "idle", "false"
 	if p.Committed {
 		state, pressed = "committed", "true"
 	}
 	return renderAction(action{
 		endpoint:      p.Endpoint,
-		method:        actionMethod("ToggleAction", p.Method),
+		method:        method,
 		idleLabel:     p.IdleLabel,
 		doneLabel:     p.CommittedLabel,
 		idleIcon:      p.IdleIcon,
@@ -218,20 +234,36 @@ func ToggleAction(p ToggleActionProps, s Classes) render.HTML {
 }
 
 func renderAction(a action, s Classes) render.HTML {
-	own := Merge(safeActionExtras(a.extra), Attrs(map[string]string{"id": a.id}))
+	own := buildActionOwnAttrs(a, s)
+	b := cleanActionParts(a.parts).Box(s)
+	button := uiaction.Button{
+		Endpoint: a.endpoint, Method: a.method, State: a.state,
+		FailedText: orDefault(a.failedText, a.strings.Resolve().ActionFailed),
+		Idle:       actionLabel(b, a.idleLabel, a.idleIcon),
+		Done:       actionLabel(b, a.doneLabel, a.doneIcon),
+	}
+	return button.Render(own, func(tag, name string, attrs map[string]string, children ...render.HTML) render.HTML {
+		part := Part(name)
+		if actionPartIsInternal(part, a) {
+			attrs = markInternalInPlace(attrs)
+		}
+		return b.El(tag, part, attrs, children...)
+	})
+}
+
+func buildActionOwnAttrs(a action, s Classes) html.Attrs {
+	var own html.Attrs
+	if len(a.extra) > 0 {
+		own = safeActionExtras(a.extra)
+	} else {
+		own = make(html.Attrs, 10)
+	}
+	if a.id != "" {
+		own["id"] = a.id
+	}
 	if a.group != "" {
 		own["data-hui-action-group"] = a.group
 	}
-	parts := a.parts
-	if root, ok := parts.Attrs[PartRoot]; ok && len(root) > 0 {
-		stripped := PartAttrs{}
-		for k, v := range parts.Attrs {
-			stripped[k] = v
-		}
-		stripped[PartRoot] = stripLifecycleAttrs(root)
-		parts.Attrs = stripped
-	}
-	b := parts.Box(s)
 	if a.allowUntoggle {
 		own["data-hui-action-untoggle"] = a.untoggle
 	}
@@ -248,20 +280,35 @@ func renderAction(a action, s Classes) render.HTML {
 	if cls := s.Variant(PartRoot, a.size); cls != "" {
 		own["class"] = joinClasses(own["class"], cls)
 	}
+	return own
+}
 
-	button := uiaction.Button{
-		Endpoint: a.endpoint, Method: a.method, State: a.state,
-		FailedText: orDefault(a.failedText, a.strings.Resolve().ActionFailed),
-		Idle:       actionLabel(b, a.idleLabel, a.idleIcon),
-		Done:       actionLabel(b, a.doneLabel, a.doneIcon),
+func cleanActionParts(parts Parts) Parts {
+	root, ok := parts.Attrs[PartRoot]
+	if !ok || len(root) == 0 || !hasLifecycleAttr(root) {
+		return parts
 	}
-	return button.Render(own, func(tag, name string, attrs map[string]string, children ...render.HTML) render.HTML {
-		part := Part(name)
-		if part == PartVisuallyHidden || part == PartActionIdle && a.idleIcon == "" || part == PartActionDone && a.doneIcon == "" {
-			attrs = Internal(attrs)
-		}
-		return b.El(tag, part, attrs, children...)
-	})
+	stripped := make(PartAttrs, len(parts.Attrs))
+	for k, v := range parts.Attrs {
+		stripped[k] = v
+	}
+	stripped[PartRoot] = stripLifecycleAttrs(root)
+	parts.Attrs = stripped
+	return parts
+}
+
+func actionPartIsInternal(part Part, a action) bool {
+	return part == PartVisuallyHidden ||
+		part == PartActionIdle && a.idleIcon == "" ||
+		part == PartActionDone && a.doneIcon == ""
+}
+
+func markInternalInPlace(attrs map[string]string) map[string]string {
+	if attrs == nil {
+		return html.Attrs{"data-cui-internal": ""}
+	}
+	attrs["data-cui-internal"] = ""
+	return attrs
 }
 
 func actionLabel(b Box, label string, icon render.HTML) render.HTML {

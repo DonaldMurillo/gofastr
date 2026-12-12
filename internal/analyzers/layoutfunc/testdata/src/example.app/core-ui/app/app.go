@@ -15,6 +15,9 @@ import (
 // HTML stands in for render.HTML.
 type HTML string
 
+// Node stands in for render.Node.
+type Node interface{}
+
 // Component stands in for component.Component.
 type Component interface {
 	Render() HTML
@@ -42,9 +45,13 @@ func RequestFromContext(ctx context.Context) *http.Request {
 type LayoutTree struct{}
 
 func (l *LayoutTree) Primary() HTML           { return "" }
+func (l *LayoutTree) PrimaryNode() Node       { return nil }
 func (l *LayoutTree) Outlet(name string) HTML { return "" }
 func (l *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match) HTML) HTML {
 	return ""
+}
+func (l *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m Match) Node) Node {
+	return nil
 }
 
 // LayoutSpec, OutletSpec, AreaSpec, Layout and NewLayout are the
@@ -64,7 +71,14 @@ type Layout struct{}
 // lexically inside.
 type LayoutFunc func(ctx context.Context, l *LayoutTree) HTML
 
+// NodeLayoutFunc is the render.Node build function type.
+type NodeLayoutFunc func(ctx context.Context, l *LayoutTree) Node
+
 func NewLayout(name string, spec LayoutSpec, build LayoutFunc) *Layout {
+	return &Layout{}
+}
+
+func NewNodeLayout(name string, spec LayoutSpec, build NodeLayoutFunc) *Layout {
 	return &Layout{}
 }
 

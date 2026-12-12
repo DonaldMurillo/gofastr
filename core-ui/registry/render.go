@@ -63,14 +63,27 @@ func scanNames(html string, skip []string) []string {
 
 // EagerNames returns the sorted names of every LoadAlways entry.
 func EagerNames() []string {
-	all := All()
-	out := make([]string, 0, len(all))
-	for _, e := range all {
-		if e.Load == LoadAlways {
-			out = append(out, e.Name)
-		}
+	mu.RLock()
+	if eagerCache != nil {
+		out := slices.Clone(eagerCache)
+		mu.RUnlock()
+		return out
 	}
-	sort.Strings(out)
+	mu.RUnlock()
+
+	mu.Lock()
+	if eagerCache == nil {
+		out := make([]string, 0, 8)
+		for _, e := range entries {
+			if e.Load == LoadAlways {
+				out = append(out, e.Name)
+			}
+		}
+		sort.Strings(out)
+		eagerCache = out
+	}
+	out := slices.Clone(eagerCache)
+	mu.Unlock()
 	return out
 }
 

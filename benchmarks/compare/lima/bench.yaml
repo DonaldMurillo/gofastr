@@ -1,0 +1,64 @@
+# Constrained 1 vCPU / 1 GiB RAM Lima VM for PulseBench comparative benchmarks.
+#
+# Only the Server Under Test (SUT) runs inside this VM.
+# The load generator (loadgen) and headless Chromium browser run on the HOST
+# so they never compete with the server for this 1 vCPU / 1 GiB budget.
+#
+# Usage:
+#   limactl start --name=pulsebench benchmarks/compare/lima/bench.yaml
+#   ./benchmarks/compare/run.sh --runtime lima
+
+vmType: "vz"
+rosetta:
+  enabled: false
+
+cpus: 1
+memory: "1GiB"
+disk: "10GiB"
+
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: "aarch64"
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+    arch: "x86_64"
+
+mounts:
+  - location: "."
+    mountPoint: "/workspace"
+    writable: false
+
+portForwards:
+  - guestPort: 18080
+    hostPort: 18080
+
+provision:
+  - mode: system
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq
+      apt-get install -y -qq curl ca-certificates git build-essential jq
+
+      # Disable swap so memory pressure is real and reproducible.
+      swapoff -a || true
+
+      # Install pinned Go 1.27.5
+      GO_VERSION="1.27.5"
+      ARCH="$(dpkg --print-architecture)"
+      if ! /usr/local/go/bin/go version 2>/dev/null | grep -q "go${GO_VERSION}"; then
+        rm -rf /usr/local/go
+        curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" | tar -C /usr/local -xz
+      fi
+      ln -sf /usr/local/go/bin/go /usr/local/bin/go
+      ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+
+      # Install pinned Node.js 22 LTS
+      if ! node -v 2>/dev/null | grep -q "^v22\."; then
+        curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+        apt-get install -y -qq nodejs
+      fi
+
+      # Pre-fetch pinned HTMX 2.0.4 locally inside VM
+      mkdir -p /opt/pulsebench
+      curl -fsSL "https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" -o /opt/pulsebench/htmx.min.js

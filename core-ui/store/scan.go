@@ -86,9 +86,20 @@ func settleSeed(ctx context.Context, v any) any {
 	return v
 }
 
-func referencedNames(ctx context.Context, html string) []string {
-	names := append(ScanReferenced(html), GlobalNames()...)
-	if routeSeedDue(ctx, html) {
+func referencedNames(ctx context.Context, fragments ...string) []string {
+	var names []string
+	needRoute := routeSeedDue(ctx, "")
+	for _, frag := range fragments {
+		if frag == "" {
+			continue
+		}
+		names = append(names, ScanReferenced(frag)...)
+		if !needRoute && routeDepRe.MatchString(frag) {
+			needRoute = true
+		}
+	}
+	names = append(names, GlobalNames()...)
+	if needRoute {
 		names = append(names, RouteNames()...)
 	}
 	return names
@@ -97,6 +108,12 @@ func referencedNames(ctx context.Context, html string) []string {
 // SeedFor resolves the seed for a full page: referenced, global and, when due, route slices.
 func SeedFor(ctx context.Context, html string) map[string]any {
 	return ResolveSeed(ctx, referencedNames(ctx, html))
+}
+
+// SeedForFragments resolves the seed across multiple document and chrome HTML
+// fragments without concatenating them into one string.
+func SeedForFragments(ctx context.Context, fragments ...string) map[string]any {
+	return ResolveSeed(ctx, referencedNames(ctx, fragments...))
 }
 
 func routeSeedDue(ctx context.Context, html string) bool {

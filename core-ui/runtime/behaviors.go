@@ -164,16 +164,3 @@ func validateRequirements(all []*registry.BehaviorEntry) {
 		visit(e, nil)
 	}
 }
-
-func neededBehaviors(pageHTML string) []string {
-	var out []string
-	for _, e := range registry.Behaviors() {
-		for _, m := range e.Markers {
-			if sub := registry.MarkerSubstring(m); sub != "" && markerPresent(pageHTML, sub) {
-				out = append(out, e.Name)
-				break
-			}
-		}
-	}
-	return out
-}

@@ -1,0 +1,31 @@
+primitive: render.node
+summary: The single-buffer streaming render tree (render.Node, render.Buf, El, VoidEl, TextNode, IntNode, Group, IfNode, WhenNode, Func, Render), streaming markup into one pooled buffer without intermediate HTML string concatenation.
+code:
+  - core/render/node.go
+docs:
+  - framework/docs/content/core-packages.md
+invariants:
+  - id: node-escaping-matches-tag
+    rule: El, VoidEl, TextNode and IntNode write directly into a pooled render.Buf with the same tag, attribute and text escaping as render.Tag, and an unsafe tag name degrades to span.
+    enforced_by:
+      - test: core/render.TestNodeRenderMatchesTagAndEscapes
+      - test: core/render.TestNodeUnsafeTagDegradesToSpan
+  - id: buf-truncate-rolls-back
+    rule: Buf.Truncate rewinds the buffer to a saved mark so a failed or panicking sub-render leaves no partial markup behind.
+    enforced_by:
+      - test: core/render.TestBufTruncateRollsBackPartialWrites
+  - id: when-node-is-lazy
+    rule: WhenNode invokes its builder callback only when the condition is true.
+    enforced_by:
+      - test: core/render.TestWhenNodeIsLazy
+decisions:
+  - id: two-tier-streaming-tree
+    date: 2026-12-12
+    status: accepted
+    decision: core/render provides a declarative Node tree (El, Group, IfNode, WhenNode) that streams into one pooled Buf alongside a render.Func streaming escape hatch for zero-allocation hot loops, while HTML implements Node so existing builders compose without rewriting.
+    rejected:
+      - option: Keep concatenating render.HTML strings across every component and row.
+        why: Table-heavy SSR pages allocated 3.4 MiB and 17,300 heap objects per request from intermediate HTML strings.
+      - option: Replace render.HTML everywhere with imperative writer callbacks.
+        why: Imperative writers hurt day-to-day readability and break existing render.HTML callers; declarative Node with render.Func gives both ergonomics and an extreme-speed escape hatch.
+    upholds: [node-escaping-matches-tag, buf-truncate-rolls-back]

@@ -1,0 +1,40 @@
+---
+import Base from "../../layouts/Base.astro";
+import { searchArticles } from "../../lib/db.mjs";
+
+const url = Astro.url;
+const q = (url.searchParams.get("q") || "").trim();
+const category = (url.searchParams.get("category") || "").trim();
+const pageNum = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+const { items, total, page, totalPages } = searchArticles(q, category, pageNum, 20);
+---
+<Base title="Articles">
+  <h1>Engineering Field Notes</h1>
+  <form method="GET" action="/articles" class="card">
+    <input name="q" value={q} placeholder="Search title or summary" />
+    <select name="category">
+      <option value="">All categories</option>
+      <option value="databases" selected={category === "databases"}>Databases</option>
+      <option value="architecture" selected={category === "architecture"}>Architecture</option>
+      <option value="frontend" selected={category === "frontend"}>Frontend</option>
+      <option value="operations" selected={category === "operations"}>Operations</option>
+    </select>
+    <button type="submit">Search</button>
+  </form>
+  <p>{total} matching articles (page {page} of {totalPages})</p>
+  <table>
+    <thead><tr><th>Article</th><th>Category</th><th>Author</th><th>Status</th><th>Views</th><th>Read</th></tr></thead>
+    <tbody>
+      {items.map((ar: any) => (
+        <tr>
+          <td><a href={`/articles/${ar.id}`}>{ar.title}</a></td>
+          <td>{ar.category}</td>
+          <td>{ar.author_name}</td>
+          <td><span class="badge">{ar.status}</span></td>
+          <td>{ar.views}</td>
+          <td>{ar.reading_min} min</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</Base>

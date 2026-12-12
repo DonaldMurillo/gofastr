@@ -49,6 +49,16 @@ type CardProps struct {
 }
 
 // Card renders a card around its body.
+// ValidateTitleTag resolves p.TitleTag (default "h3") and panics if it is not
+// h1 through h6, matching [Card].
+func (p CardProps) ValidateTitleTag() string {
+	tag := orDefault(p.TitleTag, "h3")
+	if len(tag) != 2 || tag[0] != 'h' || tag[1] < '1' || tag[1] > '6' {
+		panic("headless: Card TitleTag must be h1 to h6, not " + strconv.Quote(tag))
+	}
+	return tag
+}
+
 func Card(p CardProps, s Classes, body ...render.HTML) render.HTML {
 	if p.Action != "" && p.Href != "" {
 		panic("headless: Card Action and Href together nest a control inside the card's link")

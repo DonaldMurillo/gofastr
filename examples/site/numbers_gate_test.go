@@ -77,6 +77,21 @@ func TestNumbersStripZeroNpmPackages(t *testing.T) {
 			case ".git", "dist", "node_modules":
 				return filepath.SkipDir
 			}
+			// External competitor comparison apps and the Chromium CDP benchmark
+			// harness live under benchmarks/compare; GoFastr's own apps under
+			// benchmarks/compare/*/apps/gofastr remain gated here.
+			if rel, relErr := filepath.Rel(root, path); relErr == nil {
+				switch filepath.ToSlash(rel) {
+				case "benchmarks/compare/apps/nextjs",
+					"benchmarks/compare/full-ui/apps/htmx",
+					"benchmarks/compare/full-ui/apps/nextjs",
+					"benchmarks/compare/full-ui/apps/astro",
+					"benchmarks/compare/db-ssr/apps/nextjs",
+					"benchmarks/compare/db-ssr/apps/astro",
+					"benchmarks/compare/harness/browser":
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 		if d.Name() == "package.json" {

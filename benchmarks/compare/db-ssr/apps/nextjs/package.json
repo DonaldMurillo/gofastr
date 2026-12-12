@@ -1,0 +1,21 @@
+{
+  "name": "fieldnotes-dbssr-nextjs",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 18080"
+  },
+  "dependencies": {
+    "marked": "15.0.12",
+    "next": "15.5.29",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.18",
+    "@types/react": "19.1.4",
+    "@types/react-dom": "19.1.4",
+    "typescript": "5.8.3"
+  }
+}

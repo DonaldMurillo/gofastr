@@ -1,0 +1,15 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.27-bookworm AS builder
+WORKDIR /src
+COPY . .
+WORKDIR /src/benchmarks/compare/apps/gofastr
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/pulsebench-gofastr .
+
+FROM debian:bookworm-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/pulsebench-gofastr /usr/local/bin/pulsebench-gofastr
+ENV PORT=18080
+ENV BENCH_STATS=1
+ENV GOFASTR_ISOLATION=off
+EXPOSE 18080
+ENTRYPOINT ["/usr/local/bin/pulsebench-gofastr"]

@@ -1,9 +1,13 @@
 package uihost
 
 import (
+	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"hash/crc32"
+	stdhtml "html"
 	"io"
 	"net/http"
 	"strings"
@@ -12,7 +16,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
@@ -29,9 +32,47 @@ func WithNoInlineFirstPaint() Option {
 }
 
 type inlineBlock struct {
-	body string
-	gz   int
-	hash string // 'sha256-<base64>'
+	body     string
+	gz       int
+	hash     string // 'sha256-<base64>'
+	tagHTML  string // complete <style ...>body</style>\n when pre-built
+	tagFlate []byte // byte-aligned RFC 1951 deflate stream (BFINAL=0, DefaultCompression)
+	tagCRC   uint32 // IEEE CRC-32 of tagHTML
+}
+
+func deflateSyncBlock(s string) ([]byte, uint32) {
+	if s == "" {
+		return nil, 0
+	}
+	var out bytes.Buffer
+	fw, err := flate.NewWriter(&out, flate.DefaultCompression)
+	if err != nil {
+		return nil, 0
+	}
+	_, _ = io.WriteString(fw, s)
+	if err := fw.Flush(); err != nil {
+		return nil, 0
+	}
+	return out.Bytes(), crc32.ChecksumIEEE([]byte(s))
+}
+
+func buildCompStyleTag(names []string, href, body string) string {
+	var b strings.Builder
+	b.Grow(len(body) + len(href) + 64)
+	b.WriteString(`<style data-cui-bundle="`)
+	b.WriteString(strings.Join(names, ","))
+	if href != "" {
+		b.WriteString(`" data-cui-bundle-href="`)
+		b.WriteString(stdhtml.EscapeString(href))
+	}
+	b.WriteString(`">`)
+	b.WriteString(body)
+	b.WriteString("</style>\n")
+	return b.String()
+}
+
+func buildAppStyleTag(body string) string {
+	return `<style id="cui-app-css">` + body + "</style>\n"
 }
 
 func newInlineBlock(body string) (inlineBlock, bool) {
@@ -131,7 +172,9 @@ type firstPaintCache struct {
 	app            inlineBlock
 	appOK          bool
 	bundles        sync.Map // bundleKey → bundleBlock
+	fastBundles    sync.Map // bundleKey{names, themeHash} → bundleBlock
 	n              atomic.Int32
+	nFast          atomic.Int32
 	subsets        sync.Map // subsetKey → bundleBlock
 	nSubsets       atomic.Int32
 	behaviorOnce   sync.Once
@@ -142,13 +185,16 @@ type bundleKey struct{ names, version string }
 
 type bundleBlock struct {
 	inlineBlock
-	names     []string // the components the block carries, for data-cui-bundle
-	key       bundleKey
-	droppable []string
-	fullURL   string
-	href      string
-	ok        bool
-	fitsHead  bool
+	names        []string // the components the block carries, for data-cui-bundle
+	key          bundleKey
+	droppable    []string
+	droppableIdx map[string]int
+	behaviorMask []byte
+	prunePlan    *cssPrunePlan
+	fullURL      string
+	href         string
+	ok           bool
+	fitsHead     bool
 }
 
 var (
@@ -171,6 +217,10 @@ func (ds *UIHost) appCSSBlock() (inlineBlock, bool) {
 	c.appOnce.Do(func() {
 		body, _ := ds.appCSSCached()
 		c.app, c.appOK = newStyleBlock(body)
+		if c.appOK {
+			c.app.tagHTML = buildAppStyleTag(c.app.body)
+			c.app.tagFlate, c.app.tagCRC = deflateSyncBlock(c.app.tagHTML)
+		}
 	})
 	return c.app, c.appOK
 }
@@ -186,8 +236,12 @@ func (ds *UIHost) fullInlineHeadFits(comp inlineBlock) bool {
 }
 
 func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
-	theme := ds.activeTheme()
-	th := style.ThemeHash(theme)
+	theme, th := ds.activeThemeHash()
+	c := &ds.firstPaint
+	fastKey := bundleKey{names: strings.Join(names, ","), version: th}
+	if v, ok := c.fastBundles.Load(fastKey); ok {
+		return v.(bundleBlock)
+	}
 	kept := make([]string, 0, len(names))
 	entries := make([]*registry.Entry, 0, len(names))
 	versions := make([]string, 0, len(names))
@@ -201,9 +255,10 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 		versions = append(versions, e.VersionForHash(theme, th))
 	}
 	key := bundleKey{names: strings.Join(kept, ","), version: hashStrings(versions...)}
-	c := &ds.firstPaint
 	if v, ok := c.bundles.Load(key); ok {
-		return v.(bundleBlock)
+		blk := v.(bundleBlock)
+		storeFastBundle(c, fastKey, blk)
+		return blk
 	}
 	b := borrowBuilder()
 	defer returnBuilder(b)
@@ -212,18 +267,42 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 		b.WriteByte('\n')
 	}
 	blk, ok := newStyleBlock(b.String())
+	if ok {
+		blk.tagHTML = buildCompStyleTag(kept, "", blk.body)
+		blk.tagFlate, blk.tagCRC = deflateSyncBlock(blk.tagHTML)
+	}
+	plan := compileCSSPrunePlan(blk.body)
+	var drop []string
+	var dropIdx map[string]int
+	var behMask []byte
+	if plan != nil {
+		drop = plan.droppable
+		dropIdx, behMask = buildDroppableIndex(drop, ds.behaviorClassTokens())
+	}
 	out := bundleBlock{
 		inlineBlock: blk, names: kept, key: key, ok: ok,
-		droppable: droppableClasses(blk.body),
-		fullURL:   liveSheetURL(names, theme, th),
-		fitsHead:  ok && ds.fullInlineHeadFits(blk),
+		droppable:    drop,
+		droppableIdx: dropIdx,
+		behaviorMask: behMask,
+		prunePlan:    plan,
+		fullURL:      liveSheetURL(names, theme, th),
+		fitsHead:     ok && ds.fullInlineHeadFits(blk),
 	}
 	if c.n.Load() < maxCachedBundles {
 		if _, loaded := c.bundles.LoadOrStore(key, out); !loaded {
 			c.n.Add(1)
 		}
 	}
+	storeFastBundle(c, fastKey, out)
 	return out
+}
+
+func storeFastBundle(c *firstPaintCache, key bundleKey, blk bundleBlock) {
+	if c.nFast.Load() < maxCachedBundles {
+		if _, loaded := c.fastBundles.LoadOrStore(key, blk); !loaded {
+			c.nFast.Add(1)
+		}
+	}
 }
 
 type firstPaintPlan struct {
@@ -321,19 +400,57 @@ type cspDirective struct {
 	srcs []string
 }
 
+type cspCacheKey struct {
+	policy  string
+	styles  string
+	scripts string
+}
+
+type cspCacheVal struct {
+	out string
+	ok  bool
+}
+
+const maxCSPCacheEntries = 512
+
+var (
+	cspAllowCache  sync.Map
+	cspAllowCacheN atomic.Int32
+)
+
 func cspAllowInline(policy string, styles, scripts []string) (string, bool) {
 	if strings.TrimSpace(policy) == "" {
 		return policy, true
+	}
+	key := cspCacheKey{
+		policy:  policy,
+		styles:  strings.Join(styles, " "),
+		scripts: strings.Join(scripts, " "),
+	}
+	if v, ok := cspAllowCache.Load(key); ok {
+		cv := v.(cspCacheVal)
+		return cv.out, cv.ok
 	}
 	parts := strings.Split(policy, ",")
 	for i, part := range parts {
 		np, ok := patchPolicy(part, styles, scripts)
 		if !ok {
+			storeCSPCache(key, cspCacheVal{ok: false})
 			return "", false
 		}
 		parts[i] = np
 	}
-	return strings.Join(parts, ", "), true
+	res := strings.Join(parts, ", ")
+	storeCSPCache(key, cspCacheVal{out: res, ok: true})
+	return res, true
+}
+
+func storeCSPCache(key cspCacheKey, val cspCacheVal) {
+	if cspAllowCacheN.Load() < maxCSPCacheEntries {
+		if _, loaded := cspAllowCache.LoadOrStore(key, val); !loaded {
+			cspAllowCacheN.Add(1)
+		}
+	}
 }
 
 func patchPolicy(policy string, styles, scripts []string) (string, bool) {

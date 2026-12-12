@@ -1,0 +1,43 @@
+---
+import Base from "../layouts/Base.astro";
+import { getHomeData } from "../lib/db.mjs";
+
+const { counts, featured, recent } = getHomeData();
+---
+<Base title="Home">
+  <section class="card">
+    <h1>FieldNotes Knowledge Base</h1>
+    <p>500 indexed engineering articles queried live from SQLite and rendered server-side under 1 vCPU / 1 GiB.</p>
+    <p><a href="/articles">Browse Articles</a> · <a href="/articles/42">Read Note #42</a></p>
+  </section>
+  <section class="stats">
+    {counts.map((c: any) => (
+      <div class="card"><div>{c.category}</div><strong>{c.count}</strong></div>
+    ))}
+  </section>
+  <section class="grid">
+    {featured.map((ar: any) => (
+      <article class="card">
+        <h3><a href={`/articles/${ar.id}`}>{ar.title}</a></h3>
+        <p>{ar.author_name} · {ar.category} · {ar.views} views</p>
+        <p>{ar.summary}</p>
+      </article>
+    ))}
+  </section>
+  <h2>Latest field notes</h2>
+  <table>
+    <thead><tr><th>Article</th><th>Category</th><th>Author</th><th>Status</th><th>Views</th><th>Read</th></tr></thead>
+    <tbody>
+      {recent.map((ar: any) => (
+        <tr>
+          <td><a href={`/articles/${ar.id}`}>{ar.title}</a></td>
+          <td>{ar.category}</td>
+          <td>{ar.author_name}</td>
+          <td><span class="badge">{ar.status}</span></td>
+          <td>{ar.views}</td>
+          <td>{ar.reading_min} min</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</Base>

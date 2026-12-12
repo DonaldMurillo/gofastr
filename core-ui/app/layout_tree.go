@@ -221,17 +221,19 @@ func (l *Layout) isTree() bool {
 
 // LayoutTree addresses one tree-layout layer's placement points during a build.
 type LayoutTree struct {
-	ctx        context.Context
-	layer      int // chain index of this layer
-	key        string
-	layoutName string
-	layout     *Layout
-	spec       *LayoutSpec
-	fills      *fillSet
-	primary    render.HTML
-	guards     regionGuards
-	collect    bool
-	outermost  bool
+	ctx             context.Context
+	layer           int // chain index of this layer
+	key             string
+	layoutName      string
+	layout          *Layout
+	spec            *LayoutSpec
+	fills           *fillSet
+	primary         render.HTML
+	primaryStream   func(*render.Buf)
+	primaryCaptured render.HTML
+	guards          regionGuards
+	collect         bool
+	outermost       bool
 }
 
 func (t *LayoutTree) vtNameAttr(tr Transition, slot string) (string, bool) {
@@ -283,14 +285,24 @@ func (t *LayoutTree) Primary() render.HTML {
 	for k, v := range t.vtCellAttrs(t.primaryTransition(), keyedSlotName("primary", t.primaryPickName())) {
 		slotAttrs[k] = v
 	}
+	content := t.primary
+	if t.primaryStream != nil {
+		pb := render.AcquireBuf(8 << 10)
+		defer render.ReleaseBuf(pb)
+		t.primaryStream(pb)
+		content = pb.HTML()
+		if t.primaryCaptured == "" {
+			t.primaryCaptured = content
+		}
+	}
 	var cell render.HTML
 	if t.outermost {
-		cell = html.Main(html.MainConfig{ExtraAttrs: slotAttrs}, t.primary)
+		cell = html.Main(html.MainConfig{ExtraAttrs: slotAttrs}, content)
 	} else {
 		if len(slotAttrs) > 0 {
 			slotAttrs["tabindex"] = "-1"
 		}
-		cell = html.Div(html.DivConfig{Class: "layout-content", ExtraAttrs: slotAttrs}, t.primary)
+		cell = html.Div(html.DivConfig{Class: "layout-content", ExtraAttrs: slotAttrs}, content)
 	}
 	var ld *Loading
 	if t.spec != nil {
@@ -467,11 +479,14 @@ func (l *Layout) wrapTreeLayer(ctx context.Context, chain []LayoutLayer, i, from
 }
 
 func checkBuildInventory(l *Layout, key string, i int, body, primary render.HTML) error {
+	return checkInventoryCounts(l, key, i, func(needle string) int {
+		return strings.Count(string(body), needle) - strings.Count(string(primary), needle)
+	})
+}
+
+func checkInventoryCounts(l *Layout, key string, i int, count func(string) int) error {
 	if l.spec == nil {
 		return nil
-	}
-	count := func(needle string) int {
-		return strings.Count(string(body), needle) - strings.Count(string(primary), needle)
 	}
 	key = render.Escape(key)
 	wantMain := 0

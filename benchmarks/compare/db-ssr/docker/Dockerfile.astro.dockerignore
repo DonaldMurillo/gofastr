@@ -1,0 +1,7 @@
+*
+!benchmarks/compare/db-ssr/apps/astro
+!benchmarks/compare/db-ssr/apps/astro/**
+benchmarks/compare/db-ssr/apps/astro/node_modules
+benchmarks/compare/db-ssr/apps/astro/dist
+*.db
+*.sqlite

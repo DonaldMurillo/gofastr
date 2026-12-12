@@ -1,0 +1,12 @@
+.field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 14rem; }
+.field label { font-size: 0.85rem; font-weight: 500; }
+.field input, .field select {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  background: var(--bg);
+}
+.field input[aria-invalid="true"] { border-color: var(--danger-fg); }
+.fieldError { color: var(--danger-fg); font-size: 0.85rem; margin: 0.25rem 0 0; }
+.formStatus { color: var(--success-fg); font-weight: 500; margin: 0.5rem 0 0; }

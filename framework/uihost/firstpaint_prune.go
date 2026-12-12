@@ -19,21 +19,43 @@ type subsetKey struct {
 	present string
 }
 
+func buildDroppableIndex(droppable []string, behavior map[string]struct{}) (map[string]int, []byte) {
+	if len(droppable) == 0 {
+		return nil, nil
+	}
+	idx := make(map[string]int, len(droppable))
+	mask := make([]byte, len(droppable))
+	for i, t := range droppable {
+		idx[t] = i
+		if _, ok := behavior[t]; ok {
+			mask[i] = '1'
+		} else {
+			mask[i] = '0'
+		}
+	}
+	return idx, mask
+}
+
 func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, bool) {
 	if len(b.droppable) == 0 || b.fullURL == "" {
 		return bundleBlock{}, false
 	}
-	have := ds.behaviorClassTokens()
-	for _, m := range markup {
-		have = classTokens(m, have)
-	}
 	present := make([]byte, len(b.droppable))
+	if len(b.behaviorMask) == len(present) {
+		copy(present, b.behaviorMask)
+	} else {
+		for i := range present {
+			present[i] = '0'
+		}
+	}
+	for _, m := range markup {
+		markClassTokens(m, b.droppableIdx, present)
+	}
 	missing := false
-	for i, t := range b.droppable {
-		if _, ok := have[t]; ok {
-			present[i] = '1'
-		} else {
-			present[i], missing = '0', true
+	for _, c := range present {
+		if c == '0' {
+			missing = true
+			break
 		}
 	}
 	if !missing {
@@ -45,18 +67,312 @@ func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, 
 		blk := v.(bundleBlock)
 		return blk, blk.ok
 	}
-	css, ok := pruneCSS(b.body, func(t string) bool { _, ok := have[t]; return ok })
-	out := bundleBlock{names: b.names, key: b.key, href: b.fullURL}
-	if ok {
-		out.inlineBlock, out.ok = newInlineBlock(css)
-		out.fitsHead = out.ok && ds.fullInlineHeadFits(out.inlineBlock)
-	}
+	out := ds.buildSubsetBlock(b, present)
 	if c.nSubsets.Load() < maxCachedBundles {
 		if _, loaded := c.subsets.LoadOrStore(key, out); !loaded {
 			c.nSubsets.Add(1)
 		}
 	}
 	return out, out.ok
+}
+
+func markClassTokens(s string, idx map[string]int, present []byte) {
+	for {
+		i := strings.Index(s, subsetPrefix)
+		if i < 0 {
+			return
+		}
+		j := i + len(subsetPrefix)
+		for j < len(s) && isClassByte(s[j]) {
+			j++
+		}
+		if pos, ok := idx[s[i:j]]; ok {
+			present[pos] = '1'
+		}
+		s = s[j:]
+	}
+}
+
+type cssRuleNode struct {
+	alwaysKeep bool
+	keepEmpty  bool
+	prelude    string
+	raw        string
+	branches   [][]uint64 // each branch is a bitset of required droppable class bits
+	children   []cssRuleNode
+}
+
+type cssPrunePlan struct {
+	droppable []string
+	words     int
+	roots     []cssRuleNode
+}
+
+func compileCSSPrunePlan(css string) *cssPrunePlan {
+	idx := map[string]int{}
+	var droppable []string
+	var roots []cssRuleNode
+	end, ok := parsePruneBlock(css, 0, idx, &droppable, &roots)
+	if !ok || end != len(css) {
+		return nil
+	}
+	words := (len(droppable) + 63) / 64
+	finalizePlanBitsets(roots, words)
+	return &cssPrunePlan{droppable: droppable, words: words, roots: roots}
+}
+
+func finalizePlanBitsets(nodes []cssRuleNode, words int) {
+	for i := range nodes {
+		if len(nodes[i].children) > 0 {
+			finalizePlanBitsets(nodes[i].children, words)
+			continue
+		}
+		for j, br := range nodes[i].branches {
+			if len(br) < words {
+				padded := make([]uint64, words)
+				copy(padded, br)
+				nodes[i].branches[j] = padded
+			}
+		}
+	}
+}
+
+func parsePruneBlock(css string, i int, idx map[string]int, droppable *[]string, out *[]cssRuleNode) (int, bool) {
+	for {
+		i = skipSpaceAndComments(css, i)
+		if i >= len(css) || css[i] == '}' {
+			return i, true
+		}
+		start := i
+		j, ok := scanPrelude(css, i)
+		if !ok {
+			return 0, false
+		}
+		if css[j] == ';' {
+			*out = append(*out, cssRuleNode{alwaysKeep: true, raw: css[start : j+1]})
+			i = j + 1
+			continue
+		}
+		if j == start {
+			return 0, false
+		}
+		node, next, ok := parsePruneRule(css, start, j, idx, droppable)
+		if !ok {
+			return 0, false
+		}
+		*out = append(*out, node)
+		i = next
+	}
+}
+
+func parsePruneRule(css string, start, j int, idx map[string]int, droppable *[]string) (cssRuleNode, int, bool) {
+	prelude := css[start:j]
+	closePos, ok := matchBrace(css, j)
+	if !ok {
+		return cssRuleNode{}, 0, false
+	}
+	if prelude[0] == '@' {
+		name := prelude
+		if k := strings.IndexAny(name, " \t\n\r\f({"); k >= 0 {
+			name = name[:k]
+		}
+		if !groupAtRules[strings.ToLower(name)] {
+			return cssRuleNode{alwaysKeep: true, raw: css[start : closePos+1]}, closePos + 1, true
+		}
+		var children []cssRuleNode
+		end, ok := parsePruneBlock(css, j+1, idx, droppable, &children)
+		if !ok || end != closePos {
+			return cssRuleNode{}, 0, false
+		}
+		return cssRuleNode{
+			prelude:   prelude,
+			keepEmpty: strings.EqualFold(name, "@layer"),
+			children:  children,
+		}, closePos + 1, true
+	}
+	branches, alwaysKeep := compileSelectorBitsets(prelude, idx, droppable)
+	return cssRuleNode{
+		alwaysKeep: alwaysKeep,
+		raw:        css[start : closePos+1],
+		branches:   branches,
+	}, closePos + 1, true
+}
+
+func compileSelectorBitsets(sel string, idx map[string]int, droppable *[]string) ([][]uint64, bool) {
+	var rawBranches [][]string
+	var cur []string
+	depth := 0
+	for i := 0; i < len(sel); i++ {
+		next, tok, kind := stepSelectorToken(sel, i, &depth)
+		switch kind {
+		case selKeepRule:
+			return nil, true
+		case selComma:
+			if len(cur) == 0 {
+				return nil, true
+			}
+			rawBranches = append(rawBranches, cur)
+			cur = nil
+		case selClass:
+			cur = append(cur, tok)
+		}
+		i = next
+	}
+	if len(cur) == 0 {
+		return nil, true
+	}
+	rawBranches = append(rawBranches, cur)
+	branches := make([][]uint64, len(rawBranches))
+	for b, toks := range rawBranches {
+		var mask []uint64
+		for _, tok := range toks {
+			mask = setClassBit(mask, classIndex(tok, idx, droppable))
+		}
+		branches[b] = mask
+	}
+	return branches, false
+}
+
+const (
+	selSkip = iota
+	selKeepRule
+	selComma
+	selClass
+)
+
+func stepSelectorToken(sel string, i int, depth *int) (int, string, int) {
+	switch sel[i] {
+	case '\\':
+		return i, "", selKeepRule
+	case '"', '\'':
+		return skipString(sel, i) - 1, "", selSkip
+	case '/':
+		if i+1 < len(sel) && sel[i+1] == '*' {
+			return skipSpaceAndComments(sel, i) - 1, "", selSkip
+		}
+	case '(', '[':
+		*depth++
+	case ')', ']':
+		*depth--
+	case ',':
+		if *depth == 0 {
+			return i, "", selComma
+		}
+	case '.':
+		if *depth == 0 && strings.HasPrefix(sel[i+1:], subsetPrefix) {
+			end, conservative := scanSelectorClassToken(sel, i+1)
+			if conservative {
+				return i, "", selKeepRule
+			}
+			return end - 1, sel[i+1 : end], selClass
+		}
+	}
+	return i, "", selSkip
+}
+
+func scanSelectorClassToken(sel string, start int) (int, bool) {
+	j := start + len(subsetPrefix)
+	for j < len(sel) && isClassByte(sel[j]) {
+		j++
+	}
+	if j < len(sel) && (sel[j] == '\\' || sel[j] >= 0x80) {
+		return j, true
+	}
+	return j, false
+}
+
+func classIndex(tok string, idx map[string]int, droppable *[]string) int {
+	if pos, ok := idx[tok]; ok {
+		return pos
+	}
+	pos := len(*droppable)
+	idx[tok] = pos
+	*droppable = append(*droppable, tok)
+	return pos
+}
+
+func setClassBit(words []uint64, bit int) []uint64 {
+	w := bit / 64
+	if w >= len(words) {
+		grown := make([]uint64, w+1)
+		copy(grown, words)
+		words = grown
+	}
+	words[w] |= 1 << uint(bit%64)
+	return words
+}
+
+func (p *cssPrunePlan) prune(present []byte) string {
+	var stack [8]uint64
+	var mask []uint64
+	if p.words <= len(stack) {
+		mask = stack[:p.words]
+	} else {
+		mask = make([]uint64, p.words)
+	}
+	for i, c := range present {
+		if c == '1' && i < len(p.droppable) {
+			mask[i/64] |= 1 << uint(i%64)
+		}
+	}
+	var out strings.Builder
+	evalPruneNodes(p.roots, mask, &out)
+	return out.String()
+}
+
+func evalPruneNodes(nodes []cssRuleNode, mask []uint64, out *strings.Builder) {
+	for i := range nodes {
+		n := &nodes[i]
+		if n.alwaysKeep {
+			out.WriteString(n.raw)
+			continue
+		}
+		if n.prelude != "" {
+			var inner strings.Builder
+			evalPruneNodes(n.children, mask, &inner)
+			if inner.Len() > 0 || n.keepEmpty {
+				out.WriteString(n.prelude)
+				out.WriteByte('{')
+				out.WriteString(inner.String())
+				out.WriteByte('}')
+			}
+			continue
+		}
+		if selectorBitsetsMatch(n.branches, mask) {
+			out.WriteString(n.raw)
+		}
+	}
+}
+
+func selectorBitsetsMatch(branches [][]uint64, mask []uint64) bool {
+	for _, br := range branches {
+		matched := true
+		for w, need := range br {
+			if mask[w]&need != need {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
+	out := bundleBlock{names: b.names, key: b.key, href: b.fullURL}
+	if b.prunePlan == nil {
+		return out
+	}
+	css := b.prunePlan.prune(present)
+	out.inlineBlock, out.ok = newInlineBlock(css)
+	if out.ok {
+		out.inlineBlock.tagHTML = buildCompStyleTag(out.names, out.href, out.inlineBlock.body)
+		out.inlineBlock.tagFlate, out.inlineBlock.tagCRC = deflateSyncBlock(out.inlineBlock.tagHTML)
+	}
+	out.fitsHead = out.ok && ds.fullInlineHeadFits(out.inlineBlock)
+	return out
 }
 
 func (ds *UIHost) behaviorClassTokens() map[string]struct{} {

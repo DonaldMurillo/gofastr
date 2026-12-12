@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	stdhtml "html"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -19,7 +20,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/seo"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -211,7 +211,7 @@ func pageStatus(res app.RenderResult, recorded int) int {
 }
 
 func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx context.Context, html render.HTML, path string, comp component.Component, status int) {
-	page := render.HTML(scrubTitleInvisibles(string(html)))
+	page := scrubTitleInvisibles(string(html))
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Vary", "Cookie")
@@ -225,23 +225,138 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 		setSessionCookieWith(w, r, sess.Token, ds.trustedFor(r))
 	}
 
-	out := injectConfirmTemplate(string(page), r)
+	confirmTpl := string(preset.ConfirmTemplateHTML(r.Context()))
 	widgets, toastSheets := widgetSSRHTML(r)
 	inline := &inlineHead{
-		allow:  func(styles, scripts []string) bool { return allowInlineHashes(w.Header(), styles, scripts) },
-		markup: widgets,
-		sheets: toastSheets,
+		allow:      func(styles, scripts []string) bool { return allowInlineHashes(w.Header(), styles, scripts) },
+		markup:     widgets,
+		sheets:     toastSheets,
+		confirmTpl: confirmTpl,
 	}
-	out = ds.injectChromeDoc(ctx, coverSafeArea(out), path, sessionID, boundedPresenceParam(r), true, comp, inline, status)
-	out = injectHeadData(ctx, out)
-	out = injectWidgetSSR(out, widgets)
+	parts := ds.buildChromeParts(ctx, page, path, sessionID, boundedPresenceParam(r), true, comp, inline, status)
+	headData := headDataBlock(ctx, parts.page, parts.headOpenInsert, parts.headMeta.String(), parts.headAfterComp.String(), confirmTpl, widgets)
 
 	ds.writeAgentLinkHeaders(ctx, w, r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if status != 0 && status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	fmt.Fprint(w, out)
+	writeDocumentStream(w, parts, headData, confirmTpl, widgets)
+	parts.release()
+}
+
+func writeDocumentStream(w io.Writer, parts chromeParts, headData, confirmTpl, widgets string) {
+	p := parts.page
+	headOpen := strings.Index(p, "<head>")
+	headClose := strings.Index(p, "</head>")
+	if headOpen < 0 || headClose < 0 || headClose < headOpen {
+		// Fallback to exact marker-by-marker behavior for unusual layouts.
+		if confirmTpl != "" {
+			parts.page = replaceChromeMarker(parts.page, "</body>", confirmTpl+"</body>", "confirm dialog")
+		}
+		parts.page = coverSafeArea(parts.page)
+		out := applyChromeParts(parts)
+		if headData != "" {
+			if i := strings.LastIndex(out, "</head>"); i >= 0 {
+				out = out[:i] + headData + "\n" + out[i:]
+			}
+		}
+		out = injectWidgetSSR(out, widgets)
+		_, _ = io.WriteString(w, out)
+		return
+	}
+	// Fast single-pass stream: zero full-document copies, zero 61 KiB CSS builder copies.
+	headOpenEnd := headOpen + len("<head>")
+	_, _ = io.WriteString(w, p[:headOpenEnd])
+	_, _ = io.WriteString(w, parts.headOpenInsert)
+	writeHeadInnerSafeArea(w, p[headOpenEnd:headClose])
+	_, _ = io.WriteString(w, parts.headMeta.String())
+	writeInlinedCompStyleWriter(w, parts.inlined)
+	_, _ = io.WriteString(w, parts.headAfterComp.String())
+	writeInlinedAppStyleWriter(w, parts.inlined)
+	_, _ = io.WriteString(w, parts.headTail.String())
+	_, _ = io.WriteString(w, parts.scripts.String())
+	if headData != "" {
+		_, _ = io.WriteString(w, headData)
+		_, _ = io.WriteString(w, "\n")
+	}
+	writeBodyStream(w, p[headClose:], confirmTpl, widgets)
+}
+
+func writeHeadInnerSafeArea(w io.Writer, headInner string) {
+	const oldVP = `content="width=device-width, initial-scale=1.0" name="viewport"`
+	const newVP = `content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport"`
+	if i := strings.Index(headInner, oldVP); i >= 0 {
+		_, _ = io.WriteString(w, headInner[:i])
+		_, _ = io.WriteString(w, newVP)
+		_, _ = io.WriteString(w, headInner[i+len(oldVP):])
+		return
+	}
+	_, _ = io.WriteString(w, headInner)
+}
+
+func writeBodyStream(w io.Writer, rest, confirmTpl, widgets string) {
+	if confirmTpl == "" && widgets == "" {
+		_, _ = io.WriteString(w, rest)
+		return
+	}
+	if bodyClose := strings.Index(rest, "</body>"); bodyClose >= 0 {
+		_, _ = io.WriteString(w, rest[:bodyClose])
+		if confirmTpl != "" {
+			_, _ = io.WriteString(w, confirmTpl)
+		}
+		if widgets != "" {
+			_, _ = io.WriteString(w, widgets)
+		}
+		_, _ = io.WriteString(w, rest[bodyClose:])
+		return
+	}
+	if confirmTpl != "" {
+		slog.Default().Warn("uihost: page is missing a structural marker; chrome not injected",
+			"marker", "</body>", "injecting", "confirm dialog",
+			"hint", "custom layouts must emit <head>…</head> and …</body> so the host can inject the runtime")
+	}
+	if widgets != "" {
+		slog.Default().Warn("uihost: page is missing a structural marker; chrome not injected",
+			"marker", "</body>", "injecting", "widget chrome",
+			"hint", "custom layouts must emit <head>…</head> and …</body> so the host can inject the runtime")
+	}
+	_, _ = io.WriteString(w, rest)
+}
+
+type precompressedFlateWriter interface {
+	WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error)
+}
+
+func writePrecompressedBlock(w io.Writer, flateBytes []byte, rawCRC uint32, raw string) {
+	if pw, ok := w.(precompressedFlateWriter); ok && len(flateBytes) > 0 {
+		_, _ = pw.WritePrecompressedDeflate(flateBytes, rawCRC, raw)
+		return
+	}
+	_, _ = io.WriteString(w, raw)
+}
+
+func writeInlinedCompStyleWriter(w io.Writer, inlined *firstPaintPlan) {
+	if inlined == nil || inlined.comp == nil {
+		return
+	}
+	comp := inlined.comp
+	if comp.tagHTML != "" {
+		writePrecompressedBlock(w, comp.tagFlate, comp.tagCRC, comp.tagHTML)
+		return
+	}
+	_, _ = io.WriteString(w, buildCompStyleTag(comp.names, comp.href, comp.body))
+}
+
+func writeInlinedAppStyleWriter(w io.Writer, inlined *firstPaintPlan) {
+	if inlined == nil || inlined.linkApp {
+		return
+	}
+	if inlined.app.tagHTML != "" {
+		writePrecompressedBlock(w, inlined.app.tagFlate, inlined.app.tagCRC, inlined.app.tagHTML)
+		return
+	}
+	_, _ = io.WriteString(w, buildAppStyleTag(inlined.app.body))
 }
 
 func injectWidgetSSR(page, widgets string) string {
@@ -281,14 +396,6 @@ func widgetSSRHTML(r *http.Request) (string, []string) {
 		b.WriteString(chrome)
 	}
 	return b.String(), toastSheets
-}
-
-func injectConfirmTemplate(page string, r *http.Request) string {
-	tpl := preset.ConfirmTemplateHTML(r.Context())
-	if tpl == "" {
-		return page
-	}
-	return replaceChromeMarker(page, "</body>", string(tpl)+"</body>", "confirm dialog")
 }
 
 func replaceChromeMarker(page, marker, replacement, what string) string {
@@ -393,33 +500,103 @@ func (ds *UIHost) injectChromeModeFor(ctx context.Context, page, pagePath, sessi
 }
 
 func coverSafeArea(page string) string {
+	const oldVP = `content="width=device-width, initial-scale=1.0" name="viewport"`
+	const newVP = `content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport"`
 	head, body, ok := strings.Cut(page, "</head>")
-	if !ok {
+	if !ok || !strings.Contains(head, oldVP) {
 		return page
 	}
-	return strings.Replace(head, `content="width=device-width, initial-scale=1.0" name="viewport"`,
-		`content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport"`, 1) + "</head>" + body
+	return strings.Replace(head, oldVP, newVP, 1) + "</head>" + body
 }
 
 type inlineHead struct {
-	allow  func(styles, scripts []string) bool
-	markup string
-	sheets []string
+	allow      func(styles, scripts []string) bool
+	markup     string
+	sheets     []string
+	confirmTpl string
+}
+
+type chromeParts struct {
+	page           string
+	headOpenInsert string
+	headMeta       *strings.Builder
+	inlined        *firstPaintPlan
+	headAfterComp  *strings.Builder
+	headTail       *strings.Builder
+	scripts        *strings.Builder
+}
+
+func (c chromeParts) release() {
+	if c.headMeta != nil {
+		returnBuilder(c.headMeta)
+	}
+	if c.headAfterComp != nil {
+		returnBuilder(c.headAfterComp)
+	}
+	if c.headTail != nil {
+		returnBuilder(c.headTail)
+	}
+	if c.scripts != nil {
+		returnBuilder(c.scripts)
+	}
+}
+
+func applyChromeParts(parts chromeParts) string {
+	page := replaceChromeMarker(parts.page, "<head>", "<head>"+parts.headOpenInsert, "color-scheme bootstrap")
+	b := borrowBuilder()
+	defer returnBuilder(b)
+	b.WriteString(parts.headMeta.String())
+	writeInlinedCompStyleWriter(b, parts.inlined)
+	b.WriteString(parts.headAfterComp.String())
+	writeInlinedAppStyleWriter(b, parts.inlined)
+	b.WriteString(parts.headTail.String())
+	b.WriteString(parts.scripts.String())
+	return replaceChromeMarker(page, "</head>", b.String()+"</head>", "head chrome (SEO/CSS/scripts)")
 }
 
 func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, inline *inlineHead, status int) string {
-	ds.markServingBegun()
-	if ds.pageLoading != nil {
-		if c, _ := component.SafeRenderCtx(context.Background(), ds.pageLoading); c != "" {
-			page = replaceChromeMarker(page, "<body>",
-				"<body>"+`<div data-fui-page-loading>`+string(c)+"</div>", "page loading")
-		}
-	}
-	headClose := borrowBuilder()
-	defer returnBuilder(headClose)
-	scripts := borrowBuilder()
-	defer returnBuilder(scripts)
+	parts := ds.buildChromeParts(ctx, page, pagePath, sessionID, presenceTopic, bundle, comp, inline, status)
+	defer parts.release()
+	return applyChromeParts(parts)
+}
 
+func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, inline *inlineHead, status int) chromeParts {
+	ds.markServingBegun()
+	page = ds.injectPageLoading(page)
+	headMeta := borrowBuilder()
+	headAfterComp := borrowBuilder()
+	headTail := borrowBuilder()
+	scripts := borrowBuilder()
+
+	ds.writeChromeMeta(ctx, headMeta, pagePath, sessionID, presenceTopic, bundle, comp, status)
+	inlined := ds.writeChromeStyles(ctx, headAfterComp, headTail, page, bundle, inline)
+	ds.writeChromeDataAndPreloads(ctx, headTail, page, bundle, inline)
+	ds.writeChromeScripts(ctx, scripts, page, pagePath, bundle)
+
+	return chromeParts{
+		page:           page,
+		headOpenInsert: colorSchemeMeta + colorSchemeTag(inlined, bundle),
+		headMeta:       headMeta,
+		inlined:        inlined,
+		headAfterComp:  headAfterComp,
+		headTail:       headTail,
+		scripts:        scripts,
+	}
+}
+
+func (ds *UIHost) injectPageLoading(page string) string {
+	if ds.pageLoading == nil {
+		return page
+	}
+	c, _ := component.SafeRenderCtx(context.Background(), ds.pageLoading)
+	if c == "" {
+		return page
+	}
+	return replaceChromeMarker(page, "<body>",
+		"<body>"+`<div data-fui-page-loading>`+string(c)+"</div>", "page loading")
+}
+
+func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builder, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, status int) {
 	if sessionID != "" && !ds.noLiveChannel {
 		sseURL := "/__gofastr/sse?session=" + sessionID
 		if presenceTopic != "" {
@@ -428,7 +605,9 @@ func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID
 		if status == 0 || (status >= 200 && status < 300) {
 			sseURL += ds.declaredPresenceQuery(ctx, comp)
 		}
-		fmt.Fprintf(headClose, `<meta name="gofastr-sse" content="%s">`+"\n", sseURL)
+		headClose.WriteString(`<meta name="gofastr-sse" content="`)
+		headClose.WriteString(sseURL)
+		headClose.WriteString("\">\n")
 	}
 
 	var headParts []string
@@ -441,9 +620,7 @@ func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID
 	if ds.pwaConfig != nil {
 		headParts = append(headParts, pwaManifestLink(ctx))
 	}
-	for _, tag := range ds.headTags {
-		headParts = append(headParts, tag)
-	}
+	headParts = append(headParts, ds.headTags...)
 	if ld := ds.organizationJSONLD(); ld != "" {
 		headParts = append(headParts, ld)
 	}
@@ -452,101 +629,95 @@ func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID
 		headClose.WriteByte('\n')
 	}
 	if !bundle {
-		if routes := routesJSONScript(ctx, ds); routes != "" {
-			headClose.WriteString(routes)
-			headClose.WriteByte('\n')
-		}
-		if locales := ds.localesJSONScript(); locales != "" {
-			headClose.WriteString(locales)
-			headClose.WriteByte('\n')
-		}
+		writeLineIf(headClose, routesJSONScript(ctx, ds))
+		writeLineIf(headClose, ds.localesJSONScript())
 	}
+}
 
+func (ds *UIHost) writeChromeStyles(ctx context.Context, headAfterComp, headTail *strings.Builder, page string, bundle bool, inline *inlineHead) *firstPaintPlan {
 	var inlined *firstPaintPlan
 	if bundle && inline != nil && !ds.noInlineFirstPaint {
-		names, held := pageSheetNames(page, inline.sheets...)
-		if p, ok := ds.planFirstPaint(names, page, inline.markup); ok && inline.allow(p.styleHashes(), p.scriptHashes()) {
+		names, held := pageSheetNamesWithTemplate(page, inline.confirmTpl, inline.sheets...)
+		if p, ok := ds.planFirstPaint(names, page, inline.markup, inline.confirmTpl); ok && inline.allow(p.styleHashes(), p.scriptHashes()) {
 			inlined = p
-			if p.comp != nil {
-				headClose.WriteString(`<style data-cui-bundle="` + strings.Join(p.comp.names, ","))
-				if p.comp.href != "" {
-					headClose.WriteString(`" data-cui-bundle-href="` + stdhtml.EscapeString(p.comp.href))
-				}
-				headClose.WriteString(`">` + p.comp.body + "</style>\n")
-			}
-			theme := ds.activeTheme()
-			if prefetch := prefetchLinks(held, setOf(names), theme, style.ThemeHash(theme)); prefetch != "" {
-				headClose.WriteString(prefetch)
-				headClose.WriteByte('\n')
-			}
+			theme, th := ds.activeThemeHash()
+			writeLineIf(headAfterComp, prefetchLinks(held, setOf(names), theme, th))
 		}
 	}
 	if inlined == nil {
 		var always []string
+		var confirmTpl string
 		if inline != nil {
 			always = inline.sheets
+			confirmTpl = inline.confirmTpl
 		}
-		if tags := ds.componentCSSTags(page, bundle, always...); tags != "" {
-			headClose.WriteString(tags)
-			headClose.WriteByte('\n')
-		}
+		writeLineIf(headAfterComp, ds.componentCSSTagsWithTemplate(page, confirmTpl, bundle, always...))
 	}
+	ds.writeAppCSSTag(headTail, inlined, bundle)
+	return inlined
+}
+
+func (ds *UIHost) writeAppCSSTag(b *strings.Builder, inlined *firstPaintPlan, bundle bool) {
 	if inlined != nil && !inlined.linkApp {
-		headClose.WriteString(`<style id="cui-app-css">` + inlined.app.body + "</style>\n")
-	} else if ds.App != nil {
-		href := "/__gofastr/app.css"
-		if bundle {
-			_, cssHash := ds.appCSSCached()
-			href += "?v=" + cssHash
-		}
-		headClose.WriteString(`<link rel="stylesheet" href="` + href + `" id="cui-app-css">`)
-		headClose.WriteByte('\n')
+		return
 	}
+	if ds.App == nil {
+		return
+	}
+	b.WriteString(`<link rel="stylesheet" href="/__gofastr/app.css`)
 	if bundle {
-		if compute := widget.ComputeManifestScript(); compute != "" {
-			headClose.WriteString(compute)
-			headClose.WriteByte('\n')
-		}
-		if blocks := registry.DataBlocksHTML(); blocks != "" {
-			headClose.WriteString(blocks)
-			headClose.WriteByte('\n')
-		}
+		_, cssHash := ds.appCSSCached()
+		b.WriteString("?v=")
+		b.WriteString(cssHash)
+	}
+	b.WriteString("\" id=\"cui-app-css\">\n")
+}
+
+func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *strings.Builder, page string, bundle bool, inline *inlineHead) {
+	if bundle {
+		writeLineIf(headTail, widget.ComputeManifestScript())
+		writeLineIf(headTail, registry.DataBlocksHTML())
 	} else {
-		if catalog := catalogJSONScript(ds); catalog != "" {
-			headClose.WriteString(catalog)
-			headClose.WriteByte('\n')
-		}
-		if manifest := runtimeModuleManifestScript(); manifest != "" {
-			headClose.WriteString(manifest)
-			headClose.WriteByte('\n')
-		}
+		writeLineIf(headTail, catalogJSONScript(ds))
+		writeLineIf(headTail, runtimeModuleManifestScript())
 	}
 	skip := ""
 	if ctx.Value(staticExportKey{}) != nil {
 		skip = "rpc"
 	}
-	if preloads := runtimeModulePreloadLinks(page, skip); preloads != "" {
-		headClose.WriteString(preloads)
-		headClose.WriteByte('\n')
+	confirmTpl := ""
+	if inline != nil {
+		confirmTpl = inline.confirmTpl
 	}
+	writeLineIf(headTail, runtimeModulePreloadLinksExtra(page, confirmTpl, skip))
+}
 
+func (ds *UIHost) writeChromeScripts(ctx context.Context, scripts *strings.Builder, page, pagePath string, bundle bool) {
 	runtimeSrc := "/__gofastr/runtime.js"
 	if bundle {
 		_, mHash := ds.manifestJS(ctx)
-		scripts.WriteString(`<script defer src="/__gofastr/manifest.js?v=` + mHash + `"></script>`)
-		scripts.WriteByte('\n')
+		scripts.WriteString(`<script defer src="/__gofastr/manifest.js?v=`)
+		scripts.WriteString(mHash)
+		scripts.WriteString("\"></script>\n")
 		runtimeSrc += "?v=" + widget.RuntimeHash()
 	}
-	scripts.WriteString(`<script defer src="` + runtimeSrc + `"></script>`)
-	scripts.WriteByte('\n')
+	scripts.WriteString(`<script defer src="`)
+	scripts.WriteString(runtimeSrc)
+	scripts.WriteString("\"></script>\n")
 	if bundle {
 		for _, tag := range ds.actionScriptTags(page) {
 			scripts.WriteString(tag)
 			scripts.WriteByte('\n')
 		}
 	} else if ds.HasActions() {
-		scripts.WriteString(`<script defer src="/__gofastr/actions.js"></script>`)
-		scripts.WriteByte('\n')
+		scripts.WriteString("<script defer src=\"/__gofastr/actions.js\"></script>\n")
+	}
+	ds.writeExtraScriptTags(scripts, pagePath)
+}
+
+func (ds *UIHost) writeExtraScriptTags(scripts *strings.Builder, pagePath string) {
+	if len(ds.extraScripts) == 0 {
+		return
 	}
 	scopeKey := pagePath
 	if ds.App != nil && ds.App.Router != nil {
@@ -565,19 +736,25 @@ func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID
 		//gofastr:allow(GOFASTR1412) src passed samepath.Valid at registration: a same-origin path, no scheme or host.
 		fmt.Fprintf(scripts, `<script defer src="%s"%s></script>`+"\n", stdhtml.EscapeString(s.src), docAttr)
 	}
+}
 
-	colorTag := `<script src="/__gofastr/color-scheme.js"></script>`
+func colorSchemeTag(inlined *firstPaintPlan, bundle bool) string {
 	switch {
 	case inlined != nil:
 		//gofastr:allow(GOFASTR1805) hashed first-paint script: the CSP carries its sha256
-		colorTag = "<script>" + inlined.scheme.body + "</script>"
+		return "<script>" + inlined.scheme.body + "</script>"
 	case bundle:
-		colorTag = `<script src="/__gofastr/color-scheme.js?v=` + colorSchemeHash() + `"></script>`
+		return `<script src="/__gofastr/color-scheme.js?v=` + colorSchemeHash() + `"></script>`
+	default:
+		return `<script src="/__gofastr/color-scheme.js"></script>`
 	}
-	page = replaceChromeMarker(page, "<head>", "<head>"+colorSchemeMeta+colorTag, "color-scheme bootstrap")
-	headClose.WriteString(scripts.String())
-	page = replaceChromeMarker(page, "</head>", headClose.String()+"</head>", "head chrome (SEO/CSS/scripts)")
-	return page
+}
+
+func writeLineIf(b *strings.Builder, s string) {
+	if s != "" {
+		b.WriteString(s)
+		b.WriteByte('\n')
+	}
 }
 
 func (ds *UIHost) documentShell(ctx context.Context, path, title, body string) string {

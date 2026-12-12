@@ -453,6 +453,153 @@ func (a Action) Attrs() map[string]string {
 	return a.attrs()
 }
 
+// IsZero reports whether the Action has no configured RPC endpoint or method.
+func (a Action) IsZero() bool {
+	return a.method == "" && a.path == ""
+}
+
+type resolvedEffects struct {
+	hasPushState    bool
+	pushState       string
+	hasAfterDisable bool
+	hasAfterText    bool
+	afterText       string
+	hasClose        bool
+	hasNavigate     bool
+	navigate        string
+	hasOpen         bool
+	open            string
+	hasReset        bool
+	hasScrollTo     bool
+	scrollTo        string
+	hasSignal       bool
+	signal          string
+}
+
+func resolveBuiltinEffects(effects []Effect) (resolvedEffects, bool) {
+	var r resolvedEffects
+	for _, e := range effects {
+		switch eff := e.(type) {
+		case pushStateEffect:
+			r.hasPushState, r.pushState = true, eff.path
+		case afterDisableEffect:
+			r.hasAfterDisable = true
+		case afterTextEffect:
+			r.hasAfterText, r.afterText = true, eff.text
+		case closeWidgetEffect:
+			r.hasClose = true
+		case navigateEffect:
+			r.hasNavigate, r.navigate = true, eff.path
+		case openWidgetEffect:
+			r.hasOpen, r.open = true, eff.name
+		case resetFormEffect:
+			r.hasReset = true
+		case scrollToEffect:
+			r.hasScrollTo, r.scrollTo = true, eff.selector
+		case signalEffect:
+			r.hasSignal, r.signal = true, eff.name
+		default:
+			return resolvedEffects{}, false
+		}
+	}
+	return r, true
+}
+
+// VisitAttrs invokes fn for each data-cui-* attribute of a in sorted key order
+// with last-write-wins semantics for repeated effects, matching [Action.Attrs]
+// without allocating an intermediate map for built-in effects.
+func (a Action) VisitAttrs(fn func(k, v string)) {
+	if a.IsZero() {
+		return
+	}
+	if a.successAction != nil && a.successToast == nil {
+		panic("interactive: OnSuccessToastAction needs OnSuccessToast — the action rides the success toast")
+	}
+	eff, ok := resolveBuiltinEffects(a.effects)
+	if !ok {
+		m := a.attrs()
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			fn(k, m[k])
+		}
+		return
+	}
+	visitConfirmAttrs(fn, a.confirm)
+	if eff.hasPushState {
+		fn("data-cui-push-state", eff.pushState)
+	}
+	fn("data-cui-rpc", a.path)
+	visitRPCEffectsBeforeMethod(fn, a, eff)
+	fn("data-cui-rpc-method", a.method)
+	visitRPCEffectsAfterMethod(fn, a, eff)
+}
+
+func visitRPCEffectsBeforeMethod(fn func(k, v string), a Action, eff resolvedEffects) {
+	if eff.hasAfterDisable {
+		fn("data-cui-rpc-after-disable", "")
+	}
+	if eff.hasAfterText {
+		fn("data-cui-rpc-after-text", eff.afterText)
+	}
+	if a.body != "" {
+		fn("data-cui-rpc-body", a.body)
+	}
+	if eff.hasClose {
+		fn("data-cui-rpc-close", "true")
+	}
+	if a.errorToast != nil {
+		fn("data-cui-rpc-error-toast", *a.errorToast)
+	}
+}
+
+func visitRPCEffectsAfterMethod(fn func(k, v string), a Action, eff resolvedEffects) {
+	if eff.hasNavigate {
+		fn("data-cui-rpc-navigate", eff.navigate)
+	}
+	if eff.hasOpen {
+		fn("data-cui-rpc-open", eff.open)
+	}
+	if eff.hasReset {
+		fn("data-cui-rpc-reset", "true")
+	}
+	if eff.hasScrollTo {
+		fn("data-cui-rpc-scroll-to", eff.scrollTo)
+	}
+	if eff.hasSignal {
+		fn("data-cui-rpc-signal", eff.signal)
+	}
+	if a.successAction != nil {
+		b, _ := json.Marshal(a.successAction)
+		fn("data-cui-rpc-success-action", string(b))
+	}
+	if a.successToast != nil {
+		fn("data-cui-rpc-success-toast", *a.successToast)
+	}
+}
+
+// WriteAttrs streams the Action's data-cui-* attributes directly into w in
+// sorted key order with last-write-wins semantics for repeated effects.
+func (a Action) WriteAttrs(w *render.Buf) {
+	a.VisitAttrs(func(k, v string) {
+		w.WriteAttr(k, v)
+	})
+}
+
+func visitConfirmAttrs(fn func(k, v string), c Confirm) {
+	if c.Message == "" {
+		return
+	}
+	fn("data-cui-confirm", c.Message)
+	if c.Accept != "" {
+		fn("data-cui-confirm-accept", c.Accept)
+	}
+	if c.Title != "" {
+		fn("data-cui-confirm-title", c.Title)
+	}
+	if c.Danger {
+		fn("data-cui-confirm-tone", "danger")
+	}
+}
+
 // OpenOnClick wraps an HTML element so clicking it opens a registered widget surface.
 func OpenOnClick(html render.HTML, widget string) render.HTML {
 	return injectAttr(html, "data-cui-open", widget)

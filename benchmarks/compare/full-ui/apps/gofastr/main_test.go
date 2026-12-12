@@ -1,0 +1,59 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestHandleSettingsJSONValidationContract(t *testing.T) {
+	store := NewStore()
+	h := handleSettings(store)
+
+	postJSON := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Valid payload with explicit region establishes baseline stored state.
+	if rec := postJSON(`{"workspace_name":"Baseline","region":"eu-west","alerts_email":"ops@example.com"}`); rec.Code != http.StatusOK {
+		t.Fatalf("baseline POST status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	wantSaved := store.Settings()
+
+	// Invalid payloads must return 400 and leave stored settings unchanged.
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"null region", `{"workspace_name":"Valid","region":null}`},
+		{"null alerts_email", `{"workspace_name":"Valid","alerts_email":null}`},
+		{"null api_key", `{"workspace_name":"Valid","api_key":null}`},
+		{"null maintenance_date", `{"workspace_name":"Valid","maintenance_date":null}`},
+		{"numeric region", `{"workspace_name":"Valid","region":7}`},
+		{"array alerts_email", `{"workspace_name":"Valid","alerts_email":[]}`},
+		{"two-rune unicode name", `{"workspace_name":"éé"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := postJSON(tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("POST %s status = %d, want 400 (body=%s)", tc.body, rec.Code, rec.Body.String())
+			}
+			if got := store.Settings(); got != wantSaved {
+				t.Errorf("stored settings mutated after 400: got %+v, want %+v", got, wantSaved)
+			}
+		})
+	}
+
+	// Omitted optional fields and 3-rune Unicode names succeed.
+	if rec := postJSON(`{"workspace_name":"ééé"}`); rec.Code != http.StatusOK {
+		t.Fatalf("omitted-optional 3-rune POST status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := store.Settings(); got.WorkspaceName != "ééé" || got.Region != "us-east" {
+		t.Errorf("stored settings = %+v, want WorkspaceName=ééé Region=us-east", got)
+	}
+}

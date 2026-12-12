@@ -1,0 +1,7 @@
+*
+!benchmarks/compare/db-ssr/apps/nextjs
+!benchmarks/compare/db-ssr/apps/nextjs/**
+benchmarks/compare/db-ssr/apps/nextjs/node_modules
+benchmarks/compare/db-ssr/apps/nextjs/.next
+*.db
+*.sqlite

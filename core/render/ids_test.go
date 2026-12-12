@@ -2,8 +2,11 @@ package render
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 func TestUniqueIDSuffixesRepeats(t *testing.T) {
@@ -364,4 +367,96 @@ func TestReserveRenderedEdges(t *testing.T) {
 	if got := UniqueID(ctx, "late"); got != "late-2" {
 		t.Errorf("UniqueID after a late ReserveRendered = %q, want late-2", got)
 	}
+}
+
+func writtenIDsReference(s string) []string {
+	var out []string
+	z := html.NewTokenizer(strings.NewReader(s))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return out
+		case html.StartTagToken, html.SelfClosingTagToken:
+			if id := referenceTagID(z); id != "" && !containsToken(id) {
+				out = append(out, id)
+			}
+		}
+	}
+}
+
+func referenceTagID(z *html.Tokenizer) string {
+	_, more := z.TagName()
+	for more {
+		var k, v []byte
+		k, v, more = z.TagAttr()
+		if string(k) == "id" {
+			return string(v)
+		}
+	}
+	return ""
+}
+
+func TestWrittenIDsMatchesHTMLTokenizer(t *testing.T) {
+	cases := []string{
+		`<div id="a"></div>`,
+		`<DIV ID='b' id="c"></DIV>`,
+		`<span id=unquoted></span><br id=self/>`,
+		`<!-- <div id="commented"> --> <p id="after-comment"></p>`,
+		`<script>var s = '<div id="in-script">';</script><div id="after-script"></div>`,
+		`<style>#x { content: "<b id='in-style'>"; }</style><i id="after-style"></i>`,
+		`<textarea><b id="in-ta"></b></textarea><b id="after-ta"></b>`,
+		`<title><b id="in-title"></b></title><b id="after-title"></b>`,
+		`<xmp><b id="in-xmp"></b></xmp><b id="after-xmp"></b>`,
+		`<a id="a&amp;b"></a><a id="a&copy=1"></a><a id="&#x41;&#66;"></a>`,
+		`<A id=&">`,
+		`<a id='&amp;"'></a>`,
+		`<div id="a` + "\r\n" + `b"></div>`,
+		`<div data-x=">" id="quoted-gt"></div>`,
+		`<div data-x='>' id="single-quoted-gt"></div>`,
+		`a < b <div id="after-lt"></div>`,
+		`<div id="unfinished"`,
+		`<div id=""></div><div id></div>`,
+		`<input disabled id="after-bool" checked><svg><g id="in-svg"/></svg>`,
+		`<?xml id="pi"?><!DOCTYPE html><!bogus id="bogus"><p id="ok"></p>`,
+		`<a id="a" data-id="b" xid="c" id="dup"></a>`,
+		`<script><!--<script></script><textarea>--></script><p id=real>`,
+		`<script><!--<script><p id="fake"></script>--></script><p id="after-escaped">`,
+		`</div title="><i id=ghost>"><p id=real>`,
+		`</div title="><script>"><p id=real>`,
+		`<script></script title="><script>"><p id=real>`,
+		`<style></style data-x=">"><p id=real>`,
+		`<script>` + strings.Repeat(`</x>`, 2000) + `</script><p id="after-many-end">`,
+	}
+	for _, tc := range cases {
+		got := writtenIDs(tc)
+		want := writtenIDsReference(tc)
+		if !slices.Equal(got, want) {
+			t.Errorf("writtenIDs(%q) = %#v, want %#v", tc, got, want)
+		}
+	}
+}
+
+func FuzzWrittenIDsMatchesHTMLTokenizer(f *testing.F) {
+	seeds := []string{
+		`<div id="a"><span id='b'></span></div>`,
+		`<!-- <i id="c"> --><script><i id="d"></script><i id="e">`,
+		`<a id="x&amp;y" id="z">`,
+		`<div data=">" id=foo/bar><p id="unclosed"`,
+		`<textarea><div id="in"></textarea><div id="out">`,
+		`<!><!---><b id="after-short-comment">`,
+		`<p id = "spaced" >`,
+		`<script><!--<script></script><textarea>--></script><p id=real>`,
+		`</div title="><i id=ghost>"><p id=real>`,
+		`</div title="><script>"><p id=real>`,
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		got := writtenIDs(s)
+		want := writtenIDsReference(s)
+		if !slices.Equal(got, want) {
+			t.Fatalf("writtenIDs(%q) = %#v, want %#v", s, got, want)
+		}
+	})
 }
