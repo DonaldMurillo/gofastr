@@ -6,6 +6,7 @@ code:
   - core-ui/app/layout_css.go
   - core-ui/app/layout_ctx.go
   - core-ui/app/layout_tree.go
+  - core-ui/app/node_render.go
   - core-ui/app/embed_layout.go
   - core-ui/app/ownstyle.go
   - core-ui/app/screen_group.go
@@ -67,6 +68,11 @@ invariants:
       - test: core-ui/app.TestLayoutStyleStampsLayoutRoot
       - test: core-ui/app.TestScreenStyleWrapsContentInOneDiv
       - test: core-ui/app.TestFillsSitOutsideTheScreenWrapper
+  - id: node-layout-streams-full-and-partial
+    rule: NewNodeLayout and RouteAreaNode stream full pages and client navigation partials into one render.Buf with the same layout chain, layer keys, owned styles and ErrorBoundary panic rollback as NewLayout.
+    enforced_by:
+      - test: core-ui/app.TestNewNodeLayoutStreamsFullAndPartial
+      - test: core-ui/app.TestNodePagePanicRollsBackAndHonorsErrorBoundary
 decisions:
   - id: swap-below-the-shared-layer
     date: 2026-11-20
