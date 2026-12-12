@@ -48,5 +48,5 @@ Implement `Name() string` and `Send(ctx, Notification, Rendered) error`. All sel
 
 - **Registering `LoggerChannel` without adding a `"log"` template:** the default router always picks `"log"`, causing `no template` errors on every `Send`.
 - **Retrying `n.Send` blindly on partial failure:** other channels may have already succeeded; enqueue per-channel jobs when you need independent retries.
-- **Leaving `LoggerChannel` as the only channel in production:** meant for dev/testing (it redacts tokens via `email.RedactBody` and never delivers to users).
+- **Leaving `LoggerChannel` as the only channel in production:** meant for dev/testing (it redacts tokens via `email.RedactBody` and never delivers to users). It logs `has_user` and `has_email` flags. The rendered subject and body can still contain personal information.
 - **Forgetting `WithTemplater`:** `Send` returns `ErrNoTemplater` unless you pass pre-rendered `Data["_rendered_*"]`.

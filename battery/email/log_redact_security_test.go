@@ -43,10 +43,11 @@ func TestLogSenderScrubsHeaders(t *testing.T) {
 	err := NewLogSender(&buf).Send(context.Background(), Email{
 		From:     "a\x1b]0;x\x07@app.test",
 		To:       []string{"b@app.test"},
-		Subject:  "reset\x1b[2J",
+		Subject:  "reset\x1b[2J /reset?token=" + secret + " Bearer " + secret + " Bearer\t" + secret + " Bea\u200brer " + secret, // not-a-secret: synthetic token for subject redaction
 		TextBody: "https://app.test/reset?token=" + secret,
 		Headers: map[string]string{
 			"X-Reset-Link": "https://app.test/reset?token=" + secret,
+			"X-Auth-Note":  "Bearer\t" + secret,
 			"X-Note":       "a\x1b[2Jb",
 			"X-\x1bKey":    "v",
 		},
@@ -55,6 +56,9 @@ func TestLogSenderScrubsHeaders(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 	out := buf.String()
+	if !strings.Contains(out, "Subject: reset") {
+		t.Errorf("missing subject prefix in %q", out)
+	}
 	if !strings.Contains(out, "X-Note") {
 		t.Fatalf("log carries no X-Note header line:\n%s", out)
 	}
@@ -63,5 +67,20 @@ func TestLogSenderScrubsHeaders(t *testing.T) {
 	}
 	if strings.ContainsRune(out, '\x1b') || strings.ContainsRune(out, '\x07') {
 		t.Errorf("log holds a raw control byte:\n%q", out)
+	}
+}
+
+func TestRedactLogHeaderNormalizesControls(t *testing.T) {
+	for _, tc := range []struct{ name, value, want string }{
+		{"URL with an encoded control", "Reset /reset?token=\tfixture", "Reset [REDACTED-URL]"},
+		{"Bearer with an invisible value prefix", "Bearer \u200b fixture", "Bearer [REDACTED]"},
+		{"Bearer with C1 and tab", "Bea\u0085rer\tfixture", "Bearer [REDACTED]"},
+		{"ordinary controls are still encoded", "Ready\tfor review", "Ready%09for review"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := redactLogHeader(tc.value); got != tc.want {
+				t.Errorf("redactLogHeader() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

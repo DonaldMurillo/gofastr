@@ -15,9 +15,7 @@ import (
 // Property: a response body containing a live credential must be marked
 // uncacheable (Cache-Control: no-store). The codebase's own convention is
 // magiclink.go's credential page, which sets no-store; the JSON credential
-// surfaces must not be cacheable either. The GET backup-codes surface is
-// the sharpest: GET responses are heuristically cacheable by browsers and
-// proxies, and the back/forward cache retains POST bodies' responses too.
+// surfaces must also set no-store, including POST responses with backup codes.
 //
 // Surfaces (one property, every surface):
 //   - POST /auth/2fa/enroll        (TOTP secret + otpauth URL)
@@ -33,7 +31,7 @@ func TestCredentialResponsesSetNoStore(t *testing.T) {
 
 	check := func(surface string, w *httptest.ResponseRecorder) {
 		t.Helper()
-		if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		if cc := w.Result().Header.Get("Cache-Control"); !strings.Contains(cc, "no-store") {
 			t.Errorf("SECURITY: [cred-no-store] %s returned a live credential with Cache-Control %q: an intermediary or back/forward cache can retain a body the API treats as shown-once", surface, cc)
 		}
 	}
@@ -88,7 +86,7 @@ func TestCredentialResponsesSetNoStore(t *testing.T) {
 	}
 	check("POST /auth/2fa/verify", w)
 
-	// Surface: backup-codes (plaintext backup codes on a GET).
+	// Surface: backup-codes (plaintext backup codes on a POST).
 	req = httptest.NewRequest("POST", "/auth/2fa/backup-codes", nil)
 	req.AddCookie(&http.Cookie{Name: "session_id", Value: cookie})
 	w = httptest.NewRecorder()

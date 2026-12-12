@@ -190,6 +190,7 @@ func (tw *timeoutWriter) expire() bool {
 		return false
 	}
 	tw.timedOut = true
+	prepareErrorHeaders(tw.w.Header())
 	return true
 }
 

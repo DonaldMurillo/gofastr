@@ -10,8 +10,8 @@ import (
 )
 
 // HTTPServerTimeoutsConfig fields are *time.Duration so that "unset" (nil →
-// keep the framework default) is distinct from "explicit 0" (→ disable,
-// net/http semantics). Call sites build the pointers with the Go 1.26
+// keep the framework default) is distinct from explicit 0 (passed to
+// net/http). Call sites build the pointers with the Go 1.26
 // new(expr) builtin, e.g. new(2 * time.Second) → *time.Duration.
 
 // TestHTTPServerTimeoutsDefault pins unchanged default behavior: an app with
@@ -74,10 +74,8 @@ func TestHTTPServerTimeoutsOverride(t *testing.T) {
 	}
 }
 
-// TestHTTPServerTimeoutsExplicitZeroDisables: a pointer to 0 is NOT "keep
-// default", it is an explicit disable (net/http: 0 = no timeout). This
-// distinction is the entire reason the fields are pointers rather than plain
-// time.Duration, where the zero value could only mean one thing.
+// An explicit zero disables the write deadline and leaves the other
+// server fields at their framework defaults.
 func TestHTTPServerTimeoutsExplicitZeroDisables(t *testing.T) {
 	app := NewApp(WithHTTPServerTimeouts(HTTPServerTimeoutsConfig{
 		WriteTimeout: new(0 * time.Second),

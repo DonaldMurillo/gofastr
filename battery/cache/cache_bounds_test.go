@@ -1,9 +1,12 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -204,5 +207,23 @@ func TestGetOrSetLoaderErrorNotCached(t *testing.T) {
 	ok, _ := c.Exists(ctx, "err-key")
 	if ok {
 		t.Error("loader error should not be cached")
+	}
+}
+
+func TestMemoryCacheRetentionWarning(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	defer slog.SetDefault(prev)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	for _, ttl := range []time.Duration{0, time.Minute, -time.Second} {
+		for _, cap := range []int{0, 10} {
+			buf.Reset()
+			c := NewMemoryCache(WithTTL(ttl), WithMaxEntries(cap))
+			c.Close()
+			want := ttl == 0 && cap == 0
+			if strings.Contains(buf.String(), "WithTTL") != want || strings.Contains(buf.String(), "level=WARN") != want {
+				t.Errorf("ttl=%v max=%d warning=%q, want warning=%t", ttl, cap, buf.String(), want)
+			}
+		}
 	}
 }

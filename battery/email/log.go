@@ -21,7 +21,12 @@ var sensitiveHeaderNames = map[string]struct{}{
 	"proxy-authorization": {},
 }
 
-var urlWithSecretPattern = regexp.MustCompile(`(?i)[^\s"'<>]*(?:[?&]|&amp;|&#0*38;|&#x0*26;)[\w.-]*(?:token|code|key|secret|password)[\w.-]*=[^\s"'<>]*`)
+const secretQueryParameter = `(?:[?&]|&amp;|&#0*38;|&#x0*26;)[\w.-]*(?:token|code|key|secret|password)[\w.-]*=`
+
+var urlWithSecretPattern = regexp.MustCompile(`(?i)[^\s"'<>]*` + secretQueryParameter + `[^\s"'<>]*`)
+
+// A header encodes control bytes, so a space is the only whitespace delimiter.
+var headerURLWithSecretPattern = regexp.MustCompile(`(?i)[^ "'<>]*` + secretQueryParameter + `[^ "'<>]*`)
 
 var bearerPattern = regexp.MustCompile(`(?i)Bearer\s+\S+`)
 
@@ -33,6 +38,13 @@ func RedactBody(s string) string {
 	s = urlWithSecretPattern.ReplaceAllString(s, "[REDACTED-URL]")
 	s = bearerPattern.ReplaceAllString(s, "Bearer [REDACTED]")
 	return s
+}
+
+func redactLogHeader(value string) string {
+	value = normalizeHeaderValue(value)
+	value = headerURLWithSecretPattern.ReplaceAllString(value, "[REDACTED-URL]")
+	value = bearerPattern.ReplaceAllString(value, "Bearer [REDACTED]")
+	return RedactBody(encodeHeaderControlBytes(value))
 }
 
 func logText(s string) string {
@@ -73,7 +85,7 @@ func (l *LogSender) Send(_ context.Context, email Email) error {
 	if len(email.CC) > 0 {
 		sb.WriteString(fmt.Sprintf("CC:      %s\n", scrubHeaderValue(strings.Join(email.CC, ", "))))
 	}
-	sb.WriteString(fmt.Sprintf("Subject: %s\n", scrubHeaderValue(email.Subject)))
+	sb.WriteString(fmt.Sprintf("Subject: %s\n", redactLogHeader(email.Subject)))
 
 	if email.TextBody != "" {
 		sb.WriteString("--- Text Body ---\n")
@@ -92,7 +104,7 @@ func (l *LogSender) Send(_ context.Context, email Email) error {
 			sb.WriteString(fmt.Sprintf("Header:  %s: [REDACTED]\n", "[redacted-header]"))
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("Header:  %s: %s\n", scrubHeaderValue(k), RedactBody(scrubHeaderValue(email.Headers[k]))))
+		sb.WriteString(fmt.Sprintf("Header:  %s: %s\n", scrubHeaderValue(k), redactLogHeader(email.Headers[k])))
 	}
 
 	if len(email.Attachments) > 0 {
