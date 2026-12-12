@@ -107,4 +107,3 @@ Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithEx
 - **Loading computed reducers before `runtime.js`.** `runtime.js` initializes `window.__gofastr` on boot and overwrites earlier `_reducers` maps; ship reducers via `WithExtraScripts`.
 - **Calling `Bind(ctx, ...)` outside `RenderCtx(ctx)`.** Passing `context.Background()` stamps the default instead of the seeded request value.
 - **Using `BindHTML` with user-controlled strings.** Always use `Bind` (text mode) unless you control every byte of the HTML.
-- **Speculative renders mutating request seeds.** Use `store.SnapshotValues(ctx)` to give a speculative or baseline render a read-consistent copy of the request's seeded values whose writes stay isolated from the live request bag.

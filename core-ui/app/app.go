@@ -419,7 +419,9 @@ func (a *App) RenderNotFoundPageResult(ctx context.Context, path string, comp co
 
 // RenderNotFoundFromResult is RenderNotFoundPageResult as a subtree partial from fromPath.
 func (a *App) RenderNotFoundFromResult(ctx context.Context, path, fromPath string, comp component.Component) (RenderResult, error) {
-	return a.renderSyntheticFromResult(ctx, path, fromPath, notFoundScreenFor(ctx, comp))
+	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
+		return a.renderSyntheticFromResult(ctx, path, fromPath, notFoundScreenFor(ctx, comp))
+	})
 }
 
 func errorScreenFor(ctx context.Context, comp component.Component) *Screen {
@@ -437,15 +439,14 @@ func (a *App) RenderErrorPageResult(ctx context.Context, path string, comp compo
 
 // RenderErrorFromResult is RenderErrorPageResult as a subtree partial from fromPath.
 func (a *App) RenderErrorFromResult(ctx context.Context, path, fromPath string, comp component.Component) (RenderResult, error) {
-	return a.renderSyntheticFromResult(ctx, path, fromPath, errorScreenFor(ctx, comp))
+	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
+		return a.renderSyntheticFromResult(ctx, path, fromPath, errorScreenFor(ctx, comp))
+	})
 }
 
 func (a *App) renderSyntheticFromResult(ctx context.Context, path, fromPath string, target *Screen) (RenderResult, error) {
 	ctx = withResolverState(ctx, target)
-	ids := render.NewRegionBatch(ctx, 2)
-	phase1Ctx := ids.Context(0)
-	render.ReserveID(phase1Ctx, "cui-route-announce")
-	res, err := a.renderScreenPartial(phase1Ctx, path, target, nil, nil)
+	res, err := a.renderScreenPartial(ctx, path, target, nil, nil)
 	if err != nil {
 		return res, err
 	}
@@ -453,9 +454,9 @@ func (a *App) renderSyntheticFromResult(ctx context.Context, path, fromPath stri
 		res.Title = target.Title
 	}
 	if res.Kind != DecisionAllow && res.Kind != DecisionRenderAlt {
-		return settlePhase1Result(ids, res), nil
+		return res, nil
 	}
-	return a.partialFromShared(ids, phase1Ctx, path, fromPath, res, target, nil, false)
+	return a.partialFromShared(ctx, path, fromPath, res, target, nil, false)
 }
 
 func (a *App) renderPageResult(ctx context.Context, path string) (RenderResult, error) {
@@ -699,32 +700,21 @@ func (a *App) RenderPartialFromResultDefer(ctx context.Context, path, fromPath s
 	return a.renderPartialFrom(ctx, path, fromPath, true)
 }
 
-func settlePhase1Result(ids *render.RegionBatch, res RenderResult) RenderResult {
-	ids.ReserveRendered(0, res.HTML)
-	settle := ids.Settle(0)
-	res.HTML = settle(res.HTML)
-	return res
-}
-
 func (a *App) renderPartialFrom(ctx context.Context, path, fromPath string, deferOutlets bool) (RenderResult, error) {
-	if target, _, ok := a.Router.Resolve(path); ok {
-		ctx = withResolverState(ctx, target)
-	}
-	ids := render.NewRegionBatch(ctx, 2)
-	phase1Ctx := ids.Context(0)
-	render.ReserveID(phase1Ctx, "cui-route-announce")
-	res, err := a.renderPartial(phase1Ctx, path, nil)
-	if err != nil {
-		return res, err
-	}
-	if res.Kind != DecisionAllow && res.Kind != DecisionRenderAlt {
-		return settlePhase1Result(ids, res), nil
-	}
-	target, params, ok := a.Router.Resolve(path)
-	if !ok || target.Type != ScreenPage {
-		return settlePhase1Result(ids, res), nil
-	}
-	return a.partialFromShared(ids, phase1Ctx, path, fromPath, res, target, params, deferOutlets)
+	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
+		if target, _, ok := a.Router.Resolve(path); ok {
+			ctx = withResolverState(ctx, target)
+		}
+		res, err := a.renderPartial(ctx, path, nil)
+		if err != nil || (res.Kind != DecisionAllow && res.Kind != DecisionRenderAlt) {
+			return res, err
+		}
+		target, params, ok := a.Router.Resolve(path)
+		if !ok || target.Type != ScreenPage {
+			return res, nil
+		}
+		return a.partialFromShared(ctx, path, fromPath, res, target, params, deferOutlets)
+	})
 }
 
 func sharedLayoutPrefix(tChain, fChain []LayoutLayer) int {
@@ -769,15 +759,13 @@ func (a *App) applyPartialNotFoundOutlet(ctx context.Context, path string, param
 	return ctx, res, nil
 }
 
-func (a *App) partialFromShared(ids *render.RegionBatch, phase1Ctx context.Context, path, fromPath string, res RenderResult, target *Screen, params map[string]string, deferOutlets bool) (RenderResult, error) {
-	fromQuery := ""
+func (a *App) partialFromShared(ctx context.Context, path, fromPath string, res RenderResult, target *Screen, params map[string]string, deferOutlets bool) (RenderResult, error) {
 	if i := strings.IndexByte(fromPath, '?'); i >= 0 {
-		fromQuery = fromPath[i+1:]
 		fromPath = fromPath[:i]
 	}
 	from, fromParams, ok := a.Router.Resolve(fromPath)
 	if !ok {
-		return settlePhase1Result(ids, res), nil
+		return res, nil
 	}
 	tChain := resolveChainKeys(a.Router.layoutChainFor(target), params)
 	fChain := resolveChainKeys(a.Router.layoutChainFor(from), fromParams)
@@ -785,93 +773,33 @@ func (a *App) partialFromShared(ids *render.RegionBatch, phase1Ctx context.Conte
 	validateRequires(target)
 	shared := sharedLayoutPrefix(tChain, fChain)
 	if shared == 0 {
-		a.maybeMarkDocShellSwap(phase1Ctx, path, fromPath, tChain, fChain, &res)
-		return settlePhase1Result(ids, res), nil
+		a.maybeMarkDocShellSwap(ctx, path, fromPath, tChain, fChain, &res)
+		return res, nil
 	}
-	skip, vtKinds := a.SkipLabelFor(phase1Ctx, path), strings.Join(chainVTKinds(tChain), " ")
-	phase1Ctx = a.preparePartialRegionCtx(phase1Ctx, path, target, params, tChain, res, skip, vtKinds)
-	setResolverRebind(phase1Ctx, func(c context.Context) context.Context { return ids.Rebind(0, c) })
-	guards, _ := ensureRegionGuards(phase1Ctx, target, tChain)
+	skip, vtKinds := a.SkipLabelFor(ctx, path), strings.Join(chainVTKinds(tChain), " ")
+	ctx = a.preparePartialRegionCtx(ctx, path, target, params, tChain, res, skip, vtKinds)
+	guards, _ := ensureRegionGuards(ctx, target, tChain)
 
-	fills := a.resolveFills(phase1Ctx, path, params, target, tChain, deferOutlets, guards)
+	fills := a.resolveFills(ctx, path, params, target, tChain, deferOutlets, guards)
 	if fills != nil && fills.notFoundOutlet && !target.notFoundOutcome {
 		var err error
-		phase1Ctx, res, err = a.applyPartialNotFoundOutlet(phase1Ctx, path, params, target, tChain, fills, skip, vtKinds, res)
+		ctx, res, err = a.applyPartialNotFoundOutlet(ctx, path, params, target, tChain, fills, skip, vtKinds, res)
 		if err != nil {
 			return res, err
 		}
 	}
-	reservePhase1HTML(ids, res.HTML, fills)
-	origin := partialOrigin{path: fromPath, screen: from, params: fromParams, query: fromQuery}
-	return a.wrapPartialChainWithIDFallback(ids, path, target, params, tChain, shared, res, fills, guards, skip, vtKinds, origin)
-}
-
-func reservePhase1HTML(ids *render.RegionBatch, screenHTML render.HTML, fills *fillSet) {
-	ids.ReserveRendered(0, screenHTML)
-	if fills == nil {
-		return
+	wrapped, wrapErr := renderLayoutChainFrom(ctx, tChain, shared, res.HTML, fills, guards)
+	if wrapErr != nil {
+		return res, wrapErr
 	}
-	for _, tf := range fills.entries {
-		ids.ReserveRendered(0, tf.html)
-	}
-}
-
-func (a *App) wrapPartialChainWithIDFallback(ids *render.RegionBatch, path string, target *Screen, params map[string]string, tChain []LayoutLayer, shared int, res RenderResult, fills *fillSet, guards regionGuards, skip, vtKinds string, origin partialOrigin) (RenderResult, error) {
-	for {
-		attemptFills := fills.clone()
-		var retained []retainedLayer
-		wrapCtx := a.preparePartialRegionCtx(ids.Context(1), path, target, params, tChain, res, skip, vtKinds)
-		wrapCtx = context.WithValue(wrapCtx, retainedHTMLKey{}, &retained)
-		wrappedHTML, wrapErr := renderLayoutChainFrom(wrapCtx, tChain, shared, res.HTML, attemptFills, guards)
-		if wrapErr != nil {
-			return res, wrapErr
-		}
-		exportedFills := exportFillsFor(tChain, attemptFills, shared)
-		reservePhase2HTML(ids, wrappedHTML, retained, exportedFills)
-		conflict := -1
-		if hasRetainedDerivedIDs(retained) {
-			p0, p1 := ids.Preview(0), ids.Preview(1)
-			preview := func(h render.HTML) render.HTML { return p1(p0(h)) }
-			conflict = firstRetainedIDConflict(retained, preview, wrappedHTML, exportedFills, origin)
-		}
-		if conflict > 0 {
-			ids.Reset(1)
-			shared = conflict
-			continue
-		}
-		return finalizePartialWrap(ids, wrapCtx, tChain, shared, conflict, res, wrappedHTML, attemptFills, exportedFills), nil
-	}
-}
-
-func reservePhase2HTML(ids *render.RegionBatch, wrappedHTML render.HTML, retained []retainedLayer, exportedFills []Fill) {
-	ids.ReserveRendered(1, wrappedHTML)
-	for _, rl := range retained {
-		ids.ReserveRendered(1, rl.html)
-	}
-	for _, f := range exportedFills {
-		ids.ReserveRendered(1, f.HTML)
-	}
-}
-
-func finalizePartialWrap(ids *render.RegionBatch, wrapCtx context.Context, tChain []LayoutLayer, shared, conflict int, res RenderResult, wrappedHTML render.HTML, attemptFills *fillSet, exportedFills []Fill) RenderResult {
-	s0, s1 := ids.Settle(0), ids.Settle(1)
-	settle := func(h render.HTML) render.HTML { return s1(s0(h)) }
-	res.HTML = settle(wrappedHTML)
-	if conflict == 0 {
-		res.SwapLayer = ""
-		res.Fills = nil
-		return res
-	}
-	for i := range exportedFills {
-		exportedFills[i].HTML = settle(exportedFills[i].HTML)
-	}
-	res.Fills = exportedFills
+	res.HTML = wrapped
+	res.Fills = exportFillsFor(tChain, fills, shared)
 	res.SwapLayer = tChain[shared-1].Key()
-	res.Transition = chainTransitionPick(wrapCtx, tChain)
-	if attemptFills != nil {
-		res.FillFailures = attemptFills.failures
+	res.Transition = chainTransitionPick(ctx, tChain)
+	if fills != nil {
+		res.FillFailures = fills.failures
 	}
-	return res
+	return res, nil
 }
 
 func (a *App) maybeMarkDocShellSwap(ctx context.Context, path, fromPath string, tChain, fChain []LayoutLayer, res *RenderResult) {

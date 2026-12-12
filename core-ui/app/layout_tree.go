@@ -549,12 +549,5 @@ func (l *Layout) collectTreeLayer(ctx context.Context, chain []LayoutLayer, i in
 		outermost:  i == 0,
 	}
 	chrome := containedBuild(ctx, l.build, t)
-	recordRetainedLayer(ctx, retainedLayer{
-		layer:  i,
-		layout: l,
-		key:    chain[i].Key(),
-		guards: guards,
-		ctx:    ctx,
-		html:   chrome,
-	})
+	recordRetainedHTML(ctx, chrome)
 }
