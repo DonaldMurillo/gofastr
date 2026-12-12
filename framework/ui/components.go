@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -225,6 +226,9 @@ type ButtonConfig struct {
 	Type      string // "button" (default), "submit" or "reset"
 	// Disabled renders the disabled state; a disabled key in ExtraAttrs panics.
 	Disabled bool
+	// Action attaches a typed interactive RPC/confirm action to the button.
+	// When rendered via ButtonNode, its attributes stream with zero map allocs.
+	Action interactive.Action
 	// ExtraAttrs reach the <button>. data-cui-* keys are runtime wiring
 	// (interactive.Action.Attrs and friends); class, id, type, disabled and
 	// aria-label are owned.
@@ -251,6 +255,7 @@ func Button(cfg ButtonConfig) render.HTML {
 	v := buttonVariant("Button", cfg.Variant)
 	checkButtonSize("Button", cfg.Size)
 	action, extra := splitButtonAttrs(cfg.ExtraAttrs)
+	action = mergeButtonAction(cfg.Action, action)
 	aria := cfg.AriaLabel
 	label, icon := buttonIcon("Button", cfg.Label, cfg.Icon, cfg.IconOnly, &aria)
 	var suffix render.HTML

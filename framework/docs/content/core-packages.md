@@ -79,8 +79,8 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ## Content & rendering
 
 ### `core/render`
-- **What:** Auto-escaping HTML engine (`HTML`, `Tag`, `Text`, `Raw`, `Attr` with an allow-list that drops `on*` event attributes, `SafeAttrName` exposing that allow-list, `Component[T]`, `Layout`).
-- **Use:** Direct for all SSR markup. Start at `core/render/html.go` (`HTML`).
+- **What:** Auto-escaping HTML engine (`HTML`, `Tag`, `Text`, `Raw`, `Attr` with an allow-list that drops `on*` event attributes, `SafeAttrName` exposing that allow-list, `Component[T]`, `Layout`) plus single-buffer top-down streaming (`Buf`, `Node`, `El`, `VoidEl`, `TextNode`, `IntNode`, `Group`, `Func`, `Render`) where `HTML` implements `Node`.
+- **Use:** Direct for all SSR markup. Start at `core/render/html.go` (`HTML`) or `core/render/node.go` (`Node` / `Buf` for single-buffer streaming).
 
 ### `core/markdown`
 - **What:** Dependency-free CommonMark-subset renderer emitting `render.HTML` with all raw HTML escaped, safe URL filtering (`core-ui/urlsafe`), frontmatter stripping, table `\|` escapes, and `ParseFenceInfo` (`Lang` + `Meta` on `data-meta`, consumed by `ui.Markdown` / `CodeBlock`).

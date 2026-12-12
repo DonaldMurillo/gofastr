@@ -476,6 +476,9 @@ func (a *App) renderPageResult(ctx context.Context, path string) (RenderResult, 
 
 func (a *App) renderScreenPage(ctx context.Context, path string, screen *Screen, params map[string]string) (RenderResult, error) {
 	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
+		if res, ok, err := a.tryRenderNodePage(ctx, path, screen, params); ok || err != nil {
+			return res, err
+		}
 		return a.renderScreenPageIDs(ctx, path, screen, params)
 	})
 }

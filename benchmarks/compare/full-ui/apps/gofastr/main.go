@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
@@ -56,17 +57,17 @@ func main() {
 		ExtraAttrs:   html.Attrs{"data-bench-cmd-panel": "1"},
 	})
 
-	shell := uiapp.NewLayout("shell", uiapp.LayoutSpec{
+	shell := uiapp.NewNodeLayout("shell", uiapp.LayoutSpec{
 		Areas: []uiapp.AreaSpec{{Name: "crumbs"}},
-	}, func(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
-		return html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-bench-shell": "main"}},
-			renderHeader(ctx, paletteTrigger),
-			ui.Container(ui.ContainerConfig{},
-				ui.Stack(ui.StackConfig{Gap: "md"},
-					l.RouteArea("crumbs", func(ctx context.Context, m uiapp.Match) render.HTML {
+	}, func(ctx context.Context, l *uiapp.LayoutTree) render.Node {
+		return html.DivNode(html.DivConfig{ExtraAttrs: html.Attrs{"data-bench-shell": "main"}},
+			renderHeaderNode(ctx, paletteTrigger),
+			ui.ContainerNode(ui.ContainerConfig{},
+				ui.StackNode(ui.StackConfig{Gap: "md"},
+					l.RouteAreaNode("crumbs", func(ctx context.Context, m uiapp.Match) render.Node {
 						return renderBreadcrumbs(ctx, store, m)
 					}),
-					l.Primary(),
+					l.PrimaryNode(),
 				),
 			),
 		)
@@ -220,23 +221,23 @@ func writeValidationError(w http.ResponseWriter, fields map[string][]string, msg
 	})
 }
 
-func renderHeader(ctx context.Context, paletteTrigger render.HTML) render.HTML {
-	return render.Tag("header", html.Attrs{"data-bench-header": "1"},
-		ui.Container(ui.ContainerConfig{},
-			ui.Cluster(ui.ClusterConfig{Gap: "md", Justify: "between", Align: "center"},
-				ui.Cluster(ui.ClusterConfig{Gap: "md", Align: "center"},
-					html.Link(html.LinkConfig{Href: "/", Text: "PulseBench"}),
-					render.Tag("nav", html.Attrs{"aria-label": "Primary", "data-bench-nav": "1"},
-						ui.Cluster(ui.ClusterConfig{Gap: "md"},
-							html.Link(html.LinkConfig{Href: "/", Text: "Overview"}),
-							html.Link(html.LinkConfig{Href: "/catalog", Text: "Catalog"}),
-							html.Link(html.LinkConfig{Href: "/items/1", Text: "Featured Item"}),
-							html.Link(html.LinkConfig{Href: "/settings", Text: "Settings"}),
+func renderHeaderNode(ctx context.Context, paletteTrigger render.HTML) render.Node {
+	return html.HeaderNode(html.HeaderConfig{ExtraAttrs: html.Attrs{"data-bench-header": "1"}},
+		ui.ContainerNode(ui.ContainerConfig{},
+			ui.ClusterNode(ui.ClusterConfig{Gap: "md", Justify: "between", Align: "center"},
+				ui.ClusterNode(ui.ClusterConfig{Gap: "md", Align: "center"},
+					html.LinkNode(html.LinkConfig{Href: "/", Text: "PulseBench"}),
+					render.El("nav", html.Attrs{"aria-label": "Primary", "data-bench-nav": "1"},
+						ui.ClusterNode(ui.ClusterConfig{Gap: "md"},
+							html.LinkNode(html.LinkConfig{Href: "/", Text: "Overview"}),
+							html.LinkNode(html.LinkConfig{Href: "/catalog", Text: "Catalog"}),
+							html.LinkNode(html.LinkConfig{Href: "/items/1", Text: "Featured Item"}),
+							html.LinkNode(html.LinkConfig{Href: "/settings", Text: "Settings"}),
 						),
 					),
 				),
-				ui.Cluster(ui.ClusterConfig{Gap: "sm", Align: "center"},
-					render.Tag("span", html.Attrs{"data-bench-cmd-trigger": "1"}, paletteTrigger),
+				ui.ClusterNode(ui.ClusterConfig{Gap: "sm", Align: "center"},
+					html.SpanNode(html.TextConfig{ExtraAttrs: html.Attrs{"data-bench-cmd-trigger": "1"}}, paletteTrigger),
 					ui.ThemeToggle(ui.ThemeToggleConfig{
 						Ctx:        ctx,
 						Variant:    ui.ThemeToggleIcon,
@@ -279,16 +280,13 @@ func renderBreadcrumbs(ctx context.Context, store *Store, m uiapp.Match) render.
 // --- Route 1: Overview (/) ---
 
 type overviewScreen struct {
+	component.ContextOnly
 	store *Store
 }
 
-func (s *overviewScreen) Render() render.HTML {
-	return s.RenderCtx(context.Background())
-}
-
-func (s *overviewScreen) RenderCtx(ctx context.Context) render.HTML {
+func (s *overviewScreen) RenderNode(ctx context.Context) render.Node {
 	st := s.store.Stats()
-	return ui.Stack(ui.StackConfig{Gap: "lg"},
+	return ui.StackNode(ui.StackConfig{Gap: "lg"},
 		ui.Hero(ui.HeroConfig{
 			Eyebrow:  "PulseBench Full-UI",
 			Title:    "PulseBench Operations",
@@ -304,15 +302,15 @@ func (s *overviewScreen) RenderCtx(ctx context.Context) render.HTML {
 				ui.StatCard(ui.StatCardConfig{Label: "Active Services", Value: strconv.Itoa(st.Total), Plain: true}),
 				ui.StatCard(ui.StatCardConfig{Label: "Healthy", Value: strconv.Itoa(st.Healthy), Plain: true}),
 				ui.StatCard(ui.StatCardConfig{Label: "Favorited", Value: strconv.Itoa(st.Favorited), Plain: true}),
-				ui.StatCard(ui.StatCardConfig{Label: "Avg Latency", Value: fmt.Sprintf("%d ms", st.AvgLatency), Plain: true}),
+				ui.StatCard(ui.StatCardConfig{Label: "Avg Latency", Value: strconv.Itoa(st.AvgLatency) + " ms", Plain: true}),
 			},
 		}),
-		ui.Grid(ui.GridConfig{Gap: "md"},
+		ui.GridNode(ui.GridConfig{Gap: "md"},
 			ui.Card(ui.CardConfig{Heading: "Cluster Health", Description: "Live status summary across regions."},
 				ui.Cluster(ui.ClusterConfig{Gap: "sm"},
-					ui.StatusBadge(ui.StatusBadgeConfig{Label: fmt.Sprintf("%d healthy", st.Healthy), Variant: ui.StatusSuccess, Dot: true}),
-					ui.StatusBadge(ui.StatusBadgeConfig{Label: fmt.Sprintf("%d degraded", st.Degraded), Variant: ui.StatusWarning, Dot: true}),
-					ui.StatusBadge(ui.StatusBadgeConfig{Label: fmt.Sprintf("%d maintenance", st.Maintenance), Variant: ui.StatusNeutral, Dot: true}),
+					ui.StatusBadge(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Healthy) + " healthy", Variant: ui.StatusSuccess, Dot: true}),
+					ui.StatusBadge(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Degraded) + " degraded", Variant: ui.StatusWarning, Dot: true}),
+					ui.StatusBadge(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Maintenance) + " maintenance", Variant: ui.StatusNeutral, Dot: true}),
 				),
 			),
 			ui.Card(ui.CardConfig{Heading: "On-Demand Components", Description: "Tables, confirm modals, charts, tabs, copy buttons, password inputs, and form validation stay off this initial route."},
@@ -324,15 +322,21 @@ func (s *overviewScreen) RenderCtx(ctx context.Context) render.HTML {
 
 // --- Route 2: Catalog (/catalog) ---
 
+var catalogColumns = []ui.Column{
+	{Key: "name", Header: "Service", RowHeader: true},
+	{Key: "category", Header: "Category"},
+	{Key: "region", Header: "Region"},
+	{Key: "status", Header: "Status"},
+	{Key: "latency", Header: "Latency", Align: "end"},
+	{Key: "actions", Header: "Actions", Fit: true},
+}
+
 type catalogScreen struct {
+	component.ContextOnly
 	store *Store
 }
 
-func (s *catalogScreen) Render() render.HTML {
-	return s.RenderCtx(context.Background())
-}
-
-func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
+func (s *catalogScreen) RenderNode(ctx context.Context) render.Node {
 	q := uiapp.QueryFromContext(ctx)
 	search := strings.TrimSpace(q.Get("q"))
 	category := strings.TrimSpace(q.Get("category"))
@@ -347,10 +351,10 @@ func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
 		page = totalPages
 	}
 
-	rows := make([]ui.Row, 0, len(items))
-	for _, it := range items {
+	rows := make([]ui.NodeRow, len(items))
+	for i, it := range items {
 		idStr := strconv.Itoa(it.ID)
-		archiveAttrs := interactive.Post("/api/items/" + idStr + "/archive").
+		archiveAction := interactive.Post("/api/items/" + idStr + "/archive").
 			WithConfirmDialog(interactive.Confirm{
 				Title:   "Archive " + it.Name + "?",
 				Message: "This removes the service from the active catalog.",
@@ -358,24 +362,22 @@ func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
 				Danger:  true,
 			}).
 			OnSuccessToast("Service archived").
-			OnSuccess(interactive.Navigate("/catalog")).
-			Attrs()
-		archiveAttrs["data-bench-archive"] = idStr
+			OnSuccess(interactive.Navigate("/catalog"))
 
-		rows = append(rows, ui.Row{
+		rows[i] = ui.NodeRow{
 			ID: it.Slug,
-			Cells: map[string]render.HTML{
-				"name": html.Link(html.LinkConfig{
+			Cells: []render.Node{
+				html.LinkNode(html.LinkConfig{
 					Href:       "/items/" + idStr,
 					Text:       it.Name,
 					ExtraAttrs: html.Attrs{"data-bench-item-link": idStr},
 				}),
-				"category": render.Text(it.Category),
-				"region":   render.Text(it.Region),
-				"status":   ui.StatusBadge(ui.StatusBadgeConfig{Label: it.Status, Variant: statusVariant(it.Status), Dot: true}),
-				"latency":  render.Text(fmt.Sprintf("%d ms", it.LatencyMs)),
-				"actions": ui.Cluster(ui.ClusterConfig{Gap: "xs"},
-					ui.ToggleAction(ui.ToggleActionConfig{
+				render.TextNode(it.Category),
+				render.TextNode(it.Region),
+				ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: it.Status, Variant: statusVariant(it.Status), Dot: true}),
+				render.Group(render.IntNode(it.LatencyMs), render.TextNode(" ms")),
+				ui.ClusterNode(ui.ClusterConfig{Gap: "xs"},
+					ui.ToggleActionNode(ui.ToggleActionConfig{
 						Ctx:            ctx,
 						Endpoint:       "/api/items/" + idStr + "/favorite",
 						IdleLabel:      "Star",
@@ -386,16 +388,17 @@ func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
 						Size:           ui.ButtonSizeSmall,
 						ExtraAttrs:     html.Attrs{"data-bench-fav": idStr},
 					}),
-					ui.Button(ui.ButtonConfig{
+					ui.ButtonNode(ui.ButtonConfig{
 						Ctx:        ctx,
 						Label:      "Archive",
 						Variant:    ui.ButtonDanger,
 						Size:       ui.ButtonSizeSmall,
-						ExtraAttrs: archiveAttrs,
+						Action:     archiveAction,
+						ExtraAttrs: html.Attrs{"data-bench-archive": idStr},
 					}),
 				),
 			},
-		})
+		}
 	}
 
 	baseQuery := url.Values{}
@@ -413,8 +416,8 @@ func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
 		endIdx = startIdx + len(items) - 1
 	}
 
-	return ui.Stack(ui.StackConfig{Gap: "md"},
-		html.Heading(html.HeadingConfig{Level: 1}, render.Text("Service Catalog")),
+	return ui.StackNode(ui.StackConfig{Gap: "md"},
+		html.HeadingNode(html.HeadingConfig{Level: 1}, "Service Catalog"),
 		ui.FilterToolbar(ui.FilterToolbarConfig{
 			Ctx:              ctx,
 			Action:           "/catalog",
@@ -443,21 +446,14 @@ func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
 			},
 			ExtraAttrs: html.Attrs{"data-bench-filter-form": "1"},
 		}),
-		ui.DataTable(ui.DataTableConfig{
+		ui.DataTableNode(ui.DataTableNodeConfig{
 			Ctx:     ctx,
 			Caption: "Registered services",
 			Summary: fmt.Sprintf("%d–%d of %d services", startIdx, endIdx, total),
 			Path:    "/catalog",
 			Query:   baseQuery,
-			Columns: []ui.Column{
-				{Key: "name", Header: "Service", RowHeader: true},
-				{Key: "category", Header: "Category"},
-				{Key: "region", Header: "Region"},
-				{Key: "status", Header: "Status"},
-				{Key: "latency", Header: "Latency", Align: "end"},
-				{Key: "actions", Header: "Actions", Fit: true},
-			},
-			Rows: rows,
+			Columns: catalogColumns,
+			Rows:    rows,
 			Pagination: &ui.PaginationConfig{
 				Ctx:        ctx,
 				Page:       page,
@@ -475,16 +471,13 @@ func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
 // --- Route 3: Item Detail (/items/{id}) ---
 
 type itemDetailScreen struct {
+	component.ContextOnly
 	store *Store
 }
 
 func (s *itemDetailScreen) SetParams(map[string]string) {}
 
-func (s *itemDetailScreen) Render() render.HTML {
-	return s.RenderCtx(context.Background())
-}
-
-func (s *itemDetailScreen) RenderCtx(ctx context.Context) render.HTML {
+func (s *itemDetailScreen) RenderNode(ctx context.Context) render.Node {
 	m, _ := uiapp.MatchFromContext(ctx)
 	id, _ := strconv.Atoi(m.Param("id"))
 	it, ok := s.store.Get(id)
@@ -499,11 +492,11 @@ func (s *itemDetailScreen) RenderCtx(ctx context.Context) render.HTML {
 	idStr := strconv.Itoa(it.ID)
 	labels := []string{"00h", "02h", "04h", "06h", "08h", "10h", "12h", "14h", "16h", "18h", "20h", "22h"}
 
-	return ui.Stack(ui.StackConfig{Gap: "lg"},
+	return ui.StackNode(ui.StackConfig{Gap: "lg"},
 		ui.Card(ui.CardConfig{
 			Heading:      it.Name,
 			HeadingLevel: 1,
-			Description:  fmt.Sprintf("%s · %s · %s", it.Category, it.Region, it.Version),
+			Description:  it.Category + " · " + it.Region + " · " + it.Version,
 			Action: ui.Cluster(ui.ClusterConfig{Gap: "sm"},
 				ui.CopyButton(ui.CopyButtonConfig{
 					Ctx:         ctx,
@@ -528,7 +521,7 @@ func (s *itemDetailScreen) RenderCtx(ctx context.Context) render.HTML {
 		},
 			ui.Cluster(ui.ClusterConfig{Gap: "sm", Align: "center"},
 				ui.StatusBadge(ui.StatusBadgeConfig{Label: it.Status, Variant: statusVariant(it.Status), Dot: true}),
-				ui.StatusBadge(ui.StatusBadgeConfig{Label: fmt.Sprintf("%d ms p50", it.LatencyMs), Variant: ui.StatusInfo}),
+				ui.StatusBadge(ui.StatusBadgeConfig{Label: strconv.Itoa(it.LatencyMs) + " ms p50", Variant: ui.StatusInfo}),
 				ui.StatusBadge(ui.StatusBadgeConfig{Label: "Owner: " + it.Owner, Variant: ui.StatusNeutral}),
 				render.Tag("code", html.Attrs{"id": "service-slug"}, render.Text(it.Slug)),
 			),
@@ -556,15 +549,15 @@ func (s *itemDetailScreen) RenderCtx(ctx context.Context) render.HTML {
 			Tabs: []ui.TabItem{
 				{
 					Label:   "Overview",
-					Content: html.Paragraph(html.TextConfig{}, render.Text(fmt.Sprintf("%s serves traffic in %s under the %s team.", it.Name, it.Region, it.Owner))),
+					Content: html.Paragraph(html.TextConfig{}, render.Text(it.Name+" serves traffic in "+it.Region+" under the "+it.Owner+" team.")),
 				},
 				{
 					Label:   "Metrics",
-					Content: html.Paragraph(html.TextConfig{}, render.Text(fmt.Sprintf("Steady-state p50 latency is %d ms across 1 vCPU / 1 GiB nodes.", it.LatencyMs))),
+					Content: html.Paragraph(html.TextConfig{}, render.Text("Steady-state p50 latency is "+strconv.Itoa(it.LatencyMs)+" ms across 1 vCPU / 1 GiB nodes.")),
 				},
 				{
 					Label:   "Audit",
-					Content: html.Paragraph(html.TextConfig{}, render.Text(fmt.Sprintf("Release %s verified with zero failing health checks.", it.Version))),
+					Content: html.Paragraph(html.TextConfig{}, render.Text("Release "+it.Version+" verified with zero failing health checks.")),
 				},
 			},
 		}),
@@ -572,7 +565,7 @@ func (s *itemDetailScreen) RenderCtx(ctx context.Context) render.HTML {
 			Summary:    "Technical specifications",
 			ExtraAttrs: html.Attrs{"data-bench-disclosure": "1"},
 		},
-			html.Paragraph(html.TextConfig{}, render.Text(fmt.Sprintf("Slug: %s | Category: %s | Region: %s | Version: %s", it.Slug, it.Category, it.Region, it.Version))),
+			html.Paragraph(html.TextConfig{}, render.Text("Slug: "+it.Slug+" | Category: "+it.Category+" | Region: "+it.Region+" | Version: "+it.Version)),
 		),
 	)
 }
