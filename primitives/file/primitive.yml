@@ -15,9 +15,10 @@ invariants:
       - test: framework/file.TestFileField_RejectsOversize
       - test: framework/file.TestFileField_RejectsNegativeSize
   - id: validate-url-scheme
-    rule: FileField.Validate refuses a URL whose scheme is javascript, vbscript or data after removing tab, LF and CR anywhere and C0 controls or spaces before it, compared case-insensitively, and reports it as ErrFileFieldURLScheme ahead of any control-byte error.
+    rule: FileField.Validate allows only http, https and relative paths on URL and StorageRef after removing tab, LF and CR anywhere and C0 controls or spaces before them, refusing every other scheme, protocol-relative // and leading backslash as ErrFileFieldURLScheme ahead of any control-byte error.
     enforced_by:
       - test: framework/file.TestFileField_RejectsJavaScriptScheme
+      - test: framework/file.TestFileFieldURLSchemeAllowList
   - id: validate-traversal
     rule: FileField.Validate refuses ".." anywhere in URL, StorageRef or Filename.
     enforced_by:
@@ -43,11 +44,12 @@ invariants:
       - test: framework/file.TestProcessFileField_RejectsOversizeInputByDefault
       - test: framework/file.TestProcessFileFieldCapBoundary
   - id: sniff-from-bytes
-    rule: ProcessFileField decides unsafe content and AllowTypes from the bytes, never the filename or a client Content-Type, and takes a type from the filename only when the bytes sniff as application/octet-stream.
+    rule: ProcessFileField decides unsafe content and AllowTypes from the bytes, never the filename or a client Content-Type, and takes a non-markup type from the filename only when the bytes sniff as application/octet-stream (never assigning image/svg+xml or application/xml from the name).
     enforced_by:
       - test: framework/file.TestProcessFileField_RejectsSVGByDefault
       - test: framework/file.TestProcessFileField_AllowTypes
       - test: framework/file.TestProcessFileFieldTypeFromNameOnlyForUnknownBytes
+      - test: framework/file.TestProcessNeverLabelsMarkupFromName
   - id: executables-refused
     rule: An upload starting with PE (MZ), ELF or any of the six Mach-O magic numbers is refused as unsafe content.
     enforced_by:
@@ -81,6 +83,7 @@ invariants:
       - test: framework/file.TestProcessFileFieldMeetsOwnContract
       - test: framework/file.TestProcessFileFieldStripsUnicodeBreaks
       - test: framework/file.TestFileFieldURLEscapesName
+      - test: framework/file.TestProcessLongDotNamePassesValidate
   - id: generated-path-unique
     rule: GenerateFilePath is uploads/{entity}/{field}/ plus upload.UniqueFilename, so two uploads of one name never share a key and none escapes uploads/.
     enforced_by:

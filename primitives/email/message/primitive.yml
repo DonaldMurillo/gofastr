@@ -7,11 +7,12 @@ docs:
   - framework/docs/content/email.md
 invariants:
   - id: header-values-refuse-control-and-invisible
-    rule: buildMessage refuses a From, To, Cc, Bcc, Subject, Headers key or value, attachment filename or content type holding a C0 control byte, DEL, a C1 or invisible codepoint, or invalid UTF-8.
+    rule: buildMessage, ValidateAddress and ValidateHeaders refuse a From, To, Cc, Bcc, Subject, Headers key or value, attachment filename or content type holding a C0 control byte, DEL, a C1 or invisible codepoint, or invalid UTF-8, raw or decoded from RFC 2047 encoded words, and refuse encoded words in unsupported charsets.
     enforced_by:
       - test: battery/email.TestEmail_HeaderInjection
       - test: battery/email.TestEmail_AttachmentFilenameHeaderInjection
       - test: battery/email.TestInvisibleHeaderCodepointIsAnError
+      - test: battery/email.TestHeaderRefusesEncodedControlChars
   - id: bcc-never-in-headers
     rule: buildMessage writes no Bcc header and no Bcc address anywhere in the message; Bcc recipients reach the relay only as RCPT TO.
     enforced_by:

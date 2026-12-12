@@ -17,7 +17,7 @@ invariants:
       - test: framework/experimental/harness/control/multiplex.TestTurnOwnerIsThePrincipal
       - test: framework/experimental/harness/control/multiplex.TestAgentCannotSelfApproveFromSecondConnection
       - test: framework/experimental/harness/control/ws.TestWSTwoSocketsOfOneTokenOnePrincipal
-      - test: framework/experimental/harness/control/rest.TestRestConnectionPerRequestPrincipalPerToken
+      - test: framework/experimental/harness/control/rest.TestRestConnectionPerRequest
       - test: framework/experimental/harness/control/mcpserver.TestHTTPToolCallsDispatchAsTokenPrincipal
 decisions:
   - id: one-client-interface

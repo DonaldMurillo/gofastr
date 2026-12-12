@@ -109,11 +109,12 @@ invariants:
       - test: framework/outbox.TestRetention_PurgesDispatchedOnly
       - test: framework/outbox.TestPostgres_RetentionKeepsDeadLetterParent
   - id: panic-is-a-failure
-    rule: A consumer handler that panics settles as a failed attempt, retried and then dead-lettered, never as dispatched.
+    rule: A consumer handler that panics is logged scrubbed via textsafe.LogRecovered and settles as a type-only failed attempt (never persisting the panic payload in last_error), retried and then dead-lettered, never as dispatched.
     enforced_by:
       - test: framework/outbox.TestRelay_PanickingConsumer_GoesDead
       - test: framework/outbox.TestPoisonConsumer_DeadLettersWithoutBlockingSibling
       - test: framework/outbox.TestPostgres_PoisonDeadLetters
+      - test: framework/outbox.TestOutboxPanicAndErrorScrubbed
   - id: handler-budget-frees-the-relay
     rule: The relay waits at most the handler timeout for a handler, then settles the delivery as failed and goes on with the batch, even when the handler ignores its cancelled context.
     enforced_by:

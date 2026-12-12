@@ -13,6 +13,14 @@ invariants:
       - test: framework/localapp.TestLoadOrMintStableOwnerOnly
       - test: framework/localapp.TestLoadOrMintRefusesCorruptFile
       - test: framework/localapp.TestLocalUserIsTheAdmin
+  - id: identity-read-tightened-not-followed
+    rule: An identity file another user can read is tightened to owner-only through its open handle before it is read, and a symlink is refused, never followed.
+    enforced_by:
+      - test: framework/localapp.TestLoadOrMintRefusesSymlink
+  - id: extractor-rejects-blank-id
+    rule: Extractor returns (nil, false) when the context user's GetID is empty or whitespace-only.
+    enforced_by:
+      - test: framework/localapp.TestExtractorRejectsBlankID
   - id: raced-id-validated
     rule: An identity read back after losing the first-boot race passes the same grammar check as any other read.
     judge: Does this change return an identity read after a lost create race without checking it with Valid?

@@ -30,7 +30,7 @@ func TestReadFrameRefusesRFC6455ProtocolErrors(t *testing.T) {
 			defer client.Close()
 			go client.Write(tc.frame)
 			conn := &Conn{netConn: server, reader: bufio.NewReader(server)}
-			_, _, payload, err := conn.readFrame(gate.MaxCommandBytes)
+			_, _, payload, err := conn.readFrame(gate.MaxCommandBytes, false)
 			_, protocol := errors.AsType[*wsframe.ProtocolError](err)
 			if protocol != tc.protocol {
 				t.Fatalf("readFrame = %q, %v; protocol error %v, want %v", payload, err, protocol, tc.protocol)

@@ -45,6 +45,10 @@ invariants:
       - test: battery/auth.TestRequireAuthRefusesASubjectlessGrant
       - test: battery/auth.TestRequireAuthAcceptsAVerifiedGrant
       - test: battery/auth.TestInProcessRequireAuth
+  - id: require-auth-clears-session-assurance
+    rule: When RequireAuth authenticates a bearer JWT, it clears any outer SessionMiddleware two-factor assurance before replacing the principal check with jwtRecheck.
+    enforced_by:
+      - test: battery/auth.TestRequireAuthClearsSessionAssurance
   - id: role-gate
     rule: RequireRole answers 401 with no user, 403 to an embed grant and to a caller the context Decider denies, and admits a scoped caller only for a role it also holds role:<name> scope for.
     enforced_by:

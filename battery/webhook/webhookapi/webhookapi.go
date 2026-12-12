@@ -204,12 +204,26 @@ var _ framework.Plugin = (*API)(nil)
 
 // RegisterRoutes mounts the routes on r.
 func (a *API) RegisterRoutes(r *router.Router) {
-	mw := append([]router.Middleware{noStore, handler.RefuseCrossSite}, a.cfg.Middleware...)
+	mw := append([]router.Middleware{noStore, refuseCrossSite}, a.cfg.Middleware...)
 	g := r.Group("", mw...)
 	a.mount(g, a.cfg.Prefix, a.ownerScope)
 	if a.cfg.TenantRoutes {
 		a.mount(g, a.cfg.TenantPrefix, a.tenantScope)
 	}
+}
+
+// refuseCrossSite answers a forgeable cross-site write (including an opaque
+// Origin: null with no Fetch Metadata, such as a sandboxed iframe form post)
+// 403 before Config.Middleware or any route runs.
+func refuseCrossSite(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions &&
+			handler.IsForgeableRequest(r) && handler.IsCrossSiteRequestStrict(r) {
+			handler.WriteError(w, r, handler.Fail(http.StatusForbidden, handler.ReasonCrossSiteRefused))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // noStore marks every answer no-store: the create answer carries the

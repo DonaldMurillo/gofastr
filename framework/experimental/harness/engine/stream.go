@@ -48,113 +48,166 @@ func CollectStreamWithCap(
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxStreamBytesPerTurn
 	}
-	var (
-		summary     StreamSummary
-		textBuf     strings.Builder
-		curTool     *control.ToolUse
-		curToolJSON strings.Builder
-		buffered    int
-		sawTerminal bool
-	)
-	flushTool := func() {
-		if curTool != nil {
-			s := strings.TrimSpace(curToolJSON.String())
-			if s == "" {
-				s = "{}"
-			}
-			if !json.Valid([]byte(s)) {
-				wrapped, err := json.Marshal(map[string]string{truncatedInputKey: s})
-				if err != nil {
-					wrapped = []byte("{}")
-				}
-				s = string(wrapped)
-			}
-			curTool.Input = json.RawMessage(s)
-			summary.ToolUses = append(summary.ToolUses, *curTool)
-			curTool = nil
-			curToolJSON.Reset()
-		}
-	}
-	capExceeded := func() (StreamSummary, error) {
-		msg := fmt.Sprintf("provider turn exceeded the per-turn stream buffer cap of %d bytes; failing the turn to bound memory (partial output kept)", maxBytes)
-		_, _ = bus.Publish(control.Error{
-			Reason:  control.ReasonInvalidCommand,
-			Message: msg,
-		}, originator)
-		flushTool()
-		summary.Text = textBuf.String()
-		return summary, fmt.Errorf("%w: %d bytes cap", ErrStreamCapExceeded, maxBytes)
-	}
+	c := &streamCollector{bus: bus, originator: originator, maxBytes: maxBytes}
 	for {
 		select {
 		case <-ctx.Done():
-			flushTool()
-			return summary, ctx.Err()
+			c.flushTool()
+			return c.summary, ctx.Err()
 		case ev, ok := <-stream:
 			if !ok {
-				flushTool()
-				summary.Text = textBuf.String()
-				if !sawTerminal {
-					return summary, ErrStreamClosed
-				}
-				return summary, nil
+				return c.finishClosed()
 			}
-			switch ev.Kind {
-			case provider.KindTextDelta:
-				if ev.Text == "" {
-					continue
-				}
-				if buffered+len(ev.Text) > maxBytes {
-					return capExceeded()
-				}
-				buffered += len(ev.Text)
-				textBuf.WriteString(ev.Text)
-				_, _ = bus.Publish(control.TextDelta{Text: ev.Text}, originator)
-			case provider.KindThinkingDelta:
-				if len(ev.Thinking) == 0 {
-					continue
-				}
-				if buffered+len(ev.Thinking) > maxBytes {
-					return capExceeded()
-				}
-				buffered += len(ev.Thinking)
-				summary.Thinking = append(summary.Thinking, json.RawMessage(ev.Thinking))
-				_, _ = bus.Publish(control.ThinkingDelta{Block: json.RawMessage(ev.Thinking)}, originator)
-			case provider.KindToolUseStart:
-				flushTool() // unusual but safe
-				if ev.ToolUse != nil {
-					tu := *ev.ToolUse
-					curTool = &tu
-				}
-			case provider.KindToolUseDelta:
-				if curTool == nil {
-					continue
-				}
-				if buffered+len(ev.InputDelta) > maxBytes {
-					return capExceeded()
-				}
-				buffered += len(ev.InputDelta)
-				curToolJSON.WriteString(ev.InputDelta)
-			case provider.KindToolUseStop:
-				flushTool()
-			case provider.KindUsage:
-				if ev.Usage != nil {
-					summary.Usage = *ev.Usage
-				}
-			case provider.KindStop:
-				summary.FinishReason = ev.FinishReason
-				sawTerminal = true
-			case provider.KindError:
-				_, _ = bus.Publish(control.Error{
-					Reason:  control.ReasonInvalidCommand,
-					Message: errOrEmpty(ev.Err),
-				}, originator)
-				flushTool()
-				summary.Text = textBuf.String()
-				return summary, ev.Err
+			if done, err := c.handleEvent(ev); done {
+				return c.summary, err
 			}
 		}
 	}
+}
+
+type streamCollector struct {
+	bus         *Bus
+	originator  ids.ClientID
+	maxBytes    int
+	summary     StreamSummary
+	textBuf     strings.Builder
+	curTool     *control.ToolUse
+	curToolJSON strings.Builder
+	buffered    int
+	sawTerminal bool
+}
+
+func (c *streamCollector) flushTool() {
+	if c.curTool == nil {
+		return
+	}
+	s := strings.TrimSpace(c.curToolJSON.String())
+	if s == "" {
+		s = "{}"
+	}
+	c.curTool.Input = validJSONOrWrapped([]byte(s))
+	c.summary.ToolUses = append(c.summary.ToolUses, *c.curTool)
+	c.curTool = nil
+	c.curToolJSON.Reset()
+}
+
+func (c *streamCollector) finishClosed() (StreamSummary, error) {
+	c.flushTool()
+	c.summary.Text = c.textBuf.String()
+	if !c.sawTerminal {
+		return c.summary, ErrStreamClosed
+	}
+	return c.summary, nil
+}
+
+func (c *streamCollector) capExceeded() (bool, error) {
+	msg := fmt.Sprintf("provider turn exceeded the per-turn stream buffer cap of %d bytes; failing the turn to bound memory (partial output kept)", c.maxBytes)
+	_, _ = c.bus.Publish(control.Error{
+		Reason:  control.ReasonInvalidCommand,
+		Message: msg,
+	}, c.originator)
+	c.flushTool()
+	c.summary.Text = c.textBuf.String()
+	return true, fmt.Errorf("%w: %d bytes cap", ErrStreamCapExceeded, c.maxBytes)
+}
+
+func (c *streamCollector) charge(n int) bool {
+	if c.buffered+n > c.maxBytes {
+		return false
+	}
+	c.buffered += n
+	return true
+}
+
+func (c *streamCollector) handleEvent(ev provider.StreamEvent) (done bool, err error) {
+	switch ev.Kind {
+	case provider.KindTextDelta:
+		return c.handleText(ev.Text)
+	case provider.KindThinkingDelta:
+		return c.handleThinking(ev.Thinking)
+	case provider.KindToolUseStart:
+		return c.handleToolStart(ev.ToolUse)
+	case provider.KindToolUseDelta:
+		return c.handleToolDelta(ev.InputDelta)
+	case provider.KindToolUseStop:
+		c.flushTool()
+	case provider.KindUsage:
+		if ev.Usage != nil {
+			c.summary.Usage = *ev.Usage
+		}
+	case provider.KindStop:
+		c.summary.FinishReason = ev.FinishReason
+		c.sawTerminal = true
+	case provider.KindError:
+		_, _ = c.bus.Publish(control.Error{
+			Reason:  control.ReasonInvalidCommand,
+			Message: errOrEmpty(ev.Err),
+		}, c.originator)
+		c.flushTool()
+		c.summary.Text = c.textBuf.String()
+		return true, ev.Err
+	}
+	return false, nil
+}
+
+func (c *streamCollector) handleText(text string) (bool, error) {
+	if text == "" {
+		return false, nil
+	}
+	if !c.charge(len(text)) {
+		return c.capExceeded()
+	}
+	c.textBuf.WriteString(text)
+	_, _ = c.bus.Publish(control.TextDelta{Text: text}, c.originator)
+	return false, nil
+}
+
+func (c *streamCollector) handleThinking(raw []byte) (bool, error) {
+	if len(raw) == 0 {
+		return false, nil
+	}
+	block := validJSONOrWrapped(raw)
+	if !c.charge(len(block)) {
+		return c.capExceeded()
+	}
+	c.summary.Thinking = append(c.summary.Thinking, block)
+	_, _ = c.bus.Publish(control.ThinkingDelta{Block: block}, c.originator)
+	return false, nil
+}
+
+func (c *streamCollector) handleToolStart(tu *control.ToolUse) (bool, error) {
+	c.flushTool()
+	if tu == nil {
+		return false, nil
+	}
+	if !c.charge(len(tu.ID) + len(tu.Name) + 2) {
+		return c.capExceeded()
+	}
+	cp := *tu
+	c.curTool = &cp
+	return false, nil
+}
+
+func (c *streamCollector) handleToolDelta(delta string) (bool, error) {
+	if c.curTool == nil {
+		return false, nil
+	}
+	if !c.charge(len(delta)) {
+		return c.capExceeded()
+	}
+	c.curToolJSON.WriteString(delta)
+	return false, nil
+}
+
+func validJSONOrWrapped(raw []byte) json.RawMessage {
+	if json.Valid(raw) {
+		return json.RawMessage(raw)
+	}
+	wrapped, err := json.Marshal(map[string]string{truncatedInputKey: string(raw)})
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return json.RawMessage(wrapped)
 }
 
 func errOrEmpty(err error) string {

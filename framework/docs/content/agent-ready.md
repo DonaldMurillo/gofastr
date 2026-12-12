@@ -123,8 +123,8 @@ uihost.WithOrganization(uihost.OrganizationConfig{
 `framework.WithMCP()` mounts your app's MCP server at `/mcp` (Streamable HTTP) and serves `/.well-known/mcp.json` + MCP server cards.
 
 - **Custom tools & docs:** pass `framework.WithMCPTools(fn)` to register custom `core/mcp` tools—or `framework.WithMCPTools(mcptools.Register)` (from `framework/docs/mcptools`) to expose `framework_docs_list`, `framework_docs_get`, and `framework_docs_search`. Set server instructions with `framework.WithMCPInstructions(text)`. See [MCP server](mcp.md) for annotations, resources, and prompts.
-- **Introspection & control:** `framework.WithMCPIntrospection()` adds read-only runtime tools (`app_routes`, `app_plugins`, `app_batteries`, `app_modules`, `app_config`, `app_readiness`, `app_goroutine_leaks`, `app_routines`, `app_unmounted`) plus the contract catalog tools (`contracts_list`, `contracts_explain`, `contracts_capabilities`). `framework.WithMCPControl()` adds `app_module_enable`/`disable` gated behind `admin` by default (customize with `framework.WithMCPControlGate`).
-- **Dev loop auto-wiring:** under `gofastr dev` (`GOFASTR_DEV`), `/mcp`, introspection, control, `contracts_verify`/`contracts_fix`, `battery/log` tools, and entity CRUD tools activate automatically on loopback listeners (`GOFASTR_DEV_MCP=0` disables; non-loopback binds refuse dev tools unless `GOFASTR_DEV_MCP_EXPOSE=1`).
+- **Introspection & control:** `framework.WithMCPIntrospection()` adds read-only runtime tools (`app_routes`, `app_plugins`, `app_batteries`, `app_modules`, `app_config`, `app_readiness`, `app_goroutine_leaks`, `app_routines`, `app_unmounted`) plus the contract catalog tools (`contracts_list`, `contracts_explain`, `contracts_capabilities`). `framework.WithMCPControl()` adds `app_module_enable`/`disable` gated behind `admin` by default (customize with `framework.WithMCPControlGate`). Argument and dependency refusals return `-32602`; module-store persistence errors are logged on the server and return `"internal tool error"`.
+- **Dev loop auto-wiring:** under `gofastr dev` (`GOFASTR_DEV`), `/mcp`, introspection, control, `contracts_verify`/`contracts_fix`, `battery/log` tools, and entity CRUD tools activate automatically on loopback listeners (`GOFASTR_DEV_MCP=0` disables; non-loopback binds refuse dev tools unless `GOFASTR_DEV_MCP_EXPOSE=1`). Dev-implied tools (control tools included) carry `mcp.WithDevImplied` so `UnregisterDevImpliedTools` withdraws them together.
 
 ### Gating MCP tools & resources
 
@@ -151,7 +151,7 @@ framework.NewApp(
 ```
 
 - **Custom entity endpoint twins (`Endpoint.MCPHandler`):** require an authenticated caller by default; narrow with `Endpoint.MCPGate` or open explicitly with `Endpoint.Public: true`.
-- **Resources & MCP Apps:** gate sensitive resources with `mcp.WithResourceGate(gate)`. Use `framework.WithMCPApp(mcp.AppConfig{...})` to register interactive HTML widgets (`ui://` resources + CSP allowlists; see [Agent host](agent-host.md)).
+- **Resources & MCP Apps:** gate sensitive resources with `mcp.WithResourceGate(gate)`. Use `framework.WithMCPApp(mcp.AppConfig{...})` to register interactive HTML widgets (`ui://` resources + CSP allowlists; see [Agent host](agent-host.md)). Wrapping `AppConfig.Handler` with `mcp.Gated` also gates the app's `ui://` resource and hides both the tool and resource from listings for refused callers.
 - **Rich tool results:** return `mcp.ImageResult` for inline images or `mcp.ToolResult{Structured: ..., Content: ...}` for structured output alongside `mcp.WithOutputSchema`.
 
 ## Well-known & OAuth discovery endpoints
@@ -167,6 +167,8 @@ framework.NewApp(
 | `/.well-known/http-message-signatures-directory` | `framework.WithWebBotAuth(cfg)` ([Web Bot Auth](web-bot-auth.md)) |
 | `/.well-known/openai-apps-challenge` | `framework.WithOpenAIAppsChallenge(token)` (skipped when empty) |
 | `/.well-known/ucp` / `/.well-known/acp.json` | `framework.WithUCP(cfg)` / `framework.WithACP(cfg)` |
+
+Every well-known endpoint sets `X-Content-Type-Options: nosniff` directly, even when `WithoutDefaultMiddleware()` is used.
 
 <!-- gofastr:compile
 import "github.com/DonaldMurillo/gofastr/framework"

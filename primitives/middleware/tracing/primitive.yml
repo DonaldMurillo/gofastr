@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/observability.md
 invariants:
+  - id: span-bounds-request-values
+    rule: The server span's name and its http.method and http.target attributes carry the request's method and path scrubbed and truncated to the log sinks' caps.
+    enforced_by:
+      - test: core/middleware.TestTraceSpanBoundsRequestValues
   - id: extract-global-then-w3c
     rule: The incoming context comes from the global propagator when it has fields and yields a remote span, else from W3C traceparent, and W3C baggage only when the global left none.
     enforced_by:

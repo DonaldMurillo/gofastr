@@ -53,6 +53,7 @@ type Router struct {
 
 	preRoute atomic.Pointer[func(*http.Request) (*http.Request, string)]
 
+	owned    []*cachedRoute // every route of the tree; kept on the root under mu
 	resource string
 }
 
@@ -110,6 +111,7 @@ func (r *Router) HandleAbsolute(method, fullPath string, handler http.Handler) {
 	}()
 	r.root.mu.Lock()
 	r.root.patterns = append(r.root.patterns, RegisteredRoute{Method: method, Pattern: fullPath})
+	r.root.owned = append(r.root.owned, route)
 	hook := r.root.registerHook
 	r.root.mu.Unlock()
 	if hook != nil {

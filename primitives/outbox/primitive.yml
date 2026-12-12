@@ -61,10 +61,11 @@ invariants:
     enforced_by:
       - test: framework/outbox.TestNew_WithoutEnsureTable
   - id: last-error-is-valid-utf8
-    rule: truncateError cuts an error to at most 2000 bytes on a rune boundary, so a Postgres settle never fails on invalid UTF-8 and leaves the delivery re-running forever.
+    rule: truncateError replaces NUL and invalid UTF-8, scrubs control and invisible codepoints through textsafe.ScrubControlBytes, and cuts to at most 2000 bytes on a rune boundary, so a Postgres settle never fails on invalid UTF-8 and last_error holds no raw control or bidi bytes.
     enforced_by:
       - test: framework/outbox.TestTruncateErrorKeepsValidUTF8
       - test: framework/outbox.TestPGFailureSettleAcceptsMultibyteError
+      - test: framework/outbox.TestOutboxPanicAndErrorScrubbed
   - id: list-filters-by-status
     rule: List returns only rows in the given status when it is not empty, newest first, and at most 100 rows for a limit at or below zero.
     enforced_by:

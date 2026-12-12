@@ -57,7 +57,8 @@ func TestJSONSurfacesRejectNonJSONContentType(t *testing.T) {
 					seedRows(t, db, "posts", []map[string]any{{"id": "p1", "title": "hello"}})
 				}
 
-				req := httptest.NewRequest(s.method, s.path, strings.NewReader(s.body))
+				// Signed in: the scope gate answers an anonymous caller first (401), the media-type gate only a caller it admitted.
+				req := withTestUser(httptest.NewRequest(s.method, s.path, strings.NewReader(s.body)), "u1")
 				if ct.ct != "" {
 					req.Header.Set("Content-Type", ct.ct)
 				}

@@ -197,7 +197,7 @@ func TestCreate_ValidationError(t *testing.T) {
 
 func TestCreate_MissingContentType(t *testing.T) {
 	ch, _ := covNotesHandler(t)
-	req := httptest.NewRequest("POST", "/notes", strings.NewReader(`{"title":"x"}`))
+	req := withTestUser(httptest.NewRequest("POST", "/notes", strings.NewReader(`{"title":"x"}`)), "u1")
 	req.Header.Del("Content-Type")
 	rec := httptest.NewRecorder()
 	ch.Create()(rec, req)

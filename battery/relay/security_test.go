@@ -315,3 +315,29 @@ func TestNoRoutesPanics(t *testing.T) {
 		t.Fatal("New with zero routes did not panic")
 	}
 }
+
+// Rewrite keeps ReverseProxy's cleaned query string so semicolon-delimited or
+// malformed percent-encoded query parameters are not smuggled upstream.
+func TestSemicolonQuerySanitized(t *testing.T) {
+	base, cap := startRelayCap(t, defaultCfg)
+	for _, rawQuery := range []string{"a=1;admin=true", "a=%zz&b=2"} {
+		res, err := http.Get(base + "/__gofastr/t/e/x?" + rawQuery)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		_, uri, _, _, _ := cap.snapshot()
+		if strings.Contains(uri, ";") || strings.Contains(uri, "%zz") {
+			t.Errorf("query %q reached upstream uncleaned as %q", rawQuery, uri)
+		}
+	}
+	res, err := http.Get(base + "/__gofastr/t/e/x?a=1&b=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	_, uri, _, _, _ := cap.snapshot()
+	if uri != "/cdn/x?a=1&b=2" {
+		t.Errorf("normal query mangled: got %q, want /cdn/x?a=1&b=2", uri)
+	}
+}

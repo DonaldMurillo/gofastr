@@ -18,7 +18,8 @@ gofastr export --base /docs _site    # deploy under a subpath (e.g. GitHub Pages
 
 ## What gets skipped
 
-- **Auth-gated or redirected screens:** every page is evaluated as an anonymous `GET` (`PagePolicy`). Screens that redirect to `/login`, return non-200 (such as `app.SetStatus(ctx, 404)`), or fail access checks are skipped automatically so private chrome never leaks into a static bundle.
+- **Auth-gated, redirected, or excluded screens:** every page is evaluated as an anonymous `GET` (`PagePolicy`). Screens that block, redirect, return non-200 (such as `app.SetStatus(ctx, 404)`), or match `ExcludeRoutes` are skipped: the export writes neither their HTML nor their `llm.md`, removes them (and their loading markup) from the inline `gofastr-routes` script in exported pages and `404.html`, and leaves them out of `Result.Assets` and the PWA precache list. Rebuilding into the same output directory prunes stale pages and `llm.md` files once a route becomes gated. Screens that answer `DecisionRenderAlt` still export their alternate HTML and a withheld `llm.md`.
+- **Widgets scoped to unexported pages:** a widget scoped with `.Pages`, `.PagesPrefix`, or `.PagesMatch` that matches no exported page is left out of `/__gofastr/widgets.json`, writes no chrome or CSS files, and stays out of `Result.Assets` and the PWA precache list. Rebuilding into the same output directory prunes previously exported widget chrome (including locale copies) and styles once a widget becomes gated or its pages leave the export.
 - **Server-only features:** API CRUD routes, SSE (`/__gofastr/sse`), server-action RPCs, and live form POSTs do not run on a static host. Static exports support client-side navigation, theme switching, headless disclosure/tabs/modals, `core-ui/localdb` / `localentity`, and `battery/sitesearch`.
 
 ## Subpath hosting (`--base`)

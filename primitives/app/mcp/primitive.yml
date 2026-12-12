@@ -53,10 +53,11 @@ invariants:
       - test: framework.TestControlToolsRefuseNarrowToken
       - test: framework.TestRoleGateDeciderSeesAllRoles
   - id: refusals-are-rpc-errors
-    rule: A framework MCP tool returns a refusal of the caller's arguments (a missing name, an unknown module or rule, a rule with no autofix) as an mcp.RPCError carrying its message, because the server redacts any other error to "internal tool error".
+    rule: A framework MCP tool returns a refusal of the caller's arguments (a missing name, an unknown module or rule, a rule with no autofix) as an mcp.RPCError carrying its message, while infrastructure errors such as module-store persistence failures return plain errors so the server redacts them to "internal tool error".
     enforced_by:
       - test: framework.TestMCPControlUnknownModuleErrors
       - test: framework.TestContractRefusalsReachTheAgent
+      - test: framework.TestControlStoreErrorNotLeaked
   - id: empty-host-is-exposed
     rule: bindIsLoopback treats the empty address, a bare port, an empty host and every hostname other than localhost as exposed, and never resolves a name.
     enforced_by:
@@ -73,9 +74,10 @@ invariants:
       - test: framework.TestDevMCPRefusesExposedStartLive
       - test: framework.TestDevIntrospectionWithdrawnOnExposed
   - id: dev-tools-marked-dev-implied
-    rule: The introspection tools the dev loop implies and both contract dev tools register with mcp.WithDevImplied, so the bind guard withdraws them with the rest of the set.
+    rule: The introspection tools, control tools and both contract dev tools the dev loop implies register with mcp.WithDevImplied, so UnregisterDevImpliedTools withdraws them with the rest of the set.
     enforced_by:
       - test: framework.TestDevIntrospectionWithdrawnOnExposed
+      - test: framework.TestDevControlWithdrawnAsDevImplied
   - id: expose-opt-in-lifts-host-pin
     rule: GOFASTR_DEV_MCP_EXPOSE=1 on an exposed bind keeps the dev tools and lifts the loopback Host pin; a loopback bind keeps the pin whatever the variable says, and only a true value enables it.
     enforced_by:

@@ -105,14 +105,14 @@ func HMACSHA256Verifier(header, prefix, secret string) InboundVerifier {
 		if strings.TrimSpace(secret) == "" {
 			return errVerifyFailed
 		}
-		got := r.Header.Get(header)
-		if got == "" {
+		vals := r.Header.Values(header)
+		if len(vals) != 1 || vals[0] == "" {
 			return errVerifyFailed
 		}
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write(body)
 		want := prefix + hex.EncodeToString(mac.Sum(nil))
-		if !hmac.Equal([]byte(got), []byte(want)) {
+		if !hmac.Equal([]byte(vals[0]), []byte(want)) {
 			return errVerifyFailed
 		}
 		return nil

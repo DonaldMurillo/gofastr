@@ -104,3 +104,45 @@ func TestRouteTimeoutThroughRealChain(t *testing.T) {
 		t.Errorf("un-overridden route keeps the default budget: got %d", rec.Code)
 	}
 }
+
+// LongestBudget names the budget a claim must outlive: the longest finite one
+// a registered route is enforced under, and whether a route has none.
+func TestLongestBudgetFollowsRegisteredRoutes(t *testing.T) {
+	ok := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	if d, exempt := New().LongestBudget(); d != 0 || exempt {
+		t.Fatalf("LongestBudget() without overrides = %v, %v; want 0, false", d, exempt)
+	}
+	r := New()
+	r.Get("/fast", ok)
+	slow := r.Group("/slow")
+	slow.Get("/a", ok)
+	slow.Post("/b", ok)
+	slow.SetTimeout(20 * time.Second)
+	r.SetRouteTimeout(http.MethodPost, "/slow/b", NoTimeout)
+	if d, exempt := r.LongestBudget(); d != 20*time.Second || !exempt {
+		t.Fatalf("LongestBudget() = %v, %v; want the 20s group budget and an exempt route", d, exempt)
+	}
+	r.SetRouteTimeout(http.MethodGet, "/fast", 45*time.Second)
+	r.SetRouteTimeout(http.MethodGet, "/never-registered", time.Hour)
+	if d, _ := r.LongestBudget(); d != 45*time.Second {
+		t.Fatalf("LongestBudget() = %v; want the 45s route budget, an inert key counting for nothing", d)
+	}
+}
+
+// A group's own 404 and 405 handlers run under the group's budget like a
+// registered route, so a claim is sized against them too.
+func TestLongestBudgetFollowsFallbackHandlers(t *testing.T) {
+	ok := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	r := New()
+	slow := r.Group("/slow")
+	slow.SetTimeout(5 * time.Minute)
+	slow.NotFound(ok)
+	if d, _ := r.LongestBudget(); d != 5*time.Minute {
+		t.Fatalf("LongestBudget() = %v with a 404 handler under a 5-minute group; want 5m0s", d)
+	}
+	r.MethodNotAllowed(ok)
+	r.SetTimeout(6 * time.Minute)
+	if d, _ := r.LongestBudget(); d != 6*time.Minute {
+		t.Fatalf("LongestBudget() = %v with the root's own 405 handler under a 6-minute budget; want 6m0s", d)
+	}
+}

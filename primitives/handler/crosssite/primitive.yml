@@ -7,15 +7,18 @@ docs:
   - framework/docs/content/core-packages.md
 invariants:
   - id: fetch-metadata-first
-    rule: IsCrossSiteRequest is true for Sec-Fetch-Site cross-site, false for same-origin and none, and otherwise compares the Origin host with Host, where under same-site an absent, null or hostless Origin is cross-site and without Fetch Metadata it is not.
+    rule: IsCrossSiteRequest is true for Sec-Fetch-Site cross-site, false for same-origin and none, and otherwise compares the Origin host with Host, where under same-site an absent, null or hostless Origin is cross-site and without Fetch Metadata it is not. Every Sec-Fetch-Site line and comma-separated token is read in any case and the strictest one decides (cross-site, same-site, an unknown value, same-origin or none); IsCrossOriginFetchMetadata reports cross-site or same-site alone, and no other package reads the header to decide.
     enforced_by:
       - test: core/handler.TestIsCrossSiteRequest
       - test: core/handler.TestIsCrossSiteRequestStrictRefusesBareNullOrigin
+      - test: core/handler.TestIsCrossSiteRequestReadsEveryFetchSiteLine
   - id: forged-write-refused
-    rule: RefuseCrossSite answers 403 to a method other than GET, HEAD and OPTIONS with a CORS-simple or absent Content-Type from a cross-site origin, and passes everything else.
+    rule: RefuseCrossSite answers 403 to a method other than GET, HEAD and OPTIONS with a Content-Type IsForgeableRequest reports (CORS-simple, absent, or one a browser posts without a form or a preflight, text/ping, application/csp-report and application/reports+json) from a cross-site origin, and passes everything else.
     enforced_by:
       - test: core/handler.TestRefuseCrossSite
       - test: core/handler.TestIsForgeableRequest
+      - test: battery/auth.TestPingPostCannotDisableTwoFA
+      - test: battery/auth.TestCSPReportCannotSignOut
   - id: hop-ends
     rule: NeedsSameSiteHop is true for a cross-site request and for one with no Sec-Fetch-Site and no hop marker, and SameSiteHopTarget adds the marker to the query before any fragment only when the request had no Sec-Fetch-Site and the target query lacks it.
     enforced_by:

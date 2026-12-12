@@ -252,6 +252,9 @@ func screenAllow(routed string) string {
 }
 
 func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
+	if ds.refuseUncleanPath(w, r) {
+		return
+	}
 	path := r.URL.Path
 	if path == "/favicon.ico" {
 		w.WriteHeader(http.StatusNoContent)
@@ -400,6 +403,7 @@ func (ds *UIHost) PageHandler(path string) http.HandlerFunc {
 		if p := r.URL.Path; p != path && path != "" && !isDynamicScreenPath(path) {
 			u := *r.URL
 			u.Path = path
+			u.RawPath = ""
 			r2 := r.Clone(r.Context())
 			r2.URL = &u
 			ds.handlePage(w, r2)

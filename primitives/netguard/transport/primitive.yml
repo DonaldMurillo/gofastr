@@ -8,7 +8,7 @@ docs:
   - framework/docs/content/webhooks.md
 invariants:
   - id: outbound-url-check
-    rule: CheckOutboundURL refuses an empty URL, a scheme other than http or https, a missing host and userinfo in every mode, and unless allowPrivate a localhost, .localhost or .internal name in any case and a literal internal address or a name that resolves to one, each error starting with the caller's prefix; every refusal of an internal name or address, at registration or dial time, matches ErrInternalTarget.
+    rule: CheckOutboundURL refuses an empty URL, a scheme other than http or https, a missing host and userinfo in every mode, and unless allowPrivate runs CheckHostLiteral — refusing localhost, .localhost or .internal names (with or without a trailing dot or Unicode compatibility spelling), ambiguous leading-zero IPv4 hosts, and any literal internal address parsed by ParseHostIP (including IPv6 zone IDs and legacy decimal, octal, hex or short IPv4 spellings) — while skipping DNS lookup only for a canonical public IP literal (netip.ParseAddr) and resolving every other host (non-canonical public IPv4 spellings included) through DNS, each error starting with the caller's prefix; every refusal of an internal name or address, at registration or dial time, matches ErrInternalTarget.
     enforced_by:
       - test: core/netguard.TestInternalTargetRefusalsAreMarked
       - test: core/netguard.TestSweepCheckOutboundURLRefusals
@@ -16,17 +16,22 @@ invariants:
       - test: battery/webhook.TestSSRF_AllowPrivateStillEnforcesScheme
       - test: core/a2a.TestSweepInternalHostNamesRefused
       - test: core/webbotauth.TestCheckHostPublic_RefusesInternal
+      - test: core/netguard.TestHostSpellingsRefusedAcrossSurfaces
+      - test: core/netguard.TestLegacyPublicSpellingsStillResolve
+      - test: core/netguard.TestLegacyIPv4SpellingParsesExactlyOrNothing
+      - test: core/webbotauth.TestLegacyPublicHostStillResolves
   - id: registration-lookup-bounded
     rule: CheckOutboundURL's DNS lookup ends after 3s, and a lookup that fails or times out passes, leaving the verdict to the dial-time guard.
     enforced_by:
       - test: core/netguard.TestSweepCheckOutboundURLLookupBounded
       - test: battery/webhook.TestSubscriberURLLookupBounded
   - id: dial-time-check
-    rule: GuardedTransport's dialer refuses an address that is not a numeric IP or that Reason calls internal, and with allowPrivate it dials anything.
+    rule: GuardedTransport's dialer parses the connected address with netip.ParseAddr (IPv6 zone IDs included), refuses an address that is not a numeric IP or that Reason calls internal (matching ErrInternalTarget), and with allowPrivate it dials anything.
     enforced_by:
       - test: core/netguard.TestSweepDialCheckRefusesUnresolvedAndInternal
       - test: core/netguard.TestGuardedTransportRefusesLoopback
       - test: battery/webhook.TestSSRF_DialTimeHonorsAllowPrivate
+      - test: core/netguard.TestHostSpellingsRefusedAcrossSurfaces
   - id: guarded-transport-uses-no-proxy
     rule: A guarded transport, from GuardedTransport or GuardPlainTransport, never uses a proxy, environment or otherwise.
     enforced_by:
@@ -43,11 +48,13 @@ invariants:
       - test: core/netguard.TestGuardPlainKeepsHTTP1Config
       - test: core/netguard.TestGuardPlainBlocksLoopback
   - id: round-tripper-shapes
-    rule: GuardRoundTripper turns nil into GuardedTransport, a plain transport into its guarded clone, and wraps anything else in a ResolveGuard that refuses an internal literal or resolved target before its Inner runs.
+    rule: GuardRoundTripper turns nil into GuardedTransport, a plain transport into its guarded clone, and wraps anything else in a ResolveGuard that runs CheckHostLiteral (skipping DNS only for a canonical public IP literal), refuses an empty DNS answer and refuses any resolved internal target before its Inner runs.
     enforced_by:
       - test: core/netguard.TestSweepGuardRoundTripperShapes
       - test: battery/webhook.TestSSRF_CustomTransportSettingsSurvive
       - test: core/a2a.TestPushPlainTransportDialGuarded
+      - test: core/netguard.TestHostSpellingsRefusedAcrossSurfaces
+      - test: core/netguard.TestLegacyPublicSpellingsStillResolve
 decisions:
   - id: one-outbound-url-check
     date: 2026-11-19

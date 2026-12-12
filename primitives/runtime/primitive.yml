@@ -220,6 +220,26 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestAutogrowUsesFieldSizing
       - test: core-ui/runtime.TestHiddenTextareaGrowsOnReveal
+  - id: nav-location-enforces-same-origin
+    rule: Both the plain navigator and the envelope navigator refuse a cross-origin X-Gofastr-Location before touching history, currentPath, or fetching the target.
+    enforced_by:
+      - test: core-ui/runtime.TestNavLocationRefusesCrossOrigin
+  - id: locale-alternates-stay-same-origin
+    rule: The active-link module's locale-switcher sweep falls back to the root path when unlocalizing the pathname yields a double-slash or backslash prefix and writes only same-origin hrefs.
+    enforced_by:
+      - test: core-ui/runtime.TestLocaleAlternatesStaySameOrigin
+  - id: credentialed-rpc-refuses-redirects
+    rule: The kernel page fetch (fetchPage), server-action POST (_serverActionFor), kiln tool POST, desktop bridge POST, and embed grant refresh fetch pass redirect error so cookies, CSRF tokens, grants, and request bodies never follow a redirect.
+    enforced_by:
+      - test: core-ui/runtime.TestCredentialedFetchRefusesRedirects
+  - id: safe-rpc-omits-csrf-header
+    rule: Safe GET and HEAD data-cui-rpc dispatches omit X-CSRF-Token while unsafe write methods attach the page meta token.
+    enforced_by:
+      - test: core-ui/runtime.TestSafeRPCOmitsCSRFHeader
+  - id: plain-form-redirect-stays-same-origin
+    rule: The plain-form submit bridge refuses a cross-origin response URL instead of passing it to location.assign.
+    enforced_by:
+      - test: core-ui/runtime.TestPlainFormRefusesCrossOriginAssign
 decisions:
   - id: anchored-popover-placement-stays-in-script
     date: 2026-11-28

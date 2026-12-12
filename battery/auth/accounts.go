@@ -97,7 +97,7 @@ func (p *AccountsPlugin) RegisterRoutes(r *router.Router, basePath string) {
 }
 
 func (p *AccountsPlugin) requireUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if rejectInProcessAccountOperation(w, r) {
+	if rejectInProcessAccountOperation(w, r) || rejectDelegatedCaller(w, r) {
 		return "", false
 	}
 	sess, err := p.mgr.requestSession(r, false)
@@ -105,11 +105,33 @@ func (p *AccountsPlugin) requireUserID(w http.ResponseWriter, r *http.Request) (
 		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
 		return "", false
 	}
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+	if !p.mgr.requireSessionUser(w, r, sess.UserID) {
+		return "", false
+	}
+	if !p.sessionPassedSecondFactor(w, r, sess) {
 		return "", false
 	}
 	return sess.UserID, true
+}
+
+func (p *AccountsPlugin) sessionPassedSecondFactor(w http.ResponseWriter, r *http.Request, sess *Session) bool {
+	if sess.PendingTwoFactor {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return false
+	}
+	if sess.TwoFactorVerified {
+		return true
+	}
+	on, err := p.mgr.twoFactorEnabled(r.Context(), sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
+		return false
+	}
+	if on {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return false
+	}
+	return true
 }
 
 func (p *AccountsPlugin) listHandler(w http.ResponseWriter, r *http.Request) {
@@ -137,52 +159,54 @@ func (p *AccountsPlugin) unlinkHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	provider := router.Param(r, "provider")
-	if provider == "" {
-		writeAuthError(w, r, http.StatusBadRequest, reasonProviderRequired)
+	provider, ok := validUnlinkProvider(w, r)
+	if !ok {
 		return
 	}
-	if !textsafe.Storable(provider) {
-		writeAuthError(w, r, http.StatusNotFound, reasonAccountNotLinked)
-		return
-	}
-
 	lister, listerOK := p.mgr.UserStore().(AccountLister)
 	unlinker, unlinkerOK := p.mgr.UserStore().(AccountUnlinker)
 	if !listerOK || !unlinkerOK {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonStoreNoUnlinker)
 		return
 	}
-
 	if atomicUnlinker, ok := p.mgr.UserStore().(AtomicUnlinker); ok {
-		outcome, err := atomicUnlinker.UnlinkOAuthGuarded(r.Context(), userID, provider)
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonUnlinkFailed)
-			return
-		}
-		switch outcome {
-		case UnlinkNotLinked:
-			p.writeNotLinked(w, r, userID, provider)
-			return
-		case UnlinkRefusedLast:
-			writeAuthError(w, r, http.StatusConflict, reasonLastLoginMethod)
-			return
-		}
-		if err := p.revokeProviderTokens(r.Context(), userID, provider); err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonUnlinkRevokeFailed)
-			return
-		}
-		p.mgr.emitSecurity(r.Context(), SecurityEvent{
-			Kind:   "oauth.unlinked",
-			UserID: userID,
-			Remote: remoteHost(r),
-			Meta:   map[string]string{"provider": provider},
-		})
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"unlinked": provider})
+		p.unlinkAtomic(w, r, atomicUnlinker, userID, provider)
 		return
 	}
+	p.unlinkNonAtomic(w, r, lister, unlinker, userID, provider)
+}
 
+func validUnlinkProvider(w http.ResponseWriter, r *http.Request) (string, bool) {
+	provider := router.Param(r, "provider")
+	if provider == "" {
+		writeAuthError(w, r, http.StatusBadRequest, reasonProviderRequired)
+		return "", false
+	}
+	if !textsafe.Storable(provider) {
+		writeAuthError(w, r, http.StatusNotFound, reasonAccountNotLinked)
+		return "", false
+	}
+	return provider, true
+}
+
+func (p *AccountsPlugin) unlinkAtomic(w http.ResponseWriter, r *http.Request, store AtomicUnlinker, userID, provider string) {
+	outcome, err := store.UnlinkOAuthGuarded(r.Context(), userID, provider)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUnlinkFailed)
+		return
+	}
+	switch outcome {
+	case UnlinkNotLinked:
+		p.writeNotLinked(w, r, userID, provider)
+		return
+	case UnlinkRefusedLast:
+		writeAuthError(w, r, http.StatusConflict, reasonLastLoginMethod)
+		return
+	}
+	p.finishUnlink(w, r, userID, provider)
+}
+
+func (p *AccountsPlugin) unlinkNonAtomic(w http.ResponseWriter, r *http.Request, lister AccountLister, unlinker AccountUnlinker, userID, provider string) {
 	accts, err := lister.ListAccounts(r.Context(), userID)
 	if err != nil {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonListAccountsFailed)
@@ -198,27 +222,35 @@ func (p *AccountsPlugin) unlinkHandler(w http.ResponseWriter, r *http.Request) {
 		p.writeNotLinked(w, r, userID, provider)
 		return
 	}
-	remainingLinks := len(accts) - count
-
-	hasPassword := false // unknown, treated as false unless store opts in
-	if checker, ok := p.mgr.UserStore().(PasswordChecker); ok {
-		hp, herr := checker.HasPassword(r.Context(), userID)
-		if herr != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonPasswordCheckFailed)
-			return
-		}
-		hasPassword = hp
+	hasPassword, ok := p.userHasPassword(w, r, userID)
+	if !ok {
+		return
 	}
-
-	if remainingLinks <= 0 && !hasPassword {
+	if len(accts)-count <= 0 && !hasPassword {
 		writeAuthError(w, r, http.StatusConflict, reasonLastLoginMethod)
 		return
 	}
-
 	if err := unlinker.UnlinkOAuth(r.Context(), userID, provider); err != nil {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonUnlinkFailed)
 		return
 	}
+	p.finishUnlink(w, r, userID, provider)
+}
+
+func (p *AccountsPlugin) userHasPassword(w http.ResponseWriter, r *http.Request, userID string) (bool, bool) {
+	checker, ok := p.mgr.UserStore().(PasswordChecker)
+	if !ok {
+		return false, true
+	}
+	hp, err := checker.HasPassword(r.Context(), userID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasswordCheckFailed)
+		return false, false
+	}
+	return hp, true
+}
+
+func (p *AccountsPlugin) finishUnlink(w http.ResponseWriter, r *http.Request, userID, provider string) {
 	if err := p.revokeProviderTokens(r.Context(), userID, provider); err != nil {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonUnlinkRevokeFailed)
 		return
@@ -229,9 +261,7 @@ func (p *AccountsPlugin) unlinkHandler(w http.ResponseWriter, r *http.Request) {
 		Remote: remoteHost(r),
 		Meta:   map[string]string{"provider": provider},
 	})
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"unlinked": provider})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"unlinked": provider})
 }
 
 func (p *AccountsPlugin) writeNotLinked(w http.ResponseWriter, r *http.Request, userID, provider string) {

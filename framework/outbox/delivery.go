@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/backoff"
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/db/sqlbusy"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 )
@@ -542,7 +543,14 @@ func (o *Outbox) releaseUnstarted(ctx context.Context, ds []claimedDelivery) {
 func invokeHandler(ctx context.Context, h event.EventHandler, ev event.Event, consumer string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("outbox: consumer %q for %q panicked: %v", consumer, ev.Type, r)
+			c := textsafe.ScrubControlBytes(consumer)
+			et := textsafe.ScrubControlBytes(ev.Type)
+			textsafe.LogRecovered(ctx, slog.Default(), "outbox: consumer handler panicked", r, nil,
+				"consumer", c,
+				"event_type", et,
+				"row_id", textsafe.ScrubControlBytes(ev.ID),
+			)
+			err = fmt.Errorf("outbox: consumer %q for %q panicked (%T)", c, et, r)
 		}
 	}()
 	return h(ctx, ev)

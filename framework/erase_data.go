@@ -195,7 +195,7 @@ func (a *App) resolveErasedUser(ctx context.Context, dialect migrate.Dialect, us
 func resolveEraserIdentities(user datexport.ErasedUser, erasers []datexport.DataEraser) (resolved []resolvedEraser, skipped []string) {
 	for _, e := range erasers {
 		if e.Identity == datexport.IdentityUserID {
-			resolved = append(resolved, resolvedEraser{eraser: e, value: e.ValuePrefix + user.ID})
+			resolved = append(resolved, resolvedEraser{eraser: e, value: spelledValue(e, user.ID)})
 			continue
 		}
 		val, ok := user.Identity(e.Identity)
@@ -203,9 +203,18 @@ func resolveEraserIdentities(user datexport.ErasedUser, erasers []datexport.Data
 			skipped = append(skipped, e.Name)
 			continue
 		}
-		resolved = append(resolved, resolvedEraser{eraser: e, value: e.ValuePrefix + val})
+		resolved = append(resolved, resolvedEraser{eraser: e, value: spelledValue(e, val)})
 	}
 	return resolved, skipped
+}
+
+// spelledValue is the value an eraser's column holds for an identity:
+// Spell's answer, or ValuePrefix ahead of the identity.
+func spelledValue(e datexport.DataEraser, identity string) string {
+	if e.Spell != nil {
+		return e.Spell(identity)
+	}
+	return e.ValuePrefix + identity
 }
 
 func (a *App) resolveIdentityValue(ctx context.Context, dialect migrate.Dialect, userID string, r datexport.DataIdentityResolver) (string, bool, error) {

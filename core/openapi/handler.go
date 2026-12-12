@@ -52,6 +52,7 @@ func writeSpecJSON(w http.ResponseWriter, data []byte, err error) {
 func GatedHandler(spec *Spec, allow func(*http.Request) bool) http.Handler {
 	static := PublicHandler(spec)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if allow == nil || !allow(r) {
 			http.NotFound(w, r)
 			return

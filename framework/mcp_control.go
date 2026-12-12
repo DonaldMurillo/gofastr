@@ -3,13 +3,13 @@ package framework
 import (
 	"context"
 	"errors"
-	"net/http"
-	"slices"
-
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
+	"net/http"
+	"slices"
+	"strings"
 )
 
 // WithMCPControl installs the mutating MCP tools app_module_enable and
@@ -90,6 +90,9 @@ func (a *App) registerControlTools() error {
 		IdempotentHint:  mcp.Bool(true),
 		OpenWorldHint:   mcp.Bool(false),
 	})}
+	if a.mcpControlDevImplied {
+		opts = append(opts, mcp.WithDevImplied())
+	}
 	if gate := controlToolGate(a.mcpControlDevImplied, a.mcpControlGate); gate != nil {
 		opts = append(opts, mcp.WithToolGate(gate))
 	}
@@ -220,10 +223,23 @@ func (a *App) toggleModule(ctx context.Context, params map[string]any, enable bo
 		err = a.Modules().Disable(ctx, name)
 	}
 	if err != nil {
-		return nil, &mcp.RPCError{Code: mcp.ErrInvalidParams, Message: err.Error()}
+		if isModuleToggleRefusal(err) {
+			return nil, &mcp.RPCError{Code: mcp.ErrInvalidParams, Message: err.Error()}
+		}
+		return nil, err
 	}
 	return map[string]any{
 		"name":    name,
 		"enabled": enable,
 	}, nil
+}
+
+func isModuleToggleRefusal(err error) bool {
+	if errors.Unwrap(err) != nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.HasPrefix(msg, "module ") ||
+		strings.HasPrefix(msg, "cannot enable module ") ||
+		strings.HasPrefix(msg, "cannot disable module ")
 }

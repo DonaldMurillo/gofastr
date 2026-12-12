@@ -3,8 +3,11 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 )
 
 // An erasure deletes the per-account login limiter's rows for the user:
@@ -59,4 +62,40 @@ func eraseLoginLimitRows(t *testing.T, scope string) {
 func loginLimitRows(t *testing.T, db *sql.DB, table, email string) int {
 	t.Helper()
 	return countRows(t, db, `"`+table+`" WHERE rl_key LIKE ?`, "%account:"+email)
+}
+
+// An address long enough to fold is stored under its sha256, not as
+// written: the erasers name the key the limiter stores, so those rows go
+// with the rest of the erased address.
+func TestEraseRemovesFoldedLoginLimit(t *testing.T) {
+	ctx := context.Background()
+	rig := newEraseRig(t)
+	ensureSchemas(t, rig.users, rig.sessions)
+	limits := NewSQLRateLimitStore(rig.db, "login_limits")
+	cfg := RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour, Store: limits}
+	mgrCfg := rig.config()
+	mgrCfg.LoginRateLimitPerAccount = &cfg
+	initAuthManager(t, mgrCfg, NewCorePlugin())
+
+	email := strings.Repeat("a", 237) + "@example.com" // "account:"+email is past the limiter's key cap
+	u := seedUser(t, rig.users, email, "password123")
+	limiter := newScopedRateLimiter(cfg, "login_account")
+	for range 2 {
+		limiter.AllowContext(ctx, "account:"+email)
+	}
+	key := ratelimit.StoreKey("login_account", "account:"+email)
+	if !strings.Contains(key, "|sha256:") {
+		t.Fatalf("setup bug: the key was stored as written (%q)", key)
+	}
+	for _, table := range []string{"login_limits", "login_limits_attempts"} {
+		if countRows(t, rig.db, `"`+table+`" WHERE rl_key = ?`, key) == 0 {
+			t.Fatalf("setup bug: %s holds no row for the folded key", table)
+		}
+	}
+	rig.erase(t, u.GetID())
+	for _, table := range []string{"login_limits", "login_limits_attempts"} {
+		if n := countRows(t, rig.db, `"`+table+`" WHERE rl_key = ?`, key); n != 0 {
+			t.Errorf("SECURITY: %s still holds %d row(s) keyed by the erased address", table, n)
+		}
+	}
 }

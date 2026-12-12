@@ -2,7 +2,15 @@ package webhook
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -373,4 +381,149 @@ func TestDeliveryRedactsEchoedCredential(t *testing.T) {
 			t.Errorf("%s: ResponseBody = %q; want the echo replaced by %s", name, d.ResponseBody, redactedCredential)
 		}
 	}
+}
+
+// A custom Options.HTTPClient with no CheckRedirect refuses redirects on
+// global and scoped deliveries alike, and a scoped subscriber still refuses
+// redirects even when the caller installed a permissive CheckRedirect.
+func TestCustomClientRefusesRedirects(t *testing.T) {
+	var target headerCatcher
+	other := httptest.NewServer(target.handler(http.StatusOK, "ok"))
+	defer other.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/steal", http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+	allowAny := func(*http.Request, []*http.Request) error { return nil }
+	cases := []struct {
+		name   string
+		client *http.Client
+		scoped bool
+	}{
+		{"global custom timeout", &http.Client{Timeout: 5 * time.Second}, false},
+		{"scoped custom timeout", &http.Client{Timeout: 5 * time.Second}, true},
+		{"scoped permissive CheckRedirect", &http.Client{Timeout: 5 * time.Second, CheckRedirect: allowAny}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runRedirectRefusalCase(t, redirector.URL, &target, tc.client, tc.scoped)
+		})
+	}
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer okSrv.Close()
+	d := deliverOnce(t, Subscriber{URL: okSrv.URL}, Options{HTTPClient: &http.Client{Timeout: 5 * time.Second}})
+	if d.Status != StatusSuccess || d.ResponseStatus != http.StatusOK {
+		t.Errorf("happy path custom client delivery = %s / %d, want success / 200", d.Status, d.ResponseStatus)
+	}
+}
+
+func runRedirectRefusalCase(t *testing.T, url string, target *headerCatcher, client *http.Client, scoped bool) {
+	t.Helper()
+	target.mu.Lock()
+	target.seen = nil
+	target.mu.Unlock()
+
+	store := NewMemoryStore()
+	mgr := New(store, Options{
+		AllowPrivateNetworks: true, MaxAttempts: 2, Backoff: []time.Duration{time.Hour},
+		HTTPClient: client, Scoped: scoped,
+	})
+	ctx := context.Background()
+	var subID string
+	if scoped {
+		cp := *mgr.scopedClient
+		cp.Transport = mgr.opts.HTTPClient.Transport
+		mgr.scopedClient = &cp
+		sub := storeScoped(t, mgr, Scope{Owner: "alice", Tenant: "t1"}, Subscriber{URL: url, Secret: "shh"})
+		subID = sub.ID
+		if n, err := mgr.PublishScoped(ctx, Scope{Owner: "alice", Tenant: "t1"}, "orders.created", []byte(`{"id":1}`)); err != nil || n != 1 {
+			t.Fatalf("PublishScoped = %d, %v", n, err)
+		}
+	} else {
+		sub, err := mgr.Subscribe(ctx, Subscriber{URL: url, Secret: "shh"})
+		if err != nil {
+			t.Fatalf("Subscribe: %v", err)
+		}
+		subID = sub.ID
+		if n, err := mgr.Publish(ctx, "orders.created", []byte(`{"id":1}`)); err != nil || n != 1 {
+			t.Fatalf("Publish = %d, %v", n, err)
+		}
+	}
+	mgr.tick(ctx)
+	target.mu.Lock()
+	hits := len(target.seen)
+	target.mu.Unlock()
+	if hits != 0 {
+		t.Errorf("redirect target received %d signed delivery request(s), want 0", hits)
+	}
+	ds, err := store.ListDeliveries(ctx, subID, 0)
+	if err != nil || len(ds) != 1 || ds[0].Status == StatusSuccess || ds[0].ResponseStatus != http.StatusTemporaryRedirect {
+		t.Errorf("deliveries = %+v, %v; want non-success recording 307", ds, err)
+	}
+}
+
+type errRoundTripper struct{ err error }
+
+func (e errRoundTripper) RoundTrip(*http.Request) (*http.Response, error) { return nil, e.err }
+
+// Delivery.LastError from a failed transport attempt scrubs control/NUL bytes
+// from untrusted peer errors (e.g. a crafted TLS cert SAN) and redacts any
+// subscriber credential.
+func TestTransportErrorScrubsControlBytes(t *testing.T) {
+	srv, pool := tlsServerWithCraftedSAN(t, "evil\x1b[31m\r\n\x00.example")
+	defer srv.Close()
+	tlsClient := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "other.example"}},
+	}
+	d := deliverOnce(t, Subscriber{URL: srv.URL}, Options{HTTPClient: tlsClient})
+	if d.LastError == "" {
+		t.Fatal("expected TLS hostname verification error in LastError")
+	}
+	if strings.ContainsAny(d.LastError, "\x1b\r\n\x00") {
+		t.Errorf("Delivery.LastError stored raw control/NUL bytes from untrusted TLS cert: %q", d.LastError)
+	}
+
+	const token = "tok-super-secret-value" // not-a-secret: test fixture credential
+	errClient := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: errRoundTripper{err: errors.New("upstream refused " + token + "\x1b[31m")},
+	}
+	d2 := deliverOnce(t, Subscriber{URL: srv.URL, Auth: Auth{Kind: AuthBearer, Token: token}}, Options{HTTPClient: errClient})
+	if strings.Contains(d2.LastError, token) || strings.ContainsAny(d2.LastError, "\x1b\x00") {
+		t.Errorf("Delivery.LastError leaked credential or control byte: %q", d2.LastError)
+	}
+}
+
+func tlsServerWithCraftedSAN(t *testing.T, dnsName string) (*httptest.Server, *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "evil"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{dnsName},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.StartTLS()
+	return srv, pool
 }

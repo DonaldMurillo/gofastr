@@ -43,15 +43,18 @@ const (
 
 // DataEraser declares how an erasure reaches the rows of one raw table.
 type DataEraser struct {
-	Name            string
-	Source          string
-	Table           string
-	Column          string
-	Mode            EraseMode
-	ScrubColumns    []string
-	Tombstone       string
-	Identity        IdentityKind
-	ValuePrefix     string
+	Name         string
+	Source       string
+	Table        string
+	Column       string
+	Mode         EraseMode
+	ScrubColumns []string
+	Tombstone    string
+	Identity     IdentityKind
+	ValuePrefix  string
+	// Spell derives the value Column holds for the identity, in place of
+	// ValuePrefix + the identity: a table that stores a transformed key.
+	Spell           func(identity string) string
 	Where           []Equals
 	MemberSeparator string
 }

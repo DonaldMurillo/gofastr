@@ -53,6 +53,10 @@ invariants:
     rule: Confirm compares the user's code to the shown code with a constant-time compare, never a string inequality.
     enforced_by:
       - test: framework/experimental/harness/control/auth.TestConfirmComparesCodeConstantTime
+  - id: tty-channel-scrubs-description
+    rule: PrintTTYChannel.Show scrubs C0, DEL, C1, newline and bidi control sequences from desc before writing to the operator's terminal so a mint description cannot forge lines or spoof the confirmation prompt.
+    enforced_by:
+      - test: framework/experimental/harness/control/auth.TestPrintTTYChannelScrubsDesc
   - id: issue-direct-stays-off-the-network
     rule: No control transport handler calls Issuer.IssueDirect, so a network client can never get a token without the confirmation code.
     judge: Does a rest, ws or mcpserver handler call IssueDirect or mint a token without Issuer.Confirm?

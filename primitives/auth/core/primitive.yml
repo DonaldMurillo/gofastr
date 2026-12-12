@@ -11,6 +11,19 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: browser-posted-writes-refused
+    rule: rejectCrossSiteForm refuses a cross-site unsafe request whose media type is one a browser posts without a form or a preflight (text/ping, application/csp-report, application/reports+json), so a hyperlink audit cannot disable the second factor or sign the session out.
+    enforced_by:
+      - test: battery/auth.TestPingPostCannotDisableTwoFA
+      - test: battery/auth.TestCSPReportCannotSignOut
+  - id: me-fails-closed-on-lookup-error
+    rule: /me answers 500 and no user when the session's user lookup fails, never a user object it could not confirm.
+    enforced_by:
+      - test: battery/auth.TestMeFailsClosedOnLookupError
+  - id: duplicate-notice-keeps-mail-cooldown
+    rule: The duplicate-registration notice is mailed at most once per address per mail cooldown, whatever the number of requesting IPs.
+    enforced_by:
+      - test: battery/auth.TestRegisterNoticeKeepsMailCooldown
   - id: cross-site-forms-refused
     rule: rejectCrossSiteForm answers 403 to every forgeable request (core/handler.IsForgeableRequest, which covers text/plain and bodyless posts, not only form types) that core/handler.IsCrossSiteRequest calls cross-site.
     enforced_by:
@@ -20,10 +33,11 @@ invariants:
       - test: battery/auth.TestVerifyRejectsCrossSiteTextPlain
       - test: battery/auth.TestVerifyRejectsCrossSiteNoBody
   - id: cross-site-refusal-spends-no-budget
-    rule: Login and register refuse a cross-site form before their per-IP limiter runs, so refused posts spend none of the visitor's budget.
+    rule: Login and register refuse a cross-site form and an undecoded media type (415) before their per-IP limiter runs, so refused posts spend none of the visitor's budget.
     enforced_by:
       - test: battery/auth.TestLoginCrossSitePostsDontBurnLoginBudget
       - test: battery/auth.TestCrossSitePostsDontBurnRateBudget
+      - test: battery/auth.TestCoreRoutesSpareBudgetOnBadType
   - id: limit-answer-fits-the-caller
     rule: A throttled form post gets the 303 form error and a JSON caller a 429 with Retry-After.
     enforced_by:
@@ -76,6 +90,10 @@ invariants:
     enforced_by:
       - test: battery/auth.TestPendingTwoFA_Me_Rejected
       - test: battery/auth.TestSoftDeletedUserCannotSignIn
+  - id: me-and-logout-bound-to-principal
+    rule: GET /auth/me and POST /auth/logout refuse API-token and embed-grant callers with 401, and when a context principal is set they read or revoke only sessions belonging to that principal.
+    enforced_by:
+      - test: battery/auth.TestMeAndLogoutBoundToPrincipal
   - id: register-answers-uniformly
     rule: Register answers 202 (JSON) or the same 303 (form) for a taken and a free address, sets no session cookie on either, hashes the password before the branch, answers 500 on a store failure, and mails the existing holder a notice with no URL off the timed path through the bounded mail queue.
     enforced_by:

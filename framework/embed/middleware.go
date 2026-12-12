@@ -14,6 +14,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
@@ -39,83 +40,136 @@ func WithGrant(ctx context.Context, g Grant) context.Context {
 func (h *Host) Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token := r.Header.Get(GrantHeader)
-			if token == "" {
+			token, present, ambiguous := parseGrantHeader(r.Header)
+			if !present {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if !h.Ready() {
-				i18n.HTTPError(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable))
-				return
-			}
-			g, surface, err := h.verifyConfiguredGrant(r.Context(), token)
-			if err != nil {
-				i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
-				return
-			}
-
-			grantWriter := &grantResponseWriter{ResponseWriter: w}
-			grantWriter.setCachePolicy()
-			defer grantWriter.setCachePolicy()
-			w = grantWriter
-
-			routed, routable := RoutedPath(r.URL)
-			if !routable {
-				i18n.HTTPError(w, r, http.StatusBadRequest, reasonPathNotCanonical)
-				return
-			}
-			if res, reserved := reservedFor(h.reserved, path.Clean(routed)); reserved {
-				i18n.HTTPError(w, r, http.StatusForbidden, reasonReservedPath, map[string]any{
-					"surface": strconv.Quote(g.Surface), "path": routed, "reserved": res,
-				})
-				return
-			}
-			if !surface.MayReach(routed) && !h.widgetReach(surface, routed) {
-				i18n.HTTPError(w, r, http.StatusForbidden, reasonOutsideReach, map[string]any{
-					"surface": strconv.Quote(g.Surface), "path": routed,
-					"suggestion": fmt.Sprintf("[]string{%q}", reachSuggestion(routed)),
-				})
-				return
-			}
-
-			credheader.StripAmbient(r.Header)
-
-			if u, ok := handler.GetUser(r.Context()); ok && u != nil {
-				misordered(w, r, "a user")
-				return
-			}
-			if t, ok := handler.GetTenant(r.Context()); ok && t != nil {
-				misordered(w, r, "a tenant")
-				return
-			}
-			if tenant.GetTenantID(r.Context()) != "" {
-				misordered(w, r, "a tenant id")
-				return
-			}
-
-			ctx := WithGrant(r.Context(), g)
-
-			if !g.Expires.IsZero() {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithDeadline(ctx, g.Expires)
-				defer cancel()
-			}
-
-			ctx, hasUser, _, err := h.InstallSubject(ctx, g.Subject)
-			if err != nil {
-				i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
-				return
-			}
-			if g.Subject != "" && (h.resolve != nil || h.resolveTenant != nil) {
-				subject := g.Subject
-				ctx = handler.WithPrincipalCheck(ctx, func(c context.Context) (context.Context, bool) {
-					fresh, stillUser, _, err := h.InstallSubject(c, subject)
-					return fresh, err == nil && stillUser == hasUser
-				})
-			}
-			next.ServeHTTP(w, r.WithContext(ctx))
+			h.serveGrantRequest(w, r, next, token, ambiguous)
 		})
 	}
+}
+
+func parseGrantHeader(h http.Header) (token string, present, ambiguous bool) {
+	vals := h.Values(GrantHeader)
+	for _, v := range vals {
+		if v != "" {
+			present = true
+			break
+		}
+	}
+	if !present {
+		return "", false, false
+	}
+	if len(vals) != 1 {
+		return "", true, true
+	}
+	return vals[0], true, false
+}
+
+func hasGrantHeader(h http.Header) bool {
+	_, present, _ := parseGrantHeader(h)
+	return present
+}
+
+func (h *Host) serveGrantRequest(w http.ResponseWriter, r *http.Request, next http.Handler, token string, ambiguous bool) {
+	if !h.Ready() {
+		i18n.HTTPError(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable))
+		return
+	}
+	if ambiguous {
+		i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
+		return
+	}
+	g, surface, err := h.verifyConfiguredGrant(r.Context(), token)
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
+		return
+	}
+
+	grantWriter := &grantResponseWriter{ResponseWriter: w}
+	grantWriter.setCachePolicy()
+	defer grantWriter.setCachePolicy()
+	w = grantWriter
+
+	if !h.checkGrantRequest(w, r, g, surface) {
+		return
+	}
+	credheader.StripAmbient(r.Header)
+	if !checkUnauthenticatedContext(w, r) {
+		return
+	}
+
+	ctx := WithGrant(r.Context(), g)
+	if !g.Expires.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, g.Expires)
+		defer cancel()
+	}
+	ctx, hasUser, _, err := h.InstallSubject(ctx, g.Subject)
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+		return
+	}
+	ctx = h.installGrantPrincipalCheck(ctx, token, hasUser)
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func (h *Host) checkGrantRequest(w http.ResponseWriter, r *http.Request, g Grant, surface *ResolvedSurface) bool {
+	if !netguard.OriginAllowed(r, nil) {
+		i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+		return false
+	}
+	routed, routable := RoutedPath(r.URL)
+	if !routable {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonPathNotCanonical)
+		return false
+	}
+	if res, reserved := reservedFor(h.reserved, path.Clean(routed)); reserved {
+		i18n.HTTPError(w, r, http.StatusForbidden, reasonReservedPath, map[string]any{
+			"surface": strconv.Quote(g.Surface), "path": routed, "reserved": res,
+		})
+		return false
+	}
+	if !surface.MayReach(routed) && !h.widgetReach(surface, routed) {
+		i18n.HTTPError(w, r, http.StatusForbidden, reasonOutsideReach, map[string]any{
+			"surface": strconv.Quote(g.Surface), "path": routed,
+			"suggestion": fmt.Sprintf("[]string{%q}", reachSuggestion(routed)),
+		})
+		return false
+	}
+	return true
+}
+
+func checkUnauthenticatedContext(w http.ResponseWriter, r *http.Request) bool {
+	if u, ok := handler.GetUser(r.Context()); ok && u != nil {
+		misordered(w, r, "a user")
+		return false
+	}
+	if t, ok := handler.GetTenant(r.Context()); ok && t != nil {
+		misordered(w, r, "a tenant")
+		return false
+	}
+	if tenant.GetTenantID(r.Context()) != "" {
+		misordered(w, r, "a tenant id")
+		return false
+	}
+	return true
+}
+
+func (h *Host) installGrantPrincipalCheck(ctx context.Context, token string, hasUser bool) context.Context {
+	return handler.WithPrincipalCheck(ctx, func(c context.Context) (context.Context, bool) {
+		freshGrant, _, err := h.verifyConfiguredGrant(c, token)
+		if err != nil {
+			return c, false
+		}
+		c = WithGrant(c, freshGrant)
+		if freshGrant.Subject == "" || (h.resolve == nil && h.resolveTenant == nil) {
+			return c, true
+		}
+		fresh, stillUser, _, err := h.InstallSubject(c, freshGrant.Subject)
+		return fresh, err == nil && stillUser == hasUser
+	})
 }
 
 type grantResponseWriter struct {
@@ -194,7 +248,7 @@ func (h *Host) RequireScope(scope string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			g, ok := GrantFromContext(r.Context())
 			if !ok {
-				if r.Header.Get(GrantHeader) != "" {
+				if hasGrantHeader(r.Header) {
 					i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
 					return
 				}

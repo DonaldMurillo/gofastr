@@ -2,10 +2,16 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -38,14 +44,18 @@ type EmailVerificationConfig struct {
 	DevMode bool
 	// RateLimit is the per-IP limit on send-verification; nil means 10 a minute with a 15-minute block.
 	RateLimit *RateLimiterConfig
+	// VerifyRateLimit is the per-IP limit on verify-email; nil means 30 a minute with a 5-minute block.
+	VerifyRateLimit *RateLimiterConfig
 }
 
 // EmailVerificationPlugin wires:
 type EmailVerificationPlugin struct {
-	cfg   EmailVerificationConfig
-	mgr   *AuthManager
-	store MagicLinkTokenStore // reusing the magic-link token shape
-	limit *RateLimiter
+	cfg         EmailVerificationConfig
+	mgr         *AuthManager
+	store       MagicLinkTokenStore // reusing the magic-link token shape
+	limit       *RateLimiter
+	verifyLimit *RateLimiter
+	tagKey      []byte
 }
 
 // NewEmailVerificationPlugin builds the plugin with sensible defaults.
@@ -64,10 +74,18 @@ func NewEmailVerificationPlugin(cfg EmailVerificationConfig) *EmailVerificationP
 			BlockDuration: 15 * time.Minute,
 		}
 	}
+	if cfg.VerifyRateLimit == nil {
+		cfg.VerifyRateLimit = &RateLimiterConfig{
+			MaxAttempts:   30,
+			Window:        time.Minute,
+			BlockDuration: 5 * time.Minute,
+		}
+	}
 	p := &EmailVerificationPlugin{
-		cfg:   cfg,
-		store: store,
-		limit: newScopedRateLimiter(*cfg.RateLimit, "email_verification"),
+		cfg:         cfg,
+		store:       store,
+		limit:       newScopedRateLimiter(*cfg.RateLimit, "email_verification"),
+		verifyLimit: newScopedRateLimiter(*cfg.VerifyRateLimit, "email_verification_verify"),
 	}
 	return p
 }
@@ -83,6 +101,7 @@ func (p *EmailVerificationPlugin) Init(mgr *AuthManager) error {
 			return err
 		}
 	}
+	p.tagKey = flowKey(mgr.Config().JWTSecret, "email-verification")
 	p.mgr = mgr
 	return nil
 }
@@ -93,33 +112,47 @@ func (p *EmailVerificationPlugin) RegisterRoutes(r *router.Router, basePath stri
 	r.Get(basePath+"/verify-email", http.HandlerFunc(p.verifyHandler))
 }
 
+func (p *EmailVerificationPlugin) sendVerificationUser(w http.ResponseWriter, r *http.Request) (User, bool) {
+	if rejectDelegatedCaller(w, r) {
+		return nil, false
+	}
+	sess, err := p.mgr.requestSession(r, false)
+	if err != nil {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
+		return nil, false
+	}
+	if sess.PendingTwoFactor {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return nil, false
+	}
+	store := p.mgr.UserStore()
+	if store == nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
+		return nil, false
+	}
+	user, err := store.FindByID(r.Context(), sess.UserID)
+	if errors.Is(err, ErrUserNotFound) || (err == nil && user == nil) {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
+		return nil, false
+	}
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+		return nil, false
+	}
+	return user, true
+}
+
 func (p *EmailVerificationPlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 	if rejectCrossSiteForm(w, r) {
+		return
+	}
+	user, ok := p.sendVerificationUser(w, r)
+	if !ok {
 		return
 	}
 	if p.limit != nil && !p.limit.guard(w, r) {
 		return
 	}
-	sess, err := p.mgr.requestSession(r, false)
-	if err != nil {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
-		return
-	}
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-		return
-	}
-	store := p.mgr.UserStore()
-	if store == nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
-		return
-	}
-	user, err := store.FindByID(r.Context(), sess.UserID)
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
-		return
-	}
-
 	tok, err := createPurposeToken(r.Context(), p.store, purposeVerify, user.GetID(), p.cfg.TokenTTL)
 	if err != nil {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonTokenCreateFailed)
@@ -127,7 +160,7 @@ func (p *EmailVerificationPlugin) sendHandler(w http.ResponseWriter, r *http.Req
 	}
 
 	verifyURL := fmt.Sprintf("%s%s/verify-email?token=%s",
-		p.cfg.BaseURL, p.mgr.Config().BasePath, tok)
+		p.cfg.BaseURL, p.mgr.Config().BasePath, p.linkToken(tok, p.boundAddress(user)))
 
 	switch {
 	case p.cfg.EmailSender != nil:
@@ -153,9 +186,29 @@ func (p *EmailVerificationPlugin) sendHandler(w http.ResponseWriter, r *http.Req
 	_ = json.NewEncoder(w).Encode(map[string]any{"sent": true})
 }
 
+// linkToken is tok with the tag binding it to the address its link is
+// mailed to.
+func (p *EmailVerificationPlugin) linkToken(tok, address string) string {
+	return tok + "." + p.linkTag(tok, address)
+}
+
+// linkTag is the keyed tag of tok and address under the manager's secret.
+func (p *EmailVerificationPlugin) linkTag(tok, address string) string {
+	mac := hmac.New(sha256.New, p.tagKey)
+	mac.Write([]byte(tok))
+	mac.Write([]byte{0})
+	mac.Write([]byte(address))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// boundAddress is user's address under the manager's canonical rule.
+func (p *EmailVerificationPlugin) boundAddress(user User) string {
+	return canonicalEmailOrEmpty(p.mgr.canonicalizeEmail)(user.GetEmail())
+}
+
 func (p *EmailVerificationPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
-	tok := r.URL.Query().Get("token")
-	if tok == "" {
+	param := r.URL.Query().Get("token")
+	if param == "" {
 		writeAuthError(w, r, http.StatusBadRequest, reasonTokenRequired)
 		return
 	}
@@ -164,31 +217,16 @@ func (p *EmailVerificationPlugin) verifyHandler(w http.ResponseWriter, r *http.R
 		writeAuthError(w, r, http.StatusInternalServerError, reasonStoreNoEmailVerifier)
 		return
 	}
-	sess, err := p.mgr.requestSession(r, false)
-	if err != nil {
-		if handler.NeedsSameSiteHop(r) {
-			if target, ok := sameOriginTarget(r); ok {
-				writeSameSiteHop(w, r, p.mgr.config.Pages, handler.SameSiteHopTarget(r, target), verifyHopTitle)
-				return
-			}
-		}
-		writeAuthError(w, r, http.StatusUnauthorized, reasonVerifySignIn)
+	sess := p.fullSession(w, r)
+	if sess == nil {
 		return
 	}
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+	if p.verifyLimit != nil && !p.verifyLimit.guard(w, r) {
 		return
 	}
-	if peeker, ok := p.store.(MagicLinkTokenPeeker); ok {
-		raw, err := peeker.PeekToken(r.Context(), tok)
-		if err != nil {
-			writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidToken)
-			return
-		}
-		if owner, ok := peekPurposePayload(raw, purposeVerify); ok && owner != sess.UserID {
-			writeAuthError(w, r, http.StatusForbidden, reasonVerifyOtherAccount)
-			return
-		}
+	tok, ok := p.linkFor(w, r, sess, param)
+	if !ok {
+		return
 	}
 	userID, err := redeemPurposeToken(r.Context(), p.store, purposeVerify, tok)
 	if err != nil {
@@ -210,4 +248,73 @@ func (p *EmailVerificationPlugin) verifyHandler(w http.ResponseWriter, r *http.R
 	})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"verified": true})
+}
+
+// fullSession is the request's session once it is past the second factor,
+// or nil after the refusal: a request without a session gets the same-site
+// hop page or the sign-in refusal, a pending one the second-factor refusal.
+func (p *EmailVerificationPlugin) fullSession(w http.ResponseWriter, r *http.Request) *Session {
+	if rejectDelegatedCaller(w, r) {
+		return nil
+	}
+	sess, err := p.mgr.requestSession(r, false)
+	if err != nil {
+		p.refuseWithoutSession(w, r)
+		return nil
+	}
+	if !p.mgr.requireSessionUser(w, r, sess.UserID) {
+		return nil
+	}
+	if sess.PendingTwoFactor {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return nil
+	}
+	return sess
+}
+
+// refuseWithoutSession answers a request that carries no session: the
+// same-site hop page when the link can reload itself, else the sign-in refusal.
+func (p *EmailVerificationPlugin) refuseWithoutSession(w http.ResponseWriter, r *http.Request) {
+	if !handler.NeedsSameSiteHop(r) {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonVerifySignIn)
+		return
+	}
+	if target, ok := sameOriginTarget(r); ok {
+		writeSameSiteHop(w, r, p.mgr.config.Pages, handler.SameSiteHopTarget(r, target), verifyHopTitle)
+		return
+	}
+	writeAuthError(w, r, http.StatusUnauthorized, reasonVerifySignIn)
+}
+
+// linkFor answers the store token of a link the session user may redeem:
+// one that carries its tag, was minted for that user and is tagged for
+// the user's current address. Anything else is refused here. A link
+// minted for another account stays redeemable for its owner.
+func (p *EmailVerificationPlugin) linkFor(w http.ResponseWriter, r *http.Request, sess *Session, param string) (string, bool) {
+	tok, tag, tagged := strings.Cut(param, ".")
+	if !tagged {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidToken)
+		return "", false
+	}
+	if peeker, ok := p.store.(MagicLinkTokenPeeker); ok {
+		raw, err := peeker.PeekToken(r.Context(), tok)
+		if err != nil {
+			writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidToken)
+			return "", false
+		}
+		if owner, ok := peekPurposePayload(raw, purposeVerify); ok && owner != sess.UserID {
+			writeAuthError(w, r, http.StatusForbidden, reasonVerifyOtherAccount)
+			return "", false
+		}
+	}
+	user, err := p.mgr.UserStore().FindByID(r.Context(), sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+		return "", false
+	}
+	if subtle.ConstantTimeCompare([]byte(tag), []byte(p.linkTag(tok, p.boundAddress(user)))) != 1 {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidToken)
+		return "", false
+	}
+	return tok, true
 }

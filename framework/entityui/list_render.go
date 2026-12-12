@@ -147,6 +147,9 @@ func (b *ListBuilder) render(ctx context.Context) (render.HTML, error) {
 
 func (b *ListBuilder) narrow(ctx context.Context, s *listState) error {
 	m := s.m
+	if s.refusedRel == nil {
+		s.refusedRel = b.ui.refusedRelations(ctx, m)
+	}
 	viewKey, err := viewKeyOf(ctx, m, b, s.q)
 	if err != nil {
 		return err
@@ -162,24 +165,30 @@ func (b *ListBuilder) narrow(ctx context.Context, s *listState) error {
 	if len(m.e.Config.SearchFields) > 0 {
 		s.search = strings.TrimSpace(s.q.Get(s.p.q))
 	}
+	b.parseListFilter(ctx, s)
+	return nil
+}
+
+func (b *ListBuilder) parseListFilter(ctx context.Context, s *listState) {
+	m := s.m
 	text := strings.TrimSpace(s.q.Get(s.p.filter))
 	if !s.q.Has(s.p.filter) && s.savedFilter != "" {
 		text = s.savedFilter
 	}
 	if s.q.Has(s.p.rowF) {
-		text = composeFilter(rowTerms(m, s.q[s.p.rowF], s.q[s.p.rowO], s.q[s.p.rowV]), strings.TrimSpace(s.q.Get(s.p.filter)))
+		text = composeFilter(rowTermsFor(m, s.refusedRel, s.q[s.p.rowF], s.q[s.p.rowO], s.q[s.p.rowV]), strings.TrimSpace(s.q.Get(s.p.filter)))
 	}
-	if text != "" {
-		s.filterText = text
-		p, err := dsl.ParsePredicate(text, m.e.GetFields())
-		if err != nil {
-			slog.InfoContext(ctx, "entityui: filter not applied", "entity", m.name, "error", err)
-			s.filterBad = true
-		} else {
-			s.filterPred = p
-		}
+	if text == "" {
+		return
 	}
-	return nil
+	s.filterText = text
+	p, err := dsl.ParsePredicate(text, b.ui.queryableFields(ctx, m, s.refusedRel))
+	if err != nil {
+		slog.InfoContext(ctx, "entityui: filter not applied", "entity", m.name, "error", err)
+		s.filterBad = true
+		return
+	}
+	s.filterPred = p
 }
 
 func (b *ListBuilder) header(ctx context.Context, s *listState, total int, known, tabsCounted bool) render.HTML {
@@ -419,20 +428,7 @@ func (s *listState) recordHref(id string) string {
 }
 
 func (b *ListBuilder) state(ctx context.Context, m *meta) (*listState, crud.ListOptions, error) {
-	s := &listState{m: m, key: b.key, p: listParamsFor(b.key), pins: b.where}
-	s.q = appui.QueryFromContext(ctx)
-	s.path = b.base
-	if r := appui.RequestFromContext(ctx); r != nil && r.URL != nil {
-		s.path = r.URL.Path
-		s.filterBad = listfilter.DroppedNarrowing(r.URL.RawQuery, s.narrowsParam)
-	}
-	s.base = b.base
-	if s.base == "" {
-		s.base = s.path
-	}
-
-	s.createPath = b.ui.createScreenPath(m.e, s.base)
-
+	s := b.initState(ctx, m)
 	if err := s.resolveColumns(b); err != nil {
 		return nil, crud.ListOptions{}, err
 	}
@@ -445,11 +441,55 @@ func (b *ListBuilder) state(ctx context.Context, m *meta) (*listState, crud.List
 	if err := b.narrow(ctx, s); err != nil {
 		return nil, crud.ListOptions{}, err
 	}
-	s.offeredTab = b.deleted && m.e.Config.Scope.SoftDelete
+	b.resolveDeletedView(ctx, s)
+	if err := b.resolveLayout(s); err != nil {
+		return nil, crud.ListOptions{}, err
+	}
+	s.resolveSort(b)
+	s.resolvePage(b)
+
+	where, err := s.predicate(b)
+	if err != nil {
+		return nil, crud.ListOptions{}, err
+	}
+	read := crud.ListOptions{
+		Where:   where,
+		Filters: s.facetFilters(),
+		Search:  s.search,
+		Fields:  s.readFields(),
+		Deleted: s.deletedView,
+	}
+	return s, read, nil
+}
+
+func (b *ListBuilder) initState(ctx context.Context, m *meta) *listState {
+	s := &listState{m: m, key: b.key, p: listParamsFor(b.key), pins: b.where}
+	s.q = appui.QueryFromContext(ctx)
+	s.path = b.base
+	if r := appui.RequestFromContext(ctx); r != nil && r.URL != nil {
+		s.path = r.URL.Path
+		s.filterBad = listfilter.DroppedNarrowing(r.URL.RawQuery, s.narrowsParam)
+	}
+	s.base = b.base
+	if s.base == "" {
+		s.base = s.path
+	}
+	s.createPath = b.ui.createScreenPath(m.e, s.base)
+	return s
+}
+
+func (b *ListBuilder) resolveDeletedView(ctx context.Context, s *listState) {
+	s.offeredTab = b.deleted && s.m.e.Config.Scope.SoftDelete && canReadTrashed(ctx)
 	s.deletedView = s.offeredTab && s.view == deletedViewKey
+	if !s.offeredTab && s.view == deletedViewKey {
+		s.view = ""
+	}
+}
+
+func (b *ListBuilder) resolveLayout(s *listState) error {
 	s.as = b.as
 	if s.as == "" {
-		for _, v := range m.d.Views {
+		for _, v := range s.m.d.Views {
 			if v.Key == s.view {
 				s.as = v.As
 			}
@@ -462,24 +502,8 @@ func (b *ListBuilder) state(ctx context.Context, m *meta) (*listState, crud.List
 	}
 	switch s.as {
 	case "", "table", "cards":
+		return nil
 	default:
-		return nil, crud.ListOptions{}, fmt.Errorf("entityui: entity %q: As(%q) must be \"table\" or \"cards\"", m.name, b.as)
+		return fmt.Errorf("entityui: entity %q: As(%q) must be \"table\" or \"cards\"", s.m.name, b.as)
 	}
-
-	s.resolveSort(b)
-	s.resolvePage(b)
-
-	where, err := s.predicate(b)
-	if err != nil {
-		return nil, crud.ListOptions{}, err
-	}
-	filters := s.facetFilters()
-	read := crud.ListOptions{
-		Where:   where,
-		Filters: filters,
-		Search:  s.search,
-		Fields:  s.readFields(),
-		Deleted: s.deletedView,
-	}
-	return s, read, nil
 }
