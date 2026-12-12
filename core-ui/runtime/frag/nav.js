@@ -531,7 +531,6 @@
     if (!cur || !newRoot) return null;
     const el = document.importNode(newRoot, true);
     cur.replaceWith(el);
-    window.__gofastr.invalidate('*');
     // Runtime-created body singletons live OUTSIDE the shell, so the
     // swap normally leaves them alone, but a layout that wrapped one
     // (or a future whole-body swap) must not silently drop them.

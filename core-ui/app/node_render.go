@@ -27,7 +27,17 @@ func NewNodeLayout(name string, spec LayoutSpec, build NodeLayoutFunc) *Layout {
 		panic("app: NewNodeLayout requires a non-nil build function")
 	}
 	l := NewLayout(name, spec, func(ctx context.Context, t *LayoutTree) render.HTML {
-		return render.Render(build(layoutChromeCtx(ctx, t.key), t))
+		w := render.AcquireBuf(4 << 10)
+		defer render.ReleaseBuf(w)
+		var excl [][2]int
+		t.chromeExcl, t.chromeBuf = &excl, w
+		defer func() { t.chromeExcl, t.chromeBuf = nil, nil }()
+		cb := render.NewRegionBatch(layoutChromeCtx(ctx, t.key), 1)
+		if n := build(cb.Context(0), t); n != nil {
+			n.RenderTo(w)
+		}
+		settleChromeBatch(cb, w, 0, excl, t.fills)
+		return w.HTML()
 	})
 	l.nodeBuild = build
 	return l
@@ -62,6 +72,7 @@ func (t *LayoutTree) PrimaryNode() render.Node {
 }
 
 func (t *LayoutTree) writePrimary(w *render.Buf) {
+	exclStart := w.Len()
 	slotAttrs := html.Attrs{}
 	if t.key != "" {
 		slotAttrs["data-cui-layout-slot"] = t.key
@@ -88,6 +99,9 @@ func (t *LayoutTree) writePrimary(w *render.Buf) {
 	if tpl := loadingTemplate(t.ctx, t.key, ld); tpl != "" {
 		w.WriteHTML(tpl)
 	}
+	if t.chromeExcl != nil && w == t.chromeBuf {
+		*t.chromeExcl = append(*t.chromeExcl, [2]int{exclStart, w.Len()})
+	}
 }
 
 func (t *LayoutTree) writePrimaryShell(w *render.Buf, tag string, attrs html.Attrs) {
@@ -112,7 +126,7 @@ func (t *LayoutTree) writePrimaryShell(w *render.Buf, tag string, attrs html.Att
 func (t *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m Match) render.Node) render.Node {
 	addr := t.key + "~" + name
 	if t.collect || t.fills != nil {
-		return t.renderRouteAreaHTML(name, addr, routeAreaCtx(t.ctx, addr), func(ctx context.Context, m Match) render.HTML {
+		return t.renderRouteAreaHTML(name, addr, routeAreaCtx(t.ctx, addr), true, func(ctx context.Context, m Match) render.HTML {
 			if fn == nil {
 				return ""
 			}
@@ -125,6 +139,7 @@ func (t *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m M
 }
 
 func (t *LayoutTree) writeRouteAreaNode(w *render.Buf, name, addr string, fn func(ctx context.Context, m Match) render.Node) {
+	exclStart := w.Len()
 	attrs, ld, inline, contents := t.routeAreaShellConfig(name, addr)
 	tag := "div"
 	if inline {
@@ -143,6 +158,9 @@ func (t *LayoutTree) writeRouteAreaNode(w *render.Buf, name, addr string, fn fun
 	w.PutByte('>')
 	if tpl := loadingTemplate(t.ctx, addr, ld); tpl != "" {
 		w.WriteHTML(tpl)
+	}
+	if t.chromeExcl != nil && w == t.chromeBuf {
+		*t.chromeExcl = append(*t.chromeExcl, [2]int{exclStart, w.Len()})
 	}
 }
 
@@ -164,7 +182,9 @@ func (t *LayoutTree) routeAreaShellConfig(name, addr string) (html.Attrs, *Loadi
 }
 
 func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx context.Context, m Match) render.Node) {
-	areaCtx := routeAreaCtx(t.ctx, addr)
+	ab := render.NewRegionBatch(routeAreaCtx(t.ctx, addr), 1)
+	areaCtx := ab.Context(0)
+	bodyStart := w.Len()
 	if d, ok := t.guards[addr]; ok {
 		switch d.kind {
 		case DecisionBlock:
@@ -173,6 +193,7 @@ func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx 
 			if d.factory != nil {
 				containedGuardAltTo(areaCtx, d.factory, w)
 			}
+			settleBufBatch(ab, w, bodyStart)
 			return
 		}
 	}
@@ -181,6 +202,67 @@ func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx 
 	}
 	m, _ := MatchFromContext(t.ctx)
 	writeContainedAreaNode(areaCtx, fn, m, w)
+	settleBufBatch(ab, w, bodyStart)
+}
+
+func settleBufBatch(b *render.RegionBatch, w *render.Buf, start int) {
+	seg := w.Bytes()[start:]
+	if bytes.ContainsAny(seg, "iI") {
+		b.ReserveRendered(0, render.HTML(seg))
+	}
+	settle := b.Settle(0)
+	if bytes.Contains(seg, []byte("gofastr-idref-")) {
+		raw := string(seg)
+		if settled := settle(render.HTML(raw)); string(settled) != raw {
+			w.Truncate(start)
+			w.WriteHTML(settled)
+		}
+	}
+}
+
+func settleChromeBatch(cb *render.RegionBatch, w *render.Buf, start int, excl [][2]int, fills *fillSet) {
+	end := w.Len()
+	reserveChromeSlices(cb, w.Bytes(), start, end, excl)
+	settle := cb.Settle(0)
+	settleLayerFills(fills, settle)
+	if bytes.Contains(w.Bytes()[start:end], []byte("gofastr-idref-")) {
+		raw := string(w.Bytes()[start:end])
+		if settled := settle(render.HTML(raw)); string(settled) != raw {
+			w.Truncate(start)
+			w.WriteHTML(settled)
+		}
+	}
+}
+
+func reserveChromeSlices(b *render.RegionBatch, buf []byte, start, end int, excl [][2]int) {
+	pos := start
+	for _, r := range excl {
+		if r[0] > pos {
+			if seg := buf[pos:min(r[0], end)]; bytes.ContainsAny(seg, "iI") {
+				b.ReserveRendered(0, render.HTML(seg))
+			}
+		}
+		if r[1] > pos {
+			pos = r[1]
+		}
+	}
+	if pos < end {
+		if seg := buf[pos:end]; bytes.ContainsAny(seg, "iI") {
+			b.ReserveRendered(0, render.HTML(seg))
+		}
+	}
+}
+
+func settleLayerFills(fills *fillSet, settle func(render.HTML) render.HTML) {
+	if fills == nil {
+		return
+	}
+	for addr, tf := range fills.entries {
+		if strings.Contains(string(tf.html), "gofastr-idref-") {
+			tf.html = settle(tf.html)
+			fills.entries[addr] = tf
+		}
+	}
 }
 
 func writeContainedAreaNode(ctx context.Context, fn func(ctx context.Context, m Match) render.Node, m Match, w *render.Buf) {
@@ -346,15 +428,20 @@ func (a *App) streamNodeDocument(
 	tree.primaryStream = func(out *render.Buf) {
 		st.write(tree, out)
 	}
-	if layoutErr := runContainedNodeBuild(layoutChromeCtx(ctx, key), l.nodeBuild, tree, w); layoutErr != nil {
+	var excl [][2]int
+	tree.chromeExcl, tree.chromeBuf = &excl, w
+	cb := render.NewRegionBatch(layoutChromeCtx(ctx, key), 1)
+	if layoutErr := runContainedNodeBuild(cb.Context(0), l.nodeBuild, tree, w); layoutErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, layoutErr)
 	}
+	tree.chromeExcl, tree.chromeBuf = nil, nil
 	if st.renderErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, st.renderErr)
 	}
 	if invErr := checkNodeBuildInventory(l, key, w.Bytes()[bodyStart:], st.calls, st.hasStreamed, st.primStart-bodyStart, st.primEnd-bodyStart, tree.primaryCaptured); invErr != nil {
 		return RenderResult{}, true, invErr
 	}
+	settleChromeBatch(cb, w, bodyStart, excl, nil)
 	writeDocShellClose(w, groupPrefix)
 
 	out := RenderResult{

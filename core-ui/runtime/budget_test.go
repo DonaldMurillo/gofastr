@@ -744,10 +744,7 @@ const (
 	// as the JSON the text mode and the SSR stamp show, and the text mode's
 	// four branches become that one expression
 	// (core-ui/store TestSignalPaintMatchesSSRStamp): 17093 → 17063, plus 2.
-	// Replacing a shell clears stale cached screens so Back never replays an
-	// entry built against a replaced shell's derived IDs
-	// (TestRetainedIDBackNavClearsReplacedShellCache): 17063 → 17071, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 8
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1480,8 +1477,6 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		"the kernel's _raise is the one manual-popover step": 50,
 		// Measured 17093 → 17063 (2026-11-30): core-ui/store TestSignalPaintMatchesSSRStamp.
 		"text and attr paint share one value-to-string expression": -30,
-		// Measured 17063 → 17071 (2026-12-12): TestRetainedIDBackNavClearsReplacedShellCache.
-		"replacing a shell clears stale cached screens": 8,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {

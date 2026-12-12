@@ -231,6 +231,8 @@ type LayoutTree struct {
 	primary         render.HTML
 	primaryStream   func(*render.Buf)
 	primaryCaptured render.HTML
+	chromeExcl      *[][2]int
+	chromeBuf       *render.Buf
 	guards          regionGuards
 	collect         bool
 	outermost       bool
@@ -367,14 +369,26 @@ func (t *LayoutTree) Place(o *Outlet) render.HTML {
 func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
 	addr := t.key + "~" + name
 	areaCtx := t.ctx
+	isolate := false
 	if t.layout != nil && t.layout.nodeBuild != nil {
 		areaCtx = routeAreaCtx(t.ctx, addr)
+		isolate = true
 	}
-	return t.renderRouteAreaHTML(name, addr, areaCtx, fn)
+	return t.renderRouteAreaHTML(name, addr, areaCtx, isolate, fn)
 }
 
-func (t *LayoutTree) renderRouteAreaHTML(name, addr string, areaCtx context.Context, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
-	area := t.resolveRouteAreaBody(addr, areaCtx, fn)
+func (t *LayoutTree) renderRouteAreaHTML(name, addr string, areaCtx context.Context, isolate bool, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
+	var area render.HTML
+	if isolate {
+		ab := render.NewRegionBatch(areaCtx, 1)
+		area = t.resolveRouteAreaBody(addr, ab.Context(0), fn)
+		if strings.ContainsAny(string(area), "iI") {
+			ab.ReserveRendered(0, area)
+		}
+		area = ab.Settle(0)(area)
+	} else {
+		area = t.resolveRouteAreaBody(addr, areaCtx, fn)
+	}
 	if t.fills != nil {
 		t.fills.set(addr, treeFill{layer: t.layer, html: area})
 	}
