@@ -24,6 +24,7 @@ OUT_DIR=""
 LOADGEN_BIN=""
 ACTIVE_STACK=""
 ACTIVE_CID=""
+FORCE=0
 
 cleanup() {
   if [[ -n "${ACTIVE_STACK}" ]]; then

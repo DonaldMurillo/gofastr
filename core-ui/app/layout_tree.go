@@ -233,7 +233,6 @@ type LayoutTree struct {
 	primaryCaptured render.HTML
 	guards          regionGuards
 	collect         bool
-	baseline        bool
 	outermost       bool
 }
 
@@ -375,9 +374,6 @@ func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match
 }
 
 func (t *LayoutTree) renderRouteAreaHTML(name, addr string, areaCtx context.Context, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
-	if t.baseline {
-		return ""
-	}
 	area := t.resolveRouteAreaBody(addr, areaCtx, fn)
 	if t.fills != nil {
 		t.fills.set(addr, treeFill{layer: t.layer, html: area})

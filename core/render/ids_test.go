@@ -441,6 +441,70 @@ func TestRegionBatchPreviewDoesNotMutateScope(t *testing.T) {
 	}
 }
 
+func TestNestedBatchGeneratedNamespaceResolvesPlaceholder(t *testing.T) {
+	for _, collide := range []bool{false, true} {
+		page := WithIDScope(context.Background())
+		outer := NewRegionBatch(page, 1)
+		inner := NewRegionBatch(outer.Context(0), 1)
+		ictx := inner.Context(0)
+		if collide {
+			ReserveID(ictx, "toolbar")
+		}
+		toolbar := UniqueID(ictx, "toolbar")
+		nsCtx := WithIDNamespace(ictx, toolbar)
+		search := UniqueID(nsCtx, "search")
+		raw := HTML(`<div id="` + toolbar + `"><input id="` + search + `"></div>`)
+		innerOut := inner.Settle(0)(raw)
+		got := outer.Settle(0)(innerOut)
+		want := HTML(`<div id="toolbar"><input id="toolbar--search"></div>`)
+		if collide {
+			want = HTML(`<div id="toolbar-2"><input id="toolbar-2--search"></div>`)
+		}
+		if got != want {
+			t.Errorf("collide=%v:\ngot:  %s\nwant: %s", collide, got, want)
+		}
+	}
+}
+
+func TestRegionBatchPreviewAfterPartialSettleDoesNotDoubleCount(t *testing.T) {
+	page := WithIDScope(context.Background())
+	b := NewRegionBatch(page, 2)
+	id0 := UniqueID(b.Context(0), "x")
+	id1 := UniqueID(b.Context(1), "x")
+	r0 := HTML(`<i id="` + id0 + `"></i>`)
+	r1 := HTML(`<i id="` + id1 + `"></i>`)
+
+	if got := b.Settle(0)(r0); got != `<i id="x"></i>` {
+		t.Fatalf("Settle(0) = %s, want <i id=\"x\"></i>", got)
+	}
+	if got := b.Preview(0)(r0); got != `<i id="x"></i>` {
+		t.Fatalf("Preview(0) after Settle(0) = %s, want <i id=\"x\"></i>", got)
+	}
+	if got := b.Preview(1)(r1); got != `<i id="x-2"></i>` {
+		t.Fatalf("Preview(1) after Settle(0) = %s, want <i id=\"x-2\"></i>", got)
+	}
+	if got := b.Settle(1)(r1); got != `<i id="x-2"></i>` {
+		t.Fatalf("Settle(1) = %s, want <i id=\"x-2\"></i>", got)
+	}
+}
+
+func TestRegionBatchResetClearsUnsettledRegion(t *testing.T) {
+	page := WithIDScope(context.Background())
+	b := NewRegionBatch(page, 2)
+	r0 := HTML(`<a id="` + UniqueID(b.Context(0), "x") + `"></a>`)
+	_ = UniqueID(b.Context(1), "x")
+	b.ReserveRendered(1, `<b id="discarded"></b>`)
+	b.Reset(1)
+	r1 := HTML(`<c id="` + UniqueID(b.Context(1), "discarded") + `"></c>`)
+	s0, s1 := b.Settle(0), b.Settle(1)
+	if got := s0(r0); got != `<a id="x"></a>` {
+		t.Errorf("region 0 = %s, want <a id=\"x\"></a>", got)
+	}
+	if got := s1(r1); got != `<c id="discarded"></c>` {
+		t.Errorf("region 1 after Reset = %s, want <c id=\"discarded\">", got)
+	}
+}
+
 func writtenIDsReference(s string) []string {
 	var out []string
 	z := html.NewTokenizer(strings.NewReader(s))

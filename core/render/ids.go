@@ -364,9 +364,11 @@ var batchSeq atomic.Uint64
 
 // RegionBatch settles the ids of n concurrently rendered regions: render region i with Context(i), then call Settle for each region in order.
 type RegionBatch struct {
-	parent   context.Context
-	regions  []*idScope
-	reserved bool
+	parent     context.Context
+	regions    []*idScope
+	settled    []bool
+	settledRep []*tokenReplacer
+	reserved   bool
 }
 
 // NewRegionBatch prepares n regions under ctx's scope; with no scope every region renders with ctx and Settle changes nothing.
@@ -377,6 +379,8 @@ func NewRegionBatch(ctx context.Context, n int) *RegionBatch {
 	}
 	seq := strconv.FormatUint(batchSeq.Add(1), 10)
 	b.regions = make([]*idScope, n)
+	b.settled = make([]bool, n)
+	b.settledRep = make([]*tokenReplacer, n)
 	for i := range b.regions {
 		s := newIDScope(scopeOf(ctx))
 		s.rec = &regionLog{prefix: tokenPrefix + seq + "x" + strconv.Itoa(i) + "x"}
@@ -393,6 +397,20 @@ func (b *RegionBatch) Context(i int) context.Context {
 	return context.WithValue(b.parent, idScopeKey{}, b.regions[i])
 }
 
+// Reset clears an unsettled region i before any Settle call so its render can be retried with a fresh placeholder prefix.
+func (b *RegionBatch) Reset(i int) {
+	if b.regions == nil {
+		return
+	}
+	if b.reserved || b.settled[i] {
+		panic("render: RegionBatch.Reset called after Settle")
+	}
+	seq := strconv.FormatUint(batchSeq.Add(1), 10)
+	s := newIDScope(scopeOf(b.parent))
+	s.rec = &regionLog{prefix: tokenPrefix + seq + "x" + strconv.Itoa(i) + "x"}
+	b.regions[i] = s
+}
+
 // Settle hands region i's ids out from the parent scope, explicit ids of every region first on the first call, and returns the replacer for region i's output; call it once per region, in order, after all have rendered.
 func (b *RegionBatch) Settle(i int) func(HTML) HTML {
 	keep := func(h HTML) HTML { return h }
@@ -404,9 +422,11 @@ func (b *RegionBatch) Settle(i int) func(HTML) HTML {
 		b.reserveInto(b.parent)
 	}
 	rep, ok := b.settleInto(b.parent, i, nil)
+	b.settled[i] = true
 	if !ok {
 		return keep
 	}
+	b.settledRep[i] = rep
 	log := b.regions[i].settled
 	log.mu.Lock()
 	log.reps = append(log.reps, rep)
@@ -420,12 +440,23 @@ func (b *RegionBatch) Preview(i int) func(HTML) HTML {
 	if b.regions == nil {
 		return keep
 	}
+	if b.settled[i] {
+		if rep := b.settledRep[i]; rep != nil {
+			return func(h HTML) HTML { return HTML(rep.Replace(string(h))) }
+		}
+		return keep
+	}
 	clones := map[*idScope]*idScope{}
 	parentScope := cloneIDScope(scopeOf(b.parent), clones)
 	parentCtx := context.WithValue(b.parent, idScopeKey{}, parentScope)
-	b.reserveInto(parentCtx)
+	if !b.reserved {
+		b.reserveInto(parentCtx)
+	}
 	var targetRep *tokenReplacer
 	for j := 0; j <= i; j++ {
+		if b.settled[j] {
+			continue
+		}
 		rep, ok := b.settleInto(parentCtx, j, clones)
 		if !ok {
 			continue
@@ -463,9 +494,9 @@ func (b *RegionBatch) settleInto(parent context.Context, i int, clones map[*idSc
 		if clones != nil && op.target != nil {
 			op.target = cloneIDScope(op.target, clones)
 		}
+		curRep := &tokenReplacer{prefix: r.rec.prefix, tokens: tokens[:k]}
 		resolvePrev := func(raw string) string {
-			cur := (&tokenReplacer{prefix: r.rec.prefix, tokens: tokens[:k]}).Replace(raw)
-			return SettleIDs(parent, cur)
+			return resolvePendingToken(parent, curRep, raw)
 		}
 		tokens[k] = settleRegionOp(parent, op, resolvePrev)
 		hasAny = true
@@ -474,6 +505,17 @@ func (b *RegionBatch) settleInto(parent context.Context, i int, clones map[*idSc
 		return nil, false
 	}
 	return &tokenReplacer{prefix: r.rec.prefix, tokens: tokens}, true
+}
+
+func resolvePendingToken(parent context.Context, curRep *tokenReplacer, raw string) string {
+	cur := raw
+	for {
+		next := curRep.Replace(SettleIDs(parent, cur))
+		if next == cur || !containsToken(next) {
+			return next
+		}
+		cur = next
+	}
 }
 
 func cloneIDScope(s *idScope, clones map[*idScope]*idScope) *idScope {

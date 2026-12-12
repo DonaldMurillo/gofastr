@@ -380,11 +380,16 @@ func (w *walker) walkBuilds(roots []ast.Node) {
 	}
 }
 
+type declVisitKey struct {
+	obj      token.Pos
+	entryPos token.Pos
+}
+
 func (w *walker) resolveFnsAt(expr ast.Expr, usePos token.Pos) []ast.Node {
 	return w.resolveFnsVisited(expr, usePos, nil)
 }
 
-func (w *walker) resolveFnsVisited(expr ast.Expr, usePos token.Pos, seen map[token.Pos]bool) []ast.Node {
+func (w *walker) resolveFnsVisited(expr ast.Expr, usePos token.Pos, seen map[declVisitKey]bool) []ast.Node {
 	switch e := ast.Unparen(expr).(type) {
 	case *ast.FuncLit:
 		return []ast.Node{e}
@@ -404,23 +409,24 @@ func (w *walker) resolveFnsVisited(expr ast.Expr, usePos token.Pos, seen map[tok
 	return nil
 }
 
-func (w *walker) declBodies(obj types.Object, usePos token.Pos, seen map[token.Pos]bool) []ast.Node {
-	pos := obj.Pos()
-	if seen[pos] {
-		return nil
-	}
+func (w *walker) declBodies(obj types.Object, usePos token.Pos, seen map[declVisitKey]bool) []ast.Node {
 	entries := w.reachingEntries(obj, usePos)
 	if len(entries) == 0 {
 		return nil
 	}
 	if seen == nil {
-		seen = map[token.Pos]bool{}
+		seen = map[declVisitKey]bool{}
 	}
-	seen[pos] = true
-	defer delete(seen, pos)
+	objPos := obj.Pos()
 	var out []ast.Node
 	for _, entry := range entries {
+		key := declVisitKey{obj: objPos, entryPos: entry.pos}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		out = w.appendDeclBody(out, entry, seen)
+		delete(seen, key)
 	}
 	return out
 }
@@ -431,12 +437,18 @@ func (w *walker) reachingEntries(obj types.Object, usePos token.Pos) []declEntry
 	if len(entries) == 0 || !usePos.IsValid() || !isVar || v.Parent() == w.pass.Pkg.Scope() {
 		return entries
 	}
-	if w.enclosingFunc(obj.Pos()) != w.enclosingFunc(usePos) {
-		return entries
+	declFn := w.enclosingFunc(obj.Pos())
+	useFn := w.enclosingFunc(usePos)
+	if declFn != useFn {
+		return w.capturedReachingEntries(entries, declFn, usePos)
 	}
-	killPos := w.latestEnclosingAssign(entries, usePos)
+	killPos := w.latestEnclosingAssign(entries, declFn, usePos)
 	var out []declEntry
 	for _, e := range entries {
+		if w.enclosingFunc(e.pos) != declFn {
+			out = append(out, e)
+			continue
+		}
 		if e.pos < killPos {
 			continue
 		}
@@ -446,6 +458,41 @@ func (w *walker) reachingEntries(obj types.Object, usePos token.Pos) []declEntry
 		out = append(out, e)
 	}
 	return out
+}
+
+func (w *walker) capturedReachingEntries(entries []declEntry, declFn ast.Node, usePos token.Pos) []declEntry {
+	capPos := w.outerClosureInFunc(declFn, usePos)
+	if !capPos.IsValid() {
+		return entries
+	}
+	killPos := w.latestEnclosingAssign(entries, declFn, capPos)
+	var out []declEntry
+	for _, e := range entries {
+		if w.enclosingFunc(e.pos) == declFn && e.pos < killPos {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (w *walker) outerClosureInFunc(declFn ast.Node, usePos token.Pos) token.Pos {
+	if declFn == nil {
+		return token.NoPos
+	}
+	var outer ast.Node
+	for _, fn := range w.funcs {
+		if fn == declFn || fn.Pos() <= declFn.Pos() || fn.End() > declFn.End() {
+			continue
+		}
+		if fn.Pos() <= usePos && usePos <= fn.End() && (outer == nil || fn.Pos() < outer.Pos()) {
+			outer = fn
+		}
+	}
+	if outer == nil {
+		return token.NoPos
+	}
+	return outer.Pos()
 }
 
 func (w *walker) enclosingFunc(pos token.Pos) ast.Node {
@@ -460,13 +507,13 @@ func (w *walker) enclosingFunc(pos token.Pos) ast.Node {
 	return best
 }
 
-func (w *walker) latestEnclosingAssign(entries []declEntry, usePos token.Pos) token.Pos {
+func (w *walker) latestEnclosingAssign(entries []declEntry, targetFn ast.Node, limitPos token.Pos) token.Pos {
 	var killPos token.Pos
 	for _, e := range entries {
-		if e.block == nil || e.pos >= usePos {
+		if e.block == nil || e.pos >= limitPos || w.enclosingFunc(e.pos) != targetFn {
 			continue
 		}
-		if e.block.Pos() <= usePos && usePos <= e.block.End() && e.pos > killPos {
+		if e.block.Pos() <= limitPos && limitPos <= e.block.End() && e.pos > killPos {
 			killPos = e.pos
 		}
 	}
@@ -482,7 +529,7 @@ func (w *walker) sameLoop(a, b token.Pos) bool {
 	return false
 }
 
-func (w *walker) appendDeclBody(out []ast.Node, entry declEntry, seen map[token.Pos]bool) []ast.Node {
+func (w *walker) appendDeclBody(out []ast.Node, entry declEntry, seen map[declVisitKey]bool) []ast.Node {
 	switch d := entry.node.(type) {
 	case *ast.FuncDecl:
 		if d.Body != nil {
