@@ -505,6 +505,50 @@ func TestRegionBatchResetClearsUnsettledRegion(t *testing.T) {
 	}
 }
 
+func TestDerivedIDFromNamespacedIDResolvesPlaceholder(t *testing.T) {
+	page := WithIDScope(context.Background())
+	b := NewRegionBatch(page, 1)
+	rctx := b.Context(0)
+	ReserveID(rctx, "cart--title-help")
+	ReserveID(rctx, "cart--title&help")
+	title := UniqueID(WithIDNamespace(rctx, "cart"), "title")
+	help := UniqueID(rctx, title+"-help")
+	unsafeHelp := UniqueID(rctx, title+"&help")
+	raw := HTML(`<h2 id="` + title + `"></h2><p id="` + help + `"></p><span id="` + Escape(unsafeHelp) + `"></span>`)
+
+	prev := b.Preview(0)(raw)
+	settled := b.Settle(0)(raw)
+	want := HTML(`<h2 id="cart--title"></h2><p id="cart--title-help-2"></p><span id="cart--title&amp;help-2"></span>`)
+	if prev != want {
+		t.Errorf("preview = %s, want %s", prev, want)
+	}
+	if settled != want {
+		t.Errorf("settled = %s, want %s", settled, want)
+	}
+	if got := SettleIDs(page, help); got != "cart--title-help-2" {
+		t.Errorf("SettleIDs(help) = %q, want cart--title-help-2", got)
+	}
+}
+
+func TestResolvePendingTokenTerminatesOnSelfAndCyclicRefs(t *testing.T) {
+	page := WithIDScope(context.Background())
+	p := tokenPrefix + "99x0x"
+	selfRep := &tokenReplacer{
+		prefix: p,
+		tokens: []settledToken{
+			{z: p + "0z-extra", hasZ: true},
+			{z: p + "2z", hasZ: true},
+			{z: p + "1z", hasZ: true},
+		},
+	}
+	if got := resolvePendingToken(page, selfRep, p+"0z"); got != p+"0z-extra" {
+		t.Errorf("self-reference expansion = %q, want %q", got, p+"0z-extra")
+	}
+	if got := resolvePendingToken(page, selfRep, p+"1z"); got != p+"1z" {
+		t.Errorf("cyclic expansion = %q, want %q", got, p+"1z")
+	}
+}
+
 func writtenIDsReference(s string) []string {
 	var out []string
 	z := html.NewTokenizer(strings.NewReader(s))

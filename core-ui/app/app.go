@@ -788,6 +788,7 @@ func (a *App) partialFromShared(ids *render.RegionBatch, phase1Ctx context.Conte
 	}
 	skip, vtKinds := a.SkipLabelFor(phase1Ctx, path), strings.Join(chainVTKinds(tChain), " ")
 	phase1Ctx = a.preparePartialRegionCtx(phase1Ctx, path, target, params, tChain, res, skip, vtKinds)
+	setResolverRunCtx(phase1Ctx, phase1Ctx)
 	guards, _ := ensureRegionGuards(phase1Ctx, target, tChain)
 
 	fills := a.resolveFills(phase1Ctx, path, params, target, tChain, deferOutlets, guards)
@@ -797,9 +798,11 @@ func (a *App) partialFromShared(ids *render.RegionBatch, phase1Ctx context.Conte
 		if err != nil {
 			return res, err
 		}
+		setResolverRunCtx(phase1Ctx, phase1Ctx)
 	}
 	reservePhase1HTML(ids, res.HTML, fills)
-	return a.wrapPartialChainWithIDFallback(ids, path, target, params, tChain, shared, res, fills, guards, skip, vtKinds)
+	fromMatch := newMatch(from.Path, fromPath, fromParams)
+	return a.wrapPartialChainWithIDFallback(ids, path, target, params, tChain, shared, res, fills, guards, skip, vtKinds, fromMatch)
 }
 
 func reservePhase1HTML(ids *render.RegionBatch, screenHTML render.HTML, fills *fillSet) {
@@ -812,7 +815,7 @@ func reservePhase1HTML(ids *render.RegionBatch, screenHTML render.HTML, fills *f
 	}
 }
 
-func (a *App) wrapPartialChainWithIDFallback(ids *render.RegionBatch, path string, target *Screen, params map[string]string, tChain []LayoutLayer, shared int, res RenderResult, fills *fillSet, guards regionGuards, skip, vtKinds string) (RenderResult, error) {
+func (a *App) wrapPartialChainWithIDFallback(ids *render.RegionBatch, path string, target *Screen, params map[string]string, tChain []LayoutLayer, shared int, res RenderResult, fills *fillSet, guards regionGuards, skip, vtKinds string, fromMatch Match) (RenderResult, error) {
 	for {
 		attemptFills := fills.clone()
 		var retained []retainedLayer
@@ -828,7 +831,7 @@ func (a *App) wrapPartialChainWithIDFallback(ids *render.RegionBatch, path strin
 		if hasRetainedDerivedIDs(retained) {
 			p0, p1 := ids.Preview(0), ids.Preview(1)
 			preview := func(h render.HTML) render.HTML { return p1(p0(h)) }
-			conflict = firstRetainedIDConflict(retained, preview, wrappedHTML, exportedFills)
+			conflict = firstRetainedIDConflict(retained, preview, wrappedHTML, exportedFills, fromMatch)
 		}
 		if conflict > 0 {
 			ids.Reset(1)

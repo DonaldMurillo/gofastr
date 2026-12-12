@@ -1011,3 +1011,130 @@ func TestPartialNavigationRetainedIDEdgeCases(t *testing.T) {
 		t.Errorf("unchanged RouteArea caused false escalation: SwapLayer=%q fills=%d", partArea.SwapLayer, len(partArea.Fills))
 	}
 }
+
+type rawHTMLScreen struct {
+	component.ContextOnly
+	html render.HTML
+}
+
+func (s rawHTMLScreen) RenderCtx(context.Context) render.HTML { return s.html }
+
+var retainedUserSlice = store.New("retained").String("user", "")
+
+func TestPartialNavigationRound13RetainedIDEdgeCases(t *testing.T) {
+	t.Run("route-area-change", testPartialNavRouteAreaChangeEscalates)
+	t.Run("resolver-retry", testPartialNavResolverRetryPreservesID)
+	t.Run("seeded-signal-baseline", testPartialNavSeededSignalNoFalseEscalation)
+	t.Run("mixed-case-id", testPartialNavMixedCaseIDEscalates)
+}
+
+func testPartialNavRouteAreaChangeEscalates(t *testing.T) {
+	ra := NewApp("AreaChangeApp")
+	ra.SetDefaultLayout(NewLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{Name: "bar"}},
+	}, func(ctx context.Context, l *LayoutTree) render.HTML {
+		area := l.RouteArea("bar", func(ctx context.Context, m Match) render.HTML {
+			if m.Path() == "/a" {
+				return ""
+			}
+			return render.Raw(`<nav id="` + render.UniqueID(ctx, "nav") + `">bar</nav>`)
+		})
+		return area + render.Raw(`<header id="`+render.UniqueID(ctx, "nav")+`">hdr</header>`) + l.Primary()
+	}))
+	ra.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	ra.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	partChangedArea, err := ra.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial changed area /b <- /a: %v", err)
+	}
+	if partChangedArea.SwapLayer != "" || len(partChangedArea.Fills) != 0 {
+		t.Errorf("route-area introducing nav collision must force shell swap, got SwapLayer=%q fills=%d", partChangedArea.SwapLayer, len(partChangedArea.Fills))
+	}
+}
+
+func testPartialNavResolverRetryPreservesID(t *testing.T) {
+	var resCalls int
+	areaIDKey := NewKey[string]("area-id")
+	areaIDRes := areaIDKey.From(func(ctx context.Context) (string, error) {
+		resCalls++
+		return render.UniqueID(ctx, "x"), nil
+	})
+	rb := NewApp("ResolverRetryApp")
+	rb.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+		return l.PrimaryNode()
+	}))
+	subLayout := NewNodeLayout("sub", LayoutSpec{
+		Areas: []AreaSpec{{Name: "nav"}},
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			render.El("aside", map[string]string{"id": render.UniqueID(ctx, "shared")}, render.TextNode("sub")),
+			l.RouteAreaNode("nav", func(ctx context.Context, _ Match) render.Node {
+				id, err := areaIDKey.Get(ctx)
+				if err != nil {
+					t.Errorf("areaIDKey.Get: %v", err)
+				}
+				return render.El("nav", map[string]string{"id": id}, render.TextNode("nav"))
+			}),
+			l.PrimaryNode(),
+		)
+	})
+	rg := NewScreenGroup("/docs", subLayout)
+	rg.Resolve(areaIDRes)
+	rg.Screen(NewScreen("a", testNodeScreen{}), nil)
+	rg.Screen(NewScreen("b", testExplicitIDNodeScreen{id: "_k-g_3a_2fdocs_2f_3asub--shared"}), nil)
+	rb.Router.ScreenGroup(rg)
+
+	partRes, err := rb.RenderPartialFromResult(render.WithIDScope(context.Background()), "/docs/b", "/docs/a")
+	if err != nil {
+		t.Fatalf("partial resolver retry /docs/b <- /docs/a: %v", err)
+	}
+	if partRes.SwapLayer != "l:site" {
+		t.Fatalf("SwapLayer = %q, want l:site", partRes.SwapLayer)
+	}
+	if resCalls != 1 {
+		t.Errorf("resolver ran %d times, want 1", resCalls)
+	}
+	if strings.Contains(string(partRes.HTML), "gofastr-idref-") || !strings.Contains(string(partRes.HTML), `<nav id="x">nav</nav>`) {
+		t.Errorf("resolver-produced ID leaked or missing in retried HTML: %s", partRes.HTML)
+	}
+}
+
+func testPartialNavSeededSignalNoFalseEscalation(t *testing.T) {
+	sa := NewApp("SignalBaselineApp")
+	sa.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			render.El("header", map[string]string{"id": render.UniqueID(ctx, "shared")}, retainedUserSlice.Bind(ctx, "span", nil)),
+			l.PrimaryNode(),
+		)
+	}))
+	sa.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	sa.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	sctx := store.WithValues(render.WithIDScope(context.Background()))
+	retainedUserSlice.Seed(sctx, "Alice")
+	partSig, err := sa.RenderPartialFromResult(sctx, "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial seeded shell /b <- /a: %v", err)
+	}
+	if partSig.SwapLayer != "l:shell" {
+		t.Errorf("seeded signal in retained chrome caused false escalation: SwapLayer=%q, want l:shell", partSig.SwapLayer)
+	}
+}
+
+func testPartialNavMixedCaseIDEscalates(t *testing.T) {
+	mc := NewApp("MixedCaseIDApp")
+	mc.SetDefaultLayout(NewLayout("shell", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.HTML {
+		return render.Raw(`<header id="`+render.UniqueID(ctx, "nav")+`">hdr</header>`) + l.Primary()
+	}))
+	mc.RegisterScreen(NewScreen("/a", rawHTMLScreen{html: `<div id="nav">a</div>`}), nil)
+	mc.RegisterScreen(NewScreen("/b", rawHTMLScreen{html: `<div Id=nav-2>b</div>`}), nil)
+
+	partMC, err := mc.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial mixed-case /b <- /a: %v", err)
+	}
+	if partMC.SwapLayer != "" || len(partMC.Fills) != 0 {
+		t.Errorf("mixed-case Id=nav-2 must force shell swap, got SwapLayer=%q fills=%d", partMC.SwapLayer, len(partMC.Fills))
+	}
+}
