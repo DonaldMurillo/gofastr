@@ -93,3 +93,45 @@ func TestCursorRedRefusesAmbiguousKeys(t *testing.T) {
 		t.Fatalf("setup broken: EncodeMultiCursor round-trip = %d fields, err %v", len(mf), err)
 	}
 }
+
+// Forged, truncated, null-valued, empty-field, unknown-key or trailing-data
+// cursors must be refused rather than fabricating an empty keyset value.
+func TestDecodeCursorRejectsForgedTokens(t *testing.T) {
+	enc := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+	for _, tc := range []struct{ name, raw string }{
+		{"json null", "null"},
+		{"empty object", "{}"},
+		{"missing value", `{"f":"id"}`},
+		{"null value", `{"f":"id","v":null}`},
+		{"empty field after strip", `{"f":"\u200b","v":"1"}`},
+		{"unknown member", `{"f":"id","v":"1","extra":"x"}`},
+		{"trailing json", `{"f":"id","v":"1"}{"f":"x","v":"2"}`},
+	} {
+		if f, v, err := DecodeCursor(enc(tc.raw)); err == nil {
+			t.Errorf("DecodeCursor(%s) accepted forged token as (%q, %q)", tc.name, f, v)
+		}
+	}
+
+	for _, tc := range []struct{ name, raw string }{
+		{"null element", `{"f":[null]}`},
+		{"missing value", `{"f":[{"n":"created_at"},{"n":"id","v":"1"}]}`},
+		{"null value", `{"f":[{"n":"id","v":null}]}`},
+		{"empty name after strip", `{"f":[{"n":"\u200b","v":"1"}]}`},
+		{"duplicate name after strip", `{"f":[{"n":"id","v":"1"},{"n":"i\u200bd","v":"2"}]}`},
+		{"unknown member", `{"f":[{"n":"id","v":"1","x":1}]}`},
+		{"trailing json", `{"f":[{"n":"id","v":"1"}]} 1`},
+	} {
+		if fields, err := DecodeMultiCursor(enc(tc.raw)); err == nil {
+			t.Errorf("DecodeMultiCursor(%s) accepted forged token as %+v", tc.name, fields)
+		}
+	}
+
+	if f, v, err := DecodeCursor(EncodeCursor("title", "")); err != nil || f != "title" || v != "" {
+		t.Fatalf("legitimate empty-string cursor failed: (%q, %q, %v)", f, v, err)
+	}
+	mtok := EncodeMultiCursor([]string{"created_at", "id"}, map[string]any{"created_at": "", "id": "1"})
+	if mf, err := DecodeMultiCursor(mtok); err != nil || len(mf) != 2 || mf[0].Value != "" {
+		t.Fatalf("legitimate composite cursor failed: %+v, %v", mf, err)
+	}
+}

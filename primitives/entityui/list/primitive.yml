@@ -44,7 +44,7 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestViewFuncPredicateCheckedBeforeSQL
   - id: sort-page-and-size-come-from-the-server
-    rule: A sort param is honoured only on a shown, queryable column, per only for a size on offer, a page past the known total clamps to the last page, the size never exceeds Pagination.MaxListLimit, and Top ignores the URL's sort and page.
+    rule: A sort param is honoured only on a shown, queryable, non-omitted, non-JSON column, ?cols= and saved-view column selection stay inside the offered columns without re-injecting an excluded or omitted title field, per is honoured only for a size on offer, a page past the known total clamps to the last page, the size never exceeds Pagination.MaxListLimit, and Top ignores the URL's sort and page.
     enforced_by:
       - test: framework/entityui.TestTopPreviewsFirstRows
       - test: framework/entityui.TestListFooterRangeAndPerPage
@@ -52,6 +52,7 @@ invariants:
       - test: framework/entityui.TestClampPageKeepsPageWhenCountUnknown
       - test: framework/entityui.TestSweepListPageSizeCappedByMaxListLimit
       - test: framework/entityui.TestSweepListOneSizeOffersNoMenu
+      - test: framework/entityui.TestListSortAndColsStayInShownSet
   - id: links-carry-every-param-they-do-not-own
     rule: A list's sort, page, view, column, chip and clear links keep every request param the list does not own (another keyed list's state), an f_ param counts as the list's own only when it names one of its fields, and the toolbar's GET form carries those params as hidden fields with every repeated value while hiding Reset.
     enforced_by:
@@ -78,7 +79,7 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestRowMenusSameTitleOwnIDs
   - id: trash-writes-are-the-callers-own
-    rule: RestoreHandler and PurgeHandler refuse a cross-site forgeable post, a caller without read, a body over deletedBodyLimit, a plain post with no safe same-origin back path and a row the caller's hooked read does not reach, write under crud.WithReadHooks, and purge never touches a live row (409); the Deleted view draws Restore and Delete permanently only where the update or delete gate allows.
+    rule: The Deleted view, its tab count, RestoreHandler, PurgeHandler and BulkHandler on scope deleted require an authenticated user even on Public entities (401 on anonymous writes); RestoreHandler and PurgeHandler also refuse a cross-site forgeable post, a caller without read, a body over deletedBodyLimit, a plain post with no safe same-origin back path and a row the caller's hooked read does not reach, write under crud.WithReadHooks, and purge never touches a live row (409); the Deleted view draws Restore and Delete permanently only where the update or delete gate allows.
     enforced_by:
       - test: framework/entityui.TestTrashWriteCrossSiteRefused
       - test: framework/entityui.TestSweepListTrashWriteNeedsRead
@@ -89,8 +90,10 @@ invariants:
       - test: framework/entityui.TestPurgeLiveRowAnswers409AndKeepsRow
       - test: framework/entityui.TestRestoreNeedsUpdatePermission
       - test: framework/entityui.TestSweepListPurgeNeedsDeleteToDraw
+      - test: framework/entityui.TestAnonymousCannotReadOrWriteTrash
+      - test: framework/entityui.TestBulkDeletedScopeRequiresSignIn
   - id: saved-views-are-the-callers-and-rechecked
-    rule: SavedViewsHandler refuses a cross-site post, a caller with no user (403) or without read, an oversized body and text Postgres cannot store, and re-checks the filter and columns before storing; opening a view re-checks them every time, and an unknown, foreign or stale view draws the no-longer-applies callout and applies nothing.
+    rule: SavedViewsHandler refuses a cross-site post, a caller with no user (403) or without read, an oversized body and text Postgres cannot store, and re-checks the filter against the caller's queryable fields (excluding refused relations) and columns before storing; opening a view and computing its tab count re-check them every time, and an unknown, foreign or stale view draws the no-longer-applies callout, skips its tab count and applies nothing.
     enforced_by:
       - test: framework/entityui.TestSavedViewsCrossSiteRefused
       - test: framework/entityui.TestSweepListAnonymousSaveRefused
@@ -102,6 +105,7 @@ invariants:
       - test: framework/entityui.TestSavedViewStaleFilterShowsCallout
       - test: framework/entityui.TestSavedViewBadColumnShowsCallout
       - test: framework/entityui.TestSweepListAnonymousGetsNoSaveForm
+      - test: framework/entityui.TestSavedViewsRefuseGatedRelation
   - id: filter-rows-are-bounded-and-quoted
     rule: Submitted filter rows read at most maxFilterRows rows over queryable fields and known operators, quote each value with dsl.Quote, and group the box's text in parentheses beside them.
     enforced_by:

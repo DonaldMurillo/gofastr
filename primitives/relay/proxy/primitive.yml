@@ -6,10 +6,11 @@ docs:
   - framework/docs/content/relay.md
 invariants:
   - id: upstream-fixed-by-the-route
-    rule: The outbound URL's scheme and host come only from the route's upstream; the request supplies at most the validated path tail and the query string.
+    rule: The outbound URL's scheme and host come only from the route's upstream; the request supplies at most the validated path tail and the query string cleaned by ReverseProxy.
     enforced_by:
       - test: battery/relay.TestSubtreeForwardsPathAndQuery
       - test: battery/relay.TestHostileTailsRejectedOrStayOnHost
+      - test: battery/relay.TestSemicolonQuerySanitized
   - id: inbound-credentials-stripped
     rule: Cookie, Authorization, Proxy-Authorization, X-CSRF-Token, X-API-Key and every X-Gofastr- header, the embed grant among them, never reach the upstream.
     enforced_by:
@@ -51,11 +52,12 @@ invariants:
       - test: battery/relay.TestProxyErrorLogsMethodEscaped
       - test: battery/relay.TestDeadlineExceededGives504
   - id: redirects-become-502
-    rule: An upstream 3xx with a Location is replaced by a plain 502 after its body is drained and closed, and a 3xx with no Location passes.
+    rule: An upstream 3xx carrying a non-empty Location in any header line is replaced by a plain 502 after its body is drained and closed, with control and invisible bytes scrubbed from the logged Location, and a 3xx with no Location passes.
     enforced_by:
       - test: battery/relay.TestUpstreamRedirectRefused502
       - test: battery/relay.TestRefusedRedirectClosesUpstreamBody
       - test: battery/relay.TestNotModifiedPassesThrough
+      - test: battery/relay.TestRedirectMultiLocationAndLogScrub
   - id: vendor-identity-and-origin-policy-stripped
     rule: Set-Cookie, the authenticate challenges, Access-Control-*, Refresh, Clear-Site-Data, Service-Worker-Allowed, NEL, Report-To, Reporting-Endpoints, Alt-Svc, Accept-CH, Critical-CH, Strict-Transport-Security and Set-Login from the upstream never reach the client, while a value the host set before the relay ran stays.
     enforced_by:
@@ -69,9 +71,14 @@ invariants:
     enforced_by:
       - test: battery/relay.TestEarlyHintsKeepHostHeaders
   - id: cross-origin-link-dropped
-    rule: A Link value with any target a browser parses as another origin (a scheme, an authority, a backslash or a tab inside one) is dropped whole, and relative targets pass.
+    rule: A Link value with any target a browser parses as another origin (a scheme, an authority, a backslash or a tab inside one), including targets following RFC 8288 quoted-string parameters holding angle brackets, is dropped whole, and relative targets pass.
     enforced_by:
       - test: battery/relay.TestLinkOtherOriginSpellingsStripped
+      - test: battery/relay.TestQuotedLinkCrossOriginStripped
+  - id: trailers-dropped
+    rule: Inbound request trailers and Te headers are dropped before forwarding, and outbound response trailers (announced or unannounced) are cleared so stripped headers never bypass header filtering via trailers.
+    enforced_by:
+      - test: battery/relay.TestTrailersStrippedBothWays
   - id: nosniff-and-no-store
     rule: Every relayed response carries X-Content-Type-Options nosniff and, unless the route sets CacheOK, Cache-Control no-store.
     enforced_by:

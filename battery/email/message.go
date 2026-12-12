@@ -493,6 +493,25 @@ func scrubHeaderValue(s string) string {
 }
 
 func assertNoHeaderInjection(field, value string) error {
+	if err := checkHeaderText(field, value); err != nil {
+		return err
+	}
+	if !strings.Contains(value, "=?") {
+		return nil
+	}
+	var dec mime.WordDecoder
+	decoded, err := dec.DecodeHeader(value)
+	if err != nil {
+		return fmt.Errorf("%w: header %q contains an encoded-word with an unsupported charset: %v",
+			ErrSendFailed, field, err)
+	}
+	if decoded != value {
+		return checkHeaderText(field, decoded)
+	}
+	return nil
+}
+
+func checkHeaderText(field, value string) error {
 	for i := range len(value) {
 		if b := value[i]; b < 0x20 || b == 0x7f {
 			return fmt.Errorf("%w: header %q contains illegal control byte 0x%02X (C0/DEL): refusing to send to prevent SMTP header injection",

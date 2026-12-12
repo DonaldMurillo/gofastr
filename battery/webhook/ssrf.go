@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -14,12 +15,13 @@ import (
 const internalTargetRefusal = "refused: the URL points to a private or internal address"
 
 // transportError is what a delivery stores for a failed request: the
-// fixed refusal for an internal target, the error's own text otherwise.
-func transportError(err error) string {
+// fixed refusal for an internal target, and scrubbed valid UTF-8 with any
+// subscriber credential redacted otherwise.
+func transportError(err error, auth Auth) string {
 	if errors.Is(err, netguard.ErrInternalTarget) {
 		return internalTargetRefusal
 	}
-	return err.Error()
+	return textsafe.ScrubControlBytes(strings.ToValidUTF8(auth.redact(err.Error()), "\uFFFD"))
 }
 
 func validateSubscriberURL(raw string, allowPrivate bool) error {

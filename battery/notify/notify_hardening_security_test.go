@@ -291,3 +291,79 @@ func TestMapTemplaterTrustedHTMLMarker(t *testing.T) {
 		t.Errorf("plain-string markup was not escaped: %q", r2.HTMLBody)
 	}
 }
+
+// TestEmailChannelScreensSubjectAndMeta pins that EmailChannel.Send refuses
+// header injection in Subject and attachment metadata, plus reserved
+// Resent-* and Return-Path overrides, before calling the wrapped sender.
+func TestEmailChannelScreensSubjectAndMeta(t *testing.T) {
+	t.Parallel()
+	t.Run("unsafe_subject", assertUnsafeSubjectRefused)
+	t.Run("unsafe_attachment_meta", assertUnsafeAttachmentMetaRefused)
+	t.Run("reserved_routing_headers", assertReservedRoutingHeadersRefused)
+}
+
+func assertUnsafeSubjectRefused(t *testing.T) {
+	for _, subj := range []string{
+		"Reset\r\nBcc: attacker@evil.com",
+		"Reset\x00evil",
+		"Reset\x1b]0;pwned\x07",
+		"Reset\u202eadmin",
+	} {
+		sender := &captureSender{}
+		ch := notify.NewEmailChannel(sender, "from@example.com")
+		n := notify.New(notify.WithChannel(ch))
+		err := n.Send(context.Background(), notify.Notification{
+			Type: "reset",
+			To:   notify.Recipient{Email: "alice@example.com"},
+			Data: map[string]any{"_rendered": notify.Rendered{Subject: subj, TextBody: "hi"}},
+		})
+		if !errors.Is(err, notify.ErrUnsafeHeader) || sender.called {
+			t.Errorf("subject %q: err=%v called=%v, want ErrUnsafeHeader and no send", subj, err, sender.called)
+		}
+	}
+}
+
+func assertUnsafeAttachmentMetaRefused(t *testing.T) {
+	bad := []email.Attachment{
+		{Filename: "r.pdf\r\nBcc: attacker@evil.com", ContentType: "application/pdf", Content: []byte("1")},
+		{Filename: "r\u202eexe.pdf", ContentType: "application/pdf", Content: []byte("1")},
+		{Filename: "r.csv", ContentType: "text/csv\r\nX-Evil: 1", Content: []byte("1")},
+	}
+	for _, att := range bad {
+		sender := &captureSender{}
+		ch := notify.NewEmailChannel(sender, "from@example.com")
+		err := ch.Send(context.Background(),
+			notify.Notification{To: notify.Recipient{Email: "alice@example.com"}},
+			notify.Rendered{Subject: "hi", Extra: map[string]any{"attachments": []email.Attachment{att}}})
+		if !errors.Is(err, notify.ErrUnsafeHeader) || sender.called {
+			t.Errorf("attachment %+v: err=%v called=%v, want ErrUnsafeHeader and no send", att, err, sender.called)
+		}
+	}
+}
+
+func assertReservedRoutingHeadersRefused(t *testing.T) {
+	for _, hdr := range []map[string]string{
+		{"Resent-From": "ceo@company.example"},
+		{"Resent-Sender": "ceo@company.example"},
+		{"Resent-To": "attacker@evil.com"},
+		{"Resent-Cc": "attacker@evil.com"},
+		{"Return-Path": "bounce@evil.com"},
+	} {
+		assertEmailExtraRejected(t, map[string]any{"headers": hdr})
+	}
+	// Happy path: clean subject, attachment, and custom header succeed.
+	sender := &captureSender{}
+	ch := notify.NewEmailChannel(sender, "from@example.com")
+	err := ch.Send(context.Background(),
+		notify.Notification{To: notify.Recipient{Email: "alice@example.com"}},
+		notify.Rendered{
+			Subject: "Invoice #42",
+			Extra: map[string]any{
+				"headers":     map[string]string{"X-Trace": "ok"},
+				"attachments": []email.Attachment{{Filename: "inv.pdf", ContentType: "application/pdf", Content: []byte("1")}},
+			},
+		})
+	if err != nil || !sender.called {
+		t.Errorf("valid email refused: err=%v called=%v", err, sender.called)
+	}
+}

@@ -2,6 +2,7 @@ package uihost
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -113,5 +114,59 @@ func TestServerActionPolicySeesRouteParams(t *testing.T) {
 	}
 	if ran != 1 {
 		t.Fatalf("handler ran %d times, want 1", ran)
+	}
+}
+
+// The runtime names the page an action runs on in the request body, and the
+// endpoint judged that spelling as written: "/wiki/public/../secret" is
+// dispatched by a browser as /wiki/secret, where the page policy refuses,
+// but the action judged the uncleaned spelling and a prefix policy admitted
+// it. The action is judged on the canonical path.
+func TestActionPageJudgedCanonical(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy func() app.Policy
+	}{{"path", func() app.Policy { return publicOnly(false) }}, {"param", func() app.Policy { return publicOnly(true) }}, {"naive prefix", naivePublicOnly}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, sink := wikiHostWith(t, tc.policy())
+			send := wikiActionSender(t, ds, sink)
+			if code, ran := send("/wiki/public/intro"); code != http.StatusOK || ran != 1 {
+				t.Fatalf("control: action from an allowed page = %d (ran %d), want 200, 1", code, ran)
+			}
+			for _, sh := range uncleanShapes {
+				assertActionRefused(t, send, sh.path, sh.name, "the action is judged on the uncleaned spelling a navigation never reaches the gate with")
+			}
+			// A browser reads "\" as "/" in a URL path, so this names /wiki/secret.
+			assertActionRefused(t, send, `/wiki/public\..\..\secret`, "backslash dot segment", "the backslash spelling of a dot segment is judged uncleaned")
+			// A query or a fragment is no part of the path a page names: the
+			// action is still judged on that path.
+			assertActionRefused(t, send, "/wiki/public/..?x=1", "dot segment before a query", "the page is judged on its path")
+			assertActionRefused(t, send, "/wiki/public/../secret?x=1", "dot segment with a query", "the page is judged on its path")
+			assertActionRefused(t, send, "/wiki/public/../secret#f", "dot segment with a fragment", "the page is judged on its path")
+		})
+	}
+}
+
+// wikiActionSender posts the wiki screen's read action for page and answers
+// the status with the times the handler ran.
+func wikiActionSender(t *testing.T, ds *UIHost, sink *routeSink) func(page string) (code, ran int) {
+	t.Helper()
+	post := actionPoster(t, ds)
+	return func(page string) (int, int) {
+		body, _ := json.Marshal(map[string]any{"action": "read", "params": map[string]string{}, "componentId": "routecanon-wiki", "page": page})
+		code := post(t.Context(), string(body))
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		return code, sink.actions
+	}
+}
+
+// assertActionRefused asserts the action for page answered 403 without
+// running its handler, which the allowed-page control ran once.
+func assertActionRefused(t *testing.T, send func(string) (int, int), page, shape, why string) {
+	t.Helper()
+	code, ran := send(page)
+	if code != http.StatusForbidden || ran != 1 {
+		t.Errorf("SECURITY: [uihost] action with page %s (%s): status %d, handler ran %d times; want 403 and 1 — %s", page, shape, code, ran, why)
 	}
 }

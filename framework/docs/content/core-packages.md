@@ -10,7 +10,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **What:** Typed request handlers (`Handler[I, O]` + `HandlerAdapter`), request binding (`Bind`), strict JSON decoding (`DecodeStrict`, `UnmarshalStrict`, `CheckTopLevelKeys`, `CheckUTF8`), structured `*Error` / `WriteError` with the envelope builders `ErrorBody` and `ErrorStatus`, redirect-target helpers (`IsSafeRelativePath`, `SafeRelativePathOr`, `WithQuery`), and context identity accessors (`SetUser`, `GetUser`, `SetTenant`, `SetRequestID`).
 - **Use:** Direct. Start at `core/handler/handler.go` (`HandlerAdapter`).
 - **Key contracts:**
-  - `Bind` applies `header` → `query` → `path` → JSON body (1 MiB cap; returns `413` over cap), including promoted fields on embedded structs and any `encoding.TextUnmarshaler`. Empty query/header values (`?q=`) are treated as absent unless tagged `,empty` (`query:"q,empty"`).
+  - `Bind` applies `header` → `query` → `path` → JSON body (1 MiB cap; returns `413` over cap), including promoted fields on embedded structs and any `encoding.TextUnmarshaler`. Empty query/header values (`?q=`) are treated as absent unless tagged `,empty` (`query:"q,empty"`). A field that only a `header`, `query` or `path` tag names is never read from the body: a body key spelling its Go name is an unknown key (`400`). Add a `json` tag beside the source tag to let the body replace that field.
   - Strict JSON decoding refuses duplicate keys, case-folded keys (`FoldJSONKey`), unknown struct fields, trailing data, and invalid UTF-8 with `400` and clean JSON-path messages (never leaking Go struct names). Pass `handler.UseNumber()` to preserve integers past 2^53.
   - `WriteError` answers the flat envelope `{"code","error","reason","success":false}`, plus `fields` and `field_reasons` when there are violations. `ErrorBody(code, text, reason)` builds that body (`reason` left out when empty) and `ErrorStatus(code)` sends any code outside 400-599 as 500; the auth battery, the CRUD routes and the admin's ops posts build their errors with the same two functions.
   - `Respond` buffers JSON before writing headers (encoding errors return `500`, never a partial `200`). Returning `nil` or a nil pointer answers `204 No Content`; a nil slice/map answers `200 null`.
@@ -20,7 +20,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ### `core/router`
 - **What:** Method-based HTTP router over Go 1.22's `http.ServeMux` (`METHOD /pattern` with `{id}` captures), route groups (`Group`, `Prefix`, `Root`, `ResourceGroup` / `RouteResource`), middleware chaining (`Use` outside-in, `UseInner` innermost), `ValidatePattern`, and sanitized path params (`Param`, `SanitizePathParam`).
 - **Use:** Direct via `app.Router()`. Start at `core/router/router.go` (`Router`).
-- **Key contracts:** `Param` strips control chars, decoded `/`, and `..` traversal, and panics if the matched pattern declares no wildcard of that name (`handler.Bind` leaves undeclared `path` tags zero so one input struct can serve both `POST /users` and `PUT /users/{id}`). Pre-chain hooks (`SetRouteGate`, `SetServeHook`, `PreRoute`) recover panics themselves since `Recovery` middleware hasn't run yet.
+- **Key contracts:** `Param` strips control chars, backslashes, decoded `/`, and `.` and `..` segments, and panics if the matched pattern declares no wildcard of that name (`handler.Bind` leaves undeclared `path` tags zero so one input struct can serve both `POST /users` and `PUT /users/{id}`). Pre-chain hooks (`SetRouteGate`, `SetServeHook`, `PreRoute`) recover panics themselves since `Recovery` middleware hasn't run yet.
 
 ### `core/middleware`
 - **What:** Standard HTTP middleware primitives (`Pipeline`, `CORSConfig`, `CSRFConfig`, `SecurityHeadersConfig`, `RateLimitConfig`, `IdempotencyConfig`, `Metrics`, `MetricsHandler`, `RouteTimeout`, `GetRequestID`, `SpanFromRequest`).
@@ -43,7 +43,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - Call `SSEWriter.Flush` to send the SSE headers and open the stream before the first event is ready.
 - **Key contracts:**
   - `SSEWriter` defaults `Cache-Control` and `Connection` only when absent. It preserves a valid `text/event-stream` content type, including any parameters, and sets `Content-Type: text/event-stream` otherwise.
-  - `WebSocketConn` validates UTF-8 on both reads (`1007`) and text writes (`Write`/`WriteString` return `stream.ErrInvalidUTF8`; use `WriteBinary` / `Hub.BroadcastBinary` for arbitrary bytes), enforces `ReadLimit` (`1009`) and `MaxControlFramesPerSecond` (`1008`), drains queued writes on `Close`, and supports `CloseWithStatus(code, reason)`. A negative `WSConfig.PongTimeout` disables pong expiry and checks activity every quarter of `ReadIdleTimeout` (10ms floor).
+  - `WebSocketConn` validates UTF-8 on both reads (`1007`) and text writes (`Write`/`WriteString` return `stream.ErrInvalidUTF8`; use `WriteBinary` / `Hub.BroadcastBinary` for arbitrary bytes), enforces `ReadLimit` (`1009`) and `MaxControlFramesPerSecond` (`1008`), drains queued writes on `Close`, and supports `CloseWithStatus(code, reason)`. A negative `WSConfig.PongTimeout` disables pong expiry and checks activity every quarter of `ReadIdleTimeout` (10ms floor). `CheckUpgradeRequest` requires one `Sec-WebSocket-Version: 13` line and one 24-character strict base64 `Sec-WebSocket-Key`, and a reserved opcode, a misordered continuation or a fragment chain past `ReadLimit` is refused on the frame header, before its payload is read.
   - `StateChannel` hydrates reconnecting clients with a role-filtered snapshot (`SnapshotFor` + `FilterEvent`) and strictly monotonic sequences paired with `__gofastr.createSequencedReducer`.
 
 ### `core/fanout`
@@ -57,11 +57,11 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct via `app.MCP` or standalone. See dedicated guide: [mcp.md](mcp.md). Start at `core/mcp/server.go` (`Server`).
 
 ### `core/a2a`
-- **What:** Agent2Agent v1.0 task-exchange JSON-RPC server (named Go skills, SSE streaming, SSRF-guarded push webhooks, owner-scoped memory/SQL stores).
+- **What:** Agent2Agent v1.0 task-exchange JSON-RPC server (named Go skills, SSE streaming that re-checks owner, tenant and scopes on every event, Fetch Metadata and Origin checks, SSRF-guarded push webhooks that drop cookies and hide internal targets, owner-scoped memory/SQL stores).
 - **Use:** Direct (`NewServer`). See [a2a.md](a2a.md). Start at `core/a2a/server.go` (`NewServer`).
 
 ### `core/openapi`
-- **What:** OpenAPI 3.1 builder (`Spec`, `Build`, `SetDescription`, `Nullable`) plus `Handler` (auth-gated, supports per-request `RequestView` filtering), `PublicHandler`, and script-free HTML `DocsHandler` / `DocsHandlerWith`.
+- **What:** OpenAPI 3.1 builder (`Spec`, `Build`, `SetDescription`, `Nullable`) plus `Handler` (auth-gated, per-request `RequestView` filtering that answers an empty document when the view is `nil`), `GatedHandler` (404 with `Cache-Control: no-store` on a refusal), `PublicHandler`, and script-free HTML `DocsHandler` / `DocsHandlerWith`.
 - **Use:** Mostly indirect (generated from entities/routes via `App.OpenAPISpec`). Start at `core/openapi/spec.go` (`Spec`).
 
 ### `core/query`
@@ -99,7 +99,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Bounds validation:** Repeated `min` or `max` rules use the highest minimum and lowest maximum, regardless of tag order. Both endpoints are included. If the highest minimum exceeds the lowest maximum, `Load` reports the field and both bounds before reading any source, even for fields in unset optional nested structs. String bounds count Unicode code points, not bytes.
 
 ### `core/netguard`
-- **What:** Shared SSRF & origin checks: `IsInternal` (loopback, private, link-local, CGNAT, metadata, IPv4-mapped/NAT64/6to4/Teredo), `GuardedTransport` (ignores `HTTP_PROXY`/`HTTPS_PROXY` so dial-time checks aren't bypassed), `GuardPlainTransport`, `GuardRoundTripper`, `CheckOutboundURL`, `OriginAllowed`, `IsLoopbackAuthority`, and for a local-only server `LoopbackGuards` (the Host authorities and Origins of the address it bound) with `HostAllowed` and `IsWildcardHost`. Every refusal of an internal name or address, from `CheckOutboundURL` or a guarded dial, matches `ErrInternalTarget` through `errors.Is`; its message names the address, so show an end user a fixed text instead.
+- **What:** Shared SSRF & origin checks: `IsInternal` (loopback, private, link-local, CGNAT, metadata, IPv4-mapped/NAT64/SIIT/6to4/Teredo), `IsInternalName` (internal names in any spelling, a trailing dot or a Unicode look-alike included), `ParseHostIP` (every IPv4 and IPv6 spelling of a host, zone ids and legacy decimal, octal and hex literals included), `CheckHostLiteral` (refuses internal names, ambiguous leading-zero IPv4 hosts, and internal IP literals before DNS, skipping lookup only for canonical public IP literals), `GuardedTransport` (ignores `HTTP_PROXY`/`HTTPS_PROXY` so dial-time checks aren't bypassed), `GuardPlainTransport`, `GuardRoundTripper`, `CheckOutboundURL`, `OriginAllowed` (absent `Origin`, or one non-empty `Origin` line that is an `http`/`https` origin with no userinfo, path, `?`, or `#`, or an allow-list match), `IsLoopbackAuthority`, and for a local-only server `LoopbackGuards` (the Host authorities and Origins of the address it bound) with `HostAllowed` and `IsWildcardHost`. Every refusal of an internal name or address, from `CheckOutboundURL`, `ResolveGuard` or a guarded dial, matches `ErrInternalTarget` through `errors.Is`; its message names the address, so show an end user a fixed text instead.
 - **Use:** Indirect (used by webhooks, A2A, harness, Web Bot Auth, MCP). Start at `core/netguard/netguard.go` (`IsInternal`).
 
 ### `core/textsafe`

@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
 // TestWellKnownCardVariesOnInputs: the MCP server card at both mounted
@@ -108,5 +111,48 @@ func TestAgentSkillsIndexNoConfigMutation(t *testing.T) {
 	// The stored App configuration must be untouched by serving the requests.
 	if app.agentSkills[0].Type != "" {
 		t.Fatalf("SECURITY: [agent-skills-mutation] GET /.well-known/agent-skills/index.json mutated App-held config in place: WithAgentSkills entry Type %q → %q — per-request defaults were written into the shared slice (handleAgentSkillsIndex), an unsynchronized write to process-global state that concurrent requests turn into a data race on a public unauthenticated route", "", app.agentSkills[0].Type)
+	}
+}
+
+// Property: every well-known discovery endpoint sets X-Content-Type-Options:
+// nosniff directly so custom JSON media types cannot be MIME-sniffed even
+// without DefaultMiddleware.
+func TestWellKnownSetsNoSniff(t *testing.T) {
+	app := NewApp(
+		WithoutDefaultMiddleware(),
+		WithMCP(),
+		WithAgentSkills([]AgentSkillEntry{{Name: "a", URL: "https://ex.test/a.md"}}),
+		WithOAuthAuthorizationServer(OAuthAuthorizationServerConfig{Issuer: "https://auth.example"}),
+		WithOAuthProtectedResource(OAuthProtectedResourceConfig{Resource: "https://ex.test/api"}),
+		WithOpenAIAppsChallenge("tok-123"),
+	)
+	app.Entity("posts", entity.EntityConfig{
+		Table:  "posts",
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+	}.WithTimestamps(false))
+	app, cleanup := startApp(t, app)
+	defer cleanup()
+
+	paths := []string{
+		"/.well-known/api-catalog",
+		"/.well-known/mcp/server-card.json",
+		"/mcp/server-card",
+		"/.well-known/mcp/catalog.json",
+		"/.well-known/mcp.json",
+		"/.well-known/agent-skills/index.json",
+		"/.well-known/oauth-authorization-server",
+		"/.well-known/openai-apps-challenge",
+		"/.well-known/oauth-protected-resource",
+		"/.well-known/oauth-protected-resource/api",
+	}
+	for _, p := range paths {
+		rec := httptest.NewRecorder()
+		app.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", p, rec.Code)
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("SECURITY: [wellknown-nosniff] %s missing X-Content-Type-Options: nosniff (got %q)", p, got)
+		}
 	}
 }

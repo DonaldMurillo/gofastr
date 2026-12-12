@@ -31,14 +31,16 @@ var (
 )
 
 // CheckHostOrigin refuses a Host not in a non-empty hosts and an Origin not in
-// origins (matching ASCII case-insensitively without Unicode homoglyph folding);
-// a request with no Origin passes.
+// origins (matching ASCII case-insensitively without Unicode homoglyph folding),
+// or multiple/empty Origin headers; a request with no Origin passes.
 func CheckHostOrigin(r *http.Request, hosts, origins []string) error {
 	if len(hosts) > 0 && !containsASCIIFold(hosts, r.Host) {
 		return ErrHostRefused
 	}
-	if origin := r.Header.Get("Origin"); origin != "" && !containsASCIIFold(origins, origin) {
-		return ErrOriginRefused
+	if originVals := r.Header.Values("Origin"); len(originVals) > 0 {
+		if len(originVals) > 1 || !containsASCIIFold(origins, originVals[0]) {
+			return ErrOriginRefused
+		}
 	}
 	return nil
 }

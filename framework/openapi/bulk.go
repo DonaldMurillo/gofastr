@@ -4,7 +4,28 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/openapi"
 )
 
-func addBulkPaths(s *openapi.Spec, path, entityName, schemaName, tagName string, gated bool, errorRef map[string]any) {
+func addBulkPaths(s *openapi.Spec, path, entityName, schemaName, tagName string, gated bool, errorRef map[string]any, canBulk, canPick bool) {
+	if canBulk {
+		bulkOp := newBulkOp(entityName, schemaName, tagName, gated, errorRef)
+		s.AddPath("POST", path+"/_bulk", *bulkOp)
+	}
+	exportOp := newExportOp(entityName, schemaName, tagName, gated, errorRef)
+	s.AddPath("GET", path+"/_export.csv", *exportOp)
+	if canPick {
+		pickOp := newPickOp(entityName, schemaName, tagName, gated, errorRef)
+		s.AddPath("POST", path+"/_pick", *pickOp)
+	}
+}
+
+func addBulkSecurity(op *openapi.Operation, gated bool) {
+	if !gated {
+		return
+	}
+	op.AddSecurity("bearerAuth", nil)
+	op.AddSecurity("cookieAuth", nil)
+}
+
+func newBulkOp(entityName, schemaName, tagName string, gated bool, errorRef map[string]any) *openapi.Operation {
 	ids := map[string]any{"oneOf": []any{
 		map[string]any{"type": "string"},
 		map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
@@ -49,6 +70,11 @@ func addBulkPaths(s *openapi.Spec, path, entityName, schemaName, tagName string,
 	bulkOp.AddResponse(415, "A body that is not JSON", errorRef)
 	bulkOp.AddResponse(422, "Nothing selected, a scope or filter the list refuses, a record scope without exactly one readable id, or over a cap", errorRef)
 	bulkOp.AddResponse(500, "A record action that failed", errorRef)
+	addBulkSecurity(bulkOp, gated)
+	return bulkOp
+}
+
+func newExportOp(entityName, schemaName, tagName string, gated bool, errorRef map[string]any) *openapi.Operation {
 	exportOp := openapi.NewOperation()
 	exportOp.Summary = "Export " + entityName + " as CSV"
 	exportOp.Description = "Every row the list's query matches, up to the every-match cap. The list's own query parameters narrow it; _list names the list's key."
@@ -63,6 +89,11 @@ func addBulkPaths(s *openapi.Spec, path, entityName, schemaName, tagName string,
 	exportOp.AddResponse(422, "A list key or filter the list refuses, or more matches than the cap", errorRef)
 	exportOp.AddResponse(403, "Forbidden", errorRef)
 	exportOp.AddResponse(404, entityName+" has no export", errorRef)
+	addBulkSecurity(exportOp, gated)
+	return exportOp
+}
+
+func newPickOp(entityName, schemaName, tagName string, gated bool, errorRef map[string]any) *openapi.Operation {
 	pickOp := openapi.NewOperation()
 	pickOp.Summary = "Search the records a relation field of " + entityName + " can point at"
 	pickOp.Description = "A record form's relation picker posts its search here. The answer is the picker's option rows as HTML: the related records whose search fields (or, with none, whose titles) match q, read under the caller's scope and the related entity's read gate, at most 20, then a note when there are more."
@@ -82,13 +113,6 @@ func addBulkPaths(s *openapi.Spec, path, entityName, schemaName, tagName string,
 	pickOp.AddResponse(404, "Not an editable relation field", errorRef)
 	pickOp.AddResponse(413, "Request body too large", errorRef)
 	pickOp.AddResponse(415, "A body that is not JSON", errorRef)
-	for _, op := range []*openapi.Operation{bulkOp, exportOp, pickOp} {
-		if gated {
-			op.AddSecurity("bearerAuth", nil)
-			op.AddSecurity("cookieAuth", nil)
-		}
-	}
-	s.AddPath("POST", path+"/_bulk", *bulkOp)
-	s.AddPath("GET", path+"/_export.csv", *exportOp)
-	s.AddPath("POST", path+"/_pick", *pickOp)
+	addBulkSecurity(pickOp, gated)
+	return pickOp
 }

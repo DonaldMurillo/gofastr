@@ -24,7 +24,7 @@ err := sender.Send(ctx, email.Email{
 })
 ```
 
-For development (writes to stdout with `token`/`code`/`key`/`secret`/`password` query params and `Bearer` headers redacted via `email.RedactBody`):
+For development (writes to stdout with `email.RedactBody` removing URLs whose query or fragment carries `token`/`code`/`key`/`secret`/`password` and `Bearer` values across `Subject`, bodies, and headers after stripping unsafe codepoints, and withholding sensitive headers):
 
 <!-- gofastr:compile
 stmt: _ = sender
@@ -37,7 +37,7 @@ sender := email.NewLogSender()
 ## Security and SMTP defaults
 
 - **TLS required by default:** `UseTLS: true` uses implicit TLS (port 465); `false` upgrades via `STARTTLS`. `AllowCleartext` defaults to `false`, so sending fails closed rather than transmitting mail in plaintext.
-- **Header-injection & MIME safety:** refuses C0 control bytes (CR, LF, NUL) and DEL in all address, subject, custom header, and attachment metadata fields; rejects reserved header overrides (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Content-Type`, `MIME-Version`) in `Headers`; parses envelope addresses strictly (`email.ValidateAddress`) and uses cryptographically random MIME boundaries.
+- **Header-injection & MIME safety:** refuses C0 control bytes (CR, LF, NUL), DEL, C1 and invisible/bidi codepoints, and invalid UTF-8 (raw or decoded from RFC 2047 encoded words, failing closed on unsupported charsets) in all address, subject, custom header, and attachment metadata fields; rejects reserved header overrides (`From`, `To`, `Cc`, `Bcc`, `Resent-Bcc`, `Subject`, `Content-Type`, `Content-Transfer-Encoding`, `MIME-Version`) in `Headers`; `email.ValidateAddress` and `SMTPSender`'s `From` accept one RFC 5322 mailbox only (refusing group syntax and comma forms); and multipart containers use cryptographically random MIME boundaries.
 - **Encoding & context:** automatically handles RFC 2047 non-ASCII subjects/display names, RFC 2231 attachment filenames, quoted-printable bodies, `Date`/`Message-ID` headers, `DialTimeout` (default 10s), and context cancellation (closing the connection before `DATA` acceptance; ignoring post-`250` `QUIT` failures so retries don't double-send).
 - **Multipart & attachments:** setting both `TextBody` and `HTMLBody` sends `multipart/alternative`; adding `Attachments` wraps the message in `multipart/mixed`.
 

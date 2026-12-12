@@ -267,7 +267,23 @@ func (u *UI) LastUpdated(ctx context.Context, entityName string) (time.Time, boo
 	return parseTime(m.rowValue(rows[0], "updated_at"))
 }
 
+func (u *UI) statFieldQueryable(ctx context.Context, m *meta, field string) (schema.Field, bool) {
+	f, ok := m.field(field)
+	if !ok || f.NoQuery {
+		return schema.Field{}, false
+	}
+	if f.Type == schema.Relation && f.To != "" {
+		if _, _, reachable := u.relationTarget(ctx, m, f.Name); !reachable {
+			return schema.Field{}, false
+		}
+	}
+	return f, true
+}
+
 func (u *UI) statSum(ctx context.Context, m *meta, field string, opts crud.ListOptions) (*big.Rat, bool) {
+	if _, ok := u.statFieldQueryable(ctx, m, field); !ok {
+		return nil, false
+	}
 	text, err := m.sumRows(ctx, field, opts)
 	if err == nil {
 		total, ok := new(big.Rat).SetString(text)
@@ -318,7 +334,7 @@ func (u *UI) statRead(ctx context.Context, entityName, where string) (*meta, cru
 	if !canRead(ctx, m.ch) {
 		return nil, crud.ListOptions{}, false
 	}
-	p, err := dsl.ParsePredicate(where, m.e.GetFields())
+	p, err := dsl.ParsePredicate(where, u.queryableFields(ctx, m, nil))
 	if err != nil {
 		slog.WarnContext(ctx, "entityui: stat filter", "entity", entityName, "error", err)
 		return nil, crud.ListOptions{}, false
@@ -336,41 +352,58 @@ func (u *UI) groupCounts(ctx context.Context, entityName, groupBy string) (*meta
 	if !ok {
 		return nil, nil
 	}
-	var out []groupCount
-	groups, err := m.groupRows(ctx, groupBy, opts, statGroupCap+1)
-	switch {
-	case err == nil:
-		for _, g := range groups {
-			out = append(out, groupCount{key: fieldtext.Cell(g.Value), n: g.Count})
-		}
-	case errors.Is(err, crud.ErrAggregateMasked):
-		rows, ok := u.statRows(ctx, m, groupBy, opts)
-		if !ok {
-			return m, nil
-		}
-		idx := map[string]int{}
-		for _, r := range rows {
-			k := fieldtext.Cell(m.rowValue(r, groupBy))
-			if i, seen := idx[k]; seen {
-				out[i].n++
-				continue
-			}
-			idx[k] = len(out)
-			out = append(out, groupCount{key: k, n: 1})
-		}
-		slices.SortStableFunc(out, func(a, b groupCount) int { return strings.Compare(a.key, b.key) })
-	default:
-		slog.WarnContext(ctx, "entityui: group", "entity", entityName, "error", err)
+	f, ok := u.statFieldQueryable(ctx, m, groupBy)
+	if !ok {
 		return m, nil
 	}
-	if len(out) > statGroupCap {
-		slog.WarnContext(ctx, "entityui: group has more values than a chart draws", "entity", entityName, "field", groupBy, "cap", statGroupCap)
+	out, ok := u.readGroupCounts(ctx, m, entityName, groupBy, opts)
+	if !ok || len(out) > statGroupCap {
+		if ok {
+			slog.WarnContext(ctx, "entityui: group has more values than a chart draws", "entity", entityName, "field", groupBy, "cap", statGroupCap)
+		}
 		return m, nil
 	}
-	if f, ok := m.field(groupBy); ok && f.Type == schema.Enum {
+	if f.Type == schema.Enum {
 		slices.SortStableFunc(out, func(a, b groupCount) int { return enumRank(f, a.key) - enumRank(f, b.key) })
 	}
 	return m, out
+}
+
+func (u *UI) readGroupCounts(ctx context.Context, m *meta, entityName, groupBy string, opts crud.ListOptions) ([]groupCount, bool) {
+	groups, err := m.groupRows(ctx, groupBy, opts, statGroupCap+1)
+	switch {
+	case err == nil:
+		out := make([]groupCount, 0, len(groups))
+		for _, g := range groups {
+			out = append(out, groupCount{key: fieldtext.Cell(g.Value), n: g.Count})
+		}
+		return out, true
+	case errors.Is(err, crud.ErrAggregateMasked):
+		rows, ok := u.statRows(ctx, m, groupBy, opts)
+		if !ok {
+			return nil, false
+		}
+		return tallyGroupRows(m, groupBy, rows), true
+	default:
+		slog.WarnContext(ctx, "entityui: group", "entity", entityName, "error", err)
+		return nil, false
+	}
+}
+
+func tallyGroupRows(m *meta, groupBy string, rows []map[string]any) []groupCount {
+	var out []groupCount
+	idx := map[string]int{}
+	for _, r := range rows {
+		k := fieldtext.Cell(m.rowValue(r, groupBy))
+		if i, seen := idx[k]; seen {
+			out[i].n++
+			continue
+		}
+		idx[k] = len(out)
+		out = append(out, groupCount{key: k, n: 1})
+	}
+	slices.SortStableFunc(out, func(a, b groupCount) int { return strings.Compare(a.key, b.key) })
+	return out
 }
 
 func enumRank(f schema.Field, v string) int {

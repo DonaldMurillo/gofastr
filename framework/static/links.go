@@ -86,7 +86,7 @@ func pageSet(paths []string) map[string]bool {
 	return pages
 }
 
-func (b *Builder) slashLinks(res Result) error {
+func (b *Builder) slashLinks(res Result, exportedRoutes map[string]bool) error {
 	pages := pageSet(res.Pages)
 	files := make([]string, 0, len(res.Pages)+1)
 	for _, p := range res.Pages {
@@ -100,13 +100,65 @@ func (b *Builder) slashLinks(res Result) error {
 		if err != nil {
 			return fmt.Errorf("static: slash page links: %w", err)
 		}
-		if out := b.slashPageLinks(string(page), pages); out != string(page) {
+		out := b.filterRouteGraph(b.slashPageLinks(string(page), pages), exportedRoutes)
+		if out != string(page) {
 			if err := b.writeGenerated(f, []byte(out)); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func (b *Builder) filterRouteGraph(page string, exportedRoutes map[string]bool) string {
+	if exportedRoutes == nil {
+		return page
+	}
+	return baseRouteGraph.ReplaceAllStringFunc(page, func(block string) string {
+		m := baseRouteGraph.FindStringSubmatch(block)
+		var entries []json.RawMessage
+		if err := json.Unmarshal([]byte(m[2]), &entries); err != nil {
+			return block
+		}
+		kept := make([]json.RawMessage, 0, len(entries))
+		for _, raw := range entries {
+			if b.routeEntryExported(raw, exportedRoutes) {
+				kept = append(kept, raw)
+			}
+		}
+		body, err := marshalScriptJSON(kept)
+		if err != nil {
+			return block
+		}
+		return m[1] + body + m[3]
+	})
+}
+
+func (b *Builder) routeEntryExported(raw json.RawMessage, exportedRoutes map[string]bool) bool {
+	var item struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return false
+	}
+	p := item.Path
+	if b.BasePath != "" {
+		var ok bool
+		p, ok = strings.CutPrefix(p, b.BasePath)
+		if !ok {
+			return false
+		}
+	}
+	return exportedRoutes[p]
+}
+
+func marshalScriptJSON(v any) (string, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	s := strings.ReplaceAll(string(data), "\u2028", `\u2028`)
+	return strings.ReplaceAll(s, "\u2029", `\u2029`), nil
 }
 
 func (b *Builder) rewriteBaseURLs(page string) string {

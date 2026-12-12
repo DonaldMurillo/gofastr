@@ -25,9 +25,10 @@ invariants:
       - test: battery/auth.TestEraseReachesTaggedTokens
       - test: battery/auth.TestEraseReachesEmailKeyedTokensFromLegacyRow
   - id: login-limit-rows-erased
-    rule: Erasure deletes the per-account login limiter rows keyed on the erased address in a shared SQL store.
+    rule: Erasure deletes the per-account login limiter rows keyed on the erased address in a shared SQL store, a key the limiter folds under its sha256 included, since each eraser's Spell names the key the limiter stores.
     enforced_by:
       - test: battery/auth.TestEraseRemovesLoginLimitRows
+      - test: battery/auth.TestEraseRemovesFoldedLoginLimit
   - id: host-resolver-kept
     rule: Init keeps a host's email resolver and its canonicalizer, adding the manager's canonicalizer only to the battery default or a resolver with none.
     enforced_by:

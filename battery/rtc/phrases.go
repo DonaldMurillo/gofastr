@@ -8,4 +8,5 @@ var (
 	reasonSignalerClosed = i18n.Define("rtc.signaler_closed", "signaler closed")
 	reasonRoomFull       = i18n.Define("rtc.room_full", "room full")
 	reasonUserRequired   = i18n.Define("rtc.user_required", "sign-in required")
+	reasonPeerIDInUse    = i18n.Define("rtc.peer_id_in_use", "peer id in use")
 )

@@ -32,18 +32,21 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/tool/permission.TestStrictModeIgnoresQuietPreset
   - id: quiet-bash-single-read-command
-    rule: Quiet mode allows a Bash command only when it holds none of ; & | backtick $ < > ( ) CR LF, starts with an allow-listed prefix ending at a word boundary, has no exec or write flag (find -exec, -ok, -delete, -fprint*, -fls; rg --pre, --hostname-bin; git --output; -o) in any quoted spelling, and runs git branch only to list.
+    rule: Quiet mode allows a Bash command only when it holds none of ; & | backtick $ < > ( ) CR LF or unquoted { }, starts with an allow-listed prefix ending at a word boundary, has no exec or write flag (find -exec, -ok, -delete, -fprint*, -fls; rg --pre, --hostname-bin; git --output; -o) in any quoted spelling, and runs git branch only to list with every flag checked after stripping shell quoting.
     enforced_by:
       - test: framework/experimental/harness/tool/permission.TestQuietModeRejectsChaining
       - test: framework/experimental/harness/tool/permission.TestQuietAllowRequiresWordBoundary
       - test: framework/experimental/harness/tool/permission.TestQuietAllowRejectsExecFlags
       - test: framework/experimental/harness/tool/permission.TestQuietGitBranchListsOnly
+      - test: framework/experimental/harness/tool/permission.TestQuietBashBlocksFlagsAndBraces
   - id: quiet-paths-under-working-dir
-    rule: Quiet mode allows a Read, Ls, Glob, Grep or path-reading Bash call only when every path, flag value, glob match and fixed glob prefix it reads resolves, symlinks followed, under the working directory, and asks for a leading ~, any .. segment, a $ or a path it cannot place.
+    rule: Quiet mode allows a Read, Ls, Glob, Grep or path-reading Bash call only when every path, flag value (single-dash =value, short flags holding slash/backslash/~ and attached -f/-g values on grep/rg/git included), glob match and fixed glob prefix it reads resolves, symlinks followed, under the working directory, and asks for a leading ~, any .. segment, a $, an unplaced root-relative or drive-letter/volume-relative path (checked across OSes, not only via filepath.VolumeName), or a path it cannot place.
     enforced_by:
       - test: framework/experimental/harness/tool/permission.TestQuietModeAsksForReadsOutsideTheWorkingDir
       - test: framework/experimental/harness/tool/permission.TestQuietModeAsksForDotDotThroughASymlink
       - test: framework/experimental/harness/tool/permission.TestQuietModeAllowsReadsInsideTheWorkingDir
+      - test: framework/experimental/harness/tool/permission.TestQuietModeBlocksSearchQuoteAndPaths
+      - test: framework/experimental/harness/tool/permission.TestQuietBashBlocksFlagsAndBraces
   - id: rule-files-owner-only
     rule: SavePreset and the persistent-rule save write files with no group or other permission bits, in directories created 0700.
     enforced_by:
@@ -53,11 +56,12 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/tool/permission.TestArgvSummaryRoundTripsThroughQuietMode
   - id: one-summary-quote
-    rule: Every quoted word of an argv summary goes through quoteWord, which single-quotes it with each ' spelled as '\''; a Bash cwd or env word is quoted unless it is all shell-safe characters, a search word only when it holds whitespace or a quote.
+    rule: Every quoted word of an argv summary goes through quoteWord, which single-quotes it with each ' spelled as '\''; a Bash cwd or env word is quoted unless it is all shell-safe characters, a search word when it holds whitespace, a single or double quote, or a backslash.
     enforced_by:
       - test: framework/experimental/harness/engine.TestBashSummaryShowsEnvAndCwd
       - test: framework/experimental/harness/engine.TestArgvSummaryKeepsPlainSearchSpelling
       - test: framework/experimental/harness/tool/permission.TestArgvSummaryRoundTripsThroughQuietMode
+      - test: framework/experimental/harness/tool/permission.TestQuietModeBlocksSearchQuoteAndPaths
   - id: bash-summary-carries-env-and-cwd
     rule: The argv summary of a Bash call is the command behind its cwd and env, spelled and quoted the way a shell would run them, so a rule for the bare command never matches a call with env or cwd.
     enforced_by:
@@ -85,6 +89,10 @@ invariants:
     rule: Promote returns ErrPromotionShadowed and leaves the session rule, the preset file and the profile untouched when a persistent rule for WorkingDir, or a profile or saved-preset rule ahead of the promoted one, overlaps it with another action.
     enforced_by:
       - test: framework/experimental/harness/tool/permission.TestPromoteRefusesShadowedRule
+  - id: deny-rules-match-path-aliases
+    rule: Evaluate matches a literal DecisionDeny rule on Read, Write, Edit or Ls against any path spelling (./, sub/.., absolute or symlink) that resolves to the same canonical target, without widening DecisionAllow rules.
+    enforced_by:
+      - test: framework/experimental/harness/tool/permission.TestDenyRuleBlocksPathAliasesAndSymlink
 decisions:
   - id: literal-by-default
     date: 2026-11-18

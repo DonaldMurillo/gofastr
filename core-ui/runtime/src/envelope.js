@@ -708,6 +708,7 @@
     return nav(path, o);
   };
   const nav = async (path, o) => {
+    if (!NS._originOK(path)) return;
     const { bypassCache = false, forceFull = false, from, restore, ring } = o || {};
     // Core's modality record for THIS navigation, bound at entry
     // before the first await: the swap tail focuses with it.

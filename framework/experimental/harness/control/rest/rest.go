@@ -43,27 +43,32 @@ type Server struct {
 	recheck time.Duration
 }
 
-// Handler returns the routes, built on first call.
+// Handler returns the routes behind the control gate, built on first call.
 func (s *Server) Handler() http.Handler {
 	if s.handler != nil {
 		return s.handler
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/handshake", s.handle(s.handleHandshake, false))
-	mux.HandleFunc("/v1/health", s.handle(s.handleHealth, false))
-	mux.HandleFunc("/v1/sessions", s.handle(s.handleSessions, true))
-	mux.HandleFunc("/v1/sessions/", s.handle(s.handleSessionItem, true))
-	mux.HandleFunc("/v1/profiles", s.handle(s.handleProfiles, true))
-	mux.HandleFunc("/v1/providers", s.handle(s.handleProviders, true))
-	mux.HandleFunc("/v1/tools", s.handle(s.handleTools, true))
-	mux.HandleFunc("/v1/skills", s.handle(s.handleSkills, true))
-	mux.HandleFunc("/v1/slash-commands", s.handle(s.handleSlashCommands, true))
-	s.handler = mux
-	return mux
+	mux.HandleFunc("/v1/handshake", s.handleHandshake)
+	mux.HandleFunc("/v1/health", s.handleHealth)
+	mux.HandleFunc("/v1/sessions", s.handleSessions)
+	mux.HandleFunc("/v1/sessions/", s.handleSessionItem)
+	mux.HandleFunc("/v1/profiles", s.handleProfiles)
+	mux.HandleFunc("/v1/providers", s.handleProviders)
+	mux.HandleFunc("/v1/tools", s.handleTools)
+	mux.HandleFunc("/v1/skills", s.handleSkills)
+	mux.HandleFunc("/v1/slash-commands", s.handleSlashCommands)
+	s.handler = s.gateMiddleware(mux)
+	return s.handler
 }
 
-func (s *Server) handle(inner http.HandlerFunc, requireToken bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func isPublicRoute(path string) bool {
+	return path == "/v1/handshake" || path == "/v1/health"
+}
+
+func (s *Server) gateMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", gate.NoStore)
 		switch err := gate.CheckHostOrigin(r, s.AllowedHosts, s.AllowedOrigins); {
 		case errors.Is(err, gate.ErrHostRefused):
 			writeError(w, http.StatusForbidden, "InvalidHost", "Host header not in allowlist")
@@ -72,7 +77,7 @@ func (s *Server) handle(inner http.HandlerFunc, requireToken bool) http.HandlerF
 			writeError(w, http.StatusForbidden, "InvalidOrigin", "Origin header not in allowlist")
 			return
 		}
-		if requireToken {
+		if !isPublicRoute(r.URL.Path) {
 			claims, err := gate.Verify(r, s.Encoder, s.Revocations)
 			if err != nil {
 				writeError(w, http.StatusUnauthorized, control.ReasonTokenExpired, err.Error())
@@ -80,8 +85,8 @@ func (s *Server) handle(inner http.HandlerFunc, requireToken bool) http.HandlerF
 			}
 			r = r.WithContext(context.WithValue(r.Context(), claimsKey{}, claims))
 		}
-		inner(w, r)
-	}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type claimsKey struct{}

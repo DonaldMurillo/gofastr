@@ -8,11 +8,12 @@ docs:
   - framework/docs/content/auth.md
 invariants:
   - id: routes-need-the-principals-full-session
-    rule: The account routes act on the context principal's session only, refuse a pending one, and refuse a provider name that is not storable text.
+    rule: The account routes act on the context principal's session only, refuse API tokens, embed grants, pending sessions, missing users and unverified sessions on 2FA-enabled accounts (failing closed on 2FA or user lookup errors), send no-store on 2xx responses, and refuse a provider name that is not storable text.
     enforced_by:
       - test: battery/auth.TestAccountsBoundToPrincipal
       - test: battery/auth.TestAccountsRefusePendingSession
       - test: battery/auth.TestUnlinkRefusesUnstorableProvider
+      - test: battery/auth.TestAccountsRequireTwoFAAndSession
   - id: unlink-keeps-a-way-in
     rule: Unlink decides and deletes in one store operation through AtomicUnlinker when the store has it, and drops the provider's stored tokens on success.
     enforced_by:

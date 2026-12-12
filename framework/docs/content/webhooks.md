@@ -246,8 +246,10 @@ last error, so the deliveries list never shows the address either.
 
 Every answer is `Cache-Control: no-store`. The routes read only a JSON
 body of at most 64 KiB (`415` for any other content type, `413` past the
-limit), and a cross-site form post is refused (`403`) before any route
-runs, the bodyless `test` and `replay` posts included.
+limit), and a forgeable cross-site write — including a sandboxed-iframe
+`Origin: null` post with no `Sec-Fetch-Site` header — is refused (`403`)
+before `Config.Middleware` (rate limiters) or any route runs, the
+bodyless `test`, `replay` and `rotate-secret` posts included.
 
 A replay re-queues one dead delivery for a fresh run of the retry
 schedule, so each replay costs at most `MaxAttempts` sends; only a dead
@@ -341,7 +343,7 @@ Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<u
 <timestamp>\n<event>\n<delivery_id>\n<raw_body>
 ```
 
-- Receivers verify the signature in constant time (or with `webhook.VerifyTimestamped`) using the event name and delivery ID headers, rejecting timestamps outside their tolerance window (`webhook.DefaultTimestampTolerance`, 5 minutes) and deduplicating by delivery ID.
+- Receivers verify the signature in constant time (or with `webhook.VerifyTimestamped`) using the event name and delivery ID headers, rejecting timestamps outside their tolerance window (`webhook.DefaultTimestampTolerance`, 5 minutes) and deduplicating by delivery ID. All built-in verifiers (`VerifyRequest`, `TimestampedVerifier`, `SignatureFormat.Verify`, `HMACSHA256Verifier`) also reject repeated HTTP header lines for any header they inspect, and `VerifyRequest` / `TimestampedVerifier` reject a present `X-GoFastr-Timestamp` header that disagrees with `t=`.
 - Rotate a secret with `mgr.RotateSecret(ctx, id, newSecret, overlap)` (or `RotateSecretIn` with the caller's scope). For `overlap`, up to `webhook.MaxRotationOverlap` (30 days), deliveries keep signing `X-GoFastr-Signature` with the **old** secret, so a receiver that has not switched keeps working, and add `X-GoFastr-Signature-Next` signed with the new one. A receiver that already holds the new secret verifies with `webhook.VerifyRequest(secret, r.Header, event, deliveryID, body, tolerance)`, which accepts either header (as do `TimestampedVerifier` and `SignatureFormat.Verify`). When the overlap ends only the new secret signs. A zero overlap switches at once. A custom `SignatureFormat` gets the overlap only if it sets `NextHeader`; otherwise rotation switches at once. A credential (`Subscriber.Auth`) may not use the `NextHeader` name. An expired previous secret is dropped when the subscriber is read, by either store and by the Manager's clock (the one signing uses), and the SQL store drops it without decoding it, so a codec key retired after the overlap does not break lookups; `Subscribe` refuses a `PreviousSecretUntil` further off than `MaxRotationOverlap`. The data export carries the previous secret sealed, like the current one.
 - Concurrent changes: every store write bumps `Subscriber.Revision`. `Subscribe` of a subscriber you read from the store writes only while the stored record is still at that revision, and answers `webhook.ErrConflict` otherwise, so a stale read-modify-write cannot revert a rotation; read it again and reapply, or wrap the read-modify-write in `webhook.RetryOnConflict`. `RotateSecret`, `RotateSecretIn` and the webhookapi `PATCH` and `rotate-secret` routes retry on their own (`409` if they keep losing). A subscriber you build yourself (`Revision` zero) is written unconditionally, as before. `Subscribe` answers the subscriber with the `Revision` the store now holds, so you can write the answer again without reading it back.
 
@@ -349,8 +351,8 @@ Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<u
 
 Because customers supply webhook destination URLs, outbound delivery enforces strict network guards (`core/netguard`):
 - **HTTPS required** in production (loopback `http://` only when explicitly enabled for local tests).
-- **Private/internal IPs blocked:** RFC 1918, loopback, link-local (including cloud metadata `169.254.169.254`), and IPv6 ULA addresses are rejected at registration **and** in the dial hook after DNS resolution (closing DNS-rebinding TOCTOU). A delivery refused in the dial hook stores the last error "refused: the URL points to a private or internal address", without the address.
-- **Redirects refused:** `3xx` responses are not followed, preventing redirect-to-localhost bypasses and secret leakage.
+- **Private/internal IPs blocked:** RFC 1918, loopback, link-local (including cloud metadata `169.254.169.254`), IPv6 ULA, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/96`, and `64:ff9b:1::/48`), SIIT (`::ffff:0:0:0/96`), 6to4, and Teredo addresses are rejected at registration **and** in the dial hook after DNS resolution (closing DNS-rebinding TOCTOU). Registration and `ResolveGuard` run `netguard.CheckHostLiteral` before DNS (refusing trailing-dot and Unicode IDNA internal names, ambiguous leading-zero IPv4 hosts, IPv6 zone IDs, and legacy internal IPv4 spellings, while skipping DNS only for canonical public IP literals so non-canonical public spellings still resolve through the guarded lookup). A delivery refused in the dial hook stores the last error "refused: the URL points to a private or internal address", without the address; any other transport error stored in `LastError` has subscriber credentials redacted and control/NUL bytes scrubbed.
+- **Redirects refused:** `3xx` responses are not followed on the default client, on a caller-supplied `Options.HTTPClient` whose `CheckRedirect` is `nil`, on deliveries carrying `Subscriber.Auth`, or on any owner/tenant subscriber (even if the global client sets a custom `CheckRedirect`), preventing redirect-to-localhost bypasses and secret or signed-payload leakage.
 - **Timeouts & response caps:** short per-attempt timeouts and small response body caps prevent slowloris or memory-exhaustion attacks from hostile receivers.
 
 ## Retries, backoff, and circuit breaking

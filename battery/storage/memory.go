@@ -40,8 +40,8 @@ func (ms *MemoryStorage) Save(ctx context.Context, key string, r io.Reader) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if key == "" {
-		return fmt.Errorf("%w: empty key", upload.ErrInvalidKey)
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
+		return err
 	}
 
 	data, err := io.ReadAll(io.LimitReader(r, maxMemoryFileSize+1))
@@ -71,6 +71,9 @@ func (ms *MemoryStorage) Delete(ctx context.Context, key string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
+		return err
+	}
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 
@@ -82,6 +85,9 @@ func (ms *MemoryStorage) Delete(ctx context.Context, key string) error {
 // Get returns a ReadCloser for the file identified by key.
 func (ms *MemoryStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
 		return nil, err
 	}
 	ms.mu.RLock()
@@ -98,6 +104,9 @@ func (ms *MemoryStorage) Get(ctx context.Context, key string) (io.ReadCloser, er
 // GetRange implements [upload.RangeGetter].
 func (ms *MemoryStorage) GetRange(ctx context.Context, key string) (io.ReadSeekCloser, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
 		return nil, err
 	}
 	ms.mu.RLock()
@@ -118,6 +127,9 @@ func (nopSeekCloser) Close() error { return nil }
 // Exists reports whether a file exists for the given key.
 func (ms *MemoryStorage) Exists(ctx context.Context, key string) (bool, error) {
 	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
 		return false, err
 	}
 	ms.mu.RLock()

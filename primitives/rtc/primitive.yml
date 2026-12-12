@@ -12,6 +12,10 @@ invariants:
       - test: battery/rtc.TestMountPanicsWithoutAuthorize
       - test: battery/rtc.TestServeHTTPPanicsWithoutAuthorize
       - test: battery/rtc.TestInitRefusesNilAuthorize
+  - id: origin-checked-before-authorize
+    rule: A request whose Origin header is disallowed by WSConfig.CheckOrigin (or, when nil, by netguard.OriginAllowed) or carries multiple Origin header lines is refused with 403 before Config.Authorize or room admission runs.
+    enforced_by:
+      - test: battery/rtc.TestCrossOriginRefusedBeforeAuth
   - id: signal-cap-fits-the-read-limit
     rule: New panics when MaxSignalBytes plus the envelope does not fit the socket read limit, and on a negative cap.
     enforced_by:
@@ -43,6 +47,11 @@ invariants:
       - test: battery/rtc.TestLateJoinMirrorDoesNotKickTheMovedPeer
       - test: battery/rtc.TestJoinMirrorPublishedLateIsStillStale
     judge: Does this change decide whether a remote join displaces a local socket from the message's publish time At instead of the seat's Order?
+  - id: join-order-is-monotonic
+    rule: A join stamps its seat Order from a process-monotonic counter and lifts it above every seat Order the same PeerID already has in the merged roster, so a rejoin displaces the old seat on every replica whatever the clocks say, and the mirror comparison above still drops a join that is no newer.
+    enforced_by:
+      - test: battery/rtc.TestRemoteDisplacementBeatsAheadClock
+      - test: battery/rtc.TestRemoteDisplacementSweepsRoom
   - id: held-test-lane-keeps-publish-order
     rule: The tests' heldFanout delivers a released lane in publish order, queueing arrivals during the drain behind the held messages, as the bus delivers one subscriber's messages.
     enforced_by:

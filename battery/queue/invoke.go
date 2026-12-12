@@ -45,3 +45,10 @@ func invokeRecovering(ctx context.Context, log *slog.Logger, h Handler, job Job)
 	}()
 	return h(ctx, job)
 }
+
+func scrubErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	return textsafe.ScrubControlBytes(err.Error())
+}

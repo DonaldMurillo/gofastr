@@ -2,7 +2,11 @@ package upload
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -246,6 +250,96 @@ func TestSanitize_BoundsInputBeforeWork(t *testing.T) {
 	}
 	if !utf8.ValidString(bounded) {
 		t.Errorf("boundFilenameInput truncated to invalid UTF-8")
+	}
+}
+
+// Property: overlong client filenames (> SanitizeFilenameInputBound) must
+// preserve the validated extension and never promote an interior dangerous
+// extension to the stored key's final extension.
+func TestOverlongNameKeepsValidatedExt(t *testing.T) {
+	t.Parallel()
+
+	pad := strings.Repeat("a", SanitizeFilenameInputBound-4)
+	cases := []struct {
+		name     string
+		filename string
+		wantExt  string
+	}{
+		{"happy short", "photo.png", ".png"},
+		{"overlong php before png", pad + ".php.png", ".png"},
+		{"overlong svg before png", pad + ".svg.png", ".png"},
+		{"overlong html before png", strings.Repeat("a", SanitizeFilenameInputBound-5) + ".html.png", ".png"},
+		{"overlong dir prefix", strings.Repeat("d/", SanitizeFilenameInputBound/2) + "photo.png", ".png"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertValidatedExtPreserved(t, tc.filename, tc.wantExt)
+		})
+	}
+}
+
+func assertValidatedExtPreserved(t *testing.T, filename, wantExt string) {
+	t.Helper()
+	if err := ValidateExt(filename, []string{"png"}); err != nil {
+		t.Fatalf("ValidateExt(%d-byte name) rejected valid .png: %v", len(filename), err)
+	}
+	if got := filepath.Ext(SanitizeFilename(filename)); got != wantExt {
+		t.Errorf("SanitizeFilename flipped validated ext to %q, want %q", got, wantExt)
+	}
+	if got := filepath.Ext(UniqueFilename(filename)); got != wantExt {
+		t.Errorf("UniqueFilename flipped validated ext to %q, want %q", got, wantExt)
+	}
+
+	png := "\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 32)
+	h := Handler(Config{AllowedExts: []string{"png"}, Storage: &recordingStorage{}})
+	body, ct := newMultipartBody(t, filename, png)
+	req := httptest.NewRequest(http.MethodPost, "/upload", body)
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Handler status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var meta Metadata
+	if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
+		t.Fatalf("decode metadata: %v", err)
+	}
+	if got := filepath.Ext(meta.Key); got != wantExt {
+		t.Errorf("Handler stored key with ext %q, want %q (key=%q)", got, wantExt, meta.Key)
+	}
+}
+
+// Property: SanitizeFilename never emits ".." (including at the 255-byte
+// truncation boundary) and never emits a leading-dot hidden filename
+// (including when leading whitespace precedes the dot).
+func TestSanitizeNoTraversalOrHiddenDot(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{"happy", "photo.png"},
+		{"dot at 255-byte cut", strings.Repeat("a", MaxFilenameBytes-5) + ".x.y.png"},
+		{"leading space before dot", " .htaccess"},
+		{"ideographic space before dot", "\u3000.env"},
+		{"dir then space before dot", "sub/  .hidden.png"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SanitizeFilename(tc.input)
+			if strings.Contains(got, "..") {
+				t.Errorf("SanitizeFilename(%q) synthesized traversal \"..\": %q", tc.input, got)
+			}
+			if strings.HasPrefix(got, ".") {
+				t.Errorf("SanitizeFilename(%q) produced hidden dotfile: %q", tc.input, got)
+			}
+			if len(got) > MaxFilenameBytes {
+				t.Errorf("SanitizeFilename(%q) length %d exceeds %d", tc.input, len(got), MaxFilenameBytes)
+			}
+		})
 	}
 }
 

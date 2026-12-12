@@ -21,15 +21,17 @@ var sensitiveHeaderNames = map[string]struct{}{
 	"proxy-authorization": {},
 }
 
-var urlWithSecretPattern = regexp.MustCompile(`(?i)[^\s"'<>]*(?:[?&]|&amp;|&#0*38;|&#x0*26;)[\w.-]*(?:token|code|key|secret|password)[\w.-]*=[^\s"'<>]*`)
+var urlWithSecretPattern = regexp.MustCompile(`(?i)[^\s"'<>]*(?:[?&#]|&amp;|&#0*38;|&#x0*26;)[\w.-]*(?:token|code|key|secret|password)[\w.-]*=[^\s"'<>]*`)
 
 var bearerPattern = regexp.MustCompile(`(?i)Bearer\s+\S+`)
 
 // RedactBody scrubs anything resembling a live credential out of a
-// rendered body before it is written to a development log: URLs whose
-// query carries a token / code / key / secret / password parameter, and
-// any Bearer token substring.
+// rendered body before it is written to a development log: it strips
+// unsafe codepoints (keeping newline and tab) before removing URLs whose
+// query or fragment carries a token / code / key / secret / password
+// parameter and any Bearer token substring.
 func RedactBody(s string) string {
+	s = logText(s)
 	s = urlWithSecretPattern.ReplaceAllString(s, "[REDACTED-URL]")
 	s = bearerPattern.ReplaceAllString(s, "Bearer [REDACTED]")
 	return s
@@ -73,22 +75,22 @@ func (l *LogSender) Send(_ context.Context, email Email) error {
 	if len(email.CC) > 0 {
 		sb.WriteString(fmt.Sprintf("CC:      %s\n", scrubHeaderValue(strings.Join(email.CC, ", "))))
 	}
-	sb.WriteString(fmt.Sprintf("Subject: %s\n", scrubHeaderValue(email.Subject)))
+	sb.WriteString(fmt.Sprintf("Subject: %s\n", RedactBody(scrubHeaderValue(email.Subject))))
 
 	if email.TextBody != "" {
 		sb.WriteString("--- Text Body ---\n")
-		sb.WriteString(logText(RedactBody(email.TextBody)))
+		sb.WriteString(RedactBody(email.TextBody))
 		sb.WriteString("\n")
 	}
 
 	if email.HTMLBody != "" {
 		sb.WriteString("--- HTML Body ---\n")
-		sb.WriteString(logText(RedactBody(email.HTMLBody)))
+		sb.WriteString(RedactBody(email.HTMLBody))
 		sb.WriteString("\n")
 	}
 
 	for _, k := range slices.Sorted(maps.Keys(email.Headers)) {
-		if _, isSensitive := sensitiveHeaderNames[strings.ToLower(k)]; isSensitive {
+		if isSensitiveHeader(k) {
 			sb.WriteString(fmt.Sprintf("Header:  %s: [REDACTED]\n", "[redacted-header]"))
 			continue
 		}
@@ -114,4 +116,10 @@ func (l *LogSender) Send(_ context.Context, email Email) error {
 	}
 
 	return nil
+}
+
+func isSensitiveHeader(name string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(textsafe.StripUnsafe(name)))
+	_, ok := sensitiveHeaderNames[normalized]
+	return ok
 }

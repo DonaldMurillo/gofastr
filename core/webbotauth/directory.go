@@ -60,7 +60,7 @@ func parseAgentRef(ctx context.Context, raw string, typ discoveryType) (*agentRe
 	if !strings.EqualFold(u.Scheme, "https") {
 		return nil, fmt.Errorf("signature-agent URL scheme must be https, got %q", u.Scheme)
 	}
-	if u.Host == "" {
+	if u.Hostname() == "" {
 		return nil, fmt.Errorf("signature-agent URL missing host")
 	}
 	if u.User != nil {
@@ -98,14 +98,8 @@ var dnsSem = make(chan struct{}, maxConcurrentLookups)
 var ErrResolverBusy = errors.New("webbotauth: resolver busy")
 
 func checkHostPublic(ctx context.Context, host string) error {
-	if netguard.IsInternalName(host) {
-		return fmt.Errorf("webbotauth: host %q targets internal infrastructure", host)
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		if reason := netguard.Reason(ip); reason != "" {
-			return fmt.Errorf("webbotauth: %s %s not allowed", reason, ip)
-		}
-		return nil
+	if done, err := netguard.CheckHostLiteral(host, "webbotauth"); done {
+		return err
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	defer cancel()
@@ -290,9 +284,9 @@ func fetchSite(fetchURL string) string {
 	if err != nil {
 		return fetchURL
 	}
-	host := strings.ToLower(u.Hostname())
-	if net.ParseIP(host) != nil {
-		return host
+	host := strings.TrimRight(strings.ToLower(u.Hostname()), ".")
+	if ip := netguard.ParseHostIP(host); ip != nil {
+		return ip.String()
 	}
 	if site, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
 		return site

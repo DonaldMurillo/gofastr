@@ -21,14 +21,14 @@ rooms := rtc.New(rtc.Config{
 ```
 
 - **Bidirectional WebSocket frames:** both outbound signaling (join, offer/answer, ICE candidate) and inbound notifications (peer joined/left, incoming signals) flow as WebSocket frames on `GET /__gofastr/rtc` (not HTTP POST + SSE). Across multiple replicas, pair with `framework.WithFanout`.
-- **Mandatory `Config.Authorize`:** `Mount` and `ServeHTTP` require `Config.Authorize` to be set before mounting; returning an error refuses the WebSocket upgrade (403 or `*HTTPError` status), and authorization is rechecked on the live socket so revoked access terminates cleanly.
+- **Origin check and mandatory `Config.Authorize`:** requests with a disallowed, duplicate, or non-HTTP(S) `Origin` header (including scheme-relative URLs, userinfo, or a path/query/fragment) return `403` before `Config.Authorize` runs (checked against `Config.WS.CheckOrigin`, or `netguard.OriginAllowed` when nil). `Mount` and `ServeHTTP` require `Config.Authorize` to be set before mounting; returning an error refuses the WebSocket upgrade (403 or `*HTTPError` status), and authorization is rechecked on the live socket so revoked access terminates cleanly.
 - **TURN credentials:** configure `Config.TURN` to append per-peer time-limited HMAC TURN credentials so peers behind symmetric NATs can connect without exposing static TURN passwords.
 
 ## Security rules
 
 - **Room authorization:** verify the authenticated user is allowed in the requested room inside `Config.Authorize` — never trust a client-supplied room ID alone.
-- **Peer identity from session:** derive `rtc.Join.User` / `PeerID` from the authenticated user/session on the server so one participant cannot spoof another peer's SDP offers.
-- **Size and peer bounds:** `MaxPeers` defaults to `8` (409 on overflow) and `MaxSignalBytes` defaults to `48 KiB` (oversized frames are dropped and the peer closed).
+- **Peer identity from session:** derive `rtc.Join.User` / `PeerID` from the authenticated user/session on the server so one participant cannot spoof another peer's SDP offers. A `PeerID` held by one `Join.User` cannot be displaced or reused by a different user (`409` / WebSocket close `4409`), locally or across replicas.
+- **Size and peer bounds:** `MaxPeers` defaults to `8` (409 on overflow) and `MaxSignalBytes` defaults to `48 KiB` (oversized frames are dropped and the peer closed). At the WebSocket layer (`core/stream`), `CheckUpgradeRequest` requires a single `Sec-WebSocket-Version: 13` line and a single 24-character strict base64 `Sec-WebSocket-Key`, and `WebSocketConn` rejects reserved opcodes, misordered continuation/data frames, and cumulative `ReadLimit` overflows on the frame header before reading payload bytes.
 
 ## Common mistakes
 

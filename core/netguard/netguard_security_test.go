@@ -254,3 +254,30 @@ func TestIsInternalReservedIPv4Ranges(t *testing.T) {
 		}
 	}
 }
+
+// Property: RFC 8215 local-use NAT64 in its /96 layout (64:ff9b:1::a.b.c.d)
+// and RFC 2765 SIIT IPv4-translated addresses (::ffff:0:a.b.c.d) are judged
+// by their embedded IPv4 address in both IsInternal and Reason.
+func TestNAT64Local96AndSIITClassified(t *testing.T) {
+	cases := []struct {
+		name     string
+		addr     string
+		internal bool
+	}{
+		{"RFC8215 /96 metadata", "64:ff9b:1::a9fe:a9fe", true},
+		{"RFC8215 /96 loopback", "64:ff9b:1::7f00:1", true},
+		{"SIIT loopback", "::ffff:0:127.0.0.1", true},
+		{"SIIT metadata", "::ffff:0:169.254.169.254", true},
+		{"RFC8215 /96 public", "64:ff9b:1::808:808", false},
+		{"SIIT public", "::ffff:0:8.8.8.8", false},
+	}
+	for _, tc := range cases {
+		ip := net.ParseIP(tc.addr)
+		if got := IsInternal(ip); got != tc.internal {
+			t.Errorf("IsInternal(%s %s) = %v, want %v", tc.name, tc.addr, got, tc.internal)
+		}
+		if got := Reason(ip); (got != "") != tc.internal {
+			t.Errorf("Reason(%s %s) = %q, want non-empty=%v", tc.name, tc.addr, got, tc.internal)
+		}
+	}
+}

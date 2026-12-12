@@ -202,3 +202,35 @@ func TestTrashWritesHonorBeforeListScope(t *testing.T) {
 		}
 	}
 }
+
+// Soft-deleted rows stay invisible and untouchable to anonymous callers even
+// on Public soft-delete entities, matching crud's trashedAllowedQ gate.
+func TestAnonymousCannotReadOrWriteTrash(t *testing.T) {
+	x := deletedUI(t)
+	html := listHTML(t, x.ui.List("notes").Deleted().TabCounts(), x.ctx("/notes", "?view=deleted"))
+	if strings.Contains(html, "dead one") {
+		t.Errorf("anonymous caller listed soft-deleted row on public entity via ?view=deleted")
+	}
+	if strings.Contains(html, ">Deleted<") {
+		t.Errorf("anonymous caller saw Deleted tab on public entity")
+	}
+	auth := listHTML(t, x.ui.List("notes").Deleted().TabCounts(), x.userCtx("/notes", "?view=deleted", "u1"))
+	if !strings.Contains(auth, "dead one") {
+		t.Errorf("authenticated caller lost ?view=deleted rows")
+	}
+
+	for _, op := range []string{"_restore", "_purge"} {
+		y := deletedUI(t)
+		r := httptest.NewRequest(http.MethodPost, "/api/notes/n2/"+op, strings.NewReader(`{}`))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		deletedWriteMux(y).ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("anonymous %s on public soft-delete entity answered %d, want 401 (body=%s)", op, w.Code, w.Body.String())
+		}
+		var n int
+		if err := y.db.QueryRow(`SELECT COUNT(*) FROM notes WHERE id = 'n2' AND deleted_at IS NOT NULL`).Scan(&n); err != nil || n != 1 {
+			t.Errorf("anonymous %s modified trashed row (trashed count=%d err=%v)", op, n, err)
+		}
+	}
+}

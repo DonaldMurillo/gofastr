@@ -54,7 +54,7 @@ Pass a comma-separated list of columns; prefix with `-` for descending:
 GET /api/tickets?sort=-priority,created_at
 ```
 
-When `?sort=` is omitted, the handler falls back to primary key order. Sorting on `Hidden` or `NoQuery` fields is rejected with `400`. The filter text's `dsl.ParseSort` applies the same rule: both check a name through `filter.NewSortIndex(fields).Column`, which resolves a wire name to its column and refuses a `Hidden`, unknown or `NoQuery` name.
+When `?sort=` is omitted, the handler falls back to primary key order. Sorting on `Hidden`, `NoQuery`, or `JSON` fields is rejected with `400`. The filter text's `dsl.ParseSort` applies the same rule: both check a name through `filter.NewSortIndex(fields).Column`, which resolves a wire name to its column and refuses a `Hidden`, unknown, `NoQuery`, or `JSON` name.
 
 When cursor pagination is active, `?sort=` is validated and then ignored—cursor walks always order by `EntityConfig.Pagination.CursorFields` (see [Cursor pagination](cursor-pagination.md)).
 
@@ -98,6 +98,10 @@ With no assignments, `UpdateBuilder.Build` panics with
 SQL. When building updates from optional fields, handle the no-fields case
 before calling `Build`.
 
+### Sort, cursor, and column identifiers
+
+`Order`, `OrderPinNulls`, `OrderTerm`, and `Cursor` accept plain, dotted, or double-quoted SQL identifiers (such as `"first name"`, `"a.b"`, `"weird""name"`, or `"posts".order`), keyword-quoting every unquoted keyword part and scrubbing raw expressions to keyword-quoted identifiers. Column lists preserve comment markers inside closed double-quoted identifiers while iteratively stripping unquoted `--`, `/*`, and `*/`.
+
 ## MCP tool arguments
 
 The generated `<table>_list` MCP tool accepts the same filter keys as typed JSON arguments (`status`, `amount_gte`, `status_in: ["draft", "sent"]`). For `_in`, pass a non-empty JSON array whose elements contain no commas. The equality filter on a column named like a list control takes the bracket key, such as `page[eq]` ([Columns named like a list control](#columns-named-like-a-list-control)), so the tool's own `page`, `sort` and other arguments keep their meaning and type.
@@ -105,7 +109,7 @@ The generated `<table>_list` MCP tool accepts the same filter keys as typed JSON
 ## Common mistakes
 
 - **Putting `CursorFields` at the top level of `EntityConfig`:** cursor fields live under `EntityConfig.Pagination.CursorFields`.
-- **Filtering or sorting on `Hidden` or `NoQuery` columns:** both are rejected with `400` to prevent leaking masked values through side channels.
+- **Filtering or sorting on `Hidden`, `NoQuery`, or `JSON` columns:** rejected with `400`. `Hidden` and `NoQuery` block side-channel value leaks; `JSON` columns do not support filter operators or SQL ordering.
 - **Passing commas inside an `_in` value:** `_in` splits on commas; values containing commas cannot be matched via `_in`.
 - **Filtering across a `CRUD: false` relation over HTTP:** cross-entity filters respect target exposure and return `403`.
 - **Deep offset pagination (`?page=50000`):** rejected with `400 offset_too_large`. Configure `EntityConfig.Pagination.CursorFields` for large datasets.

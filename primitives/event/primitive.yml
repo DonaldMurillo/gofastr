@@ -26,9 +26,10 @@ invariants:
       - test: framework/event.TestEventBus_EmitAsyncPanickingHandlerDoesNotCrashProcess
       - test: framework/event.TestEmitLogsSubscriberPanic
   - id: emit-strict-returns-panics
-    rule: EmitStrict returns a handler's panic as an error.
+    rule: EmitStrict returns a handler's panic scrubbed through textsafe.Recovered as an error, and subscriber panic logs scrub event_type with textsafe.ScrubControlBytes.
     enforced_by:
       - test: framework/event.TestEventBus_EmitStrictSurfacesPanicAsError
+      - test: framework/event.TestEmitStrictPanicScrubbedAndSafe
   - id: zero-timestamp-is-stamped
     rule: Emit, EmitStrict and EmitAsync set a zero Timestamp to the time of the emit before any handler or the fanout tap sees the event.
     enforced_by:

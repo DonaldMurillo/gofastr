@@ -48,9 +48,10 @@ invariants:
     enforced_by:
       - test: framework/ratelimit.TestLimiter_DevModeAdmitsAll
   - id: scope-boundary-is-unambiguous
-    rule: The Store key is NamespaceScope(scope), a "|", then the key, and NamespaceScope escapes "%" and "|" so two scope and key pairs never yield one Store key.
+    rule: The Store key is StoreKey(scope, key), which is NamespaceScope(scope), a "|", then the key as written or under its sha256 when it is too long or cannot be stored, and NamespaceScope escapes "%" and "|" so two scope and key pairs never yield one Store key.
     enforced_by:
       - test: framework/ratelimit.TestLimiter_ScopeSeparatorCannotCollide
+      - test: framework/ratelimit.TestStoreKeyIsTheKeyTheStoreSees
   - id: store-admission-is-atomic
     rule: A Store decides admission atomically per key, recording before counting, so a concurrent burst on one key admits at most MaxAttempts.
     enforced_by:

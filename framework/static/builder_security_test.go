@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
@@ -220,5 +223,125 @@ func TestExportRefusesSymlinkInOutDir(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("Build succeeded with a symlink inside OutDir")
+	}
+}
+
+// Property: policy-blocked and policy-redirected screens write no llm.md into
+// the public export, do not appear in Result.Assets, service-worker.js, the
+// prune manifest, or llm-pages.md links, and have any prior llm.md pruned on
+// rebuild; RenderAlt screens still export their withheld doc.
+func TestExportSkipsGatedLLMMD(t *testing.T) {
+	gate := false
+	a := coreapp.NewApp("GatedLLMMD")
+	a.Register("/", &homeScreen{}, nil)
+	a.RegisterScreen(coreapp.NewScreen("/alt", &homeScreen{}).WithPolicy(coreapp.PolicyFunc(func(context.Context) coreapp.Decision {
+		return coreapp.Decision{Kind: coreapp.DecisionRenderAlt, AltFactory: func() component.Component { return &altLoginComp{} }}
+	})), nil)
+	a.RegisterScreen(coreapp.NewScreen("/private-block", &homeScreen{}).WithPolicy(coreapp.PolicyFunc(func(context.Context) coreapp.Decision {
+		return decide.Block(403)
+	})), nil)
+	a.RegisterScreen(coreapp.NewScreen("/private-redir", &homeScreen{}).WithPolicy(coreapp.PolicyFunc(func(context.Context) coreapp.Decision {
+		return coreapp.Decision{Kind: coreapp.DecisionRedirect, URL: "/login"}
+	})), nil)
+	a.RegisterScreen(coreapp.NewScreen("/admin/{id:int}", &gatedStaticComp{}).WithPolicy(coreapp.PolicyFunc(func(context.Context) coreapp.Decision {
+		return decide.Block(403)
+	})), nil)
+	a.RegisterScreen(coreapp.NewScreen("/was-public", &homeScreen{}).WithPolicy(coreapp.PolicyFunc(func(context.Context) coreapp.Decision {
+		if gate {
+			return decide.Block(403)
+		}
+		return coreapp.Decision{Kind: coreapp.DecisionAllow}
+	})), nil)
+
+	parent := t.TempDir()
+	out := filepath.Join(parent, "site")
+	b := &Builder{Host: uihost.New(a, uihost.WithPWA(uihost.PWAConfig{})), OutDir: out}
+	if _, err := b.Build(context.Background()); err != nil {
+		t.Fatalf("first Build: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "was-public", "llm.md")); err != nil {
+		t.Fatalf("setup: first build did not write was-public/llm.md: %v", err)
+	}
+
+	gate = true
+	res, err := b.Build(context.Background())
+	if err != nil {
+		t.Fatalf("second Build: %v", err)
+	}
+	for _, want := range []string{"llm.md", "alt/llm.md"} {
+		if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(want))); err != nil {
+			t.Errorf("happy path missing %s: %v", want, err)
+		}
+	}
+	assertGatedLLMMDAbsent(t, parent, out, res.Assets, "private-block/llm.md", "private-redir/llm.md", "admin/7/llm.md", "was-public/llm.md")
+}
+
+func assertGatedLLMMDAbsent(t *testing.T, parent, out string, resAssets []string, docs ...string) {
+	t.Helper()
+	sw := readOut(t, out, "service-worker.js")
+	idx := readOut(t, out, "llm-pages.md")
+	manifest, err := os.ReadFile(filepath.Join(parent, ".site.gofastr-pages"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	assets := strings.Join(resAssets, "\n")
+	for _, rel := range docs {
+		if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Errorf("SECURITY: [static] gated page wrote %s into public export", rel)
+		}
+		if strings.Contains(assets, "/"+rel) || strings.Contains(sw, "/"+rel) {
+			t.Errorf("SECURITY: [static] Result.Assets or service-worker.js names gated doc /%s", rel)
+		}
+		if strings.Contains(string(manifest), rel) || strings.Contains(idx, "/"+rel) {
+			t.Errorf("SECURITY: [static] manifest or llm-pages.md names gated doc %s", rel)
+		}
+	}
+}
+
+// Property: the inline gofastr-routes JSON embedded in every exported HTML
+// page and 404.html lists only exported routes and redirects, never gated
+// (decide.NotFound / decide.Block) or ExcludeRoutes-excluded routes or their
+// loading markup.
+func TestExportRouteGraphHidesUnexported(t *testing.T) {
+	a := coreapp.NewApp("RouteGraphLeak")
+	a.SetDefaultLayout(coreapp.NewLayout("shell", coreapp.LayoutSpec{}, func(ctx context.Context, l *coreapp.LayoutTree) render.HTML {
+		return l.Primary()
+	}))
+	a.Register("/", &homeScreen{}, nil)
+	a.Register("/about", &homeScreen{}, nil)
+	a.Redirect("/old", "/about")
+	a.RegisterScreen(coreapp.NewScreen("/stealth", &homeScreen{}).
+		WithPolicy(coreapp.PolicyFunc(func(context.Context) coreapp.Decision { return decide.NotFound() })).
+		WithLoading(&coreapp.Loading{Show: coreapp.NewStaticComponent("<i>SECRET-STEALTH-LOADING</i>")}), nil)
+	a.RegisterScreen(coreapp.NewScreen("/blocked", &homeScreen{}).
+		WithPolicy(coreapp.PolicyFunc(func(context.Context) coreapp.Decision { return decide.Block(403) })).
+		WithLoading(&coreapp.Loading{Show: coreapp.NewStaticComponent("<i>SECRET-BLOCK-LOADING</i>")}), nil)
+	a.Register("/internal", &homeScreen{}, nil)
+
+	out := t.TempDir()
+	b := &Builder{
+		Host:          uihost.New(a),
+		OutDir:        out,
+		BasePath:      "/app",
+		ExcludeRoutes: []string{"/internal"},
+	}
+	if _, err := b.Build(context.Background()); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	for _, file := range []string{"index.html", "404.html"} {
+		m := baseRouteGraph.FindStringSubmatch(readOut(t, out, file))
+		if m == nil {
+			t.Fatalf("%s missing gofastr-routes script", file)
+		}
+		for _, want := range []string{`"/app/"`, `"/app/about"`, `"/app/old"`} {
+			if !strings.Contains(m[2], want) {
+				t.Errorf("%s route graph dropped exported route %s: %s", file, want, m[2])
+			}
+		}
+		for _, leak := range []string{"/stealth", "/blocked", "/internal", "SECRET-STEALTH-LOADING", "SECRET-BLOCK-LOADING"} {
+			if strings.Contains(m[2], leak) {
+				t.Errorf("SECURITY: [static] %s route graph leaks unexported route data %q: %s", file, leak, m[2])
+			}
+		}
 	}
 }
