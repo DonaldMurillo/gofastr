@@ -388,3 +388,16 @@ func sharedAreaCallbackReuse() *app.Layout {
 		return l.PrimaryNode()
 	})
 }
+
+// Captured local variable assigned after closure definition before closure invocation.
+func capturedLocalBuild() *app.Layout {
+	var build func(context.Context, *app.LayoutTree) app.Node
+	makeLayout := func() *app.Layout {
+		return app.NewNodeLayout("captured-local", app.LayoutSpec{}, build)
+	}
+	build = func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+		return l.PrimaryNode()
+	}
+	return makeLayout()
+}

@@ -778,3 +778,97 @@ func TestNodeLayoutNamespacedDerivedIDsAvoidExplicitCollisions(t *testing.T) {
 		t.Errorf("partial /b area fill did not suffix derived ID around explicit ID: %s", areaFill)
 	}
 }
+
+type testExplicitIDNodeScreen struct {
+	component.ContextOnly
+	id string
+}
+
+func (s testExplicitIDNodeScreen) RenderNode(context.Context) render.Node {
+	return render.El("div", map[string]string{"id": s.id}, render.TextNode("explicit-screen"))
+}
+
+func TestPartialNavigationEscalatesWhenScreenClaimsRetainedLayoutDerivedID(t *testing.T) {
+	// Case 1: outermost shell derives _k-l_3ashell--shared; /b explicitly claims it.
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			render.El("header", map[string]string{"id": render.UniqueID(ctx, "shared")}, render.TextNode("nav")),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/b", testExplicitIDNodeScreen{id: "_k-l_3ashell--shared"}), nil)
+
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("full /b: %v", err)
+	}
+	if !strings.Contains(string(fullB.HTML), `<header id="_k-l_3ashell--shared-2">nav</header>`) ||
+		!strings.Contains(string(fullB.HTML), `<div id="_k-l_3ashell--shared">explicit-screen</div>`) {
+		t.Fatalf("full /b did not suffix header around explicit screen ID: %s", fullB.HTML)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+	if partB.SwapLayer != "" || len(partB.Fills) != 0 {
+		t.Errorf("root-shell derived ID collision must force shell swap (SwapLayer=\"\", no fills), got SwapLayer=%q fills=%d", partB.SwapLayer, len(partB.Fills))
+	}
+
+	// Case 2: nested group layout derives _k-...--shared; /docs/b explicitly claims it -> swap boundary escalates to l:site.
+	b := NewApp("NodeApp")
+	b.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+		return l.PrimaryNode()
+	}))
+	subLayout := NewNodeLayout("sub", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			render.El("aside", map[string]string{"id": render.UniqueID(ctx, "shared")}, render.TextNode("sub")),
+			l.PrimaryNode(),
+		)
+	})
+	g := NewScreenGroup("/docs", subLayout)
+	g.Screen(NewScreen("a", testNodeScreen{}), nil)
+	g.Screen(NewScreen("b", testExplicitIDNodeScreen{id: "_k-g_3a_2fdocs_2f_3asub--shared"}), nil)
+	b.Router.ScreenGroup(g)
+
+	fullDocsB, err := b.RenderPageResult(render.WithIDScope(context.Background()), "/docs/b")
+	if err != nil {
+		t.Fatalf("full /docs/b: %v", err)
+	}
+	partDocsB, err := b.RenderPartialFromResult(render.WithIDScope(context.Background()), "/docs/b", "/docs/a")
+	if err != nil {
+		t.Fatalf("partial /docs/b <- /docs/a: %v", err)
+	}
+	if partDocsB.SwapLayer != "l:site" {
+		t.Fatalf("nested-layout derived ID collision SwapLayer = %q, want l:site", partDocsB.SwapLayer)
+	}
+	for label, htmlStr := range map[string]string{"full": string(fullDocsB.HTML), "partial": string(partDocsB.HTML)} {
+		if !strings.Contains(htmlStr, `<aside id="_k-g_3a_2fdocs_2f_3asub--shared-2">sub</aside>`) ||
+			!strings.Contains(htmlStr, `<div id="_k-g_3a_2fdocs_2f_3asub--shared">explicit-screen</div>`) {
+			t.Errorf("%s /docs/b missing suffixed nested layout + explicit screen ID: %s", label, htmlStr)
+		}
+	}
+
+	// Case 3: two retained unscoped layouts sharing a UniqueID base do not false-escalate
+	// when the incoming screen does not collide.
+	c := NewApp("NodeApp")
+	c.SetDefaultLayout(NewLayout("site", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.HTML {
+		return render.Raw(`<header id="`+render.UniqueID(ctx, "nav")+`">site</header>`) + l.Primary()
+	}))
+	unscopedSub := NewLayout("sub", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.HTML {
+		return render.Raw(`<aside id="`+render.UniqueID(ctx, "nav")+`">sub</aside>`) + l.Primary()
+	})
+	cg := NewScreenGroup("/docs", unscopedSub)
+	cg.Screen(NewScreen("a", testNodeScreen{}), nil)
+	cg.Screen(NewScreen("b", testNodeScreen{}), nil)
+	c.Router.ScreenGroup(cg)
+
+	partUnscoped, err := c.RenderPartialFromResult(render.WithIDScope(context.Background()), "/docs/b", "/docs/a")
+	if err != nil {
+		t.Fatalf("partial unscoped /docs/b <- /docs/a: %v", err)
+	}
+	if partUnscoped.SwapLayer != "g:/docs/:sub" {
+		t.Errorf("unscoped multi-layer partial without conflict should stay on g:/docs/:sub, got %q", partUnscoped.SwapLayer)
+	}
+}

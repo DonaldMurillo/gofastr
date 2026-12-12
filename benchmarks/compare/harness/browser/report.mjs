@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { selectReportStacks } from "./harness-checks.mjs";
 
 function parseArgs(argv) {
   const args = { dir: "", out: "" };
@@ -35,8 +36,12 @@ function main() {
   }
 
   const meta = readJSON(path.join(dir, "env.json")) || {};
-  const stacks = ["gofastr", "htmx", "nextjs"].filter((s) =>
-    fs.existsSync(path.join(dir, `${s}.load.json`)) || fs.existsSync(path.join(dir, `${s}.browser.json`))
+  const stacks = selectReportStacks(
+    meta,
+    ["gofastr", "htmx", "nextjs"],
+    (s) =>
+      fs.existsSync(path.join(dir, `${s}.load.json`)) ||
+      fs.existsSync(path.join(dir, `${s}.browser.json`))
   );
 
   const data = Object.fromEntries(

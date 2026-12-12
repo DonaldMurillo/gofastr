@@ -135,21 +135,9 @@ func containerClassString(cfg ContainerConfig) string {
 		panic("ui: Container unknown Width " + string(cfg.Width) +
 			`. Pick one of: narrow, "" (default), page, wide, full`)
 	}
-	if cfg.Start {
-		b.WriteString(" fui-container--start")
-	}
-	switch cfg.Pad {
-	case ContainerPadNone:
-	case ContainerPadPage, ContainerPadEnd:
-		b.WriteString(" fui-container--pad-")
-		b.WriteString(string(cfg.Pad))
-	default:
-		panic("ui: Container unknown Pad " + string(cfg.Pad) +
-			`. Pick one of: "" (none), page, end`)
-	}
-	if cfg.Class != "" {
+	if mod := containerModifierClass(cfg); mod != "" {
 		b.WriteByte(' ')
-		b.WriteString(cfg.Class)
+		b.WriteString(mod)
 	}
 	return b.String()
 }

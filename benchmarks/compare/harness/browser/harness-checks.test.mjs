@@ -8,6 +8,7 @@ import {
   hasNewVisibleToast,
   computePostFCPTBT,
   verifyCatalogPostArchiveState,
+  selectReportStacks,
 } from "./harness-checks.mjs";
 import * as bareNextValidation from "../../apps/nextjs/src/lib/validation.ts";
 import * as fullNextValidation from "../../full-ui/apps/nextjs/src/lib/validation.ts";
@@ -377,4 +378,19 @@ test("db-ssr JS addComment returns null for nonexistent article without insertin
     assert.ok(typeof cid === "number" && cid > 1500, `${label}: valid comment returns new id`);
     assert.equal(dbMod.getArticle(42).comments.length, beforeCount + 1, `${label}: comment persisted for article 42`);
   }
+});
+
+test("selectReportStacks honors run manifest stacks and excludes stale unmentioned captures", () => {
+  const allowed = ["gofastr", "htmx", "nextjs", "astro"];
+  const allPresent = () => true;
+  // Reused directory with stale htmx/nextjs/astro files but env.json from a GoFastr-only run
+  assert.deepEqual(
+    selectReportStacks({ git_sha: "abc1234", stacks: ["gofastr"] }, allowed, allPresent),
+    ["gofastr"]
+  );
+  // Legacy env.json without stacks falls back to artifact discovery
+  assert.deepEqual(
+    selectReportStacks({ git_sha: "old1234" }, allowed, (s) => s === "gofastr" || s === "htmx"),
+    ["gofastr", "htmx"]
+  );
 });
