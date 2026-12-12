@@ -1246,7 +1246,6 @@
 20 core-ui/runtime/envelope_seed_replay_e2e_test.go envelopeSeedServer
 17 core-ui/runtime/fragment_composition_test.go TestComposedRuntimeIsSymbolComplete
 21 core-ui/runtime/fragment_composition_test.go TestCompositionsShareByteIdenticalFragments
-32 core-ui/runtime/host_transport_e2e_test.go TestJSFetchesThroughHost
 32 core-ui/runtime/hosttest/strings_test.go TestRuntimeSayCallsMatchPhrases
 27 core-ui/runtime/integrity_test.go TestModuleSourcesAreCleanText
 18 core-ui/runtime/intercept_return_e2e_test.go TestUncoveredStaleContentAsksNavigationGuards

@@ -672,7 +672,7 @@ func writeDataTableCaptionAndHead(w *render.Buf, ctx context.Context, cfg DataTa
 				}
 				hdrReady = true
 			}
-			w.WriteHTML(headless.TableHeaderCell(hdrProps, dataTableClasses, col))
+			w.WriteHTML(hdrProps.HeaderCell(dataTableClasses, col))
 			continue
 		}
 		writeDataTableHeaderCell(w, col)
