@@ -84,3 +84,26 @@ func TestOldFloatDefaultSnapshotConverges(t *testing.T) {
 		t.Fatalf("an old-format float default did not converge:\n%s", up)
 	}
 }
+
+func TestBootAddsColumnWithRenameInDefault(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, _ migrate.Dialect) {
+		bootPlan(t, db, "initial", ixEntity([]schema.Field{{Name: "title", Type: schema.String}}))
+		fkExec(t, db, "INSERT INTO ixt (id, title) VALUES ('a', 'Original')")
+
+		const hint = "Select Rename Column from the menu"
+		next := ixEntity([]schema.Field{
+			{Name: "label", Type: schema.String},
+			{Name: "hint", Type: schema.String, Default: hint},
+		})
+		next.Config.Renames = map[string]string{"title": "label"}
+		bootPlan(t, db, "add hint", next)
+
+		var title, got string
+		if err := db.QueryRow("SELECT title, hint FROM ixt WHERE id = 'a'").Scan(&title, &got); err != nil {
+			t.Fatal(err)
+		}
+		if title != "Original" || got != hint {
+			t.Fatalf("row after boot = (%q, %q), want (Original, %q)", title, got, hint)
+		}
+	})
+}

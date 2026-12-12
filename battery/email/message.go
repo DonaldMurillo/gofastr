@@ -413,11 +413,74 @@ func encodeAddrHeader(s string) string {
 	if err != nil {
 		return s
 	}
+	if strings.Contains(s, ";") {
+		return encodeAddressGroups(s)
+	}
 	out := make([]string, len(addrs))
 	for i, a := range addrs {
 		out[i] = a.String()
 	}
 	return strings.Join(out, ", ")
+}
+
+// ParseAddressList flattens groups, including empty ones. Keep the group
+// punctuation and encode each display name separately.
+func encodeAddressGroups(s string) string {
+	original := s
+	var out strings.Builder
+	for len(s) > 0 {
+		end := addressSeparator(s)
+		value := strings.TrimSpace(s[:end])
+		if value != "" {
+			if out.Len() > 0 {
+				out.WriteByte(' ')
+			}
+			if end < len(s) && s[end] == ':' {
+				out.WriteString(encodeGroupName(value))
+			} else if addr, err := mail.ParseAddress(value); err == nil {
+				out.WriteString(addr.String())
+			} else {
+				return original
+			}
+		}
+		if end == len(s) {
+			break
+		}
+		out.WriteByte(s[end])
+		s = s[end+1:]
+	}
+	return out.String()
+}
+
+func encodeGroupName(name string) string {
+	if isASCII(name) {
+		return name
+	}
+	if strings.HasPrefix(name, `"`) && strings.HasSuffix(name, `"`) {
+		name = strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(name[1 : len(name)-1])
+	}
+	return mime.BEncoding.Encode("utf-8", name)
+}
+
+func addressSeparator(s string) int {
+	var quoted bool
+	var comments int
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '\\':
+			i++
+		case s[i] == '"' && comments == 0:
+			quoted = !quoted
+		case quoted:
+		case s[i] == '(':
+			comments++
+		case s[i] == ')' && comments > 0:
+			comments--
+		case comments == 0 && strings.IndexByte(",;:", s[i]) >= 0:
+			return i
+		}
+	}
+	return len(s)
 }
 
 func encodeParam(key, v string) string {

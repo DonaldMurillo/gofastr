@@ -220,7 +220,12 @@ func checkCustomHeaders(headers map[string]string) error {
 
 func writeCustomHeaders(buf *strings.Builder, headers map[string]string) error {
 	for _, k := range slices.Sorted(maps.Keys(headers)) {
-		if err := writeHeader(buf, scrubHeaderValue(k), scrubHeaderValue(headers[k])); err != nil {
+		value := headers[k]
+		switch asciicase.Lower(k) {
+		case "reply-to", "sender", "resent-from", "resent-sender", "resent-to", "resent-cc":
+			value = encodeAddrHeader(value)
+		}
+		if err := writeHeader(buf, scrubHeaderValue(k), scrubHeaderValue(value)); err != nil {
 			return err
 		}
 	}

@@ -42,6 +42,7 @@ func TestDSLAfterRefusesForeignOrder(t *testing.T) {
 	for _, q := range []string{
 		`posts.order(seq ASC).after("c").limit(2)`,
 		`posts.order(id DESC).after("c").limit(2)`,
+		`posts.order(-id).after("c").limit(2)`,
 		`posts.order(id).order(seq).after("c")`,
 	} {
 		if _, err := BuildDSLQuery(reg, q); err == nil {
@@ -70,6 +71,20 @@ func TestDSLAfterRefusesForeignOrder(t *testing.T) {
 	}
 }
 
+func TestDSLDescendingOrderShorthand(t *testing.T) {
+	reg := postsRegistry(t, nil)
+	db := afterOrderDB(t)
+	got := dslPageIDs(t, reg, db, `posts.where(status="x").order(-id).limit(2)`)
+	if strings.Join(got, ",") != "f,e" {
+		t.Fatalf("order(-id).limit(2) returned %v, want [f e]", got)
+	}
+	for _, q := range []string{"posts.order(--id)", "posts.order(-id ASC)", "posts.order(-)"} {
+		if _, err := ParseDSL(q); err == nil {
+			t.Errorf("accepted invalid order in %s", q)
+		}
+	}
+}
+
 // afterOrderDB holds posts a to f, whose seq runs opposite to their id.
 func afterOrderDB(t *testing.T) *sql.DB {
 	t.Helper()
@@ -93,6 +108,11 @@ func afterOrderPage(t *testing.T, reg dslRegistry, db *sql.DB, after string) []s
 	if after != "" {
 		q = `posts.order(id).after("` + after + `").limit(2)`
 	}
+	return dslPageIDs(t, reg, db, q)
+}
+
+func dslPageIDs(t *testing.T, reg dslRegistry, db *sql.DB, q string) []string {
+	t.Helper()
 	qb, err := BuildDSLQuery(reg, q)
 	if err != nil {
 		t.Fatalf("%s: %v", q, err)

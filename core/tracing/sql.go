@@ -115,6 +115,10 @@ func (c *tracedConn) PrepareContext(ctx context.Context, query string) (driver.S
 		st, err = p.PrepareContext(ctx, query)
 	} else {
 		st, err = c.inner.Prepare(query)
+		if err == nil && ctx.Err() != nil {
+			_ = st.Close()
+			return nil, ctx.Err()
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -143,20 +147,28 @@ func (c *tracedConn) Begin() (driver.Tx, error) {
 
 func (c *tracedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	start := time.Now()
-	var tx driver.Tx
+	tx := &tracedTx{conn: c, ctx: ctx}
+	var canceled bool
 	var err error
 	if b, ok := c.inner.(driver.ConnBeginTx); ok {
-		tx, err = b.BeginTx(ctx, opts)
+		tx.inner, err = b.BeginTx(ctx, opts)
 	} else if opts.Isolation != driver.IsolationLevel(sql.LevelDefault) || opts.ReadOnly {
 		err = errors.New("tracing: the driver does not support transaction options")
 	} else {
-		tx, err = c.inner.Begin()
+		tx.inner, err = c.inner.Begin()
+		if err == nil && ctx.Err() != nil {
+			canceled = true
+			err = ctx.Err()
+		}
 	}
 	c.end(ctx, "BEGIN", start, err)
+	if canceled && tx.Rollback() != nil {
+		err = errors.Join(err, driver.ErrBadConn)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &tracedTx{inner: tx, conn: c, ctx: ctx}, nil
+	return tx, nil
 }
 
 func (c *tracedConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {

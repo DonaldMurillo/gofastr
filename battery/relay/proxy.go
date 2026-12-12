@@ -189,12 +189,8 @@ func (r *Relay) newProxy(rt *routeRuntime) *reverseProxy {
 		Transport: r.transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			in, out := pr.In, pr.Out
-			out.URL = &url.URL{
-				Scheme:   rt.upstream.Scheme,
-				Host:     rt.upstream.Host,
-				Path:     joinUpstreamPath(rt.upstream.Path, in.PathValue("rest")),
-				RawQuery: in.URL.RawQuery,
-			}
+			out.URL = joinUpstreamPath(*rt.upstream, in.PathValue("rest"))
+			out.URL.RawQuery = in.URL.RawQuery
 			out.Host = rt.upstream.Host
 
 			stripInbound(out.Header)

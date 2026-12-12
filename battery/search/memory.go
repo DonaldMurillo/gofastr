@@ -172,9 +172,12 @@ func scoreTerms(words, terms []string) float64 {
 	var score float64
 	for i, term := range terms {
 		last := i == len(terms)-1
+		compound := strings.ContainsAny(term, "-_")
 		count := 0
 		for _, w := range words {
-			if w == term || (last && strings.HasPrefix(w, term)) {
+			// docWords also emits each component, so a plain prefix
+			// already counts the first component of a compound.
+			if w == term || (last && strings.HasPrefix(w, term) && (compound || !strings.ContainsAny(w, "-_"))) {
 				count++
 			}
 		}

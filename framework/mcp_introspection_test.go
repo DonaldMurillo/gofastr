@@ -151,6 +151,25 @@ func TestMCPAppReadinessAllOKReportsReady(t *testing.T) {
 	}
 }
 
+func TestMCPAppReadinessShutdownDuringCheck(t *testing.T) {
+	app := NewApp(WithMCPIntrospection())
+	app.RegisterReadiness("dependency", func(ctx context.Context) error {
+		return app.Shutdown(ctx)
+	})
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	result, err := app.MCP.CallTool(t.Context(), "app_readiness", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.(map[string]any)
+	checks := got["checks"].([]map[string]any)
+	if got["ready"] != false || got["reason"] != "draining" || checks == nil || len(checks) != 0 {
+		t.Fatalf("readiness after shutdown began = %v, want draining with empty checks", got)
+	}
+}
+
 // TestMCPAppReadinessNoChecksNotReady pins that an app with no
 // readiness checks registered reports ready=false + a reason, rather
 // than silently reporting ready=true, which would hide a wiring miss.

@@ -61,16 +61,30 @@ func (q *CommitQueue) Add(fn func()) {
 	q.mu.Unlock()
 }
 
-// RunAfterCommit runs the queued work once, in Add order; call it only after Commit succeeds.
+// RunAfterCommit runs the queued work once, in Add order. Call it only after Commit succeeds.
+// If callbacks panic, it finishes the queue and propagates the first panic.
 func (q *CommitQueue) RunAfterCommit() {
 	q.mu.Lock()
 	fns := q.fns
 	q.fns = nil
 	q.drained = true
 	q.mu.Unlock()
-	for _, fn := range fns {
+	// Let the first panic unwind with its original stack.
+	defer func() {
+		for _, fn := range fns {
+			runAfterPanic(fn)
+		}
+	}()
+	for len(fns) > 0 {
+		fn := fns[0]
+		fns = fns[1:]
 		fn()
 	}
+}
+
+func runAfterPanic(fn func()) {
+	defer func() { _ = recover() }()
+	fn()
 }
 
 type commitQueueKey struct{}

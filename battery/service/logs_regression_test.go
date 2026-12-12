@@ -37,6 +37,34 @@ func TestTailFilePreservesTrailingBlankLines(t *testing.T) {
 	}
 }
 
+func TestServiceLogsZeroLines(t *testing.T) {
+	for _, goos := range []string{"darwin", "windows"} {
+		b, _, out := testBattery(t, goos, Config{})
+		inst, err := b.layoutFor(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(inst.logDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(inst.logPath(), []byte("old\nnew\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		check := func(n, want string) {
+			t.Helper()
+			out.Reset()
+			if err := b.Run(t.Context(), []string{"service", "logs", "-n", n}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := out.String(); got != want {
+				t.Errorf("%s logs -n %s printed %q, want %q", goos, n, got, want)
+			}
+		}
+		check("1", "new\n")
+		check("0", "")
+	}
+}
+
 func TestTrimLogReportsStatFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "log")
 	if err := os.Symlink(path, path); err != nil {
