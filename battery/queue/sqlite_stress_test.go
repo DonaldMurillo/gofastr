@@ -32,7 +32,7 @@ import (
 // the first settle that gave up, before any timing comes into it.
 func TestSQLiteFileStressDrainsClean(t *testing.T) {
 	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "stress.db")) +
-		"?_busy_timeout=5&_journal_mode=WAL"
+		"?_busy_timeout=5&_journal_mode=WAL&_synchronous=NORMAL"
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -62,37 +62,17 @@ const (
 )
 
 func assertStressDrainsClean(t *testing.T, db *sql.DB) {
-	ctx, cancel := context.WithTimeout(context.Background(), stressDeadline+5*time.Second)
-	defer cancel()
-
 	const jobs = stressJobs
 	var nacked atomic.Int64
 	settles := &settleFailureLog{}
-	mk := func() *DBQueue {
-		q, err := NewDBQueue(db, WithWorkers(6), WithDoneRetention(time.Hour),
-			WithLeaseTimeout(stressLease), WithDBLogger(slog.New(settles)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		q.RegisterHandler("ok", func(context.Context, Job) error { return nil })
-		q.RegisterHandler("boom", func(context.Context, Job) error {
-			nacked.Add(1)
-			return errors.New("flake")
-		})
-		return q
+	queues := []*DBQueue{
+		newStressQueue(t, db, settles, &nacked),
+		newStressQueue(t, db, settles, &nacked),
 	}
-	queues := []*DBQueue{mk(), mk()}
-	for _, q := range queues {
-		for i := range jobs / 2 {
-			typ := "ok"
-			if i%2 == 0 {
-				typ = "boom"
-			}
-			if err := q.Enqueue(ctx, Job{Type: typ, Payload: []byte("{}"), MaxAttempts: 3}); err != nil {
-				t.Fatalf("enqueue: %v", err)
-			}
-		}
-	}
+	enqueueStressJobs(t, queues, jobs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), stressDeadline+5*time.Second)
+	defer cancel()
 	for _, q := range queues {
 		q.Start(ctx)
 	}
@@ -109,6 +89,42 @@ func assertStressDrainsClean(t *testing.T, db *sql.DB) {
 		}
 		return n
 	}
+	waitStressDrain(t, ctx, db, settles, count, &nacked, jobs)
+}
+
+func newStressQueue(t *testing.T, db *sql.DB, settles *settleFailureLog, nacked *atomic.Int64) *DBQueue {
+	t.Helper()
+	q, err := NewDBQueue(db, WithWorkers(6), WithDoneRetention(time.Hour),
+		WithLeaseTimeout(stressLease), WithDBLogger(slog.New(settles)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.RegisterHandler("ok", func(context.Context, Job) error { return nil })
+	q.RegisterHandler("boom", func(context.Context, Job) error {
+		nacked.Add(1)
+		return errors.New("flake")
+	})
+	return q
+}
+
+func enqueueStressJobs(t *testing.T, queues []*DBQueue, jobs int) {
+	t.Helper()
+	setupCtx := context.Background()
+	for _, q := range queues {
+		for i := range jobs / 2 {
+			typ := "ok"
+			if i%2 == 0 {
+				typ = "boom"
+			}
+			if err := q.Enqueue(setupCtx, Job{Type: typ, Payload: []byte("{}"), MaxAttempts: 3}); err != nil {
+				t.Fatalf("enqueue: %v", err)
+			}
+		}
+	}
+}
+
+func waitStressDrain(t *testing.T, ctx context.Context, db *sql.DB, settles *settleFailureLog, count func(string) int, nacked *atomic.Int64, jobs int) {
+	t.Helper()
 	deadline := time.Now().Add(stressDeadline)
 	for time.Now().Before(deadline) {
 		if failed := settles.list(); len(failed) > 0 {
@@ -124,21 +140,26 @@ func assertStressDrainsClean(t *testing.T, db *sql.DB) {
 			t.Fatalf("count live: %v", err)
 		}
 		if live == 0 {
-			// Every job settled and nothing is stuck mid-flight.
-			if nacked.Load() == 0 {
-				t.Fatal("the flaky handler never ran; the soak proved nothing")
-			}
-			for _, status := range []string{"done", "failed"} {
-				if n := count(status); n != jobs/2 {
-					t.Fatalf("%s rows=%d, want %d", status, n, jobs/2)
-				}
-			}
+			verifyStressDrained(t, count, nacked, jobs)
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("drain did not finish in %v (pending rows: %d, stuck claimed rows: %d, settle failures: %v)",
 		stressDeadline, count("pending"), count("claimed"), settles.list())
+}
+
+func verifyStressDrained(t *testing.T, count func(string) int, nacked *atomic.Int64, jobs int) {
+	t.Helper()
+	// Every job settled and nothing is stuck mid-flight.
+	if nacked.Load() == 0 {
+		t.Fatal("the flaky handler never ran; the soak proved nothing")
+	}
+	for _, status := range []string{"done", "failed"} {
+		if n := count(status); n != jobs/2 {
+			t.Fatalf("%s rows=%d, want %d", status, n, jobs/2)
+		}
+	}
 }
 
 // settleFailureLog is a slog handler that keeps the worker's settle

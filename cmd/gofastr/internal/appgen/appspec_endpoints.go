@@ -22,40 +22,9 @@ func renderAppSpecEndpoints(bp appspec.AppSpec, decls []framework.EntityDeclarat
 	if err := appspec.ValidateAppSpecEndpoints(bp); err != nil {
 		return nil, "", err
 	}
-	generated := map[string]bool{}
-	pkg := map[string]string{}
-	for _, f := range entityFiles {
-		name := filepath.ToSlash(f.Name)
-		generated["entities/"+name] = true
-		if !strings.Contains(name, "/") {
-			pkg["entities/"+name] = f.Content
-		}
-	}
-	byFile := map[string][]settings.Endpoint{}
-	var order []string
-	for _, e := range bp.Endpoints {
-		file := e.HandlerFile()
-		if generated[file] || file == AppEndpointsPath {
-			return nil, "", fmt.Errorf("app spec: endpoint %s: handler file %s is a file generate app writes for the entities; link a file of its own, such as entities/%s_endpoints.go", e.Name, file, e.Entity)
-		}
-		if _, ok := byFile[file]; !ok {
-			order = append(order, file)
-		}
-		byFile[file] = append(byFile[file], e)
-	}
-	entityStructs := map[string]string{}
-	entityTables := map[string]string{}
-	for _, d := range decls {
-		entityStructs[d.Name] = appspec.ToCamelCase(d.Name)
-		entityTables[d.Name] = declTable(d)
-	}
-	for _, file := range order {
-		content, err := renderEndpointStubFile(byFile[file], entityStructs, entityTables)
-		if err != nil {
-			return nil, "", err
-		}
-		pkg[file] = content
-		files = append(files, GeneratedFile{Name: filepath.FromSlash(file), Content: content})
+	pkg, files, err := renderEndpointStubFiles(bp.Endpoints, decls, entityFiles)
+	if err != nil {
+		return nil, "", err
 	}
 	src, err := parseEntitiesSource(pkg)
 	if err != nil {
@@ -70,7 +39,7 @@ func renderAppSpecEndpoints(bp appspec.AppSpec, decls []framework.EntityDeclarat
 		return nil, "", err
 	}
 	files = append(files,
-		GeneratedFile{Name: filepath.FromSlash(AppEndpointsPath), Content: registration},
+		GeneratedFile{Name: AppEndpointsPath, Content: registration},
 		GeneratedFile{Name: settings.FileName, Content: settings.FormatEndpoints(bp.Endpoints)},
 	)
 	withEndpoints := DeclsWithEndpoints(decls, eps)
@@ -82,6 +51,53 @@ func renderAppSpecEndpoints(bp appspec.AppSpec, decls []framework.EntityDeclarat
 		return nil, "", err
 	}
 	return files, client, nil
+}
+
+func renderEndpointStubFiles(endpoints []settings.Endpoint, decls []framework.EntityDeclaration, entityFiles []GeneratedFile) (map[string]string, []GeneratedFile, error) {
+	generated := map[string]bool{}
+	pkg := map[string]string{}
+	for _, f := range entityFiles {
+		name := filepath.ToSlash(f.Name)
+		generated["entities/"+name] = true
+		if !strings.Contains(name, "/") {
+			pkg["entities/"+name] = f.Content
+		}
+	}
+	byFile, order, err := groupAppSpecEndpoints(endpoints, generated)
+	if err != nil {
+		return nil, nil, err
+	}
+	entityStructs, entityTables := map[string]string{}, map[string]string{}
+	for _, d := range decls {
+		entityStructs[d.Name] = appspec.ToCamelCase(d.Name)
+		entityTables[d.Name] = declTable(d)
+	}
+	var files []GeneratedFile
+	for _, file := range order {
+		content, err := renderEndpointStubFile(byFile[file], entityStructs, entityTables)
+		if err != nil {
+			return nil, nil, err
+		}
+		pkg[file] = content
+		files = append(files, GeneratedFile{Name: filepath.ToSlash(file), Content: content})
+	}
+	return pkg, files, nil
+}
+
+func groupAppSpecEndpoints(endpoints []settings.Endpoint, generated map[string]bool) (map[string][]settings.Endpoint, []string, error) {
+	byFile := map[string][]settings.Endpoint{}
+	var order []string
+	for _, e := range endpoints {
+		file := e.HandlerFile()
+		if generated[file] || file == AppEndpointsPath {
+			return nil, nil, fmt.Errorf("app spec: endpoint %s: handler file %s is a file generate app writes for the entities; link a file of its own, such as entities/%s_endpoints.go", e.Name, file, e.Entity)
+		}
+		if _, ok := byFile[file]; !ok {
+			order = append(order, file)
+		}
+		byFile[file] = append(byFile[file], e)
+	}
+	return byFile, order, nil
 }
 
 func renderEndpointStubFile(eps []settings.Endpoint, entityStructs, entityTables map[string]string) (string, error) {

@@ -414,8 +414,18 @@ fi
 exit 2
 `
 
+func requireReleaseGateTools(t *testing.T) {
+	t.Helper()
+	for _, tool := range []string{"bash", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not on PATH", tool)
+		}
+	}
+}
+
 func runGate(t *testing.T, sha, mainHead string, tc gateCase) (bool, string) {
 	t.Helper()
+	requireReleaseGateTools(t)
 	dir := t.TempDir()
 
 	checkRuns := filepath.Join(dir, "check_runs.json")
@@ -450,7 +460,7 @@ func runGate(t *testing.T, sha, mainHead string, tc gateCase) (bool, string) {
 		releaseExists = "1"
 	}
 
-	script := filepath.Join("..", "..", "scripts", "release-gate.sh")
+	script := filepath.ToSlash(filepath.Join("..", "..", "scripts", "release-gate.sh"))
 	cmd := exec.Command("bash", script, "v0.99.0", "owner/repo", sha, manifest)
 	cmd.Env = append(os.Environ(),
 		"GH_BIN="+gh,

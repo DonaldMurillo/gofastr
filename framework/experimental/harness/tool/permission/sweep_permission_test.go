@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 func TestPromoteDenyOverridesPresetAllow(t *testing.T) {
@@ -47,16 +48,8 @@ func TestRuleFilesAreOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{presetPath, e.PersistencePath} {
-		info, err := os.Stat(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm()&0o077 != 0 {
-			t.Errorf("%s mode %v, want owner-only", p, info.Mode().Perm())
-		}
-		if dinfo, _ := os.Stat(filepath.Dir(p)); dinfo.Mode().Perm()&0o077 != 0 {
-			t.Errorf("%s dir mode %v, want owner-only", p, dinfo.Mode().Perm())
-		}
+		filepermtest.AssertOwnerOnly(t, p, 0o600)
+		filepermtest.AssertOwnerOnly(t, filepath.Dir(p), 0o700)
 	}
 }
 

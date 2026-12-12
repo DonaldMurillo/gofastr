@@ -238,44 +238,117 @@ func LegacyKeys() []string {
 // LegacyKeysStayReachable plants an object under each legacy key and fails
 // unless Exists, Get, GetRange and Delete reach it while Save refuses it.
 func (s Suite) LegacyKeysStayReachable(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	store := s.NewStore(t, dir)
+	kit := newLegacyKeys(t)
+	store := s.NewStore(t, kit.dir)
+	planted := 0
 	for _, key := range LegacyKeys() {
-		full := filepath.Join(dir, filepath.FromSlash(key))
-		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-			t.Fatalf("%q: mkdir: %v", key, err)
+		if full, ok := kit.plant(key); ok {
+			planted++
+			s.assertLegacyKeyReachable(t, store, key, full)
 		}
-		if err := os.WriteFile(full, []byte("payload"), 0o600); err != nil {
-			t.Logf("%q: the host filesystem cannot hold this key: %v", key, err)
+	}
+	if planted == 0 {
+		t.Skip("host filesystem cannot hold any non-portable legacy key under its exact name")
+	}
+}
+
+// legacyKeys plants objects an earlier release wrote under a directory of
+// its own, reached only through an os.Root.
+type legacyKeys struct {
+	t    *testing.T
+	dir  string
+	root *os.Root
+}
+
+func newLegacyKeys(t *testing.T) legacyKeys {
+	t.Helper()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return legacyKeys{t: t, dir: dir, root: root}
+}
+
+// plant writes one object under its legacy key and reports whether the host
+// filesystem holds that key under its exact name.
+func (k legacyKeys) plant(key string) (string, bool) {
+	k.t.Helper()
+	rel := filepath.FromSlash(key)
+	if parent := filepath.Dir(rel); parent != "." {
+		if err := k.root.MkdirAll(parent, 0o700); err != nil {
+			if runtime.GOOS != "windows" {
+				k.t.Fatalf("%q: mkdir: %v", key, err)
+			}
+			k.t.Logf("%q: the host filesystem cannot hold this key's directory: %v", key, err)
+			return "", false
+		}
+	}
+	if err := k.root.WriteFile(rel, []byte("payload"), 0o600); err != nil {
+		k.t.Logf("%q: the host filesystem cannot hold this key: %v", key, err)
+		return "", false
+	}
+	if !k.dirHasExactEntry(rel) {
+		k.t.Logf("%q: the host filesystem rewrote or diverted this key name", key)
+		return "", false
+	}
+	return filepath.Join(k.dir, rel), true
+}
+
+func (k legacyKeys) dirHasExactEntry(rel string) bool {
+	dir, err := k.root.Open(filepath.Dir(rel))
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return false
+	}
+	name := filepath.Base(rel)
+	for _, e := range entries {
+		if e.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (s Suite) assertLegacyKeyReachable(t *testing.T, store Store, key, full string) {
+	t.Helper()
+	ctx := context.Background()
+	if ok, err := store.Exists(ctx, key); err != nil || !ok {
+		t.Errorf("[%s-legacy-key] Exists(%q) = %v, %v; an object an earlier release wrote must stay reachable", s.Tag, key, ok, err)
+	}
+	s.assertLegacyKeyReads(t, ctx, store, key)
+	if err := store.Save(ctx, key, strings.NewReader("new")); err == nil {
+		t.Errorf("[%s-legacy-key] Save(%q) succeeded; a new write must stay portable", s.Tag, key)
+	}
+	if err := store.Delete(ctx, key); err != nil {
+		t.Errorf("[%s-legacy-key] Delete(%q) = %v; an object an earlier release wrote must stay removable", s.Tag, key, err)
+	}
+	if _, err := os.Lstat(full); !os.IsNotExist(err) {
+		t.Errorf("[%s-legacy-key] after Delete(%q) the file is still there: %v", s.Tag, key, err)
+	}
+}
+
+func (s Suite) assertLegacyKeyReads(t *testing.T, ctx context.Context, store Store, key string) {
+	t.Helper()
+	readers := map[string]func() (io.ReadCloser, error){
+		"Get":      func() (io.ReadCloser, error) { return store.Get(ctx, key) },
+		"GetRange": func() (io.ReadCloser, error) { return store.GetRange(ctx, key) },
+	}
+	for name, get := range readers {
+		rc, err := get()
+		if err != nil {
+			t.Errorf("[%s-legacy-key] %s(%q) = %v; an object an earlier release wrote must stay readable", s.Tag, name, key, err)
 			continue
 		}
-		if ok, err := store.Exists(ctx, key); err != nil || !ok {
-			t.Errorf("[%s-legacy-key] Exists(%q) = %v, %v; an object an earlier release wrote must stay reachable", s.Tag, key, ok, err)
-		}
-		for name, get := range map[string]func() (io.ReadCloser, error){
-			"Get":      func() (io.ReadCloser, error) { return store.Get(ctx, key) },
-			"GetRange": func() (io.ReadCloser, error) { return store.GetRange(ctx, key) },
-		} {
-			rc, err := get()
-			if err != nil {
-				t.Errorf("[%s-legacy-key] %s(%q) = %v; an object an earlier release wrote must stay readable", s.Tag, name, key, err)
-				continue
-			}
-			body, _ := io.ReadAll(rc)
-			rc.Close()
-			if string(body) != "payload" {
-				t.Errorf("[%s-legacy-key] %s(%q) = %q, want payload", s.Tag, name, key, body)
-			}
-		}
-		if err := store.Save(ctx, key, strings.NewReader("new")); err == nil {
-			t.Errorf("[%s-legacy-key] Save(%q) succeeded; a new write must stay portable", s.Tag, key)
-		}
-		if err := store.Delete(ctx, key); err != nil {
-			t.Errorf("[%s-legacy-key] Delete(%q) = %v; an object an earlier release wrote must stay removable", s.Tag, key, err)
-		}
-		if _, err := os.Lstat(full); !os.IsNotExist(err) {
-			t.Errorf("[%s-legacy-key] after Delete(%q) the file is still there: %v", s.Tag, key, err)
+		body, _ := io.ReadAll(rc)
+		rc.Close()
+		if string(body) != "payload" {
+			t.Errorf("[%s-legacy-key] %s(%q) = %q, want payload", s.Tag, name, key, body)
 		}
 	}
 }

@@ -98,7 +98,8 @@ func runHarnessBoot(f harnessFlags) {
 		cli.OsExit(1)
 	}
 
-	logger := buildLogger(xdgState, f.logToStderr, f.logLevel)
+	logger, closeLogger := buildLogger(xdgState, f.logToStderr, f.logLevel)
+	defer closeLogger()
 	logger.Info("boot", "profile", prof.Name, "model", prof.DefaultModel)
 
 	machineKey, err := machineKeyFromEnv()
@@ -221,7 +222,7 @@ func loadProfile(useFramework bool, explicit string) (*profile.Profile, error) {
 	return profile.Embedded(name)
 }
 
-func buildLogger(xdgState string, toStderr bool, levelSpec string) *logging.Logger {
+func buildLogger(xdgState string, toStderr bool, levelSpec string) (*logging.Logger, func()) {
 	logDir := filepath.Join(xdgState, "log")
 	_ = os.MkdirAll(logDir, 0o700)
 	dailyWriter, err := logging.NewDailyFileWriter(logDir)
@@ -243,7 +244,12 @@ func buildLogger(xdgState string, toStderr bool, levelSpec string) *logging.Logg
 	if levelSpec != "" {
 		_ = l.ApplyOverrides(levelSpec)
 	}
-	return l
+	closeLog := func() {
+		if dailyWriter != nil {
+			_ = dailyWriter.Close()
+		}
+	}
+	return l, closeLog
 }
 
 func machineKeyFromEnv() ([]byte, error) {

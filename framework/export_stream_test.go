@@ -18,6 +18,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 	sqlite3 "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -111,6 +112,11 @@ func TestExportStreamsEachPageToDisk(t *testing.T) {
 	if want := []int{1, 2, 3}; !slices.Equal(onDisk, want) {
 		t.Fatalf("rows on disk at each continuation page = %v, want %v (-1: no file yet)", onDisk, want)
 	}
+	assertExportedWidgets(t, dir, path)
+}
+
+func assertExportedWidgets(t *testing.T, dir, path string) {
+	t.Helper()
 	man := readManifest(t, dir)
 	for _, e := range man.Entities {
 		if e.Name != "widgets" {
@@ -126,13 +132,7 @@ func TestExportStreamsEachPageToDisk(t *testing.T) {
 		if !bytes.Contains(data, []byte(`"<a&b>"`)) {
 			t.Fatalf("archive escaped markup characters, want them as written:\n%s", data)
 		}
-		st, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if st.Mode().Perm() != 0o600 {
-			t.Fatalf("ndjson mode %o, want 600", st.Mode().Perm())
-		}
+		filepermtest.AssertOwnerOnly(t, path, 0o600)
 		return
 	}
 	t.Fatal("widgets missing from the manifest")
