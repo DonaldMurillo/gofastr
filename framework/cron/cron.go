@@ -420,6 +420,9 @@ func (s *Scheduler) catchUp(ctx context.Context, last, tick, now time.Time) time
 	if now.Sub(tick) >= s.tickEv {
 		end = now.Truncate(s.tickEv)
 	}
+	if now.Before(end) || !end.After(last) {
+		return last
+	}
 	start := last
 	if end.Sub(start) > maxCatchUp {
 		start = end.Add(-maxCatchUp)

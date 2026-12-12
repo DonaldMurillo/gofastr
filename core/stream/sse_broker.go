@@ -197,122 +197,16 @@ const maxSubscriberID = 256
 // evicted. It reads ?subscriber_id (or X-Subscriber-ID), ?buffer= (or
 // X-SSE-Buffer, clamped to MaxBuf) and the ?event= filter.
 func (b *SSEBroker) Subscribe(w http.ResponseWriter, r *http.Request) {
-	bufSize := b.defaultBuf
-	if v := r.URL.Query().Get("buffer"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			bufSize = n
-		}
-	} else if v := r.Header.Get("X-SSE-Buffer"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			bufSize = n
-		}
-	}
-	if bufSize > b.maxBuf {
-		bufSize = b.maxBuf
-	}
-	if bufSize <= 0 {
-		bufSize = b.defaultBuf
-	}
-
-	subID := r.URL.Query().Get("subscriber_id")
-	if subID == "" {
-		subID = r.Header.Get("X-Subscriber-ID")
-	}
-	if subID == "" {
-		subID = generateSubscriberID()
-	}
-	if len(subID) > maxSubscriberID {
-		subID = subID[:maxSubscriberID]
-	}
-
-	filter := r.URL.Query().Get("event")
-
-	rc := http.NewResponseController(w)
-	sub := &subscriber{
-		requestedID: subID,
-		ch:          make(chan sseEvent, bufSize),
-		filter:      filter,
-		done:        make(chan struct{}),
-		slowMode:    b.parseSlowMode(r),
-		cut:         func() { _ = rc.SetWriteDeadline(time.Now()) },
-	}
-	defer func() {
-		sub.cutMu.Lock()
-		sub.returned = true
-		sub.cutMu.Unlock()
-	}()
-
-	sub.principal = b.principalFor(r)
-
-	b.mu.Lock()
-	registrationID := subID
-	var prev *subscriber
-	if sub.principal != "" {
-		for id, incumbent := range b.subscribers {
-			if incumbent.requestedID == sub.requestedID && incumbent.principal == sub.principal {
-				registrationID = id
-				prev = incumbent
-				break
-			}
-		}
-	}
-
-	replacing := prev != nil
-	if !replacing {
-		if _, used := b.subscribers[registrationID]; used {
-			for {
-				registrationID = generateSubscriberID()
-				if _, exists := b.subscribers[registrationID]; !exists {
-					break
-				}
-			}
-		}
-	}
-
-	if b.maxSubs > 0 && !replacing && len(b.subscribers) >= b.maxSubs {
-		b.mu.Unlock()
-		i18n.HTTPError(w, r, http.StatusServiceUnavailable, reasonTooManySubscribers)
+	sub := b.newSubscriber(w, r)
+	if !b.registerSubscriber(sub, w, r) {
 		return
 	}
-	var evicted *subscriber
-	if replacing {
-		b.spliceSeatLocked(prev)
-		close(prev.done)
-		evicted = prev
-		b.seatOrder[sub.principal] = append(b.seatOrder[sub.principal], sub)
-	} else if _, ok := AdmitSeatFunc(b.seatOrder, sub.principal, b.seatCap, b.seatOverflow,
-		func(string) *subscriber { return sub },
-		func(oldest *subscriber) {
-			delete(b.subscribers, oldest.regID)
-			close(oldest.done)
-			evicted = oldest
-		}); !ok {
-		b.mu.Unlock()
-		i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
-		return
-	}
-	sub.regID = registrationID
-	b.subscribers[registrationID] = sub
-	b.mu.Unlock()
-	if evicted != nil {
-		evicted.interruptWrite()
-	}
-	subID = registrationID
-
-	defer func() {
-		b.mu.Lock()
-		b.spliceSeatLocked(sub)
-		if cur, ok := b.subscribers[subID]; ok && cur == sub {
-			delete(b.subscribers, subID)
-			close(sub.done)
-		}
-		b.mu.Unlock()
-	}()
+	defer b.unregisterSubscriber(sub)
 
 	sse := NewSSEWriter(w)
-	sse.ensureHeaders()
-	sse.Flush()
-
+	if err := sse.flush(); err != nil {
+		return
+	}
 	ctxDone := r.Context().Done()
 	held := func() bool {
 		_, ok := handler.RecheckPrincipal(r.Context())
@@ -333,30 +227,142 @@ func (b *SSEBroker) Subscribe(w http.ResponseWriter, r *http.Request) {
 		case <-sub.done:
 			return
 		case <-hbCh:
-			if !held() {
-				return
-			}
-			if err := sse.WriteComment("heartbeat"); err != nil {
+			if !held() || sse.WriteComment("heartbeat") != nil {
 				return
 			}
 		case evt, ok := <-sub.ch:
-			if !ok {
-				return
-			}
-			if !sub.wants(evt.Name) {
-				continue
-			}
-			if !held() {
-				return
-			}
-			if evt.ID != "" {
-				sse.SetID(evt.ID)
-			}
-			if err := sse.WriteEvent(evt.Name, evt.Data); err != nil {
+			if !ok || !sub.sendEvent(sse, evt, held) {
 				return
 			}
 		}
 	}
+}
+
+func (b *SSEBroker) unregisterSubscriber(sub *subscriber) {
+	b.mu.Lock()
+	b.spliceSeatLocked(sub)
+	if cur, ok := b.subscribers[sub.regID]; ok && cur == sub {
+		delete(b.subscribers, sub.regID)
+		close(sub.done)
+	}
+	b.mu.Unlock()
+
+	sub.cutMu.Lock()
+	sub.returned = true
+	sub.cutMu.Unlock()
+}
+
+func (b *SSEBroker) subscriberBuffer(r *http.Request) int {
+	bufSize := b.defaultBuf
+	if v := r.URL.Query().Get("buffer"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			bufSize = n
+		}
+	} else if v := r.Header.Get("X-SSE-Buffer"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			bufSize = n
+		}
+	}
+	if bufSize > b.maxBuf {
+		bufSize = b.maxBuf
+	}
+	if bufSize <= 0 {
+		bufSize = b.defaultBuf
+	}
+
+	return bufSize
+}
+
+func (b *SSEBroker) newSubscriber(w http.ResponseWriter, r *http.Request) *subscriber {
+	subID := r.URL.Query().Get("subscriber_id")
+	if subID == "" {
+		subID = r.Header.Get("X-Subscriber-ID")
+	}
+	if subID == "" {
+		subID = generateSubscriberID()
+	}
+	if len(subID) > maxSubscriberID {
+		subID = subID[:maxSubscriberID]
+	}
+
+	filter := r.URL.Query().Get("event")
+
+	rc := http.NewResponseController(w)
+	return &subscriber{
+		principal:   b.principalFor(r),
+		requestedID: subID,
+		ch:          make(chan sseEvent, b.subscriberBuffer(r)),
+		filter:      filter,
+		done:        make(chan struct{}),
+		slowMode:    b.parseSlowMode(r),
+		cut:         func() { _ = rc.SetWriteDeadline(time.Now()) },
+	}
+}
+
+func (b *SSEBroker) subscriberSlotLocked(sub *subscriber) (string, *subscriber) {
+	if sub.principal != "" {
+		for id, incumbent := range b.subscribers {
+			if incumbent.requestedID == sub.requestedID && incumbent.principal == sub.principal {
+				return id, incumbent
+			}
+		}
+	}
+	id := sub.requestedID
+	for {
+		if _, used := b.subscribers[id]; !used {
+			return id, nil
+		}
+		id = generateSubscriberID()
+	}
+}
+
+func (b *SSEBroker) registerSubscriber(sub *subscriber, w http.ResponseWriter, r *http.Request) bool {
+	b.mu.Lock()
+	registrationID, prev := b.subscriberSlotLocked(sub)
+	replacing := prev != nil
+	if b.maxSubs > 0 && !replacing && len(b.subscribers) >= b.maxSubs {
+		b.mu.Unlock()
+		i18n.HTTPError(w, r, http.StatusServiceUnavailable, reasonTooManySubscribers)
+		return false
+	}
+	var evicted *subscriber
+	if replacing {
+		b.spliceSeatLocked(prev)
+		close(prev.done)
+		evicted = prev
+		b.seatOrder[sub.principal] = append(b.seatOrder[sub.principal], sub)
+	} else if _, ok := AdmitSeatFunc(b.seatOrder, sub.principal, b.seatCap, b.seatOverflow,
+		func(string) *subscriber { return sub },
+		func(oldest *subscriber) {
+			delete(b.subscribers, oldest.regID)
+			close(oldest.done)
+			evicted = oldest
+		}); !ok {
+		b.mu.Unlock()
+		i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
+		return false
+	}
+	sub.regID = registrationID
+	b.subscribers[registrationID] = sub
+	b.mu.Unlock()
+	if evicted != nil {
+		evicted.interruptWrite()
+	}
+	return true
+}
+
+func (sub *subscriber) sendEvent(sse *SSEWriter, evt sseEvent, held func() bool) bool {
+	if !sub.wants(evt.Name) {
+		return true
+	}
+	if !held() {
+		return false
+	}
+	if evt.ID != "" {
+		sse.SetID(evt.ID)
+	}
+	return sse.WriteEvent(evt.Name, evt.Data) == nil
+
 }
 
 // Publish delivers an event to every local subscriber and, with a Fanout,

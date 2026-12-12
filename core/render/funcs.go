@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,9 +32,14 @@ var FuncMap = map[string]any{
 
 var funcMu sync.RWMutex
 
+func isNilFunc(fn any) bool {
+	v := reflect.ValueOf(fn)
+	return fn == nil || v.Kind() == reflect.Func && v.IsNil()
+}
+
 // RegisterFunc sets FuncMap[name] to fn, replacing any earlier one; it panics on a nil fn.
 func RegisterFunc(name string, fn any) {
-	if fn == nil {
+	if isNilFunc(fn) {
 		panic(fmt.Sprintf("render: RegisterFunc(%q, nil)", name))
 	}
 	funcMu.Lock()

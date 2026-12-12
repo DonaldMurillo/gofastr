@@ -33,9 +33,12 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 		return nil, fmt.Errorf("event: AttachFanout: fanout already attached")
 	}
 	bus.fanoutAttached = true
+	if bus.fanoutNodeID == "" {
+		bus.fanoutNodeID = fanout.NewNodeID()
+	}
+	nodeID := bus.fanoutNodeID
 	bus.mu.Unlock()
 
-	nodeID := fanout.NewNodeID()
 	cancel, err := f.Subscribe(fanoutTopic, func(raw []byte) {
 		_, body, ok := fanout.UnwrapForeign(nodeID, raw)
 		if !ok {
@@ -55,6 +58,40 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 		return nil, fmt.Errorf("event: AttachFanout: subscribe %q: %w", fanoutTopic, err)
 	}
 
+	queue := make(chan []byte, bridgeQueueDepth)
+	publisherCtx, stopPublisher := context.WithCancel(context.Background())
+	publisherDone := make(chan struct{})
+	go func() {
+		defer close(publisherDone)
+		for publisherCtx.Err() == nil {
+			select {
+			case <-publisherCtx.Done():
+				return
+			case data := <-queue:
+				ctx, cancel := context.WithTimeout(publisherCtx, bridgePublishTimeout)
+				publishSafely(ctx, f, data)
+				cancel()
+			}
+		}
+	}()
+
+	clearTap := bus.setTap(bridgeTap(nodeID, queue))
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			clearTap()
+			stopPublisher()
+			cancel()
+			<-publisherDone
+			bus.mu.Lock()
+			bus.fanoutAttached = false
+			bus.mu.Unlock()
+		})
+	}, nil
+}
+
+func bridgeTap(nodeID string, queue chan []byte) func(context.Context, Event) {
 	var (
 		mu               sync.Mutex
 		marshalErrLogged bool
@@ -72,30 +109,13 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 		)
 	}
 
-	queue := make(chan []byte, bridgeQueueDepth)
-	publisherCtx, stopPublisher := context.WithCancel(context.Background())
-	publisherDone := make(chan struct{})
 	var overflowOnce sync.Once
 	logOverflowOnce := func() {
 		overflowOnce.Do(func() {
 			slog.Default().Warn("event: fanout bridge publish queue overflowed; dropping envelopes (lossy real-time lane)", "topic", fanoutTopic)
 		})
 	}
-	go func() {
-		defer close(publisherDone)
-		for publisherCtx.Err() == nil {
-			select {
-			case <-publisherCtx.Done():
-				return
-			case data := <-queue:
-				ctx, cancel := context.WithTimeout(publisherCtx, bridgePublishTimeout)
-				publishSafely(ctx, f, data)
-				cancel()
-			}
-		}
-	}()
-
-	tap := func(ctx context.Context, ev Event) {
+	return func(ctx context.Context, ev Event) {
 		if IsRemote(ctx) {
 			return
 		}
@@ -120,20 +140,6 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 			}
 		}
 	}
-	clearTap := bus.setTap(tap)
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			clearTap()
-			stopPublisher()
-			cancel()
-			<-publisherDone
-			bus.mu.Lock()
-			bus.fanoutAttached = false
-			bus.mu.Unlock()
-		})
-	}, nil
 }
 
 func marshalEvent(ev Event) (data []byte, err error) {

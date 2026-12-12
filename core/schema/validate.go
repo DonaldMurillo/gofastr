@@ -261,7 +261,7 @@ func validateTimestamp(value any) error {
 		return violate(ReasonNotString, nil)
 	}
 	ts, err := time.Parse(time.RFC3339, s)
-	if err != nil || ts.UTC().Year() < 1 {
+	if year := ts.UTC().Year(); err != nil || year < 1 || year > 9999 {
 		return violate(ReasonNotTimestamp, nil)
 	}
 	return nil

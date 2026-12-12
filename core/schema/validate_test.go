@@ -345,6 +345,18 @@ func TestValidateTimestamp_Invalid(t *testing.T) {
 	}
 }
 
+func TestValidateTimestampUTCUpperBound(t *testing.T) {
+	f := Field{Name: "created", Type: Timestamp}
+	const last = "9999-12-31T22:59:59.999999-01:00"
+	if err := Validate(f, last); err != nil {
+		t.Fatalf("last microsecond of year 9999 UTC refused: %v", err)
+	}
+	const overflow = "9999-12-31T23:00:00-01:00"
+	if err := Validate(f, overflow); err == nil {
+		t.Fatalf("accepted %q, which binds as %q", overflow, TimestampArg(overflow))
+	}
+}
+
 // ---------- Date ----------
 
 func TestValidateDate_Valid(t *testing.T) {

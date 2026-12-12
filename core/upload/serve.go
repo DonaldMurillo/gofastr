@@ -64,24 +64,24 @@ func ServeHandler(storage Storage) http.HandlerFunc {
 			return
 		}
 		defer rc.Close()
+		serveStream(w, r, key, rc)
+	}
+}
 
-		head := make([]byte, 512)
-		n, readErr := io.ReadFull(rc, head)
-		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
-			i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		head = head[:n]
+func serveStream(w http.ResponseWriter, r *http.Request, key string, rc io.Reader) {
+	head, err := io.ReadAll(io.LimitReader(rc, 512))
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
 
-		setServeHeaders(w, key, http.DetectContentType(head))
-
-		if r.Method == http.MethodHead {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, io.MultiReader(bytes.NewReader(head), rc))
+	setServeHeaders(w, key, http.DetectContentType(head))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	if _, err := io.Copy(w, io.MultiReader(bytes.NewReader(head), rc)); err != nil {
+		panic(http.ErrAbortHandler)
 	}
 }
 

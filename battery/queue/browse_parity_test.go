@@ -17,6 +17,33 @@ type browsingQueue interface {
 	ReplayReporter
 }
 
+func TestBrowseAndReplayParityConcurrent(t *testing.T) {
+	_, db := openDBQueue(t, 0)
+	for name, q := range map[string]browsingQueue{
+		"memory": NewMemoryQueue(0),
+		"redis":  NewRedisQueue(newMockRedis(), "parity"),
+		"sqlite": db,
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer q.Close()
+			id := driveToFailure(t, q)
+			results := make(chan bool, 2)
+			replay := func() {
+				ok, err := q.ReplayJob(t.Context(), id)
+				if err != nil {
+					t.Error(err)
+				}
+				results <- ok
+			}
+			go replay()
+			replay()
+			if <-results == <-results {
+				t.Fatal("exactly one caller must replay the failed job")
+			}
+		})
+	}
+}
+
 func TestBrowseAndReplayParity(t *testing.T) {
 	scenario := func(t *testing.T, q browsingQueue) {
 		ctx := context.Background()

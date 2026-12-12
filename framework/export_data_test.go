@@ -107,6 +107,18 @@ func fixedExportTime() time.Time {
 	return time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
 }
 
+func TestExportRefusesMissingSQLiteColumn(t *testing.T) {
+	app, db := newExportTestApp(t)
+	defer db.Close()
+	seedExportRows(t, db)
+	cascadeExec(t, db, `ALTER TABLE tags DROP COLUMN name`)
+
+	err := app.ExportData(context.Background(), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "tags") || !strings.Contains(err.Error(), "name") {
+		t.Fatalf("export error = %v, want missing column tags.name", err)
+	}
+}
+
 // TestExportImportDataRoundTrip: export → wipe → import restores every row,
 // column, id, timestamp, owner, tenant, hidden value, and the soft-deleted row.
 func TestExportImportDataRoundTrip(t *testing.T) {

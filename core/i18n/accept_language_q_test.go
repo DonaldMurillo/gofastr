@@ -22,6 +22,15 @@ func qTestTranslator(fallback string, locales ...string) *Translator {
 	return NewTranslator(c, fallback)
 }
 
+func TestAcceptLanguageWeightIsCaseInsensitive(t *testing.T) {
+	tr := qTestTranslator("en", "en", "fr")
+	for _, header := range []string{"en;Q=0.2, fr;q=0.8", "en;Q=0, *"} {
+		if got := negotiateHeader(tr, header); got != "fr" {
+			t.Errorf("%q negotiated %q, want fr", header, got)
+		}
+	}
+}
+
 // A wildcard matches any catalog locale the header did not refuse with
 // q=0; it used to match nothing, so the refused fallback was served.
 func TestWildcardSkipsRefusedLocale(t *testing.T) {

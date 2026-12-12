@@ -425,6 +425,12 @@ func TestSweepBackstopCompletesAgedParent(t *testing.T) {
 // ============================================================================
 
 func TestCorruptPayloadNeverReachesHandler(t *testing.T) {
+	t.Run("truncated", func(t *testing.T) { checkCorruptPayload(t, `{"broken": tru`) })
+	t.Run("empty", func(t *testing.T) { checkCorruptPayload(t, "") })
+}
+
+func checkCorruptPayload(t *testing.T, payload string) {
+	t.Helper()
 	db, o := openOutbox(t, WithMaxAttempts(1), WithHandlerGrace(0))
 	ctx := context.Background()
 
@@ -438,7 +444,7 @@ func TestCorruptPayloadNeverReachesHandler(t *testing.T) {
 	if _, err := db.ExecContext(ctx, fmt.Sprintf(
 		`INSERT INTO %s (id, type, payload, status, attempts, created_at)
 		 VALUES (?, 't', ?, 'pending', 0, ?)`, o.qt()),
-		id, `{"broken": tru`, o.now().UTC()); err != nil {
+		id, payload, o.now().UTC()); err != nil {
 		t.Fatalf("seed corrupt parent: %v", err)
 	}
 	insertDelivery(t, db, o, id, "c", "pending", 0, "")

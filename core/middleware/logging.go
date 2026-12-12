@@ -134,11 +134,11 @@ func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error) {
 
 type flushWriter struct{ *responseWriter }
 
-func (f flushWriter) Flush() {
+func (f flushWriter) Flush() { _ = f.FlushError() }
+
+func (f flushWriter) FlushError() error {
 	f.responseWriter.latchImplicit()
-	if fl, ok := f.responseWriter.ResponseWriter.(http.Flusher); ok {
-		fl.Flush()
-	}
+	return http.NewResponseController(f.responseWriter.ResponseWriter).Flush()
 }
 
 type hijackWriter struct{ *responseWriter }

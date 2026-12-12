@@ -228,6 +228,37 @@ func TestNestedStructPrefixed(t *testing.T) {
 	}
 }
 
+type trackingSource struct{ read bool }
+
+func (s *trackingSource) Get(string) (string, bool) {
+	s.read = true
+	return "", false
+}
+
+func TestLoadRejectsValidationOnNestedStructBeforeReading(t *testing.T) {
+	type DB struct{ Port int }
+	for _, cfg := range []any{
+		&struct {
+			DB DB `validate:"min=1"`
+		}{},
+		&struct {
+			DB *DB `validate:"min=1"`
+		}{},
+		&struct {
+			DB `validate:"min=1"`
+		}{},
+		&struct {
+			*DB `validate:"unsupported=1"`
+		}{},
+	} {
+		var src trackingSource
+		err := config.Load(cfg, &src)
+		if err == nil || !strings.Contains(err.Error(), "field DB") || src.read {
+			t.Errorf("Load(%T) = %v, source read = %v, want a DB validation error before reading", cfg, err, src.read)
+		}
+	}
+}
+
 func TestSensitiveValueRedacted(t *testing.T) {
 	type cfg struct {
 		Password int `config:"PASSWORD" sensitive:"true"`

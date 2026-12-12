@@ -300,43 +300,49 @@ func collectConfigFields(t reflect.Type, index []int, path, legacy string, legac
 		if path != "" {
 			p = path + "." + f.Name
 		}
-		if f.Anonymous {
-			ft := f.Type
-			if ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if f.Anonymous && ft.Kind() == reflect.Struct {
+			if err := collectEmbeddedFields(t, ft, f, idx, p, legacy, legacyOK, active, out); err != nil {
+				return err
 			}
-			if ft.Kind() == reflect.Struct {
-				if tag := f.Tag.Get("config"); tag != "" {
-					return fmt.Errorf("config: %s: embedded struct %s has config tag %q, but an embedded struct's fields are promoted and read without a prefix; name the field (%s %s) to read them under %s_",
-						t, p, tag, f.Name, f.Type, strings.ToUpper(f.Name))
-				}
-				if active[ft] {
-					return fmt.Errorf("config: recursive struct %s is unsupported", ft)
-				}
-				active[ft] = true
-				err := collectConfigFields(ft, idx, p, legacy+strings.ToUpper(f.Name)+"_", legacyOK && f.IsExported(), active, out)
-				delete(active, ft)
-				if err != nil {
-					return err
-				}
-				continue
-			}
+			continue
 		}
 		if !f.IsExported() {
 			continue
 		}
-		if isNestedStruct(f.Type) {
-			key := strings.ToUpper(f.Name) + "_"
-			*out = append(*out, configField{index: idx, key: key, nested: true, path: p, sf: f, legacy: legacy + key, hasLegacy: legacyOK})
-			continue
-		}
-		key := f.Tag.Get("config")
-		if key == "" {
-			key = strings.ToUpper(f.Name)
-		}
-		*out = append(*out, configField{index: idx, key: key, path: p, sf: f, legacy: legacy + key, hasLegacy: legacyOK})
+		*out = append(*out, declaredConfigField(f, idx, p, legacy, legacyOK))
 	}
 	return nil
+}
+
+func declaredConfigField(f reflect.StructField, idx []int, path, legacy string, legacyOK bool) configField {
+	nested := isNestedStruct(f.Type)
+	key := f.Tag.Get("config")
+	if nested {
+		key = strings.ToUpper(f.Name) + "_"
+	} else if key == "" {
+		key = strings.ToUpper(f.Name)
+	}
+	return configField{index: idx, key: key, nested: nested, path: path, sf: f, legacy: legacy + key, hasLegacy: legacyOK}
+}
+
+func collectEmbeddedFields(t, ft reflect.Type, f reflect.StructField, idx []int, path, legacy string, legacyOK bool, active map[reflect.Type]bool, out *[]configField) error {
+	if tag := f.Tag.Get("config"); tag != "" {
+		return fmt.Errorf("config: %s: embedded struct %s has config tag %q, but an embedded struct's fields are promoted and read without a prefix; name the field (%s %s) to read them under %s_",
+			t, path, tag, f.Name, f.Type, strings.ToUpper(f.Name))
+	}
+	if err := checkFieldRules(configField{sf: f, path: path}); err != nil {
+		return err
+	}
+	if active[ft] {
+		return fmt.Errorf("config: recursive struct %s is unsupported", ft)
+	}
+	active[ft] = true
+	defer delete(active, ft)
+	return collectConfigFields(ft, idx, path, legacy+strings.ToUpper(f.Name)+"_", legacyOK && f.IsExported(), active, out)
 }
 
 func srcHasKey(t reflect.Type, prefix string, src Source) bool {
@@ -797,6 +803,20 @@ func validateTags(v reflect.Value, tag string) error {
 	return schema.Validate(f, value)
 }
 
+func checkFieldRules(f configField) error {
+	rules, err := parseRules(f.sf.Type, f.sf.Tag.Get("validate"))
+	if err != nil {
+		return fmt.Errorf("config: field %s: %s", f.path, err)
+	}
+	kind := f.sf.Type.Kind()
+	exact := kind == reflect.Int || kind == reflect.Int64
+	min, max := strictestBounds(rules, exact)
+	if min != nil && max != nil && max.less(*min, exact) {
+		return fmt.Errorf("config: field %s: min=%s exceeds max=%s", f.path, min.arg, max.arg)
+	}
+	return nil
+}
+
 func checkConfigShape(t reflect.Type, active map[reflect.Type]bool) error {
 	if active[t] {
 		return fmt.Errorf("config: recursive struct %s is unsupported", t)
@@ -808,17 +828,10 @@ func checkConfigShape(t reflect.Type, active map[reflect.Type]bool) error {
 		return err
 	}
 	for _, f := range fields {
+		if err := checkFieldRules(f); err != nil {
+			return err
+		}
 		if !f.nested {
-			rules, err := parseRules(f.sf.Type, f.sf.Tag.Get("validate"))
-			if err != nil {
-				return fmt.Errorf("config: field %s: %s", f.path, err)
-			}
-			kind := f.sf.Type.Kind()
-			exact := kind == reflect.Int || kind == reflect.Int64
-			min, max := strictestBounds(rules, exact)
-			if min != nil && max != nil && max.less(*min, exact) {
-				return fmt.Errorf("config: field %s: min=%s exceeds max=%s", f.path, min.arg, max.arg)
-			}
 			continue
 		}
 		ft := f.sf.Type
