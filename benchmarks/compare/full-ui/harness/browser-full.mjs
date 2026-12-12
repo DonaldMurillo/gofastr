@@ -68,10 +68,14 @@ function round(n, digits = 2) {
 }
 
 async function resetServer(base) {
+  let resp;
   try {
-    await fetch(`${base}/__bench/reset`, { method: "POST" });
-  } catch {
-    // ignore
+    resp = await fetch(`${base}/__bench/reset`, { method: "POST" });
+  } catch (err) {
+    throw new Error(`POST ${base}/__bench/reset failed: ${err.message}`);
+  }
+  if (!resp.ok) {
+    throw new Error(`POST ${base}/__bench/reset returned HTTP ${resp.status}`);
   }
 }
 
@@ -150,8 +154,9 @@ async function runSingleIteration(browser, base, profile) {
   function makeStepNet() {
     return { requests: 0, failed_requests: 0, transfer_bytes: 0, html_bytes: 0, css_bytes: 0, js_bytes: 0, other_bytes: 0 };
   }
-  function resetStepNet() {
+  function startStepNet() {
     stepNet = makeStepNet();
+    return stepNet;
   }
 
   cdp.on("Network.requestWillBeSent", (evt) => {
@@ -211,6 +216,9 @@ async function runSingleIteration(browser, base, profile) {
       }
       await page.waitForTimeout(25);
     }
+    if (inFlight.size > 0) {
+      throw new Error(`network did not settle within ${maxMs}ms (${inFlight.size} request(s) still in flight on ${page.url()})`);
+    }
   }
 
   async function waitUntil(fn, timeoutMs = 15000) {
@@ -243,12 +251,11 @@ async function runSingleIteration(browser, base, profile) {
   await cdp.send("CSS.startRuleUsageTracking");
   await cdp.send("Profiler.startPreciseCoverage", { callCount: false, detailed: true });
 
-  resetStepNet();
+  const firstLoadNet = startStepNet();
   const t0 = performance.now();
   await page.goto(`${base}/`, { waitUntil: "load" });
   await settle();
   const firstLoadWallMs = performance.now() - t0;
-  const firstLoadNet = { ...stepNet };
   const firstPerf = await getPerfMetrics(cdp);
 
   const navPerf = await page.evaluate(() => {
@@ -347,7 +354,7 @@ async function runSingleIteration(browser, base, profile) {
     }
   }
 
-  const firstLoad = {
+  const firstLoadBase = {
     wall_ms: round(firstLoadWallMs),
     ttfb_ms: round(navPerf.ttfb_ms),
     fcp_ms: round(navPerf.fcp_ms),
@@ -356,7 +363,6 @@ async function runSingleIteration(browser, base, profile) {
     tbt_ms: round(navPerf.tbt_ms),
     long_tasks: navPerf.long_tasks,
     ...firstPerf,
-    ...firstLoadNet,
     css_rules: navPerf.css_rules,
     css_total_bytes: cssTotalBytes,
     css_used_bytes: cssUsedBytes,
@@ -367,7 +373,7 @@ async function runSingleIteration(browser, base, profile) {
   };
 
   // --- Step 2: Theme Toggle + Command Palette on / ---
-  resetStepNet();
+  const themeNet = startStepNet();
   const tTheme = performance.now();
   await page.click("[data-bench-theme-toggle]");
   await waitUntil(async () => {
@@ -383,13 +389,12 @@ async function runSingleIteration(browser, base, profile) {
   });
   const themeMs = performance.now() - tTheme;
   await settle();
-  const themeNet = { ...stepNet };
   if (themeNet.requests !== 0) {
     throw new Error(`theme toggle triggered ${themeNet.requests} network requests, want 0`);
   }
 
   // Command palette open, filter, close
-  resetStepNet();
+  const cmdPaletteNet = startStepNet();
   const tCmd = performance.now();
   const cmdTrigger = page.locator("[data-bench-cmd-trigger] a, [data-bench-cmd-trigger] button, button[data-bench-cmd-trigger]").first();
   await cmdTrigger.click();
@@ -415,16 +420,10 @@ async function runSingleIteration(browser, base, profile) {
   await waitUntil(async () => !(await page.locator(cmdInputSelector).first().isVisible().catch(() => false)));
   await settle();
   const cmdMs = performance.now() - tCmd;
-  const cmdPalette = {
-    theme_ms: round(themeMs),
-    theme_requests: themeNet.requests,
-    palette_ms: round(cmdMs),
-    ...stepNet,
-  };
 
   // --- Step 3: Navigate / -> /catalog ---
   await markShell();
-  resetStepNet();
+  const navCatalogNet = startStepNet();
   const tNavCatalog = performance.now();
   await page.click('nav[data-bench-nav] a[href="/catalog"]');
   await page.waitForSelector("[data-bench-table]");
@@ -434,15 +433,10 @@ async function runSingleIteration(browser, base, profile) {
   if (!navCatalogCheck.shell_preserved) {
     throw new Error("navigation to /catalog did not preserve <header> shell");
   }
-  const navCatalog = {
-    duration_ms: round(navCatalogMs),
-    ...stepNet,
-    ...navCatalogCheck,
-  };
 
   // --- Step 4: Filter & Paginate on /catalog ---
   await markShell();
-  resetStepNet();
+  const filterNet = startStepNet();
   const tFilter = performance.now();
   await page.fill('[data-bench-filter-form] input[name="q"]', "alpha");
   await page.click('[data-bench-filter-form] button[type="submit"]');
@@ -464,14 +458,9 @@ async function runSingleIteration(browser, base, profile) {
   if (!filterCheck.shell_preserved) {
     throw new Error("catalog filter/pagination did not preserve <header> shell");
   }
-  const catalogFilterPaginate = {
-    duration_ms: round(filterMs),
-    ...stepNet,
-    shell_preserved: filterCheck.shell_preserved,
-  };
 
   // --- Step 5: Interactive favorite toggle ---
-  resetStepNet();
+  const favNet = startStepNet();
   const firstFav = page.locator("[data-bench-fav]").first();
   const favId = await firstFav.getAttribute("data-bench-fav");
   const beforePressed = await firstFav.getAttribute("aria-pressed");
@@ -484,14 +473,9 @@ async function runSingleIteration(browser, base, profile) {
   });
   await settle();
   const favMs = performance.now() - tFav;
-  const favToggle = {
-    duration_ms: round(favMs),
-    ...stepNet,
-    state_flipped: true,
-  };
 
   // --- Step 6: Destructive Confirm Dialog (Escape cancel + focus restore, then Confirm + Toast) ---
-  resetStepNet();
+  const confirmNet = startStepNet();
   const archBtn = page.locator("[data-bench-archive]").first();
   const archId = await archBtn.getAttribute("data-bench-archive");
   const tConfirm = performance.now();
@@ -522,16 +506,10 @@ async function runSingleIteration(browser, base, profile) {
   });
   await settle();
   const confirmMs = performance.now() - tConfirm;
-  const confirmDialog = {
-    duration_ms: round(confirmMs),
-    focus_restored_on_escape: focusRestored,
-    toast_shown: true,
-    ...stepNet,
-  };
 
   // --- Step 7: Navigate /catalog -> /items/{id} + Chart + Keyboard Tabs + Disclosure + Copy ---
   await markShell();
-  resetStepNet();
+  const navItemNet = startStepNet();
   const tNavItem = performance.now();
   await page.locator("[data-bench-item-link]").first().click();
   await page.waitForSelector("[data-bench-tabs]");
@@ -545,15 +523,23 @@ async function runSingleIteration(browser, base, profile) {
   if (!hasChartSVG) {
     throw new Error("item detail page did not render an SVG chart inside [data-bench-chart]");
   }
-  const navItem = {
-    duration_ms: round(navItemMs),
-    has_chart_svg: hasChartSVG,
-    ...stepNet,
-    ...navItemCheck,
-  };
+
+  // Seed a distinct clipboard sentinel before the timed interaction so stale
+  // clipboard content from warmup or earlier iterations cannot pass the check.
+  const expectedSlug = await page.evaluate(() => {
+    const el = document.getElementById("service-slug");
+    return el ? (el.textContent || "").trim() : "";
+  });
+  if (!expectedSlug) {
+    throw new Error("item detail page missing non-empty #service-slug element");
+  }
+  const clipboardSentinel = `__bench_sentinel_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  await page.evaluate(async (s) => {
+    await navigator.clipboard.writeText(s);
+  }, clipboardSentinel);
 
   // Client-only controls: Keyboard ArrowRight on Tabs + Disclosure + Copy button
-  resetStepNet();
+  const clientNet = startStepNet();
   const tClient = performance.now();
   const firstTab = page.locator('[data-bench-tabs] [role="tab"]').first();
   const secondTab = page.locator('[data-bench-tabs] [role="tab"]').nth(1);
@@ -577,31 +563,16 @@ async function runSingleIteration(browser, base, profile) {
     const state = (await copyBtn.getAttribute("data-copied")) || (await copyBtn.getAttribute("data-hui-copy-state")) || "";
     return txt.toLowerCase().includes("copied") || state === "true" || state === "copied";
   });
-  const clipboardOk = await page.evaluate(async () => {
-    const text = (await navigator.clipboard.readText()).trim();
-    if (!text) return false;
-    const slugEl = document.getElementById("service-slug");
-    if (slugEl) {
-      return text === (slugEl.textContent || "").trim();
-    }
-    return (document.body.textContent || "").includes(text);
-  });
-  if (!clipboardOk) {
-    throw new Error("copy button did not write expected service slug to clipboard");
+  const copiedText = await page.evaluate(async () => (await navigator.clipboard.readText()).trim());
+  if (copiedText === clipboardSentinel || copiedText !== expectedSlug) {
+    throw new Error(`copy button clipboard=${JSON.stringify(copiedText)}, want exact #service-slug ${JSON.stringify(expectedSlug)}`);
   }
   await settle();
   const clientMs = performance.now() - tClient;
-  const clientControls = {
-    duration_ms: round(clientMs),
-    keyboard_tabs_ok: true,
-    disclosure_ok: true,
-    copy_ok: clipboardOk,
-    ...stepNet,
-  };
 
   // --- Step 8: Navigate -> /settings + Password toggle + Focus-on-Invalid + Valid Save + Toast ---
   await markShell();
-  resetStepNet();
+  const navSettingsNet = startStepNet();
   const tNavSettings = performance.now();
   await page.click('nav[data-bench-nav] a[href="/settings"]');
   await page.waitForSelector("[data-bench-form]");
@@ -611,26 +582,20 @@ async function runSingleIteration(browser, base, profile) {
   if (!navSettingsCheck.shell_preserved) {
     throw new Error("navigation to /settings did not preserve <header> shell");
   }
-  const navSettings = {
-    duration_ms: round(navSettingsMs),
-    ...stepNet,
-    ...navSettingsCheck,
-  };
 
   // Password show/hide toggle (0 network requests)
-  resetStepNet();
+  const pwToggleNet = startStepNet();
   const pwToggle = page.locator('[data-bench-pw-toggle], [data-bench-pw] button').first();
   const pwInput = page.locator('[data-bench-pw-input], [data-bench-pw] input').first();
   await pwToggle.click();
   await waitUntil(async () => (await pwInput.getAttribute("type")) === "text");
   await settle();
-  const pwToggleReqs = stepNet.requests;
-  if (pwToggleReqs !== 0) {
-    throw new Error(`password toggle triggered ${pwToggleReqs} network requests, want 0`);
+  if (pwToggleNet.requests !== 0) {
+    throw new Error(`password toggle triggered ${pwToggleNet.requests} network requests, want 0`);
   }
 
   // Invalid submit -> verify HTTP 400 + error text + focus moved to invalid input
-  resetStepNet();
+  const settingsInvalidNet = startStepNet();
   await page.fill('[data-bench-input="workspace_name"]', "");
   const tInvalid = performance.now();
   const invalidRespPromise = page.waitForResponse(
@@ -655,16 +620,9 @@ async function runSingleIteration(browser, base, profile) {
   if (!focusMovedToInvalid) {
     throw new Error("invalid settings submit did not move focus to workspace_name input");
   }
-  const settingsInvalid = {
-    duration_ms: round(invalidMs),
-    status: invalidResp.status(),
-    pw_toggle_requests: pwToggleReqs,
-    focus_moved_to_invalid: focusMovedToInvalid,
-    ...stepNet,
-  };
 
   // Valid submit -> verify status + toast
-  resetStepNet();
+  const settingsValidNet = startStepNet();
   await page.fill('[data-bench-input="workspace_name"]', "PulseBench Verified");
   const tValid = performance.now();
   await page.click('[data-bench-form] button[type="submit"]');
@@ -676,13 +634,69 @@ async function runSingleIteration(browser, base, profile) {
   });
   await settle();
   const validMs = performance.now() - tValid;
-  const settingsValid = {
-    duration_ms: round(validMs),
-    ...stepNet,
-  };
 
   const endPerf = await getPerfMetrics(cdp);
   await context.close();
+
+  // Materialize step results AFTER context close so all attributed completions
+  // are reflected in both per-step metrics and journey totals.
+  const firstLoad = { ...firstLoadBase, ...firstLoadNet };
+  const cmdPalette = {
+    theme_ms: round(themeMs),
+    theme_requests: themeNet.requests,
+    palette_ms: round(cmdMs),
+    ...cmdPaletteNet,
+  };
+  const navCatalog = {
+    duration_ms: round(navCatalogMs),
+    ...navCatalogNet,
+    ...navCatalogCheck,
+  };
+  const catalogFilterPaginate = {
+    duration_ms: round(filterMs),
+    ...filterNet,
+    shell_preserved: filterCheck.shell_preserved,
+  };
+  const favToggle = {
+    duration_ms: round(favMs),
+    ...favNet,
+    state_flipped: true,
+  };
+  const confirmDialog = {
+    duration_ms: round(confirmMs),
+    focus_restored_on_escape: focusRestored,
+    toast_shown: true,
+    ...confirmNet,
+  };
+  const navItem = {
+    duration_ms: round(navItemMs),
+    has_chart_svg: hasChartSVG,
+    ...navItemNet,
+    ...navItemCheck,
+  };
+  const clientControls = {
+    duration_ms: round(clientMs),
+    keyboard_tabs_ok: true,
+    disclosure_ok: true,
+    copy_ok: true,
+    ...clientNet,
+  };
+  const navSettings = {
+    duration_ms: round(navSettingsMs),
+    ...navSettingsNet,
+    ...navSettingsCheck,
+  };
+  const settingsInvalid = {
+    duration_ms: round(invalidMs),
+    status: invalidResp.status(),
+    pw_toggle_requests: pwToggleNet.requests,
+    focus_moved_to_invalid: focusMovedToInvalid,
+    ...settingsInvalidNet,
+  };
+  const settingsValid = {
+    duration_ms: round(validMs),
+    ...settingsValidNet,
+  };
 
   const totalJourneyBytes =
     firstLoad.transfer_bytes +

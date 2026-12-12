@@ -250,33 +250,86 @@ func TestNodeLayoutPreservesScreenArticleWrapper(t *testing.T) {
 	}
 }
 
+type testMainChartNodeScreen struct {
+	component.ContextOnly
+}
+
+func (testMainChartNodeScreen) RenderNode(context.Context) render.Node {
+	return render.Raw(`<main-chart id="mc">ok</main-chart>`)
+}
+
+func TestNodeLayoutBufferedPrimaryInventory(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.El("div", map[string]string{"class": "wrap"}, render.Render(l.PrimaryNode()))
+	}))
+	a.RegisterScreen(NewScreen("/chart", testMainChartNodeScreen{}), nil)
+
+	res, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/chart")
+	if err != nil {
+		t.Fatalf("buffered PrimaryNode with <main-chart> failed inventory check: %v", err)
+	}
+	if !strings.Contains(string(res.HTML), `<main-chart id="mc">ok</main-chart>`) {
+		t.Errorf("buffered PrimaryNode missing screen markup: %s", res.HTML)
+	}
+}
+
 func TestNodeLayoutIDOrderMatchesPartialNavigation(t *testing.T) {
 	a := NewApp("NodeApp")
-	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{Name: "crumbs"}},
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
 		headerID := render.UniqueID(ctx, "shared")
 		return render.Group(
 			render.El("header", map[string]string{"id": headerID}, render.TextNode("nav")),
+			l.RouteAreaNode("crumbs", func(ctx context.Context, m Match) render.Node {
+				areaID := render.UniqueID(ctx, "shared")
+				return render.El("span", map[string]string{"id": areaID}, render.TextNode(m.Path()))
+			}),
 			l.PrimaryNode(),
 		)
 	}))
-	a.RegisterScreen(NewScreen("/a", testSharedIDNodeScreen{label: "A"}), nil)
+	// Asymmetric screens: /a allocates NO "shared" ID; /b allocates "shared".
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
 	a.RegisterScreen(NewScreen("/b", testSharedIDNodeScreen{label: "B"}), nil)
 
 	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
 	if err != nil {
 		t.Fatalf("RenderPageResult(/a): %v", err)
 	}
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("RenderPageResult(/b): %v", err)
+	}
 	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
 	if err != nil {
 		t.Fatalf("RenderPartialFromResult(/b <- /a): %v", err)
 	}
-	if !strings.Contains(string(fullA.HTML), `<header id="shared-2">`) {
-		t.Errorf("retained layout header should receive shared-2, got: %s", fullA.HTML)
+
+	const wantHeader = `<header id="_k-l_3ashell--shared">nav</header>`
+	const wantAreaB = `<span id="_r-l_3ashell_7ecrumbs--shared">/b</span>`
+	if !strings.Contains(string(fullA.HTML), wantHeader) {
+		t.Errorf("full /a retained layout header should use isolated chrome namespace %s, got: %s", wantHeader, fullA.HTML)
 	}
-	if !strings.Contains(string(fullA.HTML), `<div id="shared">A</div>`) {
-		t.Errorf("full screen /a should receive shared, got: %s", fullA.HTML)
+	if !strings.Contains(string(fullB.HTML), wantHeader) {
+		t.Errorf("full /b retained layout header should keep same isolated ID %s, got: %s", wantHeader, fullB.HTML)
+	}
+	if !strings.Contains(string(fullB.HTML), `<div id="shared">B</div>`) {
+		t.Errorf("full screen /b should receive shared, got: %s", fullB.HTML)
 	}
 	if !strings.Contains(string(partB.HTML), `<div id="shared">B</div>`) {
-		t.Errorf("partial screen /b should receive shared, got: %s", partB.HTML)
+		t.Errorf("partial screen /b should receive shared without colliding with retained header, got: %s", partB.HTML)
+	}
+	if !strings.Contains(string(fullB.HTML), wantAreaB) {
+		t.Errorf("full /b RouteAreaNode should use isolated area namespace %s, got: %s", wantAreaB, fullB.HTML)
+	}
+	var partialArea render.HTML
+	for _, f := range partB.Fills {
+		if f.Addr == "l:shell~crumbs" {
+			partialArea = f.HTML
+		}
+	}
+	if string(partialArea) != wantAreaB {
+		t.Errorf("partial /b kept RouteAreaNode = %q, want %q", partialArea, wantAreaB)
 	}
 }

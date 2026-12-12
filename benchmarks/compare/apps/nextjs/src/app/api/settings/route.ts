@@ -31,6 +31,18 @@ export async function POST(req: Request) {
       );
     }
     const body = raw as Record<string, unknown>;
+    for (const k of ["workspace_name", "region", "alerts_email"]) {
+      if (body[k] !== undefined && typeof body[k] !== "string") {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Field ${k} must be a string.`,
+            fields: { [k]: [`Field ${k} must be a string.`] },
+          },
+          { status: 400 }
+        );
+      }
+    }
     name = typeof body.workspace_name === "string" ? body.workspace_name.trim() : "";
     region = typeof body.region === "string" && body.region ? body.region : "us-east";
     email = typeof body.alerts_email === "string" ? body.alerts_email.trim() : "";

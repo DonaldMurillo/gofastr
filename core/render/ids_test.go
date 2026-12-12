@@ -423,6 +423,8 @@ func TestWrittenIDsMatchesHTMLTokenizer(t *testing.T) {
 		`<script><!--<script><p id="fake"></script>--></script><p id="after-escaped">`,
 		`</div title="><i id=ghost>"><p id=real>`,
 		`</div title="><script>"><p id=real>`,
+		`<script></script title="><script>"><p id=real>`,
+		`<style></style data-x=">"><p id=real>`,
 		`<script>` + strings.Repeat(`</x>`, 2000) + `</script><p id="after-many-end">`,
 	}
 	for _, tc := range cases {
