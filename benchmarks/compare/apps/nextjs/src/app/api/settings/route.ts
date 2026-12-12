@@ -1,58 +1,23 @@
 import { NextResponse } from "next/server";
 import { updateSettings } from "@/lib/store";
-import { trimSettingsField } from "@/lib/validation";
+import { parseSettingsRequest, trimSettingsField } from "@/lib/validation";
+
+const SETTINGS_FIELDS = ["workspace_name", "region", "alerts_email"] as const;
 
 export async function POST(req: Request) {
-  let name = "";
-  let region = "us-east";
-  let email = "";
-  const ct = req.headers.get("content-type") || "";
-  if (ct.includes("application/json")) {
-    let raw: unknown;
-    try {
-      raw = await req.json();
-    } catch {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Invalid JSON payload.",
-          fields: { workspace_name: ["Workspace name must be at least 3 characters."] },
-        },
-        { status: 400 }
-      );
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Invalid JSON payload.",
-          fields: { workspace_name: ["Workspace name must be at least 3 characters."] },
-        },
-        { status: 400 }
-      );
-    }
-    const body = raw as Record<string, unknown>;
-    for (const k of ["workspace_name", "region", "alerts_email"]) {
-      if (body[k] !== undefined && typeof body[k] !== "string") {
-        return NextResponse.json(
-          {
-            success: false,
-            error: `Field ${k} must be a string.`,
-            fields: { [k]: [`Field ${k} must be a string.`] },
-          },
-          { status: 400 }
-        );
-      }
-    }
-    name = typeof body.workspace_name === "string" ? trimSettingsField(body.workspace_name) : "";
-    region = typeof body.region === "string" && body.region ? body.region : "us-east";
-    email = typeof body.alerts_email === "string" ? trimSettingsField(body.alerts_email) : "";
-  } else {
-    const fd = await req.formData();
-    name = trimSettingsField(String(fd.get("workspace_name") || ""));
-    region = String(fd.get("region") || "us-east");
-    email = trimSettingsField(String(fd.get("alerts_email") || ""));
+  const parsed = await parseSettingsRequest(req, SETTINGS_FIELDS);
+  if (!parsed.ok) {
+    return NextResponse.json(
+      parsed.fields
+        ? { success: false, error: parsed.error, fields: parsed.fields }
+        : { success: false, error: parsed.error },
+      { status: parsed.status }
+    );
   }
+
+  const name = trimSettingsField(parsed.values.workspace_name || "");
+  let region = parsed.values.region || "us-east";
+  const email = trimSettingsField(parsed.values.alerts_email || "");
 
   if (Array.from(name).length < 3) {
     return NextResponse.json(

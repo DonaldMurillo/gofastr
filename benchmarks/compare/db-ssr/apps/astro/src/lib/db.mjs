@@ -178,6 +178,8 @@ export function getArticle(id) {
 
 export function addComment(articleId, authorName, body) {
   const db = getDB();
+  const exists = db.prepare("SELECT 1 FROM articles WHERE id = ?").get(articleId);
+  if (!exists) return null;
   const res = db.prepare("INSERT INTO comments(article_id, author_name, body, created_at) VALUES (?, ?, ?, '2026-12-11')").run(articleId, authorName, body);
   return Number(res.lastInsertRowid);
 }

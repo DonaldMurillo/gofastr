@@ -367,7 +367,15 @@ async function runSingleIteration(browser, base) {
   const beforePressed = await firstFav.getAttribute("aria-pressed");
   const wantPressed = beforePressed === "true" ? "false" : "true";
   const tFav = performance.now();
+  const favRespPromise = page.waitForResponse(
+    (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, `/api/items/${favId}/favorite`, "POST"),
+    { timeout: 10000 }
+  );
   await firstFav.click();
+  const favResp = await favRespPromise;
+  if (favResp.status() < 200 || favResp.status() >= 300) {
+    throw new Error(`favorite POST for item ${favId} returned HTTP ${favResp.status()}, want 2xx`);
+  }
   await waitUntil(async () => {
     const cur = await page.locator(`[data-bench-fav="${favId}"]`).first().getAttribute("aria-pressed");
     return cur === wantPressed;

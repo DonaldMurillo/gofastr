@@ -22,6 +22,24 @@ PORT=18080
 LIMA_VM="pulsebench"
 OUT_DIR=""
 LOADGEN_BIN=""
+ACTIVE_STACK=""
+ACTIVE_CID=""
+
+cleanup() {
+  if [[ -n "${ACTIVE_STACK}" ]]; then
+    limactl shell "${LIMA_VM}" bash /workspace/benchmarks/compare/full-ui/lima/serve-stack.sh "${ACTIVE_STACK}" stop >/dev/null 2>&1 || true
+    ACTIVE_STACK=""
+  fi
+  if [[ -n "${ACTIVE_CID}" ]]; then
+    docker rm -f "${ACTIVE_CID}" >/dev/null 2>&1 || true
+    ACTIVE_CID=""
+  fi
+  if [[ "${RUNTIME}" == "lima" && -n "${LOADGEN_BIN}" ]]; then
+    rm -f "${LOADGEN_BIN}"
+    LOADGEN_BIN=""
+  fi
+}
+trap cleanup EXIT
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -125,7 +143,7 @@ for stack in "${STACK_LIST[@]}"; do
     limactl shell "${LIMA_VM}" bash /workspace/benchmarks/compare/full-ui/lima/serve-stack.sh "${stack}" build \
       | tail -n 1 > "${OUT_DIR}/${stack}.build.json"
     limactl shell "${LIMA_VM}" bash /workspace/benchmarks/compare/full-ui/lima/serve-stack.sh "${stack}" start
-    trap 'limactl shell "'"${LIMA_VM}"'" bash /workspace/benchmarks/compare/full-ui/lima/serve-stack.sh "'"${stack}"'" stop || true' EXIT
+    ACTIVE_STACK="${stack}"
   else
     IMG="pulsebench-fullui-${stack}:latest"
     CID_NAME="pulsebench-fullui-${stack}"
@@ -160,7 +178,7 @@ EOF
       -e BENCH_STATS=1 \
       -e PORT=18080 \
       "${IMG}" >/dev/null
-    trap 'docker rm -f "'"${CID_NAME}"'" >/dev/null 2>&1 || true' EXIT
+    ACTIVE_CID="${CID_NAME}"
   fi
 
   if [[ "${RUNTIME}" == "lima" ]]; then
@@ -175,14 +193,16 @@ EOF
 
   if [[ "${RUNTIME}" == "lima" ]]; then
     limactl shell "${LIMA_VM}" bash /workspace/benchmarks/compare/full-ui/lima/serve-stack.sh "${stack}" stop || true
+    ACTIVE_STACK=""
   else
     docker rm -f "pulsebench-fullui-${stack}" >/dev/null 2>&1 || true
+    ACTIVE_CID=""
   fi
-  trap - EXIT
 done
 
 if [[ "${RUNTIME}" == "lima" && -n "${LOADGEN_BIN}" ]]; then
   rm -f "${LOADGEN_BIN}"
+  LOADGEN_BIN=""
 fi
 if [[ "${RUNTIME}" == "docker" ]]; then
   docker network rm "${NET_NAME}" >/dev/null 2>&1 || true

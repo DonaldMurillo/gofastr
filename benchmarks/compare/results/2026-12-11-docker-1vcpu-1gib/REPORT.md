@@ -73,4 +73,3 @@ Medians across cold browser contexts (empty cache, gzip enabled).
 | **gofastr** | 10878.9 | 0.59 ms | 4.08 ms | 30.44 ms | 34 B | 91.4 ms | 9.2 KiB | 94 | 147 | 67.15 MiB | 0 |
 | **htmx** | 24554.4 | 0.33 ms | 1.47 ms | 4.80 ms | 127 B | 40.4 ms | 4.8 KiB | 45 | 294 | 30.06 MiB | 0 |
 | **nextjs** | 607.2 | 19.54 ms | 62.89 ms | 90.31 ms | 63 B | 1641.5 ms | — | — | — | 139.84 MiB | 0 |
-

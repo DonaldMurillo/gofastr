@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
@@ -137,10 +138,26 @@ func handleArticles(store *ArticleDB) http.HandlerFunc {
 	}
 }
 
+func parsePositiveIntID(raw string) (int, bool) {
+	if len(raw) == 0 || raw[0] < '1' || raw[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
 func handleArticleDetail(store *ArticleDB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.Atoi(r.PathValue("id"))
-		if err != nil {
+		id, ok := parsePositiveIntID(r.PathValue("id"))
+		if !ok {
 			http.Error(w, "bad id", http.StatusBadRequest)
 			return
 		}
@@ -169,8 +186,8 @@ func handleArticleDetail(store *ArticleDB) http.HandlerFunc {
 
 func handleAddComment(store *ArticleDB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.Atoi(r.PathValue("id"))
-		if err != nil {
+		id, ok := parsePositiveIntID(r.PathValue("id"))
+		if !ok {
 			http.Error(w, "bad id", http.StatusBadRequest)
 			return
 		}
@@ -189,7 +206,12 @@ func handleAddComment(store *ArticleDB) http.HandlerFunc {
 			return
 		}
 		cid, err := store.AddComment(r.Context(), id, author, body)
+		if errors.Is(err, ErrArticleNotFound) {
+			http.Error(w, "article not found", http.StatusNotFound)
+			return
+		}
 		if err != nil {
+			log.Printf("add comment for article %d failed: %v", id, err)
 			http.Error(w, "write failed", http.StatusInternalServerError)
 			return
 		}

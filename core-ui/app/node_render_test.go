@@ -672,3 +672,52 @@ func TestNodeLayoutMixedRouteAreaHTMLFullAndPartialIDParity(t *testing.T) {
 		t.Errorf("full /b area markup differs from partial fill:\nwant substring: %s\nfull: %s", wantArea, fullB.HTML)
 	}
 }
+
+type testMainAndSharedIDNodeScreen struct {
+	component.ContextOnly
+}
+
+func (testMainAndSharedIDNodeScreen) RenderNode(ctx context.Context) render.Node {
+	shared := render.UniqueID(ctx, "shared")
+	mainID := render.UniqueID(ctx, "main-content")
+	return render.Group(
+		render.El("div", map[string]string{"id": shared}, render.TextNode(shared)),
+		render.El("div", map[string]string{"id": mainID}, render.TextNode(mainID)),
+	)
+}
+
+func TestNodeLayoutPartialNavigationReservesRetainedChromeAndMainIDs(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			render.El("header", map[string]string{"id": "shared"}, render.TextNode("chrome")),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/b", testMainAndSharedIDNodeScreen{}), nil)
+
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("full /b: %v", err)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+
+	for name, out := range map[string]string{
+		"full":    string(fullB.HTML),
+		"partial": string(partB.HTML),
+	} {
+		if !strings.Contains(out, `<div id="shared-2">shared-2</div>`) {
+			t.Errorf("%s /b should suffix shared to shared-2 (retained chrome holds id=\"shared\"): %s", name, out)
+		}
+		if !strings.Contains(out, `<div id="main-content-2">main-content-2</div>`) {
+			t.Errorf("%s /b should suffix main-content to main-content-2 (retained <main id=\"main-content\">): %s", name, out)
+		}
+		if strings.Contains(out, `<div id="shared">`) || strings.Contains(out, `<div id="main-content">`) {
+			t.Errorf("%s /b duplicated retained chrome/main ID: %s", name, out)
+		}
+	}
+}

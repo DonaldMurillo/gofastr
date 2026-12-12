@@ -70,3 +70,14 @@ func TestCatalogRefreshURLPreservesQueryAndPage(t *testing.T) {
 		t.Errorf("catalogRefreshURL(empty, 1) = %q, want /catalog", got)
 	}
 }
+
+func TestParsePositiveIntIDRejectsNonCanonical(t *testing.T) {
+	if id, ok := parsePositiveIntID("42"); !ok || id != 42 {
+		t.Errorf("parsePositiveIntID(\"42\") = (%d, %v), want (42, true)", id, ok)
+	}
+	for _, bad := range []string{"", "0", "01", "+1", "-1", "42abc", " 42"} {
+		if id, ok := parsePositiveIntID(bad); ok {
+			t.Errorf("parsePositiveIntID(%q) = (%d, true), want rejected", bad, id)
+		}
+	}
+}

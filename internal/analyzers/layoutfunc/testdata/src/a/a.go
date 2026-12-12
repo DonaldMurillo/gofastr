@@ -296,3 +296,25 @@ func shortDeclAliasNodeLayout() *app.Layout {
 	alias := build
 	return app.NewNodeLayout("short-alias", app.LayoutSpec{}, alias)
 }
+
+func postDeclAssignNodeLayout(cond bool) *app.Layout {
+	var build func(context.Context, *app.LayoutTree) app.Node
+	build = func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+		var area func(context.Context, app.Match) app.Node
+		area = func(ctx context.Context, m app.Match) app.Node {
+			_, _ = app.MatchFromContext(ctx)
+			_ = m.Path()
+			return nil
+		}
+		_ = l.RouteAreaNode("assigned-area", area)
+		return l.PrimaryNode()
+	}
+	if cond {
+		build = func(ctx context.Context, l *app.LayoutTree) app.Node {
+			_, _ = app.MatchFromContext(ctx) // want `layout build reads route state outside a RouteArea`
+			return l.PrimaryNode()
+		}
+	}
+	return app.NewNodeLayout("post-assign", app.LayoutSpec{}, build)
+}
