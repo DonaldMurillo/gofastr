@@ -41,19 +41,18 @@ func run(pass *analysis.Pass) (any, error) {
 		return nil, nil
 	}
 	w := &walker{
-		pass:         pass,
-		appPath:      mod + "/core-ui/app",
-		routePath:    mod + "/core-ui/route",
-		decls:        map[token.Pos][]declEntry{},
-		directBlock:  map[ast.Node]*ast.BlockStmt{},
-		directCalled: map[ast.Node]bool{},
-		areaBodies:   map[ast.Node]bool{},
-		queryKeys:    map[types.Object]bool{},
-		walked:       map[ast.Node]bool{},
+		pass:        pass,
+		appPath:     mod + "/core-ui/app",
+		routePath:   mod + "/core-ui/route",
+		decls:       map[token.Pos][]declEntry{},
+		directBlock: map[ast.Node]*ast.BlockStmt{},
+		areaBodies:  map[ast.Node]bool{},
+		queryKeys:   map[types.Object]bool{},
+		walked:      map[ast.Node]bool{},
 	}
 	w.indexDeclarations()
-	w.collectDirectCalls()
 	w.collectAreaClosures()
+	w.pruneChromeCalledAreas()
 	w.collectQueryResolvers()
 	w.walkFiles()
 	return nil, nil
@@ -66,16 +65,15 @@ type declEntry struct {
 }
 
 type walker struct {
-	pass         *analysis.Pass
-	appPath      string
-	routePath    string
-	decls        map[token.Pos][]declEntry
-	directBlock  map[ast.Node]*ast.BlockStmt
-	loops        []ast.Node
-	directCalled map[ast.Node]bool
-	areaBodies   map[ast.Node]bool
-	queryKeys    map[types.Object]bool
-	walked       map[ast.Node]bool
+	pass        *analysis.Pass
+	appPath     string
+	routePath   string
+	decls       map[token.Pos][]declEntry
+	directBlock map[ast.Node]*ast.BlockStmt
+	loops       []ast.Node
+	areaBodies  map[ast.Node]bool
+	queryKeys   map[types.Object]bool
+	walked      map[ast.Node]bool
 }
 
 func (w *walker) addDecl(pos token.Pos, entry declEntry) {
@@ -165,24 +163,43 @@ func (w *walker) indexAssignStmt(assign *ast.AssignStmt) {
 	}
 }
 
-func (w *walker) collectDirectCalls() {
+func (w *walker) pruneChromeCalledAreas() {
+	for w.pruneChromeCalledAreasPass() {
+	}
+}
+
+func (w *walker) pruneChromeCalledAreasPass() bool {
+	removed := false
 	for _, f := range w.pass.Files {
 		if pathflow.IsTestFile(w.pass, f) {
 			continue
 		}
-		ast.Inspect(f, w.recordDirectCall)
+		ast.Inspect(f, func(n ast.Node) bool {
+			if w.areaBodies[n] {
+				return false
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if w.unexemptBodies(w.resolveFnsAt(call.Fun, call.Pos())) {
+				removed = true
+			}
+			return true
+		})
 	}
+	return removed
 }
 
-func (w *walker) recordDirectCall(n ast.Node) bool {
-	call, ok := n.(*ast.CallExpr)
-	if !ok {
-		return true
+func (w *walker) unexemptBodies(bodies []ast.Node) bool {
+	removed := false
+	for _, body := range bodies {
+		if w.areaBodies[body] {
+			delete(w.areaBodies, body)
+			removed = true
+		}
 	}
-	for _, body := range w.resolveFnsAt(call.Fun, call.Pos()) {
-		w.directCalled[body] = true
-	}
-	return true
+	return removed
 }
 
 func indexableRHS(rhs ast.Expr) ast.Expr {
@@ -210,9 +227,7 @@ func (w *walker) recordAreaClosure(n ast.Node) bool {
 	}
 	if fn, ok := w.appFn(call.Fun); ok && isRouteAreaMethodName(fn.Name()) {
 		for _, body := range w.resolveFnsAt(call.Args[len(call.Args)-1], call.Pos()) {
-			if !w.directCalled[body] {
-				w.areaBodies[body] = true
-			}
+			w.areaBodies[body] = true
 		}
 	}
 	return true
@@ -399,6 +414,7 @@ func (w *walker) declBodies(obj types.Object, usePos token.Pos, seen map[token.P
 		seen = map[token.Pos]bool{}
 	}
 	seen[pos] = true
+	defer delete(seen, pos)
 	var out []ast.Node
 	for _, entry := range entries {
 		out = w.appendDeclBody(out, entry, seen)
@@ -408,7 +424,8 @@ func (w *walker) declBodies(obj types.Object, usePos token.Pos, seen map[token.P
 
 func (w *walker) reachingEntries(obj types.Object, usePos token.Pos) []declEntry {
 	entries := w.decls[obj.Pos()]
-	if len(entries) == 0 || !usePos.IsValid() || obj.Parent() == w.pass.Pkg.Scope() {
+	v, isVar := obj.(*types.Var)
+	if len(entries) == 0 || !usePos.IsValid() || !isVar || v.Parent() == w.pass.Pkg.Scope() {
 		return entries
 	}
 	killPos := w.latestEnclosingAssign(entries, usePos)

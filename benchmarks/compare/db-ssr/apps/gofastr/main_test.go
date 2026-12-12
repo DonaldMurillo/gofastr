@@ -42,6 +42,43 @@ func TestCommentValidationAndMissingArticleNotFound(t *testing.T) {
 	}
 }
 
+func TestCommentBodyRefusalContracts(t *testing.T) {
+	store, err := OpenArticleDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("OpenArticleDB: %v", err)
+	}
+	defer store.db.Close()
+	h := newApp(store, true).Router()
+
+	oversized := `{"author_name":"Ada","body":"` + strings.Repeat("x", (1<<20)+16) + `"}`
+	cases := []struct {
+		name string
+		ct   string
+		body string
+		want int
+	}{
+		{"text/plain rejected", "text/plain", `{"author_name":"Ada","body":"Note"}`, http.StatusUnsupportedMediaType},
+		{"trailing object rejected", "application/json", `{"author_name":"Ada","body":"Note"}{}`, http.StatusBadRequest},
+		{"oversized json returns 413", "application/json", oversized, http.StatusRequestEntityTooLarge},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/api/articles/42/comments", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", tc.ct)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.name, rec.Code, tc.want)
+		}
+	}
+	var count int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM comments`).Scan(&count); err != nil {
+		t.Fatalf("count comments: %v", err)
+	}
+	if count != 1500 {
+		t.Errorf("comment count after refused POSTs = %d, want 1500", count)
+	}
+}
+
 func TestClosedDBReturns500WithoutLeakingErrorText(t *testing.T) {
 	store, err := OpenArticleDB(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

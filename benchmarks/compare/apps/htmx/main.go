@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -270,27 +271,29 @@ func trimSettingsField(s string) string {
 	})
 }
 
-func parseSettingsFormBody(w http.ResponseWriter, r *http.Request, mediaType string, allowedFields []string) (url.Values, bool) {
+var errNonStringFormField = errors.New("form field must be a string")
+
+func parseSettingsFormBody(w http.ResponseWriter, r *http.Request, mediaType string, allowedFields []string) (url.Values, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if mediaType == "application/x-www-form-urlencoded" {
 		if err := r.ParseForm(); err != nil {
-			return nil, false
+			return nil, err
 		}
-		return r.PostForm, true
+		return r.PostForm, nil
 	}
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		return nil, false
+		return nil, err
 	}
 	if r.MultipartForm != nil {
 		defer func() { _ = r.MultipartForm.RemoveAll() }()
 		for _, k := range allowedFields {
 			if len(r.MultipartForm.File[k]) > 0 {
-				return nil, false
+				return nil, errNonStringFormField
 			}
 		}
-		return url.Values(r.MultipartForm.Value), true
+		return url.Values(r.MultipartForm.Value), nil
 	}
-	return url.Values{}, true
+	return url.Values{}, nil
 }
 
 func (s *htmxServer) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
@@ -299,10 +302,15 @@ func (s *htmxServer) handleSettingsPost(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
 		return
 	}
-	vals, ok := parseSettingsFormBody(w, r, mediaType, []string{"workspace_name", "region", "alerts_email"})
-	if !ok {
+	vals, err := parseSettingsFormBody(w, r, mediaType, []string{"workspace_name", "region", "alerts_email"})
+	if err != nil {
+		status := http.StatusBadRequest
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			status = http.StatusRequestEntityTooLarge
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusBadRequest)
+		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`<p class="field-error" role="alert" data-bench-form-error="1">Invalid form submission.</p>`))
 		return
 	}

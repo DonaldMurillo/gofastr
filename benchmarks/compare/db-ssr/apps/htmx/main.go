@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"strconv"
@@ -184,6 +186,27 @@ func handleArticleDetail(store *ArticleDB) http.HandlerFunc {
 	}
 }
 
+func decodeStrictJSONBody(w http.ResponseWriter, r *http.Request, dst any) int {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return http.StatusRequestEntityTooLarge
+		}
+		return http.StatusBadRequest
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return http.StatusBadRequest
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return http.StatusBadRequest
+	}
+	return 0
+}
+
 func handleAddComment(store *ArticleDB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := parsePositiveIntID(r.PathValue("id"))
@@ -191,12 +214,17 @@ func handleAddComment(store *ArticleDB) http.HandlerFunc {
 			http.Error(w, "bad id", http.StatusBadRequest)
 			return
 		}
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "application/json" {
+			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+			return
+		}
 		var payload struct {
 			AuthorName string `json:"author_name"`
 			Body       string `json:"body"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&payload); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if status := decodeStrictJSONBody(w, r, &payload); status != 0 {
+			http.Error(w, http.StatusText(status), status)
 			return
 		}
 		author := strings.TrimSpace(payload.AuthorName)
