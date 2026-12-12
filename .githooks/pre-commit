@@ -175,7 +175,7 @@ eyJ[a-zA-Z0-9]{20,}\.eyJ[a-zA-Z0-9]{20,}\.[a-zA-Z0-9]{10,}"
 
     # Pass newline-separated patterns to grep intact, including spaces.
     # Filter reviewed exemptions before dropping the matched values.
-    lines=$(grep -niE -e "$secret_patterns" -- "$scan_blob" 2>/dev/null |
+    lines=$(printf '%s\n' "$secret_patterns" | grep -niE -f - "$scan_blob" 2>/dev/null |
       awk -F: '/^[0-9]+:/ && !/not-a-secret:|nosecret:/ {print $1}')
     for line in $lines; do
       if [ -z "$found_secrets" ]; then fail "POTENTIAL SECRETS DETECTED!"; fi

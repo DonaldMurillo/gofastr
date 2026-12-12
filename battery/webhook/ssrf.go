@@ -19,13 +19,26 @@ func transportError(err error) string {
 	if errors.Is(err, netguard.ErrInternalTarget) {
 		return internalTargetRefusal
 	}
-	if timeout, ok := errors.AsType[interface {
-		error
-		Timeout() bool
-	}](err); ok && timeout.Timeout() {
+	if transportTimedOut(err) {
 		return "webhook request timed out"
 	}
 	return "webhook transport error"
+}
+
+func transportTimedOut(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if t, ok := err.(interface{ Timeout() bool }); ok && t.Timeout() {
+			return true
+		}
+		if group, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, child := range group.Unwrap() {
+				if transportTimedOut(child) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func validateSubscriberURL(raw string, allowPrivate bool) error {

@@ -390,3 +390,13 @@ func TestAuditUpdateDoesNotRetryFailedEncoder(t *testing.T) {
 		t.Fatalf("calls = %d, diff = %s, want one call and a masked row", value.calls, got)
 	}
 }
+
+func TestAuditUpdateDoesNotRetryOldEncoder(t *testing.T) {
+	value := new(auditEncodeOnce)
+	old := map[string]any{"title": value}
+	current := map[string]any{"title": "public"}
+	got := buildAuditUpdateDiff(old, current, old, current, nil)
+	if value.calls != 1 || string(got) != `{"new":{"title":"public"},"old":{"title":"[redaction failed]"}}` {
+		t.Fatalf("calls = %d, diff = %s, want one call, masked old and preserved new", value.calls, got)
+	}
+}

@@ -9,7 +9,10 @@ import (
 
 // Redact returns dsn with its password removed for safe logging.
 func Redact(dsn string) string {
-	if !HasSecret(dsn) {
+	// Strip keyword credentials before URL parsing can encode the spaces
+	// separating them from a network path.
+	dsn = withoutKeywordPasswords(dsn)
+	if !hasURLSecret(dsn) {
 		return dsn
 	}
 	if ambiguousURLUserinfo(dsn) {
@@ -25,15 +28,21 @@ func Redact(dsn string) string {
 	if i := authorityStart(dsn); i >= 0 {
 		return redactMalformedURL(dsn, i)
 	}
+	return dsn
+}
+
+func withoutKeywordPasswords(dsn string) string {
 	fields := splitFields(dsn)
 	kept := fields[:0]
-	for _, f := range fields {
-		key, _, _ := strings.Cut(f, "=")
-		key = strings.TrimSpace(key)
-		if passwordKey(key) {
+	for _, field := range fields {
+		key, _, found := strings.Cut(field, "=")
+		if found && passwordKey(strings.TrimSpace(key)) {
 			continue
 		}
-		kept = append(kept, f)
+		kept = append(kept, field)
+	}
+	if len(kept) == len(fields) {
+		return dsn
 	}
 	return strings.Join(kept, " ")
 }
@@ -41,18 +50,12 @@ func Redact(dsn string) string {
 // HasSecret reports whether dsn carries a credential, failing closed on a
 // URL url.Parse rejects that has a userinfo section or a query.
 func HasSecret(dsn string) bool {
-	if dsn == "" {
-		return false
-	}
+	return withoutKeywordPasswords(dsn) != dsn || hasURLSecret(dsn)
+}
+
+func hasURLSecret(dsn string) bool {
 	if ambiguousURLUserinfo(dsn) {
 		return true
-	}
-	for _, field := range splitFields(dsn) {
-		key, _, found := strings.Cut(field, "=")
-		key = strings.TrimSpace(key)
-		if found && passwordKey(key) {
-			return true
-		}
 	}
 	u, err := url.Parse(dsn)
 	if err != nil {
