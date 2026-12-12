@@ -1,6 +1,6 @@
 # PulseBench: Transparent Comparative UI Benchmark
 
-This directory contains **three** reproducible, auditable benchmark suites running inside a **constrained 1 vCPU / 1 GiB RAM (no swap)** environment — see **[`FINDINGS.md`](FINDINGS.md)** for the unified summary, active-user translations, optimization progression, and links to every committed test run:
+This directory contains **three** reproducible, auditable benchmark suites running inside a **constrained 1 vCPU / 1 GiB RAM (no swap)** environment — see **[`RESULTS.md`](RESULTS.md)** for the unified summary, active-user translations, optimization progression, and links to every committed test run:
 
 1. **Barebones baseline (this directory):** GoFastr vs bare Go `html/template` + HTMX (minimal 1.9 KiB CSS) vs bare Next.js App Router (minimal 2.5 KiB CSS). Measures the raw floor without a third-party UI library.
 2. **[Full-UI apples-to-apples suite (`full-ui/`)](full-ui/README.md):** GoFastr vs **Go + HTMX + Alpine.js + Tailwind 4** vs **Next.js 15 + Radix UI + cmdk + sonner + Tailwind 4** vs **Astro 5 SSR + React Islands + Tailwind 4** — all implementing the exact same rich design system, dark mode, command palette, focus-trapped confirm dialog, toasts, SVG chart, WAI-ARIA keyboard tabs, copy button, password toggle, and validated form, measured on both **loopback** and **throttled 4G mobile**.
@@ -77,7 +77,7 @@ Benchmarks are easy to skew unintentionally. Please scrutinize these points and 
 
 ## Latest Results & Findings
 
-- **Unified findings & methodology summary:** [`FINDINGS.md`](FINDINGS.md)
+- **Unified results & methodology summary:** [`RESULTS.md`](RESULTS.md)
 - **Suite 1 — Barebones baseline (3 stacks):** [`results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](results/2026-12-11-docker-1vcpu-1gib/REPORT.md)
 - **Suite 2 — Full-UI baseline (4 stacks):** [`full-ui/results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](full-ui/results/2026-12-11-docker-1vcpu-1gib/REPORT.md)
 - **Suite 2 — Full-UI post-optimization (`gofastr` `render.Node`):** [`full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md`](full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md)
