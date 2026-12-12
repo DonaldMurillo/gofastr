@@ -120,13 +120,11 @@ func (rw *countingResponseWriter) ReadFrom(src io.Reader) (int64, error) {
 	return n, err
 }
 
-// Flush forwards to the underlying ResponseWriter's Flusher if it has
-// one.
-func (rw *countingResponseWriter) Flush() {
+func (rw *countingResponseWriter) Flush() { _ = rw.FlushError() }
+
+func (rw *countingResponseWriter) FlushError() error {
 	rw.wroteHeader = true
-	if f, ok := rw.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(rw.ResponseWriter).Flush()
 }
 
 // Hijack forwards to the underlying ResponseWriter's Hijacker if it has
