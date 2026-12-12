@@ -35,6 +35,10 @@ func TestTimeoutAbandonsPartialResponse(t *testing.T) {
 	}))
 
 	rec := httptest.NewRecorder()
+	rec.Header().Set("Cache-Control", "public, max-age=3600")
+	rec.Header().Set("ETag", `"old"`)
+	rec.Header().Set("Content-Encoding", "gzip")
+	rec.Header().Set("Content-Security-Policy", "default-src 'none'")
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/slow", nil))
 	// ServeHTTP returns as soon as the 504 is written; the abandoned
 	// handler is still running. Reading rec now would let a broken
@@ -43,6 +47,13 @@ func TestTimeoutAbandonsPartialResponse(t *testing.T) {
 
 	if rec.Code != http.StatusGatewayTimeout {
 		t.Fatalf("status = %d, want 504", rec.Code)
+	}
+	headers := rec.Result().Header
+	if headers.Get("Cache-Control") != "no-store" || headers.Get("ETag") != "" || headers.Get("Content-Encoding") != "" {
+		t.Errorf("stale response headers on timeout: %v", headers)
+	}
+	if headers.Get("Content-Security-Policy") != "default-src 'none'" {
+		t.Error("timeout dropped security policy")
 	}
 	body := rec.Body.String()
 	if body != "Gateway Timeout\n" {

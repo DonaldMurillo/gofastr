@@ -22,7 +22,7 @@ When enabled, `WithI18n` sits between `RequestID` and `SecurityHeaders`, and `Wi
 
 - **`Recovery`** catches panics and responds with `500` (`Cache-Control: no-store`, stripping handler representation headers like `ETag` or `Content-Type` so a panicking asset handler is never cached as the asset). If a panic occurs after headers/bytes were already sent, it logs the stack and closes the connection so error text is never appended to a `200` body.
 - **`RequestID`** generates or echoes `X-Request-ID` so downstream logs share a trace ID.
-- **`Timeout`** enforces a 30s request deadline (override app-wide with `AppConfig.RequestTimeout` or per route with `SetRouteTimeout`).
+- **`Timeout`** enforces a 30s request deadline (override app-wide with `AppConfig.RequestTimeout` or per route with `SetRouteTimeout`). A buffered timeout returns `504` with `Cache-Control: no-store` and drops stale representation headers.
 - **Listener-wide gates:** Router middleware only covers router-handled paths. To guard every request on the listener (including setup wizards or worker muxes), call `app.WrapServer(func(http.Handler) http.Handler)` before `Start`.
 - **Access logging:** Deliberately omitted from the default chain so `battery/log` doesn't double-log; for basic request logs without `battery/log`, add `middleware.LoggingFn(app.Logger)`.
 

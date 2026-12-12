@@ -43,7 +43,7 @@ func TestLogSenderScrubsHeaders(t *testing.T) {
 	err := NewLogSender(&buf).Send(context.Background(), Email{
 		From:     "a\x1b]0;x\x07@app.test",
 		To:       []string{"b@app.test"},
-		Subject:  "reset\x1b[2J",
+		Subject:  "reset\x1b[2J /reset?token=" + secret + " Bearer " + secret, // not-a-secret: synthetic token for subject redaction
 		TextBody: "https://app.test/reset?token=" + secret,
 		Headers: map[string]string{
 			"X-Reset-Link": "https://app.test/reset?token=" + secret,
@@ -55,6 +55,9 @@ func TestLogSenderScrubsHeaders(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 	out := buf.String()
+	if !strings.Contains(out, "Subject: reset") {
+		t.Errorf("missing subject prefix in %q", out)
+	}
 	if !strings.Contains(out, "X-Note") {
 		t.Fatalf("log carries no X-Note header line:\n%s", out)
 	}

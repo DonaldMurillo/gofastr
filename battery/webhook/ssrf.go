@@ -13,13 +13,19 @@ import (
 // the address its host resolved to; the subscriber's owner reads it.
 const internalTargetRefusal = "refused: the URL points to a private or internal address"
 
-// transportError is what a delivery stores for a failed request: the
-// fixed refusal for an internal target, the error's own text otherwise.
+// Transport errors can quote the subscriber URL and credentials.
+// Keep only the failure category in delivery records.
 func transportError(err error) string {
 	if errors.Is(err, netguard.ErrInternalTarget) {
 		return internalTargetRefusal
 	}
-	return err.Error()
+	if timeout, ok := errors.AsType[interface {
+		error
+		Timeout() bool
+	}](err); ok && timeout.Timeout() {
+		return "webhook request timed out"
+	}
+	return "webhook transport error"
 }
 
 func validateSubscriberURL(raw string, allowPrivate bool) error {

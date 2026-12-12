@@ -7,7 +7,7 @@ GoFastr ships two limiters for two distinct jobs:
 | "At most N attempts per window, then hard lockout" (login, checkout, password reset) | `framework/ratelimit` (this page; emits `429` + `Retry-After` only) |
 | "Sustained API rate with burst" (e.g. 1 req/s, burst 60, with `RateLimit-*` budget headers) | `core/middleware.RateLimit` (token bucket) |
 
-`battery/auth` already applies `framework/ratelimit` across login, registration, 2FA, magic links, and password resets automatically.
+`battery/auth` already applies `framework/ratelimit` across login, registration, 2FA, magic links, and password resets automatically. A positive `Retry-After` wait rounds up to whole seconds, so a 1.2-second wait sends `Retry-After: 2`.
 
 ## Quickstart
 
