@@ -1,9 +1,10 @@
 # PulseBench: Transparent Comparative UI Benchmark
 
-This directory contains two reproducible, auditable benchmark suites running inside a **constrained 1 vCPU / 1 GiB RAM (no swap)** environment:
+This directory contains **three** reproducible, auditable benchmark suites running inside a **constrained 1 vCPU / 1 GiB RAM (no swap)** environment — see **[`FINDINGS.md`](FINDINGS.md)** for the unified summary, active-user translations, optimization progression, and links to every committed test run:
 
 1. **Barebones baseline (this directory):** GoFastr vs bare Go `html/template` + HTMX (minimal 1.9 KiB CSS) vs bare Next.js App Router (minimal 2.5 KiB CSS). Measures the raw floor without a third-party UI library.
-2. **[Full-UI apples-to-apples suite (`full-ui/`)](full-ui/README.md):** GoFastr vs **Go + HTMX + Alpine.js + Tailwind** vs **Next.js + Radix UI + cmdk + sonner + Tailwind** vs **Astro 5 SSR + React Islands + Tailwind** — all implementing the exact same rich design system, dark mode, command palette, focus-trapped confirm dialog, toasts, SVG chart, WAI-ARIA keyboard tabs, copy button, password toggle, and validated form, measured on both **loopback** and **throttled 4G mobile**.
+2. **[Full-UI apples-to-apples suite (`full-ui/`)](full-ui/README.md):** GoFastr vs **Go + HTMX + Alpine.js + Tailwind 4** vs **Next.js 15 + Radix UI + cmdk + sonner + Tailwind 4** vs **Astro 5 SSR + React Islands + Tailwind 4** — all implementing the exact same rich design system, dark mode, command palette, focus-trapped confirm dialog, toasts, SVG chart, WAI-ARIA keyboard tabs, copy button, password toggle, and validated form, measured on both **loopback** and **throttled 4G mobile**.
+3. **[FieldNotes SQLite DB + Live Markdown-to-HTML SSR suite (`db-ssr/`)](db-ssr/README.md):** GoFastr vs **HTMX + Go (`goldmark`)** vs **Next.js 15 (`node:sqlite` + `marked`)** vs **Astro 5 (`node:sqlite` + `marked`)** over an identical seeded SQLite WAL database (500 articles with ~3.2 KiB GFM Markdown bodies, 1,500 comments, indexed queries, and real transactional writes).
 
 Every line of every app, VM/container config, load generator, and Chromium CDP harness is committed here so anyone can inspect, reproduce, critique, or open a PR to tune any competitor stack.
 
@@ -74,10 +75,10 @@ Benchmarks are easy to skew unintentionally. Please scrutinize these points and 
 5. **HTMX client-side tabs:** HTMX has no built-in client signal store, so `apps/htmx/static/app.js` adds a 15-line vanilla JS click delegate for tabs (plus the 5-line `htmx:beforeSwap` hook for HTTP 400 validation swaps). That reflects how real HTMX apps avoid pulling in Alpine.js for simple tabs.
 6. **Memory & GC reporting:** Go reports cumulative `TotalAlloc`/`Mallocs`/`NumGC` via `runtime.ReadMemStats`; Node/V8 does not expose an exact allocation counter equivalent without profiler overhead, so `Alloc/req`, `Mallocs/req`, and `ΔGC` show `—` for `nextjs`, while OS-level `VmRSS`, `VmHWM`, `CPU ms / 1k req`, and V8 `heapUsed` are reported directly for all three stacks.
 
-## Latest Results
+## Latest Results & Findings
 
-See [`results/`](results/) for committed barebones baseline reports and raw JSON captures.
-
-## Full-UI Apples-to-Apples Suite
-
-This directory holds the **barebones 4-route baseline** (`gofastr` vs bare `htmx` vs bare `nextjs`). For the **apples-to-apples Full-UI suite** — comparing equal production UI capability (`gofastr` vs `htmx + Alpine + Tailwind 4` vs `nextjs + Radix + cmdk + sonner + Tailwind 4` vs `astro SSR + React islands + Radix + Tailwind 4`) with dual-profile Chromium CDP metrics (`loopback` + throttled `mobile4g`) and automated accessibility assertions — see [`full-ui/README.md`](full-ui/README.md) and its latest report at [`full-ui/results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](full-ui/results/2026-12-11-docker-1vcpu-1gib/REPORT.md).
+- **Unified findings & methodology summary:** [`FINDINGS.md`](FINDINGS.md)
+- **Suite 1 — Barebones baseline (3 stacks):** [`results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](results/2026-12-11-docker-1vcpu-1gib/REPORT.md)
+- **Suite 2 — Full-UI baseline (4 stacks):** [`full-ui/results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](full-ui/results/2026-12-11-docker-1vcpu-1gib/REPORT.md)
+- **Suite 2 — Full-UI post-optimization (`gofastr` `render.Node`):** [`full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md`](full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md)
+- **Suite 3 — FieldNotes SQLite DB + Live Markdown-to-HTML SSR (4 stacks):** [`db-ssr/results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](db-ssr/results/2026-12-12-docker-1vcpu-1gib/REPORT.md)

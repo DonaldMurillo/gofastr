@@ -43,7 +43,9 @@ Every stack must pass the same automated Chromium assertions (not just return HT
 
 ## Committed Results & Transparency Notes
 
-- Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/x86_64`): [`results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](results/2026-12-11-docker-1vcpu-1gib/REPORT.md) (with raw JSON captures alongside it).
+- Unified findings across all three suites: [`../FINDINGS.md`](../FINDINGS.md).
+- 4-stack baseline run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/x86_64`): [`results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](results/2026-12-11-docker-1vcpu-1gib/REPORT.md) (with raw JSON captures alongside it).
+- Post-optimization `gofastr` (`render.Node`) run: [`results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md).
 - **Methodological notes for reviewers:**
   - **Astro `security.checkOrigin: false`:** Disabled in `apps/astro/astro.config.mjs` solely so the headless HTTP `loadgen` client (which does not send browser `Origin` headers on `POST /api/items/1/favorite`) can test the same endpoint as `gofastr`, `htmx`, and `nextjs` without false 403s.
   - **Plain HTTP/1.1 transport:** All four stacks run over unencrypted HTTP/1.1 inside the benchmark container. Because `gofastr` serves per-component CSS/JS modules without a bundler, HTTP/1.1 connection limits increase request fan-out on subsequent navigations (visible in the 4G nav timing column), whereas HTTP/2+ multiplexing in production amortizes small module requests.
