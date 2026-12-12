@@ -93,3 +93,46 @@ func TestNodeBuildersMatchMarkupContracts(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
+	ctx := context.Background()
+	cardHTML := Card(CardConfig{
+		Heading:      "Alpha",
+		HeadingLevel: 1,
+		Description:  "Compute service",
+		ID:           "svc-card",
+		Action:       StatusBadge(StatusBadgeConfig{Label: "live", Variant: StatusSuccess}),
+	}, html.Paragraph(html.TextConfig{}, render.Text("hello")))
+	cardNodeHTML := render.Render(CardNode(CardNodeConfig{
+		Heading:      "Alpha",
+		HeadingLevel: 1,
+		Description:  "Compute service",
+		ID:           "svc-card",
+		Action:       StatusBadgeNode(StatusBadgeConfig{Label: "live", Variant: StatusSuccess}),
+	}, html.ParagraphNode(html.TextConfig{}, render.TextNode("hello"))))
+	if cardNodeHTML != cardHTML {
+		t.Errorf("CardNode mismatch:\ngot:  %s\nwant: %s", cardNodeHTML, cardHTML)
+	}
+
+	colHTML := Collapsible(CollapsibleConfig{Summary: "Specs", ID: "spec-1"}, html.Paragraph(html.TextConfig{}, render.Text("details")))
+	colNodeHTML := render.Render(CollapsibleNode(CollapsibleConfig{Summary: "Specs", ID: "spec-1"}, html.ParagraphNode(html.TextConfig{}, render.TextNode("details"))))
+	if colNodeHTML != colHTML {
+		t.Errorf("CollapsibleNode mismatch:\ngot:  %s\nwant: %s", colNodeHTML, colHTML)
+	}
+
+	scHTML := StatCard(StatCardConfig{Label: "Latency", Value: "12 ms", Plain: true})
+	scNodeHTML := render.Render(StatCardNode(StatCardConfig{Label: "Latency", Value: "12 ms", Plain: true}))
+	if scNodeHTML != scHTML {
+		t.Errorf("StatCardNode mismatch:\ngot:  %s\nwant: %s", scNodeHTML, scHTML)
+	}
+
+	mdHTML := Markdown(MarkdownConfig{Ctx: ctx, Source: "# Title\n\nHello **world**."})
+	mdNodeHTML := render.Render(MarkdownNode(MarkdownConfig{Ctx: ctx, Source: "# Title\n\nHello **world**."}))
+	if mdNodeHTML != mdHTML {
+		t.Errorf("MarkdownNode mismatch:\ngot:  %s\nwant: %s", mdNodeHTML, mdHTML)
+	}
+	mdCode := string(render.Render(MarkdownNode(MarkdownConfig{Ctx: ctx, Source: "```go\nfmt.Println(1)\n```"})))
+	if !strings.Contains(mdCode, `data-cui-comp="ui-markdown"`) || !strings.Contains(mdCode, `data-cui-comp="ui-code-block"`) {
+		t.Errorf("MarkdownNode fenced code missing markers: %s", mdCode)
+	}
+}

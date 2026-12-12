@@ -33,60 +33,137 @@ type HeroConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-// Hero renders a single-column (or copy+media split) hero section.
-func Hero(cfg HeroConfig) render.HTML {
-	cls := "fui-hero"
-	if cfg.Media != "" {
-		cls += " fui-hero--split"
-	}
-	if cfg.Class != "" {
-		cls = cls + " " + cfg.Class
-	}
-	label := orDefaultStr(cfg.AriaLabel, cfg.Title)
-	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label")
-	if attrs == nil {
-		attrs = map[string]string{}
-	}
-	attrs["class"] = cls
-	if label != "" {
-		attrs["aria-label"] = label
-	}
-	copy := heroCopy(cfg)
-	if cfg.Media != "" {
-		copy = html.Div(html.DivConfig{Class: "fui-hero__grid"},
-			copy, html.Div(html.DivConfig{Class: "fui-hero__media"}, cfg.Media))
-	}
-	return heroStyle.WrapHTML(render.Tag("section", attrs, copy))
+// HeroNodeConfig configures [HeroNode] with lazy [render.Node] slots.
+type HeroNodeConfig struct {
+	Eyebrow    string
+	Title      string
+	Subtitle   string
+	Lede       render.Node
+	Actions    []render.Node
+	Footer     render.Node
+	Media      render.Node
+	AriaLabel  string
+	Class      string
+	ExtraAttrs html.Attrs
 }
 
-func heroCopy(cfg HeroConfig) render.HTML {
-	var copyOwn, partsOwn html.Attrs
-	if len(cfg.Actions) > 0 || cfg.Lede != "" || cfg.Footer != "" {
-		partsOwn = html.Attrs{"data-cui-internal": ""}
-	} else {
-		copyOwn = html.Attrs{"data-cui-internal": ""}
+type heroNode struct {
+	cfg HeroNodeConfig
+}
+
+func (n heroNode) RenderTo(w *render.Buf) {
+	label := orDefaultStr(n.cfg.AriaLabel, n.cfg.Title)
+	w.WriteString(`<section`)
+	if label != "" {
+		w.WriteAttr("aria-label", label)
 	}
-	copyParts := make([]render.HTML, 0, 4)
-	if cfg.Eyebrow != "" {
-		pill := StatusPill(StatusPillConfig{Label: cfg.Eyebrow, Tone: StatusPillAccent})
-		if partsOwn != nil {
+	w.WriteString(` class="fui-hero`)
+	if n.cfg.Media != nil {
+		w.WriteString(" fui-hero--split")
+	}
+	if n.cfg.Class != "" {
+		w.PutByte(' ')
+		w.WriteEscaped(n.cfg.Class)
+	}
+	w.WriteString(`" data-cui-comp="ui-hero"`)
+	if extra := html.SafeExtraAttrs(n.cfg.ExtraAttrs, "aria-label"); len(extra) > 0 {
+		w.WriteAttrs(extra)
+	}
+	w.PutByte('>')
+	if n.cfg.Media != nil {
+		w.WriteString(`<div class="fui-hero__grid">`)
+		n.writeCopy(w)
+		w.WriteString(`<div class="fui-hero__media">`)
+		n.cfg.Media.RenderTo(w)
+		w.WriteString(`</div></div>`)
+	} else {
+		n.writeCopy(w)
+	}
+	w.WriteString(`</section>`)
+}
+
+func (n heroNode) writeCopy(w *render.Buf) {
+	partsOwn := len(n.cfg.Actions) > 0 || n.cfg.Lede != nil || n.cfg.Footer != nil
+	w.WriteString(`<div class="fui-hero__copy"`)
+	if !partsOwn {
+		w.WriteString(` data-cui-internal=""`)
+	}
+	w.PutByte('>')
+	if n.cfg.Eyebrow != "" {
+		pill := StatusPill(StatusPillConfig{Label: n.cfg.Eyebrow, Tone: StatusPillAccent})
+		if partsOwn {
 			pill = headless.Own(pill)
 		}
-		copyParts = append(copyParts, pill)
+		w.WriteHTML(pill)
 	}
-	copyParts = append(copyParts, html.Heading(html.HeadingConfig{Level: 1, Class: "fui-hero__title", ExtraAttrs: partsOwn}, render.Text(cfg.Title)))
-	if cfg.Lede != "" {
-		copyParts = append(copyParts, html.Paragraph(html.TextConfig{Class: "fui-hero__lede"}, cfg.Lede))
-	} else if cfg.Subtitle != "" {
-		copyParts = append(copyParts, html.Paragraph(html.TextConfig{Class: "fui-hero__lede", ExtraAttrs: partsOwn}, render.Text(cfg.Subtitle)))
+	var hAttrs html.Attrs
+	if partsOwn {
+		hAttrs = html.Attrs{"data-cui-internal": ""}
 	}
+	html.HeadingNode(html.HeadingConfig{Level: 1, Class: "fui-hero__title", ExtraAttrs: hAttrs}, n.cfg.Title).RenderTo(w)
+	n.writeLedeAndTail(w, partsOwn)
+	w.WriteString(`</div>`)
+}
+
+func (n heroNode) writeLedeAndTail(w *render.Buf, partsOwn bool) {
+	if n.cfg.Lede != nil {
+		w.WriteString(`<p class="fui-hero__lede">`)
+		n.cfg.Lede.RenderTo(w)
+		w.WriteString(`</p>`)
+	} else if n.cfg.Subtitle != "" {
+		w.WriteString(`<p class="fui-hero__lede"`)
+		if partsOwn {
+			w.WriteString(` data-cui-internal=""`)
+		}
+		w.PutByte('>')
+		w.WriteEscaped(n.cfg.Subtitle)
+		w.WriteString(`</p>`)
+	}
+	if len(n.cfg.Actions) > 0 {
+		w.WriteString(`<div class="fui-hero__actions">`)
+		renderNodes(w, n.cfg.Actions)
+		w.WriteString(`</div>`)
+	}
+	if n.cfg.Footer != nil {
+		w.WriteString(`<div class="fui-hero__footer">`)
+		n.cfg.Footer.RenderTo(w)
+		w.WriteString(`</div>`)
+	}
+}
+
+// HeroNode returns a lazy [render.Node] for [Hero].
+func HeroNode(cfg HeroNodeConfig) render.Node {
+	return heroNode{cfg: cfg}
+}
+
+// Hero renders a single-column (or copy+media split) hero section.
+func Hero(cfg HeroConfig) render.HTML {
+	var actions []render.Node
 	if len(cfg.Actions) > 0 {
-		copyParts = append(copyParts, html.Div(html.DivConfig{Class: "fui-hero__actions"}, cfg.Actions...))
+		actions = make([]render.Node, len(cfg.Actions))
+		for i, a := range cfg.Actions {
+			actions[i] = a
+		}
+	}
+	ncfg := HeroNodeConfig{
+		Eyebrow:    cfg.Eyebrow,
+		Title:      cfg.Title,
+		Subtitle:   cfg.Subtitle,
+		Actions:    actions,
+		AriaLabel:  cfg.AriaLabel,
+		Class:      cfg.Class,
+		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label"),
+	}
+	if cfg.Lede != "" {
+		ncfg.Lede = cfg.Lede
 	}
 	if cfg.Footer != "" {
-		copyParts = append(copyParts, html.Div(html.DivConfig{Class: "fui-hero__footer"}, cfg.Footer))
+		ncfg.Footer = cfg.Footer
 	}
-	return html.Div(html.DivConfig{Class: "fui-hero__copy", ExtraAttrs: copyOwn}, copyParts...)
+	if cfg.Media != "" {
+		ncfg.Media = cfg.Media
+	}
+	return render.Render(HeroNode(ncfg))
 }
 
 var heroStyle = registry.RegisterStyle("ui-hero", heroCSS)
