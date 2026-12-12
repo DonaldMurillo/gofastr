@@ -106,7 +106,9 @@ func Table(p TableProps, s Classes) render.HTML {
 	return b.El("div", PartRoot, tableRootAttrs(p, w), rootKids...)
 }
 
-func validateTableProps(p TableProps) {
+// ValidateStructure checks p's columns, island configuration, and same-origin
+// Path contract without inspecting Row cell maps.
+func (p TableProps) ValidateStructure() {
 	if len(p.Columns) == 0 {
 		panic("headless: Table requires Columns — a table with no columns has no cells to render and, empty, a slot spanning nothing")
 	}
@@ -114,7 +116,15 @@ func validateTableProps(p TableProps) {
 		p.Island.check()
 	}
 	validateTablePath(p.Path)
-	cols := validateTableColumns(p.Columns)
+	validateTableColumns(p.Columns)
+}
+
+func validateTableProps(p TableProps) {
+	p.ValidateStructure()
+	cols := make(map[string]bool, len(p.Columns))
+	for _, col := range p.Columns {
+		cols[col.Key] = true
+	}
 	validateTableRowCells(p.Rows, cols)
 }
 
@@ -245,6 +255,10 @@ func tableHead(b Box, p TableProps, w *Strings, sortParam, dirParam string) rend
 // HeaderCell renders a single table header cell with the same sort-link,
 // aria-sort, SelectAll, and HeaderAttrs contract as [Table].
 func (p TableProps) HeaderCell(s Classes, col Column) render.HTML {
+	validateTablePath(p.Path)
+	if !p.Island.zero() {
+		p.Island.check()
+	}
 	b := p.Parts.Box(s)
 	w := p.Strings.Resolve()
 	sortParam := orDefault(p.SortParam, "sort")

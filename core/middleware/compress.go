@@ -339,10 +339,17 @@ func (w *compressWriter) writeFlate(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	if w.streamErr != nil {
+		return 0, w.streamErr
+	}
 	w.crc = crc32.Update(w.crc, crc32.IEEETable, p)
 	w.rawSize += uint32(len(p))
 	w.fwDirty = true
-	return w.fw.Write(p)
+	n, err := w.fw.Write(p)
+	if err != nil {
+		w.streamErr = err
+	}
+	return n, err
 }
 
 func (w *compressWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
@@ -378,14 +385,19 @@ func (w *compressWriter) canFastPrecompressed(rawLen int) bool {
 }
 
 func (w *compressWriter) writePrecompressedBlock(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if w.streamErr != nil {
+		return 0, w.streamErr
+	}
 	if w.fwDirty {
 		if err := w.fw.Flush(); err != nil {
+			w.streamErr = err
 			return 0, err
 		}
 		w.fw.Reset(w.rw)
 		w.fwDirty = false
 	}
 	if _, err := w.rw.Write(flateBytes); err != nil {
+		w.streamErr = err
 		return 0, err
 	}
 	w.crc = crc32Combine(w.crc, rawCRC, len(raw))
@@ -633,8 +645,14 @@ func (w *compressWriter) Flush() {
 	if w.held {
 		_ = w.spill(true)
 	}
+	if w.streamErr != nil {
+		return
+	}
 	if w.fw != nil && w.fwDirty {
-		_ = w.fw.Flush()
+		if err := w.fw.Flush(); err != nil {
+			w.streamErr = err
+			return
+		}
 	}
 	if !w.headerSent {
 		w.sendHeader()
@@ -706,11 +724,16 @@ func (w *compressWriter) closeGzipWriter() {
 		return
 	}
 	if w.streamErr == nil {
-		_ = w.fw.Close()
-		var trailer [8]byte
-		binary.LittleEndian.PutUint32(trailer[0:4], w.crc)
-		binary.LittleEndian.PutUint32(trailer[4:8], w.rawSize)
-		_, _ = w.rw.Write(trailer[:])
+		if err := w.fw.Close(); err != nil {
+			w.streamErr = err
+		} else {
+			var trailer [8]byte
+			binary.LittleEndian.PutUint32(trailer[0:4], w.crc)
+			binary.LittleEndian.PutUint32(trailer[4:8], w.rawSize)
+			if _, err := w.rw.Write(trailer[:]); err != nil {
+				w.streamErr = err
+			}
+		}
 	}
 	w.fw.Reset(nil)
 	flateWriters.Put(w.fw)

@@ -204,9 +204,9 @@ type StatCardProps struct {
 	Parts Parts
 }
 
-// StatCard renders label, value and trend, in that reading order.
-func StatCard(p StatCardProps, s Classes) render.HTML {
-	b := p.Parts.Box(s)
+// Validate checks p's required Label, Value, and Direction with the same rules
+// as [StatCard].
+func (p StatCardProps) Validate() {
 	if p.Label == "" {
 		panic("headless: StatCard requires Label — a value with no label is a number the reader has to guess at")
 	}
@@ -218,6 +218,12 @@ func StatCard(p StatCardProps, s Classes) render.HTML {
 	default:
 		panic(`headless: StatCard Direction must be "up", "down" or "flat", not ` + strconv.Quote(p.Direction) + " — a direction the trend cannot mean paints a movement the reader cannot trust")
 	}
+}
+
+// StatCard renders label, value and trend, in that reading order.
+func StatCard(p StatCardProps, s Classes) render.HTML {
+	b := p.Parts.Box(s)
+	p.Validate()
 	trendAttrs := Attrs(nil)
 	if p.Trend != "" && p.Direction != "" {
 		trendAttrs["data-direction"] = p.Direction

@@ -190,6 +190,7 @@ type bundleBlock struct {
 	droppable    []string
 	droppableIdx map[string]int
 	behaviorMask []byte
+	prunePlan    *cssPrunePlan
 	fullURL      string
 	href         string
 	ok           bool
@@ -270,13 +271,20 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 		blk.tagHTML = buildCompStyleTag(kept, "", blk.body)
 		blk.tagFlate, blk.tagCRC = deflateSyncBlock(blk.tagHTML)
 	}
-	drop := droppableClasses(blk.body)
-	dropIdx, behMask := buildDroppableIndex(drop, ds.behaviorClassTokens())
+	plan := compileCSSPrunePlan(blk.body)
+	var drop []string
+	var dropIdx map[string]int
+	var behMask []byte
+	if plan != nil {
+		drop = plan.droppable
+		dropIdx, behMask = buildDroppableIndex(drop, ds.behaviorClassTokens())
+	}
 	out := bundleBlock{
 		inlineBlock: blk, names: kept, key: key, ok: ok,
 		droppable:    drop,
 		droppableIdx: dropIdx,
 		behaviorMask: behMask,
+		prunePlan:    plan,
 		fullURL:      liveSheetURL(names, theme, th),
 		fitsHead:     ok && ds.fullInlineHeadFits(blk),
 	}

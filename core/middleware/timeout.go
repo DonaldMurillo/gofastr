@@ -248,14 +248,21 @@ func (tw *timeoutWriter) commitSegmentsLocked() {
 		rawBuf = tw.body.Bytes()
 	}
 	pos := 0
+	var writeErr error
 	for _, seg := range tw.pregz {
 		if seg.offset > pos {
-			_, _ = tw.w.Write(rawBuf[pos:seg.offset])
+			if _, err := tw.w.Write(rawBuf[pos:seg.offset]); err != nil {
+				writeErr = err
+				break
+			}
 			pos = seg.offset
 		}
-		_, _ = writePreFlateOrRaw(tw.w, seg.flateBytes, seg.rawCRC, seg.raw)
+		if _, err := writePreFlateOrRaw(tw.w, seg.flateBytes, seg.rawCRC, seg.raw); err != nil {
+			writeErr = err
+			break
+		}
 	}
-	if pos < len(rawBuf) {
+	if writeErr == nil && pos < len(rawBuf) {
 		_, _ = tw.w.Write(rawBuf[pos:])
 	}
 	if tw.body != nil {

@@ -37,6 +37,32 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+case "${RUNTIME}" in
+  docker|lima) ;;
+  *) echo "unsupported --runtime: ${RUNTIME} (allowed: docker, lima)" >&2; exit 2 ;;
+esac
+
+if [[ ! "${PORT}" =~ ^[0-9]+$ ]] || (( PORT < 1 || PORT > 65535 )); then
+  echo "invalid --port: ${PORT}" >&2
+  exit 2
+fi
+if [[ "${RUNTIME}" == "lima" && "${PORT}" != "18080" ]]; then
+  echo "--port ${PORT} is unsupported with --runtime lima (lima/bench.yaml forwards fixed port 18080)" >&2
+  exit 2
+fi
+
+IFS=',' read -ra STACK_LIST <<< "${STACKS}"
+if [[ ${#STACK_LIST[@]} -eq 0 ]]; then
+  echo "no stacks specified" >&2
+  exit 2
+fi
+for stack in "${STACK_LIST[@]}"; do
+  case "${stack}" in
+    gofastr|htmx|nextjs|astro) ;;
+    *) echo "unknown stack: ${stack} (allowed: gofastr, htmx, nextjs, astro)" >&2; exit 2 ;;
+  esac
+done
+
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 if [[ -z "${OUT_DIR}" ]]; then
   OUT_DIR="${SCRIPT_DIR}/results/${TS}-${RUNTIME}"

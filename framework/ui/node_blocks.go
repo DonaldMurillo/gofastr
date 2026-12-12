@@ -31,8 +31,27 @@ type cardNode struct {
 	body []render.Node
 }
 
+func isNonEmptyNode(n render.Node) bool {
+	if n == nil {
+		return false
+	}
+	if h, ok := n.(render.HTML); ok {
+		return h != ""
+	}
+	return true
+}
+
+func hasAnyNonEmptyNode(nodes []render.Node) bool {
+	for _, n := range nodes {
+		if isNonEmptyNode(n) {
+			return true
+		}
+	}
+	return false
+}
+
 func (n cardNode) isSimple() bool {
-	return n.cfg.Href == "" && n.cfg.HeadingHref == "" && n.cfg.Header == nil && n.cfg.HeadingContent == nil
+	return n.cfg.Href == "" && n.cfg.HeadingHref == "" && !isNonEmptyNode(n.cfg.Header) && !isNonEmptyNode(n.cfg.HeadingContent)
 }
 
 func (n cardNode) RenderTo(w *render.Buf) {
@@ -54,10 +73,10 @@ func (n cardNode) RenderTo(w *render.Buf) {
 		classB.WriteByte(' ')
 		classB.WriteString(n.cfg.Class)
 	}
-	writeSimpleRootOpen(w, tag, classB.String(), n.cfg.ID, "ui-card", n.cfg.ExtraAttrs, "class", "id", "href")
+	writeSimpleRootOpen(w, tag, classB.String(), n.cfg.ID, "ui-card", headless.Safe(n.cfg.ExtraAttrs, "class", "id", "href"))
 	n.writeHeader(w)
 	n.writeBody(w)
-	if n.cfg.Footer != nil {
+	if isNonEmptyNode(n.cfg.Footer) {
 		w.WriteString(`<div class="fui-card__footer">`)
 		n.cfg.Footer.RenderTo(w)
 		w.WriteString(`</div>`)
@@ -68,10 +87,10 @@ func (n cardNode) RenderTo(w *render.Buf) {
 }
 
 func (n cardNode) writeHeader(w *render.Buf) {
-	if n.cfg.Heading == "" && n.cfg.Description == "" && n.cfg.Action == nil {
+	hasAction := isNonEmptyNode(n.cfg.Action)
+	if n.cfg.Heading == "" && n.cfg.Description == "" && !hasAction {
 		return
 	}
-	hasAction := n.cfg.Action != nil
 	w.WriteString(`<div class="fui-card__header"`)
 	if !hasAction {
 		w.WriteString(` data-cui-internal=""`)
@@ -79,8 +98,8 @@ func (n cardNode) writeHeader(w *render.Buf) {
 	w.PutByte('>')
 	if n.cfg.Heading != "" {
 		tTag := "h3"
-		if n.cfg.HeadingLevel >= 1 && n.cfg.HeadingLevel <= 6 {
-			tTag = "h" + string(rune('0'+n.cfg.HeadingLevel))
+		if n.cfg.HeadingLevel > 0 {
+			tTag = headless.CardProps{TitleTag: "h" + string(rune('0'+n.cfg.HeadingLevel))}.ValidateTitleTag()
 		}
 		w.PutByte('<')
 		w.WriteString(tTag)
@@ -150,6 +169,9 @@ func (n cardNode) fallbackHTML() render.HTML {
 // CardNode returns a lazy [render.Node] for [Card].
 func CardNode(cfg CardNodeConfig, body ...render.Node) render.Node {
 	checkCardVariant(cfg.Variant)
+	if (cfg.Heading != "" || isNonEmptyNode(cfg.HeadingContent)) && cfg.HeadingLevel > 0 {
+		headless.CardProps{TitleTag: "h" + string(rune('0'+cfg.HeadingLevel))}.ValidateTitleTag()
+	}
 	return cardNode{cfg: cfg, body: body}
 }
 
@@ -163,8 +185,9 @@ func (n collapsibleNode) RenderTo(w *render.Buf) {
 	if n.cfg.Class != "" {
 		class += " " + n.cfg.Class
 	}
+	safe := headless.Safe(n.cfg.ExtraAttrs, "open", "name")
 	w.WriteString("<details")
-	if len(n.cfg.ExtraAttrs) == 0 {
+	if len(safe) == 0 {
 		w.WriteAttr("class", class)
 		w.WriteString(` data-hui-disclosure=""`)
 		if n.cfg.ID != "" {
@@ -178,7 +201,7 @@ func (n collapsibleNode) RenderTo(w *render.Buf) {
 		}
 	} else {
 		var stack [16]attrKV
-		kvs := appendSafeExtras(stack[:0], n.cfg.ExtraAttrs, "open", "name")
+		kvs := appendSafeMap(stack[:0], safe)
 		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-hui-disclosure", v: ""})
 		kvs = appendAttrKV(kvs, "id", n.cfg.ID)
 		kvs = appendAttrKV(kvs, "name", n.cfg.Name)
@@ -190,11 +213,18 @@ func (n collapsibleNode) RenderTo(w *render.Buf) {
 	w.WriteString(` data-cui-comp="fui-collapsible"><summary class="fui-collapsible__summary" data-cui-internal=""><span data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Summary)
 	w.WriteString(`</span></summary><div class="fui-collapsible__content"`)
-	if len(n.body) == 0 {
+	if !hasAnyNonEmptyNode(n.body) {
+		w.WriteString(` data-cui-internal=""></div></details>`)
+		return
+	}
+	pb := render.AcquireBuf(2 << 10)
+	defer render.ReleaseBuf(pb)
+	renderNodes(pb, n.body)
+	if pb.Len() == 0 || headless.OwnedSlot(render.HTML(pb.Bytes())) {
 		w.WriteString(` data-cui-internal=""`)
 	}
 	w.PutByte('>')
-	renderNodes(w, n.body)
+	w.WriteBytes(pb.Bytes())
 	w.WriteString(`</div></details>`)
 }
 
@@ -203,6 +233,7 @@ func CollapsibleNode(cfg CollapsibleConfig, body ...render.Node) render.Node {
 	if cfg.Summary == "" {
 		panic("ui: Collapsible requires Summary — a details whose summary says nothing is a button with no name")
 	}
+	headless.DisclosureProps{Summary: render.Text(cfg.Summary), Name: cfg.Name}.Validate()
 	return collapsibleNode{cfg: cfg, body: body}
 }
 
@@ -227,7 +258,7 @@ func (n statCardNode) RenderTo(w *render.Buf) {
 		classB.WriteByte(' ')
 		classB.WriteString(n.cfg.Class)
 	}
-	writeSimpleRootOpen(w, "div", classB.String(), n.cfg.ID, "ui-stat-card", n.cfg.ExtraAttrs, "class", "id")
+	writeSimpleRootOpen(w, "div", classB.String(), n.cfg.ID, "ui-stat-card", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
 	w.WriteString(`<p class="fui-stat-card__label" data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Label)
 	w.WriteString(`</p><p class="fui-stat-card__value" data-cui-internal="">`)
@@ -243,5 +274,6 @@ func StatCardNode(cfg StatCardConfig) render.Node {
 	if cfg.Value == "" {
 		panic("ui: StatCard requires Value")
 	}
+	headless.StatCardProps{Label: cfg.Label, Value: cfg.Value, Direction: string(cfg.Direction)}.Validate()
 	return statCardNode{cfg: cfg}
 }

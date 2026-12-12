@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
 func assertNodeMatchesHTML(t *testing.T, name string, got, want render.HTML) {
@@ -47,6 +48,7 @@ func testLayoutNodesParity(t *testing.T) {
 		{Width: ContainerWide, Pad: ContainerPadPage, Start: true, ID: "c1", ExtraAttrs: html.Attrs{"aria-label": "Main", "data-z": "1"}},
 		{As: "section", Pad: ContainerPadEnd},
 		{As: "div onclick=alert(1)"},
+		{As: "br"},
 	} {
 		assertNodeMatchesHTML(t, "ContainerNode", render.Render(ContainerNode(cfg, childNode)), Container(cfg, childHTML))
 	}
@@ -119,8 +121,9 @@ func testActionNodesParity(t *testing.T, ctx context.Context) {
 
 	for _, cfg := range []ButtonConfig{
 		{Label: "Archive", Variant: ButtonDanger, Size: ButtonSizeSmall, Action: act, ExtraAttrs: html.Attrs{"data-bench-archive": "7", "data-action-mount": "blocked", "onclick": "alert(1)", "type": "submit"}},
-		{Label: "Save", Variant: ButtonPrimary, Type: "submit", QuietUntilDirty: true, Disabled: true, AriaLabel: "Save changes", ID: "save-btn", Class: "wide"},
+		{Label: "Save", Variant: ButtonPrimary, Type: "submit", QuietUntilDirty: true, Disabled: true, AriaLabel: "Save changes", ID: "save-btn", Class: " wide "},
 		{Label: "Override", Variant: ButtonSecondary, Action: interactive.Post("/api/orig"), ExtraAttrs: html.Attrs{"data-cui-rpc": "/api/override", "data-test": "btn", "data-action-mount": "blocked"}},
+		{Label: "DualAria", Variant: ButtonSecondary, ExtraAttrs: html.Attrs{"aria-label": "a", "Aria-Label": "b"}},
 	} {
 		got := render.Render(ButtonNode(cfg))
 		assertNodeMatchesHTML(t, "ButtonNode", got, Button(cfg))
@@ -217,8 +220,22 @@ func testDataTableNodesParity(t *testing.T, ctx context.Context) {
 func testHeroAndStatStripNodesParity(t *testing.T) {
 	t.Helper()
 	assertNodeMatchesHTML(t, "HeroNode",
-		render.Render(HeroNode(HeroNodeConfig{Eyebrow: "New", Title: "GoFastr", Subtitle: "Fast SSR", ExtraAttrs: html.Attrs{"data-h": "1"}})),
-		Hero(HeroConfig{Eyebrow: "New", Title: "GoFastr", Subtitle: "Fast SSR", ExtraAttrs: html.Attrs{"data-h": "1"}}),
+		render.Render(HeroNode(HeroNodeConfig{Eyebrow: "New", Title: "GoFastr &amp; Go", Subtitle: "Fast SSR", Lede: render.HTML(""), Media: render.HTML(""), Footer: render.HTML(""), ExtraAttrs: html.Attrs{"data-h": "1"}})),
+		Hero(HeroConfig{Eyebrow: "New", Title: "GoFastr &amp; Go", Subtitle: "Fast SSR", Lede: "", Media: "", Footer: "", ExtraAttrs: html.Attrs{"data-h": "1"}}),
+	)
+	// ResponsiveCards with missing trailing cell must not emit empty value wrapper.
+	missCols := []Column{{Key: "a", Header: "A"}, {Key: "b", Header: "B"}}
+	assertNodeMatchesHTML(t, "DataTableNode ResponsiveCards missing cell",
+		render.Render(DataTableNode(DataTableNodeConfig{
+			Columns:    missCols,
+			Responsive: ResponsiveCards,
+			Rows:       []NodeRow{{ID: "r1", Cells: []render.Node{render.TextNode("only-a")}}},
+		})),
+		DataTable(DataTableConfig{
+			Columns:    missCols,
+			Responsive: ResponsiveCards,
+			Rows:       []Row{{ID: "r1", Cells: map[string]render.HTML{"a": render.Text("only-a")}}},
+		}),
 	)
 	assertNodeMatchesHTML(t, "StatStripNode",
 		render.Render(StatStripNode(StatStripNodeConfig{
@@ -265,6 +282,24 @@ func TestNodeBuildersValidationParity(t *testing.T) {
 	assertPanics(t, "DataTableNode ResponsiveRows without PhoneTitle", func() {
 		DataTableNode(DataTableNodeConfig{Columns: []Column{{Key: "a", Header: "A"}}, Responsive: ResponsiveRows})
 	})
+	assertPanics(t, "DataTableNode external Path", func() {
+		DataTableNode(DataTableNodeConfig{Columns: []Column{{Key: "a", Header: "A", Sortable: true}}, Path: "https://evil.example/x"})
+	})
+	assertPanics(t, "DataTableNode Path with query", func() {
+		DataTableNode(DataTableNodeConfig{Columns: []Column{{Key: "a", Header: "A", Sortable: true}}, Path: "/catalog?x=1"})
+	})
+	assertPanics(t, "DataTableNode duplicate column keys", func() {
+		DataTableNode(DataTableNodeConfig{Columns: []Column{{Key: "a", Header: "A"}, {Key: "a", Header: "B"}}})
+	})
+	assertPanics(t, "CardNode HeadingLevel 7", func() {
+		CardNode(CardNodeConfig{Heading: "Hi", HeadingLevel: 7})
+	})
+	assertPanics(t, "CollapsibleNode newline Name", func() {
+		CollapsibleNode(CollapsibleConfig{Summary: "Specs", Name: "bad\nname"})
+	})
+	assertPanics(t, "StatCardNode invalid Direction", func() {
+		StatCardNode(StatCardConfig{Label: "L", Value: "1", Direction: "sideways"})
+	})
 }
 
 func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
@@ -286,10 +321,22 @@ func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
 		Action:       StatusBadgeNode(StatusBadgeConfig{Label: "live", Variant: StatusSuccess}),
 	}, html.ParagraphNode(html.TextConfig{}, render.TextNode("hello"))))
 	assertNodeMatchesHTML(t, "CardNode", cardNodeHTML, cardHTML)
+	assertNodeMatchesHTML(t, "CardNode empty slots",
+		render.Render(CardNode(CardNodeConfig{Heading: "Empty", Action: render.HTML(""), Footer: render.HTML("")}, render.HTML(""))),
+		Card(CardConfig{Heading: "Empty"}, ""),
+	)
 
 	colHTML := Collapsible(CollapsibleConfig{Summary: "Specs", ID: "spec-1", Open: true, Name: "grp", ExtraAttrs: html.Attrs{"aria-label": "Specs", "data-c": "1"}}, html.Paragraph(html.TextConfig{}, render.Text("details")))
 	colNodeHTML := render.Render(CollapsibleNode(CollapsibleConfig{Summary: "Specs", ID: "spec-1", Open: true, Name: "grp", ExtraAttrs: html.Attrs{"aria-label": "Specs", "data-c": "1"}}, html.ParagraphNode(html.TextConfig{}, render.TextNode("details"))))
 	assertNodeMatchesHTML(t, "CollapsibleNode", colNodeHTML, colHTML)
+	assertNodeMatchesHTML(t, "CollapsibleNode empty",
+		render.Render(CollapsibleNode(CollapsibleConfig{Summary: "Empty"}, render.HTML(""))),
+		Collapsible(CollapsibleConfig{Summary: "Empty"}, ""),
+	)
+	assertNodeMatchesHTML(t, "CollapsibleNode owned",
+		render.Render(CollapsibleNode(CollapsibleConfig{Summary: "Owned"}, headless.Own(render.HTML("<p>owned</p>")))),
+		Collapsible(CollapsibleConfig{Summary: "Owned"}, headless.Own(render.HTML("<p>owned</p>"))),
+	)
 
 	scHTML := StatCard(StatCardConfig{Label: "Latency", Value: "12 ms", Plain: true, ID: "sc-1", ExtraAttrs: html.Attrs{"aria-label": "Latency", "data-sc": "1"}})
 	scNodeHTML := render.Render(StatCardNode(StatCardConfig{Label: "Latency", Value: "12 ms", Plain: true, ID: "sc-1", ExtraAttrs: html.Attrs{"aria-label": "Latency", "data-sc": "1"}}))

@@ -421,6 +421,9 @@ func TestWrittenIDsMatchesHTMLTokenizer(t *testing.T) {
 		`<a id="a" data-id="b" xid="c" id="dup"></a>`,
 		`<script><!--<script></script><textarea>--></script><p id=real>`,
 		`<script><!--<script><p id="fake"></script>--></script><p id="after-escaped">`,
+		`</div title="><i id=ghost>"><p id=real>`,
+		`</div title="><script>"><p id=real>`,
+		`<script>` + strings.Repeat(`</x>`, 2000) + `</script><p id="after-many-end">`,
 	}
 	for _, tc := range cases {
 		got := writtenIDs(tc)
@@ -441,6 +444,8 @@ func FuzzWrittenIDsMatchesHTMLTokenizer(f *testing.F) {
 		`<!><!---><b id="after-short-comment">`,
 		`<p id = "spaced" >`,
 		`<script><!--<script></script><textarea>--></script><p id=real>`,
+		`</div title="><i id=ghost>"><p id=real>`,
+		`</div title="><script>"><p id=real>`,
 	}
 	for _, s := range seeds {
 		f.Add(s)

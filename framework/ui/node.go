@@ -24,22 +24,9 @@ func writeSortedAttrs(w *render.Buf, kvs []attrKV) {
 	}
 }
 
-func appendSafeExtras(dst []attrKV, extra html.Attrs, owned ...string) []attrKV {
-	if len(extra) == 0 {
-		return dst
-	}
-	base := len(dst)
-	for k, v := range extra {
-		lk := strings.ToLower(k)
-		if !headless.SafeKey(lk, owned...) {
-			continue
-		}
-		for i := base; i < len(dst); i++ {
-			if dst[i].k == lk {
-				panic("headless: extra attrs repeat " + lk + " under two spellings")
-			}
-		}
-		dst = append(dst, attrKV{k: lk, v: v})
+func appendSafeMap(dst []attrKV, safe html.Attrs) []attrKV {
+	for k, v := range safe {
+		dst = append(dst, attrKV{k: k, v: v})
 	}
 	return dst
 }
@@ -90,17 +77,17 @@ func buildLayoutClass(classes headless.Classes, gap Gap, align Align, justify Ju
 	return b.String()
 }
 
-func writeSimpleRootOpen(w *render.Buf, tag, class, id, comp string, extra html.Attrs, owned ...string) {
+func writeSimpleRootOpen(w *render.Buf, tag, class, id, comp string, safe html.Attrs) {
 	w.PutByte('<')
 	w.WriteString(tag)
-	if len(extra) == 0 {
+	if len(safe) == 0 {
 		w.WriteAttr("class", class)
 		if id != "" {
 			w.WriteAttr("id", id)
 		}
 	} else {
 		var stack [16]attrKV
-		kvs := appendSafeExtras(stack[:0], extra, owned...)
+		kvs := appendSafeMap(stack[:0], safe)
 		kvs = append(kvs, attrKV{k: "class", v: class})
 		kvs = appendAttrKV(kvs, "id", id)
 		writeSortedAttrs(w, kvs)
@@ -121,7 +108,10 @@ func (n containerNode) RenderTo(w *render.Buf) {
 		tag = render.SafeTagName(n.cfg.As)
 	}
 	class := containerClassString(n.cfg)
-	writeSimpleRootOpen(w, tag, class, n.cfg.ID, "ui-container", n.cfg.ExtraAttrs, "class", "id")
+	writeSimpleRootOpen(w, tag, class, n.cfg.ID, "ui-container", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
+	if headless.IsVoidTag(tag) {
+		return
+	}
 	renderNodes(w, n.children)
 	w.WriteString("</")
 	w.WriteString(tag)
@@ -187,7 +177,7 @@ func (n stackNode) RenderTo(w *render.Buf) {
 		extra = cls(extra, "fui-stack--sticky-header")
 	}
 	class := buildLayoutClass(stackClasses, n.cfg.Gap, n.cfg.Align, n.cfg.Justify, extra)
-	writeSimpleRootOpen(w, "div", class, n.cfg.ID, "ui-layout", n.cfg.ExtraAttrs, "class", "id")
+	writeSimpleRootOpen(w, "div", class, n.cfg.ID, "ui-layout", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
 	renderNodes(w, n.children)
 	w.WriteString("</div>")
 }
@@ -208,7 +198,7 @@ func (n clusterNode) RenderTo(w *render.Buf) {
 		nowrap = clusterClasses.Variant(headless.PartRoot, "wrap-none")
 	}
 	class := buildLayoutClass(clusterClasses, n.cfg.Gap, n.cfg.Align, n.cfg.Justify, nowrap, clusterClass(n.cfg))
-	writeSimpleRootOpen(w, "div", class, n.cfg.ID, "ui-layout", n.cfg.ExtraAttrs, "class", "id")
+	writeSimpleRootOpen(w, "div", class, n.cfg.ID, "ui-layout", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
 	renderNodes(w, n.children)
 	w.WriteString("</div>")
 }
@@ -233,8 +223,9 @@ func (n gridNode) RenderTo(w *render.Buf) {
 		extraClass = strings.TrimSpace("fui-grid--fill " + extraClass)
 	}
 	class := buildLayoutClass(gridClasses, n.cfg.Gap, "", "", extraClass)
+	safe := headless.Safe(n.cfg.ExtraAttrs, "class", "id", "data-min")
 	w.WriteString("<div")
-	if len(n.cfg.ExtraAttrs) == 0 {
+	if len(safe) == 0 {
 		w.WriteAttr("class", class)
 		w.WriteAttr("data-min", min)
 		if n.cfg.ID != "" {
@@ -242,7 +233,7 @@ func (n gridNode) RenderTo(w *render.Buf) {
 		}
 	} else {
 		var stack [16]attrKV
-		kvs := appendSafeExtras(stack[:0], n.cfg.ExtraAttrs, "class", "id", "data-min")
+		kvs := appendSafeMap(stack[:0], safe)
 		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-min", v: min})
 		kvs = appendAttrKV(kvs, "id", n.cfg.ID)
 		writeSortedAttrs(w, kvs)
@@ -281,7 +272,7 @@ func (n statusBadgeNode) RenderTo(w *render.Buf) {
 		b.WriteByte(' ')
 		b.WriteString(n.cfg.Class)
 	}
-	writeSimpleRootOpen(w, "span", b.String(), n.cfg.ID, "ui-badge", n.cfg.ExtraAttrs, "class", "id")
+	writeSimpleRootOpen(w, "span", b.String(), n.cfg.ID, "ui-badge", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
 	w.WriteEscaped(n.cfg.Label)
 	w.WriteString("</span>")
 }
@@ -325,7 +316,8 @@ func (n toggleActionNode) RenderTo(w *render.Buf) {
 	class := "fui-button " + strings.TrimSpace(buttonClassTokens(n.tv, n.cfg.Size)+" fui-toggle-action "+n.cfg.Class)
 
 	var stack [20]attrKV
-	kvs := appendSafeExtras(stack[:0], n.cfg.ExtraAttrs, "type", "disabled", "data-state", "aria-busy", "aria-pressed", "aria-live")
+	safe := headless.Safe(n.cfg.ExtraAttrs, "type", "disabled", "data-state", "aria-busy", "aria-pressed", "aria-live")
+	kvs := appendSafeMap(stack[:0], safe)
 	if !hasAttrKey(kvs, "aria-label") {
 		kvs = append(kvs, attrKV{k: "aria-label", v: n.cfg.IdleLabel})
 	}
@@ -434,61 +426,30 @@ func (n buttonNode) RenderTo(w *render.Buf) {
 func buttonNodeClass(v ButtonVariant, cfg ButtonConfig) string {
 	var b strings.Builder
 	b.WriteString(buttonClassTokens(v, cfg.Size))
+	extra := cfg.Class
 	if cfg.QuietUntilDirty {
-		b.WriteString(" fui-button--until-dirty")
+		extra = strings.TrimSpace("fui-button--until-dirty " + extra)
 	}
-	if cfg.Class != "" {
+	if extra = strings.TrimSpace(extra); extra != "" {
 		b.WriteByte(' ')
-		b.WriteString(cfg.Class)
+		b.WriteString(extra)
 	}
 	return b.String()
 }
 
 func appendButtonNodeExtrasAndActions(kvs []attrKV, cfg ButtonConfig) []attrKV {
-	if len(cfg.ExtraAttrs) == 0 {
-		return appendValidatedActionNode(kvs, cfg.Action)
-	}
-	hasWiring := false
-	for k := range cfg.ExtraAttrs {
-		lk := strings.ToLower(k)
-		if lk == "disabled" {
-			panic("ui: Button ExtraAttrs carries disabled — use ButtonConfig.Disabled, the field owns the state")
-		}
-		if strings.HasPrefix(lk, "data-cui-") || strings.HasPrefix(lk, "data-fui-") || strings.HasPrefix(lk, "data-hui-pane-") {
-			hasWiring = true
-		}
-	}
-	if !hasWiring {
-		kvs = appendButtonPlainExtras(kvs, cfg.ExtraAttrs)
-		return appendValidatedActionNode(kvs, cfg.Action)
-	}
 	action, extra := splitButtonAttrs(cfg.ExtraAttrs)
+	if len(action) == 0 {
+		kvs = appendSafeMap(kvs, headless.Safe(extra, "type", "disabled", "href", "popovertarget"))
+		return appendValidatedActionNode(kvs, cfg.Action)
+	}
 	merged := mergeButtonAction(cfg.Action, action)
 	validated := headless.ButtonProps{Action: merged}.ValidateAction()
-	kvs = appendSafeExtras(kvs, extra, "type", "disabled", "href", "popovertarget")
+	kvs = appendSafeMap(kvs, headless.Safe(extra, "type", "disabled", "href", "popovertarget"))
 	for k, v := range validated {
 		kvs = append(kvs, attrKV{k: k, v: v})
 	}
 	return kvs
-}
-
-func appendButtonPlainExtras(dst []attrKV, extra html.Attrs) []attrKV {
-	seenStart := len(dst)
-	var seenKeys [16]string
-	seen := seenKeys[:0]
-	for k, v := range extra {
-		lk := strings.ToLower(k)
-		if slices.Contains(seen, lk) {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
-		}
-		seen = append(seen, lk)
-		if lk == "aria-label" || !headless.SafeKey(lk, "type", "disabled", "href", "popovertarget") {
-			continue
-		}
-		dst = append(dst, attrKV{k: lk, v: v})
-	}
-	_ = seenStart
-	return dst
 }
 
 func appendValidatedActionNode(dst []attrKV, act interactive.Action) []attrKV {
@@ -570,6 +531,7 @@ type DataTableRowWriter struct {
 	w        *render.Buf
 	colOpen  []string
 	colClose []string
+	cards    bool
 }
 
 // Start opens a <tr> element.
@@ -584,7 +546,13 @@ func (rw *DataTableRowWriter) Start(id string) {
 // Cell streams cell colIdx inside its precomputed <td>/<th> wrapper.
 func (rw *DataTableRowWriter) Cell(colIdx int, fn func(w *render.Buf)) {
 	rw.w.WriteString(rw.colOpen[colIdx])
+	if rw.cards {
+		rw.w.WriteString(`<span class="fui-data-table__value">`)
+	}
 	fn(rw.w)
+	if rw.cards {
+		rw.w.WriteString(`</span>`)
+	}
 	rw.w.WriteString(rw.colClose[colIdx])
 }
 
@@ -636,12 +604,13 @@ func (n dataTableNode) RenderTo(w *render.Buf) {
 	}
 	baseCfg := cfg.toTableConfig()
 	hCols := dataTableColumnsFor(baseCfg, false)
-	colOpen, colClose := buildDataTableCellTemplates(hCols, cfg.Responsive)
+	headless.TableProps{Columns: hCols, Path: cfg.Path}.ValidateStructure()
+	colOpen, colClose := buildDataTableCellTemplates(hCols)
 
 	writeDataTableOpen(w, ctx, cfg, hCols)
 	writeDataTableCaptionAndHead(w, ctx, cfg, hCols)
 
-	rw := DataTableRowWriter{w: w, colOpen: colOpen, colClose: colClose}
+	rw := DataTableRowWriter{w: w, colOpen: colOpen, colClose: colClose, cards: cfg.Responsive == ResponsiveCards}
 	if cfg.RenderRow != nil {
 		for i := range rowCount {
 			cfg.RenderRow(i, &rw)
@@ -679,17 +648,16 @@ func (cfg DataTableNodeConfig) toTableConfig() DataTableConfig {
 	}
 }
 
-func buildDataTableCellTemplates(hCols []headless.Column, responsive ResponsiveMode) ([]string, []string) {
+func buildDataTableCellTemplates(hCols []headless.Column) ([]string, []string) {
 	colOpen := make([]string, len(hCols))
 	colClose := make([]string, len(hCols))
-	cards := responsive == ResponsiveCards
 	for j, col := range hCols {
-		colOpen[j], colClose[j] = buildSingleCellTemplate(col, cards)
+		colOpen[j], colClose[j] = buildSingleCellTemplate(col)
 	}
 	return colOpen, colClose
 }
 
-func buildSingleCellTemplate(col headless.Column, cards bool) (string, string) {
+func buildSingleCellTemplate(col headless.Column) (string, string) {
 	var cb strings.Builder
 	tag, role := "td", "cell"
 	if col.RowHeader {
@@ -714,10 +682,6 @@ func buildSingleCellTemplate(col headless.Column, cards bool) (string, string) {
 		cb.WriteString(` scope="row"`)
 	}
 	cb.WriteByte('>')
-	if cards {
-		cb.WriteString(`<span class="fui-data-table__value">`)
-		return cb.String(), "</span></" + tag + ">"
-	}
 	return cb.String(), "</" + tag + ">"
 }
 
@@ -751,8 +715,9 @@ func writeDataTableOpen(w *render.Buf, ctx context.Context, cfg DataTableNodeCon
 			Strings: stringsForReadOnly(ctx),
 		})
 	}
+	safe := headless.Safe(cfg.ExtraAttrs, "class", "id")
 	w.WriteString("<div")
-	if len(cfg.ExtraAttrs) == 0 {
+	if len(safe) == 0 {
 		w.WriteAttr("class", class)
 		w.WriteString(` data-hui-table=""`)
 		if ann != "" {
@@ -763,7 +728,7 @@ func writeDataTableOpen(w *render.Buf, ctx context.Context, cfg DataTableNodeCon
 		}
 	} else {
 		var stack [16]attrKV
-		kvs := appendSafeExtras(stack[:0], cfg.ExtraAttrs, "class", "id")
+		kvs := appendSafeMap(stack[:0], safe)
 		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-hui-table", v: ""})
 		kvs = appendAttrKV(kvs, "data-hui-table-announcement", ann)
 		kvs = appendAttrKV(kvs, "id", cfg.ID)
@@ -831,7 +796,13 @@ func writeDataTableNodeRow(rw *DataTableRowWriter, r NodeRow) {
 	for j := range rw.colOpen {
 		rw.w.WriteString(rw.colOpen[j])
 		if j < len(r.Cells) && r.Cells[j] != nil {
-			r.Cells[j].RenderTo(rw.w)
+			if rw.cards {
+				rw.w.WriteString(`<span class="fui-data-table__value">`)
+				r.Cells[j].RenderTo(rw.w)
+				rw.w.WriteString(`</span>`)
+			} else {
+				r.Cells[j].RenderTo(rw.w)
+			}
 		}
 		rw.w.WriteString(rw.colClose[j])
 	}
@@ -854,5 +825,6 @@ func DataTableNode(cfg DataTableNodeConfig) render.Node {
 	if cfg.Responsive == ResponsiveRows && !hasPhoneTitle(cfg.Columns) {
 		panic("ui: DataTable ResponsiveRows needs one Column with Phone: PhoneTitle; the phone row has no line that names the record")
 	}
+	headless.TableProps{Columns: dataTableColumnsFor(cfg.toTableConfig(), false), Path: cfg.Path}.ValidateStructure()
 	return dataTableNode{cfg: cfg}
 }

@@ -8,7 +8,7 @@
 
 ## 1. Build, Artifact & Server Footprint (1 vCPU / 1 GiB)
 
-| Stack | Clean build | Artifact size | Cold start | Idle RSS | Peak RSS (VmHWM) | End Heap |
+| Stack | Clean build | Artifact size | Ready probe | Idle RSS | Peak RSS (VmHWM) | End Heap |
 |---|---:|---:|---:|---:|---:|---:|
 | **gofastr** | 75.5 s | 32.98 MiB | 10 ms | 31.63 MiB | 67.15 MiB | 9.41 MiB |
 | **htmx** | 20.2 s | 8.94 MiB | 2 ms | 8.75 MiB | 30.06 MiB | 7.03 MiB |

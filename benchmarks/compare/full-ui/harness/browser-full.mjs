@@ -144,10 +144,11 @@ async function runSingleIteration(browser, base, profile) {
   });
 
   const reqMeta = new Map();
+  const reqStep = new Map();
   const inFlight = new Set();
   let stepNet = makeStepNet();
   function makeStepNet() {
-    return { requests: 0, transfer_bytes: 0, html_bytes: 0, css_bytes: 0, js_bytes: 0, other_bytes: 0 };
+    return { requests: 0, failed_requests: 0, transfer_bytes: 0, html_bytes: 0, css_bytes: 0, js_bytes: 0, other_bytes: 0 };
   }
   function resetStepNet() {
     stepNet = makeStepNet();
@@ -158,6 +159,10 @@ async function runSingleIteration(browser, base, profile) {
     if (url.includes("/__bench/") || url.includes("/api/bench/") || url.includes("/__gofastr/sse")) return;
     if (evt.type === "EventSource" || evt.type === "WebSocket") return;
     inFlight.add(evt.requestId);
+    if (!reqStep.has(evt.requestId)) {
+      stepNet.requests += 1;
+      reqStep.set(evt.requestId, stepNet);
+    }
   });
 
   cdp.on("Network.responseReceived", (evt) => {
@@ -171,17 +176,25 @@ async function runSingleIteration(browser, base, profile) {
 
   cdp.on("Network.loadingFinished", (evt) => {
     inFlight.delete(evt.requestId);
+    const targetNet = reqStep.get(evt.requestId);
     const meta = reqMeta.get(evt.requestId);
-    if (!meta) return;
+    reqStep.delete(evt.requestId);
+    reqMeta.delete(evt.requestId);
+    if (!targetNet || !meta) return;
     const bytes = Math.max(0, evt.encodedDataLength || 0);
-    stepNet.requests += 1;
-    stepNet.transfer_bytes += bytes;
+    targetNet.transfer_bytes += bytes;
     const kind = classifyAsset(meta.mime, meta.url);
-    stepNet[`${kind}_bytes`] += bytes;
+    targetNet[`${kind}_bytes`] += bytes;
   });
 
   cdp.on("Network.loadingFailed", (evt) => {
     inFlight.delete(evt.requestId);
+    const targetNet = reqStep.get(evt.requestId);
+    reqStep.delete(evt.requestId);
+    reqMeta.delete(evt.requestId);
+    if (targetNet) {
+      targetNet.failed_requests += 1;
+    }
   });
 
   async function settle() {
@@ -369,6 +382,7 @@ async function runSingleIteration(browser, base, profile) {
     });
   });
   const themeMs = performance.now() - tTheme;
+  await settle();
   const themeNet = { ...stepNet };
   if (themeNet.requests !== 0) {
     throw new Error(`theme toggle triggered ${themeNet.requests} network requests, want 0`);
@@ -383,10 +397,22 @@ async function runSingleIteration(browser, base, profile) {
   await waitUntil(async () => (await page.locator(cmdInputSelector).first().isVisible().catch(() => false)));
   await page.locator(cmdInputSelector).first().fill("Gamma");
   await waitUntil(async () => {
-    const txt = await page.locator('[data-bench-cmd-panel], [role="dialog"], dialog[open]').first().textContent().catch(() => "");
-    return Boolean(txt && txt.includes("Gamma"));
+    return page.evaluate(() => {
+      const panel = document.querySelector('[data-bench-cmd-panel], [role="dialog"], dialog[open]');
+      if (!panel) return false;
+      const items = Array.from(panel.querySelectorAll('[role="option"], [cmdk-item], li a, li button'));
+      const visible = items.filter((el) => {
+        if (el.closest("[hidden]")) return false;
+        const st = window.getComputedStyle(el);
+        return st.display !== "none" && st.visibility !== "hidden" && el.getBoundingClientRect().height > 0;
+      });
+      if (visible.length === 0) return false;
+      const texts = visible.map((el) => (el.textContent || "").toLowerCase());
+      return texts.some((t) => t.includes("gamma")) && texts.every((t) => t.includes("gamma"));
+    });
   });
   await page.keyboard.press("Escape");
+  await waitUntil(async () => !(await page.locator(cmdInputSelector).first().isVisible().catch(() => false)));
   await settle();
   const cmdMs = performance.now() - tCmd;
   const cmdPalette = {
@@ -435,6 +461,9 @@ async function runSingleIteration(browser, base, profile) {
   await settle();
   const filterMs = performance.now() - tFilter;
   const filterCheck = await checkShellAndCrumbs("Catalog");
+  if (!filterCheck.shell_preserved) {
+    throw new Error("catalog filter/pagination did not preserve <header> shell");
+  }
   const catalogFilterPaginate = {
     duration_ms: round(filterMs),
     ...stepNet,
@@ -548,13 +577,25 @@ async function runSingleIteration(browser, base, profile) {
     const state = (await copyBtn.getAttribute("data-copied")) || (await copyBtn.getAttribute("data-hui-copy-state")) || "";
     return txt.toLowerCase().includes("copied") || state === "true" || state === "copied";
   });
-  await page.waitForTimeout(80);
+  const clipboardOk = await page.evaluate(async () => {
+    const text = (await navigator.clipboard.readText()).trim();
+    if (!text) return false;
+    const slugEl = document.getElementById("service-slug");
+    if (slugEl) {
+      return text === (slugEl.textContent || "").trim();
+    }
+    return (document.body.textContent || "").includes(text);
+  });
+  if (!clipboardOk) {
+    throw new Error("copy button did not write expected service slug to clipboard");
+  }
+  await settle();
   const clientMs = performance.now() - tClient;
   const clientControls = {
     duration_ms: round(clientMs),
     keyboard_tabs_ok: true,
     disclosure_ok: true,
-    copy_ok: true,
+    copy_ok: clipboardOk,
     ...stepNet,
   };
 
@@ -582,6 +623,7 @@ async function runSingleIteration(browser, base, profile) {
   const pwInput = page.locator('[data-bench-pw-input], [data-bench-pw] input').first();
   await pwToggle.click();
   await waitUntil(async () => (await pwInput.getAttribute("type")) === "text");
+  await settle();
   const pwToggleReqs = stepNet.requests;
   if (pwToggleReqs !== 0) {
     throw new Error(`password toggle triggered ${pwToggleReqs} network requests, want 0`);

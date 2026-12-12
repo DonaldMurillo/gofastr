@@ -78,7 +78,7 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("- **Timestamp:** $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))")
 [void]$sb.AppendLine("- **Runtime constraint:** 1 vCPU / 1 GiB RAM (no swap)")
 [void]$sb.AppendLine('- **Database:** SQLite WAL (`synchronous=NORMAL`, `busy_timeout=5000`, 500 articles + 1,500 comments, indexed)')
-[void]$sb.AppendLine('- **Markdown rendering:** Live server-side Markdown-to-HTML on every `/articles/42` request (~3.2 KiB GFM doc with headings, fenced Go code, 5x4 table, blockquote, checklist)')
+[void]$sb.AppendLine('- **Markdown rendering:** Live server-side Markdown-to-HTML on every `/articles/42` request (1.84 KiB / 1,881 UTF-8 bytes GFM doc with headings, fenced Go code, 5x4 table, blockquote, checklist)')
 [void]$sb.AppendLine("- **Runner:** docker ($dockerVer)")
 [void]$sb.AppendLine("- **Commit:** ``$commit``")
 [void]$sb.AppendLine("")

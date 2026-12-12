@@ -5,6 +5,20 @@ set -euo pipefail
 
 STACK="${1:?stack required: gofastr|htmx|nextjs|astro}"
 ACTION="${2:?action required: build|start|stop}"
+case "${STACK}" in
+  gofastr|htmx|nextjs|astro) ;;
+  *)
+    echo "unknown stack: ${STACK}" >&2
+    exit 2
+    ;;
+esac
+case "${ACTION}" in
+  build|start|stop) ;;
+  *)
+    echo "unknown action: ${ACTION}" >&2
+    exit 2
+    ;;
+esac
 WORKDIR="/var/tmp/pulsebench-fullui"
 PIDFILE="${WORKDIR}/server.pid"
 METAFILE="${WORKDIR}/${STACK}.build.json"
@@ -88,7 +102,7 @@ EOF
         ;;
       astro)
         export NODE_ENV=production
-        (cd "${WORKDIR}/astro" && nohup node server.mjs > "${WORKDIR}/astro.log" 2>&1 &)
+        (cd "${WORKDIR}/astro" && exec node server.mjs) > "${WORKDIR}/astro.log" 2>&1 < /dev/null &
         ;;
     esac
     echo $! > "${PIDFILE}"
