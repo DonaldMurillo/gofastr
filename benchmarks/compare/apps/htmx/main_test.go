@@ -42,3 +42,31 @@ func TestHandleSettingsUnicodeTrimAndLengthParity(t *testing.T) {
 		t.Errorf("stored settings = %+v, want WorkspaceName=ééé AlertsEmail=ops@example.com", got)
 	}
 }
+
+func TestHandleSettingsRejectsUnsupportedMediaAndBadForm(t *testing.T) {
+	srv := &htmxServer{store: NewStore()}
+	wantSaved := srv.store.Settings()
+
+	for _, tc := range []struct {
+		name   string
+		target string
+		ct     string
+		body   string
+		want   int
+	}{
+		{"text/plain with query", "/api/settings?workspace_name=Saved", "text/plain", "", http.StatusUnsupportedMediaType},
+		{"malformed urlencoded", "/api/settings", "application/x-www-form-urlencoded", "workspace_name=Saved&region=%ZZ", http.StatusBadRequest},
+		{"query param ignored", "/api/settings?workspace_name=QueryOnly", "application/x-www-form-urlencoded", "", http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.target, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", tc.ct)
+		rec := httptest.NewRecorder()
+		srv.handleSettingsPost(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.name, rec.Code, tc.want)
+		}
+		if srv.store.Settings() != wantSaved {
+			t.Errorf("%s: mutated settings after %d", tc.name, tc.want)
+		}
+	}
+}

@@ -222,6 +222,41 @@ test("parseSettingsRequest rejects File uploads, malformed forms, and unsupporte
     assert.equal(fileRes.ok, false, `${label}: File upload must fail`);
     assert.equal(fileRes.status, 400, `${label}: File upload status`);
 
+    // Duplicate multipart field: string followed by File under same key must still fail with 400
+    const dupFd = new FormData();
+    dupFd.append("workspace_name", "Active");
+    dupFd.append("workspace_name", new File(["hello"], "name.txt", { type: "text/plain" }));
+    const dupFileRes = await mod.parseSettingsRequest(
+      new Request("http://127.0.0.1/api/settings", { method: "POST", body: dupFd }),
+      fields
+    );
+    assert.equal(dupFileRes.ok, false, `${label}: duplicate multipart File must fail`);
+    assert.equal(dupFileRes.status, 400, `${label}: duplicate multipart File status`);
+
+    // Malformed percent-encoding in urlencoded form -> 400
+    const badPctRes = await mod.parseSettingsRequest(
+      new Request("http://127.0.0.1/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "workspace_name=Saved&region=%ZZ",
+      }),
+      fields
+    );
+    assert.equal(badPctRes.ok, false, `${label}: malformed %ZZ form must fail`);
+    assert.equal(badPctRes.status, 400, `${label}: malformed %ZZ form status`);
+
+    // Valid urlencoded form -> accepted
+    const validFormRes = await mod.parseSettingsRequest(
+      new Request("http://127.0.0.1/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded; charset=utf-8" },
+        body: "workspace_name=Pulse+Bench%20OK&region=eu-west",
+      }),
+      fields
+    );
+    assert.equal(validFormRes.ok, true, `${label}: valid urlencoded form accepted`);
+    assert.equal(validFormRes.values.workspace_name, "Pulse Bench OK", `${label}: decoded urlencoded value`);
+
     // Unsupported media type text/plain -> 415
     const plainRes = await mod.parseSettingsRequest(
       new Request("http://127.0.0.1/api/settings", {

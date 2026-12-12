@@ -360,7 +360,7 @@ async function runSingleIteration(browser, base) {
     throw new Error(`catalog filter/pagination lost Catalog breadcrumb (got ${JSON.stringify(filterCheck.crumbs_text)})`);
   }
 
-  // --- Step 4: Interactive favorite toggle ---
+  // --- Step 4: Interactive favorite toggle (both star and unstar round-trip) ---
   const favNet = startStepNet();
   const firstFav = page.locator("[data-bench-fav]").first();
   const favId = await firstFav.getAttribute("data-bench-fav");
@@ -382,6 +382,22 @@ async function runSingleIteration(browser, base) {
   });
   await settle();
   const favMs = performance.now() - tFav;
+
+  // Verify reverse direction (untoggle) also persists via POST 2xx and flips aria-pressed back
+  const unfavRespPromise = page.waitForResponse(
+    (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, `/api/items/${favId}/favorite`, "POST"),
+    { timeout: 10000 }
+  );
+  await page.locator(`[data-bench-fav="${favId}"]`).first().click();
+  const unfavResp = await unfavRespPromise;
+  if (unfavResp.status() < 200 || unfavResp.status() >= 300) {
+    throw new Error(`favorite untoggle POST for item ${favId} returned HTTP ${unfavResp.status()}, want 2xx`);
+  }
+  await waitUntil(async () => {
+    const cur = await page.locator(`[data-bench-fav="${favId}"]`).first().getAttribute("aria-pressed");
+    return cur === beforePressed;
+  });
+  await settle();
 
   // --- Step 5: Navigate /catalog -> /items/{id} + client tabs & disclosure ---
   await markShell();

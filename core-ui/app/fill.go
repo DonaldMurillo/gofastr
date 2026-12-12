@@ -402,6 +402,7 @@ func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, er
 	ids := render.NewRegionBatch(ctx, 1)
 	var retained []render.HTML
 	rctx := context.WithValue(ids.Context(0), retainedHTMLKey{}, &retained)
+	render.ReserveID(rctx, "cui-route-announce")
 	res, err := fn(rctx)
 	ids.ReserveRendered(0, res.HTML)
 	for _, h := range retained {

@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -331,13 +332,47 @@ func trimSettingsField(s string) string {
 	})
 }
 
+func parseSettingsFormBody(w http.ResponseWriter, r *http.Request, mediaType string, allowedFields []string) (url.Values, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if mediaType == "application/x-www-form-urlencoded" {
+		if err := r.ParseForm(); err != nil {
+			return nil, false
+		}
+		return r.PostForm, true
+	}
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		return nil, false
+	}
+	if r.MultipartForm != nil {
+		defer func() { _ = r.MultipartForm.RemoveAll() }()
+		for _, k := range allowedFields {
+			if len(r.MultipartForm.File[k]) > 0 {
+				return nil, false
+			}
+		}
+		return url.Values(r.MultipartForm.Value), true
+	}
+	return url.Values{}, true
+}
+
 func (s *htmxServer) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
-	name := trimSettingsField(r.FormValue("workspace_name"))
-	region := r.FormValue("region")
-	email := trimSettingsField(r.FormValue("alerts_email"))
-	apiKey := r.FormValue("api_key")
-	maint := r.FormValue("maintenance_date")
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || (mediaType != "application/x-www-form-urlencoded" && mediaType != "multipart/form-data") {
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+		return
+	}
+	vals, ok := parseSettingsFormBody(w, r, mediaType, []string{"workspace_name", "region", "alerts_email", "api_key", "maintenance_date"})
+	if !ok {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`<p class="text-sm text-red-600 dark:text-red-400 mt-2" role="alert" data-bench-form-error="1">Invalid form submission.</p>`))
+		return
+	}
+	name := trimSettingsField(vals.Get("workspace_name"))
+	region := vals.Get("region")
+	email := trimSettingsField(vals.Get("alerts_email"))
+	apiKey := vals.Get("api_key")
+	maint := vals.Get("maintenance_date")
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if utf8.RuneCountInString(name) < 3 {

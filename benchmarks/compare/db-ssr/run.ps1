@@ -3,7 +3,8 @@
     [int]$Concurrency = 16,
     [string]$Duration = "8s",
     [string]$Warmup = "2s",
-    [string]$OutDir = ""
+    [string]$OutDir = "",
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,11 +12,17 @@ $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CompareDir = (Resolve-Path (Join-Path $ScriptDir "..")).Path
 $RepoRoot = (Resolve-Path (Join-Path $CompareDir "..\..")).Path
-$Ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+$Ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHHmmssZ")
 if (-not $OutDir) {
     $OutDir = Join-Path $ScriptDir "results\$Ts-docker-1vcpu-1gib"
 } elseif (-not [System.IO.Path]::IsPathRooted($OutDir)) {
     $OutDir = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $OutDir))
+}
+if ((Test-Path $OutDir) -and -not $Force) {
+    $existing = @(Get-ChildItem -Force -Path $OutDir -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 0) {
+        throw "Refusing to reuse non-empty output directory '$OutDir'. Pass a fresh -OutDir or -Force to overwrite."
+    }
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 

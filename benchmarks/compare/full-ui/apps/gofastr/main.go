@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -205,8 +206,37 @@ func trimSettingsField(s string) string {
 	})
 }
 
+func parseSettingsFormBody(w http.ResponseWriter, r *http.Request, mediaType string, allowedFields []string) (url.Values, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if mediaType == "application/x-www-form-urlencoded" {
+		if err := r.ParseForm(); err != nil {
+			return nil, false
+		}
+		return r.PostForm, true
+	}
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		return nil, false
+	}
+	if r.MultipartForm != nil {
+		defer func() { _ = r.MultipartForm.RemoveAll() }()
+		for _, k := range allowedFields {
+			if len(r.MultipartForm.File[k]) > 0 {
+				return nil, false
+			}
+		}
+		return url.Values(r.MultipartForm.Value), true
+	}
+	return url.Values{}, true
+}
+
 func handleSettings(store *Store) http.Handler {
+	allowedFields := []string{"workspace_name", "region", "alerts_email", "api_key", "maintenance_date"}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil {
+			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+			return
+		}
 		var payload struct {
 			WorkspaceName   nonNullString `json:"workspace_name"`
 			Region          nonNullString `json:"region"`
@@ -214,18 +244,26 @@ func handleSettings(store *Store) http.Handler {
 			APIKey          nonNullString `json:"api_key"`
 			MaintenanceDate nonNullString `json:"maintenance_date"`
 		}
-		if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		switch mediaType {
+		case "application/json":
 			if err := handler.DecodeStrict(http.MaxBytesReader(w, r.Body, 1<<20), &payload); err != nil {
 				writeValidationError(w, map[string][]string{"workspace_name": {"Invalid JSON body."}}, "Invalid form submission.")
 				return
 			}
-		} else {
-			_ = r.ParseForm()
-			payload.WorkspaceName = nonNullString(r.FormValue("workspace_name"))
-			payload.Region = nonNullString(r.FormValue("region"))
-			payload.AlertsEmail = nonNullString(r.FormValue("alerts_email"))
-			payload.APIKey = nonNullString(r.FormValue("api_key"))
-			payload.MaintenanceDate = nonNullString(r.FormValue("maintenance_date"))
+		case "application/x-www-form-urlencoded", "multipart/form-data":
+			vals, ok := parseSettingsFormBody(w, r, mediaType, allowedFields)
+			if !ok {
+				writeValidationError(w, map[string][]string{"workspace_name": {"Invalid form submission."}}, "Invalid form submission.")
+				return
+			}
+			payload.WorkspaceName = nonNullString(vals.Get("workspace_name"))
+			payload.Region = nonNullString(vals.Get("region"))
+			payload.AlertsEmail = nonNullString(vals.Get("alerts_email"))
+			payload.APIKey = nonNullString(vals.Get("api_key"))
+			payload.MaintenanceDate = nonNullString(vals.Get("maintenance_date"))
+		default:
+			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+			return
 		}
 
 		name := trimSettingsField(string(payload.WorkspaceName))
@@ -443,15 +481,16 @@ func (s *catalogScreen) RenderNode(ctx context.Context) render.Node {
 				render.Group(render.IntNode(it.LatencyMs), render.TextNode(" ms")),
 				ui.ClusterNode(ui.ClusterConfig{Gap: "xs"},
 					ui.ToggleActionNode(ui.ToggleActionConfig{
-						Ctx:            ctx,
-						Endpoint:       "/api/items/" + idStr + "/favorite",
-						IdleLabel:      "Star",
-						CommittedLabel: "Starred",
-						Committed:      it.Favorited,
-						AllowUntoggle:  true,
-						Variant:        ui.ButtonSecondary,
-						Size:           ui.ButtonSizeSmall,
-						ExtraAttrs:     html.Attrs{"data-bench-fav": idStr},
+						Ctx:              ctx,
+						Endpoint:         "/api/items/" + idStr + "/favorite",
+						UntoggleEndpoint: "/api/items/" + idStr + "/favorite",
+						IdleLabel:        "Star",
+						CommittedLabel:   "Starred",
+						Committed:        it.Favorited,
+						AllowUntoggle:    true,
+						Variant:          ui.ButtonSecondary,
+						Size:             ui.ButtonSizeSmall,
+						ExtraAttrs:       html.Attrs{"data-bench-fav": idStr},
 					}),
 					ui.ButtonNode(ui.ButtonConfig{
 						Ctx:        ctx,
@@ -571,14 +610,15 @@ func (s *itemDetailScreen) RenderNode(ctx context.Context) render.Node {
 					ExtraAttrs:  html.Attrs{"data-bench-copy": "1"},
 				}),
 				ui.ToggleActionNode(ui.ToggleActionConfig{
-					Ctx:            ctx,
-					Endpoint:       "/api/items/" + idStr + "/favorite",
-					IdleLabel:      "Star",
-					CommittedLabel: "Starred",
-					Committed:      it.Favorited,
-					AllowUntoggle:  true,
-					Variant:        ui.ButtonSecondary,
-					ExtraAttrs:     html.Attrs{"data-bench-fav": idStr},
+					Ctx:              ctx,
+					Endpoint:         "/api/items/" + idStr + "/favorite",
+					UntoggleEndpoint: "/api/items/" + idStr + "/favorite",
+					IdleLabel:        "Star",
+					CommittedLabel:   "Starred",
+					Committed:        it.Favorited,
+					AllowUntoggle:    true,
+					Variant:          ui.ButtonSecondary,
+					ExtraAttrs:       html.Attrs{"data-bench-fav": idStr},
 				}),
 			),
 		},
