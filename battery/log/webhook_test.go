@@ -36,8 +36,13 @@ func TestWebhookBatchesAndPosts(t *testing.T) {
 		BatchSize:     3,
 		BatchInterval: time.Hour, // size-triggered only
 	})
-	for i := range 3 {
-		_ = s.Write([]byte(`{"i":` + string(rune('0'+i)) + `}`))
+	want := []string{`{"i":0}`, `{"i":1}`, `{"i":2}`}
+	var entry []byte
+	for _, line := range want {
+		entry = append(entry[:0], line...)
+		if err := s.Write(entry); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Wait for the batch to flush.
 	deadline := time.Now().Add(2 * time.Second)
@@ -53,8 +58,13 @@ func TestWebhookBatchesAndPosts(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(captured) != 1 || len(captured[0]) != 3 {
+	if len(captured) != 1 || len(captured[0]) != len(want) {
 		t.Fatalf("got batches=%v", captured)
+	}
+	for i, line := range want {
+		if got := string(captured[0][i]); got != line {
+			t.Errorf("entry %d after buffer reuse = %s, want %s", i, got, line)
+		}
 	}
 }
 

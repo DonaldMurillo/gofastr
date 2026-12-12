@@ -63,7 +63,11 @@ func Jitter(d time.Duration, fraction, r float64) time.Duration {
 		r = 0
 	}
 	r = min(r, 1)
-	f := float64(d) * (1 + fraction*(2*r-1))
+	scale := 1 + fraction*(2*r-1)
+	if scale == 1 {
+		return d
+	}
+	f := float64(d) * scale
 	if f >= float64(1<<63-1) {
 		return time.Duration(1<<63 - 1)
 	}

@@ -501,3 +501,42 @@ func TestCancelledWalkKeepsNoIndex(t *testing.T) {
 		t.Errorf("results = %q after a cancelled build, want the forms page", got)
 	}
 }
+
+type interruptedPaths struct {
+	htmlScreen
+	cancel context.CancelFunc
+}
+
+func (*interruptedPaths) SetParams(map[string]string) {}
+
+func (s *interruptedPaths) StaticPaths(ctx context.Context) []map[string]string {
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+		<-ctx.Done()
+		return nil
+	}
+	return []map[string]string{{"slug": "walrus"}}
+}
+
+func TestCancelledPathExpansionDoesNotCachePartialIndex(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bat := New(Config{})
+	app := newSite(t, bat)
+	site := app.Mountables()[0].(*uihost.UIHost).App
+	site.Register("/catalog/:slug", &interruptedPaths{htmlScreen("<main><h1>Walrus</h1></main>"), cancel}, nil)
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	if idx, err := bat.Index(ctx); !errors.Is(err, context.Canceled) || idx != nil {
+		t.Errorf("cancelled Index returned an index=%t, err=%v", idx != nil, err)
+	}
+	idx, err := bat.Index(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := urls(idx.Search("walrus", 5)); got != "/catalog/walrus" {
+		t.Errorf("search after cancelled expansion = %q, want /catalog/walrus", got)
+	}
+}

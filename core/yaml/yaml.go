@@ -377,6 +377,10 @@ func parseScalar(raw string, line, column, depth int) (*Node, error) {
 		}
 		return &Node{Kind: Scalar, Value: value, Line: line, Column: column}, nil
 	}
+	return parsePlainScalar(raw, line, column)
+}
+
+func parsePlainScalar(raw string, line, column int) (*Node, error) {
 	switch raw {
 	case "true", "True", "TRUE":
 		return &Node{Kind: Scalar, Value: true, Line: line, Column: column}, nil
@@ -396,7 +400,7 @@ func parseScalar(raw string, line, column, depth int) (*Node, error) {
 		}
 		return &Node{Kind: Scalar, Value: f, Line: line, Column: column}, nil
 	}
-	if strings.Contains(raw, ": ") {
+	if strings.Contains(raw, ": ") || strings.Contains(raw, ":\t") || strings.HasSuffix(raw, ":") {
 		return nil, fmt.Errorf("yaml:%d:%d: nested mapping must be on an indented line", line, column)
 	}
 	return &Node{Kind: Scalar, Value: raw, Line: line, Column: column}, nil
