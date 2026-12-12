@@ -27,36 +27,51 @@ func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, 
 	for _, m := range markup {
 		have = classTokens(m, have)
 	}
-	present := make([]byte, len(b.droppable))
-	missing := false
-	for i, t := range b.droppable {
-		if _, ok := have[t]; ok {
-			present[i] = '1'
-		} else {
-			present[i], missing = '0', true
-		}
-	}
+	present, missing := droppableMask(b.droppable, have)
 	if !missing {
 		return bundleBlock{}, false
 	}
-	key := subsetKey{bundleKey: b.key, present: string(present)}
+	key := subsetKey{bundleKey: b.key, present: present}
 	c := &ds.firstPaint
 	if v, ok := c.subsets.Load(key); ok {
 		blk := v.(bundleBlock)
 		return blk, blk.ok
 	}
-	css, ok := pruneCSS(b.body, func(t string) bool { _, ok := have[t]; return ok })
-	out := bundleBlock{names: b.names, key: b.key, href: b.fullURL}
-	if ok {
-		out.inlineBlock, out.ok = newInlineBlock(css)
-		out.fitsHead = out.ok && ds.fullInlineHeadFits(out.inlineBlock)
-	}
+	out := ds.buildSubsetBlock(b, have)
 	if c.nSubsets.Load() < maxCachedBundles {
 		if _, loaded := c.subsets.LoadOrStore(key, out); !loaded {
 			c.nSubsets.Add(1)
 		}
 	}
 	return out, out.ok
+}
+
+func droppableMask(droppable []string, have map[string]struct{}) (string, bool) {
+	present := make([]byte, len(droppable))
+	missing := false
+	for i, t := range droppable {
+		if _, ok := have[t]; ok {
+			present[i] = '1'
+		} else {
+			present[i], missing = '0', true
+		}
+	}
+	return string(present), missing
+}
+
+func (ds *UIHost) buildSubsetBlock(b bundleBlock, have map[string]struct{}) bundleBlock {
+	css, ok := pruneCSS(b.body, func(t string) bool { _, ok := have[t]; return ok })
+	out := bundleBlock{names: b.names, key: b.key, href: b.fullURL}
+	if !ok {
+		return out
+	}
+	out.inlineBlock, out.ok = newInlineBlock(css)
+	if out.ok {
+		out.inlineBlock.tagHTML = buildCompStyleTag(out.names, out.href, out.inlineBlock.body)
+		out.inlineBlock.tagFlate, out.inlineBlock.tagCRC = deflateSyncBlock(out.inlineBlock.tagHTML)
+	}
+	out.fitsHead = out.ok && ds.fullInlineHeadFits(out.inlineBlock)
+	return out
 }
 
 func (ds *UIHost) behaviorClassTokens() map[string]struct{} {

@@ -324,29 +324,39 @@ func writeBodyStream(w io.Writer, rest, confirmTpl, widgets string) {
 	_, _ = io.WriteString(w, rest)
 }
 
+type precompressedFlateWriter interface {
+	WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error)
+}
+
+func writePrecompressedBlock(w io.Writer, flateBytes []byte, rawCRC uint32, raw string) {
+	if pw, ok := w.(precompressedFlateWriter); ok && len(flateBytes) > 0 {
+		_, _ = pw.WritePrecompressedDeflate(flateBytes, rawCRC, raw)
+		return
+	}
+	_, _ = io.WriteString(w, raw)
+}
+
 func writeInlinedCompStyleWriter(w io.Writer, inlined *firstPaintPlan) {
 	if inlined == nil || inlined.comp == nil {
 		return
 	}
 	comp := inlined.comp
-	_, _ = io.WriteString(w, `<style data-cui-bundle="`)
-	_, _ = io.WriteString(w, strings.Join(comp.names, ","))
-	if comp.href != "" {
-		_, _ = io.WriteString(w, `" data-cui-bundle-href="`)
-		_, _ = io.WriteString(w, stdhtml.EscapeString(comp.href))
+	if comp.tagHTML != "" {
+		writePrecompressedBlock(w, comp.tagFlate, comp.tagCRC, comp.tagHTML)
+		return
 	}
-	_, _ = io.WriteString(w, `">`)
-	_, _ = io.WriteString(w, comp.body)
-	_, _ = io.WriteString(w, "</style>\n")
+	_, _ = io.WriteString(w, buildCompStyleTag(comp.names, comp.href, comp.body))
 }
 
 func writeInlinedAppStyleWriter(w io.Writer, inlined *firstPaintPlan) {
 	if inlined == nil || inlined.linkApp {
 		return
 	}
-	_, _ = io.WriteString(w, `<style id="cui-app-css">`)
-	_, _ = io.WriteString(w, inlined.app.body)
-	_, _ = io.WriteString(w, "</style>\n")
+	if inlined.app.tagHTML != "" {
+		writePrecompressedBlock(w, inlined.app.tagFlate, inlined.app.tagCRC, inlined.app.tagHTML)
+		return
+	}
+	_, _ = io.WriteString(w, buildAppStyleTag(inlined.app.body))
 }
 
 func injectWidgetSSR(page, widgets string) string {

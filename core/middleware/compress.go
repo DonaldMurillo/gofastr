@@ -3,9 +3,12 @@ package middleware
 import (
 	"bufio"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"math"
 	"mime"
@@ -188,9 +191,11 @@ func compressibleType(ct string) bool {
 	return false
 }
 
-var gzipWriters = sync.Pool{New: func() any {
-	zw, _ := gzip.NewWriterLevel(nil, gzip.BestSpeed)
-	return zw
+var gzipHeaderBytes = [10]byte{0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff}
+
+var flateWriters = sync.Pool{New: func() any {
+	fw, _ := flate.NewWriter(nil, flate.BestSpeed)
+	return fw
 }}
 
 type compressWriter struct {
@@ -208,7 +213,10 @@ type compressWriter struct {
 	hijacked    bool
 	headerSent  bool
 	buf         bytes.Buffer
-	zw          *gzip.Writer
+	fw          *flate.Writer
+	fwDirty     bool
+	crc         uint32
+	rawSize     uint32
 }
 
 func (w *compressWriter) Header() http.Header { return w.rw.Header() }
@@ -245,7 +253,62 @@ func (w *compressWriter) Write(p []byte) (int, error) {
 		}
 		return len(p), nil
 	}
-	return w.zw.Write(p)
+	return w.writeFlate(p)
+}
+
+func (w *compressWriter) writeFlate(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	w.crc = crc32.Update(w.crc, crc32.IEEETable, p)
+	w.rawSize += uint32(len(p))
+	w.fwDirty = true
+	return w.fw.Write(p)
+}
+
+func (w *compressWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if w.hijacked {
+		return 0, http.ErrHijacked
+	}
+	w.wroteHeader = true
+	if len(flateBytes) == 0 {
+		return io.WriteString(w, raw)
+	}
+	if !w.decided {
+		if !w.canFastPrecompressed(len(raw)) {
+			return io.WriteString(w, raw)
+		}
+		if err := w.decide(true); err != nil {
+			return 0, err
+		}
+	}
+	if w.passthrough {
+		return io.WriteString(w.rw, raw)
+	}
+	if w.held || w.fw == nil {
+		return io.WriteString(w, raw)
+	}
+	return w.writePrecompressedBlock(flateBytes, rawCRC, raw)
+}
+
+func (w *compressWriter) canFastPrecompressed(rawLen int) bool {
+	return w.buf.Len()+rawLen >= compressMinBytes && !w.needsSniff() && w.eligible() && !w.holdsWhole()
+}
+
+func (w *compressWriter) writePrecompressedBlock(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if w.fwDirty {
+		if err := w.fw.Flush(); err != nil {
+			return 0, err
+		}
+		w.fw.Reset(w.rw)
+		w.fwDirty = false
+	}
+	if _, err := w.rw.Write(flateBytes); err != nil {
+		return 0, err
+	}
+	w.crc = crc32Combine(w.crc, rawCRC, len(raw))
+	w.rawSize += uint32(len(raw))
+	return len(raw), nil
 }
 
 func (w *compressWriter) writeUndecided(p []byte) (int, error) {
@@ -280,7 +343,7 @@ func (w *compressWriter) fastStreamWrite(p []byte) (int, error) {
 	if w.passthrough {
 		return w.rw.Write(p)
 	}
-	return w.zw.Write(p)
+	return w.writeFlate(p)
 }
 
 func (w *compressWriter) maybeDecideBuffered() {
@@ -444,10 +507,14 @@ func cacheControlImmutable(h http.Header) bool {
 
 func (w *compressWriter) startStream() {
 	w.sendHeader()
-	w.zw = gzipWriters.Get().(*gzip.Writer)
-	w.zw.Reset(w.rw)
+	_, _ = w.rw.Write(gzipHeaderBytes[:])
+	w.fw = flateWriters.Get().(*flate.Writer)
+	w.fw.Reset(w.rw)
+	w.fwDirty = false
+	w.crc = 0
+	w.rawSize = 0
 	if w.buf.Len() > 0 {
-		_, _ = w.zw.Write(w.buf.Bytes())
+		_, _ = w.writeFlate(w.buf.Bytes())
 		w.buf.Reset()
 	}
 }
@@ -471,8 +538,8 @@ func (w *compressWriter) Flush() {
 	if w.held {
 		w.spill(true)
 	}
-	if w.zw != nil {
-		_ = w.zw.Flush()
+	if w.fw != nil && w.fwDirty {
+		_ = w.fw.Flush()
 	}
 	if !w.headerSent {
 		w.sendHeader()
@@ -498,52 +565,121 @@ func (w *compressWriter) finish() {
 		return
 	}
 	if !w.decided {
-		w.sniff()
-		big := w.buf.Len() >= compressMinBytes
-		if big && w.holdsWhole() && w.eligible() {
-			_ = w.decide(true)
-		} else {
-			if !big {
-				w.Header().Del("Content-Length")
-				if w.buf.Len() > 0 || w.status == http.StatusOK {
-					w.Header().Set("Content-Length", strconv.Itoa(w.buf.Len()))
-				}
-			}
-			_ = w.decide(big && w.eligible())
-		}
+		w.decideAtFinish()
 	}
 	if w.held {
-		var body []byte
-		if w.cacheable {
-			body = cachedGzip(w.buf.Bytes())
-		} else {
-			body = gzipOnce(w.buf.Bytes(), gzip.DefaultCompression)
-		}
-		w.buf.Reset()
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.sendHeader()
-		_, _ = w.rw.Write(body)
+		w.finishHeld()
 		return
 	}
-	if w.zw != nil {
-		_ = w.zw.Close()
-		w.zw.Reset(nil)
-		gzipWriters.Put(w.zw)
-		w.zw = nil
-	}
+	w.closeGzipWriter()
 	if !w.headerSent {
 		w.sendHeader()
 	}
 }
 
+func (w *compressWriter) decideAtFinish() {
+	w.sniff()
+	big := w.buf.Len() >= compressMinBytes
+	if big && w.holdsWhole() && w.eligible() {
+		_ = w.decide(true)
+		return
+	}
+	if !big {
+		w.Header().Del("Content-Length")
+		if w.buf.Len() > 0 || w.status == http.StatusOK {
+			w.Header().Set("Content-Length", strconv.Itoa(w.buf.Len()))
+		}
+	}
+	_ = w.decide(big && w.eligible())
+}
+
+func (w *compressWriter) finishHeld() {
+	var body []byte
+	if w.cacheable {
+		body = cachedGzip(w.buf.Bytes())
+	} else {
+		body = gzipOnce(w.buf.Bytes(), gzip.DefaultCompression)
+	}
+	w.buf.Reset()
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.sendHeader()
+	_, _ = w.rw.Write(body)
+}
+
+func (w *compressWriter) closeGzipWriter() {
+	if w.fw == nil {
+		return
+	}
+	_ = w.fw.Close()
+	var trailer [8]byte
+	binary.LittleEndian.PutUint32(trailer[0:4], w.crc)
+	binary.LittleEndian.PutUint32(trailer[4:8], w.rawSize)
+	_, _ = w.rw.Write(trailer[:])
+	w.fw.Reset(nil)
+	flateWriters.Put(w.fw)
+	w.fw = nil
+}
+
 func (w *compressWriter) abort() bool {
-	if w.zw != nil {
-		w.zw.Reset(nil)
-		gzipWriters.Put(w.zw)
-		w.zw = nil
+	if w.fw != nil {
+		w.fw.Reset(nil)
+		flateWriters.Put(w.fw)
+		w.fw = nil
 	}
 	w.buf.Reset()
 	return w.headerSent
+}
+
+const crc32IEEEPoly uint32 = 0xedb88320
+
+// crc32Pow2[k] is the GF(2) operator for shifting an IEEE CRC-32 by 2^k zero bytes.
+var crc32Pow2 = func() [32][32]uint32 {
+	var pow [32][32]uint32
+	var odd, even [32]uint32
+	odd[0] = crc32IEEEPoly
+	row := uint32(1)
+	for n := 1; n < 32; n++ {
+		odd[n] = row
+		row <<= 1
+	}
+	gf2MatrixSquare(&even, &odd)
+	gf2MatrixSquare(&odd, &even)
+	// odd is now shift-by-4-bits; one more square gives shift-by-8-bits (1 byte = 2^0 bytes).
+	gf2MatrixSquare(&pow[0], &odd)
+	for k := 1; k < 32; k++ {
+		gf2MatrixSquare(&pow[k], &pow[k-1])
+	}
+	return pow
+}()
+
+func gf2MatrixTimes(mat *[32]uint32, vec uint32) uint32 {
+	var sum uint32
+	for i := 0; vec != 0; i++ {
+		if vec&1 != 0 {
+			sum ^= mat[i]
+		}
+		vec >>= 1
+	}
+	return sum
+}
+
+func gf2MatrixSquare(square, mat *[32]uint32) {
+	for n := range 32 {
+		square[n] = gf2MatrixTimes(mat, mat[n])
+	}
+}
+
+func crc32Combine(crc1, crc2 uint32, len2 int) uint32 {
+	if len2 <= 0 {
+		return crc1
+	}
+	for bit, n := 0, uint64(len2); n != 0 && bit < len(crc32Pow2); bit++ {
+		if n&1 != 0 {
+			crc1 = gf2MatrixTimes(&crc32Pow2[bit], crc1)
+		}
+		n >>= 1
+	}
+	return crc1 ^ crc2
 }
 
 type abortedStream struct{ v any }

@@ -17,14 +17,11 @@ func injectMarker(html, name string) (render.HTML, error) {
 	if name == "" {
 		return render.HTML(html), fmt.Errorf("injectMarker: empty name")
 	}
-	start, _, err := rootTag(html)
+	out, err := spliceAttrIfMissing(html, "data-cui-comp", name)
 	if err != nil {
 		return render.HTML(html), fmt.Errorf("registry: component %q must render a single rooted element: %w", name, err)
 	}
-	if _, ok := findAttr(html, start, "data-cui-comp"); ok {
-		return render.HTML(html), nil
-	}
-	return render.HTML(spliceAttr(html, start, "data-cui-comp", name)), nil
+	return render.HTML(out), nil
 }
 
 // InjectAttribute splices name="value" into the first opening tag of src.
@@ -32,15 +29,49 @@ func InjectAttribute(src render.HTML, name, value string) (render.HTML, error) {
 	if !render.SafeAttrName(name) {
 		return src, fmt.Errorf("registry: InjectAttribute: %q is not a valid attribute name", name)
 	}
-	html := string(src)
-	start, _, err := rootTag(html)
+	out, err := spliceAttrIfMissing(string(src), name, value)
 	if err != nil {
 		return src, fmt.Errorf("registry: InjectAttribute: %w", err)
 	}
-	if _, ok := findAttr(html, start, name); ok {
+	return render.HTML(out), nil
+}
+
+func spliceAttrIfMissing(src, name, value string) (string, error) {
+	start, err := rootTagStart(src)
+	if err != nil {
+		return src, err
+	}
+	var last attrSpan
+	has, found := false, false
+	end, slash := walkTag(src, start, func(a attrSpan) bool {
+		if !found && asciicase.EqualFold(a.name, name) {
+			found = true
+		}
+		last, has = a, true
+		return true
+	})
+	if end < 0 {
+		return src, fmt.Errorf("unterminated open tag")
+	}
+	if found {
 		return src, nil
 	}
-	return render.HTML(spliceAttr(html, start, name, value)), nil
+	return spliceAttrAt(src, end, slash, last, has, name, value), nil
+}
+
+func rootTagStart(html string) (int, error) {
+	start := skipWhitespace(html, 0)
+	for strings.HasPrefix(html[start:], "<!--") {
+		after := commentEnd(html, start)
+		if after < 0 {
+			return 0, fmt.Errorf("unterminated <!-- comment in html")
+		}
+		start = skipWhitespace(html, after)
+	}
+	if start+1 >= len(html) || html[start] != '<' || html[start+1] == '/' || html[start+1] == '!' || html[start+1] == '?' {
+		return 0, fmt.Errorf("html must begin with an element open tag, got %q", preview(html))
+	}
+	return start, nil
 }
 
 // AppendAttributes appends sorted render.Attr values to the root tag, keeping existing attributes.
@@ -71,16 +102,9 @@ func AppendAttributes(src render.HTML, attrs map[string]string) render.HTML {
 // rootTag finds the first element open tag of html, past leading
 // whitespace and comments: start is its '<' and end its closing '>'.
 func rootTag(html string) (start, end int, err error) {
-	start = skipWhitespace(html, 0)
-	for strings.HasPrefix(html[start:], "<!--") {
-		after := commentEnd(html, start)
-		if after < 0 {
-			return 0, 0, fmt.Errorf("unterminated <!-- comment in html")
-		}
-		start = skipWhitespace(html, after)
-	}
-	if start+1 >= len(html) || html[start] != '<' || html[start+1] == '/' || html[start+1] == '!' || html[start+1] == '?' {
-		return 0, 0, fmt.Errorf("html must begin with an element open tag, got %q", preview(html))
+	start, err = rootTagStart(html)
+	if err != nil {
+		return 0, 0, err
 	}
 	end, _ = walkTag(html, start, nil)
 	if end < 0 {
@@ -199,6 +223,43 @@ func findAttr(html string, start int, name string) (attrSpan, bool) {
 // start tag at html[start], before a self-closing '/' and keeping a space
 // before it. A last attribute left as a bare '=' is given "" first, so
 // the browser does not read attrs as its value.
+func spliceAttrAt(src string, end, slash int, last attrSpan, has bool, name, value string) string {
+	insertAt := end
+	if slash >= 0 {
+		insertAt = slash
+	}
+	emptyEq := has && last.eq && last.quote == 0 && last.valStart == last.valEnd
+	escVal := htmlEscape(value)
+	var b strings.Builder
+	b.Grow(len(src) + len(name) + len(escVal) + 7)
+	writeSplicePrefix(&b, src, insertAt, last, emptyEq)
+	b.WriteString(name)
+	b.WriteString(`="`)
+	b.WriteString(escVal)
+	b.WriteByte('"')
+	if slash >= 0 && insertAt > 0 && src[insertAt-1] == ' ' {
+		b.WriteByte(' ')
+	}
+	b.WriteString(src[insertAt:])
+	return b.String()
+}
+
+func writeSplicePrefix(b *strings.Builder, src string, insertAt int, last attrSpan, emptyEq bool) {
+	if emptyEq {
+		b.WriteString(src[:last.valStart])
+		b.WriteString(`""`)
+		b.WriteString(src[last.valStart:insertAt])
+		if insertAt == last.valStart || !isHTMLSpace(src[insertAt-1]) {
+			b.WriteByte(' ')
+		}
+		return
+	}
+	b.WriteString(src[:insertAt])
+	if insertAt == 0 || !isHTMLSpace(src[insertAt-1]) {
+		b.WriteByte(' ')
+	}
+}
+
 func spliceAttrs(html string, start int, attrs string) string {
 	var last attrSpan
 	has := false
@@ -213,19 +274,7 @@ func spliceAttrs(html string, start int, attrs string) string {
 	emptyEq := has && last.eq && last.quote == 0 && last.valStart == last.valEnd
 	var b strings.Builder
 	b.Grow(len(html) + len(attrs) + 4)
-	if emptyEq {
-		b.WriteString(html[:last.valStart])
-		b.WriteString(`""`)
-		b.WriteString(html[last.valStart:insertAt])
-		if insertAt == last.valStart || !isHTMLSpace(html[insertAt-1]) {
-			b.WriteByte(' ')
-		}
-	} else {
-		b.WriteString(html[:insertAt])
-		if insertAt == 0 || !isHTMLSpace(html[insertAt-1]) {
-			b.WriteByte(' ')
-		}
-	}
+	writeSplicePrefix(&b, html, insertAt, last, emptyEq)
 	b.WriteString(attrs)
 	if slash >= 0 && insertAt > 0 && html[insertAt-1] == ' ' {
 		b.WriteByte(' ')
@@ -235,7 +284,13 @@ func spliceAttrs(html string, start int, attrs string) string {
 }
 
 func spliceAttr(html string, start int, name, value string) string {
-	return spliceAttrs(html, start, name+`="`+htmlEscape(value)+`"`)
+	var last attrSpan
+	has := false
+	end, slash := walkTag(html, start, func(a attrSpan) bool {
+		last, has = a, true
+		return true
+	})
+	return spliceAttrAt(html, end, slash, last, has, name, value)
 }
 
 func skipWhitespace(s string, i int) int {

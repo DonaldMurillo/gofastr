@@ -1,9 +1,13 @@
 package uihost
 
 import (
+	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"hash/crc32"
+	stdhtml "html"
 	"io"
 	"net/http"
 	"strings"
@@ -28,9 +32,47 @@ func WithNoInlineFirstPaint() Option {
 }
 
 type inlineBlock struct {
-	body string
-	gz   int
-	hash string // 'sha256-<base64>'
+	body     string
+	gz       int
+	hash     string // 'sha256-<base64>'
+	tagHTML  string // complete <style ...>body</style>\n when pre-built
+	tagFlate []byte // byte-aligned RFC 1951 deflate stream (BFINAL=0, DefaultCompression)
+	tagCRC   uint32 // IEEE CRC-32 of tagHTML
+}
+
+func deflateSyncBlock(s string) ([]byte, uint32) {
+	if s == "" {
+		return nil, 0
+	}
+	var out bytes.Buffer
+	fw, err := flate.NewWriter(&out, flate.DefaultCompression)
+	if err != nil {
+		return nil, 0
+	}
+	_, _ = io.WriteString(fw, s)
+	if err := fw.Flush(); err != nil {
+		return nil, 0
+	}
+	return out.Bytes(), crc32.ChecksumIEEE([]byte(s))
+}
+
+func buildCompStyleTag(names []string, href, body string) string {
+	var b strings.Builder
+	b.Grow(len(body) + len(href) + 64)
+	b.WriteString(`<style data-cui-bundle="`)
+	b.WriteString(strings.Join(names, ","))
+	if href != "" {
+		b.WriteString(`" data-cui-bundle-href="`)
+		b.WriteString(stdhtml.EscapeString(href))
+	}
+	b.WriteString(`">`)
+	b.WriteString(body)
+	b.WriteString("</style>\n")
+	return b.String()
+}
+
+func buildAppStyleTag(body string) string {
+	return `<style id="cui-app-css">` + body + "</style>\n"
 }
 
 func newInlineBlock(body string) (inlineBlock, bool) {
@@ -172,6 +214,10 @@ func (ds *UIHost) appCSSBlock() (inlineBlock, bool) {
 	c.appOnce.Do(func() {
 		body, _ := ds.appCSSCached()
 		c.app, c.appOK = newStyleBlock(body)
+		if c.appOK {
+			c.app.tagHTML = buildAppStyleTag(c.app.body)
+			c.app.tagFlate, c.app.tagCRC = deflateSyncBlock(c.app.tagHTML)
+		}
 	})
 	return c.app, c.appOK
 }
@@ -218,6 +264,10 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 		b.WriteByte('\n')
 	}
 	blk, ok := newStyleBlock(b.String())
+	if ok {
+		blk.tagHTML = buildCompStyleTag(kept, "", blk.body)
+		blk.tagFlate, blk.tagCRC = deflateSyncBlock(blk.tagHTML)
+	}
 	out := bundleBlock{
 		inlineBlock: blk, names: kept, key: key, ok: ok,
 		droppable: droppableClasses(blk.body),

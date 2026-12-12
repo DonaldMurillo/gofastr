@@ -262,6 +262,9 @@ func Button(cfg ButtonConfig) render.HTML {
 		if aria == "" {
 			aria = cfg.Label
 		}
+		if extra == nil {
+			extra = html.Attrs{}
+		}
 		extra["aria-keyshortcuts"] = ariaKeyShortcuts(cfg.Shortcut)
 	}
 	cls := cfg.Class
@@ -366,7 +369,10 @@ func rootClassParts(class string) headless.Parts {
 }
 
 func splitButtonAttrs(extra html.Attrs) (action, plain html.Attrs) {
-	action, plain = html.Attrs{}, html.Attrs{}
+	if len(extra) == 0 {
+		return nil, nil
+	}
+	action, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
 	for k, v := range extra {
 		lk := strings.ToLower(k)
 		if _, dup := action[lk]; dup {
@@ -391,7 +397,10 @@ func splitButtonAttrs(extra html.Attrs) (action, plain html.Attrs) {
 }
 
 func splitLinkAttrs(extra html.Attrs) (action, plain html.Attrs) {
-	action, plain = html.Attrs{}, html.Attrs{}
+	if len(extra) == 0 {
+		return nil, nil
+	}
+	action, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
 	for k, v := range extra {
 		lk := strings.ToLower(k)
 		if _, dup := action[lk]; dup {

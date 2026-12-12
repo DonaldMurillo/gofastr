@@ -172,6 +172,15 @@ func compiledStringsFields() []stringsFieldSpec {
 	return stringsFieldsList
 }
 
+var sharedDefaultStrings = headless.DefaultStrings()
+
+func stringsForReadOnly(ctx context.Context) *headless.Strings {
+	if !hasActiveTranslator(ctx) && (ctx == nil || i18n.FromContext(ctx).Tag == "") {
+		return sharedDefaultStrings
+	}
+	return StringsFor(ctx)
+}
+
 // StringsFor returns headless.Strings in ctx's language, field by field with
 // English for a missing key or a translation whose placeholders differ.
 func StringsFor(ctx context.Context) *headless.Strings {

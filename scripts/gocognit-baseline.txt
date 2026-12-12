@@ -1474,7 +1474,6 @@
 30 core/mcp/version_header_test.go TestVersionHeaderRefusesUnsupported
 30 core/mcp/widgetclient_test.go TestWidgetClientJS_ChannelContract
 21 core/mediatype/accept.go acceptRanges
-21 core/middleware/compress.go (*compressWriter).finish
 46 core/middleware/compress_readfrom_test.go TestCompressCopyKeepsFinalReadError
 34 core/middleware/compress_readfrom_test.go TestCompressEmptyCopyKeepsStatus
 38 core/middleware/compress_readfrom_test.go TestCompressKeepsIdentityReadFrom
@@ -1497,7 +1496,6 @@
 18 core/middleware/ratelimit_full_clock_test.go TestRateLimitFullBucketRestartsClock
 20 core/middleware/ratelimit_security_test.go TestStripPort_PreservesBareIPv6
 16 core/middleware/statuswriter.go copyResponse
-65 core/middleware/timeout.go Timeout
 36 core/middleware/timeout_security_test.go TestTimeoutFlushTimerNeverInterleaves
 23 core/middleware/timeout_streaming_test.go TestTimeoutStreamDisconnectAfterDeadline
 26 core/middleware/tracing_security_test.go TestTracing_InjectedHeadersNoCtrlBytes
@@ -2298,7 +2296,6 @@
 23 framework/gallery/icon_demo_test.go TestIconCatalogSearchAndCategory
 27 framework/gap_tests_test.go TestGap_CursorWithIntegerPK
 18 framework/gap_tests_test.go TestGap_SSE_ConcurrentSubscribersBothReceive
-17 framework/headless/action.go renderAction
 33 framework/headless/behavior_test.go TestEveryDeclaredHookIsBoundOrForTheStylesheet
 28 framework/headless/behavior_test.go TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers
 19 framework/headless/behavior_test.go TestEveryRenderedHookInGoIsDeclared
@@ -2343,7 +2340,6 @@
 61 framework/headless/strings_test.go TestHeadlessSaysNothingInEnglishOutsideStrings
 44 framework/headless/surface.go Card
 18 framework/headless/surface.go holdsInteractiveContent
-27 framework/headless/table.go Table
 21 framework/headless/table.go tableHeaderCell
 57 framework/headless/tabs.go Tabs
 21 framework/headless/tree.go treeNode

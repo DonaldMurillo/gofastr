@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -12,7 +13,22 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
+var (
+	defaultConfirmTemplateOnce sync.Once
+	defaultConfirmTemplateHTML render.HTML
+)
+
 func confirmDialogTemplate(ctx context.Context) render.HTML {
+	if !hasActiveTranslator(ctx) {
+		defaultConfirmTemplateOnce.Do(func() {
+			defaultConfirmTemplateHTML = renderConfirmDialogTemplate(context.Background())
+		})
+		return defaultConfirmTemplateHTML
+	}
+	return renderConfirmDialogTemplate(ctx)
+}
+
+func renderConfirmDialogTemplate(ctx context.Context) render.HTML {
 	confirm := i18nui.DialogConfirm.Text(ctx)
 	button := func(label string, v ButtonVariant, part string) render.HTML {
 		return Button(ButtonConfig{

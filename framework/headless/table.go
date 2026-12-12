@@ -81,77 +81,111 @@ type TableProps struct {
 func Table(p TableProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
 	w := p.Strings.Resolve()
-
-	if len(p.Columns) == 0 {
-		panic("headless: Table requires Columns — a table with no columns has no cells to render and, empty, a slot spanning nothing")
-	}
-	for i, col := range p.Columns {
-		if col.Key == "" {
-			panic("headless: Table column " + strconv.Itoa(i) + " has no Key — Row.Cells are matched by column Key, so a column without one can neither be sorted nor receive a cell")
-		}
-	}
-	if !p.Island.zero() {
-		p.Island.check()
-	}
-	if p.Path != "" {
-		checkSameOrigin("Table", "Path", p.Path)
-		if strings.ContainsAny(p.Path, "?#") {
-			panic("headless: Table Path " + strconv.Quote(p.Path) +
-				" carries its own query or fragment — the carry belongs in Query, where it survives the sort; a Path query is silently replaced, and a value lost with no error is the defect this component exists to make structural")
-		}
-	}
-	cols := make(map[string]bool, len(p.Columns))
-	for _, col := range p.Columns {
-		if cols[col.Key] {
-			panic("headless: Table has two columns with the Key " + strconv.Quote(col.Key) + " — Row.Cells are matched by Key, so a repeated one is two columns claiming one cell")
-		}
-		cols[col.Key] = true
-	}
-	for _, r := range p.Rows {
-		for _, k := range slices.Sorted(maps.Keys(r.Cells)) {
-			if !cols[k] {
-				panic("headless: Table Row cells name " + strconv.Quote(k) +
-					", which is no column's Key — a cell key that matches no column is a typo, not an omission; give the column that Key or drop the cell")
-			}
-		}
-	}
+	validateTableProps(p)
 
 	sortParam := orDefault(p.SortParam, "sort")
 	dirParam := orDefault(p.DirParam, "dir")
-
-	capID := ""
-	if p.Caption != "" {
-		capID = p.ID
-		if capID == "" {
-			capID = slugID("table", p.Caption)
-		}
-		capID += "-caption"
-	}
-	kids := []render.HTML{}
+	capID := tableCaptionID(p)
+	kids := make([]render.HTML, 0, 3)
 	if p.Caption != "" {
 		kids = append(kids, b.El("caption", PartCaption,
 			Attrs(map[string]string{"id": capID}), render.Text(p.Caption)))
 	}
 	kids = append(kids, tableHead(b, p, w, sortParam, dirParam), tableBody(b, p))
 
-	scroll := Attrs(map[string]string{"tabindex": "0", "role": "region"})
-	if capID != "" {
-		scroll["aria-labelledby"] = capID
-	}
-	Mark(scroll, "data-hui-table-scroll")
-	emptyHasCallerContent := len(p.Rows) == 0 && p.Empty != ""
-	if !emptyHasCallerContent {
-		scroll = Internal(scroll)
-	}
-	scrollRegion := b.El("div", PartScroll, scroll,
+	scrollRegion := b.El("div", PartScroll, tableScrollAttrs(p, capID),
 		b.El("table", PartTable, Attrs(map[string]string{"role": "table"}), kids...))
 
-	rootKids := []render.HTML{scrollRegion}
+	rootKids := make([]render.HTML, 0, 3)
+	rootKids = append(rootKids, scrollRegion)
 	if p.Footer != "" {
 		rootKids = append(rootKids, p.Footer)
 	}
 	rootKids = append(rootKids,
 		b.El("span", PartStatus, Internal(Mark(Attrs(map[string]string{"role": "status"}), "data-hui-table-status"))))
+	return b.El("div", PartRoot, tableRootAttrs(p, w), rootKids...)
+}
+
+func validateTableProps(p TableProps) {
+	if len(p.Columns) == 0 {
+		panic("headless: Table requires Columns — a table with no columns has no cells to render and, empty, a slot spanning nothing")
+	}
+	if !p.Island.zero() {
+		p.Island.check()
+	}
+	validateTablePath(p.Path)
+	cols := validateTableColumns(p.Columns)
+	validateTableRowCells(p.Rows, cols)
+}
+
+func validateTablePath(path string) {
+	if path == "" {
+		return
+	}
+	checkSameOrigin("Table", "Path", path)
+	if strings.ContainsAny(path, "?#") {
+		panic("headless: Table Path " + strconv.Quote(path) +
+			" carries its own query or fragment — the carry belongs in Query, where it survives the sort; a Path query is silently replaced, and a value lost with no error is the defect this component exists to make structural")
+	}
+}
+
+func validateTableColumns(columns []Column) map[string]bool {
+	cols := make(map[string]bool, len(columns))
+	for i, col := range columns {
+		if col.Key == "" {
+			panic("headless: Table column " + strconv.Itoa(i) + " has no Key — Row.Cells are matched by column Key, so a column without one can neither be sorted nor receive a cell")
+		}
+		if cols[col.Key] {
+			panic("headless: Table has two columns with the Key " + strconv.Quote(col.Key) + " — Row.Cells are matched by Key, so a repeated one is two columns claiming one cell")
+		}
+		cols[col.Key] = true
+	}
+	return cols
+}
+
+func validateTableRowCells(rows []Row, cols map[string]bool) {
+	for _, r := range rows {
+		for k := range r.Cells {
+			if !cols[k] {
+				panicUnknownRowCell(r.Cells, cols)
+			}
+		}
+	}
+}
+
+func panicUnknownRowCell(cells map[string]render.HTML, cols map[string]bool) {
+	for _, sk := range slices.Sorted(maps.Keys(cells)) {
+		if !cols[sk] {
+			panic("headless: Table Row cells name " + strconv.Quote(sk) +
+				", which is no column's Key — a cell key that matches no column is a typo, not an omission; give the column that Key or drop the cell")
+		}
+	}
+}
+
+func tableCaptionID(p TableProps) string {
+	if p.Caption == "" {
+		return ""
+	}
+	capID := p.ID
+	if capID == "" {
+		capID = slugID("table", p.Caption)
+	}
+	return capID + "-caption"
+}
+
+func tableScrollAttrs(p TableProps, capID string) html.Attrs {
+	scroll := Attrs(map[string]string{"tabindex": "0", "role": "region"})
+	if capID != "" {
+		scroll["aria-labelledby"] = capID
+	}
+	Mark(scroll, "data-hui-table-scroll")
+	if len(p.Rows) > 0 || p.Empty == "" {
+		scroll = Internal(scroll)
+	}
+	return scroll
+}
+
+func tableRootAttrs(p TableProps, w *Strings) html.Attrs {
 	own := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
 	Mark(own, "data-hui-table")
 	if !p.Island.zero() {
@@ -160,7 +194,7 @@ func Table(p TableProps, s Classes) render.HTML {
 	if ann := tableAnnouncement(p, w); ann != "" {
 		own["data-hui-table-announcement"] = ann
 	}
-	return b.El("div", PartRoot, own, rootKids...)
+	return own
 }
 
 // tableAnnouncement is the sort sentence plus the caller's Summary; no sort and no Summary is none.
@@ -314,6 +348,9 @@ func tableBody(b Box, p TableProps) render.HTML {
 					Attrs(map[string]string{"role": "cell", "colspan": strconv.Itoa(len(p.Columns))}),
 					p.Empty)))
 	}
+	if canFastTableBody(b) {
+		return tableBodyFast(b, p)
+	}
 	rows := make([]render.HTML, len(p.Rows))
 	for i, r := range p.Rows {
 		cells := make([]render.HTML, len(p.Columns))
@@ -323,6 +360,72 @@ func tableBody(b Box, p TableProps) render.HTML {
 		rows[i] = b.El("tr", PartRow, Attrs(map[string]string{"role": "row", "id": r.ID}), cells...)
 	}
 	return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}), rows...)
+}
+
+func canFastTableBody(b Box) bool {
+	return len(b.Over[PartBody]) == 0 && len(b.Over[PartRow]) == 0 && len(b.Over[PartCell]) == 0 && len(b.Binds) == 0
+}
+
+type tableColTemplate struct {
+	key   string
+	open  string
+	close string
+}
+
+func buildTableColTemplates(b Box, cols []Column) []tableColTemplate {
+	tpls := make([]tableColTemplate, len(cols))
+	for j, col := range cols {
+		empty := string(tableBodyCell(b, col, ""))
+		closeTag := "</td>"
+		if col.RowHeader {
+			closeTag = "</th>"
+		}
+		tpls[j] = tableColTemplate{
+			key:   col.Key,
+			open:  empty[:len(empty)-len(closeTag)],
+			close: closeTag,
+		}
+	}
+	return tpls
+}
+
+func tableBodyFast(b Box, p TableProps) render.HTML {
+	tpls := buildTableColTemplates(b, p.Columns)
+	bodyEmpty := string(b.El("tbody", PartBody, html.Attrs{"role": "rowgroup"}))
+	bodyOpen := bodyEmpty[:len(bodyEmpty)-len("</tbody>")]
+	rowCls := b.Classes.Class(PartRow)
+
+	est := len(bodyOpen) + len("</tbody>") + len(p.Rows)*32
+	for _, r := range p.Rows {
+		for _, t := range tpls {
+			est += len(t.open) + len(t.close) + len(r.Cells[t.key])
+		}
+	}
+	var sb strings.Builder
+	sb.Grow(est)
+	sb.WriteString(bodyOpen)
+	for _, r := range p.Rows {
+		writeTableRowOpen(&sb, rowCls, r.ID)
+		for _, t := range tpls {
+			sb.WriteString(t.open)
+			sb.WriteString(string(r.Cells[t.key]))
+			sb.WriteString(t.close)
+		}
+		sb.WriteString("</tr>")
+	}
+	sb.WriteString("</tbody>")
+	return render.HTML(sb.String())
+}
+
+func writeTableRowOpen(sb *strings.Builder, rowCls, id string) {
+	sb.WriteString("<tr")
+	if rowCls != "" {
+		writeElAttr(sb, "class", rowCls)
+	}
+	if id != "" {
+		writeElAttr(sb, "id", id)
+	}
+	sb.WriteString(` role="row">`)
 }
 
 func tableBodyCell(b Box, col Column, content render.HTML) render.HTML {
