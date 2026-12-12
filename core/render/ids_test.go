@@ -412,35 +412,6 @@ func TestGeneratedNamespaceResolvesPlaceholderBeforeEncoding(t *testing.T) {
 	}
 }
 
-func TestRegionBatchPreviewDoesNotMutateScope(t *testing.T) {
-	page := WithIDScope(context.Background())
-	ReserveID(page, "taken")
-
-	b := NewRegionBatch(page, 1)
-	rctx := b.Context(0)
-	first := UniqueID(rctx, "taken")
-	nsCtx := WithIDNamespaceKind(rctx, 'k', "l:shell")
-	second := UniqueID(nsCtx, "shared")
-	genNS := WithIDNamespace(rctx, first)
-	third := UniqueID(genNS, "item")
-	raw := HTML(`<a id="` + first + `"></a><b id="` + second + `"></b><c id="` + third + `"></c><d id="_k-l_3ashell--shared"></d>`)
-	b.ReserveRendered(0, raw)
-
-	prev1 := b.Preview(0)(raw)
-	prev2 := b.Preview(0)(raw)
-	if prev1 != prev2 {
-		t.Fatalf("Preview mutated state across calls:\nfirst:  %s\nsecond: %s", prev1, prev2)
-	}
-	settled := b.Settle(0)(raw)
-	if prev1 != settled {
-		t.Fatalf("Preview != Settle:\npreview: %s\nsettled: %s", prev1, settled)
-	}
-	want := HTML(`<a id="taken-2"></a><b id="_k-l_3ashell--shared-2"></b><c id="taken-2--item"></c><d id="_k-l_3ashell--shared"></d>`)
-	if settled != want {
-		t.Errorf("settled = %s, want %s", settled, want)
-	}
-}
-
 func TestNestedBatchGeneratedNamespaceResolvesPlaceholder(t *testing.T) {
 	for _, collide := range []bool{false, true} {
 		page := WithIDScope(context.Background())
@@ -466,45 +437,6 @@ func TestNestedBatchGeneratedNamespaceResolvesPlaceholder(t *testing.T) {
 	}
 }
 
-func TestRegionBatchPreviewAfterPartialSettleDoesNotDoubleCount(t *testing.T) {
-	page := WithIDScope(context.Background())
-	b := NewRegionBatch(page, 2)
-	id0 := UniqueID(b.Context(0), "x")
-	id1 := UniqueID(b.Context(1), "x")
-	r0 := HTML(`<i id="` + id0 + `"></i>`)
-	r1 := HTML(`<i id="` + id1 + `"></i>`)
-
-	if got := b.Settle(0)(r0); got != `<i id="x"></i>` {
-		t.Fatalf("Settle(0) = %s, want <i id=\"x\"></i>", got)
-	}
-	if got := b.Preview(0)(r0); got != `<i id="x"></i>` {
-		t.Fatalf("Preview(0) after Settle(0) = %s, want <i id=\"x\"></i>", got)
-	}
-	if got := b.Preview(1)(r1); got != `<i id="x-2"></i>` {
-		t.Fatalf("Preview(1) after Settle(0) = %s, want <i id=\"x-2\"></i>", got)
-	}
-	if got := b.Settle(1)(r1); got != `<i id="x-2"></i>` {
-		t.Fatalf("Settle(1) = %s, want <i id=\"x-2\"></i>", got)
-	}
-}
-
-func TestRegionBatchResetClearsUnsettledRegion(t *testing.T) {
-	page := WithIDScope(context.Background())
-	b := NewRegionBatch(page, 2)
-	r0 := HTML(`<a id="` + UniqueID(b.Context(0), "x") + `"></a>`)
-	_ = UniqueID(b.Context(1), "x")
-	b.ReserveRendered(1, `<b id="discarded"></b>`)
-	b.Reset(1)
-	r1 := HTML(`<c id="` + UniqueID(b.Context(1), "discarded") + `"></c>`)
-	s0, s1 := b.Settle(0), b.Settle(1)
-	if got := s0(r0); got != `<a id="x"></a>` {
-		t.Errorf("region 0 = %s, want <a id=\"x\"></a>", got)
-	}
-	if got := s1(r1); got != `<c id="discarded"></c>` {
-		t.Errorf("region 1 after Reset = %s, want <c id=\"discarded\">", got)
-	}
-}
-
 func TestDerivedIDFromNamespacedIDResolvesPlaceholder(t *testing.T) {
 	page := WithIDScope(context.Background())
 	b := NewRegionBatch(page, 1)
@@ -516,12 +448,8 @@ func TestDerivedIDFromNamespacedIDResolvesPlaceholder(t *testing.T) {
 	unsafeHelp := UniqueID(rctx, title+"&help")
 	raw := HTML(`<h2 id="` + title + `"></h2><p id="` + help + `"></p><span id="` + Escape(unsafeHelp) + `"></span>`)
 
-	prev := b.Preview(0)(raw)
 	settled := b.Settle(0)(raw)
 	want := HTML(`<h2 id="cart--title"></h2><p id="cart--title-help-2"></p><span id="cart--title&amp;help-2"></span>`)
-	if prev != want {
-		t.Errorf("preview = %s, want %s", prev, want)
-	}
 	if settled != want {
 		t.Errorf("settled = %s, want %s", settled, want)
 	}
@@ -546,40 +474,6 @@ func TestResolvePendingTokenTerminatesOnSelfAndCyclicRefs(t *testing.T) {
 	}
 	if got := resolvePendingToken(page, selfRep, p+"1z"); got != p+"1z" {
 		t.Errorf("cyclic expansion = %q, want %q", got, p+"1z")
-	}
-}
-
-func TestRegionBatchRebindPreservesValuesCancelAndNamespaces(t *testing.T) {
-	type ctxKey struct{}
-	page := WithIDScope(context.Background())
-	b := NewRegionBatch(page, 2)
-
-	cancelCtx, cancel := context.WithCancel(b.Context(1))
-	defer cancel()
-	valCtx := context.WithValue(cancelCtx, ctxKey{}, "keep-me")
-	nsCtx := WithIDNamespaceKind(valCtx, 'k', "g:/docs/:sub~nav")
-
-	rebound := b.Rebind(0, nsCtx)
-	if rebound.Value(ctxKey{}) != "keep-me" {
-		t.Fatalf("Rebind dropped context value: %v", rebound.Value(ctxKey{}))
-	}
-	idFromRebound := UniqueID(rebound, "x")
-	b.Reset(1)
-	idFromRegion1 := UniqueID(WithIDNamespaceKind(b.Context(1), 'k', "g:/docs/:sub~nav"), "x")
-
-	cancel()
-	if rebound.Err() != context.Canceled {
-		t.Errorf("Rebind dropped cancellation: err=%v", rebound.Err())
-	}
-
-	s0, s1 := b.Settle(0), b.Settle(1)
-	got0 := string(s1(s0(HTML(idFromRebound))))
-	got1 := string(s1(s0(HTML(idFromRegion1))))
-	if got0 != "_k-g_3a_2fdocs_2f_3asub_7enav--x" {
-		t.Errorf("rebound ID = %q, want _k-g_3a_2fdocs_2f_3asub_7enav--x", got0)
-	}
-	if got1 != "_k-g_3a_2fdocs_2f_3asub_7enav--x-2" {
-		t.Errorf("subsequent region 1 ID = %q, want _k-g_3a_2fdocs_2f_3asub_7enav--x-2", got1)
 	}
 }
 

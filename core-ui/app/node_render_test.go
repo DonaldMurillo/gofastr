@@ -817,7 +817,7 @@ func TestPartialNavigationEscalatesWhenScreenClaimsRetainedLayoutDerivedID(t *te
 		t.Errorf("root-shell derived ID collision must force shell swap (SwapLayer=\"\", no fills), got SwapLayer=%q fills=%d", partB.SwapLayer, len(partB.Fills))
 	}
 
-	// Case 2: nested group layout derives _k-...--shared; /docs/b explicitly claims it -> swap boundary escalates to l:site.
+	// Case 2: nested group layout derives _k-...--shared; /docs/b explicitly claims it -> forces full shell swap.
 	b := NewApp("NodeApp")
 	b.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
 		return l.PrimaryNode()
@@ -841,14 +841,12 @@ func TestPartialNavigationEscalatesWhenScreenClaimsRetainedLayoutDerivedID(t *te
 	if err != nil {
 		t.Fatalf("partial /docs/b <- /docs/a: %v", err)
 	}
-	if partDocsB.SwapLayer != "l:site" {
-		t.Fatalf("nested-layout derived ID collision SwapLayer = %q, want l:site", partDocsB.SwapLayer)
+	if partDocsB.SwapLayer != "" || len(partDocsB.Fills) != 0 {
+		t.Fatalf("nested-layout derived ID collision must force shell swap, got SwapLayer=%q fills=%d", partDocsB.SwapLayer, len(partDocsB.Fills))
 	}
-	for label, htmlStr := range map[string]string{"full": string(fullDocsB.HTML), "partial": string(partDocsB.HTML)} {
-		if !strings.Contains(htmlStr, `<aside id="_k-g_3a_2fdocs_2f_3asub--shared-2">sub</aside>`) ||
-			!strings.Contains(htmlStr, `<div id="_k-g_3a_2fdocs_2f_3asub--shared">explicit-screen</div>`) {
-			t.Errorf("%s /docs/b missing suffixed nested layout + explicit screen ID: %s", label, htmlStr)
-		}
+	if !strings.Contains(string(fullDocsB.HTML), `<aside id="_k-g_3a_2fdocs_2f_3asub--shared-2">sub</aside>`) ||
+		!strings.Contains(string(fullDocsB.HTML), `<div id="_k-g_3a_2fdocs_2f_3asub--shared">explicit-screen</div>`) {
+		t.Errorf("full /docs/b missing suffixed nested layout + explicit screen ID: %s", fullDocsB.HTML)
 	}
 
 	// Case 3: two retained unscoped layouts sharing a UniqueID base do not false-escalate
@@ -982,23 +980,26 @@ func TestPartialNavigationRetainedIDEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("partial counting /docs/b <- /docs/a: %v", err)
 	}
-	if partDocsB.SwapLayer != "l:site" {
-		t.Fatalf("SwapLayer = %q, want l:site", partDocsB.SwapLayer)
+	if partDocsB.SwapLayer != "" || len(partDocsB.Fills) != 0 {
+		t.Fatalf("nested conflict must force shell swap, got SwapLayer=%q fills=%d", partDocsB.SwapLayer, len(partDocsB.Fills))
 	}
 	if loads != 1 || resolves != 1 {
 		t.Errorf("nested conflict recovery ran loads=%d resolves=%d, want 1 and 1", loads, resolves)
 	}
 
-	// P2 #6: unchanged RouteArea deriving an ID before unscoped layout chrome derives
-	// the same base must not trigger false shell replacement.
+	// P2 #6: NewNodeLayout isolates RouteAreaNode (_r-) from chrome (_k-), so sharing
+	// a UniqueID base stays partial; unscoped NewLayout conservatively forces shell swap.
 	rApp := NewApp("RouteAreaApp")
-	rApp.SetDefaultLayout(NewLayout("shell", LayoutSpec{
+	rApp.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
 		Areas: []AreaSpec{{Name: "bar"}},
-	}, func(ctx context.Context, l *LayoutTree) render.HTML {
-		area := l.RouteArea("bar", func(ctx context.Context, _ Match) render.HTML {
-			return render.Raw(`<nav id="` + render.UniqueID(ctx, "nav") + `">bar</nav>`)
-		})
-		return area + render.Raw(`<header id="`+render.UniqueID(ctx, "nav")+`">hdr</header>`) + l.Primary()
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			l.RouteAreaNode("bar", func(ctx context.Context, _ Match) render.Node {
+				return render.El("nav", map[string]string{"id": render.UniqueID(ctx, "nav")}, render.TextNode("bar"))
+			}),
+			render.El("header", map[string]string{"id": render.UniqueID(ctx, "nav")}, render.TextNode("hdr")),
+			l.PrimaryNode(),
+		)
 	}))
 	rApp.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
 	rApp.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
@@ -1008,7 +1009,7 @@ func TestPartialNavigationRetainedIDEdgeCases(t *testing.T) {
 		t.Fatalf("partial route area /b <- /a: %v", err)
 	}
 	if partArea.SwapLayer != "l:shell" || len(partArea.Fills) != 1 {
-		t.Errorf("unchanged RouteArea caused false escalation: SwapLayer=%q fills=%d", partArea.SwapLayer, len(partArea.Fills))
+		t.Errorf("namespaced RouteAreaNode caused false escalation: SwapLayer=%q fills=%d", partArea.SwapLayer, len(partArea.Fills))
 	}
 }
 
@@ -1024,9 +1025,10 @@ var retainedUserSlice = store.New("retained").String("user", "")
 func TestPartialNavigationRound13RetainedIDEdgeCases(t *testing.T) {
 	t.Run("route-area-change", testPartialNavRouteAreaChangeEscalates)
 	t.Run("route-area-store-path", testPartialNavRouteAreaStorePathEscalates)
-	t.Run("resolver-retry", testPartialNavResolverRetryPreservesID)
+	t.Run("resolver-order", testPartialNavResolverOrderMatchesFullSSR)
 	t.Run("seeded-signal-baseline", testPartialNavSeededSignalNoFalseEscalation)
 	t.Run("mixed-case-id", testPartialNavMixedCaseIDEscalates)
+	t.Run("generated-namespace-suffix", testPartialNavGeneratedNamespaceSuffixEscalates)
 }
 
 func testPartialNavRouteAreaStorePathEscalates(t *testing.T) {
@@ -1080,7 +1082,7 @@ func testPartialNavRouteAreaChangeEscalates(t *testing.T) {
 	}
 }
 
-func testPartialNavResolverRetryPreservesID(t *testing.T) {
+func testPartialNavResolverOrderMatchesFullSSR(t *testing.T) {
 	type reqMarkerKey struct{}
 	var resCalls int
 	var sawMarker string
@@ -1088,56 +1090,72 @@ func testPartialNavResolverRetryPreservesID(t *testing.T) {
 	areaIDRes := areaIDKey.From(func(ctx context.Context) (string, error) {
 		resCalls++
 		sawMarker, _ = ctx.Value(reqMarkerKey{}).(string)
-		return render.UniqueID(ctx, "x"), nil
+		return render.UniqueID(ctx, "btn"), nil
 	})
-	rb := NewApp("ResolverRetryApp")
-	rb.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
-		return l.PrimaryNode()
-	}))
-	subLayout := NewNodeLayout("sub", LayoutSpec{
+	rb := NewApp("ResolverOrderApp")
+	rb.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{
 		Areas: []AreaSpec{{Name: "nav"}},
 	}, func(ctx context.Context, l *LayoutTree) render.Node {
 		return render.Group(
-			render.El("aside", map[string]string{"id": render.UniqueID(ctx, "shared")}, render.TextNode("sub")),
 			l.RouteAreaNode("nav", func(ctx context.Context, _ Match) render.Node {
+				first := render.UniqueID(ctx, "btn")
 				cctx := context.WithValue(ctx, reqMarkerKey{}, "from-area")
-				id, err := areaIDKey.Get(cctx)
+				second, err := areaIDKey.Get(cctx)
 				if err != nil {
 					t.Errorf("areaIDKey.Get: %v", err)
 				}
-				return render.El("nav", map[string]string{"id": id}, render.TextNode("nav"))
+				return render.El("nav", nil,
+					render.El("a", map[string]string{"id": first}, render.TextNode("first")),
+					render.El("button", map[string]string{"id": second}, render.TextNode("second")),
+				)
 			}),
 			l.PrimaryNode(),
 		)
-	})
-	rg := NewScreenGroup("/docs", subLayout)
-	rg.Resolve(areaIDRes)
-	rg.Screen(NewScreen("a", testNodeScreen{}), nil)
-	rg.Screen(NewScreen("b", testExplicitIDNodeScreen{id: "_k-g_3a_2fdocs_2f_3asub--shared"}), nil)
-	rb.Router.ScreenGroup(rg)
+	}))
+	rb.Router.Screen(NewScreen("/a", testNodeScreen{}).Resolve(areaIDRes), nil)
+	rb.Router.Screen(NewScreen("/b", testNodeScreen{}).Resolve(areaIDRes), nil)
 
-	fullRes, err := rb.RenderPageResult(render.WithIDScope(context.Background()), "/docs/b")
+	fullRes, err := rb.RenderPageResult(render.WithIDScope(context.Background()), "/b")
 	if err != nil {
-		t.Fatalf("full /docs/b: %v", err)
+		t.Fatalf("full /b: %v", err)
 	}
 	resCalls = 0
 	sawMarker = ""
-	partRes, err := rb.RenderPartialFromResult(render.WithIDScope(context.Background()), "/docs/b", "/docs/a")
+	partRes, err := rb.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
 	if err != nil {
-		t.Fatalf("partial resolver retry /docs/b <- /docs/a: %v", err)
+		t.Fatalf("partial /b <- /a: %v", err)
 	}
-	if partRes.SwapLayer != "l:site" {
-		t.Fatalf("SwapLayer = %q, want l:site", partRes.SwapLayer)
+	if partRes.SwapLayer != "l:site" || len(partRes.Fills) != 1 {
+		t.Fatalf("SwapLayer=%q fills=%d, want l:site and 1", partRes.SwapLayer, len(partRes.Fills))
 	}
 	if resCalls != 1 || sawMarker != "from-area" {
 		t.Errorf("resolver calls=%d marker=%q, want 1 and from-area", resCalls, sawMarker)
 	}
-	wantNav := `<nav id="_r-g_3a_2fdocs_2f_3asub_7enav--x">nav</nav>`
+	wantNav := `<nav><a id="_r-l_3asite_7enav--btn">first</a><button id="_r-l_3asite_7enav--btn-2">second</button></nav>`
 	if !strings.Contains(string(fullRes.HTML), wantNav) {
-		t.Fatalf("full SSR missing expected namespaced resolver nav: %s", fullRes.HTML)
+		t.Fatalf("full SSR missing expected nav order: %s", fullRes.HTML)
 	}
-	if strings.Contains(string(partRes.HTML), "gofastr-idref-") || !strings.Contains(string(partRes.HTML), wantNav) {
-		t.Errorf("resolver-produced ID diverged from full SSR or leaked in retried HTML: %s", partRes.HTML)
+	if string(partRes.Fills[0].HTML) != wantNav {
+		t.Errorf("partial fill diverged from full SSR order:\ngot:  %s\nwant: %s", partRes.Fills[0].HTML, wantNav)
+	}
+}
+
+func testPartialNavGeneratedNamespaceSuffixEscalates(t *testing.T) {
+	gn := NewApp("GeneratedNSApp")
+	gn.SetDefaultLayout(NewLayout("shell", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.HTML {
+		parent := render.UniqueID(ctx, "nav")
+		child := render.UniqueID(render.WithIDNamespace(ctx, parent), "child")
+		return render.Raw(`<header id="`+parent+`"><span id="`+child+`">hdr</span></header>`) + l.Primary()
+	}))
+	gn.RegisterScreen(NewScreen("/a", rawHTMLScreen{html: `<div id="nav">a</div>`}), nil)
+	gn.RegisterScreen(NewScreen("/b", rawHTMLScreen{html: `<div id="nav-2--child">b</div>`}), nil)
+
+	part, err := gn.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial generated-ns /b <- /a: %v", err)
+	}
+	if part.SwapLayer != "" || len(part.Fills) != 0 {
+		t.Errorf("generated-namespace suffix collision (nav-2--child vs nav--child) must force shell swap, got SwapLayer=%q fills=%d", part.SwapLayer, len(part.Fills))
 	}
 }
 

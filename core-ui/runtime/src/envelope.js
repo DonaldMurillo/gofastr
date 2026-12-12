@@ -205,15 +205,14 @@
   // click, so its own listener would miss it and the ring would
   // paint on the first mouse navigation.
 
-  const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapAtSlot = (slot, html) => {
     slot.innerHTML = NS._html?.(html) ?? html;
-    if (shellEl(slot)) NS.invalidate('*');
     mergeSeedFromDOM(slot);
     NS.scanAndLoadCSS?.(slot);
     _focusSwapTarget(slot);
     return slot;
   };
+  const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapShell = (newRoot) => {
     const cur = shellEl() || _mainEl();
     if (!cur || !newRoot) return null;

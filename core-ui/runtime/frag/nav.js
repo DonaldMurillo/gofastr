@@ -509,10 +509,8 @@
     try { el.focus({ preventScroll: true, focusVisible: _navRing }); } catch (_) { /* older Safari */ }
   };
 
-  const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapAtSlot = (slot, html) => {
     slot.innerHTML = _html(html);
-    if (shellEl(slot)) window.__gofastr.invalidate('*');
     mergeSeedFromDOM(slot);
     window.__gofastr.scanAndLoadCSS(slot);
     // Move focus onto the fresh content so keyboard users are not
@@ -527,6 +525,7 @@
   // chain for a plain page drops the old chrome instead of keeping it.
   // Delegated chrome handlers survive the swap; no hard reload (hard
   // rule 4).
+  const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapShell = (newRoot) => {
     const cur = shellEl() || mainEl();
     if (!cur || !newRoot) return null;
@@ -746,9 +745,8 @@
           if (slot) {
             _pendingNav.delete(path);
             await _swapCommit(myEpoch, prevPath, path, () => {
-              swapAtSlot(slot, pf.html);
               cacheScreen(path, pf.html, pf.title, pf.layer);
-              finishNav(path, prevPath, false, slot, ps, true);
+              finishNav(path, prevPath, false, swapAtSlot(slot, pf.html), ps, true);
             }, null, pf.html, pf.title);
             return;
           }

@@ -131,30 +131,13 @@ type resolverState struct {
 }
 
 type resolverStore struct {
-	mu     sync.Mutex
-	cells  map[*resolverID]*resolverCell
-	order  []*resolverID // first-read order, for deterministic error scans
-	rebind func(context.Context) context.Context
+	mu    sync.Mutex
+	cells map[*resolverID]*resolverCell
+	order []*resolverID // first-read order, for deterministic error scans
 
 	guards        regionGuards
 	guardRedirect Decision
 	guardsDone    bool
-}
-
-func (s *resolverStore) setRebind(fn func(context.Context) context.Context) {
-	s.mu.Lock()
-	s.rebind = fn
-	s.mu.Unlock()
-}
-
-func (s *resolverStore) rebindCtx(ctx context.Context) context.Context {
-	s.mu.Lock()
-	fn := s.rebind
-	s.mu.Unlock()
-	if fn == nil {
-		return ctx
-	}
-	return fn(ctx)
 }
 
 func (s *resolverStore) cellFor(id *resolverID) *resolverCell {
@@ -216,12 +199,6 @@ func withResolvePhase(ctx context.Context, phase resolvePhase) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, resolverContextKey{}, &resolverState{screen: st.screen, store: st.store, phase: phase})
-}
-
-func setResolverRebind(ctx context.Context, fn func(context.Context) context.Context) {
-	if st, ok := ctx.Value(resolverContextKey{}).(*resolverState); ok && st.store != nil {
-		st.store.setRebind(fn)
-	}
 }
 
 func runEagerResolvers(ctx context.Context, screen *Screen) {
@@ -341,7 +318,7 @@ func (k *Key[T]) Get(ctx context.Context) (T, error) {
 		return zero, fmt.Errorf("%w: %q", ErrNoResolver, k.id.name)
 	}
 	cell := st.store.cellFor(k.id)
-	val, err := cell.resolve(st.store.rebindCtx(ctx), decl.fn, st.phase)
+	val, err := cell.resolve(ctx, decl.fn, st.phase)
 	if err != nil {
 		return zero, &ResolverError{Name: k.id.name, Phase: cell.phase, Err: err}
 	}

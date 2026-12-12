@@ -16,7 +16,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
-	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
 )
 
 // Slice is a typed handle to one declared shared value.
@@ -220,31 +219,6 @@ func WithValues(ctx context.Context) context.Context {
 		ctx = render.WithIDScope(ctx)
 	}
 	return context.WithValue(ctx, valuesKey{}, &values{m: map[string]any{}})
-}
-
-// SnapshotValues installs an isolated copy of ctx's request value bag so speculative renders can
-// read existing seeds without mutating the live request store.
-func SnapshotValues(ctx context.Context) context.Context {
-	src := valuesFrom(ctx)
-	if src == nil {
-		return WithValues(ctx)
-	}
-	src.mu.Lock()
-	cp := &values{
-		m:         cloneSnapshotMap(src.m),
-		routeRead: src.routeRead,
-		routeArea: src.routeArea,
-	}
-	src.mu.Unlock()
-	return context.WithValue(ctx, valuesKey{}, cp)
-}
-
-func cloneSnapshotMap(src map[string]any) map[string]any {
-	out := make(map[string]any, len(src))
-	for k, v := range src {
-		out[k] = deepcopy.Exported(v)
-	}
-	return out
 }
 
 func valuesFrom(ctx context.Context) *values {

@@ -5,16 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
-	"net/url"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
-	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
@@ -108,17 +104,6 @@ func (f *fillSet) set(addr string, tf treeFill) {
 		f.entries = make(map[string]treeFill)
 	}
 	f.entries[addr] = tf
-}
-
-func (f *fillSet) clone() *fillSet {
-	if f == nil {
-		return nil
-	}
-	return &fillSet{
-		entries:        maps.Clone(f.entries),
-		failures:       slices.Clone(f.failures),
-		notFoundOutlet: f.notFoundOutlet,
-	}
 }
 
 func newComponentInstance(c component.Component) component.Component {
@@ -406,30 +391,26 @@ func idNamespace(addr string) string {
 
 type retainedHTMLKey struct{}
 
-type retainedLayer struct {
-	layer  int
-	layout *Layout
-	key    string
-	guards regionGuards
-	ctx    context.Context
-	html   render.HTML
-}
-
-func recordRetainedLayer(ctx context.Context, rl retainedLayer) {
-	if rl.html == "" {
+func recordRetainedHTML(ctx context.Context, h render.HTML) {
+	if h == "" {
 		return
 	}
-	if list, ok := ctx.Value(retainedHTMLKey{}).(*[]retainedLayer); ok && list != nil {
-		*list = append(*list, rl)
+	if list, ok := ctx.Value(retainedHTMLKey{}).(*[]render.HTML); ok && list != nil {
+		*list = append(*list, h)
 	}
 }
 
 func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, error)) (RenderResult, error) {
 	ids := render.NewRegionBatch(ctx, 1)
 	rctx := ids.Context(0)
+	var retained []render.HTML
+	rctx = context.WithValue(rctx, retainedHTMLKey{}, &retained)
 	render.ReserveID(rctx, "cui-route-announce")
 	res, err := fn(rctx)
 	ids.ReserveRendered(0, res.HTML)
+	for _, h := range retained {
+		ids.ReserveRendered(0, h)
+	}
 	for _, f := range res.Fills {
 		ids.ReserveRendered(0, f.HTML)
 	}
@@ -438,16 +419,11 @@ func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, er
 	for i := range res.Fills {
 		res.Fills[i].HTML = settle(res.Fills[i].HTML)
 	}
-	return res, err
-}
-
-func hasRetainedDerivedIDs(retained []retainedLayer) bool {
-	for _, rl := range retained {
-		if strings.Contains(string(rl.html), "gofastr-idref-") {
-			return true
-		}
+	if err == nil && res.SwapLayer != "" && hasRetainedIDConflict(retained, settle, res.HTML, res.Fills) {
+		res.SwapLayer = ""
+		res.Fills = nil
 	}
-	return false
+	return res, err
 }
 
 type derivedIDPattern struct {
@@ -456,87 +432,26 @@ type derivedIDPattern struct {
 	suffix  string
 }
 
-type partialOrigin struct {
-	path   string
-	screen *Screen
-	params map[string]string
-	query  string
-}
-
-func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill, origin partialOrigin) int {
-	baseline := baselineRetainedChrome(retained, origin)
-	incomingIDs := collectSettledIDs(preview, incomingHTML, incomingFills)
-	conflict := -1
-	for i, rl := range retained {
-		if !strings.Contains(string(rl.html), "gofastr-idref-") {
+func hasRetainedIDConflict(retained []render.HTML, settle func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill) bool {
+	var patterns []derivedIDPattern
+	for _, h := range retained {
+		if !strings.Contains(string(h), "gofastr-idref-") {
 			continue
 		}
-		gotDerived := extractDerivedIDPatterns(string(rl.html), preview)
-		if !slices.Equal(gotDerived, baseline[i]) || anyDerivedPatternCollides(baseline[i], incomingIDs) {
-			if conflict < 0 || rl.layer < conflict {
-				conflict = rl.layer
-			}
-		}
+		patterns = append(patterns, extractDerivedIDPatterns(string(h), settle)...)
 	}
-	return conflict
+	if len(patterns) == 0 {
+		return false
+	}
+	incomingIDs := collectSettledIDs(incomingHTML, incomingFills)
+	return anyDerivedPatternCollides(patterns, incomingIDs)
 }
 
-func baselineOriginContext(src context.Context, origin partialOrigin) context.Context {
-	baseCtx := store.SnapshotValues(src)
-	baseCtx = render.WithIDScope(baseCtx)
-	baseCtx = WithMatch(baseCtx, newMatch(origin.screen.Path, origin.path, origin.params))
-	q, _ := url.ParseQuery(origin.query)
-	if r := RequestFromContext(baseCtx); r != nil {
-		rc := r.Clone(baseCtx)
-		if rc.URL != nil {
-			rc.URL.Path = origin.path
-			rc.URL.RawQuery = origin.query
-		}
-		baseCtx = context.WithValue(baseCtx, requestContextKey{}, rc)
-	}
-	seedRouteValues(baseCtx, origin.path, origin.screen.Path, origin.screen.Title, origin.params, q)
-	return baseCtx
-}
-
-func baselineRetainedChrome(retained []retainedLayer, origin partialOrigin) [][]derivedIDPattern {
-	baseCtx := baselineOriginContext(retained[0].ctx, origin)
-	ids := render.NewRegionBatch(baseCtx, 1)
-	rctx := ids.Context(0)
-	render.ReserveID(rctx, "cui-route-announce")
-	raw := make([]render.HTML, len(retained))
-	for i, rl := range retained {
-		fills := &fillSet{}
-		t := &LayoutTree{
-			ctx:        rctx,
-			layer:      rl.layer,
-			key:        rl.key,
-			layoutName: rl.layout.Name,
-			layout:     rl.layout,
-			spec:       rl.layout.spec,
-			fills:      fills,
-			guards:     rl.guards,
-			collect:    true,
-			outermost:  rl.layer == 0,
-		}
-		raw[i] = containedBuild(rctx, rl.layout.build, t)
-		ids.ReserveRendered(0, raw[i])
-		for _, tf := range fills.entries {
-			ids.ReserveRendered(0, tf.html)
-		}
-	}
-	settle := ids.Settle(0)
-	out := make([][]derivedIDPattern, len(raw))
-	for i, h := range raw {
-		out[i] = extractDerivedIDPatterns(string(h), settle)
-	}
-	return out
-}
-
-func collectSettledIDs(preview func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill) map[string]struct{} {
+func collectSettledIDs(incomingHTML render.HTML, incomingFills []Fill) map[string]struct{} {
 	ids := map[string]struct{}{}
-	collectHTMLIDs(string(preview(incomingHTML)), ids)
+	collectHTMLIDs(string(incomingHTML), ids)
 	for _, f := range incomingFills {
-		collectHTMLIDs(string(preview(f.HTML)), ids)
+		collectHTMLIDs(string(f.HTML), ids)
 	}
 	return ids
 }
@@ -590,7 +505,7 @@ func extractDerivedIDPatterns(rawHTML string, settle func(render.HTML) render.HT
 		}
 		out = append(out, derivedIDPattern{
 			prefix:  val[:start],
-			settled: string(settle(render.HTML(val[start:end]))),
+			settled: normalizeDerivedID(string(settle(render.HTML(val[start:end])))),
 			suffix:  val[end:],
 		})
 	}
@@ -598,24 +513,34 @@ func extractDerivedIDPatterns(rawHTML string, settle func(render.HTML) render.HT
 
 func derivedIDTokenSpan(s string) (int, int, bool) {
 	const prefix = "gofastr-idref-"
-	start := strings.Index(s, prefix)
-	if start < 0 {
-		return 0, 0, false
-	}
-	end, kind, ok := scanIDRefToken(s, start+len(prefix))
-	if !ok {
-		return 0, 0, false
-	}
-	if kind == 'z' {
-		return start, end, true
-	}
-	if kind == 'p' {
-		sTok := s[start:end-1] + "s"
-		if sIdx := strings.Index(s[end:], sTok); sIdx >= 0 {
-			return start, end + sIdx + len(sTok), true
+	firstStart, lastEnd := -1, -1
+	for pos := 0; pos < len(s); {
+		rel := strings.Index(s[pos:], prefix)
+		if rel < 0 {
+			break
 		}
+		start := pos + rel
+		end, kind, ok := scanIDRefToken(s, start+len(prefix))
+		if !ok {
+			pos = start + len(prefix)
+			continue
+		}
+		if kind == 'p' {
+			sTok := s[start:end-1] + "s"
+			if sIdx := strings.Index(s[end:], sTok); sIdx >= 0 {
+				end = end + sIdx + len(sTok)
+			}
+		}
+		if firstStart < 0 {
+			firstStart = start
+		}
+		lastEnd = end
+		pos = end
 	}
-	return 0, 0, false
+	if firstStart < 0 {
+		return 0, 0, false
+	}
+	return firstStart, lastEnd, true
 }
 
 func scanIDRefToken(s string, pos int) (int, byte, bool) {
@@ -658,40 +583,44 @@ func derivedPatternCollides(p derivedIDPattern, incomingIDs map[string]struct{})
 			continue
 		}
 		core := id[len(p.prefix) : len(id)-len(p.suffix)]
-		if derivedCoreMatches(p.settled, core) {
+		if normalizeDerivedID(core) == p.settled {
 			return true
 		}
 	}
 	return false
 }
 
-func derivedCoreMatches(settled, candidate string) bool {
-	if candidate == settled {
-		return true
+func normalizeDerivedID(s string) string {
+	parts := strings.Split(s, "--")
+	for i, seg := range parts {
+		parts[i] = stripCanonicalSuffixes(seg)
 	}
-	if strings.HasPrefix(candidate, settled+"-") && canonicalIntAtLeast(candidate[len(settled)+1:], 2) {
-		return true
-	}
-	if stem, n, ok := splitCanonicalSuffix(settled); ok && n >= 2 {
-		return strings.HasPrefix(candidate, stem+"-") && canonicalIntAtLeast(candidate[len(stem)+1:], n)
-	}
-	return false
+	return strings.Join(parts, "--")
 }
 
-func splitCanonicalSuffix(s string) (string, int, bool) {
-	dash := strings.LastIndexByte(s, '-')
-	if dash <= 0 || dash+1 >= len(s) {
-		return "", 0, false
+func stripCanonicalSuffixes(seg string) string {
+	for {
+		if base, ok := stripTrailingSuffix(seg, "-"); ok {
+			seg = base
+			continue
+		}
+		if base, ok := stripTrailingSuffix(seg, "_2d"); ok {
+			seg = base
+			continue
+		}
+		return seg
 	}
-	tail := s[dash+1:]
-	if tail[0] == '0' {
-		return "", 0, false
+}
+
+func stripTrailingSuffix(s, sep string) (string, bool) {
+	idx := strings.LastIndex(s, sep)
+	if idx <= 0 {
+		return "", false
 	}
-	n, err := strconv.Atoi(tail)
-	if err != nil || n < 2 {
-		return "", 0, false
+	if !canonicalIntAtLeast(s[idx+len(sep):], 2) {
+		return "", false
 	}
-	return s[:dash], n, true
+	return s[:idx], true
 }
 
 func canonicalIntAtLeast(s string, minVal int) bool {
