@@ -95,8 +95,10 @@ type AppConfig struct {
 
 const defaultShutdownTimeout = 15 * time.Second
 
-// HTTPServerTimeoutsConfig overrides http.Server deadlines: a nil field keeps its default (read-header
-// 10s, read 60s, write 60s, idle 120s) and a pointer to 0 disables that deadline.
+// HTTPServerTimeoutsConfig overrides http.Server deadlines. A nil field keeps
+// its default (read-header 10s, read 60s, write 60s, idle 120s). Zero disables
+// ReadTimeout or WriteTimeout. A zero ReadHeaderTimeout or IdleTimeout inherits
+// ReadTimeout. A negative value disables the corresponding deadline.
 type HTTPServerTimeoutsConfig struct {
 	ReadHeaderTimeout *time.Duration
 	ReadTimeout       *time.Duration

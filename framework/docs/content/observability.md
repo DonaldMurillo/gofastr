@@ -24,7 +24,7 @@ When `framework.WithTracing()` is enabled alongside [`battery/log`](log.md), eve
 Passing `ctx` through GoFastr's primitives creates child spans under the active trace:
 
 - **HTTP requests:** root server span with method, route template, status code, and error recording on 5xx.
-- **SQL queries:** open your DB with `tracing.OpenDB` or wrap its driver with `tracing.WrapConnector` (`core/tracing`) to record operation, table/entity context, and latency (SQL literals/parameters are never put in span attributes to avoid leaking PII or secrets). Pair with `framework/slowquery` to log slow queries above a threshold.
+- **SQL queries:** open your DB with `tracing.OpenDB` or wrap its driver with `tracing.WrapConnector` (`core/tracing`) to record operation, table/entity context, and latency (SQL literals/parameters are never put in span attributes to avoid leaking PII or secrets). Pair with `framework/slowquery` to log slow queries above a threshold. On failure the slow query log records an `err` category and may include `sqlstate` or a numeric `driver_code`. It omits the driver message.
 - **Background jobs (`battery/queue`):** `Enqueue` injects trace context into job metadata and workers extract it as a linked/child span when executing, preserving end-to-end causality from HTTP request to worker execution.
 - **Cron jobs (`framework.Scheduler`):** each firing starts a root trace named `cron <job name>` and marks the span failed on returned error or panic.
 - **Outbound HTTP / webhooks:** propagate `traceparent` headers on outbound calls using `otelhttp` or your configured propagator.

@@ -60,6 +60,6 @@ Both loaders treat a leading `Subject: ` line in either body file as metadata an
 ## Common mistakes
 
 - **Flipping `AllowCleartext: true` when a relay lacks STARTTLS:** use a TLS-capable relay or port 465 (`UseTLS: true`) instead of sending plaintext credentials and messages.
-- **Shipping `NewLogSender()` in production:** select `SMTPSender` vs `LogSender` from environment configuration.
+- **Shipping `NewLogSender()` in production:** choose the sender through environment configuration. `LogSender` redacts bearer tokens and credential URLs in subjects and bodies, but messages can still contain personal information.
 - **Forgetting `From` and `To` after `email.Execute`:** templates only fill subject and bodies.
 - **Passing unvalidated user strings into `Email.To`:** validate addresses up front with `email.ValidateAddress`.

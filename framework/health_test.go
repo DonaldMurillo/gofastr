@@ -29,6 +29,24 @@ func TestHealth_LivenessAlwaysOK(t *testing.T) {
 	}
 }
 
+func TestReadinessNeverCached(t *testing.T) {
+	app := NewApp(WithoutDefaultMiddleware())
+	app.registerHealthEndpoints()
+	check := func(want int) {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		app.Router().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if cc := rr.Result().Header.Get("Cache-Control"); rr.Code != want || cc != "no-store" {
+			t.Errorf("readiness = %d Cache-Control %q, want %d no-store", rr.Code, cc, want)
+		}
+	}
+	check(http.StatusOK)
+	app.RegisterReadiness("db", func(context.Context) error { return errors.New("offline") })
+	check(http.StatusServiceUnavailable)
+	app.draining.Store(true)
+	check(http.StatusServiceUnavailable)
+}
+
 func TestReadiness_NoChecksIsReady(t *testing.T) {
 	app := NewApp(WithoutDefaultMiddleware())
 	app.registerHealthEndpoints()

@@ -182,7 +182,7 @@ app := framework.NewApp(framework.WithHTTPProtocols(p))
 | `WriteTimeout` | 60s | Whole response write. Caps every handler response. |
 | `IdleTimeout` | 120s | Max idle time on keep-alive connections. |
 
-Override any field via `framework.WithHTTPServerTimeouts` (or `AppConfig.HTTPServerTimeouts`). Fields are `*time.Duration`: `nil` keeps the default, `0` disables that deadline:
+Override any field via `framework.WithHTTPServerTimeouts` (or `AppConfig.HTTPServerTimeouts`). Each field is a `*time.Duration`. Leave it `nil` to keep the default. Zero disables `ReadTimeout` or `WriteTimeout`, while a zero `ReadHeaderTimeout` or `IdleTimeout` inherits `ReadTimeout`. A negative value disables the corresponding deadline.
 
 <!-- gofastr:compile
 stmt: _ = app
@@ -198,7 +198,7 @@ app := framework.NewApp(framework.WithHTTPServerTimeouts(framework.HTTPServerTim
 
 ### Long-running requests & per-route budgets
 
-Prefer raising `WriteTimeout` just enough for your slowest real endpoint instead of disabling it globally. If `AppConfig.RequestTimeout` (per-request middleware deadline, default 30s) exceeds an unset `WriteTimeout`, `WriteTimeout` automatically raises to `RequestTimeout + 10s`. Setting an explicit non-zero `WriteTimeout <= RequestTimeout` fails `App.Start` so buffered 504 responses aren't cut off.
+Prefer raising `WriteTimeout` just enough for your slowest real endpoint instead of disabling it globally. When the active request budget (default 30s) reaches or exceeds the default write timeout, GoFastr raises an unset `WriteTimeout` to the budget plus 10s. `App.Start` rejects an explicit positive `WriteTimeout` at or below the active budget so the server can still send a buffered 504 response.
 
 You can override the middleware timeout per route or group:
 

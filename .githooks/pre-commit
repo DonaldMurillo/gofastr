@@ -144,8 +144,7 @@ staged_files=$(staged_git diff --cached --name-only --diff-filter=ACM | grep -v 
 
 if [ -n "$staged_files" ]; then
   # Patterns that look like secrets
-  secret_patterns="
-password[[:space:]]*[:=][[:space:]]*['\"][^'\"]{6,}['\"]
+  secret_patterns="password[[:space:]]*[:=][[:space:]]*['\"][^'\"]{6,}['\"]
 secret[_-]?key[[:space:]]*[:=][[:space:]]*['\"][^'\"]{8,}['\"]
 api[_-]?key[[:space:]]*[:=][[:space:]]*['\"][^'\"]{8,}['\"]
 private[_-]?key[[:space:]]*[:=][[:space:]]*['\"][^'\"]{8,}['\"]
@@ -161,8 +160,7 @@ ghp_[0-9a-zA-Z]{36}
 gho_[0-9a-zA-Z]{36}
 xox[boap]-[0-9a-zA-Z-]{10,}
 hooks\.slack\.com/services/T[A-Z0-9]{9,}/B[A-Z0-9]{9,}/[a-zA-Z0-9]{24}
-eyJ[a-zA-Z0-9]{20,}\.eyJ[a-zA-Z0-9]{20,}\.[a-zA-Z0-9]{10,}
-"
+eyJ[a-zA-Z0-9]{20,}\.eyJ[a-zA-Z0-9]{20,}\.[a-zA-Z0-9]{10,}"
 
   found_secrets=""
   scan_blob=$(mktemp)
@@ -175,26 +173,18 @@ eyJ[a-zA-Z0-9]{20,}\.eyJ[a-zA-Z0-9]{20,}\.[a-zA-Z0-9]{10,}
     # Skip binary files
     if file -b "$scan_blob" | grep -q "binary\|image\|data"; then continue; fi
 
-    for pattern in $secret_patterns; do
-      [ -z "$pattern" ] && continue
-      # A line carrying "not-a-secret: <why>" (or the older
-      # "nosecret:" spelling, `make secret-scan` accepts both) is a
-      # reviewed false
-      # positive (e.g. code that RENDERS an env template, test
-      # fixtures). The annotation lives in the diff, so every
-      # exemption is visible to review, unlike --no-verify, which
-      # skips every check invisibly and is banned.
-      matches=$(grep -n -i -E "$pattern" "$scan_blob" 2>/dev/null | grep -v -E "not-a-secret:|nosecret:" || true)
-      if [ -n "$matches" ]; then
-        found_secrets="$found_secrets\n  $file:\n$matches"
-      fi
+    # Pass newline-separated patterns to grep intact, including spaces.
+    # Filter reviewed exemptions before dropping the matched values.
+    lines=$(grep -niE -e "$secret_patterns" -- "$scan_blob" 2>/dev/null |
+      awk -F: '/^[0-9]+:/ && !/not-a-secret:|nosecret:/ {print $1}')
+    for line in $lines; do
+      if [ -z "$found_secrets" ]; then fail "POTENTIAL SECRETS DETECTED!"; fi
+      found_secrets=yes
+      printf '  %s:%s\n' "$file" "$line"
     done
   done
 
   if [ -n "$found_secrets" ]; then
-    echo ""
-    fail "POTENTIAL SECRETS DETECTED!"
-    printf "$found_secrets\n"
     echo ""
     echo "  Real secret → move it to the environment / .env (gitignored)."
     echo "  False positive → annotate the flagged line with a comment:"

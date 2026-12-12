@@ -73,7 +73,7 @@ func (l *LogSender) Send(_ context.Context, email Email) error {
 	if len(email.CC) > 0 {
 		sb.WriteString(fmt.Sprintf("CC:      %s\n", scrubHeaderValue(strings.Join(email.CC, ", "))))
 	}
-	sb.WriteString(fmt.Sprintf("Subject: %s\n", scrubHeaderValue(email.Subject)))
+	sb.WriteString(fmt.Sprintf("Subject: %s\n", RedactBody(scrubHeaderValue(email.Subject))))
 
 	if email.TextBody != "" {
 		sb.WriteString("--- Text Body ---\n")

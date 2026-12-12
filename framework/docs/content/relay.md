@@ -42,7 +42,7 @@ Use `r.Base() + "/e"` to build client URLs instead of hardcoding `/__gofastr/t`.
 - **Fixed upstreams:** scheme/host/port come solely from `Route.Upstream` (`https://` required; RFC 1918, loopback except explicit dev/test, link-local/metadata, and `*.internal` rejected at construction). Path tails reject traversal (`..`, `%2e%2e`), `%2F`, backslashes, and control bytes with `400`.
 - **No credential leakage either way:** inbound `Cookie`, `Authorization`, `Proxy-Authorization`, `X-CSRF-Token`, `X-API-Key`, `X-Forwarded-*`, and `X-Gofastr-*` (including embed grants) are stripped, and `Referer` is truncated to origin only. Outbound `Set-Cookie`, `WWW-Authenticate`, `Access-Control-*`, `Refresh`, `Clear-Site-Data`, `Service-Worker-Allowed`, `NEL`/`Report-To`, `Alt-Svc`, `Strict-Transport-Security`, and cross-origin `Link` headers are stripped.
 - **Strict content-type allowlist:** allows scripts, CSS, images, fonts, JSON, and `text/plain` (SVG gets `Content-Security-Policy: sandbox`). `text/html` and other types return `502` unless explicitly opted in via `Route.ContentTypes` (which trusts that vendor on your origin — prefer iframes on the vendor's origin instead).
-- **No redirects, no 1xx hints, no WebSocket upgrades:** `3xx` with `Location` and `101` upgrades return `502`.
+- **No redirects, no 1xx hints, no WebSocket upgrades:** `3xx` with `Location` and `101` upgrades return `502`. Redirect warnings omit the destination URL.
 - **Bounded bodies & timeouts:** default 8 MiB request/response body cap (`MaxBodyBytes`), 30s request budget, `Cache-Control: no-store` unless `CacheOK: true`.
 
 ## Common mistakes
