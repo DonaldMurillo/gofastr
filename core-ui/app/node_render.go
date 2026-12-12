@@ -51,6 +51,9 @@ func routeAreaCtx(ctx context.Context, addr string) context.Context {
 // the screen renders directly into the single page buffer with zero copies.
 func (t *LayoutTree) PrimaryNode() render.Node {
 	if t.collect {
+		if t.outermost {
+			render.ReserveID(t.ctx, "main-content")
+		}
 		return render.HTML("")
 	}
 	return render.Func(func(w *render.Buf) {

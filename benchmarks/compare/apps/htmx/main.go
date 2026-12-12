@@ -193,9 +193,25 @@ func (s *htmxServer) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func parsePositiveIntID(raw string) (int, bool) {
+	if len(raw) == 0 || raw[0] < '1' || raw[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
 func (s *htmxServer) handleItem(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
+	id, ok := parsePositiveIntID(r.PathValue("id"))
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -229,8 +245,8 @@ func (s *htmxServer) handleSettingsPage(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *htmxServer) handleFavorite(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
+	id, ok := parsePositiveIntID(r.PathValue("id"))
+	if !ok {
 		http.Error(w, "invalid id", http.StatusBadRequest)
 		return
 	}

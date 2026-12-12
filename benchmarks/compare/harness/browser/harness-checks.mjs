@@ -100,3 +100,63 @@ export function hasNewVisibleToast(beforeVisibleTexts, afterVisibleTexts, needle
     countMatchingVisibleToasts(beforeVisibleTexts, needle)
   );
 }
+
+export function computePostFCPTBT(longTaskEntries, fcpMs) {
+  const fcp = Number.isFinite(fcpMs) && fcpMs > 0 ? fcpMs : 0;
+  let tbtMs = 0;
+  let longTasks = 0;
+  for (const entry of longTaskEntries || []) {
+    if (!entry) continue;
+    const start = Number(entry.startTime);
+    const dur = Number(entry.duration);
+    if (!Number.isFinite(start) || !Number.isFinite(dur) || dur <= 0) continue;
+    const end = start + dur;
+    if (end <= fcp) continue;
+    const clipped = end - Math.max(start, fcp);
+    if (clipped > 50) {
+      tbtMs += clipped - 50;
+      longTasks += 1;
+    }
+  }
+  return { tbt_ms: tbtMs, long_tasks: longTasks };
+}
+
+export function verifyCatalogPostArchiveState({
+  beforeIds,
+  afterIds,
+  archivedId,
+  filterValue,
+  activePageText,
+  wantQuery,
+  wantPage,
+}) {
+  const before = Array.isArray(beforeIds) ? beforeIds.map(String) : [];
+  const after = Array.isArray(afterIds) ? afterIds.map(String) : [];
+  const arch = String(archivedId || "");
+  if (before.length === 0 || !before.includes(arch)) {
+    return {
+      ok: false,
+      reason: `archived id ${JSON.stringify(arch)} not present in pre-archive rows ${JSON.stringify(before)}`,
+    };
+  }
+  if (normalizeText(filterValue) !== normalizeText(wantQuery)) {
+    return {
+      ok: false,
+      reason: `filter input=${JSON.stringify(filterValue)}, want ${JSON.stringify(wantQuery)}`,
+    };
+  }
+  if (normalizeText(activePageText) !== String(wantPage)) {
+    return {
+      ok: false,
+      reason: `active pagination=${JSON.stringify(activePageText)}, want ${JSON.stringify(String(wantPage))}`,
+    };
+  }
+  const expected = before.filter((id) => id !== arch);
+  if (after.length !== expected.length || expected.some((id, idx) => after[idx] !== id)) {
+    return {
+      ok: false,
+      reason: `post-archive row IDs=${JSON.stringify(after)}, want ${JSON.stringify(expected)}`,
+    };
+  }
+  return { ok: true, expectedIds: expected };
+}

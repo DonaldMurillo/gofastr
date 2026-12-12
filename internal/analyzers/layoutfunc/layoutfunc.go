@@ -44,9 +44,10 @@ func run(pass *analysis.Pass) (any, error) {
 		pass:       pass,
 		appPath:    mod + "/core-ui/app",
 		routePath:  mod + "/core-ui/route",
-		decls:      map[token.Pos]ast.Node{},
+		decls:      map[token.Pos][]ast.Node{},
 		areaBodies: map[ast.Node]bool{},
 		queryKeys:  map[types.Object]bool{},
+		walked:     map[ast.Node]bool{},
 	}
 	w.indexDeclarations()
 	w.collectAreaClosures()
@@ -59,9 +60,19 @@ type walker struct {
 	pass       *analysis.Pass
 	appPath    string
 	routePath  string
-	decls      map[token.Pos]ast.Node
+	decls      map[token.Pos][]ast.Node
 	areaBodies map[ast.Node]bool
 	queryKeys  map[types.Object]bool
+	walked     map[ast.Node]bool
+}
+
+func (w *walker) addDecl(pos token.Pos, n ast.Node) {
+	for _, existing := range w.decls[pos] {
+		if existing == n {
+			return
+		}
+	}
+	w.decls[pos] = append(w.decls[pos], n)
 }
 
 func (w *walker) indexDeclarations() {
@@ -71,7 +82,7 @@ func (w *walker) indexDeclarations() {
 		}
 		for _, d := range f.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok {
-				w.decls[fd.Name.Pos()] = fd
+				w.addDecl(fd.Name.Pos(), fd)
 			}
 		}
 		ast.Inspect(f, w.indexNodeDecl)
@@ -93,16 +104,16 @@ func (w *walker) indexValueSpec(vs *ast.ValueSpec) {
 		if i >= len(vs.Values) {
 			continue
 		}
-		switch rhs := ast.Unparen(vs.Values[i]).(type) {
-		case *ast.FuncLit:
-			w.decls[name.Pos()] = rhs
-		case *ast.Ident, *ast.SelectorExpr:
-			w.decls[name.Pos()] = rhs
+		if expr := indexableRHS(vs.Values[i]); expr != nil {
+			w.addDecl(name.Pos(), expr)
 		}
 	}
 }
 
 func (w *walker) indexAssignStmt(assign *ast.AssignStmt) {
+	if assign.Tok != token.DEFINE && assign.Tok != token.ASSIGN {
+		return
+	}
 	for i, rhs := range assign.Rhs {
 		if i >= len(assign.Lhs) {
 			break
@@ -111,24 +122,23 @@ func (w *walker) indexAssignStmt(assign *ast.AssignStmt) {
 		if !ok {
 			continue
 		}
-		expr := ast.Unparen(rhs)
-		if !isIndexableAssignRHS(assign.Tok, expr) {
+		expr := indexableRHS(rhs)
+		if expr == nil {
 			continue
 		}
-		if _, clash := w.decls[id.Pos()]; !clash {
-			w.decls[id.Pos()] = expr
+		if obj := w.pass.TypesInfo.ObjectOf(id); obj != nil {
+			w.addDecl(obj.Pos(), expr)
 		}
 	}
 }
 
-func isIndexableAssignRHS(tok token.Token, expr ast.Expr) bool {
+func indexableRHS(rhs ast.Expr) ast.Expr {
+	expr := ast.Unparen(rhs)
 	switch expr.(type) {
-	case *ast.FuncLit:
-		return true
-	case *ast.Ident, *ast.SelectorExpr:
-		return tok == token.DEFINE
+	case *ast.FuncLit, *ast.Ident, *ast.SelectorExpr:
+		return expr
 	}
-	return false
+	return nil
 }
 
 func (w *walker) collectAreaClosures() {
@@ -146,7 +156,7 @@ func (w *walker) recordAreaClosure(n ast.Node) bool {
 		return true
 	}
 	if fn, ok := w.appFn(call.Fun); ok && isRouteAreaMethodName(fn.Name()) {
-		if body := w.resolveFn(call.Args[len(call.Args)-1]); body != nil {
+		for _, body := range w.resolveFns(call.Args[len(call.Args)-1]) {
 			w.areaBodies[body] = true
 		}
 	}
@@ -162,21 +172,26 @@ func (w *walker) collectQueryResolvers() {
 		if pathflow.IsTestFile(w.pass, f) {
 			continue
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) != 1 {
-				return true
-			}
-			key, ok := w.keyMethod(call, "From")
-			if !ok {
-				return true
-			}
-			if body := w.resolveFn(call.Args[0]); body != nil && w.readsRequest(body) {
-				w.queryKeys[key] = true
-			}
-			return true
-		})
+		ast.Inspect(f, w.recordQueryResolver)
 	}
+}
+
+func (w *walker) recordQueryResolver(n ast.Node) bool {
+	call, ok := n.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return true
+	}
+	key, ok := w.keyMethod(call, "From")
+	if !ok {
+		return true
+	}
+	for _, body := range w.resolveFns(call.Args[0]) {
+		if w.readsRequest(body) {
+			w.queryKeys[key] = true
+			break
+		}
+	}
+	return true
 }
 
 func (w *walker) keyMethod(call *ast.CallExpr, name string) (types.Object, bool) {
@@ -248,14 +263,14 @@ func (w *walker) walkFileNode(n ast.Node) bool {
 
 func (w *walker) walkCallExpr(n *ast.CallExpr) {
 	if fn, ok := w.appFn(n.Fun); ok && isLayoutConstructorName(fn.Name()) && len(n.Args) >= 3 {
-		w.walkBuild(w.resolveFn(n.Args[2]))
+		w.walkBuilds(w.resolveFns(n.Args[2]))
 		return
 	}
 	if !w.isLayoutFuncConversion(n) {
 		return
 	}
 	for _, a := range n.Args {
-		w.walkBuild(w.resolveFn(a))
+		w.walkBuilds(w.resolveFns(a))
 	}
 }
 
@@ -270,7 +285,7 @@ func (w *walker) walkGenDecl(n *ast.GenDecl) {
 			continue
 		}
 		for _, v := range vs.Values {
-			w.walkBuild(w.resolveFn(v))
+			w.walkBuilds(w.resolveFns(v))
 		}
 	}
 }
@@ -281,98 +296,124 @@ func (w *walker) walkAssignStmt(n *ast.AssignStmt) {
 			break
 		}
 		if w.isLayoutFuncType(w.typeOf(n.Lhs[i])) {
-			w.walkBuild(w.resolveFn(rhs))
+			w.walkBuilds(w.resolveFns(rhs))
 		}
 	}
 }
 
-func (w *walker) resolveFn(expr ast.Expr) ast.Node {
-	return w.resolveFnVisited(expr, nil)
+func (w *walker) walkBuilds(roots []ast.Node) {
+	for _, root := range roots {
+		w.walkBuild(root)
+	}
 }
 
-func (w *walker) resolveFnVisited(expr ast.Expr, seen map[token.Pos]bool) ast.Node {
+func (w *walker) resolveFns(expr ast.Expr) []ast.Node {
+	return w.resolveFnsVisited(expr, nil)
+}
+
+func (w *walker) resolveFnsVisited(expr ast.Expr, seen map[token.Pos]bool) []ast.Node {
 	switch e := ast.Unparen(expr).(type) {
 	case *ast.FuncLit:
-		return e
+		return []ast.Node{e}
 	case *ast.Ident:
-		obj := w.pass.TypesInfo.Uses[e]
+		obj := w.pass.TypesInfo.ObjectOf(e)
 		if obj == nil {
 			return nil
 		}
-		return w.declBody(obj, seen)
+		return w.declBodies(obj, seen)
 	case *ast.SelectorExpr:
 		obj := w.pass.TypesInfo.Uses[e.Sel]
 		if obj == nil {
 			return nil
 		}
-		return w.declBody(obj, seen)
+		return w.declBodies(obj, seen)
 	}
 	return nil
 }
 
-func (w *walker) declBody(obj types.Object, seen map[token.Pos]bool) ast.Node {
+func (w *walker) declBodies(obj types.Object, seen map[token.Pos]bool) []ast.Node {
 	pos := obj.Pos()
 	if seen[pos] {
 		return nil
 	}
-	decl, ok := w.decls[pos]
-	if !ok {
+	entries := w.decls[pos]
+	if len(entries) == 0 {
 		return nil
 	}
+	if seen == nil {
+		seen = map[token.Pos]bool{}
+	}
+	seen[pos] = true
+	var out []ast.Node
+	for _, decl := range entries {
+		out = w.appendDeclBody(out, decl, seen)
+	}
+	return out
+}
+
+func (w *walker) appendDeclBody(out []ast.Node, decl ast.Node, seen map[token.Pos]bool) []ast.Node {
 	switch d := decl.(type) {
 	case *ast.FuncDecl:
-		if d.Body == nil {
-			return nil
+		if d.Body != nil {
+			return append(out, d)
 		}
-		return d
 	case *ast.FuncLit:
-		return d
+		return append(out, d)
 	case ast.Expr:
-		if seen == nil {
-			seen = map[token.Pos]bool{}
-		}
-		seen[pos] = true
-		return w.resolveFnVisited(d, seen)
+		return append(out, w.resolveFnsVisited(d, seen)...)
 	}
-	return nil
+	return out
 }
 
 func (w *walker) walkBuild(root ast.Node) {
-	if root == nil {
+	if root == nil || w.walked[root] {
 		return
 	}
-	ast.Inspect(root, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncLit:
-			return !w.areaBodies[n]
-		case *ast.CallExpr:
-			if fn, ok := w.appFn(n.Fun); ok {
-				switch fn.Name() {
-				case "MatchFromContext", "RequestFromContext", "QueryFromContext":
-					w.pass.Reportf(n.Pos(), "%s", finding)
-				case "Get":
-					if key, ok := w.keyMethod(n, "Get"); ok && w.queryKeys[key] {
-						w.pass.Reportf(n.Pos(), "%s", queryFinding)
-					}
-				}
-				return true
+	w.walked[root] = true
+	ast.Inspect(root, w.inspectBuildNode)
+}
+
+func (w *walker) inspectBuildNode(n ast.Node) bool {
+	switch n := n.(type) {
+	case *ast.FuncLit:
+		return !w.areaBodies[n]
+	case *ast.CallExpr:
+		w.checkBuildCall(n)
+	case *ast.SelectorExpr:
+		w.checkBuildSelector(n)
+	}
+	return true
+}
+
+func (w *walker) checkBuildCall(n *ast.CallExpr) {
+	if fn, ok := w.appFn(n.Fun); ok {
+		switch fn.Name() {
+		case "MatchFromContext", "RequestFromContext", "QueryFromContext":
+			w.pass.Reportf(n.Pos(), "%s", finding)
+		case "Get":
+			if key, ok := w.keyMethod(n, "Get"); ok && w.queryKeys[key] {
+				w.pass.Reportf(n.Pos(), "%s", queryFinding)
 			}
-			if fn, ok := w.routeFn(n.Fun); ok && fn.Name() == "From" {
-				w.pass.Reportf(n.Pos(), "%s", finding)
-			}
-			return true
-		case *ast.SelectorExpr:
-			if n.Sel.Name == "Param" || n.Sel.Name == "Path" {
-				if named, ok := w.typeOf(n.X).(*types.Named); ok && named.Obj() != nil {
-					if p := named.Obj().Pkg(); p != nil && p.Path() == w.appPath && named.Obj().Name() == "Match" {
-						w.pass.Reportf(n.Pos(), "%s", finding)
-					}
-				}
-			}
-			return true
 		}
-		return true
-	})
+		return
+	}
+	if fn, ok := w.routeFn(n.Fun); ok && fn.Name() == "From" {
+		w.pass.Reportf(n.Pos(), "%s", finding)
+	}
+}
+
+func (w *walker) checkBuildSelector(n *ast.SelectorExpr) {
+	if n.Sel.Name != "Param" && n.Sel.Name != "Path" {
+		return
+	}
+	named, ok := w.typeOf(n.X).(*types.Named)
+	if !ok || named.Obj() == nil {
+		return
+	}
+	p := named.Obj().Pkg()
+	if p != nil && p.Path() == w.appPath && named.Obj().Name() == "Match" {
+		w.pass.Reportf(n.Pos(), "%s", finding)
+	}
 }
 
 func (w *walker) appFn(expr ast.Expr) (*types.Func, bool) {

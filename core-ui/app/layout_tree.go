@@ -276,6 +276,9 @@ func (t *LayoutTree) VTRegion() html.Attrs {
 // key>"), the runtime's swap target.
 func (t *LayoutTree) Primary() render.HTML {
 	if t.collect {
+		if t.outermost {
+			render.ReserveID(t.ctx, "main-content")
+		}
 		return ""
 	}
 	slotAttrs := html.Attrs{}
@@ -543,6 +546,8 @@ func (l *Layout) collectTreeLayer(ctx context.Context, chain []LayoutLayer, i in
 		fills:      fills,
 		guards:     guards,
 		collect:    true,
+		outermost:  i == 0,
 	}
-	_ = containedBuild(ctx, l.build, t)
+	chrome := containedBuild(ctx, l.build, t)
+	recordRetainedHTML(ctx, chrome)
 }

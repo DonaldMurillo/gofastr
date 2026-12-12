@@ -21,6 +21,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const author = typeof obj.author_name === "string" ? obj.author_name.trim() : "";
   const body = typeof obj.body === "string" ? obj.body.trim() : "";
   if (!author || !body) return new NextResponse("author_name and body required", { status: 400 });
-  const cid = addComment(numId, author, body);
+  let cid: number | null;
+  try {
+    cid = addComment(numId, author, body);
+  } catch (err) {
+    console.error("add comment failed:", err);
+    return new NextResponse("write failed", { status: 500 });
+  }
+  if (cid === null) return new NextResponse("article not found", { status: 404 });
   return NextResponse.json({ id: cid, article_id: numId, author_name: author }, { status: 201 });
 }

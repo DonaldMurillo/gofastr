@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -103,10 +104,26 @@ func listenAddr() string {
 	return port
 }
 
+func parsePositiveIntID(raw string) (int, bool) {
+	if len(raw) == 0 || raw[0] < '1' || raw[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
 func handleAddComment(store *ArticleDB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.Atoi(router.Param(r, "id"))
-		if err != nil {
+		id, ok := parsePositiveIntID(router.Param(r, "id"))
+		if !ok {
 			http.Error(w, "invalid id", http.StatusBadRequest)
 			return
 		}
@@ -125,7 +142,12 @@ func handleAddComment(store *ArticleDB) http.Handler {
 			return
 		}
 		cid, err := store.AddComment(r.Context(), id, author, body)
+		if errors.Is(err, ErrArticleNotFound) {
+			http.Error(w, "article not found", http.StatusNotFound)
+			return
+		}
 		if err != nil {
+			log.Printf("add comment for article %d failed: %v", id, err)
 			http.Error(w, "write failed", http.StatusInternalServerError)
 			return
 		}
@@ -336,7 +358,15 @@ func (s *articleDetailScreen) SetParams(map[string]string) {}
 
 func (s *articleDetailScreen) RenderNode(ctx context.Context) render.Node {
 	m, _ := uiapp.MatchFromContext(ctx)
-	id, _ := strconv.Atoi(m.Param("id"))
+	id, valid := parsePositiveIntID(m.Param("id"))
+	if !valid {
+		uiapp.SetStatus(ctx, http.StatusNotFound)
+		return ui.EmptyState(ui.EmptyStateConfig{
+			Title:       "Article not found",
+			Description: "No field note matched that ID.",
+			Action:      ui.LinkButton(ui.LinkButtonConfig{Label: "All Articles", Href: "/articles"}),
+		})
+	}
 	ar, comments, ok, err := s.store.GetArticle(ctx, id)
 	if err != nil {
 		log.Printf("get article %d failed: %v", id, err)

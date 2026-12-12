@@ -6,6 +6,8 @@ import {
   matchesCurrentBreadcrumb,
   collectVisibleToastTexts,
   hasNewVisibleToast,
+  computePostFCPTBT,
+  verifyCatalogPostArchiveState,
 } from "./harness-checks.mjs";
 import * as bareNextValidation from "../../apps/nextjs/src/lib/validation.ts";
 import * as fullNextValidation from "../../full-ui/apps/nextjs/src/lib/validation.ts";
@@ -203,5 +205,141 @@ test("production JS/TS validation modules enforce linear Unicode trim, strict ID
     assert.equal(mod.firstQueryParam(["alpha", "beta"]), "alpha", `${label}: repeated param picks first`);
     assert.equal(mod.firstQueryParam([]), "", `${label}: empty array param`);
     assert.equal(mod.firstQueryParam(undefined), "", `${label}: missing param`);
+  }
+});
+
+test("parseSettingsRequest rejects File uploads, malformed forms, and unsupported media types", async () => {
+  const settingsModules = [
+    ["apps/nextjs", bareNextValidation, ["workspace_name", "region", "alerts_email"]],
+    ["full-ui/apps/nextjs", fullNextValidation, ["workspace_name", "region", "alerts_email", "api_key", "maintenance_date"]],
+    ["full-ui/apps/astro", fullAstroValidation, ["workspace_name", "region", "alerts_email", "api_key", "maintenance_date"]],
+  ];
+  for (const [label, mod, fields] of settingsModules) {
+    // Uploaded File as workspace_name must be rejected with 400 (never stored as "[object File]")
+    const fd = new FormData();
+    fd.set("workspace_name", new File(["hello"], "name.txt", { type: "text/plain" }));
+    const fileRes = await mod.parseSettingsRequest(new Request("http://127.0.0.1/api/settings", { method: "POST", body: fd }), fields);
+    assert.equal(fileRes.ok, false, `${label}: File upload must fail`);
+    assert.equal(fileRes.status, 400, `${label}: File upload status`);
+
+    // Unsupported media type text/plain -> 415
+    const plainRes = await mod.parseSettingsRequest(
+      new Request("http://127.0.0.1/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: "workspace_name=Test",
+      }),
+      fields
+    );
+    assert.equal(plainRes.ok, false, `${label}: text/plain must fail`);
+    assert.equal(plainRes.status, 415, `${label}: text/plain status`);
+
+    // Malformed multipart without boundary -> 400 (never throws TypeError)
+    const badMultipartRes = await mod.parseSettingsRequest(
+      new Request("http://127.0.0.1/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "multipart/form-data" },
+        body: "not-multipart",
+      }),
+      fields
+    );
+    assert.equal(badMultipartRes.ok, false, `${label}: malformed multipart must fail`);
+    assert.equal(badMultipartRes.status, 400, `${label}: malformed multipart status`);
+
+    // Mixed-case Application/JSON -> accepted
+    const mixedCaseJson = await mod.parseSettingsRequest(
+      new Request("http://127.0.0.1/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "Application/JSON; charset=utf-8" },
+        body: JSON.stringify({ workspace_name: "PulseBench" }),
+      }),
+      fields
+    );
+    assert.equal(mixedCaseJson.ok, true, `${label}: mixed-case JSON accepted`);
+    assert.equal(mixedCaseJson.values.workspace_name, "PulseBench", `${label}: JSON field value`);
+  }
+});
+
+test("computePostFCPTBT excludes pre-FCP long tasks and clips straddling tasks", () => {
+  // 150ms task ending at 170ms before FCP at 200ms contributes 0ms to TBT
+  assert.deepEqual(
+    computePostFCPTBT([{ startTime: 20, duration: 150 }], 200),
+    { tbt_ms: 0, long_tasks: 0 }
+  );
+  // 150ms task starting after FCP contributes 100ms
+  assert.deepEqual(
+    computePostFCPTBT([{ startTime: 250, duration: 150 }], 200),
+    { tbt_ms: 100, long_tasks: 1 }
+  );
+  // Task straddling FCP (150ms..280ms -> 80ms post-FCP) contributes 30ms
+  assert.deepEqual(
+    computePostFCPTBT([{ startTime: 150, duration: 130 }], 200),
+    { tbt_ms: 30, long_tasks: 1 }
+  );
+});
+
+test("verifyCatalogPostArchiveState rejects unfiltered table HTML and verifies exact surviving IDs", () => {
+  const page2Alpha = Array.from({ length: 20 }, (_, i) => String(101 + i * 5));
+  const expectedRemaining = page2Alpha.slice(1); // 106..196 by 5
+  const unfilteredPage1 = Array.from({ length: 20 }, (_, i) => String(i + 1));
+
+  // Unfiltered table HTML while URL still says q=alpha&page=2 must fail
+  assert.equal(
+    verifyCatalogPostArchiveState({
+      beforeIds: page2Alpha,
+      afterIds: unfilteredPage1,
+      archivedId: "101",
+      filterValue: "alpha",
+      activePageText: "2",
+      wantQuery: "alpha",
+      wantPage: 2,
+    }).ok,
+    false
+  );
+
+  // Wrong active page must fail
+  assert.equal(
+    verifyCatalogPostArchiveState({
+      beforeIds: page2Alpha,
+      afterIds: expectedRemaining,
+      archivedId: "101",
+      filterValue: "alpha",
+      activePageText: "1",
+      wantQuery: "alpha",
+      wantPage: 2,
+    }).ok,
+    false
+  );
+
+  // Exact remaining rows + preserved filter + page 2 passes
+  assert.equal(
+    verifyCatalogPostArchiveState({
+      beforeIds: page2Alpha,
+      afterIds: expectedRemaining,
+      archivedId: "101",
+      filterValue: "alpha",
+      activePageText: "2",
+      wantQuery: "alpha",
+      wantPage: 2,
+    }).ok,
+    true
+  );
+});
+
+test("db-ssr JS addComment returns null for nonexistent article without inserting comments", async () => {
+  process.env.DB_PATH = ":memory:";
+  const nextDb = await import("../../db-ssr/apps/nextjs/lib/db.mjs");
+  const astroDb = await import("../../db-ssr/apps/astro/src/lib/db.mjs");
+  for (const [label, dbMod] of [
+    ["db-ssr/nextjs", nextDb],
+    ["db-ssr/astro", astroDb],
+  ]) {
+    assert.equal(dbMod.addComment(501, "Ada", "Missing article"), null, `${label}: missing article returns null`);
+    const existing = dbMod.getArticle(42);
+    assert.ok(existing, `${label}: seeded article 42 exists`);
+    const beforeCount = existing.comments.length;
+    const cid = dbMod.addComment(42, "Ada", "Valid comment");
+    assert.ok(typeof cid === "number" && cid > 1500, `${label}: valid comment returns new id`);
+    assert.equal(dbMod.getArticle(42).comments.length, beforeCount + 1, `${label}: comment persisted for article 42`);
   }
 });

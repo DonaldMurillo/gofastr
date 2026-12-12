@@ -42,3 +42,19 @@ func TestHandleSettingsUnicodeTrimAndLengthParity(t *testing.T) {
 		t.Errorf("stored settings = %+v, want WorkspaceName=ééé AlertsEmail=ops@example.com", got)
 	}
 }
+
+func TestHandleArchiveRejectsNonCanonicalIDs(t *testing.T) {
+	srv := &htmxServer{store: NewStore()}
+	for _, bad := range []string{"01", "+1", "0", "-1", "42abc"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/items/"+bad+"/archive", nil)
+		req.SetPathValue("id", bad)
+		rec := httptest.NewRecorder()
+		srv.handleArchive(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("archive %q status = %d, want 400", bad, rec.Code)
+		}
+	}
+	if _, ok := srv.store.Get(1); !ok {
+		t.Fatalf("item 1 was unexpectedly archived by noncanonical ID")
+	}
+}

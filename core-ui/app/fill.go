@@ -387,10 +387,26 @@ func idNamespace(addr string) string {
 	return addr
 }
 
+type retainedHTMLKey struct{}
+
+func recordRetainedHTML(ctx context.Context, h render.HTML) {
+	if h == "" {
+		return
+	}
+	if list, ok := ctx.Value(retainedHTMLKey{}).(*[]render.HTML); ok && list != nil {
+		*list = append(*list, h)
+	}
+}
+
 func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, error)) (RenderResult, error) {
 	ids := render.NewRegionBatch(ctx, 1)
-	res, err := fn(ids.Context(0))
+	var retained []render.HTML
+	rctx := context.WithValue(ids.Context(0), retainedHTMLKey{}, &retained)
+	res, err := fn(rctx)
 	ids.ReserveRendered(0, res.HTML)
+	for _, h := range retained {
+		ids.ReserveRendered(0, h)
+	}
 	for _, f := range res.Fills {
 		ids.ReserveRendered(0, f.HTML)
 	}

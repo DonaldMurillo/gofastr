@@ -61,4 +61,3 @@
 | Stack | Req/s | p50 | p95 | p99 | Avg wire | CPU ms / 1k req | Alloc/req | Mallocs/req | ΔGC | Peak RSS | Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | **gofastr** | 10153.3 | 0.61 ms | 4.17 ms | 32.22 ms | 34 B | 98.2 ms | 12.1 KiB | 147 | 170 | 60.95 MiB | 0 |
-

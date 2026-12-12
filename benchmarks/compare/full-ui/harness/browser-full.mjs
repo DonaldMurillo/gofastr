@@ -7,6 +7,8 @@ import {
   matchesCurrentBreadcrumb,
   collectVisibleToastTexts,
   hasNewVisibleToast,
+  computePostFCPTBT,
+  verifyCatalogPostArchiveState,
 } from "../../harness/browser/harness-checks.mjs";
 
 // Reuse playwright-core installed in benchmarks/compare/harness/browser/node_modules
@@ -107,17 +109,16 @@ async function runSingleIteration(browser, base, profile) {
     permissions: ["clipboard-read", "clipboard-write"],
   });
 
-  // Track Long Tasks / TBT cleanly from navigation start
+  // Record Long Task timings so TBT can be bounded strictly to the post-FCP window
   await context.addInitScript(() => {
-    window.__pulseTBT = 0;
-    window.__pulseLongTasks = 0;
+    window.__pulseLongTaskEntries = [];
     try {
       const obs = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
-          if (entry.duration > 50) {
-            window.__pulseTBT += entry.duration - 50;
-            window.__pulseLongTasks += 1;
-          }
+          window.__pulseLongTaskEntries.push({
+            startTime: entry.startTime,
+            duration: entry.duration,
+          });
         }
       });
       obs.observe({ type: "longtask", buffered: true });
@@ -319,7 +320,7 @@ async function runSingleIteration(browser, base, profile) {
   const firstLoadWallMs = performance.now() - t0;
   const firstPerf = await getPerfMetrics(cdp);
 
-  const navPerf = await page.evaluate(() => {
+  const rawNavPerf = await page.evaluate(() => {
     const nav = performance.getEntriesByType("navigation")[0];
     const paints = performance.getEntriesByType("paint");
     const fcp = paints.find((p) => p.name === "first-contentful-paint");
@@ -336,11 +337,20 @@ async function runSingleIteration(browser, base, profile) {
       dom_content_loaded_ms: nav ? nav.domContentLoadedEventEnd : 0,
       load_ms: nav ? nav.loadEventEnd : 0,
       fcp_ms: fcp ? fcp.startTime : 0,
-      tbt_ms: window.__pulseTBT || 0,
-      long_tasks: window.__pulseLongTasks || 0,
+      long_task_entries: Array.isArray(window.__pulseLongTaskEntries) ? window.__pulseLongTaskEntries : [],
       css_rules: cssRules,
     };
   });
+  const postFcpTbt = computePostFCPTBT(rawNavPerf.long_task_entries, rawNavPerf.fcp_ms);
+  const navPerf = {
+    ttfb_ms: rawNavPerf.ttfb_ms,
+    dom_content_loaded_ms: rawNavPerf.dom_content_loaded_ms,
+    load_ms: rawNavPerf.load_ms,
+    fcp_ms: rawNavPerf.fcp_ms,
+    tbt_ms: postFcpTbt.tbt_ms,
+    long_tasks: postFcpTbt.long_tasks,
+    css_rules: rawNavPerf.css_rules,
+  };
 
   // CSS rule coverage on /
   const { ruleUsage } = await cdp.send("CSS.stopRuleUsageTracking");
@@ -533,7 +543,15 @@ async function runSingleIteration(browser, base, profile) {
   const beforePressed = await firstFav.getAttribute("aria-pressed");
   const wantPressed = beforePressed === "true" ? "false" : "true";
   const tFav = performance.now();
+  const favRespPromise = page.waitForResponse(
+    (resp) => matchesEndpoint(resp.url(), resp.request().method(), base, `/api/items/${favId}/favorite`, "POST"),
+    { timeout: 10000 }
+  );
   await firstFav.click();
+  const favResp = await favRespPromise;
+  if (favResp.status() < 200 || favResp.status() >= 300) {
+    throw new Error(`favorite POST for item ${favId} returned HTTP ${favResp.status()}, want 2xx`);
+  }
   await waitUntil(async () => {
     const cur = await page.locator(`[data-bench-fav="${favId}"]`).first().getAttribute("aria-pressed", { timeout: 500 }).catch(() => null);
     return cur === wantPressed;
@@ -543,6 +561,21 @@ async function runSingleIteration(browser, base, profile) {
 
   // --- Step 6: Destructive Confirm Dialog (Escape cancel + focus restore, then Confirm + Toast) ---
   const confirmNet = startStepNet();
+  const preArchiveUrl = new URL(page.url());
+  if (
+    preArchiveUrl.pathname !== "/catalog" ||
+    preArchiveUrl.searchParams.get("q") !== "alpha" ||
+    preArchiveUrl.searchParams.get("page") !== "2"
+  ) {
+    throw new Error(
+      `unexpected pre-archive URL ${preArchiveUrl.pathname}${preArchiveUrl.search}, want /catalog with q=alpha&page=2`
+    );
+  }
+  const beforeArchiveIds = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("[data-bench-item-link]")).map(
+      (el) => el.getAttribute("data-bench-item-link") || ""
+    )
+  );
   const archBtn = page.locator("[data-bench-archive]").first();
   const archId = await archBtn.getAttribute("data-bench-archive");
   const tConfirm = performance.now();
@@ -561,7 +594,6 @@ async function runSingleIteration(browser, base, profile) {
 
   // Open again and confirm
   await markShell();
-  const beforeArchiveUrl = new URL(page.url());
   await archBtn.click();
   await waitUntil(async () => (await page.locator(dialogSelector).first().isVisible().catch(() => false)));
   const acceptSelector = 'dialog[open] [data-cui-confirm-part="accept-danger"], [data-bench-confirm-accept]';
@@ -580,13 +612,37 @@ async function runSingleIteration(browser, base, profile) {
   await settle();
   const afterArchiveUrl = new URL(page.url());
   if (
-    afterArchiveUrl.pathname !== beforeArchiveUrl.pathname ||
-    afterArchiveUrl.searchParams.get("q") !== beforeArchiveUrl.searchParams.get("q") ||
-    afterArchiveUrl.searchParams.get("page") !== beforeArchiveUrl.searchParams.get("page")
+    afterArchiveUrl.pathname !== "/catalog" ||
+    afterArchiveUrl.searchParams.get("q") !== "alpha" ||
+    afterArchiveUrl.searchParams.get("page") !== "2"
   ) {
     throw new Error(
-      `archive did not preserve catalog query/page: before=${beforeArchiveUrl.pathname}${beforeArchiveUrl.search} after=${afterArchiveUrl.pathname}${afterArchiveUrl.search}`
+      `archive did not preserve catalog query/page: before=${preArchiveUrl.pathname}${preArchiveUrl.search} after=${afterArchiveUrl.pathname}${afterArchiveUrl.search}`
     );
+  }
+  const postArchiveState = await page.evaluate(() => {
+    const input = document.querySelector('[data-bench-filter-form] input[name="q"]');
+    const activePage = document.querySelector('[data-bench-pagination] [aria-current="page"]');
+    const ids = Array.from(document.querySelectorAll("[data-bench-item-link]")).map(
+      (el) => el.getAttribute("data-bench-item-link") || ""
+    );
+    return {
+      filterValue: input ? input.value : "",
+      activePageText: activePage ? activePage.textContent || "" : "",
+      afterIds: ids,
+    };
+  });
+  const catalogVerify = verifyCatalogPostArchiveState({
+    beforeIds: beforeArchiveIds,
+    afterIds: postArchiveState.afterIds,
+    archivedId: archId,
+    filterValue: postArchiveState.filterValue,
+    activePageText: postArchiveState.activePageText,
+    wantQuery: "alpha",
+    wantPage: 2,
+  });
+  if (!catalogVerify.ok) {
+    throw new Error(`post-archive catalog state mismatch: ${catalogVerify.reason}`);
   }
   const archiveCheck = await checkShellAndCrumbs("Catalog");
   if (!archiveCheck.shell_preserved) {

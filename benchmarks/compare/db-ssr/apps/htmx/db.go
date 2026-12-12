@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -350,9 +351,18 @@ func (a *ArticleDB) GetArticle(ctx context.Context, id int) (Article, []Comment,
 	return ar, comments, true, rows.Err()
 }
 
+var ErrArticleNotFound = errors.New("article not found")
+
 func (a *ArticleDB) AddComment(ctx context.Context, articleID int, authorName, body string) (int64, error) {
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()
+	var exists int
+	if err := a.db.QueryRowContext(ctx, `SELECT 1 FROM articles WHERE id = ?`, articleID).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrArticleNotFound
+		}
+		return 0, err
+	}
 	res, err := a.db.ExecContext(ctx, `INSERT INTO comments(article_id, author_name, body, created_at) VALUES (?, ?, ?, '2026-12-11')`, articleID, authorName, body)
 	if err != nil {
 		return 0, err

@@ -95,10 +95,26 @@ func listenAddr() string {
 	return port
 }
 
+func parsePositiveIntID(raw string) (int, bool) {
+	if len(raw) == 0 || raw[0] < '1' || raw[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
 func handleFavorite(store *Store) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.Atoi(router.Param(r, "id"))
-		if err != nil {
+		id, ok := parsePositiveIntID(router.Param(r, "id"))
+		if !ok {
 			http.Error(w, "invalid id", http.StatusBadRequest)
 			return
 		}
@@ -212,7 +228,7 @@ func renderBreadcrumbs(ctx context.Context, store *Store, m uiapp.Match) render.
 	case strings.HasPrefix(path, "/items/"):
 		crumbs = append(crumbs, ui.Crumb{Text: "Catalog", Href: "/catalog"})
 		label := "Item"
-		if id, err := strconv.Atoi(m.Param("id")); err == nil {
+		if id, ok := parsePositiveIntID(m.Param("id")); ok {
 			if it, ok := store.Get(id); ok {
 				label = it.Name
 			}
@@ -420,8 +436,14 @@ func (s *itemDetailScreen) Render() render.HTML {
 
 func (s *itemDetailScreen) RenderCtx(ctx context.Context) render.HTML {
 	m, _ := uiapp.MatchFromContext(ctx)
-	id, _ := strconv.Atoi(m.Param("id"))
-	it, ok := s.store.Get(id)
+	id, valid := parsePositiveIntID(m.Param("id"))
+	var (
+		it ServiceItem
+		ok bool
+	)
+	if valid {
+		it, ok = s.store.Get(id)
+	}
 	if !ok {
 		uiapp.SetStatus(ctx, http.StatusNotFound)
 		return ui.EmptyState(ui.EmptyStateConfig{
