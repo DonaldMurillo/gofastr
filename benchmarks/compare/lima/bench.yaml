@@ -8,6 +8,7 @@
 #   limactl start --name=pulsebench benchmarks/compare/lima/bench.yaml
 #   ./benchmarks/compare/run.sh --runtime lima
 
+# macOS Apple Virtualization.framework backend (on Linux, use --runtime docker or vmType: "qemu").
 vmType: "vz"
 rosetta:
   enabled: false

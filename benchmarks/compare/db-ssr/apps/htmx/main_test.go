@@ -4,15 +4,28 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestClosedDBReturns500(t *testing.T) {
+func TestClosedDBReturns500WithoutLeakingDiagnostics(t *testing.T) {
 	store, err := OpenArticleDB(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("OpenArticleDB: %v", err)
 	}
 	h := newMux(store, true)
+
+	// Verify /articles?page=999 clamps the displayed page number to totalPages.
+	reqClamp := httptest.NewRequest(http.MethodGet, "/articles?page=999", nil)
+	recClamp := httptest.NewRecorder()
+	h.ServeHTTP(recClamp, reqClamp)
+	if recClamp.Code != http.StatusOK {
+		t.Fatalf("GET /articles?page=999 status = %d, want 200", recClamp.Code)
+	}
+	if strings.Contains(recClamp.Body.String(), "Page 999") {
+		t.Errorf("GET /articles?page=999 displayed unclamped page 999 in response")
+	}
+
 	if err := store.db.Close(); err != nil {
 		t.Fatalf("close db: %v", err)
 	}
@@ -32,6 +45,10 @@ func TestClosedDBReturns500(t *testing.T) {
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusInternalServerError {
 				t.Errorf("%s %s status = %d, want 500", tc.method, tc.path, rec.Code)
+			}
+			body := strings.ToLower(rec.Body.String())
+			if strings.Contains(body, "database is closed") || strings.Contains(body, "sql:") {
+				t.Errorf("%s %s leaked raw SQLite error in body: %s", tc.method, tc.path, rec.Body.String())
 			}
 		})
 	}

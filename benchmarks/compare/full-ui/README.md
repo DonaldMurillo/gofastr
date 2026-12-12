@@ -13,13 +13,13 @@ While the parent [`benchmarks/compare/`](../README.md) suite measures a minimal 
 
 Every stack must pass the same automated Chromium assertions (not just return HTTP 200):
 
-1. **Theme Toggle:** Light ↔ Dark toggle on `/` with zero network requests and no FOUC on reload.
-2. **Command Palette (`Ctrl+K` / trigger):** Opens modal dialog, filters live (`"Gamma"`), closes on `Escape`.
-3. **Client-side Navigation (`/` → `/catalog` → `/items/{id}` → `/settings`):** Preserves the `<header>` DOM node (`header === prevHeader`) and updates breadcrumbs per route.
+1. **Theme Toggle:** Light → Dark toggle on `/` with zero network requests.
+2. **Command Palette (header trigger):** Opens modal dialog, filters visible options live (`"Gamma"`), closes on `Escape`.
+3. **Client-side Navigation (`/` → `/catalog` → `/items/{id}` → `/settings`):** Preserves the `<header>` DOM node (`header === prevHeader`) and updates the `[aria-current="page"]` breadcrumb to the exact current route/item.
 4. **Filter + Paginate + Favorite Toggle:** Query filtering (`q=alpha`), pagination (`page=2`), and per-row favorite server mutation (`aria-pressed` flip).
-5. **Accessible Modal Confirm Dialog + Toast:** Clicking `Archive` opens a focus-trapped modal dialog; pressing `Escape` closes it **and restores focus to the trigger**; confirming mutates `/api/items/{id}/archive` and displays a Toast notification.
-6. **Chart + WAI-ARIA Keyboard Tabs + Disclosure + Copy Button:** `/items/{id}` renders a 12-point 24h latency SVG chart, switches tabs on keyboard **`ArrowRight`** (`0` network requests), expands the disclosure (`0` requests), and copies the slug with `"Copied"` feedback (`0` requests).
-7. **Complex Validated Form:** `/settings` toggles password visibility (`password` ↔ `text`, `0` requests), rejects empty `workspace_name` with HTTP `400` **and moves focus to the invalid input**, and saves valid input with a Toast notification.
+5. **Confirm Dialog + Toast:** Clicking `Archive` opens a modal dialog; pressing `Escape` closes it **and restores focus to the trigger**; confirming sends `POST /api/items/{id}/archive` (`2xx`) and displays a newly visible Toast notification.
+6. **Chart + WAI-ARIA Keyboard Tabs + Disclosure + Copy Button:** `/items/{id}` renders an SVG chart inside `[data-bench-chart]`, switches tabs on keyboard **`ArrowRight`**, expands the disclosure, and copies the exact `#service-slug` value to the clipboard — all with `0` network requests.
+7. **Validated Form:** `/settings` toggles password visibility (`password` → `text`, `0` requests), rejects empty `workspace_name` with HTTP `400` **and moves focus to the invalid input**, and saves valid input (`2xx` POST) with confirmation status and a newly visible Toast notification.
 
 ## Both UI-Side and Server-Side Metrics
 
@@ -29,7 +29,7 @@ Every stack must pass the same automated Chromium assertions (not just return HT
 ## Running
 
 ```bash
-# macOS / Linux with 1 vCPU / 1 GiB Lima VM
+# macOS with 1 vCPU / 1 GiB Lima VM (bench.yaml uses macOS vmType: "vz")
 ./benchmarks/compare/full-ui/run.sh --runtime lima
 
 # macOS / Linux with 1 vCPU / 1 GiB Docker containers

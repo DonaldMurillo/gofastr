@@ -49,7 +49,7 @@ invariants:
     enforced_by:
       - test: core/middleware.TestCompressKeepsFirstStatus
   - id: precompressed-blocks-stitch-into-one-member
-    rule: WritePrecompressedDeflate splices pre-deflated raw blocks into the active gzip stream with updated CRC32 and ISIZE as one RFC 1952 gzip member, and WriteString writes without copying strings to byte slices.
+    rule: WritePrecompressedDeflate splices pre-deflated raw blocks into the active gzip stream with updated CRC32 and ISIZE as one RFC 1952 gzip member, and WriteString streams string writes through bounded pooled chunks without whole-string byte-slice copies.
     enforced_by:
       - test: core/middleware.TestCompressWritePrecompressedDeflateSingleMember
       - test: core/middleware.TestCompressWriteString
