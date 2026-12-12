@@ -207,8 +207,8 @@
 
   const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapAtSlot = (slot, html) => {
-    if (shellEl(slot)) NS.invalidate('*');
     slot.innerHTML = NS._html?.(html) ?? html;
+    if (shellEl(slot)) NS.invalidate('*');
     mergeSeedFromDOM(slot);
     NS.scanAndLoadCSS?.(slot);
     _focusSwapTarget(slot);

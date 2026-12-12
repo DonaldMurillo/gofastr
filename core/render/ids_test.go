@@ -549,6 +549,40 @@ func TestResolvePendingTokenTerminatesOnSelfAndCyclicRefs(t *testing.T) {
 	}
 }
 
+func TestRegionBatchRebindPreservesValuesCancelAndNamespaces(t *testing.T) {
+	type ctxKey struct{}
+	page := WithIDScope(context.Background())
+	b := NewRegionBatch(page, 2)
+
+	cancelCtx, cancel := context.WithCancel(b.Context(1))
+	defer cancel()
+	valCtx := context.WithValue(cancelCtx, ctxKey{}, "keep-me")
+	nsCtx := WithIDNamespaceKind(valCtx, 'k', "g:/docs/:sub~nav")
+
+	rebound := b.Rebind(0, nsCtx)
+	if rebound.Value(ctxKey{}) != "keep-me" {
+		t.Fatalf("Rebind dropped context value: %v", rebound.Value(ctxKey{}))
+	}
+	idFromRebound := UniqueID(rebound, "x")
+	b.Reset(1)
+	idFromRegion1 := UniqueID(WithIDNamespaceKind(b.Context(1), 'k', "g:/docs/:sub~nav"), "x")
+
+	cancel()
+	if rebound.Err() != context.Canceled {
+		t.Errorf("Rebind dropped cancellation: err=%v", rebound.Err())
+	}
+
+	s0, s1 := b.Settle(0), b.Settle(1)
+	got0 := string(s1(s0(HTML(idFromRebound))))
+	got1 := string(s1(s0(HTML(idFromRegion1))))
+	if got0 != "_k-g_3a_2fdocs_2f_3asub_7enav--x" {
+		t.Errorf("rebound ID = %q, want _k-g_3a_2fdocs_2f_3asub_7enav--x", got0)
+	}
+	if got1 != "_k-g_3a_2fdocs_2f_3asub_7enav--x-2" {
+		t.Errorf("subsequent region 1 ID = %q, want _k-g_3a_2fdocs_2f_3asub_7enav--x-2", got1)
+	}
+}
+
 func writtenIDsReference(s string) []string {
 	var out []string
 	z := html.NewTokenizer(strings.NewReader(s))

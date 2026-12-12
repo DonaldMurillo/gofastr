@@ -1023,9 +1023,36 @@ var retainedUserSlice = store.New("retained").String("user", "")
 
 func TestPartialNavigationRound13RetainedIDEdgeCases(t *testing.T) {
 	t.Run("route-area-change", testPartialNavRouteAreaChangeEscalates)
+	t.Run("route-area-store-path", testPartialNavRouteAreaStorePathEscalates)
 	t.Run("resolver-retry", testPartialNavResolverRetryPreservesID)
 	t.Run("seeded-signal-baseline", testPartialNavSeededSignalNoFalseEscalation)
 	t.Run("mixed-case-id", testPartialNavMixedCaseIDEscalates)
+}
+
+func testPartialNavRouteAreaStorePathEscalates(t *testing.T) {
+	ra := NewApp("AreaStorePathApp")
+	ra.SetDefaultLayout(NewLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{Name: "bar"}},
+	}, func(ctx context.Context, l *LayoutTree) render.HTML {
+		area := l.RouteArea("bar", func(ctx context.Context, _ Match) render.HTML {
+			if store.Route.Path.Value(ctx) == "/a" {
+				return ""
+			}
+			return render.Raw(`<nav id="` + render.UniqueID(ctx, "nav") + `">bar</nav>`)
+		})
+		return area + render.Raw(`<header id="`+render.UniqueID(ctx, "nav")+`">hdr</header>`) + l.Primary()
+	}))
+	ra.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	ra.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	ctx := store.WithValues(render.WithIDScope(context.Background()))
+	part, err := ra.RenderPartialFromResult(ctx, "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial store.RoutePath /b <- /a: %v", err)
+	}
+	if part.SwapLayer != "" || len(part.Fills) != 0 {
+		t.Errorf("RouteArea branching on store.RoutePath must force shell swap, got SwapLayer=%q fills=%d", part.SwapLayer, len(part.Fills))
+	}
 }
 
 func testPartialNavRouteAreaChangeEscalates(t *testing.T) {
@@ -1054,10 +1081,13 @@ func testPartialNavRouteAreaChangeEscalates(t *testing.T) {
 }
 
 func testPartialNavResolverRetryPreservesID(t *testing.T) {
+	type reqMarkerKey struct{}
 	var resCalls int
+	var sawMarker string
 	areaIDKey := NewKey[string]("area-id")
 	areaIDRes := areaIDKey.From(func(ctx context.Context) (string, error) {
 		resCalls++
+		sawMarker, _ = ctx.Value(reqMarkerKey{}).(string)
 		return render.UniqueID(ctx, "x"), nil
 	})
 	rb := NewApp("ResolverRetryApp")
@@ -1070,7 +1100,8 @@ func testPartialNavResolverRetryPreservesID(t *testing.T) {
 		return render.Group(
 			render.El("aside", map[string]string{"id": render.UniqueID(ctx, "shared")}, render.TextNode("sub")),
 			l.RouteAreaNode("nav", func(ctx context.Context, _ Match) render.Node {
-				id, err := areaIDKey.Get(ctx)
+				cctx := context.WithValue(ctx, reqMarkerKey{}, "from-area")
+				id, err := areaIDKey.Get(cctx)
 				if err != nil {
 					t.Errorf("areaIDKey.Get: %v", err)
 				}
@@ -1085,6 +1116,12 @@ func testPartialNavResolverRetryPreservesID(t *testing.T) {
 	rg.Screen(NewScreen("b", testExplicitIDNodeScreen{id: "_k-g_3a_2fdocs_2f_3asub--shared"}), nil)
 	rb.Router.ScreenGroup(rg)
 
+	fullRes, err := rb.RenderPageResult(render.WithIDScope(context.Background()), "/docs/b")
+	if err != nil {
+		t.Fatalf("full /docs/b: %v", err)
+	}
+	resCalls = 0
+	sawMarker = ""
 	partRes, err := rb.RenderPartialFromResult(render.WithIDScope(context.Background()), "/docs/b", "/docs/a")
 	if err != nil {
 		t.Fatalf("partial resolver retry /docs/b <- /docs/a: %v", err)
@@ -1092,11 +1129,15 @@ func testPartialNavResolverRetryPreservesID(t *testing.T) {
 	if partRes.SwapLayer != "l:site" {
 		t.Fatalf("SwapLayer = %q, want l:site", partRes.SwapLayer)
 	}
-	if resCalls != 1 {
-		t.Errorf("resolver ran %d times, want 1", resCalls)
+	if resCalls != 1 || sawMarker != "from-area" {
+		t.Errorf("resolver calls=%d marker=%q, want 1 and from-area", resCalls, sawMarker)
 	}
-	if strings.Contains(string(partRes.HTML), "gofastr-idref-") || !strings.Contains(string(partRes.HTML), `<nav id="x">nav</nav>`) {
-		t.Errorf("resolver-produced ID leaked or missing in retried HTML: %s", partRes.HTML)
+	wantNav := `<nav id="_r-g_3a_2fdocs_2f_3asub_7enav--x">nav</nav>`
+	if !strings.Contains(string(fullRes.HTML), wantNav) {
+		t.Fatalf("full SSR missing expected namespaced resolver nav: %s", fullRes.HTML)
+	}
+	if strings.Contains(string(partRes.HTML), "gofastr-idref-") || !strings.Contains(string(partRes.HTML), wantNav) {
+		t.Errorf("resolver-produced ID diverged from full SSR or leaked in retried HTML: %s", partRes.HTML)
 	}
 }
 

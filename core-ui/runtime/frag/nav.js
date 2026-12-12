@@ -511,8 +511,8 @@
 
   const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapAtSlot = (slot, html) => {
-    if (shellEl(slot)) window.__gofastr.invalidate('*');
     slot.innerHTML = _html(html);
+    if (shellEl(slot)) window.__gofastr.invalidate('*');
     mergeSeedFromDOM(slot);
     window.__gofastr.scanAndLoadCSS(slot);
     // Move focus onto the fresh content so keyboard users are not

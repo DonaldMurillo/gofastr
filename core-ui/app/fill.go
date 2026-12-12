@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -455,8 +456,15 @@ type derivedIDPattern struct {
 	suffix  string
 }
 
-func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill, fromMatch Match) int {
-	baseline := baselineRetainedChrome(retained, fromMatch)
+type partialOrigin struct {
+	path   string
+	screen *Screen
+	params map[string]string
+	query  string
+}
+
+func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill, origin partialOrigin) int {
+	baseline := baselineRetainedChrome(retained, origin)
 	incomingIDs := collectSettledIDs(preview, incomingHTML, incomingFills)
 	conflict := -1
 	for i, rl := range retained {
@@ -473,15 +481,31 @@ func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML)
 	return conflict
 }
 
-func baselineRetainedChrome(retained []retainedLayer, fromMatch Match) [][]derivedIDPattern {
-	baseCtx := store.SnapshotValues(retained[0].ctx)
+func baselineOriginContext(src context.Context, origin partialOrigin) context.Context {
+	baseCtx := store.SnapshotValues(src)
 	baseCtx = render.WithIDScope(baseCtx)
-	baseCtx = WithMatch(baseCtx, fromMatch)
+	baseCtx = WithMatch(baseCtx, newMatch(origin.screen.Path, origin.path, origin.params))
+	q, _ := url.ParseQuery(origin.query)
+	if r := RequestFromContext(baseCtx); r != nil {
+		rc := r.Clone(baseCtx)
+		if rc.URL != nil {
+			rc.URL.Path = origin.path
+			rc.URL.RawQuery = origin.query
+		}
+		baseCtx = context.WithValue(baseCtx, requestContextKey{}, rc)
+	}
+	seedRouteValues(baseCtx, origin.path, origin.screen.Path, origin.screen.Title, origin.params, q)
+	return baseCtx
+}
+
+func baselineRetainedChrome(retained []retainedLayer, origin partialOrigin) [][]derivedIDPattern {
+	baseCtx := baselineOriginContext(retained[0].ctx, origin)
 	ids := render.NewRegionBatch(baseCtx, 1)
 	rctx := ids.Context(0)
 	render.ReserveID(rctx, "cui-route-announce")
 	raw := make([]render.HTML, len(retained))
 	for i, rl := range retained {
+		fills := &fillSet{}
 		t := &LayoutTree{
 			ctx:        rctx,
 			layer:      rl.layer,
@@ -489,13 +513,16 @@ func baselineRetainedChrome(retained []retainedLayer, fromMatch Match) [][]deriv
 			layoutName: rl.layout.Name,
 			layout:     rl.layout,
 			spec:       rl.layout.spec,
-			fills:      &fillSet{},
+			fills:      fills,
 			guards:     rl.guards,
 			collect:    true,
 			outermost:  rl.layer == 0,
 		}
 		raw[i] = containedBuild(rctx, rl.layout.build, t)
 		ids.ReserveRendered(0, raw[i])
+		for _, tf := range fills.entries {
+			ids.ReserveRendered(0, tf.html)
+		}
 	}
 	settle := ids.Settle(0)
 	out := make([][]derivedIDPattern, len(raw))

@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
 )
 
 // Slice is a typed handle to one declared shared value.
@@ -230,15 +231,20 @@ func SnapshotValues(ctx context.Context) context.Context {
 	}
 	src.mu.Lock()
 	cp := &values{
-		m:         maps.Clone(src.m),
+		m:         cloneSnapshotMap(src.m),
 		routeRead: src.routeRead,
 		routeArea: src.routeArea,
 	}
 	src.mu.Unlock()
-	if cp.m == nil {
-		cp.m = map[string]any{}
-	}
 	return context.WithValue(ctx, valuesKey{}, cp)
+}
+
+func cloneSnapshotMap(src map[string]any) map[string]any {
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		out[k] = deepcopy.Exported(v)
+	}
+	return out
 }
 
 func valuesFrom(ctx context.Context) *values {
