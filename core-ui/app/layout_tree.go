@@ -363,48 +363,14 @@ func (t *LayoutTree) Place(o *Outlet) render.HTML {
 // RouteArea renders a declared route area, addressed data-cui-area="<layer key>~<name>".
 func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
 	addr := t.key + "~" + name
-	var area render.HTML
-	if d, ok := t.guards[addr]; ok {
-		switch d.kind {
-		case DecisionBlock:
-			area = ""
-		case DecisionRenderAlt:
-			if d.factory != nil {
-				if html, err := component.SafeRenderCtx(t.ctx, d.factory()); err == nil {
-					area = html
-				}
-			}
-		default:
-			m, _ := MatchFromContext(t.ctx)
-			area = containedArea(t.ctx, fn, m)
-		}
-	} else {
-		m, _ := MatchFromContext(t.ctx)
-		area = containedArea(t.ctx, fn, m)
-	}
+	area := t.resolveRouteAreaBody(addr, fn)
 	if t.fills != nil {
 		t.fills.set(addr, treeFill{layer: t.layer, html: area})
 	}
 	if t.collect {
 		return ""
 	}
-	attrs := html.Attrs{"data-cui-area": addr}
-	var ld *Loading
-	inline := false
-	contents := false
-	if t.spec != nil {
-		for _, a := range t.spec.Areas {
-			if a.Name != name {
-				continue
-			}
-			for k, v := range t.vtCellAttrs(a.Transition, a.Name) {
-				attrs[k] = v
-			}
-			ld, inline = a.Loading, a.Inline
-			contents = a.Contents
-			break
-		}
-	}
+	attrs, ld, inline, contents := t.routeAreaShellConfig(name, addr)
 	cell := html.Div(html.DivConfig{ExtraAttrs: attrs}, area)
 	if inline {
 		cell = html.Span(html.TextConfig{ExtraAttrs: attrs}, area)
@@ -413,6 +379,22 @@ func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match
 		cell = layoutAreaStyle.WrapHTML(cell)
 	}
 	return render.Join(cell, loadingTemplate(t.ctx, addr, ld))
+}
+
+func (t *LayoutTree) resolveRouteAreaBody(addr string, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
+	if d, ok := t.guards[addr]; ok {
+		switch d.kind {
+		case DecisionBlock:
+			return ""
+		case DecisionRenderAlt:
+			if d.factory != nil {
+				return containedGuardAltHTML(t.ctx, d.factory)
+			}
+			return ""
+		}
+	}
+	m, _ := MatchFromContext(t.ctx)
+	return containedArea(t.ctx, fn, m)
 }
 
 var layoutAreaStyle = registry.RegisterStyle("cui-layout-area", func(_ style.Theme) string {
@@ -427,6 +409,34 @@ func containedArea(ctx context.Context, fn func(ctx context.Context, m Match) re
 		}
 	}()
 	return fn(ctx, m)
+}
+
+func containedGuardAltHTML(ctx context.Context, factory func() component.Component) (out render.HTML) {
+	defer func() {
+		if r := recover(); r != nil {
+			renderdiag.Report(ctx, "layout area alt", factory, r)
+			out = ""
+		}
+	}()
+	comp := factory()
+	if html, err := component.SafeRenderCtx(ctx, comp); err == nil {
+		return html
+	}
+	return ""
+}
+
+func containedGuardAltTo(ctx context.Context, factory func() component.Component, w *render.Buf) {
+	mark := w.Len()
+	defer func() {
+		if r := recover(); r != nil {
+			w.Truncate(mark)
+			renderdiag.Report(ctx, "layout area alt", factory, r)
+		}
+	}()
+	comp := factory()
+	if err := component.SafeRenderTo(ctx, comp, w); err != nil {
+		w.Truncate(mark)
+	}
 }
 
 func containedBuild(ctx context.Context, build LayoutFunc, t *LayoutTree) (out render.HTML) {

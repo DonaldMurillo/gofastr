@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -308,11 +309,17 @@ func (s *htmxServer) handleArchive(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"id": it.ID, "archived": true})
 }
 
+func trimSettingsField(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\uFEFF'
+	})
+}
+
 func (s *htmxServer) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
-	name := strings.TrimSpace(r.FormValue("workspace_name"))
+	name := trimSettingsField(r.FormValue("workspace_name"))
 	region := r.FormValue("region")
-	email := strings.TrimSpace(r.FormValue("alerts_email"))
+	email := trimSettingsField(r.FormValue("alerts_email"))
 	apiKey := r.FormValue("api_key")
 	maint := r.FormValue("maintenance_date")
 

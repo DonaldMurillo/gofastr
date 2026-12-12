@@ -1106,7 +1106,6 @@
 16 core-ui/app/layout_chain.go (*Router).layoutChainFor
 23 core-ui/app/layout_chain.go renderLayoutChainFrom
 21 core-ui/app/layout_chain.go resolveChainKeys
-24 core-ui/app/layout_tree.go (*LayoutTree).RouteArea
 53 core-ui/app/layout_tree.go NewLayout
 16 core-ui/app/layout_tree_test.go TestFillErrorContainedToOutlet
 45 core-ui/app/llmmd.go AppLLMMDCtx
@@ -3042,7 +3041,6 @@
 28 internal/analyzers/laxenvelope/laxenvelope.go nestedType
 21 internal/analyzers/laxenvelope/laxenvelope.go rawFieldCredit
 93 internal/analyzers/laxenvelope/laxenvelope.go run
-48 internal/analyzers/layoutfunc/layoutfunc.go (*walker).indexDeclarations
 35 internal/analyzers/layoutfunc/layoutfunc.go (*walker).walkBuild
 32 internal/analyzers/listheader/listheader.go boundLocal
 30 internal/analyzers/listheader/listheader.go computeSplitters

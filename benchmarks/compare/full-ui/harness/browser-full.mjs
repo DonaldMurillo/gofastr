@@ -150,6 +150,7 @@ async function runSingleIteration(browser, base, profile) {
   const reqMeta = new Map();
   const reqStep = new Map();
   const inFlight = new Set();
+  let lastActivityAt = Date.now();
   let stepNet = makeStepNet();
   function makeStepNet() {
     return { requests: 0, failed_requests: 0, transfer_bytes: 0, html_bytes: 0, css_bytes: 0, js_bytes: 0, other_bytes: 0 };
@@ -163,6 +164,7 @@ async function runSingleIteration(browser, base, profile) {
     const url = evt.request?.url || "";
     if (url.includes("/__bench/") || url.includes("/api/bench/") || url.includes("/__gofastr/sse")) return;
     if (evt.type === "EventSource" || evt.type === "WebSocket") return;
+    lastActivityAt = Date.now();
     inFlight.add(evt.requestId);
     if (!reqStep.has(evt.requestId)) {
       stepNet.requests += 1;
@@ -172,6 +174,9 @@ async function runSingleIteration(browser, base, profile) {
 
   cdp.on("Network.responseReceived", (evt) => {
     if (evt.response.url.includes("/__bench/") || evt.response.url.includes("/api/bench/")) return;
+    if (reqStep.has(evt.requestId)) {
+      lastActivityAt = Date.now();
+    }
     reqMeta.set(evt.requestId, {
       url: evt.response.url,
       mime: evt.response.mimeType,
@@ -180,11 +185,14 @@ async function runSingleIteration(browser, base, profile) {
   });
 
   cdp.on("Network.loadingFinished", (evt) => {
-    inFlight.delete(evt.requestId);
+    const hadInFlight = inFlight.delete(evt.requestId);
     const targetNet = reqStep.get(evt.requestId);
     const meta = reqMeta.get(evt.requestId);
     reqStep.delete(evt.requestId);
     reqMeta.delete(evt.requestId);
+    if (hadInFlight || targetNet) {
+      lastActivityAt = Date.now();
+    }
     if (!targetNet || !meta) return;
     const bytes = Math.max(0, evt.encodedDataLength || 0);
     targetNet.transfer_bytes += bytes;
@@ -193,10 +201,13 @@ async function runSingleIteration(browser, base, profile) {
   });
 
   cdp.on("Network.loadingFailed", (evt) => {
-    inFlight.delete(evt.requestId);
+    const hadInFlight = inFlight.delete(evt.requestId);
     const targetNet = reqStep.get(evt.requestId);
     reqStep.delete(evt.requestId);
     reqMeta.delete(evt.requestId);
+    if (hadInFlight || targetNet) {
+      lastActivityAt = Date.now();
+    }
     if (targetNet) {
       targetNet.failed_requests += 1;
     }
@@ -206,19 +217,18 @@ async function runSingleIteration(browser, base, profile) {
     const maxMs = profile === "mobile4g" ? 8000 : 3000;
     const quietMs = 120;
     const deadline = Date.now() + maxMs;
-    let quietSince = inFlight.size === 0 ? Date.now() : 0;
     while (Date.now() < deadline) {
-      if (inFlight.size === 0) {
-        if (!quietSince) quietSince = Date.now();
-        if (Date.now() - quietSince >= quietMs) return;
-      } else {
-        quietSince = 0;
+      if (inFlight.size === 0 && Date.now() - lastActivityAt >= quietMs) {
+        return;
       }
       await page.waitForTimeout(25);
     }
-    if (inFlight.size > 0) {
-      throw new Error(`network did not settle within ${maxMs}ms (${inFlight.size} request(s) still in flight on ${page.url()})`);
+    if (inFlight.size === 0 && Date.now() - lastActivityAt >= quietMs) {
+      return;
     }
+    throw new Error(
+      `network did not stay quiet for ${quietMs}ms within ${maxMs}ms (inFlight=${inFlight.size}, quiet=${Date.now() - lastActivityAt}ms on ${page.url()})`
+    );
   }
 
   async function waitUntil(fn, timeoutMs = 15000) {
@@ -237,14 +247,18 @@ async function runSingleIteration(browser, base, profile) {
   }
 
   async function checkShellAndCrumbs(expectedCrumb) {
-    return page.evaluate((want) => {
+    const wants = Array.isArray(expectedCrumb) ? expectedCrumb.filter(Boolean) : [expectedCrumb].filter(Boolean);
+    return page.evaluate((targets) => {
       const header = document.querySelector("[data-bench-header]");
-      const crumbs = document.querySelector("[data-bench-crumbs]")?.textContent || "";
+      const crumbsEl = document.querySelector("[data-bench-crumbs]");
+      const currentEl = crumbsEl ? crumbsEl.querySelector('[aria-current="page"]') : null;
+      const text = ((currentEl ? currentEl.textContent : crumbsEl?.textContent) || "").trim();
       return {
         shell_preserved: Boolean(header && window.__benchHeaderRef && header === window.__benchHeaderRef),
-        crumbs_updated: crumbs.includes(want),
+        crumbs_updated: targets.some((w) => text.includes(w)),
+        crumbs_text: text,
       };
-    }, expectedCrumb);
+    }, wants);
   }
 
   // --- Step 1: First load (/) ---
@@ -433,6 +447,9 @@ async function runSingleIteration(browser, base, profile) {
   if (!navCatalogCheck.shell_preserved) {
     throw new Error("navigation to /catalog did not preserve <header> shell");
   }
+  if (!navCatalogCheck.crumbs_updated) {
+    throw new Error(`navigation to /catalog did not update breadcrumbs to Catalog (got ${JSON.stringify(navCatalogCheck.crumbs_text)})`);
+  }
 
   // --- Step 4: Filter & Paginate on /catalog ---
   await markShell();
@@ -457,6 +474,9 @@ async function runSingleIteration(browser, base, profile) {
   const filterCheck = await checkShellAndCrumbs("Catalog");
   if (!filterCheck.shell_preserved) {
     throw new Error("catalog filter/pagination did not preserve <header> shell");
+  }
+  if (!filterCheck.crumbs_updated) {
+    throw new Error(`catalog filter/pagination lost Catalog breadcrumb (got ${JSON.stringify(filterCheck.crumbs_text)})`);
   }
 
   // --- Step 5: Interactive favorite toggle ---
@@ -509,15 +529,24 @@ async function runSingleIteration(browser, base, profile) {
 
   // --- Step 7: Navigate /catalog -> /items/{id} + Chart + Keyboard Tabs + Disclosure + Copy ---
   await markShell();
+  const firstItemLink = page.locator("[data-bench-item-link]").first();
+  const expectedItemName = ((await firstItemLink.textContent()) || "").trim();
+  const expectedItemHref = (await firstItemLink.getAttribute("href")) || "";
+  const expectedItemId = expectedItemHref.split("/").filter(Boolean).pop() || "";
   const navItemNet = startStepNet();
   const tNavItem = performance.now();
-  await page.locator("[data-bench-item-link]").first().click();
+  await firstItemLink.click();
   await page.waitForSelector("[data-bench-tabs]");
   await settle();
   const navItemMs = performance.now() - tNavItem;
-  const navItemCheck = await checkShellAndCrumbs("Catalog");
+  const navItemCheck = await checkShellAndCrumbs([expectedItemName, expectedItemId ? `Item #${expectedItemId}` : ""]);
   if (!navItemCheck.shell_preserved) {
     throw new Error("navigation to /items/{id} did not preserve <header> shell");
+  }
+  if (!navItemCheck.crumbs_updated) {
+    throw new Error(
+      `navigation to /items/${expectedItemId} did not update breadcrumbs to item ${JSON.stringify(expectedItemName)} (got ${JSON.stringify(navItemCheck.crumbs_text)})`
+    );
   }
   const hasChartSVG = (await page.locator("[data-bench-chart] svg").count()) > 0;
   if (!hasChartSVG) {
@@ -568,6 +597,9 @@ async function runSingleIteration(browser, base, profile) {
     throw new Error(`copy button clipboard=${JSON.stringify(copiedText)}, want exact #service-slug ${JSON.stringify(expectedSlug)}`);
   }
   await settle();
+  if (clientNet.requests !== 0) {
+    throw new Error(`client-only controls (tabs/disclosure/copy) triggered ${clientNet.requests} network requests, want 0`);
+  }
   const clientMs = performance.now() - tClient;
 
   // --- Step 8: Navigate -> /settings + Password toggle + Focus-on-Invalid + Valid Save + Toast ---
@@ -581,6 +613,9 @@ async function runSingleIteration(browser, base, profile) {
   const navSettingsCheck = await checkShellAndCrumbs("Settings");
   if (!navSettingsCheck.shell_preserved) {
     throw new Error("navigation to /settings did not preserve <header> shell");
+  }
+  if (!navSettingsCheck.crumbs_updated) {
+    throw new Error(`navigation to /settings did not update breadcrumbs to Settings (got ${JSON.stringify(navSettingsCheck.crumbs_text)})`);
   }
 
   // Password show/hide toggle (0 network requests)
@@ -631,6 +666,13 @@ async function runSingleIteration(browser, base, profile) {
     if ((await loc.count()) === 0) return false;
     const t = (await loc.first().textContent()) || "";
     return t.includes("PulseBench Verified");
+  });
+  await waitUntil(async () => {
+    const toastTxt = await page.evaluate(() => {
+      const nodes = document.querySelectorAll('[data-bench-toast], [data-sonner-toast], [data-hui-toast-item], #cui-toast-fallback');
+      return Array.from(nodes).map((n) => n.textContent || "").join(" ");
+    });
+    return toastTxt.toLowerCase().includes("settings saved");
   });
   await settle();
   const validMs = performance.now() - tValid;

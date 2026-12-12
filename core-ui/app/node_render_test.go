@@ -431,6 +431,37 @@ func TestNodeLayoutGuardedAreaAltAndLoadingNamespacesMatchPartial(t *testing.T) 
 	if !strings.Contains(string(partB.HTML), `<div id="shared">B</div>`) {
 		t.Errorf("partial /b screen should keep id=\"shared\", got: %s", partB.HTML)
 	}
+	const wantAreaLoading = `<div id="_q-l_3ashell_7ecrumbs--shared">LOAD</div>`
+	const wantPrimaryLoading = `<div id="_q-l_3ashell--shared">LOAD</div>`
+	if !strings.Contains(string(fullB.HTML), wantAreaLoading) {
+		t.Errorf("full /b missing isolated area loading ID %s: %s", wantAreaLoading, fullB.HTML)
+	}
+	if !strings.Contains(string(fullB.HTML), wantPrimaryLoading) {
+		t.Errorf("full /b missing isolated primary loading ID %s: %s", wantPrimaryLoading, fullB.HTML)
+	}
+
+	// Buffered NewLayout must emit the exact same _q- loading template IDs.
+	b := NewApp("NodeApp")
+	b.SetDefaultLayout(NewLayout("shell", LayoutSpec{
+		Primary: PrimaryConfig{Loading: &Loading{Show: loadingComp}},
+		Areas: []AreaSpec{{
+			Name:    "crumbs",
+			Loading: &Loading{Show: loadingComp},
+		}},
+	}, func(_ context.Context, l *LayoutTree) render.HTML {
+		return render.Join(
+			l.RouteArea("crumbs", func(_ context.Context, _ Match) render.HTML { return render.Text("normal") }),
+			l.Primary(),
+		)
+	}))
+	b.RegisterScreen(NewScreen("/b", testSharedIDNodeScreen{label: "B"}), nil)
+	bufB, err := b.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("buffered NewLayout RenderPageResult(/b): %v", err)
+	}
+	if !strings.Contains(string(bufB.HTML), wantAreaLoading) || !strings.Contains(string(bufB.HTML), wantPrimaryLoading) {
+		t.Errorf("buffered NewLayout missing matching _q- loading IDs: %s", bufB.HTML)
+	}
 }
 
 func TestNodeLayoutScreenGroupPreservesWrapper(t *testing.T) {
@@ -467,4 +498,126 @@ func TestNodeLayoutScreenGroupPreservesWrapper(t *testing.T) {
 	if got != string(want.HTML) {
 		t.Errorf("ScreenGroup NewNodeLayout mismatch vs NewLayout:\ngot:  %s\nwant: %s", got, want.HTML)
 	}
+}
+
+func TestNodeLayoutDirectRenderToCollectsRouteAreas(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{Name: "crumbs"}},
+	}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.Func(func(w *render.Buf) {
+			l.PrimaryNode().RenderTo(w)
+			l.RouteAreaNode("crumbs", func(_ context.Context, m Match) render.Node {
+				return render.TextNode("trail:" + m.Path())
+			}).RenderTo(w)
+		})
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("RenderPageResult(/a): %v", err)
+	}
+	if !strings.Contains(string(fullA.HTML), `trail:/a`) {
+		t.Errorf("full /a missing direct-streamed area: %s", fullA.HTML)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("RenderPartialFromResult(/b <- /a): %v", err)
+	}
+	found := false
+	for _, f := range partB.Fills {
+		if f.Addr == "l:shell~crumbs" && string(f.HTML) == "trail:/b" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("partial /b missing collected fill l:shell~crumbs=trail:/b, got fills: %+v", partB.Fills)
+	}
+}
+
+type testPanicErrorBoundaryAlt struct {
+	component.ContextOnly
+}
+
+func (testPanicErrorBoundaryAlt) RenderNode(context.Context) render.Node {
+	panic("alt-render-boom")
+}
+
+func (testPanicErrorBoundaryAlt) RenderError(error) render.HTML {
+	panic("alt-boundary-boom")
+}
+
+func TestNodeLayoutGuardedAreaAltFactoryAndBoundaryPanicsClearFill(t *testing.T) {
+	cases := []struct {
+		name    string
+		factory func() component.Component
+	}{
+		{"factory panics", func() component.Component { panic("alt-factory-secret") }},
+		{"error boundary panics", func() component.Component { return testPanicErrorBoundaryAlt{} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertGuardedAreaAltPanicClearsFill(t, tc.factory)
+		})
+	}
+}
+
+func assertGuardedAreaAltPanicClearsFill(t *testing.T, factory func() component.Component) {
+	t.Helper()
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{
+			Name: "crumbs",
+			Policy: PolicyFunc(func(ctx context.Context) Decision {
+				if m, ok := MatchFromContext(ctx); ok && m.Path() == "/b" {
+					return Decision{Kind: DecisionRenderAlt, AltFactory: factory}
+				}
+				return Decision{Kind: DecisionAllow}
+			}),
+		}},
+	}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			l.RouteAreaNode("crumbs", func(_ context.Context, m Match) render.Node {
+				return render.TextNode("allowed:" + m.Path())
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("full /b: %v", err)
+	}
+	for _, bad := range []string{"alt-factory-secret", "alt-render-boom", "alt-boundary-boom"} {
+		if strings.Contains(string(fullB.HTML), bad) {
+			t.Errorf("full /b leaked %q: %s", bad, fullB.HTML)
+		}
+	}
+	if !strings.Contains(string(fullB.HTML), `<div data-cui-area="l:shell~crumbs"></div>`) {
+		t.Errorf("full /b should render empty area div, got: %s", fullB.HTML)
+	}
+
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+	assertEmptyAreaFill(t, partB.Fills, "l:shell~crumbs")
+}
+
+func assertEmptyAreaFill(t *testing.T, fills []Fill, addr string) {
+	t.Helper()
+	for _, f := range fills {
+		if f.Addr != addr {
+			continue
+		}
+		if f.HTML != "" {
+			t.Errorf("partial fill %s HTML = %q, want empty to clear previous content", addr, f.HTML)
+		}
+		return
+	}
+	t.Errorf("partial omitted %s fill, leaving stale content visible: %+v", addr, fills)
 }

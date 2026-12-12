@@ -193,6 +193,30 @@ func handleAddComment(store *ArticleDB) http.HandlerFunc {
 	}
 }
 
+func newMux(store *ArticleDB, benchStats bool) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("GET /{$}", handleHome(store))
+	mux.HandleFunc("GET /articles", handleArticles(store))
+	mux.HandleFunc("GET /articles/{id}", handleArticleDetail(store))
+	mux.HandleFunc("POST /api/articles/{id}/comments", handleAddComment(store))
+	if benchStats {
+		mux.HandleFunc("GET /__bench/stats", handleBenchStats("htmx"))
+		mux.HandleFunc("POST /__bench/reset", func(w http.ResponseWriter, r *http.Request) {
+			if err := store.ResetComments(r.Context()); err != nil {
+				log.Printf("bench reset failed: %v", err)
+				http.Error(w, "reset failed", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
+	return mux
+}
+
 func main() {
 	dbPath := os.Getenv("DB_PATH")
 	if dbPath == "" {
@@ -203,22 +227,7 @@ func main() {
 		log.Fatalf("open sqlite db: %v", err)
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-	mux.HandleFunc("GET /{$}", handleHome(store))
-	mux.HandleFunc("GET /articles", handleArticles(store))
-	mux.HandleFunc("GET /articles/{id}", handleArticleDetail(store))
-	mux.HandleFunc("POST /api/articles/{id}/comments", handleAddComment(store))
-	if os.Getenv("BENCH_STATS") == "1" {
-		mux.HandleFunc("GET /__bench/stats", handleBenchStats("htmx"))
-		mux.HandleFunc("POST /__bench/reset", func(w http.ResponseWriter, r *http.Request) {
-			_ = store.ResetComments(r.Context())
-			w.WriteHeader(http.StatusNoContent)
-		})
-	}
+	mux := newMux(store, os.Getenv("BENCH_STATS") == "1")
 
 	port := os.Getenv("PORT")
 	if port == "" {

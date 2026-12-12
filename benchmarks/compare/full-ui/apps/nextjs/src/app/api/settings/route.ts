@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { updateSettings } from "@/lib/store";
 
+function trimSettingsField(s: string): string {
+  return s.replace(/^[\s\u0085\uFEFF]+|[\s\u0085\uFEFF]+$/g, "");
+}
+
 export async function POST(req: Request) {
   let name = "";
   let region = "us-east";
@@ -45,16 +49,16 @@ export async function POST(req: Request) {
         );
       }
     }
-    name = typeof body.workspace_name === "string" ? body.workspace_name.trim() : "";
+    name = typeof body.workspace_name === "string" ? trimSettingsField(body.workspace_name) : "";
     region = typeof body.region === "string" && body.region ? body.region : "us-east";
-    email = typeof body.alerts_email === "string" ? body.alerts_email.trim() : "";
+    email = typeof body.alerts_email === "string" ? trimSettingsField(body.alerts_email) : "";
     apiKey = typeof body.api_key === "string" ? body.api_key : "";
     maint = typeof body.maintenance_date === "string" ? body.maintenance_date : "";
   } else {
     const fd = await req.formData();
-    name = String(fd.get("workspace_name") || "").trim();
+    name = trimSettingsField(String(fd.get("workspace_name") || ""));
     region = String(fd.get("region") || "us-east");
-    email = String(fd.get("alerts_email") || "").trim();
+    email = trimSettingsField(String(fd.get("alerts_email") || ""));
     apiKey = String(fd.get("api_key") || "");
     maint = String(fd.get("maintenance_date") || "");
   }
