@@ -509,7 +509,9 @@
     try { el.focus({ preventScroll: true, focusVisible: _navRing }); } catch (_) { /* older Safari */ }
   };
 
+  const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapAtSlot = (slot, html) => {
+    if (shellEl(slot)) window.__gofastr.invalidate('*');
     slot.innerHTML = _html(html);
     mergeSeedFromDOM(slot);
     window.__gofastr.scanAndLoadCSS(slot);
@@ -525,12 +527,12 @@
   // chain for a plain page drops the old chrome instead of keeping it.
   // Delegated chrome handlers survive the swap; no hard reload (hard
   // rule 4).
-  const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapShell = (newRoot) => {
     const cur = shellEl() || mainEl();
     if (!cur || !newRoot) return null;
     const el = document.importNode(newRoot, true);
     cur.replaceWith(el);
+    window.__gofastr.invalidate('*');
     // Runtime-created body singletons live OUTSIDE the shell, so the
     // swap normally leaves them alone, but a layout that wrapped one
     // (or a future whole-body swap) must not silently drop them.
@@ -744,8 +746,9 @@
           if (slot) {
             _pendingNav.delete(path);
             await _swapCommit(myEpoch, prevPath, path, () => {
+              swapAtSlot(slot, pf.html);
               cacheScreen(path, pf.html, pf.title, pf.layer);
-              finishNav(path, prevPath, false, swapAtSlot(slot, pf.html), ps, true);
+              finishNav(path, prevPath, false, slot, ps, true);
             }, null, pf.html, pf.title);
             return;
           }

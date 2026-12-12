@@ -131,13 +131,27 @@ type resolverState struct {
 }
 
 type resolverStore struct {
-	mu    sync.Mutex
-	cells map[*resolverID]*resolverCell
-	order []*resolverID // first-read order, for deterministic error scans
+	mu     sync.Mutex
+	cells  map[*resolverID]*resolverCell
+	order  []*resolverID // first-read order, for deterministic error scans
+	runCtx context.Context
 
 	guards        regionGuards
 	guardRedirect Decision
 	guardsDone    bool
+}
+
+func (s *resolverStore) setRunCtx(ctx context.Context) {
+	s.mu.Lock()
+	s.runCtx = ctx
+	s.mu.Unlock()
+}
+
+func (s *resolverStore) getRunCtx() context.Context {
+	s.mu.Lock()
+	ctx := s.runCtx
+	s.mu.Unlock()
+	return ctx
 }
 
 func (s *resolverStore) cellFor(id *resolverID) *resolverCell {
@@ -199,6 +213,12 @@ func withResolvePhase(ctx context.Context, phase resolvePhase) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, resolverContextKey{}, &resolverState{screen: st.screen, store: st.store, phase: phase})
+}
+
+func setResolverRunCtx(ctx context.Context, runCtx context.Context) {
+	if st, ok := ctx.Value(resolverContextKey{}).(*resolverState); ok && st.store != nil {
+		st.store.setRunCtx(runCtx)
+	}
 }
 
 func runEagerResolvers(ctx context.Context, screen *Screen) {
@@ -318,7 +338,11 @@ func (k *Key[T]) Get(ctx context.Context) (T, error) {
 		return zero, fmt.Errorf("%w: %q", ErrNoResolver, k.id.name)
 	}
 	cell := st.store.cellFor(k.id)
-	val, err := cell.resolve(ctx, decl.fn, st.phase)
+	runCtx := ctx
+	if stable := st.store.getRunCtx(); stable != nil {
+		runCtx = withResolvePhase(stable, st.phase)
+	}
+	val, err := cell.resolve(runCtx, decl.fn, st.phase)
 	if err != nil {
 		return zero, &ResolverError{Name: k.id.name, Phase: cell.phase, Err: err}
 	}

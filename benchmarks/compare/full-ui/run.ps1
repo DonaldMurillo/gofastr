@@ -21,13 +21,13 @@ if (-not $OutDir) {
 } elseif (-not [System.IO.Path]::IsPathRooted($OutDir)) {
     $OutDir = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $OutDir))
 }
-if ((Test-Path $OutDir) -and -not $Force) {
-    $existing = @(Get-ChildItem -Force -Path $OutDir -ErrorAction SilentlyContinue)
+if ((Test-Path -LiteralPath $OutDir) -and -not $Force) {
+    $existing = @(Get-ChildItem -Force -LiteralPath $OutDir -ErrorAction Stop)
     if ($existing.Count -gt 0) {
         throw "Refusing to reuse non-empty output directory '$OutDir'. Pass a fresh -OutDir or -Force to overwrite."
     }
 }
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+[System.IO.Directory]::CreateDirectory($OutDir) | Out-Null
 
 function Write-Utf8NoBom([string]$Path, [string]$Text) {
     $utf8NoBom = New-Object System.Text.UTF8Encoding $false

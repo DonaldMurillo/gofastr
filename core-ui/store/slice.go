@@ -221,6 +221,26 @@ func WithValues(ctx context.Context) context.Context {
 	return context.WithValue(ctx, valuesKey{}, &values{m: map[string]any{}})
 }
 
+// SnapshotValues installs an isolated copy of ctx's request value bag so speculative renders can
+// read existing seeds without mutating the live request store.
+func SnapshotValues(ctx context.Context) context.Context {
+	src := valuesFrom(ctx)
+	if src == nil {
+		return WithValues(ctx)
+	}
+	src.mu.Lock()
+	cp := &values{
+		m:         maps.Clone(src.m),
+		routeRead: src.routeRead,
+		routeArea: src.routeArea,
+	}
+	src.mu.Unlock()
+	if cp.m == nil {
+		cp.m = map[string]any{}
+	}
+	return context.WithValue(ctx, valuesKey{}, cp)
+}
+
 func valuesFrom(ctx context.Context) *values {
 	if ctx == nil {
 		return nil

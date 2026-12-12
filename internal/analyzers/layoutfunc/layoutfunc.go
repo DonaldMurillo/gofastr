@@ -59,9 +59,10 @@ func run(pass *analysis.Pass) (any, error) {
 }
 
 type declEntry struct {
-	pos   token.Pos
-	node  ast.Node
-	block *ast.BlockStmt
+	pos     token.Pos // position where this definition takes effect
+	evalPos token.Pos // position where the RHS expression is evaluated
+	node    ast.Node
+	block   *ast.BlockStmt
 }
 
 type walker struct {
@@ -93,7 +94,7 @@ func (w *walker) indexDeclarations() {
 		}
 		for _, d := range f.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok {
-				w.addDecl(fd.Name.Pos(), declEntry{pos: fd.Pos(), node: fd})
+				w.addDecl(fd.Name.Pos(), declEntry{pos: fd.Pos(), evalPos: fd.Pos(), node: fd})
 			}
 		}
 		ast.Inspect(f, w.indexNodeDecl)
@@ -138,7 +139,7 @@ func (w *walker) indexValueSpec(vs *ast.ValueSpec) {
 			continue
 		}
 		if expr := indexableRHS(vs.Values[i]); expr != nil {
-			w.addDecl(name.Pos(), declEntry{pos: vs.Pos(), node: expr, block: blk})
+			w.addDecl(name.Pos(), declEntry{pos: vs.End(), evalPos: vs.Pos(), node: expr, block: blk})
 		}
 	}
 }
@@ -161,7 +162,7 @@ func (w *walker) indexAssignStmt(assign *ast.AssignStmt) {
 			continue
 		}
 		if obj := w.pass.TypesInfo.ObjectOf(id); obj != nil {
-			w.addDecl(obj.Pos(), declEntry{pos: assign.Pos(), node: expr, block: blk})
+			w.addDecl(obj.Pos(), declEntry{pos: assign.End(), evalPos: assign.Pos(), node: expr, block: blk})
 		}
 	}
 }
@@ -445,14 +446,14 @@ func (w *walker) reachingEntries(obj types.Object, usePos token.Pos) []declEntry
 	killPos := w.latestEnclosingAssign(entries, declFn, usePos)
 	var out []declEntry
 	for _, e := range entries {
-		if w.enclosingFunc(e.pos) != declFn {
+		if w.enclosingFunc(e.evalPos) != declFn {
 			out = append(out, e)
 			continue
 		}
 		if e.pos < killPos {
 			continue
 		}
-		if e.pos > usePos && !w.sameLoop(e.pos, usePos) {
+		if e.pos > usePos && !w.sameLoop(e.evalPos, usePos) {
 			continue
 		}
 		out = append(out, e)
@@ -468,7 +469,7 @@ func (w *walker) capturedReachingEntries(entries []declEntry, declFn ast.Node, u
 	killPos := w.latestEnclosingAssign(entries, declFn, capPos)
 	var out []declEntry
 	for _, e := range entries {
-		if w.enclosingFunc(e.pos) == declFn && e.pos < killPos {
+		if w.enclosingFunc(e.evalPos) == declFn && e.pos < killPos {
 			continue
 		}
 		out = append(out, e)
@@ -510,7 +511,7 @@ func (w *walker) enclosingFunc(pos token.Pos) ast.Node {
 func (w *walker) latestEnclosingAssign(entries []declEntry, targetFn ast.Node, limitPos token.Pos) token.Pos {
 	var killPos token.Pos
 	for _, e := range entries {
-		if e.block == nil || e.pos >= limitPos || w.enclosingFunc(e.pos) != targetFn {
+		if e.block == nil || e.pos > limitPos || w.enclosingFunc(e.evalPos) != targetFn {
 			continue
 		}
 		if e.block.Pos() <= limitPos && limitPos <= e.block.End() && e.pos > killPos {
@@ -538,7 +539,7 @@ func (w *walker) appendDeclBody(out []ast.Node, entry declEntry, seen map[declVi
 	case *ast.FuncLit:
 		return append(out, d)
 	case ast.Expr:
-		return append(out, w.resolveFnsVisited(d, entry.pos, seen)...)
+		return append(out, w.resolveFnsVisited(d, entry.evalPos, seen)...)
 	}
 	return out
 }

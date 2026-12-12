@@ -455,20 +455,16 @@ type derivedIDPattern struct {
 	suffix  string
 }
 
-type retainedBaseline struct {
-	html    render.HTML
-	derived []derivedIDPattern
-}
-
-func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill) int {
-	baseline := baselineRetainedChrome(retained)
+func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML) render.HTML, incomingHTML render.HTML, incomingFills []Fill, fromMatch Match) int {
+	baseline := baselineRetainedChrome(retained, fromMatch)
 	incomingIDs := collectSettledIDs(preview, incomingHTML, incomingFills)
 	conflict := -1
 	for i, rl := range retained {
 		if !strings.Contains(string(rl.html), "gofastr-idref-") {
 			continue
 		}
-		if preview(rl.html) != baseline[i].html || anyDerivedPatternCollides(baseline[i].derived, incomingIDs) {
+		gotDerived := extractDerivedIDPatterns(string(rl.html), preview)
+		if !slices.Equal(gotDerived, baseline[i]) || anyDerivedPatternCollides(baseline[i], incomingIDs) {
 			if conflict < 0 || rl.layer < conflict {
 				conflict = rl.layer
 			}
@@ -477,8 +473,10 @@ func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML)
 	return conflict
 }
 
-func baselineRetainedChrome(retained []retainedLayer) []retainedBaseline {
-	baseCtx := store.WithValues(render.WithIDScope(retained[0].ctx))
+func baselineRetainedChrome(retained []retainedLayer, fromMatch Match) [][]derivedIDPattern {
+	baseCtx := store.SnapshotValues(retained[0].ctx)
+	baseCtx = render.WithIDScope(baseCtx)
+	baseCtx = WithMatch(baseCtx, fromMatch)
 	ids := render.NewRegionBatch(baseCtx, 1)
 	rctx := ids.Context(0)
 	render.ReserveID(rctx, "cui-route-announce")
@@ -500,12 +498,9 @@ func baselineRetainedChrome(retained []retainedLayer) []retainedBaseline {
 		ids.ReserveRendered(0, raw[i])
 	}
 	settle := ids.Settle(0)
-	out := make([]retainedBaseline, len(raw))
+	out := make([][]derivedIDPattern, len(raw))
 	for i, h := range raw {
-		out[i] = retainedBaseline{
-			html:    settle(h),
-			derived: extractDerivedIDPatterns(string(h), settle),
-		}
+		out[i] = extractDerivedIDPatterns(string(h), settle)
 	}
 	return out
 }
@@ -520,7 +515,7 @@ func collectSettledIDs(preview func(render.HTML) render.HTML, incomingHTML rende
 }
 
 func collectHTMLIDs(markup string, out map[string]struct{}) {
-	if !strings.Contains(markup, "id") && !strings.Contains(markup, "ID") {
+	if !strings.ContainsAny(markup, "iI") {
 		return
 	}
 	z := nethtml.NewTokenizer(strings.NewReader(markup))

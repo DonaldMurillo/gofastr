@@ -440,3 +440,33 @@ func capturedOverwrittenBeforeClosure() *app.Layout {
 	}
 	return makeLayout()
 }
+
+// Simultaneous assignment evaluates every RHS against the state preceding the statement.
+func simultaneousAssignBuild() *app.Layout {
+	build := func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+		return l.PrimaryNode()
+	}
+	clean := func(_ context.Context, l *app.LayoutTree) app.Node { return l.PrimaryNode() }
+	var lay *app.Layout
+	build, lay = clean, app.NewNodeLayout("simul-build", app.LayoutSpec{}, build)
+	_ = build
+	return lay
+}
+
+// Simultaneous assignment passing an area callback into RouteAreaNode still sees the pre-assignment callback.
+func simultaneousAssignRouteArea() *app.Layout {
+	return app.NewNodeLayout("simul-area", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) app.Node {
+		area := func(ctx context.Context, m app.Match) app.Node {
+			_, _ = app.MatchFromContext(ctx)
+			_ = m.Path()
+			return nil
+		}
+		cleanArea := func(_ context.Context, _ app.Match) app.Node { return nil }
+		var n app.Node
+		area, n = cleanArea, l.RouteAreaNode("bar", area)
+		_ = area
+		_ = n
+		return l.PrimaryNode()
+	})
+}
