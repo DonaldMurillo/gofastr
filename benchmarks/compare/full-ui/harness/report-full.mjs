@@ -96,7 +96,7 @@ function main() {
   // 1. Build, Dependencies & Server Footprint
   lines.push("## 1. Build, Code Footprint & Server Resources (1 vCPU / 1 GiB)");
   lines.push("");
-  lines.push("| Stack | Direct npm deps | App LOC | Clean build | Artifact size | Cold start | Idle RSS | Peak RSS (VmHWM) | End Heap |");
+  lines.push("| Stack | Direct npm deps | App LOC | Clean build | Artifact size | Ready probe | Idle RSS | Peak RSS (VmHWM) | End Heap |");
   lines.push("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
   for (const s of stacks) {
     const b = data[s].build;
@@ -141,7 +141,15 @@ function main() {
     const a11yConfirm = `escFocus=${m.confirm_dialog.focus_restored_on_escape ? "✓" : "✗"}, toast=${m.confirm_dialog.toast_shown ? "✓" : "✗"}`;
     const errFocus = m.settings_invalid.focus_moved_to_invalid ? "✓" : "✗";
     const clientSummary = `${m.client_controls.requests}r (${fmtNum(m.client_controls.duration_ms, 0)}ms)`;
-    const m4gSummary = m4g ? `${fmtBytes(m4g.totals.transfer_bytes)} (nav ${fmtNum(m4g.nav_catalog.duration_ms, 0)}ms)` : "—";
+    let m4gNavMed = null;
+    if (data[s].mobile4g?.iterations?.length) {
+      const sums = data[s].mobile4g.iterations
+        .map((it) => it.nav_catalog.duration_ms + it.nav_item.duration_ms + it.nav_settings.duration_ms)
+        .sort((a, b) => a - b);
+      const mid = Math.floor(sums.length / 2);
+      m4gNavMed = sums.length % 2 ? sums[mid] : (sums[mid - 1] + sums[mid]) / 2;
+    }
+    const m4gSummary = m4g ? `${fmtBytes(m4g.totals.transfer_bytes)} (nav ${fmtNum(m4gNavMed ?? m4g.nav_catalog.duration_ms, 0)}ms)` : "—";
     lines.push(
       `| **${s}** | ${m.cmd_palette.theme_requests}r (${fmtNum(m.cmd_palette.theme_ms, 0)}ms) | ${fmtBytes(m.cmd_palette.transfer_bytes)} (${fmtNum(m.cmd_palette.palette_ms, 0)}ms) | ${cell(m.nav_catalog)} | ${a11yConfirm} | ${cell(m.nav_item)} | ${clientSummary} | ${errFocus} | ${shellAll ? "yes" : "no"} | ${fmtBytes(m.totals.transfer_bytes)} (${m.totals.requests}r) | ${m4gSummary} |`
     );

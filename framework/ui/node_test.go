@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -10,7 +11,102 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
+func assertNodeMatchesHTML(t *testing.T, name string, got, want render.HTML) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s byte-for-byte mismatch:\ngot:  %s\nwant: %s", name, got, want)
+	}
+}
+
+func assertPanics(t *testing.T, name string, fn func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Errorf("%s: expected panic, got none", name)
+		}
+	}()
+	fn()
+}
+
 func TestNodeBuildersMatchMarkupContracts(t *testing.T) {
+	ctx := context.Background()
+	testLayoutNodesParity(t)
+	testActionNodesParity(t, ctx)
+	testDataTableNodesParity(t, ctx)
+	testHeroAndStatStripNodesParity(t)
+}
+
+func testLayoutNodesParity(t *testing.T) {
+	t.Helper()
+	childHTML := html.Paragraph(html.TextConfig{}, render.Text("hello"))
+	childNode := html.ParagraphNode(html.TextConfig{}, render.TextNode("hello"))
+
+	for _, cfg := range []ContainerConfig{
+		{Width: ContainerPage},
+		{Width: ContainerNarrow, Class: "x"},
+		{Width: ContainerWide, Pad: ContainerPadPage, Start: true, ID: "c1", ExtraAttrs: html.Attrs{"aria-label": "Main", "data-z": "1"}},
+		{As: "section", Pad: ContainerPadEnd},
+		{As: "div onclick=alert(1)"},
+	} {
+		assertNodeMatchesHTML(t, "ContainerNode", render.Render(ContainerNode(cfg, childNode)), Container(cfg, childHTML))
+	}
+
+	for _, cfg := range []StackConfig{
+		{Gap: GapSM, Align: AlignCenter, Justify: JustifyBetween, TrimMargins: true, Screen: true, StickyHeader: true, Class: "custom", ID: "st1", ExtraAttrs: html.Attrs{"aria-label": "Col", "data-s": "1"}},
+		{Gap: Gap(`sm" data-probe="injected`), Align: Align(`center" onclick="alert(1)`), Justify: Justify(`end" onmouseover="x`)},
+		{Gap: Gap("md")},
+	} {
+		got := render.Render(StackNode(cfg, childNode))
+		assertNodeMatchesHTML(t, "StackNode", got, Stack(cfg, childHTML))
+		if strings.Contains(string(got), "data-probe=") || strings.Contains(string(got), "onclick=") {
+			t.Errorf("StackNode allowed attribute injection: %s", got)
+		}
+	}
+
+	for _, cfg := range []ClusterConfig{
+		{Gap: GapXS, Align: AlignCenter, Justify: JustifyEnd, NoWrap: true, Shrink: true, Class: "row", ID: "cl1", ExtraAttrs: html.Attrs{"aria-label": "Row", "data-c": "2"}},
+		{Gap: Gap(`xs" data-probe="injected`)},
+	} {
+		got := render.Render(ClusterNode(cfg, childNode))
+		assertNodeMatchesHTML(t, "ClusterNode", got, Cluster(cfg, childHTML))
+		if strings.Contains(string(got), "data-probe=") {
+			t.Errorf("ClusterNode allowed attribute injection: %s", got)
+		}
+	}
+
+	for _, cfg := range []GridConfig{
+		{Gap: GapSM, Min: "12rem", Fill: true, Class: "cards", ID: "g1", ExtraAttrs: html.Attrs{"aria-label": "Grid", "data-g": "3"}},
+		{Gap: Gap(`sm" data-probe="injected`)},
+	} {
+		got := render.Render(GridNode(cfg, childNode))
+		assertNodeMatchesHTML(t, "GridNode", got, Grid(cfg, childHTML))
+		if strings.Contains(string(got), "data-probe=") {
+			t.Errorf("GridNode allowed attribute injection: %s", got)
+		}
+	}
+
+	for _, cfg := range []StatusBadgeConfig{
+		{Label: "healthy", Variant: StatusSuccess, Dot: true, Class: "pill", ID: "b1", ExtraAttrs: html.Attrs{"aria-label": "Status", "data-b": "1"}},
+		{Label: "pending"},
+	} {
+		assertNodeMatchesHTML(t, "StatusBadgeNode", render.Render(StatusBadgeNode(cfg)), StatusBadge(cfg))
+	}
+}
+
+func testActionNodesParity(t *testing.T, ctx context.Context) {
+	t.Helper()
+	for _, cfg := range []ToggleActionConfig{
+		{Ctx: ctx, Endpoint: "/api/items/7/favorite", IdleLabel: "Star", CommittedLabel: "Starred", AllowUntoggle: true, Variant: ButtonSecondary, Size: ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-bench-fav": "7", "data-action-mount": "blocked"}},
+		{Ctx: ctx, Endpoint: "/api/items/7/favorite", UntoggleEndpoint: "/api/items/7/unfavorite", Method: "PUT", IdleLabel: "Pin", CommittedLabel: "Pinned", Committed: true, Group: "pins", Disabled: true, ID: "pin-7", Class: "extra", FailedText: "Failed!", ExtraAttrs: html.Attrs{"aria-label": "Pin item 7"}},
+		{Ctx: ctx, Endpoint: "/api/items/7/star", IdleLabel: "Star", CommittedLabel: "Starred", IdleIcon: render.HTML("<svg></svg>"), CommittedIcon: render.HTML("<svg></svg>")},
+	} {
+		got := render.Render(ToggleActionNode(cfg))
+		assertNodeMatchesHTML(t, "ToggleActionNode", got, ToggleAction(cfg))
+		if !strings.Contains(string(got), `data-hui-action-status=""`) {
+			t.Errorf("ToggleActionNode missing live status region: %s", got)
+		}
+	}
+
 	act := interactive.Post("/api/items/7/archive").
 		WithConfirmDialog(interactive.Confirm{
 			Title:   "Archive svc?",
@@ -19,79 +115,156 @@ func TestNodeBuildersMatchMarkupContracts(t *testing.T) {
 			Danger:  true,
 		}).
 		OnSuccessToast("Archived").
-		OnSuccess(interactive.Navigate("/catalog"))
+		OnSuccess(interactive.Navigate("/first"), interactive.Navigate("/catalog"))
 
-	node := ContainerNode(ContainerConfig{Width: ContainerPage},
-		StackNode(StackConfig{Gap: "md"},
-			GridNode(GridConfig{Gap: "sm"},
-				ClusterNode(ClusterConfig{Gap: "xs"},
-					StatusBadgeNode(StatusBadgeConfig{Label: "healthy", Variant: StatusSuccess, Dot: true}),
-					ToggleActionNode(ToggleActionConfig{
-						Ctx:            context.Background(),
-						Endpoint:       "/api/items/7/favorite",
-						IdleLabel:      "Star",
-						CommittedLabel: "Starred",
-						AllowUntoggle:  true,
-						Variant:        ButtonSecondary,
-						Size:           ButtonSizeSmall,
-						ExtraAttrs:     html.Attrs{"data-bench-fav": "7"},
-					}),
-					ButtonNode(ButtonConfig{
-						Label:      "Archive",
-						Variant:    ButtonDanger,
-						Size:       ButtonSizeSmall,
-						Action:     act,
-						ExtraAttrs: html.Attrs{"data-bench-archive": "7"},
-					}),
-				),
-			),
-			DataTableNode(DataTableNodeConfig{
-				Ctx:     context.Background(),
-				Caption: "Services",
-				Summary: "1–1 of 1",
-				Columns: []Column{
-					{Key: "name", Header: "Service", RowHeader: true},
-					{Key: "latency", Header: "Latency", Align: "end"},
-				},
-				Rows: []NodeRow{
-					{
-						ID: "svc-7",
-						Cells: []render.Node{
-							html.LinkNode(html.LinkConfig{Href: "/items/7", Text: "Alpha"}),
-							render.Group(render.IntNode(12), render.TextNode(" ms")),
-						},
-					},
-				},
-			}),
-		),
-	)
-
-	got := string(render.Render(node))
-	wants := []string{
-		`class="fui-container fui-container--page"`,
-		`data-cui-comp="ui-container"`,
-		`class="fui-layout fui-stack fui-layout--gap-md"`,
-		`data-cui-comp="ui-layout"`,
-		`class="fui-badge fui-badge--success fui-badge--dot"`,
-		`data-cui-comp="ui-toggle-action"`,
-		`data-hui-action-endpoint="/api/items/7/favorite"`,
-		`data-bench-fav="7"`,
-		`data-cui-comp="ui-button"`,
-		`data-cui-rpc="/api/items/7/archive"`,
-		`data-cui-rpc-method="POST"`,
-		`data-cui-confirm-title="Archive svc?"`,
-		`data-cui-rpc-navigate="/catalog"`,
-		`data-bench-archive="7"`,
-		`data-cui-comp="ui-data-table"`,
-		`<tr id="svc-7" role="row">`,
-		`<th data-label="Service" role="rowheader" scope="row"><a href="/items/7">Alpha</a></th>`,
-		`<td class="is-align-end" data-label="Latency" role="cell">12 ms</td>`,
-	}
-	for _, want := range wants {
-		if !strings.Contains(got, want) {
-			t.Errorf("Render(node) missing %q\ngot: %s", want, got)
+	for _, cfg := range []ButtonConfig{
+		{Label: "Archive", Variant: ButtonDanger, Size: ButtonSizeSmall, Action: act, ExtraAttrs: html.Attrs{"data-bench-archive": "7", "data-action-mount": "blocked", "onclick": "alert(1)", "type": "submit"}},
+		{Label: "Save", Variant: ButtonPrimary, Type: "submit", QuietUntilDirty: true, Disabled: true, AriaLabel: "Save changes", ID: "save-btn", Class: "wide"},
+		{Label: "Override", Variant: ButtonSecondary, Action: interactive.Post("/api/orig"), ExtraAttrs: html.Attrs{"data-cui-rpc": "/api/override", "data-test": "btn", "data-action-mount": "blocked"}},
+	} {
+		got := render.Render(ButtonNode(cfg))
+		assertNodeMatchesHTML(t, "ButtonNode", got, Button(cfg))
+		if strings.Contains(string(got), "data-action-mount") || strings.Contains(string(got), "onclick=") {
+			t.Errorf("ButtonNode leaked refused attribute: %s", got)
 		}
 	}
+}
+
+func testDataTableNodesParity(t *testing.T, ctx context.Context) {
+	t.Helper()
+	tableCols := []Column{
+		{Key: "sel", Header: "Select", SelectAll: "svc-sel", Phone: PhoneLead},
+		{Key: "name", Header: "Service", Sortable: true, RowHeader: true, Phone: PhoneTitle},
+		{Key: "latency", Header: "Latency", Sortable: true, Align: "end", Phone: PhoneEnd},
+	}
+	q := map[string][]string{"q": {"alpha"}}
+	for _, resp := range []ResponsiveMode{ResponsiveScroll, ResponsiveCards, ResponsiveRows} {
+		htmlDT := DataTable(DataTableConfig{
+			Ctx:        ctx,
+			Caption:    "Services (Prod)",
+			Summary:    "1–1 of 1",
+			Columns:    tableCols,
+			Path:       "/catalog",
+			Query:      q,
+			SortBy:     "name",
+			SortDir:    SortAsc,
+			Responsive: resp,
+			Flush:      true,
+			ID:         "tbl-1",
+			Class:      "custom-tbl",
+			ExtraAttrs: html.Attrs{"aria-label": "Tbl", "data-t": "1"},
+			Rows: []Row{{
+				ID: "svc-7",
+				Cells: map[string]render.HTML{
+					"sel":     render.HTML(`<input type="checkbox">`),
+					"name":    html.Link(html.LinkConfig{Href: "/items/7", Text: "Alpha"}),
+					"latency": render.Text("12 ms"),
+				},
+			}},
+		})
+		nodeDT := render.Render(DataTableNode(DataTableNodeConfig{
+			Ctx:        ctx,
+			Caption:    "Services (Prod)",
+			Summary:    "1–1 of 1",
+			Columns:    tableCols,
+			Path:       "/catalog",
+			Query:      q,
+			SortBy:     "name",
+			SortDir:    SortAsc,
+			Responsive: resp,
+			Flush:      true,
+			ID:         "tbl-1",
+			Class:      "custom-tbl",
+			ExtraAttrs: html.Attrs{"aria-label": "Tbl", "data-t": "1"},
+			Rows: []NodeRow{{
+				ID: "svc-7",
+				Cells: []render.Node{
+					render.HTML(`<input type="checkbox">`),
+					html.LinkNode(html.LinkConfig{Href: "/items/7", Text: "Alpha"}),
+					render.Group(render.IntNode(12), render.TextNode(" ms")),
+				},
+			}},
+		}))
+		assertNodeMatchesHTML(t, "DataTableNode("+string(resp)+")", nodeDT, htmlDT)
+
+		streamDT := render.Render(DataTableNode(DataTableNodeConfig{
+			Ctx:        ctx,
+			Caption:    "Services (Prod)",
+			Summary:    "1–1 of 1",
+			Columns:    tableCols,
+			Path:       "/catalog",
+			Query:      q,
+			SortBy:     "name",
+			SortDir:    SortAsc,
+			Responsive: resp,
+			Flush:      true,
+			ID:         "tbl-1",
+			Class:      "custom-tbl",
+			ExtraAttrs: html.Attrs{"aria-label": "Tbl", "data-t": "1"},
+			RowCount:   1,
+			RenderRow: func(_ int, rw *DataTableRowWriter) {
+				rw.Start("svc-7")
+				rw.Cell(0, func(w *render.Buf) { w.WriteString(`<input type="checkbox">`) })
+				rw.Cell(1, func(w *render.Buf) { html.LinkNode(html.LinkConfig{Href: "/items/7", Text: "Alpha"}).RenderTo(w) })
+				rw.Cell(2, func(w *render.Buf) { w.WriteInt(12); w.WriteString(" ms") })
+				rw.End()
+			},
+		}))
+		assertNodeMatchesHTML(t, "DataTableNode.RenderRow("+string(resp)+")", streamDT, htmlDT)
+	}
+}
+
+func testHeroAndStatStripNodesParity(t *testing.T) {
+	t.Helper()
+	assertNodeMatchesHTML(t, "HeroNode",
+		render.Render(HeroNode(HeroNodeConfig{Eyebrow: "New", Title: "GoFastr", Subtitle: "Fast SSR", ExtraAttrs: html.Attrs{"data-h": "1"}})),
+		Hero(HeroConfig{Eyebrow: "New", Title: "GoFastr", Subtitle: "Fast SSR", ExtraAttrs: html.Attrs{"data-h": "1"}}),
+	)
+	assertNodeMatchesHTML(t, "StatStripNode",
+		render.Render(StatStripNode(StatStripNodeConfig{
+			Label: "Metrics",
+			ID:    "ss1",
+			Cells: []render.Node{StatCardNode(StatCardConfig{Label: "RPS", Value: "1,591", Plain: true})},
+		})),
+		StatStrip(StatStripConfig{
+			Label: "Metrics",
+			ID:    "ss1",
+			Cells: []render.HTML{StatCard(StatCardConfig{Label: "RPS", Value: "1,591", Plain: true})},
+		}),
+	)
+}
+
+func TestNodeBuildersValidationParity(t *testing.T) {
+	assertPanics(t, "ToggleActionNode identical labels", func() {
+		ToggleActionNode(ToggleActionConfig{Endpoint: "/api/a", IdleLabel: "Star", CommittedLabel: "star"})
+	})
+	assertPanics(t, "ToggleActionNode bad method", func() {
+		ToggleActionNode(ToggleActionConfig{Endpoint: "/api/a", Method: "GET", IdleLabel: "Star", CommittedLabel: "Starred"})
+	})
+	assertPanics(t, "ToggleActionNode cross-origin endpoint", func() {
+		ToggleActionNode(ToggleActionConfig{Endpoint: "https://evil.example/x", IdleLabel: "Star", CommittedLabel: "Starred"})
+	})
+	assertPanics(t, "ToggleActionNode cross-origin untoggle", func() {
+		ToggleActionNode(ToggleActionConfig{Endpoint: "/api/a", UntoggleEndpoint: "https://evil.example/x", IdleLabel: "Star", CommittedLabel: "Starred"})
+	})
+	assertPanics(t, "ButtonNode cross-origin RPC", func() {
+		render.Render(ButtonNode(ButtonConfig{Label: "Go", Action: interactive.Post("https://evil.example/rpc")}))
+	})
+	assertPanics(t, "ButtonNode disabled in ExtraAttrs", func() {
+		render.Render(ButtonNode(ButtonConfig{Label: "Go", ExtraAttrs: html.Attrs{"disabled": ""}}))
+	})
+	assertPanics(t, "ButtonNode invalid RPC method in Action", func() {
+		render.Render(ButtonNode(ButtonConfig{Label: "Go", ExtraAttrs: html.Attrs{"data-cui-rpc": "/api/a", "data-cui-rpc-method": "TRACE"}}))
+	})
+	assertPanics(t, "DataTableNode missing column key", func() {
+		DataTableNode(DataTableNodeConfig{Columns: []Column{{Header: "NoKey"}}})
+	})
+	assertPanics(t, "DataTableNode CaptionHidden without Caption", func() {
+		DataTableNode(DataTableNodeConfig{Columns: []Column{{Key: "a", Header: "A"}}, CaptionHidden: true})
+	})
+	assertPanics(t, "DataTableNode ResponsiveRows without PhoneTitle", func() {
+		DataTableNode(DataTableNodeConfig{Columns: []Column{{Key: "a", Header: "A"}}, Responsive: ResponsiveRows})
+	})
 }
 
 func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
@@ -101,6 +274,7 @@ func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
 		HeadingLevel: 1,
 		Description:  "Compute service",
 		ID:           "svc-card",
+		ExtraAttrs:   html.Attrs{"aria-label": "Service", "data-card": "1"},
 		Action:       StatusBadge(StatusBadgeConfig{Label: "live", Variant: StatusSuccess}),
 	}, html.Paragraph(html.TextConfig{}, render.Text("hello")))
 	cardNodeHTML := render.Render(CardNode(CardNodeConfig{
@@ -108,33 +282,27 @@ func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
 		HeadingLevel: 1,
 		Description:  "Compute service",
 		ID:           "svc-card",
+		ExtraAttrs:   html.Attrs{"aria-label": "Service", "data-card": "1"},
 		Action:       StatusBadgeNode(StatusBadgeConfig{Label: "live", Variant: StatusSuccess}),
 	}, html.ParagraphNode(html.TextConfig{}, render.TextNode("hello"))))
-	if cardNodeHTML != cardHTML {
-		t.Errorf("CardNode mismatch:\ngot:  %s\nwant: %s", cardNodeHTML, cardHTML)
-	}
+	assertNodeMatchesHTML(t, "CardNode", cardNodeHTML, cardHTML)
 
-	colHTML := Collapsible(CollapsibleConfig{Summary: "Specs", ID: "spec-1"}, html.Paragraph(html.TextConfig{}, render.Text("details")))
-	colNodeHTML := render.Render(CollapsibleNode(CollapsibleConfig{Summary: "Specs", ID: "spec-1"}, html.ParagraphNode(html.TextConfig{}, render.TextNode("details"))))
-	if colNodeHTML != colHTML {
-		t.Errorf("CollapsibleNode mismatch:\ngot:  %s\nwant: %s", colNodeHTML, colHTML)
-	}
+	colHTML := Collapsible(CollapsibleConfig{Summary: "Specs", ID: "spec-1", Open: true, Name: "grp", ExtraAttrs: html.Attrs{"aria-label": "Specs", "data-c": "1"}}, html.Paragraph(html.TextConfig{}, render.Text("details")))
+	colNodeHTML := render.Render(CollapsibleNode(CollapsibleConfig{Summary: "Specs", ID: "spec-1", Open: true, Name: "grp", ExtraAttrs: html.Attrs{"aria-label": "Specs", "data-c": "1"}}, html.ParagraphNode(html.TextConfig{}, render.TextNode("details"))))
+	assertNodeMatchesHTML(t, "CollapsibleNode", colNodeHTML, colHTML)
 
-	scHTML := StatCard(StatCardConfig{Label: "Latency", Value: "12 ms", Plain: true})
-	scNodeHTML := render.Render(StatCardNode(StatCardConfig{Label: "Latency", Value: "12 ms", Plain: true}))
-	if scNodeHTML != scHTML {
-		t.Errorf("StatCardNode mismatch:\ngot:  %s\nwant: %s", scNodeHTML, scHTML)
-	}
+	scHTML := StatCard(StatCardConfig{Label: "Latency", Value: "12 ms", Plain: true, ID: "sc-1", ExtraAttrs: html.Attrs{"aria-label": "Latency", "data-sc": "1"}})
+	scNodeHTML := render.Render(StatCardNode(StatCardConfig{Label: "Latency", Value: "12 ms", Plain: true, ID: "sc-1", ExtraAttrs: html.Attrs{"aria-label": "Latency", "data-sc": "1"}}))
+	assertNodeMatchesHTML(t, "StatCardNode", scNodeHTML, scHTML)
 
 	mdHTML := Markdown(MarkdownConfig{Ctx: ctx, Source: "# Title\n\nHello **world**."})
 	mdNodeHTML := render.Render(MarkdownNode(MarkdownConfig{Ctx: ctx, Source: "# Title\n\nHello **world**."}))
-	if mdNodeHTML != mdHTML {
-		t.Errorf("MarkdownNode mismatch:\ngot:  %s\nwant: %s", mdNodeHTML, mdHTML)
-	}
-	mdCode := string(render.Render(MarkdownNode(MarkdownConfig{Ctx: ctx, Source: "```go\nfmt.Println(1)\n```"})))
-	if !strings.Contains(mdCode, `data-cui-comp="ui-markdown"`) || !strings.Contains(mdCode, `data-cui-comp="ui-code-block"`) {
-		t.Errorf("MarkdownNode fenced code missing markers: %s", mdCode)
-	}
+	assertNodeMatchesHTML(t, "MarkdownNode", mdNodeHTML, mdHTML)
+
+	codeBlockIDRe := regexp.MustCompile(`ui-code-block-[0-9]+`)
+	mdCodeHTML := render.HTML(codeBlockIDRe.ReplaceAllString(string(Markdown(MarkdownConfig{Ctx: ctx, Source: "```go\nfmt.Println(1)\n```"})), "ui-code-block-N"))
+	mdCodeNode := render.HTML(codeBlockIDRe.ReplaceAllString(string(render.Render(MarkdownNode(MarkdownConfig{Ctx: ctx, Source: "```go\nfmt.Println(1)\n```"}))), "ui-code-block-N"))
+	assertNodeMatchesHTML(t, "MarkdownNode fenced code", mdCodeNode, mdCodeHTML)
 }
 
 func TestContainerNodeTagSafetyAndWidths(t *testing.T) {
@@ -147,9 +315,7 @@ func TestContainerNodeTagSafetyAndWidths(t *testing.T) {
 	for _, cfg := range cases {
 		want := Container(cfg, render.HTML("<p>body</p>"))
 		got := render.Render(ContainerNode(cfg, render.HTML("<p>body</p>")))
-		if got != want {
-			t.Errorf("ContainerNode(%+v) mismatch:\ngot:  %s\nwant: %s", cfg, got, want)
-		}
+		assertNodeMatchesHTML(t, "ContainerNode", got, want)
 		if strings.Contains(string(got), "onclick=") {
 			t.Errorf("ContainerNode allowed unsafe tag injection: %s", got)
 		}
@@ -166,16 +332,7 @@ func TestButtonNodeActionExtraAttrsOverride(t *testing.T) {
 			"data-test":    "btn",
 		},
 	}
-	got := string(render.Render(ButtonNode(cfg)))
-	if strings.Count(got, "data-cui-rpc=") != 1 {
-		t.Fatalf("expected exactly one data-cui-rpc attribute, got: %s", got)
-	}
-	if !strings.Contains(got, `data-cui-rpc="/api/override"`) {
-		t.Fatalf("expected ExtraAttrs override to win over Action, got: %s", got)
-	}
-	if strings.Contains(got, `/api/orig`) {
-		t.Fatalf("stale Action endpoint leaked into ButtonNode: %s", got)
-	}
+	assertNodeMatchesHTML(t, "ButtonNode override", render.Render(ButtonNode(cfg)), Button(cfg))
 }
 
 func TestDataTableNodeSortableHeaders(t *testing.T) {
@@ -184,7 +341,18 @@ func TestDataTableNodeSortableHeaders(t *testing.T) {
 		{Key: "name", Header: "Name", Sortable: true, RowHeader: true},
 		{Key: "latency", Header: "Latency", Sortable: true, Align: "right"},
 	}
-	got := string(render.Render(DataTableNode(DataTableNodeConfig{
+	want := DataTable(DataTableConfig{
+		Caption: "Services",
+		Columns: cols,
+		Rows: []Row{
+			{ID: "r1", Cells: map[string]render.HTML{"name": render.Text("Alpha"), "latency": render.Text("12ms")}},
+		},
+		Path:    "/catalog",
+		Query:   q,
+		SortBy:  "name",
+		SortDir: SortAsc,
+	})
+	got := render.Render(DataTableNode(DataTableNodeConfig{
 		Caption: "Services",
 		Columns: cols,
 		Rows: []NodeRow{
@@ -194,16 +362,6 @@ func TestDataTableNodeSortableHeaders(t *testing.T) {
 		Query:   q,
 		SortBy:  "name",
 		SortDir: SortAsc,
-	})))
-	for _, want := range []string{
-		`data-hui-table-announcement="Sorted by Name, ascending"`,
-		`aria-sort="ascending"`,
-		`href="/catalog?dir=desc&amp;q=alpha&amp;sort=name"`,
-		`href="/catalog?dir=asc&amp;q=alpha&amp;sort=latency"`,
-		`class="fui-data-table__sort"`,
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("DataTableNode missing sortable header %q\ngot: %s", want, got)
-		}
-	}
+	}))
+	assertNodeMatchesHTML(t, "DataTableNode sortable", got, want)
 }

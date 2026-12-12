@@ -3,7 +3,7 @@
 - **Timestamp:** 2026-12-12T03:14:31Z
 - **Runtime constraint:** 1 vCPU / 1 GiB RAM (no swap)
 - **Database:** SQLite WAL (`synchronous=NORMAL`, `busy_timeout=5000`, 500 articles + 1,500 comments, indexed)
-- **Markdown rendering:** Live server-side Markdown-to-HTML on every `/articles/42` request (~3.2 KiB GFM doc with headings, fenced Go code, 5x4 table, blockquote, checklist)
+- **Markdown rendering:** Live server-side Markdown-to-HTML on every `/articles/42` request (1.84 KiB / 1,881-byte GFM doc with headings, fenced Go code, 5x4 table, blockquote, checklist)
 - **Runner:** docker (29.7.2 (linux/amd64))
 - **Commit:** `58b58b3a2`
 

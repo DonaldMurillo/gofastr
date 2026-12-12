@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -224,8 +225,15 @@ func (a *App) streamNodeDocument(
 
 	writeDocShellHeadBuf(w, lang, vtKinds, titleText, skip)
 	writeNodeLayoutOpen(w, ctx, l, key)
+	bodyStart := w.Len()
 
-	var renderErr error
+	var (
+		renderErr    error
+		primaryCalls int
+		primStart    int
+		primEnd      int
+		hasStreamed  bool
+	)
 	tree := &LayoutTree{
 		ctx:        ctx,
 		layer:      0,
@@ -236,7 +244,21 @@ func (a *App) streamNodeDocument(
 		outermost:  true,
 		guards:     guards,
 		primaryStream: func(out *render.Buf) {
-			renderErr = renderScreenToBuf(ctx, comp, out)
+			primaryCalls++
+			if primaryCalls > 1 {
+				return
+			}
+			if out == w {
+				primStart = out.Len()
+				hasStreamed = true
+			}
+			err := renderScreenToBuf(ctx, comp, out)
+			if out == w {
+				primEnd = out.Len()
+			}
+			if renderErr == nil {
+				renderErr = err
+			}
 		},
 	}
 	if layoutErr := runContainedNodeBuild(ctx, l.nodeBuild, tree, w); layoutErr != nil {
@@ -244,6 +266,9 @@ func (a *App) streamNodeDocument(
 	}
 	if renderErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, renderErr)
+	}
+	if invErr := checkNodeBuildInventory(l, key, w.Bytes()[bodyStart:], primaryCalls, hasStreamed, primStart-bodyStart, primEnd-bodyStart, tree.primaryCaptured); invErr != nil {
+		return RenderResult{}, true, invErr
 	}
 	w.WriteString("</div></body></html>")
 
@@ -259,6 +284,22 @@ func (a *App) streamNodeDocument(
 		out.Kind = DecisionRenderAlt
 	}
 	return out, true, nil
+}
+
+func checkNodeBuildInventory(l *Layout, key string, body []byte, primaryCalls int, hasStreamed bool, primStart, primEnd int, primaryCaptured render.HTML) error {
+	if err := checkInventoryCounts(l, key, 0, func(needle string) int {
+		nb := []byte(needle)
+		if hasStreamed && primStart >= 0 && primEnd >= primStart && primEnd <= len(body) {
+			return bytes.Count(body[:primStart], nb) + bytes.Count(body[primEnd:], nb)
+		}
+		return bytes.Count(body, nb) - strings.Count(string(primaryCaptured), needle)
+	}); err != nil {
+		return err
+	}
+	if l.spec != nil && primaryCalls != 1 {
+		return fmt.Errorf("app: layout %q (layer key %q): the build placed its primary slot %d times, want exactly 1", l.Name, render.Escape(key), primaryCalls)
+	}
+	return nil
 }
 
 func writeNodeLayoutOpen(w *render.Buf, ctx context.Context, l *Layout, key string) {

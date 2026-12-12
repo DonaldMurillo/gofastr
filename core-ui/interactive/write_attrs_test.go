@@ -90,3 +90,31 @@ func TestActionWriteAttrsPanicsWhenToastActionHasNoSuccessToast(t *testing.T) {
 	var b render.Buf
 	Post("/api/x").OnSuccessToastAction("Undo", Post("/api/undo")).WriteAttrs(&b)
 }
+
+func TestActionWriteAttrsMatchesAttrsOnRepeatedEffects(t *testing.T) {
+	act := Post("/api/items/1").
+		WithConfirmDialog(Confirm{Title: "Confirm", Message: "Proceed?", Accept: "Yes", Danger: true}).
+		OnSuccessToast("Done").
+		OnSuccess(
+			Navigate("/first"),
+			Navigate("/last"),
+			AfterText("first"),
+			AfterText("second"),
+			SetSignal("sig-a"),
+			SetSignal("sig-b"),
+			PushState("/p1"),
+			PushState("/p2"),
+		)
+	var gotBuf, wantBuf render.Buf
+	act.WriteAttrs(&gotBuf)
+	wantBuf.WriteAttrs(act.Attrs())
+	if gotBuf.HTML() != wantBuf.HTML() {
+		t.Fatalf("WriteAttrs mismatch on repeated effects:\ngot:  %s\nwant: %s", gotBuf.HTML(), wantBuf.HTML())
+	}
+	if strings.Count(string(gotBuf.HTML()), "data-cui-rpc-navigate=") != 1 {
+		t.Fatalf("expected single data-cui-rpc-navigate attribute, got %s", gotBuf.HTML())
+	}
+	if !strings.Contains(string(gotBuf.HTML()), `data-cui-rpc-navigate="/last"`) {
+		t.Fatalf("expected last-write-wins navigate=/last, got %s", gotBuf.HTML())
+	}
+}

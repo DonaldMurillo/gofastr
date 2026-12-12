@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"errors"
 	"hash/crc32"
 	"io"
 	"net/http"
@@ -149,5 +150,49 @@ func TestCompressWriteString(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Fatalf("body len = %d, want %d", len(got), len(want))
+	}
+}
+
+type failFirstWriteRW struct {
+	header http.Header
+	writes int
+	buf    bytes.Buffer
+	err    error
+}
+
+func (f *failFirstWriteRW) Header() http.Header { return f.header }
+func (f *failFirstWriteRW) WriteHeader(int)     {}
+func (f *failFirstWriteRW) Write(p []byte) (int, error) {
+	f.writes++
+	if f.writes == 1 {
+		return 0, f.err
+	}
+	return f.buf.Write(p)
+}
+
+func TestCompressGzipHeaderWriteErrorPropagates(t *testing.T) {
+	errBoom := errors.New("broken pipe on header")
+	fw := &failFirstWriteRW{header: http.Header{}, err: errBoom}
+	large := strings.Repeat("<p>streaming payload</p>", 120)
+
+	var firstErr, secondErr error
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, firstErr = io.WriteString(w, large)
+		_, secondErr = io.WriteString(w, large)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	Compress()(handler).ServeHTTP(fw, req)
+
+	if !errors.Is(firstErr, errBoom) {
+		t.Fatalf("first WriteString err = %v, want %v", firstErr, errBoom)
+	}
+	if !errors.Is(secondErr, errBoom) {
+		t.Fatalf("subsequent WriteString err = %v, want %v", secondErr, errBoom)
+	}
+	if fw.buf.Len() != 0 {
+		t.Fatalf("expected no body or trailer written after gzip header failure, got %d bytes", fw.buf.Len())
 	}
 }

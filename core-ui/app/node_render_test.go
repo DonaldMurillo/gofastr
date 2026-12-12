@@ -136,3 +136,66 @@ func TestNodeLayoutPanicReturnsErrScreenPanicked(t *testing.T) {
 		t.Errorf("panicking node layout must not return HTML, got %q", res.HTML)
 	}
 }
+
+func TestNodeLayoutValidatesPrimarySlotAndAreas(t *testing.T) {
+	t.Run("duplicate primary rejected", func(t *testing.T) {
+		a := NewApp("NodeApp")
+		a.SetDefaultLayout(NewNodeLayout("dup", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+			return render.Group(l.PrimaryNode(), l.PrimaryNode())
+		}))
+		a.RegisterScreen(NewScreen("/node", testNodeScreen{}), nil)
+		if _, err := a.RenderPageResult(context.Background(), "/node"); err == nil {
+			t.Fatalf("expected error for duplicate PrimaryNode")
+		}
+	})
+
+	t.Run("duplicate primary preserves first screen panic", func(t *testing.T) {
+		a := NewApp("NodeApp")
+		a.SetDefaultLayout(NewNodeLayout("dup", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+			return render.Group(l.PrimaryNode(), l.PrimaryNode())
+		}))
+		a.RegisterScreen(NewScreen("/panic", testPanicNodeScreen{}), nil)
+		if _, err := a.RenderPageResult(context.Background(), "/panic"); !errors.Is(err, ErrScreenPanicked) {
+			t.Fatalf("expected ErrScreenPanicked preserved on duplicate PrimaryNode, got %v", err)
+		}
+	})
+
+	t.Run("omitted primary rejected", func(t *testing.T) {
+		a := NewApp("NodeApp")
+		a.SetDefaultLayout(NewNodeLayout("empty", LayoutSpec{}, func(_ context.Context, _ *LayoutTree) render.Node {
+			return render.El("div", nil, render.TextNode("no primary"))
+		}))
+		a.RegisterScreen(NewScreen("/node", testNodeScreen{}), nil)
+		if _, err := a.RenderPageResult(context.Background(), "/node"); err == nil {
+			t.Fatalf("expected error for omitted PrimaryNode")
+		}
+	})
+
+	t.Run("omitted declared route area rejected", func(t *testing.T) {
+		a := NewApp("NodeApp")
+		a.SetDefaultLayout(NewNodeLayout("missing-area", LayoutSpec{
+			Areas: []AreaSpec{{Name: "crumbs"}},
+		}, func(_ context.Context, l *LayoutTree) render.Node {
+			return l.PrimaryNode()
+		}))
+		a.RegisterScreen(NewScreen("/node", testNodeScreen{}), nil)
+		if _, err := a.RenderPageResult(context.Background(), "/node"); err == nil {
+			t.Fatalf("expected error for omitted declared RouteArea")
+		}
+	})
+
+	t.Run("HTML Primary accessor works inside NewNodeLayout", func(t *testing.T) {
+		a := NewApp("NodeApp")
+		a.SetDefaultLayout(NewNodeLayout("html-primary", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+			return l.Primary()
+		}))
+		a.RegisterScreen(NewScreen("/node", testNodeScreen{}), nil)
+		res, err := a.RenderPageResult(context.Background(), "/node")
+		if err != nil {
+			t.Fatalf("RenderPageResult with l.Primary(): %v", err)
+		}
+		if !strings.Contains(string(res.HTML), `id="node-screen"`) {
+			t.Errorf("expected screen content via l.Primary(), got %s", res.HTML)
+		}
+	})
+}

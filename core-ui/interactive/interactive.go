@@ -458,74 +458,145 @@ func (a Action) IsZero() bool {
 	return a.method == "" && a.path == ""
 }
 
-// WriteAttrs streams the Action's data-cui-* attributes directly into w with
-// zero intermediate map allocations.
-func (a Action) WriteAttrs(w *render.Buf) {
+type resolvedEffects struct {
+	hasPushState    bool
+	pushState       string
+	hasAfterDisable bool
+	hasAfterText    bool
+	afterText       string
+	hasClose        bool
+	hasNavigate     bool
+	navigate        string
+	hasOpen         bool
+	open            string
+	hasReset        bool
+	hasScrollTo     bool
+	scrollTo        string
+	hasSignal       bool
+	signal          string
+}
+
+func resolveBuiltinEffects(effects []Effect) (resolvedEffects, bool) {
+	var r resolvedEffects
+	for _, e := range effects {
+		switch eff := e.(type) {
+		case pushStateEffect:
+			r.hasPushState, r.pushState = true, eff.path
+		case afterDisableEffect:
+			r.hasAfterDisable = true
+		case afterTextEffect:
+			r.hasAfterText, r.afterText = true, eff.text
+		case closeWidgetEffect:
+			r.hasClose = true
+		case navigateEffect:
+			r.hasNavigate, r.navigate = true, eff.path
+		case openWidgetEffect:
+			r.hasOpen, r.open = true, eff.name
+		case resetFormEffect:
+			r.hasReset = true
+		case scrollToEffect:
+			r.hasScrollTo, r.scrollTo = true, eff.selector
+		case signalEffect:
+			r.hasSignal, r.signal = true, eff.name
+		default:
+			return resolvedEffects{}, false
+		}
+	}
+	return r, true
+}
+
+// VisitAttrs invokes fn for each data-cui-* attribute of a in sorted key order
+// with last-write-wins semantics for repeated effects, matching [Action.Attrs]
+// without allocating an intermediate map for built-in effects.
+func (a Action) VisitAttrs(fn func(k, v string)) {
 	if a.IsZero() {
 		return
 	}
-	if a.successAction != nil && (a.successToast == nil || strings.TrimSpace(*a.successToast) == "") {
+	if a.successAction != nil && a.successToast == nil {
 		panic("interactive: OnSuccessToastAction needs OnSuccessToast — the action rides the success toast")
 	}
-	writeConfirmAttrs(w, a.confirm)
-	w.WriteAttr("data-cui-rpc", a.path)
+	eff, ok := resolveBuiltinEffects(a.effects)
+	if !ok {
+		m := a.attrs()
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			fn(k, m[k])
+		}
+		return
+	}
+	visitConfirmAttrs(fn, a.confirm)
+	if eff.hasPushState {
+		fn("data-cui-push-state", eff.pushState)
+	}
+	fn("data-cui-rpc", a.path)
+	visitRPCEffectsBeforeMethod(fn, a, eff)
+	fn("data-cui-rpc-method", a.method)
+	visitRPCEffectsAfterMethod(fn, a, eff)
+}
+
+func visitRPCEffectsBeforeMethod(fn func(k, v string), a Action, eff resolvedEffects) {
+	if eff.hasAfterDisable {
+		fn("data-cui-rpc-after-disable", "")
+	}
+	if eff.hasAfterText {
+		fn("data-cui-rpc-after-text", eff.afterText)
+	}
 	if a.body != "" {
-		w.WriteAttr("data-cui-rpc-body", a.body)
+		fn("data-cui-rpc-body", a.body)
+	}
+	if eff.hasClose {
+		fn("data-cui-rpc-close", "true")
 	}
 	if a.errorToast != nil {
-		w.WriteAttr("data-cui-rpc-error-toast", *a.errorToast)
-	}
-	w.WriteAttr("data-cui-rpc-method", a.method)
-	if a.successAction != nil {
-		b, _ := json.Marshal(a.successAction)
-		w.WriteAttr("data-cui-rpc-success-action", string(b))
-	}
-	if a.successToast != nil {
-		w.WriteAttr("data-cui-rpc-success-toast", *a.successToast)
-	}
-	for _, e := range a.effects {
-		writeEffectAttrs(w, e)
+		fn("data-cui-rpc-error-toast", *a.errorToast)
 	}
 }
 
-func writeConfirmAttrs(w *render.Buf, c Confirm) {
+func visitRPCEffectsAfterMethod(fn func(k, v string), a Action, eff resolvedEffects) {
+	if eff.hasNavigate {
+		fn("data-cui-rpc-navigate", eff.navigate)
+	}
+	if eff.hasOpen {
+		fn("data-cui-rpc-open", eff.open)
+	}
+	if eff.hasReset {
+		fn("data-cui-rpc-reset", "true")
+	}
+	if eff.hasScrollTo {
+		fn("data-cui-rpc-scroll-to", eff.scrollTo)
+	}
+	if eff.hasSignal {
+		fn("data-cui-rpc-signal", eff.signal)
+	}
+	if a.successAction != nil {
+		b, _ := json.Marshal(a.successAction)
+		fn("data-cui-rpc-success-action", string(b))
+	}
+	if a.successToast != nil {
+		fn("data-cui-rpc-success-toast", *a.successToast)
+	}
+}
+
+// WriteAttrs streams the Action's data-cui-* attributes directly into w in
+// sorted key order with last-write-wins semantics for repeated effects.
+func (a Action) WriteAttrs(w *render.Buf) {
+	a.VisitAttrs(func(k, v string) {
+		w.WriteAttr(k, v)
+	})
+}
+
+func visitConfirmAttrs(fn func(k, v string), c Confirm) {
 	if c.Message == "" {
 		return
 	}
-	w.WriteAttr("data-cui-confirm", c.Message)
+	fn("data-cui-confirm", c.Message)
 	if c.Accept != "" {
-		w.WriteAttr("data-cui-confirm-accept", c.Accept)
+		fn("data-cui-confirm-accept", c.Accept)
 	}
 	if c.Title != "" {
-		w.WriteAttr("data-cui-confirm-title", c.Title)
+		fn("data-cui-confirm-title", c.Title)
 	}
 	if c.Danger {
-		w.WriteAttr("data-cui-confirm-tone", "danger")
-	}
-}
-
-func writeEffectAttrs(w *render.Buf, e Effect) {
-	switch eff := e.(type) {
-	case signalEffect:
-		w.WriteAttr("data-cui-rpc-signal", eff.name)
-	case openWidgetEffect:
-		w.WriteAttr("data-cui-rpc-open", eff.name)
-	case closeWidgetEffect:
-		w.WriteAttr("data-cui-rpc-close", "true")
-	case resetFormEffect:
-		w.WriteAttr("data-cui-rpc-reset", "true")
-	case navigateEffect:
-		w.WriteAttr("data-cui-rpc-navigate", eff.path)
-	case afterTextEffect:
-		w.WriteAttr("data-cui-rpc-after-text", eff.text)
-	case afterDisableEffect:
-		w.WriteAttr("data-cui-rpc-after-disable", "")
-	case scrollToEffect:
-		w.WriteAttr("data-cui-rpc-scroll-to", eff.selector)
-	case pushStateEffect:
-		w.WriteAttr("data-cui-push-state", eff.path)
-	default:
-		w.WriteAttrs(e.rpcAttrs())
+		fn("data-cui-confirm-tone", "danger")
 	}
 }
 

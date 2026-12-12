@@ -185,9 +185,9 @@ func OptimisticAction(p OptimisticActionProps, s Classes) render.HTML {
 	}, s)
 }
 
-// ToggleAction renders a toggle button whose aria-pressed carries the state
-// and whose accessible name stays IdleLabel unless the caller set aria-label.
-func ToggleAction(p ToggleActionProps, s Classes) render.HTML {
+// Validate checks p's endpoints, labels and HTTP method with the same rules as
+// [ToggleAction] and returns the normalized method ("" for POST).
+func (p ToggleActionProps) Validate() string {
 	checkActionEndpoint("ToggleAction", "Endpoint", p.Endpoint)
 	if p.IdleLabel == "" {
 		panic("headless: ToggleAction requires IdleLabel")
@@ -199,13 +199,20 @@ func ToggleAction(p ToggleActionProps, s Classes) render.HTML {
 	if p.UntoggleEndpoint != "" {
 		checkActionEndpoint("ToggleAction", "UntoggleEndpoint", p.UntoggleEndpoint)
 	}
+	return actionMethod("ToggleAction", p.Method)
+}
+
+// ToggleAction renders a toggle button whose aria-pressed carries the state
+// and whose accessible name stays IdleLabel unless the caller set aria-label.
+func ToggleAction(p ToggleActionProps, s Classes) render.HTML {
+	method := p.Validate()
 	state, pressed := "idle", "false"
 	if p.Committed {
 		state, pressed = "committed", "true"
 	}
 	return renderAction(action{
 		endpoint:      p.Endpoint,
-		method:        actionMethod("ToggleAction", p.Method),
+		method:        method,
 		idleLabel:     p.IdleLabel,
 		doneLabel:     p.CommittedLabel,
 		idleIcon:      p.IdleIcon,

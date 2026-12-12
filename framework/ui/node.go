@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -10,6 +12,103 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
+
+type attrKV struct{ k, v string }
+
+func writeSortedAttrs(w *render.Buf, kvs []attrKV) {
+	slices.SortFunc(kvs, func(a, b attrKV) int {
+		return cmp.Compare(a.k, b.k)
+	})
+	for _, kv := range kvs {
+		w.WriteAttr(kv.k, kv.v)
+	}
+}
+
+func appendSafeExtras(dst []attrKV, extra html.Attrs, owned ...string) []attrKV {
+	if len(extra) == 0 {
+		return dst
+	}
+	base := len(dst)
+	for k, v := range extra {
+		lk := strings.ToLower(k)
+		if !headless.SafeKey(lk, owned...) {
+			continue
+		}
+		for i := base; i < len(dst); i++ {
+			if dst[i].k == lk {
+				panic("headless: extra attrs repeat " + lk + " under two spellings")
+			}
+		}
+		dst = append(dst, attrKV{k: lk, v: v})
+	}
+	return dst
+}
+
+func appendAttrKV(dst []attrKV, k, v string) []attrKV {
+	if v == "" {
+		return dst
+	}
+	return append(dst, attrKV{k: k, v: v})
+}
+
+func hasAttrKey(kvs []attrKV, key string) bool {
+	for _, kv := range kvs {
+		if kv.k == key {
+			return true
+		}
+	}
+	return false
+}
+
+func buildLayoutClass(classes headless.Classes, gap Gap, align Align, justify Justify, extra ...string) string {
+	var b strings.Builder
+	b.WriteString(classes.Class(headless.PartRoot))
+	if gap != "" {
+		if c := classes.Variant(headless.PartRoot, "gap-"+string(gap)); c != "" {
+			b.WriteByte(' ')
+			b.WriteString(c)
+		}
+	}
+	if align != "" {
+		if c := classes.Variant(headless.PartRoot, "align-"+string(align)); c != "" {
+			b.WriteByte(' ')
+			b.WriteString(c)
+		}
+	}
+	if justify != "" {
+		if c := classes.Variant(headless.PartRoot, "justify-"+string(justify)); c != "" {
+			b.WriteByte(' ')
+			b.WriteString(c)
+		}
+	}
+	for _, tok := range extra {
+		if tok = strings.TrimSpace(tok); tok != "" {
+			b.WriteByte(' ')
+			b.WriteString(tok)
+		}
+	}
+	return b.String()
+}
+
+func writeSimpleRootOpen(w *render.Buf, tag, class, id, comp string, extra html.Attrs, owned ...string) {
+	w.PutByte('<')
+	w.WriteString(tag)
+	if len(extra) == 0 {
+		w.WriteAttr("class", class)
+		if id != "" {
+			w.WriteAttr("id", id)
+		}
+	} else {
+		var stack [16]attrKV
+		kvs := appendSafeExtras(stack[:0], extra, owned...)
+		kvs = append(kvs, attrKV{k: "class", v: class})
+		kvs = appendAttrKV(kvs, "id", id)
+		writeSortedAttrs(w, kvs)
+	}
+	w.WriteString(` data-cui-comp="`)
+	w.WriteString(comp)
+	w.WriteString(`">`)
+}
 
 type containerNode struct {
 	cfg      ContainerConfig
@@ -21,55 +120,48 @@ func (n containerNode) RenderTo(w *render.Buf) {
 	if n.cfg.As != "" {
 		tag = render.SafeTagName(n.cfg.As)
 	}
-	w.PutByte('<')
-	w.WriteString(tag)
-	w.WriteString(` class="fui-container`)
-	writeContainerWidthClass(w, n.cfg.Width)
-	if n.cfg.Start {
-		w.WriteString(" fui-container--start")
-	}
-	switch n.cfg.Pad {
-	case ContainerPadNone:
-	case ContainerPadPage, ContainerPadEnd:
-		w.WriteString(" fui-container--pad-")
-		w.WriteString(string(n.cfg.Pad))
-	default:
-		panic("ui: Container unknown Pad " + string(n.cfg.Pad) +
-			`. Pick one of: "" (none), page, end`)
-	}
-	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
-	}
-	w.PutByte('"')
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "class", "id"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.WriteString(` data-cui-comp="ui-container">`)
+	class := containerClassString(n.cfg)
+	writeSimpleRootOpen(w, tag, class, n.cfg.ID, "ui-container", n.cfg.ExtraAttrs, "class", "id")
 	renderNodes(w, n.children)
 	w.WriteString("</")
 	w.WriteString(tag)
 	w.PutByte('>')
 }
 
-func writeContainerWidthClass(w *render.Buf, width ContainerWidth) {
-	switch width {
+func containerClassString(cfg ContainerConfig) string {
+	var b strings.Builder
+	b.WriteString("fui-container")
+	switch cfg.Width {
 	case ContainerNarrow:
-		w.WriteString(" fui-container--narrow")
+		b.WriteString(" fui-container--narrow")
 	case ContainerDefault:
 	case ContainerPage:
-		w.WriteString(" fui-container--page")
+		b.WriteString(" fui-container--page")
 	case ContainerWide:
-		w.WriteString(" fui-container--wide")
+		b.WriteString(" fui-container--wide")
 	case ContainerFull:
-		w.WriteString(" fui-container--full")
+		b.WriteString(" fui-container--full")
 	default:
-		panic("ui: Container unknown Width " + string(width) +
+		panic("ui: Container unknown Width " + string(cfg.Width) +
 			`. Pick one of: narrow, "" (default), page, wide, full`)
 	}
+	if cfg.Start {
+		b.WriteString(" fui-container--start")
+	}
+	switch cfg.Pad {
+	case ContainerPadNone:
+	case ContainerPadPage, ContainerPadEnd:
+		b.WriteString(" fui-container--pad-")
+		b.WriteString(string(cfg.Pad))
+	default:
+		panic("ui: Container unknown Pad " + string(cfg.Pad) +
+			`. Pick one of: "" (none), page, end`)
+	}
+	if cfg.Class != "" {
+		b.WriteByte(' ')
+		b.WriteString(cfg.Class)
+	}
+	return b.String()
 }
 
 // ContainerNode returns a lazy [render.Node] for [Container], streaming
@@ -84,29 +176,18 @@ type stackNode struct {
 }
 
 func (n stackNode) RenderTo(w *render.Buf) {
-	w.WriteString(`<div class="fui-layout fui-stack`)
-	writeLayoutAxisClasses(w, n.cfg.Gap, n.cfg.Align, n.cfg.Justify)
+	extra := n.cfg.Class
 	if n.cfg.TrimMargins {
-		w.WriteString(" fui-stack--trim-margins")
+		extra = cls(extra, "fui-stack--trim-margins")
 	}
 	if n.cfg.Screen {
-		w.WriteString(" fui-stack--screen")
+		extra = cls(extra, "fui-stack--screen")
 	}
 	if n.cfg.StickyHeader {
-		w.WriteString(" fui-stack--sticky-header")
+		extra = cls(extra, "fui-stack--sticky-header")
 	}
-	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
-	}
-	w.WriteString(`" data-cui-comp="ui-layout"`)
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "class", "id"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.PutByte('>')
+	class := buildLayoutClass(stackClasses, n.cfg.Gap, n.cfg.Align, n.cfg.Justify, extra)
+	writeSimpleRootOpen(w, "div", class, n.cfg.ID, "ui-layout", n.cfg.ExtraAttrs, "class", "id")
 	renderNodes(w, n.children)
 	w.WriteString("</div>")
 }
@@ -122,26 +203,12 @@ type clusterNode struct {
 }
 
 func (n clusterNode) RenderTo(w *render.Buf) {
-	w.WriteString(`<div class="fui-layout fui-cluster`)
-	writeLayoutAxisClasses(w, n.cfg.Gap, n.cfg.Align, n.cfg.Justify)
+	var nowrap string
 	if n.cfg.NoWrap {
-		w.WriteString(" fui-cluster--nowrap")
+		nowrap = clusterClasses.Variant(headless.PartRoot, "wrap-none")
 	}
-	if n.cfg.Shrink {
-		w.WriteString(" fui-cluster--shrink")
-	}
-	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
-	}
-	w.WriteString(`" data-cui-comp="ui-layout"`)
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "class", "id"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.PutByte('>')
+	class := buildLayoutClass(clusterClasses, n.cfg.Gap, n.cfg.Align, n.cfg.Justify, nowrap, clusterClass(n.cfg))
+	writeSimpleRootOpen(w, "div", class, n.cfg.ID, "ui-layout", n.cfg.ExtraAttrs, "class", "id")
 	renderNodes(w, n.children)
 	w.WriteString("</div>")
 }
@@ -161,27 +228,26 @@ func (n gridNode) RenderTo(w *render.Buf) {
 	if min == "" {
 		min = "16rem"
 	}
-	w.WriteString(`<div class="fui-layout fui-grid`)
-	if n.cfg.Gap != "" {
-		w.WriteString(" fui-layout--gap-")
-		w.WriteString(string(n.cfg.Gap))
-	}
+	extraClass := n.cfg.Class
 	if n.cfg.Fill {
-		w.WriteString(" fui-grid--fill")
+		extraClass = strings.TrimSpace("fui-grid--fill " + extraClass)
 	}
-	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
+	class := buildLayoutClass(gridClasses, n.cfg.Gap, "", "", extraClass)
+	w.WriteString("<div")
+	if len(n.cfg.ExtraAttrs) == 0 {
+		w.WriteAttr("class", class)
+		w.WriteAttr("data-min", min)
+		if n.cfg.ID != "" {
+			w.WriteAttr("id", n.cfg.ID)
+		}
+	} else {
+		var stack [16]attrKV
+		kvs := appendSafeExtras(stack[:0], n.cfg.ExtraAttrs, "class", "id", "data-min")
+		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-min", v: min})
+		kvs = appendAttrKV(kvs, "id", n.cfg.ID)
+		writeSortedAttrs(w, kvs)
 	}
-	w.WriteString(`" data-cui-comp="ui-layout"`)
-	w.WriteAttr("data-min", min)
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "class", "id", "data-min"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.PutByte('>')
+	w.WriteString(` data-cui-comp="ui-layout">`)
 	renderNodes(w, n.children)
 	w.WriteString("</div>")
 }
@@ -189,21 +255,6 @@ func (n gridNode) RenderTo(w *render.Buf) {
 // GridNode returns a lazy [render.Node] for [Grid].
 func GridNode(cfg GridConfig, children ...render.Node) render.Node {
 	return gridNode{cfg: cfg, children: children}
-}
-
-func writeLayoutAxisClasses(w *render.Buf, gap Gap, align Align, justify Justify) {
-	if gap != "" {
-		w.WriteString(" fui-layout--gap-")
-		w.WriteString(string(gap))
-	}
-	if align != "" {
-		w.WriteString(" fui-layout--align-")
-		w.WriteString(string(align))
-	}
-	if justify != "" {
-		w.WriteString(" fui-layout--justify-")
-		w.WriteString(string(justify))
-	}
 }
 
 func renderNodes(w *render.Buf, children []render.Node) {
@@ -220,23 +271,17 @@ type statusBadgeNode struct {
 }
 
 func (n statusBadgeNode) RenderTo(w *render.Buf) {
-	w.WriteString(`<span class="fui-badge fui-badge--`)
-	w.WriteString(string(n.v))
+	var b strings.Builder
+	b.WriteString("fui-badge fui-badge--")
+	b.WriteString(string(n.v))
 	if n.cfg.Dot {
-		w.WriteString(" fui-badge--dot")
+		b.WriteString(" fui-badge--dot")
 	}
 	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
+		b.WriteByte(' ')
+		b.WriteString(n.cfg.Class)
 	}
-	w.WriteString(`" data-cui-comp="ui-badge"`)
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "class", "id"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.PutByte('>')
+	writeSimpleRootOpen(w, "span", b.String(), n.cfg.ID, "ui-badge", n.cfg.ExtraAttrs, "class", "id")
 	w.WriteEscaped(n.cfg.Label)
 	w.WriteString("</span>")
 }
@@ -255,11 +300,16 @@ func StatusBadgeNode(cfg StatusBadgeConfig) render.Node {
 }
 
 type toggleActionNode struct {
-	cfg ToggleActionConfig
-	tv  ButtonVariant
+	cfg    ToggleActionConfig
+	tv     ButtonVariant
+	method string
 }
 
 func (n toggleActionNode) RenderTo(w *render.Buf) {
+	if n.cfg.IdleIcon != "" || n.cfg.CommittedIcon != "" {
+		w.WriteHTML(ToggleAction(n.cfg))
+		return
+	}
 	state, pressed := "idle", "false"
 	if n.cfg.Committed {
 		state, pressed = "committed", "true"
@@ -272,53 +322,46 @@ func (n toggleActionNode) RenderTo(w *render.Buf) {
 		}
 		failed = stringsForReadOnly(ctx).ActionFailed
 	}
-	w.WriteString(`<button aria-label="`)
-	w.WriteEscaped(n.cfg.IdleLabel)
-	w.WriteString(`" aria-pressed="`)
-	w.WriteString(pressed)
-	w.WriteString(`" class="`)
-	w.WriteString(buttonClassTokens(n.tv, n.cfg.Size))
-	w.WriteString(` fui-toggle-action`)
-	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
+	class := "fui-button " + strings.TrimSpace(buttonClassTokens(n.tv, n.cfg.Size)+" fui-toggle-action "+n.cfg.Class)
+
+	var stack [20]attrKV
+	kvs := appendSafeExtras(stack[:0], n.cfg.ExtraAttrs, "type", "disabled", "data-state", "aria-busy", "aria-pressed", "aria-live")
+	if !hasAttrKey(kvs, "aria-label") {
+		kvs = append(kvs, attrKV{k: "aria-label", v: n.cfg.IdleLabel})
 	}
-	w.WriteString(`" data-cui-comp="ui-toggle-action" data-hui-action="" data-hui-action-endpoint="`)
-	w.WriteEscaped(n.cfg.Endpoint)
-	w.WriteString(`" data-hui-action-failed="`)
-	w.WriteEscaped(failed)
-	writeToggleActionOptionalAttrs(w, n.cfg)
-	w.WriteString(`" data-state="`)
-	w.WriteString(state)
-	w.PutByte('"')
+	kvs = append(kvs,
+		attrKV{k: "aria-pressed", v: pressed},
+		attrKV{k: "class", v: class},
+		attrKV{k: "data-hui-action", v: ""},
+		attrKV{k: "data-hui-action-endpoint", v: n.cfg.Endpoint},
+		attrKV{k: "data-hui-action-failed", v: failed},
+		attrKV{k: "data-state", v: state},
+		attrKV{k: "type", v: "button"},
+	)
+	kvs = appendToggleActionOptionalAttrs(kvs, n.cfg, n.method)
 	if n.cfg.Disabled {
-		w.WriteString(` disabled=""`)
+		kvs = append(kvs, attrKV{k: "disabled", v: ""})
 	}
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	w.WriteString(` type="button"`)
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "type", "data-state", "aria-pressed", "aria-busy", "aria-live", "disabled"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.PutByte('>')
+	kvs = appendAttrKV(kvs, "id", n.cfg.ID)
+
+	w.WriteString("<button")
+	writeSortedAttrs(w, kvs)
+	w.WriteString(` data-cui-comp="ui-toggle-action">`)
 	writeToggleActionSpans(w, n.cfg.Committed, n.cfg.IdleLabel, n.cfg.CommittedLabel)
-	w.WriteString("</button>")
+	w.WriteString(`<span data-cui-internal="" data-hui-action-status="" role="status"></span></button>`)
 }
 
-func writeToggleActionOptionalAttrs(w *render.Buf, cfg ToggleActionConfig) {
+func appendToggleActionOptionalAttrs(kvs []attrKV, cfg ToggleActionConfig, method string) []attrKV {
 	if cfg.Group != "" {
-		w.WriteString(`" data-hui-action-group="`)
-		w.WriteEscaped(cfg.Group)
+		kvs = append(kvs, attrKV{k: "data-hui-action-group", v: cfg.Group})
 	}
-	if cfg.Method != "" && cfg.Method != "POST" {
-		w.WriteString(`" data-hui-action-method="`)
-		w.WriteEscaped(cfg.Method)
+	if method != "" {
+		kvs = append(kvs, attrKV{k: "data-hui-action-method", v: method})
 	}
 	if cfg.AllowUntoggle || cfg.UntoggleEndpoint != "" {
-		w.WriteString(`" data-hui-action-untoggle="`)
-		w.WriteEscaped(cfg.UntoggleEndpoint)
+		kvs = append(kvs, attrKV{k: "data-hui-action-untoggle", v: cfg.UntoggleEndpoint})
 	}
+	return kvs
 }
 
 func writeToggleActionSpans(w *render.Buf, committed bool, idleLabel, doneLabel string) {
@@ -350,7 +393,14 @@ func ToggleActionNode(cfg ToggleActionConfig) render.Node {
 	}
 	tv := buttonVariant("ToggleAction", cfg.Variant)
 	checkButtonSize("ToggleAction", cfg.Size)
-	return toggleActionNode{cfg: cfg, tv: tv}
+	method := headless.ToggleActionProps{
+		Endpoint:         cfg.Endpoint,
+		Method:           cfg.Method,
+		IdleLabel:        cfg.IdleLabel,
+		CommittedLabel:   cfg.CommittedLabel,
+		UntoggleEndpoint: cfg.UntoggleEndpoint,
+	}.Validate()
+	return toggleActionNode{cfg: cfg, tv: tv, method: method}
 }
 
 type buttonNode struct {
@@ -364,44 +414,117 @@ func (n buttonNode) RenderTo(w *render.Buf) {
 		w.WriteHTML(Button(n.cfg))
 		return
 	}
-	w.WriteString(`<button class="`)
-	w.WriteString(buttonClassTokens(n.v, n.cfg.Size))
-	if n.cfg.QuietUntilDirty {
-		w.WriteString(" fui-button--until-dirty")
-	}
-	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
-	}
-	w.WriteString(`" data-cui-comp="ui-button"`)
-	if n.cfg.AriaLabel != "" {
-		w.WriteAttr("aria-label", n.cfg.AriaLabel)
-	}
+	var stack [24]attrKV
+	kvs := appendButtonNodeExtrasAndActions(stack[:0], n.cfg)
+	kvs = append(kvs, attrKV{k: "class", v: buttonNodeClass(n.v, n.cfg)})
+	kvs = appendAttrKV(kvs, "aria-label", n.cfg.AriaLabel)
 	if n.cfg.Disabled {
-		w.WriteString(` disabled=""`)
+		kvs = append(kvs, attrKV{k: "disabled", v: ""})
 	}
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	w.WriteString(` type="`)
-	w.WriteEscaped(n.typ)
-	w.PutByte('"')
-	action, extra := splitButtonAttrs(n.cfg.ExtraAttrs)
-	if !n.cfg.Action.IsZero() {
-		if len(action) == 0 {
-			n.cfg.Action.WriteAttrs(w)
-		} else {
-			w.WriteAttrs(mergeButtonAction(n.cfg.Action, action))
-		}
-	} else if len(action) > 0 {
-		w.WriteAttrs(action)
-	}
-	if len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.PutByte('>')
+	kvs = appendAttrKV(kvs, "id", n.cfg.ID)
+	kvs = append(kvs, attrKV{k: "type", v: n.typ})
+
+	w.WriteString("<button")
+	writeSortedAttrs(w, kvs)
+	w.WriteString(` data-cui-comp="ui-button">`)
 	w.WriteEscaped(n.cfg.Label)
 	w.WriteString("</button>")
+}
+
+func buttonNodeClass(v ButtonVariant, cfg ButtonConfig) string {
+	var b strings.Builder
+	b.WriteString(buttonClassTokens(v, cfg.Size))
+	if cfg.QuietUntilDirty {
+		b.WriteString(" fui-button--until-dirty")
+	}
+	if cfg.Class != "" {
+		b.WriteByte(' ')
+		b.WriteString(cfg.Class)
+	}
+	return b.String()
+}
+
+func appendButtonNodeExtrasAndActions(kvs []attrKV, cfg ButtonConfig) []attrKV {
+	if len(cfg.ExtraAttrs) == 0 {
+		return appendValidatedActionNode(kvs, cfg.Action)
+	}
+	hasWiring := false
+	for k := range cfg.ExtraAttrs {
+		lk := strings.ToLower(k)
+		if lk == "disabled" {
+			panic("ui: Button ExtraAttrs carries disabled — use ButtonConfig.Disabled, the field owns the state")
+		}
+		if strings.HasPrefix(lk, "data-cui-") || strings.HasPrefix(lk, "data-fui-") || strings.HasPrefix(lk, "data-hui-pane-") {
+			hasWiring = true
+		}
+	}
+	if !hasWiring {
+		kvs = appendButtonPlainExtras(kvs, cfg.ExtraAttrs)
+		return appendValidatedActionNode(kvs, cfg.Action)
+	}
+	action, extra := splitButtonAttrs(cfg.ExtraAttrs)
+	merged := mergeButtonAction(cfg.Action, action)
+	validated := headless.ButtonProps{Action: merged}.ValidateAction()
+	kvs = appendSafeExtras(kvs, extra, "type", "disabled", "href", "popovertarget")
+	for k, v := range validated {
+		kvs = append(kvs, attrKV{k: k, v: v})
+	}
+	return kvs
+}
+
+func appendButtonPlainExtras(dst []attrKV, extra html.Attrs) []attrKV {
+	seenStart := len(dst)
+	var seenKeys [16]string
+	seen := seenKeys[:0]
+	for k, v := range extra {
+		lk := strings.ToLower(k)
+		if slices.Contains(seen, lk) {
+			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
+		}
+		seen = append(seen, lk)
+		if lk == "aria-label" || !headless.SafeKey(lk, "type", "disabled", "href", "popovertarget") {
+			continue
+		}
+		dst = append(dst, attrKV{k: lk, v: v})
+	}
+	_ = seenStart
+	return dst
+}
+
+func appendValidatedActionNode(dst []attrKV, act interactive.Action) []attrKV {
+	if act.IsZero() {
+		return dst
+	}
+	start := len(dst)
+	hasConfirm := false
+	act.VisitAttrs(func(k, v string) {
+		if k == "data-cui-confirm" {
+			hasConfirm = true
+		}
+		dst = append(dst, attrKV{k: k, v: v})
+	})
+	hasClose, hasRPC := false, false
+	hasSuccessAction, hasSuccessToast := false, false
+	for _, kv := range dst[start:] {
+		headless.ValidateButtonActionAttr(kv.k, kv.v, hasConfirm)
+		switch kv.k {
+		case "data-cui-action":
+			hasClose = true
+		case "data-cui-rpc":
+			hasRPC = true
+		case "data-cui-rpc-success-action":
+			hasSuccessAction = true
+		case "data-cui-rpc-success-toast":
+			hasSuccessToast = true
+		}
+	}
+	if hasClose && hasRPC {
+		panic("headless: Action carries data-cui-action=\"close\" beside data-cui-rpc — the runtime fires the request and never reaches the close; a close after a request is data-cui-rpc-close")
+	}
+	if hasSuccessAction && !hasSuccessToast {
+		panic("headless: Action carries data-cui-rpc-success-action with no data-cui-rpc-success-toast — the action rides the success toast")
+	}
+	return dst
 }
 
 // ButtonNode returns a lazy [render.Node] for [Button]. When cfg.Action is set,
@@ -512,12 +635,11 @@ func (n dataTableNode) RenderTo(w *render.Buf) {
 		ctx = context.Background()
 	}
 	baseCfg := cfg.toTableConfig()
-	hCols := dataTableColumns(baseCfg)
-	colOpen, colClose := buildDataTableCellTemplates(hCols)
+	hCols := dataTableColumnsFor(baseCfg, false)
+	colOpen, colClose := buildDataTableCellTemplates(hCols, cfg.Responsive)
 
 	writeDataTableOpen(w, ctx, cfg, hCols)
-	capID := writeDataTableCaptionAndHead(w, ctx, cfg, hCols)
-	_ = capID
+	writeDataTableCaptionAndHead(w, ctx, cfg, hCols)
 
 	rw := DataTableRowWriter{w: w, colOpen: colOpen, colClose: colClose}
 	if cfg.RenderRow != nil {
@@ -557,16 +679,17 @@ func (cfg DataTableNodeConfig) toTableConfig() DataTableConfig {
 	}
 }
 
-func buildDataTableCellTemplates(hCols []headless.Column) ([]string, []string) {
+func buildDataTableCellTemplates(hCols []headless.Column, responsive ResponsiveMode) ([]string, []string) {
 	colOpen := make([]string, len(hCols))
 	colClose := make([]string, len(hCols))
+	cards := responsive == ResponsiveCards
 	for j, col := range hCols {
-		colOpen[j], colClose[j] = buildSingleCellTemplate(col)
+		colOpen[j], colClose[j] = buildSingleCellTemplate(col, cards)
 	}
 	return colOpen, colClose
 }
 
-func buildSingleCellTemplate(col headless.Column) (string, string) {
+func buildSingleCellTemplate(col headless.Column, cards bool) (string, string) {
 	var cb strings.Builder
 	tag, role := "td", "cell"
 	if col.RowHeader {
@@ -591,25 +714,33 @@ func buildSingleCellTemplate(col headless.Column) (string, string) {
 		cb.WriteString(` scope="row"`)
 	}
 	cb.WriteByte('>')
+	if cards {
+		cb.WriteString(`<span class="fui-data-table__value">`)
+		return cb.String(), "</span></" + tag + ">"
+	}
 	return cb.String(), "</" + tag + ">"
 }
 
-func writeDataTableOpen(w *render.Buf, ctx context.Context, cfg DataTableNodeConfig, hCols []headless.Column) {
-	w.WriteString(`<div class="fui-data-table`)
+func dataTableRootClass(cfg DataTableNodeConfig) string {
+	rootClass := cfg.Class
 	switch cfg.Responsive {
 	case ResponsiveCards:
-		w.WriteString(" fui-data-table--responsive-cards")
+		rootClass = "fui-data-table--responsive-cards " + rootClass
 	case ResponsiveRows:
-		w.WriteString(" fui-data-table--responsive-rows")
+		rootClass = "fui-data-table--responsive-rows " + rootClass
 	}
 	if cfg.Flush {
-		w.WriteString(" fui-data-table--flush")
+		rootClass = "fui-data-table--flush " + rootClass
 	}
-	if cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(cfg.Class)
+	rootClass = strings.TrimSpace(rootClass)
+	if rootClass == "" {
+		return "fui-data-table"
 	}
-	w.WriteString(`" data-cui-comp="ui-data-table" data-hui-table=""`)
+	return "fui-data-table " + rootClass
+}
+
+func writeDataTableOpen(w *render.Buf, ctx context.Context, cfg DataTableNodeConfig, hCols []headless.Column) {
+	class := dataTableRootClass(cfg)
 	ann := cfg.Summary
 	if cfg.SortBy != "" {
 		ann = headless.TableAnnouncement(headless.TableProps{
@@ -617,30 +748,32 @@ func writeDataTableOpen(w *render.Buf, ctx context.Context, cfg DataTableNodeCon
 			SortBy:  cfg.SortBy,
 			SortDir: headless.SortDir(cfg.SortDir),
 			Summary: cfg.Summary,
-			Strings: StringsFor(ctx),
+			Strings: stringsForReadOnly(ctx),
 		})
 	}
-	if ann != "" {
-		w.WriteAttr("data-hui-table-announcement", ann)
+	w.WriteString("<div")
+	if len(cfg.ExtraAttrs) == 0 {
+		w.WriteAttr("class", class)
+		w.WriteString(` data-hui-table=""`)
+		if ann != "" {
+			w.WriteAttr("data-hui-table-announcement", ann)
+		}
+		if cfg.ID != "" {
+			w.WriteAttr("id", cfg.ID)
+		}
+	} else {
+		var stack [16]attrKV
+		kvs := appendSafeExtras(stack[:0], cfg.ExtraAttrs, "class", "id")
+		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-hui-table", v: ""})
+		kvs = appendAttrKV(kvs, "data-hui-table-announcement", ann)
+		kvs = appendAttrKV(kvs, "id", cfg.ID)
+		writeSortedAttrs(w, kvs)
 	}
-	if cfg.ID != "" {
-		w.WriteAttr("id", cfg.ID)
-	}
-	if extra := headless.Safe(cfg.ExtraAttrs, "class", "id"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.PutByte('>')
+	w.WriteString(` data-cui-comp="ui-data-table">`)
 }
 
-func writeDataTableCaptionAndHead(w *render.Buf, ctx context.Context, cfg DataTableNodeConfig, hCols []headless.Column) string {
-	capID := ""
-	if cfg.Caption != "" {
-		capID = cfg.ID
-		if capID == "" {
-			capID = "table-" + strings.ToLower(strings.ReplaceAll(cfg.Caption, " ", "-"))
-		}
-		capID += "-caption"
-	}
+func writeDataTableCaptionAndHead(w *render.Buf, ctx context.Context, cfg DataTableNodeConfig, hCols []headless.Column) {
+	capID := headless.TableProps{ID: cfg.ID, Caption: cfg.Caption}.CaptionID()
 	w.WriteString(`<div`)
 	if capID != "" {
 		w.WriteAttr("aria-labelledby", capID)
@@ -668,7 +801,7 @@ func writeDataTableCaptionAndHead(w *render.Buf, ctx context.Context, cfg DataTa
 					Query:   cfg.Query,
 					SortBy:  cfg.SortBy,
 					SortDir: headless.SortDir(cfg.SortDir),
-					Strings: StringsFor(ctx),
+					Strings: stringsForReadOnly(ctx),
 				}
 				hdrReady = true
 			}
@@ -678,7 +811,6 @@ func writeDataTableCaptionAndHead(w *render.Buf, ctx context.Context, cfg DataTa
 		writeDataTableHeaderCell(w, col)
 	}
 	w.WriteString(`</tr></thead><tbody role="rowgroup">`)
-	return capID
 }
 
 func writeDataTableHeaderCell(w *render.Buf, col headless.Column) {
@@ -710,6 +842,17 @@ func writeDataTableNodeRow(rw *DataTableRowWriter, r NodeRow) {
 func DataTableNode(cfg DataTableNodeConfig) render.Node {
 	if len(cfg.Columns) == 0 {
 		panic("ui: DataTable requires at least one Column")
+	}
+	for _, c := range cfg.Columns {
+		if c.Key == "" {
+			panic("ui: DataTable Column requires Key")
+		}
+	}
+	if cfg.CaptionHidden && cfg.Caption == "" {
+		panic("ui: DataTableConfig.CaptionHidden without Caption — there is no caption to hide; the caption is what names the table and its scroll region for assistive technology, so set Caption or drop CaptionHidden")
+	}
+	if cfg.Responsive == ResponsiveRows && !hasPhoneTitle(cfg.Columns) {
+		panic("ui: DataTable ResponsiveRows needs one Column with Phone: PhoneTitle; the phone row has no line that names the record")
 	}
 	return dataTableNode{cfg: cfg}
 }

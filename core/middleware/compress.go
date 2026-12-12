@@ -215,6 +215,7 @@ type compressWriter struct {
 	buf         bytes.Buffer
 	fw          *flate.Writer
 	fwDirty     bool
+	streamErr   error
 	crc         uint32
 	rawSize     uint32
 }
@@ -249,9 +250,14 @@ func (w *compressWriter) Write(p []byte) (int, error) {
 	if w.held {
 		w.buf.Write(p)
 		if w.buf.Len() > compressCacheMaxBody {
-			w.spill(false)
+			if err := w.spill(false); err != nil {
+				return 0, err
+			}
 		}
 		return len(p), nil
+	}
+	if w.streamErr != nil {
+		return 0, w.streamErr
 	}
 	return w.writeFlate(p)
 }
@@ -270,9 +276,14 @@ func (w *compressWriter) WriteString(s string) (int, error) {
 	if w.held {
 		w.buf.WriteString(s)
 		if w.buf.Len() > compressCacheMaxBody {
-			w.spill(false)
+			if err := w.spill(false); err != nil {
+				return 0, err
+			}
 		}
 		return len(s), nil
+	}
+	if w.streamErr != nil {
+		return 0, w.streamErr
 	}
 	return w.writeFlateString(s)
 }
@@ -300,7 +311,9 @@ func (w *compressWriter) writeStringUndecided(s string) (int, error) {
 		}
 		return len(s), nil
 	}
-	w.maybeDecideBuffered()
+	if err := w.maybeDecideBuffered(); err != nil {
+		return 0, err
+	}
 	return len(s), nil
 }
 
@@ -351,6 +364,9 @@ func (w *compressWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uin
 	if w.passthrough {
 		return io.WriteString(w.rw, raw)
 	}
+	if w.streamErr != nil {
+		return 0, w.streamErr
+	}
 	if w.held || w.fw == nil {
 		return io.WriteString(w, raw)
 	}
@@ -394,7 +410,9 @@ func (w *compressWriter) writeUndecided(p []byte) (int, error) {
 		}
 		return len(p), nil
 	}
-	w.maybeDecideBuffered()
+	if err := w.maybeDecideBuffered(); err != nil {
+		return 0, err
+	}
 	return len(p), nil
 }
 
@@ -412,16 +430,19 @@ func (w *compressWriter) fastStreamWrite(p []byte) (int, error) {
 	return w.writeFlate(p)
 }
 
-func (w *compressWriter) maybeDecideBuffered() {
+func (w *compressWriter) maybeDecideBuffered() error {
 	switch {
 	case w.buf.Len() > compressCacheMaxBody:
-		_ = w.decide(true)
+		if err := w.decide(true); err != nil {
+			return err
+		}
 		if w.held {
-			w.spill(false)
+			return w.spill(false)
 		}
 	case w.buf.Len() >= compressMinBytes && !w.holdsWhole():
-		_ = w.decide(true)
+		return w.decide(true)
 	}
+	return nil
 }
 
 func (w *compressWriter) ReadFrom(source io.Reader) (int64, error) {
@@ -513,12 +534,12 @@ func (w *compressWriter) holdsWhole() bool {
 	return et != "" && !strings.HasPrefix(et, "W/")
 }
 
-func (w *compressWriter) spill(flushed bool) {
+func (w *compressWriter) spill(flushed bool) error {
 	w.held, w.cacheable = false, false
 	if flushed {
 		weakenETag(w.Header())
 	}
-	w.startStream()
+	return w.startStream()
 }
 
 func weakenETag(h http.Header) {
@@ -563,26 +584,34 @@ func (w *compressWriter) decide(compress bool) error {
 		w.cacheable = cacheControlImmutable(h)
 		return nil
 	}
-	w.startStream()
-	return nil
+	return w.startStream()
 }
 
 func cacheControlImmutable(h http.Header) bool {
 	return strings.Contains(strings.Join(h.Values("Cache-Control"), ","), "immutable")
 }
 
-func (w *compressWriter) startStream() {
+func (w *compressWriter) startStream() error {
 	w.sendHeader()
-	_, _ = w.rw.Write(gzipHeaderBytes[:])
+	if _, err := w.rw.Write(gzipHeaderBytes[:]); err != nil {
+		w.streamErr = err
+		w.buf.Reset()
+		return err
+	}
 	w.fw = flateWriters.Get().(*flate.Writer)
 	w.fw.Reset(w.rw)
 	w.fwDirty = false
 	w.crc = 0
 	w.rawSize = 0
 	if w.buf.Len() > 0 {
-		_, _ = w.writeFlate(w.buf.Bytes())
+		_, err := w.writeFlate(w.buf.Bytes())
 		w.buf.Reset()
+		if err != nil {
+			w.streamErr = err
+			return err
+		}
 	}
+	return nil
 }
 
 func (w *compressWriter) sendHeader() {
@@ -602,7 +631,7 @@ func (w *compressWriter) Flush() {
 		_ = w.decide(w.eligible() && w.buf.Len() > 0)
 	}
 	if w.held {
-		w.spill(true)
+		_ = w.spill(true)
 	}
 	if w.fw != nil && w.fwDirty {
 		_ = w.fw.Flush()
@@ -676,11 +705,13 @@ func (w *compressWriter) closeGzipWriter() {
 	if w.fw == nil {
 		return
 	}
-	_ = w.fw.Close()
-	var trailer [8]byte
-	binary.LittleEndian.PutUint32(trailer[0:4], w.crc)
-	binary.LittleEndian.PutUint32(trailer[4:8], w.rawSize)
-	_, _ = w.rw.Write(trailer[:])
+	if w.streamErr == nil {
+		_ = w.fw.Close()
+		var trailer [8]byte
+		binary.LittleEndian.PutUint32(trailer[0:4], w.crc)
+		binary.LittleEndian.PutUint32(trailer[4:8], w.rawSize)
+		_, _ = w.rw.Write(trailer[:])
+	}
 	w.fw.Reset(nil)
 	flateWriters.Put(w.fw)
 	w.fw = nil

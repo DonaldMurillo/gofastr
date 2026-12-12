@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -42,25 +44,17 @@ func (n cardNode) RenderTo(w *render.Buf) {
 	if n.cfg.Article {
 		tag = "article"
 	}
-	w.PutByte('<')
-	w.WriteString(tag)
-	w.WriteString(` class="fui-card`)
+	var classB strings.Builder
+	classB.WriteString("fui-card")
 	if n.cfg.Variant != CardElevated && n.cfg.Variant != "" {
-		w.WriteString(" fui-card--")
-		w.WriteString(string(n.cfg.Variant))
+		classB.WriteString(" fui-card--")
+		classB.WriteString(string(n.cfg.Variant))
 	}
 	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
+		classB.WriteByte(' ')
+		classB.WriteString(n.cfg.Class)
 	}
-	w.PutByte('"')
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "class", "id", "href"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.WriteString(` data-cui-comp="ui-card">`)
+	writeSimpleRootOpen(w, tag, classB.String(), n.cfg.ID, "ui-card", n.cfg.ExtraAttrs, "class", "id", "href")
 	n.writeHeader(w)
 	n.writeBody(w)
 	if n.cfg.Footer != nil {
@@ -165,23 +159,33 @@ type collapsibleNode struct {
 }
 
 func (n collapsibleNode) RenderTo(w *render.Buf) {
-	w.WriteString(`<details class="fui-collapsible`)
+	class := "fui-collapsible"
 	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
+		class += " " + n.cfg.Class
 	}
-	w.WriteString(`" data-hui-disclosure=""`)
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	if n.cfg.Name != "" {
-		w.WriteAttr("name", n.cfg.Name)
-	}
-	if n.cfg.Open {
-		w.WriteString(` open=""`)
-	}
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "open", "name"); len(extra) > 0 {
-		w.WriteAttrs(extra)
+	w.WriteString("<details")
+	if len(n.cfg.ExtraAttrs) == 0 {
+		w.WriteAttr("class", class)
+		w.WriteString(` data-hui-disclosure=""`)
+		if n.cfg.ID != "" {
+			w.WriteAttr("id", n.cfg.ID)
+		}
+		if n.cfg.Name != "" {
+			w.WriteAttr("name", n.cfg.Name)
+		}
+		if n.cfg.Open {
+			w.WriteString(` open=""`)
+		}
+	} else {
+		var stack [16]attrKV
+		kvs := appendSafeExtras(stack[:0], n.cfg.ExtraAttrs, "open", "name")
+		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-hui-disclosure", v: ""})
+		kvs = appendAttrKV(kvs, "id", n.cfg.ID)
+		kvs = appendAttrKV(kvs, "name", n.cfg.Name)
+		if n.cfg.Open {
+			kvs = append(kvs, attrKV{k: "open", v: ""})
+		}
+		writeSortedAttrs(w, kvs)
 	}
 	w.WriteString(` data-cui-comp="fui-collapsible"><summary class="fui-collapsible__summary" data-cui-internal=""><span data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Summary)
@@ -211,25 +215,20 @@ func (n statCardNode) RenderTo(w *render.Buf) {
 		w.WriteHTML(StatCard(n.cfg))
 		return
 	}
-	w.WriteString(`<div class="fui-stat-card`)
+	var classB strings.Builder
+	classB.WriteString("fui-stat-card")
 	if n.cfg.Plain {
-		w.WriteString(" fui-stat-card--plain")
+		classB.WriteString(" fui-stat-card--plain")
 	}
 	if n.cfg.Tile {
-		w.WriteString(" fui-stat-card--tile")
+		classB.WriteString(" fui-stat-card--tile")
 	}
 	if n.cfg.Class != "" {
-		w.PutByte(' ')
-		w.WriteEscaped(n.cfg.Class)
+		classB.WriteByte(' ')
+		classB.WriteString(n.cfg.Class)
 	}
-	w.WriteString(`" data-cui-comp="ui-stat-card"`)
-	if n.cfg.ID != "" {
-		w.WriteAttr("id", n.cfg.ID)
-	}
-	if extra := headless.Safe(n.cfg.ExtraAttrs, "class", "id"); len(extra) > 0 {
-		w.WriteAttrs(extra)
-	}
-	w.WriteString(`><p class="fui-stat-card__label" data-cui-internal="">`)
+	writeSimpleRootOpen(w, "div", classB.String(), n.cfg.ID, "ui-stat-card", n.cfg.ExtraAttrs, "class", "id")
+	w.WriteString(`<p class="fui-stat-card__label" data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Label)
 	w.WriteString(`</p><p class="fui-stat-card__value" data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Value)

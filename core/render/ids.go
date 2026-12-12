@@ -389,54 +389,97 @@ func writtenIDs(s string) []string {
 	if !mayContainIDAttr(s) {
 		return nil
 	}
+	if ids, ok := writtenIDsFast(s); ok {
+		return ids
+	}
+	return writtenIDsTokenizer(s)
+}
+
+func writtenIDsFast(s string) ([]string, bool) {
 	var out []string
 	for i := 0; i < len(s); {
 		lt := strings.IndexByte(s[i:], '<')
 		if lt < 0 {
-			return out
+			return out, true
 		}
-		next, stop := advanceWrittenIDMarkup(s, i+lt, &out)
+		next, stop, fallback := advanceWrittenIDMarkup(s, i+lt, &out)
+		if fallback {
+			return nil, false
+		}
 		if stop {
-			return out
+			return out, true
 		}
 		i = next
 	}
-	return out
+	return out, true
 }
 
-func advanceWrittenIDMarkup(s string, ltPos int, out *[]string) (int, bool) {
+func writtenIDsTokenizer(s string) []string {
+	var out []string
+	z := html.NewTokenizer(strings.NewReader(s))
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			return out
+		}
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		if id := tokenizerTagID(z); id != "" && !containsToken(id) {
+			out = append(out, id)
+		}
+	}
+}
+
+func tokenizerTagID(z *html.Tokenizer) string {
+	_, more := z.TagName()
+	for more {
+		var k, v []byte
+		k, v, more = z.TagAttr()
+		if string(k) == "id" {
+			return string(v)
+		}
+	}
+	return ""
+}
+
+func advanceWrittenIDMarkup(s string, ltPos int, out *[]string) (int, bool, bool) {
 	if ltPos+1 >= len(s) {
-		return len(s), true
+		return len(s), true, false
 	}
 	next := s[ltPos+1]
 	switch {
 	case next == '!':
-		return skipBangMarkup(s, ltPos+2), false
+		return skipBangMarkup(s, ltPos+2), false, false
 	case next == '?' || next == '/':
 		gt := strings.IndexByte(s[ltPos+2:], '>')
 		if gt < 0 {
-			return len(s), true
+			return len(s), true, false
 		}
-		return ltPos + 2 + gt + 1, false
+		return ltPos + 2 + gt + 1, false, false
 	case isASCIIAlpha(next):
 		return scanWrittenIDTag(s, ltPos+1, out)
 	default:
-		return ltPos + 1, false
+		return ltPos + 1, false, false
 	}
 }
 
-func scanWrittenIDTag(s string, nameStart int, out *[]string) (int, bool) {
+func scanWrittenIDTag(s string, nameStart int, out *[]string) (int, bool, bool) {
 	end, tagName, id, complete := scanStartTagForID(s, nameStart)
 	if !complete {
-		return len(s), true
+		return len(s), true, false
 	}
 	if id != "" && !containsToken(id) {
 		*out = append(*out, id)
 	}
 	if isRawTextTag(tagName) {
-		return skipRawTextEnd(s, end, tagName), false
+		next, ok := skipRawTextEnd(s, end, tagName)
+		if !ok {
+			return 0, false, true
+		}
+		return next, false, false
 	}
-	return end, false
+	return end, false, false
 }
 
 func skipBangMarkup(s string, after int) int {
@@ -622,30 +665,45 @@ func isRawTextTag(name string) bool {
 	}
 }
 
-func skipRawTextEnd(s string, from int, tagName string) int {
+func skipRawTextEnd(s string, from int, tagName string) (int, bool) {
 	if strings.EqualFold(tagName, "plaintext") {
-		return len(s)
+		return len(s), true
 	}
+	isScript := strings.EqualFold(tagName, "script")
 	n := len(tagName)
 	for i := from; i+2+n <= len(s); {
 		off := strings.Index(s[i:], "</")
 		if off < 0 {
-			return len(s)
+			return len(s), true
+		}
+		if isScript && strings.Contains(s[from:i+off], "<!--") {
+			// HTML5 script data escaped / double-escaped state ("<!--" inside <script>)
+			// can nest <script>...</script> before closing; defer to x/net/html.
+			return 0, false
 		}
 		pos := i + off + 2
-		if pos+n <= len(s) && strings.EqualFold(s[pos:pos+n], tagName) {
-			after := pos + n
-			if after >= len(s) || isHTMLSpaceByte(s[after]) || s[after] == '>' || s[after] == '/' {
-				gt := strings.IndexByte(s[after:], '>')
-				if gt < 0 {
-					return len(s)
-				}
-				return after + gt + 1
-			}
+		if end, matched := matchRawTextClose(s, pos, tagName); matched {
+			return end, true
 		}
 		i = pos
 	}
-	return len(s)
+	return len(s), true
+}
+
+func matchRawTextClose(s string, pos int, tagName string) (int, bool) {
+	n := len(tagName)
+	if pos+n > len(s) || !strings.EqualFold(s[pos:pos+n], tagName) {
+		return 0, false
+	}
+	after := pos + n
+	if after < len(s) && !isHTMLSpaceByte(s[after]) && s[after] != '>' && s[after] != '/' {
+		return 0, false
+	}
+	gt := strings.IndexByte(s[after:], '>')
+	if gt < 0 {
+		return len(s), true
+	}
+	return after + gt + 1, true
 }
 
 func mayContainIDAttr(s string) bool {
