@@ -361,7 +361,7 @@ func (fd FieldDeclaration) Field() (schema.Field, error) {
 		Max:          fd.Max,
 		Min:          fd.Min,
 		Pattern:      fd.Pattern,
-		Values:       fd.Values,
+		Values:       slices.Clone(fd.Values),
 		To:           fd.To,
 		Many:         fd.Many,
 	}, nil

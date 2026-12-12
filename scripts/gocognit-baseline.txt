@@ -1371,7 +1371,6 @@
 28 core/acp/callback_log_security_test.go TestCallbackPanicsAreLogged
 22 core/acp/panic_security_test.go TestEmbedderPanicBecomesInternalError
 30 core/acp/params_strict_security_test.go TestACPParamsRedRefuseFoldedKeys
-50 core/acp/protocol.go (Update).MarshalJSON
 16 core/acp/server.go (*Client).RequestPermission
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
@@ -1513,7 +1512,6 @@
 18 core/moduleproto/frame.go (*Frame).UnmarshalJSON
 17 core/moduleproto/frame_strict_security_test.go TestReadFrameRejectsAmbiguousKeysRed
 20 core/moduleproto/handshake_security_test.go TestHandshakeWarmupHostileAnswers
-30 core/moduleproto/peer.go (*Peer).call
 30 core/moduleproto/peer.go (*Peer).dispatch
 16 core/moduleproto/peer_security_test.go TestAbandonedWindowCountsOnlyUnansweredIDs
 31 core/moduleproto/peer_stall_security_test.go TestCallersAtTheCapNeverStall
@@ -1589,7 +1587,6 @@
 18 core/yaml/yaml.go (*quoteScanner).next
 20 core/yaml/yaml.go decodeDoubleQuoted
 22 core/yaml/yaml.go isCoreFloat
-19 core/yaml/yaml.go parseScalar
 17 core/yaml/yaml_test.go TestMappingScalarColumnUsesValuePosition
 18 framework/a2a.go (*App).entitySkillHandler
 23 framework/a2a.go (*App).entitySkillSetsFrom
@@ -2600,7 +2597,6 @@
 42 framework/sdkdocs/cache_security_test.go TestArtifactCachePrivacy
 20 framework/sdkdocs/opmatrix_test.go TestExampleTabsUseValuesTheServerAccepts
 21 framework/sdkdocs/readonly_reference_test.go TestReadOnlyReferenceOmitsWrites
-18 framework/sdkdocs/screens.go (*entityScreen).endpointsTable
 16 framework/sdkdocs/screens.go (*entityScreen).fieldsTable
 26 framework/sdkdocs/screens.go exampleFilter
 28 framework/sdkdocs/sdkdocs.go (*site).artifactHandler

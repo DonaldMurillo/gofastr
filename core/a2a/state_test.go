@@ -176,6 +176,32 @@ func TestDoubleCompleteSecondFails(t *testing.T) {
 	}
 }
 
+func TestWorkingBlockedOnlyAfterPersistedPause(t *testing.T) {
+	store := &conflictOnceStore{MemoryStore: NewMemoryStore()}
+	h := newHarness(t, func(cfg *Config) { cfg.Store = store })
+	h.setHandler(func(_ context.Context, tc TaskContext) error {
+		store.armed.Store(true)
+		if err := tc.RequireInput(TextPart("discard")); !errors.Is(err, errConcurrentChange) {
+			return fmt.Errorf("expected pause conflict, got %v", err)
+		}
+		if err := tc.Working(TextPart("retrying")); err != nil {
+			t.Errorf("Working after refused pause: %v", err)
+			return err
+		}
+		if err := tc.RequireInput(TextPart("more?")); err != nil {
+			return err
+		}
+		if err := tc.Working(); err == nil {
+			t.Error("Working succeeded after committed pause")
+		}
+		return nil
+	})
+	task := h.send("alice")
+	if task.Status.State != TaskStateInputRequired || statusText(task) != "more?" || len(task.History) != 3 {
+		t.Fatalf("want user, working and committed pause, got %+v", task)
+	}
+}
+
 // TestResumeFromInputRequired pins the resume path: the handler runs a
 // second time with the new message, sees the prior history, and the
 // final state is COMPLETED.

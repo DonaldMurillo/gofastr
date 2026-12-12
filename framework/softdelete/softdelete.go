@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -23,6 +25,15 @@ func WithSoftDelete(ent *entity.Entity) *entity.Entity {
 		ent.Config.Scope = &entity.ScopeConfig{}
 	}
 	ent.Config.Scope.SoftDelete = true
+	for _, f := range ent.GetFields() {
+		if strings.EqualFold(f.Name, "deleted_at") {
+			return ent
+		}
+	}
+	system := schema.Schema{Fields: ent.Config.WithSystemFields().Fields}
+	if f, ok := system.FieldByName("deleted_at"); ok {
+		ent.Config.Fields = append(slices.Clip(ent.Config.Fields), f)
+	}
 	return ent
 }
 

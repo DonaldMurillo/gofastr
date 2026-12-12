@@ -3,6 +3,9 @@ package db
 import (
 	"context"
 	"database/sql"
+	"runtime/debug"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -34,6 +37,48 @@ func TestCommitQueueSecondDrainIsANoOp(t *testing.T) {
 	q.RunAfterCommit()
 	if runs != 1 {
 		t.Fatalf("work ran %d times across two drains, want exactly 1", runs)
+	}
+}
+
+func failingCommitCallback() { panic("callback failed") }
+
+func TestCommitQueuePanicDoesNotDropCommittedWork(t *testing.T) {
+	_, tx := savepointTx(t)
+	ctx, queue := WithTxQueue(t.Context(), tx)
+	var ran []string
+	err := InSavepoint(ctx, tx, func(ctx context.Context, tx *sql.Tx) error {
+		inner, _ := CommitQueueFromContext(ctx)
+		inner.Add(failingCommitCallback)
+		inner.Add(func() { ran = append(ran, "inner") })
+		return insert("saved")(ctx, tx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue.Add(func() { panic("later failure") })
+	queue.Add(func() { ran = append(ran, "outer") })
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var recovered any
+	var stack string
+	func() {
+		defer func() {
+			recovered = recover()
+			stack = string(debug.Stack())
+		}()
+		queue.RunAfterCommit()
+	}()
+	if recovered != "callback failed" {
+		t.Fatalf("panic = %v, want the callback panic", recovered)
+	}
+	if !strings.Contains(stack, "failingCommitCallback") {
+		t.Errorf("panic lost the failing callback's stack: %s", stack)
+	}
+	queue.RunAfterCommit()
+	if !slices.Equal(ran, []string{"inner", "outer"}) {
+		t.Fatalf("callbacks after panic = %v, want [inner outer] exactly once", ran)
 	}
 }
 

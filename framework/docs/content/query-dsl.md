@@ -79,6 +79,9 @@ qb, err := dsl.BuildDSLQuery(app.Registry, `tickets.where(status="open").order(-
 
 Separate each call from the preceding entity or call with a dot. End the
 expression with the entity name or the closing parenthesis of the last call.
+Use `.order(created_at)` for ascending order. Both `.order(-created_at)`
+and `.order(created_at desc)` sort newest first. A descending sort cannot
+be combined with `.after(...)`.
 
 > **Security warning:** `dsl.BuildDSLQuery` checks field names, `Hidden`, and `NoQuery`, but it applies **no** `OwnerField`, `MultiTenant`, `ReadScope`, or `SoftDelete` scoping. Always append your caller/tenant/soft-delete predicates to `qb` before executing it on behalf of a user.
 

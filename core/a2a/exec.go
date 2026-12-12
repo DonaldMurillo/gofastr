@@ -54,12 +54,11 @@ type taskRun struct {
 	owner string
 	req   *http.Request
 
-	mu          sync.Mutex
-	rec         *TaskRecord
-	msg         *Message
-	interrupted bool
-	rn          *run
-	runCtx      context.Context
+	mu     sync.Mutex
+	rec    *TaskRecord
+	msg    *Message
+	rn     *run
+	runCtx context.Context
 }
 
 func (t *taskRun) attach(rn *run, runCtx context.Context) {
@@ -117,7 +116,7 @@ func (t *taskRun) Working(parts ...Part) error {
 			return nil, errTerminalRefusal(task.ID, state, TaskStateWorking)
 		case state == TaskStateWorking:
 			return nil, nil
-		case t.interrupted:
+		case state.Interrupted():
 			return nil, errors.New("a2a: task paused for input in this run; Working refused until resumed")
 		}
 		return t.setStatusInPlace(task, TaskStateWorking, parts), nil
@@ -171,27 +170,27 @@ func (t *taskRun) Artifact(a Artifact, appendParts bool) error {
 
 // Complete ends the task in TASK_STATE_COMPLETED.
 func (t *taskRun) Complete(parts ...Part) error {
-	return t.mutate(t.terminalFn(TaskStateCompleted, parts))
+	return t.mutate(t.transitionFn(TaskStateCompleted, parts))
 }
 
 // Fail ends the task in TASK_STATE_FAILED.
 func (t *taskRun) Fail(parts ...Part) error {
-	return t.mutate(t.terminalFn(TaskStateFailed, parts))
+	return t.mutate(t.transitionFn(TaskStateFailed, parts))
 }
 
 // Reject ends the task in TASK_STATE_REJECTED.
 func (t *taskRun) Reject(parts ...Part) error {
-	return t.mutate(t.terminalFn(TaskStateRejected, parts))
+	return t.mutate(t.transitionFn(TaskStateRejected, parts))
 }
 
 // RequireInput pauses the task in TASK_STATE_INPUT_REQUIRED.
 func (t *taskRun) RequireInput(parts ...Part) error {
-	return t.mutate(t.pauseFn(TaskStateInputRequired, parts))
+	return t.mutate(t.transitionFn(TaskStateInputRequired, parts))
 }
 
 // RequireAuth pauses the task in TASK_STATE_AUTH_REQUIRED.
 func (t *taskRun) RequireAuth(parts ...Part) error {
-	return t.mutate(t.pauseFn(TaskStateAuthRequired, parts))
+	return t.mutate(t.transitionFn(TaskStateAuthRequired, parts))
 }
 
 var errConcurrentChange = errors.New("a2a: task changed concurrently")
@@ -200,7 +199,7 @@ func errTerminalRefusal(id string, state, want TaskState) error {
 	return fmt.Errorf("a2a: task %s is %s; refusing transition to %s", id, state, want)
 }
 
-func (t *taskRun) terminalFn(state TaskState, parts []Part) func(*Task) (*StreamResponse, error) {
+func (t *taskRun) transitionFn(state TaskState, parts []Part) func(*Task) (*StreamResponse, error) {
 	return func(task *Task) (*StreamResponse, error) {
 		if err := validateParts(parts); err != nil {
 			return nil, err
@@ -208,19 +207,6 @@ func (t *taskRun) terminalFn(state TaskState, parts []Part) func(*Task) (*Stream
 		if cur := task.Status.State; cur.Terminal() {
 			return nil, errTerminalRefusal(task.ID, cur, state)
 		}
-		return t.setStatusInPlace(task, state, parts), nil
-	}
-}
-
-func (t *taskRun) pauseFn(state TaskState, parts []Part) func(*Task) (*StreamResponse, error) {
-	return func(task *Task) (*StreamResponse, error) {
-		if err := validateParts(parts); err != nil {
-			return nil, err
-		}
-		if cur := task.Status.State; cur.Terminal() {
-			return nil, errTerminalRefusal(task.ID, cur, state)
-		}
-		t.interrupted = true
 		return t.setStatusInPlace(task, state, parts), nil
 	}
 }
@@ -291,7 +277,7 @@ func (t *taskRun) mutate(build func(task *Task) (*StreamResponse, error)) error 
 		return fmt.Errorf("a2a: persist task %s: %w", t.rec.Task.ID, err)
 	}
 	t.rec = cand
-	if t.interrupted && t.rn != nil {
+	if cand.Task.Status.State.Interrupted() && t.rn != nil {
 		t.rn.pausedAt.Store(cand.Version)
 	}
 	if ev != nil {

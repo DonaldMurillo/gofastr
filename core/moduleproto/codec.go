@@ -78,7 +78,7 @@ func EncodeFrame(f *Frame, maxFrameBytes int) ([]byte, error) {
 	return body, nil
 }
 
-func (c *Codec) writeFrame(f *Frame, locked func()) error {
+func (c *Codec) writeFrame(f *Frame, locked func() error) error {
 	body, err := EncodeFrame(f, c.max)
 	if err != nil {
 		return err
@@ -86,7 +86,9 @@ func (c *Codec) writeFrame(f *Frame, locked func()) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if locked != nil {
-		locked()
+		if err := locked(); err != nil {
+			return err
+		}
 	}
 	if c.werr != nil {
 		return c.werr

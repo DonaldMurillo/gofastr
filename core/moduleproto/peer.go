@@ -243,40 +243,17 @@ func (p *Peer) call(ctx context.Context, method string, params any, onID func(id
 	p.inflight++
 	p.mu.Unlock()
 
-	id := p.nextID.Add(1)
-
-	ch := make(chan *Frame, 1)
+	c := &pendingCall{id: p.nextID.Add(1), reply: make(chan *Frame, 1)}
 	p.mu.Lock()
-	p.pending[id] = ch
+	p.pending[c.id] = c.reply
 	p.mu.Unlock()
-
-	var writing chan error
-
-	defer func() {
-		p.mu.Lock()
-		if _, stillPending := p.pending[id]; stillPending {
-			delete(p.pending, id)
-			p.noteAbandonedLocked(id)
-		}
-		if writing == nil {
-			p.inflight--
-		}
-		p.mu.Unlock()
-		if writing != nil {
-			go func(w <-chan error) {
-				<-w
-				p.mu.Lock()
-				p.inflight--
-				p.mu.Unlock()
-			}(writing)
-		}
-	}()
+	defer p.retireCall(c)
 
 	if onID != nil {
-		onID(id)
+		onID(c.id)
 	}
 
-	idCopy := id
+	idCopy := c.id
 	frame := &Frame{
 		JSONRPC: "2.0",
 		ID:      &idCopy,
@@ -287,14 +264,43 @@ func (p *Peer) call(ctx context.Context, method string, params any, onID func(id
 		return nil, err
 	}
 	wrote := make(chan error, 1)
-	writing = wrote
-	go func() { wrote <- p.codec.WriteFrame(frame) }()
+	c.writing = wrote
+	go func() { wrote <- p.codec.writeFrame(frame, p.checkOpen) }()
+	return p.awaitCall(ctx, c)
+}
 
+type pendingCall struct {
+	id      uint64
+	reply   chan *Frame
+	writing <-chan error
+}
+
+func (p *Peer) retireCall(c *pendingCall) {
+	p.mu.Lock()
+	if _, stillPending := p.pending[c.id]; stillPending {
+		delete(p.pending, c.id)
+		p.noteAbandonedLocked(c.id)
+	}
+	if c.writing == nil {
+		p.inflight--
+	}
+	p.mu.Unlock()
+	if writing := c.writing; writing != nil {
+		go func() {
+			<-writing
+			p.mu.Lock()
+			p.inflight--
+			p.mu.Unlock()
+		}()
+	}
+}
+
+func (p *Peer) awaitCall(ctx context.Context, c *pendingCall) (json.RawMessage, error) {
 	var answer *Frame
 	for {
 		select {
-		case err := <-writing:
-			writing = nil
+		case err := <-c.writing:
+			c.writing = nil
 			if answer != nil {
 				return answerResult(answer)
 			}
@@ -312,14 +318,26 @@ func (p *Peer) call(ctx context.Context, method string, params any, onID func(id
 				return nil, ferr
 			}
 			return nil, ErrClosed
-		case f := <-ch:
-			if writing != nil {
+		case f := <-c.reply:
+			if c.writing != nil {
 				answer = f
 				continue
 			}
 			return answerResult(f)
 		}
 	}
+}
+
+// Requests and notifications may wait behind another write until after EOF.
+// Check again under the codec lock, leaving served responses free to finish.
+func (p *Peer) checkOpen() error {
+	if !p.closed.Load() {
+		return nil
+	}
+	if err := p.FatalError(); err != nil {
+		return err
+	}
+	return ErrClosed
 }
 
 func answerResult(f *Frame) (json.RawMessage, error) {
@@ -360,7 +378,7 @@ func (p *Peer) Notify(ctx context.Context, method string, params any) error {
 	p.mu.Unlock()
 	done := make(chan error, 1)
 	go func() {
-		err := p.codec.WriteFrame(frame)
+		err := p.codec.writeFrame(frame, p.checkOpen)
 		p.mu.Lock()
 		p.notifyPending--
 		p.mu.Unlock()
@@ -412,6 +430,7 @@ func (p *Peer) retireCancel(id uint64, slot *cancelSlot) {
 func (p *Peer) readLoop() {
 	defer close(p.done)
 	defer p.stopServing()
+	defer p.closed.Store(true)
 	for {
 		f, err := p.codec.ReadFrame()
 		if err != nil {
@@ -630,10 +649,11 @@ func (p *Peer) deliverResponse(f *Frame) {
 }
 
 func (p *Peer) writeServed(resp *Frame) {
-	err := p.codec.writeFrame(resp, func() {
+	err := p.codec.writeFrame(resp, func() error {
 		p.mu.Lock()
 		p.respPending--
 		p.mu.Unlock()
+		return nil
 	})
 	if err != nil {
 		p.setFatal(err)

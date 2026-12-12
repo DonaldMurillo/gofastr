@@ -104,6 +104,10 @@ func (s *SlowQueryLogger) observe(ctx context.Context, kind, query string, args 
 	if s.threshold <= 0 || dur < s.threshold {
 		return
 	}
+	var ctxErr error
+	if err != nil {
+		ctxErr = ctx.Err()
+	}
 	s.hits.Add(1)
 	attrs := []slog.Attr{
 		slog.String("kind", kind),
@@ -112,7 +116,7 @@ func (s *SlowQueryLogger) observe(ctx context.Context, kind, query string, args 
 		slog.Int("args", len(args)),
 	}
 	if err != nil {
-		attrs = appendErrorMetadata(attrs, err)
+		attrs = appendErrorMetadata(attrs, err, ctxErr)
 	}
 	logger := s.getLogger()
 	if logger == nil {
@@ -121,22 +125,32 @@ func (s *SlowQueryLogger) observe(ctx context.Context, kind, query string, args 
 	logger.LogAttrs(ctx, slog.LevelWarn, "slow query", attrs...)
 }
 
-func appendErrorMetadata(attrs []slog.Attr, err error) []slog.Attr {
-	kind := "database_error"
+func errorKind(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		kind = "deadline_exceeded"
+		return "deadline_exceeded"
 	case errors.Is(err, context.Canceled):
-		kind = "canceled"
+		return "canceled"
 	}
-	attrs = append(attrs, slog.String("err", kind))
+	return "database_error"
+}
+
+func appendErrorMetadata(attrs []slog.Attr, err, ctxErr error) []slog.Attr {
+	var code string
 	if state, ok := errors.AsType[interface {
 		error
 		SQLState() string
 	}](err); ok {
-		if code := state.SQLState(); validSQLState(code) {
-			attrs = append(attrs, slog.String("sqlstate", code))
-		}
+		code = state.SQLState()
+	}
+	kind := errorKind(err)
+	// PostgreSQL reports query_canceled for both client cancellation and server timeouts.
+	if code == "57014" && kind == "database_error" {
+		kind = errorKind(ctxErr)
+	}
+	attrs = append(attrs, slog.String("err", kind))
+	if validSQLState(code) {
+		attrs = append(attrs, slog.String("sqlstate", code))
 	}
 	if coded, ok := errors.AsType[interface {
 		error

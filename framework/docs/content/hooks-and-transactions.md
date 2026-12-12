@@ -85,6 +85,10 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 - **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`.
 - **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
 
+If an after-commit callback panics, `RunAfterCommit` finishes the remaining
+callbacks in registration order, then propagates the first panic. The
+transaction has already committed.
+
 ## Hook-skip & behavior matrix
 
 | Operation | Hooks behavior |

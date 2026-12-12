@@ -195,6 +195,77 @@ func TestEntityReferencePage(t *testing.T) {
 	}
 }
 
+func TestExamplesFollowManifestEntities(t *testing.T) {
+	reg := testRegistry()
+	reg.entities[0].Config.Endpoints = []entity.Endpoint{
+		{Method: "POST", Path: "{id}/pay", Name: "pay_invoice", SDK: true, Handler: http.NotFoundHandler()},
+	}
+	// Invoices come first in the reference, but the SDK covers only posts.
+	srv := mountedServer(t, Config{Registry: reg, IncludeGated: true, Artifacts: testArtifacts(t, reg, true)})
+	_, index := get(t, srv, "/docs/api")
+	quickstart := renderedText(t, index)
+	if !strings.Contains(quickstart, "c.ListPosts(") || !strings.Contains(quickstart, "api.posts.list(") {
+		t.Error("quickstart should use posts, the entity in the SDK")
+	}
+
+	_, body := get(t, srv, "/docs/api/entities/invoices")
+	invoices := renderedText(t, body)
+	if !strings.Contains(invoices, "/invoices?amount_gte=10") {
+		t.Error("invoices should still have a curl example")
+	}
+	if !strings.Contains(invoices, "pay_invoice") {
+		t.Error("invoices should still document its custom endpoint")
+	}
+	for _, call := range []string{"c.ListInvoices(", "api.invoices.list(", "c.PayInvoice", "api.invoices.payInvoice"} {
+		if strings.Contains(invoices, call) {
+			t.Errorf("invoices page names %s, missing from the SDK", call)
+		}
+	}
+}
+
+func TestExamplesFollowManifestTargets(t *testing.T) {
+	reg := testRegistry()
+	reg.entities[1].Config.Endpoints = []entity.Endpoint{
+		{Method: "POST", Path: "{id}/feature", Name: "feature_post", SDK: true, Handler: http.NotFoundHandler()},
+		{Method: "GET", Path: "stats", Name: "post_stats", Handler: http.NotFoundHandler()},
+	}
+	for target, omit := range map[string][]string{
+		"go":       {"js", "js-types"},
+		"js":       {"go"},
+		"js-types": {"go", "js"},
+	} {
+		dist := testArtifacts(t, reg, true)
+		m, err := sdk.ReadManifest(dist)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range omit {
+			delete(m.Artifacts, key)
+		}
+		dist[sdk.ManifestFile].Data, err = json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := mountedServer(t, Config{Registry: reg, Artifacts: dist})
+		_, index := get(t, srv, "/docs/api")
+		_, auth := get(t, srv, "/docs/api/auth")
+		_, posts := get(t, srv, "/docs/api/entities/posts")
+		for _, tc := range []struct{ markup, goText, jsText string }{
+			{index, "/sdk/go.zip", "/sdk/client.js"},
+			{index, "c.ListPosts(", "api.posts.list("},
+			{auth, "client.NewClient(", "new Client("},
+			{posts, "c.ListPosts(", "api.posts.list("},
+			{posts, "c.FeaturePost", "api.posts.featurePost"},
+			{posts, "Do escape hatch", "api.do"},
+		} {
+			page := renderedText(t, tc.markup)
+			if strings.Contains(page, tc.goText) != (target == "go") || strings.Contains(page, tc.jsText) != (target == "js") {
+				t.Errorf("%s-only SDK: example availability mismatch for %q, %q", target, tc.goText, tc.jsText)
+			}
+		}
+	}
+}
+
 func TestGatedEntity404s(t *testing.T) {
 	reg := testRegistry()
 	srv := mountedServer(t, Config{Registry: reg})
