@@ -38,11 +38,13 @@ func softMock(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 	return db, mock
 }
 
+const softUpdateSQL = `^UPDATE "posts" SET deleted_at = \$1 WHERE \(id = \$2\)$`
+
 func TestSoftDelete(t *testing.T) {
 	db, mock := softMock(t)
 
-	mock.ExpectExec(`UPDATE "posts" SET deleted_at = \$2 WHERE id = \$1`).
-		WithArgs("123", sqlmock.AnyArg()).
+	mock.ExpectExec(softUpdateSQL).
+		WithArgs(sqlmock.AnyArg(), "123").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	err := softdelete.SoftDelete(context.Background(), db, "posts", "123")
@@ -54,8 +56,8 @@ func TestSoftDelete(t *testing.T) {
 func TestSoftRestore(t *testing.T) {
 	db, mock := softMock(t)
 
-	mock.ExpectExec(`UPDATE "posts" SET deleted_at = NULL WHERE id = \$1`).
-		WithArgs("123").
+	mock.ExpectExec(softUpdateSQL).
+		WithArgs(nil, "123").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	err := softdelete.Restore(context.Background(), db, "posts", "123")
