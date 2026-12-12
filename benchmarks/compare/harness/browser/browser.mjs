@@ -62,10 +62,14 @@ function round(n, digits = 2) {
 }
 
 async function resetServer(base) {
+  let resp;
   try {
-    await fetch(`${base}/__bench/reset`, { method: "POST" });
-  } catch {
-    // ignore if BENCH_STATS not enabled
+    resp = await fetch(`${base}/__bench/reset`, { method: "POST" });
+  } catch (err) {
+    throw new Error(`POST ${base}/__bench/reset failed: ${err.message}`);
+  }
+  if (!resp.ok) {
+    throw new Error(`POST ${base}/__bench/reset returned HTTP ${resp.status}`);
   }
 }
 

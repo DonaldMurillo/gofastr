@@ -172,7 +172,7 @@ func compiledStringsFields() []stringsFieldSpec {
 	return stringsFieldsList
 }
 
-var sharedDefaultStrings = headless.ReadOnlyDefaultStrings()
+var sharedDefaultStrings = headless.DefaultStrings()
 
 func stringsForReadOnly(ctx context.Context) *headless.Strings {
 	if !hasActiveTranslator(ctx) && (ctx == nil || i18n.FromContext(ctx).Tag == "") {

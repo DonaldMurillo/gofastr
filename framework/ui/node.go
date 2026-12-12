@@ -792,6 +792,9 @@ func writeDataTableHeaderCell(w *render.Buf, col headless.Column) {
 }
 
 func writeDataTableNodeRow(rw *DataTableRowWriter, r NodeRow) {
+	if len(r.Cells) > len(rw.colOpen) {
+		panic("ui: DataTableNode row has more cells than declared columns")
+	}
 	rw.Start(r.ID)
 	for j := range rw.colOpen {
 		rw.w.WriteString(rw.colOpen[j])
@@ -826,5 +829,10 @@ func DataTableNode(cfg DataTableNodeConfig) render.Node {
 		panic("ui: DataTable ResponsiveRows needs one Column with Phone: PhoneTitle; the phone row has no line that names the record")
 	}
 	headless.TableProps{Columns: dataTableColumnsFor(cfg.toTableConfig(), false), Path: cfg.Path}.ValidateStructure()
+	for _, r := range cfg.Rows {
+		if len(r.Cells) > len(cfg.Columns) {
+			panic("ui: DataTableNode row has more cells than declared columns")
+		}
+	}
 	return dataTableNode{cfg: cfg}
 }

@@ -88,18 +88,18 @@ func settleSeed(ctx context.Context, v any) any {
 
 func referencedNames(ctx context.Context, fragments ...string) []string {
 	var names []string
-	needRoute := false
+	needRoute := routeSeedDue(ctx, "")
 	for _, frag := range fragments {
 		if frag == "" {
 			continue
 		}
 		names = append(names, ScanReferenced(frag)...)
-		if !needRoute && routeSeedDue(ctx, frag) {
+		if !needRoute && routeDepRe.MatchString(frag) {
 			needRoute = true
 		}
 	}
 	names = append(names, GlobalNames()...)
-	if needRoute || (len(fragments) == 0 && routeSeedDue(ctx, "")) {
+	if needRoute {
 		names = append(names, RouteNames()...)
 	}
 	return names

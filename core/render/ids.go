@@ -699,7 +699,11 @@ func skipRawTextEnd(s string, from int, tagName string) (int, bool) {
 		}
 		pos := i + off + 2
 		scanFrom = pos
-		if end, matched := matchRawTextClose(s, pos, tagName); matched {
+		end, matched, fallback := matchRawTextClose(s, pos, tagName)
+		if fallback {
+			return 0, false
+		}
+		if matched {
 			return end, true
 		}
 		i = pos
@@ -718,20 +722,20 @@ func scriptChunkHasCommentOpen(s string, from, scanFrom, end int) bool {
 	return strings.Contains(s[lo:end], "<!--")
 }
 
-func matchRawTextClose(s string, pos int, tagName string) (int, bool) {
+func matchRawTextClose(s string, pos int, tagName string) (int, bool, bool) {
 	n := len(tagName)
 	if pos+n > len(s) || !strings.EqualFold(s[pos:pos+n], tagName) {
-		return 0, false
+		return 0, false, false
 	}
 	after := pos + n
 	if after < len(s) && !isHTMLSpaceByte(s[after]) && s[after] != '>' && s[after] != '/' {
-		return 0, false
+		return 0, false, false
 	}
-	gt := strings.IndexByte(s[after:], '>')
-	if gt < 0 {
-		return len(s), true
+	end, _, fallback := skipClosingTag(s, after)
+	if fallback {
+		return 0, false, true
 	}
-	return after + gt + 1, true
+	return end, true, false
 }
 
 func mayContainIDAttr(s string) bool {

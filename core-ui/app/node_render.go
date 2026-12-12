@@ -19,17 +19,32 @@ import (
 type NodeLayoutFunc func(ctx context.Context, l *LayoutTree) render.Node
 
 // NewNodeLayout creates a tree layout backed by a lazy [render.Node] builder.
-// Its HTML adapter delegates to [render.Render] so partial swaps and WrapCtx
-// stay driven by the same single layout function.
+// Single-layer full pages without outlets or screen-owned styles stream
+// top-down into one pooled [render.Buf]; partial navigations, nested/outlet
+// layouts, and WrapCtx reuse the same build function via pooled buffers.
 func NewNodeLayout(name string, spec LayoutSpec, build NodeLayoutFunc) *Layout {
 	if build == nil {
 		panic("app: NewNodeLayout requires a non-nil build function")
 	}
 	l := NewLayout(name, spec, func(ctx context.Context, t *LayoutTree) render.HTML {
-		return render.Render(build(ctx, t))
+		return render.Render(build(layoutChromeCtx(ctx, t.key), t))
 	})
 	l.nodeBuild = build
 	return l
+}
+
+func layoutChromeCtx(ctx context.Context, key string) context.Context {
+	if key == "" {
+		return ctx
+	}
+	return render.WithIDNamespaceKind(ctx, 'k', idNamespace(key))
+}
+
+func routeAreaCtx(ctx context.Context, addr string) context.Context {
+	if addr == "" {
+		return ctx
+	}
+	return render.WithIDNamespaceKind(ctx, 'r', idNamespace(addr))
 }
 
 // PrimaryNode returns a lazy [render.Node] for the layer's primary outlet so
@@ -87,16 +102,95 @@ func (t *LayoutTree) writePrimaryShell(w *render.Buf, tag string, attrs html.Att
 	w.PutByte('>')
 }
 
-// RouteAreaNode renders a named route area as a lazy [render.Node]. During
-// partial-navigation area collection it delegates to [LayoutTree.RouteArea]
-// so area fills remain identical across full and partial responses.
+// RouteAreaNode renders a named route area as a lazy [render.Node]. On
+// single-buffer full-page renders it streams directly into the document
+// [render.Buf]; during partial-navigation area collection it delegates to
+// [LayoutTree.RouteArea] with the same isolated area ID namespace.
 func (t *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m Match) render.Node) render.Node {
-	return t.RouteArea(name, func(ctx context.Context, m Match) render.HTML {
-		if fn == nil {
-			return ""
-		}
-		return render.Render(fn(ctx, m))
+	addr := t.key + "~" + name
+	if t.collect || t.fills != nil {
+		return t.RouteArea(name, func(ctx context.Context, m Match) render.HTML {
+			if fn == nil {
+				return ""
+			}
+			return render.Render(fn(routeAreaCtx(ctx, addr), m))
+		})
+	}
+	return render.Func(func(w *render.Buf) {
+		t.writeRouteAreaNode(w, name, addr, fn)
 	})
+}
+
+func (t *LayoutTree) writeRouteAreaNode(w *render.Buf, name, addr string, fn func(ctx context.Context, m Match) render.Node) {
+	attrs, ld, inline, contents := t.routeAreaShellConfig(name, addr)
+	tag := "div"
+	if inline {
+		tag = "span"
+	}
+	w.PutByte('<')
+	w.WriteString(tag)
+	w.WriteAttrs(attrs)
+	if contents {
+		w.WriteString(` data-cui-comp="cui-layout-area"`)
+	}
+	w.PutByte('>')
+	t.writeRouteAreaBody(w, addr, fn)
+	w.WriteString("</")
+	w.WriteString(tag)
+	w.PutByte('>')
+	if tpl := loadingTemplate(t.ctx, addr, ld); tpl != "" {
+		w.WriteHTML(tpl)
+	}
+}
+
+func (t *LayoutTree) routeAreaShellConfig(name, addr string) (html.Attrs, *Loading, bool, bool) {
+	attrs := html.Attrs{"data-cui-area": addr}
+	if t.spec == nil {
+		return attrs, nil, false, false
+	}
+	for _, a := range t.spec.Areas {
+		if a.Name != name {
+			continue
+		}
+		for k, v := range t.vtCellAttrs(a.Transition, a.Name) {
+			attrs[k] = v
+		}
+		return attrs, a.Loading, a.Inline, a.Contents
+	}
+	return attrs, nil, false, false
+}
+
+func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx context.Context, m Match) render.Node) {
+	areaCtx := routeAreaCtx(t.ctx, addr)
+	if d, ok := t.guards[addr]; ok {
+		switch d.kind {
+		case DecisionBlock:
+			return
+		case DecisionRenderAlt:
+			if d.factory != nil {
+				_ = component.SafeRenderTo(areaCtx, d.factory(), w)
+			}
+			return
+		}
+	}
+	if fn == nil {
+		return
+	}
+	m, _ := MatchFromContext(t.ctx)
+	writeContainedAreaNode(areaCtx, fn, m, w)
+}
+
+func writeContainedAreaNode(ctx context.Context, fn func(ctx context.Context, m Match) render.Node, m Match, w *render.Buf) {
+	mark := w.Len()
+	defer func() {
+		if r := recover(); r != nil {
+			w.Truncate(mark)
+			renderdiag.Report(ctx, "layout area", fn, r)
+		}
+	}()
+	if n := fn(ctx, m); n != nil {
+		n.RenderTo(w)
+	}
 }
 
 func (a *App) canRenderNodePage(screen *Screen, chain []LayoutLayer) bool {
@@ -219,23 +313,7 @@ func (a *App) streamNodeDocument(
 
 	l := chain[0].Layout
 	key := chain[0].Key()
-
-	// Render the primary screen BEFORE building the layout shell so generated IDs
-	// (render.UniqueID) allocate in the exact same order as full HTML rendering
-	// and partial navigation (screen first, retained layout shell second).
-	screenBuf := render.AcquireBuf(16 << 10)
-	defer render.ReleaseBuf(screenBuf)
 	article := isArticle(screen, comp)
-	if article {
-		screenBuf.WriteString("<article>")
-	}
-	if renderErr := renderScreenToBuf(ctx, comp, screenBuf); renderErr != nil {
-		return RenderResult{}, true, screenRenderPanicError(path, renderErr)
-	}
-	if article {
-		screenBuf.WriteString("</article>")
-	}
-	screenBytes := screenBuf.Bytes()
 
 	w := render.AcquireBuf(24 << 10)
 	defer render.ReleaseBuf(w)
@@ -245,12 +323,14 @@ func (a *App) streamNodeDocument(
 	bodyStart := w.Len()
 
 	var (
-		primaryCalls int
-		primStart    int
-		primEnd      int
-		hasStreamed  bool
+		primaryCalls    int
+		primStart       int
+		primEnd         int
+		hasStreamed     bool
+		screenRenderErr error
 	)
-	tree := &LayoutTree{
+	var tree *LayoutTree
+	tree = &LayoutTree{
 		ctx:        ctx,
 		layer:      0,
 		key:        key,
@@ -264,18 +344,31 @@ func (a *App) streamNodeDocument(
 			if primaryCalls > 1 {
 				return
 			}
-			if out == w {
-				primStart = out.Len()
-				hasStreamed = true
+			start := out.Len()
+			if article {
+				out.WriteString("<article>")
 			}
-			out.WriteBytes(screenBytes)
+			if renderErr := renderScreenToBuf(ctx, comp, out); renderErr != nil {
+				screenRenderErr = renderErr
+				return
+			}
+			if article {
+				out.WriteString("</article>")
+			}
 			if out == w {
+				primStart = start
 				primEnd = out.Len()
+				hasStreamed = true
+			} else {
+				tree.primaryCaptured = render.HTML(out.Bytes()[start:])
 			}
 		},
 	}
-	if layoutErr := runContainedNodeBuild(ctx, l.nodeBuild, tree, w); layoutErr != nil {
+	if layoutErr := runContainedNodeBuild(layoutChromeCtx(ctx, key), l.nodeBuild, tree, w); layoutErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, layoutErr)
+	}
+	if screenRenderErr != nil {
+		return RenderResult{}, true, screenRenderPanicError(path, screenRenderErr)
 	}
 	if invErr := checkNodeBuildInventory(l, key, w.Bytes()[bodyStart:], primaryCalls, hasStreamed, primStart-bodyStart, primEnd-bodyStart, tree.primaryCaptured); invErr != nil {
 		return RenderResult{}, true, invErr

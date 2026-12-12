@@ -31,32 +31,35 @@ type cardNode struct {
 	body []render.Node
 }
 
-func isNonEmptyNode(n render.Node) bool {
+func resolveOptionalNode(n render.Node) (render.HTML, bool) {
 	if n == nil {
-		return false
+		return "", false
 	}
 	if h, ok := n.(render.HTML); ok {
-		return h != ""
+		return h, h != ""
 	}
-	return true
+	h := render.Render(n)
+	return h, h != ""
 }
 
-func hasAnyNonEmptyNode(nodes []render.Node) bool {
-	for _, n := range nodes {
-		if isNonEmptyNode(n) {
-			return true
-		}
+func resolveOptionalNodes(nodes []render.Node) (render.HTML, bool) {
+	if len(nodes) == 0 {
+		return "", false
 	}
-	return false
-}
-
-func (n cardNode) isSimple() bool {
-	return n.cfg.Href == "" && n.cfg.HeadingHref == "" && !isNonEmptyNode(n.cfg.Header) && !isNonEmptyNode(n.cfg.HeadingContent)
+	pb := render.AcquireBuf(256)
+	defer render.ReleaseBuf(pb)
+	renderNodes(pb, nodes)
+	if pb.Len() == 0 {
+		return "", false
+	}
+	return pb.HTML(), true
 }
 
 func (n cardNode) RenderTo(w *render.Buf) {
-	if !n.isSimple() {
-		w.WriteHTML(n.fallbackHTML())
+	headerHTML, hasHeader := resolveOptionalNode(n.cfg.Header)
+	headingContentHTML, hasHeadingContent := resolveOptionalNode(n.cfg.HeadingContent)
+	if n.cfg.Href != "" || n.cfg.HeadingHref != "" || hasHeader || hasHeadingContent {
+		w.WriteHTML(n.fallbackHTML(headerHTML, headingContentHTML))
 		return
 	}
 	tag := "div"
@@ -76,9 +79,9 @@ func (n cardNode) RenderTo(w *render.Buf) {
 	writeSimpleRootOpen(w, tag, classB.String(), n.cfg.ID, "ui-card", headless.Safe(n.cfg.ExtraAttrs, "class", "id", "href"))
 	n.writeHeader(w)
 	n.writeBody(w)
-	if isNonEmptyNode(n.cfg.Footer) {
+	if footerHTML, hasFooter := resolveOptionalNode(n.cfg.Footer); hasFooter {
 		w.WriteString(`<div class="fui-card__footer">`)
-		n.cfg.Footer.RenderTo(w)
+		w.WriteHTML(footerHTML)
 		w.WriteString(`</div>`)
 	}
 	w.WriteString("</")
@@ -87,7 +90,7 @@ func (n cardNode) RenderTo(w *render.Buf) {
 }
 
 func (n cardNode) writeHeader(w *render.Buf) {
-	hasAction := isNonEmptyNode(n.cfg.Action)
+	actionHTML, hasAction := resolveOptionalNode(n.cfg.Action)
 	if n.cfg.Heading == "" && n.cfg.Description == "" && !hasAction {
 		return
 	}
@@ -127,7 +130,7 @@ func (n cardNode) writeHeader(w *render.Buf) {
 	}
 	if hasAction {
 		w.WriteString(`<div class="fui-card__action">`)
-		n.cfg.Action.RenderTo(w)
+		w.WriteHTML(actionHTML)
 		w.WriteString(`</div>`)
 	}
 	w.WriteString(`</div>`)
@@ -143,17 +146,17 @@ func (n cardNode) writeBody(w *render.Buf) {
 	w.WriteString(`</div>`)
 }
 
-func (n cardNode) fallbackHTML() render.HTML {
+func (n cardNode) fallbackHTML(headerHTML, headingContentHTML render.HTML) render.HTML {
 	body := make([]render.HTML, len(n.body))
 	for i, child := range n.body {
 		body[i] = render.Render(child)
 	}
 	return Card(CardConfig{
 		Heading:        n.cfg.Heading,
-		HeadingContent: render.Render(n.cfg.HeadingContent),
+		HeadingContent: headingContentHTML,
 		HeadingLevel:   n.cfg.HeadingLevel,
 		Description:    n.cfg.Description,
-		Header:         render.Render(n.cfg.Header),
+		Header:         headerHTML,
 		Footer:         render.Render(n.cfg.Footer),
 		Action:         render.Render(n.cfg.Action),
 		Variant:        n.cfg.Variant,
@@ -169,7 +172,7 @@ func (n cardNode) fallbackHTML() render.HTML {
 // CardNode returns a lazy [render.Node] for [Card].
 func CardNode(cfg CardNodeConfig, body ...render.Node) render.Node {
 	checkCardVariant(cfg.Variant)
-	if (cfg.Heading != "" || isNonEmptyNode(cfg.HeadingContent)) && cfg.HeadingLevel > 0 {
+	if cfg.Heading != "" && cfg.HeadingLevel > 0 {
 		headless.CardProps{TitleTag: "h" + string(rune('0'+cfg.HeadingLevel))}.ValidateTitleTag()
 	}
 	return cardNode{cfg: cfg, body: body}
@@ -213,7 +216,7 @@ func (n collapsibleNode) RenderTo(w *render.Buf) {
 	w.WriteString(` data-cui-comp="fui-collapsible"><summary class="fui-collapsible__summary" data-cui-internal=""><span data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Summary)
 	w.WriteString(`</span></summary><div class="fui-collapsible__content"`)
-	if !hasAnyNonEmptyNode(n.body) {
+	if len(n.body) == 0 {
 		w.WriteString(` data-cui-internal=""></div></details>`)
 		return
 	}

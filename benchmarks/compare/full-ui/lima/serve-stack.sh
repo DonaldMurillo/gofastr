@@ -102,7 +102,7 @@ EOF
         ;;
       astro)
         export NODE_ENV=production
-        (cd "${WORKDIR}/astro" && exec node server.mjs) > "${WORKDIR}/astro.log" 2>&1 < /dev/null &
+        (cd "${WORKDIR}/astro" && exec nohup node server.mjs) > "${WORKDIR}/astro.log" 2>&1 < /dev/null &
         ;;
     esac
     echo $! > "${PIDFILE}"

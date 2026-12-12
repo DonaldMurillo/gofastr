@@ -232,14 +232,6 @@ type Strings struct {
 	ctx context.Context
 }
 
-var immutableDefaultStrings = defaultStrings
-
-// ReadOnlyDefaultStrings returns the shared immutable English default
-// dictionary for internal read-only callers that never mutate fields.
-func ReadOnlyDefaultStrings() *Strings {
-	return &immutableDefaultStrings
-}
-
 // ForRequest returns a copy of w whose numbers follow ctx's locale; nil w
 // yields the English words.
 func (w *Strings) ForRequest(ctx context.Context) *Strings {
@@ -249,7 +241,7 @@ func (w *Strings) ForRequest(ctx context.Context) *Strings {
 		return &out
 	}
 	out := w.Resolve()
-	if out == w || out == stringsProbe || out == &immutableDefaultStrings {
+	if out == w || out == stringsProbe {
 		c := *out
 		out = &c
 	}
@@ -477,9 +469,6 @@ var stringsProbe *Strings
 // s is nil and a probe is set, and the English defaults otherwise.
 func (s *Strings) Resolve() *Strings {
 	if s != nil {
-		if s == &immutableDefaultStrings {
-			return s
-		}
 		return s.withDefaults()
 	}
 	if stringsProbe != nil {

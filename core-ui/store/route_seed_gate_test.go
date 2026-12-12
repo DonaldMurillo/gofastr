@@ -55,4 +55,12 @@ func TestRouteSeedDueGatesTheWriters(t *testing.T) {
 	if _, ok := SeedFor(fresh2, plainHTML)["route.path"]; !ok {
 		t.Error("seed missing route.path after MarkRouteArea")
 	}
+	// Empty HTML must still honor MarkRouteArea for both SeedFor and SeedSplit.
+	if _, ok := SeedFor(fresh2, "")["route.path"]; !ok {
+		t.Error("SeedFor with empty HTML dropped route.path after MarkRouteArea")
+	}
+	emptyPage, _ := SeedSplit(fresh2, "")
+	if _, ok := emptyPage["route.path"]; !ok {
+		t.Error("SeedSplit with empty HTML dropped route.path after MarkRouteArea")
+	}
 }

@@ -411,4 +411,54 @@ func TestDataTableNodeSortableHeaders(t *testing.T) {
 		SortDir: SortAsc,
 	}))
 	assertNodeMatchesHTML(t, "DataTableNode sortable", got, want)
+
+	assertPanics(t, "DataTableNode surplus cells", func() {
+		_ = render.Render(DataTableNode(DataTableNodeConfig{
+			Caption: "Services",
+			Columns: cols,
+			Rows: []NodeRow{
+				{ID: "r1", Cells: []render.Node{render.TextNode("Alpha"), render.TextNode("12ms"), render.TextNode("extra")}},
+			},
+		}))
+	})
+}
+
+func TestEmptyLazyNodesMatchHTMLBuildersAndRenderOnce(t *testing.T) {
+	noop := render.Func(func(*render.Buf) {})
+	heroWant := Hero(HeroConfig{
+		Eyebrow:  "Ops",
+		Title:    "Fallback Hero",
+		Subtitle: "Fallback subtitle",
+	})
+	heroGot := render.Render(HeroNode(HeroNodeConfig{
+		Eyebrow:  "Ops",
+		Title:    "Fallback Hero",
+		Subtitle: "Fallback subtitle",
+		Lede:     render.Group(),
+		Media:    render.TextNode(""),
+		Actions:  []render.Node{noop, render.Group()},
+		Footer:   noop,
+	}))
+	assertNodeMatchesHTML(t, "HeroNode empty lazy slots", heroGot, heroWant)
+
+	calls := 0
+	ledeOnce := render.Func(func(w *render.Buf) {
+		calls++
+		w.WriteString("once")
+	})
+	_ = render.Render(HeroNode(HeroNodeConfig{Title: "Once", Lede: ledeOnce}))
+	if calls != 1 {
+		t.Errorf("HeroNode rendered lazy Lede %d times, want 1", calls)
+	}
+
+	cardWant := Card(CardConfig{Heading: "Empty Lazy", Description: "Desc"})
+	cardGot := render.Render(CardNode(CardNodeConfig{
+		Heading:        "Empty Lazy",
+		Description:    "Desc",
+		Header:         render.Group(),
+		HeadingContent: render.TextNode(""),
+		Action:         noop,
+		Footer:         render.Group(),
+	}))
+	assertNodeMatchesHTML(t, "CardNode empty lazy slots", cardGot, cardWant)
 }
