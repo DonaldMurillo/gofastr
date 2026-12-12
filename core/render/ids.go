@@ -663,21 +663,6 @@ func mayContainIDAttr(s string) bool {
 	return false
 }
 
-func mayContainIDAttrBytes(b []byte) bool {
-	for i := 0; i+2 < len(b); i++ {
-		if (b[i] == 'i' || b[i] == 'I') && (b[i+1] == 'd' || b[i+1] == 'D') {
-			j := i + 2
-			for j < len(b) && (b[j] == ' ' || b[j] == '\t' || b[j] == '\n' || b[j] == '\r' || b[j] == '\f') {
-				j++
-			}
-			if j < len(b) && b[j] == '=' {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func containsToken(s string) bool {
 	digits := func(i int) int {
 		j := i
