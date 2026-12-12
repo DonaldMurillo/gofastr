@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 //go:embed static/app.css static/app.js
@@ -252,7 +253,7 @@ func (s *htmxServer) handleSettingsPost(w http.ResponseWriter, r *http.Request) 
 	email := strings.TrimSpace(r.FormValue("alerts_email"))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if len(name) < 3 {
+	if utf8.RuneCountInString(name) < 3 {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`<p class="field-error" role="alert" data-bench-form-error="1">Workspace name must be at least 3 characters.</p>`))
 		return

@@ -206,3 +206,40 @@ var parenArea = app.NewLayout("paren", app.LayoutSpec{}, func(ctx context.Contex
 		return ""
 	}))
 })
+
+// ---------- NewNodeLayout & NodeLayoutFunc coverage ----------
+
+var flaggedNodeLiteral = app.NewNodeLayout("node-bad", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) app.Node {
+	m, _ := app.MatchFromContext(ctx) // want `layout build reads route state outside a RouteArea`
+	_ = m.Path()                      // want `layout build reads route state outside a RouteArea`
+	return l.PrimaryNode()
+})
+
+var allowedNodeArea = app.NewNodeLayout("node-ok", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) app.Node {
+	return l.RouteAreaNode("crumbs", func(ctx context.Context, m app.Match) app.Node {
+		m2, _ := app.MatchFromContext(ctx)
+		_ = m2.Path()
+		return nil
+	})
+})
+
+func namedNodeBuild(ctx context.Context, l *app.LayoutTree) app.Node {
+	_, _ = app.MatchFromContext(ctx) // want `layout build reads route state outside a RouteArea`
+	return l.PrimaryNode()
+}
+
+var convertedNodeLayout = app.NewNodeLayout("node-conv", app.LayoutSpec{}, app.NodeLayoutFunc(namedNodeBuild))
+
+var typedNodeBuild app.NodeLayoutFunc = func(ctx context.Context, l *app.LayoutTree) app.Node {
+	_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+	return l.PrimaryNode()
+}
+
+var reassignNodeTarget app.NodeLayoutFunc
+
+func init() {
+	reassignNodeTarget = func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_, _ = app.MatchFromContext(ctx) // want `layout build reads route state outside a RouteArea`
+		return l.PrimaryNode()
+	}
+}

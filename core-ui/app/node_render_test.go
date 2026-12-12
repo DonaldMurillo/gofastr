@@ -333,3 +333,138 @@ func TestNodeLayoutIDOrderMatchesPartialNavigation(t *testing.T) {
 		t.Errorf("partial /b kept RouteAreaNode = %q, want %q", partialArea, wantAreaB)
 	}
 }
+
+type testPanicAltAreaComp struct {
+	component.ContextOnly
+}
+
+func (testPanicAltAreaComp) RenderNode(context.Context) render.Node {
+	return render.Func(func(w *render.Buf) {
+		w.WriteString("partial-before-panic")
+		panic("tenant-secret-diagnostic-123")
+	})
+}
+
+func TestNodeLayoutGuardedAreaPanicDoesNotLeak(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
+		Areas: []AreaSpec{{
+			Name: "crumbs",
+			Policy: PolicyFunc(func(context.Context) Decision {
+				return Decision{Kind: DecisionRenderAlt, AltFactory: func() component.Component { return testPanicAltAreaComp{} }}
+			}),
+		}},
+	}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			l.RouteAreaNode("crumbs", func(_ context.Context, _ Match) render.Node {
+				return render.TextNode("normal")
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+
+	res, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("RenderPageResult(/a): %v", err)
+	}
+	got := string(res.HTML)
+	for _, forbidden := range []string{"tenant-secret-diagnostic-123", "partial-before-panic", "component render panic"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("guarded area panic leaked %q into response: %s", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, `<div data-cui-area="l:shell~crumbs"></div>`) {
+		t.Errorf("expected empty area div after alt panic truncation, got: %s", got)
+	}
+}
+
+func TestNodeLayoutGuardedAreaAltAndLoadingNamespacesMatchPartial(t *testing.T) {
+	a := NewApp("NodeApp")
+	altComp := func() component.Component { return testSharedIDNodeScreen{label: "ALT"} }
+	loadingComp := testSharedIDNodeScreen{label: "LOAD"}
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
+		Primary: PrimaryConfig{Loading: &Loading{Show: loadingComp}},
+		Areas: []AreaSpec{{
+			Name:    "crumbs",
+			Loading: &Loading{Show: loadingComp},
+			Policy: PolicyFunc(func(context.Context) Decision {
+				return Decision{Kind: DecisionRenderAlt, AltFactory: altComp}
+			}),
+		}},
+	}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			l.RouteAreaNode("crumbs", func(_ context.Context, _ Match) render.Node {
+				return render.TextNode("normal")
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/b", testSharedIDNodeScreen{label: "B"}), nil)
+
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("RenderPageResult(/b): %v", err)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("RenderPartialFromResult(/b <- /a): %v", err)
+	}
+
+	const wantAlt = `<div id="_r-l_3ashell_7ecrumbs--shared">ALT</div>`
+	if !strings.Contains(string(fullB.HTML), wantAlt) {
+		t.Errorf("full /b guarded area alt missing %s: %s", wantAlt, fullB.HTML)
+	}
+	var partialArea render.HTML
+	for _, f := range partB.Fills {
+		if f.Addr == "l:shell~crumbs" {
+			partialArea = f.HTML
+		}
+	}
+	if string(partialArea) != wantAlt {
+		t.Errorf("partial /b guarded area alt = %q, want %q", partialArea, wantAlt)
+	}
+	if !strings.Contains(string(fullB.HTML), `<div id="shared">B</div>`) {
+		t.Errorf("full /b screen should keep id=\"shared\" despite area/primary loading templates, got: %s", fullB.HTML)
+	}
+	if !strings.Contains(string(partB.HTML), `<div id="shared">B</div>`) {
+		t.Errorf("partial /b screen should keep id=\"shared\", got: %s", partB.HTML)
+	}
+}
+
+func TestNodeLayoutScreenGroupPreservesWrapper(t *testing.T) {
+	a := NewApp("NodeApp")
+	shopLayout := NewNodeLayout("shop", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.Node {
+		return l.PrimaryNode()
+	})
+	g := NewScreenGroup("/shop", shopLayout)
+	g.Screen(NewScreen("cart", testNodeScreen{}), nil)
+	a.Router.ScreenGroup(g)
+
+	res, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/shop/cart")
+	if err != nil {
+		t.Fatalf("RenderPageResult(/shop/cart): %v", err)
+	}
+	got := string(res.HTML)
+	if !strings.Contains(got, `<div class="cui-screen-group" data-cui-screen-group="/shop/"><div class="layout-shop"`) {
+		t.Errorf("single-layer ScreenGroup NewNodeLayout missing .cui-screen-group wrapper: %s", got)
+	}
+	if !strings.HasSuffix(got, `</div></div></body></html>`) {
+		t.Errorf("single-layer ScreenGroup NewNodeLayout missing closing group wrapper div: %s", got)
+	}
+
+	b := NewApp("NodeApp")
+	gHTML := NewScreenGroup("/shop", NewLayout("shop", LayoutSpec{}, func(_ context.Context, l *LayoutTree) render.HTML {
+		return l.Primary()
+	}))
+	gHTML.Screen(NewScreen("cart", testNodeScreen{}), nil)
+	b.Router.ScreenGroup(gHTML)
+	want, err := b.RenderPageResult(render.WithIDScope(context.Background()), "/shop/cart")
+	if err != nil {
+		t.Fatalf("NewLayout RenderPageResult(/shop/cart): %v", err)
+	}
+	if got != string(want.HTML) {
+		t.Errorf("ScreenGroup NewNodeLayout mismatch vs NewLayout:\ngot:  %s\nwant: %s", got, want.HTML)
+	}
+}

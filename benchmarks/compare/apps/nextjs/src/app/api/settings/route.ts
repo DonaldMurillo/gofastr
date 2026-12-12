@@ -53,7 +53,7 @@ export async function POST(req: Request) {
     email = String(fd.get("alerts_email") || "").trim();
   }
 
-  if (name.length < 3) {
+  if (Array.from(name).length < 3) {
     return NextResponse.json(
       {
         success: false,

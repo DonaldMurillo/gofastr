@@ -68,6 +68,7 @@ if [[ -z "${OUT_DIR}" ]]; then
   OUT_DIR="${SCRIPT_DIR}/results/${TS}-${RUNTIME}"
 fi
 mkdir -p "${OUT_DIR}"
+OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
 
 if [[ "${RUNTIME}" == "lima" ]]; then
   LOADGEN_BIN="${OUT_DIR}/loadgen"
@@ -129,9 +130,9 @@ for stack in "${STACK_LIST[@]}"; do
     CID_NAME="pulsebench-fullui-${stack}"
     docker rm -f "${CID_NAME}" >/dev/null 2>&1 || true
 
-    t0=$(date +%s%3N)
+    t0=$(node -e 'process.stdout.write(String(Date.now()))')
     DOCKER_BUILDKIT=1 docker build --no-cache -f "${SCRIPT_DIR}/docker/Dockerfile.${stack}" -t "${IMG}" "${REPO_ROOT}"
-    t1=$(date +%s%3N)
+    t1=$(node -e 'process.stdout.write(String(Date.now()))')
     build_ms=$((t1 - t0))
 
     case "${stack}" in

@@ -37,7 +37,7 @@ function countAppLOCAndDeps(fullUIDir, stack) {
       if (ent.name === "node_modules" || ent.name === ".next" || ent.name === "dist" || ent.name === ".astro") continue;
       const p = path.join(d, ent.name);
       if (ent.isDirectory()) walk(p);
-      else if (/\.(go|ts|tsx|astro|js|mjs|css)$/.test(ent.name) && !ent.name.endsWith(".min.js") && ent.name !== "app.css") {
+      else if (/\.(go|ts|tsx|astro|js|mjs|css)$/.test(ent.name) && !ent.name.endsWith(".min.js") && !ent.name.endsWith("_test.go") && ent.name !== "app.css") {
         files++;
         const text = fs.readFileSync(p, "utf8");
         loc += text.split("\n").filter((l) => l.trim().length > 0).length;

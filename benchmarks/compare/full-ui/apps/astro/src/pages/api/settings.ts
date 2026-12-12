@@ -59,7 +59,7 @@ export const POST: APIRoute = async ({ request }) => {
     maint = String(fd.get("maintenance_date") || "");
   }
 
-  if (name.length < 3) {
+  if (Array.from(name).length < 3) {
     return Response.json(
       {
         success: false,

@@ -100,16 +100,30 @@ async function runSingleIteration(browser, base) {
   });
 
   const reqMeta = new Map();
+  const reqStep = new Map();
+  const inFlight = new Set();
   let stepNet = makeStepNet();
   function makeStepNet() {
-    return { requests: 0, transfer_bytes: 0, html_bytes: 0, css_bytes: 0, js_bytes: 0, other_bytes: 0 };
+    return { requests: 0, failed_requests: 0, transfer_bytes: 0, html_bytes: 0, css_bytes: 0, js_bytes: 0, other_bytes: 0 };
   }
-  function resetStepNet() {
+  function startStepNet() {
     stepNet = makeStepNet();
+    return stepNet;
   }
 
+  cdp.on("Network.requestWillBeSent", (evt) => {
+    const url = evt.request?.url || "";
+    if (url.includes("/__bench/") || url.includes("/api/bench/") || url.includes("/__gofastr/sse")) return;
+    if (evt.type === "EventSource" || evt.type === "WebSocket") return;
+    inFlight.add(evt.requestId);
+    if (!reqStep.has(evt.requestId)) {
+      stepNet.requests += 1;
+      reqStep.set(evt.requestId, stepNet);
+    }
+  });
+
   cdp.on("Network.responseReceived", (evt) => {
-    if (evt.response.url.includes("/__bench/")) return;
+    if (evt.response.url.includes("/__bench/") || evt.response.url.includes("/api/bench/")) return;
     reqMeta.set(evt.requestId, {
       url: evt.response.url,
       mime: evt.response.mimeType,
@@ -119,34 +133,56 @@ async function runSingleIteration(browser, base) {
   });
 
   cdp.on("Network.loadingFinished", (evt) => {
+    inFlight.delete(evt.requestId);
+    const targetNet = reqStep.get(evt.requestId);
     const meta = reqMeta.get(evt.requestId);
-    if (!meta) return;
+    reqStep.delete(evt.requestId);
+    reqMeta.delete(evt.requestId);
+    if (!targetNet || !meta) return;
     const bytes = Math.max(0, evt.encodedDataLength || 0);
-    stepNet.requests += 1;
-    stepNet.transfer_bytes += bytes;
+    targetNet.transfer_bytes += bytes;
     const kind = classifyAsset(meta.mime, meta.url);
-    stepNet[`${kind}_bytes`] += bytes;
+    targetNet[`${kind}_bytes`] += bytes;
+  });
+
+  cdp.on("Network.loadingFailed", (evt) => {
+    inFlight.delete(evt.requestId);
+    const targetNet = reqStep.get(evt.requestId);
+    reqStep.delete(evt.requestId);
+    reqMeta.delete(evt.requestId);
+    if (targetNet) {
+      targetNet.failed_requests += 1;
+    }
   });
 
   async function settle() {
-    try {
-      await page.waitForLoadState("networkidle", { timeout: 3000 });
-    } catch {
-      // ignore if long-lived connection or quick settle
+    const maxMs = 3000;
+    const quietMs = 120;
+    const deadline = Date.now() + maxMs;
+    let quietSince = inFlight.size === 0 ? Date.now() : 0;
+    while (Date.now() < deadline) {
+      if (inFlight.size === 0) {
+        if (!quietSince) quietSince = Date.now();
+        if (Date.now() - quietSince >= quietMs) return;
+      } else {
+        quietSince = 0;
+      }
+      await page.waitForTimeout(25);
     }
-    await page.waitForTimeout(120);
+    if (inFlight.size > 0) {
+      throw new Error(`network did not settle within ${maxMs}ms (${inFlight.size} request(s) still in flight on ${page.url()})`);
+    }
   }
 
   // --- Step 1: First load (/) ---
   await cdp.send("CSS.startRuleUsageTracking");
   await cdp.send("Profiler.startPreciseCoverage", { callCount: false, detailed: true });
 
-  resetStepNet();
+  const firstLoadNet = startStepNet();
   const t0 = performance.now();
   await page.goto(`${base}/`, { waitUntil: "load" });
   await settle();
   const firstLoadWallMs = performance.now() - t0;
-  const firstLoadNet = { ...stepNet };
 
   const navPerf = await page.evaluate(() => {
     const nav = performance.getEntriesByType("navigation")[0];
@@ -234,13 +270,12 @@ async function runSingleIteration(browser, base) {
     }
   }
 
-  const firstLoad = {
+  const firstLoadBase = {
     wall_ms: round(firstLoadWallMs),
     ttfb_ms: round(navPerf.ttfb_ms),
     fcp_ms: round(navPerf.fcp_ms),
     dom_content_loaded_ms: round(navPerf.dom_content_loaded_ms),
     load_ms: round(navPerf.load_ms),
-    ...firstLoadNet,
     css_total_bytes: cssTotalBytes,
     css_used_bytes: cssUsedBytes,
     css_unused_pct: cssTotalBytes > 0 ? round(((cssTotalBytes - cssUsedBytes) / cssTotalBytes) * 100) : 0,
@@ -277,22 +312,17 @@ async function runSingleIteration(browser, base) {
 
   // --- Step 2: Navigate / -> /catalog ---
   await markShell();
-  resetStepNet();
+  const navCatalogNet = startStepNet();
   const tNavCatalog = performance.now();
   await page.click('nav[data-bench-nav] a[href="/catalog"]');
   await page.waitForSelector("[data-bench-table]");
   await settle();
   const navCatalogMs = performance.now() - tNavCatalog;
   const navCatalogCheck = await checkShellAndCrumbs("Catalog");
-  const navCatalog = {
-    duration_ms: round(navCatalogMs),
-    ...stepNet,
-    ...navCatalogCheck,
-  };
 
   // --- Step 3: Filter & Paginate on /catalog ---
   await markShell();
-  resetStepNet();
+  const filterNet = startStepNet();
   const tFilter = performance.now();
   await page.fill('[data-bench-filter-form] input[name="q"]', "alpha");
   await page.click('[data-bench-filter-form] button[type="submit"]');
@@ -306,14 +336,9 @@ async function runSingleIteration(browser, base) {
   await settle();
   const filterMs = performance.now() - tFilter;
   const filterCheck = await checkShellAndCrumbs("Catalog");
-  const catalogFilterPaginate = {
-    duration_ms: round(filterMs),
-    ...stepNet,
-    shell_preserved: filterCheck.shell_preserved,
-  };
 
   // --- Step 4: Interactive favorite toggle ---
-  resetStepNet();
+  const favNet = startStepNet();
   const firstFav = page.locator("[data-bench-fav]").first();
   const favId = await firstFav.getAttribute("data-bench-fav");
   const beforePressed = await firstFav.getAttribute("aria-pressed");
@@ -326,59 +351,40 @@ async function runSingleIteration(browser, base) {
   });
   await settle();
   const favMs = performance.now() - tFav;
-  const favToggle = {
-    duration_ms: round(favMs),
-    ...stepNet,
-    state_flipped: true,
-  };
 
   // --- Step 5: Navigate /catalog -> /items/{id} + client tabs & disclosure ---
   await markShell();
-  resetStepNet();
+  const navItemNet = startStepNet();
   const tNavItem = performance.now();
   await page.locator("[data-bench-item-link]").first().click();
   await page.waitForSelector("[data-bench-tabs]");
   await settle();
   const navItemMs = performance.now() - tNavItem;
   const navItemCheck = await checkShellAndCrumbs("Catalog");
-  const navItem = {
-    duration_ms: round(navItemMs),
-    ...stepNet,
-    ...navItemCheck,
-  };
 
   // Client-only interactions (tabs + disclosure)
-  resetStepNet();
+  const clientNet = startStepNet();
   const tClient = performance.now();
   const secondTab = page.locator('[data-bench-tabs] [role="tab"]').nth(1);
   await secondTab.click();
   await waitUntil(async () => (await secondTab.getAttribute("aria-selected")) === "true");
   await page.click("[data-bench-disclosure] summary");
   await waitUntil(async () => (await page.locator("[data-bench-disclosure]").getAttribute("open")) !== null);
-  await page.waitForTimeout(80);
+  await settle();
   const clientMs = performance.now() - tClient;
-  const clientControls = {
-    duration_ms: round(clientMs),
-    ...stepNet,
-  };
 
   // --- Step 6: Navigate -> /settings + validation error + valid save ---
   await markShell();
-  resetStepNet();
+  const navSettingsNet = startStepNet();
   const tNavSettings = performance.now();
   await page.click('nav[data-bench-nav] a[href="/settings"]');
   await page.waitForSelector("[data-bench-form]");
   await settle();
   const navSettingsMs = performance.now() - tNavSettings;
   const navSettingsCheck = await checkShellAndCrumbs("Settings");
-  const navSettings = {
-    duration_ms: round(navSettingsMs),
-    ...stepNet,
-    ...navSettingsCheck,
-  };
 
   // Invalid submit
-  resetStepNet();
+  const settingsInvalidNet = startStepNet();
   await page.fill('[data-bench-input="workspace_name"]', "");
   const tInvalid = performance.now();
   await page.click('[data-bench-form] button[type="submit"]');
@@ -388,13 +394,9 @@ async function runSingleIteration(browser, base) {
   });
   await settle();
   const invalidMs = performance.now() - tInvalid;
-  const settingsInvalid = {
-    duration_ms: round(invalidMs),
-    ...stepNet,
-  };
 
   // Valid submit
-  resetStepNet();
+  const settingsValidNet = startStepNet();
   await page.fill('[data-bench-input="workspace_name"]', "PulseBench Verified");
   const tValid = performance.now();
   await page.click('[data-bench-form] button[type="submit"]');
@@ -406,12 +408,18 @@ async function runSingleIteration(browser, base) {
   });
   await settle();
   const validMs = performance.now() - tValid;
-  const settingsValid = {
-    duration_ms: round(validMs),
-    ...stepNet,
-  };
 
   await context.close();
+
+  const firstLoad = { ...firstLoadBase, ...firstLoadNet };
+  const navCatalog = { duration_ms: round(navCatalogMs), ...navCatalogNet, ...navCatalogCheck };
+  const catalogFilterPaginate = { duration_ms: round(filterMs), ...filterNet, shell_preserved: filterCheck.shell_preserved };
+  const favToggle = { duration_ms: round(favMs), ...favNet, state_flipped: true };
+  const navItem = { duration_ms: round(navItemMs), ...navItemNet, ...navItemCheck };
+  const clientControls = { duration_ms: round(clientMs), ...clientNet };
+  const navSettings = { duration_ms: round(navSettingsMs), ...navSettingsNet, ...navSettingsCheck };
+  const settingsInvalid = { duration_ms: round(invalidMs), ...settingsInvalidNet };
+  const settingsValid = { duration_ms: round(validMs), ...settingsValidNet };
 
   const totalJourneyBytes =
     firstLoad.transfer_bytes +

@@ -30,7 +30,7 @@ Single-route microbenchmarks mislead because they either omit real UI complexity
 
 ## 2. Index of All Committed Test Runs & Raw Artifacts
 
-All benchmark tables in Sections 3, 4, 5, and 7 come verbatim from the committed reports and raw JSON captures below (any unrecorded post-capture follow-up or prototype observations are explicitly labeled as such):
+All benchmark tables in Sections 3, 4, and 5 come verbatim from the committed reports and raw JSON captures below; Section 7 presents derived active-user capacity projections computed from those committed CPU measurements using the explicit formula published there:
 
 | Suite | Run & Scope | Date (UTC) | Recorded `HEAD`\* | Report | Raw JSON Directory | Runner |
 |---|---|---|---|---|---|---|
@@ -125,7 +125,7 @@ Profiling the Full-UI baseline exposed where GoFastr was spending CPU and heap a
 | **`55125a5f5`** (Baseline) | String-concatenating `render.HTML` builders, per-request `x/net/html` tokenization, per-request CSS pruning & regex/map churn | `427.6 req/s`<br>`1.18 MiB` / `4,105` mallocs | `122.7 req/s`<br>`3.42 MiB` / `17,300` mallocs | `302.5 req/s`<br>`1.46 MiB` / `5,270` mallocs |
 | **`3ee9945ee`** (Phases 1–3) | Cached theme/registry/CSP lookups, single-pass streaming, fast attribute rendering | — | — | — |
 | **`b2fea84f8`** (Phases 4–5) | Pooled timeout workers, pre-deflated stitched CSS blocks, lower headless/table allocs | — | — | — |
-| **`c23c175a0`** (Hot-path pass) | Zero-alloc `writtenIDs` HTML scanner (fuzz-verified against `x/net/html`), fast token settle, first-paint CSS pruning cache, zero-alloc gzip `WriteString` | — | — | — |
+| **`c23c175a0`** (Hot-path pass) | Allocation-light single-pass `writtenIDs` HTML scanner (zero allocations when no `id` attributes are present; fuzz-verified against `x/net/html`), fast token settle, first-paint CSS pruning cache, zero-alloc gzip `WriteString` | — | — | — |
 | **`12ed00070`** (`render.Node`) | Single-buffer streaming `render.Node` tree (`Buf`, `El`, `Group`, `DataTableNode`), `NewNodeLayout`, `StreamComponent` + `render.Func` escape hatch | **`1,591.3 req/s`** (**3.7×**)<br>`103.3 KiB` / `678` mallocs | **`756.4 req/s`** (**6.2×**)<br>`321.1 KiB` / `1,723` mallocs | **`869.1 req/s`** (**2.9×**)<br>`177.0 KiB` / `930` mallocs |
 | **`58b58b3a2`** (Unified UI nodes) | Unified `Hero`, `StatStrip`, `Markdown` onto `render.Node`; added `CardNode`, `StatCardNode`, `CollapsibleNode` | — *(captured in Suite 3)* | — *(captured in Suite 3)* | — *(captured in Suite 3)* |
 
@@ -135,22 +135,30 @@ Profiling the Full-UI baseline exposed where GoFastr was spending CPU and heap a
 
 ---
 
-## 7. Translating RPS to Real Active Users on One 1 vCPU / 1 GiB Box
+## 7. Derived Active-User Capacity Projections on One 1 vCPU / 1 GiB Box
 
-Throughput numbers are easier to reason about as **concurrent active human users** clicking around an app. Assuming a healthy **65% CPU ceiling** (leaving 35% headroom for traffic spikes and GC) and realistic browsing behavior:
+*(Derived model — not directly measured in the committed captures.)* To translate the committed `CPU ms / 1k req` measurements into approximate **concurrent active human users** on one 1 vCPU container at a strict **65% combined vCPU ceiling** (`650 ms` of vCPU per wall-clock second, leaving 35% headroom for bursts and GC), we compute:
 
-- **Typical active SaaS / ops dashboard user:** ~1 full SSR page view every **12 seconds** (`0.083 req/s`) + ~1 interactive POST mutation every **20 seconds** (`0.05 req/s`).
-- **Typical active knowledge-base / CMS reader (FieldNotes):** ~1 SQLite-backed SSR page or Markdown article every **15 seconds** (`0.067 req/s`) + ~1 comment write every **120 seconds** (`0.008 req/s`).
+```text
+projected_users = floor(650 / (r_ssr * cpu_ssr_ms + r_mut * cpu_mut_ms))
+```
 
-| Workload on a Single 1 vCPU / 1 GiB VM (~$5–$10/mo) | GoFastr (`render.Node`) | HTMX + Go | Astro 5 SSR | Next.js 15 |
+where `cpu_*_ms = (cpu_user_ms_per_1k_req + cpu_sys_ms_per_1k_req) / 1000` comes directly from the committed JSON captures:
+
+- **Full-UI SaaS / Catalog:** `r_ssr = 1/12 req/s` (`ssr_catalog_filter`) + `r_mut = 1/20 req/s` (equal `50/50` split of `interactive_favorite` and `interactive_settings`).
+- **Full-UI Mixed Pages:** `r_ssr = 1/12 req/s` (equal `1/3` each of `ssr_overview`, `ssr_catalog_filter`, `ssr_item_detail`) + `r_mut = 1/20 req/s` (equal `50/50` split of `interactive_favorite` and `interactive_settings`).
+- **FieldNotes Article Reader:** `r_ssr = 1/15 req/s` (`ssr_article_md`) + `r_mut = 1/120 req/s` (`db_comment_write`).
+- **FieldNotes DB Search / Catalog:** `r_ssr = 1/15 req/s` (`ssr_catalog_db`) + `r_mut = 1/120 req/s` (`db_comment_write`).
+
+| Derived Projection at ≤65% vCPU (Single 1 vCPU / 1 GiB Container) | GoFastr (`render.Node`) | HTMX + Go | Astro 5 SSR | Next.js 15 |
 |---|---:|---:|---:|---:|
-| **Full-UI SaaS / Catalog** (heavy filtered table + actions) | **~5,900 active users** | ~11,500 active users | ~1,000 active users | ~360 active users |
-| **Full-UI Mixed Pages** (overview + detail + catalog + actions) | **~8,300 active users** | ~24,000 active users | ~2,500 active users | ~680 active users |
-| **FieldNotes Content / Markdown Reader** (`ssr_article_md` + comments) | **~8,800 active readers** | ~23,000 active readers | ~5,500 active readers | ~960 active readers |
-| **FieldNotes DB Search / Catalog** (`ssr_catalog_db`) | **~4,800 active searchers** | ~11,200 active searchers | ~8,600 active searchers | ~760 active searchers |
-| **Memory headroom left out of 1 GiB** | **~910–940 MiB free** | ~945–960 MiB free | ~865–885 MiB free | ~860 MiB free |
+| **Full-UI SaaS / Catalog** | **5,692 active users** | 10,963 active users | 976 active users | 352 active users |
+| **Full-UI Mixed Pages** (1/3 overview, 1/3 catalog, 1/3 detail) | **7,174 active users** | 18,364 active users | 1,744 active users | 554 active users |
+| **FieldNotes Article Reader** (`ssr_article_md` + comments) | **8,726 active readers** | 22,511 active readers | 5,275 active readers | 957 active readers |
+| **FieldNotes DB Search / Catalog** (`ssr_catalog_db` + comments) | **4,842 active searchers** | 11,130 active searchers | 7,958 active searchers | 759 active searchers |
+| **Recorded Process Peak RSS (`VmHWM`, Full-UI / FieldNotes)** | **60.95 / 89.18 MiB** | **40.29 / 54.16 MiB** | 132.21 / 113.77 MiB | 141.13 / 141.49 MiB |
 
-*(Note: Real production apps over HTTPS with a CDN or edge cache in front of static assets and public pages scale substantially higher; these figures reflect 100% uncached dynamic SSR hitting the single 1 vCPU container.)*
+*(Note: Real production apps over HTTPS with a CDN or edge cache in front of static assets and public pages scale differently, while real container memory usage also includes OS page cache and kernel overhead beyond process `VmHWM`.)*
 
 ---
 
@@ -169,4 +177,4 @@ We want this benchmark to survive tough external scrutiny. Here is where each co
 
 ## 9. Credits
 
-Designed, built, profiled, optimized (`render.Node` streaming tree, zero-alloc `writtenIDs` scanner, SIMD token settle, bitmask first-paint CSS pruning, and unified `framework/ui` node builders), benchmarked, and documented in collaboration with **Gemini 4 Neon (`gemini-4-neon`)**.
+Designed, built, profiled, optimized (`render.Node` streaming tree, single-pass `writtenIDs` HTML scanner, fast token settle, precompiled first-paint CSS pruning, and unified `framework/ui` node builders), benchmarked, and documented in collaboration with **Gemini 4 Neon (`gemini-4-neon`)**.

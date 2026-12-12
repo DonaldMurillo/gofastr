@@ -109,11 +109,13 @@ func (t *LayoutTree) writePrimaryShell(w *render.Buf, tag string, attrs html.Att
 func (t *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m Match) render.Node) render.Node {
 	addr := t.key + "~" + name
 	if t.collect || t.fills != nil {
-		return t.RouteArea(name, func(ctx context.Context, m Match) render.HTML {
+		sub := *t
+		sub.ctx = routeAreaCtx(t.ctx, addr)
+		return sub.RouteArea(name, func(ctx context.Context, m Match) render.HTML {
 			if fn == nil {
 				return ""
 			}
-			return render.Render(fn(routeAreaCtx(ctx, addr), m))
+			return render.Render(fn(ctx, m))
 		})
 	}
 	return render.Func(func(w *render.Buf) {
@@ -168,7 +170,10 @@ func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx 
 			return
 		case DecisionRenderAlt:
 			if d.factory != nil {
-				_ = component.SafeRenderTo(areaCtx, d.factory(), w)
+				mark := w.Len()
+				if err := component.SafeRenderTo(areaCtx, d.factory(), w); err != nil {
+					w.Truncate(mark)
+				}
 			}
 			return
 		}
@@ -313,24 +318,24 @@ func (a *App) streamNodeDocument(
 
 	l := chain[0].Layout
 	key := chain[0].Key()
+	groupPrefix := chain[0].GroupPrefix
 	article := isArticle(screen, comp)
 
 	w := render.AcquireBuf(24 << 10)
 	defer render.ReleaseBuf(w)
 
 	writeDocShellHeadBuf(w, lang, vtKinds, titleText, skip)
+	writeScreenGroupOpen(w, groupPrefix)
 	writeNodeLayoutOpen(w, ctx, l, key)
 	bodyStart := w.Len()
 
-	var (
-		primaryCalls    int
-		primStart       int
-		primEnd         int
-		hasStreamed     bool
-		screenRenderErr error
-	)
-	var tree *LayoutTree
-	tree = &LayoutTree{
+	st := &primaryStreamState{
+		ctx:     ctx,
+		comp:    comp,
+		docBuf:  w,
+		article: article,
+	}
+	tree := &LayoutTree{
 		ctx:        ctx,
 		layer:      0,
 		key:        key,
@@ -339,41 +344,20 @@ func (a *App) streamNodeDocument(
 		spec:       l.spec,
 		outermost:  true,
 		guards:     guards,
-		primaryStream: func(out *render.Buf) {
-			primaryCalls++
-			if primaryCalls > 1 {
-				return
-			}
-			start := out.Len()
-			if article {
-				out.WriteString("<article>")
-			}
-			if renderErr := renderScreenToBuf(ctx, comp, out); renderErr != nil {
-				screenRenderErr = renderErr
-				return
-			}
-			if article {
-				out.WriteString("</article>")
-			}
-			if out == w {
-				primStart = start
-				primEnd = out.Len()
-				hasStreamed = true
-			} else {
-				tree.primaryCaptured = render.HTML(out.Bytes()[start:])
-			}
-		},
+	}
+	tree.primaryStream = func(out *render.Buf) {
+		st.write(tree, out)
 	}
 	if layoutErr := runContainedNodeBuild(layoutChromeCtx(ctx, key), l.nodeBuild, tree, w); layoutErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, layoutErr)
 	}
-	if screenRenderErr != nil {
-		return RenderResult{}, true, screenRenderPanicError(path, screenRenderErr)
+	if st.renderErr != nil {
+		return RenderResult{}, true, screenRenderPanicError(path, st.renderErr)
 	}
-	if invErr := checkNodeBuildInventory(l, key, w.Bytes()[bodyStart:], primaryCalls, hasStreamed, primStart-bodyStart, primEnd-bodyStart, tree.primaryCaptured); invErr != nil {
+	if invErr := checkNodeBuildInventory(l, key, w.Bytes()[bodyStart:], st.calls, st.hasStreamed, st.primStart-bodyStart, st.primEnd-bodyStart, tree.primaryCaptured); invErr != nil {
 		return RenderResult{}, true, invErr
 	}
-	w.WriteString("</div></body></html>")
+	writeDocShellClose(w, groupPrefix)
 
 	out := RenderResult{
 		HTML:             w.HTML(),
@@ -387,6 +371,60 @@ func (a *App) streamNodeDocument(
 		out.Kind = DecisionRenderAlt
 	}
 	return out, true, nil
+}
+
+type primaryStreamState struct {
+	ctx         context.Context
+	comp        component.Component
+	docBuf      *render.Buf
+	article     bool
+	calls       int
+	primStart   int
+	primEnd     int
+	hasStreamed bool
+	renderErr   error
+}
+
+func (st *primaryStreamState) write(tree *LayoutTree, out *render.Buf) {
+	st.calls++
+	if st.calls > 1 {
+		return
+	}
+	start := out.Len()
+	if st.article {
+		out.WriteString("<article>")
+	}
+	if err := renderScreenToBuf(st.ctx, st.comp, out); err != nil {
+		st.renderErr = err
+		return
+	}
+	if st.article {
+		out.WriteString("</article>")
+	}
+	if out == st.docBuf {
+		st.primStart = start
+		st.primEnd = out.Len()
+		st.hasStreamed = true
+		return
+	}
+	tree.primaryCaptured = render.HTML(out.Bytes()[start:])
+}
+
+func writeScreenGroupOpen(w *render.Buf, groupPrefix string) {
+	if groupPrefix == "" {
+		return
+	}
+	w.WriteString(`<div class="cui-screen-group"`)
+	w.WriteAttr("data-cui-screen-group", groupPrefix)
+	w.PutByte('>')
+}
+
+func writeDocShellClose(w *render.Buf, groupPrefix string) {
+	w.WriteString("</div>")
+	if groupPrefix != "" {
+		w.WriteString("</div>")
+	}
+	w.WriteString("</body></html>")
 }
 
 func checkNodeBuildInventory(l *Layout, key string, body []byte, primaryCalls int, hasStreamed bool, primStart, primEnd int, primaryCaptured render.HTML) error {

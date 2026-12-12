@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -111,12 +114,26 @@ func handleFavorite(store *Store) http.Handler {
 	})
 }
 
+type nonNullString string
+
+func (s *nonNullString) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("null is not a valid string")
+	}
+	var v string
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*s = nonNullString(v)
+	return nil
+}
+
 func handleSettings(store *Store) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
-			WorkspaceName string `json:"workspace_name"`
-			Region        string `json:"region"`
-			AlertsEmail   string `json:"alerts_email"`
+			WorkspaceName nonNullString `json:"workspace_name"`
+			Region        nonNullString `json:"region"`
+			AlertsEmail   nonNullString `json:"alerts_email"`
 		}
 		if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 			if err := handler.DecodeStrict(http.MaxBytesReader(w, r.Body, 1<<20), &payload); err != nil {
@@ -125,26 +142,26 @@ func handleSettings(store *Store) http.Handler {
 			}
 		} else {
 			_ = r.ParseForm()
-			payload.WorkspaceName = r.FormValue("workspace_name")
-			payload.Region = r.FormValue("region")
-			payload.AlertsEmail = r.FormValue("alerts_email")
+			payload.WorkspaceName = nonNullString(r.FormValue("workspace_name"))
+			payload.Region = nonNullString(r.FormValue("region"))
+			payload.AlertsEmail = nonNullString(r.FormValue("alerts_email"))
 		}
 
-		name := strings.TrimSpace(payload.WorkspaceName)
-		if len(name) < 3 {
+		name := strings.TrimSpace(string(payload.WorkspaceName))
+		if utf8.RuneCountInString(name) < 3 {
 			writeValidationError(w, map[string][]string{
 				"workspace_name": {"Workspace name must be at least 3 characters."},
 			}, "Workspace name must be at least 3 characters.")
 			return
 		}
-		region := payload.Region
+		region := string(payload.Region)
 		if region != "us-east" && region != "eu-west" && region != "ap-south" {
 			region = "us-east"
 		}
 		store.UpdateSettings(WorkspaceSettings{
 			WorkspaceName: name,
 			Region:        region,
-			AlertsEmail:   strings.TrimSpace(payload.AlertsEmail),
+			AlertsEmail:   strings.TrimSpace(string(payload.AlertsEmail)),
 		})
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("Settings saved for " + name))

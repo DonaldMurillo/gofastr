@@ -461,4 +461,7 @@ func TestEmptyLazyNodesMatchHTMLBuildersAndRenderOnce(t *testing.T) {
 		Footer:         render.Group(),
 	}))
 	assertNodeMatchesHTML(t, "CardNode empty lazy slots", cardGot, cardWant)
+
+	statCfg := StatCardConfig{Label: "Latency", Value: "4ms", Plain: true, Tile: false, Class: "metric"}
+	assertNodeMatchesHTML(t, "StatCardNode plain+class", render.Render(StatCardNode(statCfg)), StatCard(statCfg))
 }
