@@ -48,6 +48,11 @@ invariants:
     rule: The first final status is kept, and a later WriteHeader changes nothing.
     enforced_by:
       - test: core/middleware.TestCompressKeepsFirstStatus
+  - id: precompressed-blocks-stitch-into-one-member
+    rule: WritePrecompressedDeflate splices pre-deflated raw blocks into the active gzip stream with updated CRC32 and ISIZE as one RFC 1952 gzip member, and WriteString writes without copying strings to byte slices.
+    enforced_by:
+      - test: core/middleware.TestCompressWritePrecompressedDeflateSingleMember
+      - test: core/middleware.TestCompressWriteString
 decisions:
   - id: gzip-only
     date: 2026-11-18
@@ -58,3 +63,11 @@ decisions:
         why: The standard library has no Brotli encoder and the module takes no third-party compressor.
     revisit_if: The standard library gains a Brotli or zstd encoder.
     upholds: [gzip-only-when-accepted]
+  - id: pre-deflate-stitching-for-static-head-blocks
+    date: 2026-12-12
+    status: accepted
+    decision: Compress exposes WritePrecompressedDeflate and WriteString on its response writer so repeated inlined CSS and script head blocks splice pre-deflated bytes without re-running DEFLATE on every SSR request.
+    rejected:
+      - option: Concatenate independent gzip members per block.
+        why: Multi-member gzip streams carry per-member header and trailer overhead and are inconsistently handled by some proxies and HTTP clients.
+    upholds: [precompressed-blocks-stitch-into-one-member]

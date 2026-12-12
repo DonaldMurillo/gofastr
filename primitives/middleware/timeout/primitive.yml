@@ -70,3 +70,13 @@ decisions:
       - option: Let the handler write the real ResponseWriter.
         why: The handler goroutine and the 504 path would share one header map, which panicked with concurrent map writes under load.
     upholds: [buffered-headers-replace-upstream, overrun-gets-504]
+  - id: bounded-idle-timeout-workers
+    date: 2026-12-12
+    status: accepted
+    decision: Timeout reuses a small bounded pool of idle worker goroutines with a short idle TTL rather than spawning a fresh goroutine on every request, reducing per-request goroutine churn while keeping idle goroutines bounded after bursts.
+    rejected:
+      - option: Spawn a fresh goroutine on every timed request.
+        why: Per-request goroutine creation and scheduling added measurable latency and heap churn on high-RPS endpoints.
+      - option: Keep an unbounded or long-lived idle worker pool.
+        why: Excess idle workers lingered after traffic bursts and tripped goroutine-leak checks in load tests.
+    upholds: [overrun-gets-504, handler-panic-carried-with-its-stack]

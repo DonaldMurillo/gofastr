@@ -840,6 +840,16 @@ and filled rating shapes are separate component drawing code.
 **Common mistake:** assuming any icon name exists. Check `icons.Names()` or
 `ui.IconRegistered` before accepting a dynamic name. A typo renders no icon.
 
+### Streaming `render.Node` constructors
+
+High-throughput SSR screens that implement `component.NodeComponent` or `component.StreamComponent` can compose directly into one pooled `render.Buf` without intermediate HTML string concatenation. Each `*Node` constructor emits byte-for-byte identical markup to its `render.HTML` counterpart and shares the same CSS sheets and accessibility contracts:
+
+- **Layout primitives:** `framework/ui.ContainerNode`, `framework/ui.StackNode`, `framework/ui.ClusterNode`, `framework/ui.GridNode`
+- **Content & blocks:** `framework/ui.HeroNode`, `framework/ui.StatStripNode`, `framework/ui.StatCardNode`, `framework/ui.CardNode`, `framework/ui.CollapsibleNode`, `framework/ui.MarkdownNode`, `framework/ui.StatusBadgeNode`
+- **Interactive controls & data:** `framework/ui.ButtonNode`, `framework/ui.ToggleActionNode`, `framework/ui.DataTableNode` (supports declarative `Rows []NodeRow` and a zero-allocation `RenderRow` callback escape hatch for hot inner loops)
+
+See [`layouts`](layouts.md) and [`core-packages`](core-packages.md) for `app.NewNodeLayout` and `render.Node` usage.
+
 ## Common mistakes
 
 - **Writing a new runtime module when composition already covers it.**
