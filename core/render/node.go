@@ -190,6 +190,12 @@ func (e elNode) RenderTo(w *Buf) {
 	w.PutByte('>')
 }
 
+// SafeTagName validates an HTML element tag name with the same rule as [Tag]
+// and [El], returning "span" when name is empty or contains unsafe characters.
+func SafeTagName(name string) string {
+	return safeTagName(name)
+}
+
 // El returns a lazy [Node] for <name attrs>children</name>, validating tag and attribute names like [Tag].
 func El(name string, attrs map[string]string, children ...Node) Node {
 	return elNode{tag: name, attrs: attrs, children: children}

@@ -73,6 +73,7 @@ invariants:
     enforced_by:
       - test: core-ui/app.TestNewNodeLayoutStreamsFullAndPartial
       - test: core-ui/app.TestNodePagePanicRollsBackAndHonorsErrorBoundary
+      - test: core-ui/app.TestNodeLayoutPanicReturnsErrScreenPanicked
 decisions:
   - id: swap-below-the-shared-layer
     date: 2026-11-20

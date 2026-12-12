@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 )
 
@@ -238,7 +239,9 @@ func (a *App) streamNodeDocument(
 			renderErr = renderScreenToBuf(ctx, comp, out)
 		},
 	}
-	runContainedNodeBuild(ctx, l.nodeBuild, tree, w)
+	if layoutErr := runContainedNodeBuild(ctx, l.nodeBuild, tree, w); layoutErr != nil {
+		return RenderResult{}, true, screenRenderPanicError(path, layoutErr)
+	}
 	if renderErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, renderErr)
 	}
@@ -286,7 +289,7 @@ func renderScreenToBuf(ctx context.Context, comp component.Component, w *render.
 	defer func() {
 		if r := recover(); r != nil {
 			w.Truncate(mark)
-			err = fmt.Errorf("component render panic: ErrorBoundary.RenderError: %v", r)
+			err = fmt.Errorf("component render panic: ErrorBoundary.RenderError: %s", textsafe.Recovered(r))
 		}
 	}()
 	err = component.SafeRenderTo(ctx, comp, w)
@@ -298,17 +301,19 @@ func renderScreenToBuf(ctx context.Context, comp component.Component, w *render.
 	return err
 }
 
-func runContainedNodeBuild(ctx context.Context, build NodeLayoutFunc, t *LayoutTree, w *render.Buf) {
+func runContainedNodeBuild(ctx context.Context, build NodeLayoutFunc, t *LayoutTree, w *render.Buf) (err error) {
 	mark := w.Len()
 	defer func() {
 		if r := recover(); r != nil {
 			w.Truncate(mark)
 			renderdiag.Report(ctx, "layout build", build, r)
+			err = fmt.Errorf("layout build panic: %s", textsafe.Recovered(r))
 		}
 	}()
 	if n := build(ctx, t); n != nil {
 		n.RenderTo(w)
 	}
+	return nil
 }
 
 func writeDocShellHeadBuf(w *render.Buf, lang string, vtKinds []string, titleText, skip string) {

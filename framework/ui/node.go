@@ -17,26 +17,38 @@ type containerNode struct {
 }
 
 func (n containerNode) RenderTo(w *render.Buf) {
-	tag := n.cfg.As
-	if tag == "" {
-		tag = "div"
+	tag := "div"
+	if n.cfg.As != "" {
+		tag = render.SafeTagName(n.cfg.As)
 	}
 	w.PutByte('<')
 	w.WriteString(tag)
 	w.WriteString(` class="fui-container`)
 	writeContainerWidthClass(w, n.cfg.Width)
+	if n.cfg.Start {
+		w.WriteString(" fui-container--start")
+	}
+	switch n.cfg.Pad {
+	case ContainerPadNone:
+	case ContainerPadPage, ContainerPadEnd:
+		w.WriteString(" fui-container--pad-")
+		w.WriteString(string(n.cfg.Pad))
+	default:
+		panic("ui: Container unknown Pad " + string(n.cfg.Pad) +
+			`. Pick one of: "" (none), page, end`)
+	}
 	if n.cfg.Class != "" {
 		w.PutByte(' ')
 		w.WriteEscaped(n.cfg.Class)
 	}
-	w.WriteString(`" data-cui-comp="ui-container"`)
+	w.PutByte('"')
 	if n.cfg.ID != "" {
 		w.WriteAttr("id", n.cfg.ID)
 	}
 	if extra := headless.Safe(n.cfg.ExtraAttrs, "class", "id"); len(extra) > 0 {
 		w.WriteAttrs(extra)
 	}
-	w.PutByte('>')
+	w.WriteString(` data-cui-comp="ui-container">`)
 	renderNodes(w, n.children)
 	w.WriteString("</")
 	w.WriteString(tag)
@@ -46,13 +58,17 @@ func (n containerNode) RenderTo(w *render.Buf) {
 func writeContainerWidthClass(w *render.Buf, width ContainerWidth) {
 	switch width {
 	case ContainerNarrow:
-		w.WriteString(" fui-container--sm")
+		w.WriteString(" fui-container--narrow")
+	case ContainerDefault:
 	case ContainerPage:
 		w.WriteString(" fui-container--page")
 	case ContainerWide:
-		w.WriteString(" fui-container--lg")
+		w.WriteString(" fui-container--wide")
 	case ContainerFull:
 		w.WriteString(" fui-container--full")
+	default:
+		panic("ui: Container unknown Width " + string(width) +
+			`. Pick one of: narrow, "" (default), page, wide, full`)
 	}
 }
 
@@ -370,11 +386,14 @@ func (n buttonNode) RenderTo(w *render.Buf) {
 	w.WriteString(` type="`)
 	w.WriteEscaped(n.typ)
 	w.PutByte('"')
-	if !n.cfg.Action.IsZero() {
-		n.cfg.Action.WriteAttrs(w)
-	}
 	action, extra := splitButtonAttrs(n.cfg.ExtraAttrs)
-	if len(action) > 0 {
+	if !n.cfg.Action.IsZero() {
+		if len(action) == 0 {
+			n.cfg.Action.WriteAttrs(w)
+		} else {
+			w.WriteAttrs(mergeButtonAction(n.cfg.Action, action))
+		}
+	} else if len(action) > 0 {
 		w.WriteAttrs(action)
 	}
 	if len(extra) > 0 {
@@ -464,6 +483,8 @@ type DataTableNodeConfig struct {
 	RenderRow     func(i int, rw *DataTableRowWriter)
 	Path          string
 	Query         url.Values
+	SortBy        string
+	SortDir       SortDir
 	Pagination    *PaginationConfig
 	Responsive    ResponsiveMode
 	Flush         bool
@@ -495,7 +516,7 @@ func (n dataTableNode) RenderTo(w *render.Buf) {
 	colOpen, colClose := buildDataTableCellTemplates(hCols)
 
 	writeDataTableOpen(w, cfg)
-	capID := writeDataTableCaptionAndHead(w, cfg, hCols)
+	capID := writeDataTableCaptionAndHead(w, ctx, cfg, hCols)
 	_ = capID
 
 	rw := DataTableRowWriter{w: w, colOpen: colOpen, colClose: colClose}
@@ -525,6 +546,8 @@ func (cfg DataTableNodeConfig) toTableConfig() DataTableConfig {
 		Columns:       cfg.Columns,
 		Path:          cfg.Path,
 		Query:         cfg.Query,
+		SortBy:        cfg.SortBy,
+		SortDir:       cfg.SortDir,
 		Pagination:    cfg.Pagination,
 		Responsive:    cfg.Responsive,
 		Flush:         cfg.Flush,
@@ -599,7 +622,7 @@ func writeDataTableOpen(w *render.Buf, cfg DataTableNodeConfig) {
 	w.PutByte('>')
 }
 
-func writeDataTableCaptionAndHead(w *render.Buf, cfg DataTableNodeConfig, hCols []headless.Column) string {
+func writeDataTableCaptionAndHead(w *render.Buf, ctx context.Context, cfg DataTableNodeConfig, hCols []headless.Column) string {
 	capID := ""
 	if cfg.Caption != "" {
 		capID = cfg.ID
@@ -624,8 +647,24 @@ func writeDataTableCaptionAndHead(w *render.Buf, cfg DataTableNodeConfig, hCols 
 		w.WriteEscaped(cfg.Caption)
 		w.WriteString("</caption>")
 	}
+	var hdrProps headless.TableProps
+	hdrReady := false
 	w.WriteString(`<thead role="rowgroup"><tr role="row">`)
 	for _, col := range hCols {
+		if col.Sortable || col.SelectAll != "" || len(col.HeaderAttrs) > 0 {
+			if !hdrReady {
+				hdrProps = headless.TableProps{
+					Path:    cfg.Path,
+					Query:   cfg.Query,
+					SortBy:  cfg.SortBy,
+					SortDir: headless.SortDir(cfg.SortDir),
+					Strings: StringsFor(ctx),
+				}
+				hdrReady = true
+			}
+			w.WriteHTML(headless.TableHeaderCell(hdrProps, dataTableClasses, col))
+			continue
+		}
 		writeDataTableHeaderCell(w, col)
 	}
 	w.WriteString(`</tr></thead><tbody role="rowgroup">`)

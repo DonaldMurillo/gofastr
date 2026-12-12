@@ -231,6 +231,16 @@ func tableHead(b Box, p TableProps, w *Strings, sortParam, dirParam string) rend
 		b.El("tr", PartRow, Attrs(map[string]string{"role": "row"}), cells...))
 }
 
+// TableHeaderCell renders a single table header cell with the same sort-link,
+// aria-sort, SelectAll, and HeaderAttrs contract as [Table].
+func TableHeaderCell(p TableProps, s Classes, col Column) render.HTML {
+	b := p.Parts.Box(s)
+	w := p.Strings.Resolve()
+	sortParam := orDefault(p.SortParam, "sort")
+	dirParam := orDefault(p.DirParam, "dir")
+	return tableHeaderCell(b, p, w, col, sortParam, dirParam)
+}
+
 func tableHeaderCell(b Box, p TableProps, w *Strings, col Column, sortParam, dirParam string) render.HTML {
 	if col.SelectAll != "" {
 		if col.Sortable {

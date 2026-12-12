@@ -198,6 +198,9 @@ invariants:
     enforced_by:
       - test: framework/ui.TestNodeBuildersMatchMarkupContracts
       - test: framework/ui.TestBlockNodesMatchHTMLBuilders
+      - test: framework/ui.TestContainerNodeTagSafetyAndWidths
+      - test: framework/ui.TestButtonNodeActionExtraAttrsOverride
+      - test: framework/ui.TestDataTableNodeSortableHeaders
 decisions:
   - id: no-content-visibility-on-list-rows
     date: 2026-11-19
