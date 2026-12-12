@@ -50,6 +50,43 @@ func TestBatchUpdateMissingKeyHasReason(t *testing.T) {
 	}
 }
 
+func TestBatchDeleteManyMissingIDRollsBack(t *testing.T) {
+	ch, db := covBatchHandler(t)
+	if _, err := db.Exec(`INSERT INTO bn (id, title) VALUES ('a', 'first'), ('', 'legacy')`); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := ch.BatchDeleteMany(t.Context(), []string{"a", ""}); err == nil {
+		t.Fatalf("deleted IDs %q with a missing key", ids)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM bn").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("rows after failed batch = %d (%v), want 2", n, err)
+	}
+}
+
+func TestBatchDeleteMissingIDRollsBack(t *testing.T) {
+	for _, missing := range []string{`null`, `""`} {
+		t.Run(missing, func(t *testing.T) {
+			ch, db := covBatchHandler(t)
+			if _, err := db.Exec(`INSERT INTO bn (id, title) VALUES ('a', 'first'), ('', 'legacy'), ('b', 'last')`); err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			ch.BatchDelete()(rec, batchReq(http.MethodDelete, `{"ids":["a",`+missing+`,"b"]}`))
+			resp := decodeBatch(t, rec)
+			if rec.Code != http.StatusBadRequest || resp.Committed || len(resp.Results) != 3 {
+				t.Errorf("batch delete = %d %s, want rollback", rec.Code, rec.Body.String())
+			} else if resp.Results[1].Reason != reasonMissingID.Code() || !resp.Results[2].Skipped {
+				t.Errorf("want missing id at index 1 and index 2 skipped, got %+v", resp.Results)
+			}
+			var n int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM bn`).Scan(&n); err != nil || n != 3 {
+				t.Fatalf("rows after failed batch = %d (%v), want 3", n, err)
+			}
+		})
+	}
+}
+
 // itemKeyFoldsUnambiguous ranged the item map and named whichever spelling
 // the iteration reached second, so one request body answered different
 // bytes from one call to the next. It now walks sorted keys and names

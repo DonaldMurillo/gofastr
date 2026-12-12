@@ -289,6 +289,11 @@ invariants:
     rule: A resolver's Canonicalize rewrites the resolved value before it is bound, and an empty result binds the raw value.
     enforced_by:
       - test: framework.TestEraseUserData_EmailIdentityCanonicalizes
+  - id: export-requires-declared-sqlite-columns
+    rule: For an existing SQLite table, export checks each column against declared names with ASCII case folding and rejects implicit rowid aliases.
+    enforced_by:
+      - test: framework.TestExportRefusesMissingSQLiteColumn
+      - test: framework.TestExportChecksDeclaredSQLiteRowIDColumns
 decisions:
   - id: export-reads-the-data-graph
     date: 2026-11-30
@@ -399,3 +404,11 @@ decisions:
         why: In rollback-journal mode it holds a SHARED lock that blocks every writer for the whole export.
     revisit_if: The SQLite driver offers a snapshot read that does not block writers outside WAL mode.
     upholds: [export-reads-one-snapshot]
+  - id: inspect-declared-sqlite-columns
+    date: 2026-12-12
+    status: accepted
+    decision: Read SQLite table_xinfo through the export reader to check for declared columns.
+    rejected:
+      - option: Rely on a quoted SELECT and the returned column metadata.
+        why: SQLite accepts unknown quoted names as string literals and exposes implicit row identifiers as selectable columns.
+    upholds: [export-requires-declared-sqlite-columns]

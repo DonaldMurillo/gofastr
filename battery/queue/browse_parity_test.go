@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -40,7 +41,22 @@ func TestBrowseAndReplayParityConcurrent(t *testing.T) {
 			if <-results == <-results {
 				t.Fatal("exactly one caller must replay the failed job")
 			}
+			assertSingleReplay(t, q, id)
 		})
+	}
+}
+
+func assertSingleReplay(t *testing.T, q Queue, id string) {
+	t.Helper()
+	job, err := q.Dequeue(t.Context())
+	if err != nil || job.ID != id {
+		t.Fatalf("dequeue after replay returned %q, %v, want %q", job.ID, err, id)
+	}
+	if err := q.Ack(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if extra, err := q.Dequeue(t.Context()); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("second dequeue returned %q, %v, want an empty queue", extra.ID, err)
 	}
 }
 

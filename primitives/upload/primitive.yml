@@ -17,6 +17,7 @@ invariants:
   - id: body-capped-before-parse
     rule: Handler wraps the body in MaxBytesReader at MaxSize plus 4 KiB of framing, saturating at MaxInt64, before parsing, with DefaultMaxSize for a MaxSize of zero or less, and answers an oversized body 413.
     enforced_by:
+      - test: core/upload.TestUploadPartLimitReturns413
       - test: core/upload.TestHandler_BodyBoundedBeforeBuffer
       - test: core/upload.TestUploadZeroMaxSizeHasDefaultCap
       - test: core/upload.TestUploadMaxIntMaxSizeAcceptsAnUpload

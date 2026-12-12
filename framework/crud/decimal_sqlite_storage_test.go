@@ -92,6 +92,7 @@ func TestDecimalSQLiteStorageBoundaries(t *testing.T) {
 		{"units", "123456789012345678"},
 		{"units", "1000000000000000000"},
 		{"units", "1e18"},
+		{"units", "999999999999999000"},
 		{"tiny", "0.0000000000000000001"},
 		{"tiny", "1e-307"},
 		{"tiny", "0e-400"},
@@ -124,11 +125,17 @@ func TestDecimalSQLiteStorageBoundaries(t *testing.T) {
 			t.Errorf("%s=%s stored as %s", sample.field, sample.literal, stored)
 		}
 	}
+	checkRefusedDecimalWrites(t, routes, database)
+}
+
+func checkRefusedDecimalWrites(t *testing.T, routes *router.Router, database *sql.DB) {
+	t.Helper()
 	before := decimalStorageRows(t, database)
 	for _, sample := range []struct{ field, literal, code string }{
 		{"units", "9223372036854775808", "decimal_significant_digits"},
 		{"units", "-9223372036854775809", "decimal_significant_digits"},
 		{"units", "123456789012345678.0", "decimal_significant_digits"},
+		{"units", "999999999999999e3", "decimal_rounding"},
 		{"tiny", "1e-400", "decimal_underflow"},
 		{"tiny", "-1e-320", "decimal_underflow"},
 		{"amount", "1234567890123456789", "decimal_integer_digits"},

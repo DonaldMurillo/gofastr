@@ -51,3 +51,17 @@ func TestScheduleNextAlignsWithLocalMinute(t *testing.T) {
 		t.Fatalf("Next(%s) = %s, want %s", after, got, want)
 	}
 }
+
+func TestScheduleNextWhenFallBackReturnsToSaturday(t *testing.T) {
+	loc := mustZone(t, "America/St_Johns")
+	s, err := Parse("*/15 23 * * 6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sunday 00:01 rolled back to Saturday 23:01 in Newfoundland.
+	after := time.Date(2010, 11, 7, 2, 29, 0, 0, time.UTC).In(loc) // Saturday 23:59 NDT
+	want := time.Date(2010, 11, 7, 2, 45, 0, 0, time.UTC).In(loc)  // Saturday 23:15 NST
+	if got := s.Next(after); !got.Equal(want) {
+		t.Fatalf("Next(%s) = %s, want %s", after, got, want)
+	}
+}

@@ -30,6 +30,7 @@ invariants:
   - id: deadline-keeps-the-busy-cause
     rule: When the context ends first, Retry returns the context's error wrapped around the last busy error, so both errors.Is and Is match it.
     enforced_by:
+      - test: framework/db/sqlbusy.TestRetryDeadlineDuringOperationKeepsLastBusyCause
       - test: framework/db/sqlbusy.TestRetryDeadlineKeepsBusyCause
   - id: exec-reports-the-landed-rows
     rule: Exec returns the row count of the attempt that succeeded.

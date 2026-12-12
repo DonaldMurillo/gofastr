@@ -62,6 +62,7 @@ var (
 	ReasonDecimalIntegerDigits     = i18n.Define("validation.decimal_integer_digits", "must have at most {{max}} digits before the decimal point")
 	ReasonDecimalFractionDigits    = i18n.Define("validation.decimal_fraction_digits", "must have at most {{max}} digits after the decimal point")
 	ReasonDecimalSignificantDigits = i18n.Define("validation.decimal_significant_digits", "must have at most {{max}} significant digits")
+	ReasonDecimalRounding          = i18n.Define("validation.decimal_rounding", "must be sent as a plain integer to avoid rounding in SQLite")
 	ReasonDecimalUnderflow         = i18n.Define("validation.decimal_underflow", "must be 0 or at least {{min}} in absolute value")
 	ReasonNotTrueFalse             = i18n.Define("validation.not_true_false", "must be true or false")
 	ReasonNotBoolean               = i18n.Define("validation.not_boolean", "must be a boolean")

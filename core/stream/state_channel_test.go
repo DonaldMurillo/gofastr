@@ -34,6 +34,7 @@ type bannerSource struct {
 	seq        uint64
 	snapCalls  int
 	filterHits map[string]int
+	filterGate <-chan struct{}
 	hideFrom   string // role whose events come back ok=false
 }
 
@@ -49,6 +50,9 @@ func (s *bannerSource) SnapshotFor(role string) (bannerState, uint64) {
 }
 
 func (s *bannerSource) FilterEvent(role string, ev bannerEvent) (any, bool) {
+	if s.filterGate != nil {
+		<-s.filterGate
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.filterHits[role]++
@@ -416,6 +420,42 @@ func TestStateChannelSlowConnDoesNotBlock(t *testing.T) {
 				t.Fatalf("healthy conn saw sequence %d after %d", env.Sequence, last)
 			}
 			last = env.Sequence
+		}
+	})
+}
+
+func TestStateChannelUnregisterDuringFilter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		src := newBannerSource()
+		src.filterGate = gate
+		c := NewStateChannel[string, bannerState, bannerEvent](src)
+		c.CloseOnOverflow(true)
+		go c.Run()
+		defer time.Sleep(2 * time.Second) // allow detached closers to finish in fake time
+		defer c.Stop()
+
+		remaining, removed, full := newChannelConn(2), newChannelConn(2), newChannelConn(1)
+		for _, conn := range []*WebSocketConn{remaining, removed, full} {
+			c.Connect("admin", conn)
+		}
+		recvEnvelope(t, remaining)
+		recvEnvelope(t, removed) // leave full's snapshot in its only slot
+		c.Publish("banner", bannerEvent{Action: "show"})
+		synctest.Wait() // FilterEvent is blocked after the recipient list was captured.
+		c.Unregister(removed)
+		c.Unregister(full)
+		close(gate)
+		synctest.Wait()
+
+		if env := recvEnvelope(t, remaining); env.Type != "banner" {
+			t.Errorf("remaining connection got %q, want banner", env.Type)
+		}
+		if got := len(removed.sendBuffer); got != 0 {
+			t.Errorf("queued %d events after Unregister", got)
+		}
+		if isClosed(full) {
+			t.Error("overflow closed a connection after Unregister")
 		}
 	})
 }

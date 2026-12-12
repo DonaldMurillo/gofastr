@@ -439,6 +439,21 @@ func TestCursorAddsNoSecondOrderKeyForOrderedColumn(t *testing.T) {
 	}
 }
 
+func TestCursorReusesQualifiedKeywordOrder(t *testing.T) {
+	db := postsDB(t)
+	if _, err := db.Exec(`ALTER TABLE posts ADD COLUMN "order" TEXT`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE posts SET "order" = id`); err != nil {
+		t.Fatal(err)
+	}
+	q, args := Select("id").From("posts").Order(QuoteKeyword("posts.order"), "ASC").
+		Cursor("posts.order", "b2", "backward").Limit(1).Build()
+	if ids := queryIDs(t, db, q, args); len(ids) != 1 || ids[0] != "b1" {
+		t.Fatalf("previous row = %v, want [b1] (SQL %s)", ids, q)
+	}
+}
+
 func TestCursorReturnsAdjacentRowWithExistingOrder(t *testing.T) {
 	db := postsDB(t)
 	for _, tc := range []struct{ column, order, cursor, direction string }{

@@ -340,7 +340,6 @@
 16 battery/queue/catchup_ring_test.go TestCatchUpKeepsOnlyLimitTicks
 32 battery/queue/custom_table_erase_test.go TestCustomTableJobsAreErased
 18 battery/queue/db.go (*DBQueue).ListJobs
-16 battery/queue/db.go (*DBQueue).deadLetterExpiredFinalClaims
 21 battery/queue/db.go (*DBQueue).ensureTable
 23 battery/queue/db_worker_log_security_test.go TestWorkerRespawnBacksOff
 18 battery/queue/durable_scheduler.go (*DurableScheduler).Start
@@ -1808,7 +1807,6 @@
 33 framework/cron/cron_security_test.go TestCron_NextIsEarliestMatchNoSkips
 17 framework/cron/dst_test.go TestWildcardJobKeepsRealTimeAcrossDST
 17 framework/cron/tick_claim_test.go TestPGTickClaimFiresOnce
-16 framework/crud/aggregate.go (*CrudHandler).aggregateField
 68 framework/crud/ambient_delete_test.go TestAmbientDeleteFollowsCommit
 17 framework/crud/ambient_read_test.go TestReadsInTxSeeOwnWrites
 20 framework/crud/batch_race_security_test.go TestBatchRace_ConcurrentCreatePreservesOwner
@@ -1862,14 +1860,12 @@
 17 framework/crud/cursor_fields_test.go TestCursorPageHonorsFields
 21 framework/crud/decimal_sqlite.go (*CrudHandler).refuseInexactDecimals
 38 framework/crud/decimal_sqlite_digits_test.go TestDecimalSQLiteRefusesDigitsItWouldDrop
-16 framework/crud/decimal_sqlite_storage_test.go TestDecimalSQLiteStorageBoundaries
 26 framework/crud/decimal_sum_test.go TestSQLiteDecimalSumIsExact
 18 framework/crud/dialect_cache_test.go TestDialectMemoDoesNotKeepADatabaseAlive
 51 framework/crud/eager.go EagerLoad
 25 framework/crud/eager_filtered.go loadBelongsToFiltered
 16 framework/crud/eager_filtered.go loadHasManyFiltered
 36 framework/crud/eager_filtered.go loadIncludeNode
-22 framework/crud/eager_filtered.go loadManyToManyFiltered
 69 framework/crud/error_wire_keys_test.go TestCascadeErrorsUseEachTargetsWireKeys
 31 framework/crud/error_wire_keys_test.go TestWriteErrorsUseWireKeys
 22 framework/crud/event_hidden_owner_security_test.go TestCreateRoutesStampHookOwner
@@ -2033,7 +2029,6 @@
 26 framework/endpoint_mcp_gated_security_test.go TestEndpointTwinKeepsGatedGate
 20 framework/endpoint_mcp_scope_security_test.go TestEndpointMCPTwinRequiresTokenScope
 19 framework/endpoint_route_security_test.go TestEndpointRouteGates
-17 framework/entity/declaration.go (EntityDeclaration).Config
 86 framework/entity/display.go (*DisplayConfig).validate
 70 framework/entity/display.go (*EntityForm).validate
 22 framework/entity/display.go (*FormItem).UnmarshalJSON
@@ -3278,7 +3273,6 @@
 29 internal/analyzers/wrapwriter/latch.go sets
 25 internal/analyzers/wrapwriter/latch.go setsOwnFlag
 49 internal/analyzers/wrapwriter/wrapwriter.go checkBody
-83 internal/analyzers/wrapwriter/wrapwriter.go dispatchedTypes
 32 internal/analyzers/wrapwriter/wrapwriter.go dispatchedWrappers
 16 internal/analyzers/wrapwriter/wrapwriter.go mutates
 36 internal/analyzers/wrapwriter/wrapwriter.go passThroughBindings

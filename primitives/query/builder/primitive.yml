@@ -75,6 +75,8 @@ invariants:
   - id: cursor-orders-toward-the-cursor
     rule: Cursor orders by its field ASC forward and DESC backward, and adds no second order key when the builder already orders by that field.
     enforced_by:
+      - test: core/query.TestCursorReusesQualifiedKeywordOrder
+      - test: core/query.TestCursorReturnsAdjacentRowWithExistingOrder
       - test: core/query.TestCursorOrdersInComparisonDirection
       - test: core/query.TestCursorAddsNoSecondOrderKeyForOrderedColumn
   - id: builders-own-their-slices
@@ -140,3 +142,11 @@ decisions:
       - option: Start them nil.
         why: The CRUD list path adds four or five conditions to each of its count and data builders and paid for every growth step.
     revisit_if: The CRUD list path stops adding most of its conditions through these builders.
+  - id: reuse-cursor-order-key
+    date: 2026-12-12
+    status: accepted
+    decision: Cursor changes the direction of an existing matching order term in place.
+    rejected:
+      - option: Append the desired direction after the existing order.
+        why: The earlier order term wins, so a one-row page can skip the adjacent record.
+    upholds: [cursor-orders-toward-the-cursor]

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"io"
 	"net/http"
 
@@ -63,11 +64,17 @@ func (w *arrivalHopWriter) ReadFrom(src io.Reader) (int64, error) {
 	return io.Copy(w.ResponseWriter, src)
 }
 
-func (w *arrivalHopWriter) Flush() {
-	if f, ok := w.ResponseWriter.(http.Flusher); ok && !w.hopped {
-		w.wrote = true
-		f.Flush()
+func (w *arrivalHopWriter) Flush() { _ = w.FlushError() }
+
+func (w *arrivalHopWriter) FlushError() error {
+	if w.hopped {
+		return nil
 	}
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if !errors.Is(err, http.ErrNotSupported) {
+		w.wrote = true
+	}
+	return err
 }
 
 func (w *arrivalHopWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

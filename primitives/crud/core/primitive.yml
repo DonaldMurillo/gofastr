@@ -223,6 +223,8 @@ invariants:
   - id: json-field-round-trips
     rule: A JSON field reads back what was written; a string write is the document's text, a one-string document reads back as its JSON text, numbers keep their digits, and stored text that is not one JSON value reads back as text.
     enforced_by:
+      - test: framework/crud.TestJSONFieldKeepsHighPrecisionFractions
+      - test: framework/crud.TestTypedReadKeepsHugeInts
       - test: framework/crud.TestJSONStringRoundTrips
       - test: framework/crud.TestJSONStringInputStaysJSONText
       - test: framework/crud.TestJSONFieldKeepsHugeInts
@@ -382,3 +384,11 @@ decisions:
         why: It is a data race with a host rewriting a declaration, which TestFieldMutationDuringServeIsRaceFree forbids.
     revisit_if: VisibleFields is called on a hot path, where one snapshot build per call would cost.
     upholds: [visible-fields-republishes-the-snapshot]
+  - id: preserve-json-fractions
+    date: 2026-12-12
+    status: accepted
+    decision: Keep a JSON fraction as json.Number when serializing a float64 would change its value.
+    rejected:
+      - option: Convert every finite fraction to float64.
+        why: A value such as 2.500000000000000001 would become 2.5 before storage or in a response.
+    upholds: [json-field-round-trips]

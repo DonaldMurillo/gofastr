@@ -203,11 +203,8 @@ func (q *TypedQuery[T]) Find(ctx context.Context) ([]*T, error) {
 // First runs the query with Limit(1) and returns the lone result, or
 // sql.ErrNoRows. Under WithReadHooks it runs AfterGet, as GetOne does.
 func (q *TypedQuery[T]) First(ctx context.Context) (*T, error) {
-	prevLimit := q.limit
-	defer func() { q.limit = prevLimit }()
-	one := 1
-	q.limit = &one
-	raw, req, err := q.findRaw(ctx)
+	first := *q
+	raw, req, err := first.Limit(1).findRaw(ctx)
 	if err != nil {
 		return nil, err
 	}

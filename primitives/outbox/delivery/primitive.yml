@@ -95,6 +95,7 @@ invariants:
     enforced_by:
       - test: framework/outbox.TestReplayRestartsHandlerGrace
       - test: framework/outbox.TestPGReplayRestartsHandlerGrace
+      - test: framework/outbox.TestReplayPositionalBindings
   - id: replay-reopens-only-a-dispatched-parent
     rule: Replay reopens the parent only when it is dispatched and only when it reset at least one delivery, leaving a pending parent and its other deliveries untouched.
     enforced_by:
@@ -162,6 +163,8 @@ invariants:
       - test: framework/outbox.TestRelayStopIsConcurrentSafe
   - id: placeholders-first-appear-in-order
     rule: In every statement the relay builds, $N placeholders first appear in ascending order, because a driver may bind $N by order of first appearance.
+    enforced_by:
+      - test: framework/outbox.TestReplayPositionalBindings
     judge: Does this change add a statement whose $N placeholders first appear out of ascending order?
 decisions:
   - id: per-consumer-delivery-rows

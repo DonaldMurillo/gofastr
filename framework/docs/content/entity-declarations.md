@@ -83,6 +83,12 @@ Declare columns with `[]schema.Field`. Core field types (`schema.FieldTypeLabel`
 | Relation | `schema.Relation` | Foreign key pointing to `To: "other_entity"` |
 | UUID | `schema.UUID` | Auto-generated or caller-supplied UUIDs |
 
+On SQLite, send large integral decimals as plain integer strings. For
+example, a `DECIMAL(19,0)` column stores `"999999999999999000"` exactly.
+The equivalent `"999999999999999e3"` would round during SQLite's integer
+conversion, so validation returns `decimal_rounding`
+(`schema.ReasonDecimalRounding`).
+
 Useful `schema.Field` options: `Required`, `Unique`, `Default`, `Min`, `Max` (numeric bounds or string min/max length), `Pattern`, `WireName` (override JSON key; defaults to camelCase), `Hidden` (omitted from HTTP responses and queries), `NoQuery` (masked from filters/sorts/activity diffs), `ReadOnly` (server-owned), and `AutoGenerate` (`schema.AutoUUID`, `schema.AutoTimestamp`, `schema.AutoIncrement`).
 
 ## Record ids

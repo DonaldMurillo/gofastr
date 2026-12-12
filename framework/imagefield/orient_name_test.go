@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/upload"
+	"github.com/DonaldMurillo/gofastr/framework/file"
 	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
 	"github.com/DonaldMurillo/gofastr/framework/imagefield"
 )
@@ -120,5 +121,32 @@ func TestRenditionNamesFitFilenameLimit(t *testing.T) {
 		if !strings.Contains(name, token+"-") {
 			t.Errorf("rendition %q lost the original's random token %q", name, token)
 		}
+	}
+}
+
+func TestRenditionsSurviveDeletionOfSameNamedUpload(t *testing.T) {
+	store := newMemStore()
+	d := imagefield.MustNew(imagefield.Config{
+		Variants: []fwimage.Variant{{Width: 8, Format: fwimage.FormatPNG}},
+	})
+	save := func(width int) *file.FileField {
+		t.Helper()
+		src := bytes.NewReader(testPNG(t, width, 16))
+		ff, err := file.ProcessFileField(t.Context(), store, src, "cover.v2.", "posts", "photo", file.WithImageDeriver(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ff
+	}
+	first, second := save(16), save(32)
+	if keys := store.keys(); len(keys) != 4 {
+		t.Errorf("want two originals and two renditions, got %q", keys)
+	}
+	if err := file.DeleteFileField(t.Context(), store, first); err != nil {
+		t.Fatal(err)
+	}
+	ref := second.Image.Variants[0].StorageRef
+	if ok, err := store.Exists(t.Context(), ref); err != nil || !ok {
+		t.Fatalf("deleting %q removed %q's rendition %q (err %v)", first.StorageRef, second.StorageRef, ref, err)
 	}
 }
