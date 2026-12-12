@@ -132,6 +132,9 @@ func TestQueryPasswords(t *testing.T) {
 		{"//db/app?PASSWORD=one", "//db/app"},
 		{"//db/app password=fixture", "//db/app"},
 		{"//db password=fixture", "//db"},
+		{"postgres://user:fixture password=part@db/app", "postgres://"},
+		{"//user:1234 sslpassword=part@db/app", "//"},
+		{"postgres://db:5432/app password=part@example.test", "postgres://db:5432/app"},
 		{"//u:bad%zz@db/app sslpassword=fixture", "//u@db/app"},
 		{"//u:fixture@db/app?password=one PASSWORD = 'two words'", "//u@db/app"}, // not-a-secret: mixed DSN fixture
 		{"//u:bad%zz@db/app?password=one", "//u@db/app"},

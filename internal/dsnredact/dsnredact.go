@@ -11,7 +11,14 @@ import (
 func Redact(dsn string) string {
 	// Strip keyword credentials before URL parsing can encode the spaces
 	// separating them from a network path.
-	dsn = withoutKeywordPasswords(dsn)
+	stripped := withoutKeywordPasswords(dsn)
+	if start := authorityStart(stripped); stripped != dsn && start >= 0 &&
+		strings.Count(urlAuthority(stripped), "@") < strings.Count(urlAuthority(dsn), "@") {
+		// Keyword removal can consume the userinfo terminator. The
+		// remaining authority may still contain part of the password.
+		return stripped[:start]
+	}
+	dsn = stripped
 	if !hasURLSecret(dsn) {
 		return dsn
 	}
@@ -120,6 +127,18 @@ func authorityStart(dsn string) int {
 		return -1
 	}
 	return i + 3
+}
+
+func urlAuthority(dsn string) string {
+	start := authorityStart(dsn)
+	if start < 0 {
+		return ""
+	}
+	remainder := dsn[start:]
+	if end := strings.IndexAny(remainder, "/?#"); end >= 0 {
+		return remainder[:end]
+	}
+	return remainder
 }
 
 func ambiguousURLUserinfo(dsn string) bool {
