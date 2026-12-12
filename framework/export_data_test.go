@@ -107,6 +107,27 @@ func fixedExportTime() time.Time {
 	return time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
 }
 
+func TestExportChecksDeclaredSQLiteRowIDColumns(t *testing.T) {
+	db := openSQLiteMem(t)
+	defer db.Close()
+	cascadeExec(t, db, `CREATE TABLE notes (id INTEGER PRIMARY KEY, RowID TEXT, oid TEXT, _rowid_ TEXT)`)
+	cascadeExec(t, db, `INSERT INTO notes VALUES (1, 'a', 'b', 'c')`)
+	cascadeExec(t, db, `CREATE TABLE plain (id INTEGER PRIMARY KEY)`)
+	cascadeExec(t, db, `INSERT INTO plain VALUES (1)`)
+	for _, name := range []string{"rowid", "oid", "_rowid_"} {
+		read := func(table string) error {
+			_, err := rawReadAll(t.Context(), db, migrate.DialectSQLite, table, []string{name}, []string{"id"}, 10)
+			return err
+		}
+		if err := read("notes"); err != nil {
+			t.Fatalf("declared %s: %v", name, err)
+		}
+		if err := read("plain"); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("undeclared %s: got %v, want a missing column error", name, err)
+		}
+	}
+}
+
 func TestExportRefusesMissingSQLiteColumn(t *testing.T) {
 	app, db := newExportTestApp(t)
 	defer db.Close()
