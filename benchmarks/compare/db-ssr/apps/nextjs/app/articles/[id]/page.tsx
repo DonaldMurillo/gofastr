@@ -1,13 +1,14 @@
 import { marked } from "marked";
 import { notFound } from "next/navigation";
 import { getArticle } from "../../../lib/db.mjs";
+import { parsePositiveIntId } from "../../../lib/validation.mjs";
 
 export const dynamic = "force-dynamic";
 
 export default async function ArticleDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const numId = Number.parseInt(id, 10);
-  const data = getArticle(numId);
+  const numId = parsePositiveIntId(id);
+  const data = numId !== null ? getArticle(numId) : null;
   if (!data) notFound();
   const { article, comments } = data;
   const bodyHtml = marked.parse(article.body_md, { gfm: true }) as string;

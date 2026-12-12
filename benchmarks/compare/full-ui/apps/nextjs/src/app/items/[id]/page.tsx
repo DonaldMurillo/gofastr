@@ -5,6 +5,7 @@ import {
   ItemInteractivePanels,
 } from "@/components/ItemDetailWidgets";
 import { getItem } from "@/lib/store";
+import { parsePositiveIntId } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -40,8 +41,8 @@ export default async function ItemDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const numId = Number.parseInt(id, 10);
-  const it = Number.isFinite(numId) ? getItem(numId) : undefined;
+  const numId = parsePositiveIntId(id);
+  const it = numId !== null ? getItem(numId) : undefined;
   if (!it) notFound();
 
   return (

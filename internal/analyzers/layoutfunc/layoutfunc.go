@@ -104,18 +104,31 @@ func (w *walker) indexValueSpec(vs *ast.ValueSpec) {
 
 func (w *walker) indexAssignStmt(assign *ast.AssignStmt) {
 	for i, rhs := range assign.Rhs {
-		fl, ok := ast.Unparen(rhs).(*ast.FuncLit)
-		if !ok || i >= len(assign.Lhs) {
-			continue
+		if i >= len(assign.Lhs) {
+			break
 		}
 		id, ok := assign.Lhs[i].(*ast.Ident)
 		if !ok {
 			continue
 		}
+		expr := ast.Unparen(rhs)
+		if !isIndexableAssignRHS(assign.Tok, expr) {
+			continue
+		}
 		if _, clash := w.decls[id.Pos()]; !clash {
-			w.decls[id.Pos()] = fl
+			w.decls[id.Pos()] = expr
 		}
 	}
+}
+
+func isIndexableAssignRHS(tok token.Token, expr ast.Expr) bool {
+	switch expr.(type) {
+	case *ast.FuncLit:
+		return true
+	case *ast.Ident, *ast.SelectorExpr:
+		return tok == token.DEFINE
+	}
+	return false
 }
 
 func (w *walker) collectAreaClosures() {

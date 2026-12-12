@@ -360,6 +360,22 @@ type catalogScreen struct {
 	store *Store
 }
 
+func catalogRefreshURL(baseQuery url.Values, page int) string {
+	params := url.Values{}
+	for k, vals := range baseQuery {
+		for _, v := range vals {
+			params.Add(k, v)
+		}
+	}
+	if page > 1 {
+		params.Set("page", strconv.Itoa(page))
+	}
+	if enc := params.Encode(); enc != "" {
+		return "/catalog?" + enc
+	}
+	return "/catalog"
+}
+
 func (s *catalogScreen) RenderNode(ctx context.Context) render.Node {
 	q := uiapp.QueryFromContext(ctx)
 	search := strings.TrimSpace(q.Get("q"))
@@ -375,6 +391,15 @@ func (s *catalogScreen) RenderNode(ctx context.Context) render.Node {
 		page = totalPages
 	}
 
+	baseQuery := url.Values{}
+	if search != "" {
+		baseQuery.Set("q", search)
+	}
+	if category != "" && category != "all" {
+		baseQuery.Set("category", category)
+	}
+	refreshURL := catalogRefreshURL(baseQuery, page)
+
 	rows := make([]ui.NodeRow, len(items))
 	for i, it := range items {
 		idStr := strconv.Itoa(it.ID)
@@ -386,7 +411,7 @@ func (s *catalogScreen) RenderNode(ctx context.Context) render.Node {
 				Danger:  true,
 			}).
 			OnSuccessToast("Service archived").
-			OnSuccess(interactive.Navigate("/catalog"))
+			OnSuccess(interactive.Navigate(refreshURL))
 
 		rows[i] = ui.NodeRow{
 			ID: it.Slug,
@@ -423,14 +448,6 @@ func (s *catalogScreen) RenderNode(ctx context.Context) render.Node {
 				),
 			},
 		}
-	}
-
-	baseQuery := url.Values{}
-	if search != "" {
-		baseQuery.Set("q", search)
-	}
-	if category != "" && category != "all" {
-		baseQuery.Set("category", category)
 	}
 
 	startIdx := 0

@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { toggleFavorite } from "@/lib/store";
+import { parsePositiveIntId } from "@/lib/validation";
 
 export async function POST(
   _req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const numId = Number.parseInt(id, 10);
-  if (!Number.isFinite(numId)) {
+  const numId = parsePositiveIntId(id);
+  if (numId === null) {
     return NextResponse.json({ error: "invalid id" }, { status: 400 });
   }
   const it = toggleFavorite(numId);

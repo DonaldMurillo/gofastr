@@ -1,9 +1,10 @@
 import type { APIRoute } from "astro";
 import { addComment } from "../../../../lib/db.mjs";
+import { parsePositiveIntId } from "../../../../lib/validation.mjs";
 
 export const POST: APIRoute = async ({ params, request }) => {
-  const id = Number.parseInt(params.id || "0", 10);
-  if (!id) return new Response("bad id", { status: 400 });
+  const id = parsePositiveIntId(params.id);
+  if (id === null) return new Response("bad id", { status: 400 });
   let payload: unknown;
   try {
     payload = await request.json();

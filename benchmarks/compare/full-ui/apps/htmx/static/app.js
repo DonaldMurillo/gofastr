@@ -116,7 +116,8 @@ document.addEventListener("alpine:init", function () {
         if (res.ok) {
           this.addToast("Service archived");
           if (window.htmx) {
-            window.htmx.ajax("GET", "/catalog", { target: "#main-content", swap: "innerHTML" });
+            const nextUrl = window.location.pathname + window.location.search;
+            window.htmx.ajax("GET", nextUrl, { target: "#main-content", swap: "innerHTML" });
           }
         }
       },

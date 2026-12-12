@@ -1,12 +1,13 @@
 import { searchArticles } from "../../lib/db.mjs";
+import { firstQueryParam } from "../../lib/validation.mjs";
 
 export const dynamic = "force-dynamic";
 
 export default async function ArticlesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
-  const q = (typeof sp.q === "string" ? sp.q : "").trim();
-  const category = (typeof sp.category === "string" ? sp.category : "").trim();
-  const pageNum = Math.max(1, Number.parseInt(typeof sp.page === "string" ? sp.page : "1", 10) || 1);
+  const q = firstQueryParam(sp.q).trim();
+  const category = firstQueryParam(sp.category).trim();
+  const pageNum = Math.max(1, Number.parseInt(firstQueryParam(sp.page) || "1", 10) || 1);
   const { items, total, page, totalPages } = searchArticles(q, category, pageNum, 20);
   return (
     <>

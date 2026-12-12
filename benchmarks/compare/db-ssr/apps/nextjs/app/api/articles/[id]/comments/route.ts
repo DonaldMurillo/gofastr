@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { addComment } from "../../../../../lib/db.mjs";
+import { parsePositiveIntId } from "../../../../../lib/validation.mjs";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
-  const numId = Number.parseInt(id, 10);
-  if (!numId) return new NextResponse("bad id", { status: 400 });
+  const numId = parsePositiveIntId(id);
+  if (numId === null) return new NextResponse("bad id", { status: 400 });
   let payload: unknown;
   try {
     payload = await req.json();
