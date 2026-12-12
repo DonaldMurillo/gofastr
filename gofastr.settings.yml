@@ -28,6 +28,9 @@ contracts:
     - benchmarks/compare/full-ui/apps/htmx/**
     - benchmarks/compare/full-ui/apps/nextjs/**
     - benchmarks/compare/full-ui/apps/astro/**
+    - benchmarks/compare/db-ssr/apps/htmx/**
+    - benchmarks/compare/db-ssr/apps/nextjs/**
+    - benchmarks/compare/db-ssr/apps/astro/**
 
   rules:
     GOFASTR1801: # rendering/bespoke-css

@@ -114,7 +114,10 @@ func buildSettingsRequest(base, stack string) (*http.Request, error) {
 	return req, nil
 }
 
-func buildWorkloadSpecs(base, stack string) []workloadSpec {
+func buildWorkloadSpecs(base, stack, suite string) []workloadSpec {
+	if suite == "dbssr" {
+		return buildDBSSRWorkloadSpecs(base)
+	}
 	return []workloadSpec{
 		buildGetSpec("ssr_overview", base, "/"),
 		buildGetSpec("ssr_catalog_filter", base, "/catalog?q=alpha&page=2"),
@@ -138,6 +141,29 @@ func buildWorkloadSpecs(base, stack string) []workloadSpec {
 			meth:  "POST",
 			path:  "/api/settings",
 			build: func(_ uint64) (*http.Request, error) { return buildSettingsRequest(base, stack) },
+		},
+	}
+}
+
+func buildDBSSRWorkloadSpecs(base string) []workloadSpec {
+	return []workloadSpec{
+		buildGetSpec("ssr_home", base, "/"),
+		buildGetSpec("ssr_catalog_db", base, "/articles?q=replication&category=databases&page=2"),
+		buildGetSpec("ssr_article_md", base, "/articles/42"),
+		{
+			name: "db_comment_write",
+			meth: "POST",
+			path: "/api/articles/42/comments",
+			build: func(seq uint64) (*http.Request, error) {
+				payload := fmt.Sprintf(`{"author_name":"LoadTester-%d","body":"Verified WAL throughput on run %d with indexed lookups."}`, seq%100, seq)
+				req, err := http.NewRequest("POST", base+"/api/articles/42/comments", strings.NewReader(payload))
+				if err != nil {
+					return nil, err
+				}
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept-Encoding", "gzip")
+				return req, nil
+			},
 		},
 	}
 }
@@ -182,7 +208,8 @@ func summarizeWorkload(sp workloadSpec, stats phaseStats, before, after BenchSta
 func main() {
 	var (
 		baseURL     = flag.String("base", "http://127.0.0.1:18080", "target server base URL")
-		stack       = flag.String("stack", "gofastr", "stack label (gofastr|htmx|nextjs)")
+		stack       = flag.String("stack", "gofastr", "stack label (gofastr|htmx|nextjs|astro)")
+		suite       = flag.String("suite", "fullui", "workload suite (fullui|dbssr)")
 		concurrency = flag.Int("concurrency", 16, "concurrent HTTP workers")
 		duration    = flag.Duration("duration", 10*time.Second, "measured duration per workload")
 		warmup      = flag.Duration("warmup", 2*time.Second, "warmup duration per workload")
@@ -198,7 +225,7 @@ func main() {
 	time.Sleep(250 * time.Millisecond)
 	idle := fetchStats(client, base)
 
-	specs := buildWorkloadSpecs(base, *stack)
+	specs := buildWorkloadSpecs(base, *stack, *suite)
 	results := make([]WorkloadResult, 0, len(specs))
 	for _, sp := range specs {
 		resetServer(client, base)

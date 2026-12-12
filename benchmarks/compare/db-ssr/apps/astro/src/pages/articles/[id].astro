@@ -1,0 +1,29 @@
+---
+import { marked } from "marked";
+import Base from "../../layouts/Base.astro";
+import { getArticle } from "../../lib/db.mjs";
+
+const id = Number.parseInt(Astro.params.id || "0", 10);
+const data = getArticle(id);
+if (!data) {
+  return new Response("Not found", { status: 404 });
+}
+const { article, comments } = data;
+const bodyHtml = marked.parse(article.body_md, { gfm: true }) as string;
+---
+<Base title={article.title}>
+  <article class="card">
+    <h1>{article.title}</h1>
+    <p>{article.author_name} ({article.author_role}) · {article.published_at} · {article.reading_min} min read · <span class="badge">{article.category}</span> · {article.views} views</p>
+    <div class="prose" set:html={bodyHtml} />
+  </article>
+  <section class="card" style="margin-top:1rem">
+    <h2>Discussion ({comments.length})</h2>
+    {comments.map((c: any) => (
+      <div style="border-top:1px solid #e2e8f0;padding:.75rem 0">
+        <strong>{c.author_name}</strong> <small>{c.created_at}</small>
+        <p>{c.body}</p>
+      </div>
+    ))}
+  </section>
+</Base>
