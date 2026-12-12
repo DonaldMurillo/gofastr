@@ -31,7 +31,7 @@ Every stack seeds an identical SQLite database at startup (`WAL` mode, `synchron
 ## Committed Results
 
 - Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/amd64`): [`results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib/REPORT.md) (with raw `*.load.json` captures alongside it).
-- Unified findings across all three suites: [`../FINDINGS.md`](../FINDINGS.md).
+- Unified results across all three suites: [`../RESULTS.md`](../RESULTS.md).
 
 ## Reproducing
 

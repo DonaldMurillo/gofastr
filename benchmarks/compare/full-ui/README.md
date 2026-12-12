@@ -43,7 +43,7 @@ Every stack must pass the same automated Chromium assertions (not just return HT
 
 ## Committed Results & Transparency Notes
 
-- Unified findings across all three suites: [`../FINDINGS.md`](../FINDINGS.md).
+- Unified results across all three suites: [`../RESULTS.md`](../RESULTS.md).
 - 4-stack baseline run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/x86_64`): [`results/2026-12-11-docker-1vcpu-1gib/REPORT.md`](results/2026-12-11-docker-1vcpu-1gib/REPORT.md) (with raw JSON captures alongside it).
 - Post-optimization `gofastr` (`render.Node`) run: [`results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md).
 - **Methodological notes for reviewers:**
