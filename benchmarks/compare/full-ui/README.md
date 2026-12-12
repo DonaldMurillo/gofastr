@@ -24,7 +24,7 @@ Every stack must pass the same automated Chromium assertions (not just return HT
 ## Both UI-Side and Server-Side Metrics
 
 - **UI-side Chromium CDP (both `loopback` AND `mobile4g` 1.6 Mbps / 150 ms RTT):** TTFB, FCP, Load, Total Blocking Time (TBT), main-thread `ScriptDuration` & `LayoutDuration`, client tab `JSHeapUsedSize`, DOM node count, wire bytes (HTML / CSS / JS), unused CSS %, unused JS %, and full interactive journey totals.
-- **Server-side constrained load (1 vCPU / 1 GiB, no swap):** Clean build time, deployable artifact size, direct npm deps, app LOC, cold start, idle/peak `VmRSS`/`VmHWM`, RPS, p50/p95/p99, CPU ms per 1k requests, and Go allocs/mallocs/GC.
+- **Server-side constrained load (1 vCPU / 1 GiB, no swap):** Clean build time, deployable artifact size, direct npm deps, app LOC, ready probe (`ready_ms`), idle/peak `VmRSS`/`VmHWM`, RPS, p50/p95/p99, CPU ms per 1k requests, and Go allocs/mallocs/GC.
 
 ## Running
 

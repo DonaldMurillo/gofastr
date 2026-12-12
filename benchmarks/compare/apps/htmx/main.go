@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -246,11 +247,17 @@ func (s *htmxServer) handleFavorite(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `<button type="button" class="btn btn--sm" data-bench-fav="%d" aria-pressed="%s" hx-post="/api/items/%d/favorite" hx-target="this" hx-swap="outerHTML">%s</button>`, it.ID, pressed, it.ID, label)
 }
 
+func trimSettingsField(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\uFEFF'
+	})
+}
+
 func (s *htmxServer) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
-	name := strings.TrimSpace(r.FormValue("workspace_name"))
+	name := trimSettingsField(r.FormValue("workspace_name"))
 	region := r.FormValue("region")
-	email := strings.TrimSpace(r.FormValue("alerts_email"))
+	email := trimSettingsField(r.FormValue("alerts_email"))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if utf8.RuneCountInString(name) < 3 {

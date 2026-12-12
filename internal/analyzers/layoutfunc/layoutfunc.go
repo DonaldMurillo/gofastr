@@ -70,45 +70,49 @@ func (w *walker) indexDeclarations() {
 			continue
 		}
 		for _, d := range f.Decls {
-			switch d := d.(type) {
-			case *ast.FuncDecl:
-				w.decls[d.Name.Pos()] = d
-			case *ast.GenDecl:
-				for _, s := range d.Specs {
-					vs, ok := s.(*ast.ValueSpec)
-					if !ok || len(vs.Names) == 0 {
-						continue
-					}
-					if len(vs.Values) > 0 {
-						if fl, ok := vs.Values[0].(*ast.FuncLit); ok {
-							w.decls[vs.Names[0].Pos()] = fl
-							continue
-						}
-					}
-					w.decls[vs.Names[0].Pos()] = vs
-				}
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				w.decls[fd.Name.Pos()] = fd
 			}
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			assign, ok := n.(*ast.AssignStmt)
-			if !ok {
-				return true
+		ast.Inspect(f, w.indexNodeDecl)
+	}
+}
+
+func (w *walker) indexNodeDecl(n ast.Node) bool {
+	switch n := n.(type) {
+	case *ast.ValueSpec:
+		w.indexValueSpec(n)
+	case *ast.AssignStmt:
+		w.indexAssignStmt(n)
+	}
+	return true
+}
+
+func (w *walker) indexValueSpec(vs *ast.ValueSpec) {
+	for i, name := range vs.Names {
+		if i < len(vs.Values) {
+			if fl, ok := ast.Unparen(vs.Values[i]).(*ast.FuncLit); ok {
+				w.decls[name.Pos()] = fl
+				continue
 			}
-			for i, rhs := range assign.Rhs {
-				fl, ok := rhs.(*ast.FuncLit)
-				if !ok || i >= len(assign.Lhs) {
-					continue
-				}
-				id, ok := assign.Lhs[i].(*ast.Ident)
-				if !ok {
-					continue
-				}
-				if _, clash := w.decls[id.Pos()]; !clash {
-					w.decls[id.Pos()] = fl
-				}
-			}
-			return true
-		})
+		}
+		w.decls[name.Pos()] = vs
+	}
+}
+
+func (w *walker) indexAssignStmt(assign *ast.AssignStmt) {
+	for i, rhs := range assign.Rhs {
+		fl, ok := ast.Unparen(rhs).(*ast.FuncLit)
+		if !ok || i >= len(assign.Lhs) {
+			continue
+		}
+		id, ok := assign.Lhs[i].(*ast.Ident)
+		if !ok {
+			continue
+		}
+		if _, clash := w.decls[id.Pos()]; !clash {
+			w.decls[id.Pos()] = fl
+		}
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -74,7 +75,7 @@ func main() {
 		//gofastr:allow(GOFASTR1003) benchmark telemetry route exercised by harness/loadgen
 		fw.Router().Get("/__bench/stats", handleBenchStats("gofastr"))
 		//gofastr:allow(GOFASTR1902) benchmark reset route gated by BENCH_STATS=1
-		fw.Router().Post("/__bench/reset", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { //gofastr:allow(GOFASTR1003) benchmark reset route exercised by harness/loadgen
+		fw.Router().Post("/__bench/reset", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			store.Reset()
 			w.WriteHeader(http.StatusNoContent)
 		}))
@@ -128,6 +129,12 @@ func (s *nonNullString) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func trimSettingsField(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\uFEFF'
+	})
+}
+
 func handleSettings(store *Store) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
@@ -147,7 +154,7 @@ func handleSettings(store *Store) http.Handler {
 			payload.AlertsEmail = nonNullString(r.FormValue("alerts_email"))
 		}
 
-		name := strings.TrimSpace(string(payload.WorkspaceName))
+		name := trimSettingsField(string(payload.WorkspaceName))
 		if utf8.RuneCountInString(name) < 3 {
 			writeValidationError(w, map[string][]string{
 				"workspace_name": {"Workspace name must be at least 3 characters."},
@@ -161,7 +168,7 @@ func handleSettings(store *Store) http.Handler {
 		store.UpdateSettings(WorkspaceSettings{
 			WorkspaceName: name,
 			Region:        region,
-			AlertsEmail:   strings.TrimSpace(string(payload.AlertsEmail)),
+			AlertsEmail:   trimSettingsField(string(payload.AlertsEmail)),
 		})
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("Settings saved for " + name))

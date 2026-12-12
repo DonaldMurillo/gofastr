@@ -243,3 +243,17 @@ func init() {
 		return l.PrimaryNode()
 	}
 }
+
+func localInferredNodeLayout() *app.Layout {
+	var localBad = func(ctx context.Context, l *app.LayoutTree) app.Node {
+		_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+		var localArea = func(ctx context.Context, m app.Match) app.Node {
+			_, _ = app.MatchFromContext(ctx)
+			_ = m.Path()
+			return nil
+		}
+		_ = l.RouteAreaNode("crumbs", localArea)
+		return l.PrimaryNode()
+	}
+	return app.NewNodeLayout("local-node", app.LayoutSpec{}, localBad)
+}

@@ -54,7 +54,7 @@ Each run writes raw JSON artifacts (`*.build.json`, `*.load.json`, `*.browser.js
 
 ## What Is Measured
 
-1. **Build & artifact footprint:** clean build wall time, deployable artifact size, cold start to `/healthz` `200 OK`.
+1. **Build & artifact footprint:** clean build wall time, deployable artifact size, ready probe (`ready_ms`, post-launch `/healthz` poll latency to `200 OK`).
 2. **Browser first load (`/`) via Chromium CDP:** requests, wire-transferred bytes (gzipped) split by HTML / CSS / JS, FCP, Load, **CSS rule coverage** (`CSS.startRuleUsageTracking` -> unused CSS %), and **JS coverage** (`Profiler.startPreciseCoverage` -> unused JS %).
 3. **Browser navigation & interactivity via Chromium CDP:**
    - `/` → `/catalog` delta requests, delta wire bytes, wall time, and DOM identity check (`header === prevHeader`) verifying the shared layout shell was not torn down.

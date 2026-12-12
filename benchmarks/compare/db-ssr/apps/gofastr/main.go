@@ -33,6 +33,11 @@ func main() {
 		log.Fatalf("open sqlite db: %v", err)
 	}
 
+	fw := newApp(store, os.Getenv("BENCH_STATS") == "1")
+	log.Fatal(fw.Start(listenAddr()))
+}
+
+func newApp(store *ArticleDB, benchStats bool) *framework.App {
 	pages := uiapp.NewApp("FieldNotes")
 	pages.WithTheme(theme.Default(theme.Overrides{}))
 
@@ -71,17 +76,20 @@ func main() {
 	//gofastr:allow(GOFASTR1902) public benchmark fixture comment write endpoint
 	fw.Router().Post("/api/articles/{id}/comments", handleAddComment(store))
 
-	if os.Getenv("BENCH_STATS") == "1" {
+	if benchStats {
 		//gofastr:allow(GOFASTR1003) benchmark telemetry route exercised by harness/loadgen
 		fw.Router().Get("/__bench/stats", handleBenchStats("gofastr"))
 		//gofastr:allow(GOFASTR1902) benchmark reset route gated by BENCH_STATS=1
-		fw.Router().Post("/__bench/reset", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { //gofastr:allow(GOFASTR1003) benchmark reset route exercised by harness/loadgen
-			_ = store.ResetComments(r.Context())
+		fw.Router().Post("/__bench/reset", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := store.ResetComments(r.Context()); err != nil {
+				log.Printf("bench reset failed: %v", err)
+				http.Error(w, "reset failed", http.StatusInternalServerError)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		}))
 	}
-
-	log.Fatal(fw.Start(listenAddr()))
+	return fw
 }
 
 func listenAddr() string {
@@ -206,7 +214,9 @@ type homeScreen struct {
 func (s *homeScreen) RenderNode(ctx context.Context) render.Node {
 	counts, featured, recent, err := s.store.HomeData(ctx)
 	if err != nil {
-		return ui.EmptyState(ui.EmptyStateConfig{Title: "Database error", Description: err.Error()})
+		log.Printf("home query failed: %v", err)
+		uiapp.SetStatus(ctx, http.StatusInternalServerError)
+		return ui.EmptyState(ui.EmptyStateConfig{Title: "Database error", Description: "Unable to load articles."})
 	}
 	statCells := make([]render.Node, 0, len(counts))
 	for _, c := range counts {
@@ -264,7 +274,9 @@ func (s *articlesScreen) RenderNode(ctx context.Context) render.Node {
 	const pageSize = 20
 	items, total, totalPages, err := s.store.SearchArticles(ctx, search, category, page, pageSize)
 	if err != nil {
-		return ui.EmptyState(ui.EmptyStateConfig{Title: "Query failed", Description: err.Error()})
+		log.Printf("search articles failed: %v", err)
+		uiapp.SetStatus(ctx, http.StatusInternalServerError)
+		return ui.EmptyState(ui.EmptyStateConfig{Title: "Query failed", Description: "Unable to search articles."})
 	}
 	if page > totalPages {
 		page = totalPages
@@ -327,7 +339,9 @@ func (s *articleDetailScreen) RenderNode(ctx context.Context) render.Node {
 	id, _ := strconv.Atoi(m.Param("id"))
 	ar, comments, ok, err := s.store.GetArticle(ctx, id)
 	if err != nil {
-		return ui.EmptyState(ui.EmptyStateConfig{Title: "Query failed", Description: err.Error()})
+		log.Printf("get article %d failed: %v", id, err)
+		uiapp.SetStatus(ctx, http.StatusInternalServerError)
+		return ui.EmptyState(ui.EmptyStateConfig{Title: "Query failed", Description: "Unable to load article."})
 	}
 	if !ok {
 		uiapp.SetStatus(ctx, http.StatusNotFound)

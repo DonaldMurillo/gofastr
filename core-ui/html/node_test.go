@@ -70,3 +70,30 @@ func TestNodeBuildersPanicOnMissingRequiredFields(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkAndLinkNodeStripCaseInsensitiveExtraHref(t *testing.T) {
+	badCases := []LinkConfig{
+		{Href: "javascript:alert(1)", Text: "Bad", ExtraAttrs: Attrs{"href": "https://evil.example"}},
+		{Href: "javascript:alert(1)", Text: "Bad", ExtraAttrs: Attrs{"HREF": "javascript:alert(2)"}},
+	}
+	for _, cfg := range badCases {
+		want := Link(cfg)
+		got := render.Render(LinkNode(cfg))
+		if got != want {
+			t.Errorf("LinkNode(%+v) = %s, want %s", cfg, got, want)
+		}
+		if got != `<a>Bad</a>` {
+			t.Errorf("refused Href leaked extra href attr: %s", got)
+		}
+	}
+
+	validCfg := LinkConfig{Href: "/safe", Text: "Safe", ExtraAttrs: Attrs{"HREF": "javascript:alert(1)", "data-k": "1"}}
+	want := Link(validCfg)
+	got := render.Render(LinkNode(validCfg))
+	if got != want {
+		t.Errorf("LinkNode valid Href mismatch: got %s, want %s", got, want)
+	}
+	if got != `<a data-k="1" href="/safe">Safe</a>` {
+		t.Errorf("uppercase HREF survived alongside valid Href: %s", got)
+	}
+}

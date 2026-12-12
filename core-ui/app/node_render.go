@@ -51,7 +51,7 @@ func routeAreaCtx(ctx context.Context, addr string) context.Context {
 // the screen renders directly into the single page buffer with zero copies.
 func (t *LayoutTree) PrimaryNode() render.Node {
 	if t.collect {
-		return nil
+		return render.HTML("")
 	}
 	return render.Func(func(w *render.Buf) {
 		t.writePrimary(w)
@@ -170,10 +170,7 @@ func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx 
 			return
 		case DecisionRenderAlt:
 			if d.factory != nil {
-				mark := w.Len()
-				if err := component.SafeRenderTo(areaCtx, d.factory(), w); err != nil {
-					w.Truncate(mark)
-				}
+				containedGuardAltTo(areaCtx, d.factory, w)
 			}
 			return
 		}

@@ -33,6 +33,8 @@ func TestHandleSettingsJSONValidationContract(t *testing.T) {
 		{"numeric region", `{"workspace_name":"Valid","region":7}`},
 		{"array alerts_email", `{"workspace_name":"Valid","alerts_email":[]}`},
 		{"two-rune unicode name", `{"workspace_name":"éé"}`},
+		{"bom padded short name", `{"workspace_name":"\uFEFFab"}`},
+		{"nel padded short name", `{"workspace_name":"\u0085ab"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := postJSON(tc.body)
@@ -45,7 +47,7 @@ func TestHandleSettingsJSONValidationContract(t *testing.T) {
 		})
 	}
 
-	if rec := postJSON(`{"workspace_name":"ééé"}`); rec.Code != http.StatusOK {
+	if rec := postJSON(`{"workspace_name":"\uFEFFééé\u0085"}`); rec.Code != http.StatusOK {
 		t.Fatalf("omitted-optional 3-rune POST status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	if got := store.Settings(); got.WorkspaceName != "ééé" || got.Region != "us-east" {

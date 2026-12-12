@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 function parseArgs(argv) {
   const args = { dir: "", out: "" };
@@ -61,7 +62,7 @@ function main() {
     process.exit(2);
   }
 
-  const fullUIDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1")), "..");
+  const fullUIDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const meta = readJSON(path.join(dir, "env.json")) || {};
   const allStacks = ["gofastr", "htmx", "nextjs", "astro"];
   const stacks = allStacks.filter(
