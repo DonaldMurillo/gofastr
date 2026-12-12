@@ -25,7 +25,78 @@ type idScope struct {
 
 type settledLog struct {
 	mu   sync.Mutex
-	reps []*strings.Replacer
+	reps []*tokenReplacer
+}
+
+type settledToken struct {
+	z        string
+	p        string
+	s        string
+	hasZ     bool
+	hasSplit bool
+}
+
+type tokenReplacer struct {
+	prefix string
+	tokens []settledToken
+}
+
+func (tr *tokenReplacer) matchAt(s string, after int) (string, int, bool) {
+	j := after
+	k := 0
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		k = k*10 + int(s[j]-'0')
+		j++
+		if k >= len(tr.tokens) {
+			return "", 0, false
+		}
+	}
+	if j == after || j >= len(s) {
+		return "", 0, false
+	}
+	tok := tr.tokens[k]
+	switch s[j] {
+	case 'z':
+		if tok.hasZ {
+			return tok.z, j + 1, true
+		}
+	case 'p':
+		if tok.hasSplit {
+			return tok.p, j + 1, true
+		}
+	case 's':
+		if tok.hasSplit {
+			return tok.s, j + 1, true
+		}
+	}
+	return "", 0, false
+}
+
+func (tr *tokenReplacer) Replace(s string) string {
+	idx := strings.Index(s, tr.prefix)
+	if idx < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	for {
+		b.WriteString(s[pos:idx])
+		after := idx + len(tr.prefix)
+		if val, nextPos, ok := tr.matchAt(s, after); ok {
+			b.WriteString(val)
+			pos = nextPos
+		} else {
+			b.WriteString(tr.prefix)
+			pos = after
+		}
+		rel := strings.Index(s[pos:], tr.prefix)
+		if rel < 0 {
+			b.WriteString(s[pos:])
+			return b.String()
+		}
+		idx = pos + rel
+	}
 }
 
 func newIDScope(parent *idScope) *idScope {
@@ -269,22 +340,25 @@ func (b *RegionBatch) Settle(i int) func(HTML) HTML {
 		}
 	}
 	r := b.regions[i]
-	var pairs []string
-	for k, op := range r.record() {
-		tok := r.rec.prefix + strconv.Itoa(k)
+	ops := r.record()
+	tokens := make([]settledToken, len(ops))
+	hasAny := false
+	for k, op := range ops {
 		switch {
 		case op.reserve:
 		case op.split:
 			pre, suf := scopeOf(b.parent).split(op.id, op.children)
-			pairs = append(pairs, tok+"p", pre, tok+"s", suf)
+			tokens[k] = settledToken{p: pre, s: suf, hasSplit: true}
+			hasAny = true
 		default:
-			pairs = append(pairs, tok+"z", UniqueID(b.parent, op.id, op.children...))
+			tokens[k] = settledToken{z: UniqueID(b.parent, op.id, op.children...), hasZ: true}
+			hasAny = true
 		}
 	}
-	if len(pairs) == 0 {
+	if !hasAny {
 		return keep
 	}
-	rep := strings.NewReplacer(pairs...)
+	rep := &tokenReplacer{prefix: r.rec.prefix, tokens: tokens}
 	log := r.settled
 	log.mu.Lock()
 	log.reps = append(log.reps, rep)
@@ -316,35 +390,262 @@ func writtenIDs(s string) []string {
 		return nil
 	}
 	var out []string
-	z := html.NewTokenizer(strings.NewReader(s))
-	for {
-		switch z.Next() {
-		case html.ErrorToken:
+	for i := 0; i < len(s); {
+		lt := strings.IndexByte(s[i:], '<')
+		if lt < 0 {
 			return out
-		case html.StartTagToken, html.SelfClosingTagToken:
-			if id := readStartTagID(z); id != "" {
-				out = append(out, id)
-			}
 		}
+		next, stop := advanceWrittenIDMarkup(s, i+lt, &out)
+		if stop {
+			return out
+		}
+		i = next
+	}
+	return out
+}
+
+func advanceWrittenIDMarkup(s string, ltPos int, out *[]string) (int, bool) {
+	if ltPos+1 >= len(s) {
+		return len(s), true
+	}
+	next := s[ltPos+1]
+	switch {
+	case next == '!':
+		return skipBangMarkup(s, ltPos+2), false
+	case next == '?' || next == '/':
+		gt := strings.IndexByte(s[ltPos+2:], '>')
+		if gt < 0 {
+			return len(s), true
+		}
+		return ltPos + 2 + gt + 1, false
+	case isASCIIAlpha(next):
+		return scanWrittenIDTag(s, ltPos+1, out)
+	default:
+		return ltPos + 1, false
 	}
 }
 
-func readStartTagID(z *html.Tokenizer) string {
-	if !mayContainIDAttrBytes(z.Raw()) {
-		return ""
+func scanWrittenIDTag(s string, nameStart int, out *[]string) (int, bool) {
+	end, tagName, id, complete := scanStartTagForID(s, nameStart)
+	if !complete {
+		return len(s), true
 	}
-	_, more := z.TagName()
-	for more {
-		var key, value []byte
-		key, value, more = z.TagAttr()
-		if string(key) == "id" {
-			if id := string(value); id != "" && !containsToken(id) {
-				return id
+	if id != "" && !containsToken(id) {
+		*out = append(*out, id)
+	}
+	if isRawTextTag(tagName) {
+		return skipRawTextEnd(s, end, tagName), false
+	}
+	return end, false
+}
+
+func skipBangMarkup(s string, after int) int {
+	if strings.HasPrefix(s[after:], "--") {
+		return skipHTMLComment(s, after+2)
+	}
+	gt := strings.IndexByte(s[after:], '>')
+	if gt < 0 {
+		return len(s)
+	}
+	return after + gt + 1
+}
+
+func skipHTMLComment(s string, body int) int {
+	if strings.HasPrefix(s[body:], ">") {
+		return body + 1
+	}
+	if strings.HasPrefix(s[body:], "->") {
+		return body + 2
+	}
+	for pos := body; pos < len(s); {
+		dash := strings.Index(s[pos:], "--")
+		if dash < 0 {
+			return len(s)
+		}
+		pos += dash
+		if strings.HasPrefix(s[pos:], "-->") {
+			return pos + 3
+		}
+		if strings.HasPrefix(s[pos:], "--!>") {
+			return pos + 4
+		}
+		pos++
+	}
+	return len(s)
+}
+
+func scanTagNameEnd(s string, i int) int {
+	for i < len(s) && !isHTMLSpaceByte(s[i]) && s[i] != '>' && s[i] != '/' {
+		i++
+	}
+	return i
+}
+
+func skipAttrSeparators(s string, i int) int {
+	for i < len(s) && (isHTMLSpaceByte(s[i]) || s[i] == '/') {
+		i++
+	}
+	return i
+}
+
+func scanAttrName(s string, i int) (string, int) {
+	start := i
+	if s[i] == '=' {
+		i++
+	}
+	for i < len(s) && !isHTMLSpaceByte(s[i]) && s[i] != '=' && s[i] != '>' && s[i] != '/' {
+		i++
+	}
+	return s[start:i], i
+}
+
+func scanStartTagForID(s string, nameStart int) (end int, tagName, id string, complete bool) {
+	i := scanTagNameEnd(s, nameStart)
+	tagName = s[nameStart:i]
+	seenID, needFallback := false, false
+	for {
+		i = skipAttrSeparators(s, i)
+		if i >= len(s) {
+			return i, tagName, "", false
+		}
+		if s[i] == '>' {
+			if needFallback {
+				id = decodeTagIDWithTokenizer(s[nameStart-1 : i+1])
 			}
-			return ""
+			return i + 1, tagName, id, true
+		}
+		key, next := scanAttrName(s, i)
+		val, nextPos, ok := scanAttrValue(s, next)
+		if !ok {
+			return nextPos, tagName, "", false
+		}
+		i = nextPos
+		recordTagID(key, val, &seenID, &needFallback, &id)
+	}
+}
+
+func recordTagID(key, val string, seenID, needFallback *bool, id *string) {
+	if *seenID || !isIDAttrName(key) {
+		return
+	}
+	*seenID = true
+	if needsIDDecode(val) {
+		*needFallback = true
+		return
+	}
+	*id = val
+}
+
+func scanAttrValue(s string, i int) (val string, next int, ok bool) {
+	j := i
+	for j < len(s) && isHTMLSpaceByte(s[j]) {
+		j++
+	}
+	if j >= len(s) || s[j] != '=' {
+		return "", j, true
+	}
+	j++
+	for j < len(s) && isHTMLSpaceByte(s[j]) {
+		j++
+	}
+	if j >= len(s) {
+		return "", j, false
+	}
+	if s[j] == '"' || s[j] == '\'' {
+		q := s[j]
+		vStart := j + 1
+		closeOff := strings.IndexByte(s[vStart:], q)
+		if closeOff < 0 {
+			return "", len(s), false
+		}
+		return s[vStart : vStart+closeOff], vStart + closeOff + 1, true
+	}
+	vStart := j
+	for j < len(s) && !isHTMLSpaceByte(s[j]) && s[j] != '>' {
+		j++
+	}
+	return s[vStart:j], j, true
+}
+
+func needsIDDecode(raw string) bool {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '&' || raw[i] == '\r' || raw[i] == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func decodeTagIDWithTokenizer(tag string) string {
+	z := html.NewTokenizer(strings.NewReader(tag))
+	if tt := z.Next(); tt == html.StartTagToken || tt == html.SelfClosingTagToken {
+		_, more := z.TagName()
+		for more {
+			var k, v []byte
+			k, v, more = z.TagAttr()
+			if string(k) == "id" {
+				return string(v)
+			}
 		}
 	}
 	return ""
+}
+
+func isASCIIAlpha(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isHTMLSpaceByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}
+
+func isIDAttrName(k string) bool {
+	return len(k) == 2 && (k[0] == 'i' || k[0] == 'I') && (k[1] == 'd' || k[1] == 'D')
+}
+
+func isRawTextTag(name string) bool {
+	switch len(name) {
+	case 3:
+		return strings.EqualFold(name, "xmp")
+	case 5:
+		return strings.EqualFold(name, "style") || strings.EqualFold(name, "title")
+	case 6:
+		return strings.EqualFold(name, "script") || strings.EqualFold(name, "iframe")
+	case 7:
+		return strings.EqualFold(name, "noembed")
+	case 8:
+		return strings.EqualFold(name, "textarea") || strings.EqualFold(name, "noframes") || strings.EqualFold(name, "noscript")
+	case 9:
+		return strings.EqualFold(name, "plaintext")
+	default:
+		return false
+	}
+}
+
+func skipRawTextEnd(s string, from int, tagName string) int {
+	if strings.EqualFold(tagName, "plaintext") {
+		return len(s)
+	}
+	n := len(tagName)
+	for i := from; i+2+n <= len(s); {
+		off := strings.Index(s[i:], "</")
+		if off < 0 {
+			return len(s)
+		}
+		pos := i + off + 2
+		if pos+n <= len(s) && strings.EqualFold(s[pos:pos+n], tagName) {
+			after := pos + n
+			if after >= len(s) || isHTMLSpaceByte(s[after]) || s[after] == '>' || s[after] == '/' {
+				gt := strings.IndexByte(s[after:], '>')
+				if gt < 0 {
+					return len(s)
+				}
+				return after + gt + 1
+			}
+		}
+		i = pos
+	}
+	return len(s)
 }
 
 func mayContainIDAttr(s string) bool {

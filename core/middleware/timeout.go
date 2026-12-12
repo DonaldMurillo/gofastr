@@ -382,8 +382,8 @@ func handlerBeatTheDeadline(done <-chan struct{}, finishedAt *time.Time, deadlin
 }
 
 const (
-	maxIdleTimeoutWorkers = 32
-	timeoutWorkerIdleTTL  = 5 * time.Second
+	maxIdleTimeoutWorkers = 12
+	timeoutWorkerIdleTTL  = 500 * time.Millisecond
 )
 
 type timeoutJob struct {

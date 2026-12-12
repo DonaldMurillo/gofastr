@@ -185,13 +185,15 @@ type bundleKey struct{ names, version string }
 
 type bundleBlock struct {
 	inlineBlock
-	names     []string // the components the block carries, for data-cui-bundle
-	key       bundleKey
-	droppable []string
-	fullURL   string
-	href      string
-	ok        bool
-	fitsHead  bool
+	names        []string // the components the block carries, for data-cui-bundle
+	key          bundleKey
+	droppable    []string
+	droppableIdx map[string]int
+	behaviorMask []byte
+	fullURL      string
+	href         string
+	ok           bool
+	fitsHead     bool
 }
 
 var (
@@ -268,11 +270,15 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 		blk.tagHTML = buildCompStyleTag(kept, "", blk.body)
 		blk.tagFlate, blk.tagCRC = deflateSyncBlock(blk.tagHTML)
 	}
+	drop := droppableClasses(blk.body)
+	dropIdx, behMask := buildDroppableIndex(drop, ds.behaviorClassTokens())
 	out := bundleBlock{
 		inlineBlock: blk, names: kept, key: key, ok: ok,
-		droppable: droppableClasses(blk.body),
-		fullURL:   liveSheetURL(names, theme, th),
-		fitsHead:  ok && ds.fullInlineHeadFits(blk),
+		droppable:    drop,
+		droppableIdx: dropIdx,
+		behaviorMask: behMask,
+		fullURL:      liveSheetURL(names, theme, th),
+		fitsHead:     ok && ds.fullInlineHeadFits(blk),
 	}
 	if c.n.Load() < maxCachedBundles {
 		if _, loaded := c.bundles.LoadOrStore(key, out); !loaded {
