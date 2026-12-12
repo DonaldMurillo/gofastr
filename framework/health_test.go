@@ -47,6 +47,25 @@ func TestReadinessNeverCached(t *testing.T) {
 	check(http.StatusServiceUnavailable)
 }
 
+func TestReadinessShutdownDuringCheck(t *testing.T) {
+	app := NewApp(WithoutDefaultMiddleware())
+	app.registerHealthEndpoints()
+	// With the in-process router, Shutdown can finish inside a check.
+	app.RegisterReadiness("dependency", func(ctx context.Context) error {
+		return app.Shutdown(ctx)
+	})
+
+	rr := httptest.NewRecorder()
+	app.Router().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	var resp ReadinessResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Code != http.StatusServiceUnavailable || resp.Status != "draining" || resp.Checks == nil || len(resp.Checks) != 0 {
+		t.Fatalf("readiness after shutdown began = %d %s, want 503 draining with empty checks", rr.Code, rr.Body)
+	}
+}
+
 func TestReadiness_NoChecksIsReady(t *testing.T) {
 	app := NewApp(WithoutDefaultMiddleware())
 	app.registerHealthEndpoints()

@@ -37,13 +37,10 @@ var reservedGoFastrSegments = map[string]bool{
 // literal absolute path, clean, and clear of the reserved /__gofastr
 // namespace.
 func Validate(what, p string) error {
-	if !strings.HasPrefix(p, "/") {
-		return fmt.Errorf("%s %q must be absolute (start with /)", what, p)
-	}
 	if p == "/" {
 		return fmt.Errorf("%s %q would capture the whole app", what, p)
 	}
-	if strings.HasSuffix(p, "/") {
+	if strings.HasSuffix(p, "/") && strings.HasPrefix(p, "/") {
 		return fmt.Errorf("%s %q must not end with a slash", what, p)
 	}
 	if err := ValidateSegments(what, p); err != nil {
@@ -62,14 +59,18 @@ func Validate(what, p string) error {
 }
 
 // ValidateSegments applies Validate's per-character and per-segment rules
-// to an already-absolute p.
+// to an absolute path p.
 func ValidateSegments(what, p string) error {
+	rest, ok := strings.CutPrefix(p, "/")
+	if !ok {
+		return fmt.Errorf("%s %q must be absolute (start with /)", what, p)
+	}
 	for i := range len(p) {
 		if err := validatePathByte(what, p, p[i]); err != nil {
 			return err
 		}
 	}
-	for seg := range strings.SplitSeq(p[1:], "/") {
+	for seg := range strings.SplitSeq(rest, "/") {
 		if seg == "" {
 			return fmt.Errorf("%s %q contains an empty path segment", what, p)
 		}

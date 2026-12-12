@@ -8,6 +8,7 @@ import (
 func TestValidateRefusesNonLiteralMounts(t *testing.T) {
 	for _, tc := range []struct{ path, want string }{
 		{"rel", "must be absolute"},
+		{"rel/", "must be absolute"},
 		{"/", "would capture the whole app"},
 		{"/tail/", "must not end with a slash"},
 		{"/a\x00b", "contains a control character or space"},
@@ -35,6 +36,14 @@ func TestValidateAcceptsLiteralMounts(t *testing.T) {
 	for _, p := range []string{"/__gofastr/t", "/__gofastr/rtc", "/firstparty", "/a/b"} {
 		if err := Validate("Config.Path", p); err != nil {
 			t.Errorf("Validate(%q) = %v, want accepted", p, err)
+		}
+	}
+}
+
+func TestValidateSegmentsRequiresAbsolutePath(t *testing.T) {
+	for _, p := range []string{"api", NormalizePrefix("/")} {
+		if err := ValidateSegments("route prefix", p); err == nil || !strings.Contains(err.Error(), "must be absolute") {
+			t.Errorf("ValidateSegments(%q) = %v, want an absolute path error", p, err)
 		}
 	}
 }

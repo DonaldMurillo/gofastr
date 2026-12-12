@@ -62,3 +62,25 @@ func TestMemoryMatchesWholeWords(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryCountsEachPrefixOccurrenceOnce(t *testing.T) {
+	idx := NewMemory()
+	defer idx.Close()
+	for _, doc := range []Document{
+		{ID: "a", Text: "load-balancer"},
+		{ID: "b", Text: "load_queue"},
+		{ID: "c", Text: "load load"},
+	} {
+		if err := idx.Index(t.Context(), doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	results, err := idx.Search(t.Context(), Query{Text: "loa"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 || results[0].Document.ID != "c" || results[0].Score != 2 ||
+		results[1].Score != 1 || results[2].Score != 1 {
+		t.Fatalf("results = %+v, want c first with two hits and one hit each for a and b", results)
+	}
+}

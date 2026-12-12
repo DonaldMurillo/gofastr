@@ -114,11 +114,11 @@ func scanFlag(row interface{ Scan(...any) error }) (Flag, error) {
 		raw  string
 		dst  *[]string
 	}{{"users", users, &f.Users}, {"tenants", tenants, &f.Tenants}, {"envs", envs, &f.Envs}} {
-		if list.raw == "" {
-			continue
-		}
 		if err := json.Unmarshal([]byte(list.raw), list.dst); err != nil {
 			return Flag{}, fmt.Errorf("featureflag: malformed %s JSON for %q: %w", list.name, f.Key, err)
+		}
+		if *list.dst == nil {
+			return Flag{}, fmt.Errorf("featureflag: malformed %s JSON for %q: expected an array, got null", list.name, f.Key)
 		}
 	}
 	return f, nil

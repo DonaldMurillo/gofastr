@@ -233,26 +233,19 @@ func (a *App) toolGoroutineLeaks(_ context.Context, _ map[string]any) (any, erro
 }
 
 func (a *App) toolReadiness(ctx context.Context, _ map[string]any) (any, error) {
-	if a.draining.Load() {
-		return map[string]any{"ready": false, "reason": "draining", "checks": []map[string]any{}}, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, a.readinessTimeout())
-	defer cancel()
-	checks := a.readinessChecks()
-	resp := runReadinessChecks(ctx, checks, false)
+	resp := a.probeReadiness(ctx, false)
 	out := make([]map[string]any, 0, len(resp.Checks))
-	if len(checks) == 0 {
+	if resp.Status == "draining" {
+		return map[string]any{"ready": false, "reason": "draining", "checks": out}, nil
+	}
+	if len(resp.Checks) == 0 {
 		return map[string]any{
 			"ready":  false,
 			"reason": "no readiness checks registered",
 			"checks": out,
 		}, nil
 	}
-	ready := true
 	for _, c := range resp.Checks {
-		if c.Status != "ok" {
-			ready = false
-		}
 		entry := map[string]any{
 			"name":        c.Name,
 			"status":      c.Status,
@@ -264,7 +257,7 @@ func (a *App) toolReadiness(ctx context.Context, _ map[string]any) (any, error) 
 		out = append(out, entry)
 	}
 	return map[string]any{
-		"ready":  ready,
+		"ready":  resp.Status == "ready",
 		"checks": out,
 	}, nil
 }

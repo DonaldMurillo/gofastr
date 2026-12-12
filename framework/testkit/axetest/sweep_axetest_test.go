@@ -9,6 +9,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -48,6 +50,25 @@ func TestSweepNewBrowserContextStartsTheBrowserEagerly(t *testing.T) {
 	if _, done, err := NewBrowserContext(parent); err == nil {
 		done()
 		t.Fatal("NewBrowserContext on a cancelled context returned no error; the browser was not started")
+	}
+}
+
+func TestNewBrowserContextUsesBrowserPathOverride(t *testing.T) {
+	// An invalid executable makes the launch error identify the chosen path
+	// without requiring an installed browser.
+	path := filepath.Join(t.TempDir(), "custom-browser.exe")
+	if err := os.WriteFile(path, []byte("invalid executable"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOFASTR_BROWSER_PATH", path)
+	_, cancel, err := NewBrowserContext(t.Context())
+	if err == nil {
+		cancel()
+		t.Fatal("started a different browser despite GOFASTR_BROWSER_PATH")
+	}
+	var startErr *os.PathError
+	if !errors.As(err, &startErr) || startErr.Path != path {
+		t.Fatalf("expected launch error for %q, got %v", path, err)
 	}
 }
 
