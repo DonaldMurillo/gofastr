@@ -27,7 +27,7 @@ var gzipPool = sync.Pool{
 }
 
 var tpl = template.Must(template.New("base").Parse(`
-{{define "shell"}}<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>{{.Title}} — FieldNotes</title><style>body{font-family:system-ui,sans-serif;margin:0;color:#0f172a;background:#f8fafc}.wrap{max-width:1080px;margin:0 auto;padding:1.5rem}header{background:#fff;border-bottom:1px solid #e2e8f0;padding:1rem 0}nav a{margin-right:1rem;color:#0f172a;text-decoration:none;font-weight:600}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem}.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1rem}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:.75rem;margin:1rem 0}table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e2e8f0}th,td{padding:.65rem .8rem;border-bottom:1px solid #e2e8f0;text-align:left}.badge{display:inline-block;padding:.15rem .5rem;border-radius:999px;background:#e0f2fe;font-size:.8rem}.prose pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto}</style></head><body><header><div class="wrap"><nav><a href="/">FieldNotes</a><a href="/articles">Articles</a><a href="/articles/42">Featured Note</a></nav></div></header><main class="wrap">{{.Content}}</main></body></html>{{end}}
+{{define "shell"}}<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>{{.Title}} — FieldNotes</title><style>body{font-family:system-ui,sans-serif;margin:0;color:#0f172a;background:#f8fafc}.wrap{max-width:1080px;margin:0 auto;padding:1.5rem}header{background:#fff;border-bottom:1px solid #e2e8f0;padding:1rem 0}nav a{margin-right:1rem;color:#0f172a;text-decoration:none;font-weight:600}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem}.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1rem}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:.75rem;margin:1rem 0}table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e2e8f0}th,td{padding:.65rem .8rem;border-bottom:1px solid #e2e8f0;text-align:left}.badge{display:inline-block;padding:.15rem .5rem;border-radius:999px;background:#e0f2fe;font-size:.8rem}.prose pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto}.discussion{margin-top:1rem}.comment{border-top:1px solid #e2e8f0;padding:.75rem 0}</style></head><body><header><div class="wrap"><nav><a href="/">FieldNotes</a><a href="/articles">Articles</a><a href="/articles/42">Featured Note</a></nav></div></header><main class="wrap">{{.Content}}</main></body></html>{{end}}
 
 {{define "home"}}
 <section class="card"><h1>FieldNotes Knowledge Base</h1><p>500 indexed engineering articles queried live from SQLite and rendered server-side under 1 vCPU / 1 GiB.</p><p><a href="/articles">Browse Articles</a> · <a href="/articles/42">Read Note #42</a></p></section>
@@ -54,8 +54,8 @@ var tpl = template.Must(template.New("base").Parse(`
 <p>{{.Article.AuthorName}} ({{.Article.AuthorRole}}) · {{.Article.PublishedAt}} · {{.Article.ReadingMin}} min read · <span class="badge">{{.Article.Category}}</span> · {{.Article.Views}} views</p>
 <div class="prose">{{.BodyHTML}}</div>
 </article>
-<section class="card" style="margin-top:1rem"><h2>Discussion ({{len .Comments}})</h2>
-{{range .Comments}}<div style="border-top:1px solid #e2e8f0;padding:.75rem 0"><strong>{{.AuthorName}}</strong> <small>{{.CreatedAt}}</small><p>{{.Body}}</p></div>{{end}}
+<section class="card discussion"><h2>Discussion ({{len .Comments}})</h2>
+{{range .Comments}}<div class="comment"><strong>{{.AuthorName}}</strong> <small>{{.CreatedAt}}</small><p>{{.Body}}</p></div>{{end}}
 </section>
 {{end}}
 `))
