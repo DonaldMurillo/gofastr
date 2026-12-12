@@ -48,11 +48,12 @@ invariants:
       - test: cmd/gofastr/internal/devcmd.TestBuildAndServeHoldShowsA11yFindings
       - test: cmd/gofastr/internal/devcmd.TestBuildAndServeHoldShowsCompileError
   - id: the-app-runs-as-by-hand
-    rule: The app is started from the built binary with --addr, in --dir, with BuildDevChildEnv over the isolation environment, tied to the loop with TieToParent, after the hold lets go of the address.
+    rule: The app is started from the built binary with --addr, in --dir, with BuildDevChildEnv over the isolation environment, tied to the loop with TieToParent, after the hold lets go of the address. On Windows the tie is a Job Object that ends every process the loop started, the app and each helper, when the dev server dies, however it dies.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBuildAndServeBuildsAndStarts
       - test: cmd/gofastr/internal/devcmd.TestBuildAndServeTiesTheAppToTheLoop
       - test: cmd/gofastr/internal/devcmd.TestBuildAndServeHandsThePortToTheApp
+      - test: cmd/gofastr/internal/devcmd.TestAppDiesWithKilledDev
   - id: a-non-main-package-is-named
     rule: When the built package is not package main, the start failure says so and names --pkg instead of the exec error.
     enforced_by:

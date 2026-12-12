@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -11,19 +12,186 @@ import (
 
 //gofastr:test-reads /scripts/test-linux-desktop.sh
 func TestLinuxDesktopRunner(t *testing.T) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash not on PATH")
-	}
+	bash := bashBinary(t)
 	src, err := os.ReadFile(filepath.Join("..", "..", "scripts", "test-linux-desktop.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"pass", "safe-zero", "skip", "missing", "fail", "pass-then-fail", "wrapper-fail", "unsafe-sandbox", "empty-sandbox", "activation-skip", "activation-missing", "activation-fail", "graphical-activation-skip", "profile-skip", "profile-missing", "profile-fail", "tray-skip", "tray-missing", "tray-fail", "tray-graphical-skip", "tray-graphical-missing", "tray-graphical-fail", "notifications-skip", "notifications-missing", "notifications-fail", "notification-graphical-skip", "notification-graphical-missing", "notification-graphical-fail", "lifetimes-skip", "lifetimes-missing", "lifetimes-fail", "effects-skip", "effects-missing", "effects-fail", "pickers-skip", "pickers-missing", "pickers-fail", "update-skip", "update-missing", "update-fail", "dunst-minimum", "dunst-current", "dunst-future", "dunst-1.5", "dunst-1.6", "dunst-malformed", "dunst-unrelated-version", "dunst-version-fail", "dunst-v-minimum", "dunst-v-current", "dunst-v-old", "dunst-v-malformed"} {
+	modes := []string{
+		"pass", "safe-zero", "skip", "missing", "fail", "pass-then-fail", "wrapper-fail",
+		"unsafe-sandbox", "empty-sandbox",
+		"activation-skip", "activation-missing", "activation-fail", "graphical-activation-skip",
+		"profile-skip", "profile-missing", "profile-fail",
+		"tray-skip", "tray-missing", "tray-fail", "tray-graphical-skip", "tray-graphical-missing", "tray-graphical-fail",
+		"notifications-skip", "notifications-missing", "notifications-fail",
+		"notification-graphical-skip", "notification-graphical-missing", "notification-graphical-fail",
+		"lifetimes-skip", "lifetimes-missing", "lifetimes-fail",
+		"effects-skip", "effects-missing", "effects-fail",
+		"pickers-skip", "pickers-missing", "pickers-fail",
+		"update-skip", "update-missing", "update-fail",
+		"dunst-minimum", "dunst-current", "dunst-future",
+		"dunst-1.5", "dunst-1.6", "dunst-malformed", "dunst-unrelated-version", "dunst-version-fail",
+		"dunst-v-minimum", "dunst-v-current", "dunst-v-old", "dunst-v-malformed",
+	}
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
-			dir := t.TempDir()
-			writeTestFile(t, dir, "scripts/test-linux-desktop.sh", string(src))
-			stubs := map[string]string{
-				"go": `#!/usr/bin/env bash
+			runLinuxDesktopMode(t, bash, string(src), mode)
+		})
+	}
+}
+
+func runLinuxDesktopMode(t *testing.T, bash, src, mode string) {
+	t.Helper()
+	dir := writeLinuxDesktopFixture(t, src)
+	trace := filepath.Join(dir, "trace")
+	cmd := exec.Command(bash, "scripts/test-linux-desktop.sh")
+	cmd.Dir = dir
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Env = linuxDesktopEnv(dir, trace, mode)
+	out, err := cmd.CombinedOutput()
+	assertLinuxDesktopResult(t, mode, trace, out, err)
+}
+
+func writeLinuxDesktopFixture(t *testing.T, src string) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeTestFile(t, dir, "scripts/test-linux-desktop.sh", src)
+	for name, body := range linuxDesktopStubs() {
+		path := filepath.Join("bin", name)
+		writeTestFile(t, dir, path, body)
+		if err := os.Chmod(filepath.Join(dir, path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A stale successful log must not satisfy a skipped/missing test.
+	for _, name := range linuxDesktopSuiteNames() {
+		writeTestFile(t, dir, "dist/ci/linux-native/"+name+".log", "--- PASS: "+name+" (0.00s)\n")
+	}
+	return dir
+}
+
+func linuxDesktopSuiteNames() []string {
+	return []string{
+		"TestNativeGTKWebKit", "TestNativeGTKLifetimes", "TestNativeWindowEffects", "TestNativeGoFastrBridge",
+		"TestNativeActivation", "TestNativeActivationGraphical", "TestNativeProfile",
+		"TestNativeTray", "TestNativeTrayGraphical",
+		"TestNativeNotifications", "TestNativeNotificationGraphical",
+		"TestNativePickersAutomated", "TestLinuxDesktopUpdateNative",
+	}
+}
+
+func linuxDesktopEnv(dir, trace, mode string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" {
+			continue
+		}
+		if runtime.GOOS == "windows" && strings.EqualFold(name, "PATH") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"TRACE="+trace, "MODE="+mode, "CGO_ENABLED=1", "GOFASTR_LINUX_NATIVE=0", "GOFASTR_LINUX_ACTIVATION=0", "GOFASTR_LINUX_PROFILE=0", "GOFASTR_LINUX_TRAY=0", "GOFASTR_LINUX_NOTIFICATIONS=0", "GOFASTR_LINUX_COMPOSITOR=0", "GOFASTR_LINUX_PICKERS=0", "GOOS=windows", "GOARCH=arm64",
+		"LC_ALL=C", "LANGUAGE=es")
+	switch mode {
+	case "unsafe-sandbox":
+		env = append(env, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1")
+	case "empty-sandbox":
+		env = append(env, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=")
+	case "safe-zero":
+		env = append(env, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=0")
+	}
+	return env
+}
+
+func assertLinuxDesktopResult(t *testing.T, mode, trace string, out []byte, err error) {
+	t.Helper()
+	if isLinuxDesktopPassMode(mode) {
+		assertLinuxDesktopPass(t, trace, out, err)
+		return
+	}
+	if err == nil {
+		t.Fatalf("%s unexpectedly passed:\n%s", mode, out)
+	}
+	if isLinuxDesktopDunstRejectMode(mode) {
+		assertLinuxDesktopDunstReject(t, mode, trace, out)
+	}
+	if mode == "unsafe-sandbox" || mode == "empty-sandbox" {
+		assertLinuxDesktopSandboxReject(t, trace, out)
+	}
+}
+
+func isLinuxDesktopPassMode(mode string) bool {
+	switch mode {
+	case "pass", "safe-zero", "dunst-minimum", "dunst-current", "dunst-future", "dunst-v-minimum", "dunst-v-current":
+		return true
+	}
+	return false
+}
+
+func isLinuxDesktopDunstRejectMode(mode string) bool {
+	switch mode {
+	case "dunst-1.5", "dunst-1.6", "dunst-malformed", "dunst-unrelated-version", "dunst-version-fail", "dunst-v-old", "dunst-v-malformed":
+		return true
+	}
+	return false
+}
+
+func assertLinuxDesktopPass(t *testing.T, trace string, out []byte, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("runner: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGTKWebKit$ -count=1 -timeout=90s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGTKLifetimes$ -count=1 -timeout=90s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeWindowEffects$ -count=1 -timeout=90s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGoFastrBridge$ -count=1 -timeout=90s -v\n" +
+		"dbus\ngo test ./battery/desktop/linux -run ^TestNativeActivation$ -count=1 -timeout=120s -v -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeActivationGraphical$ -count=1 -timeout=150s -v -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeProfile$ -count=1 -timeout=240s -v\n" +
+		"dbus\ngo test ./battery/desktop/linux -run ^TestNativeTray$ -count=1 -timeout=120s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeTrayGraphical$ -count=1 -timeout=180s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotifications$ -count=1 -timeout=90s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotificationGraphical$ -count=1 -timeout=90s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativePickersAutomated$ -count=1 -timeout=90s -v\n" +
+		"dbus\nxvfb\ngo test ./cmd/gofastr/internal/desktopcmd -run ^TestLinuxDesktopUpdateNative$ -count=1 -timeout=300s -v\n"
+	if string(got) != want {
+		t.Errorf("invocations = %q, want %q", got, want)
+	}
+}
+
+func assertLinuxDesktopDunstReject(t *testing.T, mode, trace string, out []byte) {
+	t.Helper()
+	if !strings.Contains(string(out), "require dunst >= 1.7.0") {
+		t.Errorf("missing version prerequisite: %s", out)
+	}
+	if _, err := os.Stat(trace); !os.IsNotExist(err) {
+		t.Error("unsupported dunst ran a native suite")
+	}
+	if mode == "dunst-v-old" && !strings.Contains(string(out), "found 1.6.1") {
+		t.Errorf("tagged old version was not checked against the minimum: %s", out)
+	}
+}
+
+func assertLinuxDesktopSandboxReject(t *testing.T, trace string, out []byte) {
+	t.Helper()
+	if !strings.Contains(string(out), "sandbox disabled") {
+		t.Errorf("missing refusal: %s", out)
+	}
+	if _, err := os.Stat(trace); !os.IsNotExist(err) {
+		t.Error("unsafe runner executed a command before refusing")
+	}
+}
+
+func linuxDesktopStubs() map[string]string {
+	return map[string]string{
+		"go": `#!/usr/bin/env bash
 set -eu
 case "$*" in
   'env GOHOSTOS') echo linux; exit 0 ;;
@@ -79,14 +247,14 @@ case "$mode" in
   *) printf -- '--- PASS: %s (0.00s)\nPASS\n' "$name" ;;
 esac
 `,
-				"dbus-run-session": `#!/usr/bin/env bash
+		"dbus-run-session": `#!/usr/bin/env bash
 set -eu
 echo dbus >> "$TRACE"
 [[ $1 = -- ]]; shift
 [[ $MODE != wrapper-fail ]] || exit 1
 exec "$@"
 `,
-				"xvfb-run": `#!/usr/bin/env bash
+		"xvfb-run": `#!/usr/bin/env bash
 set -eu
 echo xvfb >> "$TRACE"
 [[ $1 = --auto-servernum ]]
@@ -94,9 +262,9 @@ echo xvfb >> "$TRACE"
 shift 2
 exec "$@"
 `,
-				"xauth":       "#!/usr/bin/env bash\nexit 0\n",
-				"dbus-daemon": "#!/usr/bin/env bash\nexit 0\n",
-				"dunst": `#!/usr/bin/env bash
+		"xauth":       "#!/usr/bin/env bash\nexit 0\n",
+		"dbus-daemon": "#!/usr/bin/env bash\nexit 0\n",
+		"dunst": `#!/usr/bin/env bash
 [[ $1 = --version ]] || exit 1
 case "$MODE" in
   dunst-minimum) echo 'Dunst - notification-daemon 1.7.0' ;;
@@ -113,91 +281,8 @@ case "$MODE" in
   *) echo 'Dunst - notification-daemon 1.12.2 (2025-03-05)' ;;
 esac
 `,
-				"dunstctl": "#!/usr/bin/env bash\nexit 0\n",
-				"xdotool":  "#!/usr/bin/env bash\nexit 0\n",
-				"xcompmgr": "#!/usr/bin/env bash\nexit 0\n",
-			}
-			for name, body := range stubs {
-				path := filepath.Join("bin", name)
-				writeTestFile(t, dir, path, body)
-				if err := os.Chmod(filepath.Join(dir, path), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// A stale successful log must not satisfy a skipped/missing test.
-			for _, name := range []string{"TestNativeGTKWebKit", "TestNativeGTKLifetimes", "TestNativeWindowEffects", "TestNativeGoFastrBridge", "TestNativeActivation", "TestNativeActivationGraphical", "TestNativeProfile", "TestNativeTray", "TestNativeTrayGraphical", "TestNativeNotifications", "TestNativeNotificationGraphical", "TestNativePickersAutomated", "TestLinuxDesktopUpdateNative"} {
-				writeTestFile(t, dir, "dist/ci/linux-native/"+name+".log", "--- PASS: "+name+" (0.00s)\n")
-			}
-			trace := filepath.Join(dir, "trace")
-			cmd := exec.Command("bash", "scripts/test-linux-desktop.sh")
-			cmd.Dir = dir
-			cmd.WaitDelay = 5 * time.Second
-			for _, kv := range os.Environ() {
-				if !strings.HasPrefix(kv, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=") {
-					cmd.Env = append(cmd.Env, kv)
-				}
-			}
-			cmd.Env = append(cmd.Env, "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"TRACE="+trace, "MODE="+mode, "CGO_ENABLED=1", "GOFASTR_LINUX_NATIVE=0", "GOFASTR_LINUX_ACTIVATION=0", "GOFASTR_LINUX_PROFILE=0", "GOFASTR_LINUX_TRAY=0", "GOFASTR_LINUX_NOTIFICATIONS=0", "GOFASTR_LINUX_COMPOSITOR=0", "GOFASTR_LINUX_PICKERS=0", "GOOS=windows", "GOARCH=arm64",
-				"LC_ALL=C", "LANGUAGE=es")
-			switch mode {
-			case "unsafe-sandbox":
-				cmd.Env = append(cmd.Env, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1")
-			case "empty-sandbox":
-				cmd.Env = append(cmd.Env, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=")
-			case "safe-zero":
-				cmd.Env = append(cmd.Env, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=0")
-			}
-			out, err := cmd.CombinedOutput()
-			if mode == "pass" || mode == "safe-zero" || mode == "dunst-minimum" || mode == "dunst-current" || mode == "dunst-future" || mode == "dunst-v-minimum" || mode == "dunst-v-current" {
-				if err != nil {
-					t.Fatalf("runner: %v\n%s", err, out)
-				}
-				got, err := os.ReadFile(trace)
-				if err != nil {
-					t.Fatal(err)
-				}
-				want := "dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGTKWebKit$ -count=1 -timeout=90s -v\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGTKLifetimes$ -count=1 -timeout=90s -v\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeWindowEffects$ -count=1 -timeout=90s -v\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGoFastrBridge$ -count=1 -timeout=90s -v\n" +
-					"dbus\ngo test ./battery/desktop/linux -run ^TestNativeActivation$ -count=1 -timeout=120s -v -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeActivationGraphical$ -count=1 -timeout=150s -v -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeProfile$ -count=1 -timeout=240s -v\n" +
-					"dbus\ngo test ./battery/desktop/linux -run ^TestNativeTray$ -count=1 -timeout=120s -v\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeTrayGraphical$ -count=1 -timeout=180s -v\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotifications$ -count=1 -timeout=90s -v\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotificationGraphical$ -count=1 -timeout=90s -v\n" +
-					"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativePickersAutomated$ -count=1 -timeout=90s -v\n" +
-					"dbus\nxvfb\ngo test ./cmd/gofastr/internal/desktopcmd -run ^TestLinuxDesktopUpdateNative$ -count=1 -timeout=300s -v\n"
-				if string(got) != want {
-					t.Errorf("invocations = %q, want %q", got, want)
-				}
-			} else if err == nil {
-				t.Fatalf("%s unexpectedly passed:\n%s", mode, out)
-			}
-
-			if mode == "dunst-1.5" || mode == "dunst-1.6" || mode == "dunst-malformed" || mode == "dunst-unrelated-version" || mode == "dunst-version-fail" || mode == "dunst-v-old" || mode == "dunst-v-malformed" {
-				if !strings.Contains(string(out), "require dunst >= 1.7.0") {
-					t.Errorf("missing version prerequisite: %s", out)
-				}
-				if _, err := os.Stat(trace); !os.IsNotExist(err) {
-					t.Error("unsupported dunst ran a native suite")
-				}
-			}
-
-			if mode == "dunst-v-old" && !strings.Contains(string(out), "found 1.6.1") {
-				t.Errorf("tagged old version was not checked against the minimum: %s", out)
-			}
-
-			if mode == "unsafe-sandbox" || mode == "empty-sandbox" {
-				if !strings.Contains(string(out), "sandbox disabled") {
-					t.Errorf("missing refusal: %s", out)
-				}
-				if _, err := os.Stat(trace); !os.IsNotExist(err) {
-					t.Error("unsafe runner executed a command before refusing")
-				}
-			}
-		})
+		"dunstctl": "#!/usr/bin/env bash\nexit 0\n",
+		"xdotool":  "#!/usr/bin/env bash\nexit 0\n",
+		"xcompmgr": "#!/usr/bin/env bash\nexit 0\n",
 	}
 }

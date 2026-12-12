@@ -87,14 +87,14 @@ endpoints:
 	}
 	byName := filesByName(mustRenderAppSpecFiles(t, bp))
 	clitest.AssertContains(t, byName["gofastr.settings.yml"], "  - name: \"publish_post\"\n    entity: \"posts\"\n    method: POST\n    path: \"{id}/publish\"\n")
-	stub := byName[filepath.Join("entities", "posts_endpoints.go")]
+	stub := byName["entities/posts_endpoints.go"]
 	clitest.AssertContains(t, stub, "type PublishPostInput struct {\n\tID string `path:\"id\" json:\"-\"`\n}")
 	clitest.AssertContains(t, stub, "func PublishPost(ctx context.Context, in PublishPostInput) (*Posts, error) {")
 	clitest.AssertContains(t, stub, "handler.Errorf(http.StatusNotImplemented")
-	reg := byName[filepath.Join("entities", "endpoints.gen.go")]
+	reg := byName["entities/endpoints.gen.go"]
 	clitest.AssertContains(t, reg, `app.EntityEndpoints("posts", framework.Endpoint{`)
 	clitest.AssertContains(t, reg, "MCPHandler: handler.ToolAdapter[PublishPostInput, *Posts](PublishPost),")
-	clitest.AssertContains(t, byName[filepath.Join("entities", "client", "client.go")], "PublishPost(")
+	clitest.AssertContains(t, byName["entities/client/client.go"], "PublishPost(")
 	if strings.Contains(byName["app.go"], "Router().Handle") {
 		t.Fatalf("app.go still hand-registers a route:\n%s", byName["app.go"])
 	}
@@ -236,8 +236,8 @@ func TestGenerateFromAppSpecDryRunJSON(t *testing.T) {
 	}
 	for _, want := range []string{
 		"main.go",
-		filepath.Join("entities", "register.go"),
-		filepath.Join("entities", "posts.go"),
+		"entities/register.go",
+		"entities/posts.go",
 		"app.go",
 		"screens_register.go",
 		"stubs.go",

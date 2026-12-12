@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -291,8 +292,15 @@ func namedTests(c *primitives.Registry, file string) (here, elsewhere []string) 
 	return slices.Compact(here), slices.Compact(elsewhere)
 }
 
+func mutateBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "mutate.exe"
+	}
+	return "mutate"
+}
+
 var buildMutate = func(root, dir string) (string, error) {
-	bin := filepath.Join(dir, "mutate")
+	bin := filepath.Join(dir, mutateBinaryName())
 	cmd := exec.Command("go", "build", "-o", bin, "./cmd/mutate")
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {

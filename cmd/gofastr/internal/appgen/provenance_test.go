@@ -118,23 +118,19 @@ func TestGenerateConfigRunWarnsEdited(t *testing.T) {
 	if err := os.MkdirAll("tools", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ext := "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n*'\"phase\":\"render\"'*) printf '{\"protocol_version\":1,\"files\":[{\"path\":\"out.txt\",\"content\":\"x\\\\n\"}]}' ;;\n*) printf '{\"protocol_version\":1}' ;;\nesac\n"
-	//gofastr:allow(worldreadable) the fixture extension must be executable to run
-	if err := os.WriteFile(filepath.Join("tools", "ext.sh"), []byte(ext), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	extCmd := clitest.WriteReportExtension(t, filepath.Join(dir, "tools"), "")
 	if err := os.WriteFile("input.json", []byte(`{"ok":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writeCodegenConfig(t, dir, "    - name: custom/report\n      extension: report\n      source:\n        type: json_file\n        path: input.json\n  extensions:\n    - name: report\n      command: [\"./tools/ext.sh\"]\n")
+	writeCodegenConfig(t, dir, "    - name: custom/report\n      extension: report\n      source:\n        type: json_file\n        path: input.json\n  extensions:\n    - name: report\n      command: "+extCmd+"\n")
 	if out := clitest.CovT_capStdout(t, func() { clitest.CovT_capExit(t, func() { GenerateProject([]string{"--config=gofastr.settings.yml"}) }) }); !strings.Contains(out, "Generated 1 file(s)") {
 		t.Fatalf("first run:\n%s", out)
 	}
-	if err := os.WriteFile(filepath.Join("gen", "out.txt"), []byte("edited\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join("gen", "report.go"), []byte("package reports\n// edited\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out := clitest.CovT_capStdout(t, func() { clitest.CovT_capExit(t, func() { GenerateProject([]string{"--config=gofastr.settings.yml"}) }) })
-	if !strings.Contains(out, filepath.Join("gen", "out.txt")+" was edited since the last `gofastr generate`") {
+	if !strings.Contains(out, filepath.Join("gen", "report.go")+" was edited since the last `gofastr generate`") {
 		t.Fatalf("second run did not warn:\n%s", out)
 	}
 }

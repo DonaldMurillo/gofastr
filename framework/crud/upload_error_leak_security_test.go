@@ -9,10 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 	"github.com/DonaldMurillo/gofastr/internal/teststorage"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -93,10 +95,17 @@ func TestMultipartSaveErrorNoAbsPathLeak(t *testing.T) {
 	// Upload keys start "uploads/" (the entity's table): with that
 	// directory unreadable, the save fails resolving the key's path.
 	locked := filepath.Join(dir, "uploads")
-	if err := os.Mkdir(locked, 0o000); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS == "windows" {
+		if err := os.Mkdir(locked, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		filepermtest.MakeUnwritable(t, locked)
+	} else {
+		if err := os.Mkdir(locked, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	longName := "doc.png"
 
 	var buf bytes.Buffer

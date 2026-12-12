@@ -114,7 +114,7 @@ func stopProcess(p *os.Process, grace time.Duration) {
 func waitExit(p *os.Process, grace time.Duration) bool {
 	deadline := time.Now().Add(grace)
 	for time.Now().Before(deadline) {
-		if errors.Is(p.Signal(syscall.Signal(0)), os.ErrProcessDone) {
+		if processExited(p) {
 			return true
 		}
 		time.Sleep(exitPoll)

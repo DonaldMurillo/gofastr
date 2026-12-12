@@ -143,7 +143,7 @@ func duplGateSurvivesAColdCache(g *gateRepo) {
 		return
 	}
 	cold := append(g.env[:len(g.env):len(g.env)], "GOMODCACHE="+g.t.TempDir(), "GOFLAGS=-modcacherw")
-	cmd := exec.Command("bash", "scripts/dupl.sh")
+	cmd := exec.Command(g.bash, "scripts/dupl.sh")
 	cmd.Dir, cmd.Env = g.dir, cold
 	if out, err := cmd.CombinedOutput(); err != nil {
 		g.t.Fatalf("the gate failed on a cold module cache: %v\n%s", err, out)

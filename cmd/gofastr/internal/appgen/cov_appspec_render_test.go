@@ -215,7 +215,7 @@ func TestEndpointStubPathFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	stub := filesByName(files)[filepath.Join("entities", "orders_endpoints.go")]
+	stub := filesByName(files)["entities/orders_endpoints.go"]
 	clitest.AssertContains(t, stub, "\tID string `path:\"id\" json:\"-\"`\n\tLineID string `path:\"line_id\" json:\"-\"`\n")
 	if _, err := RenderAppSpecFiles(spec("{id}/lines/{i_d}/move")); err == nil || !strings.Contains(err.Error(), "both become input field ID") {
 		t.Fatalf("render err = %v, want the folded field refused", err)

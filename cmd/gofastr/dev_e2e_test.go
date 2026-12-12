@@ -77,12 +77,7 @@ func (h *devHarness) start() {
 	if err := cmd.Start(); err != nil {
 		h.t.Fatalf("start gofastr dev: %v", err)
 	}
-	h.t.Cleanup(func() {
-		// Kill the entire process group (gofastr dev + child server).
-		_ = clitest.KillTestProcessTree(cmd)
-		cancel()
-		_ = cmd.Wait()
-	})
+	h.t.Cleanup(watchProcessTree(cmd, cancel))
 
 	h.waitForServer(60 * time.Second)
 }
