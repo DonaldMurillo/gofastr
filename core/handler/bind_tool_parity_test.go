@@ -48,8 +48,9 @@ func TestToolAdapterBindsEveryFieldSharingATag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if viaTool != viaHTTP {
-		t.Fatalf("ToolAdapter bound %+v, Bind bound %+v", viaTool, viaHTTP)
+	want := input{ID: 7, RawID: "7", Limit: 10, RawLimit: "10"}
+	if viaTool != viaHTTP || viaHTTP != want {
+		t.Fatalf("ToolAdapter bound %+v, Bind bound %+v, want %+v", viaTool, viaHTTP, want)
 	}
 }
 

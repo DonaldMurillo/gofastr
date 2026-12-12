@@ -229,6 +229,39 @@ type failedFlushWriter struct{ *httptest.ResponseRecorder }
 
 func (*failedFlushWriter) FlushError() error { return io.ErrClosedPipe }
 
+type failedWriteRecorder struct{ *httptest.ResponseRecorder }
+
+func (*failedWriteRecorder) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (*failedWriteRecorder) FlushError() error         { return nil }
+
+func TestFlushReportsBufferedBodyWriteFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wrap Middleware
+	}{
+		{"timeout", Timeout(time.Second)},
+		{"gzip", Compress()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &failedWriteRecorder{httptest.NewRecorder()}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			var writeErr, flushErr error
+			tc.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/plain")
+				_, writeErr = w.Write([]byte("buffered"))
+				flushErr = http.NewResponseController(w).Flush()
+			})).ServeHTTP(rec, req)
+			if writeErr != nil || !errors.Is(flushErr, io.ErrClosedPipe) {
+				t.Fatalf("write = %v, flush = %v, want buffered write then flush error", writeErr, flushErr)
+			}
+			if tc.name == "gzip" && rec.Header().Get("Content-Encoding") != "gzip" {
+				t.Fatal("response was not compressed")
+			}
+		})
+	}
+}
+
 func TestStreamFlushFailureThroughMiddleware(t *testing.T) {
 	rec := &failedFlushWriter{httptest.NewRecorder()}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

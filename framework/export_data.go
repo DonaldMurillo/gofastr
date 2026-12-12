@@ -716,30 +716,45 @@ func exportSelectList(ctx context.Context, db exportReader, dialect migrate.Dial
 	list := make([]string, len(cols))
 	for i, c := range cols {
 		list[i] = query.QuoteFolded(query.MustIdent(c))
-		if dialect == migrate.DialectSQLite {
-			// SQLite can read a bare quoted missing column as a string literal.
-			list[i] = qt + "." + list[i]
-		}
 	}
 	if dialect == migrate.DialectPostgres {
 		return strings.Join(list, ", "), nil
 	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s LIMIT 0", strings.Join(list, ", "), qt))
+	// SQLite can resolve missing names as strings or as aliases of the
+	// hidden row identifier. Only export columns declared by the table.
+	declared, err := sqliteExportColumns(ctx, db, qt)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
-	types, err := rows.ColumnTypes()
-	if err != nil {
-		return "", err
-	}
-	for i := range list {
-		switch types[i].DatabaseTypeName() {
+	for i, c := range cols {
+		typ, ok := declared[asciicase.Lower(c)]
+		if !ok {
+			return "", fmt.Errorf("export: table %s has no column %q", qt, c)
+		}
+		switch typ {
 		case "DATE", "DATETIME", "TIMESTAMP":
 			list[i] = "+" + list[i]
 		}
 	}
-	return strings.Join(list, ", "), rows.Err()
+	return strings.Join(list, ", "), nil
+}
+
+func sqliteExportColumns(ctx context.Context, db exportReader, qt string) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, query.SQLitePragma("table_xinfo", qt))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := make(map[string]string)
+	for rows.Next() {
+		var name, typ string
+		var unused any
+		if err := rows.Scan(&unused, &name, &typ, &unused, &unused, &unused, &unused); err != nil {
+			return nil, err
+		}
+		columns[asciicase.Lower(name)] = strings.ToUpper(typ)
+	}
+	return columns, rows.Err()
 }
 
 func scanExportRows(ctx context.Context, db exportReader, dialect migrate.Dialect, q string, args []any, width int, columns []string, emit func(map[string]any) error, seen func(vals []any)) (int, error) {
