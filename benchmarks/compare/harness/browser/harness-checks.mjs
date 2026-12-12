@@ -160,3 +160,12 @@ export function verifyCatalogPostArchiveState({
   }
   return { ok: true, expectedIds: expected };
 }
+
+export function selectReportStacks(meta, allowedStacks, hasArtifacts) {
+  const allowed = Array.isArray(allowedStacks) ? allowedStacks : [];
+  if (Array.isArray(meta?.stacks)) {
+    const manifest = new Set(meta.stacks.map((s) => String(s)));
+    return allowed.filter((s) => manifest.has(s) && hasArtifacts(s));
+  }
+  return allowed.filter((s) => hasArtifacts(s));
+}

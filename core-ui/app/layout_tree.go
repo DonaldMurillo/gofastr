@@ -233,6 +233,7 @@ type LayoutTree struct {
 	primaryCaptured render.HTML
 	guards          regionGuards
 	collect         bool
+	baseline        bool
 	outermost       bool
 }
 
@@ -374,6 +375,9 @@ func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match
 }
 
 func (t *LayoutTree) renderRouteAreaHTML(name, addr string, areaCtx context.Context, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
+	if t.baseline {
+		return ""
+	}
 	area := t.resolveRouteAreaBody(addr, areaCtx, fn)
 	if t.fills != nil {
 		t.fills.set(addr, treeFill{layer: t.layer, html: area})
@@ -549,5 +553,12 @@ func (l *Layout) collectTreeLayer(ctx context.Context, chain []LayoutLayer, i in
 		outermost:  i == 0,
 	}
 	chrome := containedBuild(ctx, l.build, t)
-	recordRetainedHTML(ctx, chrome)
+	recordRetainedLayer(ctx, retainedLayer{
+		layer:  i,
+		layout: l,
+		key:    chain[i].Key(),
+		guards: guards,
+		ctx:    ctx,
+		html:   chrome,
+	})
 }

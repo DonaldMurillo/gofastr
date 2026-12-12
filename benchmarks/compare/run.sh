@@ -52,6 +52,7 @@ while [[ $# -gt 0 ]]; do
     --port) PORT="$2"; shift 2 ;;
     --vm) LIMA_VM="$2"; shift 2 ;;
     --out) OUT_DIR="$2"; shift 2 ;;
+    --force) FORCE=1; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -86,6 +87,10 @@ TS="$(date -u +%Y%m%dT%H%M%SZ)"
 if [[ -z "${OUT_DIR}" ]]; then
   OUT_DIR="${SCRIPT_DIR}/results/${TS}-${RUNTIME}"
 fi
+if [[ -d "${OUT_DIR}" && "${FORCE:-0}" != "1" ]] && [[ -n "$(ls -A "${OUT_DIR}" 2>/dev/null)" ]]; then
+  echo "refusing to reuse non-empty output directory: ${OUT_DIR} (pass a fresh --out or --force)" >&2
+  exit 2
+fi
 mkdir -p "${OUT_DIR}"
 OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
 
@@ -104,6 +109,8 @@ if [[ ! -d "${SCRIPT_DIR}/harness/browser/node_modules" ]]; then
   (cd "${SCRIPT_DIR}/harness/browser" && npm install --no-audit --no-fund)
 fi
 
+STACKS_JSON="$(printf '"%s",' "${STACK_LIST[@]}")"
+STACKS_JSON="[${STACKS_JSON%,}]"
 GIT_SHA="$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 HOST_INFO="$(uname -srm)"
 cat > "${OUT_DIR}/env.json" <<EOF
@@ -111,6 +118,7 @@ cat > "${OUT_DIR}/env.json" <<EOF
   "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "runtime": "${RUNTIME}",
   "constraint": "1 vCPU / 1 GiB RAM (no swap)",
+  "stacks": ${STACKS_JSON},
   "concurrency": ${CONCURRENCY},
   "duration": "${DURATION}",
   "warmup": "${WARMUP}",

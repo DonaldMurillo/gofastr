@@ -389,34 +389,115 @@ func idNamespace(addr string) string {
 
 type retainedHTMLKey struct{}
 
-func recordRetainedHTML(ctx context.Context, h render.HTML) {
-	if h == "" {
+type retainedLayer struct {
+	layer  int
+	layout *Layout
+	key    string
+	guards regionGuards
+	ctx    context.Context
+	html   render.HTML
+}
+
+func recordRetainedLayer(ctx context.Context, rl retainedLayer) {
+	if rl.html == "" {
 		return
 	}
-	if list, ok := ctx.Value(retainedHTMLKey{}).(*[]render.HTML); ok && list != nil {
-		*list = append(*list, h)
+	if list, ok := ctx.Value(retainedHTMLKey{}).(*[]retainedLayer); ok && list != nil {
+		*list = append(*list, rl)
 	}
 }
 
 func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, error)) (RenderResult, error) {
+	res, _, err := withPageIDsTracked(ctx, fn)
+	return res, err
+}
+
+func withPageIDsTracked(ctx context.Context, fn func(context.Context) (RenderResult, error)) (RenderResult, int, error) {
 	ids := render.NewRegionBatch(ctx, 1)
-	var retained []render.HTML
+	var retained []retainedLayer
 	rctx := context.WithValue(ids.Context(0), retainedHTMLKey{}, &retained)
 	render.ReserveID(rctx, "cui-route-announce")
 	res, err := fn(rctx)
 	ids.ReserveRendered(0, res.HTML)
-	for _, h := range retained {
-		ids.ReserveRendered(0, h)
+	for _, rl := range retained {
+		ids.ReserveRendered(0, rl.html)
 	}
 	for _, f := range res.Fills {
 		ids.ReserveRendered(0, f.HTML)
+	}
+	if err == nil && hasRetainedDerivedIDs(retained) {
+		if conflict := firstRetainedIDConflict(retained, ids.Preview(0)); conflict > 0 {
+			return res, conflict, nil
+		} else if conflict == 0 {
+			settle := ids.Settle(0)
+			res.HTML = settle(res.HTML)
+			res.SwapLayer = ""
+			res.Fills = nil
+			return res, 0, nil
+		}
 	}
 	settle := ids.Settle(0)
 	res.HTML = settle(res.HTML)
 	for i := range res.Fills {
 		res.Fills[i].HTML = settle(res.Fills[i].HTML)
 	}
-	return res, err
+	return res, -1, err
+}
+
+func hasRetainedDerivedIDs(retained []retainedLayer) bool {
+	for _, rl := range retained {
+		if strings.Contains(string(rl.html), "gofastr-idref-") {
+			return true
+		}
+	}
+	return false
+}
+
+func firstRetainedIDConflict(retained []retainedLayer, preview func(render.HTML) render.HTML) int {
+	baseline := baselineRetainedChrome(retained)
+	conflict := -1
+	for i, rl := range retained {
+		if !strings.Contains(string(rl.html), "gofastr-idref-") {
+			continue
+		}
+		if preview(rl.html) != baseline[i] {
+			if conflict < 0 || rl.layer < conflict {
+				conflict = rl.layer
+			}
+		}
+	}
+	return conflict
+}
+
+func baselineRetainedChrome(retained []retainedLayer) []render.HTML {
+	baseCtx := render.WithIDScope(retained[0].ctx)
+	ids := render.NewRegionBatch(baseCtx, 1)
+	rctx := ids.Context(0)
+	render.ReserveID(rctx, "cui-route-announce")
+	raw := make([]render.HTML, len(retained))
+	for i, rl := range retained {
+		t := &LayoutTree{
+			ctx:        rctx,
+			layer:      rl.layer,
+			key:        rl.key,
+			layoutName: rl.layout.Name,
+			layout:     rl.layout,
+			spec:       rl.layout.spec,
+			fills:      &fillSet{},
+			guards:     rl.guards,
+			collect:    true,
+			baseline:   true,
+			outermost:  rl.layer == 0,
+		}
+		raw[i] = containedBuild(rctx, rl.layout.build, t)
+		ids.ReserveRendered(0, raw[i])
+	}
+	settle := ids.Settle(0)
+	out := make([]render.HTML, len(raw))
+	for i, h := range raw {
+		out[i] = settle(h)
+	}
+	return out
 }
 
 func (a *App) containedFillError(ctx context.Context, path string, params map[string]string, slot fillSlot, failedIdx int, failed component.Component, err error) render.HTML {

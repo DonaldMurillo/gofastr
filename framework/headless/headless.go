@@ -65,7 +65,7 @@ func El(tag string, s Classes, p Part, own html.Attrs, children ...render.HTML) 
 }
 
 func elWithClass(tag, partCls, extraCls string, own html.Attrs, children ...render.HTML) render.HTML {
-	safeName := safeElTagName(tag)
+	safeName := render.SafeTagName(tag)
 	ownCls, hasOwnCls := own["class"]
 	addClass := partCls != "" || extraCls != "" || hasOwnCls
 	mergedCls := joinClasses3(partCls, ownCls, extraCls)
@@ -87,23 +87,6 @@ func elWithClass(tag, partCls, extraCls string, own html.Attrs, children ...rend
 	b.WriteString(safeName)
 	b.WriteByte('>')
 	return render.HTML(b.String())
-}
-
-func safeElTagName(name string) string {
-	if name == "" {
-		return "span"
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		switch {
-		case c >= 'a' && c <= 'z':
-		case c >= 'A' && c <= 'Z':
-		case i > 0 && (c >= '0' && c <= '9' || c == '-'):
-		default:
-			return "span"
-		}
-	}
-	return name
 }
 
 func writeElAttr(b *strings.Builder, key, val string) {

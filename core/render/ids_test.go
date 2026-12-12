@@ -383,6 +383,64 @@ func TestNamespacedRegionExplicitIDWins(t *testing.T) {
 	}
 }
 
+func TestGeneratedNamespaceResolvesPlaceholderBeforeEncoding(t *testing.T) {
+	ctx := WithIDScope(context.Background())
+	b := NewRegionBatch(ctx, 1)
+	rctx := b.Context(0)
+	parent := UniqueID(rctx, "toolbar")
+	child := UniqueID(WithIDNamespace(rctx, parent), "search")
+	h := HTML(`<div id="` + parent + `"><input id="` + child + `"></div>`)
+	b.ReserveRendered(0, h)
+	got := string(b.Settle(0)(h))
+	want := `<div id="toolbar"><input id="toolbar--search"></div>`
+	if got != want {
+		t.Errorf("generated namespace leaked placeholder:\ngot:  %s\nwant: %s", got, want)
+	}
+
+	// Colliding explicit "toolbar" suffixes parent to toolbar-2 and resolves namespace to toolbar-2--search.
+	ctx2 := WithIDScope(context.Background())
+	b2 := NewRegionBatch(ctx2, 1)
+	rctx2 := b2.Context(0)
+	parent2 := UniqueID(rctx2, "toolbar")
+	child2 := UniqueID(WithIDNamespace(rctx2, parent2), "search")
+	h2 := HTML(`<div id="` + parent2 + `"><input id="` + child2 + `"></div><span id="toolbar"></span>`)
+	b2.ReserveRendered(0, h2)
+	got2 := string(b2.Settle(0)(h2))
+	want2 := `<div id="toolbar-2"><input id="toolbar-2--search"></div><span id="toolbar"></span>`
+	if got2 != want2 {
+		t.Errorf("collided generated namespace:\ngot:  %s\nwant: %s", got2, want2)
+	}
+}
+
+func TestRegionBatchPreviewDoesNotMutateScope(t *testing.T) {
+	page := WithIDScope(context.Background())
+	ReserveID(page, "taken")
+
+	b := NewRegionBatch(page, 1)
+	rctx := b.Context(0)
+	first := UniqueID(rctx, "taken")
+	nsCtx := WithIDNamespaceKind(rctx, 'k', "l:shell")
+	second := UniqueID(nsCtx, "shared")
+	genNS := WithIDNamespace(rctx, first)
+	third := UniqueID(genNS, "item")
+	raw := HTML(`<a id="` + first + `"></a><b id="` + second + `"></b><c id="` + third + `"></c><d id="_k-l_3ashell--shared"></d>`)
+	b.ReserveRendered(0, raw)
+
+	prev1 := b.Preview(0)(raw)
+	prev2 := b.Preview(0)(raw)
+	if prev1 != prev2 {
+		t.Fatalf("Preview mutated state across calls:\nfirst:  %s\nsecond: %s", prev1, prev2)
+	}
+	settled := b.Settle(0)(raw)
+	if prev1 != settled {
+		t.Fatalf("Preview != Settle:\npreview: %s\nsettled: %s", prev1, settled)
+	}
+	want := HTML(`<a id="taken-2"></a><b id="_k-l_3ashell--shared-2"></b><c id="taken-2--item"></c><d id="_k-l_3ashell--shared"></d>`)
+	if settled != want {
+		t.Errorf("settled = %s, want %s", settled, want)
+	}
+}
+
 func writtenIDsReference(s string) []string {
 	var out []string
 	z := html.NewTokenizer(strings.NewReader(s))

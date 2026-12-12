@@ -1095,7 +1095,6 @@
 16 codegen/provenance.go ReadMarker
 38 codegen/runner.go (*Registry).Run
 28 codegen/source.go LoadSource
-32 core-ui/app/app.go (*App).partialFromShared
 85 core-ui/app/app.go (*App).renderScreenPageIDs
 29 core-ui/app/app.go (*App).renderScreenPartial
 23 core-ui/app/catchall_empty_security_test.go TestCatchAllRefusesEmptyRemainder

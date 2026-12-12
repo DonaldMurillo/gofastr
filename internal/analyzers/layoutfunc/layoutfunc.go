@@ -71,6 +71,7 @@ type walker struct {
 	decls       map[token.Pos][]declEntry
 	directBlock map[ast.Node]*ast.BlockStmt
 	loops       []ast.Node
+	funcs       []ast.Node
 	areaBodies  map[ast.Node]bool
 	queryKeys   map[types.Object]bool
 	walked      map[ast.Node]bool
@@ -101,6 +102,8 @@ func (w *walker) indexDeclarations() {
 
 func (w *walker) indexNodeDecl(n ast.Node) bool {
 	switch n := n.(type) {
+	case *ast.FuncDecl, *ast.FuncLit:
+		w.funcs = append(w.funcs, n)
 	case *ast.BlockStmt:
 		w.recordBlockStmts(n)
 	case *ast.ForStmt, *ast.RangeStmt:
@@ -428,6 +431,9 @@ func (w *walker) reachingEntries(obj types.Object, usePos token.Pos) []declEntry
 	if len(entries) == 0 || !usePos.IsValid() || !isVar || v.Parent() == w.pass.Pkg.Scope() {
 		return entries
 	}
+	if w.enclosingFunc(obj.Pos()) != w.enclosingFunc(usePos) {
+		return entries
+	}
 	killPos := w.latestEnclosingAssign(entries, usePos)
 	var out []declEntry
 	for _, e := range entries {
@@ -440,6 +446,18 @@ func (w *walker) reachingEntries(obj types.Object, usePos token.Pos) []declEntry
 		out = append(out, e)
 	}
 	return out
+}
+
+func (w *walker) enclosingFunc(pos token.Pos) ast.Node {
+	var best ast.Node
+	for _, fn := range w.funcs {
+		if fn.Pos() <= pos && pos <= fn.End() {
+			if best == nil || (fn.End()-fn.Pos()) < (best.End()-best.Pos()) {
+				best = fn
+			}
+		}
+	}
+	return best
 }
 
 func (w *walker) latestEnclosingAssign(entries []declEntry, usePos token.Pos) token.Pos {

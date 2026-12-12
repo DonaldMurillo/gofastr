@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { selectReportStacks } from "../../harness/browser/harness-checks.mjs";
 
 function parseArgs(argv) {
   const args = { dir: "", out: "" };
@@ -65,7 +66,9 @@ function main() {
   const fullUIDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const meta = readJSON(path.join(dir, "env.json")) || {};
   const allStacks = ["gofastr", "htmx", "nextjs", "astro"];
-  const stacks = allStacks.filter(
+  const stacks = selectReportStacks(
+    meta,
+    allStacks,
     (s) =>
       fs.existsSync(path.join(dir, `${s}.load.json`)) ||
       fs.existsSync(path.join(dir, `${s}.browser-loopback.json`))

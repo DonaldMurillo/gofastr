@@ -45,6 +45,9 @@ func testLayoutNodesParity(t *testing.T) {
 	for _, cfg := range []ContainerConfig{
 		{Width: ContainerPage},
 		{Width: ContainerNarrow, Class: "x"},
+		{Class: " wide "},
+		{Pad: ContainerPadPage, Class: " wide "},
+		{Start: true, Class: "   "},
 		{Width: ContainerWide, Pad: ContainerPadPage, Start: true, ID: "c1", ExtraAttrs: html.Attrs{"aria-label": "Main", "data-z": "1"}},
 		{As: "section", Pad: ContainerPadEnd},
 		{As: "div onclick=alert(1)"},
