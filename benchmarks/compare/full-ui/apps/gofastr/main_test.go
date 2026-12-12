@@ -81,3 +81,34 @@ func TestParsePositiveIntIDRejectsNonCanonical(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleSettingsMediaTypesAndFormErrors(t *testing.T) {
+	store := NewStore()
+	h := handleSettings(store)
+	wantSaved := store.Settings()
+
+	cases := []struct {
+		name   string
+		target string
+		ct     string
+		body   string
+		want   int
+	}{
+		{"text/plain with query", "/api/settings?workspace_name=Saved", "text/plain", "", http.StatusUnsupportedMediaType},
+		{"malformed urlencoded", "/api/settings", "application/x-www-form-urlencoded", "workspace_name=Saved&region=%ZZ", http.StatusBadRequest},
+		{"query param ignored", "/api/settings?workspace_name=QueryOnly", "application/x-www-form-urlencoded", "", http.StatusBadRequest},
+		{"mixed-case json", "/api/settings", "Application/JSON; charset=utf-8", `{"workspace_name":"MixedCase"}`, http.StatusOK},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, tc.target, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", tc.ct)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.name, rec.Code, tc.want)
+		}
+		if tc.want != http.StatusOK && store.Settings() != wantSaved {
+			t.Errorf("%s: mutated settings after %d", tc.name, tc.want)
+		}
+	}
+}

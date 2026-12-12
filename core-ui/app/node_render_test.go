@@ -680,9 +680,11 @@ type testMainAndSharedIDNodeScreen struct {
 func (testMainAndSharedIDNodeScreen) RenderNode(ctx context.Context) render.Node {
 	shared := render.UniqueID(ctx, "shared")
 	mainID := render.UniqueID(ctx, "main-content")
+	announceID := render.UniqueID(ctx, "cui-route-announce")
 	return render.Group(
 		render.El("div", map[string]string{"id": shared}, render.TextNode(shared)),
 		render.El("div", map[string]string{"id": mainID}, render.TextNode(mainID)),
+		render.El("div", map[string]string{"id": announceID}, render.TextNode(announceID)),
 	)
 }
 
@@ -716,8 +718,11 @@ func TestNodeLayoutPartialNavigationReservesRetainedChromeAndMainIDs(t *testing.
 		if !strings.Contains(out, `<div id="main-content-2">main-content-2</div>`) {
 			t.Errorf("%s /b should suffix main-content to main-content-2 (retained <main id=\"main-content\">): %s", name, out)
 		}
-		if strings.Contains(out, `<div id="shared">`) || strings.Contains(out, `<div id="main-content">`) {
-			t.Errorf("%s /b duplicated retained chrome/main ID: %s", name, out)
+		if !strings.Contains(out, `<div id="cui-route-announce-2">cui-route-announce-2</div>`) {
+			t.Errorf("%s /b should suffix cui-route-announce to cui-route-announce-2 (retained shell announcer): %s", name, out)
+		}
+		if strings.Contains(out, `<div id="shared">`) || strings.Contains(out, `<div id="main-content">`) || strings.Contains(out, `<div id="cui-route-announce">`) {
+			t.Errorf("%s /b duplicated retained chrome/shell ID: %s", name, out)
 		}
 	}
 }

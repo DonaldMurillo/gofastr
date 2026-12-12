@@ -80,7 +80,38 @@ export async function parseSettingsRequest(
     return { ok: true, values };
   }
 
-  if (mediaType === "application/x-www-form-urlencoded" || mediaType === "multipart/form-data") {
+  if (mediaType === "application/x-www-form-urlencoded") {
+    let text: string;
+    try {
+      text = await req.text();
+    } catch {
+      return {
+        ok: false,
+        status: 400,
+        error: "Invalid form payload.",
+        fields: { workspace_name: ["Workspace name must be at least 3 characters."] },
+      };
+    }
+    if (/%(?![0-9A-Fa-f]{2})/.test(text)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Invalid form payload.",
+        fields: { workspace_name: ["Workspace name must be at least 3 characters."] },
+      };
+    }
+    const params = new URLSearchParams(text);
+    const values: Record<string, string> = {};
+    for (const k of allowedFields) {
+      const v = params.get(k);
+      if (v !== null) {
+        values[k] = v;
+      }
+    }
+    return { ok: true, values };
+  }
+
+  if (mediaType === "multipart/form-data") {
     let fd: FormData;
     try {
       fd = await req.formData();
@@ -94,17 +125,19 @@ export async function parseSettingsRequest(
     }
     const values: Record<string, string> = {};
     for (const k of allowedFields) {
-      const entry = fd.get(k);
-      if (entry !== null && typeof entry !== "string") {
-        return {
-          ok: false,
-          status: 400,
-          error: `Field ${k} must be a string.`,
-          fields: { [k]: [`Field ${k} must be a string.`] },
-        };
+      const entries = fd.getAll(k);
+      for (const entry of entries) {
+        if (typeof entry !== "string") {
+          return {
+            ok: false,
+            status: 400,
+            error: `Field ${k} must be a string.`,
+            fields: { [k]: [`Field ${k} must be a string.`] },
+          };
+        }
       }
-      if (typeof entry === "string") {
-        values[k] = entry;
+      if (entries.length > 0) {
+        values[k] = entries[0] as string;
       }
     }
     return { ok: true, values };

@@ -41,38 +41,50 @@ func run(pass *analysis.Pass) (any, error) {
 		return nil, nil
 	}
 	w := &walker{
-		pass:       pass,
-		appPath:    mod + "/core-ui/app",
-		routePath:  mod + "/core-ui/route",
-		decls:      map[token.Pos][]ast.Node{},
-		areaBodies: map[ast.Node]bool{},
-		queryKeys:  map[types.Object]bool{},
-		walked:     map[ast.Node]bool{},
+		pass:         pass,
+		appPath:      mod + "/core-ui/app",
+		routePath:    mod + "/core-ui/route",
+		decls:        map[token.Pos][]declEntry{},
+		directBlock:  map[ast.Node]*ast.BlockStmt{},
+		directCalled: map[ast.Node]bool{},
+		areaBodies:   map[ast.Node]bool{},
+		queryKeys:    map[types.Object]bool{},
+		walked:       map[ast.Node]bool{},
 	}
 	w.indexDeclarations()
+	w.collectDirectCalls()
 	w.collectAreaClosures()
 	w.collectQueryResolvers()
 	w.walkFiles()
 	return nil, nil
 }
 
-type walker struct {
-	pass       *analysis.Pass
-	appPath    string
-	routePath  string
-	decls      map[token.Pos][]ast.Node
-	areaBodies map[ast.Node]bool
-	queryKeys  map[types.Object]bool
-	walked     map[ast.Node]bool
+type declEntry struct {
+	pos   token.Pos
+	node  ast.Node
+	block *ast.BlockStmt
 }
 
-func (w *walker) addDecl(pos token.Pos, n ast.Node) {
+type walker struct {
+	pass         *analysis.Pass
+	appPath      string
+	routePath    string
+	decls        map[token.Pos][]declEntry
+	directBlock  map[ast.Node]*ast.BlockStmt
+	loops        []ast.Node
+	directCalled map[ast.Node]bool
+	areaBodies   map[ast.Node]bool
+	queryKeys    map[types.Object]bool
+	walked       map[ast.Node]bool
+}
+
+func (w *walker) addDecl(pos token.Pos, entry declEntry) {
 	for _, existing := range w.decls[pos] {
-		if existing == n {
+		if existing.pos == entry.pos && existing.node == entry.node {
 			return
 		}
 	}
-	w.decls[pos] = append(w.decls[pos], n)
+	w.decls[pos] = append(w.decls[pos], entry)
 }
 
 func (w *walker) indexDeclarations() {
@@ -82,7 +94,7 @@ func (w *walker) indexDeclarations() {
 		}
 		for _, d := range f.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok {
-				w.addDecl(fd.Name.Pos(), fd)
+				w.addDecl(fd.Name.Pos(), declEntry{pos: fd.Pos(), node: fd})
 			}
 		}
 		ast.Inspect(f, w.indexNodeDecl)
@@ -91,6 +103,10 @@ func (w *walker) indexDeclarations() {
 
 func (w *walker) indexNodeDecl(n ast.Node) bool {
 	switch n := n.(type) {
+	case *ast.BlockStmt:
+		w.recordBlockStmts(n)
+	case *ast.ForStmt, *ast.RangeStmt:
+		w.loops = append(w.loops, n)
 	case *ast.ValueSpec:
 		w.indexValueSpec(n)
 	case *ast.AssignStmt:
@@ -99,13 +115,29 @@ func (w *walker) indexNodeDecl(n ast.Node) bool {
 	return true
 }
 
+func (w *walker) recordBlockStmts(blk *ast.BlockStmt) {
+	for _, stmt := range blk.List {
+		switch s := stmt.(type) {
+		case *ast.AssignStmt:
+			w.directBlock[s] = blk
+		case *ast.DeclStmt:
+			if gd, ok := s.Decl.(*ast.GenDecl); ok {
+				for _, spec := range gd.Specs {
+					w.directBlock[spec] = blk
+				}
+			}
+		}
+	}
+}
+
 func (w *walker) indexValueSpec(vs *ast.ValueSpec) {
+	blk := w.directBlock[vs]
 	for i, name := range vs.Names {
 		if i >= len(vs.Values) {
 			continue
 		}
 		if expr := indexableRHS(vs.Values[i]); expr != nil {
-			w.addDecl(name.Pos(), expr)
+			w.addDecl(name.Pos(), declEntry{pos: vs.Pos(), node: expr, block: blk})
 		}
 	}
 }
@@ -114,6 +146,7 @@ func (w *walker) indexAssignStmt(assign *ast.AssignStmt) {
 	if assign.Tok != token.DEFINE && assign.Tok != token.ASSIGN {
 		return
 	}
+	blk := w.directBlock[assign]
 	for i, rhs := range assign.Rhs {
 		if i >= len(assign.Lhs) {
 			break
@@ -127,9 +160,29 @@ func (w *walker) indexAssignStmt(assign *ast.AssignStmt) {
 			continue
 		}
 		if obj := w.pass.TypesInfo.ObjectOf(id); obj != nil {
-			w.addDecl(obj.Pos(), expr)
+			w.addDecl(obj.Pos(), declEntry{pos: assign.Pos(), node: expr, block: blk})
 		}
 	}
+}
+
+func (w *walker) collectDirectCalls() {
+	for _, f := range w.pass.Files {
+		if pathflow.IsTestFile(w.pass, f) {
+			continue
+		}
+		ast.Inspect(f, w.recordDirectCall)
+	}
+}
+
+func (w *walker) recordDirectCall(n ast.Node) bool {
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return true
+	}
+	for _, body := range w.resolveFnsAt(call.Fun, call.Pos()) {
+		w.directCalled[body] = true
+	}
+	return true
 }
 
 func indexableRHS(rhs ast.Expr) ast.Expr {
@@ -156,8 +209,10 @@ func (w *walker) recordAreaClosure(n ast.Node) bool {
 		return true
 	}
 	if fn, ok := w.appFn(call.Fun); ok && isRouteAreaMethodName(fn.Name()) {
-		for _, body := range w.resolveFns(call.Args[len(call.Args)-1]) {
-			w.areaBodies[body] = true
+		for _, body := range w.resolveFnsAt(call.Args[len(call.Args)-1], call.Pos()) {
+			if !w.directCalled[body] {
+				w.areaBodies[body] = true
+			}
 		}
 	}
 	return true
@@ -185,7 +240,7 @@ func (w *walker) recordQueryResolver(n ast.Node) bool {
 	if !ok {
 		return true
 	}
-	for _, body := range w.resolveFns(call.Args[0]) {
+	for _, body := range w.resolveFnsAt(call.Args[0], call.Pos()) {
 		if w.readsRequest(body) {
 			w.queryKeys[key] = true
 			break
@@ -263,14 +318,14 @@ func (w *walker) walkFileNode(n ast.Node) bool {
 
 func (w *walker) walkCallExpr(n *ast.CallExpr) {
 	if fn, ok := w.appFn(n.Fun); ok && isLayoutConstructorName(fn.Name()) && len(n.Args) >= 3 {
-		w.walkBuilds(w.resolveFns(n.Args[2]))
+		w.walkBuilds(w.resolveFnsAt(n.Args[2], n.Pos()))
 		return
 	}
 	if !w.isLayoutFuncConversion(n) {
 		return
 	}
 	for _, a := range n.Args {
-		w.walkBuilds(w.resolveFns(a))
+		w.walkBuilds(w.resolveFnsAt(a, n.Pos()))
 	}
 }
 
@@ -285,7 +340,7 @@ func (w *walker) walkGenDecl(n *ast.GenDecl) {
 			continue
 		}
 		for _, v := range vs.Values {
-			w.walkBuilds(w.resolveFns(v))
+			w.walkBuilds(w.resolveFnsAt(v, vs.Pos()))
 		}
 	}
 }
@@ -296,7 +351,7 @@ func (w *walker) walkAssignStmt(n *ast.AssignStmt) {
 			break
 		}
 		if w.isLayoutFuncType(w.typeOf(n.Lhs[i])) {
-			w.walkBuilds(w.resolveFns(rhs))
+			w.walkBuilds(w.resolveFnsAt(rhs, n.Pos()))
 		}
 	}
 }
@@ -307,11 +362,11 @@ func (w *walker) walkBuilds(roots []ast.Node) {
 	}
 }
 
-func (w *walker) resolveFns(expr ast.Expr) []ast.Node {
-	return w.resolveFnsVisited(expr, nil)
+func (w *walker) resolveFnsAt(expr ast.Expr, usePos token.Pos) []ast.Node {
+	return w.resolveFnsVisited(expr, usePos, nil)
 }
 
-func (w *walker) resolveFnsVisited(expr ast.Expr, seen map[token.Pos]bool) []ast.Node {
+func (w *walker) resolveFnsVisited(expr ast.Expr, usePos token.Pos, seen map[token.Pos]bool) []ast.Node {
 	switch e := ast.Unparen(expr).(type) {
 	case *ast.FuncLit:
 		return []ast.Node{e}
@@ -320,23 +375,23 @@ func (w *walker) resolveFnsVisited(expr ast.Expr, seen map[token.Pos]bool) []ast
 		if obj == nil {
 			return nil
 		}
-		return w.declBodies(obj, seen)
+		return w.declBodies(obj, usePos, seen)
 	case *ast.SelectorExpr:
 		obj := w.pass.TypesInfo.Uses[e.Sel]
 		if obj == nil {
 			return nil
 		}
-		return w.declBodies(obj, seen)
+		return w.declBodies(obj, usePos, seen)
 	}
 	return nil
 }
 
-func (w *walker) declBodies(obj types.Object, seen map[token.Pos]bool) []ast.Node {
+func (w *walker) declBodies(obj types.Object, usePos token.Pos, seen map[token.Pos]bool) []ast.Node {
 	pos := obj.Pos()
 	if seen[pos] {
 		return nil
 	}
-	entries := w.decls[pos]
+	entries := w.reachingEntries(obj, usePos)
 	if len(entries) == 0 {
 		return nil
 	}
@@ -345,14 +400,55 @@ func (w *walker) declBodies(obj types.Object, seen map[token.Pos]bool) []ast.Nod
 	}
 	seen[pos] = true
 	var out []ast.Node
-	for _, decl := range entries {
-		out = w.appendDeclBody(out, decl, seen)
+	for _, entry := range entries {
+		out = w.appendDeclBody(out, entry, seen)
 	}
 	return out
 }
 
-func (w *walker) appendDeclBody(out []ast.Node, decl ast.Node, seen map[token.Pos]bool) []ast.Node {
-	switch d := decl.(type) {
+func (w *walker) reachingEntries(obj types.Object, usePos token.Pos) []declEntry {
+	entries := w.decls[obj.Pos()]
+	if len(entries) == 0 || !usePos.IsValid() || obj.Parent() == w.pass.Pkg.Scope() {
+		return entries
+	}
+	killPos := w.latestEnclosingAssign(entries, usePos)
+	var out []declEntry
+	for _, e := range entries {
+		if e.pos < killPos {
+			continue
+		}
+		if e.pos > usePos && !w.sameLoop(e.pos, usePos) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (w *walker) latestEnclosingAssign(entries []declEntry, usePos token.Pos) token.Pos {
+	var killPos token.Pos
+	for _, e := range entries {
+		if e.block == nil || e.pos >= usePos {
+			continue
+		}
+		if e.block.Pos() <= usePos && usePos <= e.block.End() && e.pos > killPos {
+			killPos = e.pos
+		}
+	}
+	return killPos
+}
+
+func (w *walker) sameLoop(a, b token.Pos) bool {
+	for _, lp := range w.loops {
+		if lp.Pos() <= a && a <= lp.End() && lp.Pos() <= b && b <= lp.End() {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *walker) appendDeclBody(out []ast.Node, entry declEntry, seen map[token.Pos]bool) []ast.Node {
+	switch d := entry.node.(type) {
 	case *ast.FuncDecl:
 		if d.Body != nil {
 			return append(out, d)
@@ -360,7 +456,7 @@ func (w *walker) appendDeclBody(out []ast.Node, decl ast.Node, seen map[token.Po
 	case *ast.FuncLit:
 		return append(out, d)
 	case ast.Expr:
-		return append(out, w.resolveFnsVisited(d, seen)...)
+		return append(out, w.resolveFnsVisited(d, entry.pos, seen)...)
 	}
 	return out
 }

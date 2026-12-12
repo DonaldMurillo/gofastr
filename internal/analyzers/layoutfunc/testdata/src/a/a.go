@@ -318,3 +318,33 @@ func postDeclAssignNodeLayout(cond bool) *app.Layout {
 	}
 	return app.NewNodeLayout("post-assign", app.LayoutSpec{}, build)
 }
+
+func chromeCallbackReassignedToArea(cond bool) *app.Layout {
+	return app.NewNodeLayout("chrome-reassigned", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) app.Node {
+		var cb func(context.Context, app.Match) app.Node
+		cb = func(ctx context.Context, m app.Match) app.Node {
+			_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+			return nil
+		}
+		_ = cb(ctx, app.Match{})
+		cb = func(ctx context.Context, m app.Match) app.Node {
+			_, _ = app.MatchFromContext(ctx)
+			return nil
+		}
+		_ = l.RouteAreaNode("crumbs", cb)
+
+		condCb := func(ctx context.Context, m app.Match) app.Node {
+			_ = app.QueryFromContext(ctx).Get("q") // want `layout build reads route state outside a RouteArea`
+			return nil
+		}
+		_ = condCb(ctx, app.Match{})
+		if cond {
+			condCb = func(ctx context.Context, m app.Match) app.Node {
+				_, _ = app.MatchFromContext(ctx)
+				return nil
+			}
+		}
+		_ = l.RouteAreaNode("cond-crumbs", condCb)
+		return l.PrimaryNode()
+	})
+}
