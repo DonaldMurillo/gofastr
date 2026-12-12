@@ -453,6 +453,82 @@ func (a Action) Attrs() map[string]string {
 	return a.attrs()
 }
 
+// IsZero reports whether the Action has no configured RPC endpoint or method.
+func (a Action) IsZero() bool {
+	return a.method == "" && a.path == ""
+}
+
+// WriteAttrs streams the Action's data-cui-* attributes directly into w with
+// zero intermediate map allocations.
+func (a Action) WriteAttrs(w *render.Buf) {
+	if a.IsZero() {
+		return
+	}
+	if a.successAction != nil && (a.successToast == nil || strings.TrimSpace(*a.successToast) == "") {
+		panic("interactive: OnSuccessToastAction needs OnSuccessToast — the action rides the success toast")
+	}
+	writeConfirmAttrs(w, a.confirm)
+	w.WriteAttr("data-cui-rpc", a.path)
+	if a.body != "" {
+		w.WriteAttr("data-cui-rpc-body", a.body)
+	}
+	if a.errorToast != nil {
+		w.WriteAttr("data-cui-rpc-error-toast", *a.errorToast)
+	}
+	w.WriteAttr("data-cui-rpc-method", a.method)
+	if a.successAction != nil {
+		b, _ := json.Marshal(a.successAction)
+		w.WriteAttr("data-cui-rpc-success-action", string(b))
+	}
+	if a.successToast != nil {
+		w.WriteAttr("data-cui-rpc-success-toast", *a.successToast)
+	}
+	for _, e := range a.effects {
+		writeEffectAttrs(w, e)
+	}
+}
+
+func writeConfirmAttrs(w *render.Buf, c Confirm) {
+	if c.Message == "" {
+		return
+	}
+	w.WriteAttr("data-cui-confirm", c.Message)
+	if c.Accept != "" {
+		w.WriteAttr("data-cui-confirm-accept", c.Accept)
+	}
+	if c.Title != "" {
+		w.WriteAttr("data-cui-confirm-title", c.Title)
+	}
+	if c.Danger {
+		w.WriteAttr("data-cui-confirm-tone", "danger")
+	}
+}
+
+func writeEffectAttrs(w *render.Buf, e Effect) {
+	switch eff := e.(type) {
+	case signalEffect:
+		w.WriteAttr("data-cui-rpc-signal", eff.name)
+	case openWidgetEffect:
+		w.WriteAttr("data-cui-rpc-open", eff.name)
+	case closeWidgetEffect:
+		w.WriteAttr("data-cui-rpc-close", "true")
+	case resetFormEffect:
+		w.WriteAttr("data-cui-rpc-reset", "true")
+	case navigateEffect:
+		w.WriteAttr("data-cui-rpc-navigate", eff.path)
+	case afterTextEffect:
+		w.WriteAttr("data-cui-rpc-after-text", eff.text)
+	case afterDisableEffect:
+		w.WriteAttr("data-cui-rpc-after-disable", "")
+	case scrollToEffect:
+		w.WriteAttr("data-cui-rpc-scroll-to", eff.selector)
+	case pushStateEffect:
+		w.WriteAttr("data-cui-push-state", eff.path)
+	default:
+		w.WriteAttrs(e.rpcAttrs())
+	}
+}
+
 // OpenOnClick wraps an HTML element so clicking it opens a registered widget surface.
 func OpenOnClick(html render.HTML, widget string) render.HTML {
 	return injectAttr(html, "data-cui-open", widget)

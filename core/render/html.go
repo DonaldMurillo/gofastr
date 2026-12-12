@@ -18,10 +18,8 @@ func Escape(s string) string {
 	if !needsEscape(s) {
 		return s
 	}
-	var b strings.Builder
-	b.Grow(len(s) + 8)
-	writeEscaped(&b, s)
-	return b.String()
+	buf := make([]byte, 0, len(s)+8)
+	return string(appendEscaped(buf, s))
 }
 
 func needsEscape(s string) bool {
@@ -34,7 +32,7 @@ func needsEscape(s string) bool {
 	return false
 }
 
-func writeEscaped(b *strings.Builder, s string) {
+func appendEscaped(dst []byte, s string) []byte {
 	last := 0
 	for i := 0; i < len(s); i++ {
 		var esc string
@@ -53,14 +51,28 @@ func writeEscaped(b *strings.Builder, s string) {
 			continue
 		}
 		if i > last {
-			b.WriteString(s[last:i])
+			dst = append(dst, s[last:i]...)
 		}
-		b.WriteString(esc)
+		dst = append(dst, esc...)
 		last = i + 1
 	}
 	if last < len(s) {
-		b.WriteString(s[last:])
+		dst = append(dst, s[last:]...)
 	}
+	return dst
+}
+
+func writeEscaped(b *strings.Builder, s string) {
+	if !needsEscape(s) {
+		b.WriteString(s)
+		return
+	}
+	var stack [128]byte
+	buf := stack[:0]
+	if len(s)+8 > len(stack) {
+		buf = make([]byte, 0, len(s)+8)
+	}
+	b.Write(appendEscaped(buf, s))
 }
 
 // Text returns s HTML-escaped.

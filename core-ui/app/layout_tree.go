@@ -221,17 +221,18 @@ func (l *Layout) isTree() bool {
 
 // LayoutTree addresses one tree-layout layer's placement points during a build.
 type LayoutTree struct {
-	ctx        context.Context
-	layer      int // chain index of this layer
-	key        string
-	layoutName string
-	layout     *Layout
-	spec       *LayoutSpec
-	fills      *fillSet
-	primary    render.HTML
-	guards     regionGuards
-	collect    bool
-	outermost  bool
+	ctx           context.Context
+	layer         int // chain index of this layer
+	key           string
+	layoutName    string
+	layout        *Layout
+	spec          *LayoutSpec
+	fills         *fillSet
+	primary       render.HTML
+	primaryStream func(*render.Buf)
+	guards        regionGuards
+	collect       bool
+	outermost     bool
 }
 
 func (t *LayoutTree) vtNameAttr(tr Transition, slot string) (string, bool) {
