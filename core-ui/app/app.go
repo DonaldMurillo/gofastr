@@ -770,7 +770,9 @@ func (a *App) applyPartialNotFoundOutlet(ctx context.Context, path string, param
 }
 
 func (a *App) partialFromShared(ids *render.RegionBatch, phase1Ctx context.Context, path, fromPath string, res RenderResult, target *Screen, params map[string]string, deferOutlets bool) (RenderResult, error) {
+	fromQuery := ""
 	if i := strings.IndexByte(fromPath, '?'); i >= 0 {
+		fromQuery = fromPath[i+1:]
 		fromPath = fromPath[:i]
 	}
 	from, fromParams, ok := a.Router.Resolve(fromPath)
@@ -788,7 +790,7 @@ func (a *App) partialFromShared(ids *render.RegionBatch, phase1Ctx context.Conte
 	}
 	skip, vtKinds := a.SkipLabelFor(phase1Ctx, path), strings.Join(chainVTKinds(tChain), " ")
 	phase1Ctx = a.preparePartialRegionCtx(phase1Ctx, path, target, params, tChain, res, skip, vtKinds)
-	setResolverRunCtx(phase1Ctx, phase1Ctx)
+	setResolverRebind(phase1Ctx, func(c context.Context) context.Context { return ids.Rebind(0, c) })
 	guards, _ := ensureRegionGuards(phase1Ctx, target, tChain)
 
 	fills := a.resolveFills(phase1Ctx, path, params, target, tChain, deferOutlets, guards)
@@ -798,11 +800,10 @@ func (a *App) partialFromShared(ids *render.RegionBatch, phase1Ctx context.Conte
 		if err != nil {
 			return res, err
 		}
-		setResolverRunCtx(phase1Ctx, phase1Ctx)
 	}
 	reservePhase1HTML(ids, res.HTML, fills)
-	fromMatch := newMatch(from.Path, fromPath, fromParams)
-	return a.wrapPartialChainWithIDFallback(ids, path, target, params, tChain, shared, res, fills, guards, skip, vtKinds, fromMatch)
+	origin := partialOrigin{path: fromPath, screen: from, params: fromParams, query: fromQuery}
+	return a.wrapPartialChainWithIDFallback(ids, path, target, params, tChain, shared, res, fills, guards, skip, vtKinds, origin)
 }
 
 func reservePhase1HTML(ids *render.RegionBatch, screenHTML render.HTML, fills *fillSet) {
@@ -815,7 +816,7 @@ func reservePhase1HTML(ids *render.RegionBatch, screenHTML render.HTML, fills *f
 	}
 }
 
-func (a *App) wrapPartialChainWithIDFallback(ids *render.RegionBatch, path string, target *Screen, params map[string]string, tChain []LayoutLayer, shared int, res RenderResult, fills *fillSet, guards regionGuards, skip, vtKinds string, fromMatch Match) (RenderResult, error) {
+func (a *App) wrapPartialChainWithIDFallback(ids *render.RegionBatch, path string, target *Screen, params map[string]string, tChain []LayoutLayer, shared int, res RenderResult, fills *fillSet, guards regionGuards, skip, vtKinds string, origin partialOrigin) (RenderResult, error) {
 	for {
 		attemptFills := fills.clone()
 		var retained []retainedLayer
@@ -831,7 +832,7 @@ func (a *App) wrapPartialChainWithIDFallback(ids *render.RegionBatch, path strin
 		if hasRetainedDerivedIDs(retained) {
 			p0, p1 := ids.Preview(0), ids.Preview(1)
 			preview := func(h render.HTML) render.HTML { return p1(p0(h)) }
-			conflict = firstRetainedIDConflict(retained, preview, wrappedHTML, exportedFills, fromMatch)
+			conflict = firstRetainedIDConflict(retained, preview, wrappedHTML, exportedFills, origin)
 		}
 		if conflict > 0 {
 			ids.Reset(1)

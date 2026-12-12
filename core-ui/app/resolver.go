@@ -134,24 +134,27 @@ type resolverStore struct {
 	mu     sync.Mutex
 	cells  map[*resolverID]*resolverCell
 	order  []*resolverID // first-read order, for deterministic error scans
-	runCtx context.Context
+	rebind func(context.Context) context.Context
 
 	guards        regionGuards
 	guardRedirect Decision
 	guardsDone    bool
 }
 
-func (s *resolverStore) setRunCtx(ctx context.Context) {
+func (s *resolverStore) setRebind(fn func(context.Context) context.Context) {
 	s.mu.Lock()
-	s.runCtx = ctx
+	s.rebind = fn
 	s.mu.Unlock()
 }
 
-func (s *resolverStore) getRunCtx() context.Context {
+func (s *resolverStore) rebindCtx(ctx context.Context) context.Context {
 	s.mu.Lock()
-	ctx := s.runCtx
+	fn := s.rebind
 	s.mu.Unlock()
-	return ctx
+	if fn == nil {
+		return ctx
+	}
+	return fn(ctx)
 }
 
 func (s *resolverStore) cellFor(id *resolverID) *resolverCell {
@@ -215,9 +218,9 @@ func withResolvePhase(ctx context.Context, phase resolvePhase) context.Context {
 	return context.WithValue(ctx, resolverContextKey{}, &resolverState{screen: st.screen, store: st.store, phase: phase})
 }
 
-func setResolverRunCtx(ctx context.Context, runCtx context.Context) {
+func setResolverRebind(ctx context.Context, fn func(context.Context) context.Context) {
 	if st, ok := ctx.Value(resolverContextKey{}).(*resolverState); ok && st.store != nil {
-		st.store.setRunCtx(runCtx)
+		st.store.setRebind(fn)
 	}
 }
 
@@ -338,11 +341,7 @@ func (k *Key[T]) Get(ctx context.Context) (T, error) {
 		return zero, fmt.Errorf("%w: %q", ErrNoResolver, k.id.name)
 	}
 	cell := st.store.cellFor(k.id)
-	runCtx := ctx
-	if stable := st.store.getRunCtx(); stable != nil {
-		runCtx = withResolvePhase(stable, st.phase)
-	}
-	val, err := cell.resolve(runCtx, decl.fn, st.phase)
+	val, err := cell.resolve(st.store.rebindCtx(ctx), decl.fn, st.phase)
 	if err != nil {
 		return zero, &ResolverError{Name: k.id.name, Phase: cell.phase, Err: err}
 	}

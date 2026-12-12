@@ -411,6 +411,36 @@ func (b *RegionBatch) Reset(i int) {
 	b.regions[i] = s
 }
 
+// Rebind returns ctx routed to region i when ctx is recording inside another region of b,
+// preserving ctx's values, cancellation, and any open ID namespaces.
+func (b *RegionBatch) Rebind(i int, ctx context.Context) context.Context {
+	if b.regions == nil {
+		return ctx
+	}
+	var chain []*idScope
+	var rec *idScope
+	for cur := scopeOf(ctx); cur != nil; cur = scopeOf(cur.outer) {
+		if cur.rec != nil {
+			rec = cur
+			break
+		}
+		chain = append(chain, cur)
+	}
+	if rec == nil || rec == b.regions[i] || !slices.Contains(b.regions, rec) {
+		return ctx
+	}
+	out := context.WithValue(ctx, idScopeKey{}, b.regions[i])
+	for j := len(chain) - 1; j >= 0; j-- {
+		ns := chain[j]
+		if ns.nsKind != 0 {
+			out = WithIDNamespaceKind(out, ns.nsKind, ns.rawNS)
+		} else {
+			out = WithIDNamespace(out, ns.rawNS)
+		}
+	}
+	return out
+}
+
 // Settle hands region i's ids out from the parent scope, explicit ids of every region first on the first call, and returns the replacer for region i's output; call it once per region, in order, after all have rendered.
 func (b *RegionBatch) Settle(i int) func(HTML) HTML {
 	keep := func(h HTML) HTML { return h }
