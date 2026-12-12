@@ -3044,7 +3044,6 @@
 93 internal/analyzers/laxenvelope/laxenvelope.go run
 48 internal/analyzers/layoutfunc/layoutfunc.go (*walker).indexDeclarations
 35 internal/analyzers/layoutfunc/layoutfunc.go (*walker).walkBuild
-54 internal/analyzers/layoutfunc/layoutfunc.go (*walker).walkFiles
 32 internal/analyzers/listheader/listheader.go boundLocal
 30 internal/analyzers/listheader/listheader.go computeSplitters
 30 internal/analyzers/listheader/listheader.go tokenUse

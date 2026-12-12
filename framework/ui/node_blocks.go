@@ -249,19 +249,8 @@ func (n statCardNode) RenderTo(w *render.Buf) {
 		w.WriteHTML(StatCard(n.cfg))
 		return
 	}
-	var classB strings.Builder
-	classB.WriteString("fui-stat-card")
-	if n.cfg.Plain {
-		classB.WriteString(" fui-stat-card--plain")
-	}
-	if n.cfg.Tile {
-		classB.WriteString(" fui-stat-card--tile")
-	}
-	if n.cfg.Class != "" {
-		classB.WriteByte(' ')
-		classB.WriteString(n.cfg.Class)
-	}
-	writeSimpleRootOpen(w, "div", classB.String(), n.cfg.ID, "ui-stat-card", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
+	class := joinNonEmpty("fui-stat-card", statCardExtraClass(n.cfg))
+	writeSimpleRootOpen(w, "div", class, n.cfg.ID, "ui-stat-card", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
 	w.WriteString(`<p class="fui-stat-card__label" data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Label)
 	w.WriteString(`</p><p class="fui-stat-card__value" data-cui-internal="">`)

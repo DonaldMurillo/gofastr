@@ -563,7 +563,7 @@ async function runSingleIteration(browser, base, profile) {
     const state = (await copyBtn.getAttribute("data-copied")) || (await copyBtn.getAttribute("data-hui-copy-state")) || "";
     return txt.toLowerCase().includes("copied") || state === "true" || state === "copied";
   });
-  const copiedText = await page.evaluate(async () => (await navigator.clipboard.readText()).trim());
+  const copiedText = await page.evaluate(async () => navigator.clipboard.readText());
   if (copiedText === clipboardSentinel || copiedText !== expectedSlug) {
     throw new Error(`copy button clipboard=${JSON.stringify(copiedText)}, want exact #service-slug ${JSON.stringify(expectedSlug)}`);
   }

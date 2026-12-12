@@ -117,19 +117,25 @@ func (w *walker) collectAreaClosures() {
 		if pathflow.IsTestFile(w.pass, f) {
 			continue
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) < 2 {
-				return true
-			}
-			if fn, ok := w.appFn(call.Fun); ok && fn.Name() == "RouteArea" {
-				if body := w.resolveFn(call.Args[len(call.Args)-1]); body != nil {
-					w.areaBodies[body] = true
-				}
-			}
-			return true
-		})
+		ast.Inspect(f, w.recordAreaClosure)
 	}
+}
+
+func (w *walker) recordAreaClosure(n ast.Node) bool {
+	call, ok := n.(*ast.CallExpr)
+	if !ok || len(call.Args) < 2 {
+		return true
+	}
+	if fn, ok := w.appFn(call.Fun); ok && isRouteAreaMethodName(fn.Name()) {
+		if body := w.resolveFn(call.Args[len(call.Args)-1]); body != nil {
+			w.areaBodies[body] = true
+		}
+	}
+	return true
+}
+
+func isRouteAreaMethodName(name string) bool {
+	return name == "RouteArea" || name == "RouteAreaNode"
 }
 
 func (w *walker) collectQueryResolvers() {
@@ -205,44 +211,59 @@ func (w *walker) walkFiles() {
 		if pathflow.IsTestFile(w.pass, f) {
 			continue
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.CallExpr:
-				if fn, ok := w.appFn(n.Fun); ok && fn.Name() == "NewLayout" && len(n.Args) >= 3 {
-					w.walkBuild(w.resolveFn(n.Args[2]))
-					return true
-				}
-				if w.isLayoutFuncConversion(n) {
-					for _, a := range n.Args {
-						w.walkBuild(w.resolveFn(a))
-					}
-				}
-			case *ast.GenDecl:
-				for _, s := range n.Specs {
-					vs, ok := s.(*ast.ValueSpec)
-					if !ok || len(vs.Values) == 0 {
-						continue
-					}
-					if !w.isLayoutFuncNamed(vs.Type) {
-						continue
-					}
-					for _, v := range vs.Values {
-						w.walkBuild(w.resolveFn(v))
-					}
-				}
-			case *ast.AssignStmt:
-				for i, rhs := range n.Rhs {
-					if i >= len(n.Lhs) {
-						break
-					}
-					if !w.isLayoutFuncType(w.typeOf(n.Lhs[i])) {
-						continue
-					}
-					w.walkBuild(w.resolveFn(rhs))
-				}
-			}
-			return true
-		})
+		ast.Inspect(f, w.walkFileNode)
+	}
+}
+
+func (w *walker) walkFileNode(n ast.Node) bool {
+	switch n := n.(type) {
+	case *ast.CallExpr:
+		w.walkCallExpr(n)
+	case *ast.GenDecl:
+		w.walkGenDecl(n)
+	case *ast.AssignStmt:
+		w.walkAssignStmt(n)
+	}
+	return true
+}
+
+func (w *walker) walkCallExpr(n *ast.CallExpr) {
+	if fn, ok := w.appFn(n.Fun); ok && isLayoutConstructorName(fn.Name()) && len(n.Args) >= 3 {
+		w.walkBuild(w.resolveFn(n.Args[2]))
+		return
+	}
+	if !w.isLayoutFuncConversion(n) {
+		return
+	}
+	for _, a := range n.Args {
+		w.walkBuild(w.resolveFn(a))
+	}
+}
+
+func isLayoutConstructorName(name string) bool {
+	return name == "NewLayout" || name == "NewNodeLayout"
+}
+
+func (w *walker) walkGenDecl(n *ast.GenDecl) {
+	for _, s := range n.Specs {
+		vs, ok := s.(*ast.ValueSpec)
+		if !ok || len(vs.Values) == 0 || !w.isLayoutFuncNamed(vs.Type) {
+			continue
+		}
+		for _, v := range vs.Values {
+			w.walkBuild(w.resolveFn(v))
+		}
+	}
+}
+
+func (w *walker) walkAssignStmt(n *ast.AssignStmt) {
+	for i, rhs := range n.Rhs {
+		if i >= len(n.Lhs) {
+			break
+		}
+		if w.isLayoutFuncType(w.typeOf(n.Lhs[i])) {
+			w.walkBuild(w.resolveFn(rhs))
+		}
 	}
 }
 
@@ -368,7 +389,11 @@ func (w *walker) isLayoutFuncConversion(call *ast.CallExpr) bool {
 		return false
 	}
 	p := obj.Pkg()
-	return p != nil && p.Path() == w.appPath && obj.Name() == "LayoutFunc"
+	return p != nil && p.Path() == w.appPath && isLayoutFuncName(obj.Name())
+}
+
+func isLayoutFuncName(name string) bool {
+	return name == "LayoutFunc" || name == "NodeLayoutFunc"
 }
 
 func (w *walker) isLayoutFuncNamed(expr ast.Expr) bool {
@@ -384,7 +409,7 @@ func (w *walker) isLayoutFuncType(t types.Type) bool {
 		return false
 	}
 	p := named.Obj().Pkg()
-	return p != nil && p.Path() == w.appPath && named.Obj().Name() == "LayoutFunc"
+	return p != nil && p.Path() == w.appPath && isLayoutFuncName(named.Obj().Name())
 }
 
 func (w *walker) typeOf(expr ast.Expr) types.Type {

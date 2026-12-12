@@ -669,9 +669,16 @@ func StatCard(cfg StatCardConfig) render.HTML {
 		Action:     cfg.Action,
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts: rootClassParts(strings.TrimSpace(modifierClass("fui-stat-card--plain", cfg.Plain) + " " +
-			modifierClass("fui-stat-card--tile", cfg.Tile) + " " + cfg.Class)),
+		Parts:      rootClassParts(statCardExtraClass(cfg)),
 	}, statCardClasses))
+}
+
+func statCardExtraClass(cfg StatCardConfig) string {
+	return joinNonEmpty(
+		modifierClass("fui-stat-card--plain", cfg.Plain),
+		modifierClass("fui-stat-card--tile", cfg.Tile),
+		cfg.Class,
+	)
 }
 
 // AvatarSize is one of the predefined avatar sizes.

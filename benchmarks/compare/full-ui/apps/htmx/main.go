@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 //go:embed static/app.js static/theme-init.js
@@ -316,7 +317,7 @@ func (s *htmxServer) handleSettingsPost(w http.ResponseWriter, r *http.Request) 
 	maint := r.FormValue("maintenance_date")
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if len(name) < 3 {
+	if utf8.RuneCountInString(name) < 3 {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`<p class="text-sm text-red-600 dark:text-red-400 mt-2" role="alert" data-bench-form-error="1">Workspace name must be at least 3 characters.</p>`))
 		return

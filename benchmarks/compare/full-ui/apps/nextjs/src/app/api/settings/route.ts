@@ -59,7 +59,7 @@ export async function POST(req: Request) {
     maint = String(fd.get("maintenance_date") || "");
   }
 
-  if (name.length < 3) {
+  if (Array.from(name).length < 3) {
     return NextResponse.json(
       {
         success: false,

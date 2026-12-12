@@ -42,7 +42,11 @@ func loadingTemplate(ctx context.Context, addr string, ld *Loading) render.HTML 
 	if ld == nil || ld.Show == nil {
 		return ""
 	}
-	content, renderErr := component.SafeRenderCtx(ctx, ld.Show)
+	ns := idNamespace(addr)
+	if ns == "" {
+		ns = "primary"
+	}
+	content, renderErr := component.SafeRenderCtx(render.WithIDNamespaceKind(ctx, 'q', ns), ld.Show)
 	if renderErr != nil {
 		content = ""
 	}
