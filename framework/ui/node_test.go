@@ -196,6 +196,7 @@ func TestDataTableNodeSortableHeaders(t *testing.T) {
 		SortDir: SortAsc,
 	})))
 	for _, want := range []string{
+		`data-hui-table-announcement="Sorted by Name, ascending"`,
 		`aria-sort="ascending"`,
 		`href="/catalog?dir=desc&amp;q=alpha&amp;sort=name"`,
 		`href="/catalog?dir=asc&amp;q=alpha&amp;sort=latency"`,

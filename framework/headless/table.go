@@ -197,6 +197,12 @@ func tableRootAttrs(p TableProps, w *Strings) html.Attrs {
 	return own
 }
 
+// TableAnnouncement returns the localized sort announcement combined with
+// p.Summary, matching the data-hui-table-announcement attribute emitted by [Table].
+func TableAnnouncement(p TableProps) string {
+	return tableAnnouncement(p, p.Strings.Resolve())
+}
+
 // tableAnnouncement is the sort sentence plus the caller's Summary; no sort and no Summary is none.
 func tableAnnouncement(p TableProps, w *Strings) string {
 	if p.SortBy == "" {

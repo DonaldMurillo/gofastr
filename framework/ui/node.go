@@ -515,7 +515,7 @@ func (n dataTableNode) RenderTo(w *render.Buf) {
 	hCols := dataTableColumns(baseCfg)
 	colOpen, colClose := buildDataTableCellTemplates(hCols)
 
-	writeDataTableOpen(w, cfg)
+	writeDataTableOpen(w, ctx, cfg, hCols)
 	capID := writeDataTableCaptionAndHead(w, ctx, cfg, hCols)
 	_ = capID
 
@@ -594,7 +594,7 @@ func buildSingleCellTemplate(col headless.Column) (string, string) {
 	return cb.String(), "</" + tag + ">"
 }
 
-func writeDataTableOpen(w *render.Buf, cfg DataTableNodeConfig) {
+func writeDataTableOpen(w *render.Buf, ctx context.Context, cfg DataTableNodeConfig, hCols []headless.Column) {
 	w.WriteString(`<div class="fui-data-table`)
 	switch cfg.Responsive {
 	case ResponsiveCards:
@@ -610,8 +610,18 @@ func writeDataTableOpen(w *render.Buf, cfg DataTableNodeConfig) {
 		w.WriteEscaped(cfg.Class)
 	}
 	w.WriteString(`" data-cui-comp="ui-data-table" data-hui-table=""`)
-	if cfg.Summary != "" {
-		w.WriteAttr("data-hui-table-announcement", cfg.Summary)
+	ann := cfg.Summary
+	if cfg.SortBy != "" {
+		ann = headless.TableAnnouncement(headless.TableProps{
+			Columns: hCols,
+			SortBy:  cfg.SortBy,
+			SortDir: headless.SortDir(cfg.SortDir),
+			Summary: cfg.Summary,
+			Strings: StringsFor(ctx),
+		})
+	}
+	if ann != "" {
+		w.WriteAttr("data-hui-table-announcement", ann)
 	}
 	if cfg.ID != "" {
 		w.WriteAttr("id", cfg.ID)
