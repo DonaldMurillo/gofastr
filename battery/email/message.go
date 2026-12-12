@@ -472,6 +472,10 @@ const (
 )
 
 func scrubHeaderValue(s string) string {
+	return encodeHeaderControlBytes(normalizeHeaderValue(s))
+}
+
+func normalizeHeaderValue(s string) string {
 	s = textsafe.StripInvisible(s)
 	if strings.ContainsFunc(s, textsafe.IsC1) {
 		s = strings.Map(func(r rune) rune {
@@ -481,6 +485,10 @@ func scrubHeaderValue(s string) string {
 			return r
 		}, s)
 	}
+	return s
+}
+
+func encodeHeaderControlBytes(s string) string {
 	buf := make([]byte, 0, len(s))
 	for i := range len(s) {
 		if textsafe.IsControlByte(s[i]) {

@@ -21,7 +21,12 @@ var sensitiveHeaderNames = map[string]struct{}{
 	"proxy-authorization": {},
 }
 
-var urlWithSecretPattern = regexp.MustCompile(`(?i)[^\s"'<>]*(?:[?&]|&amp;|&#0*38;|&#x0*26;)[\w.-]*(?:token|code|key|secret|password)[\w.-]*=[^\s"'<>]*`)
+const secretQueryParameter = `(?:[?&]|&amp;|&#0*38;|&#x0*26;)[\w.-]*(?:token|code|key|secret|password)[\w.-]*=`
+
+var urlWithSecretPattern = regexp.MustCompile(`(?i)[^\s"'<>]*` + secretQueryParameter + `[^\s"'<>]*`)
+
+// A header encodes control bytes, so a space is the only whitespace delimiter.
+var headerURLWithSecretPattern = regexp.MustCompile(`(?i)[^ "'<>]*` + secretQueryParameter + `[^ "'<>]*`)
 
 var bearerPattern = regexp.MustCompile(`(?i)Bearer\s+\S+`)
 
@@ -36,8 +41,10 @@ func RedactBody(s string) string {
 }
 
 func redactLogHeader(value string) string {
-	// Scrubbing encodes tabs but can also reveal a token split by invisible characters.
-	return RedactBody(scrubHeaderValue(RedactBody(value)))
+	value = normalizeHeaderValue(value)
+	value = headerURLWithSecretPattern.ReplaceAllString(value, "[REDACTED-URL]")
+	value = bearerPattern.ReplaceAllString(value, "Bearer [REDACTED]")
+	return RedactBody(encodeHeaderControlBytes(value))
 }
 
 func logText(s string) string {
