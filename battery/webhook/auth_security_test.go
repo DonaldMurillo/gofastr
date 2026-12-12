@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -389,6 +391,8 @@ func TestDeliveryStoresOnlyTransportErrorCategory(t *testing.T) {
 		want string
 	}{
 		{context.DeadlineExceeded, "webhook request timed out"},
+		{fmt.Errorf("resolve: %w", &net.DNSError{IsTimeout: true}), "webhook request timed out"},
+		{errors.Join(errors.New("transport"), context.DeadlineExceeded), "webhook request timed out"},
 		{errors.New("private transport detail"), "webhook transport error"},
 	} {
 		d := deliverOnce(t, sub, Options{HTTPClient: &http.Client{Transport: failedTransport{tc.err}}})

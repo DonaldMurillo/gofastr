@@ -130,6 +130,10 @@ func TestQueryPasswords(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"file:/tmp/my  data.db?password=one&_fk=1", "file:/tmp/my%20%20data.db?_fk=1"},
 		{"//db/app?PASSWORD=one", "//db/app"},
+		{"//db/app password=fixture", "//db/app"},
+		{"//db password=fixture", "//db"},
+		{"//u:bad%zz@db/app sslpassword=fixture", "//u@db/app"},
+		{"//u:fixture@db/app?password=one PASSWORD = 'two words'", "//u@db/app"}, // not-a-secret: mixed DSN fixture
 		{"//u:bad%zz@db/app?password=one", "//u@db/app"},
 		{"//db/app?password=one%zz", "//db/app"},
 		{"//u:bad/part@db/app", "//"},

@@ -35,6 +35,11 @@ func RedactBody(s string) string {
 	return s
 }
 
+func redactLogHeader(value string) string {
+	// Scrubbing encodes tabs but can also reveal a token split by invisible characters.
+	return RedactBody(scrubHeaderValue(RedactBody(value)))
+}
+
 func logText(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
@@ -73,7 +78,7 @@ func (l *LogSender) Send(_ context.Context, email Email) error {
 	if len(email.CC) > 0 {
 		sb.WriteString(fmt.Sprintf("CC:      %s\n", scrubHeaderValue(strings.Join(email.CC, ", "))))
 	}
-	sb.WriteString(fmt.Sprintf("Subject: %s\n", RedactBody(scrubHeaderValue(email.Subject))))
+	sb.WriteString(fmt.Sprintf("Subject: %s\n", redactLogHeader(email.Subject)))
 
 	if email.TextBody != "" {
 		sb.WriteString("--- Text Body ---\n")
@@ -92,7 +97,7 @@ func (l *LogSender) Send(_ context.Context, email Email) error {
 			sb.WriteString(fmt.Sprintf("Header:  %s: [REDACTED]\n", "[redacted-header]"))
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("Header:  %s: %s\n", scrubHeaderValue(k), RedactBody(scrubHeaderValue(email.Headers[k]))))
+		sb.WriteString(fmt.Sprintf("Header:  %s: %s\n", scrubHeaderValue(k), redactLogHeader(email.Headers[k])))
 	}
 
 	if len(email.Attachments) > 0 {
