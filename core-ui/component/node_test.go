@@ -94,3 +94,37 @@ func TestSafeRenderToRollsBackPartialWritesOnPanic(t *testing.T) {
 		t.Fatalf("ErrorBoundary rollback: got %q, want %q", got, want)
 	}
 }
+
+type testCtxOnlyComp struct {
+	ContextOnly
+	body string
+}
+
+func (c testCtxOnlyComp) RenderCtx(context.Context) render.HTML { return render.HTML(c.body) }
+
+type testPlainComp struct{ body string }
+
+func (c testPlainComp) Render() render.HTML { return render.HTML(c.body) }
+
+type testNilNodeComp struct{}
+
+func (testNilNodeComp) Render() render.HTML                    { return "unused" }
+func (testNilNodeComp) RenderNode(context.Context) render.Node { return nil }
+
+func TestRenderComponentCtxAndToAllDispatchPaths(t *testing.T) {
+	ctx := context.Background()
+	if got := RenderComponentCtx(ctx, testStreamNodeComponent{streamBody: "<s>1</s>"}); got != "<s>1</s>" {
+		t.Fatalf("RenderComponentCtx(StreamComponent) = %q", got)
+	}
+	if got := RenderComponentCtx(ctx, testOnlyNodeComponent{nodeBody: "<n>2</n>"}); got != "<n>2</n>" {
+		t.Fatalf("RenderComponentCtx(NodeComponent) = %q", got)
+	}
+
+	var b render.Buf
+	RenderComponentTo(ctx, testCtxOnlyComp{body: "<c>3</c>"}, &b)
+	RenderComponentTo(ctx, testPlainComp{body: "<p>4</p>"}, &b)
+	RenderComponentTo(ctx, testNilNodeComp{}, &b)
+	if got := string(b.HTML()); got != "<c>3</c><p>4</p>" {
+		t.Fatalf("RenderComponentTo dispatch = %q", got)
+	}
+}

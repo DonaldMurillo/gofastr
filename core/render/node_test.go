@@ -1,6 +1,7 @@
 package render
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -57,4 +58,38 @@ func TestWhenNodeIsLazy(t *testing.T) {
 	if called || got != nil {
 		t.Fatalf("WhenNode(false) called=%v got=%v", called, got)
 	}
+}
+
+func TestNodeHelpersAndBufEdgeCases(t *testing.T) {
+	if SafeTagName("div") != "div" || SafeTagName("div onclick=1") != "span" || SafeTagName("") != "span" {
+		t.Fatalf("SafeTagName unexpected behavior")
+	}
+	if Render(nil) != "" {
+		t.Fatalf("Render(nil) want empty")
+	}
+	if Render(HTML("<b>hi</b>")) != "<b>hi</b>" {
+		t.Fatalf("Render(HTML) fast path failed")
+	}
+	if Render(IfNode(false, TextNode("no"))) != "" || Render(IfNode(true, TextNode("yes"))) != "yes" {
+		t.Fatalf("IfNode failed")
+	}
+	var nilFn Func
+	if Render(Group(nil, nilFn, Func(func(w *Buf) { w.WriteString("ok") }), VoidEl("br", map[string]string{"class": "sep", "bad key": "x"}))) != `ok<br class="sep">` {
+		t.Fatalf("Group/Func/VoidEl failed")
+	}
+
+	w := AcquireBuf(16)
+	w.WriteAttrs(nil)
+	w.WriteAttrs(map[string]string{"a": "1"})
+	w.WriteAttrs(map[string]string{
+		"z": "1", "y": "2", "x": "3", "w": "4", "v": "5",
+		"u": "6", "t": "7", "s": "8", "r": "9", "q": "10",
+	})
+	if !strings.Contains(string(w.HTML()), ` a="1"`) || !strings.Contains(string(w.HTML()), ` q="10"`) {
+		t.Fatalf("WriteAttrs missing expected keys: %s", w.HTML())
+	}
+	ReleaseBuf(w)
+	ReleaseBuf(nil)
+	big := AcquireBuf(300 << 10)
+	ReleaseBuf(big)
 }
