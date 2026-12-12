@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -67,6 +68,7 @@ func RegisterStatusVariant(name string, css StatusVariantCSS) StatusVariant {
 	statusMods.register("RegisterStatusVariant", name, kindVariant, VariantCSS{})
 	statusMods.mu.Lock()
 	statusMods.status[name] = css
+	statusMods.version.Add(1)
 	statusMods.mu.Unlock()
 	return StatusVariant(name)
 }
@@ -84,6 +86,7 @@ type variantSet struct {
 
 	mu      sync.RWMutex
 	sealed  bool
+	version atomic.Uint64
 	kinds   map[string]variantKind
 	entries map[string]VariantCSS
 	status  map[string]StatusVariantCSS
@@ -129,14 +132,14 @@ var buttonClasses = headless.Classes{
 
 func buttonClassTokens(variant ButtonVariant, size ButtonSize) string {
 	variant = orPrimary(variant)
-	classes := []string{buttonClasses.Class(headless.PartRoot)}
+	out := buttonClasses.Class(headless.PartRoot)
 	if c := buttonClasses.Variant(headless.PartRoot, string(variant)); c != "" {
-		classes = append(classes, c)
+		out += " " + c
 	}
 	if c := buttonClasses.Variant(headless.PartRoot, string(size)); c != "" {
-		classes = append(classes, c)
+		out += " " + c
 	}
-	return strings.Join(classes, " ")
+	return out
 }
 
 var fieldClasses = headless.Classes{

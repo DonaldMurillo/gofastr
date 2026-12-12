@@ -1,7 +1,7 @@
 package render
 
 import (
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -238,7 +238,7 @@ func writeAttrs(b *strings.Builder, attrs map[string]string) {
 	for k := range attrs {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, k := range keys {
 		writeAttr(b, k, attrs[k])
 	}

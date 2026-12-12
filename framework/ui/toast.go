@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -131,7 +133,44 @@ var toastTemplateClasses = func() headless.Classes {
 	return c
 }()
 
+var defaultToastTemplateCache struct {
+	mu      sync.RWMutex
+	version uint64
+	ready   bool
+	html    render.HTML
+}
+
+func hasActiveTranslator(ctx context.Context) bool {
+	if ctx != nil && i18n.TranslatorFrom(ctx) != nil {
+		return true
+	}
+	return i18n.Default() != nil
+}
+
 func toastTemplate(ctx context.Context) render.HTML {
+	if !hasActiveTranslator(ctx) {
+		ver := statusMods.version.Load()
+		defaultToastTemplateCache.mu.RLock()
+		if defaultToastTemplateCache.ready && defaultToastTemplateCache.version == ver {
+			h := defaultToastTemplateCache.html
+			defaultToastTemplateCache.mu.RUnlock()
+			return h
+		}
+		defaultToastTemplateCache.mu.RUnlock()
+		h := renderToastTemplate(StringsFor(context.Background()))
+		defaultToastTemplateCache.mu.Lock()
+		if statusMods.version.Load() == ver {
+			defaultToastTemplateCache.version = ver
+			defaultToastTemplateCache.html = h
+			defaultToastTemplateCache.ready = true
+		}
+		defaultToastTemplateCache.mu.Unlock()
+		return h
+	}
+	return renderToastTemplate(StringsFor(ctx))
+}
+
+func renderToastTemplate(strs *headless.Strings) render.HTML {
 	glyphs := map[string]string{
 		"info":    notificationGlyph(StatusInfo),
 		"success": notificationGlyph(StatusSuccess),
@@ -148,7 +187,7 @@ func toastTemplate(ctx context.Context) render.HTML {
 		Glyphs:    glyphs,
 		Variants:  variants,
 		StyleName: notificationStyle.Name(),
-		Strings:   StringsFor(ctx),
+		Strings:   strs,
 	}, classes)
 }
 

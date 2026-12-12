@@ -246,7 +246,7 @@ func DataTable(cfg DataTableConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      dataTableParts(cfg),
-		Strings:    StringsFor(ctx),
+		Strings:    stringsForReadOnly(ctx),
 	}, dataTableClasses))
 }
 

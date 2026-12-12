@@ -47,13 +47,14 @@ func catalogJSON(ds *UIHost, theme style.Theme, variantKey string) []byte {
 	if variantKey != "" {
 		suffix = "?t=" + url.QueryEscape(variantKey)
 	}
+	th := style.ThemeHash(theme)
 	cat := make(map[string]map[string]any, len(all))
 	listed := make(map[string]bool, len(all))
 	for _, e := range all {
 		listed[e.Name] = true
 		cat[e.Name] = map[string]any{
 			"stylePath": "/__gofastr/comp/" + e.Name + ".css" + suffix,
-			"version":   e.VersionFor(theme),
+			"version":   e.VersionForHash(theme, th),
 			"loadMode":  loadModeString(e.Load),
 		}
 	}

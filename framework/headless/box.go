@@ -106,6 +106,13 @@ func (b Box) El(tag string, p Part, own html.Attrs, children ...render.HTML) ren
 	if len(over) == 0 && !hasBind {
 		return El(tag, b.Classes, p, own, children...)
 	}
+	if !hasBind && len(over) == 1 {
+		if extraCls, ok := over["class"]; ok {
+			if trimmed := strings.TrimSpace(extraCls); trimmed != "" {
+				return elWithClass(tag, b.Classes.Class(p), trimmed, own, children...)
+			}
+		}
+	}
 	merged := mergePartAttrs(own, over)
 	if hasBind {
 		b.applyPartBind(p, bind, merged)
@@ -166,7 +173,10 @@ func (b Box) Filled(p Part) bool {
 }
 
 func allowedPartAttrs(a html.Attrs) html.Attrs {
-	out := html.Attrs{}
+	if len(a) == 0 {
+		return nil
+	}
+	out := make(html.Attrs, len(a))
 	for k, v := range a {
 		lk := strings.ToLower(k)
 		if lk == "id" || refused(lk) {
