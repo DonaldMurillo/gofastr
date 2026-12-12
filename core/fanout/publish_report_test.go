@@ -27,6 +27,22 @@ func TestPublishQueueReportsFailure(t *testing.T) {
 	}
 }
 
+func TestPublishFailureCallbackCanStopQueue(t *testing.T) {
+	f := &errFanout{}
+	f.calls.Add(1)
+	send, stop := PublishQueueReporting(f, "t", 1)
+	stopped := make(chan struct{})
+	send([]byte("x"), func(error) {
+		stop()
+		close(stopped)
+	})
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stop deadlocked inside the publish failure callback")
+	}
+}
+
 func TestPublishQueueReportsOverflow(t *testing.T) {
 	f := newStalledFanout() // Publish blocks: the queue fills
 	send, stop := PublishQueueReporting(f, "t", 2)

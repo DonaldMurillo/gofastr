@@ -79,6 +79,27 @@ func TestUploadValidFileSucceeds(t *testing.T) {
 	}
 }
 
+func TestUploadPartLimitReturns413(t *testing.T) {
+	t.Setenv("GODEBUG", "multipartmaxparts=1")
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for _, field := range []string{"first", "second"} {
+		if err := form.WriteField(field, "data"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/upload", &body)
+	r.Header.Set("Content-Type", form.FormDataContentType())
+	w := httptest.NewRecorder()
+	Handler(Config{Storage: newTestLocalStorage(t, t.TempDir())})(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("part limit returned %d, want 413", w.Code)
+	}
+}
+
 func TestRejectFileTooLarge(t *testing.T) {
 	dir := tmpDir(t)
 	storage := newTestLocalStorage(t, dir)

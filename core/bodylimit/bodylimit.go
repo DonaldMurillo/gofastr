@@ -3,6 +3,7 @@ package bodylimit
 
 import (
 	"errors"
+	"mime/multipart"
 	"net/http"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -16,7 +17,7 @@ const MaxJSONBodyBytes int64 = 1 << 20 // 1 MiB
 // enforced, however the overflow is wrapped.
 func TooLarge(err error) bool {
 	_, ok := errors.AsType[*http.MaxBytesError](err)
-	return ok
+	return ok || errors.Is(err, multipart.ErrMessageTooLarge)
 }
 
 // TooLargeRefusal returns the standard status and phrase for an over-cap body.

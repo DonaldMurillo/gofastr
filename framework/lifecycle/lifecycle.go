@@ -53,9 +53,7 @@ func New() *Lifecycle {
 // WithTimeout sets the drain timeout (default 15s); d <= 0 keeps the current one.
 func WithTimeout(d time.Duration) func(*Lifecycle) {
 	return func(lc *Lifecycle) {
-		if d > 0 {
-			lc.timeout = d
-		}
+		lc.SetShutdownTimeout(d)
 	}
 }
 

@@ -142,22 +142,36 @@ func (qb *QueryBuilder) Offset(n int) *QueryBuilder {
 
 // Cursor adds a keyset condition, field > value for "forward" and field < value for "backward", ordered toward the cursor.
 func (qb *QueryBuilder) Cursor(field string, value any, dir string) *QueryBuilder {
-	field = identSlot(sanitizeFragment(field))
+	field = sanitizeFragment(field)
 	op := ">"
 	orderDir := "ASC"
 	if dir == "backward" {
 		op = "<"
 		orderDir = "DESC"
 	}
-	condition := fmt.Sprintf("%s %s $1", field, op)
+	condition := fmt.Sprintf("%s %s $1", identSlot(field), op)
 	qb.wheres.add("AND", condition, value)
-	for _, o := range qb.orderBy {
-		if identSlot(sanitizeFragment(o.column)) == field {
+	for i, o := range qb.orderBy {
+		if sameOrderColumn(sanitizeFragment(o.column), field) {
+			qb.orderBy[i].dir = orderDir
 			return qb
 		}
 	}
 	qb.orderBy = append(qb.orderBy, orderClause{column: field, dir: orderDir})
 	return qb
+}
+
+func sameOrderColumn(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if identRe.MatchString(a) {
+		a = QuoteFolded(a)
+	}
+	if identRe.MatchString(b) {
+		b = QuoteFolded(b)
+	}
+	return a == b
 }
 
 // Build produces the SQL and arguments without changing the builder.

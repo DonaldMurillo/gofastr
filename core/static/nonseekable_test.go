@@ -28,6 +28,19 @@ func (n nonSeekableFS) Open(name string) (fs.File, error) {
 	return nonSeekableFile{inner: f}, nil
 }
 
+func TestEmptyNonSeekableNotFoundPage(t *testing.T) {
+	base := fstest.MapFS{"404.html": {}}
+	h := Handler(Config{FS: nonSeekableFS{inner: base}, NotFoundFile: "404.html"})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/missing", nil))
+	if rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
+		t.Fatalf("miss = %d %q, want 404 with an empty body", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Errorf("unexpected 404 headers: %v", rec.Header())
+	}
+}
+
 // Hashing for the ETag consumes the file. When the handle cannot seek
 // back, the body must still be served in full. An empty body under a
 // correct Content-Length is a corrupt response, not a cache miss.

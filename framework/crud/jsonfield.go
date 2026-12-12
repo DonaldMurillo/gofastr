@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -200,8 +199,8 @@ func decodeJSONColumn(v any) any {
 	return storedJSONNumbers(out)
 }
 
-// storedJSONNumbers types a document's numbers as float64, except an integer
-// past ±2^53 (int64) or past int64 (json.Number).
+// storedJSONNumbers preserves the write path's precision while returning
+// small integer literals as float64 for compatibility.
 func storedJSONNumbers(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -213,18 +212,11 @@ func storedJSONNumbers(v any) any {
 			x[i] = storedJSONNumbers(item)
 		}
 	case json.Number:
-		if i, err := x.Int64(); err == nil {
-			if i > 1<<53 || i < -(1<<53) {
-				return i
-			}
+		n := normalizeJSONNumbers(x)
+		if i, ok := n.(int64); ok && i >= -(1<<53) && i <= 1<<53 {
 			return float64(i)
 		}
-		if strings.ContainsAny(x.String(), ".eE") {
-			if f, err := x.Float64(); err == nil && !roundsInteger(f) {
-				return f
-			}
-		}
-		return x
+		return n
 	}
 	return v
 }

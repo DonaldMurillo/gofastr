@@ -220,8 +220,13 @@ func (s *Spec) AddSchema(name string, schema map[string]any) {
 	s.schemas[name] = schema
 }
 
-// AddTag registers a tag with a description.
+// AddTag registers a tag once, keeping the first declaration for each name.
 func (s *Spec) AddTag(name, description string) {
+	for _, existing := range s.tags {
+		if existing["name"] == name {
+			return
+		}
+	}
 	tag := map[string]any{"name": name}
 	if description != "" {
 		tag["description"] = description

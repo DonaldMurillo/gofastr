@@ -107,8 +107,9 @@ type runningJob struct {
 }
 
 type deadJob struct {
-	job Job
-	gen uint64
+	job       Job
+	gen       uint64
+	replaying bool
 }
 
 type uniqueSlot struct{ jobType, key string }
@@ -678,7 +679,7 @@ func (q *MemoryQueue) ReplayJob(ctx context.Context, jobID string) (bool, error)
 	q.deadMu.Lock()
 	idx := -1
 	for i, d := range q.dead {
-		if d.job.ID == jobID {
+		if d.job.ID == jobID && !d.replaying {
 			idx = i
 			break
 		}
@@ -688,26 +689,30 @@ func (q *MemoryQueue) ReplayJob(ctx context.Context, jobID string) (bool, error)
 		return false, nil
 	}
 	job, gen := q.dead[idx].job, q.dead[idx].gen
+	q.dead[idx].replaying = true
 	q.deadMu.Unlock()
 
 	job.Attempts = 0
 	job.ScheduledAt = q.now()
-	if err := q.Enqueue(ctx, job); err != nil {
-		return false, err
-	}
-	if q.replayEnqueued != nil {
+	err := q.Enqueue(ctx, job)
+	if err == nil && q.replayEnqueued != nil {
 		q.replayEnqueued()
 	}
 
 	q.deadMu.Lock()
 	for i, d := range q.dead {
-		if d.gen == gen {
-			q.dead = slices.Delete(q.dead, i, i+1)
-			break
+		if d.gen != gen {
+			continue
 		}
+		if err == nil {
+			q.dead = slices.Delete(q.dead, i, i+1)
+		} else {
+			q.dead[i].replaying = false
+		}
+		break
 	}
 	q.deadMu.Unlock()
-	return true, nil
+	return err == nil, err
 }
 
 var (

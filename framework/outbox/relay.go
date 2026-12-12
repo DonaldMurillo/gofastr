@@ -123,7 +123,7 @@ func (o *Outbox) processDelivery(ctx context.Context, d claimedDelivery) {
 		return
 	}
 	var payload any
-	if len(d.Payload) > 0 {
+	if d.Payload != nil {
 		if err := jsonexact.UnmarshalFullRange(d.Payload, &payload); err != nil {
 			settleCtx, cancel := o.settleContext(ctx)
 			defer cancel()

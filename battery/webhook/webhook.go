@@ -850,7 +850,6 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.LastError = fmt.Sprintf("attempt budget exhausted: claimed %d times, max %d (a worker died between claim and settle)",
 			d.Attempts, m.opts.MaxAttempts)
 		d.NextAttemptAt = time.Time{}
-		d.UpdatedAt = m.nowFn()
 		m.logf("webhook: delivery %s: dead-lettered without sending, %s", d.ID, d.LastError)
 		if m.saveDelivery(d) {
 			m.recordOutcome(ctx, Subscriber{ID: d.SubscriberID}, d.Event, true)
@@ -875,7 +874,6 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		m.failuresTotal.Add(1)
 		d.Status = StatusDead
 		d.LastError = "subscriber gone or inactive"
-		d.UpdatedAt = m.nowFn()
 		m.saveDelivery(d)
 		return
 	}
@@ -912,7 +910,6 @@ func (m *Manager) authorizedForAttempt(ctx context.Context, sub *Subscriber, d D
 		d.Status = StatusDead
 		d.LastError = "subscriber no longer authorized"
 		d.NextAttemptAt = time.Time{}
-		d.UpdatedAt = m.nowFn()
 		m.saveDelivery(d)
 		return false
 	}
@@ -920,7 +917,6 @@ func (m *Manager) authorizedForAttempt(ctx context.Context, sub *Subscriber, d D
 }
 
 func (m *Manager) sendAttempt(ctx context.Context, sub *Subscriber, d Delivery) {
-	d.UpdatedAt = m.nowFn()
 	body := bytes.NewReader(d.Payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.URL, body)
 	if err != nil {
@@ -1085,6 +1081,7 @@ func (m *Manager) saveDelivery(d Delivery) (applied bool) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), settle.Timeout)
 	defer cancel()
+	d.UpdatedAt = m.nowFn()
 	var err error
 	if fc, ok := m.store.(FailureCounter); ok && m.opts.AutoPauseAfter > 0 {
 		applied, err = fc.UpdateDeliveryApplied(ctx, d)

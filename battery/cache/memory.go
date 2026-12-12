@@ -21,7 +21,11 @@ type memoryEntry struct {
 }
 
 func (e *memoryEntry) isExpired() bool {
-	return !e.expiresAt.IsZero() && time.Now().After(e.expiresAt)
+	return e.expiredAt(time.Now())
+}
+
+func (e *memoryEntry) expiredAt(now time.Time) bool {
+	return !e.expiresAt.IsZero() && !now.Before(e.expiresAt)
 }
 
 func (e *memoryEntry) Deadline() time.Time { return e.expiresAt }
@@ -113,7 +117,7 @@ func (mc *MemoryCache) checkExpiry(entry *memoryEntry, now time.Time) bool {
 	if mc.expiryChecks != nil {
 		(*mc.expiryChecks)++
 	}
-	return !entry.expiresAt.IsZero() && now.After(entry.expiresAt)
+	return entry.expiredAt(now)
 }
 
 // Len reports the number of live entries currently held.
@@ -123,7 +127,7 @@ func (mc *MemoryCache) Len() int {
 	now := time.Now()
 	live := 0
 	for _, entry := range mc.items {
-		if entry.expiresAt.IsZero() || !now.After(entry.expiresAt) {
+		if !entry.expiredAt(now) {
 			live++
 		}
 	}

@@ -103,17 +103,24 @@ func (tw *timeoutWriter) Write(p []byte) (int, error) {
 	return tw.body.Write(p)
 }
 
-func (tw *timeoutWriter) Flush() {
+func (tw *timeoutWriter) Flush() { _ = tw.FlushError() }
+
+func (tw *timeoutWriter) FlushError() error {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
-	if tw.timedOut || tw.returned {
-		return
+	if tw.timedOut {
+		return http.ErrHandlerTimeout
+	}
+	if tw.returned {
+		return errWriteAfterReturn
 	}
 	if !tw.streaming {
-		tw.commitBufferedLocked()
 		tw.streaming = true
+		if err := tw.commitBufferedLocked(); err != nil {
+			return err
+		}
 	}
-	_ = http.NewResponseController(tw.w).Flush()
+	return http.NewResponseController(tw.w).Flush()
 }
 
 func (tw *timeoutWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -161,20 +168,22 @@ func (tw *timeoutWriter) copyHeadersToUnderlyingLocked() {
 	maps.Copy(dst, tw.h)
 }
 
-func (tw *timeoutWriter) commitBufferedLocked() {
+func (tw *timeoutWriter) commitBufferedLocked() error {
 	tw.copyHeadersToUnderlyingLocked()
 	if tw.wroteHeader {
 		tw.w.WriteHeader(tw.code)
 	}
 	if tw.body != nil && tw.body.Len() > 0 {
-		_, _ = tw.body.WriteTo(tw.w)
+		_, err := tw.body.WriteTo(tw.w)
+		return err
 	}
+	return nil
 }
 
 func (tw *timeoutWriter) finish() {
 	tw.mu.Lock()
 	if !tw.timedOut && !tw.streaming {
-		tw.commitBufferedLocked()
+		_ = tw.commitBufferedLocked()
 	}
 	tw.mu.Unlock()
 	tw.release()

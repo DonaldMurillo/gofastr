@@ -24,7 +24,7 @@ type SaveResult struct {
 // SaveWithChecksum stores r under key and returns its size and SHA-256 digest.
 func SaveWithChecksum(ctx context.Context, s Storage, key string, r io.Reader) (SaveResult, error) {
 	h := sha256.New()
-	cr := &countReader{r: io.TeeReader(r, h)}
+	cr := &countReader{r: io.TeeReader(checksumReader{ctx, r}, h)}
 	if err := s.Save(ctx, key, cr); err != nil {
 		return SaveResult{}, err
 	}

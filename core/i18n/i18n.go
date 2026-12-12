@@ -601,7 +601,7 @@ func parseLanguageRange(part string) (string, float64) {
 	for n := 0; params != "" && n < maxAcceptLanguageParams; n++ {
 		var kv string
 		kv, params, _ = strings.Cut(params, ";")
-		if value, ok := strings.CutPrefix(strings.TrimSpace(kv), "q="); ok {
+		if name, value, ok := strings.Cut(strings.TrimSpace(kv), "="); ok && asciicase.EqualFold(name, "q") {
 			f, err := strconv.ParseFloat(value, 64)
 			valid = err == nil && f >= 0 && f <= 1
 			q = f

@@ -438,3 +438,18 @@ func TestCursorAddsNoSecondOrderKeyForOrderedColumn(t *testing.T) {
 		t.Fatalf("SQL = %q, want the cursor key after seq", other)
 	}
 }
+
+func TestCursorReturnsAdjacentRowWithExistingOrder(t *testing.T) {
+	db := postsDB(t)
+	for _, tc := range []struct{ column, order, cursor, direction string }{
+		{"id", "ASC", "b2", "backward"},
+		{"id", "DESC", "a1", "forward"},
+		{"ID", "ASC", "b2", "backward"},
+	} {
+		q, args := Select("id").From("posts").Order(tc.column, tc.order).
+			Cursor("id", tc.cursor, tc.direction).Limit(1).Build()
+		if ids := queryIDs(t, db, q, args); len(ids) != 1 || ids[0] != "b1" {
+			t.Errorf("%s from %s returned %v, want [b1] (SQL %s)", tc.direction, tc.cursor, ids, q)
+		}
+	}
+}

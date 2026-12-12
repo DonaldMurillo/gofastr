@@ -716,6 +716,10 @@ func exportSelectList(ctx context.Context, db exportReader, dialect migrate.Dial
 	list := make([]string, len(cols))
 	for i, c := range cols {
 		list[i] = query.QuoteFolded(query.MustIdent(c))
+		if dialect == migrate.DialectSQLite {
+			// SQLite can read a bare quoted missing column as a string literal.
+			list[i] = qt + "." + list[i]
+		}
 	}
 	if dialect == migrate.DialectPostgres {
 		return strings.Join(list, ", "), nil

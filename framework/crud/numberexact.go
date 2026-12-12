@@ -75,13 +75,28 @@ func normalizeJSONNumbers(v any) any {
 		if err != nil {
 			return x
 		}
-		if roundsInteger(fl) || (fl == math.Trunc(fl) && !integerText(x.String())) {
+		if roundsInteger(fl) || !roundTripsJSONNumber(x.String(), fl) {
 			return x
 		}
 		return fl
 	default:
 		return v
 	}
+}
+
+// The parsed float already fixes the sign and magnitude. Check the digits
+// its shortest decimal representation would send back to a JSON client.
+func roundTripsJSONNumber(literal string, f float64) bool {
+	if f == math.Trunc(f) {
+		return integerText(literal)
+	}
+	digits := func(s string) string {
+		if i := strings.IndexAny(s, "eE"); i >= 0 {
+			s = s[:i]
+		}
+		return strings.Trim(strings.Replace(s, ".", "", 1), "-0")
+	}
+	return digits(literal) == digits(strconv.FormatFloat(f, 'g', -1, 64))
 }
 
 // integerText reports whether a JSON number literal names an integer, from

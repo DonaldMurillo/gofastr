@@ -22,11 +22,15 @@ func TestSweepRenderAttrsSortedNoDanglingSpace(t *testing.T) {
 }
 
 func TestSweepRenderRegistriesRefuseNil(t *testing.T) {
+	var component Component[string]
+	var templateFunc func() string
 	for name, f := range map[string]func(){
-		"component":      func() { RegisterComponent("sweep-nil", nil) },
-		"layout":         func() { RegisterLayout("sweep-nil", nil) },
-		"func":           func() { RegisterFunc("sweep-nil", nil) },
-		"unknown layout": func() { RenderWithLayout("sweep-missing", "t", "") },
+		"component":       func() { RegisterComponent("sweep-nil", nil) },
+		"typed component": func() { RegisterComponent("sweep-nil", component) },
+		"layout":          func() { RegisterLayout("sweep-nil", nil) },
+		"func":            func() { RegisterFunc("sweep-nil", nil) },
+		"typed func":      func() { RegisterFunc("sweep-nil", templateFunc) },
+		"unknown layout":  func() { RenderWithLayout("sweep-missing", "t", "") },
 	} {
 		func() {
 			defer func() {

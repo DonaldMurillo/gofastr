@@ -60,6 +60,7 @@ type EventBus struct {
 	tap *tapHandle
 
 	fanoutAttached bool
+	fanoutNodeID   string
 }
 
 // NewEventBus creates a new EventBus.

@@ -10,7 +10,7 @@ import (
 // driveToFailure enqueues a job with MaxAttempts=1, dequeues it (so it is
 // tracked in the in-flight set), then Nacks it, exhausting its single attempt
 // and pushing it into the terminal dead-letter store. Returns the job ID.
-func driveToFailure(t *testing.T, q *MemoryQueue) string {
+func driveToFailure(t *testing.T, q Queue) string {
 	t.Helper()
 	ctx := context.Background()
 	if err := q.Enqueue(ctx, Job{Type: "x", Payload: json.RawMessage(`{}`), MaxAttempts: 1}); err != nil {
@@ -24,6 +24,42 @@ func driveToFailure(t *testing.T, q *MemoryQueue) string {
 		t.Fatalf("nack: %v", err)
 	}
 	return job.ID
+}
+
+func TestMemoryReplayWhileFirstReplayIsReturning(t *testing.T) {
+	q := NewMemoryQueue(0)
+	defer q.Close()
+	ctx := t.Context()
+	id := driveToFailure(t, q)
+	q.replayEnqueued = func() {
+		q.replayEnqueued = nil
+		if ok, err := q.ReplayJob(ctx, id); ok || err != nil {
+			t.Errorf("overlapping replay = %v, %v, want false, nil", ok, err)
+		}
+	}
+	if ok, err := q.ReplayJob(ctx, id); !ok || err != nil {
+		t.Fatalf("first replay = %v, %v, want true, nil", ok, err)
+	}
+	if q.replayEnqueued != nil {
+		t.Fatal("overlapping replay never ran")
+	}
+	if n, err := q.pendingDepth(ctx); n != 1 || err != nil {
+		t.Fatalf("pending jobs after replay = %d, %v, want one", n, err)
+	}
+}
+
+func TestMemoryCancelledReplayCanBeRetried(t *testing.T) {
+	q := NewMemoryQueue(0)
+	defer q.Close()
+	id := driveToFailure(t, q)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if ok, err := q.ReplayJob(ctx, id); ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled replay = %v, %v", ok, err)
+	}
+	if ok, err := q.ReplayJob(t.Context(), id); !ok || err != nil {
+		t.Fatalf("replay after cancellation = %v, %v", ok, err)
+	}
 }
 
 // TestMemoryQueue_DeadJobRetained pins the fix: a job that exhausts its

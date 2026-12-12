@@ -93,6 +93,8 @@ Implement `LLen(ctx, key)` on your Redis adapter so `Browsable.Stats` can report
 
 Implement `Eval` / `EvalSha` on your Redis adapter to enable atomic Lua pop-and-lease / visibility-timeout reclaim scripts across competing workers (use hash-tagged queue keys like `{myapp}:jobs` on Redis Cluster).
 
+For concurrent dead-letter replay, use a Redis adapter that implements `queue.ScriptRunner`. It moves the failed job back to the queue atomically. With an adapter that lacks script support, serialize replay requests across workers to avoid queuing the same job twice.
+
 ## Sentinel errors
 
 ```go

@@ -217,6 +217,23 @@ func TestTickCatchUpFiresEachMinuteOnce(t *testing.T) {
 	})
 }
 
+func TestTickCatchUpAfterClockMovesBack(t *testing.T) {
+	s := NewScheduler()
+	counts := countingJobs(t, s, "0 12 * * *", "1 12 * * *")
+	noon := time.Date(2027, 3, 14, 12, 0, 0, 0, time.UTC)
+	next := noon.Add(time.Minute)
+	// The timer armed for 12:01 expires at 11:58 after a wall clock correction.
+	last := s.catchUp(t.Context(), noon, next, noon.Add(-2*time.Minute))
+	s.inflight.Wait()
+	assertFires(t, counts, map[string]int32{"1 12 * * *": 0})
+
+	for tick := noon.Add(-time.Minute); !tick.After(next); tick = tick.Add(time.Minute) {
+		last = s.catchUp(t.Context(), last, tick, tick)
+	}
+	s.inflight.Wait()
+	assertFires(t, counts, map[string]int32{"0 12 * * *": 0, "1 12 * * *": 1})
+}
+
 func TestTickCatchUpIncludesCurrentBoundary(t *testing.T) {
 	s := NewScheduler()
 	var ticks []time.Time
