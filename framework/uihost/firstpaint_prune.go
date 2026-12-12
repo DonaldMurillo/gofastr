@@ -19,25 +19,55 @@ type subsetKey struct {
 	present string
 }
 
+func buildDroppableIndex(droppable []string, behavior map[string]struct{}) (map[string]int, []byte) {
+	if len(droppable) == 0 {
+		return nil, nil
+	}
+	idx := make(map[string]int, len(droppable))
+	mask := make([]byte, len(droppable))
+	for i, t := range droppable {
+		idx[t] = i
+		if _, ok := behavior[t]; ok {
+			mask[i] = '1'
+		} else {
+			mask[i] = '0'
+		}
+	}
+	return idx, mask
+}
+
 func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, bool) {
 	if len(b.droppable) == 0 || b.fullURL == "" {
 		return bundleBlock{}, false
 	}
-	have := ds.behaviorClassTokens()
-	for _, m := range markup {
-		have = classTokens(m, have)
+	present := make([]byte, len(b.droppable))
+	if len(b.behaviorMask) == len(present) {
+		copy(present, b.behaviorMask)
+	} else {
+		for i := range present {
+			present[i] = '0'
+		}
 	}
-	present, missing := droppableMask(b.droppable, have)
+	for _, m := range markup {
+		markClassTokens(m, b.droppableIdx, present)
+	}
+	missing := false
+	for _, c := range present {
+		if c == '0' {
+			missing = true
+			break
+		}
+	}
 	if !missing {
 		return bundleBlock{}, false
 	}
-	key := subsetKey{bundleKey: b.key, present: present}
+	key := subsetKey{bundleKey: b.key, present: string(present)}
 	c := &ds.firstPaint
 	if v, ok := c.subsets.Load(key); ok {
 		blk := v.(bundleBlock)
 		return blk, blk.ok
 	}
-	out := ds.buildSubsetBlock(b, have)
+	out := ds.buildSubsetBlock(b, present)
 	if c.nSubsets.Load() < maxCachedBundles {
 		if _, loaded := c.subsets.LoadOrStore(key, out); !loaded {
 			c.nSubsets.Add(1)
@@ -46,21 +76,28 @@ func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, 
 	return out, out.ok
 }
 
-func droppableMask(droppable []string, have map[string]struct{}) (string, bool) {
-	present := make([]byte, len(droppable))
-	missing := false
-	for i, t := range droppable {
-		if _, ok := have[t]; ok {
-			present[i] = '1'
-		} else {
-			present[i], missing = '0', true
+func markClassTokens(s string, idx map[string]int, present []byte) {
+	for {
+		i := strings.Index(s, subsetPrefix)
+		if i < 0 {
+			return
 		}
+		j := i + len(subsetPrefix)
+		for j < len(s) && isClassByte(s[j]) {
+			j++
+		}
+		if pos, ok := idx[s[i:j]]; ok {
+			present[pos] = '1'
+		}
+		s = s[j:]
 	}
-	return string(present), missing
 }
 
-func (ds *UIHost) buildSubsetBlock(b bundleBlock, have map[string]struct{}) bundleBlock {
-	css, ok := pruneCSS(b.body, func(t string) bool { _, ok := have[t]; return ok })
+func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
+	css, ok := pruneCSS(b.body, func(t string) bool {
+		pos, found := b.droppableIdx[t]
+		return found && present[pos] == '1'
+	})
 	out := bundleBlock{names: b.names, key: b.key, href: b.fullURL}
 	if !ok {
 		return out

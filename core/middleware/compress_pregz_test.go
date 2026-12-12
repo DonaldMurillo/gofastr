@@ -117,3 +117,37 @@ func TestCompressWritePrecompressedDeflateSingleMember(t *testing.T) {
 		})
 	}
 }
+
+func TestCompressWriteString(t *testing.T) {
+	large := strings.Repeat("<p>streaming html payload</p>", 400) // > 4096 B
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if _, err := io.WriteString(w, "<!DOCTYPE html>"); err != nil {
+			t.Errorf("WriteString head: %v", err)
+		}
+		if _, err := io.WriteString(w, large); err != nil {
+			t.Errorf("WriteString body: %v", err)
+		}
+	})
+	want := "<!DOCTYPE html>" + large
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	Compress()(handler).ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", rec.Header().Get("Content-Encoding"))
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	got, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil {
+		t.Fatalf("gunzip: %v", err)
+	}
+	if string(got) != want {
+		t.Fatalf("body len = %d, want %d", len(got), len(want))
+	}
+}

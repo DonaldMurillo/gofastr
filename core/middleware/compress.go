@@ -256,6 +256,72 @@ func (w *compressWriter) Write(p []byte) (int, error) {
 	return w.writeFlate(p)
 }
 
+func (w *compressWriter) WriteString(s string) (int, error) {
+	if w.hijacked {
+		return 0, http.ErrHijacked
+	}
+	w.wroteHeader = true
+	if !w.decided {
+		return w.writeStringUndecided(s)
+	}
+	if w.passthrough {
+		return io.WriteString(w.rw, s)
+	}
+	if w.held {
+		w.buf.WriteString(s)
+		if w.buf.Len() > compressCacheMaxBody {
+			w.spill(false)
+		}
+		return len(s), nil
+	}
+	return w.writeFlateString(s)
+}
+
+func (w *compressWriter) writeStringUndecided(s string) (int, error) {
+	if w.buf.Len() == 0 && len(s) >= compressMinBytes && !w.needsSniff() && w.eligible() && !w.holdsWhole() {
+		if err := w.decide(true); err != nil {
+			return 0, err
+		}
+		if w.passthrough {
+			return io.WriteString(w.rw, s)
+		}
+		return w.writeFlateString(s)
+	}
+	w.buf.WriteString(s)
+	if w.needsSniff() {
+		if w.buf.Len() < sniffLen {
+			return len(s), nil
+		}
+		w.sniff()
+	}
+	if !w.eligible() {
+		if err := w.decide(false); err != nil {
+			return 0, err
+		}
+		return len(s), nil
+	}
+	w.maybeDecideBuffered()
+	return len(s), nil
+}
+
+func (w *compressWriter) writeFlateString(s string) (int, error) {
+	if len(s) == 0 {
+		return 0, nil
+	}
+	var chunk [4096]byte
+	total := 0
+	for len(s) > 0 {
+		n := copy(chunk[:], s)
+		written, err := w.writeFlate(chunk[:n])
+		total += written
+		if err != nil {
+			return total, err
+		}
+		s = s[n:]
+	}
+	return total, nil
+}
+
 func (w *compressWriter) writeFlate(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
