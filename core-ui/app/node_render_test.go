@@ -117,3 +117,22 @@ func TestNodePagePanicRollsBackAndHonorsErrorBoundary(t *testing.T) {
 		t.Errorf("missing ErrorBoundary fallback: %s", got)
 	}
 }
+
+func TestNodeLayoutPanicReturnsErrScreenPanicked(t *testing.T) {
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{}, func(_ context.Context, _ *LayoutTree) render.Node {
+		return render.Func(func(w *render.Buf) {
+			w.WriteString(`<div id="layout-partial">leaked</div>`)
+			panic("layout boom")
+		})
+	}))
+	a.RegisterScreen(NewScreen("/node", testNodeScreen{}), nil)
+
+	res, err := a.RenderPageResult(context.Background(), "/node")
+	if !errors.Is(err, ErrScreenPanicked) {
+		t.Fatalf("expected ErrScreenPanicked on panicking node layout, got err=%v html=%q", err, res.HTML)
+	}
+	if res.HTML != "" {
+		t.Errorf("panicking node layout must not return HTML, got %q", res.HTML)
+	}
+}

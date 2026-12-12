@@ -136,3 +136,73 @@ func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
 		t.Errorf("MarkdownNode fenced code missing markers: %s", mdCode)
 	}
 }
+
+func TestContainerNodeTagSafetyAndWidths(t *testing.T) {
+	cases := []ContainerConfig{
+		{Width: ContainerNarrow},
+		{Width: ContainerWide, Pad: ContainerPadPage, Start: true, Class: "extra"},
+		{Width: ContainerPage, As: "section", ID: "sec"},
+		{As: "div onclick=alert(1)"},
+	}
+	for _, cfg := range cases {
+		want := Container(cfg, render.HTML("<p>body</p>"))
+		got := render.Render(ContainerNode(cfg, render.HTML("<p>body</p>")))
+		if got != want {
+			t.Errorf("ContainerNode(%+v) mismatch:\ngot:  %s\nwant: %s", cfg, got, want)
+		}
+		if strings.Contains(string(got), "onclick=") {
+			t.Errorf("ContainerNode allowed unsafe tag injection: %s", got)
+		}
+	}
+}
+
+func TestButtonNodeActionExtraAttrsOverride(t *testing.T) {
+	cfg := ButtonConfig{
+		Label:   "Save",
+		Variant: ButtonPrimary,
+		Action:  interactive.Post("/api/orig"),
+		ExtraAttrs: html.Attrs{
+			"data-cui-rpc": "/api/override",
+			"data-test":    "btn",
+		},
+	}
+	got := string(render.Render(ButtonNode(cfg)))
+	if strings.Count(got, "data-cui-rpc=") != 1 {
+		t.Fatalf("expected exactly one data-cui-rpc attribute, got: %s", got)
+	}
+	if !strings.Contains(got, `data-cui-rpc="/api/override"`) {
+		t.Fatalf("expected ExtraAttrs override to win over Action, got: %s", got)
+	}
+	if strings.Contains(got, `/api/orig`) {
+		t.Fatalf("stale Action endpoint leaked into ButtonNode: %s", got)
+	}
+}
+
+func TestDataTableNodeSortableHeaders(t *testing.T) {
+	q := map[string][]string{"q": {"alpha"}}
+	cols := []Column{
+		{Key: "name", Header: "Name", Sortable: true, RowHeader: true},
+		{Key: "latency", Header: "Latency", Sortable: true, Align: "right"},
+	}
+	got := string(render.Render(DataTableNode(DataTableNodeConfig{
+		Caption: "Services",
+		Columns: cols,
+		Rows: []NodeRow{
+			{ID: "r1", Cells: []render.Node{render.TextNode("Alpha"), render.TextNode("12ms")}},
+		},
+		Path:    "/catalog",
+		Query:   q,
+		SortBy:  "name",
+		SortDir: SortAsc,
+	})))
+	for _, want := range []string{
+		`aria-sort="ascending"`,
+		`href="/catalog?dir=desc&amp;q=alpha&amp;sort=name"`,
+		`href="/catalog?dir=asc&amp;q=alpha&amp;sort=latency"`,
+		`class="fui-data-table__sort"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("DataTableNode missing sortable header %q\ngot: %s", want, got)
+		}
+	}
+}
