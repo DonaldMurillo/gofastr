@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	stdhtml "html"
-	"maps"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -29,29 +28,47 @@ type MarkdownConfig struct {
 	Ctx context.Context
 }
 
-// Markdown renders Source as themed prose, each fenced block a
-// highlighted CodeBlock. It panics without Source.
-func Markdown(cfg MarkdownConfig) render.HTML {
+type markdownNode struct {
+	cfg MarkdownConfig
+}
+
+func (n markdownNode) RenderTo(w *render.Buf) {
+	w.WriteString(`<div class="fui-markdown`)
+	if n.cfg.Compact {
+		w.WriteString(" fui-markdown--compact")
+	}
+	if n.cfg.Measure {
+		w.WriteString(" fui-markdown--measure")
+	}
+	if n.cfg.Class != "" {
+		w.PutByte(' ')
+		w.WriteEscaped(n.cfg.Class)
+	}
+	w.WriteString(`" data-cui-comp="ui-markdown"`)
+	if n.cfg.ID != "" {
+		w.WriteAttr("id", n.cfg.ID)
+	}
+	if extra := html.SafeExtraAttrs(n.cfg.ExtraAttrs); len(extra) > 0 {
+		w.WriteAttrs(extra)
+	}
+	w.PutByte('>')
+	w.WriteString(enrichCodeBlocks(n.cfg.Ctx, scrollTables(string(markdown.RenderHTML(n.cfg.Source)))))
+	w.WriteString("</div>")
+}
+
+// MarkdownNode returns a lazy [render.Node] for [Markdown], streaming rendered
+// prose and highlighted code blocks directly into the page buffer.
+func MarkdownNode(cfg MarkdownConfig) render.Node {
 	if cfg.Source == "" {
 		panic("ui: Markdown requires Source")
 	}
-	cls := "fui-markdown"
-	if cfg.Compact {
-		cls += " fui-markdown--compact"
-	}
-	if cfg.Measure {
-		cls += " fui-markdown--measure"
-	}
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
-	attrs := html.Attrs{"class": cls}
-	if cfg.ID != "" {
-		attrs["id"] = cfg.ID
-	}
-	maps.Copy(attrs, html.SafeExtraAttrs(cfg.ExtraAttrs))
-	body := enrichCodeBlocks(cfg.Ctx, scrollTables(string(markdown.RenderHTML(cfg.Source))))
-	return markdownStyle.WrapHTML(render.Tag("div", attrs, render.HTML(body)))
+	return markdownNode{cfg: cfg}
+}
+
+// Markdown renders Source as themed prose, each fenced block a
+// highlighted CodeBlock. It panics without Source.
+func Markdown(cfg MarkdownConfig) render.HTML {
+	return render.Render(MarkdownNode(cfg))
 }
 
 // scrollTables wraps each table in a focusable box that scrolls sideways.

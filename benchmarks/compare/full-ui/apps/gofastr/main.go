@@ -287,34 +287,34 @@ type overviewScreen struct {
 func (s *overviewScreen) RenderNode(ctx context.Context) render.Node {
 	st := s.store.Stats()
 	return ui.StackNode(ui.StackConfig{Gap: "lg"},
-		ui.Hero(ui.HeroConfig{
+		ui.HeroNode(ui.HeroNodeConfig{
 			Eyebrow:  "PulseBench Full-UI",
 			Title:    "PulseBench Operations",
 			Subtitle: "Apples-to-apples rich UI benchmark comparing design systems, modals, command palettes, charts, keyboard a11y, and runtime tree-shaking under 1 vCPU / 1 GiB.",
-			Actions: []render.HTML{
+			Actions: []render.Node{
 				ui.LinkButton(ui.LinkButtonConfig{Label: "Browse Catalog", Href: "/catalog", Variant: ui.ButtonPrimary}),
 				ui.LinkButton(ui.LinkButtonConfig{Label: "Workspace Settings", Href: "/settings", Variant: ui.ButtonSecondary}),
 			},
 		}),
-		ui.StatStrip(ui.StatStripConfig{
+		ui.StatStripNode(ui.StatStripNodeConfig{
 			Label: "Fleet summary",
-			Cells: []render.HTML{
-				ui.StatCard(ui.StatCardConfig{Label: "Active Services", Value: strconv.Itoa(st.Total), Plain: true}),
-				ui.StatCard(ui.StatCardConfig{Label: "Healthy", Value: strconv.Itoa(st.Healthy), Plain: true}),
-				ui.StatCard(ui.StatCardConfig{Label: "Favorited", Value: strconv.Itoa(st.Favorited), Plain: true}),
-				ui.StatCard(ui.StatCardConfig{Label: "Avg Latency", Value: strconv.Itoa(st.AvgLatency) + " ms", Plain: true}),
+			Cells: []render.Node{
+				ui.StatCardNode(ui.StatCardConfig{Label: "Active Services", Value: strconv.Itoa(st.Total), Plain: true}),
+				ui.StatCardNode(ui.StatCardConfig{Label: "Healthy", Value: strconv.Itoa(st.Healthy), Plain: true}),
+				ui.StatCardNode(ui.StatCardConfig{Label: "Favorited", Value: strconv.Itoa(st.Favorited), Plain: true}),
+				ui.StatCardNode(ui.StatCardConfig{Label: "Avg Latency", Value: strconv.Itoa(st.AvgLatency) + " ms", Plain: true}),
 			},
 		}),
 		ui.GridNode(ui.GridConfig{Gap: "md"},
-			ui.Card(ui.CardConfig{Heading: "Cluster Health", Description: "Live status summary across regions."},
-				ui.Cluster(ui.ClusterConfig{Gap: "sm"},
-					ui.StatusBadge(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Healthy) + " healthy", Variant: ui.StatusSuccess, Dot: true}),
-					ui.StatusBadge(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Degraded) + " degraded", Variant: ui.StatusWarning, Dot: true}),
-					ui.StatusBadge(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Maintenance) + " maintenance", Variant: ui.StatusNeutral, Dot: true}),
+			ui.CardNode(ui.CardNodeConfig{Heading: "Cluster Health", Description: "Live status summary across regions."},
+				ui.ClusterNode(ui.ClusterConfig{Gap: "sm"},
+					ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Healthy) + " healthy", Variant: ui.StatusSuccess, Dot: true}),
+					ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Degraded) + " degraded", Variant: ui.StatusWarning, Dot: true}),
+					ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Maintenance) + " maintenance", Variant: ui.StatusNeutral, Dot: true}),
 				),
 			),
-			ui.Card(ui.CardConfig{Heading: "On-Demand Components", Description: "Tables, confirm modals, charts, tabs, copy buttons, password inputs, and form validation stay off this initial route."},
-				html.Paragraph(html.TextConfig{}, render.Text("Use the top nav or press Ctrl+K to jump directly to any service.")),
+			ui.CardNode(ui.CardNodeConfig{Heading: "On-Demand Components", Description: "Tables, confirm modals, charts, tabs, copy buttons, password inputs, and form validation stay off this initial route."},
+				html.ParagraphNode(html.TextConfig{}, render.TextNode("Use the top nav or press Ctrl+K to jump directly to any service.")),
 			),
 		),
 	)
@@ -493,11 +493,11 @@ func (s *itemDetailScreen) RenderNode(ctx context.Context) render.Node {
 	labels := []string{"00h", "02h", "04h", "06h", "08h", "10h", "12h", "14h", "16h", "18h", "20h", "22h"}
 
 	return ui.StackNode(ui.StackConfig{Gap: "lg"},
-		ui.Card(ui.CardConfig{
+		ui.CardNode(ui.CardNodeConfig{
 			Heading:      it.Name,
 			HeadingLevel: 1,
 			Description:  it.Category + " · " + it.Region + " · " + it.Version,
-			Action: ui.Cluster(ui.ClusterConfig{Gap: "sm"},
+			Action: ui.ClusterNode(ui.ClusterConfig{Gap: "sm"},
 				ui.CopyButton(ui.CopyButtonConfig{
 					Ctx:         ctx,
 					Target:      "service-slug",
@@ -507,7 +507,7 @@ func (s *itemDetailScreen) RenderNode(ctx context.Context) render.Node {
 					ToastTitle:  "Copied slug",
 					ExtraAttrs:  html.Attrs{"data-bench-copy": "1"},
 				}),
-				ui.ToggleAction(ui.ToggleActionConfig{
+				ui.ToggleActionNode(ui.ToggleActionConfig{
 					Ctx:            ctx,
 					Endpoint:       "/api/items/" + idStr + "/favorite",
 					IdleLabel:      "Star",
@@ -519,15 +519,15 @@ func (s *itemDetailScreen) RenderNode(ctx context.Context) render.Node {
 				}),
 			),
 		},
-			ui.Cluster(ui.ClusterConfig{Gap: "sm", Align: "center"},
-				ui.StatusBadge(ui.StatusBadgeConfig{Label: it.Status, Variant: statusVariant(it.Status), Dot: true}),
-				ui.StatusBadge(ui.StatusBadgeConfig{Label: strconv.Itoa(it.LatencyMs) + " ms p50", Variant: ui.StatusInfo}),
-				ui.StatusBadge(ui.StatusBadgeConfig{Label: "Owner: " + it.Owner, Variant: ui.StatusNeutral}),
-				render.Tag("code", html.Attrs{"id": "service-slug"}, render.Text(it.Slug)),
+			ui.ClusterNode(ui.ClusterConfig{Gap: "sm", Align: "center"},
+				ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: it.Status, Variant: statusVariant(it.Status), Dot: true}),
+				ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: strconv.Itoa(it.LatencyMs) + " ms p50", Variant: ui.StatusInfo}),
+				ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: "Owner: " + it.Owner, Variant: ui.StatusNeutral}),
+				render.El("code", html.Attrs{"id": "service-slug"}, render.TextNode(it.Slug)),
 			),
 		),
-		ui.Card(ui.CardConfig{Heading: "24h Latency (ms)", ID: "latency-chart-card"},
-			html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-bench-chart": "1"}},
+		ui.CardNode(ui.CardNodeConfig{Heading: "24h Latency (ms)", ID: "latency-chart-card"},
+			html.DivNode(html.DivConfig{ExtraAttrs: html.Attrs{"data-bench-chart": "1"}},
 				ui.LineChart(ui.LineChartConfig{
 					Ctx:        ctx,
 					Width:      640,
@@ -561,11 +561,11 @@ func (s *itemDetailScreen) RenderNode(ctx context.Context) render.Node {
 				},
 			},
 		}),
-		ui.Collapsible(ui.CollapsibleConfig{
+		ui.CollapsibleNode(ui.CollapsibleConfig{
 			Summary:    "Technical specifications",
 			ExtraAttrs: html.Attrs{"data-bench-disclosure": "1"},
 		},
-			html.Paragraph(html.TextConfig{}, render.Text("Slug: "+it.Slug+" | Category: "+it.Category+" | Region: "+it.Region+" | Version: "+it.Version)),
+			html.ParagraphNode(html.TextConfig{}, render.TextNode("Slug: "+it.Slug+" | Category: "+it.Category+" | Region: "+it.Region+" | Version: "+it.Version)),
 		),
 	)
 }
