@@ -47,18 +47,20 @@ invariants:
       - test: battery/webhook.TestSSRF_CustomClientStillGuarded
       - test: battery/webhook.TestSSRF_CustomRoundTripperGuarded
   - id: refused-address-is-not-stored
-    rule: An attempt whose request fails with a netguard.ErrInternalTarget refusal stores a fixed LastError saying the URL points to a private or internal address, never the address the host resolved to.
+    rule: An attempt whose request fails with a netguard.ErrInternalTarget refusal stores a fixed LastError saying the URL points to a private or internal address, never the address the host resolved to, and any other transport or request-build error stored in LastError has subscriber credentials redacted and control or NUL bytes scrubbed to valid UTF-8.
     enforced_by:
       - test: battery/webhook.TestDialRefusalHidesTheAddress
       - test: battery/webhook/webhookapi.TestDeliveriesHideARefusedAddress
+      - test: battery/webhook.TestTransportErrorScrubsControlBytes
   - id: credential-never-follows-a-redirect
     rule: A delivery carrying Subscriber.Auth goes through a client that answers a 3xx as the response instead of following it.
     enforced_by:
       - test: battery/webhook.TestDeliveryWithAuthRefusesRedirect
   - id: default-client-never-follows-a-redirect
-    rule: The client New builds when Options.HTTPClient is nil answers a 3xx as the response instead of following it, so a signed payload never goes to a host the subscriber did not name.
+    rule: The client New builds when Options.HTTPClient is nil, any caller-supplied Options.HTTPClient with a nil CheckRedirect, and every owner or tenant subscriber's client answer a 3xx as the response instead of following it, so a signed payload never goes to a host the subscriber did not name.
     enforced_by:
       - test: battery/webhook.TestDefaultClientRefusesRedirect
+      - test: battery/webhook.TestCustomClientRefusesRedirects
   - id: response-read-is-capped
     rule: An attempt reads at most MaxResponseBodyBytes of the receiver's body when it is positive, and keeps at most the smaller of ResponseBodyLimit and MaxResponseBodyBytes.
     enforced_by:
@@ -120,7 +122,7 @@ invariants:
       - test: battery/webhook.TestFormatValidateRefuses
       - test: battery/webhook.TestNewPanicsOnBadFormat
   - id: verify-refuses-ambiguous-headers
-    rule: VerifyTimestamped refuses a blank secret, a non-positive tolerance, a timestamp outside it, an event or id holding a newline, and a header that repeats t= or v1=.
+    rule: VerifyTimestamped, VerifyRequest, TimestampedVerifier, SignatureFormat.Verify and HMACSHA256Verifier refuse a blank secret, a non-positive tolerance, a timestamp outside it, an event or id holding CR or LF, a header that repeats t= or v1=, any repeated HTTP header line among the headers the verifier inspects, and a present X-GoFastr-Timestamp header that disagrees with t=.
     enforced_by:
       - test: battery/webhook.TestVerifyTimestampedBlankSecretRefuses
       - test: battery/webhook.TestVerifyTimestamped_RejectsNonPositiveTolerance
@@ -128,6 +130,7 @@ invariants:
       - test: battery/webhook.TestVerifyRefusesANewlineInEventOrID
       - test: battery/webhook.TestVerify_RejectsDuplicateFields
       - test: battery/webhook.TestVerifyRefusesARepeatedV1EvenWhenBothMatch
+      - test: battery/webhook.TestVerifiersRefuseAmbiguousHeaders
   - id: patterns-match-by-segment
     rule: In an event pattern "*" matches exactly one dot-separated segment and "**" one or more, and either alone matches every event.
     enforced_by:

@@ -10,7 +10,7 @@ A single GoFastr replica works out of the box with zero external services becaus
 | 2FA enrollment | `MemoryTwoFAStore` | `auth.NewEntityTwoFAStore(db, "auth_twofa", ...)` |
 | Magic-link / reset / verify tokens | In-memory token store | `auth.NewSQLMagicLinkTokenStore(db)` |
 | Rate limits | In-process `RateLimiter` | `auth.NewSQLRateLimitStore(db, "auth_rate_limits")` in each `RateLimiterConfig.Store` |
-| OAuth2 sign-in state | Random key per process | `OAuth2Config.StateSecret`, the same on every replica |
+| OAuth2 sign-in state | Random key per process; `EntityUserStore` supplies SQL replay records | Share `OAuth2Config.StateSecret` and the replay database across replicas. Use PostgreSQL with `EntityUserStore` or set `OAuth2Config.StateStore` to a shared durable store. |
 | Cron scheduler | Ticks on every replica | `GOFASTR_ROLE=worker`, `WithLeaderElection`, or `queue.DurableScheduler` ([Cron](cron.md)) |
 | Job queue | `MemoryQueue` | `queue.DBQueue` (`FOR UPDATE SKIP LOCKED`) |
 | Job schedules | `queue.Scheduler` | `queue.NewDurableScheduler` |
@@ -38,7 +38,7 @@ The boot check cannot see these, because the app does not hold them or nothing r
 - `core/middleware.RateLimit`: its token buckets are per process, so the limit is N times looser. Use `framework/ratelimit` with a `Store` where the limit matters.
 - The per-caller caps on SSE, MCP and A2A streams are per replica.
 - `auth` sends password-reset and notice emails from an in-process queue. A graceful stop sends what is queued until the shutdown deadline, then cancels the rest; a hard kill loses it all.
-- `auth.OAuth2Plugin` remembers used sign-in states per process, so a state can be replayed once on each other replica within its 10-minute life.
+- For OAuth, verify every replica uses the same signing key and durable replay store. Boot rejects missing keys, the memory fallback and SQLite on replicas, but cannot compare the settings of separate processes.
 - Entity events sent with `EmitAsync` (and the webhook deliveries they queue) are lost if the process dies mid-send. Use `WithOutbox` for events that must arrive.
 - With `WithFanout`, a `bus.Subscribe` handler runs on every replica. Check `event.IsRemote(ctx)` in a handler that must run once.
 - `stream.StateChannel` and MCP `Notify*` reach only the connections on the replica that sent them.

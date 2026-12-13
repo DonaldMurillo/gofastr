@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -112,6 +113,89 @@ func TestQuietModeAllowsReadsInsideTheWorkingDir(t *testing.T) {
 	} {
 		if got := e.Evaluate(sess, c.tool, c.argv, c.tool == "Bash"); got != DecisionAllow {
 			t.Errorf("quiet mode %s %q → %s, want allow (inside %s)", c.tool, c.argv, got, repo)
+		}
+	}
+}
+
+// TestQuietModeBlocksSearchQuoteAndPaths pins that Grep/Glob quote '"' and '\'
+// so tool arguments cannot swallow --path/--root flags, and pathInside rejects
+// root-relative and volume-relative paths on every OS.
+func TestQuietModeBlocksSearchQuoteAndPaths(t *testing.T) {
+	e, _ := quietRepo(t)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("topsecret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sess := ids.NewSessionID()
+
+	goodArgs, _ := json.Marshal(map[string]string{"pattern": "TODO", "path": "sub", "glob": "*.go"})
+	if got := e.Evaluate(sess, "Grep", ArgvSummary("Grep", goodArgs), false); got != DecisionAllow {
+		t.Fatalf("happy Grep = %s, want allow", got)
+	}
+
+	smuggleArgs, _ := json.Marshal(map[string]string{"pattern": `a"|.*`, "path": outside, "glob": `*[!"]`})
+	if argv := ArgvSummary("Grep", smuggleArgs); e.Evaluate(sess, "Grep", argv, false) != DecisionAsk {
+		t.Errorf("Grep double-quote smuggling (%q) allowed, want ask", argv)
+	}
+
+	for _, tc := range []struct {
+		tool string
+		args map[string]string
+	}{
+		{"Grep", map[string]string{"pattern": "TODO", "path": `..\outside`}},
+		{"Glob", map[string]string{"pattern": "*.go", "root": `..\outside`}},
+	} {
+		raw, _ := json.Marshal(tc.args)
+		if s := ArgvSummary(tc.tool, raw); e.Evaluate(sess, tc.tool, s, false) != DecisionAsk {
+			t.Errorf("%s backslash traversal (%q) allowed, want ask", tc.tool, s)
+		}
+	}
+
+	for _, tc := range []struct{ name, tool, argv string }{
+		{"root-relative slash", "Read", "Read:/etc/passwd"},
+		{"root-relative backslash", "Read", `Read:\Windows\win.ini`},
+		{"drive-relative uppercase", "Read", `Read:C:secret.txt`},
+		{"drive-relative lowercase", "Read", `Read:c:secret.txt`},
+		{"root-relative Ls", "Ls", "Ls:/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := e.Evaluate(sess, tc.tool, tc.argv, false); got != DecisionAsk {
+				t.Errorf("%s %q = %s, want ask", tc.tool, tc.argv, got)
+			}
+		})
+	}
+}
+
+// TestDenyRuleBlocksPathAliasesAndSymlink pins that a literal DecisionDeny rule
+// on a file tool cannot be bypassed by ./, sub/.., an absolute spelling, or an
+// in-repo symlink pointing to the denied file.
+func TestDenyRuleBlocksPathAliasesAndSymlink(t *testing.T) {
+	e, repo := quietRepo(t)
+	secret := filepath.Join(repo, "secret.txt")
+	if err := os.WriteFile(secret, []byte("sensitive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(repo, "alias.txt")); err != nil {
+		t.Fatalf("symlink alias: %v", err)
+	}
+	sess := ids.NewSessionID()
+	e.AddSessionRule(sess, Rule{Tool: "Read", ArgvGlob: "Read:secret.txt", Action: DecisionDeny})
+	e.AddSessionRule(sess, Rule{Tool: "Write", ArgvGlob: "Write:secret.txt", Action: DecisionDeny})
+
+	if got := e.Evaluate(sess, "Read", "Read:go.mod", false); got != DecisionAllow {
+		t.Fatalf("happy Read:go.mod = %s, want allow", got)
+	}
+
+	for _, tc := range []struct{ tool, argv string }{
+		{"Read", "Read:./secret.txt"},
+		{"Read", "Read:sub/../secret.txt"},
+		{"Read", "Read:" + secret},
+		{"Read", "Read:alias.txt"},
+		{"Write", "Write:./secret.txt"},
+		{"Write", "Write:alias.txt"},
+	} {
+		if got := e.Evaluate(sess, tc.tool, tc.argv, tc.tool == "Write"); got != DecisionDeny {
+			t.Errorf("deny rule bypassed by %s %q: got %s, want deny", tc.tool, tc.argv, got)
 		}
 	}
 }

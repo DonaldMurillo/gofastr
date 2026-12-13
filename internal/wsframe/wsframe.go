@@ -25,12 +25,12 @@ type ProtocolError struct{ Reason string }
 
 func (e *ProtocolError) Error() string { return "protocol error: " + e.Reason }
 
-// ReadHeader reads a frame header, refusing reserved bits, a fragmented
-// or oversized control frame, a length not in its minimal encoding and a
-// 64-bit length with its most significant bit set.
+// ReadHeader reads a frame header, refusing reserved bits, reserved
+// opcodes, a fragmented or oversized control frame, a length not in its
+// minimal encoding and a 64-bit length with its most significant bit set.
 func ReadHeader(r io.Reader) (Header, error) {
-	var b [8]byte
-	if _, err := io.ReadFull(r, b[:2]); err != nil {
+	var b [2]byte
+	if _, err := io.ReadFull(r, b[:]); err != nil {
 		return Header{}, err
 	}
 	h := Header{
@@ -42,32 +42,54 @@ func ReadHeader(r io.Reader) (Header, error) {
 	if b[0]&0x70 != 0 {
 		return Header{}, &ProtocolError{"reserved bits set"}
 	}
+	if isReservedOpcode(h.Opcode) {
+		return Header{}, &ProtocolError{"reserved opcode"}
+	}
 	if h.IsControl() && !h.Fin {
 		return Header{}, &ProtocolError{"fragmented control frame"}
 	}
-	switch h.Length {
-	case 126:
-		if _, err := io.ReadFull(r, b[:2]); err != nil {
-			return Header{}, err
-		}
-		if h.Length = uint64(binary.BigEndian.Uint16(b[:2])); h.Length < 126 {
-			return Header{}, &ProtocolError{"non-minimal 16-bit payload length"}
-		}
-	case 127:
-		if _, err := io.ReadFull(r, b[:8]); err != nil {
-			return Header{}, err
-		}
-		if h.Length = binary.BigEndian.Uint64(b[:8]); h.Length <= 0xFFFF {
-			return Header{}, &ProtocolError{"non-minimal 64-bit payload length"}
-		}
-		if h.Length>>63 != 0 {
-			return Header{}, &ProtocolError{"64-bit payload length with its most significant bit set"}
-		}
+	n, err := readLength(r, h.Length)
+	if err != nil {
+		return Header{}, err
 	}
+	h.Length = n
 	if h.IsControl() && h.Length > 125 {
 		return Header{}, &ProtocolError{"oversized control frame"}
 	}
 	return h, nil
+}
+
+func isReservedOpcode(op byte) bool {
+	return (op >= 0x3 && op <= 0x7) || op >= 0xB
+}
+
+func readLength(r io.Reader, raw uint64) (uint64, error) {
+	var b [8]byte
+	switch raw {
+	case 126:
+		if _, err := io.ReadFull(r, b[:2]); err != nil {
+			return 0, err
+		}
+		n := uint64(binary.BigEndian.Uint16(b[:2]))
+		if n < 126 {
+			return 0, &ProtocolError{"non-minimal 16-bit payload length"}
+		}
+		return n, nil
+	case 127:
+		if _, err := io.ReadFull(r, b[:8]); err != nil {
+			return 0, err
+		}
+		n := binary.BigEndian.Uint64(b[:8])
+		if n <= 0xFFFF {
+			return 0, &ProtocolError{"non-minimal 64-bit payload length"}
+		}
+		if n>>63 != 0 {
+			return 0, &ProtocolError{"64-bit payload length with its most significant bit set"}
+		}
+		return n, nil
+	default:
+		return raw, nil
+	}
 }
 
 // RequireMask refuses a frame a client sent unmasked, which RFC 6455 5.1

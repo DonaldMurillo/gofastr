@@ -23,15 +23,17 @@ invariants:
       - test: framework/tenant.TestResolveMiddlewareRechecksTenant
       - test: framework/tenant.TestResolveMiddlewareRefusesNilResolve
   - id: empty-tenant-matches-nothing
-    rule: ApplyTenantFilter with an empty tenant adds a predicate that can never be true, and otherwise binds the tenant as a parameter on tenant_id.
+    rule: ApplyTenantFilter with an empty or whitespace-only tenant adds a predicate that can never be true, and otherwise binds the tenant as a parameter on tenant_id; SetTenantID and GetTenantID normalize whitespace-only tenant IDs to empty.
     enforced_by:
       - test: framework/tenant.TestApplyTenantFilterWithNoTenantMatchesNothing
       - test: framework/tenant.TestApplyTenantFilter_EmptyTenantDoesNotLeaveQueryUnscoped
       - test: framework/tenant.TestApplyTenantFilter_NonEmptyParameterized
+      - test: framework/tenant.TestBlankTenantFailsClosed
   - id: inject-fails-closed
-    rule: InjectTenantID overwrites a body's tenant_id with the context's tenant, and deletes it when the context has none.
+    rule: InjectTenantID overwrites a body's tenant_id with the context's tenant, and deletes it when the context has none or only whitespace (SetTenantID and GetTenantID normalize blank IDs to empty).
     enforced_by:
       - test: framework/tenant.TestInjectTenantIDFailsClosedNoTenant
+      - test: framework/tenant.TestBlankTenantFailsClosed
   - id: with-multi-tenant-declares-one-column
     rule: WithMultiTenant leaves TenantField unset for the default column, panics on a name that is not a safe identifier, reuses a column the app declared, renames the tenant_id column entity.Define injected, and otherwise appends a hidden, read-only String column.
     enforced_by:

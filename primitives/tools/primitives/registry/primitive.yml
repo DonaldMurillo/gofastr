@@ -33,6 +33,7 @@ invariants:
     enforced_by:
       - test: internal/primitives.TestACommentedOutTestEnforcesNothing
       - test: internal/primitives.TestAHelperNamedLikeATestEnforcesNothing
+      - test: internal/primitives.TestLintTestFilenamePolicy
   - id: a-trailing-slash-is-a-tree
     rule: A code or applies entry ending in a slash covers the files of the directory tree below it and never a file of that name; any other entry is a path.Match pattern.
     enforced_by:
@@ -67,6 +68,7 @@ invariants:
     rule: DiffRules reports edited or removed invariants and edited, removed, or superseded accepted decisions in primitive and north star YAML files while ignoring newly added files, newly added entries, and already-superseded decisions.
     enforced_by:
       - test: internal/primitives.TestDiffRules
+      - test: internal/primitives.TestDiffRulesPreservesDecisionReasons
 decisions:
   - id: a-twin-is-marked-apart-by-status
     date: 2026-11-29
@@ -97,9 +99,9 @@ decisions:
   - id: decision-hygiene-enforced-by-repo-test
     date: 2026-12-09
     status: accepted
-    decision: Superseded-decision retirement and accepted-decision date/rejected requirements are enforced on this repository by internal/primitives repo tests rather than in Lint().
+    decision: For primitive.yml entries, superseded-decision retirement and accepted-decision date/rejected requirements are enforced on this repository by internal/primitives repo tests rather than in Lint(), preserving historical primitive overlays. North-star files have no such historical format exemption, so Lint also enforces their decision hygiene as primitives/README.md documents; the repository tests cover both kinds.
     rejected:
-      - option: Fail Lint() on undated decisions, empty rejected lists, or stale upholds on superseded entries.
+      - option: Fail Lint() on undated primitive.yml decisions, empty rejected lists, or stale upholds on superseded primitive entries.
         why: Historical overlays in evals/primitives carry older entries from before this rule, so putting it in Lint() would break replay eval cells unrelated to the task.
-    revisit_if: Historical replay overlays in evals/primitives are updated or retired so Lint() can enforce decision hygiene directly.
+    revisit_if: Historical replay overlays in evals/primitives are updated or retired so Lint() can enforce primitive decision hygiene directly as well as north-star decision hygiene.
     upholds: [superseded-decisions-are-retired, accepted-decisions-record-date-and-rejected]

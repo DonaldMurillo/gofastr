@@ -502,3 +502,51 @@ func TestSmtpDoesNotMutateCallerTo(t *testing.T) {
 		}
 	}
 }
+
+// Property: single-mailbox surfaces (ValidateAddress and SMTPSender.Send's
+// From) accept only one RFC 5322 mailbox, refusing group syntax and
+// obs-addr-list comma forms.
+func TestSingleMailboxRefusesGroupAndComma(t *testing.T) {
+	t.Parallel()
+	for _, ok := range []string{
+		"Ada <ada@example.com>",
+		"o'brien@example.com",
+		`"Support; Team" <help@example.com>`,
+		"user@example.com (note; ok)",
+	} {
+		if err := ValidateAddress(ok); err != nil {
+			t.Fatalf("ValidateAddress(%q) = %v, want nil", ok, err)
+		}
+	}
+
+	attacks := []struct {
+		name string
+		addr string
+	}{
+		{"spoofed-group", `"admin@corp.com": attacker@evil.test;`},
+		{"group-with-comment", `Support: attacker@evil.test; (note)`},
+		{"trailing-comma", `alice@example.com,`},
+		{"leading-comma", `,alice@example.com`},
+	}
+	for _, atk := range attacks {
+		t.Run(atk.name, func(t *testing.T) {
+			if err := ValidateAddress(atk.addr); err == nil {
+				t.Errorf("ValidateAddress accepted non-mailbox %q", atk.addr)
+			}
+			srv := newRecordingSMTP(t)
+			defer srv.ln.Close()
+			err := srv.senderFor().Send(context.Background(), Email{
+				From:     atk.addr,
+				To:       []string{"user@example.com"},
+				Subject:  "hi",
+				TextBody: "body",
+			})
+			if err == nil {
+				t.Errorf("SMTPSender.Send accepted non-mailbox From %q", atk.addr)
+			}
+			if got := srv.recordedMailFrom(); got != "" {
+				t.Errorf("SMTPSender.Send emitted MAIL FROM %q for non-mailbox From %q", got, atk.addr)
+			}
+		})
+	}
+}

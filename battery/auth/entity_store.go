@@ -27,15 +27,52 @@ type EntityUserStore struct {
 	fieldMap     UserFieldMap
 	dialect      storeDialect
 	hidesDeleted atomic.Bool
+	// probedDeleted is when the users table was last read for deleted_at.
+	probedDeleted atomic.Int64
+	// reprobeEvery is how long an absent deleted_at stands before the table
+	// is read for it again.
+	reprobeEvery time.Duration
 }
 
 const softDeleteColumn = "deleted_at"
 
-func (s *EntityUserStore) liveRows() string {
+// liveRows is the predicate that leaves soft-deleted users out, or "" while
+// the table has no deleted_at column. The app's Start can add that column
+// after EnsureSchema ran (a manager initialized before Start), so an absent
+// column is read for again within reprobeEvery.
+func (s *EntityUserStore) liveRows(ctx context.Context) (string, error) {
 	if !s.hidesDeleted.Load() {
-		return ""
+		if err := s.reprobeDeleted(ctx); err != nil {
+			return "", err
+		}
+		if !s.hidesDeleted.Load() {
+			return "", nil
+		}
 	}
-	return query.QuoteFolded(softDeleteColumn) + " IS NULL"
+	return query.QuoteFolded(softDeleteColumn) + " IS NULL", nil
+}
+
+func (s *EntityUserStore) reprobeDeleted(ctx context.Context) error {
+	if time.Since(time.Unix(0, s.probedDeleted.Load())) < s.reprobeEvery {
+		return nil
+	}
+	hides, err := tableHasColumn(ctx, s.db, s.dialect.of(s.db), s.table, softDeleteColumn)
+	if err != nil {
+		return err
+	}
+	s.noteDeleted(hides)
+	return nil
+}
+
+// noteDeleted records a read of the users table for deleted_at. The filter
+// only ever turns on: a read that misses the column (one that raced the
+// migration, or a column dropped later) cannot switch it off again, and a
+// query against a table that lost the column fails instead.
+func (s *EntityUserStore) noteDeleted(hides bool) {
+	s.probedDeleted.Store(time.Now().UnixNano())
+	if hides {
+		s.hidesDeleted.Store(true)
+	}
 }
 
 // UserFieldMap maps logical auth fields to actual DB column names.
@@ -86,9 +123,10 @@ func NewEntityUserStore(db *sql.DB, table string, fieldMap ...UserFieldMap) *Ent
 	query.MustIdent(fm.EmailVerified)
 	query.MustIdent(fm.Name)
 	return &EntityUserStore{
-		db:       db,
-		table:    table,
-		fieldMap: fm,
+		db:           db,
+		table:        table,
+		fieldMap:     fm,
+		reprobeEvery: time.Second,
 	}
 }
 
@@ -131,7 +169,7 @@ func (s *EntityUserStore) EnsureSchema(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.hidesDeleted.Store(hides)
+	s.noteDeleted(hides)
 	return s.EnsureOAuthLinksSchema(ctx)
 }
 
@@ -322,11 +360,15 @@ func (s *EntityUserStore) qByID(stmt string) string {
 // FindByEmail returns the user and hash, ErrUserNotFound, or the store's error.
 func (s *EntityUserStore) FindByEmail(ctx context.Context, email string) (User, string, error) {
 	q := s.q("SELECT %s, %s, %s, %s FROM %s WHERE %s = $1")
-	if live := s.liveRows(); live != "" {
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if live != "" {
 		q += " AND " + live
 	}
 	var id, emailOut, hash, rolesStr string
-	err := s.db.QueryRowContext(ctx, q, email).Scan(&id, &emailOut, &hash, &rolesStr)
+	err = s.db.QueryRowContext(ctx, q, email).Scan(&id, &emailOut, &hash, &rolesStr)
 	if err == sql.ErrNoRows {
 		return nil, "", ErrUserNotFound
 	}
@@ -346,11 +388,15 @@ func (s *EntityUserStore) FindByID(ctx context.Context, id string) (User, error)
 		return nil, ErrUserNotFound
 	}
 	q := s.qByID("SELECT %s, %s, %s FROM %s WHERE %s = $1")
-	if live := s.liveRows(); live != "" {
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if live != "" {
 		q += " AND " + live
 	}
 	var idOut, email, rolesStr string
-	err := s.db.QueryRowContext(ctx, q, id).Scan(&idOut, &email, &rolesStr)
+	err = s.db.QueryRowContext(ctx, q, id).Scan(&idOut, &email, &rolesStr)
 	if err == sql.ErrNoRows {
 		return nil, ErrUserNotFound
 	}
@@ -366,8 +412,12 @@ func (s *EntityUserStore) FindByID(ctx context.Context, id string) (User, error)
 
 // ListUsers returns one page of accounts ordered by email, and the total, without password material. Implements UserLister.
 func (s *EntityUserStore) ListUsers(ctx context.Context, opts ListUsersOptions) ([]User, int, error) {
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	where := ""
-	if live := s.liveRows(); live != "" {
+	if live != "" {
 		where = " WHERE " + live
 	}
 	listQ := fmt.Sprintf(
@@ -450,6 +500,9 @@ func (s *EntityUserStore) create(ctx context.Context, email, hashedPassword stri
 
 // SetPassword updates a user's password hash and marks password_set=true.
 func (s *EntityUserStore) SetPassword(ctx context.Context, userID, hashedPassword string) error {
+	if !textsafe.Storable(userID) {
+		return ErrUserNotFound
+	}
 	q := fmt.Sprintf(
 		"UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2",
 		query.QuoteFolded(s.table),
@@ -457,6 +510,13 @@ func (s *EntityUserStore) SetPassword(ctx context.Context, userID, hashedPasswor
 		query.QuoteFolded(s.fieldMap.PasswordSet),
 		query.QuoteFolded(s.fieldMap.ID),
 	)
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	res, err := s.db.ExecContext(ctx, q, hashedPassword, userID)
 	if err != nil {
 		return err
@@ -470,6 +530,9 @@ func (s *EntityUserStore) SetPassword(ctx context.Context, userID, hashedPasswor
 
 // SwapPassword sets the hash only while the stored one is still oldHash.
 func (s *EntityUserStore) SwapPassword(ctx context.Context, userID, oldHash, newHash string) (bool, error) {
+	if !textsafe.Storable(userID) {
+		return false, ErrUserNotFound
+	}
 	q := fmt.Sprintf(
 		"UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2 AND %s = $3",
 		query.QuoteFolded(s.table),
@@ -478,6 +541,13 @@ func (s *EntityUserStore) SwapPassword(ctx context.Context, userID, oldHash, new
 		query.QuoteFolded(s.fieldMap.ID),
 		query.QuoteFolded(s.fieldMap.PasswordHash),
 	)
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return false, err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	res, err := s.db.ExecContext(ctx, q, newHash, userID, oldHash)
 	if err != nil {
 		return false, err
@@ -490,14 +560,24 @@ func (s *EntityUserStore) SwapPassword(ctx context.Context, userID, oldHash, new
 }
 
 func (s *EntityUserStore) userBoolFlag(ctx context.Context, userID, column string) (bool, error) {
+	if !textsafe.Storable(userID) {
+		return false, ErrUserNotFound
+	}
 	q := fmt.Sprintf(
 		"SELECT %s FROM %s WHERE %s = $1",
 		query.QuoteFolded(column),
 		query.QuoteFolded(s.table),
 		query.QuoteFolded(s.fieldMap.ID),
 	)
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return false, err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	var v bool
-	err := s.db.QueryRowContext(ctx, q, userID).Scan(&v)
+	err = s.db.QueryRowContext(ctx, q, userID).Scan(&v)
 	if err == sql.ErrNoRows {
 		return false, ErrUserNotFound
 	}
@@ -515,11 +595,21 @@ func (s *EntityUserStore) ensureEmailVerifiedColumn(ctx context.Context, boolTyp
 
 // MarkEmailVerified records the address as proven. Implements EmailVerifier.
 func (s *EntityUserStore) MarkEmailVerified(ctx context.Context, userID string) error {
+	if !textsafe.Storable(userID) {
+		return ErrUserNotFound
+	}
 	q := fmt.Sprintf("UPDATE %s SET %s = TRUE WHERE %s = $1",
 		query.QuoteFolded(s.table),
 		query.QuoteFolded(s.fieldMap.EmailVerified),
 		query.QuoteFolded(s.fieldMap.ID),
 	)
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	res, err := s.db.ExecContext(ctx, q, userID)
 	if err != nil {
 		return err
@@ -537,6 +627,9 @@ func (s *EntityUserStore) IsEmailVerified(ctx context.Context, userID string) (b
 
 // ClearPassword writes a fresh unusable hash and password_set false. Implements PasswordClearer.
 func (s *EntityUserStore) ClearPassword(ctx context.Context, userID string) error {
+	if !textsafe.Storable(userID) {
+		return ErrUserNotFound
+	}
 	placeholder, err := newPlaceholderHash()
 	if err != nil {
 		return err
@@ -547,6 +640,13 @@ func (s *EntityUserStore) ClearPassword(ctx context.Context, userID string) erro
 		query.QuoteFolded(s.fieldMap.PasswordSet),
 		query.QuoteFolded(s.fieldMap.ID),
 	)
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	res, err := s.db.ExecContext(ctx, q, placeholder, userID)
 	if err != nil {
 		return err

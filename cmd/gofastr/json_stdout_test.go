@@ -240,6 +240,7 @@ func jsonParitySandbox(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("GOFASTR_PLUGIN_CONFIG", "")
 	t.Setenv("GOFASTR_URL", "")
 	t.Setenv("SEMANTIC_BACKEND", "stub")
@@ -248,6 +249,14 @@ func jsonParitySandbox(t *testing.T) {
 
 func jsonParityBadHome(t *testing.T) {
 	t.Helper()
+	t.Setenv("XDG_STATE_HOME", "")
+	if runtime.GOOS == "windows" {
+		// Windows answers "not found" for a path under a regular file, which
+		// reads as no snapshot; an unset home is what fails the lookup here.
+		t.Setenv("HOME", "")
+		t.Setenv("USERPROFILE", "")
+		return
+	}
 	path := filepath.Join(t.TempDir(), "not-a-directory")
 	clitest.WriteTestFile(t, path, "file")
 	t.Setenv("HOME", path)

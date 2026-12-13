@@ -27,11 +27,16 @@ invariants:
       - test: framework.TestA2ATaskStaysInItsTenant
       - test: framework.TestA2ANarrowTokenCannotListSessionTasks
   - id: a2a-entity-skill-runs-gated
-    rule: An entity skill calls its tool through CallToolFor with the original request on the context, so the server-wide MCP gate, the tool's own gate and owner scoping apply as they do on /mcp.
+    rule: An entity skill checks ListToolsFor with the original request before parsing the invocation, so a caller refused by WithMCPGate never sees the entity's operations and hidden operations are left out of rejections, then calls its tool through CallToolFor so the server-wide MCP gate, the tool's own gate and owner scoping apply as they do on /mcp.
     enforced_by:
       - test: framework.TestA2ASkillHonorsMCPGate
       - test: framework.TestA2A_GatedToolRefused
       - test: framework.TestA2A_EntitySkillOwnerScopedRoundTrip
+      - test: framework.TestA2AGatedSkillHidesOperations
+  - id: a2a-refuses-embed-grant
+    rule: An A2A request carrying a framework/embed grant answers 403 with Cache-Control no-store and JSON-RPC -31403 before any method runs, and a2aOwnerPrincipal refuses embed grants on re-check too.
+    enforced_by:
+      - test: framework.TestA2ARefusesEmbedGrant
   - id: a2a-card-shows-anonymous-view
     rule: The entity skills A2ASkills returns for the public agent card are those an anonymous tools/list shows; hand-written skills always appear.
     enforced_by:
@@ -114,6 +119,10 @@ invariants:
     enforced_by:
       - test: framework.TestOpenAIAppsChallengeServed
       - test: framework.TestOpenAIAppsChallengeRefusesBadToken
+  - id: wellknown-sets-nosniff
+    rule: Every well-known handler sets X-Content-Type-Options nosniff directly, even without DefaultMiddleware.
+    enforced_by:
+      - test: framework.TestWellKnownSetsNoSniff
 decisions:
   - id: a2a-through-app-router
     date: 2026-11-16

@@ -70,17 +70,19 @@ Returning `false` hides create links for that entity. Use `WithRecordPath` to cu
 
 `appUI.List(name)` renders a responsive `ui.DataTable` (collapsing to two-line `ui.ResponsiveRows` cards on narrow viewports) driven by `Display`:
 
-- Columns from `Display.Columns` (falling back to key columns if empty), with title links to the record
-- View tabs (`Display.Views`), one-click facet chips (`Display.Facets`), search box (`EntityConfig.SearchFields`), filter chips, sort headers, and pagination
+- Columns from `Display.Columns` (falling back to key columns if empty), with title links to the record; `?sort=` honours only shown, queryable, non-omitted, non-JSON columns, and `?cols=` stays inside the list's offered columns without re-adding an excluded or omitted title field
+- View tabs (`Display.Views`), one-click facet chips (`Display.Facets`), search box (`EntityConfig.SearchFields`), filter chips, sort headers, and pagination; when the caller cannot read a relation's target entity, the column draws muted and is excluded from facets, filters, filter rows, saved views, sorts, stats, and charts
 - Row menu with Open, Duplicate (`.Duplicate()`), and Delete (`.Delete()`)
 
 Optional power-user controls (off by default on app screens, on in `battery/admin`):
 - `.QueryBox()` — structured query expression bar
 - `.ColumnsMenu()` — toggle visible columns
-- `.Deleted()` — trash view + restore for `Scope.SoftDelete` entities
-- `.SavedViews()` — save and recall named filter combinations. A successful native save or delete returns to the original list URL if adding or removing the selected view would produce a redirect longer than 2,048 bytes.
+- `.Deleted()` — trash view and restore for `Scope.SoftDelete` entities. Requires a signed-in user even on `Public` entities: anonymous callers do not see the Deleted tab, its count, or soft-deleted rows, and anonymous posts to `<write base>/<id>/_restore` or `_purge` return `401`.
+- `.SavedViews()` — save and recall named filter combinations. Filters are checked against the caller's queryable fields (excluding relations whose target the caller cannot read) when saving, opening, and counting saved-view tabs; a stored view whose filter no longer passes shows the stale-view notice, leaves its tab count blank, and applies nothing. A successful native save or delete returns to the original list URL if adding or removing the selected view would produce a redirect longer than 2,048 bytes.
 - `.TabCounts()` — row badges that count the same result as each tab's link, including filters submitted through the query box. Switching from a saved view to a built-in tab carries explicitly submitted filters.
 - `.Undo()` — 10-second Undo toast after soft-deleting (posts `<write base>/<id>/_restore`)
+
+Dashboard helpers (`StatValue`, `Count`, `CountInt`, `CountUpTo`, `GroupBars`, `GroupSlices`, `LineChart`) run under the caller's read scope and hooks, and refuse `NoQuery` fields and unreadable relation columns at runtime.
 
 ## Record and create screens
 
@@ -94,17 +96,18 @@ When a field's `ShowWhen` condition refers to the entity's state, the create scr
   - **Activity** (opt-in): newest-first audit timeline using `ui.ChangeList`, omitting `Hidden`, `NoQuery`, and `AfterGet`-masked fields.
   - **API** (opt-in): raw JSON view of the record.
   - Custom tabs added via `Extensions`.
-- **Drawer mode:** when opened via `app.InterceptFrom`, the record renders inside `ui.DrawerBar`. Pass `.Steps(list)` with the same `ListBuilder` to enable previous/next stepping through the active filtered order, and `.Panel()` on the full record page to offer an "Open in panel" link.
+- **Drawer mode:** when opened via `app.InterceptFrom`, the record renders inside `ui.DrawerBar`. Pass `.Steps(list)` with the same `ListBuilder` to step to the previous or next record in the active filtered order (skipping rows refused by the per-record read gate or `BeforeGet`), and `.Panel()` on the full record page to offer an "Open in panel" link.
+- **Write controls and create prefills:** a record read only through `Scope.CrossOwnerRead` renders read-only with no edit form, delete, move, override, or action controls. URL `?prefill_<field>` query parameters ignore `Image` and `File` fields on create screens.
 
-Relation fields render as `ui.Picker`: focusing lists the first 20 related records, typing searches through `POST <api>/_pick?field=<field>` (POST-only, JSON-only, 4 KB cap, same-origin, gated by both host and target read permissions and per-row `Decider`), and `WithRecordPath` adds Open and New shortcuts.
+Relation fields render as `ui.Picker`: focusing lists the first 20 related records, typing searches through `POST <api>/_pick?field=<field>` (POST-only with `Allow: POST` on 405, JSON-only, 4 KB cap, strict same-origin refusing cross-site requests and a bare `Origin: null` with 403, host read gate checked before `field`, 404 on locked or omitted relations, gated by target read permissions and per-row `Decider`), and `WithRecordPath` adds Open and New shortcuts.
 
-Picker options and `UI.SearchRecords` results honor the target record's read hooks. Records hidden by `BeforeGet` are excluded, and titles reflect `AfterGet`.
+Picker options, `UI.SearchRecords`, and `UI.RecordHidden` honor both `BeforeList` and `BeforeGet` read hooks (for live and soft-deleted rows alike), and titles reflect `AfterGet`.
 
 ## Bulk actions and CSV export
 
 `App.EntityUI` mounts `POST <api>/_bulk` and `GET <api>/_export.csv` alongside each entity's CRUD routes:
-- **Bulk actions** operate on selected IDs or "every match" (capped by `EveryMatchCap`), honoring the caller's scopes, hooks, and delete/update permissions. Soft-delete bulk actions support `.Undo()`.
-- **CSV export** streams the active view/search/filter/sort result using the caller's read scope and omits `Hidden`/`NoQuery` fields.
+- **Bulk actions** accept only `POST` (`405` with `Allow: POST`), refuse cross-site requests and a bare `Origin: null` with `403`, check the entity read gate before decoding JSON or checking `Display.NoBulk`, require an authenticated user on `scope: "deleted"` (`401` even on `Public` entities), filter live, trashed, and "every match" selections (capped by `EveryMatchCap`) through the per-record read gate and `BeforeGet` before computing digests, counts, or queued snapshots, and never run app actions on another owner's rows read only through `Scope.CrossOwnerRead`. Soft-delete bulk actions support `.Undo()`.
+- **CSV export** streams the active view/search/filter/sort result using the caller's read scope, refuses `?saved=` (and `<key>_saved=`) with `400`, checks every exported row against the per-record read gate and `BeforeGet`/`AfterGet` hooks, and omits `Hidden`/`NoQuery` fields.
 
 ## Extensions
 

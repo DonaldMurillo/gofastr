@@ -41,6 +41,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
   - Flags: `--dir <path>`, `--pkg <pkg>`, `--addr <host:port>` / `-p <port>`, `--no-a11y`.
   - Previews: `--share=lan|cloudflare`, `--share-routes` (Cloudflare), `--share-qr`, and `--json`. See [Development previews](local-network.md#development-previews).
   - While building or after a compile error, the server responds `503` with the build error rather than dropping connections.
+  - On Unix, interruptible dev and desktop builds keep a process-group holder until cleanup finishes. Shutdown kills compiler/linker descendants, and cleanup cannot signal an unrelated group that reused the build process ID.
 - **`gofastr build`**: run codegen, `go vet`, accessibility checks, embed checks, contract verification, and `go build` (default output `bin/server`).
   - Flags: `-o`/`--output`, `--pkg`, `--no-generate`, `--no-a11y`, `--no-embed-check`, `--no-contracts`, `--allow-unverified-embeds`.
 - **`gofastr test [flags] [packages]`**: run Go tests (`./...` by default). Supports `--run`, `--bench`, `--timeout`, `--race`, `--cover`, `--short`.
@@ -63,7 +64,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 ## Generators & packages
 
 - **`gofastr validate <gofastr.yml>`**: validate an app spec (including unscoped-PII checks) without writing files.
-- **`gofastr generate app <gofastr.yml>`**: one-shot scaffold of a full app as plain Go you own ([app spec tutorial](tutorial-app-spec.md)), enforcing the same unscoped-PII refusal as `gofastr validate`. Use `--add`, `generate entity <name>`, or `generate screen <name>` (`--from-a11y=<file>`) to add to an app-spec project. In an `init` starter, `generate screen` creates one new file and adds just the registration to `main.go` when the starter mount and existing routes can be checked. Otherwise, it leaves wiring to you and includes `manual_registration` in `--json` output.
+- **`gofastr generate app <gofastr.yml>`**: one-shot scaffold of a full app as plain Go you own ([app spec tutorial](tutorial-app-spec.md)), enforcing the same unscoped-PII refusal as `gofastr validate`. Use `--add`, `generate entity <name>`, or `generate screen <name>` (`--from-a11y=<file>`) to add to an app-spec project. With `--add --dry-run`, the preview omits a client from the updates if the real run would preserve it as application-owned. In an `init` starter, `generate screen` creates one new file and adds just the registration to `main.go` when the starter mount and existing routes can be checked. Otherwise, it leaves wiring to you and includes `manual_registration` in `--json` output.
 - **`gofastr generate [--config <file>] [--watch]`**: run configured generators from `gofastr.settings.yml` ([codegen](codegen.md)).
 - **`gofastr generate endpoints`**: regenerate derived `entities/endpoints.gen.go` registrations from `gofastr.settings.yml` ([endpoints](endpoints.md)).
 - **`gofastr generate styles [patterns]`**: check `*.tokens.css` and `*.style.css` files against theme tokens, emit typed `*_tokens.gen.go` / `*_style.gen.go` bindings, and write `.gofastr/tokens.css` for editor completion ([theming](theming.md#app-tokens-in-css-nametokenscss)).

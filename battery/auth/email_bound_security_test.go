@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +95,39 @@ func TestEmailLengthCap_EmailEndpoints(t *testing.T) {
 	r2.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("SECURITY: [email-bound] POST /auth/forgot-password accepted a %d-char email (limit %d): %d %s — the handler writes the submitted string into the password.reset_requested audit row even when no account matches, so repeated unauthenticated POSTs grow the audit log with megabyte-scale attacker-controlled rows", len(over), maxEmailLen, w.Code, w.Body.String())
+	}
+}
+
+// Property: a verification link proves the address it was mailed to, so a
+// link for address A cannot mark address B verified once the account's
+// address changed.
+func TestVerifyLinkBindsTheMailedAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name, to string
+		strip    bool
+		verified bool
+	}{
+		{"address unchanged", "alice@example.com", false, true},
+		{"same address, another spelling", "Alice@Example.com", false, true},
+		{"address changed to one never proven", "new@example.com", false, false},
+		{"address changed, link's tag stripped", "new@example.com", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newProbeVerifyRig(t)
+			session := loginP17(t, g.r)
+			if w := probeDo(g.r, session, post("/auth/send-verification", "", "").withCookie()); w.Code != http.StatusOK {
+				t.Fatalf("send-verification: %d %s", w.Code, w.Body.String())
+			}
+			_, body := g.mails.snapshot()
+			link := extractTokenFromBody(body)
+			if tc.strip {
+				link, _, _ = strings.Cut(link, ".")
+			}
+			g.moveAddress("alice@example.com", tc.to)
+			w := probeDo(g.r, session, get("/auth/verify-email?token="+url.QueryEscape(link)).withCookie())
+			if got := g.store.verifiedIDs["u-1"]; got != tc.verified {
+				t.Fatalf("SECURITY: after the address moved to %s the link mailed to alice@example.com answered %d and verified=%v, want verified=%v: a verification token must be bound to the address it was mailed to", tc.to, w.Code, got, tc.verified)
+			}
+		})
 	}
 }

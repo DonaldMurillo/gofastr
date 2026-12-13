@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/deploy"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 const defaultHandlerTimeout = 30 * time.Second
@@ -389,8 +390,8 @@ func (q *MemoryQueue) processJob(rj *runningJob) {
 	if !ok {
 		q.settleRunning(rj, func() {
 			q.logger.Error("queue: no handler registered; job dead-lettered",
-				"job_id", job.ID,
-				"job_type", job.Type)
+				"job_id", textsafe.ScrubControlBytes(job.ID),
+				"job_type", textsafe.ScrubControlBytes(job.Type))
 			q.retainDead(job)
 		})
 		return
@@ -410,12 +411,14 @@ func (q *MemoryQueue) processJob(rj *runningJob) {
 	}
 	q.settleRunning(rj, func() {
 		job.Attempts++
+		jobID := textsafe.ScrubControlBytes(job.ID)
+		jobType := textsafe.ScrubControlBytes(job.Type)
 		q.logger.Warn("queue: handler failed",
-			"job_id", job.ID,
-			"job_type", job.Type,
+			"job_id", jobID,
+			"job_type", jobType,
 			"attempt", job.Attempts,
 			"max_attempts", job.MaxAttempts,
-			"err", err)
+			"err", scrubErr(err))
 		now := q.now()
 		next, dead := retryAt(job, err, now, 0)
 		if !dead && next.After(now) {
@@ -424,20 +427,20 @@ func (q *MemoryQueue) processJob(rj *runningJob) {
 		if !dead {
 			if enqErr := q.requeue(context.Background(), job); enqErr != nil {
 				q.logger.Error("queue: job dead-lettered",
-					"job_id", job.ID,
-					"job_type", job.Type,
+					"job_id", jobID,
+					"job_type", jobType,
 					"attempt", job.Attempts,
 					"max_attempts", job.MaxAttempts,
-					"err", enqErr)
+					"err", scrubErr(enqErr))
 				q.retainDead(job)
 			}
 		} else {
 			q.logger.Error("queue: job dead-lettered",
-				"job_id", job.ID,
-				"job_type", job.Type,
+				"job_id", jobID,
+				"job_type", jobType,
 				"attempt", job.Attempts,
 				"max_attempts", job.MaxAttempts,
-				"err", err)
+				"err", scrubErr(err))
 			q.retainDead(job)
 		}
 	})
@@ -592,11 +595,11 @@ func (q *MemoryQueue) Nack(ctx context.Context, job Job) error {
 	}
 	if err := q.requeue(ctx, stored); err != nil {
 		q.logger.Error("queue: job dead-lettered",
-			"job_id", stored.ID,
-			"job_type", stored.Type,
+			"job_id", textsafe.ScrubControlBytes(stored.ID),
+			"job_type", textsafe.ScrubControlBytes(stored.Type),
 			"attempt", stored.Attempts,
 			"max_attempts", stored.MaxAttempts,
-			"err", err)
+			"err", scrubErr(err))
 		q.retainDead(stored)
 		return err
 	}
@@ -676,43 +679,63 @@ func (q *MemoryQueue) Replay(ctx context.Context, jobID string) error {
 func (q *MemoryQueue) ReplayJob(ctx context.Context, jobID string) (bool, error) {
 	q.moveMu.RLock()
 	defer q.moveMu.RUnlock()
-	q.deadMu.Lock()
-	idx := -1
-	for i, d := range q.dead {
-		if d.job.ID == jobID && !d.replaying {
-			idx = i
-			break
-		}
-	}
-	if idx == -1 {
-		q.deadMu.Unlock()
+	job, gen, ok := q.claimDeadForReplay(jobID)
+	if !ok {
 		return false, nil
 	}
-	job, gen := q.dead[idx].job, q.dead[idx].gen
-	q.dead[idx].replaying = true
-	q.deadMu.Unlock()
+	retired := false
+	defer func() {
+		if !retired {
+			q.unclaimDeadForReplay(gen)
+		}
+	}()
 
 	job.Attempts = 0
 	job.ScheduledAt = q.now()
-	err := q.Enqueue(ctx, job)
-	if err == nil && q.replayEnqueued != nil {
+	if err := q.Enqueue(ctx, job); err != nil {
+		return false, err
+	}
+	if q.replayEnqueued != nil {
 		q.replayEnqueued()
 	}
 
+	q.retireDeadGen(gen)
+	retired = true
+	return true, nil
+}
+
+func (q *MemoryQueue) claimDeadForReplay(jobID string) (Job, uint64, bool) {
 	q.deadMu.Lock()
-	for i, d := range q.dead {
-		if d.gen != gen {
-			continue
+	defer q.deadMu.Unlock()
+	for i := range q.dead {
+		if q.dead[i].job.ID == jobID && !q.dead[i].replaying {
+			q.dead[i].replaying = true
+			return q.dead[i].job, q.dead[i].gen, true
 		}
-		if err == nil {
-			q.dead = slices.Delete(q.dead, i, i+1)
-		} else {
-			q.dead[i].replaying = false
-		}
-		break
 	}
-	q.deadMu.Unlock()
-	return err == nil, err
+	return Job{}, 0, false
+}
+
+func (q *MemoryQueue) unclaimDeadForReplay(gen uint64) {
+	q.deadMu.Lock()
+	defer q.deadMu.Unlock()
+	for i := range q.dead {
+		if q.dead[i].gen == gen {
+			q.dead[i].replaying = false
+			return
+		}
+	}
+}
+
+func (q *MemoryQueue) retireDeadGen(gen uint64) {
+	q.deadMu.Lock()
+	defer q.deadMu.Unlock()
+	for i, d := range q.dead {
+		if d.gen == gen {
+			q.dead = slices.Delete(q.dead, i, i+1)
+			return
+		}
+	}
 }
 
 var (

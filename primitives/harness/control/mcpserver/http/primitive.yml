@@ -32,10 +32,11 @@ invariants:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTRejectsTextPlain
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTRejectsMissingContentType
   - id: session-id-header-sanitized
-    rule: Mcp-Session-Id is cut at the first CR, LF or NUL before it is echoed in a response header so surrounding bytes cannot rejoin.
+    rule: Mcp-Session-Id is cut at the first C0 or DEL control byte (CR, LF and NUL included) before it is echoed in a response header so surrounding bytes cannot rejoin and no control byte reaches the header.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTSessionIDStripsNewlines
       - test: framework/experimental/harness/control/mcpserver.TestHTTPGETSessionIDStripsNewlines
+      - test: framework/experimental/harness/control/mcpserver.TestMCPSessionIDCutsControlBytes
   - id: every-response-no-store
     rule: Every POST, GET and DELETE response carries Cache-Control no-store.
     enforced_by:
@@ -50,6 +51,10 @@ invariants:
     rule: A GET stream ends at the first keepalive after its token stops verifying.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestMCPGETStreamEndsOnRevoke
+  - id: post-refuses-revoked-mid-turn
+    rule: A POST call whose bearer token stops verifying while running (such as a blocking wait=turn call) aborts promptly on the revocation ticker, cancels the running engine turn, and re-verifies before writing its answer, refusing with 401 and no output.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestMCPPostStopsOnMidTurnRevocation
   - id: write-deadline-cleared
     rule: Each GET stream write runs under a deadline that is cleared once flushed, so an HTTP/2 stream timer left armed never resets an idle stream.
     enforced_by:

@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,14 +68,22 @@ func NewCachedResolver(resolve func(context.Context) []string, opts ...CachedRes
 }
 
 // Resolve returns a copy of the current user's roles. Concurrent misses for one
-// key share a single resolve call.
+// key share a single resolve call. A present auth tenant must be a nonblank
+// string or Resolve denies all roles without consulting the loader or cache.
 func (r *CachedResolver) Resolve(ctx context.Context) []string {
+	authTenant, valid := resolverAuthTenant(ctx)
+	if !valid {
+		return nil
+	}
 	userID, ok := resolverUserID(ctx)
 	if !ok {
 		return cloneRoles(r.resolve(ctx))
 	}
-	key := resolverKey{user: userID, tenant: handler.GetTenantID(ctx), authTenant: resolverAuthTenant(ctx)}
+	key := resolverKey{user: userID, tenant: handler.GetTenantID(ctx), authTenant: authTenant}
+	return r.resolveCached(ctx, key)
+}
 
+func (r *CachedResolver) resolveCached(ctx context.Context, key resolverKey) []string {
 	r.sweep()
 
 	for {
@@ -210,10 +219,13 @@ func resolverUserID(ctx context.Context) (string, bool) {
 	return id, id != ""
 }
 
-func resolverAuthTenant(ctx context.Context) string {
-	v, _ := handler.GetTenant(ctx)
-	s, _ := v.(string)
-	return s
+func resolverAuthTenant(ctx context.Context) (string, bool) {
+	v, present := handler.GetTenant(ctx)
+	if !present {
+		return "", true
+	}
+	id, ok := v.(string)
+	return id, ok && strings.TrimSpace(id) != ""
 }
 
 func cloneRoles(roles []string) []string {

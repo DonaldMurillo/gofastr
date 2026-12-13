@@ -251,7 +251,7 @@ func (s *Scheduler) acquireSafely(ctx context.Context, acquire func(context.Cont
 	defer func() {
 		if r := recover(); r != nil {
 			held, release = false, nil
-			err = fmt.Errorf("panic in leader-election acquire: %v\n%s", r, debug.Stack())
+			err = fmt.Errorf("panic in leader-election acquire: %s\n%s", textsafe.Recovered(r), debug.Stack())
 		}
 	}()
 	return acquire(ctx)

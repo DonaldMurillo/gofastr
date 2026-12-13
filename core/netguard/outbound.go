@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 const lookupTimeout = 3 * time.Second
@@ -48,11 +52,8 @@ func CheckOutboundURL(raw, prefix string, allowPrivate bool) error {
 	if allowPrivate {
 		return nil
 	}
-	if IsInternalName(host) {
-		return internalTarget{fmt.Sprintf("%s: host %q targets internal infrastructure", prefix, host)}
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return refuse(prefix, ip)
+	if done, err := CheckHostLiteral(host, prefix); done {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
 	defer cancel()
@@ -69,10 +70,183 @@ func CheckOutboundURL(raw, prefix string, allowPrivate bool) error {
 }
 
 // IsInternalName reports whether host is localhost or ends in .localhost
-// or .internal, in any case.
+// or .internal, in any case, with or without a trailing dot or Unicode
+// compatibility spelling.
 func IsInternalName(host string) bool {
-	lower := strings.ToLower(host)
+	lower := normalizeHost(host)
 	return lower == "localhost" || strings.HasSuffix(lower, ".localhost") || strings.HasSuffix(lower, ".internal")
+}
+
+var idnaMapper = idna.New(idna.MapForLookup())
+
+func normalizeHost(host string) string {
+	if hasNonASCII(host) {
+		if ascii, err := idnaMapper.ToASCII(host); err == nil && ascii != "" {
+			host = ascii
+		}
+	}
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+func hasNonASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckHostLiteral checks host before DNS resolution. It returns (true, nil)
+// only when host is a canonical public IP literal (accepted by
+// netip.ParseAddr) that needs no lookup, (true, err) when host is an internal
+// name, an internal IP literal in any spelling, or an ambiguous leading-zero
+// IPv4 spelling (each matching ErrInternalTarget), and (false, nil) when the
+// caller must still resolve host through DNS.
+func CheckHostLiteral(host, prefix string) (done bool, err error) {
+	if IsInternalName(host) {
+		return true, internalTarget{fmt.Sprintf("%s: host %q targets internal infrastructure", prefix, host)}
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return true, refuse(prefix, net.IP(addr.AsSlice()))
+	}
+	if hasLeadingZeroIPv4(normalizeHost(host)) {
+		return true, internalTarget{fmt.Sprintf("%s: ambiguous leading-zero IPv4 host %q not allowed", prefix, host)}
+	}
+	if ip := ParseHostIP(host); ip != nil {
+		if err := refuse(prefix, ip); err != nil {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+// ParseHostIP parses a host literal as an IP address, accepting standard
+// IPv4/IPv6, IPv6 with a zone identifier, trailing-dot and Unicode/IDNA
+// spellings, and legacy decimal, octal, hex or short IPv4 forms.
+func ParseHostIP(host string) net.IP {
+	if host == "" {
+		return nil
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return net.IP(addr.AsSlice())
+	}
+	norm := normalizeHost(host)
+	if addr, err := netip.ParseAddr(norm); err == nil {
+		return net.IP(addr.AsSlice())
+	}
+	return parseLegacyIPv4(norm)
+}
+
+func hasLeadingZeroIPv4(s string) bool {
+	if s == "" || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") {
+		return false
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return false
+	}
+	leadingZero := false
+	for _, p := range parts {
+		lz, ok := classifyIPv4Part(p)
+		if !ok {
+			return false
+		}
+		leadingZero = leadingZero || lz
+	}
+	return leadingZero
+}
+
+func classifyIPv4Part(p string) (leadingZero, ok bool) {
+	if p == "" {
+		return false, false
+	}
+	if strings.HasPrefix(p, "0x") {
+		return false, len(p) > 2 && isAllHex(p[2:])
+	}
+	if !isAllDigits(p) {
+		return false, false
+	}
+	return len(p) > 1 && p[0] == '0', true
+}
+
+func isAllDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isAllHex(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func parseLegacyIPv4(s string) net.IP {
+	if s == "" || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") {
+		return nil
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return nil
+	}
+	vals := make([]uint64, len(parts))
+	for i, part := range parts {
+		v, ok := parseIPv4Part(part)
+		if !ok {
+			return nil
+		}
+		vals[i] = v
+	}
+	return assembleIPv4(vals)
+}
+
+func parseIPv4Part(part string) (uint64, bool) {
+	if part == "" {
+		return 0, false
+	}
+	base := 10
+	digits := part
+	switch {
+	case strings.HasPrefix(part, "0x"):
+		base = 16
+		digits = part[2:]
+	case len(part) > 1 && part[0] == '0':
+		base = 8
+		digits = part[1:]
+	}
+	if digits == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(digits, base, 32)
+	return v, err == nil
+}
+
+func assembleIPv4(vals []uint64) net.IP {
+	last := len(vals) - 1
+	for _, v := range vals[:last] {
+		if v > 0xff {
+			return nil
+		}
+	}
+	tail := vals[last]
+	maxTail := uint64(1)<<(8*(4-last)) - 1
+	if tail > maxTail {
+		return nil
+	}
+	var raw uint32
+	for i, v := range vals[:last] {
+		raw |= uint32(v) << (8 * (3 - i))
+	}
+	raw |= uint32(tail)
+	return net.IPv4(byte(raw>>24), byte(raw>>16), byte(raw>>8), byte(raw))
 }
 
 func refuse(prefix string, ip net.IP) error {
@@ -106,8 +280,8 @@ type ResolveGuard struct {
 // RoundTrip checks r's host, then delegates to Inner.
 func (g *ResolveGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 	host := r.URL.Hostname()
-	if ip := net.ParseIP(host); ip != nil {
-		if err := refuse(g.Prefix, ip); err != nil {
+	if done, err := CheckHostLiteral(host, g.Prefix); done {
+		if err != nil {
 			return nil, err
 		}
 		return g.Inner.RoundTrip(r)
@@ -115,6 +289,9 @@ func (g *ResolveGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 	ips, err := net.DefaultResolver.LookupIPAddr(r.Context(), host)
 	if err != nil {
 		return nil, fmt.Errorf("%s: resolve %q: %w", g.Prefix, host, err)
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("%s: resolve %q: no addresses", g.Prefix, host)
 	}
 	for _, ip := range ips {
 		if err := refuse(g.Prefix, ip.IP); err != nil {

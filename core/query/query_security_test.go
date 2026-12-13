@@ -179,3 +179,121 @@ func TestUpdateReturning_DoesNotInterpolateUnsafeReturningColumn(t *testing.T) {
 		t.Fatalf("SECURITY: [query] UPDATE RETURNING interpolated unsafe column into SQL: %q", sql)
 	}
 }
+
+// Column, SET and RETURNING slots must not synthesize SQL comment markers
+// when space stripping removes spaces or replaced delimiters between comment chars.
+func TestColumnScrubNoCommentSmuggle(t *testing.T) {
+	payloads := []string{
+		"name - - drop",
+		"name -;- drop",
+		"name -(- drop",
+		"name / * x",
+		"name * / x",
+		"name -/*- drop",
+	}
+	surfaces := []struct {
+		name  string
+		build func(col string) string
+	}{
+		{"select", func(c string) string { s, _ := Select(c, "id").From("users").Build(); return s }},
+		{"insert_col", func(c string) string { s, _ := Insert("users").Columns(c).Values("x").Build(); return s }},
+		{"insert_ret", func(c string) string { s, _ := Insert("users").Columns("id").Values(1).Returning(c).Build(); return s }},
+		{"update_set", func(c string) string { s, _ := Update("users").Set(c, "x").Where("id = $1", 1).Build(); return s }},
+		{"update_ret", func(c string) string { s, _ := Update("users").Set("id", 1).Returning(c).Build(); return s }},
+		{"update_match", func(c string) string { s, _ := Update("users").Where("id = $1", 1).Matching(c); return s }},
+		{"delete_ret", func(c string) string { s, _ := Delete("users").Where("id = $1", 1).Returning(c).Build(); return s }},
+		{"delete_match", func(c string) string { s, _ := Delete("users").Where("id = $1", 1).Matching(c); return s }},
+	}
+	for _, surf := range surfaces {
+		for _, p := range payloads {
+			sql := surf.build(p)
+			for _, marker := range []string{"--", "/*", "*/"} {
+				if strings.Contains(sql, marker) {
+					t.Errorf("%s(%q) synthesized SQL comment marker %q in %q", surf.name, p, marker, sql)
+				}
+			}
+		}
+	}
+}
+
+// Order, OrderPinNulls, OrderTerm and Cursor must not execute raw SQL
+// expressions, comma-separated second columns, positional terms or WHERE bypasses.
+func TestOrderAndCursorBlockSQLInjection(t *testing.T) {
+	db := postsDB(t)
+	if _, err := db.Exec(`ALTER TABLE posts ADD COLUMN secret TEXT DEFAULT 'z'`); err != nil {
+		t.Fatal(err)
+	}
+
+	q, _ := Select("id").From("posts").Order("posts.id", "ASC").Build()
+	if got := queryIDs(t, db, q, nil); len(got) == 0 {
+		t.Fatalf("happy path dotted order failed: %s", q)
+	}
+
+	caseExpr := "CASE WHEN secret LIKE 'z%' THEN 1 ELSE 2 END"
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{"order_case", first(Select("id").From("posts").Order(caseExpr, "ASC").Build())},
+		{"order_pin_case", first(Select("id").From("posts").OrderPinNulls(caseExpr, "ASC").Build())},
+		{"order_comma_quote", first(Select("id").From("posts").Order(`"id", secret`, "ASC").Build())},
+		{"order_dotted_comma", first(Select("id").From("posts").Order("posts.id, posts.secret", "ASC").Build())},
+		{"order_positional", first(Select("id").From("posts").Order("1", "ASC").Build())},
+	} {
+		rows, err := db.Query(tc.sql)
+		if err == nil {
+			rows.Close()
+			t.Errorf("%s executed injected ORDER BY on SQLite: %s", tc.name, tc.sql)
+		}
+	}
+
+	curSQL, curArgs := Select("id").From("posts").Cursor("1=1 OR id", "zzz", "forward").Build()
+	rows, err := db.Query(curSQL, curArgs...)
+	if err == nil {
+		rows.Close()
+		t.Errorf("Cursor accepted injected expression and executed on SQLite: %s", curSQL)
+	}
+}
+
+// OrderTerm, Order and Cursor must keyword-quote scrubbed keywords and
+// mixed-quoted dotted keywords, while keeping valid quoted SQL identifiers verbatim.
+func TestOrderIdentQuotingAndKeywords(t *testing.T) {
+	sql, _ := Select("id").From("posts").Order("TRUE ", "ASC").Cursor("TRUE ", false, "forward").Build()
+	if want := `SELECT id FROM posts WHERE ("true" > $1) ORDER BY "true" ASC`; sql != want {
+		t.Errorf("TRUE cursor: got %q, want %q", sql, want)
+	}
+	sql, _ = Select("id").From("posts").Order("order ", "ASC").Build()
+	if want := `SELECT id FROM posts ORDER BY "order" ASC`; sql != want {
+		t.Errorf("trailing-space keyword: got %q, want %q", sql, want)
+	}
+	sql, _ = Select("id").From("posts").Order(`"posts".order`, "ASC").Build()
+	if want := `SELECT id FROM posts ORDER BY "posts"."order" ASC`; sql != want {
+		t.Errorf("mixed dotted keyword: got %q, want %q", sql, want)
+	}
+	if got, want := OrderTerm(`"my.schema".group`, "DESC", false), `"my.schema"."group" DESC`; got != want {
+		t.Errorf("dotted-in-quote + keyword: got %q, want %q", got, want)
+	}
+	for _, ident := range []string{`"first name"`, `"a.b"`, `"weird""name"`, `"user-id"`, `"café"`} {
+		if got, want := OrderTerm(ident, "ASC", false), ident+" ASC"; got != want {
+			t.Errorf("OrderTerm(%s): got %q, want %q", ident, got, want)
+		}
+		curSQL, _ := Select("id").From("posts").Cursor(ident, "v", "forward").Build()
+		wantCur := "SELECT id FROM posts WHERE (" + ident + " > $1) ORDER BY " + ident + " ASC"
+		if curSQL != wantCur {
+			t.Errorf("Cursor(%s): got %q, want %q", ident, curSQL, wantCur)
+		}
+	}
+}
+
+// Comment-marker stripping in column slots must preserve markers inside closed
+// double-quoted identifiers while still stripping unquoted markers beside them.
+func TestColumnScrubKeepsQuotedMarkers(t *testing.T) {
+	sql, _ := Select(`"a--b"`, `"c/*d"`, `"e*/f"`).From("users").Build()
+	if want := `SELECT "a--b", "c/*d", "e*/f" FROM users`; sql != want {
+		t.Errorf("quoted comment markers: got %q, want %q", sql, want)
+	}
+	sql, _ = Select(`"a--b" - - drop`, `"unclosed - - drop`).From("users").Build()
+	if want := `SELECT "a--b"drop, "uncloseddrop FROM users`; sql != want {
+		t.Errorf("unquoted markers beside/unclosed quote: got %q, want %q", sql, want)
+	}
+}

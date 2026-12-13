@@ -202,31 +202,47 @@ func (g *gate) wrap(next http.Handler) http.Handler {
 			http.Redirect(w, r, u, http.StatusTemporaryRedirect)
 			return
 		}
-		if r.URL.Path == loginPath {
+		if gatepath.RoutedPath(r) == loginPath {
 			login.ServeHTTP(w, r)
 			return
 		}
-		if open && handler.IsForgedCrossSiteWrite(r) || !open && !safeMethod(r.Method) && handler.IsCrossSiteRequest(r) {
+		if crossSiteRefused(r, open) {
 			i18n.HTTPError(w, r, http.StatusForbidden, handler.ReasonCrossSiteRefused)
 			return
 		}
-		signed := g.hasSession(r)
-		if open && !signed {
-			w.Header().Set("Cache-Control", "no-store")
-			next.ServeHTTP(w, r)
-			return
-		}
-		if !signed {
-			w.Header().Set("Cache-Control", "no-store")
-			i18n.HTTPError(w, r, http.StatusUnauthorized, reasonNotSignedIn, map[string]any{"command": g.openCmd})
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		if g.user != nil {
-			r = r.WithContext(handler.SetUser(r.Context(), g.user))
-		}
-		next.ServeHTTP(w, r)
+		g.forward(next, w, r, open)
 	})
+}
+
+// crossSiteRefused reports the cross-site request the gate refuses: a
+// forged write on an open path, and off one every unsafe method.
+func crossSiteRefused(r *http.Request, open bool) bool {
+	if open {
+		return handler.IsForgedCrossSiteWrite(r)
+	}
+	return !safeMethod(r.Method) && handler.IsCrossSiteRequest(r)
+}
+
+// forward hands a request past the refusals to the app: without a session
+// an open path is reached anonymous and every other path answers 401, and
+// with one the request carries the local user.
+func (g *gate) forward(next http.Handler, w http.ResponseWriter, r *http.Request, open bool) {
+	signed := g.hasSession(r)
+	if open && !signed {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+		return
+	}
+	if !signed {
+		w.Header().Set("Cache-Control", "no-store")
+		i18n.HTTPError(w, r, http.StatusUnauthorized, reasonNotSignedIn, map[string]any{"command": g.openCmd})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if g.user != nil {
+		r = r.WithContext(handler.SetUser(r.Context(), g.user))
+	}
+	next.ServeHTTP(w, r)
 }
 
 func safeMethod(m string) bool {

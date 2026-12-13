@@ -3,13 +3,13 @@ package framework
 import (
 	"context"
 	"errors"
-	"net/http"
-	"slices"
-
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
+	"net/http"
+	"slices"
+	"strings"
 )
 
 // WithMCPControl installs the mutating MCP tools app_module_enable and
@@ -21,8 +21,8 @@ func WithMCPControl() AppOption {
 	}
 }
 
-// WithMCPControlGate replaces the control tools' gate,
-// MCPRequireRole("admin") by default. The gate must refuse a caller with no
+// WithMCPControlGate restricts listing and calling control tools, including
+// those implied by development mode. The gate must refuse a caller with no
 // identity itself. It panics on a nil gate.
 func WithMCPControlGate(gate func(ctx context.Context) error) AppOption {
 	if gate == nil {
@@ -90,6 +90,9 @@ func (a *App) registerControlTools() error {
 		IdempotentHint:  mcp.Bool(true),
 		OpenWorldHint:   mcp.Bool(false),
 	})}
+	if a.mcpControlDevImplied {
+		opts = append(opts, mcp.WithDevImplied())
+	}
 	if gate := controlToolGate(a.mcpControlDevImplied, a.mcpControlGate); gate != nil {
 		opts = append(opts, mcp.WithToolGate(gate))
 	}
@@ -182,10 +185,7 @@ var errEmbedNotAllowed = errors.New("this tool is not reachable from an embedded
 	"an embed grant is delegated, scoped, and lives in a page the app does not control")
 
 func controlToolGate(devImplied bool, override func(ctx context.Context) error) func(ctx context.Context) error {
-	if devImplied {
-		return nil
-	}
-	if override != nil {
+	if devImplied || override != nil {
 		return override
 	}
 	return MCPRequireRole("admin")
@@ -220,10 +220,23 @@ func (a *App) toggleModule(ctx context.Context, params map[string]any, enable bo
 		err = a.Modules().Disable(ctx, name)
 	}
 	if err != nil {
-		return nil, &mcp.RPCError{Code: mcp.ErrInvalidParams, Message: err.Error()}
+		if isModuleToggleRefusal(err) {
+			return nil, &mcp.RPCError{Code: mcp.ErrInvalidParams, Message: err.Error()}
+		}
+		return nil, err
 	}
 	return map[string]any{
 		"name":    name,
 		"enabled": enable,
 	}, nil
+}
+
+func isModuleToggleRefusal(err error) bool {
+	if errors.Unwrap(err) != nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.HasPrefix(msg, "module ") ||
+		strings.HasPrefix(msg, "cannot enable module ") ||
+		strings.HasPrefix(msg, "cannot disable module ")
 }

@@ -6,18 +6,26 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: redeem-throttled-and-bound-to-address
+    rule: verify-email carries a 30/min per-IP floor, and a verification link carries a tag over its token and the address it was mailed to, so the link verifies only while the account still holds that address and a link without the tag is refused.
+    enforced_by:
+      - test: battery/auth.TestVerifyEmailRedeemDefaultThrottle
+      - test: battery/auth.TestVerifyLinkBindsTheMailedAddress
   - id: send-needs-a-full-session
-    rule: send-verification has a 10/min per-IP floor, refuses a cross-site form and a pending session, logs hashes only in DevMode, and Init refuses the in-memory token store in production.
+    rule: send-verification has a 10/min per-IP floor, refuses a cross-site form, API tokens, embed grants, missing or soft-deleted users and a pending session before the limiter counts, logs hashes only in DevMode, and Init refuses the in-memory token store in production.
     enforced_by:
       - test: battery/auth.TestVerifyEmailSendDefaultThrottle
       - test: battery/auth.TestSendVerificationRejectsCrossSite
       - test: battery/auth.TestSendVerificationNeedsStepUp
       - test: battery/auth.TestEmailVerification_DevModeDoesNotLogLiveURL
       - test: battery/auth.TestLinkPluginsRefuseMemoryStore
+      - test: battery/auth.TestDelegatedCallersRefusedOnAuth
+      - test: battery/auth.TestSoftDeletedUserFailsSessionRoutes
   - id: link-proves-only-its-owner
-    rule: verify-email marks an address verified only with the session of the user the link was minted for, leaving the link redeemable for its owner when another account opens it.
+    rule: verify-email refuses API tokens, embed grants and missing or soft-deleted users, and marks an address verified only with the session of the user the link was minted for, leaving the link redeemable for its owner when another account opens it.
     enforced_by:
       - test: battery/auth.TestVerifyEmailNeedsOwnSession
+      - test: battery/auth.TestDelegatedCallersRefusedOnAuth
   - id: webmail-click-hops
     rule: A cross-site or metadata-less arrival at verify-email gets a same-origin hop to the same link before anything is redeemed.
     enforced_by:

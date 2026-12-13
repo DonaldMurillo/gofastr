@@ -59,7 +59,7 @@ func errCorrupt(path string) error {
 // LoadOrMint returns the identity stored under dir, minting a 0600 one first.
 func LoadOrMint(dir string) (*User, error) {
 	path := filepath.Join(dir, IdentityFile)
-	if b, err := readIfExists(path); err != nil {
+	if b, err := readOwnerOnly(path); err != nil {
 		return nil, err
 	} else if b != nil {
 		return parseIdentity(path, b)
@@ -73,7 +73,7 @@ func LoadOrMint(dir string) (*User, error) {
 		if os.IsExist(err) {
 			// Lost the race: another process minted it first. Its bytes
 			// go through the same grammar check as any other read.
-			if b, rerr := readIfExists(path); rerr == nil && b != nil {
+			if b, rerr := readOwnerOnly(path); rerr == nil && b != nil {
 				return parseIdentity(path, b)
 			}
 		}
@@ -88,17 +88,6 @@ func parseIdentity(path string, b []byte) (*User, error) {
 		return nil, errCorrupt(path)
 	}
 	return &User{id: id}, nil
-}
-
-func readIfExists(path string) ([]byte, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	return b, nil
 }
 
 func readOwnerOnly(path string) ([]byte, error) {
@@ -154,7 +143,11 @@ func Extractor(ctx context.Context) (any, bool) {
 	}
 	type ider interface{ GetID() string }
 	if u, ok := v.(ider); ok {
-		return u.GetID(), true
+		id := u.GetID()
+		if strings.TrimSpace(id) == "" {
+			return nil, false
+		}
+		return id, true
 	}
 	return nil, false
 }

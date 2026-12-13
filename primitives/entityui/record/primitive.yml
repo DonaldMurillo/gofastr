@@ -38,9 +38,10 @@ invariants:
       - test: framework/entityui.TestDuplicateBlanksRelationIndex
       - test: framework/entityui.TestCompositeDuplicateBlanksKey
   - id: create-starts-at-defaults
-    rule: A create form starts each field a create may set at its declared Default, and a Prefill, a ?prefill_<field> or a duplicate overrides it.
+    rule: A create form starts each field a create may set at its declared Default, and a Prefill, a ?prefill_<field> (never for Image or File fields) or a duplicate overrides it.
     enforced_by:
       - test: framework/entityui.TestCreateStartsAtDefaults
+      - test: framework/entityui.TestCreatePrefillSkipsMediaFields
   - id: generated-create-starts-at-defaults
     rule: A generated entity_form create control starts at its field's Default, written by the same internal/fieldtext calls entityui's create form makes, and a field with no Default or a file input starts empty.
     enforced_by:
@@ -55,12 +56,13 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestCreateReturnsToItsOrigin
   - id: writes-follow-write-access
-    rule: The record screen draws a write (the edit form, the header Save, a move, an app action, Duplicate, Delete, Undo) only for a caller the matching route would let make it; any other caller gets the fields as read-only values with no form.
+    rule: The record screen draws a write (the edit form, the header Save, a move, an app action, Duplicate, Delete, Undo, Override) only for a caller the matching route would let make it (never on another owner's row read only through Scope.CrossOwnerRead); any other caller gets the fields as read-only values with no form.
     enforced_by:
       - test: framework/entityui.TestWriteControlsFollowWriteAccess
       - test: framework/entityui.TestSweepRecordHeaderSaveNeedsUpdate
       - test: framework/entityui.TestUndoNeedsUpdatePermission
       - test: framework/entityui.TestRecordActionPermissionAndFailure
+      - test: framework/entityui.TestCrossOwnerReadNeverGrantsWrite
   - id: move-needs-its-exact-permission
     rule: A move that names a Permission draws only for a caller holding it exactly on this record, so a Wildcard role without it sees no button.
     enforced_by:
@@ -124,7 +126,7 @@ invariants:
       - test: framework/entityui.TestRelationOpenRefusedRecord
       - test: framework/entityui.TestRelationOpenDeniedRow
   - id: picker-answers-as-the-caller
-    rule: PickerHandler answers only for an editable relation field, past the host entity's read gate and the related entity's, lists only rows the related record gate allows, and answers a failed read with a 500, never an empty list.
+    rule: "PickerHandler refuses cross-site requests and a bare Origin: null with 403 (IsCrossSiteRequestStrict), enforces the host entity's read gate before inspecting field, answers only for an editable non-omitted relation field past the related entity's gate, lists only rows the related record gate allows, and answers a failed read with a 500, never an empty list."
     enforced_by:
       - test: framework/entityui.TestPickerHandlerReadGates
       - test: framework/entityui.TestPickerHandlerHostGate
@@ -135,6 +137,8 @@ invariants:
       - test: framework/entityui.TestSweepRecordPickerRefusesNonJSON
       - test: framework/entityui.TestPickerHandlerMatchesTitlesWithoutSearchFields
       - test: framework/entityui.TestPickerHandlerSaysWhenCutOff
+      - test: framework/entityui.TestFetchEndpointsRefuseCrossSiteAndGet
+      - test: framework/entityui.TestBulkAndPickerGateBeforeInspecting
   - id: callbacks-run-as-the-caller
     rule: Every app callback the record screen runs (a tab, a side panel, a replaced body, a kind's Input) and the component it returns get the caller's context with any elevation removed.
     enforced_by:
@@ -212,16 +216,18 @@ invariants:
       - test: framework/entityui.TestUploadFileHrefRefusesEscapes
       - test: framework/entityui.TestSweepRecordFileHrefRefusesProtocolRelative
   - id: steps-only-over-their-list
-    rule: The drawer's previous and next records draw only when the record opens as a drawer over its own entity's list at Base.
+    rule: The drawer's previous and next records draw only when the record opens as a drawer over its own entity's list at Base, skipping any neighbour the caller's per-record read gate or BeforeGet hooks refuse.
     enforced_by:
       - test: framework/entityui.TestDrawerStepsOnlyOverTheList
+      - test: framework/entityui.TestPerRecordReadGateAndGetHooksHold
   - id: record-lookups-read-behind-the-gate
-    rule: RecordTitle and SearchRecords read behind each record's own gate and the read hooks, and RecordHidden hides a record its hooked read misses (live or trashed), a record whose read fails, and a purged record from a caller whose read hooks restrict.
+    rule: RecordTitle and SearchRecords read behind each record's own gate and the read hooks, and RecordHidden hides a live or trashed record that either BeforeGet or BeforeList excludes or restricts, a record whose read fails, and a purged record from a caller whose read hooks restrict.
     enforced_by:
       - test: framework/entityui.TestRecordTitleRefusesDeniedRow
       - test: framework/entityui.TestSearchRecordsPassesReadGates
       - test: framework/entityui.TestSearchRecordsReadsPastRefusedRows
       - test: framework/entityui.TestSweepRecordHiddenFailsClosedOnReadError
+      - test: framework/entityui.TestRecordHiddenHonorsListAndGetHooks
       - test: battery/admin.TestAuditPurgedRecordFollowsHooks
       - test: battery/admin.TestReadHookParityAdmin
 decisions:

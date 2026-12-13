@@ -26,10 +26,11 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/session.TestExportRefusesAStuckStore
   - id: export-bundle-owner-only
-    rule: The bundle is written to OutPath.tmp created 0600 with its open handle tightened to 0600, then renamed, so neither a fresh file nor a leftover world-readable tmp leaves the bundle readable by others.
+    rule: The bundle is written through a fresh exclusive sibling temporary file tightened to 0600 and atomically replaces OutPath, so neither a leftover world-readable tmp nor a symlink planted at OutPath.tmp compromises the bundle or leaves it readable by others.
     enforced_by:
       - test: framework/experimental/harness/session.TestExportZipIsOwnerOnly
       - test: framework/experimental/harness/session.TestExportTightensLeftoverTmp
+      - test: framework/experimental/harness/session.TestExportBundleReplacesWhole
   - id: export-counts-skipped-events
     rule: An event whose stored payload does not marshal is left out of events.jsonl and counted in the manifest's skipped_events.
     enforced_by:
@@ -44,6 +45,10 @@ invariants:
       - test: framework/experimental/harness/session.TestDeepRedactKeepsEventsValid
       - test: framework/experimental/harness/session.TestExportMaintainerIncludesReport
       - test: framework/experimental/harness/session.TestDeepRedactCountsHits
+  - id: maintainer-export-redacts-harness-tokens
+    rule: At RedactMaintainer the deep patterns also redact two-part harness control capability tokens and match email addresses and 64-character hex tokens case-insensitively.
+    enforced_by:
+      - test: framework/experimental/harness/session.TestExportMaintainerRedactsHarnessToken
 decisions:
   - id: standard-export-trusts-on-write-redaction
     date: 2026-11-18

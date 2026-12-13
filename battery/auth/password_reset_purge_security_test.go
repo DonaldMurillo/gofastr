@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // A failed passkey purge used to return before the other purges ran, so a
@@ -24,5 +25,62 @@ func TestResetPurgeFailStillRevokes(t *testing.T) {
 	}
 	if sess, err := f.mgr.SessionStore().Get(context.Background(), stolen); err == nil && sess != nil {
 		t.Fatal("session minted before the reset survived a failed passkey purge")
+	}
+}
+
+var errProbePurge = probePurgeError{}
+
+type probePurgeError struct{}
+
+func (probePurgeError) Error() string { return "purge down" }
+
+// probePurgeDown is a token store whose table cannot be reached for a purge.
+type probePurgeDown struct{ *MemoryMagicLinkTokenStore }
+
+func (probePurgeDown) DeleteTokensForPayload(context.Context, string) (int, error) {
+	return 0, errProbePurge
+}
+
+// Property: a password reset reports failure when the account's other reset
+// links could not be dropped, as it does for a failed magic-link purge.
+func TestResetFailsIfSiblingPurgeFails(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		store  func() MagicLinkTokenStore
+		wantOK bool
+	}{
+		{"store purges", func() MagicLinkTokenStore { return NewMemoryMagicLinkTokenStore() }, true},
+		{"store cannot purge", func() MagicLinkTokenStore { return probePurgeDown{NewMemoryMagicLinkTokenStore()} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assertSiblingPurgeAnswer(t, tc.store(), tc.wantOK) })
+	}
+}
+
+// assertSiblingPurgeAnswer resets a password while store holds the account's
+// links: 200 with the sibling link spent when it purges, 500 when it cannot.
+func assertSiblingPurgeAnswer(t *testing.T, store MagicLinkTokenStore, wantOK bool) {
+	t.Helper()
+	h := newPurgeHarness(t, "m@example.com", nil)
+	h.reset.store = store
+	mint := func() string {
+		tok, err := createPurposeToken(context.Background(), h.reset.store, purposeReset, h.user.ID, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	stale, used := mint(), mint()
+	code := h.post(t, "/auth/reset-password", map[string]string{"token": used, "password": "brandnewpw1"}, "")
+	if wantOK {
+		if code != http.StatusOK {
+			t.Fatalf("reset with a purging store = %d, want 200", code)
+		}
+		if _, err := h.reset.store.RedeemToken(context.Background(), stale); err == nil {
+			t.Fatal("a sibling reset link survived the reset")
+		}
+		return
+	}
+	if code != http.StatusInternalServerError {
+		t.Fatalf("SECURITY: reset whose sibling-link purge failed answered %d, want 500: the account's other reset links are still live and the caller is told the reset evicted them", code)
 	}
 }

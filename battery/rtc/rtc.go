@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mountpath"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/stream"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -350,6 +351,11 @@ func (s *Signaler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Authorize == nil {
 		panic("rtc: ServeHTTP: Config.Authorize is nil: the endpoint must decide who joins")
 	}
+	if !s.originAllowed(r) {
+		s.logger.Warn("rtc: join refused", "reason", "origin")
+		i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+		return
+	}
 	join, err := s.cfg.Authorize(r) //gofastr:allow(unrechecked) re-run per frame and on the idle ticker through the recheck closure serve's loop calls (peerHeld → Authorize(fresh)), a callback parameter the rule cannot follow
 	if err != nil {
 		var he *HTTPError
@@ -365,6 +371,16 @@ func (s *Signaler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		again, err := s.cfg.Authorize(fresh) //gofastr:allow(unrechecked) this IS the re-run the connect-time call above is judged against, inside the recheck closure handed to serve
 		return err == nil && again.Room == join.Room && again.User == join.User && again.Role == join.Role
 	})
+}
+
+func (s *Signaler) originAllowed(r *http.Request) bool {
+	if s.cfg.WS.CheckOrigin != nil {
+		return s.cfg.WS.CheckOrigin(r)
+	}
+	if len(r.Header.Values("Origin")) > 1 {
+		return false
+	}
+	return netguard.OriginAllowed(r, nil)
 }
 
 func (s *Signaler) refuse(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase, params map[string]any) {

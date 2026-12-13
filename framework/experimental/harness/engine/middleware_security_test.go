@@ -84,8 +84,9 @@ func TestContextInjectionTagBreakout(t *testing.T) {
 // stubRouter is an AnswerRouter whose channel the test controls.
 type stubRouter struct{ ch chan PermissionAnswer }
 
-func (s stubRouter) Subscribe(ids.SessionID, ids.CallID) <-chan PermissionAnswer { return s.ch }
-func (stubRouter) Unsubscribe(ids.SessionID, ids.CallID)                         {}
+func (s stubRouter) Subscribe(ids.SessionID, ids.CallID) (<-chan PermissionAnswer, func()) {
+	return s.ch, func() {}
+}
 
 // TestPermissionGateFailsClosed asserts the gate's core property: a
 // tool call that is not explicitly allowed must never reach the tool.

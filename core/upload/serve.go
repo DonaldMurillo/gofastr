@@ -12,19 +12,62 @@ import (
 )
 
 func scriptableHead(ct string) bool {
+	switch MediaType(ct) {
+	case "text/html",
+		"application/xhtml+xml",
+		"image/svg+xml",
+		"text/xml",
+		"application/xml",
+		"text/xsl",
+		"application/xslt+xml",
+		"application/zip",
+		"application/x-gzip",
+		"application/x-rar-compressed",
+		"application/wasm",
+		"application/postscript":
+		return true
+	}
 	ct = strings.ToLower(ct)
-	return strings.HasPrefix(ct, "text/html") ||
-		strings.HasPrefix(ct, "application/xhtml") ||
+	return strings.HasPrefix(ct, "application/xhtml") ||
 		strings.HasPrefix(ct, "image/svg") ||
-		strings.HasPrefix(ct, "text/xml") ||
-		strings.HasPrefix(ct, "application/xml") ||
-		strings.HasPrefix(ct, "text/xsl") ||
 		strings.HasPrefix(ct, "application/xslt")
 }
 
+func scriptableBytes(head []byte) bool {
+	if isExecutableMagic(head) {
+		return true
+	}
+	trimmed := bytes.TrimPrefix(head, []byte{0xEF, 0xBB, 0xBF})
+	trimmed = bytes.TrimLeft(trimmed, " \t\r\n\f\v")
+	return len(trimmed) >= 4 && strings.EqualFold(string(trimmed[:4]), "<svg")
+}
+
+func isExecutableMagic(head []byte) bool {
+	if len(head) >= 2 && head[0] == 'M' && head[1] == 'Z' {
+		return true
+	}
+	if len(head) >= 4 && head[0] == 0x7f && head[1] == 'E' && head[2] == 'L' && head[3] == 'F' {
+		return true
+	}
+	if len(head) < 4 {
+		return false
+	}
+	m := uint32(head[0])<<24 | uint32(head[1])<<16 | uint32(head[2])<<8 | uint32(head[3])
+	switch m {
+	case 0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe, 0xbebafeca:
+		return true
+	}
+	return false
+}
+
 func scriptableExt(key string) bool {
-	switch ext(key) {
-	case "html", "htm", "xhtml", "svg", "xml", "xsl", "xslt":
+	e := ext(strings.TrimRight(key, " ."))
+	if dangerousExecExts[e] {
+		return true
+	}
+	switch e {
+	case "xml", "xsl", "xslt", "shtml", "shtm", "xht", "mhtml", "mht", "svgz",
+		"ps1", "jar", "msi", "zip", "gz", "rar":
 		return true
 	}
 	return false
@@ -75,7 +118,7 @@ func serveStream(w http.ResponseWriter, r *http.Request, key string, rc io.Reade
 		return
 	}
 
-	setServeHeaders(w, key, http.DetectContentType(head))
+	setServeHeaders(w, key, head)
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
@@ -97,14 +140,15 @@ func serveSeekable(w http.ResponseWriter, r *http.Request, key string, rs io.Rea
 		return
 	}
 
-	setServeHeaders(w, key, http.DetectContentType(head[:n]))
+	setServeHeaders(w, key, head[:n])
 
 	http.ServeContent(w, r, "", time.Time{}, rs)
 }
 
-func setServeHeaders(w http.ResponseWriter, key, contentType string) {
+func setServeHeaders(w http.ResponseWriter, key string, head []byte) {
+	contentType := http.DetectContentType(head)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if scriptableHead(contentType) || scriptableExt(key) {
+	if scriptableHead(contentType) || scriptableBytes(head) || scriptableExt(key) {
 		contentType = "application/octet-stream"
 		w.Header().Set("Content-Disposition", "attachment")
 	}

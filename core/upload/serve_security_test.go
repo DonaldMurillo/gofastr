@@ -167,3 +167,85 @@ func TestServeGuardAppliesToHeadRequests(t *testing.T) {
 		})
 	}
 }
+
+// Property: ServeHandler forces archives, executables, SVG bodies without an
+// .svg extension, extra scriptable extensions, and legacy trailing-dot keys
+// to application/octet-stream + Content-Disposition: attachment across GET
+// and HEAD and both Storage and RangeGetter paths.
+func TestServeForcesDownloadDangerous(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		key     string
+		body    string
+		wantAtt bool
+		localOK bool
+	}{
+		{"happy png inline", "photo.png", "\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 32), false, true},
+		{"svg body behind png ext", "avatar.png", `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>`, true, true},
+		{"zip archive", "bundle.zip", "PK\x03\x04" + strings.Repeat("\x00", 32), true, true},
+		{"gzipped svg", "icon.svgz", "\x1f\x8b\x08\x00" + strings.Repeat("\x00", 32), true, true},
+		{"executable extension", "script.js", "alert(document.domain);", true, true},
+		{"pe binary behind bin ext", "tool.bin", "MZ\x90\x00\x03\x00\x00\x00\x04\x00", true, true},
+		{"shtml extension", "page.shtml", "<!--#exec cmd=\"id\"-->", true, true},
+		{"legacy trailing dot svg", "legacy.svg.", "<svg/>", true, false},
+	}
+
+	local := newTestLocalStorage(t, t.TempDir())
+	for _, tc := range cases {
+		if tc.localOK {
+			saveKey(t, local, tc.key, tc.body)
+		}
+	}
+
+	for _, tc := range cases {
+		surfaces := []struct {
+			name  string
+			store Storage
+		}{{"stream", nonSeekableStorage{data: tc.body}}}
+		if tc.localOK {
+			surfaces = append(surfaces, struct {
+				name  string
+				store Storage
+			}{"range", local})
+		}
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			for _, surface := range surfaces {
+				t.Run(tc.name+"/"+method+"/"+surface.name, func(t *testing.T) {
+					assertServeDisposition(t, surface.store, method, tc.key, tc.wantAtt)
+				})
+			}
+		}
+	}
+}
+
+func assertServeDisposition(t *testing.T, store Storage, method, key string, wantAtt bool) {
+	t.Helper()
+	h := ServeHandler(store)
+	req := httptest.NewRequest(method, "/uploads/"+key, nil)
+	req.SetPathValue("key", key)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	ct := rec.Header().Get("Content-Type")
+	cd := rec.Header().Get("Content-Disposition")
+	if wantAtt {
+		if ct != "application/octet-stream" {
+			t.Errorf("Content-Type = %q, want application/octet-stream", ct)
+		}
+		if !strings.HasPrefix(cd, "attachment") {
+			t.Errorf("Content-Disposition = %q, want attachment", cd)
+		}
+		return
+	}
+	if !strings.HasPrefix(ct, "image/png") {
+		t.Errorf("happy PNG Content-Type = %q, want image/png", ct)
+	}
+	if cd != "" {
+		t.Errorf("happy PNG got unexpected Content-Disposition = %q", cd)
+	}
+}

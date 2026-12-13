@@ -65,6 +65,13 @@ staged_git() {
     git "$@"
   fi
 }
+staged_primitives() {
+  if [ -n "$commit_index" ]; then
+    GIT_INDEX_FILE=$commit_index go run ./cmd/primitives "$@"
+  else
+    go run ./cmd/primitives "$@"
+  fi
+}
 
 # Temp files and the background review, cleaned up however the hook exits.
 # One quoted variable per path: a list expanded unquoted would split a
@@ -107,7 +114,7 @@ pass "go build ./..."
 # pick a newer Go than the installed one, gofmt's output differs between
 # releases, and CI formats with the toolchain's.
 gofmt_bin="$(go env GOROOT)/bin/gofmt"
-gofmt_output=$(for f in $(git ls-files '*.go'); do [ -f "$f" ] && printf '%s\n' "$f"; done | xargs "$gofmt_bin" -l)
+gofmt_output=$(for f in $(git ls-files '*.go'); do [ -f "$f" ] && printf '%s\n' "$f"; done | "$(git rev-parse --show-toplevel)/scripts/run-chunked.sh" "$gofmt_bin" -l)
 if [ -n "$gofmt_output" ]; then
   fail "Files not formatted:"
   echo "$gofmt_output"
@@ -131,8 +138,7 @@ pass "Cognitive complexity gate"
 # and its generated import-ban tests up to date, regardless of which coding
 # harness or human made the edit.
 echo ""
-go run ./cmd/primitives lint >/dev/null || { fail "Primitives registry lint (go run ./cmd/primitives lint)"; exit 1; }
-go run ./cmd/primitives gen --check || { fail "Primitives generated files stale (run: go run ./cmd/primitives gen)"; exit 1; }
+staged_primitives check --staged || { fail "Primitives commit index invalid (run: go run ./cmd/primitives check --staged)"; exit 1; }
 pass "Primitives registry clean"
 
 # ---- 3. Secret/credential scanning ----
@@ -296,7 +302,9 @@ else
   pass "Deterministic tests passed"
 
   echo ""
-  COVERPROFILE="$coverprofile" bash scripts/coverage-floors.sh
+  # Through its shebang, like the gate above: a bare `bash` on PATH can be
+  # another bash (WSL's launcher on Windows), which drops this environment.
+  COVERPROFILE="$coverprofile" ./scripts/coverage-floors.sh
   pass "Coverage floors hold"
 fi
 

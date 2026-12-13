@@ -15,11 +15,12 @@ invariants:
       - test: core/netguard.TestIsInternalReservedIPv4Ranges
       - test: core/netguard.TestIsInternalSiteLocalV6
   - id: mapped-and-translated-forms
-    rule: An IPv4-mapped IPv6 address is judged as its IPv4, and a NAT64 (64:ff9b::/96 and 64:ff9b:1::/48 with a zero u octet and suffix), 6to4, IPv4-compatible or Teredo address by the IPv4 it carries, Teredo by its server and its inverted client alike, after the direct ranges so the unspecified and loopback IPv6 addresses keep their own verdict.
+    rule: An IPv4-mapped IPv6 address is judged as its IPv4, and a NAT64 (64:ff9b::/96, 64:ff9b:1::/96, and 64:ff9b:1::/48 with a zero u octet and suffix), SIIT IPv4-translated (::ffff:0:0:0/96), 6to4, IPv4-compatible or Teredo address by the IPv4 it carries, Teredo by its server and its inverted client alike, after the direct ranges so the unspecified and loopback IPv6 addresses keep their own verdict.
     enforced_by:
       - test: core/netguard.TestMappedMatchesPlainClassification
       - test: core/netguard.TestIsInternalTranslationPrefixes
       - test: core/netguard.TestTeredoChecksBothIPv4Addresses
+      - test: core/netguard.TestNAT64Local96AndSIITClassified
   - id: reason-agrees-with-predicate
     rule: Reason is non-empty exactly when IsInternal is true, through the same direct and translated checks.
     enforced_by:

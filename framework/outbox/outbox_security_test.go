@@ -1,11 +1,14 @@
 package outbox
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/framework/event"
@@ -108,4 +111,74 @@ func TestPGFailureSettleAcceptsMultibyteError(t *testing.T) {
 	if !lastErr.Valid || !utf8.ValidString(lastErr.String) || len(lastErr.String) > 2000 {
 		t.Fatalf("last_error = %q (valid=%v, len=%d), want valid UTF-8 of at most 2000 bytes", lastErr.String, lastErr.Valid, len(lastErr.String))
 	}
+}
+
+type panicOutboxStringer struct{}
+
+func (panicOutboxStringer) String() string { panic("stringer exploded") }
+
+// TestOutboxPanicAndErrorScrubbed pins that outbox consumer panics are logged
+// scrubbed without leaking their payload into LastError, and handler errors
+// written to LastError scrub control/bidi bytes.
+func TestOutboxPanicAndErrorScrubbed(t *testing.T) {
+	ctx := context.Background()
+	db, o := openOutbox(t, WithMaxAttempts(1), WithHandlerGrace(time.Hour))
+
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+
+	const secret = "postgres://admin:hunter2@10.0.0.1/app"
+	o.Consume("panic-secret", "t.panic", func(context.Context, event.Event) error {
+		panic(secret + "\r\n\x1b[2J\u202e")
+	})
+	o.Consume("dirty-err", "t.dirty", func(context.Context, event.Event) error {
+		return errors.New("bad input\r\nforged\x1b[2J\u202e")
+	})
+	o.Consume("clean-err", "t.clean", func(context.Context, event.Event) error {
+		return errors.New("boom")
+	})
+
+	panicRow := stageTestOutboxRow(t, db, o, "t.panic")
+	dirtyRow := stageTestOutboxRow(t, db, o, "t.dirty")
+	cleanRow := stageTestOutboxRow(t, db, o, "t.clean")
+	o.pump(ctx)
+
+	dPanic := findDelivery(t, mustDeliveries(t, o, panicRow), "panic-secret")
+	if dPanic.Status != "dead" || dPanic.LastError == "" || strings.Contains(dPanic.LastError, "hunter2") || strings.ContainsAny(dPanic.LastError, "\r\n\x1b\u202e") {
+		t.Errorf("panic delivery LastError unsafe or missing: %+v", dPanic)
+	}
+	if !strings.Contains(logs.String(), "hunter2") || strings.ContainsAny(logs.String(), "\x1b\u202e") {
+		t.Errorf("outbox panic diagnostic not logged scrubbed:\n%s", logs.String())
+	}
+
+	if err := invokeHandler(ctx, func(context.Context, event.Event) error { panic(panicOutboxStringer{}) }, event.Event{ID: "r1", Type: "t.str"}, "c1"); err == nil {
+		t.Error("invokeHandler returned nil for panicking Stringer")
+	}
+
+	dDirty := findDelivery(t, mustDeliveries(t, o, dirtyRow), "dirty-err")
+	if strings.ContainsAny(dDirty.LastError, "\r\n\x1b\u202e") || !strings.Contains(dDirty.LastError, "bad input") {
+		t.Errorf("dirty delivery LastError unsafe or mangled: %q", dDirty.LastError)
+	}
+	if dClean := findDelivery(t, mustDeliveries(t, o, cleanRow), "clean-err"); dClean.LastError != "boom" {
+		t.Errorf("clean LastError = %q, want %q", dClean.LastError, "boom")
+	}
+}
+
+func stageTestOutboxRow(t *testing.T, db *sql.DB, o *Outbox, eventType string) string {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := o.Append(ctx, tx, eventType, map[string]any{"k": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

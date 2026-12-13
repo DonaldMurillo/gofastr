@@ -49,7 +49,7 @@ func SavePreset(path string, pf *PresetFile) error {
 }
 
 func writeRuleFile(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := fileperm.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(v, "", "  ")

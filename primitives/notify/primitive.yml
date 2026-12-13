@@ -9,9 +9,10 @@ on_change:
   - A new Extra key a bundled channel reads, or a new default-router channel name, goes in notifications.md.
 invariants:
   - id: host-code-panics-become-errors
-    rule: A panic in the router, a templater, a channel's Send or the error callback comes back from Send as an error naming what panicked, never as a crash of the fan-out goroutine, and a panicking error callback becomes that channel's reported error.
+    rule: A panic in the router, a templater, a channel's Send or the error callback comes back from Send as an error naming what panicked with its value scrubbed through textsafe.Recovered, never as a crash of the fan-out goroutine, and a panicking error callback becomes that channel's reported error.
     enforced_by:
       - test: battery/notify.TestPanickingHostCodeBecomesAnError
+      - test: battery/notify.TestNotifyLogsAndPanicsScrubbed
   - id: router-names-resolve-to-registered-channels
     rule: Send sends to each name the router returns once, drops a name no registered channel carries, and returns ErrNoChannels when none is left.
     enforced_by:
@@ -56,9 +57,10 @@ invariants:
     enforced_by:
       - test: battery/notify.TestTemplaterOwnsExtraMaps
   - id: logger-channel-redacts
-    rule: LoggerChannel writes the subject and text body through email.RedactBody, so a credential URL never reaches the log.
+    rule: LoggerChannel writes Notification.Type through textsafe.ScrubControlBytes and writes the subject and text body through email.RedactBody, so control bytes, newlines, bidi codepoints and credential URLs never reach the log.
     enforced_by:
       - test: battery/notify.TestLoggerChannelRedactsCredentialURLs
+      - test: battery/notify.TestNotifyLogsAndPanicsScrubbed
 decisions:
   - id: html-body-through-html-template
     date: 2026-11-20

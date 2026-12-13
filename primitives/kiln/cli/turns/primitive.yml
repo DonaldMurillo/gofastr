@@ -29,9 +29,10 @@ invariants:
     enforced_by:
       - test: cmd/kiln.TestKilnAgentTurnPipeWedge
   - id: turn-kills-its-group
-    rule: The adapter child leads its own process group on Unix, and that group is SIGKILLed on cancel and again when the turn ends.
+    rule: On Unix the adapter child joins an internal/procgroup holder-backed group; cancellation SIGKILLs that group promptly, and ending the turn sweeps remaining members before reaping the holder, so the PGID stays reserved across the child's Wait and every failed start releases its holder.
     enforced_by:
       - test: cmd/kiln.TestAgentTurnCancelIsPrompt
+      - test: cmd/kiln.TestAgentTurnUsesHeldGroup
       - test: cmd/kiln.TestAgentTurnEndKillsGroup
       - test: cmd/kiln.TestAgentTurnCancelKillsGroup
   - id: stdout-capture-is-capped
@@ -50,6 +51,7 @@ invariants:
     enforced_by:
       - test: cmd/kiln.TestTurnRunsInAFreshChildDir
       - test: cmd/kiln.TestAgentWorkDirOwnerOnlyUnique
+      - test: cmd/kiln.TestAgentTurnDirReportsCreateFailure
   - id: argv-panic-skips-turn
     rule: A panicking adapter BuildArgs costs one skipped turn, logged through textsafe.Recovered, not the process.
     enforced_by:
@@ -111,9 +113,10 @@ decisions:
   - id: kill-the-whole-group
     date: 2026-11-27
     status: accepted
-    decision: killGroup SIGKILLs the process group the adapter child leads (-pid); the group id stays reserved while any member lives, so the signal cannot reach another process's group while anything is left to kill.
+    decision: internal/procgroup owns the turn's Unix group and keeps a holder until Release sweeps and reaps it; Cancel signals the held group and post-Wait cleanup releases it (platform/pgid-holder-and-no-pdeathsig).
     rejected:
       - option: SIGKILL only the child's pid.
         why: A shell the adapter backgrounded outlives the turn and keeps editing the world.
-    revisit_if: A supported platform reuses a process-group id while members of the old group still run.
+      - option: Signal -childPID after Wait without a holder.
+        why: Wait may reap the last member, allowing an unrelated group to reuse that id before cleanup signals it.
     upholds: [turn-kills-its-group]

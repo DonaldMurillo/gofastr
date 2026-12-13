@@ -440,11 +440,11 @@
     },
 
     /** Fetch partial HTML from server and inject into selector. A
-        followed 3xx is another URL's page: nothing injected, ''. */
+        3xx is refused and nothing is injected, returning ''. */
     async fetchPage(url, selector) {
       if (!this._originOK(url)) return '';
-      const r = await _fetch(url, { headers: { 'X-Gofastr-Partial': '1' } });
-      if (r.redirected) return '';
+      const r = await _fetch(url, { headers: { 'X-Gofastr-Partial': '1' }, redirect: 'error' }).catch(() => 0);
+      if (!r || r.redirected) return '';
       const html = await r.text();
       if (selector) {
         const el = document.querySelector(selector);
@@ -492,11 +492,12 @@
       const r = await _fetch(_lp('/__gofastr/action'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        redirect: 'error',
         // page: the owning screen's Policy reads this page's route params.
         body: JSON.stringify({ action, params, componentId, page: _unlocalize(location.pathname) }),
-      });
-      // A followed 3xx is another URL's answer: the action failed.
-      if (r.ok && !r.redirected) {
+      }).catch(() => 0);
+      // A refused or followed 3xx is another URL's answer: the action failed.
+      if (r && r.ok && !r.redirected) {
         const result = await r.json();
         if (result.message) {
           window.__gofastr._toastOrFallback(result.message);

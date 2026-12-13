@@ -7,6 +7,11 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: change-fails-when-the-account-stays-exposed
+    rule: A password change answers 500 when the other sessions could not be signed out or the mailed sign-ins could not be dropped, after running every step, while a store without the optional purge interfaces is warned about and serves on.
+    enforced_by:
+      - test: battery/auth.TestChangeFailsIfSessionsStay
+      - test: battery/auth.TestChangeFailsIfMailedLinksStay
   - id: hash-policy
     rule: HashPassword refuses the empty password, ValidatePasswordStrength counts characters against an eight-character floor, and a bcrypt input over 72 bytes is SHA-256 pre-hashed at hash and verify alike.
     enforced_by:
@@ -34,13 +39,14 @@ invariants:
       - test: battery/auth.TestCustomHasherDummyCachedOnce
       - test: battery/auth.TestJWTDiesWithCredentialChange
   - id: change-needs-the-interactive-session
-    rule: POST {base}/password refuses a cross-site form, an API-token or embed caller, a pending session, a session that has not passed an enabled second factor, and a failed 2FA-state lookup.
+    rule: POST {base}/password refuses a cross-site form, an API-token or embed caller, a missing or soft-deleted user, a pending session, a session that has not passed an enabled second factor, a failed 2FA-state lookup, and a non-JSON media type (415) before the per-IP login limiter counts it.
     enforced_by:
       - test: battery/auth.TestPasswordChangeCrossSiteRefused
       - test: battery/auth.TestPasswordChangeRefusesTokenAndEmbedCallers
       - test: battery/auth.TestPasswordChangePendingTwoFARefused
       - test: battery/auth.TestPasswordChangeNeedsTwoFAProof
       - test: battery/auth.TestPasswordChangeTwoFALookupErrorRefuses
+      - test: battery/auth.TestRefusedRequestsSpareTheBudget
   - id: change-checks-the-body
     rule: The change answers 422 for a missing, over-128-byte, too short or unconfirmed new password, a wrong current one and a new one equal to it, and spends the per-account login limiter before the check.
     enforced_by:

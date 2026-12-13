@@ -258,6 +258,90 @@ func TestLogSinks_BoundMethod(t *testing.T) {
 	}
 }
 
+// TestTraceSpanBoundsRequestValues is the span sink's share of the bound:
+// Tracing scrubbed the method and path but never truncated them, so a
+// forged max-length method or URL landed whole in the span name and in the
+// http.method and http.target attributes. Same caps as the log sinks.
+func TestTraceSpanBoundsRequestValues(t *testing.T) {
+	for _, shape := range []struct {
+		name, method, path string
+	}{
+		{"ordinary", http.MethodGet, "/orders/1"},
+		{"long path", http.MethodGet, "/" + strings.Repeat("A", 10000)},
+		{"long method", strings.Repeat("X", 10000), "/"},
+		{"CR then long path", http.MethodGet, "/x\r" + strings.Repeat("A", 10000)},
+	} {
+		t.Run(shape.name, func(t *testing.T) {
+			got := recordSpanRequestValues(t, shape.method, shape.path)
+			if shape.name == "ordinary" {
+				// The name is "HTTP " + method + " " + route.
+				if got.name != "HTTP GET unmatched" || got.method != http.MethodGet || got.target != "/orders/1" {
+					t.Fatalf("ordinary request: name=%q method=%q target=%q", got.name, got.method, got.target)
+				}
+				return
+			}
+			assertSpanRequestValuesBounded(t, got)
+		})
+	}
+}
+
+// spanRequestValues is a recorded span's name and its http.method,
+// http.target and http.route attributes.
+type spanRequestValues struct {
+	name, method, target, route string
+}
+
+// recordSpanRequestValues sends method and path through Tracing and
+// returns the one span it records.
+func recordSpanRequestValues(t *testing.T, method, path string) spanRequestValues {
+	t.Helper()
+	rec := spanRecordingTracer(t)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Method, req.URL.Path = method, path
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	Tracing()(ok).ServeHTTP(httptest.NewRecorder(), req)
+	spans := rec.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("spans recorded = %d, want 1", len(spans))
+	}
+	out := spanRequestValues{name: spans[0].Name()}
+	for _, kv := range spans[0].Attributes() {
+		switch string(kv.Key) {
+		case "http.method":
+			out.method = kv.Value.Emit()
+		case "http.target":
+			out.target = kv.Value.Emit()
+		case "http.route":
+			out.route = kv.Value.Emit()
+		}
+	}
+	return out
+}
+
+// assertSpanRequestValuesBounded fails when the span carries more of the
+// request's method or path than the log sinks keep, or a raw control byte.
+func assertSpanRequestValuesBounded(t *testing.T, got spanRequestValues) {
+	t.Helper()
+	// The name is "HTTP " + method + " " + route.
+	if n := len(got.name) - len("HTTP ") - len(" ") - len(got.route); n > maxRecoveryMethodLen {
+		t.Errorf("SECURITY: [trace-bound] span name carries %d bytes of the request method (cap %d)",
+			n, maxRecoveryMethodLen)
+	}
+	if len(got.method) > maxRecoveryMethodLen {
+		t.Errorf("SECURITY: [trace-bound] span attribute http.method carries %d bytes of a request method; "+
+			"the log sinks cap it at %d. Attack: a forged max-length method lands whole in every span the collector stores",
+			len(got.method), maxRecoveryMethodLen)
+	}
+	if len(got.target) > maxRecoveryPathLen {
+		t.Errorf("SECURITY: [trace-bound] span attribute http.target carries %d bytes of a request path; "+
+			"the log sinks cap it at %d. Attack: a forged max-length URL lands whole in every span the collector stores",
+			len(got.target), maxRecoveryPathLen)
+	}
+	if strings.ContainsAny(got.method+got.target+got.name, "\r\n") {
+		t.Errorf("SECURITY: [trace-bound] raw control byte reached the span: method=%q target=%q", got.method, got.target)
+	}
+}
+
 // TestRecovery_EncodeBeforeTruncate pins the order: the panic value is
 // control-byte-encoded FIRST and only then length-bounded. The reverse
 // (truncate-then-encode) lets the encoded form blow past the cap: N bytes

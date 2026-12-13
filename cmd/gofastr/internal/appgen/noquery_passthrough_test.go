@@ -1,7 +1,6 @@
 package appgen
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -70,7 +69,7 @@ screens:
 	if strings.Contains(crud, "NoQuery") {
 		t.Errorf("screens carry no per-screen column flags any more:\n%s", crud)
 	}
-	ent := fileContent(files, filepath.Join("entities", "cards.go"))
+	ent := fileContent(files, "entities/cards.go")
 	if !strings.Contains(ent, "NoQuery: true") {
 		t.Fatalf("the entity registration must keep the flag entityui reads:\n%s", ent)
 	}

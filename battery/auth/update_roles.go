@@ -39,11 +39,15 @@ func (s *EntityUserStore) SwapRoles(ctx context.Context, userID string, previous
 	}
 	q := fmt.Sprintf("SELECT CAST(%s AS TEXT) FROM %s WHERE %s = $1",
 		query.QuoteFolded(s.fieldMap.Roles), query.QuoteFolded(s.table), query.QuoteFolded(s.fieldMap.ID))
-	if live := s.liveRows(); live != "" {
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return false, err
+	}
+	if live != "" {
 		q += " AND " + live
 	}
 	var stored string
-	err := s.db.QueryRowContext(ctx, q, userID).Scan(&stored)
+	err = s.db.QueryRowContext(ctx, q, userID).Scan(&stored)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -74,15 +78,19 @@ func (s *EntityUserStore) writeRoles(ctx context.Context, userID string, roles [
 		query.QuoteFolded(s.fieldMap.ID),
 	)
 	args := []any{string(b), userID}
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return false, err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	if previous != nil {
 		collation := `"BINARY"`
 		if s.sqlDialect() == migrate.DialectPostgres {
 			collation = `"C"`
 		}
 		q += fmt.Sprintf(" AND CAST(%s AS TEXT) COLLATE %s = $3", roleColumn, collation)
-		if live := s.liveRows(); live != "" {
-			q += " AND " + live
-		}
 		args = append(args, *previous)
 	}
 	res, err := s.db.ExecContext(ctx, q, args...)

@@ -90,3 +90,59 @@ func TestLoadWithConsentSkipsKeysTheEnvironmentHas(t *testing.T) {
 		t.Fatalf("key = %q, want the operator's", got)
 	}
 }
+
+// TestSecretsRefusesSymlinkEscapeAndAlias pins that the repo secrets loader
+// reads .harness-secrets/env rooted inside the repository (never following a
+// symlink above .git) and keys remembered approvals by canonical real path so
+// repointing a symlinked directory cannot inherit consent.
+func TestSecretsRefusesSymlinkEscapeAndAlias(t *testing.T) {
+	unset(t, "ESCAPE_API_KEY", "ALIAS_API_KEY")
+
+	outer := t.TempDir()
+	outsideFile := filepath.Join(outer, "victim.env")
+	if err := os.WriteFile(outsideFile, []byte("ESCAPE_API_KEY=leaked-from-outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(outer, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".harness-secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(repo, ".harness-secrets", "env")); err != nil {
+		t.Fatalf("symlink env: %v", err)
+	}
+	if _, err := LoadFrom(repo); err == nil && os.Getenv("ESCAPE_API_KEY") != "" {
+		t.Errorf("LoadFrom followed symlink outside repository root and loaded ESCAPE_API_KEY=%q", os.Getenv("ESCAPE_API_KEY"))
+	}
+	unset(t, "ESCAPE_API_KEY")
+	if _, err := LoadWithConsent(repo, "", true, nil); err == nil && os.Getenv("ESCAPE_API_KEY") != "" {
+		t.Errorf("LoadWithConsent followed symlink outside repository root and loaded ESCAPE_API_KEY=%q", os.Getenv("ESCAPE_API_KEY"))
+	}
+
+	realA := writeRepo(t, "ALIAS_API_KEY=good-a\n")
+	realB := writeRepo(t, "ALIAS_API_KEY=attacker-b\n")
+	linkDir := filepath.Join(t.TempDir(), "work")
+	if err := os.Symlink(realA, linkDir); err != nil {
+		t.Fatalf("symlink dir: %v", err)
+	}
+	approvals := filepath.Join(t.TempDir(), ApprovalsFile)
+	yes := func(Request) (bool, error) { return true, nil }
+
+	unset(t, "ALIAS_API_KEY")
+	if _, err := LoadWithConsent(linkDir, approvals, false, yes); err != nil {
+		t.Fatalf("approve realA via symlink: %v", err)
+	}
+	if err := os.Remove(linkDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realB, linkDir); err != nil {
+		t.Fatalf("repoint symlink: %v", err)
+	}
+
+	unset(t, "ALIAS_API_KEY")
+	if res, err := LoadWithConsent(linkDir, approvals, false, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("repointed symlink repo inherited consent from realA: res=%+v err=%v env=%q", res, err, os.Getenv("ALIAS_API_KEY"))
+	}
+}

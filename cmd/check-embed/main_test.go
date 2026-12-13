@@ -3,17 +3,28 @@ package main
 import (
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/check-embed/embedcheck"
 )
 
-func TestCLIHonorsAllPatternsAndRejectsEmptyMatches(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "check-embed")
+func buildCheckEmbedBinary(t *testing.T) string {
+	t.Helper()
+	name := "check-embed"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
+	return binary
+}
+
+func TestCLIHonorsAllPatternsAndRejectsEmptyMatches(t *testing.T) {
+	binary := buildCheckEmbedBinary(t)
 	for _, test := range []struct {
 		name     string
 		patterns []string
@@ -35,10 +46,7 @@ func TestCLIHonorsAllPatternsAndRejectsEmptyMatches(t *testing.T) {
 }
 
 func TestCLIPrintsNotesAndFailsOnlyOnBlocking(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "check-embed")
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, output)
-	}
+	binary := buildCheckEmbedBinary(t)
 	for _, test := range []struct {
 		pattern string
 		code    int
@@ -67,10 +75,7 @@ func TestCLIPrintsNotesAndFailsOnlyOnBlocking(t *testing.T) {
 }
 
 func TestCLIPrintsOneLinePerNoteBeforeTheVerdict(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "check-embed")
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, output)
-	}
+	binary := buildCheckEmbedBinary(t)
 	t.Chdir("testdata")
 	_, notes, _, err := embedcheck.CheckAll("./src/giveups")
 	if err != nil || len(notes) < 2 {

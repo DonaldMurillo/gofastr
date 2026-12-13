@@ -31,50 +31,11 @@ func (b *RecordBuilder) createScreen(ctx context.Context, m *meta, base string) 
 	if m.hasAPI && !m.ch.CanCreateScoped(ctx) {
 		return accessDenied(ctx, m.plural(ctx), m.plural(ctx), 1)
 	}
-	values := map[string]string{}
-	for _, f := range m.fields {
-		if f.Default != nil && mayCreateSet(m, f) {
-			values[f.Name] = fieldtext.Form(f, f.Default)
-		}
-	}
-	if b.prefill != nil {
-		for k, v := range b.prefill {
-			values[k] = v
-		}
-	}
 	q := appui.QueryFromContext(ctx)
-	for name, vs := range q {
-		field, ok := strings.CutPrefix(name, "prefill_")
-		if !ok || len(vs) == 0 {
-			continue
-		}
-		if f, ok := m.field(field); ok && mayCreateSet(m, f) {
-			values[f.Name] = vs[0]
-		}
-	}
+	values := createPrefillValues(m, b.prefill, q)
 	if dup := q.Get("duplicate"); dup != "" {
-		if !canReadRecord(ctx, m.ch, dup) {
+		if !applyDuplicateValues(ctx, m, dup, values) {
 			return m.notFound(ctx)
-		}
-		hooked, herr := m.getRow(ctx, dup)
-		if herr != nil || hooked == nil {
-			return m.notFound(ctx)
-		}
-		row, err := m.getRowUnhooked(ctx, dup)
-		if err != nil || row == nil {
-			return m.notFound(ctx)
-		}
-		blank := uniqueBlank(m)
-		for _, f := range m.fields {
-			if !mayCreateSet(m, f) || blank[f.Name] {
-				continue
-			}
-			if fieldtext.Cell(m.rowValue(row, f.Name)) != fieldtext.Cell(m.rowValue(hooked, f.Name)) {
-				continue
-			}
-			if v := fieldtext.Form(f, m.rowValue(row, f.Name)); v != "" {
-				values[f.Name] = v
-			}
 		}
 	}
 	cfg := ui.PageHeaderConfig{
@@ -90,6 +51,59 @@ func (b *RecordBuilder) createScreen(ctx context.Context, m *meta, base string) 
 		saveButton(ctx, m, true),
 	)
 	return render.Join(drawerBar(ctx, "", ""), ui.PageHeader(cfg), b.drawForm(ctx, m, nil, nil, nil, values, base))
+}
+
+func createPrefillValues(m *meta, prefill map[string]string, q url.Values) map[string]string {
+	values := map[string]string{}
+	for _, f := range m.fields {
+		if f.Default != nil && mayCreateSet(m, f) {
+			values[f.Name] = fieldtext.Form(f, f.Default)
+		}
+	}
+	for k, v := range prefill {
+		values[k] = v
+	}
+	for name, vs := range q {
+		field, ok := strings.CutPrefix(name, "prefill_")
+		if !ok || len(vs) == 0 {
+			continue
+		}
+		if f, ok := m.field(field); ok && mayQueryPrefill(m, f) {
+			values[f.Name] = vs[0]
+		}
+	}
+	return values
+}
+
+func mayQueryPrefill(m *meta, f schema.Field) bool {
+	return mayCreateSet(m, f) && f.Type != schema.Image && f.Type != schema.File
+}
+
+func applyDuplicateValues(ctx context.Context, m *meta, dup string, values map[string]string) bool {
+	if !canReadRecord(ctx, m.ch, dup) {
+		return false
+	}
+	hooked, herr := m.getRow(ctx, dup)
+	if herr != nil || hooked == nil {
+		return false
+	}
+	row, err := m.getRowUnhooked(ctx, dup)
+	if err != nil || row == nil {
+		return false
+	}
+	blank := uniqueBlank(m)
+	for _, f := range m.fields {
+		if !mayCreateSet(m, f) || blank[f.Name] {
+			continue
+		}
+		if fieldtext.Cell(m.rowValue(row, f.Name)) != fieldtext.Cell(m.rowValue(hooked, f.Name)) {
+			continue
+		}
+		if v := fieldtext.Form(f, m.rowValue(row, f.Name)); v != "" {
+			values[f.Name] = v
+		}
+	}
+	return true
 }
 
 func uniqueBlank(m *meta) map[string]bool {

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -69,6 +70,9 @@ func TestAssetServerConfinesDiskSymlinks(t *testing.T) {
 }
 
 func TestAssetServerPreservesRootFS(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot rename a directory held open by os.Root")
+	}
 	directory := filepath.Join(t.TempDir(), "assets")
 	if err := os.Mkdir(directory, 0700); err != nil {
 		t.Fatal(err)

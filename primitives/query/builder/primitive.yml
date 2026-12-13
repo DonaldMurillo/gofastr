@@ -51,7 +51,7 @@ invariants:
     enforced_by:
       - test: core/query.TestTrailingLineCommentEndsBeforeTheCloseParen
   - id: identifier-slots-are-scrubbed
-    rule: Every table, join, order, cursor and column slot has control bytes removed and parens, semicolons and comment markers replaced by spaces before it is written, column slots also lose all spaces and tabs, and an order direction other than ASC or DESC is dropped.
+    rule: Every table and join slot has control bytes removed and parens, semicolons and comment markers replaced by spaces before it is written, column slots also lose all spaces and tabs and iteratively strip unquoted comment markers outside closed double-quoted identifiers so space removal cannot form --, /* or */, order and cursor slots keep plain, dotted, mixed-quoted or double-quoted SQL identifiers with every unquoted keyword part quoted and scrub raw expressions to keyword-quoted non-digit-leading identifiers, and an order direction other than ASC or DESC is dropped.
     enforced_by:
       - test: core/query.TestSelectFrom_DoesNotInterpolateUnsafeTableName
       - test: core/query.TestSelectColumns_DoesNotInterpolateUnsafeColumnExpression
@@ -59,6 +59,10 @@ invariants:
       - test: core/query.TestSelectOrder_DoesNotInterpolateUnsafeDirection
       - test: core/query.TestSelectJoin_DoesNotInterpolateUnsafeJoinPredicate
       - test: core/query.TestSelectCursor_DoesNotInterpolateUnsafeCursorField
+      - test: core/query.TestColumnScrubNoCommentSmuggle
+      - test: core/query.TestOrderAndCursorBlockSQLInjection
+      - test: core/query.TestOrderIdentQuotingAndKeywords
+      - test: core/query.TestColumnScrubKeepsQuotedMarkers
   - id: clean-identifier-scrub-allocates-nothing
     rule: Scrubbing an identifier that holds nothing to scrub returns it without allocating.
     enforced_by:

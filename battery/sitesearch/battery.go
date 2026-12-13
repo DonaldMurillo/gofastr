@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -273,6 +274,18 @@ func (b *Battery) render(caller context.Context) (*Index, map[string][]byte, err
 	}
 	ctx, done := anonymous(caller)
 	defer done()
+	pages, err := b.collectPages(ctx, app, host)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sitesearch: render pages: %w", err)
+	}
+	idx, files, err := b.build(ctx, pages)
+	if err == nil && caller.Err() != nil {
+		return nil, nil, caller.Err()
+	}
+	return idx, files, err
+}
+
+func (b *Battery) collectPages(ctx context.Context, app *framework.App, host *uihost.UIHost) ([]Page, error) {
 	var pages []Page
 	err := static.Walk(ctx, host, b.excluded, func(path, page string, err error) error {
 		if err != nil {
@@ -280,6 +293,9 @@ func (b *Battery) render(caller context.Context) (*Index, map[string][]byte, err
 				return err
 			}
 			app.Logger().Warn("sitesearch: page left out of the index", "path", path, "err", textsafe.StripUnsafe(err.Error()))
+			return nil
+		}
+		if !anonymousPageAllowed(ctx, host, path) {
 			return nil
 		}
 		p, ok, err := b.extract(path, page)
@@ -291,20 +307,30 @@ func (b *Battery) render(caller context.Context) (*Index, map[string][]byte, err
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("sitesearch: render pages: %w", err)
-	}
-	idx, files, err := b.build(ctx, pages)
-	if err == nil && caller.Err() != nil {
-		return nil, nil, caller.Err()
-	}
-	return idx, files, err
+	return pages, err
 }
 
 func anonymous(ctx context.Context) (context.Context, context.CancelFunc) {
 	c, cancel := context.WithCancel(context.Background())
 	stop := context.AfterFunc(ctx, cancel)
 	return c, func() { stop(); cancel() }
+}
+
+func anonymousPageAllowed(ctx context.Context, host *uihost.UIHost, path string) bool {
+	if host == nil || host.App == nil {
+		return true
+	}
+	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, coreapp.EscapeRoutePath(path), nil); err == nil {
+		ctx = coreapp.WithRequest(ctx, req)
+	}
+	d, ok, err := host.App.PagePolicy(ctx, path)
+	if !ok {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	return d.Kind == coreapp.DecisionAllow
 }
 
 func mountedHost(app *framework.App) *uihost.UIHost {
@@ -376,6 +402,9 @@ func (b *Battery) ExportStart(context.Context) error {
 // ExportPage implements static.Contributor: it indexes one exported page.
 func (b *Battery) ExportPage(path, html string) error {
 	if b.excluded(path) {
+		return nil
+	}
+	if app := b.app.Load(); app != nil && !anonymousPageAllowed(context.Background(), mountedHost(app), path) {
 		return nil
 	}
 	p, ok, err := b.extract(path, html)

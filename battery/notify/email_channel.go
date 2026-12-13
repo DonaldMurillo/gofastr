@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/battery/email"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 // ErrUnsafeRecipient reports a recipient or from address email.ValidateAddress refuses.
@@ -46,46 +48,26 @@ func (c *EmailChannel) Name() string { return c.channel }
 func (c *EmailChannel) Send(ctx context.Context, n Notification, r Rendered) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = fmt.Errorf("notify: email channel: sender panicked: %v", v)
+			err = fmt.Errorf("notify: email channel: sender panicked: %s", textsafe.Recovered(v))
 		}
 	}()
 	if n.To.Email == "" {
 		return nil
 	}
-	if _, ok := r.Extra["from"]; ok {
-		return fmt.Errorf("%w: rendered 'from' override not allowed", ErrUnsafeHeader)
-	}
-	from := c.from
-	if err := assertSafeAddress("to", n.To.Email); err != nil {
+	if err := c.validateEnvelope(n.To.Email, r); err != nil {
 		return err
 	}
-	if from != "" {
-		if err := assertSafeAddress("from", from); err != nil {
-			return err
-		}
+	headers, err := extractEmailHeaders(r.Extra)
+	if err != nil {
+		return err
 	}
-	var headers map[string]string
-	if raw, ok := r.Extra["headers"]; ok {
-		hdr, ok := raw.(map[string]string)
-		if !ok {
-			return fmt.Errorf("%w: headers must be map[string]string", ErrUnsafeHeader)
-		}
-		if err := validateCustomHeaders(hdr); err != nil {
-			return err
-		}
-		headers = hdr
-	}
-	var attachments []email.Attachment
-	if raw, present := r.Extra["attachments"]; present {
-		var ok bool
-		attachments, ok = raw.([]email.Attachment)
-		if !ok {
-			return ErrInvalidAttachments
-		}
+	attachments, err := extractEmailAttachments(r.Extra)
+	if err != nil {
+		return err
 	}
 	msg := email.Email{
 		To:          []string{n.To.Email},
-		From:        from,
+		From:        c.from,
 		Subject:     r.Subject,
 		TextBody:    r.TextBody,
 		HTMLBody:    r.HTMLBody,
@@ -93,6 +75,56 @@ func (c *EmailChannel) Send(ctx context.Context, n Notification, r Rendered) (er
 		Attachments: attachments,
 	}
 	return c.sender.Send(ctx, msg)
+}
+
+func (c *EmailChannel) validateEnvelope(to string, r Rendered) error {
+	if _, ok := r.Extra["from"]; ok {
+		return fmt.Errorf("%w: rendered 'from' override not allowed", ErrUnsafeHeader)
+	}
+	if err := assertSafeAddress("to", to); err != nil {
+		return err
+	}
+	if c.from != "" {
+		if err := assertSafeAddress("from", c.from); err != nil {
+			return err
+		}
+	}
+	return assertSafeHeaderValue("subject", r.Subject)
+}
+
+func extractEmailHeaders(extra map[string]any) (map[string]string, error) {
+	raw, ok := extra["headers"]
+	if !ok {
+		return nil, nil
+	}
+	hdr, ok := raw.(map[string]string)
+	if !ok {
+		return nil, fmt.Errorf("%w: headers must be map[string]string", ErrUnsafeHeader)
+	}
+	if err := validateCustomHeaders(hdr); err != nil {
+		return nil, err
+	}
+	return hdr, nil
+}
+
+func extractEmailAttachments(extra map[string]any) ([]email.Attachment, error) {
+	raw, present := extra["attachments"]
+	if !present {
+		return nil, nil
+	}
+	attachments, ok := raw.([]email.Attachment)
+	if !ok {
+		return nil, ErrInvalidAttachments
+	}
+	for _, att := range attachments {
+		if err := assertSafeHeaderValue("attachment filename", att.Filename); err != nil {
+			return nil, err
+		}
+		if err := assertSafeHeaderValue("attachment content-type", att.ContentType); err != nil {
+			return nil, err
+		}
+	}
+	return attachments, nil
 }
 
 // ErrUnsafeHeader reports a rendered header email.ValidateHeaders refuses, or a Sender or Reply-To override.
@@ -104,9 +136,16 @@ func validateCustomHeaders(h map[string]string) error {
 	}
 	for k := range h {
 		switch strings.ToLower(k) {
-		case "sender", "reply-to":
+		case "sender", "reply-to", "return-path", "resent-from", "resent-sender", "resent-to", "resent-cc", "resent-reply-to":
 			return fmt.Errorf("%w: reserved header %q cannot be overridden via Extra.headers", ErrUnsafeHeader, k)
 		}
+	}
+	return nil
+}
+
+func assertSafeHeaderValue(field, value string) error {
+	if !utf8.ValidString(value) || strings.ContainsFunc(value, textsafe.IsUnsafe) {
+		return fmt.Errorf("%w: %s contains unsafe control or invisible character", ErrUnsafeHeader, field)
 	}
 	return nil
 }

@@ -141,22 +141,8 @@ func unsafeBasePathRune(r rune) bool {
 
 func (b *Builder) build(ctx context.Context) (Result, error) {
 	ctx = uihost.WithStaticBasePath(ctx, b.BasePath)
-	if b.Host == nil {
-		return Result{}, fmt.Errorf("static: Host is required")
-	}
-	if strings.TrimSpace(b.OutDir) == "" {
-		return Result{}, fmt.Errorf("static: OutDir is required")
-	}
-	if err := checkExportCSP(b.policy()); err != nil {
+	if err := b.validateAndStart(ctx); err != nil {
 		return Result{}, err
-	}
-	if _, _, err := b.pageManifest(); err != nil {
-		return Result{}, err
-	}
-	for _, c := range b.Contributors {
-		if err := c.ExportStart(ctx); err != nil {
-			return Result{}, fmt.Errorf("static: contributor start: %w", err)
-		}
 	}
 	redirects := b.exportRedirects()
 	locales, err := b.planLocales(ctx, redirects)
@@ -167,164 +153,226 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 	if err := os.MkdirAll(b.OutDir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("static: create out dir: %w", err)
 	}
-	b.extraDirs = make(map[string]fs.FS, len(b.ExtraDirs))
-	for mount, fsys := range b.ExtraDirs {
-		b.extraDirs[mount] = rootfs.ConfineDirFS(fsys)
-	}
+	b.initExtraDirs()
 
 	res := Result{}
-	var renderedRoutes []string
 	rendered := newFileSet()
 	pageOwner := map[string]string{}
 	docs := map[string]bool{}
 
+	renderedRoutes, err := b.renderLocales(locales, &res, rendered, pageOwner)
+	if err != nil {
+		return res, err
+	}
+	if err := b.writeContributorFiles(ctx, &res, pageOwner); err != nil {
+		return res, err
+	}
+	redirectPlan, err := b.writeHeadersAndNotFound(ctx, locales, redirects, renderedRoutes, &res, rendered, pageOwner, docs)
+	if err != nil {
+		return res, err
+	}
+	frameworkAssetCount, err := b.writeSiteAssets(ctx, locales, &res, docs)
+	if err != nil {
+		return res, err
+	}
+	if err := b.copyAndFinish(ctx, redirectPlan, renderedRoutes, frameworkAssetCount, &res, rendered, docs); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+func (b *Builder) validateAndStart(ctx context.Context) error {
+	if b.Host == nil {
+		return fmt.Errorf("static: Host is required")
+	}
+	if strings.TrimSpace(b.OutDir) == "" {
+		return fmt.Errorf("static: OutDir is required")
+	}
+	if err := checkExportCSP(b.policy()); err != nil {
+		return err
+	}
+	if _, _, err := b.pageManifest(); err != nil {
+		return err
+	}
+	for _, c := range b.Contributors {
+		if err := c.ExportStart(ctx); err != nil {
+			return fmt.Errorf("static: contributor start: %w", err)
+		}
+	}
+	return nil
+}
+
+func (b *Builder) initExtraDirs() {
+	b.extraDirs = make(map[string]fs.FS, len(b.ExtraDirs))
+	for mount, fsys := range b.ExtraDirs {
+		b.extraDirs[mount] = rootfs.ConfineDirFS(fsys)
+	}
+}
+
+func (b *Builder) renderLocales(locales []exportLocale, res *Result, rendered *fileSet, pageOwner map[string]string) ([]string, error) {
+	var renderedRoutes []string
 	for _, locale := range locales {
 		expand := func(route string) ([]string, error) { return locale.paths[route], nil }
 		err := walk(locale.ctx, b.Host, b.routeExcluded, nil, b.log, expand, nil, func(route, p, page string) error {
-			p = locale.path(p)
-			if locale.rule.Prefix != "" {
-				page = string(urlprefix.HTML([]byte(page), locale.rule))
-			}
-			for _, c := range b.Contributors {
-				if err := c.ExportPage(p, page); err != nil {
-					return fmt.Errorf("static: contributor on %q: %w", p, err)
-				}
-			}
-			file := filepath.ToSlash(pathToFile(p))
-			if prev, dup := pageOwner[foldPath(file)]; dup {
-				return fmt.Errorf("static: pages %q and %q both export to %s; give one of them another path", prev, p, file)
-			}
-			pageOwner[foldPath(file)] = p
-			html := b.applyStaticMode(locale.ctx, page)
-			dst := filepath.Join(b.OutDir, pathToFile(p))
-			if err := b.writeGenerated(dst, []byte(html)); err != nil {
-				return err
-			}
-			b.log("rendered %s -> %s", p, dst)
-			res.Pages = append(res.Pages, p)
-			rendered.add(filepath.ToSlash(pathToFile(p)))
-			if !slices.Contains(renderedRoutes, route) {
-				renderedRoutes = append(renderedRoutes, route)
-			}
-			return nil
+			return b.writeRenderedPage(locale, route, p, page, res, rendered, pageOwner, &renderedRoutes)
 		})
 		if err != nil {
-			return res, err
+			return nil, err
 		}
 	}
+	return renderedRoutes, nil
+}
 
+func (b *Builder) writeRenderedPage(locale exportLocale, route, p, page string, res *Result, rendered *fileSet, pageOwner map[string]string, renderedRoutes *[]string) error {
+	p = locale.path(p)
+	if locale.rule.Prefix != "" {
+		page = string(urlprefix.HTML([]byte(page), locale.rule))
+	}
+	for _, c := range b.Contributors {
+		if err := c.ExportPage(p, page); err != nil {
+			return fmt.Errorf("static: contributor on %q: %w", p, err)
+		}
+	}
+	file := filepath.ToSlash(pathToFile(p))
+	if prev, dup := pageOwner[foldPath(file)]; dup {
+		return fmt.Errorf("static: pages %q and %q both export to %s; give one of them another path", prev, p, file)
+	}
+	pageOwner[foldPath(file)] = p
+	html := b.applyStaticMode(locale.ctx, page)
+	dst := filepath.Join(b.OutDir, pathToFile(p))
+	if err := b.writeGenerated(dst, []byte(html)); err != nil {
+		return err
+	}
+	b.log("rendered %s -> %s", p, dst)
+	res.Pages = append(res.Pages, p)
+	rendered.add(file)
+	if !slices.Contains(*renderedRoutes, route) {
+		*renderedRoutes = append(*renderedRoutes, route)
+	}
+	return nil
+}
+
+func (b *Builder) writeContributorFiles(ctx context.Context, res *Result, pageOwner map[string]string) error {
 	for _, c := range b.Contributors {
 		files, err := c.ExportFiles(ctx)
 		if err != nil {
-			return res, fmt.Errorf("static: contributor files: %w", err)
+			return fmt.Errorf("static: contributor files: %w", err)
 		}
-		for _, urlPath := range slices.Sorted(maps.Keys(files)) {
-			if !strings.HasPrefix(urlPath, "/") {
-				return res, fmt.Errorf("static: contributor file %q is not a root-absolute path", urlPath)
-			}
-			body := files[urlPath]
-			urlPath = path.Clean(urlPath)
-			rel := strings.TrimPrefix(urlPath, "/")
-			if f := foldPath(rel); f == foldPath("_headers") || f == foldPath("_redirects") {
-				return res, fmt.Errorf("static: contributor file %s: the export writes _headers and _redirects itself; ship extra rules in the static dir, which are appended", urlPath)
-			}
-			if prev, dup := pageOwner[foldPath(rel)]; dup {
-				return res, fmt.Errorf("static: pages %q and %q both export to %s; give one of them another path", prev, urlPath, rel)
-			}
-			pageOwner[foldPath(rel)] = urlPath
-			if err := b.writeRawAsset(urlPath, body); err != nil {
-				return res, err
-			}
-			res.Assets = append(res.Assets, urlPath)
-			b.log("wrote contributor file %s", urlPath)
+		if err := b.writeOneContributorFiles(files, res, pageOwner); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
+func (b *Builder) writeOneContributorFiles(files map[string][]byte, res *Result, pageOwner map[string]string) error {
+	for _, urlPath := range slices.Sorted(maps.Keys(files)) {
+		if !strings.HasPrefix(urlPath, "/") {
+			return fmt.Errorf("static: contributor file %q is not a root-absolute path", urlPath)
+		}
+		body := files[urlPath]
+		urlPath = path.Clean(urlPath)
+		rel := strings.TrimPrefix(urlPath, "/")
+		if f := foldPath(rel); f == foldPath("_headers") || f == foldPath("_redirects") {
+			return fmt.Errorf("static: contributor file %s: the export writes _headers and _redirects itself; ship extra rules in the static dir, which are appended", urlPath)
+		}
+		if prev, dup := pageOwner[foldPath(rel)]; dup {
+			return fmt.Errorf("static: pages %q and %q both export to %s; give one of them another path", prev, urlPath, rel)
+		}
+		pageOwner[foldPath(rel)] = urlPath
+		if err := b.writeRawAsset(urlPath, body); err != nil {
+			return err
+		}
+		res.Assets = append(res.Assets, urlPath)
+		b.log("wrote contributor file %s", urlPath)
+	}
+	return nil
+}
+
+func (b *Builder) writeHeadersAndNotFound(ctx context.Context, locales []exportLocale, redirects []exportRedirect, renderedRoutes []string, res *Result, rendered *fileSet, pageOwner map[string]string, docs map[string]bool) (*redirectPlan, error) {
 	if err := b.writeHeadersFile(); err != nil {
-		return res, fmt.Errorf("static: write _headers: %w", err)
+		return nil, fmt.Errorf("static: write _headers: %w", err)
 	}
 	rendered.add("_headers")
-
 	redirectPlan, err := b.planRedirects(locales, redirects, pageSet(res.Pages), rendered, pageOwner)
 	if err != nil {
-		return res, err
+		return nil, err
 	}
+	if err := b.writeNotFoundPage(ctx, res, docs); err != nil {
+		return nil, err
+	}
+	if err := b.slashLinks(*res, exportedRouteSet(renderedRoutes, redirects)); err != nil {
+		return nil, err
+	}
+	return redirectPlan, nil
+}
 
+func (b *Builder) writeNotFoundPage(ctx context.Context, res *Result, docs map[string]bool) error {
 	if b.staticSourceHas("404.html") {
 		b.log("kept the static source 404.html")
-	} else if page, ok := b.Host.RenderStaticNotFoundPage(ctx, "/"); ok {
-		html := b.applyStaticMode(ctx, page)
-		dst := filepath.Join(b.OutDir, "404.html")
-		if err := b.writeGenerated(dst, []byte(html)); err != nil {
-			return res, err
-		}
-		res.Assets = append(res.Assets, "/404.html")
-		docs["404.html"] = true
-		b.log("rendered not-found page -> %s", dst)
+		return nil
 	}
-
-	if err := b.slashLinks(res); err != nil {
-		return res, err
+	page, ok := b.Host.RenderStaticNotFoundPage(ctx, "/")
+	if !ok {
+		return nil
 	}
+	html := b.applyStaticMode(ctx, page)
+	dst := filepath.Join(b.OutDir, "404.html")
+	if err := b.writeGenerated(dst, []byte(html)); err != nil {
+		return err
+	}
+	res.Assets = append(res.Assets, "/404.html")
+	docs["404.html"] = true
+	b.log("rendered not-found page -> %s", dst)
+	return nil
+}
 
+func exportedRouteSet(renderedRoutes []string, redirects []exportRedirect) map[string]bool {
+	out := make(map[string]bool, len(renderedRoutes)+len(redirects))
+	for _, r := range renderedRoutes {
+		out[r] = true
+	}
+	for _, red := range redirects {
+		out[red.from] = true
+	}
+	return out
+}
+
+func (b *Builder) writeSiteAssets(ctx context.Context, locales []exportLocale, res *Result, docs map[string]bool) (int, error) {
 	if !b.Host.App.NoLLMMD {
 		for _, locale := range locales {
-			if err := b.writeLLMMD(locale, &res, docs); err != nil {
-				return res, err
+			if err := b.writeLLMMD(locale, res, docs); err != nil {
+				return 0, err
 			}
 		}
 	}
-
-	if err := b.dumpSEOAssets(&res); err != nil {
-		return res, err
+	if err := b.dumpSEOAssets(res); err != nil {
+		return 0, err
 	}
-
-	if err := b.dumpAppIcons(&res); err != nil {
-		return res, err
+	if err := b.dumpAppIcons(res); err != nil {
+		return 0, err
 	}
-
-	type asset struct {
-		urlPath string
-		body    []byte
-		binary  bool
+	if err := b.writeRuntimeAssets(res); err != nil {
+		return 0, err
 	}
-	colorScheme, err := runtime.ColorSchemeJS()
+	if err := b.dumpWidgetAssets(ctx, res, docs); err != nil {
+		return 0, err
+	}
+	return len(res.Assets), nil
+}
+
+type generatedAsset struct {
+	urlPath string
+	body    []byte
+	binary  bool
+}
+
+func (b *Builder) writeRuntimeAssets(res *Result) error {
+	assets, err := b.collectRuntimeAssets()
 	if err != nil {
-		return res, fmt.Errorf("static: color-scheme.js: %w", err)
+		return err
 	}
-	assets := []asset{
-		{urlPath: "/__gofastr/runtime.js", body: []byte(runtime.MustStaticJS())},
-		{urlPath: "/__gofastr/color-scheme.js", body: []byte(colorScheme)},
-	}
-	if js := b.Host.GetActionJS(); js != "" {
-		assets = append(assets, asset{urlPath: "/__gofastr/actions.js", body: []byte(js)})
-	}
-	if appBody := b.Host.AppCSS(); appBody != "" {
-		assets = append(assets, asset{urlPath: "/__gofastr/app.css", body: []byte(minify.ServedCSS(appBody))})
-	}
-	for url, css := range b.Host.ComponentCSSFiles() {
-		assets = append(assets, asset{urlPath: url, body: []byte(css)})
-	}
-	for _, name := range runtime.ModuleNames() {
-		body, ok := runtime.Module(name)
-		if !ok {
-			continue
-		}
-		assets = append(assets, asset{urlPath: "/__gofastr/runtime/" + name + ".js", body: []byte(body)})
-	}
-	computeAssets := compute.Manifest()
-	for _, name := range slices.Sorted(maps.Keys(computeAssets)) {
-		var buf bytes.Buffer
-		if a, ok := compute.LookupWorker(name); ok {
-			_, _ = a.WriteTo(&buf)
-			assets = append(assets, asset{urlPath: "/__gofastr/compute/" + name + ".js", body: bytes.Clone(buf.Bytes())})
-			buf.Reset()
-		}
-		if a, ok := compute.LookupWASM(name); ok {
-			_, _ = a.WriteTo(&buf)
-			assets = append(assets, asset{urlPath: "/__gofastr/compute/" + name + ".wasm", body: bytes.Clone(buf.Bytes()), binary: true})
-		}
-	}
+	assets = append(assets, collectComputeAssets()...)
 	for _, a := range assets {
 		dst := filepath.Join(b.OutDir, filepath.FromSlash(strings.TrimPrefix(a.urlPath, "/")))
 		body := a.body
@@ -332,74 +380,118 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 			body = b.rewriteJSAsset(body)
 		}
 		if err := b.writeGenerated(dst, body); err != nil {
-			return res, err
+			return err
 		}
 		res.Assets = append(res.Assets, a.urlPath)
 		b.log("wrote %s", a.urlPath)
 	}
+	return nil
+}
 
-	if err := b.dumpWidgetAssets(ctx, &res); err != nil {
-		return res, err
+func (b *Builder) collectRuntimeAssets() ([]generatedAsset, error) {
+	colorScheme, err := runtime.ColorSchemeJS()
+	if err != nil {
+		return nil, fmt.Errorf("static: color-scheme.js: %w", err)
 	}
-
-	frameworkAssetCount := len(res.Assets)
-
-	built := newFileSet()
-	for _, rel := range writtenPaths(&res, rendered, docs) {
-		built.add(rel)
+	assets := []generatedAsset{
+		{urlPath: "/__gofastr/runtime.js", body: []byte(runtime.MustStaticJS())},
+		{urlPath: "/__gofastr/color-scheme.js", body: []byte(colorScheme)},
 	}
-	if dir := b.Host.StaticDir(); dir != "" {
-		if err := copyDir(dir, b.OutDir, built, b.redirectDirs, &redirectPlan.rules, &res, b.log); err != nil {
-			return res, err
+	if js := b.Host.GetActionJS(); js != "" {
+		assets = append(assets, generatedAsset{urlPath: "/__gofastr/actions.js", body: []byte(js)})
+	}
+	if appBody := b.Host.AppCSS(); appBody != "" {
+		assets = append(assets, generatedAsset{urlPath: "/__gofastr/app.css", body: []byte(minify.ServedCSS(appBody))})
+	}
+	for url, css := range b.Host.ComponentCSSFiles() {
+		assets = append(assets, generatedAsset{urlPath: url, body: []byte(css)})
+	}
+	for _, name := range runtime.ModuleNames() {
+		if body, ok := runtime.Module(name); ok {
+			assets = append(assets, generatedAsset{urlPath: "/__gofastr/runtime/" + name + ".js", body: []byte(body)})
 		}
-	} else if fsys := b.Host.StaticFS(); fsys != nil {
-		if err := copyFS(fsys, b.OutDir, built, b.redirectDirs, &redirectPlan.rules, &res, b.log); err != nil {
-			return res, err
+	}
+	return assets, nil
+}
+
+func collectComputeAssets() []generatedAsset {
+	var assets []generatedAsset
+	computeAssets := compute.Manifest()
+	for _, name := range slices.Sorted(maps.Keys(computeAssets)) {
+		var buf bytes.Buffer
+		if a, ok := compute.LookupWorker(name); ok {
+			_, _ = a.WriteTo(&buf)
+			assets = append(assets, generatedAsset{urlPath: "/__gofastr/compute/" + name + ".js", body: bytes.Clone(buf.Bytes())})
+			buf.Reset()
+		}
+		if a, ok := compute.LookupWASM(name); ok {
+			_, _ = a.WriteTo(&buf)
+			assets = append(assets, generatedAsset{urlPath: "/__gofastr/compute/" + name + ".wasm", body: bytes.Clone(buf.Bytes()), binary: true})
 		}
 	}
+	return assets
+}
 
-	if err := b.dumpExtraDirs(&res, rendered); err != nil {
-		return res, err
+func (b *Builder) copyAndFinish(ctx context.Context, redirectPlan *redirectPlan, renderedRoutes []string, frameworkAssetCount int, res *Result, rendered *fileSet, docs map[string]bool) error {
+	if err := b.copyStaticSources(redirectPlan, res, rendered, docs); err != nil {
+		return err
 	}
-	if err := b.dumpRailScripts(ctx, &res, renderedRoutes, rendered); err != nil {
-		return res, err
+	if err := b.dumpExtraDirs(res, rendered); err != nil {
+		return err
+	}
+	if err := b.dumpRailScripts(ctx, res, renderedRoutes, rendered); err != nil {
+		return err
 	}
 	pwa, err := b.planPWAAssets(redirectPlan)
 	if err != nil {
-		return res, err
+		return err
 	}
-	paths := writtenPaths(&res, rendered, docs)
-	if pwa != nil {
-		for _, p := range pwa.paths {
-			if pwa.generated[p] {
-				paths = append(paths, p)
-			}
-		}
-		if pwa.generated[pwaOfflineFile] {
-			paths = append(paths, strings.TrimPrefix(pwaOfflinePath, "/"))
-		}
-	}
-	if err := checkCaseTwins(paths); err != nil {
-		return res, err
+	if err := checkCaseTwins(collectExportPaths(res, rendered, docs, pwa)); err != nil {
+		return err
 	}
 	if err := b.publishRedirects(redirectPlan); err != nil {
-		return res, err
+		return err
 	}
-	if err := b.pruneStalePages(res, rendered, docs); err != nil {
-		return res, err
+	if err := b.pruneStalePages(*res, rendered, docs); err != nil {
+		return err
 	}
-	if err := respell(b.OutDir, writtenPaths(&res, rendered, docs)); err != nil {
-		return res, err
+	if err := respell(b.OutDir, writtenPaths(res, rendered, docs)); err != nil {
+		return err
 	}
+	if err := b.dumpPWAAssets(pwa, res, frameworkAssetCount, rendered); err != nil {
+		return err
+	}
+	return respell(b.OutDir, writtenPaths(res, rendered, docs))
+}
 
-	if err := b.dumpPWAAssets(pwa, &res, frameworkAssetCount, rendered); err != nil {
-		return res, err
+func (b *Builder) copyStaticSources(redirectPlan *redirectPlan, res *Result, rendered *fileSet, docs map[string]bool) error {
+	built := newFileSet()
+	for _, rel := range writtenPaths(res, rendered, docs) {
+		built.add(rel)
 	}
-	if err := respell(b.OutDir, writtenPaths(&res, rendered, docs)); err != nil {
-		return res, err
+	if dir := b.Host.StaticDir(); dir != "" {
+		return copyDir(dir, b.OutDir, built, b.redirectDirs, &redirectPlan.rules, res, b.log)
 	}
+	if fsys := b.Host.StaticFS(); fsys != nil {
+		return copyFS(fsys, b.OutDir, built, b.redirectDirs, &redirectPlan.rules, res, b.log)
+	}
+	return nil
+}
 
-	return res, nil
+func collectExportPaths(res *Result, rendered *fileSet, docs map[string]bool, pwa *pwaPlan) []string {
+	paths := writtenPaths(res, rendered, docs)
+	if pwa == nil {
+		return paths
+	}
+	for _, p := range pwa.paths {
+		if pwa.generated[p] {
+			paths = append(paths, p)
+		}
+	}
+	if pwa.generated[pwaOfflineFile] {
+		paths = append(paths, strings.TrimPrefix(pwaOfflinePath, "/"))
+	}
+	return paths
 }
 
 type exportLocale struct {

@@ -14,10 +14,11 @@ invariants:
     enforced_by:
       - test: battery/print.TestPDFRenderConcurrencyBounded
   - id: access-before-render-slot
-    rule: The access policy runs before a render slot is taken, so a refused caller holds no slot and learns it was refused, not that the renderer is busy.
+    rule: The access policy runs before checking PDFRenderer or taking a render slot, so a refused caller holds no slot and learns it was refused, not whether a renderer is configured or busy.
     enforced_by:
       - test: battery/print.TestPDFRefusedRequestHoldsNoRenderSlot
       - test: battery/print.TestPDFAccessRefusalWinsOverBusy
+      - test: battery/print.TestPDFAccessRunsBeforeNotConfigured
   - id: filename-stem-is-safe
     rule: The PDF's Content-Disposition filename keeps only letters, digits, dot, underscore and dash from the document name and, for a route with exactly one param, that param's value.
     enforced_by:

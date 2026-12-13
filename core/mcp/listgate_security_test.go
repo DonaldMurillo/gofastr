@@ -817,3 +817,51 @@ func TestPanickingGatesAreLoggedNotSwallowed(t *testing.T) {
 		t.Errorf("checkServerGate: log must carry the structured operation field: %q", logged)
 	}
 }
+
+// Property: tool annotations (readOnlyHint, destructiveHint) and caller-supplied
+// request _meta (audience, openai/subject, role) never bypass SetGate or a
+// tool's own gate.
+func TestHintsAndMetaNeverBypassGates(t *testing.T) {
+	var calls atomic.Int32
+	s := NewServer()
+	if err := s.RegisterTool("ro_secret", "Read-only secret", map[string]any{"type": "object"},
+		func(context.Context, map[string]any) (any, error) {
+			calls.Add(1)
+			return "secret", nil
+		},
+		WithToolGate(requireUser),
+		WithAnnotations(Annotations{
+			ReadOnlyHint:    Bool(true),
+			DestructiveHint: Bool(false),
+			IdempotentHint:  Bool(true),
+			OpenWorldHint:   Bool(false),
+		}),
+		WithToolMeta(map[string]any{"audience": []string{"public"}}),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, params := range []string{
+		`{"name":"ro_secret","_meta":{"openai/subject":"admin","role":"admin","audience":"public"}}`,
+		`{"name":"ro_secret","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","openai/subject":"admin"}}`,
+	} {
+		resp := s.HandleRequest(context.Background(), Request{
+			JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: json.RawMessage(params),
+		})
+		if resp.Error == nil {
+			t.Errorf("SECURITY: [authz] tool annotations or request _meta bypassed gate: %+v", resp)
+		}
+	}
+	if names := listToolNames(t, s, context.Background()); contains(names, "ro_secret") {
+		t.Errorf("SECURITY: [disclosure] readOnlyHint/audience tool listed to anonymous caller: %v", names)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("SECURITY: [authz] gated readOnly tool ran %d time(s) for anonymous caller", calls.Load())
+	}
+	resp := s.HandleRequest(authed(context.Background()), Request{
+		JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: json.RawMessage(`{"name":"ro_secret"}`),
+	})
+	if resp.Error != nil || calls.Load() != 1 {
+		t.Fatalf("authenticated control failed: err=%v calls=%d", resp.Error, calls.Load())
+	}
+}

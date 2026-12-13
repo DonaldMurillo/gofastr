@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -227,44 +229,10 @@ func (s *Signaler) Serve(w http.ResponseWriter, r *http.Request, join Join) {
 }
 
 func (s *Signaler) serve(w http.ResponseWriter, r *http.Request, join Join, recheck func(*http.Request) bool) {
-	if err := validJoin(join); err != nil {
-		s.logger.Warn("rtc: join refused", "reason", "bad_join")
-		s.refuse(w, r, http.StatusBadRequest, reasonInvalidJoin, nil)
+	peerID, ok := s.prepareJoin(w, r, join)
+	if !ok {
 		return
 	}
-	if join.User == "" && s.cfg.AnonymousSeats != AnonymousPerSocket {
-		s.logger.Warn("rtc: join refused", "reason", "no_user")
-		s.refuse(w, r, http.StatusForbidden, reasonUserRequired, nil)
-		return
-	}
-	peerID := join.PeerID
-	if peerID == "" {
-		var ok bool
-		if peerID, ok = mintPeerID(); !ok {
-			s.logger.Warn("rtc: join refused", "reason", "no_peer_id")
-			s.refuse(w, r, http.StatusServiceUnavailable, reasonTryAgain, nil)
-			return
-		}
-	}
-
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		s.refuse(w, r, http.StatusServiceUnavailable, reasonSignalerClosed, nil)
-		return
-	}
-	now := time.Now()
-	merged := s.mergedPeersLocked(join.Room, now)
-	rejoin := slices.ContainsFunc(merged, func(p PeerInfo) bool { return p.ID == peerID })
-	if !rejoin && len(merged) >= s.cfg.MaxPeers {
-		room := scrubLogField(join.Room)
-		s.mu.Unlock()
-		s.logger.Warn("rtc: join refused", "reason", "room_full", "room", room)
-		s.refuse(w, r, http.StatusConflict, reasonRoomFull, nil)
-		return
-	}
-	s.mu.Unlock()
-
 	ws := s.cfg.WS
 	ws.ConnectionID = join.Room + "/" + peerID
 	ws.OnClose = nil
@@ -273,40 +241,139 @@ func (s *Signaler) serve(w http.ResponseWriter, r *http.Request, join Join, rech
 		i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonWebSocketRequired)
 		return
 	}
-
 	p := &roomPeer{
 		info: PeerInfo{
 			ID:          peerID,
 			Role:        join.Role,
 			User:        join.User,
 			DisplayName: join.DisplayName,
-			Order:       time.Now().UnixNano(),
+			Order:       nextMonotonicOrder(time.Now().UnixNano()),
 		},
 		conn:    conn,
 		limiter: tokenbucket.New(s.cfg.MaxFramesPerSecond),
 		req:     r,
 		recheck: recheck,
 	}
+	rm, displaced, closeCode, closeReason := s.registerPeer(join, p)
+	if rm == nil {
+		_ = conn.CloseWithStatus(closeCode, closeReason)
+		return
+	}
+	closeDetached(displaced...)
+	defer s.peerGone(join.Room, p)
+	rm.channel.Connect(peerID, conn)
+	if s.testAtAnnounce != nil {
+		s.testAtAnnounce <- peerID
+		<-s.testAnnounceGate
+	}
+	s.announceJoin(join, rm, p)
 
-	var displaced []*stream.WebSocketConn
+	held := func() bool { return s.peerHeld(r, recheck) }
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go s.watchPeer(conn, held, stopWatch)
+	s.readLoop(join.Room, p, held)
+}
+
+func peerOwnership(merged []PeerInfo, peerID, user string) (ownedByOther, sameOwner bool) {
+	for _, p := range merged {
+		if p.ID != peerID {
+			continue
+		}
+		if p.User != user {
+			return true, false
+		}
+		sameOwner = true
+	}
+	return false, sameOwner
+}
+
+func (s *Signaler) prepareJoin(w http.ResponseWriter, r *http.Request, join Join) (string, bool) {
+	if !s.originAllowed(r) {
+		s.logger.Warn("rtc: join refused", "reason", "origin")
+		i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+		return "", false
+	}
+	if err := validJoin(join); err != nil {
+		s.logger.Warn("rtc: join refused", "reason", "bad_join")
+		s.refuse(w, r, http.StatusBadRequest, reasonInvalidJoin, nil)
+		return "", false
+	}
+	if join.User == "" && s.cfg.AnonymousSeats != AnonymousPerSocket {
+		s.logger.Warn("rtc: join refused", "reason", "no_user")
+		s.refuse(w, r, http.StatusForbidden, reasonUserRequired, nil)
+		return "", false
+	}
+	peerID, ok := s.resolvePeerID(w, r, join.PeerID)
+	if !ok {
+		return "", false
+	}
+	if !s.checkRoomAdmission(w, r, join, peerID) {
+		return "", false
+	}
+	return peerID, true
+}
+
+func (s *Signaler) resolvePeerID(w http.ResponseWriter, r *http.Request, requested string) (string, bool) {
+	if requested != "" {
+		return requested, true
+	}
+	peerID, ok := mintPeerID()
+	if !ok {
+		s.logger.Warn("rtc: join refused", "reason", "no_peer_id")
+		s.refuse(w, r, http.StatusServiceUnavailable, reasonTryAgain, nil)
+		return "", false
+	}
+	return peerID, true
+}
+
+func (s *Signaler) checkRoomAdmission(w http.ResponseWriter, r *http.Request, join Join, peerID string) bool {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		_ = conn.CloseWithStatus(4000+http.StatusServiceUnavailable, "signaler closed")
-		return
+		s.refuse(w, r, http.StatusServiceUnavailable, reasonSignalerClosed, nil)
+		return false
 	}
-	merged = s.mergedPeersLocked(join.Room, time.Now())
-	rejoin = slices.ContainsFunc(merged, func(pi PeerInfo) bool { return pi.ID == peerID })
-	if !rejoin && len(merged) >= s.cfg.MaxPeers {
-		s.mu.Unlock()
+	merged := s.mergedPeersLocked(join.Room, time.Now())
+	ownedByOther, sameOwner := peerOwnership(merged, peerID, join.User)
+	room := scrubLogField(join.Room)
+	s.mu.Unlock()
+	if ownedByOther {
+		s.logger.Warn("rtc: join refused", "reason", "peer_id_in_use", "room", room)
+		s.refuse(w, r, http.StatusConflict, reasonPeerIDInUse, nil)
+		return false
+	}
+	if !sameOwner && len(merged) >= s.cfg.MaxPeers {
+		s.logger.Warn("rtc: join refused", "reason", "room_full", "room", room)
+		s.refuse(w, r, http.StatusConflict, reasonRoomFull, nil)
+		return false
+	}
+	return true
+}
+
+func (s *Signaler) registerPeer(join Join, p *roomPeer) (*room, []*stream.WebSocketConn, uint16, string) {
+	peerID := p.info.ID
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, nil, 4000 + http.StatusServiceUnavailable, "signaler closed"
+	}
+	merged := s.mergedPeersLocked(join.Room, time.Now())
+	ownedByOther, sameOwner := peerOwnership(merged, peerID, join.User)
+	if ownedByOther {
+		s.logger.Warn("rtc: peer closed", "reason", "peer_id_in_use")
+		return nil, nil, 4000 + http.StatusConflict, "peer id in use"
+	}
+	if !sameOwner && len(merged) >= s.cfg.MaxPeers {
 		s.logger.Warn("rtc: peer closed", "reason", "room_full")
-		_ = conn.CloseWithStatus(4000+http.StatusConflict, "room full")
-		return
+		return nil, nil, 4000 + http.StatusConflict, "room full"
 	}
+	p.info.Order = nextPeerOrder(p.info.Order, merged, peerID)
 	rm := s.rooms[join.Room]
 	if rm == nil {
 		rm = s.newRoomLocked(join.Room)
 	}
+	var displaced []*stream.WebSocketConn
 	if old := rm.peers[peerID]; old != nil {
 		delete(rm.peers, peerID)
 		s.publishLocked(rm, evLeave, roomEvent{kind: evLeave, id: peerID})
@@ -318,44 +385,36 @@ func (s *Signaler) serve(w http.ResponseWriter, r *http.Request, join Join, rech
 	rm.peers[peerID] = p
 	rm.emptySince = time.Time{}
 	displaced = append(displaced, s.admitSeatLocked(join.Room, p, join.User)...)
-	s.mu.Unlock()
-	closeDetached(displaced...)
-	defer s.peerGone(join.Room, p)
-	rm.channel.Connect(peerID, conn)
-	if s.testAtAnnounce != nil {
-		s.testAtAnnounce <- peerID
-		<-s.testAnnounceGate
-	}
+	return rm, displaced, 0, ""
+}
 
+func (s *Signaler) announceJoin(join Join, rm *room, p *roomPeer) {
 	s.mu.Lock()
-	if rm.peers[peerID] == p {
+	if rm.peers[p.info.ID] == p {
 		s.publishLocked(rm, evJoin, roomEvent{kind: evJoin, peer: p.info})
 		joined := p.info
 		s.mirrorLocked(join.Room, fanoutMsg{Kind: evJoin, Peer: &joined})
 		s.broadcastRosterLocked(join.Room)
 	}
-	roomLog, peerLog, roleLog := scrubLogField(join.Room), scrubLogField(peerID), scrubLogField(join.Role)
+	roomLog, peerLog, roleLog := scrubLogField(join.Room), scrubLogField(p.info.ID), scrubLogField(join.Role)
 	s.mu.Unlock()
 	s.logger.Debug("rtc: join", "room", roomLog, "peer", peerLog, "role", roleLog)
+}
 
-	held := func() bool { return s.peerHeld(r, recheck) }
-	stopWatch := make(chan struct{})
-	defer close(stopWatch)
-	go s.watchPeer(conn, held, stopWatch)
-
+func (s *Signaler) readLoop(roomName string, p *roomPeer, held func() bool) {
 	for {
-		data, rerr := conn.Read()
+		data, rerr := p.conn.Read()
 		if rerr != nil {
 			return
 		}
 		if !p.limiter.Allow(time.Now()) {
 			s.logger.Warn("rtc: peer closed", "reason", "frame_rate")
-			conn.Close()
+			p.conn.Close()
 			return
 		}
 		if !held() {
 			s.logger.Warn("rtc: peer closed", "reason", "unauthorized")
-			_ = conn.CloseWithStatus(4000+http.StatusUnauthorized, "session ended")
+			_ = p.conn.CloseWithStatus(4000+http.StatusUnauthorized, "session ended")
 			return
 		}
 		var in inboundMsg
@@ -364,9 +423,9 @@ func (s *Signaler) serve(w http.ResponseWriter, r *http.Request, join Join, rech
 		}
 		switch in.Kind {
 		case evSignal:
-			s.handleSignal(join.Room, p, in)
+			s.handleSignal(roomName, p, in)
 		case evStatus:
-			s.handleStatus(join.Room, p, in)
+			s.handleStatus(roomName, p, in)
 		}
 	}
 }
@@ -380,6 +439,30 @@ func closeDetached(conns ...*stream.WebSocketConn) {
 	for _, conn := range conns {
 		go conn.Close()
 	}
+}
+
+var lastPeerOrder atomic.Int64
+
+func nextMonotonicOrder(now int64) int64 {
+	for {
+		prev := lastPeerOrder.Load()
+		next := now
+		if next <= prev && prev < math.MaxInt64 {
+			next = prev + 1
+		}
+		if lastPeerOrder.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
+
+func nextPeerOrder(order int64, merged []PeerInfo, peerID string) int64 {
+	for _, m := range merged {
+		if m.ID == peerID && m.Order >= order && m.Order < math.MaxInt64 {
+			order = m.Order + 1
+		}
+	}
+	return order
 }
 
 func (s *Signaler) peerHeld(r *http.Request, recheck func(*http.Request) bool) (held bool) {

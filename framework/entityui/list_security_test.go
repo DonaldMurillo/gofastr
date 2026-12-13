@@ -306,3 +306,46 @@ func TestExtensionListReplacesBody(t *testing.T) {
 		t.Fatalf("the app's replaced list body did not render for an allowed caller:\n%s", html)
 	}
 }
+
+// ?sort= honours only shown, queryable, non-omitted, non-JSON columns, and
+// ?cols= never re-injects a title field outside the list's offered columns.
+func TestListSortAndColsStayInShownSet(t *testing.T) {
+	cfg := ordersConfig()
+	cfg.Fields = append(cfg.Fields,
+		schema.Field{Name: "rank", Type: schema.Int},
+		schema.Field{Name: "meta", Type: schema.JSON},
+	)
+	cfg.Display = &entity.DisplayConfig{
+		Fields: map[string]entity.FieldDisplay{"rank": {Omit: true}},
+	}
+	rows := []map[string]any{
+		{"id": "o1", "name": "alpha", "status": "open", "amount": "10", "memo": "m1", "rank": 1, "meta": `{"a":1}`},
+		{"id": "o2", "name": "zeta", "status": "paid", "amount": "20", "memo": "m2", "rank": 2, "meta": `{"a":2}`},
+	}
+	x := newTestUI(t, map[string]entity.EntityConfig{"orders": cfg}, map[string][]map[string]any{"orders": rows})
+
+	for name, q := range map[string]string{
+		"unshown_column": "?sort=amount&dir=desc",
+		"omitted_field":  "?sort=rank&dir=desc",
+		"json_field":     "?sort=meta&dir=desc",
+	} {
+		html := listHTML(t, x.ui.List("orders").Columns("name", "status"), x.ctx("/orders", q))
+		ia, iz := strings.Index(html, ">alpha<"), strings.Index(html, ">zeta<")
+		if ia < 0 || iz < 0 || ia > iz {
+			t.Errorf("%s: %s reordered rows by unshown/omitted/JSON field (alpha=%d zeta=%d)", name, q, ia, iz)
+		}
+	}
+
+	html := listHTML(t, x.ui.List("orders").Columns("status", "amount").ColumnsMenu(), x.ctx("/orders", "?cols=status"))
+	if strings.Contains(html, ">alpha<") || strings.Contains(html, ">Name<") {
+		t.Errorf("?cols=status re-injected excluded title column name:\n%s", html)
+	}
+
+	// An omitted optional "name" field must not become titleField fallback either.
+	cfg.Fields[0].Required = false
+	cfg.Display.Fields["name"] = entity.FieldDisplay{Omit: true}
+	y := newTestUI(t, map[string]entity.EntityConfig{"orders": cfg}, map[string][]map[string]any{"orders": rows})
+	if m, err := y.ui.meta("orders"); err != nil || m.titleField() == "name" {
+		t.Errorf("omitted name field became titleField fallback: %q (err=%v)", m.titleField(), err)
+	}
+}

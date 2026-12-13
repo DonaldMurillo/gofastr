@@ -154,11 +154,7 @@
   // A server redirect (X-Gofastr-Location) into another document loads
   // it in place of the requested URL. Both navigators ask before they
   // replace the URL: the boundary reads the locale off location.
-  const _docRedirect = (to) => {
-    if (!window.__gofastr._originOK(to) || !crossesDocBoundary(to)) return false;
-    location.replace(to);
-    return true;
-  };
+  const _docRedirect = (to) => !window.__gofastr._originOK(to) || (crossesDocBoundary(to) && (location.replace(to), true));
   window.__gofastr._docRedirect = _docRedirect;
   // fetch follows a 3xx itself (uihost answers one for any target that
   // is not a safe relative path), so only the response URL says where

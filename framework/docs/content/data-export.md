@@ -72,6 +72,7 @@ defer unregister()
 ```
 
 Make erasers idempotent so retrying a partially failed erasure completes cleanly.
+An eraser matches its column against `ValuePrefix` plus the erased user's identity. A table that stores that identity in another form, a digest for example, sets `Spell` to return the stored form instead.
 
 ## What this does not do
 

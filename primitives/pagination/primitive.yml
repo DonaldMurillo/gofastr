@@ -43,9 +43,10 @@ invariants:
       - test: framework/pagination.TestCursorValueRoundTripIsLossless
       - test: framework/pagination.TestDecodeCursor_ValueIsBoundDataNotSanitized
   - id: cursor-decodes-strictly
-    rule: The cursor decoders refuse a token with a duplicate or case-folded key at any depth (pagination.cursor_token).
+    rule: The cursor decoders refuse a token with invalid UTF-8, a duplicate or case-folded key at any depth, an unknown member, trailing JSON, a missing or null field or value, an empty post-strip field name or duplicate composite field names (pagination.cursor_token or pagination.cursor_no_fields).
     enforced_by:
       - test: framework/pagination.TestCursorRedRefusesAmbiguousKeys
+      - test: framework/pagination.TestDecodeCursorRejectsForgedTokens
   - id: cursor-is-bounded
     rule: The decoders refuse a cursor over 16 KiB before decoding it and a composite cursor of more than 64 fields, and CursorFits applies the same two caps.
     enforced_by:

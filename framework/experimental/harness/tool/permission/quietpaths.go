@@ -97,19 +97,32 @@ func bashPathsInside(base, baseReal, cmd string) bool {
 		return true
 	}
 	for _, w := range words[1:] {
-		switch {
-		case strings.HasPrefix(w, "--"):
-			if _, v, ok := strings.Cut(w, "="); ok && !shellPathInside(base, baseReal, v) {
+		if strings.HasPrefix(w, "-") && len(w) > 1 {
+			if !bashFlagInside(base, baseReal, words[0], w) {
 				return false
 			}
-		case strings.HasPrefix(w, "-") && len(w) > 1:
-			if strings.ContainsAny(w, "/~") && !shellPathInside(base, baseReal, w[2:]) {
-				return false
-			}
-		default:
-			if !shellPathInside(base, baseReal, w) {
-				return false
-			}
+			continue
+		}
+		if !shellPathInside(base, baseReal, w) {
+			return false
+		}
+	}
+	return true
+}
+
+func bashFlagInside(base, baseReal, prog, w string) bool {
+	if _, v, ok := strings.Cut(w, "="); ok {
+		return shellPathInside(base, baseReal, v)
+	}
+	if strings.HasPrefix(w, "--") {
+		return true
+	}
+	if strings.ContainsAny(w, "/\\~") {
+		return false
+	}
+	if prog == "grep" || prog == "rg" || prog == "git" {
+		if i := strings.IndexAny(w[1:], "fg"); i >= 0 && i+2 < len(w) {
+			return shellPathInside(base, baseReal, w[i+2:])
 		}
 	}
 	return true
@@ -156,10 +169,10 @@ func toolGlobInside(base, baseReal, root, pattern string) bool {
 }
 
 func pathInside(base, baseReal, p string) bool {
-	if p == "" || strings.HasPrefix(p, "~") || strings.ContainsAny(p, "$`\x00") {
+	if p == "" || strings.HasPrefix(p, "~") || strings.ContainsAny(p, "$`\x00") || isUnplacedRootOrVolume(p) {
 		return false
 	}
-	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+	for _, seg := range strings.Split(strings.ReplaceAll(p, `\`, "/"), "/") {
 		if seg == ".." {
 			return false
 		}
@@ -177,6 +190,68 @@ func pathInside(base, baseReal, p string) bool {
 		return false
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+func isUnplacedRootOrVolume(p string) bool {
+	if filepath.IsAbs(p) {
+		return false
+	}
+	return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\") || filepath.VolumeName(p) != "" || hasDrivePrefix(p)
+}
+
+func hasDrivePrefix(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0]
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+func denyPathAliasMatches(base string, r Rule, toolName, argv string) bool {
+	if r.Glob || (r.Tool != "*" && r.Tool != toolName) {
+		return false
+	}
+	rulePath, ok1 := toolArgvPath(toolName, r.ArgvGlob)
+	callPath, ok2 := toolArgvPath(toolName, argv)
+	if !ok1 || !ok2 {
+		return false
+	}
+	if base == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return false
+		}
+		base = wd
+	}
+	rReal, ok1 := canonicalToolPath(base, rulePath)
+	cReal, ok2 := canonicalToolPath(base, callPath)
+	return ok1 && ok2 && rReal == cReal
+}
+
+func toolArgvPath(toolName, argv string) (string, bool) {
+	switch toolName {
+	case "Read", "Write", "Edit":
+		p, ok := strings.CutPrefix(argv, toolName+":")
+		return p, ok && p != ""
+	case "Ls":
+		if argv == "Ls" {
+			return ".", true
+		}
+		p, ok := strings.CutPrefix(argv, "Ls:")
+		return p, ok && p != ""
+	}
+	return "", false
+}
+
+func canonicalToolPath(base, p string) (string, bool) {
+	full := p
+	if !filepath.IsAbs(full) {
+		full = filepath.Join(base, full)
+	}
+	if real, err := filepath.EvalSymlinks(full); err == nil {
+		return real, true
+	}
+	return resolveExisting(filepath.Clean(full))
 }
 
 func resolveExisting(p string) (string, bool) {

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/jsonredact"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/secretpat"
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
@@ -41,59 +44,47 @@ type ExportBundle struct {
 
 const exportPage = 1000
 
-// Write writes the bundle to OutPath, owner-only, and returns that path.
+// Write writes the bundle to OutPath, owner-only, through an exclusive sibling temporary file and atomic replace.
 func (e *ExportBundle) Write(ctx context.Context) (string, error) {
 	if e.OutPath == "" {
 		return "", fmt.Errorf("export: OutPath required")
 	}
-	tmp := e.OutPath + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(e.OutPath), "."+filepath.Base(e.OutPath)+".tmp-*")
 	if err != nil {
 		return "", err
 	}
-	if err := fileperm.RestrictOpenFile(f); err != nil {
-		_ = f.Close()
-		return "", err
-	}
-	zw := zip.NewWriter(f)
+	tmp := f.Name()
+	committed := false
 	defer func() {
-		_ = zw.Close()
-		_ = f.Close()
+		if !committed {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
 	}()
-
-	report := newRedactionReport()
-	jsonl, err := zw.Create("events.jsonl")
-	if err != nil {
+	if err := fileperm.RestrictOpenFile(f); err != nil {
 		return "", err
 	}
-	var since uint64
-	skipped := 0
-	for {
-		events, err := e.Store.EventsSince(ctx, e.Session, since, exportPage)
-		if err != nil {
-			return "", err
-		}
-		if len(events) == 0 {
-			break
-		}
-		for _, env := range events {
-			out := applyExportRedaction(env, e.Level, report)
-			body, err := json.Marshal(out)
-			if err != nil {
-				skipped++
-				continue
-			}
-			if _, err := jsonl.Write(append(body, '\n')); err != nil {
-				return "", err
-			}
-		}
-		last := events[len(events)-1].ID
-		if last <= since {
-			return "", fmt.Errorf("session export: EventsSince returned id %d after %d", last, since)
-		}
-		since = last
+	if err := e.writeArchive(ctx, f); err != nil {
+		return "", err
 	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := atomicfile.Replace(tmp, e.OutPath); err != nil {
+		return "", err
+	}
+	committed = true
+	return e.OutPath, nil
+}
 
+func (e *ExportBundle) writeArchive(ctx context.Context, f *os.File) error {
+	zw := zip.NewWriter(f)
+	report := newRedactionReport()
+	skipped, err := e.writeEvents(ctx, zw, report)
+	if err != nil {
+		_ = zw.Close()
+		return err
+	}
 	manifest := map[string]any{
 		"schema_version": 1,
 		"session_id":     string(e.Session),
@@ -104,25 +95,56 @@ func (e *ExportBundle) Write(ctx context.Context) (string, error) {
 		"skipped_events": skipped,
 	}
 	if err := writeJSON(zw, "bundle.json", manifest); err != nil {
-		return "", err
+		_ = zw.Close()
+		return err
 	}
-
 	if e.Level == RedactMaintainer {
 		if err := writeJSON(zw, "redactions.json", report); err != nil {
-			return "", err
+			_ = zw.Close()
+			return err
 		}
 	}
+	return zw.Close()
+}
 
-	if err := zw.Close(); err != nil {
-		return "", err
+func (e *ExportBundle) writeEvents(ctx context.Context, zw *zip.Writer, report *redactionReport) (int, error) {
+	jsonl, err := zw.Create("events.jsonl")
+	if err != nil {
+		return 0, err
 	}
-	if err := f.Close(); err != nil {
-		return "", err
+	var since uint64
+	skipped := 0
+	for {
+		events, err := e.Store.EventsSince(ctx, e.Session, since, exportPage)
+		if err != nil || len(events) == 0 {
+			return skipped, err
+		}
+		n, err := e.writeEventPage(jsonl, events, report)
+		skipped += n
+		if err != nil {
+			return skipped, err
+		}
+		last := events[len(events)-1].ID
+		if last <= since {
+			return skipped, fmt.Errorf("session export: EventsSince returned id %d after %d", last, since)
+		}
+		since = last
 	}
-	if err := os.Rename(tmp, e.OutPath); err != nil {
-		return "", err
+}
+
+func (e *ExportBundle) writeEventPage(jsonl io.Writer, events []control.EventEnvelope, report *redactionReport) (int, error) {
+	skipped := 0
+	for _, env := range events {
+		body, err := json.Marshal(applyExportRedaction(env, e.Level, report))
+		if err != nil {
+			skipped++
+			continue
+		}
+		if _, err := jsonl.Write(append(body, '\n')); err != nil {
+			return skipped, err
+		}
 	}
-	return e.OutPath, nil
+	return skipped, nil
 }
 
 func writeJSON(zw *zip.Writer, name string, body any) error {
@@ -178,8 +200,9 @@ func newRedactionReport() *redactionReport {
 }
 
 var deepPatterns = append(slices.Clone(secretpat.Secrets),
-	secretpat.Pattern{Kind: "email", Re: regexp.MustCompile(`[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`), Repl: "«redacted:email»"},
-	secretpat.Pattern{Kind: "hex-token", Re: regexp.MustCompile(`[a-f0-9]{64,}`), Repl: "«redacted:hex-token»"},
+	secretpat.Pattern{Kind: "harness-token", Re: regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{40,}`), Repl: "«redacted:harness-token»"},
+	secretpat.Pattern{Kind: "email", Re: regexp.MustCompile(`(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`), Repl: "«redacted:email»"},
+	secretpat.Pattern{Kind: "hex-token", Re: regexp.MustCompile(`(?i)[a-f0-9]{64,}`), Repl: "«redacted:hex-token»"},
 )
 
 func deepRedact(text string) (string, map[string]int) {

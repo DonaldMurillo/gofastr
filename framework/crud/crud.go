@@ -774,11 +774,11 @@ func (ch *CrudHandler) Create() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(withEventStamps(r.Context()))
 		w.Header().Set("Cache-Control", "no-store")
-		if err := enforceJSONContentType(r); err != nil {
-			writeContentTypeError(w, r, err)
+		if !ch.requireScope(w, r, opCreate) {
 			return
 		}
-		if !ch.requireScope(w, r, opCreate) {
+		if err := enforceJSONContentType(r); err != nil {
+			writeContentTypeError(w, r, err)
 			return
 		}
 		limitRequestBody(w, r)
@@ -793,12 +793,8 @@ func (ch *CrudHandler) Create() http.HandlerFunc {
 		var hidden bool
 		sent := sentKeys(body)
 		err = ch.inTx(WithUploadedKeys(WithAuditRequest(r.Context(), r), savedFiles...), func(ctx context.Context, ch *CrudHandler) error {
-			res, err := ch.doCreate(ctx, r, body)
-			if err != nil {
-				return err
-			}
-			result = res
-			hidden, err = ch.readScopeHidesRow(ctx, res)
+			var err error
+			result, hidden, err = ch.insertOne(ctx, r, body)
 			return err
 		})
 		if err != nil {
@@ -808,21 +804,19 @@ func (ch *CrudHandler) Create() http.HandlerFunc {
 		}
 
 		ch.EmitEvent(r.Context(), event.EntityCreated, result)
-
-		var resp map[string]any
-		if hidden || ch.getScopeHidesRow(r, result) {
-			resp = ch.identityOnly(result)
-		} else {
-			var hookErr error
-			resp, hookErr = ch.runResponseHooks(r, result)
-			if hookErr != nil {
-				logf("crud: after-get hook failed on create response, returning id only: %v", hookErr)
-				resp = ch.identityOnly(result)
-			}
-		}
-
-		writeJSONStatus(w, r, http.StatusCreated, singleResponse{Data: resp})
+		ch.writeRow(w, r, http.StatusCreated, result, hidden, "create")
 	}
+}
+
+// insertOne creates body in ctx's transaction and reports whether the
+// caller's read scope hides the row it wrote.
+func (ch *CrudHandler) insertOne(ctx context.Context, r *http.Request, body map[string]any) (map[string]any, bool, error) {
+	res, err := ch.doCreate(ctx, r, body)
+	if err != nil {
+		return nil, false, err
+	}
+	hidden, err := ch.readScopeHidesRow(ctx, res)
+	return res, hidden, err
 }
 
 // Update returns the handler that updates a record by id, running
@@ -831,11 +825,11 @@ func (ch *CrudHandler) Update() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(withEventStamps(r.Context()))
 		w.Header().Set("Cache-Control", "no-store")
-		if err := enforceJSONContentType(r); err != nil {
-			writeContentTypeError(w, r, err)
+		if !ch.requireScope(w, r, opUpdate) {
 			return
 		}
-		if !ch.requireScope(w, r, opUpdate) {
+		if err := enforceJSONContentType(r); err != nil {
+			writeContentTypeError(w, r, err)
 			return
 		}
 		id := ch.pathID(r)
@@ -878,6 +872,11 @@ func (ch *CrudHandler) Update() http.HandlerFunc {
 // writeUpdated answers a committed update's row through the AfterGet hooks,
 // or its id alone when the caller may not read it or a hook fails.
 func (ch *CrudHandler) writeUpdated(w http.ResponseWriter, r *http.Request, result map[string]any, hidden bool) {
+	ch.writeRow(w, r, http.StatusOK, result, hidden, "update")
+}
+
+// writeRow is writeUpdated for the write named surface, answering status.
+func (ch *CrudHandler) writeRow(w http.ResponseWriter, r *http.Request, status int, result map[string]any, hidden bool, surface string) {
 	var resp map[string]any
 	if hidden || ch.getScopeHidesRow(r, result) {
 		resp = ch.identityOnly(result)
@@ -885,12 +884,12 @@ func (ch *CrudHandler) writeUpdated(w http.ResponseWriter, r *http.Request, resu
 		var hookErr error
 		resp, hookErr = ch.runResponseHooks(r, result)
 		if hookErr != nil {
-			logf("crud: after-get hook failed on update response, returning id only: %v", hookErr)
+			logf("crud: after-get hook failed on %s response, returning id only: %v", surface, hookErr)
 			resp = ch.identityOnly(result)
 		}
 	}
 
-	writeJSONStatus(w, r, http.StatusOK, singleResponse{Data: resp})
+	writeJSONStatus(w, r, status, singleResponse{Data: resp})
 }
 
 // Delete returns the handler that deletes a record by id (sets deleted_at

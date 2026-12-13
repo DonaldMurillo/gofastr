@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -42,7 +43,9 @@ func LanguageMenu(cfg LanguageMenuConfig) render.HTML {
 		} else if p != "" {
 			page = p
 		}
-		if r.URL.RawQuery != "" {
+		if !handler.IsSafeRelativePath(page) {
+			page = "/"
+		} else if r.URL.RawQuery != "" {
 			page += "?" + r.URL.RawQuery
 		}
 	}

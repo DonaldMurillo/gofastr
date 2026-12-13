@@ -5,10 +5,10 @@ package main
 import (
 	"errors"
 	"os"
-	"syscall"
+	"os/exec"
 )
 
-func childProcessGroup() *syscall.SysProcAttr { return nil }
+func prepareAgentGroup(*exec.Cmd) (func(), error) { return func() {}, nil }
 
 func openNoFollowDir(path string) (*os.File, error) {
 	fi, err := os.Lstat(path)
@@ -20,5 +20,3 @@ func openNoFollowDir(path string) (*os.File, error) {
 	}
 	return os.Open(path)
 }
-
-func killGroup(p *os.Process) error { return p.Kill() }

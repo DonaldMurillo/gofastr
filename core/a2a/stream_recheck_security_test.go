@@ -99,3 +99,128 @@ func TestPollStreamEndsWhenOwnerRevoked(t *testing.T) {
 	revoked.Store(true)
 	r.eof(2 * time.Second)
 }
+
+// A task stream checked only Owner and Tenant on re-check, ignoring Config.Scopes.
+// A caller whose credential scopes narrowed or changed mid-stream kept reading
+// events from a task tier it could no longer access.
+func TestStreamEndsOnScopeChange(t *testing.T) {
+	t.Run("local stream ends when scopes narrow", testLocalStreamScopeChange)
+	t.Run("poll stream ends when unscoped caller narrows", testPollStreamScopeChange)
+	t.Run("reordered identical scopes stay open", testReorderedScopesStayOpen)
+}
+
+func testLocalStreamScopeChange(t *testing.T) {
+	var narrowed atomic.Bool
+	h := newHarness(t, func(c *Config) {
+		c.Scopes = func(*http.Request) ([]string, bool) {
+			if narrowed.Load() {
+				return []string{"customers:read"}, true
+			}
+			return []string{"invoices:read", "customers:read"}, true
+		}
+	})
+	emit := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	h.setHandler(func(ctx context.Context, tc TaskContext) error {
+		select {
+		case <-emit:
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+		_ = tc.Artifact(Artifact{Name: "tick", Parts: []Part{TextPart("before-narrow")}}, false)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	r := h.openStream("alice", MethodSendStreamingMessage, streamSendParams(""))
+	if _, sr := r.nextResult(2 * time.Second); sr.Task == nil {
+		t.Fatalf("no task snapshot: %+v", sr)
+	}
+	close(emit)
+	if _, sr := r.nextResult(2 * time.Second); sr.ArtifactUpdate == nil {
+		t.Fatalf("expected artifact before scope change, got %+v", sr)
+	}
+	narrowed.Store(true)
+	r.eof(2 * time.Second)
+}
+
+func testPollStreamScopeChange(t *testing.T) {
+	store, err := NewSQLStore(openSQLite(t))
+	if err != nil {
+		t.Fatalf("NewSQLStore: %v", err)
+	}
+	var narrowed atomic.Bool
+	newReplica := func() *harness {
+		var h *harness
+		h = newHarness(t, func(c *Config) {
+			c.Store = store
+			c.Scopes = func(*http.Request) ([]string, bool) {
+				if narrowed.Load() {
+					return []string{"customers:read"}, true
+				}
+				return nil, false
+			}
+			c.Skills = []Skill{{
+				ID: "echo", Name: "Echo", Description: "echo",
+				Handler: func(ctx context.Context, tc TaskContext) error { return h.current()(ctx, tc) },
+			}}
+		})
+		h.srv.pollEvery = 20 * time.Millisecond
+		return h
+	}
+	a, b := newReplica(), newReplica()
+	release := make(chan struct{})
+	defer close(release)
+	a.setHandler(func(_ context.Context, tc TaskContext) error {
+		if err := tc.Working(TextPart("working")); err != nil {
+			return err
+		}
+		<-release
+		return nil
+	})
+	task := a.send("alice", map[string]any{"returnImmediately": true})
+	a.waitTask("alice", task.ID, TaskStateWorking, 2*time.Second)
+
+	r := b.openStream("alice", MethodSubscribeToTask, map[string]any{"id": task.ID})
+	if _, sr := r.nextResult(2 * time.Second); sr.Task == nil {
+		t.Fatalf("no snapshot on replica B: %+v", sr)
+	}
+	narrowed.Store(true)
+	r.eof(2 * time.Second)
+}
+
+func testReorderedScopesStayOpen(t *testing.T) {
+	var flipped atomic.Bool
+	h := newHarness(t, func(c *Config) {
+		c.Scopes = func(*http.Request) ([]string, bool) {
+			if flipped.Load() {
+				return []string{"b:read", "a:read"}, true
+			}
+			return []string{"a:read", "b:read"}, true
+		}
+	})
+	emit := make(chan struct{})
+	h.setHandler(func(ctx context.Context, tc TaskContext) error {
+		select {
+		case <-emit:
+		case <-ctx.Done():
+			return nil
+		}
+		return tc.Complete(TextPart("still-allowed"))
+	})
+	r := h.openStream("alice", MethodSendStreamingMessage, streamSendParams(""))
+	if _, sr := r.nextResult(2 * time.Second); sr.Task == nil {
+		t.Fatalf("no task snapshot: %+v", sr)
+	}
+	flipped.Store(true)
+	close(emit)
+	_, sr := r.nextResult(2 * time.Second)
+	if sr.StatusUpdate == nil || sr.StatusUpdate.Status.State != TaskStateCompleted {
+		t.Fatalf("equivalent reordered scopes should stay open, got %+v", sr)
+	}
+}

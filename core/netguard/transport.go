@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"slices"
@@ -37,11 +38,11 @@ func dialCheck(prefix string) func(network, address string, _ syscall.RawConn) e
 		if err != nil {
 			host = address
 		}
-		ip := net.ParseIP(host)
-		if ip == nil {
+		addr, err := netip.ParseAddr(host)
+		if err != nil {
 			return fmt.Errorf("%s: dial address %q is not a resolved IP", prefix, address)
 		}
-		return refuse(prefix, ip)
+		return refuse(prefix, net.IP(addr.AsSlice()))
 	}
 }
 

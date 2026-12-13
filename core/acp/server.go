@@ -185,29 +185,46 @@ func (c *Client) RequestPermission(ctx context.Context, toolCall ToolCallUpdate,
 	}
 	select {
 	case resp := <-ch:
-		if resp.Error != nil {
-			return zero, fmt.Errorf("acp: session/request_permission error %d: %s", resp.Error.Code, resp.Error.Message)
-		}
-		var out struct {
-			Outcome RequestPermissionOutcome `json:"outcome"`
-		}
-		if len(resp.Result) > 0 {
-			if err := handler.UnmarshalStrict(resp.Result, &out); err != nil {
-				return zero, fmt.Errorf("acp: session/request_permission: decode outcome: %w", err)
-			}
-		}
-		if out.Outcome.Outcome != OutcomeSelected && out.Outcome.Outcome != OutcomeCancelled {
-			out.Outcome = RequestPermissionOutcome{Outcome: OutcomeCancelled}
-		}
-		if out.Outcome.Outcome == OutcomeSelected && out.Outcome.OptionID == "" {
-			out.Outcome = RequestPermissionOutcome{Outcome: OutcomeCancelled}
-		}
-		return out.Outcome, nil
+		return decodePermissionOutcome(resp, options)
 	case <-ctx.Done():
 		return zero, ctx.Err()
 	case <-c.conn.closed:
 		return zero, errConnClosed
 	}
+}
+
+func decodePermissionOutcome(resp pendingResp, options []PermissionOption) (RequestPermissionOutcome, error) {
+	var zero RequestPermissionOutcome
+	if resp.Error != nil {
+		return zero, fmt.Errorf("acp: session/request_permission error %d: %s", resp.Error.Code, resp.Error.Message)
+	}
+	var out struct {
+		Outcome RequestPermissionOutcome `json:"outcome"`
+	}
+	if len(resp.Result) > 0 {
+		if err := handler.UnmarshalStrict(resp.Result, &out); err != nil {
+			return zero, fmt.Errorf("acp: session/request_permission: decode outcome: %w", err)
+		}
+	}
+	if out.Outcome.Outcome != OutcomeSelected && out.Outcome.Outcome != OutcomeCancelled {
+		out.Outcome = RequestPermissionOutcome{Outcome: OutcomeCancelled}
+	}
+	if out.Outcome.Outcome == OutcomeSelected && !optionOffered(options, out.Outcome.OptionID) {
+		out.Outcome = RequestPermissionOutcome{Outcome: OutcomeCancelled}
+	}
+	return out.Outcome, nil
+}
+
+func optionOffered(options []PermissionOption, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, opt := range options {
+		if opt.OptionID == id {
+			return true
+		}
+	}
+	return false
 }
 
 type conn struct {
@@ -707,7 +724,7 @@ func (st *serverState) handleAuthenticate(ctx context.Context, frame wireRequest
 				return st.errResp(ErrInternalError, "authenticate: no handler configured for %q", p.MethodID)
 			}
 			if err := st.runAuthenticate(ctx, p.MethodID); err != nil {
-				return st.errResp(ErrAuthRequired, "authenticate %q: %v", p.MethodID, err)
+				return st.errResp(ErrAuthRequired, "authenticate %q: authentication failed", p.MethodID)
 			}
 			st.mu.Lock()
 			st.authenticated = true
@@ -803,7 +820,7 @@ func (st *serverState) handleLoadSession(ctx context.Context, frame wireRequest)
 	impl, err := st.runLoadSession(ctx, p.SessionID, p.CWD, client)
 	if err != nil {
 		if errors.Is(err, ErrSessionNotFound) {
-			return st.errResp(ErrResourceNotFound, "session/load: %v", err)
+			return st.errResp(ErrResourceNotFound, "session/load: session not found")
 		}
 		return st.errResp(ErrInternalError, "session/load: internal error")
 	}
