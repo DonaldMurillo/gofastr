@@ -107,9 +107,20 @@ func (t *LayoutTree) writePrimary(w *render.Buf) {
 	if tpl := loadingTemplate(t.ctx, t.key, ld); tpl != "" {
 		w.WriteHTML(tpl)
 	}
-	if t.chromeExcl != nil && w == t.chromeBuf {
-		*t.chromeExcl = append(*t.chromeExcl, [2]int{exclStart, w.Len()})
+	t.recordChromeExcl(w, exclStart)
+}
+
+func (t *LayoutTree) recordChromeExcl(w *render.Buf, start int) {
+	if t.chromeExcl == nil {
+		return
 	}
+	if w == t.chromeBuf {
+		if w.Len() > start {
+			*t.chromeExcl = append(*t.chromeExcl, [2]int{start, w.Len()})
+		}
+		return
+	}
+	t.usedMaterializedSlot = true
 }
 
 func (t *LayoutTree) writePrimaryShell(w *render.Buf, tag string, attrs html.Attrs) {
@@ -142,9 +153,7 @@ func (t *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m M
 				}
 				return render.Render(fn(ctx, m))
 			}))
-			if t.chromeExcl != nil && w == t.chromeBuf && w.Len() > exclStart {
-				*t.chromeExcl = append(*t.chromeExcl, [2]int{exclStart, w.Len()})
-			}
+			t.recordChromeExcl(w, exclStart)
 			return
 		}
 		t.writeRouteAreaNode(w, name, addr, fn)
@@ -172,9 +181,7 @@ func (t *LayoutTree) writeRouteAreaNode(w *render.Buf, name, addr string, fn fun
 	if tpl := loadingTemplate(t.ctx, addr, ld); tpl != "" {
 		w.WriteHTML(tpl)
 	}
-	if t.chromeExcl != nil && w == t.chromeBuf {
-		*t.chromeExcl = append(*t.chromeExcl, [2]int{exclStart, w.Len()})
-	}
+	t.recordChromeExcl(w, exclStart)
 }
 
 func (t *LayoutTree) routeAreaShellConfig(name, addr string) (html.Attrs, *Loading, bool, bool) {
@@ -260,6 +267,9 @@ func settleChromeBatch(cb *render.RegionBatch, w *render.Buf, start int, t *Layo
 }
 
 func reserveChromeSlices(b *render.RegionBatch, buf []byte, start, end int, excl [][2]int, t *LayoutTree) {
+	if start >= end {
+		return
+	}
 	reserveSeg := func(seg []byte) {
 		if !bytes.ContainsAny(seg, "iI") {
 			return
@@ -272,6 +282,9 @@ func reserveChromeSlices(b *render.RegionBatch, buf []byte, start, end int, excl
 	}
 	pos := start
 	for _, r := range excl {
+		if pos >= end {
+			break
+		}
 		if r[0] > pos {
 			reserveSeg(buf[pos:min(r[0], end)])
 		}
