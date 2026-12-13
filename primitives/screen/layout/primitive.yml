@@ -6,6 +6,7 @@ code:
   - core-ui/app/layout_css.go
   - core-ui/app/layout_ctx.go
   - core-ui/app/layout_tree.go
+  - core-ui/app/node_render.go
   - core-ui/app/embed_layout.go
   - core-ui/app/ownstyle.go
   - core-ui/app/screen_group.go
@@ -67,6 +68,14 @@ invariants:
       - test: core-ui/app.TestLayoutStyleStampsLayoutRoot
       - test: core-ui/app.TestScreenStyleWrapsContentInOneDiv
       - test: core-ui/app.TestFillsSitOutsideTheScreenWrapper
+  - id: node-layout-streams-full-and-partial
+    rule: Single-layer NewNodeLayout full pages without outlets or screen-owned styles stream layout chrome, RouteAreaNode, and primary screen into one pooled render.Buf, while partial navigations and multi-layer or outlet chains share the same NodeLayoutFunc via pooled buffers with isolated chrome/area ID namespaces, layer keys, owned styles, and ErrorBoundary panic rollback.
+    enforced_by:
+      - test: core-ui/app.TestNewNodeLayoutStreamsFullAndPartial
+      - test: core-ui/app.TestNodePagePanicRollsBackAndHonorsErrorBoundary
+      - test: core-ui/app.TestNodeLayoutPanicReturnsErrScreenPanicked
+      - test: core-ui/app.TestNodeLayoutBufferedPrimaryInventory
+      - test: core-ui/app.TestNodeLayoutIDOrderMatchesPartialNavigation
 decisions:
   - id: swap-below-the-shared-layer
     date: 2026-11-20

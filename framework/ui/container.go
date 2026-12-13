@@ -65,6 +65,22 @@ var containerClasses = headless.Classes{
 	headless.Part("root--size-full"): "fui-container--full",
 }
 
+func containerModifierClass(cfg ContainerConfig) string {
+	class := strings.TrimSpace(cfg.Class)
+	switch cfg.Pad {
+	case ContainerPadNone:
+	case ContainerPadPage, ContainerPadEnd:
+		class = strings.TrimSpace("fui-container--pad-" + string(cfg.Pad) + " " + class)
+	default:
+		panic("ui: Container unknown Pad " + string(cfg.Pad) +
+			`. Pick one of: "" (none), page, end`)
+	}
+	if cfg.Start {
+		class = strings.TrimSpace("fui-container--start " + class)
+	}
+	return class
+}
+
 // Container renders a max-width wrapper.
 func Container(cfg ContainerConfig, children ...render.HTML) render.HTML {
 	size := ""
@@ -82,18 +98,7 @@ func Container(cfg ContainerConfig, children ...render.HTML) render.HTML {
 		panic("ui: Container unknown Width " + string(cfg.Width) +
 			`. Pick one of: narrow, "" (default), page, wide, full`)
 	}
-	class := cfg.Class
-	switch cfg.Pad {
-	case ContainerPadNone:
-	case ContainerPadPage, ContainerPadEnd:
-		class = strings.TrimSpace("fui-container--pad-" + string(cfg.Pad) + " " + class)
-	default:
-		panic("ui: Container unknown Pad " + string(cfg.Pad) +
-			`. Pick one of: "" (none), page, end`)
-	}
-	if cfg.Start {
-		class = strings.TrimSpace("fui-container--start " + class)
-	}
+	class := containerModifierClass(cfg)
 	return containerStyle.WrapHTML(headless.Container(headless.ContainerProps{
 		Size:       size,
 		Tag:        cfg.As,

@@ -1,0 +1,27 @@
+.tabs { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.tabList { display: flex; border-bottom: 1px solid var(--border); background: var(--surface); }
+.tabBtn {
+  padding: 0.65rem 1rem;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  color: var(--muted);
+}
+.tabBtn[aria-selected="true"] {
+  color: var(--text);
+  background: var(--bg);
+  box-shadow: inset 0 -2px 0 var(--primary);
+}
+.tabPanel { padding: 1rem; }
+.tabPanel[hidden] { display: none; }
+
+.disclosure {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+  background: var(--surface);
+}
+.disclosure summary { cursor: pointer; font-weight: 600; }
+.disclosure p { margin: 0.75rem 0 0; }

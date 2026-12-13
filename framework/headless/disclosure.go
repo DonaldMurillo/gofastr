@@ -38,8 +38,9 @@ type DisclosureProps struct {
 	Parts Parts
 }
 
-// Disclosure renders the native details disclosure.
-func Disclosure(p DisclosureProps, s Classes) render.HTML {
+// Validate checks p's required Summary, PersistKey, and Name with the same
+// rules as [Disclosure].
+func (p DisclosureProps) Validate() {
 	if strings.TrimSpace(string(p.Summary)) == "" {
 		panic("headless: Disclosure requires Summary — a details whose summary says nothing is a button with no name")
 	}
@@ -49,6 +50,11 @@ func Disclosure(p DisclosureProps, s Classes) render.HTML {
 	if p.Name != "" {
 		checkNoControlBytes("Disclosure", "Name", p.Name)
 	}
+}
+
+// Disclosure renders the native details disclosure.
+func Disclosure(p DisclosureProps, s Classes) render.HTML {
+	p.Validate()
 	b := p.Parts.Box(s, PartSummary, PartPanel)
 	own := Merge(Safe(p.ExtraAttrs, "open", "name"), Attrs(map[string]string{
 		"id":   p.ID,

@@ -1,0 +1,90 @@
+---
+import { ClientRouter } from "astro:transitions";
+import { ShellIsland } from "../components/ShellIsland";
+import { getPaletteCommands } from "../lib/store";
+import "../styles/global.css";
+
+interface Crumb {
+  text: string;
+  href?: string;
+}
+
+interface Props {
+  title: string;
+  crumbs: Crumb[];
+}
+
+const { title, crumbs } = Astro.props;
+const commands = getPaletteCommands();
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{title}</title>
+    <script is:inline>
+      (function () {
+        function apply() {
+          try {
+            var t = localStorage.getItem("pulse-theme");
+            if (t === "dark") {
+              document.documentElement.classList.add("dark");
+              document.documentElement.setAttribute("data-theme", "dark");
+            }
+          } catch (e) {}
+        }
+        apply();
+        document.addEventListener("astro:after-swap", apply);
+      })();
+    </script>
+    <ClientRouter />
+  </head>
+  <body class="min-h-screen bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased">
+    <div data-bench-shell="main">
+      <header
+        transition:persist="pulse-header"
+        class="border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-950/90 backdrop-blur"
+        data-bench-header="1"
+      >
+        <div class="mx-auto max-w-5xl px-5 py-3 flex items-center justify-between gap-4">
+          <div class="flex items-center gap-6">
+            <a class="font-bold tracking-tight text-slate-900 dark:text-white" href="/">
+              PulseBench
+            </a>
+            <nav
+              class="flex items-center gap-4 text-sm font-medium text-slate-600 dark:text-slate-300"
+              aria-label="Primary"
+              data-bench-nav="1"
+            >
+              <a class="hover:text-slate-900 dark:hover:text-white" href="/">Overview</a>
+              <a class="hover:text-slate-900 dark:hover:text-white" href="/catalog">Catalog</a>
+              <a class="hover:text-slate-900 dark:hover:text-white" href="/items/1">Featured Item</a>
+              <a class="hover:text-slate-900 dark:hover:text-white" href="/settings">Settings</a>
+            </nav>
+          </div>
+          <ShellIsland client:load commands={commands} />
+        </div>
+      </header>
+      <div class="mx-auto max-w-5xl px-5 py-4">
+        <nav aria-label="Breadcrumb" data-bench-crumbs="1">
+          <ol class="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+            {crumbs.map((c, i) => (
+              <li class="flex items-center gap-2">
+                {i > 0 && <span aria-hidden="true">/</span>}
+                {c.href ? (
+                  <a class="hover:text-slate-900 dark:hover:text-white" href={c.href}>{c.text}</a>
+                ) : (
+                  <span aria-current="page" class="text-slate-900 dark:text-white font-medium">{c.text}</span>
+                )}
+              </li>
+            ))}
+          </ol>
+        </nav>
+        <main id="main-content" class="mt-4">
+          <slot />
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

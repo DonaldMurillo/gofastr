@@ -1,0 +1,37 @@
+.filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 14rem; }
+.field label { font-size: 0.85rem; font-weight: 500; }
+.field input, .field select {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  background: var(--bg);
+}
+
+.tableWrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.tableWrap table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.tableWrap caption { text-align: left; padding: 0.75rem 1rem; font-weight: 600; border-bottom: 1px solid var(--border); }
+.tableWrap th, .tableWrap td { padding: 0.65rem 1rem; text-align: left; border-bottom: 1px solid var(--border); }
+.num { text-align: right; }
+.summary { padding: 0.65rem 1rem; font-size: 0.85rem; color: var(--muted); }
+
+.pagination { display: flex; gap: 0.4rem; margin-top: 0.75rem; align-items: center; }
+.pagination a, .pagination span {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  text-decoration: none;
+  color: var(--text);
+  font-size: 0.85rem;
+}
+.pagination [aria-current="page"] { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }

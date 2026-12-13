@@ -656,7 +656,14 @@ func normalize(s string) string {
 }
 
 func mergeParams(in []map[string]any) map[string]any {
-	out := map[string]any{}
+	total := 0
+	for _, p := range in {
+		total += len(p)
+	}
+	if total == 0 {
+		return nil
+	}
+	out := make(map[string]any, total)
 	for _, p := range in {
 		maps.Copy(out, p)
 	}

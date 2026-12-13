@@ -1,0 +1,17 @@
+{
+  "name": "pulsebench-fullui-htmx-assets",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build:css": "tailwindcss -i ./src/input.css -o ./static/app.css --minify"
+  },
+  "dependencies": {
+    "htmx.org": "2.0.4",
+    "alpinejs": "3.14.9",
+    "@alpinejs/focus": "3.14.9"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.1.11",
+    "tailwindcss": "4.1.11"
+  }
+}

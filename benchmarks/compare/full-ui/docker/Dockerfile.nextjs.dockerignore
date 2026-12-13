@@ -1,0 +1,5 @@
+*
+!benchmarks/compare/full-ui/apps/nextjs
+!benchmarks/compare/full-ui/apps/nextjs/**
+benchmarks/compare/full-ui/apps/nextjs/node_modules
+benchmarks/compare/full-ui/apps/nextjs/.next
