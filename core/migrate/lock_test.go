@@ -290,6 +290,41 @@ func TestWithAdvisoryLock_PostgresLockAcquireError(t *testing.T) {
 	}
 }
 
+func TestWithAdvisoryLock_PostgresUnlockBoundedOnStall(t *testing.T) {
+	prev := postgresUnlockTimeout
+	postgresUnlockTimeout = 25 * time.Millisecond
+	t.Cleanup(func() { postgresUnlockTimeout = prev })
+
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_try_advisory_lock($1)")).
+		WithArgs(AdvisoryLockKey).
+		WillReturnRows(sqlmock.NewRows([]string{"pg_try_advisory_lock"}).AddRow(true))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+		WithArgs(AdvisoryLockKey).
+		WillDelayFor(2 * time.Second).
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
+
+	done := make(chan error, 1)
+	go func() {
+		done <- WithAdvisoryLock(context.Background(), db, DialectPostgres, func(_ *sql.Conn) error {
+			return nil
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("WithAdvisoryLock: %v", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("WithAdvisoryLock hung on a stalled pg_advisory_unlock beyond postgresUnlockTimeout")
+	}
+}
+
 func TestAcquireGate(t *testing.T) {
 	shortCtx, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancelShort()

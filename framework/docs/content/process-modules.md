@@ -19,7 +19,7 @@ When registered on `framework.App`, the host manages the child process lifecycle
 
 ## macOS sandbox posture
 
-The built-in macOS `sandbox-exec` backend does not conform: it lacks distinct-principal and resource-limit guarantees. `TrustUntrusted` registration therefore **refuses to proceed**; it never silently falls back to an unsandboxed child. Windows and other non-Linux targets also have no conforming built-in backend. Linux untrusted execution requires an available, conforming backend.
+The built-in macOS `sandbox-exec` backend does not conform: it lacks distinct-principal and resource-limit guarantees. `TrustUntrusted` registration therefore **refuses to proceed** on the built-in backend; it never silently falls back to an unsandboxed child (a conforming caller-supplied backend passed via `WithSandboxBackend` is accepted). Windows and other non-Linux targets also have no conforming built-in backend. Linux untrusted execution requires an available, conforming backend.
 
 Understand the explicit boundaries of the macOS profile (`framework/processmodule_sandbox_darwin.go`):
 - Denies writes outside the module's granted paths and denies network egress unless explicitly permitted.

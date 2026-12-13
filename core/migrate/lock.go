@@ -15,6 +15,8 @@ import (
 
 var lockPollInterval = 200 * time.Millisecond
 
+var postgresUnlockTimeout = 5 * time.Second
+
 // AdvisoryLockKey is the Postgres advisory lock key of the migration lock.
 const AdvisoryLockKey int64 = 6724469554113028193
 
@@ -109,8 +111,10 @@ func withPostgresAdvisoryLock(ctx context.Context, conn *sql.Conn, key int64, fn
 		}
 	}
 	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), postgresUnlockTimeout)
+		defer cancel()
 		var released bool
-		err := conn.QueryRowContext(context.Background(), "SELECT pg_advisory_unlock($1)", key).Scan(&released)
+		err := conn.QueryRowContext(unlockCtx, "SELECT pg_advisory_unlock($1)", key).Scan(&released)
 		if err != nil || !released {
 			slog.Warn("migrate lock: the advisory unlock failed; retiring the connection so its session releases the lock",
 				"err", err, "released", released)

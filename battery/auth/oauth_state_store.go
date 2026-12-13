@@ -84,14 +84,23 @@ func (s *SQLOAuthStateStore) createTable(ctx context.Context, executor db.Execut
 	return err
 }
 
+func (s *SQLOAuthStateStore) nowUnixExpr() string {
+	if s.dialect == migrate.DialectPostgres {
+		return `CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp())) AS BIGINT)`
+	}
+	return `CAST(strftime('%s', 'now') AS INTEGER)`
+}
+
 // Consume accepts a live nonce once across processes and retains its digest until expiry.
+// Both expiry enforcement and expired-row cleanup use the database clock so replica clock
+// skew cannot delete a record while another replica still accepts its state token.
 func (s *SQLOAuthStateStore) Consume(ctx context.Context, nonce string, expiry time.Time) (bool, error) {
-	if nonce == "" || !time.Now().Before(expiry) {
+	if nonce == "" {
 		return false, nil
 	}
 	result, err := s.db.ExecContext(ctx, fmt.Sprintf(
-		`INSERT INTO %s (nonce_hash, expires_at) VALUES ($1, $2) ON CONFLICT (nonce_hash) DO NOTHING`,
-		query.QuoteFolded(s.table)), sha256hex(nonce), expiry.Unix())
+		`INSERT INTO %s (nonce_hash, expires_at) SELECT $1, $2 WHERE $2 > %s ON CONFLICT (nonce_hash) DO NOTHING`,
+		query.QuoteFolded(s.table), s.nowUnixExpr()), sha256hex(nonce), expiry.Unix())
 	if err != nil {
 		return false, err
 	}
@@ -123,8 +132,8 @@ func (s *SQLOAuthStateStore) sweepExpired(ctx context.Context) {
 	}
 	s.lastSweep = now
 	s.sweepMu.Unlock()
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE expires_at < $1`,
-		query.QuoteFolded(s.table)), now.Unix()); err != nil {
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE expires_at <= %s`,
+		query.QuoteFolded(s.table), s.nowUnixExpr())); err != nil {
 		slog.Warn("auth: OAuth replay expiry cleanup failed", "err", err)
 		s.sweepMu.Lock()
 		s.lastSweep = time.Time{}
