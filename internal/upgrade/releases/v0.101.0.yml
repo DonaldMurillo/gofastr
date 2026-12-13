@@ -9,6 +9,7 @@ notes:
       uses:
         - gofastr/core/handler.SetTenant
         - gofastr/framework/access.NewCachedResolver
+        - gofastr/framework.NewCachedResolver
   - change: "Disabling a module also skips its middleware and HTTP fallback handlers."
     breaking: true
     hits: review
