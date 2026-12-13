@@ -90,6 +90,8 @@ If entity CRUD routes and screens would collide on `/`, pass `framework.WithAPIP
 
 ## Guards & recovery screens on dynamic routes
 
+The UI host returns 404 for page requests with NUL, CR, or LF in the decoded path. For example, `/notes/42%00extra` never selects note `42`. Route match middleware leaves these requests unmatched. Query values do not affect this check.
+
 When HTTP middleware needs a screen's route parameters before the screen renders—or needs to return a branded error/recovery page (401, 403, 410)—wire `host.RouteMatchMiddleware()` before your guard and call `host.RenderScreen`:
 
 ```go

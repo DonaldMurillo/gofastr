@@ -277,7 +277,7 @@ func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
 		ds.serveScreenMethodNotAllowed(w, r)
 		return
 	}
-	ds.handlePage(w, r)
+	ds.dispatchPage(w, r)
 }
 
 func (ds *UIHost) redirectTrailingSlash(w http.ResponseWriter, r *http.Request) bool {

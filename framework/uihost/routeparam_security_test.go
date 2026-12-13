@@ -39,13 +39,46 @@ func (c *restComp) SetParams(m map[string]string) {
 
 func (c *restComp) Render() render.HTML { return render.Text(c.rest) }
 
-func TestRouteParamsDropUnroutableBytes(t *testing.T) {
+func routeParamHost() (*UIHost, *routeSink) {
 	sink := &routeSink{}
 	a := app.NewApp("routeparam")
 	a.RegisterScreen(app.NewScreen("/", &testHomeComp{}).WithTitle("Home"), nil)
 	a.RegisterScreen(app.NewScreen("/docs/{slug}", &slugComp{sink: sink}).WithTitle("Doc"), nil)
 	a.RegisterScreen(app.NewScreen("/files/{rest...}", &restComp{sink: sink}).WithTitle("File"), nil)
-	ds := New(a)
+	return New(a), sink
+}
+
+func TestScreenRejectsTruncatingControlsBeforeDispatch(t *testing.T) {
+	ds, sink := routeParamHost()
+	h := ds.RouteMatchMiddleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := app.MatchFromContext(r.Context()); ok {
+			t.Errorf("middleware attached a match for %s", r.URL.EscapedPath())
+		}
+		ds.ServeHTTP(w, r)
+	}))
+	for _, path := range []string{"/docs/%00", "/docs/%0a", "/docs/42%00junk", "/docs/x%0Dy", "/docs/x%0d%0ay", "/files/a/b%0A"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if has, known := ds.HasScreen(path); !known || has || ds.resolvesStaticOrScreen(req) {
+			t.Errorf("host reported a screen for %s", path)
+		}
+		for _, nav := range []string{"", "1"} {
+			req.Header.Set("X-Gofastr-Navigate", nav)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("GET %s (navigate %q) = %d, want 404", path, nav, rec.Code)
+			}
+		}
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.renders) != 0 {
+		t.Errorf("SetParams received %q from refused requests", sink.renders)
+	}
+}
+
+func TestRouteParamsDropUnroutableBytes(t *testing.T) {
+	ds, sink := routeParamHost()
 	last := func() string {
 		sink.mu.Lock()
 		defer sink.mu.Unlock()
@@ -56,8 +89,9 @@ func TestRouteParamsDropUnroutableBytes(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, url, want string }{
 		{"plain", "/docs/hello", "hello"},
-		{"nul", "/docs/x%00y", "x"},
-		{"crlf", "/docs/x%0d%0ay", "x"},
+		{"literal escape", "/docs/x%2500y", "x%00y"},
+		{"escaped slash", "/docs/x%2Fy", "x/y"},
+		{"query", "/docs/hello?q=%00", "hello"},
 		{"dot segment", "/files/a%2F..%2Fb", "a/"},
 	} {
 		rec := httptest.NewRecorder()
@@ -76,6 +110,7 @@ func TestRouteParamsDropUnroutableBytes(t *testing.T) {
 		{"/docs/..", "slug", ""},
 		{"/docs/..%2Fx", "slug", ""},
 		{"/docs/a\x00b", "slug", "a"},
+		{"/docs/x\r\ny", "slug", "x"},
 	} {
 		m, ok := ds.App.Router.MatchFor(tc.path)
 		if !ok {
