@@ -92,6 +92,15 @@ invariants:
     rule: A DebounceMS of zero renders data-cui-rpc-debounce-ms="250".
     enforced_by:
       - test: framework/headless.TestComboboxIslandRendersRPCAndNoScriptForm
+  - id: combobox-control-wiring
+    rule: When Control matches the input ID, Combobox mirrors DescribedBy, Invalid and Required onto the input only when set.
+    enforced_by:
+      - test: framework/headless.TestComboboxControlAttrs
+  - id: combobox-island-initial-rows
+    rule: An Island combobox renders Options at first paint when given, or EmptyHTML when Options is empty, while keeping RPC wiring and omitting data-hui-combobox-static.
+    enforced_by:
+      - test: framework/headless.TestComboboxIslandSeedsInitialOptions
+      - test: framework/headless.TestComboboxEmptyHTMLFallback
   - id: multiselect-option-ids-by-index
     rule: MultiSelect option ids are <instance id>-opt-<index>, never built from the value, and the instance id comes through the render id scope.
     enforced_by:

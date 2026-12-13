@@ -3,6 +3,8 @@ package headless
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 func renderCombobox(p ComboboxProps) string { return string(Combobox(p, nil)) }
@@ -159,6 +161,13 @@ func TestComboboxPickRendersHiddenValue(t *testing.T) {
 			t.Errorf("pick combobox carries %q:\n%s", bad, h)
 		}
 	}
+	withForm := renderCombobox(ComboboxProps{ID: "f-ext", Name: "q", Label: "Customer",
+		Island: &Island{Endpoint: "/o", Signal: "s"},
+		Pick:   &ComboboxPick{Name: "customer_id", Value: "c1", Label: "Ada", Form: "outer"},
+	})
+	if !strings.Contains(withForm, `form="outer"`) {
+		t.Errorf("pick hidden input dropped Pick.Form:\n%s", withForm)
+	}
 	// A pick with a no-script form would nest a form in its host.
 	defer func() {
 		if recover() == nil {
@@ -179,6 +188,86 @@ func TestComboboxRows(t *testing.T) {
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("rows missing %q:\n%s", want, h)
+		}
+	}
+}
+
+func TestComboboxIslandSeedsInitialOptions(t *testing.T) {
+	h := renderCombobox(ComboboxProps{
+		ID:             "hub",
+		Name:           "q",
+		Label:          "Jump",
+		Island:         &Island{Endpoint: "/api/search", Signal: "hub-res"},
+		NoScriptAction: "/search",
+		Options:        []ComboboxOption{{Label: "Dashboard", Href: "/dashboard"}},
+		Inline:         true,
+	})
+	for _, want := range []string{
+		`data-cui-rpc="/api/search"`,
+		`data-cui-signal="hub-res"`,
+		`data-cui-signal-mode="html"`,
+		`data-value="Dashboard"`,
+		`href="/dashboard"`,
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("island combobox with initial options missing %q:\n%s", want, h)
+		}
+	}
+	if strings.Contains(h, "data-hui-combobox-static") {
+		t.Errorf("island combobox with initial options should not carry static filter hook:\n%s", h)
+	}
+}
+
+func TestComboboxEmptyHTMLFallback(t *testing.T) {
+	empty := render.HTML(`<li role="option" aria-disabled="true">Start typing</li>`)
+	h := renderCombobox(ComboboxProps{
+		ID:             "empty",
+		Name:           "q",
+		Label:          "Search",
+		Island:         &Island{Endpoint: "/api/search", Signal: "res"},
+		NoScriptAction: "/search",
+		EmptyHTML:      empty,
+	})
+	if !strings.Contains(h, string(empty)) {
+		t.Errorf("empty island combobox did not render EmptyHTML:\n%s", h)
+	}
+	withOpts := renderCombobox(ComboboxProps{
+		ID:             "filled",
+		Name:           "q",
+		Label:          "Search",
+		Island:         &Island{Endpoint: "/api/search", Signal: "res"},
+		NoScriptAction: "/search",
+		Options:        []ComboboxOption{{Label: "Home", Href: "/"}},
+		EmptyHTML:      empty,
+	})
+	if strings.Contains(withOpts, "Start typing") {
+		t.Errorf("Options should suppress EmptyHTML:\n%s", withOpts)
+	}
+}
+
+func TestComboboxControlAttrs(t *testing.T) {
+	full := renderCombobox(ComboboxProps{
+		ID:      "fld",
+		Name:    "q",
+		Label:   "Search",
+		Options: []ComboboxOption{{Label: "Docs"}},
+		Control: &FieldControl{ID: "fld", DescribedBy: "fld-hint", Invalid: true, Required: true},
+	})
+	for _, want := range []string{`aria-describedby="fld-hint"`, `aria-invalid="true"`, `aria-required="true"`} {
+		if !strings.Contains(full, want) {
+			t.Errorf("controlled combobox missing %q:\n%s", want, full)
+		}
+	}
+	plain := renderCombobox(ComboboxProps{
+		ID:      "fld2",
+		Name:    "q",
+		Label:   "Search",
+		Options: []ComboboxOption{{Label: "Docs"}},
+		Control: &FieldControl{ID: "fld2"},
+	})
+	for _, bad := range []string{`aria-describedby=`, `aria-invalid=`, `aria-required=`} {
+		if strings.Contains(plain, bad) {
+			t.Errorf("plain controlled combobox unexpectedly emitted %q:\n%s", bad, plain)
 		}
 	}
 }

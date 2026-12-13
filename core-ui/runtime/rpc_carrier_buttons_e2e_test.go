@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,5 +74,53 @@ func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
 		if _, ok := last[name]; ok {
 			t.Errorf("button input %q rode the body (%v): a form never submits one it was not submitted with", name, last)
 		}
+	}
+}
+
+// Clicking inside a non-form data-cui-rpc-trigger="input" carrier must
+// not dispatch the RPC: only input events trigger it.
+func TestInputTriggeredCarrierIgnoresClicks(t *testing.T) {
+	var hits atomic.Int32
+	js := MustRuntimeJS()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = io.WriteString(w, js)
+	})
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/rpc", func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<!doctype html><html><body>
+<div id="carrier" data-cui-rpc="/rpc" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="20">
+  <input id="q" name="q">
+</div>
+<script src="/__gofastr/runtime.js"></script></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL),
+		chromedp.WaitReady(chromedp.CSS(`#q`)),
+		chromedp.Click(chromedp.CSS(`#q`)),
+		chromedp.Sleep(200*time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("clicking the input inside an input-triggered carrier fired %d RPCs, want 0", n)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.SendKeys(chromedp.CSS(`#q`), "x"),
+		chromedp.Sleep(200*time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("typing into the input-triggered carrier did not fire the RPC")
 	}
 }
