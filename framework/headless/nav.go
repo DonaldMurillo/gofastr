@@ -48,15 +48,19 @@ func Badge(p BadgeProps, s Classes) render.HTML {
 		panic("headless: Badge requires Label")
 	}
 	b := p.Parts.Box(s)
-	kids := make([]render.HTML, 0, 2)
-	if p.Icon != "" {
-		kids = append(kids, b.El("span", PartIcon,
-			Attrs(map[string]string{"aria-hidden": "true"}), p.Icon))
+	var own html.Attrs
+	if len(p.ExtraAttrs) > 0 || p.ID != "" {
+		own = Safe(p.ExtraAttrs)
+		if p.ID != "" {
+			own["id"] = p.ID
+		}
 	}
-	kids = append(kids, render.Text(p.Label))
-	return b.El("span", PartRoot,
-		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})),
-		kids...)
+	if p.Icon == "" {
+		return b.El("span", PartRoot, own, render.Text(p.Label))
+	}
+	return b.El("span", PartRoot, own,
+		b.El("span", PartIcon, Attrs(map[string]string{"aria-hidden": "true"}), p.Icon),
+		render.Text(p.Label))
 }
 
 // TagProps is a badge-shaped chip standing in for an active filter, removable in place.

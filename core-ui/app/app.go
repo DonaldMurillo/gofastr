@@ -420,12 +420,8 @@ func (a *App) RenderNotFoundPageResult(ctx context.Context, path string, comp co
 // RenderNotFoundFromResult is RenderNotFoundPageResult as a subtree partial from fromPath.
 func (a *App) RenderNotFoundFromResult(ctx context.Context, path, fromPath string, comp component.Component) (RenderResult, error) {
 	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
-		return a.renderNotFoundFromResultIDs(ctx, path, fromPath, comp)
+		return a.renderSyntheticFromResult(ctx, path, fromPath, notFoundScreenFor(ctx, comp))
 	})
-}
-
-func (a *App) renderNotFoundFromResultIDs(ctx context.Context, path, fromPath string, comp component.Component) (RenderResult, error) {
-	return a.renderSyntheticFromResultIDs(ctx, path, fromPath, notFoundScreenFor(ctx, comp))
 }
 
 func errorScreenFor(ctx context.Context, comp component.Component) *Screen {
@@ -444,15 +440,12 @@ func (a *App) RenderErrorPageResult(ctx context.Context, path string, comp compo
 // RenderErrorFromResult is RenderErrorPageResult as a subtree partial from fromPath.
 func (a *App) RenderErrorFromResult(ctx context.Context, path, fromPath string, comp component.Component) (RenderResult, error) {
 	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
-		return a.renderErrorFromResultIDs(ctx, path, fromPath, comp)
+		return a.renderSyntheticFromResult(ctx, path, fromPath, errorScreenFor(ctx, comp))
 	})
 }
 
-func (a *App) renderErrorFromResultIDs(ctx context.Context, path, fromPath string, comp component.Component) (RenderResult, error) {
-	return a.renderSyntheticFromResultIDs(ctx, path, fromPath, errorScreenFor(ctx, comp))
-}
-
-func (a *App) renderSyntheticFromResultIDs(ctx context.Context, path, fromPath string, target *Screen) (RenderResult, error) {
+func (a *App) renderSyntheticFromResult(ctx context.Context, path, fromPath string, target *Screen) (RenderResult, error) {
+	ctx = withResolverState(ctx, target)
 	res, err := a.renderScreenPartial(ctx, path, target, nil, nil)
 	if err != nil {
 		return res, err
@@ -476,6 +469,9 @@ func (a *App) renderPageResult(ctx context.Context, path string) (RenderResult, 
 
 func (a *App) renderScreenPage(ctx context.Context, path string, screen *Screen, params map[string]string) (RenderResult, error) {
 	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
+		if res, ok, err := a.tryRenderNodePage(ctx, path, screen, params); ok || err != nil {
+			return res, err
+		}
 		return a.renderScreenPageIDs(ctx, path, screen, params)
 	})
 }
@@ -706,26 +702,61 @@ func (a *App) RenderPartialFromResultDefer(ctx context.Context, path, fromPath s
 
 func (a *App) renderPartialFrom(ctx context.Context, path, fromPath string, deferOutlets bool) (RenderResult, error) {
 	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
-		return a.renderPartialFromIDs(ctx, path, fromPath, deferOutlets)
+		if target, _, ok := a.Router.Resolve(path); ok {
+			ctx = withResolverState(ctx, target)
+		}
+		res, err := a.renderPartialIDs(ctx, path, nil)
+		if err != nil || (res.Kind != DecisionAllow && res.Kind != DecisionRenderAlt) {
+			return res, err
+		}
+		target, params, ok := a.Router.Resolve(path)
+		if !ok || target.Type != ScreenPage {
+			return res, nil
+		}
+		return a.partialFromShared(ctx, path, fromPath, res, target, params, deferOutlets)
 	})
 }
 
-func (a *App) renderPartialFromIDs(ctx context.Context, path, fromPath string, deferOutlets bool) (RenderResult, error) {
-	if target, _, ok := a.Router.Resolve(path); ok {
-		ctx = withResolverState(ctx, target)
+func sharedLayoutPrefix(tChain, fChain []LayoutLayer) int {
+	shared := 0
+	for shared < len(tChain) && shared < len(fChain) &&
+		tChain[shared].Layout == fChain[shared].Layout &&
+		tChain[shared].Key() != "" &&
+		tChain[shared].Key() == fChain[shared].Key() {
+		shared++
 	}
-	res, err := a.renderPartial(ctx, path, nil)
-	if err != nil {
-		return res, err
+	return shared
+}
+
+func (a *App) applyPartialNotFoundOutlet(ctx context.Context, path string, params map[string]string, target *Screen, tChain []LayoutLayer, fills *fillSet, skip, vtKinds string, res RenderResult) (context.Context, RenderResult, error) {
+	nfScreen := notFoundScreenFor(ctx, a.notFoundBody())
+	nfComp := newComponentInstance(nfScreen.Component)
+	if err := a.injectComponent(nfComp, path); err != nil {
+		return ctx, res, err
 	}
-	if res.Kind != DecisionAllow && res.Kind != DecisionRenderAlt {
-		return res, nil
+	if loader, ok := nfComp.(ScreenLoader); ok {
+		if err := safeScreenLoad(loader, ctx); err != nil {
+			return ctx, res, fmt.Errorf("app: not-found body load failed for %q: %w", path, err)
+		}
 	}
-	target, params, ok := a.Router.Resolve(path)
-	if !ok || target.Type != ScreenPage {
-		return res, nil
+	nfHTML, renderErr := component.SafeRenderCtx(ctx, nfComp)
+	if renderErr != nil {
+		return ctx, res, fmt.Errorf("app: not-found body render error for %q: %w", path, renderErr)
 	}
-	return a.partialFromShared(ctx, path, fromPath, res, target, params, deferOutlets)
+	res.HTML = wrapArticle(nfScreen, nfComp, nfHTML)
+	res.Component = nfComp
+	res.DocumentLanguage = a.docLangFor(ctx, path, nfComp)
+	ctx = withDocShell(ctx, res.DocumentLanguage, skip, vtKinds)
+	res.Title = nfScreen.Title
+	if titler, ok := nfComp.(ScreenTitler); ok {
+		if t := SafeScreenTitle(ctx, titler); t != "" {
+			res.Title = t
+		}
+	}
+	res.NotFoundOutlet = true
+	seedRouteValues(ctx, path, target.Path, res.Title, params, requestQuery(ctx))
+	a.rebuildFillsFromDefaults(ctx, path, params, fills, tChain)
+	return ctx, res, nil
 }
 
 func (a *App) partialFromShared(ctx context.Context, path, fromPath string, res RenderResult, target *Screen, params map[string]string, deferOutlets bool) (RenderResult, error) {
@@ -740,23 +771,48 @@ func (a *App) partialFromShared(ctx context.Context, path, fromPath string, res 
 	fChain := resolveChainKeys(a.Router.layoutChainFor(from), fromParams)
 	validateFills(target, tChain)
 	validateRequires(target)
-	shared := 0
-	for shared < len(tChain) && shared < len(fChain) &&
-		tChain[shared].Layout == fChain[shared].Layout &&
-		tChain[shared].Key() != "" &&
-		tChain[shared].Key() == fChain[shared].Key() {
-		shared++
-	}
+	shared := sharedLayoutPrefix(tChain, fChain)
 	if shared == 0 {
-		if len(tChain) == 0 && len(fChain) == 0 {
-			lang, skip := res.DocumentLanguage, a.SkipLabelFor(ctx, path)
-			if lang != a.LangFor(ctx, fromPath) || skip != a.SkipLabelFor(ctx, fromPath) {
-				res.SwapLayer = docShellSwapPrefix + lang
-			}
-		}
+		a.maybeMarkDocShellSwap(ctx, path, fromPath, tChain, fChain, &res)
 		return res, nil
 	}
 	skip, vtKinds := a.SkipLabelFor(ctx, path), strings.Join(chainVTKinds(tChain), " ")
+	ctx = a.preparePartialRegionCtx(ctx, path, target, params, tChain, res, skip, vtKinds)
+	guards, _ := ensureRegionGuards(ctx, target, tChain)
+
+	fills := a.resolveFills(ctx, path, params, target, tChain, deferOutlets, guards)
+	if fills != nil && fills.notFoundOutlet && !target.notFoundOutcome {
+		var err error
+		ctx, res, err = a.applyPartialNotFoundOutlet(ctx, path, params, target, tChain, fills, skip, vtKinds, res)
+		if err != nil {
+			return res, err
+		}
+	}
+	wrapped, wrapErr := renderLayoutChainFrom(ctx, tChain, shared, res.HTML, fills, guards)
+	if wrapErr != nil {
+		return res, wrapErr
+	}
+	res.HTML = wrapped
+	res.Fills = exportFillsFor(tChain, fills, shared)
+	res.SwapLayer = tChain[shared-1].Key()
+	res.Transition = chainTransitionPick(ctx, tChain)
+	if fills != nil {
+		res.FillFailures = fills.failures
+	}
+	return res, nil
+}
+
+func (a *App) maybeMarkDocShellSwap(ctx context.Context, path, fromPath string, tChain, fChain []LayoutLayer, res *RenderResult) {
+	if len(tChain) != 0 || len(fChain) != 0 {
+		return
+	}
+	lang, skip := res.DocumentLanguage, a.SkipLabelFor(ctx, path)
+	if lang != a.LangFor(ctx, fromPath) || skip != a.SkipLabelFor(ctx, fromPath) {
+		res.SwapLayer = docShellSwapPrefix + lang
+	}
+}
+
+func (a *App) preparePartialRegionCtx(ctx context.Context, path string, target *Screen, params map[string]string, tChain []LayoutLayer, res RenderResult, skip, vtKinds string) context.Context {
 	ctx = withDocShell(ctx, res.DocumentLanguage, skip, vtKinds)
 	if _, ok := MatchFromContext(ctx); !ok {
 		ctx = WithMatch(ctx, newMatch(target.Path, path, params))
@@ -768,50 +824,7 @@ func (a *App) partialFromShared(ctx context.Context, path, fromPath string, res 
 	}
 	markChainArea(ctx, tChain)
 	seedRouteValues(ctx, path, target.Path, routeTitle, params, requestQuery(ctx))
-	guards, _ := ensureRegionGuards(ctx, target, tChain)
-
-	fills := a.resolveFills(ctx, path, params, target, tChain, deferOutlets, guards)
-	if fills != nil && fills.notFoundOutlet && !target.notFoundOutcome {
-		nfScreen := notFoundScreenFor(ctx, a.notFoundBody())
-		nfComp := newComponentInstance(nfScreen.Component)
-		if err := a.injectComponent(nfComp, path); err != nil {
-			return res, err
-		}
-		if loader, ok := nfComp.(ScreenLoader); ok {
-			if err := safeScreenLoad(loader, ctx); err != nil {
-				return res, fmt.Errorf("app: not-found body load failed for %q: %w", path, err)
-			}
-		}
-		nfHTML, renderErr := component.SafeRenderCtx(ctx, nfComp)
-		if renderErr != nil {
-			return res, fmt.Errorf("app: not-found body render error for %q: %w", path, renderErr)
-		}
-		res.HTML = wrapArticle(nfScreen, nfComp, nfHTML)
-		res.Component = nfComp
-		res.DocumentLanguage = a.docLangFor(ctx, path, nfComp)
-		ctx = withDocShell(ctx, res.DocumentLanguage, skip, vtKinds)
-		res.Title = nfScreen.Title
-		if titler, ok := nfComp.(ScreenTitler); ok {
-			if t := SafeScreenTitle(ctx, titler); t != "" {
-				res.Title = t
-			}
-		}
-		res.NotFoundOutlet = true
-		seedRouteValues(ctx, path, target.Path, res.Title, params, requestQuery(ctx))
-		a.rebuildFillsFromDefaults(ctx, path, params, fills, tChain)
-	}
-	html, wrapErr := renderLayoutChainFrom(ctx, tChain, shared, res.HTML, fills, guards)
-	if wrapErr != nil {
-		return res, wrapErr
-	}
-	res.HTML = html
-	res.Fills = exportFillsFor(tChain, fills, shared)
-	res.SwapLayer = tChain[shared-1].Key()
-	res.Transition = chainTransitionPick(ctx, tChain)
-	if fills != nil { // nil when the chain holds no tree layers
-		res.FillFailures = fills.failures
-	}
-	return res, nil
+	return ctx
 }
 
 // PartOutcome classifies a part request's answer (RenderPartResult, .
@@ -827,6 +840,7 @@ const (
 
 // RenderPartResult renders one deferred outlet's fill for a part request.
 func (a *App) RenderPartResult(ctx context.Context, path, addr string) (Fill, PartOutcome) {
+	ctx = context.WithValue(ctx, pageIDCtxKey{}, ctx)
 	screen, params, ok := a.Router.Resolve(path)
 	if !ok || screen.Type != ScreenPage {
 		return Fill{}, PartReset

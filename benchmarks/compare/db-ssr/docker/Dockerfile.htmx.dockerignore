@@ -1,0 +1,5 @@
+*
+!benchmarks/compare/db-ssr/apps/htmx
+!benchmarks/compare/db-ssr/apps/htmx/**
+*.db
+*.sqlite

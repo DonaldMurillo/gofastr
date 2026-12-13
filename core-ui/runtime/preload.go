@@ -39,10 +39,18 @@ var demandLoadMarkers = []demandLoadMarker{
 	{"data-cui-vt-kinds", "transition"},
 }
 
+var demandMarkerByAttr = func() map[string]string {
+	m := make(map[string]string, len(demandLoadMarkers))
+	for _, d := range demandLoadMarkers {
+		m[d.Marker] = d.Module
+	}
+	return m
+}()
+
 // NeededModules returns the sorted demand modules whose markers appear in pageHTML, with their requirements.
 func NeededModules(pageHTML string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(demandLoadMarkers))
+	seen := make(map[string]bool, 8)
+	out := make([]string, 0, 8)
 	var add func(name string)
 	add = func(name string) {
 		if seen[name] {
@@ -56,34 +64,61 @@ func NeededModules(pageHTML string) []string {
 		}
 		out = append(out, name)
 	}
-	for _, m := range demandLoadMarkers {
-		if markerPresent(pageHTML, m.Marker) {
-			add(m.Module)
-		}
-	}
-	for _, name := range neededBehaviors(pageHTML) {
-		add(name)
-	}
+
+	scanDataMarkers(pageHTML, registry.BehaviorMarkerIndex(), add)
 	sort.Strings(out)
 	return out
 }
 
-func markerPresent(pageHTML, marker string) bool {
-	for start := 0; ; {
-		i := strings.Index(pageHTML[start:], marker)
-		if i < 0 {
-			return false
+func scanDataMarkers(pageHTML string, behByAttr map[string][]registry.BehaviorMarkerMatch, add func(string)) {
+	for pos := 0; pos < len(pageHTML); {
+		rel := strings.Index(pageHTML[pos:], "data-")
+		if rel < 0 {
+			return
 		}
-		end := start + i + len(marker)
-		if end >= len(pageHTML) {
-			return true
+		start := pos + rel
+		end := start + len("data-")
+		for end < len(pageHTML) && isDataAttrByte(pageHTML[end]) {
+			end++
 		}
-		switch pageHTML[end] {
-		case '=', '>', '/', '"', '\'', ' ', '\t', '\n', '\r':
-			return true
+		attr := pageHTML[start:end]
+		if mod, ok := demandMarkerByAttr[attr]; ok && isMarkerBoundary(pageHTML, end) {
+			add(mod)
 		}
-		start = end
+		if targets := behByAttr[attr]; len(targets) > 0 {
+			matchBehaviorTargets(pageHTML, start, end, targets, add)
+		}
+		pos = end
 	}
+}
+
+func matchBehaviorTargets(pageHTML string, start, end int, targets []registry.BehaviorMarkerMatch, add func(string)) {
+	for _, t := range targets {
+		if len(t.Sub) == end-start {
+			if isMarkerBoundary(pageHTML, end) {
+				add(t.Name)
+			}
+			continue
+		}
+		if strings.HasPrefix(pageHTML[start:], t.Sub) && isMarkerBoundary(pageHTML, start+len(t.Sub)) {
+			add(t.Name)
+		}
+	}
+}
+
+func isDataAttrByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || (c >= 'A' && c <= 'Z')
+}
+
+func isMarkerBoundary(pageHTML string, end int) bool {
+	if end >= len(pageHTML) {
+		return true
+	}
+	switch pageHTML[end] {
+	case '=', '>', '/', '"', '\'', ' ', '\t', '\n', '\r':
+		return true
+	}
+	return false
 }
 
 // DemandLoadModuleNames returns the sorted modules the demand-load table names.

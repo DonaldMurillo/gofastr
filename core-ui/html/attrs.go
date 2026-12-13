@@ -153,6 +153,11 @@ func setAttr(attrs Attrs, key, value string) Attrs {
 }
 
 func setURLAttr(attrs Attrs, key, value string, policy urlsafe.Policy) Attrs {
+	for k := range attrs {
+		if strings.EqualFold(k, key) {
+			delete(attrs, k)
+		}
+	}
 	if !urlsafe.OK(value, policy) {
 		return attrs
 	}
