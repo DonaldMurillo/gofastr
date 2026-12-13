@@ -52,11 +52,12 @@ func loadingTemplate(ctx context.Context, addr string, ld *Loading) render.HTML 
 	if render.HasIDScope(ctx) {
 		lb := render.NewRegionBatch(render.WithIDNamespaceKind(ctx, 'q', ns), 1)
 		content, renderErr = component.SafeRenderCtx(lb.Context(0), ld.Show)
+		if renderErr == nil && strings.ContainsAny(string(content), "iI") {
+			lb.ReserveRendered(0, content)
+		}
+		settle := lb.Settle(0)
 		if renderErr == nil {
-			if strings.ContainsAny(string(content), "iI") {
-				lb.ReserveRendered(0, content)
-			}
-			content = lb.Settle(0)(content)
+			content = settle(content)
 		}
 	} else {
 		content, renderErr = component.SafeRenderCtx(ctx, ld.Show)
