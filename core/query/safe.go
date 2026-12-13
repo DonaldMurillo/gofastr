@@ -291,20 +291,20 @@ func isCommentMarkerAt(s string, i int) bool {
 }
 
 func sanitizeOrderIdent(s string) string {
-	if parsed, ok := parseOrderIdent(s); ok {
+	if parsed, ok := parseOrderIdent(s, false); ok {
 		return parsed
 	}
 	return scrubOrderIdent(s)
 }
 
-func parseOrderIdent(s string) (string, bool) {
+func parseOrderIdent(s string, quoteAll bool) (string, bool) {
 	if s == "" {
 		return "", false
 	}
 	var out strings.Builder
 	i, last := 0, 0
 	for {
-		part, end, changed, ok := parseOrderPart(s, i)
+		part, end, changed, ok := parseOrderPart(s, i, quoteAll)
 		if !ok {
 			return "", false
 		}
@@ -331,7 +331,7 @@ func finishOrderIdent(s string, out *strings.Builder, last int) string {
 	return out.String()
 }
 
-func parseOrderPart(s string, start int) (part string, end int, changed, ok bool) {
+func parseOrderPart(s string, start int, quoteAll bool) (part string, end int, changed, ok bool) {
 	if start >= len(s) {
 		return "", 0, false, false
 	}
@@ -347,7 +347,7 @@ func parseOrderPart(s string, start int) (part string, end int, changed, ok bool
 		return "", 0, false, false
 	}
 	raw := s[start:end]
-	if IsKeyword(raw) {
+	if quoteAll || IsKeyword(raw) {
 		return QuoteFolded(raw), end, true, true
 	}
 	return raw, end, false, true

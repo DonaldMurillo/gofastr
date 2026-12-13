@@ -149,7 +149,7 @@ func (qb *QueryBuilder) Cursor(field string, value any, dir string) *QueryBuilde
 		op = "<"
 		orderDir = "DESC"
 	}
-	condition := fmt.Sprintf("%s %s $1", identSlot(field), op)
+	condition := fmt.Sprintf("%s %s $1", field, op)
 	qb.wheres.add("AND", condition, value)
 	for i, o := range qb.orderBy {
 		if sameOrderColumn(sanitizeOrderIdent(o.column), field) {
@@ -162,16 +162,13 @@ func (qb *QueryBuilder) Cursor(field string, value any, dir string) *QueryBuilde
 }
 
 func sameOrderColumn(a, b string) bool {
-	if a == b || identSlot(a) == identSlot(b) {
+	if a == b {
 		return true
 	}
-	if identRe.MatchString(a) {
-		a = QuoteFolded(a)
-	}
-	if identRe.MatchString(b) {
-		b = QuoteFolded(b)
-	}
-	return a == b
+	// Compare in fully quoted form, preserving the case of already quoted parts.
+	left, leftOK := parseOrderIdent(a, true)
+	right, rightOK := parseOrderIdent(b, true)
+	return leftOK && rightOK && left == right
 }
 
 // Build produces the SQL and arguments without changing the builder.

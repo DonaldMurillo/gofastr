@@ -447,10 +447,17 @@ func TestCursorReusesQualifiedKeywordOrder(t *testing.T) {
 	if _, err := db.Exec(`UPDATE posts SET "order" = id`); err != nil {
 		t.Fatal(err)
 	}
-	q, args := Select("id").From("posts").Order(QuoteKeyword("posts.order"), "ASC").
-		Cursor("posts.order", "b2", "backward").Limit(1).Build()
-	if ids := queryIDs(t, db, q, args); len(ids) != 1 || ids[0] != "b1" {
-		t.Fatalf("previous row = %v, want [b1] (SQL %s)", ids, q)
+	for _, column := range []string{QuoteKeyword("posts.order"), "POSTS.order", `"posts"."order"`} {
+		q, args := Select("id").From("posts").Order(column, "ASC").
+			Cursor("posts.order", "b2", "backward").Limit(1).Build()
+		if ids := queryIDs(t, db, q, args); len(ids) != 1 || ids[0] != "b1" {
+			t.Errorf("previous row = %v, want [b1] (SQL %s)", ids, q)
+		}
+	}
+	q, _ := Select("id").From("posts").Order(`"Posts"."order"`, "ASC").
+		Cursor("posts.order", "b2", "backward").Build()
+	if !strings.Contains(q, `ORDER BY "Posts"."order" ASC, posts."order" DESC`) {
+		t.Fatalf("quoted mixed-case qualifier should remain a separate order key: %s", q)
 	}
 }
 
