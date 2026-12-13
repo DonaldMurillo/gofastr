@@ -50,11 +50,18 @@ func BuildCommand(bin, pkg string) *exec.Cmd {
 func RunBuildWithHeartbeat(buildCmd *exec.Cmd, what string, interrupt <-chan struct{}) error {
 	w := os.Stdout
 	start := time.Now()
-	if interrupt != nil {
-		ownBuildGroup(buildCmd)
-	}
 	if closed(interrupt) {
 		return ErrBuildInterrupted
+	}
+	var stopBuild func()
+	if interrupt != nil {
+		var err error
+		var releaseGroup func()
+		stopBuild, releaseGroup, err = ownBuildGroup(buildCmd)
+		if err != nil {
+			return err
+		}
+		defer releaseGroup()
 	}
 	if err := buildCmd.Start(); err != nil {
 		return err
@@ -68,7 +75,7 @@ func RunBuildWithHeartbeat(buildCmd *exec.Cmd, what string, interrupt <-chan str
 		case err := <-done:
 			return err
 		case <-interrupt:
-			killBuild(buildCmd)
+			stopBuild()
 			<-done
 			return ErrBuildInterrupted
 		case <-ticker.C:

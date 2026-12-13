@@ -61,7 +61,7 @@ func TestSSEClosesStreamOnHardNav(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, `<!doctype html><html><head>`+
 			`<meta name="gofastr-sse" content="/__gofastr/sse?session=sess-1">`+
-			`</head><body><div data-island="a"></div><span id="ready-a">a</span>`+
+			`</head><body><div data-island="a" data-cui-push></div><span id="ready-a">a</span>`+
 			`<script src="/__gofastr/runtime.js"></script></body></html>`)
 	})
 	mux.HandleFunc("/b", func(w http.ResponseWriter, _ *http.Request) {

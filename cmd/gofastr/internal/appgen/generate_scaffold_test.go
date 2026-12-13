@@ -150,11 +150,15 @@ func TestScaffoldEntityRefusesLegacyLayout(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "entities", "register.go"), []byte(legacyRegisterGo), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code := clitest.CovT_capExit(t, func() {
-		clitest.CovT_capStdout(t, func() {
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() {
 			GenerateScaffoldEntity([]string{"comments"})
 		})
 	})
+	if strings.Contains(out, "gofastr pack") || strings.Contains(out, "--force") || !strings.Contains(out, "scratch") {
+		t.Errorf("legacy diagnostic must preserve owned Go and offer scratch generation: %s", out)
+	}
 	if code != 1 {
 		t.Fatalf("want exit 1 scaffolding into a legacy layout, got %d", code)
 	}

@@ -105,6 +105,13 @@ func TestStaticPage_UnmarkedSSRLinkIsLoadedAgain(t *testing.T) {
 // boot scan seeds its dedup from that element exactly as it does from a
 // bundle <link>, or every component on the page loads a second time.
 func TestInlineBundleLoadsNoLink(t *testing.T) {
+	const script = `<script src="/__gofastr/runtime.js"></script>`
+	t.Run("body", func(t *testing.T) { checkInlineBundle(t, "", script) })
+	t.Run("synchronous head", func(t *testing.T) { checkInlineBundle(t, script, "") })
+}
+
+func checkInlineBundle(t *testing.T, headScript, bodyScript string) {
+	t.Helper()
 	var cssHits atomic.Int32
 	js, err := RuntimeJS()
 	if err != nil {
@@ -125,10 +132,10 @@ func TestInlineBundleLoadsNoLink(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, `<!doctype html><html><head><style data-cui-bundle="static-probe">body{}</style>`+
 			`<script>window.__gofastr_catalog={"static-probe":{stylePath:"/css/static-probe.css",version:"1"}};</script>`+
-			`</head><body>`+
+			headScript+`</head><body>`+
 			`<span data-cui-comp="static-probe">styled</span>`+
 			`<span id="ready">ready</span>`+
-			`<script src="/__gofastr/runtime.js"></script></body></html>`)
+			bodyScript+`</body></html>`)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

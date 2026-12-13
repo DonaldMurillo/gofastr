@@ -97,7 +97,7 @@ func (s *PresenceScreen) Render() render.HTML {
 		// setupServer). role=status so screen readers announce changes.
 		ui.Card(ui.CardConfig{Heading: "Viewing now", HeadingLevel: 2},
 			html.Div(html.DivConfig{
-				ExtraAttrs: html.Attrs{"data-island": presenceRosterIslandID},
+				ExtraAttrs: html.Attrs{"data-cui-push": "", "data-island": presenceRosterIslandID},
 				Role:       "status",
 				AriaLabel:  "Currently viewing this page",
 			}, renderPresenceRoster(members)),

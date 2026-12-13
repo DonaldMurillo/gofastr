@@ -208,12 +208,10 @@ func TestE2E_IdleFallbackUsesRIC(t *testing.T) {
             if (window.__gofastr.loadedModules) {
                 delete window.__gofastr.loadedModules['sse'];
             }
-            // The sse module loads on a PUSH TARGET (an island region
-            // or the offline banner), not on the availability meta:
-            // inject one so the scan has something to find.
-            if (!document.querySelector('[data-island]')) {
+            if (!document.querySelector('[data-cui-push],[data-hui-system-offline]')) {
                 const d = document.createElement('div');
                 d.setAttribute('data-island', 'ric-probe');
+                d.setAttribute('data-cui-push', '');
                 document.body.appendChild(d);
             }
 

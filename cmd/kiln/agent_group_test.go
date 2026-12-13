@@ -18,6 +18,7 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/procgroup"
 	"github.com/DonaldMurillo/gofastr/kiln/db"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
@@ -121,5 +122,81 @@ func TestAgentTurnEndKillsGroup(t *testing.T) {
 	pid, _ := groupTurn(t, ">/dev/null 2>&1", "exit 0", false)
 	if !gone(pid) {
 		t.Fatalf("background child %d outlived the turn", pid)
+	}
+}
+
+func TestAgentTurnUsesHeldGroup(t *testing.T) {
+	idsFile := filepath.Join(t.TempDir(), "group.ids")
+	body := "ps -o pgid= -p $$ > '" + idsFile + "'; echo $$ >> '" + idsFile + "'; exit 0"
+	pid, _ := groupTurn(t, ">/dev/null 2>&1", body, false)
+	if !gone(pid) {
+		t.Fatalf("background child %d outlived the turn", pid)
+	}
+	raw, err := os.ReadFile(idsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := strings.Fields(string(raw))
+	if len(ids) != 2 {
+		t.Fatalf("adapter reported %q; want group and child IDs", raw)
+	}
+	if ids[0] == ids[1] {
+		t.Fatalf("adapter leads group %s without a holder to reserve it after Wait", ids[0])
+	}
+	pgid, err := strconv.Atoi(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pgid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("group holder %d survived turn cleanup: %v", pgid, err)
+	}
+}
+
+func TestAgentTurnDirReportsCreateFailure(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing-parent", "adapter")
+	got, err := agentTurnDir(dir)
+	var pathErr *os.PathError
+	if got != "" || !errors.As(err, &pathErr) || pathErr.Op != "mkdir" || pathErr.Path != dir {
+		t.Fatalf("work-directory creation failure = %q, %v; want the failed mkdir operation", got, err)
+	}
+	if _, err := os.Stat(filepath.Dir(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed creation changed its missing parent: %v", err)
+	}
+}
+
+func TestAgentTurnGroupFailureReportsError(t *testing.T) {
+	prev := newAgentProcGroup
+	sentinel := errors.New("fork limit reached")
+	newAgentProcGroup = func() (*procgroup.Group, error) { return nil, sentinel }
+	t.Cleanup(func() { newAgentProcGroup = prev })
+
+	d, cleanup, err := db.EphemeralSQLite("kiln-agent-group-fail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	l, err := live.New(journal.NewMemory(), func() *framework.App { return framework.NewApp(framework.WithDB(d)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "ran")
+	adapter := Adapter{
+		Name:      "group-fail",
+		BuildArgs: func(string) []string { return []string{"/bin/sh", "-c", "touch '" + marker + "'"} },
+	}
+	runOneAgentTurn(context.Background(), log.New(io.Discard, "", 0), protocol.New(l), adapter, "http://127.0.0.1:1", "hi")
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("adapter started despite process-group failure: %v", err)
+	}
+	var found bool
+	l.ReadSession(func(sess *journal.Session) {
+		for _, e := range sess.Chat {
+			if e.Message != nil && strings.Contains(e.Message.Text, "(agent error: process group: fork limit reached)") {
+				found = true
+			}
+		}
+	})
+	if !found {
+		t.Fatal("process-group preparation failure was not journaled to the turn chat")
 	}
 }

@@ -30,6 +30,14 @@ invariants:
     rule: An OAuth2Plugin without a StateSecret, which signs its state with a random key of its own, is refused on more than one replica and warned on a host that scales to zero, through the manager, which asks every plugin that implements CheckDeployShape.
     enforced_by:
       - test: battery/auth.TestOAuth2NeedsAStateSecretOnReplicas
+  - id: oauth-replay-shape
+    rule: Before Init, the manager recognizes automatic SQL replay storage without creating a table. The initialized replay store is checked independently of the app database and signing key. Memory and SQLite refuse replicas; SQLite files refuse ephemeral disk, and volatile storage warns on scale to zero.
+    enforced_by:
+      - test: battery/auth.TestOAuthReplayShapeBeforeInit
+      - test: battery/auth.TestOAuthSeparateSQLiteReplayShape
+      - test: battery/auth.TestOAuthEntityUserStoreSuppliesDurableState
+      - test: battery/auth.TestOAuthMemoryReplayIsReportedOnReplicas
+      - test: battery/auth.TestOAuthStateSchemaUsesPostgresLock
   - id: an-unset-password-keeps-the-last-oauth-link
     rule: The entity user store treats a NULL password flag as unset on SQLite and Postgres and refuses to remove the last link from that account.
     enforced_by:

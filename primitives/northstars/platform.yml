@@ -24,15 +24,15 @@ decisions:
   - id: kernel-contained-reads-and-atomic-owner-only-writes
     date: 2026-12-09
     status: accepted
-    decision: Disk reads from untrusted or user-supplied paths go through operation-scoped os.Root (internal/rootfs) — with an explicit carve-out in desktop.fs for native-picker exact single-file grants that have no directory root (picked directories still use os.Root) — and secret or state files write via atomic owner-only temp-file-and-rename (internal/atomicfile, internal/fileperm) rather than in-place rewrites or resolve-then-open checks.
+    decision: Disk reads from untrusted or user-supplied paths use kernel-contained os.Root, operation-scoped through internal/rootfs by default. desktop.fs retains native-picker exact single-file grants without a directory root (picked directories still use os.Root); upload.local/kernel-contained-syscalls retains pinned object-store roots and retired roots until Close after operations and readers finish. Secret or state replacement uses synced owner-only temp-file-and-rename (internal/atomicfile); first publication of a shared secret uses exclusive hard-link publication (fileperm/publish-by-hard-link), so racing creators cannot overwrite an existing secret.
     rejected:
-      - option: Validate paths with filepath.EvalSymlinks before os.Open or hold idle directory handles open on Windows.
+      - option: Validate paths with filepath.EvalSymlinks before os.Open or keep operation-scoped readers' idle directory handles open on Windows without an owned Close lifetime.
         why: Resolve-then-open leaves a TOCTOU symlink race and idle open directory handles break directory replacement on Windows.
-    revisit_if: A high-frequency local object store explicitly documents and bounds a long-lived os.Root with clean Close semantics.
+    revisit_if: Another subsystem needs an explicitly owned root lifetime, or a supported OS offers atomic no-replace publication without hard links.
   - id: tighten-existing-secret-and-log-handles
     date: 2026-12-09
     status: accepted
-    decision: Opening an existing secret or log file tightens its permissions on the open handle (fileperm.OpenOwnerOnly) rather than trusting OpenFile's creation mode, and every primitive accurately distinguishes refusing a symlink leaf (ErrSymlinkLeaf) from replacing it atomically.
+    decision: Owner-only secret, state and default private log opens tighten permissions on the open handle (fileperm.OpenOwnerOnly), never merely trust a creation mode. log.file/existing-file-tightened-never-loosened and fileperm/one-no-follow-open retain configurable FileMode and shared logs owned by another user; those use OpenNoFollow and narrow owned files to existing mode intersected with FileMode, never widen permissions. Every primitive distinguishes refusing a symlink leaf (ErrSymlinkLeaf) from atomically replacing it.
     rejected:
       - option: Ignore existing file permissions on log files or describe atomic symlink replacement as refusing symlinks.
         why: A restored or operator-created 0644 log file keeps leaking lines world-readably unless tightened on open, and misstated symlink behavior misleads security reviewers.

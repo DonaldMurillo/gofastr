@@ -567,7 +567,7 @@ func TestRedirectedSessionRemintIgnored(t *testing.T) {
 		"/w/session2":        raJSON(`{"sessionId":"sess-STOLEN"}`),
 	}
 	page := `<!doctype html><html><head><meta name="gofastr-sse" content="/__gofastr/sse?session=sess-DEAD"></head>` +
-		`<body><div data-island="recover"></div><span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`
+		`<body><div data-island="recover" data-cui-push></div><span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`
 	s := newRASite(t, raFullJS(t), page, mux)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,

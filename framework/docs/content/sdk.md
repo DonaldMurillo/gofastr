@@ -14,6 +14,8 @@ gofastr generate sdk --from-openapi api.json  # from an OpenAPI 3 document
 
 Wire format rules match [Entity declarations](entity-declarations.md): `Hidden` fields are omitted, `ReadOnly` fields appear only on read structs, and `States`-managed fields are omitted from patch structs.
 
+Integer fields, including declared integer entity IDs, use `number | string` in TypeScript. The generated JavaScript JSON reader preserves integer tokens outside the safe range (−(2^53 − 1) through 2^53 − 1) as decimal strings; pass those strings back unchanged in path/query ID arguments or GoFastr entity write payloads. Safe integers remain numbers. OpenAPI-generated JavaScript SDKs serialize JSON request bodies with `JSON.stringify`, so string-preserved unsafe integers are sent as JSON strings rather than raw JSON number tokens and may be rejected by strict OpenAPI integer schemas. The Go client keeps declared integer IDs as `int`; generated declarations are not narrowed to TypeScript `number`.
+
 For OpenAPI schemas, nullable scalar responses and nullable scalar or object collection members use Go pointers, so `null` remains distinct from zero values. TypeScript includes `null` in the types of nullable array items and dictionary values.
 
 ## Watching entity events

@@ -32,7 +32,7 @@ invariants:
     enforced_by:
       - test: framework.TestSweepPMRunDigestMismatchNeverExecs
   - id: hashed-bytes-are-executed-bytes
-    rule: On Linux the runner execs the open fd it hashed through /dev/fd/3, and where it must exec by path it re-hashes right before exec, so an artifact swapped after the check never runs.
+    rule: On Linux the runner execs the open fd it hashed through /dev/fd/3, so replacing the artifact path after verification cannot substitute another inode. Off Linux it re-hashes the path right before exec and refuses a detected change, retaining the small hash-to-execve race explicitly accepted by macos-rehash-not-fd-exec; this is not an atomic verified-exec guarantee there, and untrusted modules still require a conforming sandbox.
     enforced_by:
       - test: framework.TestRunnerRedSwappedArtifact
   - id: env-is-allowlist-only

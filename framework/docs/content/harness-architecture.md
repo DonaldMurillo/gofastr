@@ -1219,12 +1219,15 @@ MCP streamable-HTTP GET stream share one `control.SeatTable`
 (`control.DefaultStreamSeats` = 16 per credential across all three
 transports; a `Seats` field on `rest.Server`, `ws.Handler`, and
 `mcpserver.HTTPHandler` wires a separate table). A credential past
-the cap is answered 429 at connect. REST responses carry
+the cap is answered 429 at connect. REST JSON responses carry
 `Cache-Control: no-store`, and the MCP HTTP handler cuts
 `Mcp-Session-Id` at the first C0 or DEL control byte before echoing it.
-Malformed JSON-RPC into the mcpserver is
-answered `-32602` (invalid params) with a duplicate/case-folded key
-walk at any depth on `tools/call` and command bodies, and `ws` grows
+The mcpserver rejects duplicate or case-folded
+JSON keys at any depth (including `tools/call` and command bodies) with
+`-32600` (invalid request); syntactically malformed JSON answers `-32700`
+(parse error). A valid request whose `tools/call` envelope or validated
+command arguments are invalid answers `-32602` (invalid params);
+`harness.list_sessions` ignores its `arguments` field. `ws` grows
 its frame buffer while reading under a 60 s payload deadline, so a
 peer that dribbles a frame cannot pin the reader forever.
 

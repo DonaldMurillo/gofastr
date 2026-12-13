@@ -156,6 +156,7 @@ func TestREADMEExampleLints(t *testing.T) {
 }
 
 func TestLintRefuses(t *testing.T) {
+	t.Run("test filename policy", TestLintTestFilenamePolicy)
 	for _, tc := range []struct {
 		name, old, new, want string
 	}{

@@ -61,9 +61,14 @@ func prodOAuth2Manager(store auth.UserStore) *auth.AuthManager {
 		SessionStore: stubDurableSessions{},
 		UserStore:    store,
 	})
-	mgr.Use(auth.NewOAuth2Plugin(auth.OAuth2Config{StateSecret: "test-state-secret-1"}))
+	mgr.Use(auth.NewOAuth2Plugin(auth.OAuth2Config{StateSecret: "test-state-secret-1", StateStore: stubOAuthStates{}}))
 	return mgr
 }
+
+type stubOAuthStates struct{}
+
+func (stubOAuthStates) Consume(context.Context, string, time.Time) (bool, error) { return true, nil }
+func (stubOAuthStates) Used(context.Context, string) (bool, error)               { return false, nil }
 
 // TestOAuth2Plugin_Init_FailsClosedWithoutLinker: production Init must
 // refuse to boot when the UserStore is not an OAuthLinker. This is the
@@ -125,6 +130,16 @@ func TestOAuth2Plugin_Init_PassesWithLinker(t *testing.T) {
 	mgr := prodOAuth2Manager(store)
 	if err := mgr.Init(nil); err != nil {
 		t.Fatalf("Init with a linker store must succeed in production; got %v", err)
+	}
+}
+
+func TestOAuth2Plugin_InitRequiresDurableReplayStore(t *testing.T) {
+	mgr := auth.New(auth.AuthConfig{
+		JWTSecret: "test-secret", SessionStore: stubDurableSessions{}, UserStore: newLinkerUserStore(),
+	})
+	mgr.Use(auth.NewOAuth2Plugin(auth.OAuth2Config{StateSecret: "test-state-secret-1"}))
+	if err := mgr.Init(nil); err == nil || !strings.Contains(err.Error(), "StateStore") {
+		t.Fatalf("custom production store without replay storage: %v", err)
 	}
 }
 

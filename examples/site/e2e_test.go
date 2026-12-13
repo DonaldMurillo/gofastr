@@ -105,7 +105,7 @@ func TestE2ENoRuntime401s(t *testing.T) {
 			// the page holds an SSE push target the stream request has been
 			// answered (opened, or errored: a 401 lands as onerror).
 			pageReady(),
-			waitFor(`!document.querySelector('meta[name="gofastr-sse"]') || !document.querySelector('[data-island],[data-hui-system-offline]') || (!!window.__gofastr.sseStatus && (window.__gofastr.sseStatus.connected || window.__gofastr.sseStatus.retryCount > 0))`),
+			waitFor(`!document.querySelector('meta[name="gofastr-sse"]') || !document.querySelector('[data-cui-push],[data-hui-system-offline]') || (!!window.__gofastr.sseStatus && (window.__gofastr.sseStatus.connected || window.__gofastr.sseStatus.retryCount > 0))`),
 		); err != nil {
 			t.Fatalf("navigate %s: %v", path, err)
 		}
