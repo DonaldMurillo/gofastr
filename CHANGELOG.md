@@ -27,6 +27,18 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: OAuth replay protection requires durable storage in production.**
+  `EntityUserStore` supplies SQL replay storage automatically; custom user stores
+  must set `OAuth2Config.StateStore` using `auth.NewSQLOAuthStateStore(db)` or
+  another durable implementation. Store failures refuse callbacks, and evicting
+  local cache entries no longer revives consumed state. See [Auth](framework/docs/content/auth.md#identity-linking--security-guarantees).
+
+- **BREAKING: RPC-only island identities no longer request SSE.**
+  Mark background push and presence slots with `data-cui-push`, or use
+  `island.NewIsland(id, component).WithPush()`. Replace positional Go literals
+  with `island.Island{ID: id, Component: component}` even for RPC-only islands.
+  The offline connection
+  banner still requests the stream. See [Reactivity](framework/docs/content/reactivity.md#4-sse-push).
 - **BREAKING** Role resolution denies a present blank or non-string auth tenant. Pass a nonblank string ID to `handler.SetTenant`.
 - **BREAKING** Disabled modules no longer run their HTTP middleware or fallback handlers. Keep mandatory middleware outside toggleable modules.
 - An explicit `WithMCPControlGate` now also restricts control tool discovery and calls in development.

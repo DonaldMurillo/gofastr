@@ -27,6 +27,46 @@ docs:
   - framework/docs/content/entity-declarations.md
   - framework/docs/content/codegen.md
 invariants:
+  - id: generation-publishes-and-reports-its-plan
+    rule: App generation honors its output directory, dry runs publish no files, additions refresh derived clients and endpoints without replacing owned files, and JSON mode reports one document describing the written, skipped and updated files.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGenerateFromAppSpecWritesFiles
+      - test: cmd/gofastr/internal/appgen.TestGenerateFromAppSpecJSON
+      - test: cmd/gofastr/internal/appgen.TestGenerateFromAppSpecDryRunText
+      - test: cmd/gofastr/internal/appgen.TestGenerateFromAppSpecDryRunJSON
+      - test: cmd/gofastr/internal/appgen.TestGenerateFromAppSpecBadOutputDirJSON
+      - test: cmd/gofastr/internal/appgen.TestAddDryRunJSONSkippedExisting
+      - test: cmd/gofastr/internal/appgen.TestAddFragmentOrderContinuity
+      - test: cmd/gofastr/internal/appgen.TestAddWarnsMissingWiringCall
+      - test: cmd/gofastr/internal/appgen.TestAddEndpointIntoExistingHandlerFile
+      - test: cmd/gofastr/internal/appgen.TestAddEndpointWriteFailureIsJSON
+      - test: cmd/gofastr/internal/appgen.TestForcedAppEditsKeepJSON
+      - test: cmd/gofastr/internal/appgen.TestForcedGenerationUsesOnlyTheNewSpec
+      - test: cmd/gofastr/internal/appgen.TestGenerationEmptyAdditionKeepsDeclaredShell
+      - test: cmd/gofastr/internal/appgen.TestGenerationAuthWarningsOnlyInDevMode
+      - test: cmd/gofastr/internal/appgen.TestGenerationOfflineFontsKeepJSON
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionRefusesInvalidSettings
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionContinuesEditedEntityOrders
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionReportsPlannedCollision
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionReportsBlockedEntityDirectory
+      - test: cmd/gofastr/internal/appgen.TestGenerationDevCommandMatchesOutputDirectory
+      - test: cmd/gofastr/internal/appgen.TestGenerationModuleCollisionAvoidsInvalidInitAdvice
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionDryRunPlan
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionPublishedPlan
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionPreservesOwnedClient
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionWiringWarningsMatchNewFiles
+      - test: cmd/gofastr/internal/appgen.TestGenerationExplicitDotOutputUsesModuleRoot
+      - test: cmd/gofastr/internal/appgen.TestGenerationReportsModuleSetup
+      - test: cmd/gofastr/internal/appgen.TestGenerationReportsPinnedFramework
+      - test: cmd/gofastr/internal/appgen.TestGenerationReportsUnavailableFonts
+      - test: cmd/gofastr/internal/appgen.TestGenerationWarningsMatchAppConfiguration
+      - test: cmd/gofastr/internal/appgen.TestAddEmptyDirMatchesPlainGenerate
+      - test: cmd/gofastr/internal/appgen.TestAddedScreenMatchesFullGenerate
+      - test: cmd/gofastr/internal/appgen.TestAddedScreenUsesProjectAPIPrefix
+      - test: cmd/gofastr/internal/appgen.TestAddRefusesUndeclaredShellHelper
+      - test: cmd/gofastr/internal/appgen.TestAddFindsShellHelperOutsideAppGo
+      - test: cmd/gofastr/internal/appgen.TestAppSpecLintsNeverBlockGenerate
+      - test: cmd/gofastr/internal/appgen.TestAppSpecLintsStayOffJSONOutput
   - id: discovered-config-runs-no-command
     rule: A codegen config found by discovery rather than named with --config may not run a command extension.
     enforced_by:
@@ -38,6 +78,9 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestAppConflictIsOneJSON
       - test: cmd/gofastr/internal/appgen.TestGenerateRefusesOverwritingSettingsEndpoints
       - test: cmd/gofastr/internal/generatecmd.TestForceNamesHandEditedFiles
+      - test: cmd/gofastr/internal/appgen.TestGenerationForceNamesEditedFiles
+      - test: cmd/gofastr/internal/appgen.TestGenerationConflictContextMatchesExistingFiles
+      - test: cmd/gofastr/internal/appgen.TestGenerationRetiredFilesRemovedOnlyWithForce
   - id: add-extends-only-what-it-can
     rule: --add and generate entity refuse a project with the aggregated entities/register.go or screens.go layout, union the project's entities first so a redeclaration (matched by its file name, case and separators folded) is skipped, and write only files that are absent.
     enforced_by:
@@ -46,6 +89,20 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestAddRefusesAggregatedScreensLayout
       - test: cmd/gofastr/internal/appgen.TestAddEntityCaseVariantIsRedeclaration
       - test: cmd/gofastr/internal/appgen.TestAddRedeclaredEntitySkipped
+      - test: cmd/gofastr/internal/appgen.TestGenerationAdditionInitLayoutDiagnostic
+      - test: cmd/gofastr/internal/appgen.TestAddRefusesProjectMountRoutes
+      - test: cmd/gofastr/internal/appgen.TestAddScreenIntoExistingCrudFileRefused
+      - test: cmd/gofastr/internal/appgen.TestAddScreenRouteCollisionRefused
+      - test: cmd/gofastr/internal/appgen.TestAddScreenCollidesWithSynthesizedRoute
+      - test: cmd/gofastr/internal/appgen.TestAddEquivalentScreenRoutesRefused
+      - test: cmd/gofastr/internal/appgen.TestAddSameScreenIsIdempotent
+      - test: cmd/gofastr/internal/appgen.TestAddSameCrudScreenIsIdempotent
+  - id: owned-code-diagnostics-preserve-the-source
+    rule: Refusals to extend an owned app direct edits to its Go source or scratch generation followed by copying the needed declarations and registrations, never a lossy pack/edit/force sync loop.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestScaffoldEntityRefusesLegacyLayout
+      - test: cmd/gofastr/internal/appgen.TestAddRefusesLegacyLayout
+      - test: cmd/gofastr/internal/appgen.TestAddRefusesAggregatedScreensLayout
   - id: starter-screen-adds-without-clobbering-code
     rule: generate screen supports the init starter's aggregated screen layout. It creates a new owned file and only inserts a route at a recognized UI host mount; it preserves other bytes, refuses collisions and keeps dry runs read-only.
     enforced_by:

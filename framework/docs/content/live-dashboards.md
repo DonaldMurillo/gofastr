@@ -13,7 +13,7 @@ For a runnable reference, see [`/examples/live-dashboard`](../../../examples/sit
 ## Wiring an SSE-pushed dashboard
 
 1. **Declare the topic on the screen (`uihost.PresenceScreen`):** `uihost` signs `PresenceTopics(ctx)` into `<meta name="gofastr-sse">`, so the client automatically joins on SSE connect.
-2. **Split each region into its own narrow `data-island` slot:** Keep metric cards, activity feeds, and tables separate so a metric tick doesn't re-render the whole page. Give `ui.DataTable` rows stable `Row.ID`s, and trim activity feeds server-side before pushing.
+2. **Split each region into its own narrow `data-island` slot with `data-cui-push`:** Keep metric cards, activity feeds, and tables separate so a metric tick doesn't re-render the whole page. Give `ui.DataTable` rows stable `Row.ID`s, and trim activity feeds server-side before pushing.
 3. **Push rendered HTML to topic viewers:**
 
 ```go

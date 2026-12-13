@@ -5,16 +5,20 @@ package devcmd
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/DonaldMurillo/gofastr/internal/procgroup"
 )
 
-func ownBuildGroup(c *exec.Cmd) {
-	if c.SysProcAttr == nil {
-		c.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	c.SysProcAttr.Setpgid = true
-}
+var newBuildProcGroup = procgroup.New
 
-func killBuild(c *exec.Cmd) {
-	_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-	_ = c.Process.Kill()
+func ownBuildGroup(c *exec.Cmd) (stop, release func(), err error) {
+	group, err := newBuildProcGroup()
+	if err != nil {
+		return nil, nil, err
+	}
+	group.Join(c)
+	return func() {
+		_ = group.Signal(syscall.SIGKILL)
+		_ = c.Process.Kill()
+	}, func() { group.Release(true) }, nil
 }

@@ -21,13 +21,17 @@ invariants:
       - test: cmd/gofastr/internal/devcmd.TestBuildHeartbeatSaysStillBuilding
       - test: cmd/gofastr/internal/devcmd.TestDevTimingDefaults
   - id: interrupt-ends-the-build
-    rule: With a non-nil interrupt the build runs in a process group of its own; an interrupt closed before the build starts nothing, and one closed during it kills the whole group, compiler, linker and cgo toolchain included, and returns ErrBuildInterrupted.
+    rule: With a non-nil interrupt a Unix build joins an internal/procgroup holder-backed group reserved until the waiter finishes and deferred Release sweeps and reaps the holder; an interrupt closed before the build starts nothing, and one closed during it kills the whole group, compiler, linker and cgo toolchain included, and returns ErrBuildInterrupted.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestInterruptKillsBuildChildren
+      - test: cmd/gofastr/internal/devcmd.TestBuildUsesHeldGroup
+      - test: cmd/gofastr/internal/devcmd.TestBuildStartFailureReleasesHeldGroup
       - test: cmd/gofastr/internal/devcmd.TestShutdownInterruptsBuild
       - test: cmd/gofastr/internal/devcmd.TestBuildAfterSignalIsInterrupted
   - id: interrupt-only-from-the-signal-owner
     rule: Only a caller that handles SIGINT and SIGTERM itself and closes interrupt on them passes RunBuildWithHeartbeat a non-nil interrupt, because the build's own process group takes it out of the terminal's, so the terminal's Ctrl-C then reaches only the caller; any other caller passes nil and the build stays in the terminal's group.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBuildWithoutInterruptKeepsTerminalGroup
     judge: Does this change pass a non-nil interrupt to RunBuildWithHeartbeat from a caller that does not handle SIGINT and SIGTERM itself and close that channel on them?
     applies:
       - cmd/gofastr/internal/devcmd/dev.go
@@ -76,12 +80,12 @@ decisions:
   - id: kill-the-build-group
     date: 2026-11-28
     status: accepted
-    decision: On Unix killBuild SIGKILLs the build's process group by its id and the leader directly when interrupted, in case the group signal was refused.
+    decision: Interruptible Unix builds join internal/procgroup; cancellation signals the held group and kills the direct build process as fallback, and deferred Release sweeps and reaps the holder after Wait or a failed Start. The holder reserves the PGID while the waiter and cancellation race (platform/pgid-holder-and-no-pdeathsig).
     rejected:
       - option: Kill only the go process.
         why: The compiler, the linker and cgo's C toolchain outlive it and keep the build's output pipe open.
-      - option: Avoid kill(-pid) altogether.
-        why: Interrupting an active go build needs to stop compiler/linker children holding the output pipe; note buildCmd.Wait() runs concurrently, so strict post-exit PGID pinning would require a holder process as in tools.mutate/a-holder-process-keeps-the-group-id.
+      - option: Signal the build leader's numeric process-group id while Wait runs concurrently, without a holder.
+        why: Wait can reap the last group member before cancellation signals it, freeing the PGID for an unrelated process group.
     upholds: [interrupt-ends-the-build]
   - id: taskkill-then-kill
     date: 2026-11-28

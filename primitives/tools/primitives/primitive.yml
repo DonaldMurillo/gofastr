@@ -4,6 +4,8 @@ code:
   - cmd/primitives/main.go
   - cmd/primitives/about.go
   - cmd/primitives/check.go
+  - cmd/primitives/index.go
+  - cmd/primitives/enforcement_test.go
   - cmd/primitives/main_test.go
   - cmd/primitives/about_test.go
   - cmd/primitives/check_test.go
@@ -15,6 +17,9 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestCheckCommand
       - test: cmd/primitives.TestCheckRangeAndStaleGeneratedFile
+      - test: cmd/primitives.TestStagedCheckReadsIndexContent
+      - test: cmd/primitives.TestStagedCheckHonorsAlternateIndex
+      - test: cmd/primitives.TestPreCommitPrimitivesGateUsesCommitIndex
       - test: cmd/primitives.TestAntigravityHookAndStopWireFormat
       - test: cmd/primitives.TestCodexHookAndStopWireFormat
       - test: internal/reviewgate.TestPromptIncludesPrimitivesCheckPacket
@@ -35,6 +40,24 @@ invariants:
       - test: cmd/primitives.TestAppliedRulesReachForAndStop
       - test: cmd/primitives.TestLintCountsJudgedOnlyInvariants
       - test: cmd/primitives.TestForSeparatesPathsWithOneBlankLine
+      - test: cmd/primitives.TestForShowsImportSourceScope
+      - test: cmd/primitives.TestArgumentFreeCommandsRejectArguments
+      - test: cmd/primitives.TestCommandsRefuseUnreadableRegistry
+      - test: cmd/primitives.TestPrimitiveDecisionDetailsFollowCommand
+  - id: staged-validation-reads-commit-content
+    rule: check --staged validates registry references and generated files from exact index blobs, including GIT_INDEX_FILE, so unstaged repairs or checkout filters cannot hide missing or invalid committed guards. The pre-commit registry gate retains the commit index after clearing Git environment variables for other checks.
+    enforced_by:
+      - test: cmd/primitives.TestStagedCheckReadsIndexContent
+      - test: cmd/primitives.TestStagedCheckHonorsAlternateIndex
+      - test: cmd/primitives.TestStagedCheckUsesRawBlobs
+      - test: cmd/primitives.TestStagedCheckIgnoresIntentToAdd
+      - test: cmd/primitives.TestIndexCommitTreeParsing
+      - test: cmd/primitives.TestIndexBlobProtocolRefusesCorruption
+      - test: cmd/primitives.TestIndexBlobProtocolWritesRawFiles
+      - test: cmd/primitives.TestIndexBlobProtocolPreservesSymlinks
+      - test: cmd/primitives.TestIndexLinkWindowsPrivilegeFallback
+      - test: cmd/primitives.TestStagedCheckRequiresIndexedReferences
+      - test: cmd/primitives.TestPreCommitPrimitivesGateUsesCommitIndex
   - id: lint-counts-twins-by-kind
     rule: lint's clean line counts the twins left to merge apart from those kept apart, for prints a twin's kind and its parity tests with every site, and show lists each of the primitive's twins with its kind and parity tests.
     enforced_by:

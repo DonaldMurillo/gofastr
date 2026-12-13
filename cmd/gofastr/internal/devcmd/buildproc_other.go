@@ -10,7 +10,9 @@ import (
 	"runtime"
 )
 
-func ownBuildGroup(*exec.Cmd) {}
+func ownBuildGroup(c *exec.Cmd) (stop, release func(), err error) {
+	return func() { killBuild(c) }, func() {}, nil
+}
 
 func killBuild(c *exec.Cmd) {
 	if runtime.GOOS == "windows" {

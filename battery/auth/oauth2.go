@@ -80,6 +80,10 @@ type OAuth2Config struct {
 	// StateSecret is the HMAC key used to sign OAuth2 state tokens.
 	StateSecret string
 
+	// StateStore keeps consumed nonces across replicas and restarts. Init derives a
+	// SQL store from EntityUserStore; other production user stores must supply one.
+	StateStore OAuthStateStore
+
 	// TokenStore keeps each provider's tokens at sign-in for RefreshOAuthToken; nil keeps none.
 	TokenStore OAuthTokenStore
 
@@ -99,6 +103,8 @@ type OAuth2Plugin struct {
 	tokenStore    OAuthTokenStore
 	twoFactorURL  string
 	callbackLimit *RateLimiter
+	stateStore    OAuthStateStore
+	autoStore     bool
 
 	noncesMu       sync.Mutex
 	usedNonces     map[string]time.Time
@@ -122,6 +128,8 @@ func NewOAuth2Plugin(cfg OAuth2Config) *OAuth2Plugin {
 		tokenStore:    cfg.TokenStore,
 		twoFactorURL:  cfg.TwoFactorURL,
 		callbackLimit: newScopedRateLimiter(*cfg.CallbackRateLimit, "oauth_callback"),
+		stateStore:    cfg.StateStore,
+		autoStore:     cfg.StateStore == nil,
 	}
 
 	for _, key := range slices.Sorted(maps.Keys(cfg.Providers)) {
@@ -168,7 +176,7 @@ func (p *OAuth2Plugin) Init(mgr *AuthManager) error {
 		return err
 	}
 	if mgr.UserStore() == nil {
-		return nil
+		return p.initStateStore()
 	}
 	if _, ok := mgr.UserStore().(OAuthLinker); !ok {
 		cfg := mgr.Config()
@@ -186,7 +194,7 @@ func (p *OAuth2Plugin) Init(mgr *AuthManager) error {
 			"auth.NewEntityUserStore); an IdP emitting an unverified email " +
 			"could otherwise sign in as an existing account")
 	}
-	return nil
+	return p.initStateStore()
 }
 
 // RegisterProvider adds provider under name, panicking on a name that is not 1-64 ASCII letters, digits, '-' or '_'.
@@ -702,9 +710,13 @@ func (p *OAuth2Plugin) sameSiteHop(w http.ResponseWriter, r *http.Request, state
 	if err != nil || c.Value == "" || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
 		return false
 	}
-	userID, nonce, _, ok := p.verifyState(state, providerName)
-	if !ok || userID == "" || !p.stateUnspent(nonce) {
+	userID, nonce, expiry, ok := p.verifyState(state, providerName)
+	if !ok || userID == "" {
 		return false
+	}
+	if !p.stateUnspent(nonce) || !time.Now().Before(expiry) {
+		writeAuthError(w, r, http.StatusBadRequest, reasonInvalidOrExpiredState)
+		return true
 	}
 	target, ok := sameOriginTarget(r)
 	if !ok {
@@ -965,20 +977,58 @@ func (p *OAuth2Plugin) validateAndConsumeState(state, expectedProvider string) (
 		return "", false
 	}
 
-	p.noncesMu.Lock()
-	defer p.noncesMu.Unlock()
-	if _, replayed := p.usedNonces[nonceB64]; replayed {
+	if !p.consumeNonce(nonceB64, expiry) || !time.Now().Before(expiry) {
 		return "", false
 	}
+	return userID, true
+}
+
+func (p *OAuth2Plugin) consumeNonce(nonce string, expiry time.Time) bool {
+	if p.stateStore != nil {
+		if p.cachedNonce(nonce) {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		accepted, err := p.stateStore.Consume(ctx, nonce, expiry)
+		if err != nil {
+			slog.Error("auth: OAuth state replay store unavailable", "err", err)
+			return false
+		}
+		if !accepted {
+			return false
+		}
+		p.cacheConsumedNonce(nonce, expiry)
+		return true
+	}
+	p.noncesMu.Lock()
+	defer p.noncesMu.Unlock()
+	if _, used := p.usedNonces[nonce]; used {
+		return false
+	}
+	p.sweepNoncesLocked()
+	if len(p.usedNonces) >= nonceMaxEntries {
+		return false
+	}
+	p.usedNonces[nonce] = expiry
+	return true
+}
+
+func (p *OAuth2Plugin) sweepNoncesLocked() {
 	now := time.Now()
 	if len(p.usedNonces) >= nonceGCThreshold && now.Sub(p.lastNonceSweep) >= nonceGCSweepInterval {
 		p.purgeExpiredNoncesLocked(now)
 	}
+}
+
+func (p *OAuth2Plugin) cacheConsumedNonce(nonce string, expiry time.Time) {
+	p.noncesMu.Lock()
+	defer p.noncesMu.Unlock()
+	p.sweepNoncesLocked()
 	if len(p.usedNonces) >= nonceMaxEntries {
 		p.evictEarliestNoncesLocked(nonceEvictBatch)
 	}
-	p.usedNonces[nonceB64] = expiry
-	return userID, true
+	p.usedNonces[nonce] = expiry
 }
 
 func (p *OAuth2Plugin) evictEarliestNoncesLocked(n int) {
@@ -1001,11 +1051,24 @@ func (p *OAuth2Plugin) evictEarliestNoncesLocked(n int) {
 	}
 }
 
-func (p *OAuth2Plugin) stateUnspent(nonceB64 string) bool {
+func (p *OAuth2Plugin) cachedNonce(nonce string) bool {
 	p.noncesMu.Lock()
 	defer p.noncesMu.Unlock()
-	_, spent := p.usedNonces[nonceB64]
-	return !spent
+	_, spent := p.usedNonces[nonce]
+	return spent
+}
+
+func (p *OAuth2Plugin) stateUnspent(nonceB64 string) bool {
+	if p.cachedNonce(nonceB64) {
+		return false
+	}
+	if p.stateStore == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	used, err := p.stateStore.Used(ctx, nonceB64)
+	return err == nil && !used
 }
 
 func (p *OAuth2Plugin) verifyState(state, expectedProvider string) (userID, nonceB64 string, expiry time.Time, ok bool) {
@@ -1032,7 +1095,7 @@ func (p *OAuth2Plugin) verifyState(state, expectedProvider string) (userID, nonc
 		return "", "", time.Time{}, false
 	}
 	expiry = time.Unix(expiryUnix, 0)
-	if time.Now().After(expiry) {
+	if !time.Now().Before(expiry) {
 		return "", "", time.Time{}, false
 	}
 

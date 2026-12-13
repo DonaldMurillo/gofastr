@@ -11,8 +11,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
-// Island is a server-driven widget that receives HTML updates via SSE.
+// Island is a server-rendered region with an identity for RPC and optional SSE updates.
 type Island struct {
+	push      bool
 	ID        string              // unique island ID
 	Component component.Component // the component that renders this island
 }
@@ -25,6 +26,22 @@ func NewIsland(id string, comp component.Component) *Island {
 	}
 }
 
+// WithPush opts this island into background updates on the shared SSE bus.
+func (is *Island) WithPush() *Island {
+	if is != nil {
+		is.push = true
+	}
+	return is
+}
+
+func (is *Island) attributes() string {
+	attrs := fmt.Sprintf(`data-island="%s"`, render.Escape(is.ID))
+	if is.push {
+		attrs += ` data-cui-push=""`
+	}
+	return attrs
+}
+
 // Render renders the island's component wrapped in a data-island attribute.
 func (is *Island) Render() (out render.HTML) {
 	if is == nil {
@@ -33,14 +50,14 @@ func (is *Island) Render() (out render.HTML) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("island: render panic for %q: %s\n%s", is.ID, textsafe.Recovered(r), debug.Stack())
-			out = render.Raw(fmt.Sprintf(`<div data-island="%s"></div>`, render.Escape(is.ID)))
+			out = render.Raw(fmt.Sprintf(`<div %s></div>`, is.attributes()))
 		}
 	}()
 	if is.Component == nil {
-		return render.Raw(fmt.Sprintf(`<div data-island="%s"></div>`, render.Escape(is.ID)))
+		return render.Raw(fmt.Sprintf(`<div %s></div>`, is.attributes()))
 	}
 	inner := is.Component.Render()
-	return render.Raw(fmt.Sprintf(`<div data-island="%s">%s</div>`, render.Escape(is.ID), string(inner)))
+	return render.Raw(fmt.Sprintf(`<div %s>%s</div>`, is.attributes(), string(inner)))
 }
 
 // RenderCtx is Render with a render context, for a component that reads one
@@ -49,7 +66,7 @@ func (is *Island) RenderCtx(ctx context.Context) render.HTML {
 	if is == nil {
 		return ""
 	}
-	shell := render.Raw(fmt.Sprintf(`<div data-island="%s"></div>`, render.Escape(is.ID)))
+	shell := render.Raw(fmt.Sprintf(`<div %s></div>`, is.attributes()))
 	if is.Component == nil {
 		return shell
 	}
@@ -61,5 +78,5 @@ func (is *Island) RenderCtx(ctx context.Context) render.HTML {
 	}
 	ids.ReserveRendered(0, inner)
 	inner = ids.Settle(0)(inner)
-	return render.Raw(fmt.Sprintf(`<div data-island="%s">%s</div>`, render.Escape(is.ID), string(inner)))
+	return render.Raw(fmt.Sprintf(`<div %s>%s</div>`, is.attributes(), string(inner)))
 }

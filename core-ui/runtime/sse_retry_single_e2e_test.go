@@ -48,7 +48,7 @@ func sseFlakyServer(t *testing.T) *httptest.Server {
 		fmt.Fprint(w, `<!doctype html><html><head>`+
 			`<meta name="gofastr-sse" content="/__gofastr/sse?session=sess-1">`+
 			`<script type="application/json" id="gofastr-routes">[{"path":"/"}]</script>`+
-			`</head><body><main role="main" tabindex="-1"><div data-island="live"><span id="home">Home</span></div></main>`+
+			`</head><body><main role="main" tabindex="-1"><div data-island="live" data-cui-push><span id="home">Home</span></div></main>`+
 			`<script src="/__gofastr/runtime.js"></script></body></html>`)
 	})
 	srv := httptest.NewServer(mux)

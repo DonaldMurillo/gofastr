@@ -2,10 +2,19 @@
 
 package filelock
 
-import "os"
+import (
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+)
 
-// TryLock reports the lock as held: these systems have no lock to take.
-func TryLock(*os.File) (bool, error) { return true, nil }
+// TryLock refuses to report a lock on unsupported systems.
+func TryLock(*os.File) (bool, error) { return false, unsupported() }
 
-// Lock has no OS lock to take on these systems and returns at once.
-func Lock(*os.File) error { return nil }
+// Lock fails closed on unsupported systems.
+func Lock(*os.File) error { return unsupported() }
+
+func unsupported() error {
+	return fmt.Errorf("filelock: %s: %w", runtime.GOOS, errors.ErrUnsupported)
+}

@@ -622,7 +622,6 @@
 55 cmd/gofastr/internal/appgen/entity_llmmd_test.go TestGeneratedEntityLLMMDConfig
 20 cmd/gofastr/internal/appgen/gen_walkroot_security_test.go TestDirWalksRefuseSymlinkedLeaves
 18 cmd/gofastr/internal/appgen/generate.go ParseScaffoldArgs
-222 cmd/gofastr/internal/appgen/generate.go generateAppSpec
 17 cmd/gofastr/internal/appgen/generate.go maxExistingScreenOrder
 48 cmd/gofastr/internal/appgen/generate.go projectPhraseApp
 21 cmd/gofastr/internal/appgen/generate.go runCodegenEngine
@@ -1012,7 +1011,6 @@
 19 cmd/kiln/adapters_test.go TestResolveAdapter
 21 cmd/kiln/agent_http.go mountAgentRoutes
 17 cmd/kiln/agent_watcher.go runAgentWatcher
-19 cmd/kiln/agent_watcher.go runOneAgentTurn
 65 cmd/kiln/freeze.go printFreezeDiff
 31 cmd/kiln/main.go run
 16 cmd/kiln/pickport_test.go busyRange
@@ -1021,7 +1019,6 @@
 16 cmd/mutate/interrupt_test.go TestInterruptStopsBeforeItRestores
 18 cmd/mutate/run_test.go TestRunRefusesBeforeAnyMutant
 17 cmd/primitives/main.go gen
-34 cmd/primitives/main.go printPrimitive
 26 cmd/primitives/main_test.go TestAppliedRulesReachForAndStop
 21 cmd/primitives/main_test.go TestHook
 42 cmd/primitives/main_test.go TestStop

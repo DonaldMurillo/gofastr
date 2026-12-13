@@ -4,18 +4,18 @@
 #
 # This file is the gate's whole point: it is checked in, so DELETING a
 # declaration from a fragment shows up here as a removed line that a human
-# had to write. Regenerating runtime.js does not touch it.
+# had to write.
 #
 # Regenerate (only when the change to the fragments is intentional):
 #   GOFASTR_UPDATE_RUNTIME_SYMBOLS=1 go test ./core-ui/runtime/ -run TestComposedRuntimeIsSymbolComplete
 #
-boot	10	lm2
 boot	2	_bootstrapComponentCSS
 boot	2	_formAttr
 boot	2	_initialPass
 boot	2	_injectSignalAria
 boot	2	_interactionNode
 boot	2	_interactionReplay
+boot	2	_isModuleLoaded
 boot	2	_moduleManifest
 boot	2	_moduleMarkers
 boot	2	_modulePromises
@@ -26,12 +26,13 @@ boot	2	_replayInteraction
 boot	2	_rpcFormFallback
 boot	2	_rpcUnavailable
 boot	2	_runMountActions
+boot	2	_runScanners
 boot	2	_scanForModules
 boot	2	_warnModuleUnavailable
 boot	2	hydrate
 boot	2	hydrated
 boot	2	loadModule
-boot	2	setupMutationObserver
+boot	4	G
 boot	4	G
 boot	4	G
 boot	4	G
@@ -46,23 +47,20 @@ boot	4	modPromise
 boot	4	name
 boot	4	names
 boot	4	node
-boot	4	observeNode
 boot	4	replay
+boot	4	routes
 boot	4	scope
 boot	4	scope
 boot	4	scriptSrc
-boot	4	setupHydration
 boot	4	target
 boot	4	target
-boot	6	G
 boot	6	action
 boot	6	action
 boot	6	combo
 boot	6	el
+boot	6	failed
 boot	6	form
 boot	6	form
-boot	6	id
-boot	6	lm
 boot	6	load
 boot	6	mode
 boot	6	msg
@@ -71,15 +69,19 @@ boot	6	name
 boot	6	names
 boot	6	node
 boot	6	o
+boot	6	observeNode
 boot	6	reqs
 boot	6	role
 boot	6	script
+boot	6	setupHydration
 boot	6	sub
 boot	6	target
 boot	6	url
 boot	6	v
+boot	8	G
 boot	8	action
 boot	8	enctype
+boot	8	id
 boot	8	lb
 boot	8	lbId
 boot	8	method
