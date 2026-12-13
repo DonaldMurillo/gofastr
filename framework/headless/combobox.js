@@ -67,7 +67,7 @@
     // no-results word travels on the status region it is said in.
     const fmt = lb.getAttribute('data-hui-combobox-count');
     if (!fmt) return;
-    const n = lb.querySelectorAll('[role="option"]:not([hidden])').length;
+    const n = options(lb).length;
     if (n === 0) {
       const status = statusOf(lb);
       say(lb, (status && status.getAttribute('data-hui-combobox-no-results')) || '');
@@ -341,7 +341,11 @@
   function watchIsland(lb) {
     if (watched.has(lb) || typeof MutationObserver !== 'function') return;
     watched.add(lb);
-    new MutationObserver(() => announce(lb)).observe(lb, { childList: true });
+    new MutationObserver(() => {
+      const input = inputOf(lb);
+      if (input) input.setAttribute('aria-activedescendant', '');
+      announce(lb);
+    }).observe(lb, { childList: true });
   }
 
   // The arrival pass: announce the static list's count, and watch each
@@ -352,11 +356,11 @@
   function scan(root) {
     const scope = root && root.querySelectorAll ? root : document;
     for (const lb of within(scope, '[data-hui-combobox-listbox]')) {
-      const hasOpt = lb.querySelector('[role="option"]');
+      const hasOpt = options(lb).length;
       if (lb.hasAttribute('data-hui-combobox-static')) announce(lb);
       else { watchIsland(lb); if (hasOpt) announce(lb); }
       const input = inputOf(lb);
-      if (input && document.activeElement === input && (hasOpt || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) openListbox(input, lb);
+      if (input && document.activeElement === input && (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) openListbox(input, lb);
     }
   }
 

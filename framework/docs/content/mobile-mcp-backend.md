@@ -38,6 +38,7 @@ Mount one `framework.App` with owner-scoped entities, `framework.WithMCP()`, a w
 <!-- gofastr:compile
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
@@ -46,11 +47,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
-var summaryForUser func(ctx context.Context, userID string) (int, error)
+var db *sql.DB
 -->
 ```go
 crudEnabled := true
 app := framework.NewApp(
+	framework.WithDB(db),
 	framework.WithMCP(),
 	framework.WithMCPGate(framework.MCPRequireUser()),
 	framework.WithOAuthProtectedResource(framework.OAuthProtectedResourceConfig{
@@ -86,7 +88,12 @@ app.MCP.RegisterTool(
 		if user == nil {
 			return nil, fmt.Errorf("authentication required")
 		}
-		n, err := summaryForUser(ctx, user.GetID())
+		var n int
+		err := app.DB.QueryRowContext(
+			ctx,
+			"SELECT COUNT(*) FROM tasks WHERE user_id = ? AND done = 0",
+			user.GetID(),
+		).Scan(&n)
 		if err != nil {
 			return nil, err
 		}
@@ -111,6 +118,23 @@ With this layout:
 1. **Mobile clients** authenticate through [Authentication](auth.md) (or your identity provider) and call `/tasks` and your custom HTTPS routes. When the mobile app creates or completes a task, the change lives in the backend database immediately.
 2. **External MCP hosts** connect to `https://api.example.com/mcp`, discover authorization metadata from `/.well-known/oauth-protected-resource`, and invoke only the tools allowed for that signed-in user.
 3. **Both paths share one source of truth** and one authorization model without duplicating business rules or opening inbound connections to a phone.
+
+## Configuration reference
+
+The options below wire the shared backend. `framework.WithOAuthProtectedResource` publishes discovery metadata only — request authentication and bearer-token validation happen in your auth middleware before `/mcp` runs.
+
+| Option / field | Required | Default | Purpose & canonical reference |
+|---|---|---|---|
+| `framework.WithDB(db)` | Yes (for entities/SQL) | `nil` | Attaches the shared `*sql.DB` backing both mobile REST routes and `/mcp` tools ([Entity declarations](entity-declarations.md)). |
+| `framework.WithMCP()` | Yes | Off | Mounts the remote Streamable HTTP/SSE MCP server at `/mcp` plus `/.well-known/mcp.json` ([Agent-readiness](agent-ready.md), [MCP server](mcp.md)). |
+| `framework.WithMCPGate(gate)` | Recommended | Open (entity routes still require auth) | Whole-endpoint gate (`framework.MCPRequireUser()` or `auth.MCPUser()`) applied to `tools/*`, `resources/*`, and `prompts/*` ([Agent-readiness](agent-ready.md#gating-mcp-tools--resources)). |
+| `framework.WithOAuthProtectedResource(cfg)` | For OAuth MCP hosts | Off | Serves RFC 9728 metadata at `/.well-known/oauth-protected-resource` (`Resource` and `AuthorizationServers` must be `https://` URLs; `ScopesSupported` optional). Does **not** validate tokens itself — pair with auth middleware ([Agent-readiness](agent-ready.md#well-known--oauth-discovery-endpoints), [Authentication](auth.md)). |
+| `framework.ScopeConfig.OwnerField` | Yes (per-user data) | Empty (not owner-isolated) | Enforces per-user row ownership on both REST CRUD and generated MCP entity tools ([Entity declarations](entity-declarations.md)). |
+| `framework.ExposureConfig.MCP` | Per entity | `false` | Exposes generated CRUD MCP tools for an entity alongside its REST endpoints ([Entity declarations](entity-declarations.md)). |
+| `mcp.WithToolGate(gate)` | Per custom tool | None | Hides restricted custom tools from `tools/list` and blocks `tools/call` ([MCP server](mcp.md#gating)). |
+| `mcp.WithAnnotations(a)` | Recommended | Omitted (`nil` fields) | Declares `ReadOnlyHint`, `DestructiveHint`, `IdempotentHint`, and `OpenWorldHint` via `mcp.Bool(...)` ([MCP server](mcp.md#tool-annotations)). |
+| `AppConfig.TrustedProxies` | Behind TLS proxy | Empty (proxy headers untrusted) | Allows `X-Forwarded-Proto` from trusted reverse proxies ([Agent-readiness](agent-ready.md#base-url--proxy-trust)). |
+| `framework.WithSecret` / `GOFASTR_SECRET` | Multi-replica | Random per process | Shared HMAC key for sessions and cross-replica MCP list cursors ([Deployment](deploy.md), [MCP server](mcp.md#pagination)). |
 
 ## Deployment and network requirements
 

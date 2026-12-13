@@ -516,8 +516,8 @@
       // A signal mutation wins over data-cui-rpc on the same click, as on
       // the document bridge; the document signal delegate applies it.
       const sig = e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
-      const btn = !sig && e.target.closest('[data-cui-rpc]:not([data-cui-rpc-trigger="input"])');
-      if (btn && w.contains(btn) && btn.tagName !== 'FORM') {
+      const btn = !sig && e.target.closest('[data-cui-rpc]');
+      if (btn && w.contains(btn) && btn.tagName !== 'FORM' && btn.getAttribute('data-cui-rpc-trigger') !== 'input') {
         e.preventDefault();
         try {
           await NS.loadModule('rpc');
