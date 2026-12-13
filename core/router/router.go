@@ -46,6 +46,8 @@ type Router struct {
 	chainVersion atomic.Uint64
 
 	registerHook func(method, pattern string)
+	currentOwner func() string
+	ownerEnabled func(string) bool
 
 	routeGate func(pattern string) bool
 
@@ -243,8 +245,7 @@ func (r *Router) Group(prefix string, mw ...Middleware) *Router {
 	if r.prefix == "" {
 		checkHostPrefix(prefix)
 	}
-	own := make([]Middleware, 0, len(mw))
-	own = append(own, mw...)
+	own := r.scopeMiddleware(mw)
 	g := &Router{
 		mux:         r.mux,
 		prefix:      r.prefix + prefix,
@@ -280,6 +281,7 @@ func (r *Router) Use(mw ...Middleware) {
 	if len(mw) == 0 {
 		return
 	}
+	mw = r.scopeMiddleware(mw)
 	r.mu.Lock()
 	r.middlewares = append(r.middlewares, mw...)
 	r.mu.Unlock()
@@ -291,6 +293,7 @@ func (r *Router) UseInner(mw ...Middleware) {
 	if len(mw) == 0 {
 		return
 	}
+	mw = r.scopeMiddleware(mw)
 	root := r.root
 	root.mu.Lock()
 	root.inner = append(root.inner, mw...)

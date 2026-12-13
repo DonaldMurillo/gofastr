@@ -1301,6 +1301,7 @@ func (a *App) attachEventFanout() {
 
 func (a *App) wireModules() {
 	a.modules = NewModuleManager(a.DB, a.fanout)
+	a.router.SetRegistrationOwner(a.modules.currentModule, a.modules.Enabled)
 	a.router.SetRegisterHook(func(method, pattern string) {
 		a.modules.recordRoute(method, pattern)
 	})

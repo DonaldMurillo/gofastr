@@ -97,7 +97,9 @@ if slices.Contains(roles, "admin") {
 }
 ```
 
-To avoid hitting the DB on every request, wrap your role loader with `access.NewCachedResolver` (30s default TTL, single-flight per `(userID, tenantID)`, bounded to 100,000 keys, never caches anonymous or canceled lookups):
+When you use `handler.SetTenant`, pass a nonblank string ID. With a row, typed ID, or blank string, `CachedResolver.Resolve` returns no roles without reading the cache or calling the loader. Omit the auth tenant for an unscoped request.
+
+To avoid hitting the DB on every request, wrap your role loader with `access.NewCachedResolver` (30s default TTL, single-flight per `(userID, tenantID, authTenant)`, bounded to 100,000 keys, never caches anonymous or canceled lookups):
 
 ```go
 roles := access.NewCachedResolver(

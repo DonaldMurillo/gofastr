@@ -21,8 +21,8 @@ func WithMCPControl() AppOption {
 	}
 }
 
-// WithMCPControlGate replaces the control tools' gate,
-// MCPRequireRole("admin") by default. The gate must refuse a caller with no
+// WithMCPControlGate restricts listing and calling control tools, including
+// those implied by development mode. The gate must refuse a caller with no
 // identity itself. It panics on a nil gate.
 func WithMCPControlGate(gate func(ctx context.Context) error) AppOption {
 	if gate == nil {
@@ -185,10 +185,7 @@ var errEmbedNotAllowed = errors.New("this tool is not reachable from an embedded
 	"an embed grant is delegated, scoped, and lives in a page the app does not control")
 
 func controlToolGate(devImplied bool, override func(ctx context.Context) error) func(ctx context.Context) error {
-	if devImplied {
-		return nil
-	}
-	if override != nil {
+	if devImplied || override != nil {
 		return override
 	}
 	return MCPRequireRole("admin")
