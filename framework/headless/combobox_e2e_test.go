@@ -468,9 +468,29 @@ func TestE2E_ComboboxIslandInitialOptionsThenRPC(t *testing.T) {
 	if n := hits.Load(); n != 0 {
 		t.Fatalf("endpoint received %d requests before the first keystroke, want 0", n)
 	}
+	// Highlight the initial opt-0 row, then type to swap in a different
+	// opt-0 row from the endpoint: the stale active ID must clear so
+	// Enter does not commit an unhighlighted replacement.
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('hub').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`),
+	)
+	if !pollTrue(ctx, `document.getElementById('hub').getAttribute('aria-activedescendant') === 'hub-listbox-opt-0'`) {
+		t.Fatal("ArrowDown did not highlight the initial SSR option")
+	}
 	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(`#hub`), "42"))
 	if !pollTrue(ctx, `document.querySelector('#hub-listbox [data-value="Invoice #42"]') !== null && document.querySelector('#hub-listbox [data-value="Settings"]') === null`) {
 		t.Fatal("typing did not swap in the RPC results")
+	}
+	if !pollTrue(ctx, `document.getElementById('hub').getAttribute('aria-activedescendant') === ''`) {
+		t.Fatal("island swap left stale aria-activedescendant pointing at an unhighlighted row")
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('hub').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`),
+	)
+	var afterEnter string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.getElementById('hub').value`, &afterEnter))
+	if afterEnter != "42" {
+		t.Fatalf("Enter committed unhighlighted replacement row: input value = %q, want 42", afterEnter)
 	}
 	if hits.Load() == 0 {
 		t.Fatal("endpoint was never called after typing")
@@ -505,6 +525,11 @@ func TestE2E_ComboboxIslandEmptyHTMLThenRPC(t *testing.T) {
 	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#emp`)))
 	if !pollTrue(ctx, `!document.getElementById('emp-listbox').hidden && document.getElementById('emp-empty') !== null`) {
 		t.Fatal("focus did not reveal EmptyHTML before the first keystroke")
+	}
+	var statusText string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('[data-hui-combobox-status]').textContent`, &statusText))
+	if statusText != "" {
+		t.Fatalf("disabled EmptyHTML fallback was announced as %q, want empty status", statusText)
 	}
 	if n := hits.Load(); n != 0 {
 		t.Fatalf("endpoint received %d requests before the first keystroke, want 0", n)

@@ -261,8 +261,8 @@
       // data-cui-rpc. Two listeners would otherwise both fire on an
       // element carrying each attribute.
       if (e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
-      const node = e.target.closest('[data-cui-rpc]:not([data-cui-rpc-trigger="input"]),[data-kiln-tool]');
-      if (!node || node.tagName === 'FORM') return;
+      const node = e.target.closest('[data-cui-rpc],[data-kiln-tool]');
+      if (!node || node.tagName === 'FORM' || node.matches('[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
       e.preventDefault();
       try {
         await loadModule('rpc');
