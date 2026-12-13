@@ -2,9 +2,11 @@ package builtins
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
@@ -92,8 +94,8 @@ func TestBuiltinToolsRefuseBadArgumentsAndUnusablePaths(t *testing.T) {
 	if got, _ := os.ReadFile(file); string(got) != validationContent {
 		t.Errorf("x.txt now reads %q, want %q: a refused call wrote", got, validationContent)
 	}
-	if _, err := os.Stat(blocked); !os.IsNotExist(err) {
-		t.Errorf("%s exists after Write was refused (stat error %v)", blocked, err)
+	if _, err := os.Stat(blocked); !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("expected no child under the regular file %s, got stat error %v", file, err)
 	}
 }
 

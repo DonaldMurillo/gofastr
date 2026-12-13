@@ -172,7 +172,7 @@ func pathInside(base, baseReal, p string) bool {
 	if p == "" || strings.HasPrefix(p, "~") || strings.ContainsAny(p, "$`\x00") || isUnplacedRootOrVolume(p) {
 		return false
 	}
-	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+	for _, seg := range strings.Split(strings.ReplaceAll(p, `\`, "/"), "/") {
 		if seg == ".." {
 			return false
 		}
