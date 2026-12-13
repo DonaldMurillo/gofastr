@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PulseBench Full-UI runner: executes GoFastr, HTMX+Alpine+Tailwind, Next.js+Radix+Tailwind,
-# and Astro 5 SSR+Islands inside a constrained 1 vCPU / 1 GiB RAM (no swap) Lima VM or Docker
+# and Astro 7 SSR+Islands inside a constrained 1 vCPU / 1 GiB RAM (no swap) Lima VM or Docker
 # container, measuring both loopback and throttled 4G Chromium CDP UX/a11y + sustained load.
 #
 # Usage:
@@ -135,9 +135,13 @@ if [[ "${RUNTIME}" == "lima" ]]; then
     exit 1
   fi
   if ! limactl list -q | grep -qx "${LIMA_VM}"; then
-    (cd "${REPO_ROOT}" && limactl start --name="${LIMA_VM}" --tty=false "${COMPARE_DIR}/lima/bench.yaml")
+    (cd "${REPO_ROOT}" && limactl start --name="${LIMA_VM}" --param workspace="${REPO_ROOT}" --tty=false "${COMPARE_DIR}/lima/bench.yaml")
   else
     limactl start "${LIMA_VM}" --tty=false >/dev/null 2>&1 || true
+  fi
+  if [[ ",${STACKS}," == *,astro,* ]] && ! limactl shell "${LIMA_VM}" bash -c 'dpkg --compare-versions "$(node -p process.versions.node)" ge 22.23.4'; then
+    echo "Astro requires Node.js 22.23.4 or newer inside ${LIMA_VM}. Upgrade nodejs in the VM or pass --vm with a fresh VM name." >&2
+    exit 1
   fi
 fi
 
