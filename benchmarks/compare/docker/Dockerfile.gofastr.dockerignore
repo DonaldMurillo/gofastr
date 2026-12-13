@@ -1,0 +1,14 @@
+.git
+dist
+_scratch
+evals
+examples
+benchmarks/compare/apps/htmx
+benchmarks/compare/apps/nextjs
+benchmarks/compare/harness
+benchmarks/compare/results
+**/node_modules
+**/.next
+*.exe
+*.db
+*.sqlite

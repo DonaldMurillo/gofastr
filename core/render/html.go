@@ -1,7 +1,7 @@
 package render
 
 import (
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -15,12 +15,64 @@ func (h HTML) String() string {
 
 // Escape replaces &, <, >, " and ' with their HTML entities.
 func Escape(s string) string {
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = strings.ReplaceAll(s, ">", "&gt;")
-	s = strings.ReplaceAll(s, `"`, "&quot;")
-	s = strings.ReplaceAll(s, "'", "&#39;")
-	return s
+	if !needsEscape(s) {
+		return s
+	}
+	buf := make([]byte, 0, len(s)+8)
+	return string(appendEscaped(buf, s))
+}
+
+func needsEscape(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '&', '<', '>', '"', '\'':
+			return true
+		}
+	}
+	return false
+}
+
+func appendEscaped(dst []byte, s string) []byte {
+	last := 0
+	for i := 0; i < len(s); i++ {
+		var esc string
+		switch s[i] {
+		case '&':
+			esc = "&amp;"
+		case '<':
+			esc = "&lt;"
+		case '>':
+			esc = "&gt;"
+		case '"':
+			esc = "&quot;"
+		case '\'':
+			esc = "&#39;"
+		default:
+			continue
+		}
+		if i > last {
+			dst = append(dst, s[last:i]...)
+		}
+		dst = append(dst, esc...)
+		last = i + 1
+	}
+	if last < len(s) {
+		dst = append(dst, s[last:]...)
+	}
+	return dst
+}
+
+func writeEscaped(b *strings.Builder, s string) {
+	if !needsEscape(s) {
+		b.WriteString(s)
+		return
+	}
+	var stack [128]byte
+	buf := stack[:0]
+	if len(s)+8 > len(stack) {
+		buf = make([]byte, 0, len(s)+8)
+	}
+	b.Write(appendEscaped(buf, s))
 }
 
 // Text returns s HTML-escaped.
@@ -166,33 +218,41 @@ func ClassIf(cond bool, name string) string {
 	return ""
 }
 
-func writeAttrs(b *strings.Builder, attrs map[string]string) {
-	if len(attrs) == 0 {
+func writeAttr(b *strings.Builder, key, value string) {
+	if !SafeAttrName(key) {
 		return
 	}
-	if len(attrs) == 1 {
+	b.WriteByte(' ')
+	b.WriteString(key)
+	b.WriteString(`="`)
+	writeEscaped(b, value)
+	b.WriteByte('"')
+}
+
+func writeAttrs(b *strings.Builder, attrs map[string]string) {
+	n := len(attrs)
+	if n == 0 {
+		return
+	}
+	if n == 1 {
 		for k, v := range attrs {
-			rendered := Attr(k, v)
-			if rendered == "" {
-				return
-			}
-			b.WriteByte(' ')
-			b.WriteString(rendered)
+			writeAttr(b, k, v)
 		}
 		return
 	}
-	keys := make([]string, 0, len(attrs))
+	var stack [16]string
+	var keys []string
+	if n <= len(stack) {
+		keys = stack[:0]
+	} else {
+		keys = make([]string, 0, n)
+	}
 	for k := range attrs {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, k := range keys {
-		rendered := Attr(k, attrs[k])
-		if rendered == "" {
-			continue
-		}
-		b.WriteByte(' ')
-		b.WriteString(rendered)
+		writeAttr(b, k, attrs[k])
 	}
 }
 

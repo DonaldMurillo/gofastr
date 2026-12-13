@@ -193,6 +193,14 @@ invariants:
     enforced_by:
       - test: framework/ui/internal/treegate.TestDocGoInventoryComplete
       - test: framework/ui/internal/treegate.TestCatalogDocListsAllComponents
+  - id: node-builders-match-html-builders
+    rule: Every streaming *Node constructor in framework/ui emits byte-for-byte identical markup and shares the same CSS and accessibility contracts as its render.HTML counterpart.
+    enforced_by:
+      - test: framework/ui.TestNodeBuildersMatchMarkupContracts
+      - test: framework/ui.TestBlockNodesMatchHTMLBuilders
+      - test: framework/ui.TestContainerNodeTagSafetyAndWidths
+      - test: framework/ui.TestButtonNodeActionExtraAttrsOverride
+      - test: framework/ui.TestDataTableNodeSortableHeaders
 decisions:
   - id: no-content-visibility-on-list-rows
     date: 2026-11-19
@@ -285,3 +293,11 @@ decisions:
         why: Typing it twice blind catches fewer mistakes than one look at the revealed value, and password managers fill one new-password field.
     revisit_if: The show toggle is removed or made optional on ui.PasswordInput.
     upholds: [secret-input-is-never-spellchecked]
+  - id: single-source-node-writers
+    date: 2026-12-12
+    status: accepted
+    decision: Components with both render.HTML and render.Node constructors (Hero, StatStrip, Markdown) keep one streaming writer behind the *Node builder and have the HTML constructor delegate to render.Render, while DataTableNode also offers a zero-allocation RenderRow callback alongside declarative NodeRow slices.
+    rejected:
+      - option: Maintain two parallel HTML-string and Node rendering implementations.
+        why: Duplicate markup writers drift on ARIA attributes, escaping and CSS classes.
+    upholds: [node-builders-match-html-builders]

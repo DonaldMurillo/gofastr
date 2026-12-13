@@ -387,19 +387,48 @@ func idNamespace(addr string) string {
 	return addr
 }
 
+type retainedHTMLKey struct{}
+
+type pageIDCtxKey struct{}
+
+func recordRetainedHTML(ctx context.Context, h render.HTML) {
+	if h == "" {
+		return
+	}
+	if list, ok := ctx.Value(retainedHTMLKey{}).(*[]render.HTML); ok && list != nil {
+		*list = append(*list, h)
+	}
+}
+
 func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, error)) (RenderResult, error) {
 	ids := render.NewRegionBatch(ctx, 1)
-	res, err := fn(ids.Context(0))
+	rctx := ids.Context(0)
+	var retained []render.HTML
+	rctx = context.WithValue(rctx, retainedHTMLKey{}, &retained)
+	rctx = context.WithValue(rctx, pageIDCtxKey{}, rctx)
+	render.ReserveID(rctx, "cui-route-announce")
+	res, err := fn(rctx)
 	ids.ReserveRendered(0, res.HTML)
+	for _, h := range retained {
+		ids.ReserveRendered(0, h)
+	}
 	for _, f := range res.Fills {
 		ids.ReserveRendered(0, f.HTML)
 	}
 	settle := ids.Settle(0)
-	res.HTML = settle(res.HTML)
+	res.HTML = settlePageHTML(ctx, settle, res.HTML)
 	for i := range res.Fills {
-		res.Fills[i].HTML = settle(res.Fills[i].HTML)
+		res.Fills[i].HTML = settlePageHTML(ctx, settle, res.Fills[i].HTML)
 	}
 	return res, err
+}
+
+func settlePageHTML(ctx context.Context, settle func(render.HTML) render.HTML, h render.HTML) render.HTML {
+	h = settle(h)
+	if strings.Contains(string(h), "gofastr-idref-") {
+		h = render.HTML(render.SettleIDs(ctx, string(h)))
+	}
+	return h
 }
 
 func (a *App) containedFillError(ctx context.Context, path string, params map[string]string, slot fillSlot, failedIdx int, failed component.Component, err error) render.HTML {

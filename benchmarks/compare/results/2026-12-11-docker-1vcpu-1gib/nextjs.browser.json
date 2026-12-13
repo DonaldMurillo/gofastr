@@ -1,0 +1,638 @@
+{
+  "stack": "nextjs",
+  "base_url": "http://127.0.0.1:18080",
+  "runs": 5,
+  "browser_version": "158.0.8127.108",
+  "median": {
+    "first_load": {
+      "wall_ms": 776.4,
+      "ttfb_ms": 9.1,
+      "fcp_ms": 80,
+      "dom_content_loaded_ms": 67.9,
+      "load_ms": 111.9,
+      "requests": 13,
+      "transfer_bytes": 119478,
+      "html_bytes": 4513,
+      "css_bytes": 2537,
+      "js_bytes": 110885,
+      "other_bytes": 1543,
+      "css_total_bytes": 3448,
+      "css_used_bytes": 2988,
+      "css_unused_pct": 13.34,
+      "js_total_bytes": 369105,
+      "js_used_bytes": 144664,
+      "js_unused_pct": 60.81
+    },
+    "nav_catalog": {
+      "duration_ms": 237.18,
+      "requests": 14,
+      "transfer_bytes": 13410,
+      "html_bytes": 0,
+      "css_bytes": 912,
+      "js_bytes": 2415,
+      "other_bytes": 10083,
+      "shell_preserved": true,
+      "crumbs_updated": true
+    },
+    "catalog_filter_paginate": {
+      "duration_ms": 383.34,
+      "requests": 32,
+      "transfer_bytes": 23876,
+      "html_bytes": 0,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 23876,
+      "shell_preserved": true
+    },
+    "favorite_toggle": {
+      "duration_ms": 182.58,
+      "requests": 1,
+      "transfer_bytes": 288,
+      "html_bytes": 0,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 288,
+      "state_flipped": true
+    },
+    "nav_item": {
+      "duration_ms": 170.78,
+      "requests": 3,
+      "transfer_bytes": 4262,
+      "html_bytes": 0,
+      "css_bytes": 1093,
+      "js_bytes": 1236,
+      "other_bytes": 1933,
+      "shell_preserved": true,
+      "crumbs_updated": true
+    },
+    "client_controls": {
+      "duration_ms": 139.65,
+      "requests": 0,
+      "transfer_bytes": 0,
+      "html_bytes": 0,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0
+    },
+    "nav_settings": {
+      "duration_ms": 186.11,
+      "requests": 3,
+      "transfer_bytes": 3837,
+      "html_bytes": 0,
+      "css_bytes": 891,
+      "js_bytes": 1424,
+      "other_bytes": 1522,
+      "shell_preserved": true,
+      "crumbs_updated": true
+    },
+    "settings_invalid": {
+      "duration_ms": 192.62,
+      "requests": 1,
+      "transfer_bytes": 421,
+      "html_bytes": 0,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 421
+    },
+    "settings_valid": {
+      "duration_ms": 195.63,
+      "requests": 1,
+      "transfer_bytes": 328,
+      "html_bytes": 0,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 328
+    },
+    "totals": {
+      "requests": 68,
+      "transfer_bytes": 165898
+    }
+  },
+  "iterations": [
+    {
+      "first_load": {
+        "wall_ms": 787.73,
+        "ttfb_ms": 11,
+        "fcp_ms": 80,
+        "dom_content_loaded_ms": 73.1,
+        "load_ms": 115.5,
+        "requests": 13,
+        "transfer_bytes": 119478,
+        "html_bytes": 4513,
+        "css_bytes": 2537,
+        "js_bytes": 110885,
+        "other_bytes": 1543,
+        "css_total_bytes": 3448,
+        "css_used_bytes": 2988,
+        "css_unused_pct": 13.34,
+        "js_total_bytes": 369105,
+        "js_used_bytes": 144664,
+        "js_unused_pct": 60.81
+      },
+      "nav_catalog": {
+        "duration_ms": 239.97,
+        "requests": 14,
+        "transfer_bytes": 13410,
+        "html_bytes": 0,
+        "css_bytes": 912,
+        "js_bytes": 2415,
+        "other_bytes": 10083,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "catalog_filter_paginate": {
+        "duration_ms": 382.75,
+        "requests": 32,
+        "transfer_bytes": 23877,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 23877,
+        "shell_preserved": true
+      },
+      "favorite_toggle": {
+        "duration_ms": 191.74,
+        "requests": 1,
+        "transfer_bytes": 288,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 288,
+        "state_flipped": true
+      },
+      "nav_item": {
+        "duration_ms": 182.27,
+        "requests": 3,
+        "transfer_bytes": 4262,
+        "html_bytes": 0,
+        "css_bytes": 1093,
+        "js_bytes": 1236,
+        "other_bytes": 1933,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "client_controls": {
+        "duration_ms": 136.63,
+        "requests": 0,
+        "transfer_bytes": 0,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 0
+      },
+      "nav_settings": {
+        "duration_ms": 198.95,
+        "requests": 3,
+        "transfer_bytes": 3837,
+        "html_bytes": 0,
+        "css_bytes": 891,
+        "js_bytes": 1424,
+        "other_bytes": 1522,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "settings_invalid": {
+        "duration_ms": 192.62,
+        "requests": 1,
+        "transfer_bytes": 421,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 421
+      },
+      "settings_valid": {
+        "duration_ms": 207.42,
+        "requests": 1,
+        "transfer_bytes": 328,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 328
+      },
+      "totals": {
+        "requests": 68,
+        "transfer_bytes": 165901
+      }
+    },
+    {
+      "first_load": {
+        "wall_ms": 810.59,
+        "ttfb_ms": 11.1,
+        "fcp_ms": 84,
+        "dom_content_loaded_ms": 77.8,
+        "load_ms": 137.3,
+        "requests": 13,
+        "transfer_bytes": 119478,
+        "html_bytes": 4513,
+        "css_bytes": 2537,
+        "js_bytes": 110885,
+        "other_bytes": 1543,
+        "css_total_bytes": 3448,
+        "css_used_bytes": 2988,
+        "css_unused_pct": 13.34,
+        "js_total_bytes": 369105,
+        "js_used_bytes": 144664,
+        "js_unused_pct": 60.81
+      },
+      "nav_catalog": {
+        "duration_ms": 273.66,
+        "requests": 14,
+        "transfer_bytes": 13411,
+        "html_bytes": 0,
+        "css_bytes": 912,
+        "js_bytes": 2415,
+        "other_bytes": 10084,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "catalog_filter_paginate": {
+        "duration_ms": 383.34,
+        "requests": 32,
+        "transfer_bytes": 23875,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 23875,
+        "shell_preserved": true
+      },
+      "favorite_toggle": {
+        "duration_ms": 189.86,
+        "requests": 1,
+        "transfer_bytes": 288,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 288,
+        "state_flipped": true
+      },
+      "nav_item": {
+        "duration_ms": 184.06,
+        "requests": 3,
+        "transfer_bytes": 4263,
+        "html_bytes": 0,
+        "css_bytes": 1093,
+        "js_bytes": 1236,
+        "other_bytes": 1934,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "client_controls": {
+        "duration_ms": 151.52,
+        "requests": 0,
+        "transfer_bytes": 0,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 0
+      },
+      "nav_settings": {
+        "duration_ms": 185.93,
+        "requests": 3,
+        "transfer_bytes": 3834,
+        "html_bytes": 0,
+        "css_bytes": 891,
+        "js_bytes": 1424,
+        "other_bytes": 1519,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "settings_invalid": {
+        "duration_ms": 189.3,
+        "requests": 1,
+        "transfer_bytes": 421,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 421
+      },
+      "settings_valid": {
+        "duration_ms": 211.71,
+        "requests": 1,
+        "transfer_bytes": 328,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 328
+      },
+      "totals": {
+        "requests": 68,
+        "transfer_bytes": 165898
+      }
+    },
+    {
+      "first_load": {
+        "wall_ms": 762.8,
+        "ttfb_ms": 6.4,
+        "fcp_ms": 76,
+        "dom_content_loaded_ms": 29.2,
+        "load_ms": 105.5,
+        "requests": 13,
+        "transfer_bytes": 119478,
+        "html_bytes": 4513,
+        "css_bytes": 2537,
+        "js_bytes": 110885,
+        "other_bytes": 1543,
+        "css_total_bytes": 3448,
+        "css_used_bytes": 2988,
+        "css_unused_pct": 13.34,
+        "js_total_bytes": 369105,
+        "js_used_bytes": 144664,
+        "js_unused_pct": 60.81
+      },
+      "nav_catalog": {
+        "duration_ms": 221.21,
+        "requests": 14,
+        "transfer_bytes": 13410,
+        "html_bytes": 0,
+        "css_bytes": 912,
+        "js_bytes": 2415,
+        "other_bytes": 10083,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "catalog_filter_paginate": {
+        "duration_ms": 367.79,
+        "requests": 23,
+        "transfer_bytes": 19177,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 19177,
+        "shell_preserved": true
+      },
+      "favorite_toggle": {
+        "duration_ms": 182.58,
+        "requests": 1,
+        "transfer_bytes": 288,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 288,
+        "state_flipped": true
+      },
+      "nav_item": {
+        "duration_ms": 170.6,
+        "requests": 4,
+        "transfer_bytes": 4772,
+        "html_bytes": 0,
+        "css_bytes": 1093,
+        "js_bytes": 1236,
+        "other_bytes": 2443,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "client_controls": {
+        "duration_ms": 140.93,
+        "requests": 0,
+        "transfer_bytes": 0,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 0
+      },
+      "nav_settings": {
+        "duration_ms": 197.4,
+        "requests": 3,
+        "transfer_bytes": 3837,
+        "html_bytes": 0,
+        "css_bytes": 891,
+        "js_bytes": 1424,
+        "other_bytes": 1522,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "settings_invalid": {
+        "duration_ms": 206.2,
+        "requests": 1,
+        "transfer_bytes": 421,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 421
+      },
+      "settings_valid": {
+        "duration_ms": 195.01,
+        "requests": 1,
+        "transfer_bytes": 328,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 328
+      },
+      "totals": {
+        "requests": 60,
+        "transfer_bytes": 161711
+      }
+    },
+    {
+      "first_load": {
+        "wall_ms": 769.39,
+        "ttfb_ms": 9.1,
+        "fcp_ms": 80,
+        "dom_content_loaded_ms": 33,
+        "load_ms": 110.6,
+        "requests": 13,
+        "transfer_bytes": 119478,
+        "html_bytes": 4513,
+        "css_bytes": 2537,
+        "js_bytes": 110885,
+        "other_bytes": 1543,
+        "css_total_bytes": 3448,
+        "css_used_bytes": 2988,
+        "css_unused_pct": 13.34,
+        "js_total_bytes": 369105,
+        "js_used_bytes": 144664,
+        "js_unused_pct": 60.81
+      },
+      "nav_catalog": {
+        "duration_ms": 229.35,
+        "requests": 14,
+        "transfer_bytes": 13410,
+        "html_bytes": 0,
+        "css_bytes": 912,
+        "js_bytes": 2415,
+        "other_bytes": 10083,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "catalog_filter_paginate": {
+        "duration_ms": 479.78,
+        "requests": 32,
+        "transfer_bytes": 23876,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 23876,
+        "shell_preserved": true
+      },
+      "favorite_toggle": {
+        "duration_ms": 179.04,
+        "requests": 1,
+        "transfer_bytes": 288,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 288,
+        "state_flipped": true
+      },
+      "nav_item": {
+        "duration_ms": 170.78,
+        "requests": 3,
+        "transfer_bytes": 4260,
+        "html_bytes": 0,
+        "css_bytes": 1093,
+        "js_bytes": 1236,
+        "other_bytes": 1931,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "client_controls": {
+        "duration_ms": 138.41,
+        "requests": 0,
+        "transfer_bytes": 0,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 0
+      },
+      "nav_settings": {
+        "duration_ms": 186.11,
+        "requests": 3,
+        "transfer_bytes": 3835,
+        "html_bytes": 0,
+        "css_bytes": 891,
+        "js_bytes": 1424,
+        "other_bytes": 1520,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "settings_invalid": {
+        "duration_ms": 192.78,
+        "requests": 1,
+        "transfer_bytes": 421,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 421
+      },
+      "settings_valid": {
+        "duration_ms": 192.68,
+        "requests": 1,
+        "transfer_bytes": 328,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 328
+      },
+      "totals": {
+        "requests": 68,
+        "transfer_bytes": 165896
+      }
+    },
+    {
+      "first_load": {
+        "wall_ms": 776.4,
+        "ttfb_ms": 8.7,
+        "fcp_ms": 76,
+        "dom_content_loaded_ms": 67.9,
+        "load_ms": 111.9,
+        "requests": 13,
+        "transfer_bytes": 119478,
+        "html_bytes": 4513,
+        "css_bytes": 2537,
+        "js_bytes": 110885,
+        "other_bytes": 1543,
+        "css_total_bytes": 3448,
+        "css_used_bytes": 2988,
+        "css_unused_pct": 13.34,
+        "js_total_bytes": 369105,
+        "js_used_bytes": 144664,
+        "js_unused_pct": 60.81
+      },
+      "nav_catalog": {
+        "duration_ms": 237.18,
+        "requests": 14,
+        "transfer_bytes": 13411,
+        "html_bytes": 0,
+        "css_bytes": 912,
+        "js_bytes": 2415,
+        "other_bytes": 10084,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "catalog_filter_paginate": {
+        "duration_ms": 430.16,
+        "requests": 32,
+        "transfer_bytes": 23876,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 23876,
+        "shell_preserved": true
+      },
+      "favorite_toggle": {
+        "duration_ms": 177.37,
+        "requests": 1,
+        "transfer_bytes": 288,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 288,
+        "state_flipped": true
+      },
+      "nav_item": {
+        "duration_ms": 170.07,
+        "requests": 3,
+        "transfer_bytes": 4262,
+        "html_bytes": 0,
+        "css_bytes": 1093,
+        "js_bytes": 1236,
+        "other_bytes": 1933,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "client_controls": {
+        "duration_ms": 139.65,
+        "requests": 0,
+        "transfer_bytes": 0,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 0
+      },
+      "nav_settings": {
+        "duration_ms": 185.27,
+        "requests": 3,
+        "transfer_bytes": 3838,
+        "html_bytes": 0,
+        "css_bytes": 891,
+        "js_bytes": 1424,
+        "other_bytes": 1523,
+        "shell_preserved": true,
+        "crumbs_updated": true
+      },
+      "settings_invalid": {
+        "duration_ms": 190.09,
+        "requests": 1,
+        "transfer_bytes": 421,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 421
+      },
+      "settings_valid": {
+        "duration_ms": 195.63,
+        "requests": 1,
+        "transfer_bytes": 328,
+        "html_bytes": 0,
+        "css_bytes": 0,
+        "js_bytes": 0,
+        "other_bytes": 328
+      },
+      "totals": {
+        "requests": 68,
+        "transfer_bytes": 165902
+      }
+    }
+  ]
+}
