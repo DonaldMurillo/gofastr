@@ -840,6 +840,7 @@ const (
 
 // RenderPartResult renders one deferred outlet's fill for a part request.
 func (a *App) RenderPartResult(ctx context.Context, path, addr string) (Fill, PartOutcome) {
+	ctx = context.WithValue(ctx, pageIDCtxKey{}, ctx)
 	screen, params, ok := a.Router.Resolve(path)
 	if !ok || screen.Type != ScreenPage {
 		return Fill{}, PartReset

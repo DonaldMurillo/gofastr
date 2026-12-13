@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -207,13 +209,51 @@ func runEagerResolvers(ctx context.Context, screen *Screen) {
 	if !ok {
 		return
 	}
-	for _, d := range eagerDeclsFor(screen) {
+	eager := eagerDeclsFor(screen)
+	if len(eager) == 0 {
+		return
+	}
+	decls := resolverDecls(screen)
+	for _, d := range eager {
 		cell := st.store.cellFor(d.id)
 		if cell.done != nil {
 			continue // a guard read it before the eager pass
 		}
-		cell.resolve(ctx, d.fn, st.phase)
+		idx := slices.IndexFunc(decls, func(x resolverDecl) bool { return x.id == d.id })
+		cell.resolve(resolverRunCtx(ctx, decls, idx), d.fn, st.phase)
 	}
+}
+
+func resolverRunCtx(ctx context.Context, decls []resolverDecl, idx int) context.Context {
+	scopeCtx := ctx
+	if pageCtx, ok := ctx.Value(pageIDCtxKey{}).(context.Context); ok {
+		scopeCtx = pageCtx
+	}
+	base := render.WithIDScopeFrom(ctx, scopeCtx)
+	if !render.HasIDScope(base) {
+		return base
+	}
+	return render.WithIDNamespaceKind(base, 'v', resolverNamespace(decls, idx))
+}
+
+func resolverNamespace(decls []resolverDecl, idx int) string {
+	name := ""
+	if idx >= 0 && idx < len(decls) {
+		name = decls[idx].id.name
+	}
+	if name != "" && !strings.Contains(name, "#") && !resolverNameDup(decls, idx, name) {
+		return name
+	}
+	return name + "#" + strconv.Itoa(idx)
+}
+
+func resolverNameDup(decls []resolverDecl, idx int, name string) bool {
+	for i, d := range decls {
+		if i != idx && d.id.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolverError is the error Key.Get returns (and a failing fill or Load propagates): the resolver
@@ -307,23 +347,19 @@ func (k *Key[T]) Get(ctx context.Context) (T, error) {
 	if !ok {
 		return zero, fmt.Errorf("app: %q read outside a render: %w", k.id.name, ErrNoResolver)
 	}
-	var decl resolverDecl
-	found := false
-	for _, d := range resolverDecls(st.screen) {
+	decls := resolverDecls(st.screen)
+	idx := -1
+	for i, d := range decls {
 		if d.id == k.id {
-			decl, found = d, true
+			idx = i
 			break
 		}
 	}
-	if !found {
+	if idx < 0 {
 		return zero, fmt.Errorf("%w: %q", ErrNoResolver, k.id.name)
 	}
 	cell := st.store.cellFor(k.id)
-	runCtx := ctx
-	if pageCtx, ok := ctx.Value(pageIDCtxKey{}).(context.Context); ok {
-		runCtx = render.WithIDScopeFrom(ctx, pageCtx)
-	}
-	val, err := cell.resolve(runCtx, decl.fn, st.phase)
+	val, err := cell.resolve(resolverRunCtx(ctx, decls, idx), decls[idx].fn, st.phase)
 	if err != nil {
 		return zero, &ResolverError{Name: k.id.name, Phase: cell.phase, Err: err}
 	}

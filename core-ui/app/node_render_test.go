@@ -800,15 +800,20 @@ var retainedAnchorSlice = store.New("retained").String("anchor", "")
 
 type sharedResolverPanelScreen struct {
 	component.ContextOnly
-	key *Key[string]
+	key      *Key[string]
+	allocate bool
 }
 
 func (s sharedResolverPanelScreen) RenderNode(ctx context.Context) render.Node {
+	var extra render.Node
+	if s.allocate {
+		extra = render.El("span", map[string]string{"id": render.UniqueID(ctx, "panel")}, render.TextNode("other"))
+	}
 	id, err := s.key.Get(ctx)
 	if err != nil {
 		panic(err)
 	}
-	return render.El("div", map[string]string{"id": id}, render.TextNode("screen"))
+	return render.Group(extra, render.El("div", map[string]string{"id": id}, render.TextNode("screen")))
 }
 
 type deferredAsideFill struct {
@@ -819,13 +824,39 @@ func (deferredAsideFill) RenderCtx(ctx context.Context) render.HTML {
 	return render.Raw(`<section id="` + render.UniqueID(ctx, "features") + `">aside</section>`)
 }
 
+type resolverFillComp struct {
+	component.ContextOnly
+	key *Key[string]
+}
+
+func (c resolverFillComp) RenderCtx(ctx context.Context) render.HTML {
+	id, err := c.key.Get(ctx)
+	if err != nil {
+		panic(err)
+	}
+	return render.Raw(`<section id="` + id + `">fill</section>`)
+}
+
+type panicSeedLoadingComp struct {
+	component.ContextOnly
+}
+
+func (panicSeedLoadingComp) RenderCtx(ctx context.Context) render.HTML {
+	retainedAnchorSlice.Seed(ctx, render.UniqueID(ctx, "busy"))
+	panic("loading failed")
+}
+
 func TestNodeLayoutNamespacedIsolationAndSharedResolverParity(t *testing.T) {
 	t.Run("shared-resolver-matches-across-chrome-area-and-screen", testPartialNavSharedResolverNoPlaceholderLeak)
 	t.Run("unscoped-render-no-placeholder-leak", testUnscopedPublicRenderNoPlaceholderLeak)
 	t.Run("nested-generated-ids-in-chrome-and-seed", testNestedGeneratedIDsInChromeAndSeed)
 	t.Run("lazy-route-area-sibling-order", testLazyRouteAreaSiblingOrderParity)
 	t.Run("loading-template-explicit-id-wins", testLoadingTemplateExplicitIDWins)
+	t.Run("loading-template-panic-settles-seed", testLoadingTemplatePanicSettlesSeed)
 	t.Run("deferred-outlet-namespace-per-island", testDeferredOutletNamespacePerIslandParity)
+	t.Run("deferred-outlet-resolver-parity", testDeferredOutletResolverParity)
+	t.Run("concurrent-outlet-resolvers-deterministic", testConcurrentOutletResolversDeterministic)
+	t.Run("chrome-derived-from-resolver-explicit-wins", testChromeDerivedFromResolverExplicitWins)
 	t.Run("chrome-id-referenced-by-route-area", testNodeLayoutChromeIDReferencedByRouteArea)
 	t.Run("resolver-order-matches-full-ssr", testPartialNavResolverOrderMatchesFullSSR)
 	t.Run("chrome-seed-settles-cleanly", testNodeLayoutChromeSeedSettlesCleanly)
@@ -857,7 +888,7 @@ func testPartialNavSharedResolverNoPlaceholderLeak(t *testing.T) {
 		)
 	}))
 	a.Router.Screen(NewScreen("/a", sharedResolverPanelScreen{key: panelKey}).Resolve(panelRes), nil)
-	a.Router.Screen(NewScreen("/b", sharedResolverPanelScreen{key: panelKey}).Resolve(panelRes), nil)
+	a.Router.Screen(NewScreen("/b", sharedResolverPanelScreen{key: panelKey, allocate: true}).Resolve(panelRes), nil)
 
 	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
 	if err != nil {
@@ -874,12 +905,13 @@ func testPartialNavSharedResolverNoPlaceholderLeak(t *testing.T) {
 	if partB.SwapLayer != "l:site" || len(partB.Fills) != 1 {
 		t.Fatalf("SwapLayer=%q fills=%d, want l:site and 1", partB.SwapLayer, len(partB.Fills))
 	}
-	wantHdr := `<header><button aria-controls="panel">hdr</button></header>`
-	wantScreen := `<div id="panel">screen</div>`
-	wantButton := `<button aria-controls="panel">toggle</button>`
+	wantHdr := `<header><button aria-controls="_v-shared-panel--panel">hdr</button></header>`
+	wantOther := `<span id="panel">other</span>`
+	wantScreen := `<div id="_v-shared-panel--panel">screen</div>`
+	wantButton := `<button aria-controls="_v-shared-panel--panel">toggle</button>`
 	assertSettledMarkupContains(t, "full /a", string(fullA.HTML), wantHdr, wantScreen, wantButton)
-	assertSettledMarkupContains(t, "full /b", string(fullB.HTML), wantHdr, wantScreen, wantButton)
-	assertSettledMarkupContains(t, "partial /b screen", string(partB.HTML), wantScreen)
+	assertSettledMarkupContains(t, "full /b", string(fullB.HTML), wantHdr, wantOther, wantScreen, wantButton)
+	assertSettledMarkupContains(t, "partial /b screen", string(partB.HTML), wantOther, wantScreen)
 	if string(partB.Fills[0].HTML) != wantButton {
 		t.Errorf("partial /b toolbar fill = %q, want %q", partB.Fills[0].HTML, wantButton)
 	}
@@ -1027,6 +1059,131 @@ func testLoadingTemplateExplicitIDWins(t *testing.T) {
 	}
 }
 
+func testLoadingTemplatePanicSettlesSeed(t *testing.T) {
+	a := NewApp("LoadingPanicSeedApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{
+		Primary: PrimaryConfig{Loading: &Loading{Show: panicSeedLoadingComp{}}},
+	}, func(_ context.Context, l *LayoutTree) render.Node {
+		return l.PrimaryNode()
+	}))
+	a.RegisterScreen(NewScreen("/a", testExplicitIDNodeScreen{id: "a", bindSlice: retainedAnchorSlice}), nil)
+
+	ctx := store.WithValues(render.WithIDScope(context.Background()))
+	res, err := a.RenderPageResult(ctx, "/a")
+	if err != nil {
+		t.Fatalf("full /a: %v", err)
+	}
+	seedVal, _ := store.SeedFor(ctx, string(res.HTML))["retained.anchor"].(string)
+	if seedVal != "_q-l_3asite--busy" || strings.Contains(seedVal, "gofastr-idref-") {
+		t.Errorf("panicking loading component left unsettled seed: %q", seedVal)
+	}
+}
+
+func testDeferredOutletResolverParity(t *testing.T) {
+	featKey := NewKey[string]("deferred-feat")
+	featRes := featKey.From(func(ctx context.Context) (string, error) {
+		return render.UniqueID(ctx, "features"), nil
+	})
+	aside := NewOutlet("aside", OutletOptions{Deferred: true})
+	a := NewApp("DeferredResolverApp")
+	a.SetDefaultLayout(NewLayout("shell", LayoutSpec{
+		Outlets: []*Outlet{aside},
+	}, func(_ context.Context, l *LayoutTree) render.HTML {
+		return l.Place(aside) + l.Primary()
+	}))
+	a.Router.Screen(NewScreen("/a", testNodeScreen{}).Resolve(featRes).Fill(aside, resolverFillComp{key: featKey}), nil)
+
+	want := `<section id="_v-deferred-feat--features">fill</section>`
+	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("full /a: %v", err)
+	}
+	if !strings.Contains(string(fullA.HTML), want) {
+		t.Errorf("full /a missing %q: %s", want, fullA.HTML)
+	}
+	partA, outcome := a.RenderPartResult(render.WithIDScope(context.Background()), "/a", "l:shell#aside")
+	if outcome != PartApplied || string(partA.HTML) != want {
+		t.Errorf("standalone deferred resolver part = (%v, %q), want (PartApplied, %q)", outcome, partA.HTML, want)
+	}
+}
+
+func testConcurrentOutletResolversDeterministic(t *testing.T) {
+	for _, firstWaits := range []bool{true, false} {
+		gate := make(chan struct{})
+		kA := NewKey[string]("out-a")
+		kB := NewKey[string]("out-b")
+		rA := kA.From(func(ctx context.Context) (string, error) {
+			if firstWaits {
+				<-gate
+			}
+			id := render.UniqueID(ctx, "item")
+			if !firstWaits {
+				close(gate)
+			}
+			return id, nil
+		})
+		rB := kB.From(func(ctx context.Context) (string, error) {
+			if !firstWaits {
+				<-gate
+			}
+			id := render.UniqueID(ctx, "item")
+			if firstWaits {
+				close(gate)
+			}
+			return id, nil
+		})
+		oA := NewOutlet("a")
+		oB := NewOutlet("b")
+		a := NewApp("ConcurrentResApp")
+		a.SetDefaultLayout(NewLayout("shell", LayoutSpec{
+			Outlets: []*Outlet{oA, oB},
+		}, func(_ context.Context, l *LayoutTree) render.HTML {
+			return l.Place(oA) + l.Place(oB) + l.Primary()
+		}))
+		a.Router.Screen(NewScreen("/x", testNodeScreen{}).Resolve(rA).Resolve(rB).
+			Fill(oA, resolverFillComp{key: kA}).Fill(oB, resolverFillComp{key: kB}), nil)
+
+		res, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/x")
+		if err != nil {
+			t.Fatalf("firstWaits=%v: %v", firstWaits, err)
+		}
+		assertSettledMarkupContains(t, "concurrent outlets", string(res.HTML),
+			`<section id="_v-out-a--item">fill</section>`,
+			`<section id="_v-out-b--item">fill</section>`,
+		)
+	}
+}
+
+func testChromeDerivedFromResolverExplicitWins(t *testing.T) {
+	panelKey := NewKey[string]("shared-panel")
+	panelRes := panelKey.From(func(ctx context.Context) (string, error) {
+		return render.UniqueID(ctx, "panel"), nil
+	})
+	a := NewApp("ChromeResolverExplicitApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		base, err := panelKey.Get(ctx)
+		if err != nil {
+			t.Errorf("panelKey.Get: %v", err)
+		}
+		child := render.UniqueID(ctx, base+"-help")
+		return render.Group(
+			render.El("div", map[string]string{"id": child}, render.TextNode("derived")),
+			render.El("span", map[string]string{"id": "_k-l_3asite--_v-shared-panel--panel-help"}, render.TextNode("explicit")),
+			l.PrimaryNode(),
+		)
+	}))
+	a.Router.Screen(NewScreen("/a", testNodeScreen{}).Resolve(panelRes), nil)
+
+	res, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("full /a: %v", err)
+	}
+	assertSettledMarkupContains(t, "chrome explicit wins", string(res.HTML),
+		`<div id="_k-l_3asite--_v-shared-panel--panel-help-2">derived</div>`,
+		`<span id="_k-l_3asite--_v-shared-panel--panel-help">explicit</span>`,
+	)
+}
+
 func testDeferredOutletNamespacePerIslandParity(t *testing.T) {
 	aside := NewOutlet("aside", OutletOptions{Deferred: true})
 	a := NewApp("DeferredParityApp")
@@ -1149,7 +1306,7 @@ func testPartialNavResolverOrderMatchesFullSSR(t *testing.T) {
 	if resCalls != 1 || sawMarker != "from-area" {
 		t.Errorf("resolver calls=%d marker=%q, want 1 and from-area", resCalls, sawMarker)
 	}
-	wantNav := `<nav><a id="_r-l_3asite_7enav--btn">first</a><button id="btn">second</button></nav>`
+	wantNav := `<nav><a id="_r-l_3asite_7enav--btn">first</a><button id="_v-area-id--btn">second</button></nav>`
 	if !strings.Contains(string(fullRes.HTML), wantNav) {
 		t.Fatalf("full SSR missing expected nav order: %s", fullRes.HTML)
 	}
