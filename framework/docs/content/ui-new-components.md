@@ -141,7 +141,7 @@ when an explicit control ID is supplied.
 the form the hidden value submits with (the HTML `form` attribute), for
 a picker drawn outside its form; `headless.ComboboxPick.Form` is the
 same field on the primitive. `headless.ComboboxRows` renders the rows for any island combobox answer.
-- **commandpalette**: `framework/ui.CommandPalette`, ⌘K modal + combobox composition
+- **commandpalette**: `framework/ui.CommandPalette` / `framework/ui.CommandPaletteFunc`, ⌘K modal + combobox composition. `Commands` renders initial SSR rows on open; without `RPCPath` it filters client-side (optionally paired with `Search: true` for `battery/sitesearch`), and with `RPCPath` it shows `Commands` on open and switches to the endpoint's `ui.PaletteResults` once the reader types. `EmptyHTML` renders a first-paint fallback inside the listbox when `Commands` is empty.
 - **globalsearch**: `framework/ui.GlobalSearch`, sticky inline `/`-shortcut search bar
 - **dropzone**: `framework/ui.FileDropzone`, hero file-drop surface with image previews
 - **fileupload**: `framework/ui.FileUpload`, drag-drop file picker over native `<input type=file>`

@@ -44,12 +44,17 @@ invariants:
     rule: A Trigger other than PaletteTriggerHidden or PaletteTriggerField panics.
     enforced_by:
       - test: framework/ui.TestPaletteUnknownTriggerPanics
-  - id: palette-commands-win-over-rpc
-    rule: A palette with Commands renders the static list and no search endpoint wiring, even when RPCPath is set.
+  - id: palette-commands-seed-rpc
+    rule: A palette with both Commands and RPCPath renders the Commands at first paint and wires the search endpoint for typed queries, and panics when Search and RPCPath are both set.
     enforced_by:
-      - test: framework/ui.TestSweepActionsPaletteCommandsWinOverRPC
+      - test: framework/ui.TestSweepActionsPaletteCommandsSeedRPC
+      - test: framework/ui.TestCommandPaletteSearchRefusesRPCPath
     applies:
       - framework/headless/combobox.go
+  - id: palette-empty-html-fallback
+    rule: EmptyHTML renders inside the listbox at first paint when Commands is empty, and Commands takes precedence over EmptyHTML.
+    enforced_by:
+      - test: framework/ui.TestCommandPaletteEmptyHTMLFallback
   - id: palette-one-escape-closes
     rule: The palette's combobox renders inline, so its listbox is the dialog body and one Escape closes the palette.
     enforced_by:

@@ -500,7 +500,7 @@
       // so widget-bearing pages that never poll don't ship it. _widgetPoll
       // installs pollStop/pollNow on the widget entry.
       NS.loadModule('poll').then(() => {
-        if (NS._widgetPoll) NS._widgetPoll(cfg, NS._widgets[cfg.name]);
+        NS._widgetPoll?.(cfg, NS._widgets[cfg.name]);
       }).catch(() => {});
     }
 
@@ -516,7 +516,7 @@
       // A signal mutation wins over data-cui-rpc on the same click, as on
       // the document bridge; the document signal delegate applies it.
       const sig = e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
-      const btn = sig ? null : e.target.closest('[data-cui-rpc]');
+      const btn = !sig && e.target.closest('[data-cui-rpc]:not([data-cui-rpc-trigger="input"])');
       if (btn && w.contains(btn) && btn.tagName !== 'FORM') {
         e.preventDefault();
         try {
@@ -525,8 +525,8 @@
         } catch (_) { NS._rpcUnavailable?.(); }
         return;
       }
-      const closeBtn = e.target.closest('[data-cui-action="close"]');
-      if (closeBtn && w.contains(closeBtn)) {
+      const close = e.target.closest('[data-cui-action="close"]');
+      if (close && w.contains(close)) {
         e.preventDefault();
         dismiss();
       }
@@ -538,7 +538,7 @@
       const form = e.target.closest('form');
       if (!form || !w.contains(form) || form._cuiNativeSubmit === true) return;
       const sub = e.submitter;
-      const msg = (sub && sub.getAttribute('data-cui-confirm')) || form.getAttribute('data-cui-confirm');
+      const msg = sub?.getAttribute('data-cui-confirm') || form.getAttribute('data-cui-confirm');
       if (msg && !form._ok) {
         e.preventDefault();
         NS.loadModule('confirm').then(() => NS.confirm(form, sub));
@@ -581,9 +581,7 @@
       reg.seq = ++openSeq;
       if (cfg.closeOnClick) {
         const oh = (e) => {
-          if (w.contains(e.target)) return;
-          const trigger = e.target.closest('[data-cui-open="' + CSS.escape(cfg.name) + '"]');
-          if (trigger) return;
+          if (w.contains(e.target) || e.target.closest('[data-cui-open="' + CSS.escape(cfg.name) + '"]')) return;
           dismiss();
         };
         // Added after the opening click finishes bubbling, under this

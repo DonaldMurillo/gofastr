@@ -35,11 +35,14 @@ type CommandPaletteConfig struct {
 	Trigger PaletteTrigger
 	// TriggerText is the field trigger's visible text. Default: the placeholder.
 	TriggerText string
-	// EmptyHTML is the listbox HTML at first paint.
+	// EmptyHTML is the fallback listbox HTML rendered at first paint when Commands is empty.
 	EmptyHTML string
-	// Commands is a static, client-filtered list; it takes precedence over RPCPath.
+	// Commands is the initial list shown on open. Without RPCPath it is
+	// filtered client-side; with RPCPath it renders at first paint until
+	// the reader types.
 	Commands []PaletteCommand
-	// Search adds battery/sitesearch full-text results after the Commands; it requires Commands.
+	// Search adds battery/sitesearch full-text results after the Commands;
+	// it requires Commands and cannot be combined with RPCPath.
 	Search bool
 	// SearchPage is the same-origin search page the last result row opens; it requires Search.
 	SearchPage string
@@ -92,6 +95,9 @@ func checkCommandPalette(cfg CommandPaletteConfig) {
 	}
 	if cfg.Search && len(cfg.Commands) == 0 {
 		panic("ui: CommandPalette Search requires Commands — they are the list a reader sees before typing")
+	}
+	if cfg.Search && cfg.RPCPath != "" {
+		panic("ui: CommandPalette Search cannot be combined with RPCPath — Search uses battery/sitesearch, RPCPath searches an app endpoint")
 	}
 	if cfg.SearchPage != "" && (!cfg.Search || !uiaction.SameOriginPath(cfg.SearchPage) || strings.ContainsAny(cfg.SearchPage, "?#")) {
 		panic("ui: CommandPalette SearchPage needs Search and a same-origin path starting with /, not " + strconv.Quote(cfg.SearchPage))
@@ -313,7 +319,7 @@ func (s *commandPaletteSlot) Render() render.HTML {
 	}, render.Text(title))
 
 	var island *headless.Island
-	if s.rpcPath != "" && len(s.options) == 0 {
+	if s.rpcPath != "" {
 		island = &headless.Island{Endpoint: s.rpcPath, Signal: signalName}
 	}
 	opts := make([]headless.ComboboxOption, len(s.options))
@@ -341,6 +347,7 @@ func (s *commandPaletteSlot) Render() render.HTML {
 		NoScriptAction: s.fallbackHref,
 		DebounceMS:     s.debounceMs,
 		Options:        opts,
+		EmptyHTML:      render.HTML(s.emptyHTML),
 		Inline:         true,
 		Parts:          parts,
 		Strings:        s.words,
