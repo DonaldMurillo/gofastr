@@ -128,6 +128,11 @@ engine itself knows about *clients*, never about transports.
     request has no connection to attach, so it dispatches as its
     token: the token's `identity_class`, and one `Client.ID()` for
     every request made with that token.
+    For each permission prompt, call `answers, unsubscribe := router.Subscribe(session, callID)`
+    and `defer unsubscribe()` in the function that waits for the answer.
+    The callback removes only that subscription. If the same call ID is
+    already pending in the session, the multiplexer returns a closed
+    channel and a no-op callback. Treat a closed channel as a refusal.
 12. **Every byte from outside the trust boundary is untrusted
     content.** AGENTS.md, SKILL.md, MCP-server-supplied tool
     descriptions and resource bodies, fetched web pages, tool
