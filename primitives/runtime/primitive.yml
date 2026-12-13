@@ -105,6 +105,7 @@ invariants:
     rule: A data-island identity alone never loads or opens SSE; data-cui-push explicitly subscribes a background push consumer to the one bus, and the offline banner also requests it. Leaving the final subscriber closes the stream and returning reopens it with the current session.
     enforced_by:
       - test: core-ui/runtime.TestRPCOnlyIslandNeverDemandsSSE
+      - test: core-ui/runtime.TestSSEFollowsMarkerChangesInPlace
       - test: core-ui/runtime.TestSSE_IslandSwapLoadsComponentCSS
       - test: core-ui/runtime.TestSSEClosesAndReopensAcrossNavigation
       - test: core-ui/runtime.TestPushSubscribersReconnectAcrossNavigation

@@ -926,9 +926,24 @@ func (g *appSpecGeneration) previewAdditionUpdates() {
 			g.updated = append(g.updated, filepath.FromSlash(AppEndpointsPath))
 		}
 	}
-	if g.hasNewEntities && AppClientPresent(g.writeRoot) {
+	if g.hasNewEntities && g.wouldRefreshClient() {
 		g.updated = append(g.updated, filepath.FromSlash(appClientPath))
 	}
+}
+
+func (g *appSpecGeneration) wouldRefreshClient() bool {
+	for _, file := range g.files {
+		if filepath.ToSlash(file.Name) != appClientPath {
+			continue
+		}
+		existing, err := readFileUnder(g.writeRoot, appClientPath)
+		if err != nil {
+			return false
+		}
+		plan := classifyAppClient(string(existing), file.Content)
+		return !plan.owned && !plan.unchanged
+	}
+	return false
 }
 
 func (g *appSpecGeneration) reportAdditionPreview() {

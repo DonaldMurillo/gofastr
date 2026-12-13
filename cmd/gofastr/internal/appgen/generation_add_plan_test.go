@@ -179,6 +179,8 @@ func TestGenerationAdditionPreservesOwnedClient(t *testing.T) {
 	dir, fragment := generationAdditionSetup(t, tc)
 	owned := "package client\n\n// application-owned client\n"
 	clitest.WriteTestFile(t, filepath.Join(dir, appClientPath), owned)
+	preview := generationRun(t, GenerateOptions{Spec: fragment, add: true, dryRun: true, json: true})
+	generationAssertAdditionJSON(t, tc, preview)
 	out := generationRun(t, GenerateOptions{Spec: fragment, add: true, json: true})
 	generationAssertAdditionJSON(t, tc, out)
 	if got := clitest.ReadFile(t, dir, appClientPath); got != owned {

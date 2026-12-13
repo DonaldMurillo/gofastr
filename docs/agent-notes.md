@@ -1,5 +1,20 @@
 # Implementation regression notes
 
+## 2026-12-13 - Check the database result at the write boundary
+
+- Scope: auth, SQL replay storage.
+- Trigger: a database clock predicate evaluated before a write can be stale by the time the database resolves a conflict.
+- Approach: check the database time again in `RETURNING`, preserve the local completion check, and reject typed-nil stores during initialization.
+- Evidence: `TestOAuthStateExpiryUsesAuthoritativeDBClock` covers a false database result while local time is live; `TestOAuthStatePostgresExpiryAtInsert` moves the row to expiry at write time and `TestOAuthStatePostgresConcurrentBootstrap` exercises concurrent startup on real PostgreSQL with `TEST_POSTGRES_DSN` set.
+- Next time: run the PostgreSQL test with `-v` and verify it ran rather than skipped before claiming coverage.
+- Startup: planning the insert checks its conflict target but misses extra required columns. Check column metadata too (including SQLite `DEFAULT NULL` and PostgreSQL deferrable nonce keys), and rederive automatic storage on retry after a database swap (`TestOAuthStateRejectsMissingColumnDefaults`, `TestOAuthRetryFollowsReplacementUserStore`).
+
+## 2026-12-13 - Check subscriptions on retained nodes
+
+- An RPC can change a marker without inserting a node. Keep the observer filtered to the two subscription attributes and use the SSE scanner directly once loaded. `TestSSEFollowsMarkerChangesInPlace` exercises cold load, close, and reopen in Chrome.
+- Start observing the body after seeding the SSR bundle. A synchronous head script sees parser insertions before that point and can fetch sheets twice. `TestInlineBundleLoadsNoLink` covers both script placements.
+- Check both runtime gzip budgets and refresh `frag/SYMBOLS.txt` after changing shared boot helpers.
+
 ## 2026-12-12 - Recheck OAuth expiry after waits and SSE demand at delivery
 
 - Scope: post-merge review of OAuth, push delivery, desktop and site fixtures, and staged registry checks.
