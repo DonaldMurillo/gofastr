@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PulseBench Full-UI runner: executes GoFastr, HTMX+Alpine+Tailwind, Next.js+Radix+Tailwind,
-# and Astro 5 SSR+Islands inside a constrained 1 vCPU / 1 GiB RAM (no swap) Lima VM or Docker
+# and Astro 7 SSR+Islands inside a constrained 1 vCPU / 1 GiB RAM (no swap) Lima VM or Docker
 # container, measuring both loopback and throttled 4G Chromium CDP UX/a11y + sustained load.
 #
 # Usage:
