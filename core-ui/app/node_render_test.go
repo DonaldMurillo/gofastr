@@ -846,8 +846,16 @@ func (panicSeedLoadingComp) RenderCtx(ctx context.Context) render.HTML {
 	panic("loading failed")
 }
 
+func expectedResolverID(k *Key[string], id string) string {
+	return render.UniqueID(render.WithIDNamespaceKind(render.WithIDScope(context.Background()), 'v', resolverNamespace(k.id)), id)
+}
+
 func TestNodeLayoutNamespacedIsolationAndSharedResolverParity(t *testing.T) {
 	t.Run("shared-resolver-matches-across-chrome-area-and-screen", testPartialNavSharedResolverNoPlaceholderLeak)
+	t.Run("shared-resolver-stable-with-sibling-same-name-key", testSharedResolverStableWithSiblingSameNameKey)
+	t.Run("buffered-outlet-does-not-shift-chrome-id", testBufferedOutletDoesNotShiftChromeID)
+	t.Run("nested-route-area-id-from-chrome-explicit-wins", testNestedRouteAreaIDFromChromeExplicitWins)
+	t.Run("panicking-retained-layout-settles-fills-and-seeds", testPanickingRetainedLayoutSettlesFillsAndSeeds)
 	t.Run("unscoped-render-no-placeholder-leak", testUnscopedPublicRenderNoPlaceholderLeak)
 	t.Run("nested-generated-ids-in-chrome-and-seed", testNestedGeneratedIDsInChromeAndSeed)
 	t.Run("lazy-route-area-sibling-order", testLazyRouteAreaSiblingOrderParity)
@@ -905,15 +913,173 @@ func testPartialNavSharedResolverNoPlaceholderLeak(t *testing.T) {
 	if partB.SwapLayer != "l:site" || len(partB.Fills) != 1 {
 		t.Fatalf("SwapLayer=%q fills=%d, want l:site and 1", partB.SwapLayer, len(partB.Fills))
 	}
-	wantHdr := `<header><button aria-controls="_v-shared-panel--panel">hdr</button></header>`
+	wantID := expectedResolverID(panelKey, "panel")
+	wantHdr := `<header><button aria-controls="` + wantID + `">hdr</button></header>`
 	wantOther := `<span id="panel">other</span>`
-	wantScreen := `<div id="_v-shared-panel--panel">screen</div>`
-	wantButton := `<button aria-controls="_v-shared-panel--panel">toggle</button>`
+	wantScreen := `<div id="` + wantID + `">screen</div>`
+	wantButton := `<button aria-controls="` + wantID + `">toggle</button>`
 	assertSettledMarkupContains(t, "full /a", string(fullA.HTML), wantHdr, wantScreen, wantButton)
 	assertSettledMarkupContains(t, "full /b", string(fullB.HTML), wantHdr, wantOther, wantScreen, wantButton)
 	assertSettledMarkupContains(t, "partial /b screen", string(partB.HTML), wantOther, wantScreen)
 	if string(partB.Fills[0].HTML) != wantButton {
 		t.Errorf("partial /b toolbar fill = %q, want %q", partB.Fills[0].HTML, wantButton)
+	}
+}
+
+func testSharedResolverStableWithSiblingSameNameKey(t *testing.T) {
+	sharedKey := NewKey[string]("panel")
+	extraKey := NewKey[string]("panel")
+	sharedRes := sharedKey.From(func(ctx context.Context) (string, error) {
+		return render.UniqueID(ctx, "panel"), nil
+	})
+	extraRes := extraKey.From(func(ctx context.Context) (string, error) {
+		return render.UniqueID(ctx, "panel"), nil
+	})
+	a := NewApp("SiblingKeyApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		hdrID, err := sharedKey.Get(ctx)
+		if err != nil {
+			t.Errorf("chrome sharedKey.Get: %v", err)
+		}
+		return render.Group(
+			render.El("header", nil, render.El("button", map[string]string{"aria-controls": hdrID}, render.TextNode("hdr"))),
+			l.PrimaryNode(),
+		)
+	}))
+	a.Router.Screen(NewScreen("/a", sharedResolverPanelScreen{key: sharedKey}).Resolve(sharedRes), nil)
+	a.Router.Screen(NewScreen("/b", sharedResolverPanelScreen{key: sharedKey}).Resolve(extraRes).Resolve(sharedRes), nil)
+
+	wantID := expectedResolverID(sharedKey, "panel")
+	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("full /a: %v", err)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+	assertSettledMarkupContains(t, "full /a", string(fullA.HTML),
+		`<button aria-controls="`+wantID+`">hdr</button>`,
+		`<div id="`+wantID+`">screen</div>`,
+	)
+	assertSettledMarkupContains(t, "partial /b", string(partB.HTML), `<div id="`+wantID+`">screen</div>`)
+}
+
+func testBufferedOutletDoesNotShiftChromeID(t *testing.T) {
+	aside := NewOutlet("aside")
+	a := NewApp("BufferedOutletChromeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{
+		Outlets: []*Outlet{aside},
+		Areas:   []AreaSpec{{Name: "bar"}},
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
+		hdrID := render.UniqueID(ctx, "nav")
+		return render.Group(
+			render.El("header", map[string]string{"id": hdrID}, render.TextNode("hdr")),
+			l.Place(aside),
+			l.RouteAreaNode("bar", func(_ context.Context, _ Match) render.Node {
+				return render.El("button", map[string]string{"aria-controls": hdrID}, render.TextNode("jump"))
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}).Fill(aside, testExplicitIDNodeScreen{id: "_k-l_3ashell--nav"}), nil)
+	a.RegisterScreen(NewScreen("/b", testNodeScreen{}).Fill(aside, testExplicitIDNodeScreen{id: "plain-aside"}), nil)
+
+	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("full /a: %v", err)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+	assertSettledMarkupContains(t, "full /a", string(fullA.HTML),
+		`<header id="_k-l_3ashell--nav">hdr</header>`,
+		`<button aria-controls="_k-l_3ashell--nav">jump</button>`,
+	)
+	var barFill string
+	for _, f := range partB.Fills {
+		if f.Addr == "l:shell~bar" {
+			barFill = string(f.HTML)
+		}
+	}
+	if barFill != `<button aria-controls="_k-l_3ashell--nav">jump</button>` {
+		t.Errorf("partial /b bar fill = %q, want aria-controls=\"_k-l_3ashell--nav\"", barFill)
+	}
+}
+
+func testNestedRouteAreaIDFromChromeExplicitWins(t *testing.T) {
+	a := NewApp("ChromeToAreaExplicitApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{
+		Areas: []AreaSpec{{Name: "bar"}},
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
+		hdrID := render.UniqueID(ctx, "nav")
+		return render.Group(
+			render.El("header", map[string]string{"id": hdrID}, render.TextNode("hdr")),
+			l.RouteAreaNode("bar", func(areaCtx context.Context, _ Match) render.Node {
+				helpID := render.UniqueID(areaCtx, hdrID+"-help")
+				return render.Group(
+					render.El("div", map[string]string{"id": helpID}, render.TextNode("derived")),
+					render.El("span", map[string]string{"id": "_r-l_3asite_7ebar--_k-l_3asite--nav-help"}, render.TextNode("explicit")),
+				)
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	wantDerived := `<div id="_r-l_3asite_7ebar--_k-l_3asite--nav-help-2">derived</div>`
+	wantExplicit := `<span id="_r-l_3asite_7ebar--_k-l_3asite--nav-help">explicit</span>`
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("full /b: %v", err)
+	}
+	assertSettledMarkupContains(t, "full /b", string(fullB.HTML), wantDerived, wantExplicit)
+
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+	if len(partB.Fills) != 1 {
+		t.Fatalf("partial /b fills = %d, want 1", len(partB.Fills))
+	}
+	assertSettledMarkupContains(t, "partial /b fill", string(partB.Fills[0].HTML), wantDerived, wantExplicit)
+}
+
+func testPanickingRetainedLayoutSettlesFillsAndSeeds(t *testing.T) {
+	a := NewApp("PanicRetainedLayoutApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{
+		Areas: []AreaSpec{{Name: "bar"}},
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
+		hdrID := render.UniqueID(ctx, "nav")
+		retainedAnchorSlice.Seed(ctx, hdrID)
+		return render.Group(
+			l.RouteAreaNode("bar", func(_ context.Context, _ Match) render.Node {
+				return render.El("button", map[string]string{"aria-controls": hdrID}, render.TextNode("jump"))
+			}),
+			render.Func(func(*render.Buf) {
+				panic("late chrome panic")
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testExplicitIDNodeScreen{id: "a", bindSlice: retainedAnchorSlice}), nil)
+	a.RegisterScreen(NewScreen("/b", testExplicitIDNodeScreen{id: "b", bindSlice: retainedAnchorSlice}), nil)
+
+	ctx := store.WithValues(render.WithIDScope(context.Background()))
+	partB, err := a.RenderPartialFromResult(ctx, "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+	for _, f := range partB.Fills {
+		if strings.Contains(string(f.HTML), "gofastr-idref-") {
+			t.Errorf("panicking retained layout exported unresolved fill placeholder: %q", f.HTML)
+		}
+	}
+	seedVal, _ := store.SeedFor(ctx, string(partB.HTML))["retained.anchor"].(string)
+	if seedVal != "_k-l_3asite--nav" || strings.Contains(seedVal, "gofastr-idref-") {
+		t.Errorf("panicking retained layout left unresolved signal seed: %q", seedVal)
 	}
 }
 
@@ -1093,7 +1259,7 @@ func testDeferredOutletResolverParity(t *testing.T) {
 	}))
 	a.Router.Screen(NewScreen("/a", testNodeScreen{}).Resolve(featRes).Fill(aside, resolverFillComp{key: featKey}), nil)
 
-	want := `<section id="_v-deferred-feat--features">fill</section>`
+	want := `<section id="` + expectedResolverID(featKey, "features") + `">fill</section>`
 	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
 	if err != nil {
 		t.Fatalf("full /a: %v", err)
@@ -1148,8 +1314,8 @@ func testConcurrentOutletResolversDeterministic(t *testing.T) {
 			t.Fatalf("firstWaits=%v: %v", firstWaits, err)
 		}
 		assertSettledMarkupContains(t, "concurrent outlets", string(res.HTML),
-			`<section id="_v-out-a--item">fill</section>`,
-			`<section id="_v-out-b--item">fill</section>`,
+			`<section id="`+expectedResolverID(kA, "item")+`">fill</section>`,
+			`<section id="`+expectedResolverID(kB, "item")+`">fill</section>`,
 		)
 	}
 }
@@ -1159,6 +1325,7 @@ func testChromeDerivedFromResolverExplicitWins(t *testing.T) {
 	panelRes := panelKey.From(func(ctx context.Context) (string, error) {
 		return render.UniqueID(ctx, "panel"), nil
 	})
+	wantBase := expectedResolverID(panelKey, "panel")
 	a := NewApp("ChromeResolverExplicitApp")
 	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
 		base, err := panelKey.Get(ctx)
@@ -1168,7 +1335,7 @@ func testChromeDerivedFromResolverExplicitWins(t *testing.T) {
 		child := render.UniqueID(ctx, base+"-help")
 		return render.Group(
 			render.El("div", map[string]string{"id": child}, render.TextNode("derived")),
-			render.El("span", map[string]string{"id": "_k-l_3asite--_v-shared-panel--panel-help"}, render.TextNode("explicit")),
+			render.El("span", map[string]string{"id": "_k-l_3asite--" + wantBase + "-help"}, render.TextNode("explicit")),
 			l.PrimaryNode(),
 		)
 	}))
@@ -1179,8 +1346,8 @@ func testChromeDerivedFromResolverExplicitWins(t *testing.T) {
 		t.Fatalf("full /a: %v", err)
 	}
 	assertSettledMarkupContains(t, "chrome explicit wins", string(res.HTML),
-		`<div id="_k-l_3asite--_v-shared-panel--panel-help-2">derived</div>`,
-		`<span id="_k-l_3asite--_v-shared-panel--panel-help">explicit</span>`,
+		`<div id="_k-l_3asite--`+wantBase+`-help-2">derived</div>`,
+		`<span id="_k-l_3asite--`+wantBase+`-help">explicit</span>`,
 	)
 }
 
@@ -1306,7 +1473,7 @@ func testPartialNavResolverOrderMatchesFullSSR(t *testing.T) {
 	if resCalls != 1 || sawMarker != "from-area" {
 		t.Errorf("resolver calls=%d marker=%q, want 1 and from-area", resCalls, sawMarker)
 	}
-	wantNav := `<nav><a id="_r-l_3asite_7enav--btn">first</a><button id="_v-area-id--btn">second</button></nav>`
+	wantNav := `<nav><a id="_r-l_3asite_7enav--btn">first</a><button id="` + expectedResolverID(areaIDKey, "btn") + `">second</button></nav>`
 	if !strings.Contains(string(fullRes.HTML), wantNav) {
 		t.Fatalf("full SSR missing expected nav order: %s", fullRes.HTML)
 	}

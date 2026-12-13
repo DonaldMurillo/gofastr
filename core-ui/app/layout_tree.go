@@ -221,21 +221,23 @@ func (l *Layout) isTree() bool {
 
 // LayoutTree addresses one tree-layout layer's placement points during a build.
 type LayoutTree struct {
-	ctx             context.Context
-	layer           int // chain index of this layer
-	key             string
-	layoutName      string
-	layout          *Layout
-	spec            *LayoutSpec
-	fills           *fillSet
-	primary         render.HTML
-	primaryStream   func(*render.Buf)
-	primaryCaptured render.HTML
-	chromeExcl      *[][2]int
-	chromeBuf       *render.Buf
-	guards          regionGuards
-	collect         bool
-	outermost       bool
+	ctx                  context.Context
+	layer                int // chain index of this layer
+	key                  string
+	layoutName           string
+	layout               *Layout
+	spec                 *LayoutSpec
+	fills                *fillSet
+	primary              render.HTML
+	primaryStream        func(*render.Buf)
+	primaryCaptured      render.HTML
+	chromeExcl           *[][2]int
+	chromeBuf            *render.Buf
+	pendingAreas         []*render.RegionBatch
+	usedMaterializedSlot bool
+	guards               regionGuards
+	collect              bool
+	outermost            bool
 }
 
 func (t *LayoutTree) vtNameAttr(tr Transition, slot string) (string, bool) {
@@ -282,6 +284,9 @@ func (t *LayoutTree) Primary() render.HTML {
 			render.ReserveID(t.ctx, "main-content")
 		}
 		return ""
+	}
+	if t.chromeExcl != nil {
+		t.usedMaterializedSlot = true
 	}
 	slotAttrs := html.Attrs{}
 	if t.key != "" {
@@ -344,6 +349,9 @@ func (t *LayoutTree) Place(o *Outlet) render.HTML {
 	if t.layout != nil && o.owner != t.layout {
 		return ""
 	}
+	if t.chromeExcl != nil {
+		t.usedMaterializedSlot = true
+	}
 	addr := t.key + "#" + o.Name()
 	attrs := html.Attrs{"data-cui-outlet": addr}
 	pick, tr := "", o.Transition
@@ -373,6 +381,9 @@ func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match
 	if t.layout != nil && t.layout.nodeBuild != nil {
 		areaCtx = routeAreaCtx(t.ctx, addr)
 		isolate = true
+		if !t.collect && t.chromeExcl != nil {
+			t.usedMaterializedSlot = true
+		}
 	}
 	return t.renderRouteAreaHTML(name, addr, areaCtx, isolate, fn)
 }
@@ -385,7 +396,11 @@ func (t *LayoutTree) renderRouteAreaHTML(name, addr string, areaCtx context.Cont
 		if strings.ContainsAny(string(area), "iI") {
 			ab.ReserveRendered(0, area)
 		}
-		area = ab.Settle(0)(area)
+		if t.chromeExcl != nil {
+			t.pendingAreas = append(t.pendingAreas, ab)
+		} else {
+			area = ab.Settle(0)(area)
+		}
 	} else {
 		area = t.resolveRouteAreaBody(addr, areaCtx, fn)
 	}
