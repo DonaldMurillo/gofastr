@@ -74,6 +74,9 @@ func TestToken_ValidTokenSetsCookie(t *testing.T) {
 
 	tok := r.token // capture before exchange (token is single-use)
 	w := doGet(h, "/setup?token="+tok)
+	if got := w.Result().Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("token exchange Cache-Control = %q, want no-store", got)
+	}
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 redirect, got %d", w.Code)
 	}
@@ -124,6 +127,9 @@ func TestToken_WrongTokenReturns403(t *testing.T) {
 		{"one digit changed", r.token[:len(r.token)-1] + last},
 	} {
 		w := doGet(h, "/setup?token="+tc.token)
+		if got := w.Result().Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("token exchange Cache-Control = %q, want no-store", got)
+		}
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("%s: expected 403 for wrong token, got %d", tc.name, w.Code)
 		}

@@ -22,6 +22,8 @@ Delivery semantics:
 - **Multi-replica & durable delivery:** by default the event bus is in-process. Attach `framework.WithFanout(...)` to broadcast live events across replicas, or `framework.WithOutbox(...)` + `framework.WithOutboxConsumer(...)` for transactional, restart-safe delivery (see [Scaling](scaling.md), [Queue](queue.md), and [Webhooks](webhooks.md)).
 - **Panic and error scrubbing:** `EmitStrict` scrubs recovered subscriber panics through `textsafe.Recovered`; durable outbox consumers log panics via `textsafe.LogRecovered`, record a type-only error in `last_error` without the panic payload, and scrub control and invisible codepoints from stored delivery errors.
 
+If an outbox consumer panics, the stored delivery error includes the panic type and omits the value. The operator log includes the panic value and stack. Keep sensitive event data out of panic values and returned errors.
+
 On shutdown, an app with fanout stops the event bridge: it unsubscribes from the fanout, stops tapping the bus, and waits for the publish in flight, but only until the drain context ends. Then `Shutdown` reports `event bridge stop abandoned after the drain deadline` wrapping the context error and runs the remaining stop hooks. The event whose publish was in flight is not cancelled: it keeps running in the background, bounded by the bridge's 5-second publish timeout when the fanout backend honors its context. It may still reach other replicas, or be lost if the process exits first. Events still queued behind it may be dropped, as on any lossy fanout lane; use `framework.WithOutbox(...)` for delivery that survives shutdown. A standalone `event.AttachFanout` stop waits for the publisher with no deadline.
 
 ## Event data and the read shape

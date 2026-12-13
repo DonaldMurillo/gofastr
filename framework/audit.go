@@ -452,26 +452,25 @@ func buildAuditCreateDiff(redacted, original map[string]any, meta map[string]any
 	return []byte(`{"new":{}}`)
 }
 
+// Encode each image once. A custom marshaler may behave differently on a retry.
+func auditUpdateImage(redacted, original map[string]any) any {
+	data, err := json.Marshal(redacted)
+	if err != nil {
+		return maskAuditRow(original)
+	}
+	return json.RawMessage(data)
+}
+
 func buildAuditUpdateDiff(redactedOld, redactedNew, originalOld, originalNew map[string]any, meta map[string]any) []byte {
-	payload := map[string]any{"new": redactedNew}
+	payload := map[string]any{"new": auditUpdateImage(redactedNew, originalNew)}
 	if redactedOld != nil {
-		payload["old"] = redactedOld
+		payload["old"] = auditUpdateImage(redactedOld, originalOld)
 	}
 	if meta != nil {
 		payload["meta"] = meta
 	}
 	if diff, err := json.Marshal(payload); err == nil {
 		return diff
-	}
-	payload["new"] = maskAuditRow(originalNew)
-	if diff, err := json.Marshal(payload); err == nil {
-		return diff
-	}
-	if originalOld != nil {
-		payload["old"] = maskAuditRow(originalOld)
-		if diff, err := json.Marshal(payload); err == nil {
-			return diff
-		}
 	}
 	return []byte(`{"new":{}}`)
 }

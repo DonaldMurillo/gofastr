@@ -197,3 +197,28 @@ func namesSessionCookie(lit *ast.CompositeLit) bool {
 	}
 	return false
 }
+
+func TestProductionSessionCookieIssueAndClear(t *testing.T) {
+	var cfg AuthConfig
+	cfg.defaults()
+	expiry := time.Now().UTC().Truncate(time.Second).Add(cfg.SessionTTL)
+	for _, token := range []string{"issued", ""} {
+		rec := httptest.NewRecorder()
+		mintSessionCookie(rec, cfg, token, expiry)
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("got %d cookies, want one", len(cookies))
+		}
+		c := cookies[0]
+		if c.Name != "__Host-session" || c.Path != "/" || c.Domain != "" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+			t.Errorf("unexpected production cookie attributes: %v", c)
+		}
+		if token == "" {
+			if c.Value != "" || c.MaxAge >= 0 || !c.Expires.Equal(time.Unix(0, 0)) {
+				t.Errorf("logout did not clear cookie: %v", c)
+			}
+		} else if c.Value != token || !c.Expires.Equal(expiry) || c.MaxAge != 0 {
+			t.Errorf("unexpected session lifetime: %v", c)
+		}
+	}
+}

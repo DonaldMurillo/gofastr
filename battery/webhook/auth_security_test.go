@@ -10,7 +10,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -526,4 +528,28 @@ func tlsServerWithCraftedSAN(t *testing.T, dnsName string) (*httptest.Server, *x
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	srv.StartTLS()
 	return srv, pool
+}
+
+type failedTransport struct{ err error }
+
+func (rt failedTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, rt.err
+}
+
+func TestDeliveryStoresOnlyTransportErrorCategory(t *testing.T) {
+	sub := Subscriber{URL: "https://receiver.example/private-path?token=private-value"}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{context.DeadlineExceeded, "webhook request timed out"},
+		{fmt.Errorf("resolve: %w", &net.DNSError{IsTimeout: true}), "webhook request timed out"},
+		{errors.Join(errors.New("transport"), context.DeadlineExceeded), "webhook request timed out"},
+		{errors.New("private transport detail"), "webhook transport error"},
+	} {
+		d := deliverOnce(t, sub, Options{HTTPClient: &http.Client{Transport: failedTransport{tc.err}}})
+		if d.Status != StatusPending || d.Attempts != 1 || d.NextAttemptAt.IsZero() || d.LastError != tc.want {
+			t.Errorf("status=%s next=%v error=%q, want retry with %q", d.Status, d.NextAttemptAt, d.LastError, tc.want)
+		}
+	}
 }

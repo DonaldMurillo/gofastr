@@ -106,3 +106,50 @@ func testQueueFailureLogs(t *testing.T, newQueue func(*testing.T) (loggingQueue,
 		})
 	}
 }
+
+func TestDeadLetterPanicPrivacy(t *testing.T) {
+	handler := func(context.Context, Job) error { panic("private-marker") }
+	check := func(t *testing.T, text string) {
+		t.Helper()
+		if !strings.Contains(text, "panicked (string)") || strings.Contains(text, "private-marker") {
+			t.Errorf("expected panic type without its value, got %q", text)
+		}
+	}
+	checkDeadLetter := func(t *testing.T, buf *bytes.Buffer) {
+		t.Helper()
+		assertLogLine(t, buf, "ERROR", "queue: job dead-lettered")
+		for line := range strings.SplitSeq(buf.String(), "\n") {
+			if strings.Contains(line, "queue: job dead-lettered") {
+				check(t, line)
+			}
+		}
+	}
+	job := Job{Type: "report", MaxAttempts: 1}
+	t.Run("memory", func(t *testing.T) {
+		q, buf := newMemoryQueueWithLogger(t, 1)
+		q.RegisterHandler(job.Type, handler)
+		q.Start()
+		if err := q.Enqueue(t.Context(), job); err != nil {
+			q.Close()
+			t.Fatal(err)
+		}
+		q.Close()
+		checkDeadLetter(t, buf)
+	})
+	t.Run("database", func(t *testing.T) {
+		db, q, buf := openDBQueueWithLogger(t, 1)
+		q.RegisterHandler(job.Type, handler)
+		q.Start(t.Context())
+		defer q.Close()
+		if err := q.Enqueue(t.Context(), job); err != nil {
+			t.Fatal(err)
+		}
+		var lastError string
+		waitFor(t, func() bool {
+			return db.QueryRow("SELECT last_error FROM queue_jobs WHERE status='failed'").Scan(&lastError) == nil
+		}, 5*time.Second, "panicking job was not dead-lettered")
+		q.Close()
+		checkDeadLetter(t, buf)
+		check(t, lastError)
+	})
+}

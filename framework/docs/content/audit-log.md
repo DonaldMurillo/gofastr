@@ -26,7 +26,8 @@ app.WithAuditLog(framework.AuditConfig{
 - `op` is `create`, `update`, `delete`, `restore`, `purge`, `transition:<key>`, or `state_override` (carrying `reason`).
 - `diff` stores `{"new": ...}` on create, `{"old": ..., "new": ...}` on update/transition, and `{"old": ...}` on delete.
 - `tenant_id` captures `tenant.GetTenantID(ctx)` automatically (`battery/admin`'s `/admin/audit` scopes queries strictly to `WHERE tenant_id = $1` when a tenant is in context).
-- Sensitive record IDs (keys named `api_key`, `token`, `secret`, etc.) are stored as `sha256:<hex>` by default (`framework.AuditDigestID` detects hashed IDs); custom `Redact` callbacks fail safe (storing `"[redaction failed]"` rather than leaking raw values if they panic).
+- Sensitive record IDs (keys named `api_key`, `token`, `secret`, etc.) are stored as `sha256:<hex>` by default (`framework.AuditDigestID` detects hashed IDs).
+- If a custom `Redact` callback panics or returns a row that cannot be encoded as JSON, each value in that row becomes `"[redaction failed]"`. An update keeps the other row if it was successfully redacted.
 
 ## Auth security events
 

@@ -32,17 +32,25 @@ func TestRegisterThenUnregister(t *testing.T) {
 		t.Fatalf("ProcStart = %d, want this process's start value %d", recs[0].ProcStart, want)
 	}
 	if runtime.GOOS != "windows" {
-		fi, err := os.Stat(filepath.Join(dir, recs[0].ID+".json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if fi.Mode().Perm() != 0o600 {
-			t.Fatalf("record mode = %v, want 0600", fi.Mode().Perm())
+		assertPrivateRecord(t, filepath.Join(dir, recs[0].ID+recordExt))
+		if recs[0].ProcStart != 0 {
+			assertPrivateRecord(t, filepath.Join(dir, recs[0].ID+startExt))
 		}
 	}
 	unregister()
 	if recs, _ := List(); len(recs) != 0 {
 		t.Fatalf("record survived unregister: %+v", recs)
+	}
+}
+
+func assertPrivateRecord(t *testing.T, path string) {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("%s mode = %v, want 0600", path, fi.Mode().Perm())
 	}
 }
 

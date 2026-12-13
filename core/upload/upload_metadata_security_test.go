@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,27 @@ func TestUploadHandler_MetadataMimeTypeUsesDetectedContent_NotPartHeaderBenign(t
 	}
 	if meta.MimeType != "image/png" {
 		t.Fatalf("SECURITY: [upload] metadata mimeType trusted multipart header %q, want detected image/png. Attack: safe content mislabeled through attacker-controlled upload metadata.", meta.MimeType)
+	}
+}
+
+func TestUploadHandlerSanitizesDisplayName(t *testing.T) {
+	handler := Handler(Config{Storage: newTestLocalStorage(t, tmpDir(t))})
+	for name, want := range map[string]string{
+		"café.txt":         "café.txt",
+		"report\u202e.txt": "report.txt",
+		strings.Repeat("é", MaxFilenameBytes) + ".txt": strings.Repeat("é", (MaxFilenameBytes-len(".txt"))/2) + ".txt",
+	} {
+		body, contentType := multipartBodyWithPartContentType(t, name, "text/plain", []byte("hello"))
+		req := httptest.NewRequest(http.MethodPost, "/upload", body)
+		req.Header.Set("Content-Type", contentType)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var meta Metadata
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &meta) != nil {
+			t.Fatalf("upload failed: %d %s", rec.Code, rec.Body.String())
+		}
+		if meta.OriginalName != want {
+			t.Errorf("display name = %q, want %q", meta.OriginalName, want)
+		}
 	}
 }

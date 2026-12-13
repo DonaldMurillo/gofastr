@@ -44,9 +44,9 @@ type MemoryCache struct {
 // NewMemoryCache creates a new in-memory cache.
 func NewMemoryCache(opts ...Option) *MemoryCache {
 	cfg := applyOptions(opts...)
-	if cfg.maxEntries <= 0 && cfg.defaultTTL <= 0 {
-		slog.Default().Warn("cache: MemoryCache is both unbounded (no WithMaxEntries) and never-expiring (no WithDefaultTTL): entries are retained forever, so request-derived keys will grow memory without limit",
-			"fix", "set WithDefaultTTL for a finite lifetime, WithMaxEntries for an LRU bound, or both")
+	if cfg.maxEntries <= 0 && cfg.defaultTTL == 0 {
+		slog.Default().Warn("cache: MemoryCache has no entry cap or default expiration. Request-derived keys can grow memory without limit.",
+			"fix", "set WithTTL for a finite lifetime, WithMaxEntries for an LRU bound, or both")
 	}
 	mc := &MemoryCache{
 		items:  make(map[string]*memoryEntry),

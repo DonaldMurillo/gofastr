@@ -250,9 +250,17 @@ func TestLoggerChannel_WritesToProvidedLogger(t *testing.T) {
 	}
 	_ = c.Send(context.Background(), Notification{
 		Type: "evt",
-		To:   Recipient{UserID: "u", Email: "x@y.z"},
+		To:   Recipient{UserID: "private-id", Email: "private@example.test"},
 	}, Rendered{Subject: "hi", TextBody: "body"})
+	if got := buf.String(); strings.Contains(got, "private-id") || strings.Contains(got, "private@example.test") || !strings.Contains(got, "has_user=true has_email=true") {
+		t.Errorf("unexpected recipient metadata: %q", got)
+	}
 	if !strings.Contains(buf.String(), "type=evt") || !strings.Contains(buf.String(), "subject=\"hi\"") {
 		t.Fatalf("log channel didn't write expected line: %q", buf.String())
+	}
+	buf.Reset()
+	_ = c.Send(t.Context(), Notification{To: Recipient{UserID: "private-id"}}, Rendered{})
+	if !strings.Contains(buf.String(), "has_user=true has_email=false") {
+		t.Errorf("unexpected user-only recipient flags: %q", buf.String())
 	}
 }
