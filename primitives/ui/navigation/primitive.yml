@@ -52,11 +52,12 @@ invariants:
       - test: framework/ui.TestSweepNavigationSidebarBadBreakpointPanics
       - test: framework/ui.TestTOCPhoneSheetRefusesUnknownBreakpoint
   - id: sidebar-roles-filter
-    rule: With a roles extractor installed an item with Roles renders only for a user holding one of them and a group left with no children and no Href is dropped; with none installed every item renders.
+    rule: With a roles extractor installed every sidebar render path (RenderCtx, Render, drawer slot Render, and SidebarBody) renders an item with Roles only for a user holding one of them and drops a group left with no children and no Href; with none installed every item renders.
     enforced_by:
       - test: framework/ui.TestSidebarEveryItemGatedAwayRendersNothing
       - test: framework/ui.TestSidebarGroupWithEveryChildGatedAwayIsDropped
       - test: framework/ui.TestSidebarVisibleEntriesStillRenderForTheRightRole
+      - test: framework/ui.TestSidebarRolesFilterEveryRenderPath
   - id: sidebar-empty-renders-nothing
     rule: The inline sidebar, SidebarBody and the drawer body render nothing when they have no items or none survive the role filter, never an empty navigation landmark, while config mistakes still panic.
     enforced_by:
@@ -170,6 +171,10 @@ invariants:
       - test: framework/ui.TestLanguageMenuKeepsEscapedPath
       - test: framework/ui.TestLanguageMenuStripsUnroutedPrefix
       - test: framework/ui.TestLanguageMenuTriggerNamesBoth
+  - id: language-menu-refuses-unsafe-paths
+    rule: LanguageMenu validates the stripped request path with handler.IsSafeRelativePath and falls back to the root path when the path carries a double slash, backslash, control byte, or dot segment.
+    enforced_by:
+      - test: framework/ui.TestLanguageMenuRefusesUnsafePaths
   - id: language-menu-needs-path-locales
     rule: LanguageMenu renders nothing when Ctx is nil or carries no path locales.
     enforced_by:

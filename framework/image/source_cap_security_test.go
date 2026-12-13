@@ -18,6 +18,10 @@ package image
 
 import (
 	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -120,4 +124,91 @@ func (r *srcCapRedReader) Read(p []byte) (int, error) {
 
 func (r *srcCapRedReader) cancel() {
 	r.stopOne.Do(func() { close(r.stopCh) })
+}
+
+type hugeStreamFS struct {
+	size int64
+	read int64
+}
+
+func (f *hugeStreamFS) Open(string) (fs.File, error) {
+	return &hugeStreamFile{fs: f, rem: f.size}, nil
+}
+
+type hugeStreamFile struct {
+	fs  *hugeStreamFS
+	rem int64
+}
+
+func (f *hugeStreamFile) Stat() (fs.FileInfo, error) { return hugeStreamInfo(f.fs.size), nil }
+func (f *hugeStreamFile) Close() error               { return nil }
+func (f *hugeStreamFile) Read(p []byte) (int, error) {
+	if f.rem <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > f.rem {
+		p = p[:f.rem]
+	}
+	clear(p)
+	if f.fs.read == 0 && len(p) >= 8 {
+		copy(p, []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A})
+	}
+	f.rem -= int64(len(p))
+	f.fs.read += int64(len(p))
+	return len(p), nil
+}
+
+type hugeStreamInfo int64
+
+func (s hugeStreamInfo) Name() string       { return "bomb.png" }
+func (s hugeStreamInfo) Size() int64        { return int64(s) }
+func (s hugeStreamInfo) Mode() fs.FileMode  { return 0o444 }
+func (s hugeStreamInfo) ModTime() time.Time { return time.Time{} }
+func (s hugeStreamInfo) IsDir() bool        { return false }
+func (s hugeStreamInfo) Sys() any           { return nil }
+
+// Property: Open, OpenFS, and DecodeBytesWithConfig enforce MaxSourceBytes
+// before buffering or decoding, matching DecodeWithConfig.
+func TestSourceCapAcrossDecodeSurfaces(t *testing.T) {
+	t.Parallel()
+
+	// Surface 1: OpenFS must stop at DefaultMaxSourceBytes+1.
+	fsys := &hugeStreamFS{size: DefaultMaxSourceBytes + 16<<20}
+	if _, err := OpenFS(fsys, "bomb.png"); !errors.Is(err, ErrSourceTooLarge) {
+		t.Errorf("OpenFS(80 MiB): err = %v, want ErrSourceTooLarge", err)
+	}
+	if fsys.read > DefaultMaxSourceBytes+64<<10 {
+		t.Errorf("OpenFS buffered %d bytes past DefaultMaxSourceBytes (%d)", fsys.read, DefaultMaxSourceBytes)
+	}
+
+	// Surface 2: Open on a file past DefaultMaxSourceBytes returns ErrSourceTooLarge.
+	bigPath := filepath.Join(t.TempDir(), "big.png")
+	f, err := os.Create(bigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(DefaultMaxSourceBytes + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err := Open(bigPath); !errors.Is(err, ErrSourceTooLarge) {
+		t.Errorf("Open(>64 MiB): err = %v, want ErrSourceTooLarge", err)
+	}
+
+	// Surface 3: DecodeBytesWithConfig enforces Config.MaxSourceBytes.
+	img, err := NewGradient(8, 8, "#112233", "#445566")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pngBytes, err := img.PNG().Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeBytesWithConfig(pngBytes, Config{MaxSourceBytes: 16}); !errors.Is(err, ErrSourceTooLarge) {
+		t.Errorf("DecodeBytesWithConfig(len=%d, MaxSourceBytes=16): err = %v, want ErrSourceTooLarge", len(pngBytes), err)
+	}
+	if _, err := DecodeBytesWithConfig(pngBytes, Config{MaxSourceBytes: int64(len(pngBytes))}); err != nil {
+		t.Errorf("DecodeBytesWithConfig at exact cap failed: %v", err)
+	}
 }

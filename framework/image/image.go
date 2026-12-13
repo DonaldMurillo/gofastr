@@ -102,11 +102,12 @@ func Open(path string) (*Image, error) {
 	if pathTraverses(path) {
 		return nil, fmt.Errorf("image: open %q: path contains traversal (..)", path)
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("image: open %q: %w", path, err)
 	}
-	return decodeBytes(data, Config{})
+	defer f.Close()
+	return Decode(f)
 }
 
 func pathTraverses(p string) bool {
@@ -121,11 +122,12 @@ func pathTraverses(p string) bool {
 
 // OpenFS reads an image from an fs.FS.
 func OpenFS(fsys fs.FS, name string) (*Image, error) {
-	data, err := fs.ReadFile(fsys, name)
+	f, err := fsys.Open(name)
 	if err != nil {
 		return nil, fmt.Errorf("image: open %q: %w", name, err)
 	}
-	return decodeBytes(data, Config{})
+	defer f.Close()
+	return Decode(f)
 }
 
 // FromImage wraps an image.Image, with no orientation or frame count.
@@ -134,6 +136,9 @@ func FromImage(img stdimage.Image, format Format) *Image {
 }
 
 func decodeBytes(data []byte, cfg Config) (out *Image, err error) {
+	if err := checkSourceLimit(int64(len(data)), cfg.MaxSourceBytes); err != nil {
+		return nil, err
+	}
 	if cfg.MaxPixels <= 0 {
 		cfg.MaxPixels = DefaultMaxPixels
 	}
@@ -147,29 +152,51 @@ func decodeBytes(data []byte, cfg Config) (out *Image, err error) {
 			err = fmt.Errorf("image: decode panicked: %v: %w", r, ErrInvalidInput)
 		}
 	}()
-	icfg, _, err := stdimage.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("image: decode config: %w", err)
-	}
-	if icfg.Width <= 0 || icfg.Height <= 0 {
-		return nil, ErrInvalidInput
-	}
-	if int64(icfg.Width) > cfg.MaxPixels/int64(icfg.Height) {
-		return nil, ErrDecompressionBomb
-	}
-	if format == FormatJPEG {
-		dims := func() (int, int, error) { return icfg.Width, icfg.Height, nil }
-		if err := jpegcost.CheckDecode(data, dims, jpegcost.Limits{
-			MaxPixels: cfg.MaxPixels, MaxScans: cfg.MaxJPEGScans,
-			MaxScanPixels: cfg.MaxJPEGScanPixels, MaxCoeffBytes: cfg.MaxProgressiveJPEGBytes,
-		}); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrDecompressionBomb, err)
-		}
+	if err := checkDecodeHeader(data, format, cfg); err != nil {
+		return nil, err
 	}
 	img, _, err := stdimage.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("image: decode: %w", err)
 	}
+	return wrapDecoded(img, data, format, cfg), nil
+}
+
+func checkSourceLimit(size, maxBytes int64) error {
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxSourceBytes
+	}
+	if size > maxBytes {
+		return ErrSourceTooLarge
+	}
+	return nil
+}
+
+func checkDecodeHeader(data []byte, format Format, cfg Config) error {
+	icfg, _, err := stdimage.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("image: decode config: %w", err)
+	}
+	if icfg.Width <= 0 || icfg.Height <= 0 {
+		return ErrInvalidInput
+	}
+	if int64(icfg.Width) > cfg.MaxPixels/int64(icfg.Height) {
+		return ErrDecompressionBomb
+	}
+	if format != FormatJPEG {
+		return nil
+	}
+	dims := func() (int, int, error) { return icfg.Width, icfg.Height, nil }
+	if err := jpegcost.CheckDecode(data, dims, jpegcost.Limits{
+		MaxPixels: cfg.MaxPixels, MaxScans: cfg.MaxJPEGScans,
+		MaxScanPixels: cfg.MaxJPEGScanPixels, MaxCoeffBytes: cfg.MaxProgressiveJPEGBytes,
+	}); err != nil {
+		return fmt.Errorf("%w: %v", ErrDecompressionBomb, err)
+	}
+	return nil
+}
+
+func wrapDecoded(img stdimage.Image, data []byte, format Format, cfg Config) *Image {
 	orient := 0
 	if format == FormatJPEG {
 		orient = readJPEGOrientation(data)
@@ -178,7 +205,7 @@ func decodeBytes(data []byte, cfg Config) (out *Image, err error) {
 	if format == FormatGIF {
 		frames = countGIFFrames(data)
 	}
-	return &Image{img: img, format: format, orient: orient, frames: frames, cfg: cfg}, nil
+	return &Image{img: img, format: format, orient: orient, frames: frames, cfg: cfg}
 }
 
 func countGIFFrames(data []byte) int {

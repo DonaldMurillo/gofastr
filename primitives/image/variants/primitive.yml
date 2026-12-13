@@ -66,10 +66,11 @@ invariants:
     enforced_by:
       - test: framework/image.TestVariantSetRefusesDuplicateNames
   - id: names-fit-and-keep-the-tail
-    rule: A BaseName too long for MaxVariantNameBytes is cut from the front, on a rune boundary, by one amount for the whole set.
+    rule: A BaseName too long for MaxVariantNameBytes is cut from the front, on a rune boundary, by one amount for the whole set, trimming any leading dots, spaces or reserved Windows device name exposed at the cut.
     enforced_by:
       - test: framework/image.TestVariantNamesFitNameLimit
       - test: framework/image.TestShortBaseNameUnchanged
+      - test: framework/imagefield.TestLongNameRenditionKeysWritable
   - id: suffix-leaves-room-for-the-base
     rule: CheckVariantNames refuses a variant whose "-<suffix>.<ext>" leaves under MinVariantBaseBytes of MaxVariantNameBytes for the base.
     enforced_by:

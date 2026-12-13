@@ -116,7 +116,10 @@ func (t *inflightTable) lookup(owner inflightOwner, id json.RawMessage) context.
 
 const maxInFlight = 32
 
-var errClientCancelled = errors.New("mcpserver: request cancelled by the client")
+var (
+	errClientCancelled = errors.New("mcpserver: request cancelled by the client")
+	errTokenRevoked    = errors.New("mcpserver: token revoked")
+)
 
 // New returns a stdio Server whose clients are agent-class.
 func New(mux *multiplex.Mux, catalog *resources.Catalog) *Server {
@@ -520,7 +523,8 @@ done:
 }
 
 func (s *Server) abandonTurn(ctx context.Context, cli control.Client, sess ids.SessionID) {
-	if !errors.Is(context.Cause(ctx), errClientCancelled) {
+	cause := context.Cause(ctx)
+	if !errors.Is(cause, errClientCancelled) && !errors.Is(cause, errTokenRevoked) {
 		return
 	}
 	_ = s.Mux.Dispatch(context.WithoutCancel(ctx), cli, control.CancelTurn{SessionID: sess})

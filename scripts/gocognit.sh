@@ -19,6 +19,8 @@
 #   ./scripts/gocognit.sh --rebaseline    # write lowered and dropped lines only
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
+
 cd "$(dirname "$0")/.."
 
 GOCOGNIT_VERSION=v1.3.0
@@ -59,12 +61,29 @@ trap 'rm -rf "$tmp"' EXIT
 # (go install asks the proxy about deprecations even for a cached module),
 # then the configured proxy. Checksums stay on: go checks the cached zip
 # against the sumdb data it cached beside it.
+file_url() {
+  local p="$1"
+  if command -v cygpath >/dev/null 2>&1; then
+    p=$(cygpath -m "$p")
+  fi
+  case "$p" in
+  [A-Za-z]:*) printf 'file:///%s' "$(printf '%s' "$p" | tr '\\' /)" ;;
+  *) printf 'file://%s' "$p" ;;
+  esac
+}
 gocognit_pkg=github.com/uudashr/gocognit/cmd/gocognit@"$GOCOGNIT_VERSION"
 modcache=$(go env GOMODCACHE)
-case "$modcache" in
-[A-Za-z]:*) modcache="/$(printf '%s' "$modcache" | tr '\\' /)" ;; # file:///C:/...
-esac
-if ! GOBIN="$tmp" GOPROXY="file://$modcache/cache/download" \
+cache_proxy=$(file_url "$modcache/cache/download")
+# Go discards errors when rewriting @v/list on cache populate; if the cached
+# .mod exists without @v/list, supply only @v/list from a temp fallback proxy
+# so offline builds still verify the cached zip against sumdb.
+vdir="$modcache/cache/download/github.com/uudashr/gocognit/@v"
+if [ -f "$vdir/$GOCOGNIT_VERSION.mod" ] && [ ! -f "$vdir/list" ]; then
+  mkdir -p "$tmp/proxy/github.com/uudashr/gocognit/@v"
+  printf '%s\n' "$GOCOGNIT_VERSION" >"$tmp/proxy/github.com/uudashr/gocognit/@v/list"
+  cache_proxy="$cache_proxy,$(file_url "$tmp/proxy")"
+fi
+if ! GOBIN="$tmp" GOPROXY="$cache_proxy" \
     go install "$gocognit_pkg" >"$tmp/build.log" 2>&1 &&
   ! GOBIN="$tmp" go install "$gocognit_pkg" >>"$tmp/build.log" 2>&1; then
   echo "gocognit: could not build gocognit@$GOCOGNIT_VERSION:" >&2
@@ -72,14 +91,14 @@ if ! GOBIN="$tmp" GOPROXY="file://$modcache/cache/download" \
   exit 1
 fi
 errf="$tmp/gocognit.err"
-# xargs may split the list over several runs; each prints its own lines.
-# gocognit exits 1 whenever it lists a function, which GNU xargs reports
-# as 123 and BSD xargs as 1, so the status only tells a crash apart;
-# stderr tells the rest.
+# The list is longer than one command line allows: run-chunked.sh splits it
+# into runs, each printing its own lines. gocognit exits 1 whenever it lists
+# a function, which run-chunked.sh reports as 123, so the status only tells
+# a crash apart; stderr tells the rest.
 rc=0
-printf '%s\n' "$files" | xargs "$tmp/gocognit" -over "$THRESHOLD" \
+printf '%s\n' "$files" | "$here/run-chunked.sh" "$tmp/gocognit" -over "$THRESHOLD" \
   -f '{{.Complexity}} {{.Pos.Filename}} {{.Pos.Line}} {{.FuncName}}' >"$tmp/found.raw" 2>"$errf" || rc=$?
-if [ "$rc" != 0 ] && [ "$rc" != 1 ] && [ "$rc" != 123 ]; then
+if [ "$rc" != 0 ] && [ "$rc" != 123 ]; then
   echo "gocognit: the run failed (exit $rc):" >&2
   cat "$errf" >&2
   exit 1

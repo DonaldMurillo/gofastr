@@ -212,6 +212,7 @@ func TestProvePlanReadsNothingOutsideTheRepo(t *testing.T) {
 	if err != nil || len(findings) > 0 {
 		t.Fatalf("load: %v %v", err, findings)
 	}
+	defer c.Close()
 	if got, err := provePlan(c, map[string][]int{"a/out/x.go": nil}); err == nil {
 		t.Fatalf("provePlan read a file through a symlink out of the repo: %+v", got)
 	}
@@ -237,6 +238,7 @@ func TestProvePlanRefusesAFileThatDoesNotParse(t *testing.T) {
 	if err != nil || len(findings) > 0 {
 		t.Fatalf("load: %v %v", err, findings)
 	}
+	defer c.Close()
 	if got, err := provePlan(c, map[string][]int{"a/broken.go": nil}); err == nil {
 		t.Fatalf("provePlan over a file that does not parse = %+v, want an error", got)
 	}
@@ -434,7 +436,13 @@ func TestChangedLinesRefusesABaseThatDoesNotResolve(t *testing.T) {
 func TestChangedLinesReadsAnyDiffConfigAndPathName(t *testing.T) {
 	root := proveFixture(t)
 	start := strings.TrimSpace(gitOut(t, root, "rev-parse", "HEAD"))
-	files := map[string]string{"sp ace/s.go": "package s\n", "é/e.go": "package e\n", `q"t/q.go`: "package q\n", "ign/i.go": "package i\n", ".gitignore": "ign/\n"}
+	untracked := `q"t/q.go`
+	if runtime.GOOS == "windows" {
+		// Windows forbids double quotes in filenames; TestParseZeroContextDiffKeepsNewSideLines
+		// still covers quoted diff headers with embedded '"' on all OSes.
+		untracked = `q't/q.go`
+	}
+	files := map[string]string{"sp ace/s.go": "package s\n", "é/e.go": "package e\n", untracked: "package q\n", "ign/i.go": "package i\n", ".gitignore": "ign/\n"}
 	for name, body := range files {
 		if err := os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o700); err != nil {
 			t.Fatal(err)
@@ -445,7 +453,7 @@ func TestChangedLinesReadsAnyDiffConfigAndPathName(t *testing.T) {
 	}
 	gitOut(t, root, "add", "sp ace", "é", ".gitignore")
 	gitOut(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "odd names")
-	want := map[string][]int{"sp ace/s.go": {1}, "é/e.go": {1}, `q"t/q.go`: nil}
+	want := map[string][]int{"sp ace/s.go": {1}, "é/e.go": {1}, untracked: nil}
 	for _, cfg := range [][]string{nil, {"diff.noprefix", "true"}, {"diff.mnemonicPrefix", "true"}, {"core.quotePath", "true"}} {
 		if cfg != nil {
 			gitOut(t, root, "config", cfg[0], cfg[1])
@@ -479,7 +487,7 @@ func TestChangedLinesDiffsFromTheMergeBase(t *testing.T) {
 }
 
 func TestProveReportsTheGuardItsNamedTestsMiss(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "mutate")
+	bin := filepath.Join(t.TempDir(), mutateBinaryName())
 	if out, err := exec.Command("go", "build", "-o", bin, "../mutate").CombinedOutput(); err != nil {
 		t.Fatalf("build mutate: %v\n%s", err, out)
 	}

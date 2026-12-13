@@ -189,7 +189,7 @@ func (n *Notifier) Send(ctx context.Context, msg Notification) error {
 func routeSafe(router Router, msg Notification, chanNames []string) (selected []string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("notify: router panic: %v", r)
+			err = fmt.Errorf("notify: router panic: %s", textsafe.Recovered(r))
 		}
 	}()
 	return router(msg.Type, msg.To, chanNames), nil
@@ -210,7 +210,7 @@ func recipientContext(ctx context.Context, to Recipient) context.Context {
 func (n *Notifier) renderFor(ctx context.Context, t Templater, msg Notification, channel string) (r Rendered, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			r, err = Rendered{}, fmt.Errorf("notify: templater panicked: %v", v)
+			r, err = Rendered{}, fmt.Errorf("notify: templater panicked: %s", textsafe.Recovered(v))
 		}
 	}()
 	for _, key := range []string{"_rendered_" + channel, "_rendered"} {
@@ -233,7 +233,7 @@ func (n *Notifier) renderFor(ctx context.Context, t Templater, msg Notification,
 func channelSendSafely(ctx context.Context, ch Channel, msg Notification, r Rendered) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = fmt.Errorf("notify: channel send panicked: %v", v)
+			err = fmt.Errorf("notify: channel send panicked: %s", textsafe.Recovered(v))
 		}
 	}()
 	return ch.Send(ctx, msg, r)
@@ -245,7 +245,7 @@ func notifyOnErrorSafely(onError func(channel string, n Notification, err error)
 	}
 	defer func() {
 		if v := recover(); v != nil {
-			cbErr = fmt.Errorf("notify: error callback for channel %q panicked: %v", name, v)
+			cbErr = fmt.Errorf("notify: error callback for channel %q panicked: %s", name, textsafe.Recovered(v))
 		}
 	}()
 	onError(name, msg, err)
@@ -481,6 +481,6 @@ func (c *LoggerChannel) Name() string { return c.name }
 // Send writes a one-line record to the logger.
 func (c *LoggerChannel) Send(_ context.Context, n Notification, r Rendered) error {
 	line := fmt.Sprintf("[notify] type=%s has_user=%t has_email=%t subject=%q text=%q",
-		n.Type, n.To.UserID != "", n.To.Email != "", email.RedactBody(r.Subject), email.RedactBody(r.TextBody))
+		textsafe.ScrubControlBytes(n.Type), n.To.UserID != "", n.To.Email != "", email.RedactBody(r.Subject), email.RedactBody(r.TextBody))
 	return c.log.Output(1, line)
 }

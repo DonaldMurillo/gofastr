@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"maps"
+
+	"github.com/DonaldMurillo/gofastr/internal/routepattern"
 )
 
 // Match is a read-only snapshot of one request path's route resolution.
@@ -13,7 +15,7 @@ type Match struct {
 }
 
 func newMatch(screenID, path string, params map[string]string) Match {
-	path = decodeRouteSeg(path)
+	path = routepattern.CutUnroutable(decodeRouteSeg(path))
 	if len(params) == 0 {
 		return Match{screenID: screenID, path: path}
 	}

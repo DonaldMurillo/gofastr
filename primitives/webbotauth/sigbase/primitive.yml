@@ -13,14 +13,16 @@ invariants:
       - test: core/webbotauth.TestGateB_BaseShape
       - test: core/webbotauth.TestGateB_NodeSignedBase
   - id: components-as-sent
-    rule: "@path is the escaped path as sent, @authority keeps IPv6 brackets and drops only the scheme's default port, and a field sent on several lines serializes as one list."
+    rule: "@path is the escaped path as sent, @authority keeps IPv6 brackets and drops only the scheme's default port, an absent request Host fails @authority and @target-uri base generation, and a field sent on several lines serializes as one list."
     enforced_by:
       - test: core/webbotauth.TestBaseSignsEncodedPath
       - test: core/webbotauth.TestAuthorityKeepsIPv6Brackets
       - test: core/webbotauth.TestFieldValue_MultiValueSerializesAsList
+      - test: core/webbotauth.TestHostlessAndInvertedWindowRefused
   - id: sfv-strict
-    rule: Structured fields keep parameter order, serialize decimals from their digits, and refuse truncated input without panicking.
+    rule: Structured fields keep parameter order, overwrite duplicate dictionary keys and parameters in place (RFC 9651 last-wins), serialize decimals from their digits, and refuse truncated input without panicking.
     enforced_by:
       - test: core/webbotauth.TestSFDecimalSerializesCanonically
       - test: core/webbotauth.TestParseSFDictionary_TruncatedMemberIsRejected
       - test: core/webbotauth.TestVerifyRequest_TruncatedHeadersDoNotPanic
+      - test: core/webbotauth.TestDuplicateSFKeysLastWins

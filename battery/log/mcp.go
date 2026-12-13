@@ -2,6 +2,7 @@ package log
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
 func (p *Plugin) registerMCPTools(app *framework.App) error {
@@ -92,11 +94,8 @@ func (p *Plugin) registerMCPTools(app *framework.App) error {
 		if t.gate != nil {
 			opts = append(opts, mcp.WithToolGate(t.gate))
 		}
-		if p.mutationDevImplied {
-			switch t.name {
-			case "log_recent", "log_filter", "log_set_level":
-				opts = append(opts, mcp.WithDevImplied())
-			}
+		if (t.name == "log_set_level" && p.mutationDevImplied) || (t.name != "log_set_level" && p.mcpDevImplied) {
+			opts = append(opts, mcp.WithDevImplied())
 		}
 		if err := app.MCP.RegisterTool(t.name, t.description, t.schema, t.handler, opts...); err != nil {
 			return fmt.Errorf("register %s: %w", t.name, err)
@@ -344,19 +343,31 @@ func levelAtLeast(entry map[string]any, min slog.Level) bool {
 	return lv >= min
 }
 
-func (p *Plugin) readGate() func(ctx context.Context) error {
-	if p.cfg.MCPGate != nil && !p.mcpDevImplied {
+var errTenantCaller = errors.New("log: these tools read or change the server-wide log stream and are for a caller with no tenant")
+
+func (p *Plugin) defaultGate() func(ctx context.Context) error {
+	if p.cfg.MCPGate != nil {
 		return p.cfg.MCPGate
 	}
-	return p.setLevelGate()
+	admin := framework.MCPRequireRole("admin")
+	return func(ctx context.Context) error {
+		if tenant.GetTenantID(ctx) != "" {
+			return errTenantCaller
+		}
+		return admin(ctx)
+	}
+}
+
+func (p *Plugin) readGate() func(ctx context.Context) error {
+	if p.mcpDevImplied {
+		return nil
+	}
+	return p.defaultGate()
 }
 
 func (p *Plugin) setLevelGate() func(ctx context.Context) error {
 	if p.mutationDevImplied {
 		return nil
 	}
-	if p.cfg.MCPGate != nil {
-		return p.cfg.MCPGate
-	}
-	return framework.MCPRequireRole("admin")
+	return p.defaultGate()
 }

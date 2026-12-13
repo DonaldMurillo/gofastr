@@ -232,7 +232,7 @@ func TestSweepNavResolverFailureLoggedNotRendered(t *testing.T) {
 	ds := New(a)
 	logs := captureLogs(t)
 	rec := httptest.NewRecorder()
-	renderdiag.ProductionStatus(t, ds).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rows/%0aFORGED", nil))
+	renderdiag.ProductionStatus(t, http.HandlerFunc(ds.dispatchPage)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rows/%0aFORGED", nil))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("resolver failure: status %d, want 500", rec.Code)
 	}
@@ -264,7 +264,7 @@ func TestSweepNavPanicLogScrubsPath(t *testing.T) {
 	ds := New(a)
 	logs := captureLogs(t)
 	rec := httptest.NewRecorder()
-	renderdiag.ProductionStatus(t, ds).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom/%0aFORGED", nil))
+	renderdiag.ProductionStatus(t, http.HandlerFunc(ds.dispatchPage)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom/%0aFORGED", nil))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status %d, want 500", rec.Code)
 	}

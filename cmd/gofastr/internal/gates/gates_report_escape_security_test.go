@@ -2,6 +2,7 @@ package gates
 
 import (
 	"bytes"
+	"runtime"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
@@ -14,7 +15,11 @@ import (
 // print guard in package cli cannot see). A directory name carrying
 // escapes reaches the terminal inert.
 func TestA11yGateReportCarriesNoLiveEscapes(t *testing.T) {
-	const dir = "app\x1b]52;c;cHduZWQ=\x07\x1b[2J"
+	dir := "app\x1b]52;c;cHduZWQ=\x07\x1b[2J"
+	if runtime.GOOS == "windows" {
+		// Win32 forbids C0 control bytes (0x00-0x1F) in paths, so use C1 CSI and bidi overrides.
+		dir = "app\u009b31mcHduZWQ=\u202e"
+	}
 	root := clitest.WriteA11yTree(t, map[string]string{
 		dir + "/screen.go": clitest.BadScreen,
 	})

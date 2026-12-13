@@ -3,6 +3,7 @@ package cron
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -128,4 +129,70 @@ type releaseFuncLease struct{ release func() }
 
 func (l releaseFuncLease) Acquire(context.Context) (bool, func(), error) {
 	return true, l.release, nil
+}
+
+type panicStringer struct{}
+
+func (panicStringer) String() string { panic("stringer exploded") }
+
+type panicValueLease struct{ val any }
+
+func (l panicValueLease) Acquire(context.Context) (bool, func(), error) { panic(l.val) }
+
+type panicValueTickLease struct{ val any }
+
+func (l panicValueTickLease) Acquire(context.Context) (bool, func(), error) { return false, nil, nil }
+func (l panicValueTickLease) AcquireTick(context.Context, time.Time) (bool, func(), error) {
+	panic(l.val)
+}
+
+// TestAcquirePanicScrubbedAndSafe pins that acquireSafely scrubs Acquire and
+// AcquireTick panic values through textsafe.Recovered before routing to OnError.
+func TestAcquirePanicScrubbedAndSafe(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
+	surfaces := []struct {
+		name  string
+		lease func(any) LeaderElection
+	}{
+		{"Acquire", func(v any) LeaderElection { return panicValueLease{val: v} }},
+		{"AcquireTick", func(v any) LeaderElection { return panicValueTickLease{val: v} }},
+	}
+	for _, surf := range surfaces {
+		t.Run(surf.name, func(t *testing.T) {
+			assertAcquirePanicScrubbed(t, surf.name, surf.lease, now)
+		})
+	}
+}
+
+func assertAcquirePanicScrubbed(t *testing.T, name string, lease func(any) LeaderElection, now time.Time) {
+	t.Helper()
+	s := NewScheduler()
+	routed := make(chan error, 1)
+	s.OnError = func(_ string, err error) { routed <- err }
+	s.WithLeaderElection(lease("boom\r\nforged-log-line\x1b[2J\u202e"))
+	s.runTick(context.Background(), now)
+	select {
+	case err := <-routed:
+		msg := err.Error()
+		if strings.ContainsAny(msg, "\r\x1b\u202e") || strings.Contains(msg, "\nforged-log-line") {
+			t.Errorf("%s panic reached OnError unscrubbed: %q", name, msg)
+		}
+		if !strings.Contains(msg, "boom") {
+			t.Errorf("%s panic message lost: %q", name, msg)
+		}
+	default:
+		t.Fatalf("%s panic not routed to OnError", name)
+	}
+
+	s.WithLeaderElection(lease(panicStringer{}))
+	s.runTick(context.Background(), now)
+	select {
+	case err := <-routed:
+		if err == nil {
+			t.Fatalf("%s routed nil error for panicking Stringer", name)
+		}
+	default:
+		t.Fatalf("%s panicking Stringer not routed to OnError", name)
+	}
 }

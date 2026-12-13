@@ -11,10 +11,11 @@ invariants:
       - test: framework/embed.TestMiddlewarePassesThroughOrdinaryRequests
       - test: framework/embed.TestOrdinaryRequestsKeepTheirCacheability
   - id: bad-grant-is-refused
-    rule: Middleware answers 401 for a grant that does not verify and 503 when the host has no keys, never running the handler anonymously.
+    rule: Middleware inspects every GrantHeader line, answers 401 for a grant that does not verify or for multiple GrantHeader lines (including a leading empty line before another value), and answers 503 when the host has no keys, never running the handler anonymously.
     enforced_by:
       - test: framework/embed.TestMiddlewareRefusesABadGrant
       - test: framework/embed.TestSweepEmbedMiddlewareWithoutKeysAnswers503
+      - test: framework/embed.TestGrantHeaderSmugglingRefused
   - id: decide-on-the-routed-path
     rule: Middleware decides reach on RoutedPath and answers 400 when a path segment decodes to a separator, a backslash, "." or "..", while ordinary escapes pass.
     enforced_by:
@@ -86,21 +87,27 @@ invariants:
       - test: framework/uihost.TestEmbedContentInstallsTheResolvedTenant
       - test: framework/uihost.TestEmbedContentDoesNotInstallATypedNilUser
   - id: held-requests-recheck-the-subject
-    rule: The principal check Middleware installs repeats both lookups and fails once either errors or the subject stops resolving to a user.
+    rule: The principal check Middleware installs on every grant-authenticated request re-verifies the grant against current config (surface, origin and OriginSource, expiry, and narrowed scopes) and repeats both subject and tenant lookups when configured, failing once verification or either lookup errors or the subject stops resolving to a user.
     enforced_by:
       - test: framework/embed.TestRecheckRepeatsTheSubjectLookups
       - test: framework/embed.TestRecheckFailsOnTenantLookupError
+      - test: framework/embed.TestRecheckFailsWhenOriginRevoked
   - id: grant-scopes-are-held-scopes
     rule: WithGrant installs the grant's scopes as the request's held scopes, an empty list included.
     enforced_by:
       - test: framework/embed.TestSweepEmbedWithGrantHoldsOnlyItsScopes
   - id: require-scope-gates-only-embeds
-    rule: RequireScope answers 403 to a grant lacking the scope and to a grant header Middleware did not verify, and passes requests without a grant.
+    rule: RequireScope answers 403 to a grant lacking the scope and to any non-empty GrantHeader line Middleware did not verify (including behind a leading empty header line), and passes requests without a grant.
     enforced_by:
       - test: framework/embed.TestRequireScopeRefusesAGrantWithoutIt
       - test: framework/embed.TestRequireScopeAdmitsADeclaredScope
       - test: framework/embed.TestRequireScopeLetsOrdinaryTrafficPast
       - test: framework/embed.TestRequireScopeRefusesAnUncheckedGrantHeader
+      - test: framework/embed.TestGrantHeaderSmugglingRefused
+  - id: grant-requests-must-be-same-origin
+    rule: Middleware answers 403 to a grant-carrying request whose Origin header fails netguard.OriginAllowed against the request host (foreign origin, opaque null, or multiple Origin headers), while absent and same-host Origin headers pass.
+    enforced_by:
+      - test: framework/embed.TestGrantMiddlewareRefusesForeignOrigin
 decisions:
   - id: reach-default-closed
     date: 2026-11-17

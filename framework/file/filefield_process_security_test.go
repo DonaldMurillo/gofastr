@@ -442,3 +442,74 @@ func TestGenerateFilePathNeverEscapesUploads(t *testing.T) {
 		}
 	}
 }
+
+// Property: ProcessFileField never assigns a scriptable markup MIME type
+// (image/svg+xml, application/xml) from the client filename when bytes sniff
+// as application/octet-stream.
+func TestProcessNeverLabelsMarkupFromName(t *testing.T) {
+	t.Parallel()
+
+	bin := []byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05}
+	for _, tc := range []struct {
+		name     string
+		filename string
+		forbid   string
+	}{
+		{"happy pdf fallback", "doc.pdf", ""},
+		{"svg ext on unknown bytes", "payload.svg", "image/svg+xml"},
+		{"xml ext on unknown bytes", "payload.xml", "application/xml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ff, err := file.ProcessFileField(context.Background(), &captureStorage{}, bytes.NewReader(bin), tc.filename, "posts", "attachment")
+			if err != nil {
+				t.Fatalf("ProcessFileField(%q): %v", tc.filename, err)
+			}
+			if tc.forbid == "" {
+				if ff.MimeType != "application/pdf" {
+					t.Errorf("MimeType = %q, want application/pdf", ff.MimeType)
+				}
+				return
+			}
+			if ff.MimeType == tc.forbid {
+				t.Errorf("ProcessFileField labeled unknown bytes %q from filename %q", ff.MimeType, tc.filename)
+			}
+		})
+	}
+}
+
+// Property: ProcessFileField enforces AllowTypes before StripMetadata parses
+// or decodes an image of a disallowed type.
+func TestAllowTypesRunsBeforeMetadataStrip(t *testing.T) {
+	t.Parallel()
+
+	corruptJPEG := []byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01}
+	_, err := file.ProcessFileField(
+		context.Background(),
+		&captureStorage{},
+		bytes.NewReader(corruptJPEG),
+		"fake.png",
+		"posts",
+		"avatar",
+		file.AllowTypes("image/png"),
+		file.StripMetadata(),
+	)
+	if !errors.Is(err, file.ErrFileFieldType) {
+		t.Fatalf("err = %v, want ErrFileFieldType", err)
+	}
+}
+
+// Property: ProcessFileField produces a FileField passing Validate even when
+// a long filename has a dot landing on the 255-byte truncation boundary.
+func TestProcessLongDotNamePassesValidate(t *testing.T) {
+	t.Parallel()
+
+	png := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 'I', 'H', 'D', 'R'}
+	name := strings.Repeat("a", 250) + ".x.y.png"
+	ff, err := file.ProcessFileField(context.Background(), &captureStorage{}, bytes.NewReader(png), name, "posts", "cover")
+	if err != nil {
+		t.Fatalf("ProcessFileField: %v", err)
+	}
+	if err := ff.Validate(); err != nil {
+		t.Errorf("ProcessFileField produced FileField failing Validate: %v (Filename=%q)", err, ff.Filename)
+	}
+}

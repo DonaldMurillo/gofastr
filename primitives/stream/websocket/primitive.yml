@@ -7,9 +7,10 @@ docs:
   - framework/docs/content/rtc.md
 invariants:
   - id: one-frame-codec
-    rule: WebSocketConn and the harness control socket read every frame header with wsframe.ReadHeader, which refuses reserved bits, a fragmented or oversized control frame, a length not in its minimal encoding and a 64-bit length with its top bit set, refuse an unmasked client frame with wsframe.RequireMask, read the mask and payload with wsframe.ReadPayload, write each header with wsframe.AppendHeader, answer the handshake with wsframe.AcceptKey, and close with status 1002 on any of those protocol errors and 1009 on a message past the limit; each keeps only its own limits and deadlines.
+    rule: WebSocketConn and the harness control socket read every frame header with wsframe.ReadHeader, which refuses reserved bits, reserved opcodes (0x3-0x7 and 0xB-0xF), a fragmented or oversized control frame, a length not in its minimal encoding and a 64-bit length with its top bit set, refuse an unmasked client frame with wsframe.RequireMask, read the mask and payload with wsframe.ReadPayload, write each header with wsframe.AppendHeader, answer the handshake with wsframe.AcceptKey, and close with status 1002 on any of those protocol errors and 1009 on a message past the limit; each keeps only its own limits and deadlines.
     enforced_by:
       - test: internal/wsframe.TestReadHeaderRefusesWhatRFC6455Forbids
+      - test: internal/wsframe.TestWSFrameRejectsReservedOpcode
       - test: internal/wsframe.TestFramesRoundTrip
       - test: framework/experimental/harness/control/ws.TestReadFrameRefusesRFC6455ProtocolErrors
       - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
@@ -22,11 +23,12 @@ invariants:
       - test: core/stream.TestCloseFrameIsBoundedAfterDrainWhenWriteTimeoutDisabled
       - test: core/stream.TestCloseReturnsWhenPingFollowsDrainedFrame
   - id: handshake-checked-before-hijack
-    rule: CheckUpgradeRequest refuses, before anything is hijacked, a request that is not GET, not HTTP/1.1 or later, has no websocket token on any Upgrade line or no upgrade token on any Connection line, is not version 13, or carries a key that is not base64 of 16 bytes.
+    rule: CheckUpgradeRequest refuses, before anything is hijacked, a request that is not GET, not HTTP/1.1 or later, has no websocket token on any Upgrade line or no upgrade token on any Connection line, does not carry a single Sec-WebSocket-Version 13 line, or does not carry a single 24-character strict base64 Sec-WebSocket-Key encoding 16 bytes.
     enforced_by:
       - test: core/stream.TestUpgradeRejectsNonRFCHandshake
       - test: core/stream.TestCheckUpgradeReadsEveryUpgradeLine
       - test: core/stream.TestUpgradeReadsEveryHeaderLine
+      - test: core/stream.TestUpgradeRefusesDuplicateAndBadKey
   - id: same-origin-by-default
     rule: With no CheckOrigin an upgrade whose Origin host differs from the request Host is refused, a request with no Origin passes, and a CheckOrigin replaces the check.
     enforced_by:
@@ -81,10 +83,11 @@ invariants:
     enforced_by:
       - test: core/stream.TestNoDataFrameAfterClose
   - id: close-waits-for-peer-or-death
-    rule: Close waits for the peer's Close frame, the read pump's exit or CloseTimeout, whichever comes first.
+    rule: Close waits for the peer's Close frame, the read pump's exit or CloseTimeout, whichever comes first. After the read pump has exited and this side wrote its own Close frame, it then half-closes and drains up to 64 KiB that the peer already sent within 20 ms before closing the socket, so a frame refused unread does not turn into a reset that discards the Close frame.
     enforced_by:
       - test: core/stream.TestCloseHandshakeFastWithoutReader
       - test: core/stream.TestCloseEndsWhenConnDies
+      - test: core/stream.TestProtocolErrorsCloseWithStatus
   - id: close-echo-sanitized
     rule: A peer Close is echoed with its code when it is 1000-1003, 1007-1011 or 3000-4999 and its reason is UTF-8, bodyless when bodyless, and as 1002 otherwise, a one-byte body included.
     enforced_by:
@@ -103,7 +106,7 @@ invariants:
     enforced_by:
       - test: core/stream.TestWSCloseHookRedPanicScrubbed
   - id: frame-protocol-errors-close-with-status
-    rule: readFrame fails the connection with 1002 for set RSV bits, a fragmented or over-125-byte control frame, a non-minimal length, a 64-bit length with its top bit set, an unmasked client frame, a reserved opcode or a continuation with nothing open, and with 1009 for a frame or reassembled message past ReadLimit.
+    rule: readFrame fails the connection on the frame header before reading payload bytes with 1002 for set RSV bits, a reserved opcode, a fragmented or over-125-byte control frame, a non-minimal length, a 64-bit length with its top bit set, an unmasked client frame, a continuation with nothing open or a new data frame mid-fragment, and with 1009 for a frame or reassembled message past ReadLimit.
     enforced_by:
       - test: core/stream.TestProtocolErrorsCloseWithStatus
       - test: core/stream.TestNonMinimalLengthRejected
@@ -112,6 +115,7 @@ invariants:
       - test: core/stream.TestWSUnmaskedClientFrameRejected
       - test: core/stream.TestRejectsBareContinuationAndReservedOpcode
       - test: core/stream.TestFragmentedMessageReassembly
+      - test: core/stream.TestFrameRejectsBeforePayloadRead
   - id: text-in-is-utf8
     rule: A reassembled text message that is not valid UTF-8 fails the connection with 1007.
     enforced_by:

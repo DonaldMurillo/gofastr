@@ -2,7 +2,7 @@
 //
 // Connects to the framework's server-side SSE bus declared on the
 // page via <meta name="gofastr-sse" content="<url>"> and reflects
-// "island" events into matching [data-island] regions. The transport
+// "island" events into matching [data-cui-push][data-island] regions. The transport
 // is one long-lived EventSource per session; the bus multiplexes
 // updates by event type so multiple islands share one connection.
 //
@@ -11,11 +11,7 @@
 // PUSH TARGET, and closes when the last one leaves — an open stream
 // holds one of the browser's six HTTP/1.1 connections per host, so a
 // page that takes no pushes must not hold one. A push target is:
-//   - any [data-island] region: UIHost.PushUpdate can target any
-//     island id, so every island counts. Presence rosters are islands
-//     (the roster swap slot is [data-island]); there is deliberately
-//     no separate opt-in marker for islands, that would silently
-//     break hosts that push today.
+//   - an explicit [data-cui-push] subscriber for background updates.
 //   - the offline banner ([data-hui-system-offline], the connection
 //     banner built from NetworkRetryBanner): it reads the sseStatus
 //     this module mirrors, so it needs the stream to have a state.
@@ -36,16 +32,15 @@
 // on reconnect.
 //
 // Loads on demand:
-//   - core looks for a push target (any [data-island] region, the
-//     offline banner) at boot and after every apply; if one is
+//   - core looks for a [data-cui-push] subscriber or offline banner
+//     at boot and after every apply; if one is
 //     present, idle-loads this module.
 //   - reconnects on transport error with capped, jittered exponential backoff.
 //   - closes the transport on pagehide and re-establishes it on a
 //     bfcache restore (pageshow.persisted). See the lifecycle block.
 (() => {
   'use strict';
-  window.__gofastr = window.__gofastr || {};
-  const NS = window.__gofastr;
+  const NS = window.__gofastr ||= {};
 
   // The live transport and any pending reconnect timer, held at module
   // scope so the pagehide handler below can tear them down.
@@ -70,9 +65,9 @@
     return NS.fetch('/__gofastr/session', { method: 'POST', credentials: 'same-origin' })
       .then((r) => (r.ok && !r.redirected ? r.json() : null))
       .then((j) => {
-        if (!j || !j.sessionId) return;
+        if (!j?.sessionId) return;
         const m = document.querySelector('meta[name="gofastr-sse"]');
-        if (m) m.setAttribute('content', m.getAttribute('content').replace(/([?&]session=)[^&]*/, (_, p) => p + j.sessionId));
+        if (m) m.content = m.content.replace(/([?&]session=)[^&]*/, (_, p) => p + j.sessionId);
       })
       .catch(() => {});
   }
@@ -83,7 +78,7 @@
     if (source) return;
     clearTimeout(retryTimer);
     retryTimer = 0;
-    const sseUrl = document.querySelector('meta[name="gofastr-sse"]')?.getAttribute('content');
+    const sseUrl = document.querySelector('meta[name="gofastr-sse"]')?.content;
     if (!sseUrl) return;
 
     const es = new EventSource(sseUrl);
@@ -108,7 +103,7 @@
         // or throw an invalid-selector error that silently drops the
         // legitimate island's update. Matches the CSS.escape pattern in
         // widgets.js / headless-feedback.
-        const el = document.querySelector('[data-island="' + CSS.escape(String(island)) + '"]');
+        const el = document.querySelector('[data-cui-push][data-island="' + CSS.escape(String(island)) + '"]');
         if (!el) return;
         el.innerHTML = NS._html?.(html) ?? html;
         // A server-pushed island can introduce a [data-cui-comp] the
@@ -116,7 +111,7 @@
         // other innerHTML swap path (nav/signals/poll/widgets).
         // This used to be the only swap that skipped
         // scanAndLoadCSS, so pushed islands rendered unstyled.
-        window.__gofastr.scanAndLoadCSS?.(el);
+        NS.scanAndLoadCSS?.(el);
         el.classList.add('island-updated');
         setTimeout(() => el.classList.remove('island-updated'), 1000);
       } catch { /* ignore malformed SSE frames */ }
@@ -145,11 +140,11 @@
 
   // The push-target selector, kept in one place with the kernel's
   // marker row (frag/boot.js) and the preload mirror (preload.go):
-  // every island plus the offline banner that reads sseStatus. A new
-  // stream-status reader is a new push target and belongs here AND
+  // explicit subscribers plus the offline banner that reads sseStatus.
+  // A new stream-status reader is a new push target and belongs here AND
   // there — a target the selector misses is a page whose stream never
   // opens.
-  const PUSH_TARGETS = '[data-island],[data-hui-system-offline]';
+  const PUSH_TARGETS = '[data-cui-push],[data-hui-system-offline]';
 
   // demand is the open/close decision: the stream exists only while
   // the live document holds a push target. Called at module load,
@@ -185,7 +180,7 @@
   // on DOM insertion; gofastr:fill is the parts module's landing event
   // and fires for no scanner, so it gets its own listener here (a
   // deferred part can carry the page's only island).
-  NS._moduleScanners = NS._moduleScanners || {};
+  NS._moduleScanners ||= {};
   NS._moduleScanners.sse = demand;
   window.addEventListener('gofastr:fill', demand);
   // The kernel's MutationObserver hands only ADDED nodes to the

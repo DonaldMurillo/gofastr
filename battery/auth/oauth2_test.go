@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Aliases used only by mintBackdatedState, keep them at file scope so
@@ -120,7 +121,11 @@ func TestOAuth2Plugin_Name(t *testing.T) {
 }
 
 func TestOAuth2Plugin_Init(t *testing.T) {
-	p := NewOAuth2Plugin(OAuth2Config{StateSecret: "test-state-secret-1"})
+	store, err := NewSQLOAuthStateStore(sqltest.OpenMemory(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewOAuth2Plugin(OAuth2Config{StateSecret: "test-state-secret-1", StateStore: store})
 	mgr := New(AuthConfig{})
 	if err := p.Init(mgr); err != nil {
 		t.Fatalf("Init: %v", err)

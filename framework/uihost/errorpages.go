@@ -401,7 +401,7 @@ func (ds *UIHost) renderMethodNotAllowed(w http.ResponseWriter, r *http.Request)
 	children := []render.HTML{
 		html.Heading(html.HeadingConfig{Level: 1}, render.Text(pageMethodTitle.Text(rctx))),
 		html.Paragraph(html.TextConfig{}, phraseAround(rctx, pageMethodBody, "path",
-			html.Code(html.TextConfig{}, render.Text(path)), map[string]any{"method": r.Method})),
+			html.Code(html.TextConfig{}, render.Text(textsafe.StripInvisible(path))), map[string]any{"method": r.Method})),
 	}
 	if allow != "" {
 		children = append(children, html.Paragraph(html.TextConfig{}, phraseAround(rctx, pageMethodAllowed, "methods",

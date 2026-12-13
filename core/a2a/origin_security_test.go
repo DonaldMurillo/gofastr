@@ -112,3 +112,81 @@ func TestA2AServerRejectsForeignOrigin(t *testing.T) {
 		}
 	})
 }
+
+func postFetchMeta(t *testing.T, h *harness, origins, fetchSites []string) (status int, ownerRan, handlerRan bool) {
+	t.Helper()
+	var ownerHit, handlerHit atomic.Bool
+	origOwner := h.srv.owner
+	h.srv.owner = func(r *http.Request) (string, bool) {
+		ownerHit.Store(true)
+		return origOwner(r)
+	}
+	t.Cleanup(func() { h.srv.owner = origOwner })
+	h.setHandler(func(_ context.Context, tc TaskContext) error {
+		handlerHit.Store(true)
+		return tc.Complete(TextPart("done"))
+	})
+	body := []byte(`{"jsonrpc":"2.0","id":"fm1","method":"SendMessage","params":{` +
+		`"message":{"role":"ROLE_USER","parts":[{"text":"hi"}],"metadata":{"skill":"echo"}}}}`)
+	req, err := http.NewRequest(http.MethodPost, h.ts.URL, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Owner", "alice")
+	for _, o := range origins {
+		req.Header.Add("Origin", o)
+	}
+	for _, s := range fetchSites {
+		req.Header.Add("Sec-Fetch-Site", s)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.ReadAll(resp.Body)
+	return resp.StatusCode, ownerHit.Load(), handlerHit.Load()
+}
+
+// Property: a POST carrying Sec-Fetch-Site cross-site or same-site (on any
+// header line, in any case) is refused 403 before Config.Owner or dispatch
+// unless its single Origin value is itself on AllowedOrigins.
+func TestA2ARefusesCrossSiteFetchMetadata(t *testing.T) {
+	h := newHarness(t, nil)
+	u, err := url.Parse(h.ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnel := newHarness(t, func(c *Config) { c.AllowedOrigins = []string{"https://tunnel.example"} })
+	tu, err := url.Parse(tunnel.ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		srv        *harness
+		origins    []string
+		fetchSites []string
+	}{
+		{"cross-site without Origin", h, nil, []string{"cross-site"}},
+		{"two-line mixed-case Sec-Fetch-Site", h, nil, []string{"same-origin", "Cross-Site"}},
+		{"scheme-downgrade same-host Origin with no allow-list", h, []string{"https://" + u.Host}, []string{"same-site"}},
+		{"scheme-downgrade same-host Origin with unrelated allow-list", tunnel, []string{"http://" + tu.Host}, []string{"SAME-SITE"}},
+		{"duplicate Origin lines under cross-site", tunnel, []string{"https://tunnel.example", "https://evil.example"}, []string{"cross-site"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, ownerRan, handlerRan := postFetchMeta(t, tc.srv, tc.origins, tc.fetchSites)
+			if status != http.StatusForbidden || ownerRan || handlerRan {
+				t.Errorf("SECURITY: [csrf-fetchmeta] %s was not refused 403 before auth (status=%d ownerRan=%v handlerRan=%v)",
+					tc.name, status, ownerRan, handlerRan)
+			}
+		})
+	}
+	if status, _, handlerRan := postFetchMeta(t, h, []string{"http://" + u.Host}, []string{"same-origin"}); status != http.StatusOK || !handlerRan {
+		t.Errorf("control same-origin refused: status=%d handlerRan=%v", status, handlerRan)
+	}
+	if status, _, handlerRan := postFetchMeta(t, tunnel, []string{"https://tunnel.example"}, []string{"cross-site"}); status != http.StatusOK || !handlerRan {
+		t.Errorf("control allow-listed cross-site refused: status=%d handlerRan=%v", status, handlerRan)
+	}
+}

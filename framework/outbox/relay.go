@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
@@ -143,7 +144,8 @@ func (o *Outbox) processDelivery(ctx context.Context, d claimedDelivery) {
 	defer cancel()
 	if herr != nil && ctx.Err() != nil {
 		slog.Default().Info("outbox: shutdown interrupted a handler; delivery handed back",
-			"row_id", d.RowID, "consumer", d.Consumer, "type", d.Type, "err", herr)
+			"row_id", textsafe.ScrubControlBytes(d.RowID), "consumer", textsafe.ScrubControlBytes(d.Consumer),
+			"type", textsafe.ScrubControlBytes(d.Type), "err", textsafe.ScrubControlBytes(herr.Error()))
 		o.releaseUnstarted(settleCtx, []claimedDelivery{d})
 		return
 	}

@@ -55,7 +55,7 @@ func (s *listState) applyColsParam() {
 }
 
 func (s *listState) setColumns(names []string) {
-	if tf := s.m.titleField(); tf != "" && !slices.Contains(names, tf) {
+	if tf := s.m.titleField(); tf != "" && slices.Contains(s.available, tf) && !slices.Contains(names, tf) {
 		names = append([]string{tf}, names...)
 	}
 	s.columns = names

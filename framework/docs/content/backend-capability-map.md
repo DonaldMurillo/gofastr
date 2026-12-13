@@ -38,7 +38,7 @@ curl localhost:8080/healthz                           # health probe
 curl localhost:8080/openapi.json | jq '.paths | keys' # mounted API paths
 ```
 
-Note: `/openapi.json` and `/api/llm.md` answer `401` by default (pass `framework.WithPublicOpenAPI()` to open them, or sign in—authenticated callers see only entities they can read). `/metrics` mounts only when `framework.WithMetrics()` is set. The startup banner prints every mounted route and its auth gate.
+Note: `/openapi.json` and `/api/llm.md` answer `401` by default (pass `framework.WithPublicOpenAPI()` to open them, or sign in: an authenticated caller sees only the entities, relations and operations it can read or invoke). `/metrics` mounts only when `framework.WithMetrics()` is set. The startup banner prints every mounted route and its auth gate.
 
 ## Jobs
 

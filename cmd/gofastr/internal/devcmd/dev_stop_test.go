@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"slices"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -195,8 +194,8 @@ func TestKillAtOnceWaitsForExit(t *testing.T) {
 		p := c.Process
 		var mu sync.Mutex
 		KillServer(&mu, &c)
-		if err := p.Signal(syscall.Signal(0)); !errors.Is(err, os.ErrProcessDone) {
-			t.Fatalf("KillServer returned before the app exited (signal 0: %v)", err)
+		if !processExited(p) {
+			t.Fatalf("KillServer returned before the app exited")
 		}
 		<-waited
 	}

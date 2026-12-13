@@ -10,6 +10,12 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: refused-before-the-limiter-counts
+    rule: Every passkey route refuses a request it refuses anyway (no session, no JSON body) before its limiter counts it, so a forged cross-site post spends none of the visitor's budget.
+    enforced_by:
+      - test: battery/auth.TestPasskeyRefusedPostsSpendNoBudget
+      - test: battery/auth.TestPasskeyListRefusalSpendsNoBudget
+      - test: battery/auth.TestPasskeyAutofillRefusalSpendsNothing
   - id: unknown-credential-answers-404
     rule: A sign-in or step-up whose credential id the store does not hold, or holds for another account, answers 404 with the same message as every failed sign-in and the reason passkey_unknown_credential, and the browser module calls PublicKeyCredential.signalUnknownCredential only for a 404 carrying that reason.
     enforced_by:
@@ -152,10 +158,12 @@ invariants:
       - test: battery/auth.TestPasskeyProdRefusesMemoryStores
       - test: battery/auth.TestPasskeyTwoFactorNeedsURL
   - id: management-needs-the-second-factor
-    rule: Registering or deleting a passkey needs a session that is not pending and, on an account with a second factor, passed it; a user id longer than 64 bytes cannot register.
+    rule: Passkey management routes refuse API tokens, embed grants and missing or soft-deleted users (401, or 500 on lookup errors), and require a session that is not pending and, on an account with a second factor, passed it; a user id longer than 64 bytes cannot register.
     enforced_by:
       - test: battery/auth.TestPasskeyRegisterNeedsSecondFactor
       - test: battery/auth.TestPasskeyLongUserIDRefused
+      - test: battery/auth.TestDelegatedCallersRefusedOnAuth
+      - test: battery/auth.TestSoftDeletedUserFailsSessionRoutes
   - id: routes-guarded
     rule: Every passkey route is rate limited per IP and the options routes need a JSON content type.
     enforced_by:

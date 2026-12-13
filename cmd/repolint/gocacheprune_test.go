@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,13 +21,12 @@ func TestGoCachePruneKeepsWhatARunUsed(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a temp module on a cold cache")
 	}
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash not on PATH")
-	}
+	bash := bashBinary(t)
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "go-cache-prune.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	scriptArg := filepath.ToSlash(script)
 	dir := t.TempDir()
 	cache := filepath.Join(t.TempDir(), "go-build")
 	marker := filepath.Join(t.TempDir(), "marker")
@@ -58,7 +58,7 @@ func TestGoCachePruneKeepsWhatARunUsed(t *testing.T) {
 		return out
 	}
 
-	if out, err := run("bash", script, "prune", cache); err == nil {
+	if out, err := run(bash, scriptArg, "prune", filepath.ToSlash(cache)); err == nil {
 		t.Errorf("prune with no marker succeeded; it must fail rather than treat every entry as used or unused:\n%s", out)
 	}
 
@@ -68,18 +68,22 @@ func TestGoCachePruneKeepsWhatARunUsed(t *testing.T) {
 		t.Fatalf("a second build compiled again, so -v cannot tell a cached package from a pruned one:\n%s", out)
 	}
 
-	must("bash", script, "age", cache)
+	must(bash, scriptArg, "age", filepath.ToSlash(cache))
 	must("go", "build", "./used")
 	must("go", "run", "./tool")
-	must("bash", script, "prune", cache)
+	must(bash, scriptArg, "prune", filepath.ToSlash(cache))
 
 	if out := must("go", "build", "-v", "./used"); out != "" {
 		t.Errorf("the package the run built was pruned; go build compiled it again:\n%s", out)
 	}
-	if out := must("go", "run", "-x", "./tool"); strings.Contains(out, "/link ") || !strings.Contains(out, "ran") {
+	if out := must("go", "run", "-x", "./tool"); linkedBinary(out) || !strings.Contains(out, "ran") {
 		t.Errorf("the binary the run executed was pruned, or left behind as an empty entry; go run -x printed:\n%s", out)
 	}
 	if out := must("go", "build", "-v", "./unused"); !strings.Contains(out, "prune/unused") {
 		t.Errorf("the package the run did not build is still cached; go build -v printed %q", out)
 	}
+}
+
+func linkedBinary(out string) bool {
+	return strings.Contains(out, "/link ") || (runtime.GOOS == "windows" && strings.Contains(out, `\link.exe `))
 }

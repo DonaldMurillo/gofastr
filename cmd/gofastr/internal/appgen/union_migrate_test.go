@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 // unionMigrateApplies builds the generated union app and runs its migrate
@@ -17,7 +19,7 @@ import (
 // a migrate argument the binary does not own is refused with exit 2.
 func unionMigrateApplies(t *testing.T, dir string) {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "union")
+	bin := clitest.TestExecutablePath(filepath.Join(t.TempDir(), "union"))
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Dir = dir
 	build.Env = append(os.Environ(), "GOFLAGS=-mod=mod")

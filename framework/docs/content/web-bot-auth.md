@@ -44,7 +44,7 @@ app.Router().Get("/api/agent-feed", http.HandlerFunc(func(w http.ResponseWriter,
 ```
 
 Signature rules:
-- Ed25519 (`alg="ed25519"`), `tag="web-bot-auth"`, valid `created`/`expires` window bounded by `MaxValidity` (default 5 minutes), `keyid` matching the JWK thumbprint, covering `@authority` or `@target-uri` plus `Signature-Agent`.
+- Ed25519 (`alg="ed25519"`), `tag="web-bot-auth"`, valid `created`/`expires` window with `expires > created` bounded by `MaxValidity` (default 5 minutes), `keyid` matching the JWK thumbprint, covering `@authority` or `@target-uri` on a request with a non-empty `Host` plus `Signature-Agent`. Duplicate RFC 9651 dictionary keys and parameters follow last-wins.
 - **Observe mode (`Require: false`, default):** never blocks traffic; populates `VerifiedAgent(ctx)` when valid and logs invalid signatures.
 - **Require mode (`Require: true`):** `framework.WithWebBotAuth` installs verification middleware on the **root router** (app-wide, not per-route). Enabling `Require: true` on a mixed browser/agent app blocks unsigned browser traffic with `403` and an `Accept-Signature` header — use `Require: true` only on dedicated agent-only apps (or check `framework.VerifiedAgent(ctx)` on specific routes in observe mode). The key directory (`/.well-known/http-message-signatures-directory`) stays exempt, and retryable key-fetch verification failures return `503` rather than `403`.
 
@@ -57,7 +57,7 @@ app.Router().Use(perIP.MiddlewareByKey(nil))
 app.Router().Use(agentBudget.MiddlewareByKey(framework.AgentRateLimitKey(false)))
 ```
 
-Key directory fetches are hardened by `core/netguard` (HTTPS-only, no redirects, DNS + dial-time IP checks against SSRF, 256 KiB cap, 5s timeout, 32-key cap, bounded positive/negative LRU caches, and concurrent fetch limits).
+Key directory fetches are checked by `core/netguard`: HTTPS-only, non-empty hostname (port-only hosts like `https://:443` are refused), no redirects, `netguard.CheckHostLiteral` before DNS lookups (refusing trailing-dot and Unicode IDNA internal names, ambiguous leading-zero IPv4 hosts, IPv6 zone IDs, and legacy internal IPv4 spellings, while skipping DNS only for canonical public IP literals so non-canonical public spellings still resolve through DNS), dial-time IP checks against SSRF, 256 KiB cap, 5s timeout, 32-key cap, bounded positive/negative LRU caches, and global plus per-registrable-domain fetch caps (with trailing dots stripped and IP literals canonicalized).
 
 ## Common mistakes
 

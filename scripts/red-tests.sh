@@ -21,8 +21,11 @@ set -uo pipefail
 TAG=red
 RUN="${1:-}"
 OUT="${RED_OUT:-.gofastr/red-tests.log}"
+# The directory of each file comes from sed, not from xargs: the xargs of
+# MSYS aborts under memory pressure (an assertion in its main), which
+# skipped the suite where a test ran this script beside a full sweep.
 PKGS="$(grep -rl --exclude-dir=.claude --exclude-dir=node_modules --exclude-dir=dist "^//go:build red" --include='*_red_test.go' . 2>/dev/null \
-    | xargs -n1 dirname | sort -u | sed 's|^\.$|.|; s|^[^.]|./&|')"
+    | sed 's|/[^/]*$||' | sort -u | sed 's|^\.$|.|; s|^[^.]|./&|')"
 mkdir -p "$(dirname "$OUT")"
 
 # Only packages carrying red-tagged files: the tag changes nothing anywhere
@@ -67,7 +70,7 @@ echo "    (raw output kept at $OUT)"
 # Race-tagged probes: files tagged `red && race`. Run after the plain pass,
 # appending to the same log; their failures fold into the suite verdict.
 RPKGS="$(grep -rl --exclude-dir=.claude --exclude-dir=node_modules --exclude-dir=dist "^//go:build red && race\|^//go:build race && red" --include='*_red_test.go' . 2>/dev/null \
-    | xargs -n1 dirname | sort -u | sed 's|^\.$|.|; s|^[^.]|./&|')"
+    | sed 's|/[^/]*$||' | sort -u | sed 's|^\.$|.|; s|^[^.]|./&|')"
 if [ "$RUN_ALL" != "1" ] && [ -n "$RPKGS" ]; then
     RPKGS="$(echo "$RPKGS" | grep -Fxf <(echo "$AFFECTED") || true)"
 fi

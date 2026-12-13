@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -31,6 +33,17 @@ var unformedPathKeys = []string{
 }
 
 var unformedKeys = append(slices.Clone(unformedPathKeys), "a\nb.png", "a\x7fb.png")
+
+// keyOps answers every operation of s as a function of its key.
+func keyOps(ctx context.Context, s localstoragetest.Store) map[string]func(string) error {
+	return map[string]func(string) error{
+		"Save":     func(k string) error { return s.Save(ctx, k, bytes.NewReader([]byte("x"))) },
+		"Get":      func(k string) error { _, err := s.Get(ctx, k); return err },
+		"GetRange": func(k string) error { _, err := s.GetRange(ctx, k); return err },
+		"Delete":   func(k string) error { return s.Delete(ctx, k) },
+		"Exists":   func(k string) error { _, err := s.Exists(ctx, k); return err },
+	}
+}
 
 var formedKeys = []string{"a.png", "uploads/posts/photo/x_1_abc.png", "a b/c-d_e.txt"}
 
@@ -80,13 +93,7 @@ func TestS3RefusesUnformedKeys(t *testing.T) {
 func TestLocalRefusesUnformedKeys(t *testing.T) {
 	ctx := context.Background()
 	ls := newTestLocalStorage(t, t.TempDir())
-	ops := map[string]func(string) error{
-		"Save":     func(k string) error { return ls.Save(ctx, k, bytes.NewReader([]byte("x"))) },
-		"Get":      func(k string) error { _, err := ls.Get(ctx, k); return err },
-		"GetRange": func(k string) error { _, err := ls.GetRange(ctx, k); return err },
-		"Delete":   func(k string) error { return ls.Delete(ctx, k) },
-		"Exists":   func(k string) error { _, err := ls.Exists(ctx, k); return err },
-	}
+	ops := keyOps(ctx, ls)
 	for name, op := range ops {
 		keys := unformedPathKeys
 		if name == "Save" {
@@ -115,6 +122,37 @@ func TestLocalRefusesUnformedKeys(t *testing.T) {
 func TestMemorySaveEmptyKeyIsInvalidKey(t *testing.T) {
 	if err := NewMemoryStorage().Save(context.Background(), "", bytes.NewReader([]byte("x"))); !errors.Is(err, upload.ErrInvalidKey) {
 		t.Errorf("Save(\"\") = %v, want upload.ErrInvalidKey", err)
+	}
+}
+
+// Property: MemoryStorage enforces canonical object-key validation (refusing
+// empty keys, ".." traversal, leading "/", control/NUL/DEL bytes, non-clean
+// aliases, and backslashes) with upload.ErrInvalidKey on every operation and
+// through upload.ServeHandler.
+func TestMemoryRefusesUnformedKeys(t *testing.T) {
+	ctx := context.Background()
+	ms := NewMemoryStorage()
+	ops := keyOps(ctx, ms)
+	bad := []string{"", "../escape.txt", "/etc/passwd", "a//b.png", "a\x00b.png", `a\b.png`}
+	for name, op := range ops {
+		for _, k := range bad {
+			if err := op(k); !errors.Is(err, upload.ErrInvalidKey) {
+				t.Errorf("MemoryStorage.%s(%q) = %v, want upload.ErrInvalidKey", name, k, err)
+			}
+		}
+	}
+	if err := ms.Save(ctx, "uploads/photo.png", bytes.NewReader([]byte("ok"))); err != nil {
+		t.Fatalf("Save clean key: %v", err)
+	}
+	h := upload.ServeHandler(ms)
+	for _, path := range []string{"/reports/../../etc/passwd", "/a\x00b.png", "/"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.URL.Path = path
+		h(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("ServeHandler(MemoryStorage) GET %q = %d, want 400", path, rec.Code)
+		}
 	}
 }
 

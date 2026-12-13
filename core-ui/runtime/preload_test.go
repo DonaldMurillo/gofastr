@@ -56,12 +56,15 @@ func TestNeededModules_MultipleMarkersDedupSorted(t *testing.T) {
 }
 
 // TestNeededModules_SSEOpensOnPushTargets pins the on-demand preload
-// rule: a push target (an island region, the offline banner that reads
+// rule: a push target (an explicitly subscribed island, the offline banner that reads
 // the stream's mirrored state) preloads the sse module, while the
-// availability meta — which every session-bearing page carries — must
+// bare RPC island or availability meta — which every session-bearing page carries — must
 // preload nothing.
 func TestNeededModules_SSEOpensOnPushTargets(t *testing.T) {
-	if got, want := NeededModules(`<div data-island="live"></div>`), []string{"sse"}; !reflect.DeepEqual(got, want) {
+	if got := NeededModules(`<div data-island="rpc-only"></div>`); len(got) != 0 {
+		t.Errorf("RPC-only island must not preload SSE: %v", got)
+	}
+	if got, want := NeededModules(`<div data-island="live" data-cui-push></div>`), []string{"sse"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("island page: NeededModules = %v, want %v", got, want)
 	}
 	if got, want := NeededModules(`<div data-hui-system-offline="" hidden=""></div>`), []string{"sse"}; !reflect.DeepEqual(got, want) {

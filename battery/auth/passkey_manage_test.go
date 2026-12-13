@@ -390,6 +390,8 @@ func TestPasskeyReauthRefusesNewPasskeys(t *testing.T) {
 // age reason, while an account with no passkey at all gets 404.
 func TestPasskeyReauthOptionsTellTooNewFromNone(t *testing.T) {
 	f := newPasskeyFixture(t)
+	carol := &storeEntry{user: &BasicUser{ID: "u-carol", Email: "carol@example.com"}, hash: passwordPlaceholderHash, emailVerified: true}
+	f.users.users["carol@example.com"], f.users.byID["u-carol"] = carol, carol
 	// Its passkey predates the session by seconds, so only the age rule
 	// refuses it.
 	f.backdate(t, f.enrol(t, "u-bob"), 5*time.Second)

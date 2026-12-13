@@ -11,7 +11,7 @@ import (
 
 func TestSSERetriesBackOffWithJitter(t *testing.T) {
 	base := startPollServer(t, `<!doctype html><html><head><title>Retry policy</title>
-<meta name="gofastr-sse" content="/__gofastr/sse?session=dead"></head><body><div data-island="live">Live</div>
+<meta name="gofastr-sse" content="/__gofastr/sse?session=dead"></head><body><div data-island="live" data-cui-push>Live</div>
 <script>window.__streams=[];window.EventSource=class{constructor(){window.__streams.push(this)}addEventListener(){}close(){}};</script>
 <script src="/__gofastr/runtime.js"></script></body></html>`, nil)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))

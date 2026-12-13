@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/a2a"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/access"
+	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
@@ -134,11 +135,28 @@ func (a *App) mountA2A() error {
 	}
 	a.a2a = srv
 	a.a2aPath = path
-	a.router.Post(path, srv)
+	a.router.Post(path, refuseA2AEmbedGrant(srv))
 	return nil
 }
 
+func refuseA2AEmbedGrant(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, embedded := fembed.GrantFromContext(r.Context()); embedded {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			//gofastr:allow(rawtext) JSON-RPC protocol text for an agent, beside its numeric code
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-31403,"message":"embed grants cannot access the A2A exchange"}}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func a2aOwnerPrincipal(r *http.Request) (string, bool) {
+	if _, embedded := fembed.GrantFromContext(r.Context()); embedded {
+		return "", false
+	}
 	id, ok := owner.Get(r.Context())
 	if !ok || id == nil {
 		return "", false
@@ -281,29 +299,47 @@ func capitalize(s string) string {
 	return s
 }
 
-func (a *App) entitySkillHandler(set entitySkillSet) a2a.Handler {
-	available := func() string {
-		var acts []string
-		for _, action := range entityActions {
-			if _, ok := set.tools[action]; ok {
-				acts = append(acts, action)
-			}
-		}
-		return strings.Join(acts, ", ")
+func visibleEntityOps(set entitySkillSet, visible []mcp.Tool) string {
+	allowed := make(map[string]bool, len(visible))
+	for _, t := range visible {
+		allowed[t.Name] = true
 	}
+	var acts []string
+	for _, action := range entityActions {
+		if tool, ok := set.tools[action]; ok && allowed[tool.Name] {
+			acts = append(acts, action)
+		}
+	}
+	return strings.Join(acts, ", ")
+}
+
+func rejectEntityOp(t a2a.TaskContext, msg, ops string) error {
+	if ops != "" {
+		msg += "; operations: " + ops
+	}
+	return t.Reject(a2a.TextPart(msg))
+}
+
+func (a *App) entitySkillHandler(set entitySkillSet) a2a.Handler {
 	return func(ctx context.Context, t a2a.TaskContext) error {
+		reqCtx := mcp.WithRequest(ctx, t.Request())
+		visible, err := a.MCP.ListToolsFor(reqCtx)
+		if err != nil {
+			return t.Fail(a2a.TextPart(err.Error()))
+		}
+		ops := visibleEntityOps(set, visible)
 		operation, args, ierr := entityInvocation(t.Message())
 		if ierr != nil {
-			return t.Reject(a2a.TextPart(ierr.Error() + "; operations: " + available()))
+			return rejectEntityOp(t, ierr.Error(), ops)
 		}
 		tool, ok := set.tools[operation]
 		if !ok {
-			return t.Reject(a2a.TextPart(fmt.Sprintf("unknown operation %q; operations: %s", operation, available())))
+			return rejectEntityOp(t, fmt.Sprintf("unknown operation %q", operation), ops)
 		}
 		if err := t.Working(); err != nil {
 			return err
 		}
-		result, err := a.MCP.CallToolFor(mcp.WithRequest(ctx, t.Request()), tool.Name, args)
+		result, err := a.MCP.CallToolFor(reqCtx, tool.Name, args)
 		if err != nil {
 			var ae *a2a.Error
 			if errors.As(err, &ae) {

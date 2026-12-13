@@ -33,11 +33,16 @@ invariants:
       - test: framework/openapi.TestBulkPathsOnlyForMounted
       - test: framework/openapi.TestBulkPathsFollowRequestView
   - id: request-view-shows-readable-only
-    rule: RequestView builds the document from only the entities the caller passes CanReadScoped and the "<table>:read" token scope for, so an unreadable entity's name, paths, columns and relation targets are absent.
+    rule: RequestView builds the document from only the entities the caller passes CanReadScoped and the "<table>:read" token scope for, so an unreadable entity's name, paths, columns, relation targets and ?include= relations are absent.
     enforced_by:
       - test: framework.TestOpenAPISpecHidesUngrantedEntities
       - test: framework/openapi.TestRequestViewFollowsTokenScopes
       - test: framework/openapi.TestRequestViewDoesNotNameUnreadableRelationTargets
+      - test: framework/openapi.TestRequestViewHidesUnreadableRelations
+  - id: request-view-omits-unpermitted-ops
+    rule: RequestView omits write CRUD, batch, bulk, pick, permission-gated transition and custom-endpoint operations the caller's session, scopes or RBAC grants cannot invoke.
+    enforced_by:
+      - test: framework/openapi.TestRequestViewOmitsUnpermittedOps
   - id: spec-bytes-deterministic
     rule: Entities are emitted in AllSorted order, so the same registry always builds the same document.
     enforced_by:

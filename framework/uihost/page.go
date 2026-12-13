@@ -92,6 +92,13 @@ func (ds *UIHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ds *UIHost) handlePage(w http.ResponseWriter, r *http.Request) {
+	if ds.refuseUncleanPath(w, r) {
+		return
+	}
+	ds.dispatchPage(w, r)
+}
+
+func (ds *UIHost) dispatchPage(w http.ResponseWriter, r *http.Request) {
 	w, r = renderdiag.TestResponse(w, r)
 	path := routePath(r)
 	if addr := r.Header.Get("X-Gofastr-Part"); addr != "" {
@@ -102,41 +109,67 @@ func (ds *UIHost) handlePage(w http.ResponseWriter, r *http.Request) {
 		ds.handlePartialPage(w, r, path)
 		return
 	}
-	if target, ok := ds.App.ResolveRedirect(path); ok && handler.IsSafeRelativePath(target) {
-		http.Redirect(w, r, scrubCtl(escapeRedirectLocation(redirecturl.CarryQuery(target, r.URL.RawQuery))), http.StatusPermanentRedirect)
+	if ds.redirectRegistered(w, r, path) {
 		return
 	}
-	if ds.negotiatesMarkdown() {
-		if acceptsMarkdown(r) {
-			if ds.serveMarkdownForPage(w, r) {
-				return
-			}
-		}
-		w.Header().Add("Vary", "Accept")
+	if ds.answerPageMarkdown(w, r) {
+		return
 	}
 
 	ctx := app.WithRequest(r.Context(), r)
 	ctx = withRouteMatch(ctx, ds.App.Router, path)
 	ctx = store.WithValues(ctx)
 	ctx, recorded := app.TrackStatus(ctx)
-	var res app.RenderResult
 	res, err := ds.App.RenderPageResult(ctx, path)
 	if err != nil {
 		ds.servePageFailure(w, r, path, err)
 		return
 	}
-	switch res.Kind {
-	case app.DecisionRedirect:
-		if scriptFetch(r) && writeDocumentRedirect(w, res.URL) {
-			return
-		}
-		http.Redirect(w, r, scrubCtl(escapeRedirectLocation(res.URL)), http.StatusSeeOther)
-		return
-	case app.DecisionBlock:
-		writeBlock(w, r, res)
+	if answerPageDecision(w, r, res) {
 		return
 	}
 	ds.finishPageDocument(w, r, withOutcome(ctx, res), res.HTML, path, res.Component, pageStatus(res, recorded()))
+}
+
+// redirectRegistered answers a path registered as a redirect with the 308 to
+// its target, the request's query carried over.
+func (ds *UIHost) redirectRegistered(w http.ResponseWriter, r *http.Request, path string) bool {
+	target, ok := ds.App.ResolveRedirect(path)
+	if !ok || !handler.IsSafeRelativePath(target) {
+		return false
+	}
+	http.Redirect(w, r, scrubCtl(escapeRedirectLocation(redirecturl.CarryQuery(target, r.URL.RawQuery))), http.StatusPermanentRedirect)
+	return true
+}
+
+// answerPageMarkdown answers a page that asks for text/markdown with its
+// markdown; otherwise it notes that the answer varies with Accept.
+func (ds *UIHost) answerPageMarkdown(w http.ResponseWriter, r *http.Request) bool {
+	if !ds.negotiatesMarkdown() {
+		return false
+	}
+	if acceptsMarkdown(r) && ds.serveMarkdownForPage(w, r) {
+		return true
+	}
+	w.Header().Add("Vary", "Accept")
+	return false
+}
+
+// answerPageDecision answers a policy redirect or block; it answers nothing
+// for a page that renders.
+func answerPageDecision(w http.ResponseWriter, r *http.Request, res app.RenderResult) bool {
+	switch res.Kind {
+	case app.DecisionRedirect:
+		if scriptFetch(r) && writeDocumentRedirect(w, res.URL) {
+			return true
+		}
+		http.Redirect(w, r, scrubCtl(escapeRedirectLocation(res.URL)), http.StatusSeeOther)
+		return true
+	case app.DecisionBlock:
+		writeBlock(w, r, res)
+		return true
+	}
+	return false
 }
 
 func (ds *UIHost) servePageFailure(w http.ResponseWriter, r *http.Request, path string, err error) {

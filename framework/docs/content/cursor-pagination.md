@@ -58,8 +58,8 @@ When `hasMore` is `false`, `cursor` is empty and you have reached the end.
 ## Rules and guarantees
 
 - **Cursor column types:** every cursor column must be non-null and not JSON; `Define` panics on a JSON or nullable cursor column. To page by a value inside a JSON document, copy it into its own `Required` scalar column and name that column in `CursorFields`.
-- **Sort order:** cursor queries order by `CursorFields`, then any primary-key column missing from it. If `?sort=` is supplied in cursor mode, it is validated (rejecting unknown/`Hidden`/`NoQuery` columns) and then ignored.
-- **Opaque tokens:** treat cursors as opaque strings. Tampered, malformed, or column-mismatched tokens return `400`.
+- **Sort order:** cursor queries order by `CursorFields`, then any primary-key column missing from it. If `?sort=` is supplied in cursor mode, it is validated (rejecting unknown/`Hidden`/`NoQuery`/`JSON` columns) and then ignored.
+- **Opaque tokens:** treat cursors as opaque strings. Forged, truncated, `null`-valued, unknown-field, duplicate-field, or column-mismatched tokens return `400`.
 - **Filters stay in the query string:** pass the same filter parameters (`?status=open&cursor=...`) on each subsequent page; the cursor encodes only the keyset position.
 - **Scopes apply on every page:** `Scope.OwnerField`, `Scope.MultiTenant`, `Scope.SoftDelete`, and `ReadScope` apply identically to cursor queries.
 - **Index the full cursor order:** add a composite SQL index on `CursorFields` plus the appended key columns (for the example above, `(created_at, id)`) so keyset seeks stay `O(log N)`.

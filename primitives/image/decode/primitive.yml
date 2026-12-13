@@ -31,10 +31,11 @@ invariants:
     enforced_by:
       - test: framework/image.TestSweepImageFormatMIME
   - id: source-bytes-capped
-    rule: DecodeWithConfig reads at most MaxSourceBytes+1 bytes (64 MiB by default) and returns ErrSourceTooLarge past the cap, and a cap of MaxInt64 still reads the source.
+    rule: DecodeWithConfig, Open and OpenFS read at most MaxSourceBytes+1 bytes (64 MiB by default), DecodeBytes and DecodeBytesWithConfig enforce MaxSourceBytes on their input slice, each returning ErrSourceTooLarge past the cap, and a cap of MaxInt64 still reads the source.
     enforced_by:
       - test: framework/image.TestDecodeRedCapsSourceBytes
       - test: framework/image.TestDecodeMaxIntSourceCapStillReads
+      - test: framework/image.TestSourceCapAcrossDecodeSurfaces
   - id: pixel-guard-before-decode
     rule: A source whose declared width times height exceeds MaxPixels (64 MP by default) returns ErrDecompressionBomb from its header alone, for every sniffed format.
     enforced_by:

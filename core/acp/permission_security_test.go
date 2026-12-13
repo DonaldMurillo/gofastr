@@ -117,3 +117,93 @@ func TestPermissionErrorDataSettles(t *testing.T) {
 		})
 	}
 }
+
+func runPermissionOptionCheck(t *testing.T, loadSurface bool, offered []acp.PermissionOption, reply string) acp.RequestPermissionOutcome {
+	t.Helper()
+	outcomeCh := make(chan acp.RequestPermissionOutcome, 1)
+	errCh := make(chan error, 1)
+	askPermission := func(ctx context.Context, out *acp.Client) {
+		outcome, err := out.RequestPermission(ctx, acp.ToolCallUpdate{ToolCallID: "c1"}, offered)
+		outcomeCh <- outcome
+		errCh <- err
+	}
+	var d *dialog
+	if loadSurface {
+		agent := &fakeLoadingAgent{loadFn: func(ctx context.Context, id, _ string, out *acp.Client) (acp.Session, error) {
+			askPermission(ctx, out)
+			return &fakeSession{id: id}, nil
+		}}
+		d = startDialog(t, agent, nil)
+		d.initialize()
+		d.request(5, "session/load", map[string]any{"sessionId": "s1", "cwd": "/tmp/p", "mcpServers": []any{}})
+	} else {
+		agent := &fakeAgent{newFn: func(context.Context, string) (acp.Session, error) {
+			return &fakeSession{id: "s1", promptFn: func(ctx context.Context, _ []acp.ContentBlock, out *acp.Client) (string, error) {
+				askPermission(ctx, out)
+				return acp.StopEndTurn, nil
+			}}, nil
+		}}
+		d = startDialog(t, agent, nil)
+		sid := d.newSession("/tmp/p")
+		d.request(5, "session/prompt", map[string]any{
+			"sessionId": sid,
+			"prompt":    []any{map[string]any{"type": "text", "text": "go"}},
+		})
+	}
+	ask := d.frame()
+	if ask["method"] != "session/request_permission" {
+		t.Fatalf("first frame = %v, want session/request_permission", ask)
+	}
+	d.send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      int(ask["id"].(float64)),
+		"result":  map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": reply}},
+	})
+	select {
+	case got := <-outcomeCh:
+		if err := <-errCh; err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return got
+	case <-time.After(3 * time.Second):
+		t.Fatal("permission outcome timed out")
+		return acp.RequestPermissionOutcome{}
+	}
+}
+
+// Property: Client.RequestPermission coerces a selected answer whose optionId
+// was not in the offered PermissionOption list to OutcomeCancelled on both the
+// session/prompt and session/load surfaces.
+func TestPermissionRefusesUnofferedOption(t *testing.T) {
+	allowOrReject := []acp.PermissionOption{
+		{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
+		{OptionID: "reject-once", Name: "Reject", Kind: acp.PermissionRejectOnce},
+	}
+	cases := []struct {
+		name    string
+		offered []acp.PermissionOption
+		reply   string
+		want    string
+	}{
+		{"forged allow-always", allowOrReject, "allow-always", acp.OutcomeCancelled},
+		{"forged allow-once against reject-only", allowOrReject[1:], "allow-once", acp.OutcomeCancelled},
+		{"forged selection with no options", nil, "allow-once", acp.OutcomeCancelled},
+		{"offered allow-once succeeds", allowOrReject, "allow-once", acp.OutcomeSelected},
+	}
+	for _, surface := range []struct {
+		name string
+		load bool
+	}{{"prompt", false}, {"load", true}} {
+		for _, tc := range cases {
+			t.Run(surface.name+"/"+tc.name, func(t *testing.T) {
+				got := runPermissionOptionCheck(t, surface.load, tc.offered, tc.reply)
+				if got.Outcome != tc.want {
+					t.Errorf("SECURITY: [acp-perm-option] forged optionId=%q returned %+v, want outcome=%q", tc.reply, got, tc.want)
+				}
+				if tc.want == acp.OutcomeCancelled && got.OptionID != "" {
+					t.Errorf("cancelled outcome kept OptionID %q", got.OptionID)
+				}
+			})
+		}
+	}
+}

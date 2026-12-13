@@ -44,6 +44,7 @@ type Tool struct {
 
 	callHandler  ToolHandler
 	handlerGates []func(context.Context) error
+	listGate     func(ctx context.Context) error
 }
 
 // ToolOption customizes a tool at registration.
@@ -75,6 +76,17 @@ func WithToolGate(gate func(ctx context.Context) error) ToolOption {
 		panic("mcp.WithToolGate: nil gate — a nil precondition would silently allow every caller")
 	}
 	return func(t *Tool) { t.Gate = gate }
+}
+
+func withListingGate(gate func(ctx context.Context) error) ToolOption {
+	return func(t *Tool) { t.listGate = gate }
+}
+
+func (t Tool) listingGate() func(ctx context.Context) error {
+	if t.Gate != nil {
+		return t.Gate
+	}
+	return t.listGate
 }
 
 // Server is an MCP server holding tool, resource, template and prompt registries.
@@ -277,7 +289,7 @@ func (s *Server) RegisterTool(name, description string, inputSchema map[string]a
 	}
 	s.notifySubscribers(sseNotification{
 		method:   "notifications/tools/list_changed",
-		itemGate: tool.Gate,
+		itemGate: tool.listingGate(),
 	})
 	return nil
 }
@@ -296,7 +308,7 @@ func (s *Server) UnregisterTool(name string) bool {
 	}
 	s.notifySubscribers(sseNotification{
 		method:   "notifications/tools/list_changed",
-		itemGate: tool.Gate,
+		itemGate: tool.listingGate(),
 	})
 	return true
 }
@@ -314,7 +326,7 @@ func (s *Server) UnregisterDevImpliedTools() []string {
 		if tool.devImplied {
 			delete(s.tools, name)
 			delete(s.annotationWarned, name)
-			out = append(out, withdrawn{name: name, gate: tool.Gate})
+			out = append(out, withdrawn{name: name, gate: tool.listingGate()})
 		}
 	}
 	s.mu.Unlock()
@@ -362,7 +374,7 @@ func (s *Server) ListToolsFor(ctx context.Context) ([]Tool, error) {
 }
 
 func (s *Server) listTools(ctx context.Context) []Tool {
-	tools := s.toolSnapshot(func(t Tool) bool { return !gateRefused(t.Gate, ctx) })
+	tools := s.toolSnapshot(func(t Tool) bool { return !gateRefused(t.listingGate(), ctx) })
 	slices.SortFunc(tools, func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })
 	return tools
 }

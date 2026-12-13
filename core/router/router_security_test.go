@@ -496,6 +496,32 @@ func TestSanitizeTruncatesAtFirstBadByte(t *testing.T) {
 	}
 }
 
+// A backslash and a lone "." segment are cut like CR and ".." are: on
+// Windows "..\admin" walks out of a root as surely as "../admin" does,
+// and the screen router already cuts both. One rule, in
+// routepattern.CutUnroutable, for both routers.
+func TestSanitizeCutsBackslashAndDotSegment(t *testing.T) {
+	cases := []struct {
+		in       string
+		catchAll bool
+		want     string
+	}{
+		{"..\\admin", false, ""},
+		{"..\\admin", true, ""},
+		{"docs\\..\\admin", false, "docs"},
+		{".", false, ""},
+		{"a/./b", true, "a/"},
+		{".env", false, ".env"},
+		{"a.b", false, "a.b"},
+		{"v1..2", false, "v1..2"},
+	}
+	for _, c := range cases {
+		if got := SanitizePathParam(c.in, c.catchAll); got != c.want {
+			t.Errorf("SanitizePathParam(%q, catchAll=%v) = %q, want %q", c.in, c.catchAll, got, c.want)
+		}
+	}
+}
+
 // TestRouterEmptySegmentShapes pins that an empty path segment can never
 // masquerade as a parameter value. Property: {name} requires a non-empty
 // segment, so "/users/" and "/users" 404 without dispatching the handler,

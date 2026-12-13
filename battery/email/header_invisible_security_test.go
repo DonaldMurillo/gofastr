@@ -70,3 +70,71 @@ func firstHeaderLine(msg []byte) string {
 	}
 	return s
 }
+
+// TestHeaderRefusesEncodedControlChars pins that RFC 2047 encoded-words cannot
+// smuggle CR/LF, invisible/bidi codepoints, or uninspectable charsets past
+// assertNoHeaderInjection across every header and validation surface.
+func TestHeaderRefusesEncodedControlChars(t *testing.T) {
+	t.Parallel()
+	clean := Email{
+		From:     "=?utf-8?q?Caf=C3=A9?= <cafe@example.com>",
+		To:       []string{"=?utf-8?q?Zo=C3=AB?= <zoe@example.com>"},
+		Subject:  "=?utf-8?q?Caf=C3=A9?=",
+		Headers:  map[string]string{"X-Note": "=?utf-8?q?Caf=C3=A9?="},
+		TextBody: "hello",
+	}
+	if _, err := buildMessage(clean); err != nil {
+		t.Fatalf("clean RFC 2047 email refused: %v", err)
+	}
+	if err := ValidateAddress(clean.From); err != nil {
+		t.Fatalf("clean RFC 2047 address refused: %v", err)
+	}
+
+	attacks := []struct {
+		name string
+		word string
+	}{
+		{"q-crlf", "=?utf-8?q?hi=0D=0ABcc:_evil@x.test?="},
+		{"b-crlf", "=?utf-8?b?aGkNCkJjYzogZXZpbEB4LnRlc3Q=?="},
+		{"q-rlo", "=?utf-8?q?Team_=E2=80=AE_Alice?="},
+		{"unhandled-charset", "=?windows-1252?q?hi=0D=0ABcc:_evil@x.test?="},
+	}
+	for _, atk := range attacks {
+		t.Run(atk.name, func(t *testing.T) {
+			assertEncodedHeaderRefused(t, atk.word)
+		})
+	}
+}
+
+func assertEncodedHeaderRefused(t *testing.T, word string) {
+	t.Helper()
+	base := Email{From: "noreply@example.com", To: []string{"user@example.com"}, Subject: "ok", TextBody: "body"}
+	surfaces := map[string]func() error{
+		"Subject": func() error { e := base; e.Subject = word; _, err := buildMessage(e); return err },
+		"From": func() error {
+			e := base
+			e.From = word + " <noreply@example.com>"
+			_, err := buildMessage(e)
+			return err
+		},
+		"To": func() error {
+			e := base
+			e.To = []string{word + " <user@example.com>"}
+			_, err := buildMessage(e)
+			return err
+		},
+		"Headers": func() error { return ValidateHeaders(map[string]string{"X-Note": word}) },
+		"Address": func() error { return ValidateAddress(word + " <user@example.com>") },
+		"Attach": func() error {
+			e := base
+			e.Attachments = []Attachment{{Filename: word + ".txt", Content: []byte("x")}}
+			_, err := buildMessage(e)
+			return err
+		},
+	}
+	for surface, fn := range surfaces {
+		if err := fn(); err == nil {
+			t.Errorf("surface %s accepted RFC 2047 smuggling payload %q", surface, word)
+		}
+	}
+}

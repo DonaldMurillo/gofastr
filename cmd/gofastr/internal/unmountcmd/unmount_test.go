@@ -16,7 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/codegen"
 	"github.com/DonaldMurillo/gofastr/core/settings"
-	"github.com/DonaldMurillo/gofastr/internal/heldfiletest"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 func TestUnmountSourcePathForms(t *testing.T) {
@@ -657,15 +657,14 @@ func TestRemountRefusesMissingUpstream(t *testing.T) {
 // left it empty with the undo never run; each is renamed over whole.
 func TestApplyImportRewireReplacesWhole(t *testing.T) {
 	dir := t.TempDir()
-	clitest.WriteTestFile(t, filepath.Join(dir, "a.go"), "package a\n")
-	old := heldfiletest.Held(t, filepath.Join(dir, "a.go"))
+	aPath := filepath.Join(dir, "a.go")
+	clitest.WriteTestFile(t, aPath, "package a\n")
 	plan := []importRewire{{name: "a.go", mode: 0o664, old: "package a\n", new: "package a // new\n"}}
-	if _, err := applyImportRewire(dir, plan, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := old(); got != "package a\n" {
-		t.Fatalf("the old handle reads %q: rewritten in place", got)
-	}
+	filepermtest.AssertReplacesWhole(t, aPath, func() error {
+		_, err := applyImportRewire(dir, plan, false)
+		return err
+	})
+	_ = os.Remove(aPath + ".tmp")
 	if got, _ := os.ReadFile(filepath.Join(dir, "a.go")); string(got) != "package a // new\n" {
 		t.Fatalf("a.go = %q", got)
 	}

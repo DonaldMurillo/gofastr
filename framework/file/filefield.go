@@ -68,6 +68,19 @@ func (f *FileField) Validate() error {
 	if f == nil {
 		return nil
 	}
+	if err := f.validateLengthsAndSize(); err != nil {
+		return err
+	}
+	if err := f.validateRefsAndChars(); err != nil {
+		return err
+	}
+	if !isSafeMIMEString(f.MimeType) {
+		return fmt.Errorf("%w: %q", ErrFileFieldMimeUnsafe, f.MimeType)
+	}
+	return f.Image.Validate()
+}
+
+func (f *FileField) validateLengthsAndSize() error {
 	for _, entry := range []struct {
 		key string
 		val string
@@ -77,74 +90,73 @@ func (f *FileField) Validate() error {
 		{"mimeType", f.MimeType},
 		{"storageRef", f.StorageRef},
 	} {
-		name, v := entry.key, entry.val
-		if len(v) > MaxFileFieldStringBytes {
-			return fmt.Errorf("%w: field %q is %d bytes (max %d)", ErrFileFieldOversize, name, len(v), MaxFileFieldStringBytes)
+		if len(entry.val) > MaxFileFieldStringBytes {
+			return fmt.Errorf("%w: field %q is %d bytes (max %d)", ErrFileFieldOversize, entry.key, len(entry.val), MaxFileFieldStringBytes)
 		}
 	}
 	if f.Size < 0 {
 		return fmt.Errorf("%w: size %d", ErrFileFieldSize, f.Size)
 	}
+	return nil
+}
+
+func (f *FileField) validateRefsAndChars() error {
 	if isUnsafeURLScheme(f.URL) {
 		return fmt.Errorf("%w: %q", ErrFileFieldURLScheme, f.URL)
 	}
-	if hasTraversal(f.URL) {
-		return fmt.Errorf("%w: url %q", ErrFileFieldTraversal, f.URL)
+	if isUnsafeURLScheme(f.StorageRef) {
+		return fmt.Errorf("%w: storage_ref %q", ErrFileFieldURLScheme, f.StorageRef)
 	}
-	if hasTraversal(f.StorageRef) {
-		return fmt.Errorf("%w: storage_ref %q", ErrFileFieldTraversal, f.StorageRef)
-	}
-	if hasTraversal(f.Filename) {
-		return fmt.Errorf("%w: filename %q", ErrFileFieldTraversal, f.Filename)
-	}
-	for _, entry := range []struct {
+	fields := []struct {
 		key string
 		val string
 	}{
 		{"url", f.URL},
-		{"filename", f.Filename},
 		{"storage_ref", f.StorageRef},
-	} {
-		name, v := entry.key, entry.val
-		if i := indexControlByte(v); i >= 0 {
-			return fmt.Errorf("%w: %s contains %#x at offset %d", ErrFileFieldControlBytes, name, v[i], i)
+		{"filename", f.Filename},
+	}
+	for _, entry := range fields {
+		if hasTraversal(entry.val) {
+			return fmt.Errorf("%w: %s %q", ErrFileFieldTraversal, entry.key, entry.val)
 		}
 	}
-
-	for _, entry := range []struct {
-		key string
-		val string
-	}{
-		{"url", f.URL},
-		{"filename", f.Filename},
-		{"storage_ref", f.StorageRef},
-	} {
-		name, v := entry.key, entry.val
-		if r, off := indexForgedRune(v); off >= 0 {
+	for _, entry := range fields {
+		if i := indexControlByte(entry.val); i >= 0 {
+			return fmt.Errorf("%w: %s contains %#x at offset %d", ErrFileFieldControlBytes, entry.key, entry.val[i], i)
+		}
+	}
+	for _, entry := range fields {
+		if r, off := indexForgedRune(entry.val); off >= 0 {
 			return fmt.Errorf("%w: %s contains invisible or bidi rune U+%04X at offset %d",
-				ErrFileFieldControlBytes, name, r, off)
+				ErrFileFieldControlBytes, entry.key, r, off)
 		}
 	}
-	if !isSafeMIMEString(f.MimeType) {
-		return fmt.Errorf("%w: %q", ErrFileFieldMimeUnsafe, f.MimeType)
-	}
-	return f.Image.Validate()
+	return nil
 }
 
-func isUnsafeURLScheme(url string) bool {
+func isUnsafeURLScheme(raw string) bool {
+	if raw == "" {
+		return false
+	}
 	cleaned := strings.Map(func(r rune) rune {
 		switch r {
 		case '\t', '\n', '\r':
 			return -1
 		}
 		return r
-	}, url)
+	}, raw)
 	cleaned = strings.TrimLeft(cleaned, "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f"+
 		"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f ")
-	lower := strings.ToLower(cleaned)
-	for _, bad := range []string{"javascript:", "vbscript:", "data:"} {
-		if strings.HasPrefix(lower, bad) {
-			return true
+	if strings.HasPrefix(cleaned, "//") || strings.HasPrefix(cleaned, "\\") {
+		return true
+	}
+	for i := range len(cleaned) {
+		switch cleaned[i] {
+		case ':':
+			scheme := strings.ToLower(cleaned[:i])
+			return scheme != "http" && scheme != "https"
+		case '/', '?', '#':
+			return false
 		}
 	}
 	return false
@@ -206,48 +218,22 @@ func ProcessFileField(ctx context.Context, store upload.Storage, file interface 
 		o(&cfg)
 	}
 
-	limited := io.LimitReader(readerOf(file), MaxProcessFileSize+1)
-	var buf bytes.Buffer
-	size, err := buf.ReadFrom(limited)
+	data, err := readCappedFile(readerOf(file))
 	if err != nil {
-		return nil, fmt.Errorf("filefield: reading file: %w", err)
+		return nil, err
 	}
-	if size > MaxProcessFileSize {
-		return nil, fmt.Errorf("%w: %d bytes (max %d)", ErrFileFieldTooLarge, size, MaxProcessFileSize)
-	}
-
-	data := buf.Bytes()
-
 	if err := rejectUnsafeContent(data); err != nil {
 		return nil, err
 	}
-	if cfg.stripMetadata {
-		stripped, err := stripImageMetadata(data)
-		if err != nil {
-			return nil, fmt.Errorf("filefield: stripping image metadata: %w", err)
-		}
-		if stripped != nil {
-			data = stripped
-			size = int64(len(data))
-			if size > MaxProcessFileSize {
-				return nil, fmt.Errorf("%w: %d bytes after metadata strip (max %d)",
-					ErrFileFieldTooLarge, size, MaxProcessFileSize)
-			}
-		}
-	}
-
 	mimeType := http.DetectContentType(data)
 	if cfg.allow != nil && !upload.MIMEAllowed(mimeType, cfg.allow) {
 		return nil, fmt.Errorf("%w: %s", ErrFileFieldType, upload.MediaType(mimeType))
 	}
-	if mimeType == "application/octet-stream" {
-		if detected := detectMIMEFromName(filename); detected != "" {
-			mimeType = detected
-		}
+	data, mimeType, err = finalizeContent(data, mimeType, filename, cfg.stripMetadata)
+	if err != nil {
+		return nil, err
 	}
-
 	path := GenerateFilePath(entityName, fieldName, filename)
-
 	if err := store.Save(ctx, path, bytes.NewReader(data)); err != nil {
 		return nil, fmt.Errorf("filefield: saving file: %w", err)
 	}
@@ -256,24 +242,67 @@ func ProcessFileField(ctx context.Context, store upload.Storage, file interface 
 		URL:        keyURLPath(path),
 		Filename:   upload.SanitizeFilename(filename),
 		MimeType:   mimeType,
-		Size:       size,
+		Size:       int64(len(data)),
 		StorageRef: path,
 	}
 
 	if cfg.deriver != nil {
-		rec := &recordingStore{Storage: store}
-		derived, err := cfg.deriver.DeriveImage(ctx, rec, data, path)
+		derived, err := deriveWithRollback(ctx, store, cfg.deriver, data, path)
 		if err != nil {
-			cleanupOrphans(ctx, store, path, derived, rec.written())
-			return nil, fmt.Errorf("filefield: deriving image renditions: %w", err)
-		}
-		if err := derived.Validate(); err != nil {
-			cleanupOrphans(ctx, store, path, derived, rec.written())
-			return nil, fmt.Errorf("filefield: derived image metadata: %w", err)
+			return nil, err
 		}
 		ff.Image = derived
 	}
 	return ff, nil
+}
+
+func readCappedFile(r io.Reader) ([]byte, error) {
+	var buf bytes.Buffer
+	size, err := buf.ReadFrom(io.LimitReader(r, MaxProcessFileSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("filefield: reading file: %w", err)
+	}
+	if size > MaxProcessFileSize {
+		return nil, fmt.Errorf("%w: %d bytes (max %d)", ErrFileFieldTooLarge, size, MaxProcessFileSize)
+	}
+	return buf.Bytes(), nil
+}
+
+func finalizeContent(data []byte, mimeType, filename string, strip bool) ([]byte, string, error) {
+	if strip {
+		stripped, err := stripImageMetadata(data)
+		if err != nil {
+			return nil, "", fmt.Errorf("filefield: stripping image metadata: %w", err)
+		}
+		if stripped != nil {
+			if int64(len(stripped)) > MaxProcessFileSize {
+				return nil, "", fmt.Errorf("%w: %d bytes after metadata strip (max %d)",
+					ErrFileFieldTooLarge, len(stripped), MaxProcessFileSize)
+			}
+			data = stripped
+			mimeType = http.DetectContentType(stripped)
+		}
+	}
+	if mimeType == "application/octet-stream" {
+		if detected := detectMIMEFromName(filename); detected != "" {
+			mimeType = detected
+		}
+	}
+	return data, mimeType, nil
+}
+
+func deriveWithRollback(ctx context.Context, store upload.Storage, deriver ImageDeriver, data []byte, path string) (*ImageDerivatives, error) {
+	rec := &recordingStore{Storage: store}
+	derived, err := deriver.DeriveImage(ctx, rec, data, path)
+	if err != nil {
+		cleanupOrphans(ctx, store, path, derived, rec.written())
+		return nil, fmt.Errorf("filefield: deriving image renditions: %w", err)
+	}
+	if err := derived.Validate(); err != nil {
+		cleanupOrphans(ctx, store, path, derived, rec.written())
+		return nil, fmt.Errorf("filefield: derived image metadata: %w", err)
+	}
+	return derived, nil
 }
 
 func cleanupOrphans(ctx context.Context, store upload.Storage, primary string, derived *ImageDerivatives, written []string) {
@@ -562,12 +591,10 @@ func detectMIMEFromName(filename string) string {
 		".png":  "image/png",
 		".gif":  "image/gif",
 		".webp": "image/webp",
-		".svg":  "image/svg+xml",
 		".pdf":  "application/pdf",
 		".txt":  "text/plain",
 		".csv":  "text/csv",
 		".json": "application/json",
-		".xml":  "application/xml",
 		".zip":  "application/zip",
 	}
 	if m, ok := mimeMap[ext]; ok {

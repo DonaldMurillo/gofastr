@@ -19,6 +19,7 @@ invariants:
     rule: Read, Edit and every file Grep walks open through openRegularPath, which stats the path, symlinks followed, refuses anything but a regular file, and checks the open handle again.
     enforced_by:
       - test: framework/experimental/harness/tool/builtins.TestReadAndEditRefuseNonRegularFiles
+      - test: framework/experimental/harness/tool/builtins.TestBuiltinToolsRefuseBadArgumentsAndUnusablePaths
       - test: framework/experimental/harness/tool/builtins.TestGrepSkipsFIFO
   - id: grep-byte-cap
     rule: Grep reads at most 8 MiB of one file and says so in the result when the file held more, CRLF lines included.

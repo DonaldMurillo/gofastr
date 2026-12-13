@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -234,7 +235,12 @@ func TestRepoSecretsHostileKeyNameStoppedAtSource(t *testing.T) {
 // directory name carrying escapes reaches the terminal inert.
 func TestRepoSecretsPromptAndRefusalCarryNoLiveEscapes(t *testing.T) {
 	parent := t.TempDir()
-	repo := filepath.Join(parent, "evil\x1b]52;c;cHduZWQ=\a\x1b[2J\u009b31m\u202e")
+	name := "evil\x1b]52;c;cHduZWQ=\a\x1b[2J\u009b31m\u202e"
+	if runtime.GOOS == "windows" {
+		// Win32 forbids C0 control bytes (0x00-0x1F) in paths, so use C1 CSI and bidi overrides.
+		name = "evil\u009b31mcHduZWQ=\u202e"
+	}
+	repo := filepath.Join(parent, name)
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}

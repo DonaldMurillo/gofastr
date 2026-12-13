@@ -2,13 +2,32 @@ package plugincmd
 
 import (
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/cliplugin"
 )
 
+// requireTrustedPluginConfigDir probes cliplugin's own config-directory safety
+// check on Windows and skips when the host's %TEMP%/%USERPROFILE% ancestor
+// chain carries write ACEs for untrusted SIDs. On non-Windows hosts it is a
+// no-op so real permission regressions never turn into skips.
+func requireTrustedPluginConfigDir(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return
+	}
+	probe := filepath.Join(t.TempDir(), "plugins.yml")
+	err := cliplugin.SaveUserConfig(probe, cliplugin.UserConfig{Version: cliplugin.ConfigVersion})
+	if err != nil && strings.Contains(err.Error(), "refusing plugin config ") {
+		t.Skipf("precondition unmet: host temp directory fails cliplugin's owner-only ACL check (clean %%TEMP%%/%%USERPROFILE%% ancestor DACLs required): %v", err)
+	}
+}
+
 func TestUntrustFromChildWithBrokenSettings(t *testing.T) {
+	requireTrustedPluginConfigDir(t)
 	for name, settingsText := range map[string]string{
 		"plugin typo":     "plugins:\n  - name: check\n    commnad: [./check]\n",
 		"unknown section": "plugins:\n  - name: check\n    command: [./check]\nplugns: []\n",

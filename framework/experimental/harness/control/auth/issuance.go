@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 )
@@ -131,7 +132,7 @@ func (c PrintTTYChannel) Show(ctx context.Context, code string, desc string) err
 	if c.W == nil {
 		return errors.New("auth: PrintTTYChannel has no writer")
 	}
-	msg := fmt.Sprintf("\n  gofastr harness: confirm token mint %s\n  code: %s\n\n", desc, code)
+	msg := fmt.Sprintf("\n  gofastr harness: confirm token mint %s\n  code: %s\n\n", textsafe.ScrubControlBytes(desc), code)
 	_, err := c.W.Write([]byte(msg))
 	return err
 }

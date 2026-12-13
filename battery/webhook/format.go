@@ -221,7 +221,7 @@ func (f SignatureFormat) Verify(secret string, h http.Header, body []byte, toler
 }
 
 func (f SignatureFormat) verify(secret string, h http.Header, body []byte, tolerance time.Duration, gofastrFields bool) bool {
-	if f.Validate() != nil || strings.TrimSpace(secret) == "" || tolerance <= 0 {
+	if f.Validate() != nil || strings.TrimSpace(secret) == "" || tolerance <= 0 || f.hasDuplicateHeader(h) {
 		return false
 	}
 	if f.verifyIn(f.Header, secret, h, body, tolerance, gofastrFields) {
@@ -230,38 +230,71 @@ func (f SignatureFormat) verify(secret string, h http.Header, body []byte, toler
 	return f.NextHeader != "" && f.verifyIn(f.NextHeader, secret, h, body, tolerance, gofastrFields)
 }
 
+func (f SignatureFormat) hasDuplicateHeader(h http.Header) bool {
+	for _, name := range f.headers() {
+		if len(h.Values(name)) > 1 {
+			return true
+		}
+	}
+	return false
+}
+
 // verifyIn checks the signature carried in header name.
 func (f SignatureFormat) verifyIn(name, secret string, h http.Header, body []byte, tolerance time.Duration, gofastrFields bool) bool {
 	got := h.Get(name)
 	if got == "" {
 		return false
 	}
-	var tsRaw string
-	if gofastrFields {
-		tsRaw, got = gofastrSignatureFields(got)
-	} else {
-		tsRaw = f.timestampFrom(got, h)
-		if !allDigits(tsRaw) {
-			return false
-		}
+	event, deliveryID := h.Get(f.eventHeader()), h.Get(f.deliveryIDHeader())
+	if strings.ContainsAny(event, "\r\n") || strings.ContainsAny(deliveryID, "\r\n") {
+		return false
 	}
+	tsRaw, sig, ok := f.extractTimestampAndSig(got, h, gofastrFields)
+	if !ok {
+		return false
+	}
+	ts, ok := parseFreshTimestamp(tsRaw, tolerance)
+	if !ok {
+		return false
+	}
+	if gofastrFields && !timestampHeaderMatches(h, f.TimestampHeader, ts) {
+		return false
+	}
+	want := f.Sign(secret, ts, event, deliveryID, body)
+	if gofastrFields {
+		want = want[len(want)-hex.EncodedLen(sha256.Size):]
+	}
+	return hmac.Equal([]byte(sig), []byte(want))
+}
+
+func (f SignatureFormat) extractTimestampAndSig(got string, h http.Header, gofastrFields bool) (string, string, bool) {
+	if gofastrFields {
+		tsRaw, sig := gofastrSignatureFields(got)
+		return tsRaw, sig, tsRaw != "" && sig != ""
+	}
+	tsRaw := f.timestampFrom(got, h)
+	return tsRaw, got, allDigits(tsRaw)
+}
+
+func parseFreshTimestamp(tsRaw string, tolerance time.Duration) (int64, bool) {
 	ts, err := strconv.ParseInt(tsRaw, 10, 64)
 	// Reject negative timestamps before subtracting to avoid overflow.
 	if err != nil || ts < 0 {
-		return false
+		return 0, false
 	}
 	delta := time.Now().Unix() - ts
 	if delta < 0 {
 		delta = -delta
 	}
-	if delta > int64(tolerance/time.Second)+1 {
-		return false
+	return ts, delta <= int64(tolerance/time.Second)+1
+}
+
+func timestampHeaderMatches(h http.Header, header string, ts int64) bool {
+	if header == "" {
+		return true
 	}
-	want := f.Sign(secret, ts, h.Get(f.eventHeader()), h.Get(f.deliveryIDHeader()), body)
-	if gofastrFields {
-		want = want[len(want)-hex.EncodedLen(sha256.Size):]
-	}
-	return hmac.Equal([]byte(got), []byte(want))
+	raw := h.Get(header)
+	return raw == "" || raw == strconv.FormatInt(ts, 10)
 }
 
 // timestampFrom reads the timestamp from the exact custom wire format.

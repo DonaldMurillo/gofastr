@@ -126,93 +126,110 @@ func (p *PasswordResetPlugin) forgotHandler(w http.ResponseWriter, r *http.Reque
 	if rejectCrossSiteForm(w, r) {
 		return
 	}
+	if refuseUndecodedMediaType(w, r, true) {
+		return
+	}
 	if !guardAuthLimit(p.limit, w, r) {
 		return
 	}
+	email, ok := p.decodeForgotAddress(w, r)
+	if !ok {
+		return
+	}
+	defer p.answerForgot(w, r, isFormRequest(r))
+	p.mailResetLink(r, email)
+}
+
+// decodeForgotAddress reads and canonicalizes the address, answering a
+// malformed body or address itself. ok is false once answered.
+func (p *PasswordResetPlugin) decodeForgotAddress(w http.ResponseWriter, r *http.Request) (email string, ok bool) {
 	var body struct {
 		Email string `json:"email"`
 	}
-	isForm := isFormRequest(r)
-	if isForm {
+	if isFormRequest(r) {
 		v, ok := decodeFormFields(w, r, "email")
 		if !ok {
-			return
+			return "", false
 		}
 		body.Email = v["email"]
 	} else if !decodeJSONLimited(w, r, &body) {
+		return "", false
+	}
+	email, err := p.mgr.canonicalizeEmail(body.Email)
+	if err != nil {
+		writeAuthErrorFor(w, r, http.StatusBadRequest, err, reasonComposedEmail)
+		return "", false
+	}
+	if !emailWithinLimit(w, r, email) {
+		return "", false
+	}
+	return email, true
+}
+
+// answerForgot writes every address the same answer: a form gets the 303, JSON the 200.
+func (p *PasswordResetPlugin) answerForgot(w http.ResponseWriter, r *http.Request, isForm bool) {
+	if isForm {
+		http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
 		return
 	}
-	{
-		ce, cerr := p.mgr.canonicalizeEmail(body.Email)
-		if cerr != nil {
-			writeAuthErrorFor(w, r, http.StatusBadRequest, cerr, reasonComposedEmail)
-			return
-		}
-		body.Email = ce
-	}
-	if !emailWithinLimit(w, r, body.Email) {
-		return
-	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"sent": true})
+}
 
-	defer func() {
-		if isForm {
-			http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"sent": true})
-	}()
-
+// mailResetLink queues the account's reset link, burning the same work for an address with no account.
+func (p *PasswordResetPlugin) mailResetLink(r *http.Request, email string) {
 	store := p.mgr.UserStore()
 	if store == nil {
 		return
 	}
-	if !p.mgr.allowMailAddress(r.Context(), body.Email) {
+	if !p.mgr.allowMailAddress(r.Context(), email) {
 		p.mgr.emitSecurity(r.Context(), SecurityEvent{
 			Kind:   "password.reset_requested",
-			Email:  body.Email,
+			Email:  email,
 			Remote: remoteHost(r),
 			Meta:   map[string]string{"throttled": "address"},
 		})
 		return
 	}
-	user, _, err := store.FindByEmail(r.Context(), body.Email)
+	user, _, err := store.FindByEmail(r.Context(), email)
 	if err != nil {
 		p.mgr.emitSecurity(r.Context(), SecurityEvent{
 			Kind:   "password.reset_requested",
-			Email:  body.Email,
+			Email:  email,
 			Remote: remoteHost(r),
 			Meta:   map[string]string{"known": "false"},
 		})
 		p.burnUnknownBranchWork(r)
 		return
 	}
-
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{
 		Kind:   "password.reset_requested",
 		UserID: user.GetID(),
-		Email:  body.Email,
+		Email:  email,
 		Remote: remoteHost(r),
 		Meta:   map[string]string{"known": "true"},
 	})
-
 	tok, err := createPurposeToken(r.Context(), p.store, purposeReset, user.GetID(), p.cfg.TokenTTL)
 	if err != nil {
 		return
 	}
+	p.deliverResetLink(r, user.GetEmail(), tok)
+}
+
+// deliverResetLink queues the link, or logs its hashes in DevMode.
+func (p *PasswordResetPlugin) deliverResetLink(r *http.Request, to, tok string) {
 	linkPath := p.cfg.LinkPath
 	if linkPath == "" {
 		linkPath = p.mgr.Config().BasePath + "/reset-password"
 	}
 	resetURL := fmt.Sprintf("%s%s?token=%s", p.cfg.BaseURL, linkPath, tok)
-
 	switch {
 	case p.cfg.EmailSender != nil:
-		p.queueResetEmail(r.Context(), user.GetEmail(), resetURL)
+		p.queueResetEmail(r.Context(), to, resetURL)
 	case p.cfg.DevMode:
 		slog.Info("password-reset dev",
 			"plugin", "password-reset",
-			"email_hash", hashedIdentifier(user.GetEmail()),
+			"email_hash", hashedIdentifier(to),
 			"token_hash", hashedIdentifier(tok))
 	default:
 	}
@@ -238,7 +255,9 @@ func (p *PasswordResetPlugin) OnStop(ctx context.Context) error {
 	return p.delivery.stop(ctx)
 }
 
-func (p *PasswordResetPlugin) dropLinks(ctx context.Context, userID, reason, remote string) {
+// dropLinks purges the account's other reset links and reports a store that
+// could not drop them.
+func (p *PasswordResetPlugin) dropLinks(ctx context.Context, userID, reason, remote string) error {
 	n, supported, err := purgePurposeTokens(ctx, p.store, purposeReset, userID)
 	switch {
 	case err != nil:
@@ -255,82 +274,144 @@ func (p *PasswordResetPlugin) dropLinks(ctx context.Context, userID, reason, rem
 			Meta:   map[string]string{"reason": reason, "count": strconv.Itoa(n)},
 		})
 	}
+	return err
 }
 
 func (p *PasswordResetPlugin) resetHandler(w http.ResponseWriter, r *http.Request) {
 	if rejectCrossSiteForm(w, r) {
 		return
 	}
+	if refuseUndecodedMediaType(w, r, true) {
+		return
+	}
 	if !guardAuthLimit(p.limit, w, r) {
 		return
 	}
-	var body struct {
-		Token    string `json:"token"`
-		Password string `json:"password"`
-	}
-	isForm := isFormRequest(r)
-	if isForm {
-		v, ok := decodeFormFields(w, r, "token", "password")
-		if !ok {
-			return
-		}
-		body.Token, body.Password = v["token"], v["password"]
-	} else if !decodeJSONLimited(w, r, &body) {
-		return
-	}
-	if body.Token == "" || body.Password == "" {
-		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonTokenAndPasswordRequired)
-		return
-	}
-	if len(body.Password) > 128 {
-		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonPasswordTooLong)
-		return
-	}
-
-	setter, ok := p.mgr.UserStore().(PasswordSetter)
+	body, isForm, ok := p.decodeReset(w, r)
 	if !ok {
-		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonStoreNoPasswordSetter)
 		return
 	}
-
-	if err := ValidatePasswordStrength(body.Password); err != nil {
-		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonPasswordTooShort)
+	userID, ok := p.storeResetPassword(w, r, body, isForm)
+	if !ok {
 		return
 	}
-
-	hash, err := HashPassword(body.Password)
-	if err != nil {
-		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonHashFailed)
-		return
-	}
-
-	userID, err := redeemPurposeToken(r.Context(), p.store, purposeReset, body.Token)
-	if err != nil {
-		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonInvalidToken)
-		return
-	}
-	if err := setter.SetPassword(r.Context(), userID, hash); err != nil {
-		if errors.Is(err, ErrUserNotFound) {
-			refuseAuth(w, r, isForm, http.StatusNotFound, reasonUserNotFound)
-			return
-		}
-		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonSetPasswordFailed)
-		return
-	}
-
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{
 		Kind:   "password.reset_completed",
 		UserID: userID,
 		Remote: remoteHost(r),
 	})
+	unlinked, incomplete := p.evictAfterReset(r, userID)
+	if incomplete {
+		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonResetIncomplete)
+		return
+	}
+	if !p.claimAfterReset(w, r, userID, isForm) {
+		return
+	}
 
-	p.dropLinks(r.Context(), userID, "password_reset", remoteHost(r))
-	incomplete := false
-	if n, err := p.mgr.purgeUserPasskeys(r.Context(), userID); err != nil {
+	p.queueResetNotice(r.Context(), userID, unlinked)
+
+	if isForm {
+		http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
+		return
+	}
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"updated": true}, skipCredentialHeaders)
+}
+
+// resetRequest is the JSON a reset posts.
+type resetRequest struct {
+	Token    string `json:"token"`
+	Password string `json:"password"`
+}
+
+// decodeReset reads the link token and the new password, answering 400 for
+// a missing one or a password over 128 bytes. ok is false once answered.
+func (p *PasswordResetPlugin) decodeReset(w http.ResponseWriter, r *http.Request) (body resetRequest, isForm, ok bool) {
+	isForm = isFormRequest(r)
+	if isForm {
+		v, ok := decodeFormFields(w, r, "token", "password")
+		if !ok {
+			return body, isForm, false
+		}
+		body.Token, body.Password = v["token"], v["password"]
+	} else if !decodeJSONLimited(w, r, &body) {
+		return body, isForm, false
+	}
+	if body.Token == "" || body.Password == "" {
+		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonTokenAndPasswordRequired)
+		return body, isForm, false
+	}
+	if len(body.Password) > 128 {
+		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonPasswordTooLong)
+		return body, isForm, false
+	}
+	return body, isForm, true
+}
+
+// storeResetPassword writes the new password behind the single-use link,
+// answering each refusal itself. It names the account; ok is false once answered.
+func (p *PasswordResetPlugin) storeResetPassword(w http.ResponseWriter, r *http.Request, body resetRequest, isForm bool) (userID string, ok bool) {
+	setter, ok := p.mgr.UserStore().(PasswordSetter)
+	if !ok {
+		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonStoreNoPasswordSetter)
+		return "", false
+	}
+	if err := ValidatePasswordStrength(body.Password); err != nil {
+		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonPasswordTooShort)
+		return "", false
+	}
+	hash, err := HashPassword(body.Password)
+	if err != nil {
+		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonHashFailed)
+		return "", false
+	}
+	userID, err = redeemPurposeToken(r.Context(), p.store, purposeReset, body.Token)
+	if err != nil {
+		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonInvalidToken)
+		return "", false
+	}
+	return userID, p.writeResetPassword(w, r, setter, userID, hash, isForm)
+}
+
+// writeResetPassword stores hash for the account, answering 404 or 500 itself.
+func (p *PasswordResetPlugin) writeResetPassword(w http.ResponseWriter, r *http.Request, setter PasswordSetter, userID, hash string, isForm bool) bool {
+	if err := setter.SetPassword(r.Context(), userID, hash); err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			refuseAuth(w, r, isForm, http.StatusNotFound, reasonUserNotFound)
+			return false
+		}
+		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonSetPasswordFailed)
+		return false
+	}
+	return true
+}
+
+// evictAfterReset runs every purge a completed reset owes, each even after
+// the last failed. It names the providers it unlinked and whether a step failed.
+func (p *PasswordResetPlugin) evictAfterReset(r *http.Request, userID string) (unlinked []string, incomplete bool) {
+	incomplete = p.dropLinks(r.Context(), userID, "password_reset", remoteHost(r)) != nil
+	if p.purgeResetPasskeys(r, userID) {
+		incomplete = true
+	}
+	var failed bool
+	if unlinked, failed = p.unlinkResetOAuth(r, userID); failed {
+		incomplete = true
+	}
+	if p.dropResetSignIns(r, userID) {
+		incomplete = true
+	}
+	return unlinked, incomplete
+}
+
+// purgeResetPasskeys removes the account's passkeys, auditing each; it reports a failure.
+func (p *PasswordResetPlugin) purgeResetPasskeys(r *http.Request, userID string) (failed bool) {
+	n, err := p.mgr.purgeUserPasskeys(r.Context(), userID)
+	if err != nil {
 		slog.Warn("password-reset passkey removal failed",
 			"plugin", "password-reset", "user_hash", hashedIdentifier(userID), "err", err)
-		incomplete = true
-	} else if n > 0 {
+		return true
+	}
+	if n > 0 {
 		p.mgr.emitSecurity(r.Context(), SecurityEvent{
 			Kind:   "passkey.deleted",
 			UserID: userID,
@@ -338,7 +419,11 @@ func (p *PasswordResetPlugin) resetHandler(w http.ResponseWriter, r *http.Reques
 			Meta:   map[string]string{"reason": "password_reset", "count": strconv.Itoa(n)},
 		})
 	}
-	var unlinked []string
+	return false
+}
+
+// unlinkResetOAuth removes the account's OAuth identities, auditing each; it reports a failure.
+func (p *PasswordResetPlugin) unlinkResetOAuth(r *http.Request, userID string) (unlinked []string, failed bool) {
 	lister, unlinker, err := oauthUnlinkTools(p.mgr.UserStore())
 	if err == nil {
 		unlinked, err = p.mgr.unlinkAllOAuth(r.Context(), userID, lister, unlinker)
@@ -354,21 +439,36 @@ func (p *PasswordResetPlugin) resetHandler(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		slog.Warn("password-reset OAuth unlink failed",
 			"plugin", "password-reset", "user_hash", hashedIdentifier(userID), "err", err)
-		incomplete = true
+		return unlinked, true
 	}
+	return unlinked, false
+}
+
+// dropResetSignIns revokes the account's sessions, mailed sign-ins and API tokens; it reports a failure.
+func (p *PasswordResetPlugin) dropResetSignIns(r *http.Request, userID string) (failed bool) {
 	if err := p.mgr.revokeUserSessions(r.Context(), userID, "password_reset", remoteHost(r)); err != nil {
-		incomplete = true
+		failed = true
 	}
 	if err := p.mgr.dropMagicLinks(r.Context(), userID, "password_reset", remoteHost(r)); err != nil {
 		slog.Warn("password-reset magic-link purge failed",
 			"plugin", "password-reset", "user_hash", hashedIdentifier(userID), "err", err)
-		incomplete = true
+		failed = true
 	}
-	if n, supported, err := p.mgr.revokeUserAPITokens(r.Context(), userID); err != nil {
+	if p.revokeResetAPITokens(r, userID) {
+		failed = true
+	}
+	return failed
+}
+
+// revokeResetAPITokens revokes the account's API tokens, auditing the removal; it reports a failure.
+func (p *PasswordResetPlugin) revokeResetAPITokens(r *http.Request, userID string) (failed bool) {
+	n, supported, err := p.mgr.revokeUserAPITokens(r.Context(), userID)
+	if err != nil {
 		slog.Warn("password-reset API token revocation failed",
 			"plugin", "password-reset", "user_hash", hashedIdentifier(userID), "err", err)
-		incomplete = true
-	} else if supported && n > 0 {
+		return true
+	}
+	if supported && n > 0 {
 		p.mgr.emitSecurity(r.Context(), SecurityEvent{
 			Kind:   "token.revoked",
 			UserID: userID,
@@ -376,30 +476,26 @@ func (p *PasswordResetPlugin) resetHandler(w http.ResponseWriter, r *http.Reques
 			Meta:   map[string]string{"reason": "password_reset", "count": strconv.Itoa(n)},
 		})
 	}
-	if incomplete {
+	return false
+}
+
+// claimAfterReset marks an unverified account claimed, answering 500 itself; it reports whether to go on.
+func (p *PasswordResetPlugin) claimAfterReset(w http.ResponseWriter, r *http.Request, userID string, isForm bool) bool {
+	checker, ok := p.mgr.UserStore().(EmailVerifiedChecker)
+	if !ok {
+		return true
+	}
+	verified, err := checker.IsEmailVerified(r.Context(), userID)
+	if err == nil && !verified {
+		err = p.mgr.claimAccount(r.Context(), userID, "password_reset", remoteHost(r), false)
+	}
+	if err != nil {
+		slog.Warn("password-reset account claim failed",
+			"plugin", "password-reset", "user_hash", hashedIdentifier(userID), "err", err)
 		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonResetIncomplete)
-		return
+		return false
 	}
-	if checker, ok := p.mgr.UserStore().(EmailVerifiedChecker); ok {
-		verified, err := checker.IsEmailVerified(r.Context(), userID)
-		if err == nil && !verified {
-			err = p.mgr.claimAccount(r.Context(), userID, "password_reset", remoteHost(r), false)
-		}
-		if err != nil {
-			slog.Warn("password-reset account claim failed",
-				"plugin", "password-reset", "user_hash", hashedIdentifier(userID), "err", err)
-			refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonResetIncomplete)
-			return
-		}
-	}
-
-	p.queueResetNotice(r.Context(), userID, unlinked)
-
-	if isForm {
-		http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
-		return
-	}
-	writeAuthJSON(w, r, http.StatusOK, map[string]any{"updated": true}, skipCredentialHeaders)
+	return true
 }
 
 func (p *PasswordResetPlugin) queueResetNotice(requestCtx context.Context, userID string, unlinked []string) {

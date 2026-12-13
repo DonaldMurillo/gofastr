@@ -2,6 +2,7 @@ package relay
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -216,5 +217,39 @@ func TestVendorBrowserStateHeadersStripped(t *testing.T) {
 		if got := res.Header.Get("Link"); strings.Contains(got, "vendor.example") {
 			t.Errorf("SECURITY: [relay] %s: upstream Link preload header reached the browser (%q): it re-opens a direct browser connection to the vendor origin, the exact channel the first-party posture exists to close", path, got)
 		}
+	}
+}
+
+// A 3xx with an empty first Location followed by a second Location must still
+// be refused with 502, and the logged Location value must scrub control and
+// bidi codepoints.
+func TestRedirectMultiLocationAndLogScrub(t *testing.T) {
+	base := startRelay(t, defaultCfg, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Location", "")
+		w.Header().Add("Location", "https://vendor.example/phish")
+		w.WriteHeader(http.StatusFound)
+	})
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Get(base + "/__gofastr/t/e/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway {
+		t.Errorf("302 with empty first Location + second Location: status = %d (Location=%q), want 502", res.StatusCode, res.Header.Values("Location"))
+	}
+
+	r := New(defaultCfg("http://127.0.0.1:1/base"))
+	h := &attrRecorder{attrs: map[string]string{}}
+	r.logger = slog.New(h)
+	resp := &http.Response{
+		StatusCode: http.StatusFound,
+		Header:     http.Header{"Location": {"https://vendor.example/\x1b]0;pwned\x07\u202eadmin"}},
+		Body:       io.NopCloser(strings.NewReader("")),
+	}
+	r.modifyResponse(r.routes[0], resp)
+	logged := h.attrs["location"]
+	if strings.ContainsAny(logged, "\x1b\x07") || strings.ContainsRune(logged, '\u202e') {
+		t.Errorf("redirect log kept raw control/bidi bytes in location: %q", logged)
 	}
 }

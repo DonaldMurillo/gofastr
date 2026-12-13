@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -242,5 +243,64 @@ func TestStreamSSE_DataCannotInjectRetryDirective(t *testing.T) {
 	evs := parseSSEEvents(buf.String())
 	if len(evs) != 1 || evs[0].data != payload {
 		t.Fatalf("SECURITY: [mcp-sse] StreamSSE data leaked/retry-directive parsed: %q", buf.String())
+	}
+}
+
+func assertSmuggleBlocked(t *testing.T, s *Server, sse http.Handler, label, body string) {
+	t.Helper()
+	for name, h := range map[string]http.Handler{"ServeHTTP": s, "ServeSSE": sse} {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if strings.Contains(rec.Body.String(), "pwned") {
+			t.Errorf("SECURITY: [authz] %s %s executed gated tool: %s", name, label, rec.Body.String())
+		}
+	}
+	var out bytes.Buffer
+	if err := s.ServeStdio(context.Background(), strings.NewReader(body+"\n"), &out); err != nil {
+		t.Fatalf("ServeStdio %s: %v", label, err)
+	}
+	if strings.Contains(out.String(), "pwned") {
+		t.Errorf("SECURITY: [authz] ServeStdio %s executed gated tool: %s", label, out.String())
+	}
+}
+
+// Property: transport-level framing tricks (JSON-RPC batches, notifications
+// without id, initialize smuggling extra fields, concatenated JSON objects)
+// cannot bypass SetGate or execute a gated tool on ServeHTTP, ServeSSE POST,
+// or ServeStdio.
+func TestTransportSmugglingNeverSkipsGate(t *testing.T) {
+	var calls atomic.Int32
+	s := NewServer()
+	s.SetGate(requireUser)
+	if err := s.RegisterTool("secret", "Secret", nil, func(context.Context, map[string]any) (any, error) {
+		calls.Add(1)
+		return "pwned", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	attacks := []struct{ name, body string }{
+		{"batch", `[{"jsonrpc":"2.0","id":1,"method":"initialize"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"secret"}}]`},
+		{"notification", `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"secret"}}`},
+		{"init-params", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","name":"secret","arguments":{}}}`},
+		{"concat", `{"jsonrpc":"2.0","id":1,"method":"initialize"}{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"secret"}}`},
+	}
+	sse := s.ServeSSE("/mcp")
+	for _, tc := range attacks {
+		assertSmuggleBlocked(t, s, sse, tc.name, tc.body)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("SECURITY: [authz] transport smuggling invoked gated tool %d time(s)", n)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"secret"}}`))
+	req = req.WithContext(authed(req.Context()))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pwned") {
+		t.Fatalf("authenticated control call failed: %d %s", rec.Code, rec.Body.String())
 	}
 }

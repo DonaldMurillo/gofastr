@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/codegen"
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 func packCheckFixture() appspec.AppSpec {
@@ -192,10 +193,7 @@ func TestPackCheckNamesUnreadAndMissing(t *testing.T) {
 	}
 	unreadable := os.Geteuid() != 0
 	if unreadable {
-		if err := os.Chmod(filepath.Join(dir, "main.go"), 0); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "main.go"), 0o600) })
+		filepermtest.MakeUnreadable(t, filepath.Join(dir, "main.go"))
 	}
 	bp, err := packAppSpec(dir)
 	if err != nil {

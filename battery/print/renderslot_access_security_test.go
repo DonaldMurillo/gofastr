@@ -1,11 +1,14 @@
 package print
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 )
 
 // servePDF took a render slot before it ran the access policy, so every
@@ -67,5 +70,45 @@ func TestPDFAccessRefusalWinsOverBusy(t *testing.T) {
 	<-done
 	if anon.Code != http.StatusUnauthorized {
 		t.Errorf("unauthenticated request while the render slot is busy: got %d, want 401", anon.Code)
+	}
+}
+
+// Property: admit() gates every print document route before revealing whether
+// a PDFRenderer is configured (501 Not Implemented).
+func TestPDFAccessRunsBeforeNotConfigured(t *testing.T) {
+	ownerOnly := RequireOwner(func(_ *http.Request, u any) bool {
+		return u == "owner-1"
+	})
+	b := New(Config{}).
+		Document(Document{Name: "invoice", Path: "/invoice/{id}", Build: docBuild("secret")}).
+		Document(Document{Name: "receipt", Path: "/receipt/{id}", Access: ownerOnly, Build: docBuild("secret")}).
+		Document(Document{Name: "flyer", Path: "/flyer", Access: Public, Build: docBuild("public")})
+	h := mount(t, b)
+
+	otherUser := handler.SetUser(context.Background(), "stranger")
+	wrongScope := access.WithHeldScopes(handler.SetUser(context.Background(), "owner-1"), []string{"customers:read"})
+	admitted := handler.SetUser(context.Background(), "owner-1")
+
+	cases := []struct {
+		name string
+		path string
+		ctx  context.Context
+		want int
+	}{
+		{"anonymous on default auth", "/print/invoice/42/pdf", context.Background(), http.StatusUnauthorized},
+		{"wrong-scope token on default auth", "/print/invoice/42/pdf", wrongScope, http.StatusForbidden},
+		{"non-owner on RequireOwner", "/print/receipt/42/pdf", otherUser, http.StatusForbidden},
+		{"admitted owner gets 501", "/print/receipt/42/pdf", admitted, http.StatusNotImplemented},
+		{"public doc gets 501", "/print/flyer/pdf", context.Background(), http.StatusNotImplemented},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil).WithContext(tc.ctx)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("GET %s (%s) = %d, want %d", tc.path, tc.name, rec.Code, tc.want)
+			}
+		})
 	}
 }

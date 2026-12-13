@@ -14,19 +14,22 @@ invariants:
     enforced_by:
       - test: framework/file.TestVariantRefRejectsControlBytes
       - test: framework/file.TestImageDerivativesValidateTable
+      - test: framework/file.TestFileFieldURLSchemeAllowList
   - id: placeholder-is-raster-data-url
-    rule: A non-empty Placeholder must be a data:image/ URL, prefix in any case, of jpeg, png, gif, webp or avif, and Placeholder and BlurHash are capped at MaxFileFieldStringBytes.
+    rule: A non-empty Placeholder must be a data:image/ URL, prefix in any case, of jpeg, png, gif, webp or avif, Placeholder and BlurHash are capped at MaxFileFieldStringBytes, and BlurHash refuses C0/DEL control bytes and C1, invisible or bidi runes.
     enforced_by:
       - test: framework/file.TestPlaceholderAllowListsAgree
       - test: framework/file.TestImageDerivativesValidateTable
+      - test: framework/file.TestBlurHashRejectsControlRunes
   - id: one-reader-for-variant-refs
     rule: VariantStorageRefs returns the non-empty storage_ref of each element of a JSON array and ok false for anything else, and IsExternalURL is true only for http or https with a host.
     enforced_by:
       - test: framework/file.TestVariantStorageRefsAndExternalURL
   - id: allow-types-sniffed
-    rule: AllowTypes refuses an upload whose sniffed type is not listed, with ErrFileFieldType and before anything is saved.
+    rule: AllowTypes refuses an upload whose sniffed type is not listed, with ErrFileFieldType, before StripMetadata parses or decodes the image and before anything is saved.
     enforced_by:
       - test: framework/file.TestProcessFileField_AllowTypes
+      - test: framework/file.TestAllowTypesRunsBeforeMetadataStrip
   - id: one-placeholder-check
     rule: ImageDerivatives.Validate and framework/ui's placeholder render both accept a placeholder through urlsafe.InlineRaster, a leading data URI that passes urlsafe.OK under ImageSource, so a stored placeholder is one the page paints.
     enforced_by:
