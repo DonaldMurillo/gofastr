@@ -1,10 +1,14 @@
 package event_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -263,4 +267,60 @@ func bridgePublishPanicChild() {
 		os.Exit(13) // publisher goroutine died or stalled: second publish never happened
 	}
 	os.Exit(0)
+}
+
+type badPanicStringer struct{}
+
+func (badPanicStringer) String() string { panic("stringer exploded") }
+
+// TestEmitStrictPanicScrubbedAndSafe pins that emitStrict scrubs recovered
+// panic values in its returned error and emitSafe/emitStrict scrub event_type
+// in their error logs.
+func TestEmitStrictPanicScrubbedAndSafe(t *testing.T) {
+	bus := event.NewEventBus()
+	bus.On("order.ok", func(context.Context, event.Event) error { panic("consumer bug") })
+	if err := bus.EmitStrict(context.Background(), event.Event{Type: "order.ok"}); err == nil || !strings.Contains(err.Error(), "consumer bug") {
+		t.Fatalf("clean panic err = %v, want consumer bug", err)
+	}
+
+	busCtrl := event.NewEventBus()
+	busCtrl.On("order.ctrl", func(context.Context, event.Event) error {
+		panic("boom\r\nforged\x1b[2J\u202e")
+	})
+	err := busCtrl.EmitStrict(context.Background(), event.Event{Type: "order.ctrl"})
+	if err == nil || strings.ContainsAny(err.Error(), "\r\n\x1b\u202e") {
+		t.Errorf("EmitStrict returned nil or unscrubbed panic error: %v", err)
+	}
+
+	busStr := event.NewEventBus()
+	busStr.On("order.str", func(context.Context, event.Event) error { panic(badPanicStringer{}) })
+	if err := busStr.EmitStrict(context.Background(), event.Event{Type: "order.str"}); err == nil {
+		t.Error("EmitStrict returned nil on panicking Stringer")
+	}
+
+	assertEventTypeLogScrubbed(t)
+}
+
+func assertEventTypeLogScrubbed(t *testing.T) {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+
+	dirtyType := "evt\nforged\x1b[2J\u202e"
+	bus := event.NewEventBus()
+	bus.On(dirtyType, func(context.Context, event.Event) error { panic("x") })
+	_ = bus.Emit(context.Background(), event.Event{Type: dirtyType})
+	_ = bus.EmitStrict(context.Background(), event.Event{Type: dirtyType})
+
+	for i, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %d json: %v", i, err)
+		}
+		if et, _ := rec["event_type"].(string); strings.ContainsAny(et, "\r\n\x1b\u202e") {
+			t.Errorf("log record %d emitted raw control/bidi bytes in event_type: %q", i, et)
+		}
+	}
 }

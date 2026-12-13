@@ -543,9 +543,14 @@ func (o *Outbox) releaseUnstarted(ctx context.Context, ds []claimedDelivery) {
 func invokeHandler(ctx context.Context, h event.EventHandler, ev event.Event, consumer string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			textsafe.LogRecovered(ctx, nil, "outbox: consumer panicked", r, nil,
-				"consumer", textsafe.ScrubControlBytes(consumer), "event_type", textsafe.ScrubControlBytes(ev.Type))
-			err = fmt.Errorf("outbox: consumer %q for %q panicked (%T)", consumer, ev.Type, r)
+			c := textsafe.ScrubControlBytes(consumer)
+			et := textsafe.ScrubControlBytes(ev.Type)
+			textsafe.LogRecovered(ctx, slog.Default(), "outbox: consumer handler panicked", r, nil,
+				"consumer", c,
+				"event_type", et,
+				"row_id", textsafe.ScrubControlBytes(ev.ID),
+			)
+			err = fmt.Errorf("outbox: consumer %q for %q panicked (%T)", c, et, r)
 		}
 	}()
 	return h(ctx, ev)

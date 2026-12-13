@@ -15,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
@@ -241,6 +242,18 @@ func (p *MagicLinkPlugin) Init(mgr *AuthManager) error {
 	return nil
 }
 
+// refuseUndecodedMediaType answers 415 unless the request carries a media
+// type its route decodes, a form included when forms is set. It runs ahead
+// of the route's limiter, so a request refused for what it is is never
+// counted against the caller's address.
+func refuseUndecodedMediaType(w http.ResponseWriter, r *http.Request, forms bool) bool {
+	if forms && isFormRequest(r) || handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		return false
+	}
+	writeAuthError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
+	return true
+}
+
 func allowAddress(ctx context.Context, rl *RateLimiter, email string) bool {
 	if rl == nil {
 		return true
@@ -358,6 +371,12 @@ func (p *MagicLinkPlugin) OnStop(ctx context.Context) error {
 }
 
 func (p *MagicLinkPlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
+	if rejectCrossSiteForm(w, r) {
+		return
+	}
+	if refuseUndecodedMediaType(w, r, false) {
+		return
+	}
 	if p.sendLimit != nil && !p.sendLimit.guard(w, r) {
 		return
 	}
@@ -381,17 +400,7 @@ func (p *MagicLinkPlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	requested := SecurityEvent{
-		Kind:   "magiclink.requested",
-		Email:  body.Email,
-		Remote: remoteHost(r),
-	}
-	if store := p.mgr.UserStore(); store != nil {
-		if u, _, err := store.FindByEmail(r.Context(), body.Email); err == nil && u != nil {
-			requested.UserID = u.GetID()
-		}
-	}
-
+	requested := p.requestedEvent(r.Context(), body.Email, remoteHost(r))
 	if !p.mgr.allowMailAddress(r.Context(), body.Email) {
 		requested.Meta = map[string]string{"throttled": "address"}
 		p.mgr.emitSecurity(r.Context(), requested)
@@ -404,35 +413,48 @@ func (p *MagicLinkPlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToCreateToken)
 		return
 	}
+	linkURL := fmt.Sprintf("%s%s/magic-link/verify?token=%s", p.config.BaseURL, p.mgr.Config().BasePath, token)
+	if !p.deliver(w, r, body.Email, token, linkURL) {
+		return
+	}
+	p.mgr.emitSecurity(r.Context(), requested)
+	writeMagicLinkSent(w, r)
+}
 
-	magicLinkURL := fmt.Sprintf("%s%s/magic-link/verify?token=%s",
-		p.config.BaseURL,
-		p.mgr.Config().BasePath,
-		token,
-	)
+// requestedEvent is the audit event of a link request for email, naming the account when the address has one.
+func (p *MagicLinkPlugin) requestedEvent(ctx context.Context, email, remote string) SecurityEvent {
+	requested := SecurityEvent{Kind: "magiclink.requested", Email: email, Remote: remote}
+	if store := p.mgr.UserStore(); store != nil {
+		if u, _, err := store.FindByEmail(ctx, email); err == nil && u != nil {
+			requested.UserID = u.GetID()
+		}
+	}
+	return requested
+}
 
+// deliver mails the link to email, or logs hashes of it in DevMode, and
+// reports whether the request may be answered as sent.
+func (p *MagicLinkPlugin) deliver(w http.ResponseWriter, r *http.Request, email, token, linkURL string) bool {
 	switch {
 	case p.config.EmailSender != nil:
-		linkBody := magicLinkURL
+		linkBody := linkURL
 		if p.config.BodyTemplate != nil {
-			linkBody = p.config.BodyTemplate(r.Context(), magicLinkURL)
+			linkBody = p.config.BodyTemplate(r.Context(), linkURL)
 		}
-		if err := p.config.EmailSender.SendMagicLink(r.Context(), body.Email, linkBody); err != nil {
+		if err := p.config.EmailSender.SendMagicLink(r.Context(), email, linkBody); err != nil {
 			writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToSendEmail)
-			return
+			return false
 		}
 	case p.config.DevMode:
 		slog.Info("magic-link dev",
 			"plugin", "magic-link",
-			"email_hash", hashedIdentifier(body.Email),
+			"email_hash", hashedIdentifier(email),
 			"token_hash", hashedIdentifier(token))
 	default:
 		writeAuthError(w, r, http.StatusServiceUnavailable, reasonMagicLinkDeliveryNotConfigured)
-		return
+		return false
 	}
-
-	p.mgr.emitSecurity(r.Context(), requested)
-	writeMagicLinkSent(w, r)
+	return true
 }
 
 func writeMagicLinkSent(w http.ResponseWriter, r *http.Request) {
@@ -498,10 +520,10 @@ func (p *MagicLinkPlugin) confirmHandler(w http.ResponseWriter, r *http.Request)
 }
 
 func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
-	if p.verifyLimit != nil && !p.verifyLimit.guard(w, r) {
+	if rejectCrossSiteForm(w, r) {
 		return
 	}
-	if rejectCrossSiteForm(w, r) {
+	if p.verifyLimit != nil && !p.verifyLimit.guard(w, r) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)

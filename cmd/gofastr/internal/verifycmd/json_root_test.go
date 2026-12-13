@@ -23,8 +23,9 @@ func TestVetFailureRootIsAbsolute(t *testing.T) {
 		if err := json.Unmarshal([]byte(output), &document); err != nil || code != 1 {
 			t.Fatalf("exit=%d, error=%v, stdout=%s", code, err, output)
 		}
-		if !filepath.IsAbs(document.Root) || document.Root != directory {
-			t.Fatalf("root=%q, want %q", document.Root, directory)
+		want := filepath.ToSlash(directory)
+		if !filepath.IsAbs(document.Root) || document.Root != want {
+			t.Fatalf("root=%q, want %q", document.Root, want)
 		}
 	}
 }

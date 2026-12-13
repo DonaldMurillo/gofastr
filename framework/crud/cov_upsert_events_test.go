@@ -169,7 +169,7 @@ func TestEmitEvent_OwnerFromRecordFallback(t *testing.T) {
 
 func TestEventStream_NoBus(t *testing.T) {
 	ch, _ := covNotesHandler(t)
-	req := httptest.NewRequest("GET", "/notes/_events", nil)
+	req := withTestUser(httptest.NewRequest("GET", "/notes/_events", nil), "u1")
 	rec := httptest.NewRecorder()
 	ch.EventStream()(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {

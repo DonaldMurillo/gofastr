@@ -4,13 +4,14 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/internal/routepattern"
 )
 
 // Route addresses the route.* signal family (see core-ui/store).
 var Route = store.Route
 
 func seedRouteValues(ctx context.Context, path, pattern, title string, params map[string]string, query map[string][]string) {
-	store.SeedRoute(ctx, decodeRouteSeg(path), pattern, title, params, store.SeedRouteQueryFrom(query))
+	store.SeedRoute(ctx, routepattern.CutUnroutable(decodeRouteSeg(path)), pattern, title, params, store.SeedRouteQueryFrom(query))
 }
 
 func chainHasArea(chain []LayoutLayer) bool {

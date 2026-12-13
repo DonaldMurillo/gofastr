@@ -15,11 +15,12 @@ invariants:
     enforced_by:
       - test: battery/storage.TestMemoryStorageDeployShape
   - id: object-key-has-one-spelling
-    rule: checkObjectKey refuses with upload.ErrInvalidKey an empty key, any "..", a control byte or DEL, a leading slash and a key that is not its own path.Clean form, so no object is reachable under a second spelling.
+    rule: checkObjectKey (and DefaultKeyValidator, used by every MemoryStorage operation) refuses with upload.ErrInvalidKey an empty key, any "..", a control byte or DEL, a leading slash and a key that is not its own path.Clean form, so no object is reachable under a second spelling.
     enforced_by:
       - test: battery/storage.TestDefaultKeyValidatorRefusesUnformedKeys
       - test: battery/storage.TestS3RefusesUnformedKeys
       - test: battery/storage.TestS3KeyValidationPathTraversal
+      - test: battery/storage.TestMemoryRefusesUnformedKeys
   - id: default-validator-refuses-backslash
     rule: DefaultKeyValidator refuses everything checkObjectKey refuses and a backslash, a separator on Windows.
     enforced_by:

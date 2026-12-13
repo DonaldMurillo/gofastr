@@ -82,90 +82,132 @@ func (u *UI) PurgeHandler(entityName string) http.Handler {
 	return u.serveDeletedWrite(entityName, "purge")
 }
 
+// canReadTrashed matches crud's trashedAllowedQ rule: soft-deleted rows are
+// visible only to an authenticated caller, even on Public entities.
+func canReadTrashed(ctx context.Context) bool {
+	_, ok := handler.GetUser(ctx)
+	return ok
+}
+
 func (u *UI) serveDeletedWrite(entityName, op string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeBulkError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
-		if refuseCrossSitePost(w, r, i18n.StatusPhrase(http.StatusForbidden)) {
-			return
-		}
-		ctx := crud.WithReadHooks(r.Context())
-		m, err := u.meta(entityName)
-		if err != nil || !m.hasAPI || !m.e.Config.Scope.SoftDelete {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		if m.tr != nil {
-			ctx = i18n.WithTranslator(ctx, m.tr)
-		}
-		if !requireRead(w, r, ctx, m) {
-			return
-		}
-		id := crud.PathRecordID(r, m.keys)
-		if id == "" {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		jsonCall := handler.IsJSONContentType(r.Header.Get("Content-Type"))
-		var back string
-		var haveBack bool
-		if jsonCall {
-			var body struct {
-				Back string `json:"back"`
-			}
-			if !decodeBody(w, r, deletedBodyLimit, &body) {
-				return
-			}
-			back, haveBack = scrubBackPath(body.Back)
-		} else {
-			if !parseBodyForm(w, r, deletedBodyLimit) {
-				return
-			}
-			back, haveBack = scrubBackPath(r.PostFormValue("back"))
-			if !haveBack {
-				writeBulkError(w, r, http.StatusBadRequest, reasonMissingReturnPath)
-				return
-			}
-		}
-		if visible, err := u.hookedRowVisible(ctx, m, id); err != nil {
-			slog.ErrorContext(ctx, "entityui: trash write read", "entity", m.name, "op", op, "error", err)
-			writeBulkError(w, r, http.StatusInternalServerError, reasonWriteFailed)
-			return
-		} else if !visible {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		var writeErr error
-		if op == "restore" {
-			writeErr = m.ch.RestoreOne(crud.WithReadHooks(ctx), id)
-		} else {
-			writeErr = m.ch.PurgeOne(crud.WithReadHooks(ctx), id)
-		}
-		if writeErr != nil {
-			switch {
-			case errors.Is(writeErr, crud.ErrForbidden):
-				writeBulkError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
-			case crud.IsNotFound(writeErr), errors.Is(writeErr, crud.ErrNoSoftDelete):
-				writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			case errors.Is(writeErr, crud.ErrNotSoftDeleted):
-				writeBulkError(w, r, http.StatusConflict, reasonNotDeleted)
-			default:
-				slog.ErrorContext(ctx, "entityui: trash write", "entity", m.name, "op", op, "error", writeErr)
-				writeBulkError(w, r, http.StatusInternalServerError, reasonWriteFailed)
-			}
-			return
-		}
-		if jsonCall {
-			ui.AddToast(w, ui.ToastTrigger{Variant: ui.StatusSuccess, TTL: 6000, Title: trashToast(ctx, m, op)})
-			writeBulkJSON(w, http.StatusOK, map[string]any{"ok": true})
-			return
-		}
-		http.Redirect(w, r, back, http.StatusSeeOther)
+		u.handleDeletedWrite(w, r, entityName, op)
 	})
+}
+
+func (u *UI) handleDeletedWrite(w http.ResponseWriter, r *http.Request, entityName, op string) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeBulkError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
+		return
+	}
+	if refuseCrossSitePost(w, r, i18n.StatusPhrase(http.StatusForbidden)) {
+		return
+	}
+	ctx, m, id, ok := u.prepareDeletedWrite(w, r, entityName)
+	if !ok {
+		return
+	}
+	back, jsonCall, ok := decodeDeletedWriteBack(w, r)
+	if !ok {
+		return
+	}
+	if !u.requireDeletedRowVisible(ctx, w, r, m, op, id) {
+		return
+	}
+	if err := runDeletedWrite(ctx, m, op, id); err != nil {
+		writeDeletedWriteErr(ctx, w, r, m, op, err)
+		return
+	}
+	if jsonCall {
+		ui.AddToast(w, ui.ToastTrigger{Variant: ui.StatusSuccess, TTL: 6000, Title: trashToast(ctx, m, op)})
+		writeBulkJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+func (u *UI) prepareDeletedWrite(w http.ResponseWriter, r *http.Request, entityName string) (context.Context, *meta, string, bool) {
+	ctx := crud.WithReadHooks(r.Context())
+	m, err := u.meta(entityName)
+	if err != nil || !m.hasAPI || !m.e.Config.Scope.SoftDelete {
+		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		return nil, nil, "", false
+	}
+	if m.tr != nil {
+		ctx = i18n.WithTranslator(ctx, m.tr)
+	}
+	if !requireRead(w, r, ctx, m) {
+		return nil, nil, "", false
+	}
+	if !canReadTrashed(ctx) {
+		writeBulkError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
+		return nil, nil, "", false
+	}
+	id := crud.PathRecordID(r, m.keys)
+	if id == "" {
+		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		return nil, nil, "", false
+	}
+	return ctx, m, id, true
+}
+
+func decodeDeletedWriteBack(w http.ResponseWriter, r *http.Request) (back string, jsonCall, ok bool) {
+	if handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		var body struct {
+			Back string `json:"back"`
+		}
+		if !decodeBody(w, r, deletedBodyLimit, &body) {
+			return "", true, false
+		}
+		back, _ = scrubBackPath(body.Back)
+		return back, true, true
+	}
+	if !parseBodyForm(w, r, deletedBodyLimit) {
+		return "", false, false
+	}
+	back, haveBack := scrubBackPath(r.PostFormValue("back"))
+	if !haveBack {
+		writeBulkError(w, r, http.StatusBadRequest, reasonMissingReturnPath)
+		return "", false, false
+	}
+	return back, false, true
+}
+
+func (u *UI) requireDeletedRowVisible(ctx context.Context, w http.ResponseWriter, r *http.Request, m *meta, op, id string) bool {
+	visible, err := u.hookedRowVisible(ctx, m, id)
+	if err != nil {
+		slog.ErrorContext(ctx, "entityui: trash write read", "entity", m.name, "op", op, "error", err)
+		writeBulkError(w, r, http.StatusInternalServerError, reasonWriteFailed)
+		return false
+	}
+	if !visible {
+		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		return false
+	}
+	return true
+}
+
+func runDeletedWrite(ctx context.Context, m *meta, op, id string) error {
+	if op == "restore" {
+		return m.ch.RestoreOne(crud.WithReadHooks(ctx), id)
+	}
+	return m.ch.PurgeOne(crud.WithReadHooks(ctx), id)
+}
+
+func writeDeletedWriteErr(ctx context.Context, w http.ResponseWriter, r *http.Request, m *meta, op string, writeErr error) {
+	switch {
+	case errors.Is(writeErr, crud.ErrForbidden):
+		writeBulkError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+	case crud.IsNotFound(writeErr), errors.Is(writeErr, crud.ErrNoSoftDelete):
+		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+	case errors.Is(writeErr, crud.ErrNotSoftDeleted):
+		writeBulkError(w, r, http.StatusConflict, reasonNotDeleted)
+	default:
+		slog.ErrorContext(ctx, "entityui: trash write", "entity", m.name, "op", op, "error", writeErr)
+		writeBulkError(w, r, http.StatusInternalServerError, reasonWriteFailed)
+	}
 }
 
 func (u *UI) hookedRowVisible(ctx context.Context, m *meta, id string) (bool, error) {

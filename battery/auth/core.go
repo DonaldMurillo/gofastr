@@ -152,136 +152,143 @@ func mintSessionCookie(w http.ResponseWriter, cfg AuthConfig, token string, expi
 	http.SetCookie(w, c)
 }
 
-func (c *CorePlugin) loginHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if rejectCrossSiteForm(w, r) {
-			return
-		}
-		if !guardAuthLimit(c.loginLimit, w, r) {
-			return
-		}
-		email, password, isForm, ok := decodeAuthCredentials(w, r, c.mgr.canonicalizeEmail)
-		if !ok {
-			return
-		}
-		failLogin := func(userID, reason string, status int, why i18n.Phrase) {
-			c.mgr.emitSecurity(r.Context(), SecurityEvent{
-				Kind:   "login.failed",
-				UserID: userID,
-				Email:  email,
-				Remote: remoteHost(r),
-				Meta:   map[string]string{"reason": reason},
-			})
-			if isForm {
-				writeLoginFormError(w, r, status, why)
-			} else {
-				writeAuthError(w, r, status, why)
-			}
-		}
-		if email == "" || password == "" {
-			if isForm {
-				writeLoginFormError(w, r, http.StatusBadRequest, reasonCredentialsRequired)
-			} else {
-				writeAuthError(w, r, http.StatusBadRequest, reasonCredentialsRequired)
-			}
-			return
-		}
+func (c *CorePlugin) loginHandler() http.HandlerFunc { return c.serveLogin }
 
-		if c.loginLimitAccount != nil {
-			key := "account:" + email
-			allowed, retry := c.loginLimitAccount.AllowContext(r.Context(), key)
-			if !allowed {
-				w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
-				if isForm {
-					writeLoginFormError(w, r, http.StatusTooManyRequests, reasonRateLimit)
-				} else {
-					writeAuthError(w, r, http.StatusTooManyRequests, reasonRateLimit)
-				}
-				return
-			}
-		}
-
-		store := c.mgr.UserStore()
-		if store == nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
-			return
-		}
-
-		user, hash, err := store.FindByEmail(r.Context(), email)
-		if err != nil {
-			_ = verifyPassword(password, dummyHashFor(DefaultHasher))
-			failLogin("", "bad_credentials", http.StatusUnauthorized, reasonInvalidCredentials)
-			return
-		}
-		if !verifyPassword(password, hash) {
-			failLogin(user.GetID(), "bad_credentials", http.StatusUnauthorized, reasonInvalidCredentials)
-			return
-		}
-
-		sess, pendingTwoFA, err := c.mgr.MintSession(r.Context(), user.GetID(), c.mgr.Config().SessionTTL)
-		if err != nil && !errors.Is(err, ErrTwoFactorEnforcement) {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
-			return
-		}
-		if err != nil {
-			failLogin(user.GetID(), "twofa_failclosed", http.StatusInternalServerError, reasonTwoFactorUnavailable)
-			return
-		}
-		if !credentialUnchanged(r.Context(), store, email, user.GetID(), hash) {
-			if err := c.mgr.SessionStore().Delete(r.Context(), sess.Token); err != nil {
-				slog.Warn("auth: dropping a session minted under a stale password failed",
-					"user_hash", hashedIdentifier(user.GetID()), "err", err)
-			}
-			failLogin(user.GetID(), "credential_changed", http.StatusUnauthorized, reasonInvalidCredentials)
-			return
-		}
-		if pendingTwoFA {
-			c.mgr.emitSecurity(r.Context(), SecurityEvent{
-				Kind:   "login.pending_2fa",
-				UserID: user.GetID(),
-				Email:  email,
-				Remote: remoteHost(r),
-			})
-		} else {
-			c.mgr.emitSecurity(r.Context(), SecurityEvent{
-				Kind:   "login.succeeded",
-				UserID: user.GetID(),
-				Email:  email,
-				Remote: remoteHost(r),
-			})
-		}
-		cfg := c.mgr.Config()
-		mintSessionCookie(w, cfg, sess.Token, sess.ExpiresAt)
-
-		if isForm {
-			if pendingTwoFA {
-				http.Redirect(w, r, safeRedirectURL(c.twoFactorURL), http.StatusSeeOther)
-				return
-			}
-			http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
-			return
-		}
-
-		resp := map[string]any{
-			"user": map[string]any{
-				"id":    user.GetID(),
-				"email": user.GetEmail(),
-				"roles": user.GetRoles(),
-			},
-		}
-
-		if c.mgr.JWT() != nil && !pendingTwoFA && !cfg.CookieOnly {
-			token, err := c.mgr.JWT().generateToken(user, hash)
-			if err == nil {
-				resp["token"] = token
-			}
-		}
-		if pendingTwoFA {
-			resp["two_factor_required"] = true
-		}
-
-		writeAuthJSON(w, r, http.StatusOK, resp)
+func (c *CorePlugin) serveLogin(w http.ResponseWriter, r *http.Request) {
+	if rejectCrossSiteForm(w, r) || refuseUndecodedMediaType(w, r, true) {
+		return
 	}
+	if !guardAuthLimit(c.loginLimit, w, r) {
+		return
+	}
+	email, password, isForm, ok := decodeAuthCredentials(w, r, c.mgr.canonicalizeEmail)
+	if !ok {
+		return
+	}
+	if email == "" || password == "" {
+		refuseLogin(w, r, isForm, http.StatusBadRequest, reasonCredentialsRequired)
+		return
+	}
+	if !c.allowLoginAccount(w, r, email, isForm) {
+		return
+	}
+	store := c.mgr.UserStore()
+	if store == nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
+		return
+	}
+	user, hash, ok := c.verifyLoginUser(w, r, store, email, password, isForm)
+	if !ok {
+		return
+	}
+	sess, pendingTwoFA, ok := c.mintLoginSession(w, r, store, user, email, hash, isForm)
+	if !ok {
+		return
+	}
+	c.finishLogin(w, r, user, email, hash, sess, pendingTwoFA, isForm)
+}
+
+func refuseLogin(w http.ResponseWriter, r *http.Request, isForm bool, status int, why i18n.Phrase) {
+	if isForm {
+		writeLoginFormError(w, r, status, why)
+		return
+	}
+	writeAuthError(w, r, status, why)
+}
+
+func (c *CorePlugin) failLogin(w http.ResponseWriter, r *http.Request, isForm bool, userID, email, reason string, status int, why i18n.Phrase) {
+	c.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind:   "login.failed",
+		UserID: userID,
+		Email:  email,
+		Remote: remoteHost(r),
+		Meta:   map[string]string{"reason": reason},
+	})
+	refuseLogin(w, r, isForm, status, why)
+}
+
+func (c *CorePlugin) allowLoginAccount(w http.ResponseWriter, r *http.Request, email string, isForm bool) bool {
+	if c.loginLimitAccount == nil {
+		return true
+	}
+	allowed, retry := c.loginLimitAccount.AllowContext(r.Context(), "account:"+email)
+	if allowed {
+		return true
+	}
+	w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
+	refuseLogin(w, r, isForm, http.StatusTooManyRequests, reasonRateLimit)
+	return false
+}
+
+func (c *CorePlugin) verifyLoginUser(w http.ResponseWriter, r *http.Request, store UserStore, email, password string, isForm bool) (User, string, bool) {
+	user, hash, err := store.FindByEmail(r.Context(), email)
+	if err != nil {
+		_ = verifyPassword(password, dummyHashFor(DefaultHasher))
+		c.failLogin(w, r, isForm, "", email, "bad_credentials", http.StatusUnauthorized, reasonInvalidCredentials)
+		return nil, "", false
+	}
+	if !verifyPassword(password, hash) {
+		c.failLogin(w, r, isForm, user.GetID(), email, "bad_credentials", http.StatusUnauthorized, reasonInvalidCredentials)
+		return nil, "", false
+	}
+	return user, hash, true
+}
+
+func (c *CorePlugin) mintLoginSession(w http.ResponseWriter, r *http.Request, store UserStore, user User, email, hash string, isForm bool) (*Session, bool, bool) {
+	sess, pendingTwoFA, err := c.mgr.MintSession(r.Context(), user.GetID(), c.mgr.Config().SessionTTL)
+	if err != nil && !errors.Is(err, ErrTwoFactorEnforcement) {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
+		return nil, false, false
+	}
+	if err != nil {
+		c.failLogin(w, r, isForm, user.GetID(), email, "twofa_failclosed", http.StatusInternalServerError, reasonTwoFactorUnavailable)
+		return nil, false, false
+	}
+	if !credentialUnchanged(r.Context(), store, email, user.GetID(), hash) {
+		if err := c.mgr.SessionStore().Delete(r.Context(), sess.Token); err != nil {
+			slog.Warn("auth: dropping a session minted under a stale password failed",
+				"user_hash", hashedIdentifier(user.GetID()), "err", err)
+		}
+		c.failLogin(w, r, isForm, user.GetID(), email, "credential_changed", http.StatusUnauthorized, reasonInvalidCredentials)
+		return nil, false, false
+	}
+	return sess, pendingTwoFA, true
+}
+
+func (c *CorePlugin) finishLogin(w http.ResponseWriter, r *http.Request, user User, email, hash string, sess *Session, pendingTwoFA, isForm bool) {
+	kind := "login.succeeded"
+	if pendingTwoFA {
+		kind = "login.pending_2fa"
+	}
+	c.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind: kind, UserID: user.GetID(), Email: email, Remote: remoteHost(r),
+	})
+	cfg := c.mgr.Config()
+	mintSessionCookie(w, cfg, sess.Token, sess.ExpiresAt)
+	if isForm {
+		dest := successRedirect(w, r, "/")
+		if pendingTwoFA {
+			dest = safeRedirectURL(c.twoFactorURL)
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+		return
+	}
+	resp := map[string]any{
+		"user": map[string]any{
+			"id":    user.GetID(),
+			"email": user.GetEmail(),
+			"roles": user.GetRoles(),
+		},
+	}
+	if c.mgr.JWT() != nil && !pendingTwoFA && !cfg.CookieOnly {
+		if token, err := c.mgr.JWT().generateToken(user, hash); err == nil {
+			resp["token"] = token
+		}
+	}
+	if pendingTwoFA {
+		resp["two_factor_required"] = true
+	}
+	writeAuthJSON(w, r, http.StatusOK, resp)
 }
 
 func credentialUnchanged(ctx context.Context, store UserStore, email, userID, hash string) bool {
@@ -292,178 +299,214 @@ func credentialUnchanged(ctx context.Context, store UserStore, email, userID, ha
 	return subtle.ConstantTimeCompare([]byte(now), []byte(hash)) == 1
 }
 
-func (c *CorePlugin) logoutHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if rejectCrossSiteForm(w, r) {
-			return
-		}
-		cfg := c.mgr.Config()
-		revokeFailed := false
-		for _, token := range sessionCookieCandidates(r, cfg.SessionCookie) {
-			sess, gerr := c.mgr.SessionStore().Get(r.Context(), token)
-			if err := c.mgr.SessionStore().Delete(r.Context(), token); err != nil {
-				log.Printf("auth: logout: revoke session: %v", err)
-				revokeFailed = true
-				continue
-			}
-			if gerr == nil {
-				c.mgr.emitSecurity(r.Context(), SecurityEvent{
-					Kind:   "session.revoked",
-					UserID: sess.UserID,
-					Remote: remoteHost(r),
-					Meta:   map[string]string{"reason": "logout"},
-				})
-			}
-		}
-		if revokeFailed {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonSignOutFailed)
-			return
-		}
-		mintSessionCookie(w, cfg, "", time.Time{})
-		if c.clearSiteData != "" {
-			w.Header().Set("Clear-Site-Data", c.clearSiteData)
-		}
-		if isFormRequest(r) {
-			http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
+func (c *CorePlugin) logoutHandler() http.HandlerFunc { return c.serveLogout }
+
+func (c *CorePlugin) serveLogout(w http.ResponseWriter, r *http.Request) {
+	if rejectCrossSiteForm(w, r) || rejectDelegatedCaller(w, r) {
+		return
 	}
+	cfg := c.mgr.Config()
+	principal := GetCurrentUser(r.Context())
+	revokeFailed := false
+	for _, token := range sessionCookieCandidates(r, cfg.SessionCookie) {
+		if !c.revokeLogoutCandidate(r, principal, token) {
+			revokeFailed = true
+		}
+	}
+	if revokeFailed {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonSignOutFailed)
+		return
+	}
+	mintSessionCookie(w, cfg, "", time.Time{})
+	if c.clearSiteData != "" {
+		w.Header().Set("Clear-Site-Data", c.clearSiteData)
+	}
+	if isFormRequest(r) {
+		http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
-func (c *CorePlugin) meHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		cfg := c.mgr.Config()
-		candidates := sessionCookieCandidates(r, cfg.SessionCookie)
-		if len(candidates) == 0 {
-			writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
+func (c *CorePlugin) revokeLogoutCandidate(r *http.Request, principal User, token string) bool {
+	sess, gerr := c.mgr.SessionStore().Get(r.Context(), token)
+	if principal != nil {
+		if errors.Is(gerr, ErrSessionNotFound) {
+			return true
+		}
+		if gerr != nil {
+			log.Printf("auth: logout: lookup session: %v", gerr)
+			return false
+		}
+		if sess == nil || sess.UserID != principal.GetID() {
+			return true
+		}
+	}
+	if err := c.mgr.SessionStore().Delete(r.Context(), token); err != nil {
+		log.Printf("auth: logout: revoke session: %v", err)
+		return false
+	}
+	if gerr == nil && sess != nil {
+		c.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind:   "session.revoked",
+			UserID: sess.UserID,
+			Remote: remoteHost(r),
+			Meta:   map[string]string{"reason": "logout"},
+		})
+	}
+	return true
+}
+
+func (c *CorePlugin) meHandler() http.HandlerFunc { return c.serveMe }
+
+// serveMe answers the session behind the cookie: 403 while it waits on a
+// second factor, 401 when it is unknown or its account is gone.
+func (c *CorePlugin) serveMe(w http.ResponseWriter, r *http.Request) {
+	if rejectDelegatedCaller(w, r) {
+		return
+	}
+	candidates := sessionCookieCandidates(r, c.mgr.Config().SessionCookie)
+	if len(candidates) == 0 {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
+		return
+	}
+	principalID := ""
+	if u := GetCurrentUser(r.Context()); u != nil {
+		principalID = u.GetID()
+	}
+	sess, waiting := firstFullSession(r.Context(), c.mgr.SessionStore(), candidates, principalID)
+	if sess == nil {
+		if waiting {
+			writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
 			return
 		}
-		var sess *Session
-		pending := false
-		for _, token := range candidates {
-			s, err := c.mgr.SessionStore().Get(r.Context(), token)
-			if err != nil || s == nil {
-				continue
-			}
-			if s.PendingTwoFactor {
-				pending = true
-				continue
-			}
-			sess = s
-			break
-		}
-		if sess == nil {
-			if pending {
-				writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-				return
-			}
+		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
+		return
+	}
+
+	resp := map[string]any{
+		"userId":    sess.UserID,
+		"expiresAt": sess.ExpiresAt,
+	}
+
+	if store := c.mgr.UserStore(); store != nil {
+		user, err := store.FindByID(r.Context(), sess.UserID)
+		if errors.Is(err, ErrUserNotFound) {
 			writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
 			return
 		}
-
-		resp := map[string]any{
-			"userId":    sess.UserID,
-			"expiresAt": sess.ExpiresAt,
+		if err != nil {
+			writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+			return
 		}
-
-		if c.mgr.UserStore() != nil {
-			user, err := c.mgr.UserStore().FindByID(r.Context(), sess.UserID)
-			if errors.Is(err, ErrUserNotFound) {
-				writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
-				return
-			}
-			if err == nil {
-				resp["user"] = map[string]any{
-					"id":    user.GetID(),
-					"email": user.GetEmail(),
-					"roles": user.GetRoles(),
-				}
-			}
+		resp["user"] = map[string]any{
+			"id":    user.GetID(),
+			"email": user.GetEmail(),
+			"roles": user.GetRoles(),
 		}
-
-		writeAuthJSON(w, r, http.StatusOK, resp)
 	}
+
+	writeAuthJSON(w, r, http.StatusOK, resp)
 }
 
-func (c *CorePlugin) registerHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		r = asRegisterForm(r)
-		if rejectCrossSiteForm(w, r) {
-			return
+// firstFullSession is the first cookie session not waiting on a second
+// factor (scoped to principalID when non-empty); waiting reports whether
+// any matching session is.
+func firstFullSession(ctx context.Context, store SessionStore, tokens []string, principalID string) (sess *Session, waiting bool) {
+	for _, token := range tokens {
+		s, err := store.Get(ctx, token)
+		if err != nil || s == nil {
+			continue
 		}
-		if !guardAuthLimit(c.registerLimit, w, r) {
-			return
+		if principalID != "" && s.UserID != principalID {
+			continue
 		}
-		email, password, isForm, ok := decodeAuthCredentials(w, r, c.mgr.canonicalizeEmail)
-		if !ok {
-			return
+		if s.PendingTwoFactor {
+			waiting = true
+			continue
 		}
-		if email == "" || password == "" {
-			if isForm {
-				writeFormAuthError(w, r, http.StatusBadRequest, reasonCredentialsRequired)
-			} else {
-				writeAuthError(w, r, http.StatusBadRequest, reasonCredentialsRequired)
-			}
-			return
-		}
-
-		store := c.mgr.UserStore()
-		if store == nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
-			return
-		}
-
-		roles := c.mgr.DefaultRoles()
-
-		if err := ValidatePasswordStrength(password); err != nil {
-			if isForm {
-				writeFormAuthError(w, r, http.StatusBadRequest, reasonPasswordTooShort)
-			} else {
-				writeAuthError(w, r, http.StatusBadRequest, reasonPasswordTooShort)
-			}
-			return
-		}
-
-		hash, err := HashPassword(password)
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonPasswordHashingFailed)
-			return
-		}
-
-		user, err := store.CreateUser(r.Context(), email, hash, roles)
-		taken := errors.Is(err, ErrEmailTaken)
-		if err != nil && !taken {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonRegistrationFailed)
-			return
-		}
-
-		if taken {
-			ev := SecurityEvent{
-				Kind:   "register.duplicate",
-				Email:  email,
-				Remote: remoteHost(r),
-			}
-			if holder, _, ferr := store.FindByEmail(r.Context(), email); ferr == nil && holder != nil {
-				ev.UserID = holder.GetID()
-				c.deliverRegisterDuplicateNotice(r, holder.GetEmail())
-			}
-			c.mgr.emitSecurity(r.Context(), ev)
-		} else {
-			c.mgr.emitSecurity(r.Context(), SecurityEvent{
-				Kind:   "register.succeeded",
-				UserID: user.GetID(),
-				Email:  email,
-				Remote: remoteHost(r),
-			})
-		}
-
-		if isForm {
-			http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
-			return
-		}
-		writeAuthJSON(w, r, http.StatusAccepted, map[string]any{"accepted": true}, skipCredentialHeaders)
+		return s, false
 	}
+	return nil, waiting
+}
+
+func (c *CorePlugin) registerHandler() http.HandlerFunc { return c.serveRegister }
+
+// serveRegister creates the account and answers every address the same way.
+func (c *CorePlugin) serveRegister(w http.ResponseWriter, r *http.Request) {
+	r = asRegisterForm(r)
+	if rejectCrossSiteForm(w, r) || refuseUndecodedMediaType(w, r, true) {
+		return
+	}
+	if !guardAuthLimit(c.registerLimit, w, r) {
+		return
+	}
+	email, password, isForm, ok := decodeAuthCredentials(w, r, c.mgr.canonicalizeEmail)
+	if !ok {
+		return
+	}
+	if email == "" || password == "" {
+		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonCredentialsRequired)
+		return
+	}
+	store := c.mgr.UserStore()
+	if store == nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
+		return
+	}
+	if err := ValidatePasswordStrength(password); err != nil {
+		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonPasswordTooShort)
+		return
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasswordHashingFailed)
+		return
+	}
+	user, err := store.CreateUser(r.Context(), email, hash, c.mgr.DefaultRoles())
+	if !c.auditRegistration(w, r, store, email, user, err) {
+		return
+	}
+	if isForm {
+		http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
+		return
+	}
+	writeAuthJSON(w, r, http.StatusAccepted, map[string]any{"accepted": true}, skipCredentialHeaders)
+}
+
+// auditRegistration records the attempt: the holder's notice and
+// register.duplicate for a taken address, register.succeeded otherwise. It
+// answers 500 when the store failed, and reports whether to go on.
+func (c *CorePlugin) auditRegistration(w http.ResponseWriter, r *http.Request, store UserStore, email string, user User, err error) bool {
+	switch {
+	case err != nil && !errors.Is(err, ErrEmailTaken):
+		writeAuthError(w, r, http.StatusInternalServerError, reasonRegistrationFailed)
+		return false
+	case err != nil:
+		c.auditDuplicateRegistration(r, store, email)
+	default:
+		c.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind:   "register.succeeded",
+			UserID: user.GetID(),
+			Email:  email,
+			Remote: remoteHost(r),
+		})
+	}
+	return true
+}
+
+// auditDuplicateRegistration names the holder of a taken address and mails them the notice.
+func (c *CorePlugin) auditDuplicateRegistration(r *http.Request, store UserStore, email string) {
+	ev := SecurityEvent{
+		Kind:   "register.duplicate",
+		Email:  email,
+		Remote: remoteHost(r),
+	}
+	if holder, _, ferr := store.FindByEmail(r.Context(), email); ferr == nil && holder != nil {
+		ev.UserID = holder.GetID()
+		c.notifyRegisterDuplicate(r, email, holder.GetEmail())
+	}
+	c.mgr.emitSecurity(r.Context(), ev)
 }
 
 const duplicateRegisterNoticeBody = "Someone tried to create an account with this email address. " +
@@ -481,6 +524,17 @@ func (c *CorePlugin) deliverRegisterDuplicateNotice(r *http.Request, holderEmail
 	c.notices.enqueue(r.Context(), holderEmail, scrubbedNoticeSend("core",
 		"register duplicate-notice sender panicked", "register duplicate-notice send failed",
 		holderEmail, sender, duplicateRegisterNoticeBody))
+}
+
+// notifyRegisterDuplicate mails holderEmail the duplicate-registration
+// notice at most once per mail cooldown. The address spends the budget
+// magic-link send and forgot-password spend, so no number of requesting
+// IPs turns the notice into a mail flood.
+func (c *CorePlugin) notifyRegisterDuplicate(r *http.Request, email, holderEmail string) {
+	if c.mgr.Config().RegisterEmailSender == nil || !c.mgr.allowMailAddress(r.Context(), email) {
+		return
+	}
+	c.deliverRegisterDuplicateNotice(r, holderEmail)
 }
 
 func writeAuthError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase, params ...map[string]any) {

@@ -136,6 +136,7 @@ func (a *App) handleOAuthProtectedResource(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Write(b)
 	w.Write([]byte("\n"))
 }

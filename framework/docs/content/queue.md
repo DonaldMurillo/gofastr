@@ -60,7 +60,7 @@ err := q.Enqueue(ctx, queue.Job{
 - Return `queue.RetryAfter(delay, err)` to respect upstream rate-limit `Retry-After` headers.
 - Set `MaxAge` to drop stale jobs instead of running them hours late.
 - Set `SequenceKey` (on `DBQueue`) to serialize jobs sharing a key (for example per-customer billing updates) while other keys run in parallel.
-- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
+- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once across all three backends and report `true` to one caller. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
 
 ## Inspecting jobs (`Browsable`)
 

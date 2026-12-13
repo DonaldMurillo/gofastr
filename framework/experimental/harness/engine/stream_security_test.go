@@ -392,3 +392,56 @@ func TestCollectStreamCapsTurnBytes(t *testing.T) {
 		}
 	})
 }
+
+// TestStreamCapsToolUseHeadersAndThinking pins that ToolUseStart headers count
+// against the per-turn byte cap and invalid ThinkingDelta JSON is wrapped so
+// History and bus events always marshal.
+func TestStreamCapsToolUseHeadersAndThinking(t *testing.T) {
+	t.Run("tool use headers count against cap", func(t *testing.T) {
+		bus := NewBus(ids.NewSessionID())
+		defer bus.Close()
+		const capBytes = 1024
+		ch := make(chan provider.StreamEvent, 16)
+		go func() {
+			defer close(ch)
+			bigName := strings.Repeat("n", 512)
+			for range 10 {
+				ch <- provider.StreamEvent{
+					Kind:    provider.KindToolUseStart,
+					ToolUse: &control.ToolUse{ID: "call_big", Name: bigName},
+				}
+				ch <- provider.StreamEvent{Kind: provider.KindToolUseStop}
+			}
+			ch <- provider.StreamEvent{Kind: provider.KindStop, FinishReason: "tool_calls"}
+		}()
+		_, err := CollectStreamWithCap(context.Background(), bus, ids.NewClientID(), ch, capBytes)
+		go func() {
+			for range ch {
+			}
+		}()
+		if !errors.Is(err, ErrStreamCapExceeded) {
+			t.Errorf("ToolUseStart headers past %d-byte cap returned err=%v, want ErrStreamCapExceeded", capBytes, err)
+		}
+	})
+
+	t.Run("invalid thinking JSON stays marshalable", func(t *testing.T) {
+		sess := ids.NewSessionID()
+		bus := NewBus(sess)
+		defer bus.Close()
+		ch := make(chan provider.StreamEvent, 3)
+		ch <- provider.StreamEvent{Kind: provider.KindThinkingDelta, Thinking: []byte(`{"thought":"cut`)}
+		ch <- provider.StreamEvent{Kind: provider.KindStop, FinishReason: "stop"}
+		close(ch)
+
+		summary, err := CollectStream(context.Background(), bus, ids.NewClientID(), ch)
+		if err != nil {
+			t.Fatalf("CollectStream: %v", err)
+		}
+		if _, err := json.Marshal(assistantContentFromSummary(summary)); err != nil {
+			t.Errorf("assistant content with truncated thinking failed json.Marshal: %v", err)
+		}
+		if _, err := control.EncodeEvent(1, control.ThinkingDelta{Block: summary.Thinking[0]}, sess, ids.NewClientID(), time.Now()); err != nil {
+			t.Errorf("ThinkingDelta with truncated thinking failed EncodeEvent: %v", err)
+		}
+	})
+}

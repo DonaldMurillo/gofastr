@@ -83,7 +83,9 @@ else
   pass "Deterministic tests passed"
 
   echo ""
-  COVERPROFILE="$coverprofile" bash scripts/coverage-floors.sh
+  # Through its shebang: a bare `bash` on PATH can be another bash (WSL's
+  # launcher on Windows), which drops this environment.
+  COVERPROFILE="$coverprofile" ./scripts/coverage-floors.sh
   pass "Coverage floors hold"
 fi
 

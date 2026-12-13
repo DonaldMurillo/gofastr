@@ -22,7 +22,10 @@ func TestQualifiedSQLiteTrackingTableGroups(t *testing.T) {
 	t.Cleanup(func() { db.Close() })
 	// ATTACH is per connection.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`ATTACH DATABASE ? AS aux`, filepath.Join(dir, "aux.db")); err != nil {
+	// The file is not named aux.db: on Windows that name is the AUX device
+	// and the attach would wait on it forever. The schema alias is what the
+	// test is about, and it stays aux.
+	if _, err := db.Exec(`ATTACH DATABASE ? AS aux`, filepath.Join(dir, "attached.db")); err != nil {
 		t.Fatal(err)
 	}
 	// A decoy of the same bare name in main, already group-aware: a probe

@@ -94,3 +94,45 @@ func TestListHonorsBeforeListScope(t *testing.T) {
 		t.Fatalf("SECURITY: the count stat = %q past the BeforeList scope, want 0", got)
 	}
 }
+
+// RecordHidden hides a live row a BeforeList-only hook excludes and a
+// soft-deleted row a BeforeGet-only hook restricts.
+func TestRecordHiddenHonorsListAndGetHooks(t *testing.T) {
+	t.Run("BeforeList hides live row", func(t *testing.T) {
+		rows := invoiceRows()
+		rows["invoices"] = append(rows["invoices"], map[string]any{"id": "inv-2", "number": "INV-2", "status": "paid"})
+		x := newTestUI(t, invoiceEntities(), rows, withAPI(map[string]string{"invoices": "/api/invoices"}))
+		ch, err := x.host.Crud(mustEntity(t, x, "invoices"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch.Hooks = hook.NewHookRegistry()
+		ch.Hooks.RegisterHook(hook.BeforeList, func(_ context.Context, data any) error {
+			data.(*hook.ListPayload).AddWhere("status = $1", "paid")
+			return nil
+		})
+		ctx := asUser(context.Background(), "u1")
+		if !x.ui.RecordHidden(ctx, "invoices", "inv-1") {
+			t.Fatal("RecordHidden returned false for live row hidden by BeforeList-only hook")
+		}
+		if x.ui.RecordHidden(ctx, "invoices", "inv-2") {
+			t.Fatal("RecordHidden hid visible live row inv-2")
+		}
+	})
+	t.Run("BeforeGet hides trashed row", func(t *testing.T) {
+		x := deletedUI(t)
+		ch, err := x.host.Crud(mustEntity(t, x, "notes"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch.Hooks = hook.NewHookRegistry()
+		ch.Hooks.RegisterHook(hook.BeforeGet, func(_ context.Context, data any) error {
+			data.(*hook.GetPayload).AddWhere("status = $1", "open")
+			return nil
+		})
+		ctx := asUser(context.Background(), "u1")
+		if !x.ui.RecordHidden(ctx, "notes", "n2") {
+			t.Fatal("RecordHidden returned false for soft-deleted row hidden by BeforeGet-only hook")
+		}
+	})
+}

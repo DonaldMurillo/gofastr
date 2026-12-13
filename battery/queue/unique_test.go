@@ -34,50 +34,62 @@ func TestDBUniqueKeyRefusesLiveDuplicate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			q := open(t)
 			ctx := context.Background()
-			if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"}); err != nil {
-				t.Fatalf("first enqueue: %v", err)
-			}
-			err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"})
-			if !errors.Is(err, ErrDuplicateJob) {
-				t.Fatalf("second enqueue: err = %v, want ErrDuplicateJob", err)
-			}
-			// The key is scoped to the type, and an empty key never dedupes.
-			if err := q.Enqueue(ctx, Job{Type: "export", UniqueKey: "user-1"}); err != nil {
-				t.Errorf("same key, other type: %v", err)
-			}
-			for range 2 {
-				if err := q.Enqueue(ctx, Job{Type: "digest"}); err != nil {
-					t.Errorf("no key: %v", err)
-				}
-			}
-
-			// A claimed job still holds its key, and a retried one too.
-			job, err := q.Dequeue(ctx, "digest")
-			if err != nil || job.UniqueKey != "user-1" {
-				t.Fatalf("dequeue: job = %+v, err = %v", job, err)
-			}
-			if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"}); !errors.Is(err, ErrDuplicateJob) {
-				t.Errorf("while claimed: err = %v, want ErrDuplicateJob", err)
-			}
-			if err := q.Nack(ctx, job); err != nil {
-				t.Fatal(err)
-			}
-			if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"}); !errors.Is(err, ErrDuplicateJob) {
-				t.Errorf("after a retry: err = %v, want ErrDuplicateJob", err)
-			}
-
-			// Finishing the job frees the key.
-			job, err = q.Dequeue(ctx, "digest")
-			if err != nil || job.UniqueKey != "user-1" {
-				t.Fatalf("second dequeue: job = %+v, err = %v", job, err)
-			}
-			if err := q.Ack(ctx, job); err != nil {
-				t.Fatal(err)
-			}
-			if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"}); err != nil {
-				t.Errorf("after ack: %v", err)
-			}
+			seedUniqueKeyJobs(t, ctx, q)
+			assertClaimedAndRetriedHoldKey(t, ctx, q)
+			assertAckFreesUniqueKey(t, ctx, q)
 		})
+	}
+}
+
+func seedUniqueKeyJobs(t *testing.T, ctx context.Context, q *DBQueue) {
+	t.Helper()
+	if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1", Priority: 1}); err != nil {
+		t.Fatalf("first enqueue: %v", err)
+	}
+	if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"}); !errors.Is(err, ErrDuplicateJob) {
+		t.Fatalf("second enqueue: err = %v, want ErrDuplicateJob", err)
+	}
+	// The key is scoped to the type, and an empty key never dedupes.
+	if err := q.Enqueue(ctx, Job{Type: "export", UniqueKey: "user-1"}); err != nil {
+		t.Errorf("same key, other type: %v", err)
+	}
+	for range 2 {
+		if err := q.Enqueue(ctx, Job{Type: "digest"}); err != nil {
+			t.Errorf("no key: %v", err)
+		}
+	}
+}
+
+func assertClaimedAndRetriedHoldKey(t *testing.T, ctx context.Context, q *DBQueue) {
+	t.Helper()
+	// A claimed job still holds its key, and a retried one too.
+	job, err := q.Dequeue(ctx, "digest")
+	if err != nil || job.UniqueKey != "user-1" {
+		t.Fatalf("dequeue: job = %+v, err = %v", job, err)
+	}
+	if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"}); !errors.Is(err, ErrDuplicateJob) {
+		t.Errorf("while claimed: err = %v, want ErrDuplicateJob", err)
+	}
+	if err := q.Nack(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"}); !errors.Is(err, ErrDuplicateJob) {
+		t.Errorf("after a retry: err = %v, want ErrDuplicateJob", err)
+	}
+}
+
+func assertAckFreesUniqueKey(t *testing.T, ctx context.Context, q *DBQueue) {
+	t.Helper()
+	// Finishing the job frees the key.
+	job, err := q.Dequeue(ctx, "digest")
+	if err != nil || job.UniqueKey != "user-1" {
+		t.Fatalf("second dequeue: job = %+v, err = %v", job, err)
+	}
+	if err := q.Ack(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(ctx, Job{Type: "digest", UniqueKey: "user-1"}); err != nil {
+		t.Errorf("after ack: %v", err)
 	}
 }
 

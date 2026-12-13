@@ -141,7 +141,9 @@ func (p *EmailCodePlugin) rateLimiters() []*RateLimiter {
 	return []*RateLimiter{p.sendLimit, p.verifyLimit, p.challenge, p.address}
 }
 
-func (p *EmailVerificationPlugin) rateLimiters() []*RateLimiter { return []*RateLimiter{p.limit} }
+func (p *EmailVerificationPlugin) rateLimiters() []*RateLimiter {
+	return []*RateLimiter{p.limit, p.verifyLimit}
+}
 
 func (p *MagicLinkPlugin) rateLimiters() []*RateLimiter {
 	return []*RateLimiter{p.sendLimit, p.verifyLimit}

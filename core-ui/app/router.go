@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/routepattern"
 	"github.com/DonaldMurillo/gofastr/internal/routeseg"
 )
 
@@ -150,7 +151,7 @@ func (r *Router) Resolve(path string) (*Screen, map[string]string, bool) {
 func matchDynamic(segments, pathParts []string) (map[string]string, bool) {
 	params, ok := matchDynamicRouting(segments, pathParts)
 	for name, value := range params {
-		params[name] = decodeRouteSeg(value)
+		params[name] = routepattern.CutUnroutable(decodeRouteSeg(value))
 	}
 	return params, ok
 }

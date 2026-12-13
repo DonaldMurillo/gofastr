@@ -334,9 +334,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.tenant != nil {
-		r = r.WithContext(context.WithValue(r.Context(), connectTenantKey{}, s.tenant(r)))
-	}
 	s.dispatch(w, r, &req, owner)
 }
 
@@ -408,6 +405,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, req *rpcReques
 		s.writeTransport(w, http.StatusUnauthorized, ErrUnauthenticated())
 		return
 	}
+	r = r.WithContext(context.WithValue(r.Context(), connectScopeKey{}, sc))
 	switch req.Method {
 	case MethodSendMessage:
 		s.handleSend(w, r, req, owner, false)
@@ -420,7 +418,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, req *rpcReques
 	case MethodCancelTask:
 		s.handleCancelTask(w, r, req, owner, sc)
 	case MethodSubscribeToTask:
-		s.handleSubscribe(w, r, req, owner)
+		s.handleSubscribe(w, r, req, owner, sc)
 	case MethodCreateTaskPushNotificationConfig:
 		s.handleCreatePushConfig(w, r, req, owner, sc)
 	case MethodGetTaskPushNotificationConfig:
@@ -475,7 +473,27 @@ func (s *Server) originOK(r *http.Request) bool {
 	s.mu.Lock()
 	allowed := s.allowedOrigins
 	s.mu.Unlock()
-	return netguard.OriginAllowed(r, allowed)
+	if !netguard.OriginAllowed(r, allowed) {
+		return false
+	}
+	if handler.IsCrossOriginFetchMetadata(r) {
+		return originInAllowList(r, allowed)
+	}
+	return true
+}
+
+func originInAllowList(r *http.Request, allowed []string) bool {
+	vals := r.Header.Values("Origin")
+	if len(vals) != 1 || vals[0] == "" {
+		return false
+	}
+	origin := vals[0]
+	for _, o := range allowed {
+		if strings.EqualFold(origin, o) {
+			return true
+		}
+	}
+	return false
 }
 
 // SetAllowedOrigins permits browser Origins that are not same-origin with the
@@ -853,19 +871,24 @@ func (s *Server) validateInbound(p *SendMessageRequest) *Error {
 			return Errorf(CodeInvalidParams, "message.parts[%d]: %v", i, err)
 		}
 	}
-	if cfg := pushConfigOf(p); cfg != nil {
-		if err := validatePushIDs("configuration.taskPushNotificationConfig.", cfg); err != nil {
-			return err
-		}
-		if s.push.disable {
-			return Errorf(CodePushNotificationNotSupported, "push notifications are disabled")
-		}
-		if cfg.URL == "" {
-			return Errorf(CodeInvalidParams, "taskPushNotificationConfig.url is required")
-		}
-		if err := validatePushURL(cfg.URL, hasCredentials(*cfg), s.push.allowPrivate); err != nil {
-			return Errorf(CodeInvalidParams, "%v", err)
-		}
+	return s.validateInboundPush(pushConfigOf(p))
+}
+
+func (s *Server) validateInboundPush(cfg *PushNotificationConfig) *Error {
+	if cfg == nil {
+		return nil
+	}
+	if err := validatePushIDs("configuration.taskPushNotificationConfig.", cfg); err != nil {
+		return err
+	}
+	if s.push.disable {
+		return Errorf(CodePushNotificationNotSupported, "push notifications are disabled")
+	}
+	if cfg.URL == "" {
+		return Errorf(CodeInvalidParams, "taskPushNotificationConfig.url is required")
+	}
+	if err := validatePushURL(cfg.URL, hasCredentials(*cfg), s.push.allowPrivate); err != nil {
+		return pushURLError(err)
 	}
 	return nil
 }
@@ -1363,14 +1386,15 @@ func (s *Server) callerHeld(r *http.Request, owner string) (held bool) {
 	if !ok || got != owner {
 		return false
 	}
-	if s.tenant == nil {
-		return true
+	at, ok := r.Context().Value(connectScopeKey{}).(taskScope)
+	if !ok {
+		return false
 	}
-	at, ok := r.Context().Value(connectTenantKey{}).(string)
-	return ok && s.tenant(fr) == at
+	cur := s.callerScope(fr)
+	return !cur.refused && cur.tenant == at.tenant && cur.scoped == at.scoped && cur.key == at.key
 }
 
-type connectTenantKey struct{}
+type connectScopeKey struct{}
 
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request, req *rpcRequest, owner string, sc taskScope) {
 	var p GetTaskRequest
@@ -1579,25 +1603,21 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request, req *r
 	s.writeResult(w, req.ID, nil, Errorf(CodeInternalError, "internal error"))
 }
 
-func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request, req *rpcRequest, owner string) {
+func parseSubscribeID(raw json.RawMessage) (string, *Error) {
 	var p SubscribeToTaskRequest
-	if aerr := decodeParams(req.Params, &p); aerr != nil {
-		s.writeResult(w, req.ID, nil, aerr)
-		return
+	if aerr := decodeParams(raw, &p); aerr != nil {
+		return "", aerr
 	}
 	if aerr := validateStoreText("id", p.ID); aerr != nil {
-		s.writeResult(w, req.ID, nil, aerr)
-		return
+		return "", aerr
 	}
 	if p.ID == "" {
-		s.writeResult(w, req.ID, nil, Errorf(CodeInvalidParams, "id is required"))
-		return
+		return "", Errorf(CodeInvalidParams, "id is required")
 	}
-	sc := s.callerScope(r)
-	if sc.refused {
-		s.writeResult(w, req.ID, nil, ErrUnauthenticated())
-		return
-	}
+	return p.ID, nil
+}
+
+func (s *Server) subscribeTask(ctx context.Context, owner string, sc taskScope, id string) (*run, chan busEvent, *TaskRecord, error) {
 	var (
 		rn  *run
 		ch  chan busEvent
@@ -1605,11 +1625,11 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request, req *rp
 		err error
 	)
 	for try := 0; ; try++ {
-		if rn = s.runFor(p.ID); rn != nil {
+		if rn = s.runFor(id); rn != nil {
 			ch = rn.bus.subscribe()
 		}
-		rec, err = s.getTask(r.Context(), owner, sc, p.ID)
-		if err != nil || s.runFor(p.ID) == rn {
+		rec, err = s.getTask(ctx, owner, sc, id)
+		if err != nil || s.runFor(id) == rn {
 			break
 		}
 		if rn != nil {
@@ -1626,11 +1646,21 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request, req *rp
 			rn, ch = nil, nil
 		}
 	}
+	return rn, ch, rec, err
+}
+
+func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request, req *rpcRequest, owner string, sc taskScope) {
+	taskID, aerr := parseSubscribeID(req.Params)
+	if aerr != nil {
+		s.writeResult(w, req.ID, nil, aerr)
+		return
+	}
+	rn, ch, rec, err := s.subscribeTask(r.Context(), owner, sc, taskID)
 	if rn != nil {
 		defer rn.bus.unsubscribe(ch)
 	}
 	if errors.Is(err, ErrNotFound) {
-		s.writeResult(w, req.ID, nil, ErrTaskNotFound(p.ID))
+		s.writeResult(w, req.ID, nil, ErrTaskNotFound(taskID))
 		return
 	}
 	if err != nil {
@@ -1835,7 +1865,7 @@ func (s *Server) handleCreatePushConfig(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if err := validatePushURL(cfg.URL, hasCredentials(cfg), s.push.allowPrivate); err != nil {
-		s.writeResult(w, req.ID, nil, Errorf(CodeInvalidParams, "%v", err))
+		s.writeResult(w, req.ID, nil, pushURLError(err))
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeOpTimeout)

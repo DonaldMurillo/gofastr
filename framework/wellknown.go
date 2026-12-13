@@ -43,6 +43,7 @@ func (a *App) writeWellKnownJSON(w http.ResponseWriter, r *http.Request, doc any
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	}
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Write(b)
 	w.Write([]byte("\n"))
 }
@@ -80,6 +81,7 @@ func (a *App) handleMCPServerCard(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/mcp-server-card+json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Write(b)
 	w.Write([]byte("\n"))
 }

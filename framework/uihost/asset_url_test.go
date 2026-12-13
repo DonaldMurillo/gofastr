@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 )
 
 func newAssetDirHost(t *testing.T) (*UIHost, *httptest.Server, string) {
@@ -118,7 +119,7 @@ func TestReplacedFileNotCertified(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "0")
 	ds, _, dir := newAssetDirHost(t)
 	path := filepath.Join(dir, "logo.svg")
-	old, err := os.Open(path)
+	old, err := atomicfile.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestReplacedFileNotCertified(t *testing.T) {
 	if err := os.WriteFile(next, []byte("<svg>v2, longer</svg>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(next, path); err != nil {
+	if err := atomicfile.Replace(next, path); err != nil {
 		t.Fatal(err)
 	}
 	newURL := ds.AssetURL("/logo.svg")

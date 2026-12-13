@@ -36,8 +36,12 @@ A2A v1.0 organizes asynchronous agent work around JSON-RPC methods `SendMessage`
 
 ## Auth and owner scoping
 
-`/a2a` runs through your app's router middleware chain (`Cookie`, `Authorization`, `X-API-Key`) with automatic owner scoping and tenant scoping, and **rejects anonymous callers before dispatch** — even for skills backed by public entities:
-- **Fail-closed task isolation:** every A2A task is bound by owner scoping to the caller's owner ID (and tenant ID when multi-tenant). One caller cannot read (`GetTask`), subscribe to, or cancel (`CancelTask`) another caller's task ID — foreign task IDs return not-found.
+`/a2a` sits on your app's router middleware chain (`Cookie`, `Authorization`, `X-API-Key`) with automatic owner, tenant, and token-scope isolation, and **rejects anonymous callers before dispatch** — even for skills backed by public entities:
+- **Fail-closed task isolation:** every A2A task is bound to the caller's owner ID, tenant ID (when multi-tenant), and token scopes. One caller cannot read (`GetTask`), subscribe to, or cancel (`CancelTask`) another caller's task ID — foreign task IDs return not-found (`-32001`). Active SSE streams (`SendStreamingMessage`, `SubscribeToTask`) close on re-check if the owner is revoked, the tenant switches, or the caller's scopes change.
+- **Embed grants refused:** requests authenticated by a `framework/embed` grant (`X-Gofastr-Embed`) answer `403` with `Cache-Control: no-store` and JSON-RPC `-31403` before dispatch, matching `/mcp` and `/.debug/*`.
+- **Cross-site request checks:** `POST /a2a` refuses cross-origin `Origin` headers with `403`, and refuses any request carrying `Sec-Fetch-Site: cross-site` or `same-site` (on any header line, case-insensitively) with `403` before `Config.Owner` runs unless its single `Origin` value is itself listed in `AllowedOrigins`.
+- **Gated entity skills:** derived `entity.*` skills check `MCP.ListToolsFor` before validating the message, so callers refused by `WithMCPGate` get the gate's refusal without seeing the entity's operation list, and operations hidden by `SetCallGate` or a per-tool gate are omitted from error messages.
+- **Push-notification safety:** internal/private webhook URLs are refused with a fixed message that never names resolved IP addresses or internal hostnames (unless `AllowPrivatePush` is set), and a supplied `PushOptions.Client` is cloned with redirects disabled and its `CookieJar` cleared so cookies never carry across deliveries.
 - **Scoped tokens:** restrict service-to-service agent callers with scoped API tokens rather than admin credentials.
 
 With no `WithDB` and no `A2AConfig.Store`, tasks live in an in-memory store. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica refuses it, and one that scales to zero warns.

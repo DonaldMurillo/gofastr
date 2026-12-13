@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
@@ -87,6 +89,76 @@ func TestSoftDeletedUserCannotSignIn(t *testing.T) {
 	}
 	if rr := login(); rr.Code != http.StatusOK {
 		t.Errorf("login after restore = %d", rr.Code)
+	}
+}
+
+// A manager initialized before the app's Start runs its EnsureSchema first,
+// so on a first boot deleted_at arrives after the store read the table.
+// The trashed account must stop resolving once the column exists.
+func TestSoftDeleteSeenAfterLateMigrate(t *testing.T) {
+	ctx := context.Background()
+	db := sqltest.OpenMemory(t)
+	usersEntity := UserEntityConfig()
+	usersEntity.Scope = &entity.ScopeConfig{SoftDelete: true}
+	app := framework.NewApp(framework.WithDB(db))
+	app.Entity("users", usersEntity)
+	users := NewEntityUserStore(db, "users")
+	users.reprobeEvery = 0 // read the table for deleted_at on every lookup
+	mgr := initAuthManager(t, AuthConfig{
+		JWTSecret: "softdelete-first-boot", SessionTTL: time.Hour, SessionCookie: "session_id",
+		UserStore: users, SessionStore: NewEntitySessionStore(db, "sessions"),
+	}, NewCorePlugin())
+	// What Start does after a manager was initialized: it migrates.
+	if err := framework.AutoMigratePlanContext(ctx, db, app.MigrationPlan()); err != nil {
+		t.Fatal(err)
+	}
+	seedUser(t, users, "gone@example.com", "securepass123")
+	r := mountRoutes(mgr)
+	credentials := map[string]string{"email": "gone@example.com", "password": "securepass123"}
+	rr := postAuthJSON(r, "/auth/login", credentials, "application/json")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("setup: login before the delete = %d (%s)", rr.Code, rr.Body)
+	}
+	session := mintedSession(rr)
+	if _, err := db.Exec(`UPDATE users SET deleted_at = ? WHERE email = ?`, time.Now().UTC(), "gone@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if rr := postAuthJSON(r, "/auth/login", credentials, "application/json"); rr.Code == http.StatusOK {
+		t.Errorf("SECURITY: a soft-deleted user signed in on a process that ensured its schema before Start added deleted_at (%d)", rr.Code)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name: "session_id", Value: session})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Errorf("SECURITY: a soft-deleted user's session still resolves on that process (%d)", rec.Code)
+	}
+}
+
+// The filter only turns on. Two reads of the table can overlap a migration:
+// one starts before deleted_at exists and ends after another found it. That
+// late read must not switch the filter off again.
+func TestSoftDeleteFilterNeverTurnsOff(t *testing.T) {
+	ctx := context.Background()
+	db := sqltest.OpenMemory(t)
+	if _, err := db.Exec(`CREATE TABLE users (
+		id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL,
+		password_hash TEXT NOT NULL DEFAULT '', roles TEXT NOT NULL DEFAULT '[]',
+		password_set INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)`); err != nil {
+		t.Fatalf("create users: %v", err)
+	}
+	users := NewEntityUserStore(db, "users")
+	seedUser(t, users, "gone@example.com", "securepass123")
+	if _, err := db.Exec(`UPDATE users SET deleted_at = ? WHERE email = ?`, time.Now().UTC(), "gone@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := users.FindByEmail(ctx, "gone@example.com"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("setup: a trashed user was found while the column exists: %v", err)
+	}
+	// The read that began before the migration ends after it.
+	users.noteDeleted(false)
+	if _, _, err := users.FindByEmail(ctx, "gone@example.com"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("SECURITY: a stale read of the table switched the soft-delete filter off: %v", err)
 	}
 }
 

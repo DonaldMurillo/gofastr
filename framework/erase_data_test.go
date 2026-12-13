@@ -891,6 +891,75 @@ func TestEraseValuePrefixBindsTaggedRows(t *testing.T) {
 	}
 }
 
+// A table that stores a transformed key names the transformation with
+// Spell: the eraser binds what Spell returns for the identity, not the
+// identity itself, so a row stored under a digest is erased too.
+func TestEraseSpellBindsTransformedRows(t *testing.T) {
+	app, db := newIdentityEraseApp(t)
+	defer db.Close()
+	createMagicLinkTables(t, db)
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO auth_users (id, email) VALUES ('u1','u1@x.test'),('u2','u2@x.test')`,
+		`INSERT INTO magic_link_tokens (token, email, expires_at) VALUES ('a','sha-u1@x.test',0),('b','sha-u2@x.test',0),('c','u1@x.test',0)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	datexport.Reset(t)
+	datexport.RegisterIdentityResolver(datexport.IdentityEmail, datexport.DataIdentityResolver{
+		Table: "auth_users", IDColumn: "id", ValueColumn: "email",
+	})
+	datexport.RegisterEraser(datexport.DataEraser{
+		Name: "digested", Source: "auth", Table: "magic_link_tokens", Column: "email",
+		Mode: datexport.EraseDelete, Identity: datexport.IdentityEmail,
+		Spell: func(email string) string { return "sha-" + email },
+	})
+	if _, err := app.EraseUserData(ctx, "u1"); err != nil {
+		t.Fatalf("EraseUserData: %v", err)
+	}
+	for val, want := range map[string]int{
+		"sha-u1@x.test": 0, "sha-u2@x.test": 1,
+		"u1@x.test": 1, // stored as written: the Spell eraser does not declare it
+	} {
+		if got := countWhere(t, db, "magic_link_tokens", "email", val); got != want {
+			t.Errorf("rows for %q = %d, want %d", val, got, want)
+		}
+	}
+}
+
+// Spell applies to the user id as it does to any other identity: an
+// eraser keyed on a transformed user id binds what Spell returns for it.
+func TestEraseSpellAppliesToUserID(t *testing.T) {
+	app, db := newIdentityEraseApp(t)
+	defer db.Close()
+	createMagicLinkTables(t, db)
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO auth_users (id, email) VALUES ('u1','u1@x.test'),('u2','u2@x.test')`,
+		`INSERT INTO magic_link_tokens (token, email, expires_at) VALUES ('a','sha-u1',0),('b','sha-u2',0),('c','u1',0)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	datexport.Reset(t)
+	datexport.RegisterEraser(datexport.DataEraser{
+		Name: "digested", Source: "auth", Table: "magic_link_tokens", Column: "email",
+		Mode:  datexport.EraseDelete,
+		Spell: func(id string) string { return "sha-" + id },
+	})
+	if _, err := app.EraseUserData(ctx, "u1"); err != nil {
+		t.Fatalf("EraseUserData: %v", err)
+	}
+	for val, want := range map[string]int{"sha-u1": 0, "sha-u2": 1, "u1": 1} {
+		if got := countWhere(t, db, "magic_link_tokens", "email", val); got != want {
+			t.Errorf("rows for %q = %d, want %d", val, got, want)
+		}
+	}
+}
+
 // A second erasure is idempotent. After the first erase the user row is gone,
 // so the email identity CANNOT be resolved, the magic-link eraser is SKIPPED
 // (not failed), the user-id erasers match zero rows, and the report carries

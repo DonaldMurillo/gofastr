@@ -3,6 +3,7 @@ package log_test
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestInitPanicErrorNamesServerLog(t *testing.T) {
 		t.Fatal("a panicking battery Init returned no error")
 	}
 	want := filepath.Join(dir, "panicapp", "server.log")
-	if !strings.Contains(err.Error(), want) {
+	if !strings.Contains(err.Error(), strconv.Quote(want)) {
 		t.Errorf("error does not name %s: %v", want, err)
 	}
 }

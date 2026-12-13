@@ -25,40 +25,68 @@ func LoadRepo() (string, error) {
 
 // LoadFrom walks up from dir to the repository root for .harness-secrets/env, loads it, and returns its path, or "" when there is none.
 func LoadFrom(dir string) (string, error) {
-	path, ok := findSecretsFile(dir)
+	repoDir, path, ok := findSecretsFile(dir)
 	if !ok {
 		return "", nil
 	}
-	if err := loadFile(path); err != nil {
+	pending, err := pendingFromRoot(repoDir, path)
+	if err != nil {
+		return path, err
+	}
+	if err := apply(pending); err != nil {
 		return path, err
 	}
 	return path, nil
 }
 
-func findSecretsFile(start string) (string, bool) {
+var secretsRelPath = filepath.Join(".harness-secrets", "env")
+
+func findSecretsFile(start string) (repoDir, path string, ok bool) {
 	dir := start
 	for {
-		candidate := filepath.Join(dir, ".harness-secrets", "env")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate, true
+		if rootedRegularFile(dir, secretsRelPath) {
+			return dir, filepath.Join(dir, secretsRelPath), true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", false
+			return "", "", false
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			return "", false
+			return "", "", false
 		}
 		dir = parent
 	}
 }
 
-func loadFile(path string) error {
-	pending, err := pendingFromFile(path)
+func rootedRegularFile(dir, rel string) bool {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return false
 	}
-	return apply(pending)
+	defer root.Close()
+	info, err := root.Stat(rel)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func pendingFromRoot(repoDir, path string) ([]pair, error) {
+	root, err := os.OpenRoot(repoDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(secretsRelPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("secrets: %s: not a regular file", path)
+	}
+	return readPending(f, path)
 }
 
 type pair struct{ key, val string }

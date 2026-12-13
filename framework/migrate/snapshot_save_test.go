@@ -3,6 +3,7 @@ package migrate_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -81,6 +82,9 @@ func TestSaveSnapshotKeepsASymlink(t *testing.T) {
 // The snapshot is a committed artifact: a new one is 0644, and a save
 // keeps whatever mode the file already has.
 func TestSaveSnapshotKeepsTheFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits")
+	}
 	path := filepath.Join(t.TempDir(), "schema.snapshot.json")
 	if err := migrate.SaveSnapshot(path, snapWith("a")); err != nil {
 		t.Fatal(err)

@@ -81,6 +81,25 @@ func PathLocale(ctx context.Context) (set PathLocales, tag string, ok bool) {
 	return v.set, v.tag, ok
 }
 
+type pathLocaleStrippedKey struct{}
+
+// WithPathLocaleStripped marks a request whose locale segment the router has
+// already taken off its path, so a gate inside the router judges the path as
+// it stands.
+func WithPathLocaleStripped(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pathLocaleStrippedKey{}, true)
+}
+
+// PathLocaleStripped reports whether the request's locale segment was taken
+// off its path already.
+func PathLocaleStripped(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	stripped, _ := ctx.Value(pathLocaleStrippedKey{}).(bool)
+	return stripped
+}
+
 // PathPrefix returns the request's locale prefix ("/es"), or "".
 func PathPrefix(ctx context.Context) string {
 	set, tag, ok := PathLocale(ctx)

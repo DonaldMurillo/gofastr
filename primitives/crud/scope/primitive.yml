@@ -10,6 +10,11 @@ docs:
   - framework/docs/content/access-control.md
   - framework/docs/content/entity-declarations.md
 invariants:
+  - id: gate-before-shape-checks
+    rule: Every generated write route and the event stream answer the scope gate before the media-type check, the body limit and the no-bus refusal, so a caller the gate refuses gets the gate's answer whatever Content-Type or bus state it meets.
+    enforced_by:
+      - test: framework/crud.TestScopeGateRunsBeforeShapeChecks
+      - test: framework/crud.TestEventsGatePrecedesBusCheck
   - id: one-read-scope-builder
     rule: readScopeFilters is the only builder of ReadScope predicates, and every read sink renders its output.
     enforced_by:

@@ -74,6 +74,8 @@ func TestConcurrent_VerifyEmailTokenIsSingleUse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateToken: %v", err)
 	}
+	// The link carries the tag that binds it to the address it was mailed to.
+	link := tok + "." + plug.linkTag(tok, "alice@adv.test")
 
 	const N = 16
 	var ok, denied int32
@@ -84,7 +86,7 @@ func TestConcurrent_VerifyEmailTokenIsSingleUse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			req := httptest.NewRequest(http.MethodGet, "/auth/verify-email?token="+url.QueryEscape(tok), nil)
+			req := httptest.NewRequest(http.MethodGet, "/auth/verify-email?token="+url.QueryEscape(link), nil)
 			req.AddCookie(&http.Cookie{Name: "session_id", Value: sess})
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)

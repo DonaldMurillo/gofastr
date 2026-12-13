@@ -278,3 +278,27 @@ func hammerJSONExpectThrottle(t *testing.T, r *router.Router, path string, paylo
 		t.Errorf("%s", failMsg)
 	}
 }
+
+// Property: every token-redemption route carries a default per-IP throttle,
+// verify-email included, so an unthrottled redeem is not an unthrottled
+// store-lookup oracle.
+func TestVerifyEmailRedeemDefaultThrottle(t *testing.T) {
+	r, session := newProbeVerifyRig(t).routes(t)
+	throttled := 0
+	for range 100 {
+		w := probeDo(r, session, get("/auth/verify-email?token="+deadToken).withCookie())
+		switch w.Code {
+		case http.StatusTooManyRequests:
+			if throttled == 0 && w.Header().Get("Retry-After") == "" {
+				t.Fatalf("429 without Retry-After")
+			}
+			throttled++
+		case http.StatusUnauthorized:
+		default:
+			t.Fatalf("unexpected status %d (body=%s)", w.Code, w.Body.String())
+		}
+	}
+	if throttled == 0 {
+		t.Errorf("SECURITY: 100 rapid wrong-token verify-email attempts from one IP were never throttled (0 of 100 responses were 429); the token-redemption endpoint needs a default per-IP rate limit like magic-link verify")
+	}
+}

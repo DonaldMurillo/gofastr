@@ -65,16 +65,16 @@ Once the drain window passes, remove `JWTPreviousSecrets` and redeploy.
 
 ## Plugins at a glance
 
-All plugins mount under `AuthConfig.BasePath` (default `/auth`). Built-in auth routes return `403` for in-process `App.InProcessHandler()` calls (those carry no browser session) and reserve `BasePath` against embedded surfaces.
+All plugins mount under `AuthConfig.BasePath` (default `/auth`). Built-in auth routes return `403` for in-process `App.InProcessHandler()` calls (those carry no browser session) and reserve `BasePath` against embedded pages. Every session-authenticated auth route (`/auth/me`, `/auth/logout`, `/auth/password`, `/auth/tokens`, `/auth/accounts`, `/auth/unlink/{provider}`, `/auth/2fa/*`, `/auth/passkey/*`, `/auth/oauth/{provider}/link`, `/auth/send-verification`, `/auth/verify-email`) requires an interactive browser session for a live user and refuses API tokens and embed grants with `401` even when a session cookie rides along.
 
 | Plugin | Routes | Purpose |
 |---|---|---|
-| `CorePlugin` | `POST /auth/{login,register,logout,password}`, `GET /auth/me` | Base password login/register/logout, `/me`, and self-service password change. Always register first. Requires `WithTwoFactorURL` when `TwoFAPlugin` is present. Logout sends `Clear-Site-Data: "cache", "storage"` (customize via `WithLogoutClearSiteData`). |
+| `CorePlugin` | `POST /auth/{login,register,logout,password}`, `GET /auth/me` | Base password login/register/logout, `/me`, and self-service password change. Always register first. Requires `WithTwoFactorURL` when `TwoFAPlugin` is present. `/auth/me` and `/auth/logout` refuse API tokens and embed grants (`401`) and act only on the context principal's sessions when one is set. Logout sends `Clear-Site-Data: "cache", "storage"` (customize via `WithLogoutClearSiteData`). |
 | `MagicLinkPlugin` | `POST /auth/magic-link/send`, `GET/POST /auth/magic-link/verify` | Passwordless email links with a confirmation screen (`POST` redeems, `GET` never does). Auto-creates verified users or claims unverified ones. Requires `EmailSender` (unless `DevMode`) and `TwoFactorURL` next to 2FA. |
 | `EmailCodePlugin` | `POST /auth/email-code/{send,verify}` | 8-digit emailed sign-in code bound to an `HttpOnly` challenge cookie in the requesting browser. |
 | `OAuth2Plugin` | `GET /auth/oauth/{provider}`, `GET/POST /auth/oauth/{provider}/callback`, `GET /auth/oauth/{provider}/link` | Google, GitHub, Apple, and generic `OIDCProvider`. Requires `OAuthLinker` in prod and `TwoFactorURL` next to 2FA. |
 | `TwoFAPlugin` | `POST /auth/2fa/{enroll,verify,challenge,disable,backup-codes}` | TOTP (6 digits, 30s default `Period`) + 8-char backup codes + `RequireTwoFA` middleware. |
-| `AccountsPlugin` | `GET /auth/accounts`, `DELETE /auth/unlink/{provider}` | Lists and unlinks OAuth providers; refuses to remove the user's last login method. |
+| `AccountsPlugin` | `GET /auth/accounts`, `DELETE /auth/unlink/{provider}` | Lists and unlinks OAuth providers for an interactive browser session (refuses API tokens and embed grants with `401`, requires completed 2FA when enrolled, and refuses to remove the user's last login method). |
 | `EmailVerificationPlugin` | `POST /auth/send-verification`, `GET /auth/verify-email` | Mails a verification token; redemption requires an active session of the requesting account. |
 | `PasswordResetPlugin` | `POST /auth/forgot-password`, `POST /auth/reset-password` | Anti-enumeration async mail queue (200 for any address). Reset revokes all sessions, passkeys, OAuth links/tokens, API tokens, magic links, and email codes, then emails a security notice. |
 | `PasskeyPlugin` | `POST /auth/passkey/{login,register,reauth}/options`, `POST /auth/passkey/{login,register,rename,delete,reauth}`, `GET /auth/passkey/list` | WebAuthn passkeys, conditional autofill, silent upgrade, and step-up reauth. |
@@ -95,7 +95,7 @@ mgr.SetUserStore(auth.NewEntityUserStore(db, "users"))
 mgr.SetSessionStore(auth.NewEntitySessionStore(db, "sessions"))
 ```
 
-- **Auth entities are private by default:** `*EntityConfig()` keeps user/session tables off auto-CRUD and MCP. Soft-deleting a user (`Scope.SoftDelete`) immediately signs out all of their sessions, JWTs, and API tokens.
+- **Auth entities are private by default:** `*EntityConfig()` keeps user/session tables off auto-CRUD and MCP. Soft-deleting a user (`Scope.SoftDelete`) immediately signs out all of their sessions, JWTs, and API tokens, blocks session-authenticated account routes, 2FA challenges, pre-delete password-reset links, and lasting-credential mints, and causes `EntityUserStore` lookups and mutations (`SetPassword`, `SwapPassword`, `ClearPassword`, `HasPassword`, `IsEmailVerified`, `MarkEmailVerified`, `UpdateRoles`, `UserName`, `SetUserName`) to skip soft-deleted rows and reject unstorable IDs with `auth.ErrUserNotFound`.
 - **Durable 2FA store:** Seal TOTP secrets at rest with AES-GCM via `auth.NewEntityTwoFAStore(db, "auth_twofa", auth.EntityTwoFAStoreConfig{EncryptionKey: key, PreviousEncryptionKeys: oldKeys})`. Retired keys auto-re-seal on read.
 - **Default roles:** New accounts receive `AuthConfig.DefaultRoles` (default `["user"]`). Client-supplied `roles` fields on registration are ignored.
 - **Listing users:** Use `mgr.ListUsers(ctx, auth.ListUsersOptions{Limit: 50, Offset: 0})` from trusted admin code instead of raw SQL; returns `id`/`email`/`roles` (never `password_hash`).
@@ -107,7 +107,7 @@ mgr.SetSessionStore(auth.NewEntitySessionStore(db, "sessions"))
 
 - `auth.DefaultHasher` defaults to `auth.BcryptHasher{}`. Switch to `auth.Argon2Hasher{}` (64 MiB, t=3, p=2) before `Init`; `CheckPassword` checks the `$argon2id$` prefix so legacy bcrypt rows continue working.
 - `ValidatePasswordStrength` enforces at least `RecommendedMinPasswordBytes` (8) characters (up to 128 bytes).
-- `POST /auth/password` (`{"current_password", "password"}`, optional `"confirm_password"`) requires an interactive non-pending cookie session (never API tokens or embed grants). On success it rotates the caller's session cookie, revokes all other sessions, purges reset/magic-link tokens, and invalidates older JWTs (JWTs embed a tag derived from the password hash). API tokens stay active.
+- `POST /auth/password` (`{"current_password", "password"}`, optional `"confirm_password"`) requires an interactive non-pending cookie session (never API tokens or embed grants) and refuses cross-site requests, missing sessions, and non-JSON content types (`415`) before counting against the shared per-IP login limiter. On success it rotates the caller's session cookie, revokes all other sessions, purges reset/magic-link tokens, and invalidates older JWTs (JWTs embed a tag derived from the password hash). API tokens stay active.
 
 ### Canonical emails
 
@@ -136,7 +136,7 @@ Set `PasswordResetConfig.LinkPath` (same-origin path, e.g., `"/reset-password"`)
 
 Mount `auth.SessionMiddleware(mgr)` globally to resolve the session cookie into `auth.GetCurrentUser(ctx)` and populate `framework/owner` automatically (note: `battery/auth` registers a process-global owner extractor in `init()`; override with `owner.SetExtractor` after import if needed). Invalid, expired, or pending-2FA cookies clear any outer context user and 2FA assurance.
 
-- **Route middleware:** `auth.RequireSession()` (or `auth.RequireSession(auth.WithRedirectOnFail("/login"))`) requires a browser session (refuses scoped API tokens). `auth.RequireAuth(mgr.JWT())` accepts Bearer JWTs (re-resolved against `UserStore` on every request so deletions and role downgrades take effect immediately).
+- **Route middleware:** `auth.RequireSession()` (or `auth.RequireSession(auth.WithRedirectOnFail("/login"))`) requires a browser session (refuses scoped API tokens). `auth.RequireAuth(mgr.JWT())` accepts Bearer JWTs (re-resolved against `UserStore` on every request so deletions and role downgrades take effect immediately) and clears any outer `SessionMiddleware` 2FA assurance when it binds a JWT.
 - **Custom tenant-partitioned stores:** Resolve the tenant before `SessionMiddleware`, or set `AuthConfig.GlobalSessionLookup: true` if your custom stores ignore tenant context (the built-in `EntityUserStore` + `EntitySessionStore` / `MemorySessionStore` are recognized as global automatically).
 
 ### A link from another site into a guarded page
@@ -285,7 +285,7 @@ GET  /auth/me            → 200
 
 - HTML form logins redirect `303` to `WithTwoFactorURL`; render the 6-digit TOTP input with `ui.OneTimeCode` (or `ui.Control` for 8-char backup codes) posting `code` + `next` to `/auth/2fa/challenge`.
 - **Every login path must mint via `AuthManager.MintSession(ctx, userID, ttl)`** so pending 2FA is enforced uniformly and fails closed (`ErrTwoFactorEnforcement`) if 2FA state cannot be read.
-- **Positive step-up:** Self-service 2FA routes (`enroll`, `verify`, `disable`, `backup-codes`) and `RequireTwoFA()` verify `Session.TwoFactorVerified` (so a session minted *before* 2FA enrollment cannot disable 2FA). `RequireTwoFA` also binds to the same user's stepped-up cookie session on network requests (or outer recorded assurance on marked in-process calls).
+- **Positive step-up:** Self-service 2FA routes (`enroll`, `verify`, `disable`, `backup-codes`) and `RequireTwoFA()` verify `Session.TwoFactorVerified` (so a session minted *before* 2FA enrollment cannot disable 2FA), and all 2FA routes (including `/auth/2fa/challenge`) refuse API tokens, embed grants, and soft-deleted users with `401`. `RequireTwoFA` also binds to the same user's stepped-up cookie session on network requests (or outer recorded assurance on marked in-process calls).
 - **Challenge limit:** `TwoFAConfig.ChallengeAttemptsPerSession` (default 10) deletes the pending session after too many failed guesses across any IP.
 
 ## Emailed sign-in codes
@@ -427,7 +427,7 @@ Only passkeys registered *before* the current session began and at least `Reauth
   1. Existing `(provider, provider_id)` link → sign in (and refresh profile).
   2. No link, verified email matches existing account → `409` if the account has a password or an unverified address (prevents takeover; user must log in and link via `GET /auth/oauth/{provider}/link`); auto-links only onto a passwordless account whose email is already verified.
   3. Otherwise (including any unverified email) → create a new passwordless account and link it. Empty provider emails answer `400`.
-- **Authenticated link & unlink:** `GET /auth/oauth/{provider}/link` binds a provider to the signed-in session (using a same-site hop if the callback arrives cross-site without the `SameSite=Strict` cookie). `DELETE /auth/unlink/{provider}` refuses (`409`) to remove the user's last login method and deletes any stored provider tokens.
+- **Authenticated link & unlink:** `GET /auth/oauth/{provider}/link`, `GET /auth/accounts`, and `DELETE /auth/unlink/{provider}` require an interactive browser session (refusing API tokens and embed grants with `401`) that has passed 2FA when enrolled (link uses a same-site hop if the callback arrives cross-site without the `SameSite=Strict` cookie). `DELETE /auth/unlink/{provider}` refuses (`409`) to remove the user's last login method, deletes any stored provider tokens, and sends `Cache-Control: no-store`.
 
 ### OAuth token store & refresh
 
@@ -533,6 +533,8 @@ auth.AuthConfig{
 ```
 
 Note: keep `MailAddressRateLimit` in memory unless a fleet-wide cap matters more than preventing concurrent bursts from temporarily locking out a target address.
+
+Each limiter-bearing route refuses a request it refuses anyway (a cross-site post, a media type it does not decode, a missing session) before its limiter counts it, so a page on another site cannot spend a visitor's budget. Two more routes carry a default per-IP floor: the OAuth callback (`OAuth2Config.CallbackRateLimit`, 30 a minute with a 5-minute block) and `GET /auth/verify-email` (`EmailVerificationConfig.VerifyRateLimit`, same floor). A verification link is bound to the address it was mailed to: once the account's address changes, the link is refused, and so is a link mailed before this binding existed (ask for a new one). Linking or unlinking an OAuth identity needs a session that passed the account's second factor, like every other credential change.
 
 Wire security audit logging (`login.succeeded`, `2fa.enrolled`, `password.reset_requested`, `oauth.linked`, `token.created`, `roles.updated`, etc.—never logging raw credentials) in one line:
 

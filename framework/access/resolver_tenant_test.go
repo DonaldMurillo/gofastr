@@ -65,3 +65,16 @@ func TestResolverKeysByAuthTenant(t *testing.T) {
 		t.Fatalf("Resolve(alice@B) = %v, want viewer", got)
 	}
 }
+
+func TestResolverRejectsInvalidTenantEvenWithWarmCache(t *testing.T) {
+	ctx := resolverCtx("alice")
+	resolver := access.NewCachedResolver(func(context.Context) []string { return []string{"admin"} })
+	if len(resolver.Resolve(ctx)) != 1 {
+		t.Fatal("missing unscoped control role")
+	}
+	for _, bad := range []any{struct{ ID string }{"A"}, struct{ ID string }{"B"}, 42, "", "  "} {
+		if got := resolver.Resolve(handler.SetTenant(ctx, bad)); len(got) != 0 {
+			t.Errorf("tenant %#v returned %v", bad, got)
+		}
+	}
+}

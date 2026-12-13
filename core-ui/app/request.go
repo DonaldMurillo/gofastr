@@ -36,7 +36,7 @@ func withOverlayOrigin(ctx context.Context, origin string) context.Context {
 	if i := strings.IndexByte(origin, '?'); i >= 0 {
 		origin, rawQuery = origin[:i], origin[i+1:]
 	}
-	if !strings.HasPrefix(origin, "/") || strings.HasPrefix(origin, "//") || strings.Contains(origin, `\`) {
+	if !safeResolvedTarget(origin) {
 		return ctx
 	}
 	ctx = context.WithValue(ctx, overlayOriginContextKey{}, origin)
