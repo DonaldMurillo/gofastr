@@ -1,6 +1,21 @@
 version: v0.101.0
 title: Decoupled uihost app icons from framework/image and architecture north-star cleanups
 notes:
+  - change: "CachedResolver denies a present non-string or blank auth tenant."
+    breaking: true
+    hits: review
+    guidance: "Use a nonblank string ID with handler.SetTenant or omit the auth tenant for unscoped requests."
+    find:
+      uses:
+        - gofastr/core/handler.SetTenant
+        - gofastr/framework/access.NewCachedResolver
+  - change: "Disabling a module also skips its middleware and HTTP fallback handlers."
+    breaking: true
+    hits: review
+    guidance: "Register mandatory application-wide middleware outside toggleable modules."
+    find:
+      uses:
+        - gofastr/framework.App.RegisterModule
   - change: "Harness permission subscriptions now return their own cleanup function. Mux.Unsubscribe and AnswerRouter.Unsubscribe were removed."
     breaking: true
     hits: edit

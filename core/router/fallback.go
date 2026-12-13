@@ -167,9 +167,20 @@ func (r *Router) registerFallback() {
 	root.mu.Unlock()
 }
 
+func (r *Router) scopedFallback(h http.Handler, own func(*Router) http.Handler, def http.Handler) *cachedRoute {
+	owner := r.registrationOwner()
+	if owner.name != "" {
+		if r.parent != nil {
+			def = r.delegateFallback(own, def)
+		}
+		h = owner.handler(h, def)
+	}
+	return newCachedRoute(h, r, "", "")
+}
+
 // NotFound sets the 404 handler, run through the chain, for misses under r's prefix; replacing one logs a warning.
 func (r *Router) NotFound(handler http.Handler) {
-	route := newCachedRoute(handler, r, "", "")
+	route := r.scopedFallback(handler, ownNotFound, http.NotFoundHandler())
 	r.mu.Lock()
 	replaced := r.notFound != nil
 	r.notFound = route
@@ -192,6 +203,7 @@ func (r *Router) WrapMethodNotAllowed(mw func(next http.Handler) http.Handler) {
 }
 
 func (r *Router) wrapFallback(slot *http.Handler, own func(*Router) http.Handler, def http.Handler, mw func(next http.Handler) http.Handler) {
+	mw = r.registrationOwner().middleware(mw)
 	r.mu.Lock()
 	prev := *slot
 	next := def
@@ -235,7 +247,7 @@ func plainMethodNotAllowed(w http.ResponseWriter, req *http.Request) {
 
 // MethodNotAllowed sets the 405 handler; the Allow header is set before it runs inside the chain the path's routes share.
 func (r *Router) MethodNotAllowed(handler http.Handler) {
-	route := newCachedRoute(handler, r, "", "")
+	route := r.scopedFallback(handler, ownMethodNotAllowed, http.HandlerFunc(plainMethodNotAllowed))
 	r.mu.Lock()
 	r.methodNotAllowed = route
 	r.mu.Unlock()

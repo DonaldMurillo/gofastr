@@ -78,13 +78,14 @@ invariants:
     enforced_by:
       - test: framework/access.TestSweepAccessMiddlewareRolesFollowRecheck
   - id: resolver-key-is-user-and-tenant
-    rule: CachedResolver keys on the user id, the resolved tenant id and a string auth tenant; a non-string auth tenant is left out of the key.
+    rule: CachedResolver keys on the user id, the resolved tenant id and a string auth tenant; a present non-string or blank auth tenant denies every role before lookup.
     enforced_by:
       - test: framework/access.TestResolverKeysByTenant
       - test: framework/access.TestResolverKeysByAuthTenant
-      - test: framework/access.TestSweepAccessNonStringAuthTenantSharesEntry
+      - test: framework/access.TestSweepAccessInvalidAuthTenantDeniesBeforeLookup
+      - test: framework/access.TestResolverRejectsInvalidTenantEvenWithWarmCache
   - id: anonymous-never-cached
-    rule: A context with no user exposing a non-empty GetID is resolved on every call and never cached.
+    rule: With valid or absent tenant context, a context with no user exposing a non-empty GetID is resolved on every call and never cached.
     enforced_by:
       - test: framework/access.TestResolverSkipsAnonymousCache
   - id: canceled-lookup-not-cached
