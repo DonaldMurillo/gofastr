@@ -520,3 +520,11 @@ decisions:
       - option: A reload signal the runtime reads.
         why: Runtimes from before the deploy do not know it, while every generation applies an HTML partial the same way.
     upholds: [stale-markup-client-reloads]
+  - id: bitmask-first-paint-subset-pruning
+    date: 2026-12-12
+    status: accepted
+    decision: First-paint CSS pruning pre-parses each component stylesheet into rule bitmasks indexed by fui- class so per-request subsetting evaluates bitset intersections against the page's present classes without re-parsing CSS.
+    rejected:
+      - option: Parse and filter CSS rules from raw strings on every cache miss or page render.
+        why: Per-request CSS parsing dominated CPU when distinct class sets exceeded the subset cache.
+    upholds: [subset-drops-only-absent-design-classes]

@@ -41,6 +41,11 @@ invariants:
     rule: GetState returns nil and SetState does nothing when the context has no state getter or setter.
     enforced_by:
       - test: core-ui/component.TestComponentContext_StateAccessorsOptional
+  - id: safe-render-to-rolls-back-on-panic
+    rule: SafeRenderTo dispatches StreamComponent before NodeComponent before ContextComponent or Component into a shared render.Buf, and rewinds partial writes with Buf.Truncate before rendering an ErrorBoundary or scrubbed fallback when a component panics.
+    enforced_by:
+      - test: core-ui/component.TestSafeRenderToPrefersStreamThenNode
+      - test: core-ui/component.TestSafeRenderToRollsBackPartialWritesOnPanic
 decisions:
   - id: action-context-carries-the-request
     date: 2026-11-20
@@ -66,3 +71,11 @@ decisions:
       - option: Emit the id as given.
         why: The runtime drops a data-behavior URL outside its alphabet, so a widget whose id came from a display name or path segment would never hydrate.
     upholds: [widget-id-matches-the-runtime-gate]
+  - id: stream-and-node-component-opt-in
+    date: 2026-12-12
+    status: accepted
+    decision: NodeComponent and StreamComponent are opt-in interfaces dispatched ahead of ContextComponent and Component by RenderComponentTo and SafeRenderTo, letting high-throughput screens stream into one render.Buf without breaking existing Component implementations.
+    rejected:
+      - option: Change Component.Render to accept *render.Buf.
+        why: It would break every existing screen and component across the framework and user applications.
+    upholds: [safe-render-to-rolls-back-on-panic]

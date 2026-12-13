@@ -1,0 +1,8 @@
+*
+!benchmarks/compare/full-ui/apps/htmx
+!benchmarks/compare/full-ui/apps/htmx/**
+benchmarks/compare/full-ui/apps/htmx/node_modules
+benchmarks/compare/full-ui/apps/htmx/static/app.css
+benchmarks/compare/full-ui/apps/htmx/static/htmx.min.js
+benchmarks/compare/full-ui/apps/htmx/static/alpine.min.js
+benchmarks/compare/full-ui/apps/htmx/static/alpine-focus.min.js

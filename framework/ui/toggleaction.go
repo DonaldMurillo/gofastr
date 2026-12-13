@@ -90,7 +90,7 @@ func ToggleAction(cfg ToggleActionConfig) render.HTML {
 		ID:               cfg.ID,
 		ExtraAttrs:       headless.Safe(cfg.ExtraAttrs, "type", "data-state", "aria-pressed"),
 		Parts:            parts,
-		Strings:          StringsFor(ctx),
+		Strings:          stringsForReadOnly(ctx),
 	}, toggleActionClasses))
 }
 

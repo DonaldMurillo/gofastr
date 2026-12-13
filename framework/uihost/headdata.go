@@ -47,13 +47,14 @@ func catalogJSON(ds *UIHost, theme style.Theme, variantKey string) []byte {
 	if variantKey != "" {
 		suffix = "?t=" + url.QueryEscape(variantKey)
 	}
+	th := style.ThemeHash(theme)
 	cat := make(map[string]map[string]any, len(all))
 	listed := make(map[string]bool, len(all))
 	for _, e := range all {
 		listed[e.Name] = true
 		cat[e.Name] = map[string]any{
 			"stylePath": "/__gofastr/comp/" + e.Name + ".css" + suffix,
-			"version":   e.VersionFor(theme),
+			"version":   e.VersionForHash(theme, th),
 			"loadMode":  loadModeString(e.Load),
 		}
 	}
@@ -104,8 +105,8 @@ func runtimeStringsScript(ctx context.Context) string {
 	return `<script type="application/json" id="gofastr-strings">` + escapeJSONForScript(strs) + `</script>`
 }
 
-func injectHeadData(ctx context.Context, page string) string {
-	seed := store.SeedFor(ctx, page)
+func headDataBlock(ctx context.Context, fragments ...string) string {
+	seed := store.SeedForFragments(ctx, fragments...)
 	block := signalsJSONScript(seed)
 	if names := signalPageNamesScript(seed); names != "" {
 		block += "\n" + names
@@ -116,6 +117,11 @@ func injectHeadData(ctx context.Context, page string) string {
 		}
 		block += strs
 	}
+	return block
+}
+
+func injectHeadData(ctx context.Context, page string) string {
+	block := headDataBlock(ctx, page)
 	if block == "" {
 		return page
 	}
@@ -164,7 +170,29 @@ func runtimeModuleManifestScript() string {
 }
 
 func runtimeModulePreloadLinks(pageHTML string, skip ...string) string {
+	return runtimeModulePreloadLinksExtra(pageHTML, "", skip...)
+}
+
+func mergeNeededModules(pageHTML, extraHTML string) []string {
 	mods := runtime.NeededModules(pageHTML)
+	if extraHTML == "" {
+		return mods
+	}
+	extra := runtime.NeededModules(extraHTML)
+	if len(extra) == 0 {
+		return mods
+	}
+	for _, m := range extra {
+		if !slices.Contains(mods, m) {
+			mods = append(mods, m)
+		}
+	}
+	slices.Sort(mods)
+	return mods
+}
+
+func runtimeModulePreloadLinksExtra(pageHTML, extraHTML string, skip ...string) string {
+	mods := mergeNeededModules(pageHTML, extraHTML)
 	if len(mods) == 0 {
 		return ""
 	}

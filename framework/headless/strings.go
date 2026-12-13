@@ -235,8 +235,13 @@ type Strings struct {
 // ForRequest returns a copy of w whose numbers follow ctx's locale; nil w
 // yields the English words.
 func (w *Strings) ForRequest(ctx context.Context) *Strings {
+	if w == nil && stringsProbe == nil {
+		out := defaultStrings
+		out.ctx = ctx
+		return &out
+	}
 	out := w.Resolve()
-	if out == stringsProbe {
+	if out == w || out == stringsProbe {
 		c := *out
 		out = &c
 	}
