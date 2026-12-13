@@ -41,6 +41,11 @@ Every stack must pass the same automated Chromium assertions (not just return HT
 .\benchmarks\compare\full-ui\run.ps1
 ```
 
+Both Astro Docker stages use Node.js 22.23.4. For an existing Lima VM, check
+`limactl shell pulsebench node -v`. If it predates 22.23.4, upgrade `nodejs` in
+that VM or pass `--vm pulsebench-astro7` to provision a fresh VM. Stop the old
+VM first if it is forwarding port 18080.
+
 ## Committed Results & Transparency Notes
 
 - Unified results across all three suites: [`../RESULTS.md`](../RESULTS.md).
