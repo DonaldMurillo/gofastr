@@ -329,6 +329,9 @@ An in-memory SQLite database on a host that scales to zero is warned: an app tha
 | `battery/auth` with any in-memory store (sessions, 2FA, passkeys, link and code tokens), `AllowInMemoryStores` or not, outside `GOFASTR_ROLE=worker` | replicas | refused: users are signed out, lose 2FA or get invalid links on another replica |
 | `battery/auth` with any in-memory store | scales to zero | warning: the stores are emptied at each stop |
 | `battery/auth` rate limiters without a `Store` | replicas or scales to zero | warning, naming each limiter: a guesser gets as many tries per replica |
+| OAuth replay in memory or SQLite, including a separate replay database | replicas | refused: each replica would have independent replay records. Use shared PostgreSQL or a shared custom store. |
+| OAuth replay in a SQLite file | ephemeral disk | refused: redeploy loses replay records |
+| OAuth replay in memory, including in-memory SQLite | scales to zero | warning: stopping loses replay records |
 | `auth.OAuth2Plugin` with no `StateSecret` | replicas | refused: a sign-in started on one replica fails its callback on another |
 | `auth.OAuth2Plugin` with no `StateSecret` | scales to zero | warning: a sign-in under way at a stop fails its callback |
 | `webhook.NewMemoryStore` or `webhook.NewMemoryInboundStore` | replicas or scales to zero | refused: subscribers, retries and envelopes stay in one process |

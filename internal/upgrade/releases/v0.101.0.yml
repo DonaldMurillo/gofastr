@@ -1,6 +1,13 @@
 version: v0.101.0
 title: Decoupled uihost app icons from framework/image and architecture north-star cleanups
 notes:
+  - change: "BREAKING - OAuth state replay protection uses durable storage and fails closed when unavailable"
+    breaking: true
+    hits: review
+    guidance: "EntityUserStore supplies a SQL replay table automatically. With a custom production user store, set OAuth2Config.StateStore to auth.NewSQLOAuthStateStore(db) or a durable OAuthStateStore shared across replicas. Rotate StateSecret on every replica when upgrading from memory-only replay protection to invalidate old consumed states whose replay records were not persisted; active sign-ins restart once. The acknowledged development memory fallback refuses at capacity instead of forgetting live nonces."
+    find:
+      uses:
+        - gofastr/battery/auth.NewOAuth2Plugin
   - change: "BREAKING - uihost.WithAppIcon is replaced by uihost.WithAppIcons (taking pre-rendered PNG bytes keyed by pixel size) and opt-in framework/image.AppIcons / DeriveAppIcons"
     breaking: true
     hits: edit
@@ -31,3 +38,15 @@ notes:
       uses:
         - gofastr/framework/ui.FilterToolbar
         - gofastr/framework/ui.SearchInput
+  - change: "BREAKING - island identity alone no longer opens the background SSE stream"
+    breaking: true
+    hits: review
+    guidance: "Replace positional island.Island{id, component} literals, even for RPC-only islands, with island.Island{ID: id, Component: component} or use island.NewIsland(id, component) for a pointer. For islands that receive UIHost.PushUpdate or island.Manager.PushUpdate (including presence rosters), add data-cui-push to the data-island slot or call island.NewIsland(id, component).WithPush(). RPC-only islands need no push marker. The offline connection banner still requests the stream."
+    find:
+      uses:
+        - gofastr/core-ui/island.Island
+        - gofastr/core-ui/island.NewIsland
+        - gofastr/core-ui/island.Manager.PushUpdate
+        - gofastr/framework/uihost.UIHost.PushUpdate
+      strings:
+        attrs: [data-island]

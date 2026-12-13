@@ -6,6 +6,10 @@ docs:
   - framework/docs/content/reactivity.md
   - framework/docs/content/live-dashboards.md
 invariants:
+  - id: background-push-is-explicit
+    rule: An Island keeps its data-island RPC identity without demanding SSE; WithPush adds data-cui-push to both rendering paths to opt into background delivery and is harmless on a nil island.
+    enforced_by:
+      - test: core-ui/island.TestIslandPushIsExplicit
   - id: every-tab-gets-the-update
     rule: Each subscriber of a session has its own buffered channel and PushUpdate offers the update to every one, dropping it for a full channel and counting the drop in DroppedUpdates, so a slow tab never stalls its siblings.
     enforced_by:

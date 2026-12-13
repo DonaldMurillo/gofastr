@@ -41,6 +41,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
   - Flags: `--dir <path>`, `--pkg <pkg>`, `--addr <host:port>` / `-p <port>`, `--no-a11y`.
   - Previews: `--share=lan|cloudflare`, `--share-routes` (Cloudflare), `--share-qr`, and `--json`. See [Development previews](local-network.md#development-previews).
   - While building or after a compile error, the server responds `503` with the build error rather than dropping connections.
+  - On Unix, interruptible dev and desktop builds keep a process-group holder until cleanup finishes. Shutdown kills compiler/linker descendants, and cleanup cannot signal an unrelated group that reused the build process ID.
 - **`gofastr build`**: run codegen, `go vet`, accessibility checks, embed checks, contract verification, and `go build` (default output `bin/server`).
   - Flags: `-o`/`--output`, `--pkg`, `--no-generate`, `--no-a11y`, `--no-embed-check`, `--no-contracts`, `--allow-unverified-embeds`.
 - **`gofastr test [flags] [packages]`**: run Go tests (`./...` by default). Supports `--run`, `--bench`, `--timeout`, `--race`, `--cover`, `--short`.

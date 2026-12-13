@@ -64,7 +64,7 @@ func (s *homeScreen) Render() render.HTML {
 	)
 	// The runtime opens the SSE stream only while the document holds a
 	// push target, so step 5 needs one on this screen.
-	live := render.Tag("div", map[string]string{"data-island": "spike-live"})
+	live := render.Tag("div", map[string]string{"data-island": "spike-live", "data-cui-push": ""}, render.Text("Waiting for live updates"))
 	return render.Tag("div", nil,
 		render.Tag("h1", nil, render.Text("Spike Home Screen")),
 		ui.Link(ui.LinkConfig{Href: "/two", Text: "Go to screen two"}),

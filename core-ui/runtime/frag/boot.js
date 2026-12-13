@@ -142,11 +142,11 @@
   }
 
   // SSE Island Support ships in core-ui/runtime/src/sse.js, loaded on
-  // demand when the page holds a push target (any [data-island] region
-  // or the offline banner). The module self-installs an EventSource and
-  // reflects "island" events into matching [data-island] regions, and
-  // re-evaluates the document's targets after every apply so leaving
-  // the last one closes the stream. Reconnect lives in the module too.
+  // demand for an explicit [data-cui-push] subscriber or the offline
+  // banner. The module opens an EventSource and delivers "island"
+  // events only to matching [data-cui-push][data-island] regions.
+  // It rechecks targets after every apply so leaving the last one
+  // closes the stream. Reconnect lives in the module too.
 
   // === MODULE LOADER ===================================================
   // loadModule(name) returns a cached Promise covering the module AND
@@ -426,16 +426,15 @@
     { name: 'compute',    selector: '[data-cui-compute]' },
     { name: 'popover',    selector: '[data-cui-popover-anchor]' },
     // SSE: background event stream, opened only for a page that takes
-    // pushes. The markers are the PUSH TARGETS (any island — the
-    // server can PushUpdate any island id — plus the offline banner
-    // that reads the stream's mirrored state), not the availability
+    // pushes. The markers are explicit push subscribers and the offline
+    // banner that reads the stream's mirrored state, not the availability
     // meta: <meta name="gofastr-sse"> stays on every session-bearing
     // page and now means "SSE exists", while the module (and with it
     // the EventSource, one of the tab's ~6 HTTP/1.1 connections) loads
     // only when a target is on the page. Idle-loaded, never blocks
     // first interaction; the channel only carries push updates, not
     // user actions. See ROADMAP §8 Phase 5.
-    { name: 'sse',        selector: '[data-island],[data-hui-system-offline]', idle: true },
+    { name: 'sse',        selector: '[data-cui-push],[data-hui-system-offline]', idle: true },
     // Widgets: any SSR-inlined widget element or any data-cui-open
     // trigger button anywhere on the page. The catalog auto-mount
     // path explicitly awaits loadModule('widgets') too, so this
