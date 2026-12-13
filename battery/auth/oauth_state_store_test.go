@@ -28,7 +28,7 @@ func TestOAuthStateExpiryDuringSQLWrite(t *testing.T) {
 		}
 		defer db.Close()
 		store := &SQLOAuthStateStore{db: db, table: "replays"}
-		mock.ExpectExec("INSERT INTO").WillDelayFor(time.Second).WillReturnResult(sqlmock.NewResult(1, 1))
+		mock.ExpectQuery("INSERT INTO").WillDelayFor(time.Second).WillReturnRows(sqlmock.NewRows([]string{"live"}).AddRow(true))
 		mock.ExpectExec("DELETE FROM").WillReturnResult(sqlmock.NewResult(0, 0))
 		if ok, err := store.Consume(t.Context(), "delayed", time.Now().Add(time.Second)); ok || err != nil {
 			t.Fatalf("SQL write completed at expiry: %v, %v", ok, err)
@@ -416,6 +416,34 @@ func TestOAuthStateStoreQualifiedUserTable(t *testing.T) {
 	}
 }
 
+func TestOAuthInitChecksReplayStoreWithoutUserStore(t *testing.T) {
+	p := NewOAuth2Plugin(OAuth2Config{})
+	if err := p.Init(New(AuthConfig{JWTSecret: "test-secret"})); err == nil || !strings.Contains(err.Error(), "StateStore") {
+		t.Fatalf("production Init without user or replay storage = %v, want missing StateStore error", err)
+	}
+}
+
+func TestOAuthCachedRefusalsSkipDurableCalls(t *testing.T) {
+	store := &linkLookupFailure{}
+	p := NewOAuth2Plugin(OAuth2Config{StateStore: store})
+	expiry := time.Now().Add(stateTTL)
+	if !p.consumeNonce("first", expiry) || store.consumes != 1 {
+		t.Fatal("fresh nonce did not reach the durable store")
+	}
+	if p.stateUnspent("first") || p.consumeNonce("first", expiry) || store.lookups != 0 || store.consumes != 1 {
+		t.Fatalf("known nonce reached durable store: lookups=%d consumes=%d", store.lookups, store.consumes)
+	}
+}
+
+func TestOAuthRejectsTypedNilReplayStore(t *testing.T) {
+	var store *SQLOAuthStateStore
+	mgr := New(AuthConfig{JWTSecret: "test-secret", UserStore: NewEntityUserStore(sqltest.OpenMemory(t), "users"), AllowInMemoryStores: true})
+	mgr.Use(NewOAuth2Plugin(OAuth2Config{StateSecret: "test-state-secret-01", StateStore: store}))
+	if err := mgr.Init(nil); err == nil || !strings.Contains(err.Error(), "OAuth2Config.StateStore") {
+		t.Fatalf("Init with a typed-nil replay store = %v, want a configuration error", err)
+	}
+}
+
 func TestOAuthConfiguredReplayStoreTakesPrecedence(t *testing.T) {
 	db := sqltest.OpenMemory(t)
 	store, err := NewSQLOAuthStateStore(db, "shared_replays")
@@ -446,28 +474,138 @@ func TestOAuthMemoryReplayIsReportedOnReplicas(t *testing.T) {
 	mgr.Use(NewOAuth2Plugin(OAuth2Config{StateSecret: "test-state-secret-01"}))
 	findings := mgr.CheckDeployShape(framework.DeployShape{Replicas: 2})
 	for _, finding := range findings {
-		if strings.Contains(finding.Problem, "OAuth state replay nonces") && finding.Refuse {
+		if strings.Contains(finding.Problem, "OAuth state replay nonces") && finding.Refuse && strings.Contains(finding.Fix, "NewSQLOAuthStateStore") {
 			return
 		}
 	}
 	t.Fatalf("memory replay protection was not refused on replicas: %+v", findings)
 }
 
-func TestOAuthStateSchemaUsesPostgresLock(t *testing.T) {
+type retryOAuthInit struct{ failed bool }
+
+func (*retryOAuthInit) Name() string { return "retry-init" }
+func (p *retryOAuthInit) Init(*AuthManager) error {
+	if !p.failed {
+		p.failed = true
+		return errors.New("retry requested")
+	}
+	return nil
+}
+
+func TestOAuthRetryFollowsReplacementUserStore(t *testing.T) {
+	first := sqltest.OpenMemory(t)
+	mgr := New(AuthConfig{DevMode: true, UserStore: NewEntityUserStore(first, "users")})
+	p := NewOAuth2Plugin(OAuth2Config{})
+	mgr.Use(p).Use(&retryOAuthInit{})
+	if err := mgr.Init(nil); err == nil || !strings.Contains(err.Error(), "retry requested") {
+		t.Fatalf("first initialization: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second := sqltest.OpenMemory(t)
+	mgr.SetUserStore(NewEntityUserStore(second, "users"))
+	if err := mgr.Init(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !p.consumeNonce("after-retry", time.Now().Add(stateTTL)) {
+		t.Fatal("could not consume state after replacing the user database")
+	}
+	var count int
+	if err := second.QueryRow(`SELECT count(*) FROM users_oauth_state_replays`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("replacement replay table: rows=%d err=%v", count, err)
+	}
+}
+
+func TestOAuthStateRejectsMissingColumnDefaults(t *testing.T) {
+	check := func(t *testing.T, db *sql.DB) {
+		t.Helper()
+		for _, tc := range []struct {
+			name, extra string
+			valid       bool
+		}{
+			{"required", "TEXT NOT NULL", false},
+			{"null_default", "TEXT NOT NULL DEFAULT NULL", false},
+			{"literal_null", "TEXT NOT NULL DEFAULT 'null'", true},
+			{"optional", "TEXT", true},
+			{"defaulted", "TEXT NOT NULL DEFAULT 'ok'", true},
+		} {
+			if _, err := db.Exec(`CREATE TABLE ` + tc.name + ` (nonce_hash TEXT PRIMARY KEY, expires_at BIGINT NOT NULL, extra ` + tc.extra + `)`); err != nil {
+				t.Fatal(err)
+			}
+			_, err := NewSQLOAuthStateStore(db, tc.name)
+			if (err == nil) != tc.valid {
+				t.Errorf("%s: constructor error = %v, want valid=%t", tc.name, err, tc.valid)
+			}
+		}
+	}
+	t.Run("sqlite", func(t *testing.T) { check(t, sqltest.OpenMemory(t)) })
+	t.Run("postgres", func(t *testing.T) { check(t, openPGForBattery(t)) })
+}
+
+func TestOAuthStateRequiresUniqueNonce(t *testing.T) {
+	check := func(t *testing.T, db *sql.DB) {
+		t.Helper()
+		if _, err := db.Exec(`CREATE TABLE replays (nonce_hash TEXT NOT NULL, expires_at BIGINT NOT NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewSQLOAuthStateStore(db, "replays"); err == nil {
+			t.Fatal("accepted a replay table without unique nonces")
+		}
+		if _, err := db.Exec(`CREATE UNIQUE INDEX replays_nonce ON replays (nonce_hash)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewSQLOAuthStateStore(db, "replays"); err != nil {
+			t.Fatalf("valid unique index: %v", err)
+		}
+	}
+	t.Run("sqlite", func(t *testing.T) { check(t, sqltest.OpenMemory(t)) })
+	t.Run("postgres", func(t *testing.T) { check(t, openPGForBattery(t)) })
+}
+
+func TestOAuthStatePostgresRejectsDeferredNonce(t *testing.T) {
+	db := openPGForBattery(t)
+	if _, err := db.Exec(`CREATE TABLE replays (nonce_hash TEXT NOT NULL UNIQUE DEFERRABLE, expires_at BIGINT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewSQLOAuthStateStore(db, "replays"); err == nil {
+		t.Fatal("accepted a deferrable nonce key that cannot arbitrate ON CONFLICT")
+	}
+	if _, err := db.Exec(`CREATE TABLE compatible (nonce_hash TEXT PRIMARY KEY, expires_at BIGINT NOT NULL, extra TEXT UNIQUE DEFERRABLE)`); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewSQLOAuthStateStore(db, "compatible")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.Consume(t.Context(), "live", time.Now().Add(stateTTL)); !ok || err != nil {
+		t.Fatalf("unrelated deferred constraint: Consume = %v, %v", ok, err)
+	}
+}
+
+func mockPostgresReplayStore(t *testing.T) (*SQLOAuthStateStore, sqlmock.Sqlmock) {
+	t.Helper()
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	db.SetMaxOpenConns(1)
 	mock.ExpectQuery(`SELECT version`).WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow("PostgreSQL 17"))
 	mock.ExpectQuery(`SELECT pg_try_advisory_lock`).WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(true))
 	mock.ExpectExec(`CREATE TABLE IF NOT EXISTS "oauth_state_replays"`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`EXPLAIN INSERT INTO "oauth_state_replays"`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`SELECT attname FROM pg_attribute`).WillReturnRows(sqlmock.NewRows([]string{"attname"}))
 	mock.ExpectQuery(`SELECT pg_advisory_unlock`).WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
 	store, err := NewSQLOAuthStateStore(db)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return store, mock
+}
+
+func TestOAuthStateSchemaUsesPostgresLock(t *testing.T) {
+	store, mock := mockPostgresReplayStore(t)
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
@@ -515,31 +653,46 @@ func testOAuthStateDBClockSQLite(t *testing.T) {
 }
 
 func testOAuthStateDBClockPostgres(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	mock.ExpectQuery(`SELECT version`).WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow("PostgreSQL 17"))
-	mock.ExpectQuery(`SELECT pg_try_advisory_lock`).WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(true))
-	mock.ExpectExec(`CREATE TABLE IF NOT EXISTS "oauth_state_replays"`).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`SELECT pg_advisory_unlock`).WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
-	store, err := NewSQLOAuthStateStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	store, mock := mockPostgresReplayStore(t)
 	exp := time.Now().Add(stateTTL)
-	mock.ExpectExec(`INSERT INTO "oauth_state_replays" \(nonce_hash, expires_at\) SELECT \$1, \$2 WHERE \$2 > CAST\(FLOOR\(EXTRACT\(EPOCH FROM clock_timestamp\(\)\)\) AS BIGINT\) ON CONFLICT \(nonce_hash\) DO NOTHING`).
-		WithArgs(sha256hex("pg-nonce"), exp.Unix()).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	const dbClock = `CAST\(FLOOR\(EXTRACT\(EPOCH FROM clock_timestamp\(\)\)\) AS BIGINT\)`
+	const insert = `INSERT INTO "oauth_state_replays" \(nonce_hash, expires_at\) SELECT \$1, \$2 WHERE \$2 > ` + dbClock + ` ON CONFLICT \(nonce_hash\) DO NOTHING RETURNING expires_at > ` + dbClock
+	mock.ExpectQuery(insert).WithArgs(sha256hex("pg-nonce"), exp.Unix()).WillReturnRows(sqlmock.NewRows([]string{"live"}).AddRow(true))
 	mock.ExpectExec(`DELETE FROM "oauth_state_replays" WHERE expires_at <= CAST\(FLOOR\(EXTRACT\(EPOCH FROM clock_timestamp\(\)\)\) AS BIGINT\)`).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	if ok, err := store.Consume(context.Background(), "pg-nonce", exp); !ok || err != nil {
 		t.Fatalf("postgres Consume = %v, %v", ok, err)
 	}
+	// The database clock can cross expiry during the write while the caller's clock still lags.
+	mock.ExpectQuery(insert).WithArgs(sha256hex("late"), exp.Unix()).WillReturnRows(sqlmock.NewRows([]string{"live"}).AddRow(false))
+	if ok, err := store.Consume(t.Context(), "late", exp); ok || err != nil {
+		t.Fatalf("Postgres reported expiry after insertion: got %v, %v", ok, err)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOAuthStatePostgresExpiryAtInsert(t *testing.T) {
+	db := openPGForBattery(t)
+	store, err := NewSQLOAuthStateStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Move the row to the expiry boundary after SELECT, without sleeping
+	// or changing either clock. The caller still sees a future deadline.
+	_, err = db.Exec(`CREATE FUNCTION expire_at_write() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			NEW.expires_at := floor(extract(epoch FROM clock_timestamp()));
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER expire_at_write BEFORE INSERT ON oauth_state_replays
+		FOR EACH ROW EXECUTE FUNCTION expire_at_write()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.Consume(t.Context(), "late", time.Now().Add(stateTTL)); err != nil || ok {
+		t.Fatalf("Consume at database expiry = %v, %v; want false, nil", ok, err)
 	}
 }
 

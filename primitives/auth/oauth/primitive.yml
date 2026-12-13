@@ -27,6 +27,7 @@ invariants:
       - test: battery/auth.TestOAuth2Plugin_StateTampered
       - test: battery/auth.TestOAuth2Plugin_StateWrongProvider
       - test: battery/auth.TestOAuth2Plugin_StateExpiry
+      - test: battery/auth.TestOAuthStateExpiryUsesAuthoritativeDBClock
       - test: battery/auth.TestOAuthStateExpiryDuringSQLWrite
       - test: battery/auth.TestOAuthStateExpiryDuringCustomConsume
       - test: battery/auth.TestOAuthStateExpiryDuringLinkLookup
@@ -39,7 +40,11 @@ invariants:
     rule: EntityUserStore supplies a SQL replay store automatically, other production user stores explicitly configure StateStore, and an unavailable replay store refuses consumption and link-flow hops. SQL replay records hold only nonce digests and expiry, atomically insert once across processes, retain live records regardless of cache pressure and remove only expired records.
     enforced_by:
       - test: battery/auth.TestOAuthEntityUserStoreSuppliesDurableState
+      - test: battery/auth.TestOAuthRetryFollowsReplacementUserStore
+      - test: battery/auth.TestOAuthStateRejectsMissingColumnDefaults
       - test: battery/auth.TestOAuth2Plugin_InitRequiresDurableReplayStore
+      - test: battery/auth.TestOAuthInitChecksReplayStoreWithoutUserStore
+      - test: battery/auth.TestOAuthRejectsTypedNilReplayStore
       - test: battery/auth.TestOAuthStateStoreFailsClosedAtCallback
       - test: battery/auth.TestOAuthLinkLookupFailureStopsCallback
       - test: battery/auth.TestOAuthStateStoreValidationAndFailures
@@ -49,12 +54,16 @@ invariants:
       - test: battery/auth.TestOAuthConfiguredReplayStoreTakesPrecedence
       - test: battery/auth.TestOAuthMemoryReplayIsReportedOnReplicas
       - test: battery/auth.TestOAuthStateSchemaUsesPostgresLock
+      - test: battery/auth.TestOAuthStateRequiresUniqueNonce
+      - test: battery/auth.TestOAuthStatePostgresRejectsDeferredNonce
+      - test: battery/auth.TestOAuthStatePostgresExpiryAtInsert
       - test: battery/auth.TestOAuthStatePostgresConcurrentBootstrap
       - test: battery/auth.TestOAuthStateConsumedOnceAcrossReplicas
       - test: battery/auth.TestOAuthStateReplaySurvivesDatabaseReopen
   - id: nonce-map-bounded
     rule: The used-nonce cache sweeps expired entries at most every sweep interval and at its hard cap evicts the earliest-expiring entries only when a durable OAuthStateStore retains the replay records; the acknowledged single-node memory fallback instead refuses at capacity without forgetting a live nonce.
     enforced_by:
+      - test: battery/auth.TestOAuthCachedRefusalsSkipDurableCalls
       - test: battery/auth.TestOAuth2NonceMapHasHardCap
       - test: battery/auth.TestOAuth2NonceSweepIsRateLimitedAndReclaimsExpired
       - test: battery/auth.TestOAuthNonceFloodDoesNotLockOutCallbacks

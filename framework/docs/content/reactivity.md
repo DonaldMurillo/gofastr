@@ -60,7 +60,7 @@ panel := preset.FloatingPanel("ops-panel").
 
 ## 4. SSE push
 
-An island identity (`data-island`) alone uses no SSE connection. Mark a background subscriber with `data-cui-push`, for example `<div data-island="roster" data-cui-push>…</div>`, or call `island.NewIsland(id, component).WithPush()`. Existing push slots must add this opt-in when upgrading. The offline connection banner also requests the stream; navigation away from the last subscriber closes it, and returning reopens it with the current session.
+An island identity (`data-island`) alone uses no SSE connection. Mark a background subscriber with `data-cui-push`, for example `<div data-island="roster" data-cui-push>…</div>`, or call `island.NewIsland(id, component).WithPush()`. Existing push slots must add this opt-in when upgrading. Adding or removing the marker on an existing element also updates the subscription without navigation. The offline connection banner also requests the stream; navigation away from the last subscriber closes it, and returning reopens it with the current session.
 
 When upgrading Go code, replace positional `island.Island{id, component}` literals with `island.Island{ID: id, Component: component}` or use `island.NewIsland(id, component)` for a pointer. This applies to RPC-only islands too, because the struct now has a private field.
 

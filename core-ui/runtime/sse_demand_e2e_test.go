@@ -352,6 +352,29 @@ func TestRPCOnlyIslandNeverDemandsSSE(t *testing.T) {
 	}
 }
 
+func TestSSEFollowsMarkerChangesInPlace(t *testing.T) {
+	srv := sseDemandServer(t)
+	ctx := chromedptest.Context(t)
+	log := newSSENetLog()
+	log.listen(ctx)
+	chromedptest.MustDo(t, ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
+		chromedp.Navigate(srv.URL+"/rpc"),
+		chromedp.WaitVisible(chromedp.ID("rpc")),
+	)
+	for _, marker := range []string{"data-cui-push", "data-hui-system-offline"} {
+		chromedptest.MustDo(t, ctx,
+			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr.setAttr('[data-island]', %q, ''); true`, marker)),
+			chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus?.connected === true`, chromedp.WithPollingTimeout(5*time.Second)),
+			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.querySelector('[data-island]').removeAttribute(%q); true`, marker)),
+			chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus.connected === false`, chromedp.WithPollingTimeout(5*time.Second)),
+		)
+	}
+	if got := log.count(); got != 2 {
+		t.Fatalf("marker toggles opened %d streams, want 2", got)
+	}
+}
+
 func TestPushSubscribersReconnectAcrossNavigation(t *testing.T) {
 	for _, route := range []string{"/presence", "/banner", "/subscriber"} {
 		t.Run(route, func(t *testing.T) {

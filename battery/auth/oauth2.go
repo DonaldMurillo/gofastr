@@ -100,6 +100,7 @@ type OAuth2Plugin struct {
 	tokenStore   OAuthTokenStore
 	twoFactorURL string
 	stateStore   OAuthStateStore
+	autoStore    bool
 
 	noncesMu       sync.Mutex
 	usedNonces     map[string]time.Time
@@ -116,6 +117,7 @@ func NewOAuth2Plugin(cfg OAuth2Config) *OAuth2Plugin {
 		tokenStore:   cfg.TokenStore,
 		twoFactorURL: cfg.TwoFactorURL,
 		stateStore:   cfg.StateStore,
+		autoStore:    cfg.StateStore == nil,
 	}
 
 	for _, key := range slices.Sorted(maps.Keys(cfg.Providers)) {
@@ -158,7 +160,7 @@ func (p *OAuth2Plugin) Init(mgr *AuthManager) error {
 		return err
 	}
 	if mgr.UserStore() == nil {
-		return nil
+		return p.initStateStore()
 	}
 	if _, ok := mgr.UserStore().(OAuthLinker); !ok {
 		cfg := mgr.Config()
@@ -879,6 +881,9 @@ func (p *OAuth2Plugin) validateAndConsumeState(state, expectedProvider string) (
 
 func (p *OAuth2Plugin) consumeNonce(nonce string, expiry time.Time) bool {
 	if p.stateStore != nil {
+		if p.cachedNonce(nonce) {
+			return false
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		accepted, err := p.stateStore.Consume(ctx, nonce, expiry)
@@ -942,17 +947,24 @@ func (p *OAuth2Plugin) evictEarliestNoncesLocked(n int) {
 	}
 }
 
-func (p *OAuth2Plugin) stateUnspent(nonceB64 string) bool {
-	if p.stateStore != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		used, err := p.stateStore.Used(ctx, nonceB64)
-		return err == nil && !used
-	}
+func (p *OAuth2Plugin) cachedNonce(nonce string) bool {
 	p.noncesMu.Lock()
 	defer p.noncesMu.Unlock()
-	_, spent := p.usedNonces[nonceB64]
-	return !spent
+	_, spent := p.usedNonces[nonce]
+	return spent
+}
+
+func (p *OAuth2Plugin) stateUnspent(nonceB64 string) bool {
+	if p.cachedNonce(nonceB64) {
+		return false
+	}
+	if p.stateStore == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	used, err := p.stateStore.Used(ctx, nonceB64)
+	return err == nil && !used
 }
 
 func (p *OAuth2Plugin) verifyState(state, expectedProvider string) (userID, nonceB64 string, expiry time.Time, ok bool) {

@@ -51,7 +51,7 @@ func (m *AuthManager) storeShapeFindings(s framework.DeployShape) []framework.De
 		out = append(out, framework.DeployFinding{
 			Refuse:  true,
 			Problem: fmt.Sprintf("auth keeps %s in memory, so each of the %d replicas sees only its own: a user signed in, enrolled or sent a link on one replica is unknown on the others.", list, s.Replicas),
-			Fix:     "Give each a durable store (auth.NewEntitySessionStore, auth.NewEntityTwoFAStore, auth.NewSQLPasskeyStore, auth.NewSQLMagicLinkTokenStore), and drop AllowInMemoryStores.",
+			Fix:     "Give each a durable store (auth.NewEntitySessionStore, auth.NewEntityTwoFAStore, auth.NewSQLPasskeyStore, auth.NewSQLMagicLinkTokenStore, auth.NewSQLOAuthStateStore for OAuth2Config.StateStore), and drop AllowInMemoryStores.",
 		})
 	}
 	if s.ScaleToZero {

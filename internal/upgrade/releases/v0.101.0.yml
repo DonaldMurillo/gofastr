@@ -4,10 +4,11 @@ notes:
   - change: "BREAKING - OAuth state replay protection uses durable storage and fails closed when unavailable"
     breaking: true
     hits: review
-    guidance: "EntityUserStore supplies a SQL replay table automatically. With a custom production user store, set OAuth2Config.StateStore to auth.NewSQLOAuthStateStore(db) or a durable OAuthStateStore shared across replicas. Rotate StateSecret on every replica when upgrading from memory-only replay protection to invalidate old consumed states whose replay records were not persisted; active sign-ins restart once. The acknowledged development memory fallback refuses at capacity instead of forgetting live nonces."
+    guidance: "Convert positional OAuth2Config literals to keyed fields before upgrading, even when using automatic storage. EntityUserStore supplies a SQL replay table automatically. With a custom production user store, set OAuth2Config.StateStore to auth.NewSQLOAuthStateStore(db) or a durable OAuthStateStore shared across replicas. Rotate StateSecret on every replica when upgrading from memory-only replay protection to invalidate old consumed states whose replay records were not persisted; active sign-ins restart once. The acknowledged development memory fallback refuses at capacity instead of forgetting live nonces."
     find:
       uses:
         - gofastr/battery/auth.NewOAuth2Plugin
+        - gofastr/battery/auth.OAuth2Config
   - change: "BREAKING - uihost.WithAppIcon is replaced by uihost.WithAppIcons (taking pre-rendered PNG bytes keyed by pixel size) and opt-in framework/image.AppIcons / DeriveAppIcons"
     breaking: true
     hits: edit
