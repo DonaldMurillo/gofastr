@@ -1199,8 +1199,9 @@ the cap is answered 429 at connect. REST JSON responses carry
 `Cache-Control: no-store`. The mcpserver rejects duplicate or case-folded
 JSON keys at any depth (including `tools/call` and command bodies) with
 `-32600` (invalid request); syntactically malformed JSON answers `-32700`
-(parse error). A valid request whose tool parameters are invalid answers
-`-32602` (invalid params). `ws` grows
+(parse error). A valid request whose `tools/call` envelope or validated
+command arguments are invalid answers `-32602` (invalid params);
+`harness.list_sessions` ignores its `arguments` field. `ws` grows
 its frame buffer while reading under a 60 s payload deadline, so a
 peer that dribbles a frame cannot pin the reader forever.
 

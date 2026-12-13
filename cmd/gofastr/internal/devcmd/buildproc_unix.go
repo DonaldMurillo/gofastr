@@ -9,8 +9,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/procgroup"
 )
 
+var newBuildProcGroup = procgroup.New
+
 func ownBuildGroup(c *exec.Cmd) (stop, release func(), err error) {
-	group, err := procgroup.New()
+	group, err := newBuildProcGroup()
 	if err != nil {
 		return nil, nil, err
 	}

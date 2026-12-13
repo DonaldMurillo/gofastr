@@ -261,6 +261,10 @@ func runOneAgentTurn(ctx context.Context, logger *log.Logger, tools *protocol.To
 	releaseGroup, err := prepareAgentGroup(c)
 	if err != nil {
 		logger.Printf("agent: process group: %v", err)
+		_ = tools.Chat(ctx, protocol.ChatArgs{
+			Role: "assistant",
+			Text: fmt.Sprintf("(agent error: process group: %v)", err),
+		})
 		return
 	}
 	defer releaseGroup()

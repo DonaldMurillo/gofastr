@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/procgroup"
 )
 
 // Interrupting a build killed `go` alone. The compiler, the linker and
@@ -112,5 +114,21 @@ func TestBuildWithoutInterruptKeepsTerminalGroup(t *testing.T) {
 	}
 	if pgid != parentGroup {
 		t.Fatalf("build without signal owner used group %d, want parent's %d", pgid, parentGroup)
+	}
+}
+
+func TestBuildGroupSetupFailureReturnsError(t *testing.T) {
+	prev := newBuildProcGroup
+	sentinel := errors.New("holder fork failed")
+	newBuildProcGroup = func() (*procgroup.Group, error) { return nil, sentinel }
+	t.Cleanup(func() { newBuildProcGroup = prev })
+
+	build := exec.Command("sh", "-c", "exit 0")
+	err := RunBuildWithHeartbeat(build, "test", make(chan struct{}))
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("RunBuildWithHeartbeat = %v, want %v", err, sentinel)
+	}
+	if build.Process != nil {
+		t.Fatalf("build started with pid %d despite group setup failure", build.Process.Pid)
 	}
 }

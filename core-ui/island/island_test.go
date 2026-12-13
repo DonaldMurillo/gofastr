@@ -283,20 +283,26 @@ func TestServeSSEUsesStreamPackage(t *testing.T) {
 // Verify the test type matches the internal one.
 var _ = json.Marshal
 
+func assertIslandPush(t *testing.T, isl *Island, wantPush bool, wantBody string) {
+	t.Helper()
+	for _, body := range []string{string(isl.Render()), string(isl.RenderCtx(context.Background()))} {
+		if strings.Contains(body, "data-cui-push") != wantPush {
+			t.Errorf("push=%v rendered %s", wantPush, body)
+		}
+		if wantBody != "" && !strings.Contains(body, wantBody) {
+			t.Errorf("push=%v dropped body %q: %s", wantPush, wantBody, body)
+		}
+	}
+}
+
 func TestIslandPushIsExplicit(t *testing.T) {
 	var absent *Island
 	if got := absent.WithPush(); got != nil {
 		t.Fatalf("nil island opted into push: %v", got)
 	}
-	for _, push := range []bool{false, true} {
-		isl := NewIsland("rpc-or-push", nil)
-		if push {
-			isl.WithPush()
-		}
-		for _, body := range []string{string(isl.Render()), string(isl.RenderCtx(context.Background()))} {
-			if strings.Contains(string(body), "data-cui-push") != push {
-				t.Errorf("push=%v rendered %s", push, body)
-			}
-		}
-	}
+	assertIslandPush(t, NewIsland("rpc-or-push", nil), false, "")
+	assertIslandPush(t, NewIsland("rpc-or-push", nil).WithPush(), true, "")
+	comp := &testComponent{html: render.Text("live body")}
+	assertIslandPush(t, NewIsland("rpc-or-push", comp), false, "live body")
+	assertIslandPush(t, NewIsland("rpc-or-push", comp).WithPush(), true, "live body")
 }

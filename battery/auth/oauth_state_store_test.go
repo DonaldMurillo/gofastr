@@ -477,6 +477,72 @@ func TestOAuthStateSchemaUsesPostgresLock(t *testing.T) {
 	}
 }
 
+func TestOAuthStateExpiryUsesAuthoritativeDBClock(t *testing.T) {
+	t.Run("sqlite", testOAuthStateDBClockSQLite)
+	t.Run("postgres", testOAuthStateDBClockPostgres)
+}
+
+func testOAuthStateDBClockSQLite(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	store, err := NewSQLOAuthStateStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var dbNow int64
+	if err := db.QueryRow(`SELECT CAST(strftime('%s', 'now') AS INTEGER)`).Scan(&dbNow); err != nil {
+		t.Fatal(err)
+	}
+	// A nonce at or past the DB clock is swept and cannot be re-inserted even if
+	// a slower replica's local clock would still consider it live.
+	atBoundary := time.Unix(dbNow, 0)
+	if _, err := db.Exec(`INSERT INTO oauth_state_replays (nonce_hash, expires_at) VALUES ($1, $2)`, sha256hex("boundary"), atBoundary.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	store.lastSweep = time.Time{}
+	if ok, err := store.Consume(ctx, "trigger-live", time.Unix(dbNow+600, 0)); !ok || err != nil {
+		t.Fatalf("live trigger consume = %v, %v", ok, err)
+	}
+	if used, err := store.Used(ctx, "boundary"); used || err != nil {
+		t.Fatalf("boundary record was not swept at DB clock: used=%v err=%v", used, err)
+	}
+	if ok, err := store.Consume(ctx, "boundary", atBoundary); ok || err != nil {
+		t.Fatalf("swept boundary nonce was re-accepted under DB clock: ok=%v err=%v", ok, err)
+	}
+	if used, err := store.Used(ctx, "boundary"); used || err != nil {
+		t.Fatalf("SQL WHERE guard inserted expired boundary nonce: used=%v err=%v", used, err)
+	}
+}
+
+func testOAuthStateDBClockPostgres(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	mock.ExpectQuery(`SELECT version`).WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow("PostgreSQL 17"))
+	mock.ExpectQuery(`SELECT pg_try_advisory_lock`).WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(true))
+	mock.ExpectExec(`CREATE TABLE IF NOT EXISTS "oauth_state_replays"`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`SELECT pg_advisory_unlock`).WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
+	store, err := NewSQLOAuthStateStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp := time.Now().Add(stateTTL)
+	mock.ExpectExec(`INSERT INTO "oauth_state_replays" \(nonce_hash, expires_at\) SELECT \$1, \$2 WHERE \$2 > CAST\(FLOOR\(EXTRACT\(EPOCH FROM clock_timestamp\(\)\)\) AS BIGINT\) ON CONFLICT \(nonce_hash\) DO NOTHING`).
+		WithArgs(sha256hex("pg-nonce"), exp.Unix()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM "oauth_state_replays" WHERE expires_at <= CAST\(FLOOR\(EXTRACT\(EPOCH FROM clock_timestamp\(\)\)\) AS BIGINT\)`).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	if ok, err := store.Consume(context.Background(), "pg-nonce", exp); !ok || err != nil {
+		t.Fatalf("postgres Consume = %v, %v", ok, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOAuthStatePostgresConcurrentBootstrap(t *testing.T) {
 	db := openPGForBattery(t)
 	db.SetMaxOpenConns(4)
