@@ -1072,14 +1072,18 @@ func testPanickingRetainedLayoutSettlesFillsAndSeeds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("partial /b <- /a: %v", err)
 	}
-	for _, f := range partB.Fills {
-		if strings.Contains(string(f.HTML), "gofastr-idref-") {
-			t.Errorf("panicking retained layout exported unresolved fill placeholder: %q", f.HTML)
-		}
+	if len(partB.Fills) != 1 || partB.Fills[0].Addr != "l:site~bar" ||
+		string(partB.Fills[0].HTML) != `<button aria-controls="_k-l_3asite--nav">jump</button>` {
+		t.Errorf("panicking retained layout fills = %+v, want one settled l:site~bar button", partB.Fills)
 	}
 	seedVal, _ := store.SeedFor(ctx, string(partB.HTML))["retained.anchor"].(string)
 	if seedVal != "_k-l_3asite--nav" || strings.Contains(seedVal, "gofastr-idref-") {
 		t.Errorf("panicking retained layout left unresolved signal seed: %q", seedVal)
+	}
+
+	// Streaming full-page late panic after multiple exclusions must remain contained.
+	if _, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b"); !errors.Is(err, ErrScreenPanicked) {
+		t.Errorf("late streaming layout panic err = %v, want ErrScreenPanicked", err)
 	}
 }
 
