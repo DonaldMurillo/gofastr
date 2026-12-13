@@ -7,7 +7,7 @@ While the parent [`benchmarks/compare/`](../README.md) suite measures a minimal 
 | **`gofastr`** | Built-in `framework/ui` kit + `app.NewLayout` / `RouteArea` + `ThemeToggle` + `CommandPalette` + `FilterToolbar` + `DataTable` + `Pagination` + `ToggleAction` + `WithConfirmDialog` + Toasts + `LineChart` + `Tabs` + `Collapsible` + `CopyButton` + `PasswordInput` + `Form` validation/focus management. **Zero npm dependencies, zero bundler.** |
 | **`htmx`** | Go `net/http` + `html/template` + **HTMX 2.0.4** + **Alpine.js 3.14** + **`@alpinejs/focus`** + **Tailwind CSS 4** (compiled & minified) + pooled gzip. The real stack teams assemble when an HTMX app needs dark mode, focus-trapped modals, command palette, toasts, keyboard tabs, and a design system. |
 | **`nextjs`** | **Next.js 15.5** App Router (`output: "standalone"`) + **Tailwind CSS 4** + **Radix UI** (`AlertDialog`, `Tabs`, `Collapsible`) + **cmdk** (Command Palette) + **sonner** (Toasts) + **lucide-react** — the standard shadcn/Next.js stack. |
-| **`astro`** | **Astro 5.9** SSR (`@astrojs/node`) + **View Transitions (`ClientRouter` + `transition:persist`)** + **Tailwind CSS 4** + **React Islands** (`Radix UI`, `cmdk`, `sonner`, `lucide-react`) + gzip wrapper. |
+| **`astro`** | **Astro 7.4 (Node.js 22.23.4 or newer)** SSR (`@astrojs/node`) + **View Transitions (`ClientRouter` + `transition:persist`)** + **Tailwind CSS 4** + **React Islands** (`Radix UI`, `cmdk`, `sonner`, `lucide-react`) + gzip wrapper. |
 
 ## Shared Rich-UI Behavioral Contract (Verified in Chromium)
 
@@ -40,6 +40,11 @@ Every stack must pass the same automated Chromium assertions (not just return HT
 # Windows with 1 vCPU / 1 GiB Docker containers
 .\benchmarks\compare\full-ui\run.ps1
 ```
+
+Both Astro Docker stages use Node.js 22.23.4. For an existing Lima VM, check
+`limactl shell pulsebench node -v`. If it predates 22.23.4, upgrade `nodejs` in
+that VM or pass `--vm pulsebench-astro7` to provision a fresh VM. Stop the old
+VM first if it is forwarding port 18080.
 
 ## Committed Results & Transparency Notes
 

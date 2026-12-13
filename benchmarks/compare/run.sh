@@ -135,7 +135,7 @@ if [[ "${RUNTIME}" == "lima" ]]; then
     exit 1
   fi
   if ! limactl list -q | grep -qx "${LIMA_VM}"; then
-    (cd "${REPO_ROOT}" && limactl start --name="${LIMA_VM}" --tty=false "${SCRIPT_DIR}/lima/bench.yaml")
+    (cd "${REPO_ROOT}" && limactl start --name="${LIMA_VM}" --param workspace="${REPO_ROOT}" --tty=false "${SCRIPT_DIR}/lima/bench.yaml")
   else
     limactl start "${LIMA_VM}" --tty=false >/dev/null 2>&1 || true
   fi

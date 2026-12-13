@@ -5,7 +5,7 @@
 # so they never compete with the server for this 1 vCPU / 1 GiB budget.
 #
 # Usage:
-#   limactl start --name=pulsebench benchmarks/compare/lima/bench.yaml
+#   limactl start --name=pulsebench --param workspace="$PWD" benchmarks/compare/lima/bench.yaml
 #   ./benchmarks/compare/run.sh --runtime lima
 
 # macOS Apple Virtualization.framework backend (on Linux, use --runtime docker or vmType: "qemu").
@@ -23,8 +23,12 @@ images:
   - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
     arch: "x86_64"
 
+# The runners pass the absolute checkout path when creating the VM.
+param:
+  workspace: "/path/to/gofastr"
+
 mounts:
-  - location: "."
+  - location: "{{.Param.workspace}}"
     mountPoint: "/workspace"
     writable: false
 
@@ -54,8 +58,9 @@ provision:
       ln -sf /usr/local/go/bin/go /usr/local/bin/go
       ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 
-      # Install pinned Node.js 22 LTS
-      if ! node -v 2>/dev/null | grep -q "^v22\."; then
+      # Astro 7 requires at least 22.23.4 on the Node 22 LTS line.
+      node_version="$(node -p process.versions.node 2>/dev/null || true)"
+      if [[ "$node_version" != 22.* ]] || ! dpkg --compare-versions "$node_version" ge 22.23.4; then
         curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
         apt-get install -y -qq nodejs
       fi
