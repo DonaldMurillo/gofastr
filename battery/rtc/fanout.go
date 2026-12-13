@@ -326,42 +326,52 @@ func (s *Signaler) remoteJoinLocked(origin string, msg *fanoutMsg, kick *[]*stre
 	if msg.Peer == nil || !s.validRemotePeer(*msg.Peer) {
 		return
 	}
-	now := time.Now()
-	merged := s.mergedPeersLocked(msg.Room, now)
-	known := false
-	for _, p := range merged {
-		if p.ID == msg.Peer.ID {
-			known = true
-			break
-		}
-	}
-	if !known && len(merged) >= s.cfg.MaxPeers {
+	merged := s.mergedPeersLocked(msg.Room, time.Now())
+	ownedByOther, sameOwner := peerOwnership(merged, msg.Peer.ID, msg.Peer.User)
+	if ownedByOther || (!sameOwner && len(merged) >= s.cfg.MaxPeers) {
 		return
 	}
 	prev := s.remoteViewLocked(msg.Room, time.Time{})
-	if rm := s.rooms[msg.Room]; rm != nil {
-		if old := rm.peers[msg.Peer.ID]; old != nil {
-			if msg.Peer.Order <= old.info.Order {
-				return
-			}
-			delete(rm.peers, msg.Peer.ID)
-			rm.listed.forget(msg.Peer.ID)
-			s.publishLocked(rm, evLeave, roomEvent{kind: evLeave, id: msg.Peer.ID})
-			s.spliceSeatLocked(old.seat)
-			if len(rm.peers) == 0 {
-				s.markEmptyLocked(rm)
-			}
-			s.broadcastRosterLocked(msg.Room)
-			*kick = append(*kick, s.detachLocked(rm, old))
-			delete(prev, msg.Peer.ID)
-		}
+	if !s.displaceLocalForRemoteLocked(msg, prev, kick) {
+		return
 	}
-	peer := *msg.Peer
-	replicas := s.tableForLocked(msg.Room)
+	if !s.upsertRemotePeerLocked(origin, msg.Room, *msg.Peer) {
+		return
+	}
+	s.announceRemoteDeltaLocked(msg.Room, prev, s.remoteViewLocked(msg.Room, time.Time{}))
+}
+
+func (s *Signaler) displaceLocalForRemoteLocked(msg *fanoutMsg, prev map[string]PeerInfo, kick *[]*stream.WebSocketConn) bool {
+	rm := s.rooms[msg.Room]
+	if rm == nil {
+		return true
+	}
+	old := rm.peers[msg.Peer.ID]
+	if old == nil {
+		return true
+	}
+	if old.info.User != msg.Peer.User || msg.Peer.Order <= old.info.Order {
+		return false
+	}
+	delete(rm.peers, msg.Peer.ID)
+	rm.listed.forget(msg.Peer.ID)
+	s.publishLocked(rm, evLeave, roomEvent{kind: evLeave, id: msg.Peer.ID})
+	s.spliceSeatLocked(old.seat)
+	if len(rm.peers) == 0 {
+		s.markEmptyLocked(rm)
+	}
+	s.broadcastRosterLocked(msg.Room)
+	*kick = append(*kick, s.detachLocked(rm, old))
+	delete(prev, msg.Peer.ID)
+	return true
+}
+
+func (s *Signaler) upsertRemotePeerLocked(origin, roomName string, peer PeerInfo) bool {
+	replicas := s.tableForLocked(roomName)
 	entry, ok := replicas[origin]
 	if !ok {
 		if len(replicas) >= maxRemoteReplicasPerRoom {
-			return
+			return false
 		}
 		entry = &remoteEntry{members: []PeerInfo{}}
 		replicas[origin] = entry
@@ -372,7 +382,7 @@ func (s *Signaler) remoteJoinLocked(origin string, msg *fanoutMsg, kick *[]*stre
 	} else {
 		entry.members = append(entry.members, peer)
 	}
-	s.announceRemoteDeltaLocked(msg.Room, prev, s.remoteViewLocked(msg.Room, time.Time{}))
+	return true
 }
 
 func (s *Signaler) remoteLeaveLocked(origin string, msg *fanoutMsg) {

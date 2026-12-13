@@ -24,34 +24,44 @@ func RequireAuth(jwt *JWTAuth) middleware.Middleware {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			tokenStr := extractBearerToken(r)
-			if tokenStr == "" {
-				if u, ok := handler.GetUser(r.Context()); ok && u != nil {
-					if _, embedded := embed.GrantFromContext(r.Context()); embedded || framework.IsInProcessRequest(r) {
-						next.ServeHTTP(w, r)
-						return
-					}
-				}
-				handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, reasonBadAuthorization))
-				return
-			}
-
-			claims, err := jwt.ValidateToken(tokenStr)
-			if err != nil {
-				handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, reasonInvalidToken))
-				return
-			}
-
-			user, ok := jwt.resolveOwner(r.Context(), claims)
-			if !ok {
-				handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, reasonInvalidToken))
-				return
-			}
-			ctx := handler.SetUser(r.Context(), user)
-			ctx = handler.WithPrincipalCheck(ctx, jwtRecheck(jwt, tokenStr))
-			next.ServeHTTP(w, r.WithContext(ctx))
+			serveRequireAuth(jwt, next, w, r)
 		})
 	}
+}
+
+func serveRequireAuth(jwt *JWTAuth, next http.Handler, w http.ResponseWriter, r *http.Request) {
+	tokenStr := extractBearerToken(r)
+	if tokenStr == "" {
+		if passNonBearerPrincipal(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, reasonBadAuthorization))
+		return
+	}
+	claims, err := jwt.ValidateToken(tokenStr)
+	if err != nil {
+		handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, reasonInvalidToken))
+		return
+	}
+	user, ok := jwt.resolveOwner(r.Context(), claims)
+	if !ok {
+		handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, reasonInvalidToken))
+		return
+	}
+	ctx := handler.SetUser(r.Context(), user)
+	ctx = context.WithValue(ctx, sessionAssuranceKey{}, nil)
+	ctx = handler.WithPrincipalCheck(ctx, jwtRecheck(jwt, tokenStr))
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func passNonBearerPrincipal(r *http.Request) bool {
+	u, ok := handler.GetUser(r.Context())
+	if !ok || u == nil {
+		return false
+	}
+	_, embedded := embed.GrantFromContext(r.Context())
+	return embedded || framework.IsInProcessRequest(r)
 }
 
 func jwtRecheck(jwt *JWTAuth, tokenStr string) handler.PrincipalCheck {

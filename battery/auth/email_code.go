@@ -145,9 +145,7 @@ func (p *EmailCodePlugin) Init(mgr *AuthManager) error {
 	if secret == "" {
 		return errors.New("auth: email-code plugin: AuthConfig.JWTSecret is empty: the code is derived from it so every replica can check it")
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte("gofastr/auth/email-code/v1"))
-	p.codeKey = mac.Sum(nil)
+	p.codeKey = flowKey(secret, "email-code")
 	p.peeker = peeker
 	p.mgr = mgr
 	return nil
@@ -213,10 +211,13 @@ func readField(w http.ResponseWriter, r *http.Request, isForm bool, name string)
 }
 
 func (p *EmailCodePlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
-	if !guardAuthLimit(p.sendLimit, w, r) {
+	if rejectCrossSiteForm(w, r) {
 		return
 	}
-	if rejectCrossSiteForm(w, r) {
+	if refuseUndecodedMediaType(w, r, true) {
+		return
+	}
+	if !guardAuthLimit(p.sendLimit, w, r) {
 		return
 	}
 	isForm := isFormRequest(r)
@@ -237,31 +238,9 @@ func (p *EmailCodePlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	requested := SecurityEvent{Kind: "emailcode.requested", Email: email, Remote: remoteHost(r)}
-	if store := p.mgr.UserStore(); store != nil {
-		if u, _, err := store.FindByEmail(r.Context(), email); err == nil && u != nil {
-			requested.UserID = u.GetID()
-		}
-	}
-
+	requested := p.requestedEvent(r.Context(), email, remoteHost(r))
 	if !p.mgr.allowMailAddress(r.Context(), email) {
-		requested.Meta = map[string]string{"throttled": "address"}
-		p.mgr.emitSecurity(r.Context(), requested)
-		live, err := p.holdsLiveChallenge(r, email)
-		if err != nil {
-			slog.Warn("auth: email-code challenge lookup failed: keeping the browser's challenge", "err", err)
-			writeAuthError(w, r, http.StatusServiceUnavailable, reasonTryAgainShortly)
-			return
-		}
-		if !live {
-			token, err := createPurposeToken(r.Context(), p.tokenStore, purposeEmailCode, email, p.config.CodeTTL)
-			if err != nil {
-				writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToCreateToken)
-				return
-			}
-			p.setChallengeCookie(w, token)
-		}
-		p.writeSent(w, r)
+		p.sendInCooldown(w, r, requested, email)
 		return
 	}
 
@@ -269,26 +248,78 @@ func (p *EmailCodePlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, http.StatusServiceUnavailable, reasonEmailCodeDeliveryNotConfigured)
 		return
 	}
-	token, err := createPurposeToken(r.Context(), p.tokenStore, purposeEmailCode, email, p.config.CodeTTL)
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToCreateToken)
+	token, ok := p.newChallenge(w, r, email)
+	if !ok {
 		return
 	}
-	code := p.codeFor(token)
-	if p.config.EmailSender != nil {
-		if err := p.config.EmailSender.SendSignInCode(r.Context(), email, code); err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToSendEmail)
-			return
-		}
-	} else {
-		slog.Info("email-code dev",
-			"plugin", "email-code",
-			"email_hash", hashedIdentifier(email),
-			"code_hash", hashedIdentifier(code))
+	if !p.mailCode(w, r, email, token) {
+		return
 	}
 	p.mgr.emitSecurity(r.Context(), requested)
 	p.setChallengeCookie(w, token)
 	p.writeSent(w, r)
+}
+
+// requestedEvent is the audit event of a send for email, naming the account when the address has one.
+func (p *EmailCodePlugin) requestedEvent(ctx context.Context, email, remote string) SecurityEvent {
+	requested := SecurityEvent{Kind: "emailcode.requested", Email: email, Remote: remote}
+	if store := p.mgr.UserStore(); store != nil {
+		if u, _, err := store.FindByEmail(ctx, email); err == nil && u != nil {
+			requested.UserID = u.GetID()
+		}
+	}
+	return requested
+}
+
+// sendInCooldown answers a send inside the per-address mail cooldown: the
+// browser keeps a live challenge for the address, or gets a new challenge
+// whose code is mailed to no one.
+func (p *EmailCodePlugin) sendInCooldown(w http.ResponseWriter, r *http.Request, requested SecurityEvent, email string) {
+	requested.Meta = map[string]string{"throttled": "address"}
+	p.mgr.emitSecurity(r.Context(), requested)
+	live, err := p.holdsLiveChallenge(r, email)
+	if err != nil {
+		slog.Warn("auth: email-code challenge lookup failed: keeping the browser's challenge", "err", err)
+		writeAuthError(w, r, http.StatusServiceUnavailable, reasonTryAgainShortly)
+		return
+	}
+	if live {
+		p.writeSent(w, r)
+		return
+	}
+	token, ok := p.newChallenge(w, r, email)
+	if !ok {
+		return
+	}
+	p.setChallengeCookie(w, token)
+	p.writeSent(w, r)
+}
+
+// newChallenge stores a challenge for email and answers 500 when the store cannot take it.
+func (p *EmailCodePlugin) newChallenge(w http.ResponseWriter, r *http.Request, email string) (string, bool) {
+	token, err := createPurposeToken(r.Context(), p.tokenStore, purposeEmailCode, email, p.config.CodeTTL)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToCreateToken)
+		return "", false
+	}
+	return token, true
+}
+
+// mailCode mails the code derived from token to email, or logs its hashes in DevMode, and reports whether it went out.
+func (p *EmailCodePlugin) mailCode(w http.ResponseWriter, r *http.Request, email, token string) bool {
+	code := p.codeFor(token)
+	if p.config.EmailSender == nil {
+		slog.Info("email-code dev",
+			"plugin", "email-code",
+			"email_hash", hashedIdentifier(email),
+			"code_hash", hashedIdentifier(code))
+		return true
+	}
+	if err := p.config.EmailSender.SendSignInCode(r.Context(), email, code); err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToSendEmail)
+		return false
+	}
+	return true
 }
 
 func (p *EmailCodePlugin) holdsLiveChallenge(r *http.Request, email string) (bool, error) {
@@ -336,10 +367,13 @@ func normalizeCode(s string) string {
 }
 
 func (p *EmailCodePlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
-	if !guardAuthLimit(p.verifyLimit, w, r) {
+	if rejectCrossSiteForm(w, r) {
 		return
 	}
-	if rejectCrossSiteForm(w, r) {
+	if refuseUndecodedMediaType(w, r, true) {
+		return
+	}
+	if !guardAuthLimit(p.verifyLimit, w, r) {
 		return
 	}
 	isForm := isFormRequest(r)
@@ -352,19 +386,12 @@ func (p *EmailCodePlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonCodeRequired)
 		return
 	}
-	cookie, err := r.Cookie(p.cookieName())
-	if err != nil || cookie.Value == "" || len(cookie.Value) > 128 {
+	token, ok := p.challengeToken(r)
+	if !ok {
 		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
 		return
 	}
-	token := cookie.Value
-
-	stored, err := p.peeker.PeekToken(r.Context(), token)
-	if err != nil {
-		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
-		return
-	}
-	email, ok := peekPurposePayload(stored, purposeEmailCode)
+	email, ok := p.challengeAddress(r, token)
 	if !ok {
 		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
 		return
@@ -376,14 +403,41 @@ func (p *EmailCodePlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	if !p.spendGuess(w, r, p.challenge, "challenge:"+sha256hex(token), token, email) {
 		return
 	}
-
-	want := p.codeFor(token)
-	if len(code) != len(want) || subtle.ConstantTimeCompare([]byte(code), []byte(want)) != 1 {
+	if !p.codeMatches(code, token) {
 		p.mgr.emitSecurity(r.Context(), SecurityEvent{Kind: "emailcode.failed", Email: email, Remote: remoteHost(r)})
 		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
 		return
 	}
+	p.finishSignIn(w, r, isForm, email, token)
+}
 
+// challengeToken is the challenge cookie the browser holds, within the length the route reads.
+func (p *EmailCodePlugin) challengeToken(r *http.Request) (string, bool) {
+	c, err := r.Cookie(p.cookieName())
+	if err != nil || c.Value == "" || len(c.Value) > 128 {
+		return "", false
+	}
+	return c.Value, true
+}
+
+// challengeAddress is the address the browser's challenge was minted for.
+func (p *EmailCodePlugin) challengeAddress(r *http.Request, token string) (string, bool) {
+	stored, err := p.peeker.PeekToken(r.Context(), token)
+	if err != nil {
+		return "", false
+	}
+	email, ok := peekPurposePayload(stored, purposeEmailCode)
+	return email, ok
+}
+
+// codeMatches reports whether code is the one derived from the challenge token.
+func (p *EmailCodePlugin) codeMatches(code, token string) bool {
+	want := p.codeFor(token)
+	return len(code) == len(want) && subtle.ConstantTimeCompare([]byte(code), []byte(want)) == 1
+}
+
+// finishSignIn redeems the proved challenge and answers with the session it mints for the address.
+func (p *EmailCodePlugin) finishSignIn(w http.ResponseWriter, r *http.Request, isForm bool, email, token string) {
 	if _, err := redeemPurposeToken(r.Context(), p.tokenStore, purposeEmailCode, token); err != nil {
 		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
 		return

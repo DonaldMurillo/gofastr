@@ -6,11 +6,14 @@ code:
   - framework/entityui/list_bulk.go
 invariants:
   - id: selection-resolved-by-the-server
-    rule: The server resolves a bulk selection itself, re-reading posted ids (kept exactly, never trimmed) through the scoped CRUD handler under the caller's context, so an app action is handed only ids the caller may read.
+    rule: The server resolves a bulk selection itself, re-reading posted ids (kept exactly, never trimmed) and every-match queries through the scoped CRUD handler, per-record read gate and BeforeGet hooks (for live and soft-deleted rows alike) before computing digests, counts or queued snapshots, and requires an authenticated caller on scope deleted (401 on anonymous), so an app action or restore sees only ids the caller may read.
     enforced_by:
       - test: framework/entityui.TestBulkRunSeesOnlyReadableIDs
       - test: framework/entityui.TestBulkJobRereadsEachChunk
       - test: framework/entityui.TestDedupeIDsKeepsPaddedKeys
+      - test: framework/entityui.TestPerRecordReadGateAndGetHooksHold
+      - test: framework/entityui.TestBulkSelectionHonorsBeforeGet
+      - test: framework/entityui.TestBulkDeletedScopeRequiresSignIn
   - id: every-match-runs-only-the-rows-the-screen-drew
     rule: An every-match run rebuilds the list's narrowing from its query (refusing a filter the list would refuse), reads at most EveryMatchCap ids and runs only when their length-prefixed digest equals the one the bar carried, else 409.
     enforced_by:
@@ -20,21 +23,24 @@ invariants:
       - test: framework/entityui.TestBulkEveryMatchBadFilterRefused
       - test: framework/entityui.TestEveryMatchOverCapNotOffered
   - id: each-record-asks-its-write-gate
-    rule: Every record of a run is asked its own delete or update gate, plus an action's or move's Permission held exactly about that record, before its write, and a refused record, a move from the wrong state or a refused restore counts as skipped, not failed.
+    rule: Every record of a run is asked its own delete or update gate, write-owner scope (never lifted by Scope.CrossOwnerRead) and any action or move Permission held exactly about that record before its write, and a refused record, a move from the wrong state or a refused restore counts as skipped, not failed.
     enforced_by:
       - test: framework/entityui.TestBulkDeciderDeniesOneRecord
       - test: framework/entityui.TestRecordActionPermissionAndFailure
       - test: framework/entityui.TestBulkMoveNeedsMovePermission
       - test: framework/entityui.TestBulkMoveSkipsWrongState
       - test: framework/entityui.TestSweepBulkRefusedRestoreIsSkipped
+      - test: framework/entityui.TestCrossOwnerReadNeverGrantsWrite
   - id: bulk-writes-run-the-read-hooks
-    rule: Bulk writes, the app action's CRUD handle and queued writes run under crud.WithReadHooks, so a row the caller's BeforeGet hides is never written.
+    rule: Bulk selection (live, trashed and every-match before digest and queueing), bulk writes, app actions, queued writes and CSV exports run under crud.WithReadHooks and the record's BeforeGet/AfterGet hooks, so a row BeforeGet hides is never counted, snapshotted, written or exported and AfterGet masks stay masked.
     enforced_by:
       - test: framework/entityui.TestBulkHonorsBeforeGet
       - test: framework/entityui.TestBulkAppActionCrudHonorsBeforeGet
       - test: framework/entityui.TestQueuedWritesHonorBeforeGet
+      - test: framework/entityui.TestPerRecordReadGateAndGetHooksHold
+      - test: framework/entityui.TestBulkSelectionHonorsBeforeGet
   - id: bulk-body-is-strict-json
-    rule: BulkHandler reads only a JSON body (a cross-site form can send text/plain with no preflight), offers only the actions this caller is offered on the posted scope, never settable locked, state or stamp fields, answers 404 on a list scope under Display.NoBulk, and caps the deleted scope at InRequestCap and the record scope at one id.
+    rule: "BulkHandler accepts only POST (405 with Allow: POST), refuses cross-site requests and a bare Origin: null with 403 (IsCrossSiteRequestStrict), reads only a JSON body (a cross-site form can send text/plain with no preflight), offers only the actions this caller is offered on the posted scope, never settable locked, state or stamp fields, answers 404 on a list scope under Display.NoBulk, and caps the deleted scope at InRequestCap and the record scope at one id."
     enforced_by:
       - test: framework/entityui.TestBulkRefusesNonJSONBody
       - test: framework/entityui.TestBulkLockedAndStateNeverSettable
@@ -42,6 +48,7 @@ invariants:
       - test: framework/entityui.TestBulkRestoreScopeBounds
       - test: framework/entityui.TestRecordScopeRefusals
       - test: framework/entityui.TestBulkSingleIDAsString
+      - test: framework/entityui.TestFetchEndpointsRefuseCrossSiteAndGet
   - id: undo-restores-only-what-the-run-deleted
     rule: A delete's toast offers Undo only when the bar asked, for the ids the run deleted that the caller could update before it, and drops the button when it would pass undoActionBudget.
     enforced_by:
@@ -71,16 +78,18 @@ invariants:
       - test: framework/entityui.TestBulkPanickingEnqueueIsNotResumed
       - test: framework/entityui.TestBulkAuditFailureKeepsJobQueued
   - id: export-reads-only-the-lists-own-params
-    rule: ExportHandler refuses an undecodable query and any param that is not the list's own (a facet that is not configured, ?q= on an entity without SearchFields), leaves out NoQuery, omitted and JSON fields, defuses formula cells while keeping plain numbers, and reads at most InRequestCap named ids, each asked its record gate.
+    rule: ExportHandler refuses an undecodable query and any param that is not the list's own (a facet that is not configured, ?q= on an entity without SearchFields, ?saved=), leaves out NoQuery, omitted and JSON fields, defuses formula cells while keeping plain numbers, and reads at most InRequestCap named ids, with every exported row (named or queried) passing its record gate and BeforeGet/AfterGet hooks.
     enforced_by:
       - test: framework/entityui.TestExportRefusesForeignParams
       - test: framework/entityui.TestExportRefusesNonFacetParam
       - test: framework/entityui.TestExportRefusesUnsearchableQ
+      - test: framework/entityui.TestExportRefusesSavedParam
       - test: framework/entityui.TestExportDefusesFormulasAndDropsNoQuery
       - test: framework/entityui.TestExportDropsOmittedField
       - test: framework/entityui.TestCSVSafeTriggerForms
       - test: framework/entityui.TestExportKeepsNegativeNumbers
       - test: framework/entityui.TestExportNamedRows
+      - test: framework/entityui.TestPerRecordReadGateAndGetHooksHold
 decisions:
   - id: export-refuses-unknown-params
     date: 2026-11-17

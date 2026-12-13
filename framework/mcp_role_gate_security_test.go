@@ -145,3 +145,88 @@ func TestMCPRequireRolePassesRoles(t *testing.T) {
 		t.Errorf("member refused with %v, want errRoleRequired", err)
 	}
 }
+
+type failingModuleStore struct{ err error }
+
+func (f failingModuleStore) Load(context.Context) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+
+func (f failingModuleStore) SetEnabled(context.Context, string, bool) error { return f.err }
+
+func assertDevControlWithdrawn(t *testing.T, barBeforeInit bool) {
+	t.Helper()
+	app := NewApp()
+	app.RegisterModule(&modStub{name: "reports", manifest: ModuleManifest{}, init: noopInit})
+	if barBeforeInit {
+		app.MCP.UnregisterDevImpliedTools()
+	}
+	if err := app.InitPlugins(); err != nil {
+		t.Fatalf("InitPlugins: %v", err)
+	}
+	if !barBeforeInit {
+		app.MCP.UnregisterDevImpliedTools()
+	}
+	for _, tool := range []string{"app_module_disable", "app_module_enable"} {
+		if app.MCP.HasTool(tool) {
+			t.Errorf("SECURITY: [authz] dev-implied control tool %s survived UnregisterDevImpliedTools", tool)
+		}
+		if _, err := app.MCP.CallTool(context.Background(), tool, map[string]any{"name": "reports"}); err == nil {
+			t.Errorf("SECURITY: [authz] anonymous caller invoked %s after UnregisterDevImpliedTools", tool)
+		}
+	}
+}
+
+// Property: dev-implied control tools carry mcp.WithDevImplied so
+// UnregisterDevImpliedTools withdraws them and bars late registration,
+// while an explicit WithMCPControl stays registered behind its gate.
+func TestDevControlWithdrawnAsDevImplied(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_ENV", "development")
+	t.Setenv("GOFASTR_DEV_MCP", "")
+
+	t.Run("after-init", func(t *testing.T) { assertDevControlWithdrawn(t, false) })
+	t.Run("before-init", func(t *testing.T) { assertDevControlWithdrawn(t, true) })
+
+	explicit := NewApp(WithMCPControl())
+	if err := explicit.InitPlugins(); err != nil {
+		t.Fatalf("InitPlugins: %v", err)
+	}
+	explicit.MCP.UnregisterDevImpliedTools()
+	if !explicit.MCP.HasTool("app_module_disable") {
+		t.Error("explicit WithMCPControl tool was withdrawn by UnregisterDevImpliedTools")
+	}
+}
+
+// Property: app_module_enable and app_module_disable keep caller-argument
+// refusals as -32602 RPC errors and redact store persistence failures to the
+// generic -32603 internal tool error without echoing driver/secret text.
+func TestControlStoreErrorNotLeaked(t *testing.T) {
+	const secret = "pq: password authentication failed for user app on /srv/prod.db"
+	app := controlApp(t)
+	app.Modules().store = failingModuleStore{err: errors.New(secret)}
+
+	for _, tool := range []string{"app_module_disable", "app_module_enable"} {
+		params, _ := json.Marshal(map[string]any{"name": tool, "arguments": map[string]any{"name": "reports"}})
+		resp := app.MCP.HandleRequest(mcpCallerCtx(), mcp.Request{
+			JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: params,
+		})
+		if resp.Error == nil {
+			t.Fatalf("%s unexpectedly succeeded against a failing store", tool)
+		}
+		if strings.Contains(resp.Error.Message, secret) || strings.Contains(resp.Error.Message, "password") {
+			t.Errorf("SECURITY: [err-leak] %s leaked store error text over JSON-RPC: %q", tool, resp.Error.Message)
+		}
+		if resp.Error.Code != mcp.ErrInternalError {
+			t.Errorf("%s store failure code = %d, want %d (internal error)", tool, resp.Error.Code, mcp.ErrInternalError)
+		}
+	}
+
+	params, _ := json.Marshal(map[string]any{"name": "app_module_enable", "arguments": map[string]any{"name": "ghost"}})
+	resp := app.MCP.HandleRequest(mcpCallerCtx(), mcp.Request{
+		JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: params,
+	})
+	if resp.Error == nil || resp.Error.Code != mcp.ErrInvalidParams || !strings.Contains(resp.Error.Message, "not registered") {
+		t.Fatalf("unknown module refusal = %+v, want -32602 naming not registered", resp.Error)
+	}
+}

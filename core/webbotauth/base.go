@@ -236,8 +236,14 @@ func derivedComponentValue(req *requestCtx, name string, p sfParams) (string, er
 	case "@method":
 		return req.method, nil
 	case "@target-uri":
+		if req.authority == "" {
+			return "", fmt.Errorf("@target-uri requires a non-empty authority")
+		}
 		return req.targetURI, nil
 	case "@authority":
+		if req.authority == "" {
+			return "", fmt.Errorf("@authority is absent")
+		}
 		return req.authority, nil
 	case "@scheme":
 		return req.scheme, nil

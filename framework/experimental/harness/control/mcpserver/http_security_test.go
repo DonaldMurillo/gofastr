@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,8 +13,11 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/resources"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
@@ -325,5 +329,177 @@ func TestMCPGETStreamEndsOnRevoke(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the stream outlived its revoked token")
+	}
+}
+
+type gatedProvider struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *gatedProvider) Name() string { return "gated" }
+func (p *gatedProvider) Chat(ctx context.Context, _ *provider.Request) (<-chan provider.StreamEvent, error) {
+	ch := make(chan provider.StreamEvent, 2)
+	go func() {
+		defer close(ch)
+		select {
+		case p.started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-p.release:
+			ch <- provider.StreamEvent{Kind: provider.KindTextDelta, Text: "secret-post-revoke-output"}
+			ch <- provider.StreamEvent{Kind: provider.KindStop, FinishReason: "stop"}
+		case <-ctx.Done():
+		}
+	}()
+	return ch, nil
+}
+func (*gatedProvider) Models(context.Context) ([]provider.Model, error) { return nil, nil }
+func (*gatedProvider) TokenCount(context.Context, string, []provider.Message) (int, error) {
+	return 0, nil
+}
+
+type blockingRevokeProvider struct {
+	started   chan struct{}
+	cancelled chan struct{}
+}
+
+func (*blockingRevokeProvider) Name() string { return "blocking" }
+func (p *blockingRevokeProvider) Chat(ctx context.Context, _ *provider.Request) (<-chan provider.StreamEvent, error) {
+	ch := make(chan provider.StreamEvent)
+	go func() {
+		defer close(ch)
+		select {
+		case p.started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		close(p.cancelled)
+	}()
+	return ch, nil
+}
+func (*blockingRevokeProvider) Models(context.Context) ([]provider.Model, error) { return nil, nil }
+func (*blockingRevokeProvider) TokenCount(context.Context, string, []provider.Message) (int, error) {
+	return 0, nil
+}
+
+// TestMCPPostStopsOnMidTurnRevocation pins that a POST /mcp call running with
+// wait=turn refuses with 401 and leaks no output if its token is revoked mid-turn,
+// both when the turn finishes before a tick and when the provider stays blocked
+// (where the recheck ticker aborts the POST and cancels the engine turn).
+func TestMCPPostStopsOnMidTurnRevocation(t *testing.T) {
+	t.Run("revoked before response write", func(t *testing.T) {
+		prov := &gatedProvider{started: make(chan struct{}, 1), release: make(chan struct{})}
+		srv, sess, rl, bearer, jti := newRevokeHTTPFixture(t, prov, 0)
+		resCh := startMCPWaitTurn(t, srv.URL+"/mcp", bearer, "mcp-rev", sess)
+		waitSignal(t, prov.started, "provider turn never started")
+		rl.Revoke(jti)
+		close(prov.release)
+		res := <-resCh
+		if res.err != nil {
+			t.Fatalf("POST failed: %v", res.err)
+		}
+		if res.code != http.StatusUnauthorized || strings.Contains(res.body, "secret-post-revoke-output") {
+			t.Errorf("POST wait=turn with mid-turn revoked token returned %d body=%q, want 401 with no output", res.code, res.body)
+		}
+	})
+
+	t.Run("revoked while provider blocked aborts turn", func(t *testing.T) {
+		prov := &blockingRevokeProvider{started: make(chan struct{}, 1), cancelled: make(chan struct{})}
+		srv, sess, rl, bearer, jti := newRevokeHTTPFixture(t, prov, 15*time.Millisecond)
+		resCh := startMCPWaitTurn(t, srv.URL+"/mcp", bearer, "mcp-rev-abort", sess)
+		waitSignal(t, prov.started, "provider turn never started")
+		rl.Revoke(jti)
+		select {
+		case res := <-resCh:
+			if res.err != nil {
+				t.Fatalf("POST failed: %v", res.err)
+			}
+			if res.code != http.StatusUnauthorized {
+				t.Fatalf("POST status = %d, want 401", res.code)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("POST /mcp did not answer 401 promptly after mid-turn revocation")
+		}
+		waitSignal(t, prov.cancelled, "engine turn context was not cancelled after mid-turn revocation")
+	})
+}
+
+type mcpPostResult struct {
+	code int
+	body string
+	err  error
+}
+
+func newRevokeHTTPFixture(t *testing.T, prov provider.Provider, recheck time.Duration) (*httptest.Server, ids.SessionID, *auth.RevocationList, string, ids.JTI) {
+	t.Helper()
+	mux := multiplex.New()
+	cat := resources.NewCatalog()
+	sess := ids.NewSessionID()
+	bus := engine.NewBus(sess)
+	t.Cleanup(bus.Close)
+	eng := engine.NewEngine(sess, bus, prov, "fake", engine.NewDispatcher(bus, tool.NewRegistry()))
+	mux.RegisterEngine(eng)
+	cat.RegisterEngine(eng)
+	enc := auth.NewEncoder(mustTestSecret(t))
+	rl := auth.NewRevocationList()
+	h := NewHTTPHandler(New(mux, cat), enc, rl)
+	h.recheck = recheck
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	jti := ids.NewJTI()
+	bearer := "Bearer " + mintHTTPScopeToken(t, enc, func(c *auth.Claims) { c.JTI = jti })
+	return srv, sess, rl, bearer, jti
+}
+
+func startMCPWaitTurn(t *testing.T, url, bearer, mcpSess string, sess ids.SessionID) <-chan mcpPostResult {
+	t.Helper()
+	resCh := make(chan mcpPostResult, 1)
+	go func() {
+		resp, err := postMCP(t.Context(), t, url, bearer, mcpSess, callTool(1, "harness.run_agent_with_shell_access", map[string]any{
+			"sessionId": string(sess), "prompt": "hi", "wait": "turn",
+		}))
+		if err != nil {
+			resCh <- mcpPostResult{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		resCh <- mcpPostResult{code: resp.StatusCode, body: string(b)}
+	}()
+	return resCh
+}
+
+func waitSignal(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal(msg)
+	}
+}
+
+// TestMCPSessionIDCutsControlBytes pins that Mcp-Session-Id is cut at any C0 or
+// DEL control byte before echoing in the response header.
+func TestMCPSessionIDCutsControlBytes(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	h, bearer := newAuthedHandler(t, s)
+
+	for _, tc := range []struct{ name, raw, want string }{
+		{"happy plain id", "sess-123", "sess-123"},
+		{"ESC control byte", "sess\x1b[31mred", "sess"},
+		{"DEL byte", "sess\x7fbad", "sess"},
+		{"BEL control byte", "sess\x07bell", "sess"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", bearer)
+		req.Header.Set("Mcp-Session-Id", tc.raw)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Mcp-Session-Id"); got != tc.want {
+			t.Errorf("POST %s: Mcp-Session-Id = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

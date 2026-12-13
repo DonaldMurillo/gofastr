@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -106,7 +107,11 @@ func resolveSnapshotDir(readOnly bool) (string, error) {
 	h := sha1.Sum([]byte(cwd))
 	tag := hex.EncodeToString(h[:6])
 	if state := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(state) {
-		return filepath.Join(state, "gofastr", "semantic", tag), nil
+		dir := filepath.Join(state, "gofastr", "semantic", tag)
+		if _, err := statSnapshotDir(dir); err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		return dir, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -118,12 +123,12 @@ func resolveSnapshotDir(readOnly bool) (string, error) {
 }
 
 func resolveWithLegacySnapshotDir(xdgDir, legacy string, readOnly bool) (string, error) {
-	if _, err := os.Stat(xdgDir); err == nil {
+	if _, err := statSnapshotDir(xdgDir); err == nil {
 		return xdgDir, nil
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
-	info, err := os.Stat(legacy)
+	info, err := statSnapshotDir(legacy)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return xdgDir, nil
@@ -140,6 +145,34 @@ func resolveWithLegacySnapshotDir(xdgDir, legacy string, readOnly bool) (string,
 		return "", err
 	}
 	return xdgDir, nil
+}
+
+// statSnapshotDir behaves like os.Stat, except on Windows it surfaces a
+// non-directory ancestor as an error instead of os.ErrNotExist (Windows
+// reports ERROR_PATH_NOT_FOUND where POSIX reports ENOTDIR).
+func statSnapshotDir(p string) (os.FileInfo, error) {
+	info, err := os.Stat(p)
+	if err == nil || !os.IsNotExist(err) || runtime.GOOS != "windows" {
+		return info, err
+	}
+	return checkNotDirAncestor(p, err)
+}
+
+func checkNotDirAncestor(p string, origErr error) (os.FileInfo, error) {
+	orig := p
+	for cur := filepath.Dir(p); cur != p; cur, p = filepath.Dir(cur), cur {
+		info, serr := os.Stat(cur)
+		if serr == nil {
+			if !info.IsDir() {
+				return nil, &fs.PathError{Op: "stat", Path: orig, Err: errors.New("not a directory")}
+			}
+			return nil, origErr
+		}
+		if !os.IsNotExist(serr) {
+			return nil, serr
+		}
+	}
+	return nil, origErr
 }
 
 func migrateLegacySnapshotDir(legacy, xdgDir string) error {

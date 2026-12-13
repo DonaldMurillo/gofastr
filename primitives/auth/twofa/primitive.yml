@@ -25,10 +25,12 @@ invariants:
       - test: battery/auth.TestBackupCodesRejectsGetRequests
       - test: battery/auth.TestTwoFARoutesRejectCrossSite
   - id: step-up-is-positive
-    rule: Enrol, verify, disable and backup-codes refuse a pending session and, on an account with an enabled factor, any session not marked TwoFactorVerified.
+    rule: Enrol, verify, disable, backup-codes and challenge refuse API tokens, embed grants and missing or soft-deleted users (401, or 500 on lookup errors); enrol, verify, disable and backup-codes also refuse a pending session and, on an account with an enabled factor, any session not marked TwoFactorVerified.
     enforced_by:
       - test: battery/auth.TestPendingTwoFA_MutationEndpointsRejected
       - test: battery/auth.TestTwoFA_StepUpNeedsVerifiedFlag
+      - test: battery/auth.TestDelegatedCallersRefusedOnAuth
+      - test: battery/auth.TestSoftDeletedUserFailsSessionRoutes
   - id: writes-swap-over-what-was-read
     rule: Enrol refuses when its state read fails and never overwrites an enabled factor, enrol, verify, and the challenge's step consume write only over the state they read, and the challenge spends the step before it mints the verified session, so a racing disable or a second presentation of one step loses and one TOTP code leaves at most one verified session in the store.
     enforced_by:

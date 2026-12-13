@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/settings"
-	"github.com/DonaldMurillo/gofastr/internal/heldfiletest"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 // Property: the scaffolded .env is never readable by anyone but its owner.
@@ -77,25 +77,20 @@ func TestInitRewritesReplaceWhole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	oldEnv, oldMain := heldfiletest.Held(t, env), heldfiletest.Held(t, gi)
-	if err := writeEnvFile(dir, "NEW=1\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeScaffoldFile(dir, "main.go", []byte("package main\n")); err != nil {
-		t.Fatal(err)
-	}
-	if a, b := oldEnv(), oldMain(); a != "old" || b != "old" {
-		t.Fatalf("old handles read .env %q, main.go %q: rewritten in place", a, b)
-	}
+	filepermtest.AssertReplacesWhole(t, env, func() error {
+		return writeEnvFile(dir, "NEW=1\n")
+	})
+	filepermtest.AssertReplacesWhole(t, gi, func() error {
+		return writeScaffoldFile(dir, "main.go", []byte("package main\n"))
+	})
 	cfg := filepath.Join(dir, settings.FileName)
 	if err := os.WriteFile(cfg, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldCfg := heldfiletest.Held(t, cfg)
-	writeSettingsFile(dir, "sqlite")
-	if got := oldCfg(); got != "old" {
-		t.Fatalf("old handle reads %s %q: rewritten in place", settings.FileName, got)
-	}
+	filepermtest.AssertReplacesWhole(t, cfg, func() error {
+		writeSettingsFile(dir, "sqlite")
+		return nil
+	})
 	if runtime.GOOS != "windows" {
 		if fi, _ := os.Stat(gi); fi.Mode().Perm() != 0o600 {
 			t.Fatalf("main.go mode %v, want its 0600 kept", fi.Mode().Perm())

@@ -168,9 +168,10 @@ invariants:
     enforced_by:
       - test: framework.TestTLSLocalCA
   - id: tls-floor-everywhere
-    rule: Every TLS source serves no version below TLS 1.2, including a config a GetConfigForClient callback returns.
+    rule: Every TLS source serves no version below TLS 1.2, and a GetConfigForClient callback cannot lower the outer Config.MinVersion or drop its configured CipherSuites.
     enforced_by:
       - test: framework.TestTLSCallbackConfigKeepsMinimum
+      - test: framework.TestTLSCallbackKeepsVersionAndCiphers
       - test: framework.TestSweepServeTLSFilesSourceSetsFloor
       - test: framework.TestTLSLocalCASetsFloor
   - id: tls-files-reload

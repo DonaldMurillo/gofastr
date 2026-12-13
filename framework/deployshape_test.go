@@ -362,9 +362,9 @@ func TestDeployShapeAllowsInMemorySQLiteOnEphemeralDisk(t *testing.T) {
 
 	// Attaching a file-backed SQLite database to an in-memory main database
 	// must still refuse on ephemeral disk and keep the scale-to-zero warning.
+	attached := filepath.Join(t.TempDir(), "attached.db")
 	db := openTestDB(t, DialectSQLite)
 	db.SetMaxOpenConns(1)
-	attached := filepath.Join(t.TempDir(), "attached.db")
 	if _, err := db.Exec(`ATTACH DATABASE ? AS aux`, attached); err != nil {
 		t.Fatalf("ATTACH DATABASE: %v", err)
 	}

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -119,5 +120,77 @@ func TestRegisterFormRateLimit303(t *testing.T) {
 	}
 	if !sawRedirect {
 		t.Fatal("60 form registrations never produced the rate-limit error redirect")
+	}
+}
+
+// Property: POST /auth/login and POST /auth/register refuse undecoded media
+// types (415) ahead of the per-IP rate limiters, matching sibling auth routes.
+func TestCoreRoutesSpareBudgetOnBadType(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, legitBody string
+		wantCode              int
+	}{
+		{"POST /auth/login", "/auth/login", `{"email":"alice@example.com","password":"supersecret123"}`, http.StatusOK},
+		{"POST /auth/register", "/auth/register", `{"email":"new@example.com","password":"supersecret123"}`, http.StatusAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCoreBudgetRig(t)
+			assertCoreBadTypeSparesBudget(t, r, tc.path, tc.legitBody, tc.wantCode)
+		})
+	}
+}
+
+func newCoreBudgetRig(t *testing.T) *router.Router {
+	t.Helper()
+	store := newMemoryUserStore()
+	mgr := New(AuthConfig{
+		JWTSecret:           "limiter-order-core-secret",
+		SessionCookie:       "session_id",
+		SessionTTL:          time.Hour,
+		UserStore:           store,
+		AllowInMemoryStores: true,
+		LoginRateLimit:      &RateLimiterConfig{MaxAttempts: 5, Window: time.Minute, BlockDuration: time.Minute},
+		RegisterRateLimit:   &RateLimiterConfig{MaxAttempts: 5, Window: time.Minute, BlockDuration: time.Minute},
+	})
+	mgr.Use(NewCorePlugin())
+	if err := mgr.Init(nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.OnStop(context.Background()) })
+	seedUser(t, store, "alice@example.com", "supersecret123")
+	return mountRoutes(mgr)
+}
+
+func assertCoreBadTypeSparesBudget(t *testing.T, r *router.Router, path, legitBody string, wantCode int) {
+	t.Helper()
+	const ip = "203.0.113.50:1234"
+	for i := range 5 {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(legitBody))
+		req.Header.Set("Content-Type", "text/plain")
+		req.RemoteAddr = ip
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("bad media type %d = %d, want 415", i+1, w.Code)
+		}
+	}
+	vals := url.Values{"email": {"alice@example.com"}, "password": {"supersecret123"}}
+	xreq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(vals.Encode()))
+	xreq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	xreq.Header.Set("Origin", "https://evil.example")
+	xreq.Host = "app.example"
+	xreq.RemoteAddr = ip
+	xw := httptest.NewRecorder()
+	r.ServeHTTP(xw, xreq)
+	if xw.Code != http.StatusForbidden {
+		t.Fatalf("cross-site form = %d, want 403", xw.Code)
+	}
+	lreq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(legitBody))
+	lreq.Header.Set("Content-Type", "application/json")
+	lreq.RemoteAddr = ip
+	lw := httptest.NewRecorder()
+	r.ServeHTTP(lw, lreq)
+	if lw.Code != wantCode {
+		t.Errorf("SECURITY: [limiter-order] 415 text/plain requests consumed %s per-IP budget: legitimate request got %d, want %d", path, lw.Code, wantCode)
 	}
 }

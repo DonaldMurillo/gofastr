@@ -8,12 +8,13 @@ docs:
   - framework/docs/content/pwa.md
 invariants:
   - id: widget-files-at-their-urls
-    rule: The widget catalog is written with each style, chrome and state URL under BasePath, and a widget anonymous callers are not offered gets its style sheet and no chrome.
+    rule: The widget catalog is written with each style, chrome and state URL under BasePath; a widget anonymous callers are not offered gets its style sheet and no chrome, and a page-scoped widget whose route matchers accept no exported page (in default or prefixed locale trees) is omitted from widgets.json, writes no chrome or style file, and stays out of Result.Assets and the PWA precache.
     enforced_by:
       - test: framework/static.TestExportWritesWidgetsAtTheirURLs
       - test: framework/static.TestBuildSkipsGatedWidgetChrome
       - test: framework/static.TestBuildSkipsUnlistedWidgetChrome
       - test: framework/static.TestGatedWidgetTestsLeaveNoWidgets
+      - test: framework/static.TestExportSkipsUnexportedScopedWidget
   - id: widget-chrome-per-locale-tree
     rule: A widget's root chrome renders in the default locale with the base-path and slash rewrites, and each prefixed locale gets its own copy under /<tag>/.
     enforced_by:

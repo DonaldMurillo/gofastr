@@ -110,7 +110,7 @@ func TestBatchCreate_HTTP_RollbackScrubsData(t *testing.T) {
 
 func TestBatchCreate_BadContentType(t *testing.T) {
 	ch, _ := covBatchHandler(t)
-	r := httptest.NewRequest("POST", "/bn/_batch", strings.NewReader(`{"items":[]}`))
+	r := withTestUser(httptest.NewRequest("POST", "/bn/_batch", strings.NewReader(`{"items":[]}`)), "u1")
 	r.Header.Set("Content-Type", "text/plain")
 	rec := httptest.NewRecorder()
 	ch.BatchCreate()(rec, r)

@@ -46,6 +46,8 @@ type Router struct {
 	chainVersion atomic.Uint64
 
 	registerHook func(method, pattern string)
+	currentOwner func() string
+	ownerEnabled func(string) bool
 
 	routeGate func(pattern string) bool
 
@@ -53,6 +55,7 @@ type Router struct {
 
 	preRoute atomic.Pointer[func(*http.Request) (*http.Request, string)]
 
+	owned    []*cachedRoute // every route of the tree; kept on the root under mu
 	resource string
 }
 
@@ -110,6 +113,7 @@ func (r *Router) HandleAbsolute(method, fullPath string, handler http.Handler) {
 	}()
 	r.root.mu.Lock()
 	r.root.patterns = append(r.root.patterns, RegisteredRoute{Method: method, Pattern: fullPath})
+	r.root.owned = append(r.root.owned, route)
 	hook := r.root.registerHook
 	r.root.mu.Unlock()
 	if hook != nil {
@@ -241,8 +245,7 @@ func (r *Router) Group(prefix string, mw ...Middleware) *Router {
 	if r.prefix == "" {
 		checkHostPrefix(prefix)
 	}
-	own := make([]Middleware, 0, len(mw))
-	own = append(own, mw...)
+	own := r.scopeMiddleware(mw)
 	g := &Router{
 		mux:         r.mux,
 		prefix:      r.prefix + prefix,
@@ -278,6 +281,7 @@ func (r *Router) Use(mw ...Middleware) {
 	if len(mw) == 0 {
 		return
 	}
+	mw = r.scopeMiddleware(mw)
 	r.mu.Lock()
 	r.middlewares = append(r.middlewares, mw...)
 	r.mu.Unlock()
@@ -289,6 +293,7 @@ func (r *Router) UseInner(mw ...Middleware) {
 	if len(mw) == 0 {
 		return
 	}
+	mw = r.scopeMiddleware(mw)
 	root := r.root
 	root.mu.Lock()
 	root.inner = append(root.inner, mw...)

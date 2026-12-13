@@ -149,11 +149,22 @@ func TestLintRepoFlagsControlCharFilename(t *testing.T) {
 
 func writeTestFile(t *testing.T, root, rel, body string) {
 	t.Helper()
+	writeTestFileMode(t, root, rel, body, 0o644)
+}
+
+// writeExecutable writes a script the fixture repository runs by its path.
+func writeExecutable(t *testing.T, root, rel, body string) {
+	t.Helper()
+	writeTestFileMode(t, root, rel, body, 0o755)
+}
+
+func writeTestFileMode(t *testing.T, root, rel, body string, mode os.FileMode) {
+	t.Helper()
 	path := filepath.Join(root, rel)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
 		t.Fatalf("write %s: %v", rel, err)
 	}
 }

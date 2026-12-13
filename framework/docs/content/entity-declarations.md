@@ -78,12 +78,12 @@ Declare columns with `[]schema.Field`. Core field types (`schema.FieldTypeLabel`
 | Boolean | `schema.Bool` | `true`/`false` |
 | Time / Date | `schema.Timestamp`, `schema.Date` | RFC 3339 timestamps and calendar dates (`2006-01-02`) |
 | Enum | `schema.Enum` | Requires `Values: []string{...}` |
-| JSON | `schema.JSON` | Arbitrary JSON values; equality filters compare as JSON |
+| JSON | `schema.JSON` | Arbitrary JSON values; refused by filters and sorts |
 | Media | `schema.File`, `schema.Image` | Stored keys / URLs (see [Uploads](uploads.md) and [Image processing](image.md)) |
 | Relation | `schema.Relation` | Foreign key pointing to `To: "other_entity"` |
 | UUID | `schema.UUID` | Auto-generated or caller-supplied UUIDs |
 
-Useful `schema.Field` options: `Required`, `Unique`, `Default`, `Min`, `Max` (numeric bounds or string min/max length), `Pattern`, `WireName` (override JSON key; defaults to camelCase), `Hidden` (omitted from HTTP responses and queries), `NoQuery` (masked from filters/sorts/activity diffs), `ReadOnly` (server-owned), and `AutoGenerate` (`schema.AutoUUID`, `schema.AutoTimestamp`, `schema.AutoIncrement`).
+Useful `schema.Field` options: `Required`, `Unique`, `Default`, `Min`, `Max` (numeric bounds or string min/max length), `Pattern`, `WireName` (override JSON key; defaults to camelCase), `Hidden` (omitted from HTTP responses and queries), `NoQuery` (refused by filters, sorts, stats, charts, and activity diffs), `ReadOnly` (server-owned), and `AutoGenerate` (`schema.AutoUUID`, `schema.AutoTimestamp`, `schema.AutoIncrement`).
 
 ## Record ids
 

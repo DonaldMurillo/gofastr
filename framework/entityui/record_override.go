@@ -39,7 +39,7 @@ func (b *RecordBuilder) mayOverride(ctx context.Context, m *meta, id string) boo
 		return false
 	}
 	return access.CanResourceExact(ctx, overrideCapability(m), access.Ref{Type: m.name, ID: id}) &&
-		m.ch.CanUpdateRecordScoped(ctx, id)
+		m.ch.CanUpdateRecordScoped(ctx, id) && inWriteOwnerScope(ctx, m, id)
 }
 
 func hasEnforcedStates(m *meta) bool {

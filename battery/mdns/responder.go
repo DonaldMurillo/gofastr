@@ -40,7 +40,11 @@ type responder struct {
 	logger *slog.Logger
 
 	// interval scales every RFC timing, for tests.
-	interval time.Duration
+	interval   time.Duration
+	hostAddrs  func() []netip.Addr
+	hostMu     sync.Mutex
+	hostCached []netip.Addr
+	hostAt     time.Time
 
 	// held orders claiming, every send that asserts the name, and the
 	// goodbye, so nothing that asserts the name goes out after it.
@@ -58,13 +62,26 @@ type responder struct {
 }
 
 func newResponder(name string, conns []conn, addrs func(int) []netip.Addr, logger *slog.Logger) *responder {
-	return &responder{name: name, conns: conns, addrs: addrs, logger: logger, interval: probeInterval, conflict: make(chan struct{}), done: make(chan struct{})}
+	return &responder{
+		name:      name,
+		conns:     conns,
+		addrs:     addrs,
+		hostAddrs: func() []netip.Addr { return addrsFor(netip.Addr{})(0) },
+		logger:    logger,
+		interval:  probeInterval,
+		conflict:  make(chan struct{}),
+		done:      make(chan struct{}),
+	}
 }
 
 // start listens, probes for the name, and announces it. It returns
 // ErrNameTaken, after closing the sockets, when another host holds the
 // name.
 func (r *responder) start(ctx context.Context) error {
+	// Warm host addresses before the probe clock starts so slow OS interface
+	// queries (e.g. Windows GetAdaptersAddresses) cannot stall serve past the
+	// probe window and miss a conflict.
+	r.machineAddrs()
 	r.probing.Store(true)
 	for _, c := range r.conns {
 		r.wg.Go(func() { r.serve(c) })
@@ -279,11 +296,35 @@ func (r *responder) yield() {
 	}
 }
 
+const hostAddrsTTL = 5 * time.Second
+
+func (r *responder) machineAddrs() []netip.Addr {
+	r.hostMu.Lock()
+	defer r.hostMu.Unlock()
+	if !r.hostAt.IsZero() && time.Since(r.hostAt) < hostAddrsTTL {
+		return r.hostCached
+	}
+	fn := r.hostAddrs
+	if fn == nil {
+		fn = func() []netip.Addr { return addrsFor(netip.Addr{})(0) }
+	}
+	r.hostCached = fn()
+	r.hostAt = time.Now()
+	return r.hostCached
+}
+
 // allMine reports whether every address is one this machine holds.
 func (r *responder) allMine(addrs []netip.Addr) bool {
-	mine := slices.Concat(r.addrs(0), addrsFor(netip.Addr{})(0))
+	own := r.addrs(0)
+	if allIn(addrs, own) {
+		return true
+	}
+	return allIn(addrs, slices.Concat(own, r.machineAddrs()))
+}
+
+func allIn(addrs, allowed []netip.Addr) bool {
 	for _, a := range addrs {
-		if !slices.Contains(mine, a) {
+		if !slices.Contains(allowed, a) {
 			return false
 		}
 	}

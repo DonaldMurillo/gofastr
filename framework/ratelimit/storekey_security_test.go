@@ -54,3 +54,22 @@ func TestDigestNamespaceDoesNotAliasCallerKeys(t *testing.T) {
 		}
 	}
 }
+
+// StoreKey is the key a Limiter hands its Store, for a key stored as
+// written and for one folded: a caller that erases a store's rows by key
+// derives the key the limiter used.
+func TestStoreKeyIsTheKeyTheStoreSees(t *testing.T) {
+	var seen []string
+	store := recordingStore{allow: true, seen: &seen}
+	rl := NewLimiter(Config{MaxAttempts: 5, Window: time.Hour, BlockDuration: time.Hour, Store: store, Scope: "a|b%c"})
+	keys := []string{"plain", strings.Repeat("long", maxKeyLen), "key-\xff"}
+	for _, key := range keys {
+		rl.Allow(key)
+		if got, want := seen[len(seen)-1], StoreKey("a|b%c", key); got != want {
+			t.Errorf("the store saw %q for %q, want StoreKey %q", got, key, want)
+		}
+	}
+	if !strings.Contains(seen[1], "|sha256:") || seen[0] != "a%7Cb%25c|plain" {
+		t.Errorf("StoreKey folded %q or left %q in the wrong form", keys[1], keys[0])
+	}
+}

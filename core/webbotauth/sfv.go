@@ -42,6 +42,16 @@ func (p sfParams) has(key string) bool {
 	return ok
 }
 
+func (p *sfParams) set(pr sfParam) {
+	for i := range p.list {
+		if p.list[i].key == pr.key {
+			p.list[i] = pr
+			return
+		}
+	}
+	p.list = append(p.list, pr)
+}
+
 type sfItem struct {
 	typ sfType
 	str string // token / string content
@@ -82,6 +92,16 @@ func (d *sfDictionary) keys() []string {
 	return out
 }
 
+func (d *sfDictionary) set(m sfMember) {
+	for i := range d.members {
+		if d.members[i].key == m.key {
+			d.members[i] = m
+			return
+		}
+	}
+	d.members = append(d.members, m)
+}
+
 var errSF = errors.New("malformed structured field")
 
 type sfParser struct {
@@ -110,7 +130,7 @@ func parseSFDictionary(s string) (*sfDictionary, error) {
 		if err != nil {
 			return nil, err
 		}
-		d.members = append(d.members, *m)
+		d.set(*m)
 		p.skipOWS()
 		if p.eof() {
 			return d, nil
@@ -405,7 +425,7 @@ func (p *sfParser) parseParams() (sfParams, error) {
 			}
 			pr.val = *it
 		}
-		out.list = append(out.list, pr)
+		out.set(pr)
 	}
 }
 

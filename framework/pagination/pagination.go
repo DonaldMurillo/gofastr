@@ -1,9 +1,11 @@
 package pagination
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -135,24 +137,61 @@ func CursorFits(cursor string) bool {
 	return len(tok.Fields) > 0 && len(tok.Fields) <= maxCursorFields
 }
 
-// DecodeCursor returns a cursor's field, control and invisible codepoints
-// stripped, and its value verbatim; a bad or oversize token errors.
-func DecodeCursor(cursor string) (field string, value string, err error) {
+type rawCursorToken struct {
+	Field *string `json:"f"`
+	Value *string `json:"v"`
+}
+
+type rawMultiCursorToken struct {
+	Fields []*rawMultiCursorField `json:"f"`
+}
+
+type rawMultiCursorField struct {
+	Name  *string `json:"n"`
+	Value *string `json:"v"`
+}
+
+func decodeCursorPayload(cursor string, dst any) error {
 	if len(cursor) > maxCursorEncodedSize {
-		return "", "", i18n.NewError(reasonCursorTooLong, map[string]any{"max": maxCursorEncodedSize})
+		return i18n.NewError(reasonCursorTooLong, map[string]any{"max": maxCursorEncodedSize})
 	}
 	b, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return "", "", err
+		return err
+	}
+	if err := handler.CheckUTF8(b); err != nil {
+		return cursorTokenError(err)
 	}
 	if err := handler.CheckObjectKeys(b, handler.FoldJSONKey); err != nil {
-		return "", "", cursorTokenError(err)
+		return cursorTokenError(err)
 	}
-	var token cursorToken
-	if err := json.Unmarshal(b, &token); err != nil {
-		return "", "", cursorTokenError(err)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return cursorTokenError(err)
 	}
-	return stripControls(token.Field), token.Value, nil
+	var trailing json.RawMessage
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return cursorTokenError(errors.New("trailing data"))
+	}
+	return nil
+}
+
+// DecodeCursor returns a cursor's field, control and invisible codepoints
+// stripped, and its value verbatim; a bad or oversize token errors.
+func DecodeCursor(cursor string) (field string, value string, err error) {
+	var raw rawCursorToken
+	if err := decodeCursorPayload(cursor, &raw); err != nil {
+		return "", "", err
+	}
+	if raw.Field == nil || raw.Value == nil {
+		return "", "", cursorTokenError(errors.New("missing cursor field or value"))
+	}
+	field = stripControls(*raw.Field)
+	if field == "" {
+		return "", "", i18n.NewError(reasonCursorNoFields)
+	}
+	return field, *raw.Value, nil
 }
 
 func cursorTokenError(err error) error {
@@ -185,32 +224,37 @@ func EncodeMultiCursor(fields []string, row map[string]any) string {
 
 // DecodeMultiCursor is DecodeCursor for a composite cursor of up to 64 fields.
 func DecodeMultiCursor(cursor string) ([]multiCursorField, error) {
-	if len(cursor) > maxCursorEncodedSize {
-		return nil, i18n.NewError(reasonCursorTooLong, map[string]any{"max": maxCursorEncodedSize})
-	}
-	b, err := base64.StdEncoding.DecodeString(cursor)
-	if err != nil {
+	var raw rawMultiCursorToken
+	if err := decodeCursorPayload(cursor, &raw); err != nil {
 		return nil, err
 	}
-
-	if err := handler.CheckObjectKeys(b, handler.FoldJSONKey); err != nil {
-		return nil, cursorTokenError(err)
-	}
-	var tok multiCursorToken
-	if err := json.Unmarshal(b, &tok); err != nil {
-		return nil, cursorTokenError(err)
-	}
-	if len(tok.Fields) == 0 {
+	if len(raw.Fields) == 0 {
 		return nil, i18n.NewError(reasonCursorNoFields)
 	}
-	if len(tok.Fields) > maxCursorFields {
-		return nil, i18n.NewError(reasonCursorTooManyFields, map[string]any{"count": len(tok.Fields), "max": maxCursorFields})
+	if len(raw.Fields) > maxCursorFields {
+		return nil, i18n.NewError(reasonCursorTooManyFields, map[string]any{"count": len(raw.Fields), "max": maxCursorFields})
 	}
+	return decodeMultiFields(raw.Fields)
+}
 
-	for i := range tok.Fields {
-		tok.Fields[i].Name = stripControls(tok.Fields[i].Name)
+func decodeMultiFields(raw []*rawMultiCursorField) ([]multiCursorField, error) {
+	out := make([]multiCursorField, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for i, f := range raw {
+		if f == nil || f.Name == nil || f.Value == nil {
+			return nil, cursorTokenError(errors.New("missing cursor field or value"))
+		}
+		name := stripControls(*f.Name)
+		if name == "" {
+			return nil, cursorTokenError(errors.New("empty cursor field name"))
+		}
+		if _, dup := seen[name]; dup {
+			return nil, cursorTokenError(errors.New("duplicate cursor field name"))
+		}
+		seen[name] = struct{}{}
+		out[i] = multiCursorField{Name: name, Value: *f.Value}
 	}
-	return tok.Fields, nil
+	return out, nil
 }
 
 // ErrCursorTooLong is wrapped when the last row's cursor would not fit.

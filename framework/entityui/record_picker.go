@@ -160,51 +160,52 @@ type pickerBody struct {
 // (401 or 403), 415, 413 or 400 for a bad body, 403 when the caller may
 // not read the related entity, and 500 when the read fails.
 func (u *UI) PickerHandler(entityName string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeBulkError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
-		if refuseCrossSitePost(w, r, reasonAccessDenied) {
-			return
-		}
-		m, err := u.meta(entityName)
-		if err != nil || !m.hasAPI {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		f, ok := m.field(r.URL.Query().Get("field"))
-		if !ok || f.Type != schema.Relation || m.system(f) || m.locked(f) {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		ctx := r.Context()
-		if m.tr != nil {
-			ctx = i18n.WithTranslator(ctx, m.tr)
-		}
-		if !requireRead(w, r, ctx, m) {
-			return
-		}
-		if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
-			writeBulkError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
-			return
-		}
-		var body pickerBody
-		if !decodeBody(w, r, pickerBodyLimit, &body) {
-			return
-		}
-		opts, more, refused, err := u.pickerOptions(ctx, f, body.Q)
-		if err != nil {
-			writeBulkError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		if refused {
-			writeBulkError(w, r, http.StatusForbidden, reasonAccessDenied)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(ui.PickerRows(pickerID(f.Name), opts, more)))
-	})
+	return u.fetchPostHandler(func(w http.ResponseWriter, r *http.Request) { u.servePicker(w, r, entityName) })
+}
+
+func (u *UI) servePicker(w http.ResponseWriter, r *http.Request, entityName string) {
+	m, err := u.meta(entityName)
+	if err != nil || !m.hasAPI {
+		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		return
+	}
+	ctx := r.Context()
+	if m.tr != nil {
+		ctx = i18n.WithTranslator(ctx, m.tr)
+	}
+	if !requireRead(w, r, ctx, m) {
+		return
+	}
+	f, ok := u.pickerField(w, r, m)
+	if !ok {
+		return
+	}
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		writeBulkError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
+		return
+	}
+	var body pickerBody
+	if !decodeBody(w, r, pickerBodyLimit, &body) {
+		return
+	}
+	opts, more, refused, err := u.pickerOptions(ctx, f, body.Q)
+	if err != nil {
+		writeBulkError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
+	if refused {
+		writeBulkError(w, r, http.StatusForbidden, reasonAccessDenied)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(ui.PickerRows(pickerID(f.Name), opts, more)))
+}
+
+func (u *UI) pickerField(w http.ResponseWriter, r *http.Request, m *meta) (schema.Field, bool) {
+	f, ok := m.field(r.URL.Query().Get("field"))
+	if !ok || f.Type != schema.Relation || m.system(f) || m.locked(f) || m.omitted(f.Name) {
+		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		return schema.Field{}, false
+	}
+	return f, true
 }

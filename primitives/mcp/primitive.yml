@@ -219,6 +219,10 @@ invariants:
     rule: initialize carries instructions exactly when SetInstructions set non-empty text, and the text as set.
     enforced_by:
       - test: core/mcp.TestInitializeServesInstructions
+  - id: gated-app-protects-resource-and-listing
+    rule: "RegisterApp propagates the gates of a Gated or Decorate(Gated) handler to its ui:// resource gate and its tool listing and notification gate, while running the handler's gates once on tools/call."
+    enforced_by:
+      - test: core/mcp.TestGatedAppProtectsResourceAndList
 decisions:
   - id: duplicate-key-refusal-lives-in-handler
     date: 2026-11-30

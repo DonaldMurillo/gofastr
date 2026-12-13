@@ -101,4 +101,4 @@ func shellSafe(s string) bool {
 	return strings.Trim(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-./:=@%+,") == ""
 }
 
-func searchPlain(s string) bool { return !strings.ContainsAny(s, " \t\n\r\v\f'") }
+func searchPlain(s string) bool { return !strings.ContainsAny(s, " \t\n\r\v\f'\"\\") }

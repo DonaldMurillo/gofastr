@@ -24,11 +24,12 @@ invariants:
     rule: respell renames a directory entry to the build's spelling only when it is the build's own file under another name, renames nothing past a symlink, and fails the build when an entry behind a symlink, or a symlink's target, is spelled otherwise on disk.
     judge: Does this change let respell rename an entry that os.SameFile does not show to be the build's file, or rename through a symlink?
   - id: prune-stale-pages
-    rule: A rebuild removes each page and doc file the last build's manifest lists that this build did not write, and keeps any file this build wrote at that path.
+    rule: A rebuild removes each page, doc, and generated widget file the last build's manifest lists that this build did not write, and keeps any file this build wrote at that path.
     enforced_by:
       - test: framework/static.TestRebuildPrunesDroppedPageAndDoc
       - test: framework/static.TestRebuildPrunesGatedPage
       - test: framework/static.TestSweepStaticPruneKeepsAssetOnOldPage
+      - test: framework/static.TestRebuildPrunesGatedWidgetChrome
   - id: case-renamed-page-survives-prune
     rule: On a case-insensitive filesystem a page renamed only by case is kept, not pruned under its old spelling.
     judge: Does this change let pruneStalePages remove a manifest entry that os.SameFile shows to be a file this build wrote?

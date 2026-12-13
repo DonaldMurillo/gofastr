@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
@@ -177,5 +178,92 @@ func TestSavedViewOffersNoExportOrEveryMatch(t *testing.T) {
 	}
 	if strings.Contains(open, `value="every"`) {
 		t.Errorf("SECURITY: an open saved view offered every match:\n%s", open)
+	}
+}
+
+func gatedSavedViewWorld(t *testing.T) (*testUI, *memSavedViews, *access.RolePolicy) {
+	t.Helper()
+	installOwnerExtractor(t)
+	posts := entity.EntityConfig{
+		Fields: fields(
+			schema.Field{Name: "title", Type: schema.String},
+			schema.Field{Name: "author_id", Type: schema.Relation, To: "users"},
+		),
+		Relations: []entity.Relation{entity.BelongsTo("author", "users", "author_id")},
+		Exposure:  &entity.ExposureConfig{Access: entity.AccessControl{Read: "posts:read"}},
+	}.WithTimestamps(false)
+	users := entity.EntityConfig{
+		Fields:   fields(schema.Field{Name: "name", Type: schema.String}),
+		Exposure: &entity.ExposureConfig{Access: entity.AccessControl{Read: "users:read"}},
+	}.WithTimestamps(false)
+	x := newTestUI(t,
+		map[string]entity.EntityConfig{"users": users, "posts": posts},
+		map[string][]map[string]any{
+			"users": {{"id": "usr-a", "name": "Alice"}, {"id": "usr-z", "name": "Zed"}},
+			"posts": {
+				{"id": "p1", "title": "FirstPost", "author_id": "usr-a"},
+				{"id": "p2", "title": "SecondPost", "author_id": "usr-z"},
+			},
+		},
+		withAPI(map[string]string{"posts": "/api/posts", "users": "/api/users"}),
+	)
+	store := newMemSavedViews()
+	x.ui = x.ui.WithSavedViews(store)
+	policy := access.NewRolePolicy()
+	policy.Register("posts:read", "users:read")
+	if err := policy.Grant("posts_only", "posts:read"); err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.Grant("both", "posts:read", "users:read"); err != nil {
+		t.Fatal(err)
+	}
+	return x, store, policy
+}
+
+// Saved views must parse against the caller's queryable fields on create, open
+// and tab counts so a refused relation cannot be probed via a saved-view badge.
+func TestSavedViewsRefuseGatedRelation(t *testing.T) {
+	x, store, policy := gatedSavedViewWorld(t)
+	roleCtx := func(path, q, role string) context.Context {
+		return access.WithRoles(access.WithPolicy(x.userCtx(path, q, "u1"), policy), []string{role})
+	}
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/posts/_views", x.ui.SavedViewsHandler("posts"))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/posts/_views", strings.NewReader(`{"name":"Probe","filter":"author_id < \"usr-m\""}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(roleCtx("/api/posts/_views", "", "posts_only"))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("createSavedView accepted refused-relation filter: status %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	saved, err := store.Create(roleCtx("/posts", "", "both"), SavedView{
+		Entity: "posts", Name: "ProbeTab", Filter: `author_id < "usr-m"`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	openHTML := listHTML(t, x.ui.List("posts").SavedViews(), roleCtx("/posts", "?saved="+saved.ID, "posts_only"))
+	if !strings.Contains(openHTML, "This view no longer applies") {
+		t.Errorf("openSaved did not mark refused-relation saved view stale:\n%s", openHTML)
+	}
+	if !strings.Contains(openHTML, "SecondPost") {
+		t.Errorf("openSaved narrowed rows via refused-relation saved view")
+	}
+
+	tabsHTML := listHTML(t, x.ui.List("posts").SavedViews().TabCounts(), roleCtx("/posts", "", "posts_only"))
+	if badges := tabBadges(tabsHTML); badges["ProbeTab"] != "" {
+		t.Errorf("viewTabs leaked tab count %q for refused-relation saved view", badges["ProbeTab"])
+	}
+
+	okHTML := listHTML(t, x.ui.List("posts").SavedViews().TabCounts(), roleCtx("/posts", "?saved="+saved.ID, "both"))
+	if badges := tabBadges(okHTML); badges["ProbeTab"] != "1" {
+		t.Errorf("allowed reader lost saved-view tab count: badges=%v", badges)
+	}
+	if !strings.Contains(okHTML, "FirstPost") || strings.Contains(okHTML, "SecondPost") {
+		t.Errorf("allowed reader lost saved-view filtering")
 	}
 }

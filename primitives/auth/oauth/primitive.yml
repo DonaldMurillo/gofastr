@@ -10,6 +10,12 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: callback-throttled-and-link-needs-second-factor
+    rule: The OAuth callback carries a 30/min per-IP floor, and linking or unlinking a provider needs a session that passed the account's second factor.
+    enforced_by:
+      - test: battery/auth.TestOAuthCallbackDefaultThrottle
+      - test: battery/auth.TestOAuthCallbackLimiterListed
+      - test: battery/auth.TestOAuthLinkNeedsSecondFactor
   - id: random-state-key-refused-on-replicas
     rule: An OAuth2Plugin without a StateSecret refuses more than one replica.
     enforced_by:
@@ -100,7 +106,7 @@ invariants:
     enforced_by:
       - test: battery/auth.TestOAuthOverlongEmailRefused
   - id: link-flow-guards
-    rule: The authenticated link flow requires the session of the user the state names, refuses an identity bound to another user or a race it lost, stores the provider tokens before it re-checks the session and credential, and takes the link and tokens back when either moved meanwhile.
+    rule: The authenticated link flow refuses API tokens, embed grants and missing or soft-deleted users (401, or 500 on lookup errors), requires the session of the user the state names, refuses an identity bound to another user or a race it lost, stores the provider tokens before it re-checks the session and credential, and takes the link and tokens back when either moved meanwhile.
     enforced_by:
       - test: battery/auth.TestLinkClaimAfterRecheckLeavesNoTokens
       - test: battery/auth.TestOAuth_AuthenticatedLinkRefusesSessionMismatch
@@ -108,6 +114,8 @@ invariants:
       - test: battery/auth.TestLinkFlowLosingBindingRaceIsRefused
       - test: battery/auth.TestLinkFlowStoresProviderTokens
       - test: battery/auth.TestLinkCallbackOvertakenByClaim
+      - test: battery/auth.TestDelegatedCallersRefusedOnAuth
+      - test: battery/auth.TestSoftDeletedUserFailsSessionRoutes
   - id: sign-in-rechecks-the-link
     rule: After the session and the provider tokens are stored the sign-in resolves the link again and drops both when it no longer names the user; a pending session goes to TwoFactorURL.
     enforced_by:

@@ -15,11 +15,12 @@ invariants:
     enforced_by:
       - test: framework/imagefield.TestSweepImagefieldPassesSetOptionsThrough
   - id: renditions-beside-the-original
-    rule: Each rendition is saved in the original's directory, named after the original's base name without its extension, so it keeps the original's unique token.
+    rule: Each rendition is saved in the original's directory, named after the original's base name without its extension so it keeps the original's unique token, and always produces a writable key segment with no leading dot or reserved Windows device name.
     enforced_by:
       - test: framework/imagefield.TestDeriveImageProducesVariantsAndHash
       - test: framework/imagefield.TestSweepImagefieldPassesSetOptionsThrough
       - test: framework/imagefield.TestRenditionNamesFitFilenameLimit
+      - test: framework/imagefield.TestLongNameRenditionKeysWritable
   - id: renditions-sorted-by-width
     rule: DeriveImage returns the renditions in ascending width, ready for a srcset.
     enforced_by:

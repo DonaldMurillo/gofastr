@@ -390,3 +390,60 @@ func TestRestSSEStreamStopsOnRevocation(t *testing.T) {
 			"stream=%.400s", got, stream.snapshot())
 	}
 }
+
+// TestRestGateCoversEveryRouteAndStatus pins that the outer control gate runs
+// ahead of ServeMux routing, covering unmatched paths, dot-segment clean
+// redirects, and 202 Accepted command responses with Cache-Control: no-store.
+func TestRestGateCoversEveryRouteAndStatus(t *testing.T) {
+	s, sess, eng, tok := newWiredTestServer(t)
+	s.AllowedHosts = []string{"127.0.0.1:7777"}
+	s.AllowedOrigins = []string{"http://127.0.0.1:7777"}
+
+	happy := httptest.NewRequest(http.MethodGet, "/v1/handshake", nil)
+	happy.Host = "127.0.0.1:7777"
+	hRec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(hRec, happy)
+	if hRec.Code != http.StatusOK || hRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("happy handshake: status %d Cache-Control %q", hRec.Code, hRec.Header().Get("Cache-Control"))
+	}
+
+	for _, tc := range []struct {
+		name, path, host, origin string
+		want                     int
+	}{
+		{"rebound Host on unknown route", "/v1/does-not-exist", "attacker.example:7777", "", http.StatusForbidden},
+		{"foreign Origin on unknown route", "/v1/does-not-exist", "127.0.0.1:7777", "https://evil.example", http.StatusForbidden},
+		{"unauthenticated unknown route", "/v1/does-not-exist", "127.0.0.1:7777", "", http.StatusUnauthorized},
+		{"dot-segment redirect on bad Host", "/v1/sessions/x/../../v1/handshake", "attacker.example:7777", "", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Host = tc.host
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.name, rec.Code, tc.want)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s: Cache-Control %q, want no-store", tc.name, cc)
+		}
+	}
+
+	postReq := httptest.NewRequest(http.MethodPost, "/v1/sessions/"+string(sess)+"/input",
+		strings.NewReader(`{"content":[{"type":"text","text":"hi"}]}`))
+	postReq.Host = "127.0.0.1:7777"
+	postReq.Header.Set("X-Harness-Token", tok)
+	postRec := httptest.NewRecorder()
+	sub := eng.Bus.Subscribe(t.Context())
+	s.Handler().ServeHTTP(postRec, postReq)
+	for ev := range sub {
+		if ev.Kind == "TurnEnded" {
+			break
+		}
+	}
+	if postRec.Code != http.StatusAccepted || postRec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("POST 202: status %d Cache-Control %q, want 202 no-store", postRec.Code, postRec.Header().Get("Cache-Control"))
+	}
+}

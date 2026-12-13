@@ -235,3 +235,94 @@ func TestGatedHandlerStaticSpecBuiltOnce(t *testing.T) {
 		t.Fatalf("got %d %s, want the document built once at construction", rr.Code, body)
 	}
 }
+
+// Property: when RequestView is set and returns nil for a request, every
+// gated OpenAPI surface fails closed with an empty view instead of falling
+// back to the full unfiltered spec.
+func TestNilRequestViewFailsClosed(t *testing.T) {
+	spec := NewSpec("Orders", "1.0.0")
+	spec.SetDescription("Internal API")
+	op := NewOperation()
+	op.Summary = "Admin orders"
+	op.Tags = []string{"admin"}
+	spec.AddPath(http.MethodGet, "/admin/orders", *op)
+	spec.AddSchema("SecretOrder", map[string]any{"type": "object"})
+
+	spec.RequestView = func(r *http.Request) *Spec {
+		if u, ok := corehandler.GetUser(r.Context()); ok && u == "allowed" {
+			v := NewSpec("Orders", "1.0.0")
+			okOp := NewOperation()
+			okOp.Summary = "Public ping"
+			v.AddPath(http.MethodGet, "/ping", *okOp)
+			return v
+		}
+		return nil
+	}
+
+	docs := DocsHandlerWith(spec, DocsConfig{BasePath: "/docs"})
+	surfaces := []struct {
+		name string
+		h    http.Handler
+		path string
+	}{
+		{"Handler", Handler(spec), "/openapi.json"},
+		{"GatedHandler", GatedHandler(spec, func(*http.Request) bool { return true }), "/openapi.json"},
+		{"DocsPage", docs, "/docs/"},
+		{"DocsSpec", docs, "/docs/openapi.json"},
+	}
+
+	for _, sf := range surfaces {
+		t.Run(sf.name+"/nil-view", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, sf.path, nil)
+			req = req.WithContext(corehandler.SetUser(req.Context(), "denied"))
+			rec := httptest.NewRecorder()
+			sf.h.ServeHTTP(rec, req)
+			body := rec.Body.String()
+			if strings.Contains(body, "/admin/orders") || strings.Contains(body, "SecretOrder") {
+				t.Errorf("SECURITY: [openapi-view] %s leaked full unfiltered spec when RequestView returned nil: %s", sf.name, body)
+			}
+		})
+		t.Run(sf.name+"/happy", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, sf.path, nil)
+			req = req.WithContext(corehandler.SetUser(req.Context(), "allowed"))
+			rec := httptest.NewRecorder()
+			sf.h.ServeHTTP(rec, req)
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || !strings.Contains(body, "/ping") || strings.Contains(body, "/admin/orders") {
+				t.Errorf("%s happy path got %d: %s", sf.name, rec.Code, body)
+			}
+		})
+	}
+}
+
+// Property: every session- or predicate-gated OpenAPI handler sets
+// Cache-Control: no-store on its denial response so a shared cache cannot
+// serve one caller's refusal to another.
+func TestGatedSpecRefusalSetsNoStore(t *testing.T) {
+	spec := NewSpec("Orders", "1.0.0")
+	docs := DocsHandlerWith(spec, DocsConfig{BasePath: "/docs"})
+	surfaces := []struct {
+		name string
+		h    http.Handler
+		path string
+		want int
+	}{
+		{"Handler", Handler(spec), "/openapi.json", http.StatusUnauthorized},
+		{"GatedHandler/deny", GatedHandler(spec, func(*http.Request) bool { return false }), "/openapi.json", http.StatusNotFound},
+		{"GatedHandler/nil", GatedHandler(spec, nil), "/openapi.json", http.StatusNotFound},
+		{"DocsPage", docs, "/docs/", http.StatusUnauthorized},
+		{"DocsSpec", docs, "/docs/openapi.json", http.StatusUnauthorized},
+	}
+	for _, sf := range surfaces {
+		t.Run(sf.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			sf.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, sf.path, nil))
+			if rec.Code != sf.want {
+				t.Fatalf("%s status = %d, want %d", sf.name, rec.Code, sf.want)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("SECURITY: [openapi-cache] %s refusal missing Cache-Control: no-store (got %q)", sf.name, got)
+			}
+		})
+	}
+}

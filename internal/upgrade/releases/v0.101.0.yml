@@ -9,6 +9,35 @@ notes:
       uses:
         - gofastr/battery/auth.NewOAuth2Plugin
         - gofastr/battery/auth.OAuth2Config
+  - change: "CachedResolver denies a present non-string or blank auth tenant."
+    breaking: true
+    hits: review
+    guidance: "Use a nonblank string ID with handler.SetTenant or omit the auth tenant for unscoped requests."
+    find:
+      uses:
+        - gofastr/core/handler.SetTenant
+        - gofastr/framework/access.NewCachedResolver
+        - gofastr/framework.NewCachedResolver
+  - change: "Disabling a module also skips its middleware and HTTP fallback handlers."
+    breaking: true
+    hits: review
+    guidance: "Register mandatory application-wide middleware outside toggleable modules."
+    find:
+      uses:
+        - gofastr/framework.App.RegisterModule
+  - change: "Harness permission subscriptions now return their own cleanup function. Mux.Unsubscribe and AnswerRouter.Unsubscribe were removed."
+    breaking: true
+    hits: edit
+    guidance: "Replace ch := router.Subscribe(session, callID) and defer router.Unsubscribe(session, callID) with ch, unsubscribe := router.Subscribe(session, callID) and defer unsubscribe(). Update custom engine.AnswerRouter implementations to return (<-chan engine.PermissionAnswer, func()). Bind cleanup to the exact subscription so an old callback cannot remove a newer prompt with the same call ID."
+    find:
+      uses:
+        - gofastr/framework/experimental/harness/control/multiplex.Mux.Unsubscribe
+        - gofastr/framework/experimental/harness/engine.AnswerRouter.Unsubscribe
+      shapes:
+        - symbol: gofastr/framework/experimental/harness/control/multiplex.Mux.Subscribe
+          type: '\) <-chan engine\.PermissionAnswer$'
+        - symbol: gofastr/framework/experimental/harness/engine.AnswerRouter.Subscribe
+          type: '\) <-chan engine\.PermissionAnswer$'
   - change: "BREAKING - uihost.WithAppIcon is replaced by uihost.WithAppIcons (taking pre-rendered PNG bytes keyed by pixel size) and opt-in framework/image.AppIcons / DeriveAppIcons"
     breaking: true
     hits: edit

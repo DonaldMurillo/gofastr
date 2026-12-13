@@ -47,12 +47,12 @@ type PDFRenderer interface {
 
 func (b *Battery) servePDF(doc *Document) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if b.cfg.PDFRenderer == nil {
-			i18n.HTTPError(w, r, http.StatusNotImplemented, reasonPDFNotConfigured)
+		if !b.admit(w, r, doc) {
 			return
 		}
 
-		if !b.admit(w, r, doc) {
+		if b.cfg.PDFRenderer == nil {
+			i18n.HTTPError(w, r, http.StatusNotImplemented, reasonPDFNotConfigured)
 			return
 		}
 

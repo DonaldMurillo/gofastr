@@ -39,6 +39,9 @@ few lines, and link the PR or the docs page for the rest.
   with `island.Island{ID: id, Component: component}` even for RPC-only islands.
   The offline connection
   banner still requests the stream. See [Reactivity](framework/docs/content/reactivity.md#4-sse-push).
+- **BREAKING** Role resolution denies a present blank or non-string auth tenant. Pass a nonblank string ID to `handler.SetTenant`.
+- **BREAKING** Disabled modules no longer run their HTTP middleware or fallback handlers. Keep mandatory middleware outside toggleable modules.
+- An explicit `WithMCPControlGate` now also restricts control tool discovery and calls in development.
 
 - **BREAKING: `ui.FilterToolbar.Action` and non-empty `ui.SearchInput.Action` now panic at render on URLs refused by `urlsafe.CleanAnchor`.**
   Matching `headless.Form`, `ui.Form`, and `ui.StepWizard`, malformed or unsafe developer-configured form actions fail closed at render instead of silently degrading to `action="#"`.
@@ -63,6 +66,256 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Security
 
+- **BREAKING: `text/ping`, `application/csp-report` and `application/reports+json` POSTs are now forgeable cross-site writes.**
+  `handler.IsForgeableRequest` admits the media types a browser posts with no form and no preflight, so `handler.RefuseCrossSite` and `auth.RejectCrossSiteForm` (the auth, admin and setup routes) answer 403 to them from another site. A hyperlink audit can no longer disable the second factor or sign a session out from a sibling subdomain. Leave an endpoint that must take those POSTs cross-site unwrapped.
+- **`Sec-Fetch-Site` is read on every header line, in any case, and the strictest value decides.**
+  `handler.IsCrossSiteRequest` took the first line only and matched it exactly, so `same-origin` on one line and `cross-site` on the next passed as same-origin. It reads every line and comma-separated token now. `handler.IsCrossOriginFetchMetadata` answers `cross-site` or `same-site` alone; `core/a2a` calls it instead of its own copy of the predicate.
+- **The auth gate answers before shape checks, and a locale prefix no longer opens a gated route.**
+  `framework/crud` write routes and `_events` answer the scope gate before the 415 and the no-bus 503. The `battery/service` gate judges the path the router dispatches, so `/<locale>/<gated>` stays behind the gate, and a server wrapper that rewrites the path (an alias or a mount) is judged by the path it wrote.
+- **Auth hardening: refusals before limiters, bound verification links, second factor for OAuth links.**
+  Mailed-token, 2FA and passkey routes refuse a request before their limiter counts it. `GET /auth/verify-email` and the OAuth callback get a 30/min per-IP floor (`EmailVerificationConfig.VerifyRateLimit`, `OAuth2Config.CallbackRateLimit`). A verification link is bound to the address it was mailed to: links mailed before this change are refused, ask for a new one. Linking a provider needs a session that passed the second factor. A password change or reset answers 500 when other sessions or mailed links could not be dropped.
+- **`X-Forwarded-Proto` counts only when every line agrees, UI host paths are judged canonical, and span names are bounded.**
+  A multi-line `X-Forwarded-Proto` whose lines disagree is not HTTPS. A request path with a dot or empty segment no longer reaches a screen. Page requests with NUL, CR, or LF in the decoded path return 404 before a truncated parameter can select a different record. A server action is judged on the canonical page path with its query and fragment left out, `RouteMatchMiddleware` reads the wire spelling a browser resolves, and server spans truncate the request method and path as the logs do.
+- **`Start` refuses an idempotency claim shorter than a route's budget.**
+  With `WithIdempotency`, the store's in-flight TTL must now outlive the longest deadline a route is enforced under (`Router.SetTimeout`, `SetRouteTimeout`), a group's own 404 and 405 handlers included, not only `RequestTimeout`; before, a retry could run such a handler a second time while the first was still running. `Router.LongestBudget()` reports that deadline. The check runs after the batteries registered their routes, on every host, and again after the start hooks of an interactive setup.
+- **A trashed user is not signed in on the first boot either.**
+  The `battery/auth` user store read the users table for `deleted_at` once, at `EnsureSchema`. A manager built before `Start` migrated never saw the column that boot added, so a trashed account kept signing in until a restart. An absent column is read for again within a second, and once the column is seen the filter never turns off.
+- **Erasing a user removes the login-limit rows kept under a folded key.**
+  The per-account login limiter stores a key too long or unstorable under its sha256, and the eraser matched the address as written, leaving those rows behind. `datexport.DataEraser.Spell` lets an eraser name the stored form of an identity, the user id included (`ratelimit.StoreKey` names this one).
+- **BREAKING: `handler.Bind` no longer lets a JSON body write a field that only a `header`, `query` or `path` tag names.**
+  `{"ID":"7"}` on `PUT /things/42` replaced the path id a route or a gate had already read. Such a body key is now an unknown field (400), at any depth and inside an embedded struct, and an MCP tool param that names one is refused the same way. Add a `json` tag beside the source tag to let the body replace the field.
+- **`entityui` bulk and picker endpoints answer POST only and refuse cross-site requests.**
+  `BulkHandler` ran bulk deletes on `GET` and on cross-site posts, and `PickerHandler` answered a bare `Origin: null` fetch. Both answer 405 (`Allow: POST`) to other methods and 403 to cross-site requests, before they read the body.
+- **`entityui` gates before it inspects.**
+  An anonymous caller could tell an editable relation field from an unknown one by the picker's 401 against 404, and trigger body parsing or the bulk check before the read gate. Omitted relation fields were searchable too. Both handlers run the read gate first, and the picker answers 404 for omitted relations.
+- **A bulk request over trashed rows needs a signed-in caller on a public entity too.**
+  On a `Public: true` entity with soft delete, an anonymous `POST _bulk` with `scope: "deleted"` restored rows, and its answer told an existing trashed id from a missing one. It answers 401 before it reads the selection.
+- **A record a gate or `BeforeGet` refuses stays refused on every `entityui` surface.**
+  Exports, bulk selections, app actions and drawer steps could still read it, exports with the unmasked `AfterGet` values. A trashed selection and a queued "every match" skipped `BeforeGet`, so a hidden trashed id answered differently from a missing one and hidden rows were counted in the digest and the count. Each now asks the per-record read gate and the `BeforeGet` and `AfterGet` hooks.
+- **`Scope.CrossOwnerRead` stays read-only in `entityui`.**
+  A caller holding it could run bulk or record app actions on another owner's rows and saw the write controls on their record screen. Writes and write controls enforce the write-owner scope.
+- **`entityui.RecordHidden` checks both hooks on live and trashed rows.**
+  Records hidden only by `BeforeList` (live) or only by `BeforeGet` (trashed) were reported visible, which exposed audit snapshots.
+- **Create-screen `?prefill_` ignores `Image` and `File` fields.**
+  A crafted link could put an external download link or a tracking image into a signed-in create form, and drop `required` from a file input.
+- **The `entityui` export refuses `?saved=`.**
+  `_export.csv?saved=<id>` accepted and ignored the parameter and exported every readable row, wider than the saved view. It answers 400 now.
+- **`core/a2a` streams end when the caller's scopes change.**
+  An SSE task stream opened under broader scopes kept delivering updates after the credential narrowed. Each event and keep-alive now re-checks the scope set, as it re-checks the owner and tenant.
+- **`core/a2a` push-URL refusals name no internal address.**
+  Registering an internal push URL echoed the resolved IP or internal host from the network guard, which served as a resolution oracle. Every registration path now answers one fixed message.
+- **`core/a2a` refuses a cross-site browser post whose Origin is not on the allow-list.**
+  A POST with `Sec-Fetch-Site: cross-site` or `same-site` and no `Origin`, or with a scheme-downgraded same-host `Origin` beside an unrelated allow-list, ran the owner check and the method. `ServeHTTP` answers 403 first: every `Sec-Fetch-Site` line is read, and under those values the single `Origin` must itself be on `AllowedOrigins`.
+- **`core/a2a` push clients carry no cookie jar.**
+  A supplied `PushOptions.Client` with a `CookieJar` saved one push receiver's cookies and sent them on another owner's delivery to the same host. The guarded client clears the jar.
+- **BREAKING: `/a2a` refuses `framework/embed` grants.**
+  A grant minted for a third-party iframe authenticated to `/a2a` as the embedded user and ran its skills. `WithA2A` answers 403 (`Cache-Control: no-store`, JSON-RPC `-31403`) before dispatch, as `/mcp` does. Send a session or an API token instead.
+- **A refused caller cannot list an entity's A2A operations.**
+  An invalid or missing `operation` sent to a derived `entity.*` skill returned the full operation list in the rejection text. The skill checks the caller's MCP gate first and lists only what that caller may call.
+- **`core/acp` treats a permission choice the agent never offered as cancelled.**
+  A client could answer `allow-always` when only `allow-once` was offered, and get it.
+- **`core/acp` errors stay inside.**
+  A failing `Authenticate` callback or a wrapped `ErrSessionNotFound` echoed raw Go error text, DSNs included, over JSON-RPC. Both return fixed messages.
+- **`battery/webhook` deliveries never follow a redirect.**
+  A subscriber could answer 307 to forward the signed payload and the signature headers to another host, whenever the app supplied an `Options.HTTPClient` without a `CheckRedirect` or on scoped owner and tenant webhooks. Such a client, and every scoped subscriber's client, now stops at the 3xx.
+- **Webhook signature verifiers refuse repeated header lines.**
+  A second `X-GoFastr-Signature`, event or delivery-id line, a timestamp header that disagrees with the signed `t=`, or a newline in an event id passed verification. `VerifyRequest`, `TimestampedVerifier`, `SignatureFormat.Verify` and `HMACSHA256Verifier` refuse them.
+- **`webhookapi` refuses a forgeable cross-site write before any middleware runs.**
+  A sandboxed frame posting `Origin: null` with no Fetch Metadata could rotate a secret, queue a test send or replay a delivery, and spent the limiter's budget first. The routes answer 403 before `Config.Middleware`. A host that lets a sandboxed frame post non-JSON bodies to these routes must send JSON.
+- **A failed webhook delivery stores a clean error.**
+  A hostile endpoint's TLS certificate names, or a transport error, put control bytes, NULs or a subscriber credential into `Delivery.LastError`. Stored errors are scrubbed and redacted.
+- **`battery/relay` refuses a response with two `Content-Type` lines.**
+  The relay checked the first line and forwarded both. Browsers render the last, so `text/plain` followed by `text/html` (or `image/png` followed by SVG) rendered active content on the app's origin. A bodied response with several `Content-Type` lines is a 502.
+- **`battery/relay` reads `Link` values as RFC 8288.**
+  A `<` inside a quoted `title` hid the next cross-origin target from the same-origin filter.
+- **`battery/relay` drops trailers both ways.**
+  Request trailers carried `Cookie` and `Authorization` to the upstream past the header stripping, and response trailers carried `Set-Cookie`, `Clear-Site-Data`, HSTS and a cross-origin `Link` to the client.
+- **`battery/relay` reads every `Location` line and scrubs what it logs.**
+  A 302 with an empty first `Location` and a second one bypassed the redirect refusal. Any non-empty line is a 502 now, and the logged location drops control and bidi bytes.
+- **`battery/relay` keeps the sanitized query.**
+  `Rewrite` copied the raw inbound query back over the reverse proxy's sanitized one, so semicolon-delimited and malformed parameters reached the upstream.
+- **`battery/rtc` binds a peer id to the user that joined with it.**
+  Another signed-in user could join with a participant's active `PeerID`, evade `MaxPeers`, evict them and receive their signals. That join is refused with 409 (close 4409).
+- **`battery/rtc` checks `Origin` before `Authorize`.**
+  A cross-origin request, or one with two `Origin` headers, ran the host's authorize hook and the room checks before the upgrade refused it. It answers 403 first.
+- **`battery/notify` screens what it hands the mail sender.**
+  `EmailChannel` forwarded control or invisible bytes in the subject, in attachment names and types, and in `Resent-*` and `Return-Path` headers. These are refused with `notify.ErrUnsafeHeader`.
+- **`battery/notify` logs no forged lines.**
+  `LoggerChannel` wrote `Notification.Type` unquoted and unscrubbed, and its recover points formatted panic values raw. Both are scrubbed.
+- **BREAKING: `battery/log` MCP tools need a platform admin.**
+  A tenant-scoped `admin` could read every tenant's server logs and change the process-wide log level through `log_recent`, `log_filter`, `log_metrics` and `log_set_level`. The default gate refuses a caller with a tenant; set `Config.MCPGate` to admit one.
+- **`battery/log` keeps its gate in dev when the host enabled MCP itself.**
+  With `EnableMCP: true`, `GOFASTR_DEV=1` and `AllowMCPMutation` off, the read tools answered anyone. They keep the admin gate. When dev turned MCP on, all four tools are marked dev-implied, so a non-loopback bind withdraws `log_metrics` with the rest.
+- **`email.LogSender` and `email.RedactBody` see through obfuscation.**
+  A zero-width space or a NUL inside `token=` or `Bearer`, a padded sensitive header name, a credential in `Subject`, or one behind a `#` fragment wrote a live secret into the dev log. Unsafe codepoints are stripped before bodies are redacted and header names matched, and `Subject` and `#` fragments are redacted.
+- **`battery/email` refuses encoded words that hide control characters.**
+  CR, LF, ANSI escapes or bidi overrides inside an RFC 2047 encoded word reached mail headers and attachment names. `buildMessage`, `ValidateAddress` and `ValidateHeaders` decode the word first and refuse the message; an unsupported charset is refused too.
+- **BREAKING: `email.ValidateAddress` and `SMTPSender.Send`'s `From` accept one mailbox.**
+  RFC 5322 group syntax (`"admin@corp.com": attacker@evil.test;`) and comma-padded lists passed as one address and spoofed a display prefix in `From:`. Pass a single mailbox.
+- **`framework/cron`, `framework/event` and `framework/outbox` scrub recovered panics.**
+  A panic value, or a stored `last_error`, could carry CR, LF, ANSI escapes or bidi bytes into `OnError`, the returned error, the logs and `ListDeliveries`. They pass through `textsafe.Recovered`, and a consumer panic is stored as a type-only error.
+- **`queue.MemoryQueue.ReplayJob` fences concurrent replays.**
+  Two racing replay requests both read the same dead job, enqueued two copies and both reported `true`. One caller re-enqueues it now, as `DBQueue` and `RedisQueue` already did, and a replay that fails or panics leaves the job replayable.
+- **`battery/queue` worker, gate and scheduler logs scrub job metadata and errors.**
+  A job id, type or schedule id, or a handler error, with newlines, ANSI escapes or bidi bytes was logged raw.
+- **A static export writes no `llm.md` for a gated screen.**
+  Policy-blocked and policy-redirected screens still got `<path>/llm.md`, which exposed private dynamic route ids in `llm-pages.md`, `Result.Assets` and `service-worker.js`, and old files survived a rebuild.
+- **A static export omits a widget scoped to pages it does not export.**
+  A widget scoped with `.Pages`, `.PagesPrefix` or `.PagesMatch` to gated or excluded routes was still listed in `/__gofastr/widgets.json`, its chrome and `style.css` were written, and it was precached. Page-scoped widgets that match no exported page are left out.
+- **A static export rebuild prunes a newly gated widget's files.**
+  Widget chrome, locale copies included, stayed on disk after the widget or its page became gated. Generated widget assets are tracked by the prune manifest.
+- **A static export's `gofastr-routes` lists only exported routes.**
+  Every exported page and `404.html` embedded the full route table, stealth `decide.NotFound` routes, blocked routes and `ExcludeRoutes` entries with their loading HTML.
+- **An embed stream re-verifies its origin and config on each recheck.**
+  An open embed stream (`/__gofastr/sse`) stayed open after its origin was revoked from `OriginSource` or the lookup began to fail, and a host without resolvers installed no principal check. `Host.Middleware` installs one on every grant request.
+- **Embed middleware refuses a cross-origin or `null`-origin grant request.**
+  A foreign origin, a sandboxed `Origin: null` frame, or a request with two `Origin` headers could execute routes behind `Host.Middleware` with a leaked `X-Gofastr-Embed` token. `Host.Middleware` checks `Origin` against the request host and answers 403.
+- **Embed middleware and `RequireScope` refuse a smuggled grant header.**
+  A leading empty `X-Gofastr-Embed:` line hid the second line from `Header.Get`, so the request passed with its cookies intact, and two grant lines were accepted. Both surfaces read every line: 401 in `Host.Middleware`, 403 in `Host.RequireScope`.
+- **A whitespace-only tenant id fails closed.**
+  `tenant.SetTenantID`, `tenant.GetTenantID`, `ApplyTenantFilter`, `InjectTenantID`, `TenantMiddleware` and `ResolveMiddleware` passed `" "` or `"\t"` through as a tenant value. A blank id is the empty tenant now: it gets the empty-tenant predicate and is stripped from writes.
+- **`localapp` reads `identity` the way it reads `secret`.**
+  A symlink at `<dir>/identity` was followed and its contents taken as the local owner id. The file is opened owner-only, without following a symlink, and size-capped.
+- **A blank owner id is no owner.**
+  `localapp.Extractor` returned `("", true)` for a context user with an empty id, and `owner.Get` passed a `nil` or blank extractor answer through as an authenticated owner. Both answer `(nil, false)`.
+- **A name too long keeps the extension that passed the upload allow-list.**
+  `upload.SanitizeFilename` cut a name longer than 1,020 bytes at the front, so `aaa…a.php.png` passed the `.png` check and was stored under `.php`, `.svg` or `.html`. It keeps the trailing bytes now.
+- **`upload.SanitizeFilename` emits no `..` and no hidden dotfile.**
+  A dot landing on the 255-byte boundary produced `..png`, and a leading space before a dot (`" .htaccess"`) produced `.htaccess`.
+- **BREAKING: `upload.ServeHandler` forces more stored files to download.**
+  A file whose bytes are an SVG, whatever its name, or an archive, WebAssembly, PostScript or an executable binary, or whose name ends in `.js`, `.sh`, `.exe`, `.php`, `.shtml`, `.zip` and the like, was served inline with its own type, which runs script on the app's origin. These answer `application/octet-stream` with `Content-Disposition: attachment` now. An app that serves uploaded scripts, modules or archives inline on purpose needs its own handler.
+- **`file.ProcessFileField` does not label markup from the file's name.**
+  Unknown binary bytes named `.svg` or `.xml` were stored as `image/svg+xml` or `application/xml`. They stay `application/octet-stream`.
+- **`AllowTypes` runs before the image is parsed.**
+  `ProcessFileField` checked the sniffed type only after `StripMetadata` had decoded the image, so a disallowed format still reached the decoder.
+- **BREAKING: a `FileField` URL allows `http`, `https` and relative paths only.**
+  `FileField.Validate` refused three schemes by name, so `file:`, `blob:`, a protocol-relative `//` URL or a leading `\` was stored. `URL`, `StorageRef` and every variant's `StorageRef` are checked on `FileField` and `ImageDerivatives`.
+- **`ImageDerivatives.Validate` refuses control and invisible runes in `BlurHash`.**
+- **`image.Open`, `OpenFS` and `DecodeBytes` stop at `MaxSourceBytes`.**
+  The cap applied on some decode paths only. A larger file was buffered whole before it was decoded.
+- **A long image name mints no hidden or reserved rendition file.**
+  Cutting a long base name at the front produced a key that starts with a dot or with a reserved Windows device name (`CON`, `NUL`), which `LocalStorage` could not write.
+- **`battery/print` runs the access policy before it reports PDF rendering as not configured.**
+  `GET …/pdf` answered 501 on an app without a `PDFRenderer` before `admit` ran, which let anyone probe print routes. A refused caller gets 401 or 403 first.
+- **`battery/sitesearch` indexes only pages an anonymous visitor may open.**
+  A gated screen whose policy answers a sign-in prompt (`RenderAlt`) had its route and the prompt's content indexed for everyone. The index now holds routes whose anonymous policy is `DecisionAllow` only.
+- **`storage.MemoryStorage` refuses malformed keys like the other backends.**
+  `..`, an absolute path, `a//b`, a backslash, a control byte or an empty key was accepted in memory, and `upload.ServeHandler` answered 404 where the other backends answer 400. Every operation runs `DefaultKeyValidator` now.
+- **`battery/semantic` limits failed bearer guesses per client address.**
+  Ten failures in 15 minutes lock that address out for 30 minutes (429 with `Retry-After`), with IPv6 collapsed to `/64` and an untrusted `X-Forwarded-For` ignored. The lock is checked before the credential is compared.
+- **`core/query` column slots cannot form an SQL comment.**
+  Scrubbing a column, `SET` or `RETURNING` slot stripped spaces and delimiters after each other, so `name -;- drop` came out as `name--drop` and `name / * x` as `name/*x`. Comment markers are stripped outside double quotes now, and a quoted identifier such as `"a--b"` stays as written.
+- **BREAKING: `Order`, `OrderPinNulls`, `OrderTerm` and `Cursor` accept a column name only.**
+  A sort or cursor slot took a raw expression. `CASE WHEN … END` sorted rows by a predicate over a hidden column, `"id", secret` added a column, and `1=1 OR id` ran as written. Order and cursor slots keep a plain, dotted or quoted identifier, quote every keyword (`TRUE` included) and drop everything else. Sort by an expression through a column the entity declares.
+- **A forged or truncated cursor is a 400.**
+  `pagination.DecodeCursor` accepted `null`, `{}`, a missing or `null` value, an unknown key or a repeated field and returned empty strings, which widened a keyset query to the whole table (`WHERE id > ''`).
+- **`?sort=` refuses a `schema.JSON` column.**
+  On Postgres the sort was a 500, on SQLite it ordered raw JSON text. It is a 400 now, under the column's Go and wire names.
+- **An `entityui` list sorts and selects columns inside the shown set.**
+  `?sort=` could reorder rows by an omitted, unshown or JSON column, and `?cols=` or a saved view could bring back an excluded title column. Both stay inside the list's offered columns.
+- **A relation the caller cannot read is left out of every `entityui` list query.**
+  The list cell muted the foreign key, yet `?f_<col>=`, `?filter=`, the relation filters and `?sort=` still read it and answered questions about the related rows. Unreadable relation columns are excluded from facets, DSL filters, filter rows, QueryBox fields and sorts.
+- **Saved views are parsed against the caller's readable fields.**
+  A caller who could not read a relation's target saved a filter on its foreign key, and the saved-view tab badge rendered `COUNT(*)` for it, the oracle the list query closed. A saved view that names a relation the caller cannot read is refused on save (400), reported stale on open and given no tab count.
+- **BREAKING: the `entityui` Deleted view needs a signed-in user on a public entity too.**
+  On a `Public: true` entity with soft delete, an anonymous caller could read trashed rows through `?view=deleted` and restore or purge them through `_restore` and `_purge`. The view, its tab count and both handlers answer 401 to anonymous callers, as `framework/crud`'s `?trashed=true` already did.
+- **`entityui` stats and charts refuse a `NoQuery` column at runtime.**
+  `StatValue` summed a `NoQuery` column, group charts published its distinct values and the raw foreign keys of unreadable relations, and `Count*` took a `where` that probed them. These answer `—`, an empty slice or `false`.
+- **BREAKING: every session-authenticated auth route refuses API tokens and embed grants.**
+  An API token or embed grant sent beside a browser session cookie called `/auth/accounts`, `/auth/unlink/{provider}`, the 2FA routes, the passkey routes, the OAuth link route and the verification routes as the signed-in user, and a session from before the account enrolled a second factor could disable it. These routes need an interactive session that passed the second factor when the account has one. Drive them from a browser session.
+- **A soft-deleted user reaches no account route.**
+  `SessionMiddleware` stopped resolving the user, but `/auth/accounts`, `/auth/unlink`, the 2FA routes and `/auth/passkey/list` still took the cookie's session, a pending second-factor cookie could finish `/auth/2fa/challenge`, a pre-delete password-reset link still wrote the row, and a credential minted just before the delete was not rolled back. Those routes verify the user still exists, and the store's password and verification methods skip a trashed row.
+- **BREAKING: `/auth/me` and `/auth/logout` act on the caller's own session only.**
+  With another principal's JWT or first cookie beside a victim's cookie, `/auth/me` read the victim's profile and `/auth/logout` revoked the victim's session. Both refuse API tokens and embed grants (401) and act only on sessions the context principal owns. Drive them from a browser session.
+- **The roles and the name of a trashed user stay put.**
+  `UpdateRoles`, `SetUserRoles`, `UserName` and `SetUserName` read and changed soft-deleted rows, and passed an unstorable id to SQL. All four answer `auth.ErrUserNotFound`.
+- **A refused login, register or password request spends no rate-limit budget.**
+  A POST with an undecoded `Content-Type` (`text/plain`), or a password change with no session, was counted against the shared per-IP limiter before its 415 or 401, so invalid requests could lock a visitor's address out of `/auth/login`. Each route refuses first.
+- **`auth.RequireAuth` clears the second-factor assurance when it binds a JWT.**
+  Inside `SessionMiddleware`, a request carrying a 2FA-verified cookie and a Bearer token kept the cookie's assurance after the session was revoked, so `RequireTwoFA` still passed.
+- **The harness control gate refuses several `Origin` headers.**
+  An empty or allowed `Origin` line followed by a foreign one passed the REST, WebSocket and MCP HTTP gate, which read the first line only. Several `Origin` lines, or an empty one, are a 403.
+- **The harness REST server gates every path.**
+  A rebound `Host` or a foreign `Origin` on an unknown `/v1/*` path, or on a dot-segment path, got the mux's 404 or a redirect with no `Cache-Control: no-store`. The Host, Origin and token checks now run ahead of the mux for every path but exactly `/v1/handshake` and `/v1/health`, so an unauthenticated unknown path is a 401.
+- **A revoked token closes an open harness WebSocket at once.**
+  The socket kept receiving live events until the 10-second idle check. The token is verified again before every event.
+- **A harness MCP `POST` answers 401 when its token is revoked mid-call.**
+  A blocking `wait=turn` call still returned 200 with the agent's output. The revocation cancels the running turn as well.
+- **`Mcp-Session-Id` is cut at the first control byte.**
+  Only CR, LF and NUL were cut, so ESC, BEL and DEL passed into a response header.
+- **The harness token prompt scrubs the mint description.**
+  An attacker-influenced description could put ANSI escapes, a fake code line or a bidi override into the terminal confirmation.
+- **BREAKING: a duplicate `CallID` cannot take over a permission prompt.**
+  `multiplex.Mux.Subscribe` overwrote the pending channel, so a second call with the same id stood in for a human approval, and an owner who unsubscribed first left a stale prompt behind. The unsubscribe a subscription returns is bound to its own pending entry, and a rejected duplicate gets a no-op. `engine.AnswerRouter` has the one `Subscribe` method now: its callers take the returned unsubscribe func instead of calling `Unsubscribe`.
+- **Harness secrets stay inside the repository root.**
+  A symlink in a cloned repository could load credentials from above `.git`, and remembered key consents followed a symlinked directory instead of the repository's real path.
+- **Quiet mode sees through quotes in `Grep` and `Glob` arguments.**
+  A double quote in a `Grep` word, or a backslash in a path, hid an outside path from the check. Root-relative and drive-relative paths are refused.
+- **Quiet-mode Bash checks the flags it used to skip.**
+  Quoted `git branch` flags, `grep -if/etc/passwd`, `find -files0-from=` and `cat {.,..}/secret` ran without a prompt.
+- **A literal `Deny` rule matches every path to the file.**
+  `./x`, `sub/..`, an absolute path or a symlink to the denied file bypassed the rule and could fall through to a quiet-mode allow. `Allow` rules are not widened.
+- **A harness export replaces its file atomically.**
+  `ExportBundle.Write` opened a predictable `OutPath.tmp` with truncation, so a symlink planted in a shared directory redirected the write.
+- **A maintainer export redacts harness tokens.**
+  Two-part control tokens, and uppercase emails or hex tokens, stayed in `events.jsonl`.
+- **The harness stream cap covers tool-call headers.**
+  `ToolUseStart` ids and names were not charged to the per-turn byte cap, and an invalid `ThinkingDelta` broke the history that followed.
+- **A bad frame on a harness WebSocket is refused before its payload is read.**
+  A bare continuation, a binary frame or a text frame inside an open fragmented message was read up to its declared 4 MiB before the socket closed.
+- **BREAKING: `core/netguard` refuses more spellings of an internal target.**
+  An outbound URL, or a `Signature-Agent` URL, written as a trailing-dot internal name (`metadata.google.internal.`), a Unicode look-alike (`ｌｏｃａｌｈｏｓｔ`), an IPv6 literal with a zone id, or a decimal, octal, hex or short IPv4 literal (`2130706433`, `0177.0.0.1`, `0x7f000001`, `127.1`) passed `CheckOutboundURL`, `ResolveGuard` and the web-bot fetch check. `netguard.ParseHostIP` parses each spelling and `netguard.CheckHostLiteral` applies it at every check: an internal target is refused before DNS, an address with a leading-zero part (`010.0.0.1`) is refused as ambiguous, and only a plain IP literal skips the lookup, so a legacy spelling that parses as public (`0xdeadbeef`) is still resolved through the guard. A `ResolveGuard` that reaches `localhost` or `*.internal`, or whose resolver answers nothing, fails closed. A public target spelled any of these ways is still allowed.
+- **`netguard.IsInternal` classifies local-use NAT64 and SIIT addresses.**
+  An address in `64:ff9b:1::/96` or `::ffff:0:0:0/96` that carries loopback or link-local passed as public. It is judged by the IPv4 address it carries.
+- **`netguard.OriginAllowed` reads one non-empty `Origin` line that is an origin.**
+  Two `Origin` lines, an empty one followed by a foreign one, or a value such as `//app.example`, `javascript://app.example` or `https://app.example/evil` passed the same-host match that the WebSocket, MCP, A2A, UI host and harness guards use. An empty `Origin` line and a value carrying `?` or `#` are refused too.
+- **Web-bot signature dictionaries keep the last duplicate key.**
+  A repeated key in `Signature`, `Signature-Input` or `Signature-Agent` was read first-wins here and last-wins by an RFC 9651 intermediary.
+- **A web-bot signature needs a host and a real window.**
+  `@authority` and `@target-uri` verified against a hostless request, and a signature whose `expires` was not after `created` verified inside the clock-skew window.
+- **A trailing dot no longer multiplies a site's fetch slots.**
+  One slow site could take all eight global fetch slots by spelling its subdomains with a trailing dot, which starved other agents into 503. Per-site bucketing strips the dot.
+- **A WebSocket upgrade needs one key and one version.**
+  Duplicate `Sec-WebSocket-Key` or `Sec-WebSocket-Version` headers, or CR, LF or non-canonical padding bits in the key, made the server and a stricter proxy read the handshake differently.
+- **A bad WebSocket frame is refused before its payload is read.**
+  A reserved opcode, a misordered continuation, or a fragment chain past `ReadLimit` was detected only after the bytes were read.
+- **A gated MCP App's resource and listings are gated too.**
+  `mcp.Server.RegisterApp` ran the handler's gates on `tools/call` only, so a caller the gate refuses could read the app's `ui://` widget HTML through `resources/read`, list the resource and the tool, and receive `list_changed`. The gates cover the resource, both listings and the notification now. A host that fetched a gated app's widget before signing in sends its credentials first.
+- **Dev-implied MCP control tools withdraw with the rest.**
+  `app.MCP.UnregisterDevImpliedTools()` left `app_module_enable` and `app_module_disable` registered and callable with no gate, and let them register again later. They are marked dev-implied now. Tools from an explicit `WithMCPControl()` stay behind their gate.
+- **MCP control tools keep a store error inside.**
+  A module-store write failure came back over JSON-RPC as `-32602` with the raw database or file error. It is logged on the server and answered `-32603 "internal tool error"`. An unknown module or a dependency refusal stays `-32602`.
+- **BREAKING: a `RequestView` that answers `nil` serves an empty OpenAPI document.**
+  `core/openapi` fell back to the full, unfiltered spec on every gated surface (`Handler`, `GatedHandler`, the docs page and its spec) for a caller whose view resolved to nothing. It answers an empty document now. A hand-written `RequestView` that returned `nil` to mean no filter returns the base spec itself.
+- **A gated OpenAPI refusal is not cached.**
+  `GatedHandler` sent its 404 without `Cache-Control: no-store`, unlike `Handler` and `DocsHandlerWith`, so a shared cache could keep one caller's refusal for another.
+- **A hidden input field stays out of the OpenAPI document.**
+  An `SDK: true` GET or DELETE custom endpoint published `Hidden: true` fields of its `InputSchema` as query parameters, and copied a hidden field's enum onto path parameters.
+- **A filtered `/openapi.json` leaves out relations the caller cannot read.**
+  A caller denied the target entity still got its name in the readable entity's `?include=` description and read schema. The entity's own foreign-key column stays.
+- **BREAKING: a filtered `/openapi.json` lists only operations the caller can invoke.**
+  The per-request view filtered entities by read access only, so an anonymous caller or a read-only token saw write, batch, bulk, picker, state-transition and custom-endpoint operations it could not call. An unfiltered `WithPublicOpenAPI` spec is unchanged.
+- **A `GetConfigForClient` callback cannot lower the TLS floor.**
+  A callback that returned a lower `MinVersion`, or no `CipherSuites`, let a TLS 1.2 client complete a handshake on a TLS 1.3 listener and negotiate a cipher the config had dropped. The configured version and ciphers hold on every config the callback returns.
+- **JSON well-known endpoints set `nosniff` themselves.**
+  `/.well-known/api-catalog`, `/.well-known/oauth-protected-resource` and six other JSON discovery endpoints relied on the default middleware for `X-Content-Type-Options: nosniff`, so `WithoutDefaultMiddleware()` dropped it.
+- **The runtime refuses a cross-origin `X-Gofastr-Location`.**
+  A navigation partial could point the browser at `https://evil.example`, `//evil.example`, `/\evil.example` or `javascript:`. On a page with an outlet layout the envelope navigator fetched the attacker's URL and swapped its HTML into `<main>`, and both navigators recorded the off-origin URL as the current path. Both stop before they touch history or fetch.
+- **BREAKING: credentialed runtime fetches refuse redirects.**
+  A 3xx from `/kiln/tool/<tool>`, a desktop bridge call, the embed grant refresh, a page partial fetch or `/__gofastr/action` was followed with the `X-CSRF-Token`, window or embed grant header attached, and a 307 or 308 replayed the POST body. These fetches pass `redirect: 'error'`. An endpoint that answered them with a redirect answers with a document or `X-Gofastr-Location` instead.
+- **A `GET` or `HEAD` RPC sends no CSRF token.**
+  `data-cui-rpc` attached the page's `X-CSRF-Token` to safe reads, which exposed the token wherever a redirected `GET` went.
+- **An intercepted SPA or JSON form submit follows a same-origin `resp.url` only.**
+  A redirect from the form's handler to a CORS-enabled foreign origin moved `location.assign` off-site.
+- **Locale-switch links fall back to `/` on an unsafe path.**
+  `/es//evil.example`, `/es/\evil.example`, `/es/%2F/evil.example` or `/es/..` made `ui.LanguageMenu` emit unsafe alternate links and made the runtime write `href="//evil.example"` into one, an open redirect on click. The server menu and the runtime accept a safe relative path only.
+- **`X-Gofastr-From` is a safe relative path or nothing.**
+  `/\t/evil.example`, `/%2F/evil.example`, `/%5Cevil.example`, a CRLF or a `..` segment passed the overlay origin's prefix check and reached `OverlayOriginFromContext`, which feeds the post-save return URL.
+- **Route params and pattern paths drop what cannot be routed.**
+  A backslash, a `.` or `..` segment, CR, LF or NUL in a URL parameter reached `Match.Param`, `Match.Path`, the `route.path` signal and `PatternPath`, which built `//evil.example` and `/docs/../edit`. Each is cut at the first such byte, by one rule the HTTP router's `Param` shares. A screen that relied on a literal backslash or a lone `.` in a parameter must encode it otherwise.
+- **Role-gated sidebar items are filtered on every render path.**
+  With `SetRolesExtractor` installed, `Sidebar.Render()`, `SidebarBody` and the drawer slot's `Render()` skipped the filter and sent a link such as `/admin/billing` to viewers without the role.
+
 - **BREAKING: Go 1.27.5 and `golang.org/x/net v0.64.0` are the minimum floor.**
   `go.mod` and `battery/print/chromepdf/go.mod` now declare `go 1.27.5` and
   `golang.org/x/net v0.64.0` (with `golang.org/x/crypto v0.60.0`), clearing
@@ -74,6 +327,37 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`battery/mdns` no longer misses a name conflict when the OS is slow to list interfaces.**
+  The responder read every interface's addresses on each incoming packet, and on Windows that took longer than the probe window. It reads them once before probing and then at most every 5 seconds.
+- **A peer that moves to another replica always displaces its old seat.**
+  `battery/rtc` stamped a join's seat `Order` from the wall clock, so two joins in one clock tick, or skewed replica clocks, dropped the displacement. The Order now comes from a monotonic counter and is lifted above every seat that peer already holds.
+- **The WebSocket Close status reaches the peer after a refused frame.**
+  `core/stream` wrote its Close frame and closed the socket with the offending frame's bytes unread, and the reset that follows discarded the Close frame on Windows. It now half-closes and drains up to 64 KiB within 20 ms before closing.
+- **On Windows the dev CSRF key directory and the harness permission rule directories are owner-only.**
+  Both were created with `os.MkdirAll` and a Unix mode, which leaves the inherited ACL in place on Windows. They now go through `fileperm.MkdirPrivate`.
+- **The Windows process-module probe reads a planted file's identity.**
+  `probeFileIdentity` was a stub that reported none, so the parent gave up on P3 before it reached the backend. Windows still never conforms: the probe bodies report the stub backend as before.
+- **`gofastr dev` stop waits for the app to exit on Windows.**
+  `KillServer` asked the process for signal 0 and waited for `os.ErrProcessDone`, which Windows never answers with, so every stop ran out its whole grace period. The exit check now asks the Windows process handle.
+- **On Windows, `gofastr dev` ends the app and every helper it started when the dev server dies.**
+  The tie to the dev loop was a Linux-only parent-death signal, so a killed dev server left its app running. On Windows it is a Job Object now.
+- **On Windows, `semantic query` and `stats` fail when the state directory sits under a regular file.**
+  Windows answers "not found" where Unix answers "not a directory", so the read-only commands printed an empty result instead of failing. They walk the ancestors and fail now.
+- **On Windows, generated app-spec file names and `gofastr audit deps` paths use `/`.**
+  Both carried the OS separator, which differed from every other generated file and from the documented names.
+- **The harness closes its daily log file when the command ends.**
+- **The complexity gate scores a tree with an unstaged deletion, and builds from a cache that lacks `@v/list`.**
+  `scripts/gocognit.sh` failed on a tracked Go file deleted from the working tree but not yet staged; it leaves that file out now, as the hook's gofmt step does. A module cache holding gocognit's `.mod` without `@v/list` (Go drops that write's errors) is read through a proxy holding the one list file, with checksum checks still on.
+- **`gofastr repolint` reports a `cmd/` that is a regular file on Windows too.**
+  Windows answered "not found" where Unix answers "not a directory", so the check saw no commands to lint. `primitives prove` also builds its `mutate` helper with the name Windows needs.
+- **The hooks run `scripts/coverage-floors.sh` through its shebang.**
+  A bare `bash` on `PATH` can be another bash (WSL's launcher on Windows), which drops the hook's environment; the gate scripts were already run that way.
+- **No hook, gate or tested script hands a file list to `xargs`.**
+  The `xargs` of MSYS aborts under memory pressure (an assertion in its `main`), which failed the complexity gate, the commit, and the test that runs `scripts/red-tests.sh`. `scripts/gocognit.sh` and the hook's gofmt step run their tool through `scripts/run-chunked.sh`, which passes every path once, in order, in runs that fit one Windows command line, and gives the tool `/dev/null` for stdin; `scripts/red-tests.sh` takes each directory with `sed`.
+- **A migration test hung for the whole timeout on Windows.**
+  It attached a database file named `aux.db`. On Windows that name opens the AUX device whatever folder it is in, and the read never returns. The file is named `attached.db` now.
+- **The test suite runs on Windows.**
+  Tests that depend on Unix file modes, symlinks, `/tmp`, signals or a POSIX shell skip there with the reason, or assert the Windows equivalent through `filepermtest`. Tests that start a built binary name it with `.exe`, and those that run a shell script pick Git Bash over WSL. `heldfiletest.Held` opens through `atomicfile.Open`, so a rename-over write replaces the file under a held handle there as on Unix.
 - **`framework/pluginhost` has zero upward edges into `battery/auth`.**
   `pluginhost.Allow` now reads caller scopes through `framework/access`
   (`ScopeMatch` and `ScopeAllows`), removing the last `GOFASTR1301` exemption

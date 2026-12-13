@@ -14,3 +14,5 @@ func TieToParent(c *exec.Cmd) {
 	}
 	c.SysProcAttr.Pdeathsig = syscall.SIGTERM
 }
+
+func tieChildrenToLoop() {}

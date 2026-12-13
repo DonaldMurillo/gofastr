@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -79,7 +80,7 @@ func isInjectedTenantField(f schema.Field) bool {
 
 // ApplyTenantFilter scopes builder to tenantID on tenant_id, and to no rows when tenantID is empty.
 func ApplyTenantFilter(builder *query.QueryBuilder, tenantID string) {
-	if tenantID == "" {
+	if strings.TrimSpace(tenantID) == "" {
 		builder.Where("tenant_id IS NULL AND 1=0")
 		return
 	}
@@ -91,7 +92,7 @@ func TenantMiddleware(header string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if t, ok := handler.GetTenant(r.Context()); ok {
-				if tenantID, ok := t.(string); ok && tenantID != "" {
+				if tenantID, ok := t.(string); ok && strings.TrimSpace(tenantID) != "" {
 					r = r.WithContext(SetTenantID(r.Context(), tenantID))
 				}
 			}
@@ -107,9 +108,9 @@ func ResolveMiddleware(resolve func(ctx context.Context) string) func(http.Handl
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := SetTenantID(r.Context(), resolve(r.Context()))
+			ctx := SetTenantID(r.Context(), normalizeTenantID(resolve(r.Context())))
 			ctx = handler.AddPrincipalCheck(ctx, func(c context.Context) (context.Context, bool) {
-				return SetTenantID(c, resolve(c)), true
+				return SetTenantID(c, normalizeTenantID(resolve(c))), true
 			})
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -118,20 +119,27 @@ func ResolveMiddleware(resolve func(ctx context.Context) string) func(http.Handl
 
 // SetTenantID stores the tenant ID in core/handler's context slot.
 func SetTenantID(ctx context.Context, id string) context.Context {
-	return handler.SetTenantID(ctx, id)
+	return handler.SetTenantID(ctx, normalizeTenantID(id))
 }
 
 // GetTenantID returns the context's tenant ID, or "".
 func GetTenantID(ctx context.Context) string {
-	return handler.GetTenantID(ctx)
+	return normalizeTenantID(handler.GetTenantID(ctx))
 }
 
 // InjectTenantID sets data's tenant_id to the context's tenant, or deletes it when there is none.
 func InjectTenantID(data map[string]any, ctx context.Context) {
 	tenantID := GetTenantID(ctx)
-	if tenantID == "" {
+	if strings.TrimSpace(tenantID) == "" {
 		delete(data, "tenant_id")
 		return
 	}
 	data["tenant_id"] = tenantID
+}
+
+func normalizeTenantID(id string) string {
+	if strings.TrimSpace(id) == "" {
+		return ""
+	}
+	return id
 }

@@ -266,8 +266,16 @@ func validatePushURL(raw string, credentialed, allowPrivate bool) error {
 	return netguard.CheckOutboundURL(raw, "a2a", allowPrivate)
 }
 
+func pushURLError(err error) *Error {
+	if errors.Is(err, netguard.ErrInternalTarget) {
+		return Errorf(CodeInvalidParams, "push URL points to a private or internal address")
+	}
+	return Errorf(CodeInvalidParams, "%v", err)
+}
+
 func guardedClient(c *http.Client, allowPrivate bool) *http.Client {
 	cc := *c
+	cc.Jar = nil
 	cc.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,14 +18,80 @@ type gateRepo struct {
 	dir    string
 	env    []string
 	script string
+	bash   string
 }
 
-func newGateRepo(t *testing.T, script string) *gateRepo {
+// bashBinary returns a native POSIX bash path, skipping if none is installed.
+// On Windows, exec.LookPath("bash") often resolves to System32\bash.exe (WSL),
+// which runs inside Linux, drops Windows environment variables, and strips
+// backslashes from Windows paths; prefer Git Bash beside git.exe instead.
+func bashBinary(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
+	if runtime.GOOS == "windows" {
+		if p := findWindowsShell("bash.exe"); p != "" {
+			return p
+		}
+		t.Skip("Git Bash not found on Windows")
+	}
+	p, err := exec.LookPath("bash")
+	if err != nil {
 		t.Skip("bash not on PATH")
 	}
+	return p
+}
+
+// shBinary returns a native POSIX sh path, skipping if none is installed.
+func shBinary(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if p := findWindowsShell("sh.exe"); p != "" {
+			return p
+		}
+		t.Skip("Git sh not found on Windows")
+	}
+	p, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not on PATH")
+	}
+	return p
+}
+
+func findWindowsShell(name string) string {
+	if git, err := exec.LookPath("git.exe"); err == nil {
+		dir := filepath.Dir(git)
+		for _, candidate := range []string{
+			filepath.Join(dir, "..", "bin", name),
+			filepath.Join(dir, "..", "..", "bin", name),
+			filepath.Join(dir, "..", "usr", "bin", name),
+			filepath.Join(dir, "..", "..", "usr", "bin", name),
+		} {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+	}
+	if p, err := exec.LookPath(name); err == nil && !isWindowsSystemShell(p) {
+		return p
+	}
+	return ""
+}
+
+func isWindowsSystemShell(p string) bool {
+	low := strings.ToLower(filepath.Clean(p))
+	return strings.Contains(low, `\system32\`) || strings.Contains(low, `\syswow64\`) || strings.Contains(low, `\windowsapps\`)
+}
+
+// newGateRepo makes a git repository holding scripts/gocognit.sh's
+// neighbour run-chunked.sh beside the named gate, which the gate runs on
+// its file list.
+func newGateRepo(t *testing.T, script string) *gateRepo {
+	t.Helper()
+	bash := bashBinary(t)
 	src, err := os.ReadFile(filepath.Join("..", "..", "scripts", script))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunked, err := os.ReadFile(filepath.Join("..", "..", "scripts", "run-chunked.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +100,7 @@ func newGateRepo(t *testing.T, script string) *gateRepo {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
 	writeTestFile(t, dir, "scripts/"+script, string(src))
+	writeExecutable(t, dir, "scripts/run-chunked.sh", string(chunked))
 	var env []string
 	for _, kv := range os.Environ() {
 		// CI's pull request base names a commit the fixture repo lacks.
@@ -41,7 +109,7 @@ func newGateRepo(t *testing.T, script string) *gateRepo {
 		}
 	}
 	env = append(env, "GOWORK=off", "GOFLAGS=")
-	return &gateRepo{t: t, dir: dir, env: env, script: script}
+	return &gateRepo{t: t, dir: dir, env: env, script: script, bash: bash}
 }
 
 // run stages the whole tree, as the script reads git ls-files, and runs
@@ -53,7 +121,7 @@ func (g *gateRepo) run(args ...string) (string, error) {
 	if out, err := add.CombinedOutput(); err != nil {
 		g.t.Fatalf("git add: %v\n%s", err, out)
 	}
-	cmd := exec.Command("bash", append([]string{"scripts/" + g.script}, args...)...)
+	cmd := exec.Command(g.bash, append([]string{"scripts/" + g.script}, args...)...)
 	cmd.Dir = g.dir
 	cmd.Env = g.env
 	out, err := cmd.CombinedOutput()

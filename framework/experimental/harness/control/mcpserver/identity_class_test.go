@@ -28,8 +28,8 @@ func TestHTTPToolCallsRunAsTokenClass(t *testing.T) {
 			defer srv.Close()
 			tok := mintHTTPScopeToken(t, enc, func(c *auth.Claims) { c.IdentityClass = tc.token })
 			call := ids.NewCallID()
-			answers := mux.Subscribe(session, call)
-			defer mux.Unsubscribe(session, call)
+			answers, unsub := mux.Subscribe(session, call)
+			defer unsub()
 			_, _, raw := callMCPTool(t, srv, tok, "harness.answer_permission",
 				map[string]any{"sessionId": string(session), "callId": string(call), "decision": "allow"})
 			select {

@@ -40,6 +40,7 @@ func TestIsTrustedWindowsSIDAcceptsTrustedInstaller(t *testing.T) {
 }
 
 func TestLoadUserConfigRefusesWorldWritableWindowsDACL(t *testing.T) {
+	requireTrustedPluginConfigDir(t)
 	path := filepath.Join(t.TempDir(), "plugins.yml")
 	if err := SaveUserConfig(path, UserConfig{Version: ConfigVersion}); err != nil {
 		t.Fatalf("SaveUserConfig: %v", err)
@@ -133,6 +134,7 @@ func makeJunction(t *testing.T, link, target string) {
 }
 
 func TestWindowsRefusesJunctionsAndReparsePoints(t *testing.T) {
+	requireTrustedPluginConfigDir(t)
 	base := t.TempDir()
 	targetDir := filepath.Join(base, "target")
 	if err := os.MkdirAll(targetDir, 0o700); err != nil {

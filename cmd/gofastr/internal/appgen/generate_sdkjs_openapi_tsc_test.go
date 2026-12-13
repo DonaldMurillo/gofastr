@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -65,14 +66,20 @@ func TestOpenAPISDKTypesCompile(t *testing.T) {
 		}
 		t.Skip("tsc is not on PATH")
 	}
+	got, err := exec.Command(tsc, "--version").Output()
+	if err != nil {
+		t.Fatalf("tsc --version: %v", err)
+	}
+	version := strings.TrimSpace(string(got))
 	if wantVersion != "" {
-		got, err := exec.Command(tsc, "--version").Output()
-		if err != nil {
-			t.Fatalf("tsc --version: %v", err)
+		if version != "Version "+wantVersion {
+			t.Fatalf("tsc reports %q, but GOFASTR_TSC_VERSION is %s", version, wantVersion)
 		}
-		if strings.TrimSpace(string(got)) != "Version "+wantVersion {
-			t.Fatalf("tsc reports %q, but GOFASTR_TSC_VERSION is %s", strings.TrimSpace(string(got)), wantVersion)
+	} else if !tscSupportsBundler(version) {
+		if os.Getenv("GOFASTR_REQUIRE_TSC") != "" {
+			t.Fatalf("tsc reports %q, which predates TypeScript 5.0 (--moduleResolution bundler) and GOFASTR_REQUIRE_TSC is set", version)
 		}
+		t.Skipf("tsc reports %q, which predates TypeScript 5.0 (--moduleResolution bundler)", version)
 	}
 	out := oaSDKGenerate(t, oaSDKFixture)
 	dir := t.TempDir()
@@ -91,4 +98,14 @@ func TestOpenAPISDKTypesCompile(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("tsc over the generated client.d.ts: %v\n%s\n%s", err, output, dts)
 	}
+}
+
+func tscSupportsBundler(version string) bool {
+	rest, ok := strings.CutPrefix(version, "Version ")
+	if !ok {
+		return true
+	}
+	majorStr, _, _ := strings.Cut(rest, ".")
+	major, err := strconv.Atoi(majorStr)
+	return err != nil || major >= 5
 }

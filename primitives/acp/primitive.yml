@@ -64,17 +64,19 @@ invariants:
     enforced_by:
       - test: core/acp.TestSessionCancelReturnsCancelledStopReason
   - id: embedder-errors-stay-inside
-    rule: An error from NewSession, LoadSession (other than ErrSessionNotFound) or Prompt is answered -32603 with a fixed message, and a panic in Authenticate, NewSession, LoadSession or Prompt is recovered through recoverCallback into an error for that one request.
+    rule: An error from NewSession, LoadSession (other than ErrSessionNotFound) or Prompt is answered -32603 with a fixed message, an error from Authenticate answers -32000 with a fixed message and a wrapped ErrSessionNotFound from LoadSession answers -32002 with a fixed message, and a panic in Authenticate, NewSession, LoadSession or Prompt is recovered through recoverCallback into an error for that one request.
     enforced_by:
       - test: core/acp.TestSweepSessionSetupErrorTextStaysInside
       - test: core/acp.TestPromptErrorTextStaysInside
+      - test: core/acp.TestACPEmbedderErrorsStayInside
       - test: core/acp.TestEmbedderPanicBecomesInternalError
       - test: core/acp.TestCallbackPanicsAreLogged
   - id: permission-fails-closed
-    rule: RequestPermission returns OutcomeCancelled for any answer that is not a selection with an optionId or a cancellation, and an answer that is not a JSON-RPC 2.0 response settles its request as an error.
+    rule: RequestPermission returns OutcomeCancelled for any answer that is not a selection matching an offered optionId or a cancellation, and an answer that is not a JSON-RPC 2.0 response settles its request as an error.
     enforced_by:
       - test: core/acp.TestRequestPermissionFailClosed
       - test: core/acp.TestPermissionErrorDataSettles
+      - test: core/acp.TestPermissionRefusesUnofferedOption
   - id: requests-run-in-read-order
     rule: Requests other than session/prompt run one at a time in read order while the reader keeps delivering permission answers and acting on session/cancel at once; at most 256 frames or 16 MiB wait behind a running request, past which a request is refused -32603.
     enforced_by:

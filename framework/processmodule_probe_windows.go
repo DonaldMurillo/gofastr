@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
+	"golang.org/x/sys/windows"
 )
 
 func runProbeChildBody(id ProbeID) int {
@@ -74,4 +76,15 @@ func hostUIDString() string {
 	return "unknown-windows-user"
 }
 
-func probeFileIdentity(*os.File) (dev, ino uint64, ok bool) { return 0, 0, false }
+func probeFileIdentity(f *os.File) (dev, ino uint64, ok bool) {
+	defer runtime.KeepAlive(f)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil {
+		return 0, 0, false
+	}
+	ino = uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)
+	if ino == 0 {
+		return 0, 0, false
+	}
+	return uint64(info.VolumeSerialNumber), ino, true
+}

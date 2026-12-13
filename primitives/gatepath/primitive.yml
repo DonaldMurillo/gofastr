@@ -3,6 +3,12 @@ summary: Whether a request path sits under one of the prefixes a loopback host's
 code:
   - internal/gatepath/
 invariants:
+  - id: open-judges-the-routed-path
+    rule: Open judges the path the router dispatches the request to, read off the path itself, so under path locales a request that has not been through the router is open by the path after its locale segment whoever wrote that path and the login door is found under a prefix, while the default locale's segment stays on, a request the router already stripped keeps its path, and a request without a URL has no routed path.
+    enforced_by:
+      - test: battery/service.TestGateJudgesThePathTheRouterRoutes
+      - test: battery/desktop.TestDesktopGateTakesLocaleOffOnce
+      - test: internal/gatepath.TestRoutedPathWithoutURLIsEmpty
   - id: only-paths-the-router-sees-the-same
     rule: Open refuses a path that is not clean (one trailing slash aside), a request with a RawPath, and a prefix match off a segment boundary, and is false with no prefixes.
     enforced_by:

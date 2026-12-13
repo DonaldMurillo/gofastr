@@ -511,10 +511,14 @@ func (s SortIndex) Column(name string, invalid, notSortable i18n.Phrase) (string
 	if !s.idx.allow[name] {
 		return "", i18n.NewError(invalid, map[string]any{"field": strconv.Quote(name)})
 	}
-	if col, ok := s.idx.alias[name]; ok {
-		return col, nil
+	col := name
+	if c, ok := s.idx.alias[name]; ok {
+		col = c
 	}
-	return name, nil
+	if s.idx.colType[col] == schema.JSON {
+		return "", notQueryableError(name, notSortable)
+	}
+	return col, nil
 }
 
 func inClause(field string, n, start int) string {

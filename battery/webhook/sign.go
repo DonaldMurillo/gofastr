@@ -45,7 +45,10 @@ func VerifyTimestamped(secret, header, event, deliveryID string, body []byte, to
 func VerifyRequest(secret string, h http.Header, event, deliveryID string, body []byte, tolerance time.Duration) bool {
 	// The signed material joins on newlines, which a header value cannot
 	// carry; an event or id holding one can never match a real delivery.
-	if strings.ContainsRune(event, '\n') || strings.ContainsRune(deliveryID, '\n') {
+	if strings.ContainsAny(event, "\r\n") || strings.ContainsAny(deliveryID, "\r\n") {
+		return false
+	}
+	if len(h.Values(EventHeader)) > 1 || len(h.Values(DeliveryIDHeader)) > 1 {
 		return false
 	}
 	if h = h.Clone(); h == nil {

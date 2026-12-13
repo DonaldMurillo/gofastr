@@ -35,6 +35,7 @@ invariants:
       - test: core/upload.TestSameFilenameDoesNotClobber
       - test: core/upload.TestStoredKeyKeepsValidatedExtension
       - test: core/upload.TestUniqueFilenameFitsComponent
+      - test: core/upload.TestOverlongNameKeepsValidatedExt
   - id: minted-keys-are-writable
     rule: Every key UniqueFilename mints is one LocalStorage.Save accepts; a bare trailing dot is dropped as an extension, and a stem whose part before its first dot is a reserved Windows device name gets an underscore after that part.
     enforced_by:
@@ -49,7 +50,7 @@ invariants:
       - test: core/upload.TestMIME_PlainTextAllowlistMatches
       - test: core/upload.TestMIME_DetectedAcrossShortReads
   - id: sanitized-filename
-    rule: SanitizeFilename bounds its input to SanitizeFilenameInputBound before any other pass, drops C0, DEL, C1, line separators and invisible runes, removes directories and leading dots, defuses interior executable extensions and cuts on a rune boundary to MaxFilenameBytes.
+    rule: SanitizeFilename keeps at most the trailing SanitizeFilenameInputBound bytes on a rune boundary before any other pass so the validated extension survives, drops C0, DEL, C1, line separators and invisible runes, removes directories and leading spaces or dots, defuses interior executable extensions, and cuts on a rune boundary to MaxFilenameBytes without synthesizing ".." at the cut.
     enforced_by:
       - test: core/upload.TestSweepSanitizeBoundsWork
       - test: core/upload.TestSweepSanitizeStripsC1Controls
@@ -58,6 +59,8 @@ invariants:
       - test: core/upload.TestUploadBypass_FilenameSanitization
       - test: core/upload.TestSanitize_TruncatesOnRuneBoundary
       - test: core/upload.TestSanitize_NotHiddenAfterSanitize
+      - test: core/upload.TestOverlongNameKeepsValidatedExt
+      - test: core/upload.TestSanitizeNoTraversalOrHiddenDot
 decisions:
   - id: random-suffix-is-the-uniqueness
     date: 2026-11-19

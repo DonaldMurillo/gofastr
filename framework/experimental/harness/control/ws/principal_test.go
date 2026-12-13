@@ -90,8 +90,8 @@ func TestWSTwoSocketsOfOneTokenOnePrincipal(t *testing.T) {
 	}
 
 	call := ids.NewCallID()
-	mux.Subscribe(session, call)
-	defer mux.Unsubscribe(session, call)
+	_, unsub := mux.Subscribe(session, call)
+	defer unsub()
 	answer := control.AnswerPermission{SessionID: session, CallID: call, Decision: control.DecisionAllow}
 	sendCommandFrame(t, second, answer)
 	if want := multiplex.ErrAgentCannotSelfApprove.Error(); !strings.Contains(readUntil(t, second, want), want) {
