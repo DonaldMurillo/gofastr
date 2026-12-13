@@ -14,7 +14,7 @@ import (
 func (ds *UIHost) RouteMatchMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if ds.App != nil && ds.App.Router != nil && r.URL != nil {
+			if ds.App != nil && ds.App.Router != nil && r.URL != nil && !hasTruncatingControl(r.URL.Path) {
 				if m, ok := ds.App.Router.MatchFor(routePath(r)); ok {
 					r = r.WithContext(app.WithMatch(r.Context(), m))
 				}
@@ -106,6 +106,10 @@ func dotSegment(s string) int {
 	return 0
 }
 
+func hasTruncatingControl(path string) bool {
+	return strings.ContainsAny(path, "\x00\r\n")
+}
+
 // refuseUncleanPath answers r as a URL no route matches when its path carries
 // a dot segment, a backslash or an empty segment: ServeMux redirects such a
 // spelling away from a registered route, but a screen is served through the
@@ -113,7 +117,7 @@ func dotSegment(s string) int {
 // URL.EscapedPath re-spells a raw backslash as %5C.
 func (ds *UIHost) refuseUncleanPath(w http.ResponseWriter, r *http.Request) bool {
 	raw := wirePath(r)
-	if canonicalPath(raw) != raw {
+	if hasTruncatingControl(r.URL.Path) || canonicalPath(raw) != raw {
 		ds.ServeNotFound(w, r)
 		return true
 	}
@@ -137,6 +141,10 @@ func (ds *UIHost) HasScreen(path string) (has, known bool) {
 	if ds.App == nil || ds.App.Router == nil {
 		return false, false
 	}
-	_, ok := ds.App.Router.MatchFor(app.RoutePath(path))
+	route := app.RoutePath(path)
+	if hasTruncatingControl(route) {
+		return false, true
+	}
+	_, ok := ds.App.Router.MatchFor(route)
 	return ok, true
 }

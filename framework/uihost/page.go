@@ -92,10 +92,14 @@ func (ds *UIHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ds *UIHost) handlePage(w http.ResponseWriter, r *http.Request) {
-	w, r = renderdiag.TestResponse(w, r)
 	if ds.refuseUncleanPath(w, r) {
 		return
 	}
+	ds.dispatchPage(w, r)
+}
+
+func (ds *UIHost) dispatchPage(w http.ResponseWriter, r *http.Request) {
+	w, r = renderdiag.TestResponse(w, r)
 	path := routePath(r)
 	if addr := r.Header.Get("X-Gofastr-Part"); addr != "" {
 		ds.handlePartRequest(w, r, path, addr)

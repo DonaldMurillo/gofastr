@@ -2688,7 +2688,6 @@
 33 framework/uihost/errordoc_session_test.go TestErrorDocumentMintsSession
 21 framework/uihost/errorpages.go (*UIHost).serveNotFound
 16 framework/uihost/exposure_headers_security_test.go TestDiscoveryURLsIgnoreForwardedProto
-19 framework/uihost/exposure_headers_security_test.go TestLinkAlternatePathControlBytes
 18 framework/uihost/first_load_contract_test.go TestOnlyColorSchemeScriptBlocks
 27 framework/uihost/firstpaint.go patchPolicy
 17 framework/uihost/firstpaint_test.go TestFirstPaintCSPAllowsInlined
@@ -2721,7 +2720,6 @@
 31 framework/uihost/seo_screen.go resolveScreenSEOFor
 19 framework/uihost/seo_screen.go scanDescriptions
 19 framework/uihost/server_action_identity_security_test.go TestActionHandlerObservesCaller
-16 framework/uihost/static.go (*UIHost).resolvesStaticOrScreen
 28 framework/uihost/static_cache_test.go TestStaticFSNonSeekingFile
 16 framework/uihost/static_cache_test.go TestStaticFSPreconditionParity
 24 framework/uihost/static_dotfile_security_test.go TestStaticRefusesDotfiles
