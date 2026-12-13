@@ -78,6 +78,7 @@ func RunDev(args []string) {
 }
 
 func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation.Runtime, noA11y bool, sharing devShareOptions) bool {
+	tieChildrenToLoop()
 	printDevBanner(dir, pkg, addr, resolvedAddr, runtimeIsolation, sharing.mode)
 
 	hold, err := holdDevAddr(resolvedAddr, sharing.mode != "")

@@ -381,6 +381,8 @@ func TestSSE_NoEventBus_503(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/posts/_events", nil)
+	// Signed in: the scope gate answers an anonymous caller first, the no-bus 503 only a caller it admitted.
+	req = req.WithContext(handler.SetUser(req.Context(), &a2aTestUser{id: "u-alice"}))
 	ch.EventStream().ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503, got %d: %s", rec.Code, rec.Body.String())

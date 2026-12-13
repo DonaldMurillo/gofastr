@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -58,4 +61,137 @@ func TestRegisterAppDoesNotMutateCallerMeta(t *testing.T) {
 			t.Errorf("tool %q lost the caller's ui.preferredSize: %v", name, meta["ui"])
 		}
 	}
+}
+
+func newGatedAppServer(t *testing.T, gate func(context.Context) error, wrap func(ToolHandler) ToolHandler) *Server {
+	t.Helper()
+	handler := Gated(gate, func(context.Context, map[string]any) (any, error) {
+		return "admin-data", nil
+	})
+	if wrap != nil {
+		handler = wrap(handler)
+	}
+	s := NewServer()
+	if err := s.RegisterApp(AppConfig{
+		Name:        "admin_console",
+		Description: "Admin console",
+		InputSchema: map[string]any{"type": "object"},
+		Handler:     handler,
+		ResourceURI: "ui://app/admin.html",
+		HTML:        "<h1>SECRET_ADMIN_WIDGET</h1>",
+	}); err != nil {
+		t.Fatalf("RegisterApp: %v", err)
+	}
+	return s
+}
+
+func assertGatedAppAllowed(t *testing.T, s *Server, ctx context.Context, gateRuns *int) {
+	t.Helper()
+	if !contains(listResourceURIs(t, s, ctx), "ui://app/admin.html") {
+		t.Fatal("admin cannot list its own gated app resource")
+	}
+	if !contains(listToolNames(t, s, ctx), "admin_console") {
+		t.Fatal("admin cannot list its own gated app tool")
+	}
+	readOK := s.HandleRequest(ctx, Request{
+		JSONRPC: "2.0", ID: 1, Method: "resources/read",
+		Params: json.RawMessage(`{"uri":"ui://app/admin.html"}`),
+	})
+	if readOK.Error != nil {
+		t.Fatalf("admin resources/read failed: %v", readOK.Error)
+	}
+	*gateRuns = 0
+	callOK := s.HandleRequest(ctx, Request{
+		JSONRPC: "2.0", ID: 2, Method: "tools/call",
+		Params: json.RawMessage(`{"name":"admin_console","arguments":{}}`),
+	})
+	if callOK.Error != nil || *gateRuns != 1 {
+		t.Fatalf("admin tools/call err=%v gateRuns=%d, want nil and 1", callOK.Error, *gateRuns)
+	}
+}
+
+func assertGatedAppRefused(t *testing.T, s *Server, label string, ctx context.Context) {
+	t.Helper()
+	if uris := listResourceURIs(t, s, ctx); contains(uris, "ui://app/admin.html") {
+		t.Errorf("SECURITY: [authz] %s resources/list exposed gated app resource: %v", label, uris)
+	}
+	if names := listToolNames(t, s, ctx); contains(names, "admin_console") {
+		t.Errorf("SECURITY: [authz] %s tools/list exposed gated app tool: %v", label, names)
+	}
+	for _, tc := range []struct {
+		era, params string
+		code        int
+	}{
+		{"legacy", `{"uri":"ui://app/admin.html"}`, ErrResourceNotFound},
+		{"modern", `{"uri":"ui://app/admin.html",` + modernMeta + `}`, ErrInvalidParams},
+	} {
+		resp := s.HandleRequest(ctx, Request{
+			JSONRPC: "2.0", ID: 3, Method: "resources/read",
+			Params: json.RawMessage(tc.params),
+		})
+		if resp.Error == nil {
+			blob, _ := json.Marshal(resp.Result)
+			t.Errorf("SECURITY: [authz] %s %s resources/read leaked gated app HTML: %s", label, tc.era, blob)
+			continue
+		}
+		if resp.Error.Code != tc.code || strings.Contains(resp.Error.Message, "admin required") {
+			t.Errorf("%s %s resources/read error = {%d %q}, want masked %d", label, tc.era, resp.Error.Code, resp.Error.Message, tc.code)
+		}
+	}
+}
+
+// Property: a gated MCP App enforces its handler's Gated preconditions across
+// every surface (resources/read, resources/list, tools/list, tools/call, and
+// notifications), both legacy and modern 2026-07-28, and through Decorate.
+func TestGatedAppProtectsResourceAndList(t *testing.T) {
+	adminCtx := context.WithValue(context.Background(), principalKey, "admin")
+	memberCtx := context.WithValue(context.Background(), principalKey, "member")
+	anonCtx := context.Background()
+
+	for _, v := range []struct {
+		name string
+		wrap func(ToolHandler) ToolHandler
+	}{
+		{"Gated", nil},
+		{"Decorate(Gated)", func(h ToolHandler) ToolHandler {
+			return Decorate(h, func(inner ToolHandler) ToolHandler { return inner })
+		}},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			gateRuns := 0
+			adminOnly := func(ctx context.Context) error {
+				gateRuns++
+				if ctx.Value(principalKey) != "admin" {
+					return errors.New("admin required")
+				}
+				return nil
+			}
+			s := newGatedAppServer(t, adminOnly, v.wrap)
+			assertGatedAppAllowed(t, s, adminCtx, &gateRuns)
+			assertGatedAppRefused(t, s, "anon", anonCtx)
+			assertGatedAppRefused(t, s, "member", memberCtx)
+		})
+	}
+
+	t.Run("panicking gate fails closed", func(t *testing.T) {
+		s := newGatedAppServer(t, func(context.Context) error { panic("gate boom") }, nil)
+		assertGatedAppRefused(t, s, "panic", adminCtx)
+	})
+
+	t.Run("list_changed notifications withheld from refused stream", func(t *testing.T) {
+		s := NewServer()
+		ts := newNotificationServer(t, s)
+		anonEvents := openStream(t, ts, false)
+		waitForSubscribers(t, s, 1)
+		if err := s.RegisterApp(AppConfig{
+			Name:        "admin_console",
+			Description: "Admin console",
+			Handler:     Gated(requireUser, func(context.Context, map[string]any) (any, error) { return "ok", nil }),
+			ResourceURI: "ui://app/admin.html",
+			HTML:        "<h1>SECRET</h1>",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		expectNoSSE(t, anonEvents, "gated app registration must not notify refused stream")
+	})
 }

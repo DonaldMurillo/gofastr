@@ -22,6 +22,9 @@ func (b *ListBuilder) openSaved(ctx context.Context, s *listState) error {
 	if !s.savedOn {
 		return nil
 	}
+	if s.refusedRel == nil {
+		s.refusedRel = b.ui.refusedRelations(ctx, m)
+	}
 	if views, err := b.ui.views.List(ctx, m.name); err == nil {
 		s.savedViews = views
 	} else {
@@ -40,15 +43,20 @@ func (b *ListBuilder) openSaved(ctx context.Context, s *listState) error {
 		slog.WarnContext(ctx, "entityui: saved view read", "entity", m.name, "error", err)
 		return nil
 	}
+	b.applySavedView(ctx, s, id, v)
+	return nil
+}
+
+func (b *ListBuilder) applySavedView(ctx context.Context, s *listState, id string, v SavedView) {
 	if v.Filter != "" {
-		if _, err := dsl.ParsePredicate(v.Filter, m.e.GetFields()); err != nil {
+		if _, err := dsl.ParsePredicate(v.Filter, b.ui.queryableFields(ctx, s.m, s.refusedRel)); err != nil {
 			s.savedGone = true
-			return nil
+			return
 		}
 	}
 	if len(v.Columns) > 0 && !s.validColsNames(v.Columns) {
 		s.savedGone = true
-		return nil
+		return
 	}
 	s.savedID = id
 	s.savedName = v.Name
@@ -56,17 +64,20 @@ func (b *ListBuilder) openSaved(ctx context.Context, s *listState) error {
 		s.savedFilter = v.Filter
 	}
 	if len(v.Columns) > 0 && !s.q.Has(s.p.cols) {
-		var cols []string
-		for _, c := range v.Columns {
-			if slices.Contains(s.available, c) {
-				cols = append(cols, c)
-			}
-		}
-		if len(cols) > 0 {
-			s.setColumns(cols)
+		applySavedColumns(s, v.Columns)
+	}
+}
+
+func applySavedColumns(s *listState, savedCols []string) {
+	var cols []string
+	for _, c := range savedCols {
+		if slices.Contains(s.available, c) {
+			cols = append(cols, c)
 		}
 	}
-	return nil
+	if len(cols) > 0 {
+		s.setColumns(cols)
+	}
 }
 
 func savedGoneWarning(ctx context.Context) render.HTML {

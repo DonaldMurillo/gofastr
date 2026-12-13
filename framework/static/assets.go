@@ -1,6 +1,7 @@
 package static
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
@@ -28,14 +30,88 @@ func jsonString(s string) string {
 	return strings.TrimSuffix(sb.String(), "\n")
 }
 
-func (b *Builder) dumpWidgetAssets(ctx context.Context, res *Result) error {
-	defs := widget.AllForSSR()
-	if len(defs) == 0 {
+func (b *Builder) dumpWidgetAssets(ctx context.Context, res *Result, docs map[string]bool) error {
+	all := widget.AllForSSR()
+	if len(all) == 0 {
 		return nil
 	}
+	locales, byPrefix := b.Host.PathLocales()
+	defs := make([]*widget.Definition, 0, len(all))
+	keep := make(map[string]bool, len(all))
+	for _, d := range all {
+		if !widgetAvailableInExport(d, res.Pages, locales, byPrefix) {
+			b.log("skipped widget %s (scoped to pages outside the export)", d.Name)
+			continue
+		}
+		defs = append(defs, d)
+		keep[d.Name] = true
+	}
+	if err := b.writeWidgetCatalog(defs, keep, res, docs); err != nil {
+		return err
+	}
+	pages := pageSet(res.Pages)
+	anon := httptest.NewRequest(http.MethodGet, "/", nil)
+	for _, d := range defs {
+		if err := b.writeWidgetFiles(ctx, d, anon, pages, locales, byPrefix, res, docs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func widgetAvailableInExport(d *widget.Definition, pages []string, locales i18n.PathLocales, byPrefix bool) bool {
+	if len(d.Routes) == 0 {
+		return true
+	}
+	for _, p := range pages {
+		if d.IsAvailableOn(p) {
+			return true
+		}
+		if byPrefix {
+			if tag, rest := locales.Split(p); tag != "" && d.IsAvailableOn(rest) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func filterWidgetCatalog(raw []byte, keep map[string]bool) ([]byte, error) {
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, err
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	for _, entry := range entries {
+		var meta struct {
+			Cfg struct {
+				Name string `json:"name"`
+			} `json:"cfg"`
+		}
+		if err := json.Unmarshal(entry, &meta); err != nil {
+			return nil, err
+		}
+		if keep[meta.Cfg.Name] {
+			kept = append(kept, entry)
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(kept); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (b *Builder) writeWidgetCatalog(defs []*widget.Definition, keep map[string]bool, res *Result, docs map[string]bool) error {
 	rec := httptest.NewRecorder()
 	widget.ServeWidgetList(rec, httptest.NewRequest(http.MethodGet, "/__gofastr/widgets", nil))
-	cat := rec.Body.String()
+	filtered, err := filterWidgetCatalog(rec.Body.Bytes(), keep)
+	if err != nil {
+		return fmt.Errorf("static: filter widget catalog: %w", err)
+	}
+	cat := string(filtered)
 	if b.BasePath != "" {
 		for _, d := range defs {
 			for _, u := range []string{d.StyleURL(), d.ChromeURL(), d.StateURL()} {
@@ -46,44 +122,57 @@ func (b *Builder) dumpWidgetAssets(ctx context.Context, res *Result) error {
 	if err := b.writeRawAsset("/__gofastr/widgets.json", []byte(cat)); err != nil {
 		return err
 	}
-	res.Assets = append(res.Assets, "/__gofastr/widgets.json")
+	recordWidgetAsset("/__gofastr/widgets.json", res, docs)
 	b.log("wrote %s", "/__gofastr/widgets.json")
-	pages := pageSet(res.Pages)
-	locales, byPrefix := b.Host.PathLocales()
-	anon := httptest.NewRequest(http.MethodGet, "/", nil)
-	for _, d := range defs {
-		if err := b.writeRawAsset(d.StyleURL(), []byte(widget.RenderCSS(d))); err != nil {
+	return nil
+}
+
+func (b *Builder) writeWidgetFiles(ctx context.Context, d *widget.Definition, anon *http.Request, pages map[string]bool, locales i18n.PathLocales, byPrefix bool, res *Result, docs map[string]bool) error {
+	if err := b.writeRawAsset(d.StyleURL(), []byte(widget.RenderCSS(d))); err != nil {
+		return err
+	}
+	recordWidgetAsset(d.StyleURL(), res, docs)
+	if !d.OfferedTo(anon) {
+		b.log("wrote widget %s (css only: its chrome is not offered to anonymous callers)", d.Name)
+		return nil
+	}
+	dctx := ctx
+	if byPrefix {
+		dctx = localeContext(ctx, locales, locales.Default)
+	}
+	chrome := b.slashPageLinks(b.rewriteBaseURLs(widget.RenderChromeCtx(dctx, d)), pages)
+	if err := b.writeRawAsset(d.ChromeURL(), []byte(chrome)); err != nil {
+		return err
+	}
+	recordWidgetAsset(d.ChromeURL(), res, docs)
+	if byPrefix {
+		if err := b.writeLocaleWidgetChromes(ctx, d, pages, locales, res, docs); err != nil {
 			return err
 		}
-		res.Assets = append(res.Assets, d.StyleURL())
-		if !d.OfferedTo(anon) {
-			b.log("wrote widget %s (css only: its chrome is not offered to anonymous callers)", d.Name)
-			continue
-		}
-		dctx := ctx
-		if byPrefix {
-			dctx = localeContext(ctx, locales, locales.Default)
-		}
-		chrome := b.slashPageLinks(b.rewriteBaseURLs(widget.RenderChromeCtx(dctx, d)), pages)
-		if err := b.writeRawAsset(d.ChromeURL(), []byte(chrome)); err != nil {
+	}
+	b.log("wrote widget %s (chrome + css)", d.Name)
+	return nil
+}
+
+func (b *Builder) writeLocaleWidgetChromes(ctx context.Context, d *widget.Definition, pages map[string]bool, locales i18n.PathLocales, res *Result, docs map[string]bool) error {
+	for _, tag := range locales.Prefixed {
+		rule := urlprefix.Rule{Prefix: "/" + tag, Locales: locales.All(), Keep: b.keepUnprefixed}
+		raw := widget.RenderChromeCtx(localeContext(ctx, locales, tag), d)
+		local := b.slashPageLinks(b.rewriteBaseURLs(string(urlprefix.HTML([]byte(raw), rule))), pages)
+		at := "/" + tag + d.ChromeURL()
+		if err := b.writeRawAsset(at, []byte(local)); err != nil {
 			return err
 		}
-		res.Assets = append(res.Assets, d.ChromeURL())
-		if byPrefix {
-			for _, tag := range locales.Prefixed {
-				rule := urlprefix.Rule{Prefix: "/" + tag, Locales: locales.All(), Keep: b.keepUnprefixed}
-				raw := widget.RenderChromeCtx(localeContext(ctx, locales, tag), d)
-				local := b.slashPageLinks(b.rewriteBaseURLs(string(urlprefix.HTML([]byte(raw), rule))), pages)
-				at := "/" + tag + d.ChromeURL()
-				if err := b.writeRawAsset(at, []byte(local)); err != nil {
-					return err
-				}
-				res.Assets = append(res.Assets, at)
-			}
-		}
-		b.log("wrote widget %s (chrome + css)", d.Name)
+		recordWidgetAsset(at, res, docs)
 	}
 	return nil
+}
+
+func recordWidgetAsset(urlPath string, res *Result, docs map[string]bool) {
+	res.Assets = append(res.Assets, urlPath)
+	if docs != nil {
+		docs[strings.TrimPrefix(urlPath, "/")] = true
+	}
 }
 
 func (b *Builder) dumpSEOAssets(res *Result) error {

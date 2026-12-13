@@ -1,6 +1,7 @@
 package gatepath
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
@@ -35,6 +36,14 @@ func TestOpenRefusesPathsTheRouterCouldResolveElsewhere(t *testing.T) {
 		if !Open(r, prefixes) {
 			t.Errorf("Open(%q) = false; want the open prefix to match", target)
 		}
+	}
+}
+
+// The service gate asks for the login door's path before any nil check of
+// its own: a request with no URL has no routed path and must not panic.
+func TestRoutedPathWithoutURLIsEmpty(t *testing.T) {
+	if got := RoutedPath(&http.Request{}); got != "" {
+		t.Fatalf("RoutedPath of a request without a URL = %q, want \"\"", got)
 	}
 }
 

@@ -73,13 +73,11 @@ type routerStub struct {
 	answer PermissionAnswer
 }
 
-func (r *routerStub) Subscribe(_ ids.SessionID, _ ids.CallID) <-chan PermissionAnswer {
+func (r *routerStub) Subscribe(_ ids.SessionID, _ ids.CallID) (<-chan PermissionAnswer, func()) {
 	ch := make(chan PermissionAnswer, 1)
 	ch <- r.answer
-	return ch
+	return ch, func() {}
 }
-
-func (r *routerStub) Unsubscribe(_ ids.SessionID, _ ids.CallID) {}
 
 func TestPermissionMiddlewareAllow(t *testing.T) {
 	session := ids.NewSessionID()

@@ -19,9 +19,13 @@ import (
 
 const allView = "all"
 
+func isDeletedViewKey(ctx context.Context, m *meta, b *ListBuilder, key string) bool {
+	return key == deletedViewKey && b.deleted && m.e.Config.Scope.SoftDelete && canReadTrashed(ctx)
+}
+
 func viewKeyOf(ctx context.Context, m *meta, b *ListBuilder, q url.Values) (string, error) {
 	if key := q.Get(param(b.key, "view")); key != "" {
-		if key == deletedViewKey && b.deleted && m.e.Config.Scope.SoftDelete {
+		if isDeletedViewKey(ctx, m, b, key) {
 			return deletedViewKey, nil
 		}
 		if declaredAndViewable(ctx, m, key) {
@@ -116,6 +120,8 @@ func viewSorts(m *meta, key string) ([]filter.ParsedSort, error) {
 	return nil, nil
 }
 
+type tabCounter func(current bool, view, filt *filter.Predicate, deleted bool) string
+
 func (b *ListBuilder) viewTabs(ctx context.Context, s *listState, total int, known bool) render.HTML {
 	builtIn := s.savedID == ""
 	urlFilter := s.filterPred
@@ -144,46 +150,9 @@ func (b *ListBuilder) viewTabs(ctx context.Context, s *listState, total int, kno
 		Current: allCurrent,
 		Badge:   count(allCurrent, nil, urlFilter, false),
 	}}
-	for _, v := range s.m.d.Views {
-		if !viewable(ctx, s.m, v.Key) {
-			continue
-		}
-		current := builtIn && s.view == v.Key
-		item := ui.TabNavItem{
-			Text: i18nui.ViewLabel(ctx, s.m.tr, s.m.name, v.Key, v.Label),
-			Href: func() string {
-				q := s.carry(s.p.view, s.p.sort, s.p.dir, s.p.page, s.p.saved)
-				q.Set(s.p.view, v.Key)
-				return listHref(s.path, q)
-			}(),
-			Current: current,
-		}
-		if pred, err := viewPredicate(ctx, s.m, v.Key); err == nil {
-			item.Badge = count(current, pred, urlFilter, false)
-		}
-		items = append(items, item)
-	}
+	items = append(items, b.declaredViewTabs(ctx, s, builtIn, urlFilter, count)...)
 	if savedViewsOn(ctx, s) {
-		for _, v := range s.savedViews {
-			q := s.carry(s.p.saved, s.p.filter, s.p.cols, s.p.page)
-			q.Set(s.p.saved, v.ID)
-			current := v.ID == s.savedID
-			item := ui.TabNavItem{
-				Text:    v.Name,
-				Href:    listHref(s.path, q),
-				Current: current,
-			}
-			var filt *filter.Predicate
-			ok := true
-			if v.Filter != "" {
-				p, err := dsl.ParsePredicate(v.Filter, s.m.e.GetFields())
-				filt, ok = p, err == nil
-			}
-			if ok {
-				item.Badge = count(current, s.viewPred, filt, s.deletedView)
-			}
-			items = append(items, item)
-		}
+		items = append(items, b.savedViewTabs(ctx, s, count)...)
 	}
 	if s.offeredTab {
 		q := s.carry(s.p.view, s.p.sort, s.p.dir, s.p.page, s.p.saved)
@@ -205,6 +174,54 @@ func (b *ListBuilder) viewTabs(ctx context.Context, s *listState, total int, kno
 		Items: items,
 		End:   end,
 	})
+}
+
+func (b *ListBuilder) declaredViewTabs(ctx context.Context, s *listState, builtIn bool, urlFilter *filter.Predicate, count tabCounter) []ui.TabNavItem {
+	var items []ui.TabNavItem
+	for _, v := range s.m.d.Views {
+		if !viewable(ctx, s.m, v.Key) {
+			continue
+		}
+		current := builtIn && s.view == v.Key
+		q := s.carry(s.p.view, s.p.sort, s.p.dir, s.p.page, s.p.saved)
+		q.Set(s.p.view, v.Key)
+		item := ui.TabNavItem{
+			Text:    i18nui.ViewLabel(ctx, s.m.tr, s.m.name, v.Key, v.Label),
+			Href:    listHref(s.path, q),
+			Current: current,
+		}
+		if pred, err := viewPredicate(ctx, s.m, v.Key); err == nil {
+			item.Badge = count(current, pred, urlFilter, false)
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+func (b *ListBuilder) savedViewTabs(ctx context.Context, s *listState, count tabCounter) []ui.TabNavItem {
+	fields := b.ui.queryableFields(ctx, s.m, s.refusedRel)
+	items := make([]ui.TabNavItem, 0, len(s.savedViews))
+	for _, v := range s.savedViews {
+		q := s.carry(s.p.saved, s.p.filter, s.p.cols, s.p.page)
+		q.Set(s.p.saved, v.ID)
+		current := v.ID == s.savedID
+		item := ui.TabNavItem{
+			Text:    v.Name,
+			Href:    listHref(s.path, q),
+			Current: current,
+		}
+		var filt *filter.Predicate
+		ok := true
+		if v.Filter != "" {
+			p, err := dsl.ParsePredicate(v.Filter, fields)
+			filt, ok = p, err == nil
+		}
+		if ok {
+			item.Badge = count(current, s.viewPred, filt, s.deletedView)
+		}
+		items = append(items, item)
+	}
+	return items
 }
 
 func (b *ListBuilder) tabCount(ctx context.Context, s *listState, view, filt *filter.Predicate, deleted bool) string {

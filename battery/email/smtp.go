@@ -70,47 +70,16 @@ func (c SMTPConfig) addr() string {
 
 // Send implements the Sender interface using SMTP.
 func (s *SMTPSender) Send(ctx context.Context, email Email) (sendErr error) {
-	if err := s.config.Validate(); err != nil {
-		return fmt.Errorf("%w: %v", ErrSendFailed, err)
-	}
-	if len(email.To) == 0 {
-		return fmt.Errorf("%w: at least one recipient is required", ErrSendFailed)
-	}
-
-	fromSpecs, ferr := scrubEnvelopeAddrs("From", email.From)
-	if ferr != nil {
-		return fmt.Errorf("%w: %v", ErrSendFailed, ferr)
-	}
-	if len(fromSpecs) != 1 {
-		return fmt.Errorf("%w: From must be exactly one address, got %d", ErrSendFailed, len(fromSpecs))
-	}
-	recipients, rerr := envelopeRecipients(email)
-	if rerr != nil {
-		return fmt.Errorf("%w: %v", ErrSendFailed, rerr)
-	}
-
-	addr := s.config.addr()
-
-	msg, err := buildMessage(email)
+	fromSpec, recipients, msg, err := s.prepareSend(email)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrSendFailed, err)
+		return err
 	}
-
-	timeout := s.config.DialTimeout
-	if timeout <= 0 {
-		timeout = defaultSMTPDialTimeout
-	}
-	dialCtx := ctx
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		dialCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-	dialer := &net.Dialer{Timeout: timeout}
-
-	conn, err := dialer.DialContext(dialCtx, "tcp", addr)
+	conn, cancelDial, err := s.dialSMTP(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: smtp dial failed: %v", ErrSendFailed, err)
+		return err
+	}
+	if cancelDial != nil {
+		defer cancelDial()
 	}
 	stopOnCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer func() {
@@ -119,62 +88,135 @@ func (s *SMTPSender) Send(ctx context.Context, email Email) (sendErr error) {
 			sendErr = fmt.Errorf("%w: %w", ErrSendFailed, ctx.Err())
 		}
 	}()
+
+	client, err := s.openSMTPClient(conn)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	if err := s.negotiateSMTP(client); err != nil {
+		return err
+	}
+	return deliverSMTP(client, fromSpec, recipients, msg)
+}
+
+func (s *SMTPSender) prepareSend(email Email) (string, []string, []byte, error) {
+	if err := s.config.Validate(); err != nil {
+		return "", nil, nil, fmt.Errorf("%w: %v", ErrSendFailed, err)
+	}
+	if len(email.To) == 0 {
+		return "", nil, nil, fmt.Errorf("%w: at least one recipient is required", ErrSendFailed)
+	}
+	fromSpec, ferr := scrubSingleMailbox("From", email.From)
+	if ferr != nil {
+		return "", nil, nil, fmt.Errorf("%w: %v", ErrSendFailed, ferr)
+	}
+	recipients, rerr := envelopeRecipients(email)
+	if rerr != nil {
+		return "", nil, nil, fmt.Errorf("%w: %v", ErrSendFailed, rerr)
+	}
+	msg, err := buildMessage(email)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("%w: %v", ErrSendFailed, err)
+	}
+	return fromSpec, recipients, msg, nil
+}
+
+func (s *SMTPSender) dialSMTP(ctx context.Context) (net.Conn, context.CancelFunc, error) {
+	timeout := s.config.DialTimeout
+	if timeout <= 0 {
+		timeout = defaultSMTPDialTimeout
+	}
+	dialCtx := ctx
+	var cancel context.CancelFunc
+	if _, ok := ctx.Deadline(); !ok {
+		dialCtx, cancel = context.WithTimeout(ctx, timeout)
+	}
+	dialer := &net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(dialCtx, "tcp", s.config.addr())
+	if err != nil {
+		if cancel != nil {
+			cancel()
+		}
+		return nil, nil, fmt.Errorf("%w: smtp dial failed: %v", ErrSendFailed, err)
+	}
 	deadline := time.Now().Add(timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	_ = conn.SetDeadline(deadline)
-
 	if s.config.UseTLS {
 		tlsConn := tls.Client(conn, &tls.Config{ServerName: s.config.hostname()})
 		if err := tlsConn.HandshakeContext(dialCtx); err != nil {
 			_ = conn.Close()
-			return fmt.Errorf("%w: tls handshake failed: %v", ErrSendFailed, err)
+			if cancel != nil {
+				cancel()
+			}
+			return nil, nil, fmt.Errorf("%w: tls handshake failed: %v", ErrSendFailed, err)
 		}
 		conn = tlsConn
 	}
+	return conn, cancel, nil
+}
+
+func (s *SMTPSender) openSMTPClient(conn net.Conn) (*smtp.Client, error) {
 	client, err := smtp.NewClient(conn, s.config.hostname())
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("%w: smtp client creation failed: %v", ErrSendFailed, err)
+		return nil, fmt.Errorf("%w: smtp client creation failed: %v", ErrSendFailed, err)
 	}
-	defer client.Close()
+	return client, nil
+}
 
+func (s *SMTPSender) negotiateSMTP(client *smtp.Client) error {
 	if !s.config.UseTLS {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			tlsConfig := &tls.Config{ServerName: s.config.hostname()}
-			if err := client.StartTLS(tlsConfig); err != nil {
-				return fmt.Errorf("%w: starttls failed: %v", ErrSendFailed, err)
-			}
-		} else if !s.config.AllowCleartext {
-			return fmt.Errorf("%w: server does not advertise STARTTLS and AllowCleartext is false: refusing to send in cleartext (set SMTPConfig.AllowCleartext to override)", ErrSendFailed)
+		if err := s.negotiateSTARTTLS(client); err != nil {
+			return err
 		}
 	}
-
 	if s.config.Username != "" && s.config.Password != "" {
-		if ok, offered := client.Extension("AUTH"); ok {
-			auth, err := s.pickAuth(offered)
-			if err != nil {
-				return err
-			}
-			if err := client.Auth(auth); err != nil {
-				return fmt.Errorf("%w: auth failed: %v", ErrSendFailed, err)
-			}
-		} else {
-			return fmt.Errorf("%w: server does not advertise AUTH", ErrSendFailed)
-		}
+		return s.authenticateSMTP(client)
 	}
+	return nil
+}
 
-	if err := client.Mail(fromSpecs[0]); err != nil {
+func (s *SMTPSender) negotiateSTARTTLS(client *smtp.Client) error {
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(&tls.Config{ServerName: s.config.hostname()}); err != nil {
+			return fmt.Errorf("%w: starttls failed: %v", ErrSendFailed, err)
+		}
+		return nil
+	}
+	if !s.config.AllowCleartext {
+		return fmt.Errorf("%w: server does not advertise STARTTLS and AllowCleartext is false: refusing to send in cleartext (set SMTPConfig.AllowCleartext to override)", ErrSendFailed)
+	}
+	return nil
+}
+
+func (s *SMTPSender) authenticateSMTP(client *smtp.Client) error {
+	ok, offered := client.Extension("AUTH")
+	if !ok {
+		return fmt.Errorf("%w: server does not advertise AUTH", ErrSendFailed)
+	}
+	auth, err := s.pickAuth(offered)
+	if err != nil {
+		return err
+	}
+	if err := client.Auth(auth); err != nil {
+		return fmt.Errorf("%w: auth failed: %v", ErrSendFailed, err)
+	}
+	return nil
+}
+
+func deliverSMTP(client *smtp.Client, fromSpec string, recipients []string, msg []byte) error {
+	if err := client.Mail(fromSpec); err != nil {
 		return fmt.Errorf("%w: mail from failed: %v", ErrSendFailed, err)
 	}
-
 	for _, rcpt := range recipients {
 		if err := client.Rcpt(rcpt); err != nil {
 			return fmt.Errorf("%w: rcpt to failed: %v", ErrSendFailed, err)
 		}
 	}
-
 	w, err := client.Data()
 	if err != nil {
 		return fmt.Errorf("%w: data failed: %v", ErrSendFailed, err)
@@ -185,7 +227,6 @@ func (s *SMTPSender) Send(ctx context.Context, email Email) (sendErr error) {
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("%w: close failed: %v", ErrSendFailed, err)
 	}
-
 	_ = client.Quit()
 	return nil
 }
@@ -227,11 +268,85 @@ func writeCustomHeaders(buf *strings.Builder, headers map[string]string) error {
 	return nil
 }
 
-func scrubEnvelopeAddrs(field, raw string) ([]string, error) {
+func assertEnvelopeControlFree(field, raw string) error {
 	for i := range len(raw) {
 		if b := raw[i]; b < 0x20 || b == 0x7f {
-			return nil, fmt.Errorf("%s contains illegal control byte 0x%02X: refusing envelope address", field, b)
+			return fmt.Errorf("%s contains illegal control byte 0x%02X: refusing envelope address", field, b)
 		}
+	}
+	return nil
+}
+
+func scrubSingleMailbox(field, raw string) (string, error) {
+	if err := assertEnvelopeControlFree(field, raw); err != nil {
+		return "", err
+	}
+	addr, err := mail.ParseAddress(raw)
+	if err != nil {
+		return "", fmt.Errorf("%s %q is not a valid single mailbox: %v", field, raw, err)
+	}
+	if isGroupAddress(raw) {
+		return "", fmt.Errorf("%s %q is a group address, want one mailbox", field, raw)
+	}
+	spec, err := envelopeSpec(addr.Address)
+	if err != nil {
+		return "", fmt.Errorf("%s %q: %v", field, raw, err)
+	}
+	return spec, nil
+}
+
+func isGroupAddress(raw string) bool {
+	var last byte
+	for i := 0; i < len(raw); {
+		switch raw[i] {
+		case ' ', '\t':
+			i++
+		case '"':
+			last = '"'
+			i = skipQuotedString(raw, i)
+		case '(':
+			i = skipComment(raw, i)
+		default:
+			last = raw[i]
+			i++
+		}
+	}
+	return last == ';'
+}
+
+func skipQuotedString(s string, i int) int {
+	for i++; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			continue
+		}
+		if s[i] == '"' {
+			return i + 1
+		}
+	}
+	return len(s)
+}
+
+func skipComment(s string, i int) int {
+	depth := 1
+	for i++; i < len(s) && depth > 0; i++ {
+		switch s[i] {
+		case '\\':
+			if i+1 < len(s) {
+				i++
+			}
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+	}
+	return i
+}
+
+func scrubEnvelopeAddrs(field, raw string) ([]string, error) {
+	if err := assertEnvelopeControlFree(field, raw); err != nil {
+		return nil, err
 	}
 	addrs, err := mail.ParseAddressList(raw)
 	if err != nil {
@@ -269,14 +384,8 @@ func ValidateAddress(addr string) error {
 	if err := assertNoHeaderInjection("address", addr); err != nil {
 		return err
 	}
-	specs, err := scrubEnvelopeAddrs("address", addr)
-	if err != nil {
-		return err
-	}
-	if len(specs) != 1 {
-		return fmt.Errorf("address %q is %d mailboxes, want one", addr, len(specs))
-	}
-	return nil
+	_, err := scrubSingleMailbox("address", addr)
+	return err
 }
 
 func envelopeSpec(addr string) (string, error) {

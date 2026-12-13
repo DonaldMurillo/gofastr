@@ -28,6 +28,7 @@ package ws
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"runtime"
@@ -36,6 +37,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
+	"github.com/DonaldMurillo/gofastr/internal/wsframe"
 )
 
 // TestFrameAllocRedTracksDeliveredBytes serves a 10-byte header claiming a
@@ -51,7 +53,7 @@ func TestFrameAllocRedTracksDeliveredBytes(t *testing.T) {
 	runtime.ReadMemStats(&m0)
 	go func() {
 		defer close(done)
-		_, _, _, _ = conn.readFrame(gate.MaxCommandBytes)
+		_, _, _, _ = conn.readFrame(gate.MaxCommandBytes, false)
 	}()
 
 	// Wait until the blocking read (the one after the header was fully
@@ -128,3 +130,68 @@ type frameAllocRedAddr struct{}
 
 func (frameAllocRedAddr) Network() string { return "tcp" }
 func (frameAllocRedAddr) String() string  { return "frame-alloc-red" }
+
+// TestWSBadOpcodeRefusedBeforePayload pins that readFrame validates the opcode
+// and fragmentation order on the frame header before reading payload bytes.
+func TestWSBadOpcodeRefusedBeforePayload(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		op         byte
+		assembling bool
+	}{
+		{"bare continuation", opcodeContinuation, false},
+		{"binary frame", opcodeBinary, false},
+		{"text inside open fragmented message", opcodeText, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newHeaderOnlyOpcodeConn(true, tc.op, 1<<20)
+			defer fake.Close()
+			conn := &Conn{netConn: fake, reader: bufio.NewReader(fake)}
+			errCh := make(chan error, 1)
+			go func() {
+				_, _, _, err := conn.readFrame(gate.MaxCommandBytes, tc.assembling)
+				errCh <- err
+			}()
+			select {
+			case err := <-errCh:
+				if _, ok := errors.AsType[*wsframe.ProtocolError](err); !ok {
+					t.Fatalf("readFrame err = %v, want *wsframe.ProtocolError", err)
+				}
+			case <-fake.entered:
+				fake.Close()
+				t.Fatalf("readFrame entered payload Read for %s before rejecting bad opcode", tc.name)
+			case <-time.After(2 * time.Second):
+				fake.Close()
+				t.Fatalf("readFrame timed out on %s", tc.name)
+			}
+		})
+	}
+}
+
+type headerOnlyOpcodeConn struct {
+	frameAllocRedConn
+	hdr []byte
+}
+
+func newHeaderOnlyOpcodeConn(fin bool, op byte, claimLen uint64) *headerOnlyOpcodeConn {
+	first := op
+	if fin {
+		first |= 0x80
+	}
+	hdr := []byte{first, 0x80 | 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4}
+	binary.BigEndian.PutUint64(hdr[2:10], claimLen)
+	return &headerOnlyOpcodeConn{
+		frameAllocRedConn: *newFrameAllocRedConn(),
+		hdr:               hdr,
+	}
+}
+
+func (c *headerOnlyOpcodeConn) Read(p []byte) (int, error) {
+	if !c.served {
+		c.served = true
+		return copy(p, c.hdr), nil
+	}
+	c.enteredOne.Do(func() { close(c.entered) })
+	<-c.closeCh
+	return 0, io.EOF
+}

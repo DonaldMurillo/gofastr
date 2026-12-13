@@ -13,7 +13,24 @@ import (
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 )
 
+// requireTrustedPluginConfigDir probes cliplugin's own config-directory safety
+// check on Windows and skips when the host's %TEMP%/%USERPROFILE% ancestor
+// chain carries write ACEs for untrusted SIDs. On non-Windows hosts it is a
+// no-op so real permission regressions never turn into skips.
+func requireTrustedPluginConfigDir(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return
+	}
+	probe := filepath.Join(t.TempDir(), "plugins.yml")
+	err := SaveUserConfig(probe, UserConfig{Version: ConfigVersion})
+	if err != nil && strings.Contains(err.Error(), "refusing plugin config ") {
+		t.Skipf("precondition unmet: host temp directory fails cliplugin's owner-only ACL check (clean %%TEMP%%/%%USERPROFILE%% ancestor DACLs required): %v", err)
+	}
+}
+
 func TestUserConfigSaveAndLoadRoundTrip(t *testing.T) {
+	requireTrustedPluginConfigDir(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr", "plugins.yml")
 
@@ -198,6 +215,7 @@ func TestSaveUserConfigRefusesSymlink(t *testing.T) {
 }
 
 func TestUpdateUserConfigSerialized(t *testing.T) {
+	requireTrustedPluginConfigDir(t)
 	path := filepath.Join(t.TempDir(), "plugins.yml")
 	initial := UserConfig{
 		Version: 1,
@@ -252,6 +270,7 @@ func TestUpdateUserConfigSerialized(t *testing.T) {
 }
 
 func TestUpdateUserConfigRejectsOversizedWrite(t *testing.T) {
+	requireTrustedPluginConfigDir(t)
 	path := filepath.Join(t.TempDir(), "plugins.yml")
 	initial := UserConfig{
 		Version: 1,

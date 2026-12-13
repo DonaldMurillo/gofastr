@@ -8,6 +8,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
 var rePrefix = regexp.MustCompile(`^(?:/[A-Za-z0-9._~-]+)+$`)
@@ -24,13 +26,14 @@ func Validate(field, prefix string) error {
 	return nil
 }
 
-// Open reports whether r's path is one of prefixes or below it, refusing
-// any path the router could resolve differently.
+// Open reports whether the path the router dispatches r to (RoutedPath) is
+// one of prefixes or below it, refusing any path the router could resolve
+// differently.
 func Open(r *http.Request, prefixes []string) bool {
 	if len(prefixes) == 0 || r.URL == nil || r.URL.RawPath != "" {
 		return false
 	}
-	p := r.URL.Path
+	p := RoutedPath(r)
 	if p == "" || p[0] != '/' {
 		return false
 	}
@@ -44,4 +47,24 @@ func Open(r *http.Request, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// RoutedPath is the path the router dispatches r to. With path locales the
+// router strips a /<tag>/ segment of a locale other than the default (that
+// one it redirects instead) before it routes, so a gate outside the router
+// judges that stripped path, read off the path itself; once the router
+// stripped it the path stands.
+func RoutedPath(r *http.Request) string {
+	if r.URL == nil {
+		return ""
+	}
+	set, _, ok := i18n.PathLocale(r.Context())
+	if !ok || i18n.PathLocaleStripped(r.Context()) {
+		return r.URL.Path
+	}
+	tag, rest := set.Split(r.URL.Path)
+	if tag == "" || tag == set.Default {
+		return r.URL.Path
+	}
+	return rest
 }

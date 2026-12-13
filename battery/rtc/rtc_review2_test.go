@@ -208,36 +208,57 @@ func TestTURNRefreshPushedPerPeer(t *testing.T) {
 	defer a.close()
 	b, _ := join(t, base, "room1", "pB")
 	defer b.close()
-	a.expectEnv(t, "join")
-
 	for _, tc := range []struct {
-		c  *wsClient
-		id string
-	}{{a, "pA"}, {b, "pB"}} {
-		env := tc.c.expectEnv(t, "iceServers")
-		var p struct {
-			ICEServers []ICEServer `json:"iceServers"`
+		c         *wsClient
+		id        string
+		allowJoin bool
+	}{{a, "pA", true}, {b, "pB", false}} {
+		env := nextICEServersEnv(t, tc.c, tc.allowJoin)
+		assertTURNRefreshEnv(t, tc.id, secret, env)
+	}
+}
+
+func nextICEServersEnv(t *testing.T, c *wsClient, allowJoin bool) wireEnvelope {
+	t.Helper()
+	for {
+		env, err := c.recvEnv(5 * time.Second)
+		if err != nil {
+			t.Fatalf("expected iceServers envelope: %v", err)
 		}
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			t.Fatalf("%s: decode iceServers payload: %v", tc.id, err)
+		if env.Type == "iceServers" {
+			return env
 		}
-		var turn *ICEServer
-		for i := range p.ICEServers {
-			if len(p.ICEServers[i].URLs) == 1 && p.ICEServers[i].URLs[0] == "turn:t.example:3478" {
-				turn = &p.ICEServers[i]
-			}
+		if allowJoin && env.Type == "join" {
+			continue
 		}
-		if turn == nil {
-			t.Fatalf("%s: no TURN entry in refresh payload %s", tc.id, env.Payload)
+		t.Fatalf("expected iceServers envelope, got %s (%s)", env.Type, env.Payload)
+	}
+}
+
+func assertTURNRefreshEnv(t *testing.T, id, secret string, env wireEnvelope) {
+	t.Helper()
+	var p struct {
+		ICEServers []ICEServer `json:"iceServers"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		t.Fatalf("%s: decode iceServers payload: %v", id, err)
+	}
+	var turn *ICEServer
+	for i := range p.ICEServers {
+		if len(p.ICEServers[i].URLs) == 1 && p.ICEServers[i].URLs[0] == "turn:t.example:3478" {
+			turn = &p.ICEServers[i]
 		}
-		if !strings.HasSuffix(turn.Username, ":"+tc.id) {
-			t.Fatalf("%s: refreshed username %q is not this peer's", tc.id, turn.Username)
-		}
-		mac := hmac.New(sha1.New, []byte(secret))
-		mac.Write([]byte(turn.Username))
-		if want := base64.StdEncoding.EncodeToString(mac.Sum(nil)); turn.Credential != want {
-			t.Fatalf("%s: refreshed credential does not verify against the shared secret", tc.id)
-		}
+	}
+	if turn == nil {
+		t.Fatalf("%s: no TURN entry in refresh payload %s", id, env.Payload)
+	}
+	if !strings.HasSuffix(turn.Username, ":"+id) {
+		t.Fatalf("%s: refreshed username %q is not this peer's", id, turn.Username)
+	}
+	mac := hmac.New(sha1.New, []byte(secret))
+	mac.Write([]byte(turn.Username))
+	if want := base64.StdEncoding.EncodeToString(mac.Sum(nil)); turn.Credential != want {
+		t.Fatalf("%s: refreshed credential does not verify against the shared secret", id)
 	}
 }
 

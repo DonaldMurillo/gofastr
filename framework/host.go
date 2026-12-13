@@ -231,6 +231,11 @@ func (a *App) bootRoutes(web *httpHost, setupInteractive bool) (*Session, contex
 			return nil, nil, err
 		}
 	}
+	// After the batteries' routes exist: a claim is checked against their
+	// budgets too, whatever host serves them.
+	if err := a.checkIdempotencyInFlightTTL(); err != nil {
+		return nil, nil, err
+	}
 
 	a.serverMu.Lock()
 	defer a.serverMu.Unlock()
@@ -454,6 +459,11 @@ func (a *App) startDeferred() {
 	err := errDeferredStartPanicked
 	defer func() { a.endDeferred(err) }()
 	startErr := a.runStartHooks()
+	if startErr == nil {
+		// The start hooks' routes exist now: a claim is checked against their
+		// budgets too, before the app answers as ready.
+		startErr = a.checkIdempotencyInFlightTTL()
+	}
 	if startErr == nil {
 		a.startOutboxRelay()
 	}

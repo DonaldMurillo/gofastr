@@ -305,7 +305,7 @@ func (s sidebarComponent) RenderCtx(ctx context.Context) render.HTML {
 	return sidebarComponent{cfg: cfg}.render(ctx)
 }
 
-func (s sidebarComponent) Render() render.HTML { return s.render(context.Background()) }
+func (s sidebarComponent) Render() render.HTML { return s.RenderCtx(context.Background()) }
 
 func (s sidebarComponent) render(ctx context.Context) render.HTML {
 	cfg := s.cfg
@@ -461,7 +461,15 @@ func sidebarActive(currentPath string, it SidebarItem) bool {
 func SidebarBody(cfg SidebarConfig) render.HTML {
 	cfg = cfg.withDefaults()
 	checkSidebarGroupMarkup(cfg.GroupMarkup)
-	return sidebarBodyRegion(context.Background(), cfg, cfg.DrawerName+"-body", "fui-sidebar fui-sidebar__body")
+	ctx := cfg.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	filtered := cfg.withFilteredItems(ctx)
+	if len(filtered.Items) == 0 && len(cfg.Items) > 0 {
+		return ""
+	}
+	return sidebarBodyRegion(ctx, filtered, filtered.DrawerName+"-body", "fui-sidebar fui-sidebar__body")
 }
 
 func sidebarBodyRegion(ctx context.Context, cfg SidebarConfig, idPrefix, rootClass string) render.HTML {
@@ -540,7 +548,7 @@ func (s sidebarDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 }
 
 func (s sidebarDrawerSlot) Render() render.HTML {
-	return sidebarDrawerSlot{cfg: s.config(context.Background())}.render(context.Background())
+	return s.RenderCtx(context.Background())
 }
 
 func (s sidebarDrawerSlot) render(ctx context.Context) render.HTML {

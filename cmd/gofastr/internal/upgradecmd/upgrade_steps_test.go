@@ -59,7 +59,11 @@ func TestResolveLatestVersionVendoredAndPrerelease(t *testing.T) {
 		clitest.WriteFileAll(t, filepath.Join(at, v+".info"), `{"Version":"`+v+`","Time":"2026-10-30T00:00:00Z"}`)
 		clitest.WriteFileAll(t, filepath.Join(at, v+".mod"), "module "+project.GofastrModule+"\n")
 	}
-	t.Setenv("GOPROXY", "file://"+filepath.ToSlash(proxy))
+	proxyPath := filepath.ToSlash(proxy)
+	if !strings.HasPrefix(proxyPath, "/") {
+		proxyPath = "/" + proxyPath
+	}
+	t.Setenv("GOPROXY", "file://"+proxyPath)
 	t.Setenv("GOSUMDB", "off")
 	// The fake v0.96.0 must never reach the shared module cache.
 	t.Setenv("GOMODCACHE", t.TempDir())

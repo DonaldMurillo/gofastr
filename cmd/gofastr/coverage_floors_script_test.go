@@ -5,15 +5,61 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
+func findCoverageBash(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		bash, err := exec.LookPath("bash")
+		if err != nil {
+			t.Skip("bash not on PATH")
+		}
+		return bash
+	}
+	if bash := findWindowsBash(); bash != "" {
+		return bash
+	}
+	t.Skip("native Windows bash (Git Bash / MSYS2) not found; WSL bash does not forward Windows PATH/env")
+	return ""
+}
+
+func findWindowsBash() string {
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if isWSLBashDir(dir) {
+			continue
+		}
+		if candidate := filepath.Join(dir, "bash.exe"); isRegularFile(candidate) {
+			return candidate
+		}
+	}
+	git, err := exec.LookPath("git.exe")
+	if err != nil {
+		return ""
+	}
+	for _, rel := range []string{filepath.Join("..", "bin", "bash.exe"), filepath.Join("..", "..", "bin", "bash.exe")} {
+		if candidate := filepath.Join(filepath.Dir(git), rel); isRegularFile(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func isWSLBashDir(dir string) bool {
+	base := strings.ToLower(filepath.Base(filepath.Clean(dir)))
+	return base == "system32" || base == "windowsapps"
+}
+
+func isRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
 //gofastr:test-reads scripts/coverage-floors.sh
 func TestCoverageReportsMissingAndContinues(t *testing.T) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash not on PATH")
-	}
+	bash := findCoverageBash(t)
 	source, err := os.ReadFile(filepath.Join("..", "..", "scripts", "coverage-floors.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +85,7 @@ echo 'ok package coverage: 100.0% of statements'
 	if err := os.WriteFile(fakeGo, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command("bash", "scripts/coverage-floors.sh")
+	command := exec.Command(bash, "scripts/coverage-floors.sh")
 	command.Dir = dir
 	command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "GOFASTR_TEST_ALL=1", "COVERPROFILE=")
 	output, err := command.CombinedOutput()

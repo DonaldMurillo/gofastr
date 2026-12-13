@@ -7,11 +7,12 @@ docs:
   - framework/docs/content/core-packages.md
 invariants:
   - id: origin-own-host-or-listed
-    rule: OriginAllowed admits no Origin, an Origin whose parsed host equals the request's Host case-insensitively, and one equal to an allow-list entry case-insensitively, and refuses every other Origin, a hostless one such as null included even on a request with no Host.
+    rule: "OriginAllowed admits an absent Origin header, a single non-empty Origin header line that is a valid http or https origin (no userinfo, path, query, fragment or bare ? or #) whose host equals the request's Host case-insensitively, or a single non-empty Origin equal to an allow-list entry case-insensitively, and refuses an explicit empty Origin line, multi-line Origin headers and every other Origin, a hostless one such as null included even on a request with no Host."
     enforced_by:
       - test: core/netguard.TestOriginAllowed
       - test: core/netguard.TestSweepOriginWithoutHostRefusedOnHostlessRequest
       - test: framework/uihost.TestUIHost_CreateSessionRejectsCrossOriginRequest
+      - test: core/netguard.TestOriginRefusesMultiAndNonHTTP
   - id: loopback-authority
     rule: IsLoopbackAuthority is true only for localhost in any case and a loopback IP literal, with or without a port and brackets.
     enforced_by:

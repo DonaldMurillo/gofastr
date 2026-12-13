@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/framework"
 )
 
 type errIndex struct {
@@ -383,4 +385,109 @@ func TestHTTPIndex_AcceptsPlusJSONAndUsesErrorBody(t *testing.T) {
 	if env.Success || env.Code != http.StatusBadRequest || env.Error == "" || env.Reason == "" {
 		t.Fatalf("error envelope missing handler.ErrorBody fields: %+v (raw=%s)", env, recBad.Body.String())
 	}
+}
+
+// Property: failed bearer-token authentication attempts against semantic routes
+// (via Handler or Plugin) are rate-limited per client peer key (collapsing IPv6
+// /64 and ignoring untrusted X-Forwarded-For), returning 429 with Retry-After
+// and Cache-Control: no-store before verifying credentials once locked out,
+// while valid traffic from unblocked peers is never throttled.
+func TestBearerAuthFailuresRateLimited(t *testing.T) {
+	idx, err := Open(Options{Embedder: NewStubEmbedder(16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+
+	app := framework.NewApp(framework.WithoutDefaultMiddleware())
+	app.RegisterPlugin(NewPlugin(idx).WithAuthToken("s3cr3t"))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, s := range []struct {
+		name   string
+		h      http.Handler
+		prefix string
+	}{
+		{"Handler", Handler(idx, WithAuthToken("s3cr3t")), ""},
+		{"Plugin", app.Router(), "/semantic"},
+	} {
+		t.Run(s.name, func(t *testing.T) {
+			assertBearerRateLimit(t, s.name, s.h, s.prefix)
+		})
+	}
+}
+
+func assertBearerRateLimit(t *testing.T, name string, h http.Handler, prefix string) {
+	t.Helper()
+	attacker := "203.0.113.10:40000"
+	routes := [][2]string{
+		{http.MethodGet, "/stats"},
+		{http.MethodPost, "/query"},
+		{http.MethodPost, "/index"},
+		{http.MethodDelete, "/doc/x"},
+	}
+	var locked *httptest.ResponseRecorder
+	for i := range 25 {
+		rt := routes[i%len(routes)]
+		rec := doSemanticReq(h, rt[0], prefix+rt[1], attacker, fmt.Sprintf("198.51.100.%d", 1+i%9), "wrong-guess")
+		if rec.Code == http.StatusTooManyRequests {
+			locked = rec
+			break
+		}
+	}
+	if locked == nil {
+		t.Fatalf("%s: 25 failed bearer guesses from %s never returned 429", name, attacker)
+	}
+	if locked.Header().Get("Retry-After") == "" {
+		t.Errorf("%s: 429 missing Retry-After header", name)
+	}
+	if locked.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("%s: 429 Cache-Control = %q, want no-store", name, locked.Header().Get("Cache-Control"))
+	}
+	if rec := doSemanticReq(h, http.MethodGet, prefix+"/stats", attacker, "", "s3cr3t"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("%s: locked peer with correct token = %d, want 429", name, rec.Code)
+	}
+	assertUnblockedAndV6Limit(t, name, h, prefix)
+}
+
+func assertUnblockedAndV6Limit(t *testing.T, name string, h http.Handler, prefix string) {
+	t.Helper()
+	other := "198.51.100.77:5555"
+	for i := range 20 {
+		if rec := doSemanticReq(h, http.MethodGet, prefix+"/stats", other, "", "s3cr3t"); rec.Code != http.StatusOK {
+			t.Fatalf("%s: valid caller attempt %d = %d, want 200", name, i, rec.Code)
+		}
+	}
+	for i := range 25 {
+		v6 := fmt.Sprintf("[2001:db8:abcd:1::%x]:44321", i+1)
+		if rec := doSemanticReq(h, http.MethodGet, prefix+"/stats", v6, "", "wrong-guess"); rec.Code == http.StatusTooManyRequests {
+			return
+		}
+	}
+	t.Errorf("%s: rotating IPv6 host bits in one /64 bypassed auth failure rate limit", name)
+}
+
+func doSemanticReq(h http.Handler, method, path, remote, xff, bearer string) *httptest.ResponseRecorder {
+	var body *strings.Reader
+	if method == http.MethodPost {
+		body = strings.NewReader(`{"text":"hello"}`)
+	} else {
+		body = strings.NewReader("")
+	}
+	req := httptest.NewRequest(method, path, body)
+	req.RemoteAddr = remote
+	if xff != "" {
+		req.Header.Set("X-Forwarded-For", xff)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
 }

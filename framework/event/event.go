@@ -186,12 +186,14 @@ func (eb *EventBus) emit(ctx context.Context, event Event, invoke func(context.C
 func emitStrict(ctx context.Context, h EventHandler, event Event) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
+			eventType := textsafe.ScrubControlBytes(event.Type)
+			recovered := textsafe.Recovered(r)
 			slog.Default().Error("event: subscriber panicked (surfaced as a delivery error)",
-				"event_type", event.Type,
-				"panic", textsafe.Recovered(r),
+				"event_type", eventType,
+				"panic", recovered,
 				"stack", string(debug.Stack()),
 			)
-			err = fmt.Errorf("event: subscriber for %q panicked: %v", event.Type, r)
+			err = fmt.Errorf("event: subscriber for %q panicked: %s", eventType, recovered)
 		}
 	}()
 	return h(ctx, event)
@@ -231,7 +233,7 @@ func emitSafe(ctx context.Context, h EventHandler, event Event) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Default().Error("event: subscriber panicked; recovered (event delivery is best-effort, the write is unaffected)",
-				"event_type", event.Type,
+				"event_type", textsafe.ScrubControlBytes(event.Type),
 				"panic", textsafe.Recovered(r),
 				"stack", string(debug.Stack()),
 			)

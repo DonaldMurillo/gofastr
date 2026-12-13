@@ -1,7 +1,10 @@
 package relay
 
 import (
+	"bufio"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -105,5 +108,93 @@ func TestEarlyHintsKeepHostHeaders(t *testing.T) {
 	}
 	if got := res.Header.Values("Link"); len(got) != 0 {
 		t.Errorf("Link = %q, want none", got)
+	}
+}
+
+// Trailers must not smuggle stripped headers in either direction: inbound
+// request trailers never carry credentials/forwarding claims upstream, and
+// outbound response trailers never carry vendor policy or cookies to clients.
+func TestTrailersStrippedBothWays(t *testing.T) {
+	for _, mode := range []string{"announced", "unannounced"} {
+		t.Run("outbound_"+mode, func(t *testing.T) {
+			assertOutboundTrailersStripped(t, mode)
+		})
+	}
+	t.Run("inbound_credentials", assertInboundTrailersStripped)
+}
+
+func assertOutboundTrailersStripped(t *testing.T, mode string) {
+	t.Helper()
+	base := startRelay(t, defaultCfg, func(w http.ResponseWriter, _ *http.Request) {
+		if mode == "announced" {
+			w.Header().Set("Trailer", "Set-Cookie, Clear-Site-Data, Link, Strict-Transport-Security")
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "ok")
+		w.(http.Flusher).Flush()
+		prefix := ""
+		if mode == "unannounced" {
+			prefix = http.TrailerPrefix
+		}
+		w.Header().Set(prefix+"Set-Cookie", "vendor=1; Path=/")
+		w.Header().Set(prefix+"Clear-Site-Data", `"*"`)
+		w.Header().Set(prefix+"Link", `<https://vendor.example/sdk.js>; rel=preload`)
+		w.Header().Set(prefix+"Strict-Transport-Security", "max-age=63072000")
+	})
+	res, err := http.Get(base + "/__gofastr/t/e/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if len(res.Trailer) != 0 {
+		t.Errorf("%s: upstream response trailers leaked to client: %v", mode, res.Trailer)
+	}
+	if got := res.Header.Values("Trailer"); len(got) != 0 {
+		t.Errorf("%s: upstream Trailer announcement reached client: %q", mode, got)
+	}
+}
+
+func assertInboundTrailersStripped(t *testing.T) {
+	var gotTrailer http.Header
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		gotTrailer = r.Trailer.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(up.Close)
+
+	app := framework.NewApp(framework.WithoutDefaultMiddleware())
+	app.RegisterPlugin(New(defaultCfg(up.URL + "/cdn")))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.Router())
+	t.Cleanup(srv.Close)
+
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	raw := "POST /__gofastr/t/e/ev HTTP/1.1\r\n" +
+		"Host: app\r\n" +
+		"Transfer-Encoding: chunked\r\n" +
+		"Trailer: Cookie, Authorization, " + embed.GrantHeader + ", X-Forwarded-For\r\n\r\n" +
+		"2\r\n{}\r\n0\r\n" +
+		"Cookie: session=secret\r\n" +
+		"Authorization: Bearer app-secret\r\n" +
+		embed.GrantHeader + ": grant-secret\r\n" +
+		"X-Forwarded-For: 203.0.113.7\r\n\r\n"
+	if _, err := io.WriteString(conn, raw); err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if len(gotTrailer) != 0 {
+		t.Errorf("inbound request trailers leaked credentials upstream: %v", gotTrailer)
 	}
 }

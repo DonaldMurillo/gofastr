@@ -54,8 +54,8 @@ func TestHTTPToolCallsDispatchAsTokenPrincipal(t *testing.T) {
 	}
 
 	callID := ids.NewCallID()
-	mux.Subscribe(sess, callID)
-	defer mux.Unsubscribe(sess, callID)
+	_, unsub := mux.Subscribe(sess, callID)
+	defer unsub()
 	answer := func(bearer string) string {
 		t.Helper()
 		resp, err := postMCP(t.Context(), t, url, bearer, "mcp-1", callTool(3, "harness.answer_permission", map[string]any{

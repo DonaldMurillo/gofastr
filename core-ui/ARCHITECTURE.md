@@ -1413,8 +1413,9 @@ without.
 
 **Returning.** An overlay render knows the page it opened over:
 `app.OverlayOriginFromContext(ctx)` returns that location's path (the
-query and fragment cut off; anything but a rooted local path returns
-""), and "" in a canonical render. A form in the overlay names it as
+query and fragment cut off; anything that fails
+`handler.IsSafeRelativePath` or carries a control byte returns "", with
+no origin query), and "" in a canonical render. A form in the overlay names it as
 its success navigation, and the rpc module asks the intercept module
 first (`__gofastr._interceptReturn(path, node)`). When the saving node
 sits in the top layer and the destination's path is a layer's own (the
@@ -1597,11 +1598,15 @@ language" (a language switcher, `ui.LanguageMenu`), so the active-link
 module (`src/activelink.js`) re-points every one whose tag is in the
 locale set at the current page after each navigation, at idle load and
 when widget chrome opens: the default locale at the plain path, the
-others under `/<tag>` after `base`. Chrome that outlives a swap then
-never links the page the reader left. An alternate naming a tag outside
-the set (another site's translation) and an `hreflang` link without
-`rel="alternate"` keep their `href`. No attribute marks the switcher:
-`rel` and `hreflang` are the HTML spelling of the contract.
+others under `/<tag>` after `base`. Both `ui.LanguageMenu` (via
+`handler.IsSafeRelativePath`) and `activelink.js` fall back to `/`
+whenever the stripped path is not a safe single-slash local path (such as
+`/es//evil.example`, `/es/\evil.example`, or encoded/dot-segment forms),
+and `activelink.js` writes only same-origin hrefs. Chrome that outlives a
+swap then never links the page the reader left. An alternate naming a tag
+outside the set (another site's translation) and an `hreflang` link
+without `rel="alternate"` keep their `href`. No attribute marks the
+switcher: `rel` and `hreflang` are the HTML spelling of the contract.
 
 ### First-load order
 
@@ -1901,7 +1906,8 @@ generated `bridge.js` layer loads the module explicitly and installs
 one bracket-keyed namespace per registered capability
 (`__gofastr.desktop.clipboard.writeText({text})`). The transport is a
 single POST to the `/__gofastr/desktop/call/{cap}/{method}` chokepoint
-owned by the battery (never the SSE bus, never a bespoke
+owned by the battery with `redirect: 'error'` (never following a 3xx with
+`X-CSRF-Token` or `X-Gofastr-Window`, never the SSE bus, never a bespoke
 EventSource); `sse.js` only ever carries island frames. Native events
 flow the other way through `__gofastr.desktop._dispatch(name,
 payload)` (the battery evaluates that call in the window), with
@@ -2179,13 +2185,14 @@ of being sent with an unsupported native encoding.
 ### Server redirects (after intercept)
 
 When the interceptor IS active and the handler responds with a `30x`
-+ `Location` header, the runtime loads the location as a new document
-(`window.location.assign`): the target may not be in the SPA route
-table, and the load resets the SSE connection the way a native form
-submit would. For the non-intercepted default path, redirect-following
-is the browser's own job, same result. That load comes after the write
-and does not ask the navigation guards: a guard that must run before a
-form leaves the page acts before the submit, not on the redirect.
++ `Location` header, the runtime loads a same-origin location as a new
+document (`window.location.assign`), refusing cross-origin targets: the
+target may not be in the SPA route table, and the load resets the SSE
+connection the way a native form submit would. For the non-intercepted
+default path, redirect-following is the browser's own job, same result.
+That load comes after the write and does not ask the navigation guards: a
+guard that must run before a form leaves the page acts before the submit,
+not on the redirect.
 
 An answer that is not a redirect is handled as on a `data-cui-rpc`
 form. A refusal (non-2xx) renders the server's validation envelope
@@ -2208,29 +2215,36 @@ expired session sends it to the sign-in page) resolves with a 200 for
 another URL; `response.redirected` is the only sign. The runtime never
 takes that body as the request's own (#577):
 
-- **`data-cui-rpc` and optimistic actions** fail. No success effect
-  runs, no success toast, no `data-cui-rpc-navigate`, and the response
-  signal reads `{ok: false, status: 0}`. An optimistic action rolls
-  back. A **form** stays where it is with what the reader typed
-  (`gofastr:formresult` reports `ok: false`, so a leave guard keeps the
-  form dirty) and toasts `runtime.submit_failed`: navigating away would
-  throw the input away. **Anything else** (a button, an optimistic
-  toggle) hands the redirect target to the client navigator, the way
-  the intercept overlay does, so a same-origin sign-in page opens with
-  no reload and another origin loads as a document. No server handler
-  answers a successful RPC with a 3xx. An element that should move the
-  reader after its RPC names the destination in `data-cui-rpc-navigate`;
-  `X-Gofastr-Location` moves the reader on navigation fetches only.
-- **Passive fetches** swap, parse and cache nothing: region and widget
-  poll (a failed poll, so it backs off), widget chrome (a failed open)
-  and state, widget discovery, `fetchPage` and server actions (empty
-  and `null`), deferred parts (the slot is restored), the SSE session
-  re-mint, and the desktop bridge (the call rejects). The embed
-  handshake's exchange and content fetches refuse redirects outright.
-- The navigators, prefetch and the intercept overlay already handled
-  it (`_followed` in `frag/nav.js`). Headless behaviours follow the
-  same rule: a sortable reorder whose commit redirects reverts, its
-  conflict refresh mounts nothing, and a selection Copy fails.
+- **`data-cui-rpc` and optimistic actions** fail. Safe `GET`/`HEAD`
+  `data-cui-rpc` requests omit `X-CSRF-Token`; unsafe methods carry it.
+  No success effect runs, no success toast, no `data-cui-rpc-navigate`,
+  and the response signal reads `{ok: false, status: 0}`. An optimistic
+  action rolls back. A **form** stays where it is with what the reader
+  typed (`gofastr:formresult` reports `ok: false`, so a leave guard keeps
+  the form dirty) and toasts `runtime.submit_failed`: navigating away
+  would throw the input away. **Anything else** (a button, an optimistic
+  toggle) hands the redirect target to the client navigator, the way the
+  intercept overlay does, so a same-origin sign-in page opens with no
+  reload and another origin loads as a document. No server handler answers
+  a successful RPC with a 3xx. An element that should move the reader
+  after its RPC names the destination in `data-cui-rpc-navigate`;
+  `X-Gofastr-Location` moves the reader on navigation fetches only, and
+  both the plain and envelope navigators reject cross-origin
+  `X-Gofastr-Location` targets before mutating history, `currentPath`, or
+  fetching.
+- **Passive and credentialed tool fetches** swap, parse and cache nothing:
+  region and widget poll (a failed poll, so it backs off), widget chrome
+  (a failed open) and state, widget discovery, deferred parts (the slot
+  is restored), and the SSE session re-mint. The kernel `fetchPage` and
+  `_serverActionFor` (`POST /__gofastr/action`), the kiln tool POST
+  (`data-kiln-tool`), the desktop bridge POST (`desktop.call`), and the
+  embed handshake's `exchange`, `refresh`, and `content` fetches pass
+  `redirect: 'error'` and refuse redirects outright (`fetchPage` returns
+  `''`, `_serverActionFor` returns `null`).
+- The navigators, prefetch and the intercept overlay already handled it
+  (`_followed` in `frag/nav.js`). Headless behaviours follow the same
+  rule: a sortable reorder whose commit redirects reverts, its conflict
+  refresh mounts nothing, and a selection Copy fails.
 
 ### Cookie-set + redirect: the canonical auth flow
 
@@ -2316,7 +2330,7 @@ completeness test: when it can't, you found the gap.
   generic, not by being tiny in source (the runtime is ~7,400 lines of
   vanilla JS: a core `runtime.js` plus per-feature split modules under
   `core-ui/runtime/src/`), but by being carved and budgeted: a page
-  loads `core.js` (at most `coreGoalGZ` — 17,065 B gzipped at level 6,
+  loads `core.js` (at most `coreGoalGZ` — 17,089 B gzipped at level 6,
   enforced by `core-ui/runtime/budget_test.go`) plus only the demand modules
   its components actually use (default ≤3 KB gzipped each; tracked per-module
   overrides live in `budget_test.go`, including `envelope`, `rpc`,

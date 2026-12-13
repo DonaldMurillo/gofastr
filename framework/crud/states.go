@@ -624,11 +624,11 @@ func nonNil(s []string) []string {
 func (ch *CrudHandler) Transition() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if err := enforceJSONOnly(r); err != nil {
-			writeContentTypeError(w, r, err)
+		if !ch.requireScope(w, r, opUpdate) {
 			return
 		}
-		if !ch.requireScope(w, r, opUpdate) {
+		if err := enforceJSONOnly(r); err != nil {
+			writeContentTypeError(w, r, err)
 			return
 		}
 		id, key := ch.pathID(r), r.PathValue(transitionParam(ch.keyCols()))

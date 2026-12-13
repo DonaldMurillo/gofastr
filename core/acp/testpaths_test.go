@@ -24,7 +24,7 @@ func normalizeTestCWDs(frame []byte) []byte {
 	if runtime.GOOS != "windows" {
 		return frame
 	}
-	for _, path := range []string{"/tmp/p", "/tmp/proj", "/tmp/safe"} {
+	for _, path := range []string{"/tmp", "/tmp/p", "/tmp/q", "/tmp/proj", "/tmp/safe"} {
 		old, _ := json.Marshal(path)
 		replacement, err := json.Marshal(testAbsoluteCWD(path))
 		if err != nil {

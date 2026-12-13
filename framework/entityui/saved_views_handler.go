@@ -116,7 +116,7 @@ func (u *UI) createSavedView(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	s := &listState{m: m, key: body.Key, p: listParamsFor(body.Key)}
 	if filter != "" {
-		if _, err := dsl.ParsePredicate(filter, m.e.GetFields()); err != nil {
+		if _, err := dsl.ParsePredicate(filter, u.queryableFields(ctx, m, nil)); err != nil {
 			writeBulkError(w, r, http.StatusBadRequest, reasonSavedBadFilter)
 			return
 		}

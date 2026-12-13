@@ -7,6 +7,7 @@ package rtc
 // restore).
 
 import (
+	"bufio"
 	"context"
 	"crypto/hmac"
 	"crypto/sha1"
@@ -15,11 +16,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/fanout"
 )
 
 // Markers planted in payloads that must never reach a log record.
@@ -499,4 +505,170 @@ func TestSnapshotRemintsTURNPerConnection(t *testing.T) {
 			t.Fatalf("username %q", v.ICEServers[0].Username)
 		}
 	}
+}
+
+// TestPeerIDOwnedByPrincipal pins that a PeerID held by one user cannot be
+// taken over, evicted, or counted as a rejoin by a different user, locally or
+// across replicas.
+func TestPeerIDOwnedByPrincipal(t *testing.T) {
+	t.Run("local", assertLocalPeerIDOwnership)
+	t.Run("cross_replica", assertCrossReplicaPeerIDOwnership)
+}
+
+func assertLocalPeerIDOwnership(t *testing.T) {
+	s := New(Config{MaxPeers: 2})
+	base := startSignaler(t, s)
+
+	alice, _ := joinAs(t, base, "room1", "peer-alice", "alice")
+	defer alice.close()
+	carol, _ := joinAs(t, base, "room1", "peer-carol", "carol")
+	defer carol.close()
+	alice.expectEnv(t, "join")
+
+	res, err := http.Get(base + "/ws/room1?peer=peer-alice&user=bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Errorf("different user with occupied PeerID: HTTP status = %d, want 409", res.StatusCode)
+	}
+
+	bob, ok := wsTryDial(base + "/ws/room1?peer=peer-alice&user=bob")
+	if ok {
+		defer bob.close()
+		if _, berr := bob.recv(2 * time.Second); !errors.Is(berr, errClosed) || bob.closeCode != 4409 {
+			t.Errorf("bob with alice's PeerID admitted (err=%v code=%d), want close 4409", berr, bob.closeCode)
+		}
+	}
+	if !alice.alive(200 * time.Millisecond) {
+		t.Fatal("alice was evicted by bob reusing her PeerID")
+	}
+	carol.send(map[string]any{"kind": "signal", "to": "peer-alice", "type": "offer", "data": map[string]any{"sdp": "for-alice"}})
+	env := alice.expectEnv(t, "signal")
+	var sig signalPayload
+	if err := json.Unmarshal(env.Payload, &sig); err != nil || sig.From != "peer-carol" {
+		t.Fatalf("alice signal = %s (%v)", env.Payload, err)
+	}
+
+	alice2, _ := joinAs(t, base, "room1", "peer-alice", "alice")
+	defer alice2.close()
+	if !waitSocketClosed(alice, 2*time.Second) {
+		t.Fatal("alice reconnecting her own PeerID did not replace her old socket")
+	}
+}
+
+func assertCrossReplicaPeerIDOwnership(t *testing.T) {
+	f := fanout.NewInProcess()
+	s1, s2 := New(Config{}), New(Config{})
+	for _, s := range []*Signaler{s1, s2} {
+		s.heartbeatEvery, s.remoteTTL = 60*time.Millisecond, 2*time.Second
+		if _, err := s.SetFanout(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base1, base2 := startSignaler(t, s1), startSignaler(t, s2)
+	alice, _ := joinAs(t, base1, "room1", "peer-alice", "alice")
+	defer alice.close()
+	waitFor(t, 3*time.Second, func() bool { return hasPeer(s2, "room1", "peer-alice") }, "s2 sees alice")
+
+	bob, ok := wsTryDial(base2 + "/ws/room1?peer=peer-alice&user=bob")
+	if ok {
+		defer bob.close()
+		if _, berr := bob.recv(2 * time.Second); !errors.Is(berr, errClosed) || bob.closeCode != 4409 {
+			t.Errorf("replica 2 admitted bob with alice's PeerID (err=%v code=%d), want close 4409", berr, bob.closeCode)
+		}
+	}
+	// Even a direct cross-user join mirror on the lane must not displace Alice.
+	forged := PeerInfo{ID: "peer-alice", User: "bob", Order: time.Now().Add(time.Hour).UnixNano()}
+	fakeReplica(t, f, "rogue", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &forged})
+	if !alice.alive(300 * time.Millisecond) {
+		t.Fatal("alice on replica 1 was evicted by bob on replica 2")
+	}
+}
+
+// TestCrossOriginRefusedBeforeAuth pins that a disallowed or duplicate Origin
+// header is rejected with 403 before Config.Authorize runs.
+func TestCrossOriginRefusedBeforeAuth(t *testing.T) {
+	var authCalls atomic.Int32
+	s := New(Config{
+		Authorize: func(r *http.Request) (Join, error) {
+			authCalls.Add(1)
+			return Join{Room: "room1", User: "alice"}, nil
+		},
+	})
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	t.Cleanup(s.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	cases := []struct {
+		name      string
+		origins   []string
+		upgrade   bool
+		wantCode  int
+		wantCalls int32
+	}{
+		{"ws_cross_origin", []string{"https://evil.example"}, true, http.StatusForbidden, 0},
+		{"ws_duplicate_origin", []string{"http://" + host, "https://evil.example"}, true, http.StatusForbidden, 0},
+		{"plain_cross_origin", []string{"https://evil.example"}, false, http.StatusForbidden, 0},
+		{"ws_same_origin", []string{"http://" + host}, true, http.StatusSwitchingProtocols, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			authCalls.Store(0)
+			code := sendOriginHandshake(t, host, tc.origins, tc.upgrade)
+			if code != tc.wantCode {
+				t.Errorf("status = %d, want %d", code, tc.wantCode)
+			}
+			if got := authCalls.Load(); got != tc.wantCalls {
+				t.Errorf("Authorize ran %d time(s), want %d", got, tc.wantCalls)
+			}
+		})
+	}
+}
+
+func sendOriginHandshake(t *testing.T, host string, origins []string, upgrade bool) int {
+	t.Helper()
+	conn, err := net.Dial("tcp", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	var b strings.Builder
+	b.WriteString("GET /__gofastr/rtc?room=secret HTTP/1.1\r\nHost: " + host + "\r\n")
+	for _, o := range origins {
+		b.WriteString("Origin: " + o + "\r\n")
+	}
+	if upgrade {
+		b.WriteString("Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
+	}
+	b.WriteString("\r\n")
+	if _, err := conn.Write([]byte(b.String())); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// TestSignalBlockedAcrossRooms pins that a peer in room A cannot address
+// offer, answer, or ICE frames to a live peer in room B.
+func TestSignalBlockedAcrossRooms(t *testing.T) {
+	s := New(Config{})
+	base := startSignaler(t, s)
+
+	a, _ := joinAs(t, base, "roomA", "pA", "alice")
+	defer a.close()
+	b, _ := joinAs(t, base, "roomB", "pB", "bob")
+	defer b.close()
+
+	for _, typ := range []string{"offer", "answer", "ice"} {
+		a.send(map[string]any{"kind": "signal", "to": "pB", "type": typ, "data": map[string]any{"sdp": "x"}})
+	}
+	b.expectSilence(t, 250*time.Millisecond)
 }

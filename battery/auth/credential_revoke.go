@@ -8,7 +8,8 @@ import (
 
 type credentialSnapshot struct {
 	userID, email, hash string
-	ok                  bool // false: nothing to compare (no store, no such user)
+	ok                  bool // true: compare stored hash against snapshot
+	gone                bool // true: UserStore was configured and did not hold the user
 }
 
 func (m *AuthManager) snapshotCredential(ctx context.Context, userID string) (credentialSnapshot, error) {
@@ -18,14 +19,17 @@ func (m *AuthManager) snapshotCredential(ctx context.Context, userID string) (cr
 	}
 	u, err := store.FindByID(ctx, userID)
 	if errors.Is(err, ErrUserNotFound) {
-		return credentialSnapshot{}, nil
+		return credentialSnapshot{gone: true}, nil
 	}
 	if err != nil {
 		return credentialSnapshot{}, err
 	}
+	if u == nil {
+		return credentialSnapshot{gone: true}, nil
+	}
 	_, hash, err := store.FindByEmail(ctx, u.GetEmail())
 	if errors.Is(err, ErrUserNotFound) {
-		return credentialSnapshot{}, nil
+		return credentialSnapshot{gone: true}, nil
 	}
 	if err != nil {
 		return credentialSnapshot{}, err
@@ -40,6 +44,9 @@ func undoContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (s credentialSnapshot) moved(ctx context.Context, m *AuthManager) bool {
+	if s.gone {
+		return true
+	}
 	if !s.ok {
 		return false
 	}

@@ -36,13 +36,13 @@ The default router selects channels from populated `Recipient` fields (`Email` â
 ## Templates, XSS safety, and email extras
 
 - **`HTMLBody` is escaped via `html/template`:** user-supplied values in `Data` are contextually HTML-escaped (neutralizing `javascript:` URLs and tags); opt trusted HTML out explicitly with `template.HTML`. `Subject` strips CR/LF/NUL.
-- **`Template.Extra`:** `EmailChannel` forwards `Extra["attachments"]` (`[]email.Attachment`; wrong type returns `notify.ErrInvalidAttachments`) and `Extra["headers"]` (refusing reserved headers). A templated `Extra["from"]` is **rejected** with an error so templates cannot spoof the sender address.
-- **Recipient validation:** `EmailChannel` validates addresses with `email.ValidateAddress` (`notify.ErrUnsafeRecipient` on malformed or comma-joined addresses).
+- **`Template.Extra` and header screening:** `EmailChannel` refuses control, invisible, or invalid UTF-8 bytes in `Subject`, attachment `Filename` and `ContentType`, and `Extra["headers"]` with `notify.ErrUnsafeHeader` before calling the sender. It forwards `Extra["attachments"]` (`[]email.Attachment`; wrong type returns `notify.ErrInvalidAttachments`) and `Extra["headers"]`, refusing reserved routing and MIME headers (`From`, `Sender`, `Reply-To`, `To`, `Cc`, `Bcc`, `Return-Path`, `Resent-*`, `Subject`, `Content-Type`, `Content-Transfer-Encoding`, `MIME-Version`). A templated `Extra["from"]` is **rejected** with `notify.ErrUnsafeHeader` so templates cannot spoof the sender address.
+- **Recipient validation:** `EmailChannel` validates addresses with `email.ValidateAddress` (`notify.ErrUnsafeRecipient` on malformed addresses and on group or comma-joined address lists, which `email.ValidateAddress` refuses).
 - **Localized notifications:** set `Recipient.Locale` and implement `Templater` with `core/i18n` phrases so each notification renders in the recipient's language rather than the caller's.
 
 ## Writing a custom channel and error handling
 
-Implement `Name() string` and `Send(ctx, Notification, Rendered) error`. All selected channels fire concurrently under panic recovery; `Send` waits for every channel and returns the first error (while `WithErrorCallback` observes all failures).
+Implement `Name() string` and `Send(ctx, Notification, Rendered) error`. All selected channels fire concurrently under panic recovery (panic values are scrubbed and bounded through `textsafe.Recovered`); `Send` waits for every channel and returns the first error (while `WithErrorCallback` observes all failures). `LoggerChannel` scrubs control and invisible bytes from `Notification.Type` and redacts credential URLs and Bearer tokens from `Subject` and `TextBody` via `email.RedactBody`.
 
 ## Common mistakes
 

@@ -107,7 +107,7 @@ func buildFreshnessApp(t *testing.T) (dir, bin string) {
 	for _, f := range mustRenderAppSpecFiles(t, freshnessAppSpec(t)) {
 		clitest.WriteFileAll(t, filepath.Join(dir, f.Name), f.Content)
 	}
-	bin = filepath.Join(dir, "app")
+	bin = clitest.TestExecutablePath(filepath.Join(dir, "app"))
 	build := exec.Command("go", "build", "-mod=mod", "-o", bin, ".")
 	build.Dir = dir
 	if out, err := build.CombinedOutput(); err != nil {

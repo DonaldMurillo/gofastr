@@ -68,42 +68,8 @@ func (d *ImageDerivatives) Validate() error {
 		return nil
 	}
 	for i := range d.Variants {
-		v := &d.Variants[i]
-		if len(v.StorageRef) > MaxFileFieldStringBytes {
-			return fmt.Errorf("%w: variant %d storage_ref is %d bytes (max %d)",
-				ErrFileFieldOversize, i, len(v.StorageRef), MaxFileFieldStringBytes)
-		}
-		if isUnsafeURLScheme(v.StorageRef) {
-			return fmt.Errorf("%w: variant %d storage_ref %q", ErrFileFieldURLScheme, i, v.StorageRef)
-		}
-		if hasTraversal(v.StorageRef) {
-			return fmt.Errorf("%w: variant %d storage_ref %q", ErrFileFieldTraversal, i, v.StorageRef)
-		}
-		if idx := indexControlByte(v.StorageRef); idx >= 0 {
-			return fmt.Errorf("%w: variant %d storage_ref contains %#x at offset %d",
-				ErrFileFieldControlBytes, i, v.StorageRef[idx], idx)
-		}
-		if r, off := indexForgedRune(v.StorageRef); off >= 0 {
-			return fmt.Errorf("%w: variant %d storage_ref contains invisible or bidi rune U+%04X at offset %d",
-				ErrFileFieldControlBytes, i, r, off)
-		}
-		if len(v.MIME) > MaxFileFieldStringBytes {
-			return fmt.Errorf("%w: variant %d mime is %d bytes (max %d)",
-				ErrFileFieldOversize, i, len(v.MIME), MaxFileFieldStringBytes)
-		}
-		if r, off := indexForgedRune(v.MIME); off >= 0 {
-			return fmt.Errorf("%w: variant %d mime contains invisible or bidi rune U+%04X at offset %d",
-				ErrFileFieldControlBytes, i, r, off)
-		}
-		if idx := indexControlByte(v.MIME); idx >= 0 {
-			return fmt.Errorf("%w: variant %d mime contains %#x at offset %d",
-				ErrFileFieldControlBytes, i, v.MIME[idx], idx)
-		}
-		if v.MIME != "" && !isSafeMIMEString(v.MIME) {
-			return fmt.Errorf("%w: variant %d mime %q", ErrFileFieldMimeUnsafe, i, v.MIME)
-		}
-		if v.Width < 0 || v.Height < 0 {
-			return fmt.Errorf("%w: variant %d is %dx%d", ErrFileFieldSize, i, v.Width, v.Height)
+		if err := validateDerivedVariant(i, &d.Variants[i]); err != nil {
+			return err
 		}
 	}
 	if len(d.Placeholder) > MaxFileFieldStringBytes {
@@ -114,8 +80,70 @@ func (d *ImageDerivatives) Validate() error {
 		return fmt.Errorf("%w: blurhash is %d bytes (max %d)",
 			ErrFileFieldOversize, len(d.BlurHash), MaxFileFieldStringBytes)
 	}
+	if idx := indexControlByte(d.BlurHash); idx >= 0 {
+		return fmt.Errorf("%w: blurhash contains %#x at offset %d",
+			ErrFileFieldControlBytes, d.BlurHash[idx], idx)
+	}
+	if r, off := indexForgedRune(d.BlurHash); off >= 0 {
+		return fmt.Errorf("%w: blurhash contains invisible or bidi rune U+%04X at offset %d",
+			ErrFileFieldControlBytes, r, off)
+	}
 	if d.Placeholder != "" && !urlsafe.InlineRaster(d.Placeholder) {
 		return fmt.Errorf("%w: placeholder is not an inline raster image", ErrFileFieldURLScheme)
+	}
+	return nil
+}
+
+func validateDerivedVariant(i int, v *DerivedVariant) error {
+	if err := validateVariantRef(i, v.StorageRef); err != nil {
+		return err
+	}
+	if err := validateVariantMIME(i, v.MIME); err != nil {
+		return err
+	}
+	if v.Width < 0 || v.Height < 0 {
+		return fmt.Errorf("%w: variant %d is %dx%d", ErrFileFieldSize, i, v.Width, v.Height)
+	}
+	return nil
+}
+
+func validateVariantRef(i int, ref string) error {
+	if len(ref) > MaxFileFieldStringBytes {
+		return fmt.Errorf("%w: variant %d storage_ref is %d bytes (max %d)",
+			ErrFileFieldOversize, i, len(ref), MaxFileFieldStringBytes)
+	}
+	if isUnsafeURLScheme(ref) {
+		return fmt.Errorf("%w: variant %d storage_ref %q", ErrFileFieldURLScheme, i, ref)
+	}
+	if hasTraversal(ref) {
+		return fmt.Errorf("%w: variant %d storage_ref %q", ErrFileFieldTraversal, i, ref)
+	}
+	if idx := indexControlByte(ref); idx >= 0 {
+		return fmt.Errorf("%w: variant %d storage_ref contains %#x at offset %d",
+			ErrFileFieldControlBytes, i, ref[idx], idx)
+	}
+	if r, off := indexForgedRune(ref); off >= 0 {
+		return fmt.Errorf("%w: variant %d storage_ref contains invisible or bidi rune U+%04X at offset %d",
+			ErrFileFieldControlBytes, i, r, off)
+	}
+	return nil
+}
+
+func validateVariantMIME(i int, mime string) error {
+	if len(mime) > MaxFileFieldStringBytes {
+		return fmt.Errorf("%w: variant %d mime is %d bytes (max %d)",
+			ErrFileFieldOversize, i, len(mime), MaxFileFieldStringBytes)
+	}
+	if r, off := indexForgedRune(mime); off >= 0 {
+		return fmt.Errorf("%w: variant %d mime contains invisible or bidi rune U+%04X at offset %d",
+			ErrFileFieldControlBytes, i, r, off)
+	}
+	if idx := indexControlByte(mime); idx >= 0 {
+		return fmt.Errorf("%w: variant %d mime contains %#x at offset %d",
+			ErrFileFieldControlBytes, i, mime[idx], idx)
+	}
+	if mime != "" && !isSafeMIMEString(mime) {
+		return fmt.Errorf("%w: variant %d mime %q", ErrFileFieldMimeUnsafe, i, mime)
 	}
 	return nil
 }

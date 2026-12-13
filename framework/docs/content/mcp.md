@@ -357,7 +357,7 @@ Cursors are scoped to their list method and signing key. With an app secret (`GO
 
 ## MCP Apps & widget client
 
-`RegisterApp(mcp.AppConfig{...})` registers an interactive HTML `ui://` resource and its launching tool together. Configure iframe CSP allowlists via `mcp.AppCSP` (`ConnectDomains`, `ResourceDomains`, `FrameDomains`, `BaseURIDomains`).
+`RegisterApp(mcp.AppConfig{...})` registers an interactive HTML `ui://` resource and its launching tool together. Configure iframe CSP allowlists via `mcp.AppCSP` (`ConnectDomains`, `ResourceDomains`, `FrameDomains`, `BaseURIDomains`). Wrapping `AppConfig.Handler` with `mcp.Gated` (or `mcp.Decorate` around it) gates the `ui://` resource (`resources/list`, `resources/read`, and `list_changed` notifications) and hides the app's tool in `tools/list` for refused callers.
 
 Because chat hosts render widgets inside sandboxed iframes on their own origin, inline the widget client script using `mcp.WidgetDocument` (recommended—see [agent-host.md](agent-host.md)) or `mcp.WidgetClientJS()`:
 

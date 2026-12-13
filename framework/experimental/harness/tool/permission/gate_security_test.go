@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -297,5 +298,40 @@ func TestSessionRulesDoNotLeakAcrossSessions(t *testing.T) {
 	}
 	if got := e.Evaluate(a, "Bash", "git push origin main", true); got != DecisionAllow {
 		t.Errorf("the granting session lost its own rule: %v", got)
+	}
+}
+
+// TestQuietBashBlocksFlagsAndBraces pins that quiet-mode Bash rejects quoted
+// git-branch mutation flags, bundled or attached short-flag paths, single-dash
+// =file flags, and unquoted shell brace expansions.
+func TestQuietBashBlocksFlagsAndBraces(t *testing.T) {
+	e, repo := quietRepo(t)
+	outsideFile := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outsideFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(repo, "leak")); err != nil {
+		t.Fatalf("symlink file: %v", err)
+	}
+	sess := ids.NewSessionID()
+
+	for _, cmd := range []string{"git branch --list feat*", "grep -R foo .", "rg 'foo{2,3}' ."} {
+		if got := e.Evaluate(sess, "Bash", cmd, true); got != DecisionAllow {
+			t.Fatalf("happy Bash %q = %s, want allow", cmd, got)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git branch --list "--no-list" "-D" main`,
+		`git branch --list '--no-list' pwned`,
+		`grep -if/etc/passwd go.mod`,
+		`grep -fleak go.mod`,
+		`find . -files0-from=/etc/passwd`,
+		`cat {.,..}/secret`,
+		`cat {/etc/passwd,go.mod}`,
+	} {
+		if got := e.Evaluate(sess, "Bash", cmd, true); got != DecisionAsk {
+			t.Errorf("Bash %q = %s, want ask", cmd, got)
+		}
 	}
 }
