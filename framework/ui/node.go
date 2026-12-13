@@ -250,17 +250,13 @@ type statusBadgeNode struct {
 }
 
 func (n statusBadgeNode) RenderTo(w *render.Buf) {
-	var b strings.Builder
-	b.WriteString("fui-badge fui-badge--")
-	b.WriteString(string(n.v))
+	cls := "fui-badge--" + string(n.v)
 	if n.cfg.Dot {
-		b.WriteString(" fui-badge--dot")
+		cls += " fui-badge--dot"
 	}
-	if n.cfg.Class != "" {
-		b.WriteByte(' ')
-		b.WriteString(n.cfg.Class)
-	}
-	writeSimpleRootOpen(w, "span", b.String(), n.cfg.ID, "ui-badge", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
+	cls = joinNonEmpty(cls, n.cfg.Class)
+	fullClass := joinNonEmpty("fui-badge", strings.TrimSpace(cls))
+	writeSimpleRootOpen(w, "span", fullClass, n.cfg.ID, "ui-badge", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
 	w.WriteEscaped(n.cfg.Label)
 	w.WriteString("</span>")
 }

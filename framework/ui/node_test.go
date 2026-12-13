@@ -93,6 +93,8 @@ func testLayoutNodesParity(t *testing.T) {
 	for _, cfg := range []StatusBadgeConfig{
 		{Label: "healthy", Variant: StatusSuccess, Dot: true, Class: "pill", ID: "b1", ExtraAttrs: html.Attrs{"aria-label": "Status", "data-b": "1"}},
 		{Label: "pending"},
+		{Label: "spaced", Class: " x "},
+		{Label: "blank", Class: "   "},
 	} {
 		assertNodeMatchesHTML(t, "StatusBadgeNode", render.Render(StatusBadgeNode(cfg)), StatusBadge(cfg))
 	}
@@ -328,6 +330,16 @@ func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
 		render.Render(CardNode(CardNodeConfig{Heading: "Empty", Action: render.HTML(""), Footer: render.HTML("")}, render.HTML(""))),
 		Card(CardConfig{Heading: "Empty"}, ""),
 	)
+	for _, cls := range []string{" x ", "   "} {
+		assertNodeMatchesHTML(t, "CardNode trimmed class",
+			render.Render(CardNode(CardNodeConfig{Heading: "Trim", Class: cls}, render.TextNode("body"))),
+			Card(CardConfig{Heading: "Trim", Class: cls}, render.Text("body")),
+		)
+		assertNodeMatchesHTML(t, "StatCardNode trimmed class",
+			render.Render(StatCardNode(StatCardConfig{Label: "Latency", Value: "12 ms", Class: cls})),
+			StatCard(StatCardConfig{Label: "Latency", Value: "12 ms", Class: cls}),
+		)
+	}
 
 	colHTML := Collapsible(CollapsibleConfig{Summary: "Specs", ID: "spec-1", Open: true, Name: "grp", ExtraAttrs: html.Attrs{"aria-label": "Specs", "data-c": "1"}}, html.Paragraph(html.TextConfig{}, render.Text("details")))
 	colNodeHTML := render.Render(CollapsibleNode(CollapsibleConfig{Summary: "Specs", ID: "spec-1", Open: true, Name: "grp", ExtraAttrs: html.Attrs{"aria-label": "Specs", "data-c": "1"}}, html.ParagraphNode(html.TextConfig{}, render.TextNode("details"))))

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
@@ -318,7 +319,11 @@ func (k *Key[T]) Get(ctx context.Context) (T, error) {
 		return zero, fmt.Errorf("%w: %q", ErrNoResolver, k.id.name)
 	}
 	cell := st.store.cellFor(k.id)
-	val, err := cell.resolve(ctx, decl.fn, st.phase)
+	runCtx := ctx
+	if pageCtx, ok := ctx.Value(pageIDCtxKey{}).(context.Context); ok {
+		runCtx = render.WithIDScopeFrom(ctx, pageCtx)
+	}
+	val, err := cell.resolve(runCtx, decl.fn, st.phase)
 	if err != nil {
 		return zero, &ResolverError{Name: k.id.name, Phase: cell.phase, Err: err}
 	}

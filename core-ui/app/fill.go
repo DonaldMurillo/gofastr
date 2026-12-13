@@ -389,6 +389,8 @@ func idNamespace(addr string) string {
 
 type retainedHTMLKey struct{}
 
+type pageIDCtxKey struct{}
+
 func recordRetainedHTML(ctx context.Context, h render.HTML) {
 	if h == "" {
 		return
@@ -403,6 +405,7 @@ func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, er
 	rctx := ids.Context(0)
 	var retained []render.HTML
 	rctx = context.WithValue(rctx, retainedHTMLKey{}, &retained)
+	rctx = context.WithValue(rctx, pageIDCtxKey{}, rctx)
 	render.ReserveID(rctx, "cui-route-announce")
 	res, err := fn(rctx)
 	ids.ReserveRendered(0, res.HTML)

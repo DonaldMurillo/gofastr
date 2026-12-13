@@ -391,6 +391,54 @@ func TestNamespacedRegionIsIsolatedFromOuterExplicitID(t *testing.T) {
 	}
 }
 
+func TestRegionBatchSettlesNestedDerivedIDs(t *testing.T) {
+	ctx := WithIDScope(context.Background())
+	ns := WithIDNamespaceKind(ctx, 'k', "l:site")
+	b := NewRegionBatch(ns, 1)
+	rctx := b.Context(0)
+	id := UniqueID(rctx, "nav")
+	child := UniqueID(rctx, id+"-help")
+	grand := UniqueID(rctx, child+"-btn")
+	unsafe := UniqueID(rctx, id+"&tip")
+	ReserveID(rctx, "_k-l_3asite--nav&tip")
+	raw := HTML(`<a id="` + id + `"></a><b id="` + child + `"></b><c id="` + grand + `"></c><d id="` + Escape(unsafe) + `"></d>`)
+	settled := string(b.Settle(0)(raw))
+	if strings.Contains(settled, tokenPrefix) {
+		t.Fatalf("nested derived IDs leaked placeholder: %s", settled)
+	}
+	if !strings.Contains(settled, `<a id="_k-l_3asite--nav"></a>`) ||
+		!strings.Contains(settled, `<b id="_k-l_3asite--_k-l_3asite--nav-help"></b>`) ||
+		!strings.Contains(settled, `<c id="_k-l_3asite--_k-l_3asite--_k-l_3asite--nav-help-btn"></c>`) ||
+		!strings.Contains(settled, `<d id="_k-l_3asite--_k-l_3asite--nav&amp;tip"></d>`) {
+		t.Errorf("unexpected settled nested IDs: %s", settled)
+	}
+	if seed := SettleIDs(ctx, child); strings.Contains(seed, tokenPrefix) || seed != "_k-l_3asite--_k-l_3asite--nav-help" {
+		t.Errorf("SettleIDs(child) = %q, want _k-l_3asite--_k-l_3asite--nav-help", seed)
+	}
+}
+
+func TestWithIDScopeFromPreservesValuesAndCancellation(t *testing.T) {
+	type key struct{}
+	page := WithIDScope(context.Background())
+	cancelCtx, cancel := context.WithCancel(WithIDNamespaceKind(page, 'k', "l:site"))
+	valCtx := context.WithValue(cancelCtx, key{}, "keep")
+	rebound := WithIDScopeFrom(valCtx, page)
+	if rebound.Value(key{}) != "keep" {
+		t.Fatalf("WithIDScopeFrom dropped value: %v", rebound.Value(key{}))
+	}
+	if got := UniqueID(rebound, "panel"); got != "panel" {
+		t.Errorf("UniqueID(rebound, panel) = %q, want panel", got)
+	}
+	unscoped := WithIDScopeFrom(valCtx, context.Background())
+	if HasIDScope(unscoped) {
+		t.Errorf("WithIDScopeFrom(valCtx, Background) kept an ID scope")
+	}
+	cancel()
+	if rebound.Err() != context.Canceled {
+		t.Errorf("WithIDScopeFrom dropped cancellation: %v", rebound.Err())
+	}
+}
+
 func writtenIDsReference(s string) []string {
 	var out []string
 	z := html.NewTokenizer(strings.NewReader(s))

@@ -820,7 +820,11 @@ func (deferredAsideFill) RenderCtx(ctx context.Context) render.HTML {
 }
 
 func TestNodeLayoutNamespacedIsolationAndSharedResolverParity(t *testing.T) {
-	t.Run("shared-resolver-no-placeholder-leak", testPartialNavSharedResolverNoPlaceholderLeak)
+	t.Run("shared-resolver-matches-across-chrome-area-and-screen", testPartialNavSharedResolverNoPlaceholderLeak)
+	t.Run("unscoped-render-no-placeholder-leak", testUnscopedPublicRenderNoPlaceholderLeak)
+	t.Run("nested-generated-ids-in-chrome-and-seed", testNestedGeneratedIDsInChromeAndSeed)
+	t.Run("lazy-route-area-sibling-order", testLazyRouteAreaSiblingOrderParity)
+	t.Run("loading-template-explicit-id-wins", testLoadingTemplateExplicitIDWins)
 	t.Run("deferred-outlet-namespace-per-island", testDeferredOutletNamespacePerIslandParity)
 	t.Run("chrome-id-referenced-by-route-area", testNodeLayoutChromeIDReferencedByRouteArea)
 	t.Run("resolver-order-matches-full-ssr", testPartialNavResolverOrderMatchesFullSSR)
@@ -835,48 +839,191 @@ func testPartialNavSharedResolverNoPlaceholderLeak(t *testing.T) {
 	a := NewApp("SharedResolverApp")
 	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{
 		Areas: []AreaSpec{{Name: "toolbar"}},
-	}, func(_ context.Context, l *LayoutTree) render.Node {
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
+		hdrID, err := panelKey.Get(ctx)
+		if err != nil {
+			t.Errorf("chrome panelKey.Get: %v", err)
+		}
 		return render.Group(
+			render.El("header", nil, render.El("button", map[string]string{"aria-controls": hdrID}, render.TextNode("hdr"))),
 			l.RouteAreaNode("toolbar", func(ctx context.Context, _ Match) render.Node {
 				id, err := panelKey.Get(ctx)
 				if err != nil {
-					t.Errorf("panelKey.Get: %v", err)
+					t.Errorf("toolbar panelKey.Get: %v", err)
 				}
 				return render.El("button", map[string]string{"aria-controls": id}, render.TextNode("toggle"))
 			}),
 			l.PrimaryNode(),
 		)
 	}))
-	a.Router.Screen(NewScreen("/a", testNodeScreen{}).Resolve(panelRes), nil)
+	a.Router.Screen(NewScreen("/a", sharedResolverPanelScreen{key: panelKey}).Resolve(panelRes), nil)
 	a.Router.Screen(NewScreen("/b", sharedResolverPanelScreen{key: panelKey}).Resolve(panelRes), nil)
 
-	fullRes, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	fullA, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("full /a: %v", err)
+	}
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
 	if err != nil {
 		t.Fatalf("full /b: %v", err)
 	}
-	partRes, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
 	if err != nil {
 		t.Fatalf("partial /b <- /a: %v", err)
 	}
-	if partRes.SwapLayer != "l:site" || len(partRes.Fills) != 1 {
-		t.Fatalf("SwapLayer=%q fills=%d, want l:site and 1", partRes.SwapLayer, len(partRes.Fills))
+	if partB.SwapLayer != "l:site" || len(partB.Fills) != 1 {
+		t.Fatalf("SwapLayer=%q fills=%d, want l:site and 1", partB.SwapLayer, len(partB.Fills))
 	}
-	wantFullScreen := `<div id="_r-l_3asite_7etoolbar--panel">screen</div>`
-	wantFullButton := `<button aria-controls="_r-l_3asite_7etoolbar--panel">toggle</button>`
-	if strings.Contains(string(fullRes.HTML), "gofastr-idref-") ||
-		!strings.Contains(string(fullRes.HTML), wantFullScreen) ||
-		!strings.Contains(string(fullRes.HTML), wantFullButton) {
-		t.Errorf("full /b missing settled resolver IDs: %s", fullRes.HTML)
+	wantHdr := `<header><button aria-controls="panel">hdr</button></header>`
+	wantScreen := `<div id="panel">screen</div>`
+	wantButton := `<button aria-controls="panel">toggle</button>`
+	assertSettledMarkupContains(t, "full /a", string(fullA.HTML), wantHdr, wantScreen, wantButton)
+	assertSettledMarkupContains(t, "full /b", string(fullB.HTML), wantHdr, wantScreen, wantButton)
+	assertSettledMarkupContains(t, "partial /b screen", string(partB.HTML), wantScreen)
+	if string(partB.Fills[0].HTML) != wantButton {
+		t.Errorf("partial /b toolbar fill = %q, want %q", partB.Fills[0].HTML, wantButton)
 	}
-	wantPartScreen := `<div id="panel">screen</div>`
-	wantPartButton := `<button aria-controls="panel">toggle</button>`
-	if strings.Contains(string(partRes.HTML), "gofastr-idref-") ||
-		!strings.Contains(string(partRes.HTML), wantPartScreen) {
-		t.Errorf("partial /b screen missing settled resolver ID: %s", partRes.HTML)
+}
+
+func assertSettledMarkupContains(t *testing.T, label, htmlStr string, want ...string) {
+	t.Helper()
+	if strings.Contains(htmlStr, "gofastr-idref-") {
+		t.Errorf("%s leaked unresolved placeholder: %s", label, htmlStr)
 	}
-	if strings.Contains(string(partRes.Fills[0].HTML), "gofastr-idref-") ||
-		string(partRes.Fills[0].HTML) != wantPartButton {
-		t.Errorf("partial /b toolbar fill = %q, want %q", partRes.Fills[0].HTML, wantPartButton)
+	for _, sub := range want {
+		if !strings.Contains(htmlStr, sub) {
+			t.Errorf("%s missing %q: %s", label, sub, htmlStr)
+		}
+	}
+}
+
+func testUnscopedPublicRenderNoPlaceholderLeak(t *testing.T) {
+	panelKey := NewKey[string]("unscoped-panel")
+	panelRes := panelKey.From(func(ctx context.Context) (string, error) {
+		return render.UniqueID(ctx, "panel"), nil
+	})
+	a := NewApp("UnscopedApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{
+		Areas: []AreaSpec{{Name: "bar"}},
+	}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.Group(
+			l.RouteAreaNode("bar", func(ctx context.Context, _ Match) render.Node {
+				id, err := panelKey.Get(ctx)
+				if err != nil {
+					t.Errorf("panelKey.Get: %v", err)
+				}
+				return render.El("button", map[string]string{"aria-controls": id}, render.TextNode("btn"))
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.Router.Screen(NewScreen("/a", sharedResolverPanelScreen{key: panelKey}).Resolve(panelRes), nil)
+
+	res, err := a.RenderPageResult(context.Background(), "/a")
+	if err != nil {
+		t.Fatalf("unscoped RenderPageResult(/a): %v", err)
+	}
+	if strings.Contains(string(res.HTML), "gofastr-idref-") ||
+		!strings.Contains(string(res.HTML), `<button aria-controls="panel">btn</button>`) ||
+		!strings.Contains(string(res.HTML), `<div id="panel">screen</div>`) {
+		t.Errorf("unscoped render leaked placeholder or diverged: %s", res.HTML)
+	}
+}
+
+func testNestedGeneratedIDsInChromeAndSeed(t *testing.T) {
+	a := NewApp("NestedIDApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{}, func(ctx context.Context, l *LayoutTree) render.Node {
+		id := render.UniqueID(ctx, "nav")
+		child := render.UniqueID(ctx, id+"-help")
+		grand := render.UniqueID(ctx, child+"-btn")
+		retainedAnchorSlice.Seed(ctx, child)
+		return render.Group(
+			render.El("header", map[string]string{"id": id},
+				render.El("span", map[string]string{"id": child}, render.TextNode("help")),
+				render.El("button", map[string]string{"id": grand}, render.TextNode("btn")),
+			),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testExplicitIDNodeScreen{id: "a", bindSlice: retainedAnchorSlice}), nil)
+
+	ctx := store.WithValues(render.WithIDScope(context.Background()))
+	res, err := a.RenderPageResult(ctx, "/a")
+	if err != nil {
+		t.Fatalf("full /a: %v", err)
+	}
+	if strings.Contains(string(res.HTML), "gofastr-idref-") {
+		t.Errorf("nested generated IDs leaked placeholder in HTML: %s", res.HTML)
+	}
+	seedVal, _ := store.SeedFor(ctx, string(res.HTML))["retained.anchor"].(string)
+	if seedVal == "" || strings.Contains(seedVal, "gofastr-idref-") {
+		t.Errorf("nested generated ID leaked placeholder in signal seed: %q", seedVal)
+	}
+}
+
+func testLazyRouteAreaSiblingOrderParity(t *testing.T) {
+	a := NewApp("LazyOrderApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{
+		Areas: []AreaSpec{{Name: "bar"}},
+	}, func(ctx context.Context, l *LayoutTree) render.Node {
+		var hdrID string
+		return render.Group(
+			render.Func(func(w *render.Buf) {
+				hdrID = render.UniqueID(ctx, "nav")
+				w.WriteString(`<header id="`)
+				w.WriteEscaped(hdrID)
+				w.WriteString(`">top</header>`)
+			}),
+			l.RouteAreaNode("bar", func(_ context.Context, _ Match) render.Node {
+				return render.El("button", map[string]string{"aria-controls": hdrID}, render.TextNode("jump"))
+			}),
+			l.PrimaryNode(),
+		)
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/b", testNodeScreen{}), nil)
+
+	wantBtn := `<button aria-controls="_k-l_3asite--nav">jump</button>`
+	fullB, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/b")
+	if err != nil {
+		t.Fatalf("full /b: %v", err)
+	}
+	if !strings.Contains(string(fullB.HTML), wantBtn) {
+		t.Errorf("full /b missing %q: %s", wantBtn, fullB.HTML)
+	}
+	partB, err := a.RenderPartialFromResult(render.WithIDScope(context.Background()), "/b", "/a")
+	if err != nil {
+		t.Fatalf("partial /b <- /a: %v", err)
+	}
+	if len(partB.Fills) != 1 || string(partB.Fills[0].HTML) != wantBtn {
+		t.Errorf("partial /b bar fill = %+v, want %q", partB.Fills, wantBtn)
+	}
+}
+
+type explicitCollisionLoadingComp struct {
+	component.ContextOnly
+}
+
+func (explicitCollisionLoadingComp) RenderCtx(ctx context.Context) render.HTML {
+	return render.Raw(`<div id="` + render.UniqueID(ctx, "busy") + `"></div><span id="_q-l_3asite--busy"></span>`)
+}
+
+func testLoadingTemplateExplicitIDWins(t *testing.T) {
+	a := NewApp("LoadingIDApp")
+	a.SetDefaultLayout(NewNodeLayout("site", LayoutSpec{
+		Primary: PrimaryConfig{Loading: &Loading{Show: explicitCollisionLoadingComp{}}},
+	}, func(_ context.Context, l *LayoutTree) render.Node {
+		return l.PrimaryNode()
+	}))
+	a.RegisterScreen(NewScreen("/a", testNodeScreen{}), nil)
+
+	res, err := a.RenderPageResult(render.WithIDScope(context.Background()), "/a")
+	if err != nil {
+		t.Fatalf("full /a: %v", err)
+	}
+	want := `<div id="_q-l_3asite--busy-2"></div><span id="_q-l_3asite--busy"></span>`
+	if !strings.Contains(string(res.HTML), want) {
+		t.Errorf("loading template failed to reserve explicit ID before settling derived ID: %s", res.HTML)
 	}
 }
 
@@ -1002,7 +1149,7 @@ func testPartialNavResolverOrderMatchesFullSSR(t *testing.T) {
 	if resCalls != 1 || sawMarker != "from-area" {
 		t.Errorf("resolver calls=%d marker=%q, want 1 and from-area", resCalls, sawMarker)
 	}
-	wantNav := `<nav><a id="_r-l_3asite_7enav--btn">first</a><button id="_r-l_3asite_7enav--btn-2">second</button></nav>`
+	wantNav := `<nav><a id="_r-l_3asite_7enav--btn">first</a><button id="btn">second</button></nav>`
 	if !strings.Contains(string(fullRes.HTML), wantNav) {
 		t.Fatalf("full SSR missing expected nav order: %s", fullRes.HTML)
 	}
