@@ -303,6 +303,7 @@ func (c *claimRig) oauthStatus(provider string) int {
 
 func TestOAuthNonceFloodDoesNotLockOutCallbacks(t *testing.T) {
 	p := NewOAuth2Plugin(OAuth2Config{StateSecret: "test-state-secret-01"})
+	durableOAuthStates(t, p)
 	liveUntil := time.Now().Add(stateTTL)
 	for i := range nonceMaxEntries {
 		p.usedNonces[fmt.Sprintf("flood-%d", i)] = liveUntil

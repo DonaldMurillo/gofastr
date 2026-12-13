@@ -430,11 +430,15 @@ func TestAddRefusesLegacyLayout(t *testing.T) {
 	}
 	frag := filepath.Join(dir, "fragment.yml")
 	os.WriteFile(frag, []byte(addFragmentAppSpec()), 0o644)
-	code := clitest.CovT_capExit(t, func() {
-		clitest.CovT_capStdout(t, func() {
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() {
 			GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
 		})
 	})
+	if strings.Contains(out, "gofastr pack") || strings.Contains(out, "--force") || !strings.Contains(out, "scratch") {
+		t.Errorf("diagnostic must preserve owned Go and offer scratch generation: %s", out)
+	}
 	if code != 1 {
 		t.Fatalf("want exit 1 for --add into legacy layout, got %d", code)
 	}
@@ -925,11 +929,15 @@ func TestAddRefusesAggregatedScreensLayout(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "screens.go"), []byte(legacyAggregatedScreensGo), 0o644)
 	frag := filepath.Join(dir, "fragment.yml")
 	os.WriteFile(frag, []byte(addScreenFragment()), 0o644)
-	code := clitest.CovT_capExit(t, func() {
-		clitest.CovT_capStdout(t, func() {
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() {
 			GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
 		})
 	})
+	if strings.Contains(out, "gofastr pack") || strings.Contains(out, "--force") || !strings.Contains(out, "scratch") {
+		t.Errorf("diagnostic must preserve owned Go and offer scratch generation: %s", out)
+	}
 	if code != 1 {
 		t.Fatalf("want exit 1 for --add into aggregated screens.go layout, got %d", code)
 	}

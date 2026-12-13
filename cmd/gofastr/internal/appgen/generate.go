@@ -659,378 +659,461 @@ func refuseUnscopedPII(bp appspec.AppSpec, options GenerateOptions) {
 	cli.OsExit(1)
 }
 
+type appSpecGeneration struct {
+	bp                            appspec.AppSpec
+	options                       GenerateOptions
+	outDir, writeRoot, displayDir string
+	files, written                []GeneratedFile
+	skipNames, updated            []string
+	addsEndpoints, hasNewEntities bool
+	entityOffset, screenOffset    int
+}
+
 func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {
-	if err := ResolveAppSpecModule(&bp, "."); err != nil {
-		failGenerate(options.json, err)
-		cli.OsExit(1)
-	}
-	outDir := ""
-	switch {
-	case options.outputSet:
-		outDir = options.outputDir
-	case bp.App.OutputDir != "":
-		outDir = bp.App.OutputDir
-	}
-	outDir = strings.TrimPrefix(filepath.ToSlash(outDir), "./")
-	outDir = strings.TrimSuffix(outDir, "/")
-	if outDir == "." {
-		outDir = ""
-	}
-	bp.App.OutputDir = outDir
+	g := appSpecGeneration{bp: bp, options: options}
+	g.prepare()
+	g.render()
 	if options.add {
-		projectRoot := outDir
-		if projectRoot == "" {
-			projectRoot = "."
-		}
-		if app, ok := projectRouteApp(projectRoot); ok {
-			bp.SetProjectApp(app)
-		}
-		if shell, ok := projectShell(projectRoot); ok {
-			bp.SetProjectShell(shell)
-		}
-	}
-	if !options.json {
-		piiFlagged := map[string]bool{}
-		for _, f := range appspec.LintUnscopedPII(bp) {
-			piiFlagged[f.Entity] = true
-			cli.Warn("%s", f.Message())
-		}
-		for _, f := range lintUnscopedEntities(bp) {
-			if piiFlagged[f.Entity] {
-				continue
-			}
-			cli.Warn("%s", f.Message())
-		}
-		for _, f := range lintPublicEntities(bp) {
-			cli.Warn("%s", f.Message())
-		}
-		navRoot := outDir
-		if navRoot == "" {
-			navRoot = "."
-		}
-		for _, msg := range CommonLintFindings(bp, navRoot) {
-			cli.Warn("%s", msg)
-		}
-		if bp.App.Auth.Enabled && bp.App.Auth.DevMode {
-			cli.Warn("app.auth runs in dev mode: HTTP-friendly cookies and a per-process JWT secret. Before deploying, set dev_mode: false and jwt_secret under app.auth (requires HTTPS) and regenerate. See `gofastr docs app-spec`.")
-		}
-	}
-	if outDir != "" {
-		if err := validateOutputDir(outDir); err != nil {
-			failGenerate(options.json, err)
-			cli.OsExit(1)
-		}
-	}
-	writeRoot := outDir
-	if writeRoot == "" {
-		writeRoot = "."
-	}
-	entityOffset, screenOffset := 0, 0
-	addsEndpoints := false
-	if options.add {
-		legacy, lerr := readLegacyRegisterUnder(writeRoot)
-		if lerr == nil && len(legacy) > 0 {
-			lerr = fmt.Errorf("entities/ uses the pre-0.15 aggregated layout, which --add cannot extend. Recover your app spec with `gofastr pack`, merge the new pieces into it, and regenerate with `gofastr generate app <spec.yml> --force`")
-			failGenerate(options.json, lerr)
-			cli.OsExit(1)
-		}
-		if packHasAggregatedScreens(writeRoot) {
-			serr := fmt.Errorf("screens use the pre-per-screen aggregated layout (screens.go), which --add cannot extend. Recover your app spec with `gofastr pack`, merge the new pieces into it, and regenerate with `gofastr generate app <spec.yml> --force`")
-			if !fileExistsUnder(writeRoot, "app.go") {
-				serr = fmt.Errorf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which --add and `generate entity|screen` cannot extend; they extend apps made by `gofastr generate app <spec.yml>`. Add an entity with another app.Entity call in entities/entities.go's RegisterAll, and a screen with a type in screens.go plus a site.Register call in main.go")
-			}
-			failGenerate(options.json, serr)
-			cli.OsExit(1)
-		}
-		recovered, rerr := PackReadEntities(writeRoot)
-		if rerr != nil {
-			recovered = nil
-		}
-		have := make(map[string]bool, len(recovered))
-		for _, d := range recovered {
-			have[entityFileName(d.Name)] = true
-		}
-		merged := make([]framework.EntityDeclaration, 0, len(recovered)+len(bp.Entities))
-		merged = append(merged, recovered...)
-		for _, d := range bp.Entities {
-			if !have[entityFileName(d.Name)] {
-				merged = append(merged, d)
-			}
-		}
-		bp.Entities = merged
-		projectEndpoints, _, eerr := ExistingEndpoints(writeRoot)
-		if eerr != nil {
-			failGenerate(options.json, fmt.Errorf("Failed to load app spec: %v", eerr))
-			cli.OsExit(1)
-		}
-		addsEndpoints = len(mergeEndpoints(projectEndpoints, bp.Endpoints)) > len(projectEndpoints)
-		bp.Endpoints = mergeEndpoints(projectEndpoints, bp.Endpoints)
-		taken := registeredScreenRoutes(writeRoot)
-		for _, s := range appspec.AppSpecSynthesizeCRUDScreens(bp).Screens {
-			file, declared, dropped := addScreenTarget(writeRoot, s)
-			shape := appspec.RouteShape(appSpecScreenPattern(bp, s))
-			if dropped && !taken[shape] {
-				cerr := fmt.Errorf("screen %q would be written to %s, which the project already has and which does not hold it. --add writes only new files and never edits one, so the screen would be left out. Write the screen into %s by hand (a type, a mount func and its line in init), or merge the fragment into the app spec and regenerate with --force", s.Name, file, file)
-				failGenerate(options.json, fmt.Errorf("Failed to load app spec: %v", cerr))
-				cli.OsExit(1)
-			}
-			if !taken[shape] || declared {
-				continue
-			}
-			cerr := fmt.Errorf("screen %q route %q collides with a route already mounted in the project. Pick a different route (--add cannot replace an owned screen; use --force to regenerate the whole app)", s.Name, s.Route)
-			failGenerate(options.json, fmt.Errorf("Failed to load app spec: %v", cerr))
-			cli.OsExit(1)
-		}
-		bp.MarkFragment()
-		bp.SetPhraseApp(projectPhraseApp(writeRoot))
-		if verr := appspec.ValidateAppSpec(bp); verr != nil {
-			failGenerate(options.json, fmt.Errorf("Failed to load app spec: %v", verr))
-			cli.OsExit(1)
-		}
-		entityOffset = maxExistingEntityOrder(writeRoot) - len(recovered)
-		if entityOffset < 0 {
-			entityOffset = 0
-		}
-		screenOffset = maxExistingScreenOrder(writeRoot)
-	}
-	var files []GeneratedFile
-	var err error
-	if options.add {
-		files, err = renderAppSpecFilesWithOrder(bp, entityOffset, screenOffset)
-	} else {
-		files, err = RenderAppSpecFiles(bp)
-	}
-	if err == nil {
-		files, err = StampGeneratedFiles("app", files)
-	}
-	if err != nil {
-		failGenerate(options.json, fmt.Errorf("App spec code generation failed: %v", err))
-		cli.OsExit(1)
-	}
-	if !options.json {
-		if missing := appSpecMissingFontSlugs(bp, files); len(missing) > 0 {
-			cli.Warn("could not fetch %d webfont file(s): the app will fall back to system fonts until you supply them. Drop the matching .woff2 into your project so these paths exist: %s. (The strict CSP blocks the Google Fonts CDN at runtime, so fonts must be self-hosted.)", len(missing), strings.Join(missing, ", "))
-		}
-	}
-	displayDir := outDir
-	if displayDir == "" {
-		displayDir = "the module root"
-	}
-	if options.add {
-		var written, skipped []GeneratedFile
-		files, _ = splitSettingsFile(files)
-		for _, file := range files {
-			if fileExistsUnder(writeRoot, file.Name) {
-				skipped = append(skipped, file)
-			} else {
-				written = append(written, file)
-			}
-		}
-		skipNames := make([]string, len(skipped))
-		for i, f := range skipped {
-			skipNames[i] = f.Name
-		}
-		sort.Strings(skipNames)
-		if err := checkAddScreenInvalidation(writeRoot, written, skipNames); err != nil {
-			failGenerate(options.json, err)
-			cli.OsExit(1)
-		}
-		if err := checkAddScreenShell(writeRoot, written); err != nil {
-			failGenerate(options.json, err)
-			cli.OsExit(1)
-		}
-		if addsEndpoints {
-			if err := checkAddEndpoints(writeRoot, bp, written); err != nil {
-				failGenerate(options.json, err)
-				cli.OsExit(1)
-			}
-		}
-
-		hasNewEntities := addsEndpoints
-		for _, f := range written {
-			name := filepath.ToSlash(f.Name)
-			if strings.HasPrefix(name, "entities/") && name != "entities/register.go" && name != "entities/events.go" && !strings.HasPrefix(name, "entities/client/") {
-				hasNewEntities = true
-				break
-			}
-		}
-
-		if options.dryRun {
-			var updated []string
-			if addsEndpoints {
-				updated = append(updated, settings.FileName)
-				if fileExistsUnder(writeRoot, AppEndpointsPath) {
-					updated = append(updated, filepath.FromSlash(AppEndpointsPath))
-				}
-			}
-			if hasNewEntities && AppClientPresent(writeRoot) {
-				updated = append(updated, filepath.FromSlash(appClientPath))
-			}
-			skipNames = withoutNames(skipNames, updated)
-			if options.json {
-				printAdditiveFilesJSON(written, skipNames, updated)
-				return
-			}
-			for _, name := range updated {
-				cli.Info("Would update %s", filepath.Join(outDir, name))
-			}
-			cli.Info("Would add %d file(s) in %s:", len(written), displayDir)
-			for _, file := range written {
-				cli.Printf("    %s\n", filepath.Join(outDir, file.Name))
-			}
-			if len(skipNames) > 0 {
-				cli.Info("Would skip %d existing:", len(skipNames))
-				for _, name := range skipNames {
-					cli.Printf("    %s\n", filepath.Join(outDir, name))
-				}
-			}
-			return
-		}
-		if len(written) > 0 {
-			fileSet, werr := FileSetFromGeneratedFiles(written, "app")
-			if werr != nil {
-				failGenerate(options.json, fmt.Errorf("App spec code generation failed: %v", werr))
-				cli.OsExit(1)
-			}
-			writeOpts := codegen.WriteOptions{
-				OutputRoot:   writeRoot,
-				SkipManifest: true,
-				Conflict:     codegen.ConflictOverwrite,
-			}
-			if werr := codegen.WriteFiles(fileSet, writeOpts); werr != nil {
-				failGenerate(options.json, fmt.Errorf("Failed to write generated files: %v", werr))
-				cli.OsExit(1)
-			}
-		}
-		var updated []string
-		if addsEndpoints {
-			if err := settings.SetEndpoints(filepath.Join(writeRoot, settings.FileName), bp.Endpoints); err != nil {
-				failGenerate(options.json, fmt.Errorf("Failed to write the endpoints: %v", err))
-				cli.OsExit(1)
-			}
-			updated = append(updated, settings.FileName)
-			rebuilt, err := RefreshAppEndpoints(writeRoot, false, options.json)
-			if err != nil {
-				failGenerate(options.json, fmt.Errorf("Failed to rebuild %s: %v", AppEndpointsPath, err))
-				cli.OsExit(1)
-			}
-			if len(rebuilt) > 0 {
-				updated = append(updated, filepath.FromSlash(AppEndpointsPath))
-			}
-		}
-		if hasNewEntities {
-			if rebuilt, err := RefreshAppClient(writeRoot, false, options.json); err != nil {
-				failGenerate(options.json, fmt.Errorf("Failed to rebuild %s: %v", appClientPath, err))
-				cli.OsExit(1)
-				return
-			} else if len(rebuilt) > 0 {
-				updated = append(updated, filepath.FromSlash(appClientPath))
-			}
-		}
-		skipNames = withoutNames(skipNames, updated)
-		if !options.json {
-			hasNewScreens := false
-			for _, f := range written {
-				if strings.HasPrefix(filepath.ToSlash(f.Name), "screen_") {
-					hasNewScreens = true
-					break
-				}
-			}
-			if hasNewEntities && missingCallSite(writeRoot, "main.go", "entities.RegisterAll(") {
-				cli.Warn("main.go never calls entities.RegisterAll: the added entities will not register. Add `entities.RegisterAll(fwApp)` (importing your module's entities package) to main.go.")
-			}
-			if hasNewScreens && missingCallSite(writeRoot, "app.go", "mountGenerated(") {
-				cli.Warn("app.go never calls mountGenerated: the added screens will not mount. Add `mountGenerated(fwApp, site, db)` inside RegisterGenerated in app.go.")
-			}
-		}
-		if options.json {
-			printAdditiveFilesJSON(written, skipNames, updated)
-			return
-		}
-		if addsEndpoints {
-			cli.Info("Added the fragment's endpoints to %s", filepath.Join(outDir, settings.FileName))
-		}
-		if len(skipNames) > 0 {
-			cli.Success("Added %d file(s) in %s (skipped %d existing)", len(written), displayDir, len(skipNames))
-			cli.Info("Skipped existing files:")
-			for _, name := range skipNames {
-				cli.Printf("    %s\n", filepath.Join(outDir, name))
-			}
-		} else {
-			cli.Success("Added %d file(s) in %s", len(written), displayDir)
-		}
+		g.writeAddition()
 		return
 	}
 	if options.dryRun {
-		if options.json {
-			printGeneratedFilesJSON(files)
-			return
+		g.previewScaffold()
+		return
+	}
+	g.writeScaffold()
+	g.reportScaffold()
+}
+
+func (g *appSpecGeneration) prepare() {
+	g.prepareDestination()
+	if g.options.add {
+		g.loadProjectLayout()
+	}
+	if !g.options.json {
+		g.warnSpecFindings()
+	}
+	g.validateDestination()
+	if g.options.add {
+		g.prepareAddition()
+	}
+}
+
+func (g *appSpecGeneration) prepareDestination() {
+	if err := ResolveAppSpecModule(&g.bp, "."); err != nil {
+		failGenerate(g.options.json, err)
+		cli.OsExit(1)
+	}
+	g.outDir = ""
+	switch {
+	case g.options.outputSet:
+		g.outDir = g.options.outputDir
+	case g.bp.App.OutputDir != "":
+		g.outDir = g.bp.App.OutputDir
+	}
+	g.outDir = strings.TrimPrefix(filepath.ToSlash(g.outDir), "./")
+	g.outDir = strings.TrimSuffix(g.outDir, "/")
+	if g.outDir == "." {
+		g.outDir = ""
+	}
+	g.bp.App.OutputDir = g.outDir
+	g.writeRoot = g.outDir
+	if g.writeRoot == "" {
+		g.writeRoot = "."
+	}
+}
+
+func (g *appSpecGeneration) loadProjectLayout() {
+	if app, ok := projectRouteApp(g.writeRoot); ok {
+		g.bp.SetProjectApp(app)
+	}
+	if shell, ok := projectShell(g.writeRoot); ok {
+		g.bp.SetProjectShell(shell)
+	}
+}
+
+func (g *appSpecGeneration) warnSpecFindings() {
+	for _, f := range lintUnscopedEntities(g.bp) {
+		cli.Warn("%s", f.Message())
+	}
+	for _, f := range lintPublicEntities(g.bp) {
+		cli.Warn("%s", f.Message())
+	}
+	for _, msg := range CommonLintFindings(g.bp, g.writeRoot) {
+		cli.Warn("%s", msg)
+	}
+	if g.bp.App.Auth.Enabled && g.bp.App.Auth.DevMode {
+		cli.Warn("app.auth runs in dev mode: HTTP-friendly cookies and a per-process JWT secret. Before deploying, set dev_mode: false and jwt_secret under app.auth (requires HTTPS) and regenerate. See `gofastr docs app-spec`.")
+	}
+}
+
+func (g *appSpecGeneration) validateDestination() {
+	if g.outDir != "" {
+		if err := validateOutputDir(g.outDir); err != nil {
+			failGenerate(g.options.json, err)
+			cli.OsExit(1)
 		}
-		cli.Info("Would generate %d files in %s:", len(files), displayDir)
-		for _, file := range files {
-			cli.Printf("    %s\n", filepath.Join(outDir, file.Name))
+	}
+}
+
+func (g *appSpecGeneration) prepareAddition() {
+	g.refuseLegacyLayout()
+	recovered := g.mergeProjectEntities()
+	g.mergeProjectEndpoints()
+	g.refuseScreenCollisions()
+	g.bp.MarkFragment()
+	g.bp.SetPhraseApp(projectPhraseApp(g.writeRoot))
+	if verr := appspec.ValidateAppSpec(g.bp); verr != nil {
+		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", verr))
+		cli.OsExit(1)
+	}
+	g.entityOffset = max(0, maxExistingEntityOrder(g.writeRoot)-len(recovered))
+	g.screenOffset = maxExistingScreenOrder(g.writeRoot)
+}
+
+func (g *appSpecGeneration) refuseLegacyLayout() {
+	legacy, lerr := readLegacyRegisterUnder(g.writeRoot)
+	if lerr == nil && len(legacy) > 0 {
+		lerr = fmt.Errorf("entities/ uses the pre-0.15 aggregated layout, which --add cannot extend. Add the new pieces directly to the owned Go code, or generate only the new pieces into a scratch directory and copy the needed Go declarations and registration calls")
+		failGenerate(g.options.json, lerr)
+		cli.OsExit(1)
+	}
+	if packHasAggregatedScreens(g.writeRoot) {
+		serr := fmt.Errorf("screens use the pre-per-screen aggregated layout (screens.go), which --add cannot extend. Add the new pieces directly to the owned Go code, or generate only the new pieces into a scratch directory and copy the needed Go declarations and registration calls")
+		if !fileExistsUnder(g.writeRoot, "app.go") {
+			serr = fmt.Errorf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which --add and `generate entity|screen` cannot extend; they extend apps made by `gofastr generate app <spec.yml>`. Add an entity with another app.Entity call in entities/entities.go's RegisterAll, and a screen with a type in screens.go plus a site.Register call in main.go")
+		}
+		failGenerate(g.options.json, serr)
+		cli.OsExit(1)
+	}
+}
+
+func (g *appSpecGeneration) mergeProjectEntities() []framework.EntityDeclaration {
+	recovered, _ := PackReadEntities(g.writeRoot)
+	have := make(map[string]bool, len(recovered))
+	for _, d := range recovered {
+		have[entityFileName(d.Name)] = true
+	}
+	merged := make([]framework.EntityDeclaration, 0, len(recovered)+len(g.bp.Entities))
+	merged = append(merged, recovered...)
+	for _, d := range g.bp.Entities {
+		if !have[entityFileName(d.Name)] {
+			merged = append(merged, d)
+		}
+	}
+	g.bp.Entities = merged
+	return recovered
+}
+
+func (g *appSpecGeneration) mergeProjectEndpoints() {
+	projectEndpoints, _, eerr := ExistingEndpoints(g.writeRoot)
+	if eerr != nil {
+		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", eerr))
+		cli.OsExit(1)
+	}
+	g.addsEndpoints = len(mergeEndpoints(projectEndpoints, g.bp.Endpoints)) > len(projectEndpoints)
+	g.bp.Endpoints = mergeEndpoints(projectEndpoints, g.bp.Endpoints)
+}
+
+func (g *appSpecGeneration) refuseScreenCollisions() {
+	taken := registeredScreenRoutes(g.writeRoot)
+	for _, s := range appspec.AppSpecSynthesizeCRUDScreens(g.bp).Screens {
+		file, declared, dropped := addScreenTarget(g.writeRoot, s)
+		shape := appspec.RouteShape(appSpecScreenPattern(g.bp, s))
+		if dropped && !taken[shape] {
+			cerr := fmt.Errorf("screen %q would be written to %s, which the project already has and which does not hold it. --add writes only new files and never edits one, so the screen would be left out. Write the screen into %s by hand (a type, a mount func and its line in init), or generate the fragment into a scratch directory and copy the needed Go declarations and registration calls", s.Name, file, file)
+			failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", cerr))
+			cli.OsExit(1)
+		}
+		if !taken[shape] || declared {
+			continue
+		}
+		cerr := fmt.Errorf("screen %q route %q collides with a route already mounted in the project. Pick a different route, or edit the owned Go screen and its registration directly (--add cannot replace an owned screen)", s.Name, s.Route)
+		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", cerr))
+		cli.OsExit(1)
+	}
+}
+
+func (g *appSpecGeneration) render() {
+	var err error
+	g.files, err = renderAppSpecFilesWithOrder(g.bp, g.entityOffset, g.screenOffset)
+	if err == nil {
+		g.files, err = StampGeneratedFiles("app", g.files)
+	}
+	if err != nil {
+		failGenerate(g.options.json, fmt.Errorf("App spec code generation failed: %v", err))
+		cli.OsExit(1)
+	}
+	if !g.options.json {
+		if missing := appSpecMissingFontSlugs(g.bp, g.files); len(missing) > 0 {
+			cli.Warn("could not fetch %d webfont file(s): the app will fall back to system fonts until you supply them. Drop the matching .woff2 into your project so these paths exist: %s. (The strict CSP blocks the Google Fonts CDN at runtime, so fonts must be self-hosted.)", len(missing), strings.Join(missing, ", "))
+		}
+	}
+	g.displayDir = g.outDir
+	if g.displayDir == "" {
+		g.displayDir = "the module root"
+	}
+}
+
+func (g *appSpecGeneration) writeAddition() {
+	g.partitionAddition()
+	g.validateAddition()
+	g.detectEntityAdditions()
+	if g.options.dryRun {
+		g.previewAdditionUpdates()
+		g.reportAdditionPreview()
+		return
+	}
+	g.writeAddedFiles()
+	g.refreshAddition()
+	g.skipNames = withoutNames(g.skipNames, g.updated)
+	if !g.options.json {
+		g.warnAdditionWiring()
+	}
+	g.reportAddition()
+}
+
+func (g *appSpecGeneration) partitionAddition() {
+	var skipped []GeneratedFile
+	g.files, _ = splitSettingsFile(g.files)
+	for _, file := range g.files {
+		if fileExistsUnder(g.writeRoot, file.Name) {
+			skipped = append(skipped, file)
+		} else {
+			g.written = append(g.written, file)
+		}
+	}
+	g.skipNames = make([]string, len(skipped))
+	for i, f := range skipped {
+		g.skipNames[i] = f.Name
+	}
+	sort.Strings(g.skipNames)
+}
+
+func (g *appSpecGeneration) validateAddition() {
+	if err := checkAddScreenInvalidation(g.writeRoot, g.written, g.skipNames); err != nil {
+		failGenerate(g.options.json, err)
+		cli.OsExit(1)
+	}
+	if err := checkAddScreenShell(g.writeRoot, g.written); err != nil {
+		failGenerate(g.options.json, err)
+		cli.OsExit(1)
+	}
+	if g.addsEndpoints {
+		if err := checkAddEndpoints(g.writeRoot, g.bp, g.written); err != nil {
+			failGenerate(g.options.json, err)
+			cli.OsExit(1)
+		}
+	}
+}
+
+func (g *appSpecGeneration) detectEntityAdditions() {
+	g.hasNewEntities = g.addsEndpoints
+	for _, f := range g.written {
+		name := filepath.ToSlash(f.Name)
+		if strings.HasPrefix(name, "entities/") && name != "entities/register.go" && name != "entities/events.go" && !strings.HasPrefix(name, "entities/client/") {
+			g.hasNewEntities = true
+			break
+		}
+	}
+}
+
+func (g *appSpecGeneration) previewAdditionUpdates() {
+	g.updated = nil
+	if g.addsEndpoints {
+		g.updated = append(g.updated, settings.FileName)
+		if fileExistsUnder(g.writeRoot, AppEndpointsPath) {
+			g.updated = append(g.updated, filepath.FromSlash(AppEndpointsPath))
+		}
+	}
+	if g.hasNewEntities && AppClientPresent(g.writeRoot) {
+		g.updated = append(g.updated, filepath.FromSlash(appClientPath))
+	}
+}
+
+func (g *appSpecGeneration) reportAdditionPreview() {
+	g.skipNames = withoutNames(g.skipNames, g.updated)
+	if g.options.json {
+		printAdditiveFilesJSON(g.written, g.skipNames, g.updated)
+		return
+	}
+	for _, name := range g.updated {
+		cli.Info("Would update %s", filepath.Join(g.outDir, name))
+	}
+	cli.Info("Would add %d file(s) in %s:", len(g.written), g.displayDir)
+	for _, file := range g.written {
+		cli.Printf("    %s\n", filepath.Join(g.outDir, file.Name))
+	}
+	if len(g.skipNames) > 0 {
+		cli.Info("Would skip %d existing:", len(g.skipNames))
+		for _, name := range g.skipNames {
+			cli.Printf("    %s\n", filepath.Join(g.outDir, name))
+		}
+	}
+	return
+}
+
+func (g *appSpecGeneration) writeAddedFiles() {
+	fileSet, werr := FileSetFromGeneratedFiles(g.written, "app")
+	if werr != nil {
+		failGenerate(g.options.json, fmt.Errorf("App spec code generation failed: %v", werr))
+		cli.OsExit(1)
+	}
+	writeOpts := codegen.WriteOptions{
+		OutputRoot:   g.writeRoot,
+		SkipManifest: true,
+		Conflict:     codegen.ConflictOverwrite,
+	}
+	if werr := codegen.WriteFiles(fileSet, writeOpts); werr != nil {
+		failGenerate(g.options.json, fmt.Errorf("Failed to write generated files: %v", werr))
+		cli.OsExit(1)
+	}
+}
+
+func (g *appSpecGeneration) refreshAddition() {
+	g.updated = nil
+	if g.addsEndpoints {
+		if err := settings.SetEndpoints(filepath.Join(g.writeRoot, settings.FileName), g.bp.Endpoints); err != nil {
+			failGenerate(g.options.json, fmt.Errorf("Failed to write the endpoints: %v", err))
+			cli.OsExit(1)
+		}
+		g.updated = append(g.updated, settings.FileName)
+		rebuilt, err := RefreshAppEndpoints(g.writeRoot, false, g.options.json)
+		if err != nil {
+			failGenerate(g.options.json, fmt.Errorf("Failed to rebuild %s: %v", AppEndpointsPath, err))
+			cli.OsExit(1)
+		}
+		if len(rebuilt) > 0 {
+			g.updated = append(g.updated, filepath.FromSlash(AppEndpointsPath))
+		}
+	}
+	if g.hasNewEntities {
+		if rebuilt, err := RefreshAppClient(g.writeRoot, false, g.options.json); err != nil {
+			failGenerate(g.options.json, fmt.Errorf("Failed to rebuild %s: %v", appClientPath, err))
+			cli.OsExit(1)
+			return
+		} else if len(rebuilt) > 0 {
+			g.updated = append(g.updated, filepath.FromSlash(appClientPath))
+		}
+	}
+}
+
+func (g *appSpecGeneration) warnAdditionWiring() {
+	hasNewScreens := false
+	for _, f := range g.written {
+		if strings.HasPrefix(filepath.ToSlash(f.Name), "screen_") {
+			hasNewScreens = true
+			break
+		}
+	}
+	if g.hasNewEntities && missingCallSite(g.writeRoot, "main.go", "entities.RegisterAll(") {
+		cli.Warn("main.go never calls entities.RegisterAll: the added entities will not register. Add `entities.RegisterAll(fwApp)` (importing your module's entities package) to main.go.")
+	}
+	if hasNewScreens && missingCallSite(g.writeRoot, "app.go", "mountGenerated(") {
+		cli.Warn("app.go never calls mountGenerated: the added screens will not mount. Add `mountGenerated(fwApp, site, db)` inside RegisterGenerated in app.go.")
+	}
+}
+
+func (g *appSpecGeneration) reportAddition() {
+	if g.options.json {
+		printAdditiveFilesJSON(g.written, g.skipNames, g.updated)
+		return
+	}
+	if g.addsEndpoints {
+		cli.Info("Added the fragment's endpoints to %s", filepath.Join(g.outDir, settings.FileName))
+	}
+	if len(g.skipNames) > 0 {
+		cli.Success("Added %d file(s) in %s (skipped %d existing)", len(g.written), g.displayDir, len(g.skipNames))
+		cli.Info("Skipped existing files:")
+		for _, name := range g.skipNames {
+			cli.Printf("    %s\n", filepath.Join(g.outDir, name))
+		}
+	} else {
+		cli.Success("Added %d file(s) in %s", len(g.written), g.displayDir)
+	}
+	return
+}
+
+func (g *appSpecGeneration) previewScaffold() {
+	if g.options.json {
+		printGeneratedFilesJSON(g.files)
+		return
+	}
+	cli.Info("Would generate %d files in %s:", len(g.files), g.displayDir)
+	for _, file := range g.files {
+		cli.Printf("    %s\n", filepath.Join(g.outDir, file.Name))
+	}
+	return
+}
+
+func (g *appSpecGeneration) checkScaffoldConflicts(toWrite []GeneratedFile, writesEndpoints bool) {
+	if g.options.force {
+		if !g.options.json {
+			warnForceOverwrite(editedTargets(toWrite, g.writeRoot, g.outDir))
 		}
 		return
 	}
-	toWrite, writesEndpoints := splitSettingsFile(files)
-	fileSet, err := FileSetFromGeneratedFiles(toWrite, "app")
-	if err != nil {
-		failGenerate(options.json, fmt.Errorf("App spec code generation failed: %v", err))
+	var conflicts []string
+	for _, file := range toWrite {
+		if fileExistsUnder(g.writeRoot, file.Name) {
+			conflicts = append(conflicts, filepath.Join(g.outDir, file.Name))
+		}
+	}
+	if writesEndpoints && endpointsConflict(g.writeRoot, g.bp.Endpoints) {
+		conflicts = append(conflicts, filepath.Join(g.outDir, settings.FileName)+" (its endpoints section)")
+	}
+	if len(conflicts) > 0 {
+		sort.Strings(conflicts)
+		cerr := fmt.Errorf("generate is one-shot and would overwrite existing files: %s. The emitted code is yours to own. To ADD to an existing project (new entities/screens) use `gofastr generate app <spec.yml> --add`; to overwrite everything, re-run with --force", strings.Join(conflicts, ", "))
+		failGenerate(g.options.json, cerr)
+		if !g.options.json {
+			if description := describeExisting(g.writeRoot, existingNames(g.files, g.writeRoot)); description != "" {
+				cli.Info("%s", description)
+			}
+		}
 		cli.OsExit(1)
 	}
-	if !options.force {
-		var conflicts []string
-		for _, file := range toWrite {
-			if fileExistsUnder(writeRoot, file.Name) {
-				conflicts = append(conflicts, filepath.Join(outDir, file.Name))
-			}
-		}
-		if writesEndpoints && endpointsConflict(writeRoot, bp.Endpoints) {
-			conflicts = append(conflicts, filepath.Join(outDir, settings.FileName)+" (its endpoints section)")
-		}
-		if len(conflicts) > 0 {
-			sort.Strings(conflicts)
-			cerr := fmt.Errorf("generate is one-shot and would overwrite existing files: %s. The emitted code is yours to own. To ADD to an existing project (new entities/screens) use `gofastr generate app <spec.yml> --add`; to overwrite everything, re-run with --force", strings.Join(conflicts, ", "))
-			failGenerate(options.json, cerr)
-			if !options.json {
-				if description := describeExisting(writeRoot, existingNames(files, writeRoot)); description != "" {
-					cli.Info("%s", description)
-				}
-			}
-			cli.OsExit(1)
-		}
-	} else {
-		if !options.json {
-			warnForceOverwrite(editedTargets(toWrite, writeRoot, outDir))
-		}
+}
+
+func (g *appSpecGeneration) writeScaffold() {
+	toWrite, writesEndpoints := splitSettingsFile(g.files)
+	fileSet, err := FileSetFromGeneratedFiles(toWrite, "app")
+	if err != nil {
+		failGenerate(g.options.json, fmt.Errorf("App spec code generation failed: %v", err))
+		cli.OsExit(1)
 	}
+	g.checkScaffoldConflicts(toWrite, writesEndpoints)
+
 	writeOpts := codegen.WriteOptions{
-		OutputRoot:   writeRoot,
+		OutputRoot:   g.writeRoot,
 		SkipManifest: true,
 		Conflict:     codegen.ConflictOverwrite,
 	}
 	if err := codegen.WriteFiles(fileSet, writeOpts); err != nil {
-		failGenerate(options.json, fmt.Errorf("Failed to write generated files: %v", err))
+		failGenerate(g.options.json, fmt.Errorf("Failed to write generated files: %v", err))
 		cli.OsExit(1)
 	}
 	if writesEndpoints {
-		if err := settings.SetEndpoints(filepath.Join(writeRoot, settings.FileName), bp.Endpoints); err != nil {
-			failGenerate(options.json, fmt.Errorf("Failed to write the endpoints: %v", err))
+		if err := settings.SetEndpoints(filepath.Join(g.writeRoot, settings.FileName), g.bp.Endpoints); err != nil {
+			failGenerate(g.options.json, fmt.Errorf("Failed to write the endpoints: %v", err))
 			cli.OsExit(1)
 		}
 	}
-	if options.force {
-		if err := removeRetiredAppSpecFiles(writeRoot); err != nil {
-			failGenerate(options.json, fmt.Errorf("Failed to remove retired generated files: %v", err))
+	if g.options.force {
+		if err := removeRetiredAppSpecFiles(g.writeRoot); err != nil {
+			failGenerate(g.options.json, fmt.Errorf("Failed to remove retired generated files: %v", err))
 			cli.OsExit(1)
 		}
 	}
+}
+
+func (g *appSpecGeneration) reportScaffold() {
 	pin, pinErr := pinFrameworkRequire(".")
-	if options.json {
-		printGeneratedFilesJSON(files)
+	if g.options.json {
+		printGeneratedFilesJSON(g.files)
 		return
 	}
-	cli.Success("Generated %d file(s) in %s", len(files), displayDir)
+	cli.Success("Generated %d file(s) in %s", len(g.files), g.displayDir)
 	if pinErr != nil {
 		cli.Warn("%v", pinErr)
 	}
@@ -1038,8 +1121,8 @@ func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {
 		cli.Info("Pinned %s %s in go.mod, matching this CLI.", project.GofastrModule, pin.version)
 	}
 	devCmd := "gofastr dev"
-	if outDir != "" && outDir != "." {
-		devCmd = "gofastr dev --dir " + outDir
+	if g.outDir != "" && g.outDir != "." {
+		devCmd = "gofastr dev --dir " + g.outDir
 	}
 	fmt.Println()
 	if modulePath, _ := project.FindEnclosingGoMod(absOrDot(".")); modulePath == "" {
@@ -1047,10 +1130,10 @@ func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {
 			"    by module path, so it cannot build until this directory is a Go module.")
 		fmt.Println()
 		fmt.Println("  Next steps:")
-		if len(LintModuleCollision(bp)) > 0 {
+		if len(LintModuleCollision(g.bp)) > 0 {
 			fmt.Println("    (set app.module to a path you own first: see the warning above)")
 		} else {
-			cli.Printf("    go mod init %s\n", bp.App.Module)
+			cli.Printf("    go mod init %s\n", g.bp.App.Module)
 		}
 		printFrameworkGetStep(project.InstalledFrameworkVersion())
 		fmt.Println("    go mod tidy          : the generated code pulls new imports")

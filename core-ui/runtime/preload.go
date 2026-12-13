@@ -25,7 +25,7 @@ var demandLoadMarkers = []demandLoadMarker{
 	{"data-cui-computed", "computed"},
 	{"data-cui-compute", "compute"},
 	{"data-cui-popover-anchor", "popover"},
-	{"data-island", "sse"},
+	{"data-cui-push", "sse"},
 	{"data-hui-system-offline", "sse"},
 	{"data-cui-widget", "widgets"},
 	{"data-cui-open", "widgets"},

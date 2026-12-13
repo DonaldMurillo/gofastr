@@ -60,6 +60,10 @@ panel := preset.FloatingPanel("ops-panel").
 
 ## 4. SSE push
 
+An island identity (`data-island`) alone uses no SSE connection. Mark a background subscriber with `data-cui-push`, for example `<div data-island="roster" data-cui-push>…</div>`, or call `island.NewIsland(id, component).WithPush()`. Existing push slots must add this opt-in when upgrading. The offline connection banner also requests the stream; navigation away from the last subscriber closes it, and returning reopens it with the current session.
+
+When upgrading Go code, replace positional `island.Island{id, component}` literals with `island.Island{ID: id, Component: component}` or use `island.NewIsland(id, component)` for a pointer. This applies to RPC-only islands too, because the struct now has a private field.
+
 All server-pushed page updates share one `/__gofastr/sse` connection per page. Use SSE only when the connection itself is part of the product (presence rosters, collaboration) or updates must arrive faster than a poll interval:
 
 - **Push-only & best-effort:** never deliver the answer to a user's own click over SSE (that belongs in the RPC response). Slow consumers drop stale frames; durable side effects belong in `battery/queue` or the transactional outbox.

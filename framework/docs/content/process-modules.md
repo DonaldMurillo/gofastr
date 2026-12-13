@@ -12,19 +12,23 @@ Use an ordinary Go `Plugin`, `Battery`, or `Module` for trusted first-party code
 
 When registered on `framework.App`, the host manages the child process lifecycle:
 - Starts the binary with an allowlisted environment (no ambient `GOFASTR_SECRET`, `DATABASE_URL`, or cloud credentials).
-- Places each child in its own OS process group so `App.Shutdown` drains and terminates the entire child tree cleanly without leaving orphaned background processes.
+- On Unix, places each child in its own OS process group and sweeps remaining group members when the child exits. On Windows, termination reaches only the direct child; grandchildren are not contained by a Job Object.
 - Enforces per-call deadlines, message size caps, and restart backoff on crash. A request whose `module.http` frame would pass `max_frame_bytes` is answered `413` before it is sent; the proxy and the codec both measure with `moduleproto.EncodeFrame`, which returns `*moduleproto.OvercapError` past the cap.
 - Forwards only allowlisted request headers to the child. Joins `Accept`, `Accept-Language`, and `Accept-Encoding` field lines in request order, skipping empty lines and lines containing only spaces or tabs. If no lines remain for a header, the proxy omits it.
 - Exposes module routes/tools behind the same module enable/disable gate as in-process modules (see [Modules](modules.md)).
 
 ## macOS sandbox posture
 
-On macOS, `TrustUntrusted` process modules run inside a `sandbox-exec` profile, and registration **refuses to proceed (panics with `*UntrustedNoSandboxError`)** if the sandbox is unavailable or fails conformance — it never silently falls back to an unsandboxed child.
+The built-in macOS `sandbox-exec` backend does not conform: it lacks distinct-principal and resource-limit guarantees. `TrustUntrusted` registration therefore **refuses to proceed**; it never silently falls back to an unsandboxed child. Windows and other non-Linux targets also have no conforming built-in backend. Linux untrusted execution requires an available, conforming backend.
 
 Understand the explicit boundaries of the macOS profile (`framework/processmodule_sandbox_darwin.go`):
 - Denies writes outside the module's granted paths and denies network egress unless explicitly permitted.
 - **Known read gaps:** to let macOS binaries and runtimes execute, the profile allows reads under standard system and temp paths (`/usr`, `/bin`, `/sbin`, `/System`, `/Library`, `/dev`, `/etc`, `/private/etc`, `/tmp`, `/private/tmp`, `/var/folders`, `/private/var/folders`, `/var/tmp`, `/private/var/tmp`). As a result, it does **not** block **P2 (host secrets in temporary directories)** or **P5 (host files such as `/etc/passwd`)** — do not rely on the macOS profile to hide secrets placed in `/tmp` or readable files under `/etc`.
 - Treat OS sandboxing as defense-in-depth alongside narrow protocol permissions, strict input validation, and minimal environment variables — for hostile multi-tenant code execution, combine with container/VM isolation (Linux namespaces/seccomp or microVMs).
+
+## Executable verification
+
+Both runners verify the descriptor's artifact SHA-256 before starting a child. On Linux, execution uses the verified open file descriptor, so replacing the artifact path after verification cannot substitute another inode. Off Linux, the runner re-hashes the path immediately before execution and rejects a detected change; a small race remains between the final hash and `execve`. Keep artifacts and their parent directories protected from concurrent writers. Re-hashing does not provide atomic verified execution on those platforms, and does not relax the conforming-sandbox requirement for untrusted modules.
 
 ## Common mistakes
 

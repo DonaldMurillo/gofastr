@@ -567,7 +567,7 @@ func (s *LiveDashboardScreen) RenderCtx(ctx context.Context) render.HTML {
 		// must not flood assistive tech. The polite lane is the
 		// activity feed below.
 		html.Div(html.DivConfig{
-			ExtraAttrs: html.Attrs{"data-island": liveDashStatsID},
+			ExtraAttrs: html.Attrs{"data-cui-push": "", "data-island": liveDashStatsID},
 			AriaLabel:  "Live metrics",
 		}, renderDashStats(snap)),
 
@@ -603,7 +603,7 @@ func (s *LiveDashboardScreen) RenderCtx(ctx context.Context) render.HTML {
 			// the slot itself flickering.
 			ui.Card(ui.CardConfig{Heading: "Activity feed", HeadingLevel: 2},
 				html.Div(html.DivConfig{
-					ExtraAttrs: html.Attrs{"data-island": liveDashFeedID},
+					ExtraAttrs: html.Attrs{"data-cui-push": "", "data-island": liveDashFeedID},
 					Role:       "status",
 					AriaLabel:  "Recent activity",
 				}, renderDashFeed(snap)),
@@ -613,7 +613,7 @@ func (s *LiveDashboardScreen) RenderCtx(ctx context.Context) render.HTML {
 			// only on changed rows.
 			ui.Card(ui.CardConfig{Heading: "Jobs", HeadingLevel: 2},
 				html.Div(html.DivConfig{
-					ExtraAttrs: html.Attrs{"data-island": liveDashJobsID},
+					ExtraAttrs: html.Attrs{"data-cui-push": "", "data-island": liveDashJobsID},
 					AriaLabel:  "Job status",
 				}, renderDashJobs(snap)),
 			),

@@ -123,3 +123,42 @@ func TestAgentTurnEndKillsGroup(t *testing.T) {
 		t.Fatalf("background child %d outlived the turn", pid)
 	}
 }
+
+func TestAgentTurnUsesHeldGroup(t *testing.T) {
+	idsFile := filepath.Join(t.TempDir(), "group.ids")
+	body := "ps -o pgid= -p $$ > '" + idsFile + "'; echo $$ >> '" + idsFile + "'; exit 0"
+	pid, _ := groupTurn(t, ">/dev/null 2>&1", body, false)
+	if !gone(pid) {
+		t.Fatalf("background child %d outlived the turn", pid)
+	}
+	raw, err := os.ReadFile(idsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := strings.Fields(string(raw))
+	if len(ids) != 2 {
+		t.Fatalf("adapter reported %q; want group and child IDs", raw)
+	}
+	if ids[0] == ids[1] {
+		t.Fatalf("adapter leads group %s without a holder to reserve it after Wait", ids[0])
+	}
+	pgid, err := strconv.Atoi(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pgid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("group holder %d survived turn cleanup: %v", pgid, err)
+	}
+}
+
+func TestAgentTurnDirReportsCreateFailure(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing-parent", "adapter")
+	got, err := agentTurnDir(dir)
+	var pathErr *os.PathError
+	if got != "" || !errors.As(err, &pathErr) || pathErr.Op != "mkdir" || pathErr.Path != dir {
+		t.Fatalf("work-directory creation failure = %q, %v; want the failed mkdir operation", got, err)
+	}
+	if _, err := os.Stat(filepath.Dir(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed creation changed its missing parent: %v", err)
+	}
+}

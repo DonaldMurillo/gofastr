@@ -282,3 +282,21 @@ func TestServeSSEUsesStreamPackage(t *testing.T) {
 
 // Verify the test type matches the internal one.
 var _ = json.Marshal
+
+func TestIslandPushIsExplicit(t *testing.T) {
+	var absent *Island
+	if got := absent.WithPush(); got != nil {
+		t.Fatalf("nil island opted into push: %v", got)
+	}
+	for _, push := range []bool{false, true} {
+		isl := NewIsland("rpc-or-push", nil)
+		if push {
+			isl.WithPush()
+		}
+		for _, body := range []string{string(isl.Render()), string(isl.RenderCtx(context.Background()))} {
+			if strings.Contains(string(body), "data-cui-push") != push {
+				t.Errorf("push=%v rendered %s", push, body)
+			}
+		}
+	}
+}

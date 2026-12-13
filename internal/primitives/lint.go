@@ -334,6 +334,9 @@ func (l *linter) testsIn(dir string) map[string]bool {
 	names := map[string]bool{}
 	files, _ := fs.Glob(l.c.fsys, path.Join(dir, "*_test.go"))
 	for _, f := range files {
+		if base := path.Base(f); strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") {
+			continue
+		}
 		file, _ := parseGoFile(l.c.fsys, f, 0)
 		if file == nil {
 			continue

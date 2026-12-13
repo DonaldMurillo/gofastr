@@ -44,13 +44,17 @@ func RestrictOpenFile(f *os.File) error {
 	return restrictOpenDACL(f)
 }
 
-// TightenOpenFile gives an open file, one opened only to read included, the owner-only DACL.
+// TightenOpenFile gives an open file or directory the owner-only DACL; a directory's ACE is inheritable.
 func TightenOpenFile(f *os.File) error { return restrictOpenDACL(f) }
 
 func restrictOpenDACL(f *os.File) error {
 	defer runtime.KeepAlive(f)
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
 	h, _, err := reopenFile.Call(f.Fd(), windows.READ_CONTROL|windows.WRITE_DAC,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, 0)
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_FLAG_BACKUP_SEMANTICS)
 	if windows.Handle(h) == windows.InvalidHandle || h == 0 {
 		return fmt.Errorf("reopen file for owner ACL: %w", err)
 	}
@@ -60,7 +64,7 @@ func restrictOpenDACL(f *os.File) error {
 	if err != nil {
 		return fmt.Errorf("read open file owner: %w", err)
 	}
-	acl, err := ownerOnlyACL(sd, false)
+	acl, err := ownerOnlyACL(sd, st.IsDir())
 	if err != nil {
 		return err
 	}

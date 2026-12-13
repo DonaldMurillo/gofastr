@@ -25,7 +25,7 @@ func (s *DocScreen) PresenceTopics(ctx context.Context) []string {
 
 ```go
 html.Div(html.DivConfig{
-    ExtraAttrs: html.Attrs{"data-island": "presence-roster-" + topic},
+    ExtraAttrs: html.Attrs{"data-cui-push": "", "data-island": "presence-roster-" + topic},
     Role:       "status",
     AriaLabel:  "Who's viewing",
 }, renderRoster(mgr.PresenceRoster(topic)))
@@ -49,7 +49,7 @@ mgr.SetOnPresenceChange(func(topic string) {
 })
 ```
 
-No custom client JS is required—the built-in `sse.js` module swaps the `[data-island="..."]` slot on every join and leave. For custom transports outside `uihost`, call `mgr.ServeSSEWithPresence(w, r, id, island.PresenceTopics{Declared: ..., Requested: ...})`.
+On every join or leave, the built-in `sse.js` module updates the matching `[data-cui-push][data-island="..."]` roster slot. No custom client JS is required. For custom transports outside `uihost`, call `mgr.ServeSSEWithPresence(w, r, id, island.PresenceTopics{Declared: ..., Requested: ...})`.
 
 Try it live at `/examples/presence` in `examples/site` (open two browsers or a normal + private window to get distinct sessions).
 

@@ -3,8 +3,12 @@ summary: An exclusive OS lock on an open file, blocking or not, released when th
 code:
   - internal/filelock/
 on_change:
-  - On a system outside the flock list and Windows, Unix targets included, TryLock reports the lock as held and Lock returns at once, so a caller there has no one-instance guard.
+  - "Unsupported-target behavior can be tested on the host without changing build tags: go test internal/filelock/filelock_other.go internal/filelock/filelock_other_security_test.go. Also cross-compile the package for an unsupported GOOS and keep the supported-OS contention tests green."
 invariants:
+  - id: unsupported-locks-fail-closed
+    rule: Outside the flock-supported OS list and Windows, TryLock returns false and both TryLock and Lock return errors wrapping errors.ErrUnsupported; no caller can mistake a missing OS lock for an acquired lock.
+    enforced_by:
+      - test: internal/filelock.TestUnsupportedLockFailsClosed
   - id: one-holder-until-close
     rule: TryLock reports false with a nil error while another open file holds the lock, in this process or another, and takes it once that file closes.
     enforced_by:
@@ -18,7 +22,10 @@ decisions:
   - id: os-lock-on-the-handle
     date: 2026-11-29
     status: accepted
-    decision: The lock is flock on Darwin, Linux and the BSDs and LockFileEx on the first byte on Windows, held by the open file, so a crash leaves nothing to clean up. Every other system, a Unix target outside that list included, gets no lock, so TryLock reports it held and Lock returns at once (filelock_other.go).
+    decision: The lock is flock on Darwin, Linux and the BSDs and LockFileEx on the first byte on Windows, held by the open file, so a crash leaves nothing to clean up. Every other system, a Unix target outside that list included, fails closed with errors.ErrUnsupported rather than claiming a lock (platform/fail-closed-on-unsupported-os).
     rejected:
       - option: A lock file created with O_EXCL and removed on exit.
         why: A crashed process leaves the file behind and every later start must guess whether its holder is alive.
+      - option: Report success from no-op locks on unsupported systems.
+        why: WAL, settings and single-instance callers would proceed without cross-process exclusion and could corrupt persistent state.
+    upholds: [one-holder-until-close, lock-waits-for-the-holder, unsupported-locks-fail-closed]
