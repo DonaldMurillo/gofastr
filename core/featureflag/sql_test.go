@@ -102,6 +102,32 @@ func TestSQLStore_DriveEvaluator(t *testing.T) {
 	}
 }
 
+func TestSQLStore_EnvListRequiresJSONArray(t *testing.T) {
+	db, s := openSQLStore(t)
+	ctx := context.Background()
+	if err := s.Set(Flag{Key: "checkout", Enabled: true, Rollout: 100}); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEvaluator(s)
+	if !e.BoolDefault(ctx, "checkout", false) {
+		t.Fatal("a valid empty environment list should allow every environment")
+	}
+	for _, raw := range []string{"", "null"} {
+		if _, err := db.ExecContext(ctx, "UPDATE feature_flags SET envs = ? WHERE key = 'checkout'", raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Get(ctx, "checkout"); err == nil {
+			t.Errorf("Get accepted envs=%q", raw)
+		}
+		if _, err := s.All(ctx); err == nil {
+			t.Errorf("All accepted envs=%q", raw)
+		}
+		if e.BoolDefault(ctx, "checkout", false) {
+			t.Errorf("BoolDefault ignored the fallback for envs=%q", raw)
+		}
+	}
+}
+
 func TestSQLStore_UnsafeTableRejected(t *testing.T) {
 	db, _ := openSQLStore(t)
 	if _, err := NewSQLStore(db, WithSQLTable("not safe")); err == nil {

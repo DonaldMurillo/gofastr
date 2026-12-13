@@ -186,8 +186,10 @@ func (ch *CrudHandler) aggregateField(ctx context.Context, op, field string, opt
 	if readHooksEnabled(ctx) && ch.Hooks != nil && len(ch.Hooks.HooksFor(hook.AfterList)) > 0 {
 		return schema.Field{}, fmt.Errorf("%s: %w", op, ErrAggregateMasked)
 	}
-	for _, f := range ch.snapshotFields() {
-		if f.Name != field && (f.WireName == "" || f.WireName != field) {
+	snap := ch.snapshot()
+	wireColumn := snap.columnOfWire[field]
+	for _, f := range snap.fields {
+		if f.Name != field && f.Name != wireColumn {
 			continue
 		}
 		if f.Hidden {

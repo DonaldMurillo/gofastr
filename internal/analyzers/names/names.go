@@ -55,6 +55,7 @@ var Analyzers = []string{
 	"reqparamlimit",
 	"sanitizefix",
 	"resolvedial",
+	"retainwrite",
 	"rootread",
 	"rootwrite",
 	"secretcompare",

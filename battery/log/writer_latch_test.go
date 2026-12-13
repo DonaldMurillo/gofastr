@@ -1,6 +1,7 @@
 package log
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,17 @@ func TestAccessWriterLatchesOnFlush(t *testing.T) {
 	rw.WriteHeader(http.StatusInternalServerError)
 	if rw.status != http.StatusOK {
 		t.Fatalf("logged status %d after a flush, want the 200 the client got", rw.status)
+	}
+}
+
+func TestAccessWriterReportsFlushError(t *testing.T) {
+	rw := &countingResponseWriter{ResponseWriter: failingFlushWriter{httptest.NewRecorder()}, status: http.StatusOK}
+	if err := rw.FlushError(); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("FlushError = %v, want io.ErrClosedPipe", err)
+	}
+	rw.WriteHeader(http.StatusInternalServerError)
+	if rw.status != http.StatusOK {
+		t.Fatalf("logged status %d after a failed flush, want 200", rw.status)
 	}
 }
 

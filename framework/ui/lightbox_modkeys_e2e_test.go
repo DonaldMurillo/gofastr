@@ -184,6 +184,8 @@ func TestE2E_LightboxDesktopZoomPanAndReset(t *testing.T) {
 		image.src = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
 		image.width = 960;
 		image.height = 540;
+		const viewport = image.closest('[data-fui-lightbox-viewport]');
+		viewport.addEventListener('scroll', () => { window.zoomScrolled = true; }, {once: true});
 		const bounds = image.getBoundingClientRect();
 		return [bounds.left + 250, bounds.top + 140];
 	})()`, &point)); err != nil {
@@ -199,11 +201,11 @@ func TestE2E_LightboxDesktopZoomPanAndReset(t *testing.T) {
 	}
 	if !pollJS(ctx, `(() => {
 		const status = document.querySelector('[data-fui-lightbox-zoom-status]');
-		return status.getAttribute('role') === 'status' && status.textContent === '200%'
+		return window.zoomScrolled && status.getAttribute('role') === 'status' && status.textContent === '200%'
 			&& status.parentElement.getAttribute('aria-describedby') === status.id
 			&& status.parentElement.clientWidth > 390;
 	})()`) {
-		t.Fatal("desktop double-click did not zoom and expose the scale to assistive tech")
+		t.Fatal("desktop double-click did not zoom, scroll to the anchor and announce the scale")
 	}
 	assertLightboxRejectsMousePan(t, ctx, "touch", 0)
 	assertLightboxRejectsMousePan(t, ctx, "mouse", 2)

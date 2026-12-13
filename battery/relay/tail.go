@@ -2,7 +2,7 @@ package relay
 
 import (
 	"fmt"
-	"path"
+	"net/url"
 	"strings"
 )
 
@@ -40,14 +40,14 @@ func validateTail(tail string, rawEncoded bool) error {
 	return nil
 }
 
-func joinUpstreamPath(base, tail string) string {
-	if base == "" {
-		base = "/"
+func joinUpstreamPath(base url.URL, tail string) *url.URL {
+	if base.Path == "" {
+		base.Path = "/"
 	}
-	joined := path.Join(base, tail)
-	keepSlash := strings.HasSuffix(tail, "/") || (tail == "" && strings.HasSuffix(base, "/"))
-	if keepSlash && !strings.HasSuffix(joined, "/") {
-		joined += "/"
+	if tail == "" {
+		return base.JoinPath()
 	}
-	return joined
+	// EscapedPath treats "*" alone as an HTTP request target. Here it is a path segment.
+	escaped := (&url.URL{Path: "/" + tail}).EscapedPath()
+	return base.JoinPath(escaped[1:])
 }

@@ -24,7 +24,7 @@ app.RegisterPlugin(log.New(log.Config{
 
 Other built-in sinks:
 - `log.MustFileSink(path, log.FileOpts{MaxSize: 100 << 20, MaxBackups: 5})` — size-rotated file (`0600` default).
-- `log.WebhookSink(url, log.WebhookOpts{BatchSize: 50, BatchInterval: time.Second, Headers: ...})` — async bounded queue (drop-oldest under backpressure, retries 5xx, drops 3xx/4xx).
+- `log.WebhookSink(url, log.WebhookOpts{BatchSize: 50, BatchInterval: time.Second, Headers: ...})` copies each entry into a bounded queue, so callers can reuse their buffers after `Write` returns. It drops the oldest entry under backpressure, retries 5xx responses and drops 3xx and 4xx responses.
 - Custom `Sink` (`io.Closer` + `Write(entry []byte) error`):
 
 <!-- gofastr:compile

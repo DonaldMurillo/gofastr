@@ -35,6 +35,9 @@ app := framework.NewApp(
 
 ## Graceful drain on shutdown
 
+If shutdown begins while dependency checks are running, both `/readyz` and
+the `app_readiness` tool report `draining` when those checks finish.
+
 When `App.Shutdown` begins (or `SIGTERM` arrives), `/readyz` immediately answers `503 {"status":"draining","checks":[]}` while the server keeps accepting requests for the readiness drain grace period (default `5s` on exposed production listeners; `0s` in tests, `gofastr dev`, `battery/service`, and loopback/in-process listeners) so load balancers stop routing traffic before the listener closes:
 
 <!-- gofastr:compile

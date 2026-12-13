@@ -31,4 +31,9 @@ func TestNewGradientRejectsBadInput(t *testing.T) {
 	if _, err := NewGradient(64, 64, "#F00", "#0000FF"); err == nil {
 		t.Errorf("short hex must error")
 	}
+	for _, stop := range []string{"#12345g", "#12 345", "#12345 "} {
+		if _, err := NewGradient(2, 2, "#FF0000", stop); err == nil {
+			t.Errorf("accepted malformed gradient stop %q", stop)
+		}
+	}
 }

@@ -23,9 +23,11 @@ func TestSearchMatchParity(t *testing.T) {
 		{ID: "4", Type: "note", Text: "foo bar"},
 		{ID: "5", Type: "note", Text: "foo barn"},
 		{ID: "6", Type: "note", Text: "bar food"},
+		{ID: "7", Type: "note", Text: "load-balancer"},
+		{ID: "8", Type: "note", Text: "load_queue"},
 	}
 	cases := []matchCase{
-		{"empty matches all", Query{}, []string{"1", "2", "3", "4", "5", "6"}},
+		{"empty matches all", Query{}, []string{"1", "2", "3", "4", "5", "6", "7", "8"}},
 		{"punctuation matches none", Query{Text: "!!! ..."}, nil},
 		{"one term", Query{Text: "gofastr"}, []string{"1", "2"}},
 		{"every term", Query{Text: "gofastr fast"}, []string{"1"}},
@@ -34,6 +36,9 @@ func TestSearchMatchParity(t *testing.T) {
 		{"field equals", Query{Text: "gofastr", FieldEquals: map[string]string{"tenant": "a"}}, []string{"1"}},
 		{"type and field", Query{Text: "fast", Type: "post", FieldEquals: map[string]string{"tenant": "b"}}, nil},
 		{"sanitized", Query{Text: "(gofastr) apps!"}, []string{"2"}},
+		{"prefix of first component", Query{Text: "loa"}, []string{"7", "8"}},
+		{"prefix across hyphen", Query{Text: "load-bal"}, []string{"7"}},
+		{"prefix across underscore", Query{Text: "load_que"}, []string{"8"}},
 		{"final term is a prefix", Query{Text: "foo bar"}, []string{"4", "5"}},
 		{"repeated final term stays the prefix", Query{Text: "foo bar foo"}, []string{"4"}},
 	}

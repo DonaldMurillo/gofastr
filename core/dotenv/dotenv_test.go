@@ -86,6 +86,15 @@ func TestParse_ExportPrefix(t *testing.T) {
 	mustEq(t, got["BAZ"], "qux")
 }
 
+func TestParse_ExportAsKey(t *testing.T) {
+	for _, line := range []string{"export=blue", "export = blue", "export\t= blue", "export export = blue"} {
+		got, err := dotenv.Parse(strings.NewReader(line + "\n" + `COPY="${export}"`))
+		mustOK(t, err)
+		mustEq(t, got["export"], "blue")
+		mustEq(t, got["COPY"], "blue")
+	}
+}
+
 func TestParse_LeadingTrailingWhitespace(t *testing.T) {
 	in := "  FOO  =  bar  \n"
 	got, err := dotenv.Parse(strings.NewReader(in))

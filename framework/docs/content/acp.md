@@ -14,6 +14,8 @@ Client → server methods:
 
 Server → client updates during a turn:
 - `session/update` notifications: `agent_message_chunk`, `user_message_chunk`, `plan`, `tool_call`, `tool_call_update`.
+  An initial `tool_call` always includes `title`, even when empty. A later
+  `tool_call_update` can omit `title` to leave it unchanged.
 - `session/request_permission` request: blocks until the user approves or rejects an action; malformed answers and selections whose `optionId` was not offered always resolve as `OutcomeCancelled`.
 
 ## Embedding `core/acp`

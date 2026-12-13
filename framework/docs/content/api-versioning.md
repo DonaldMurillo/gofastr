@@ -49,6 +49,8 @@ app.GroupEntity(v1, "posts", postsV1Config)
 app.GroupEntity(v2, "posts", postsV2Config)
 ```
 
+When several entities share an OpenAPI tag, each operation keeps the tag. The generated spec lists the tag once and uses the first declaration's description.
+
 Look up a specific version programmatically with `Registry.GetVersioned("posts", "/api/v1")`.
 
 ### Shared table, shared schema

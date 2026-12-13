@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -104,4 +105,35 @@ func TestNegativeRetentionIsOff(t *testing.T) {
 	if got := New(NewMemoryStore(), Options{Retention: -time.Hour}).opts.Retention; got != 0 {
 		t.Errorf("a negative Retention became %s, want 0 (off)", got)
 	}
+}
+
+func TestRetentionStartsWhenDeliveryCompletes(t *testing.T) {
+	eachLeasedStore(t, func(t *testing.T, store LeasedStore) {
+		clock := time.Now().UTC().Truncate(time.Second)
+		rt := &slowReceiverRT{clock: &clock, step: 8 * time.Second, byID: map[string]int{}}
+		m := New(store, Options{
+			Retention:            5 * time.Second,
+			AllowPrivateNetworks: true,
+			HTTPClient:           &http.Client{Timeout: 10 * time.Second, Transport: rt},
+		})
+		m.nowFn = rt.now
+		ctx := t.Context()
+		sub, err := m.Subscribe(ctx, Subscriber{URL: "https://receiver.example/hook", Secret: "s"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Publish(ctx, "evt", []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		m.tick(ctx)
+		rows, err := store.ListDeliveries(ctx, sub.ID, 1)
+		if err != nil || len(rows) != 1 || rows[0].Status != StatusSuccess || !rows[0].UpdatedAt.Equal(clock) {
+			t.Fatalf("deliveries = %+v, %v, want a success at %v", rows, err, clock)
+		}
+		clock = clock.Add(6 * time.Second)
+		m.tick(ctx)
+		if rows, err := store.ListDeliveries(ctx, sub.ID, 1); err != nil || len(rows) != 0 {
+			t.Fatalf("deliveries after retention = %+v, %v, want none", rows, err)
+		}
+	})
 }

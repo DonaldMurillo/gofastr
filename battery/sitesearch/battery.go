@@ -263,7 +263,7 @@ func (b *Battery) rebuild() {
 	}()
 }
 
-func (b *Battery) render(ctx context.Context) (*Index, map[string][]byte, error) {
+func (b *Battery) render(caller context.Context) (*Index, map[string][]byte, error) {
 	app := b.app.Load()
 	if app == nil {
 		return nil, nil, fmt.Errorf("sitesearch: battery not initialized")
@@ -272,8 +272,20 @@ func (b *Battery) render(ctx context.Context) (*Index, map[string][]byte, error)
 	if host == nil {
 		return nil, nil, fmt.Errorf("sitesearch: no mounted uihost.UIHost to render pages from")
 	}
-	ctx, done := anonymous(ctx)
+	ctx, done := anonymous(caller)
 	defer done()
+	pages, err := b.collectPages(ctx, app, host)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sitesearch: render pages: %w", err)
+	}
+	idx, files, err := b.build(ctx, pages)
+	if err == nil && caller.Err() != nil {
+		return nil, nil, caller.Err()
+	}
+	return idx, files, err
+}
+
+func (b *Battery) collectPages(ctx context.Context, app *framework.App, host *uihost.UIHost) ([]Page, error) {
 	var pages []Page
 	err := static.Walk(ctx, host, b.excluded, func(path, page string, err error) error {
 		if err != nil {
@@ -295,10 +307,7 @@ func (b *Battery) render(ctx context.Context) (*Index, map[string][]byte, error)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("sitesearch: render pages: %w", err)
-	}
-	return b.build(ctx, pages)
+	return pages, err
 }
 
 func anonymous(ctx context.Context) (context.Context, context.CancelFunc) {

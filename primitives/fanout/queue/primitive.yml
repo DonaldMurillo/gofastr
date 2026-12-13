@@ -36,6 +36,10 @@ invariants:
       - test: core/fanout.TestPublishQueueCallbackPanicContained
       - test: core/fanout.TestPublishPanicDoesNotKillProcess
       - test: core/fanout.TestSweepFanoutStopDropsWithoutReporting
+  - id: failure-callback-can-stop
+    rule: A failure callback can stop the publish queue after the failed backend call returns.
+    enforced_by:
+      - test: core/fanout.TestPublishFailureCallbackCanStopQueue
 decisions:
   - id: stop-drops-the-queue
     date: 2026-11-19
@@ -53,3 +57,11 @@ decisions:
       - option: Call Publish inline from the handler or emitter.
         why: A slow or wedged backend would stall every request that publishes.
     upholds: [publish-send-never-blocks]
+  - id: count-only-active-publishes
+    date: 2026-12-12
+    status: accepted
+    decision: Remove the finished backend call from the in-flight count before invoking the failure callback.
+    rejected:
+      - option: Keep the publish in flight until notification returns.
+        why: A failure callback that calls stop would wait for itself.
+    upholds: [failure-callback-can-stop]

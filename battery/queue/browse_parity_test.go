@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,6 +17,48 @@ type browsingQueue interface {
 	Queue
 	Browsable
 	ReplayReporter
+}
+
+func TestBrowseAndReplayParityConcurrent(t *testing.T) {
+	_, db := openDBQueue(t, 0)
+	for name, q := range map[string]browsingQueue{
+		"memory": NewMemoryQueue(0),
+		"redis":  NewRedisQueue(newMockRedis(), "parity"),
+		"sqlite": db,
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer q.Close()
+			id := driveToFailure(t, q)
+			results := make(chan bool, 2)
+			replay := func() {
+				ok, err := q.ReplayJob(t.Context(), id)
+				if err != nil {
+					t.Error(err)
+				}
+				results <- ok
+			}
+			go replay()
+			replay()
+			if <-results == <-results {
+				t.Fatal("exactly one caller must replay the failed job")
+			}
+			assertSingleReplay(t, q, id)
+		})
+	}
+}
+
+func assertSingleReplay(t *testing.T, q Queue, id string) {
+	t.Helper()
+	job, err := q.Dequeue(t.Context())
+	if err != nil || job.ID != id {
+		t.Fatalf("dequeue after replay returned %q, %v, want %q", job.ID, err, id)
+	}
+	if err := q.Ack(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if extra, err := q.Dequeue(t.Context()); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("second dequeue returned %q, %v, want an empty queue", extra.ID, err)
+	}
 }
 
 func TestBrowseAndReplayParity(t *testing.T) {

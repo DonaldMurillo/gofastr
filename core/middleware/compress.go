@@ -573,7 +573,8 @@ func (w *compressWriter) decide(compress bool) error {
 	}
 	w.decided = true
 	h := w.Header()
-	if compressibleType(h.Get("Content-Type")) {
+	// A 304 must repeat Vary from the 200 even when ServeContent omits Content-Type.
+	if w.status == http.StatusNotModified || compressibleType(h.Get("Content-Type")) {
 		addVary(h, "Accept-Encoding")
 	}
 	if w.status == http.StatusNotModified {
@@ -641,32 +642,36 @@ func (w *compressWriter) sendHeader() {
 	w.rw.WriteHeader(w.status)
 }
 
-func (w *compressWriter) Flush() {
+func (w *compressWriter) Flush() { _ = w.FlushError() }
+
+func (w *compressWriter) FlushError() error {
 	if w.hijacked {
-		return
+		return http.ErrHijacked
 	}
 	if !w.decided {
 		w.sniff()
-		_ = w.decide(w.eligible() && w.buf.Len() > 0)
+		if err := w.decide(w.eligible() && w.buf.Len() > 0); err != nil {
+			return err
+		}
 	}
 	if w.held {
-		_ = w.spill(true)
+		if err := w.spill(true); err != nil {
+			return err
+		}
 	}
 	if w.streamErr != nil {
-		return
+		return w.streamErr
 	}
 	if w.fw != nil && w.fwDirty {
 		if err := w.fw.Flush(); err != nil {
 			w.streamErr = err
-			return
+			return err
 		}
 	}
 	if !w.headerSent {
 		w.sendHeader()
 	}
-	if f, ok := w.rw.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(w.rw).Flush()
 }
 
 func (w *compressWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {

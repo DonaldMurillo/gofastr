@@ -55,23 +55,32 @@ func (a *App) InTx(ctx context.Context, fn func(ctx context.Context, tx *sql.Tx)
 			o(txOpts)
 		}
 	}
+	queue, err := a.runOuterTx(ctx, txOpts, fn)
+	if err != nil {
+		return err
+	}
+	queue.RunAfterCommit()
+	return nil
+}
+
+func (a *App) runOuterTx(ctx context.Context, txOpts *sql.TxOptions, fn func(context.Context, *sql.Tx) error) (*db.CommitQueue, error) {
 	if txOpts != nil && txOpts.ReadOnly {
 		dialect, err := a.txDialect()
 		if err != nil {
-			return fmt.Errorf("app.InTx: %w", err)
+			return nil, fmt.Errorf("app.InTx: %w", err)
 		}
 		if dialect == migrate.DialectSQLite {
 			return a.inSQLiteReadOnlyTx(ctx, txOpts, fn)
 		}
 	}
-	tx, err := a.DB.BeginTx(ctx, txOpts)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	return runTx(ctx, tx, fn)
+	return runTx(ctx, a.DB, txOpts, fn)
 }
 
-func runTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Context, tx *sql.Tx) error) error {
+func runTx(ctx context.Context, starter db.Beginner, txOpts *sql.TxOptions, fn func(context.Context, *sql.Tx) error) (*db.CommitQueue, error) {
+	tx, err := starter.BeginTx(ctx, txOpts)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
 	committed := false
 	defer func() {
 		if !committed {
@@ -80,14 +89,13 @@ func runTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Context, tx *sql
 	}()
 	txCtx, queue := db.WithTxQueue(ctx, tx)
 	if err := fn(txCtx, tx); err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	committed = true
-	queue.RunAfterCommit()
-	return nil
+	return queue, nil
 }
 
 func (a *App) txDialect() (migrate.Dialect, error) {
@@ -104,23 +112,20 @@ func (a *App) txDialect() (migrate.Dialect, error) {
 	return d, nil
 }
 
-func (a *App) inSQLiteReadOnlyTx(ctx context.Context, txOpts *sql.TxOptions, fn func(ctx context.Context, tx *sql.Tx) error) error {
+func (a *App) inSQLiteReadOnlyTx(ctx context.Context, txOpts *sql.TxOptions, fn func(context.Context, *sql.Tx) error) (*db.CommitQueue, error) {
 	conn, err := a.DB.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
+		return nil, fmt.Errorf("begin tx: %w", err)
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
+	// Cancellation can be reported after SQLite has applied the pragma.
 	defer func() {
 		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA query_only = OFF"); err != nil {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
-	tx, err := conn.BeginTx(ctx, txOpts)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
+	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	return runTx(ctx, tx, fn)
+	return runTx(ctx, conn, txOpts, fn)
 }

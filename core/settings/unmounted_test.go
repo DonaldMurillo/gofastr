@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/bom"
 )
 
 func authCopy() Unmounted {
@@ -47,6 +49,26 @@ func TestSetUnmountedKeepsTheRestOfTheFile(t *testing.T) {
 	data, _ = os.ReadFile(p)
 	if strings.Contains(string(data), "unmounted") || !strings.Contains(string(data), "performance: warn") {
 		t.Fatalf("after removal:\n%s", data)
+	}
+}
+
+func TestSetUnmountedLeadingBOM(t *testing.T) {
+	p := filepath.Join(t.TempDir(), FileName)
+	entry := "unmounted:\n  - source: github.com/x/auth\n    version: dev\n    path: lib/auth\n    date: 2026-10-19\n"
+	writeFile(t, p, bom.UTF8+entry+"version: 1\n")
+	if err := SetUnmounted(p, nil); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(p); err != nil || string(data) != bom.UTF8+"version: 1\n" {
+		t.Fatalf("remaining settings = %q, err = %v", data, err)
+	}
+
+	writeFile(t, p, bom.UTF8+unmountedHeader+"\n"+entry)
+	if err := SetUnmounted(p, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("removing the last section left a file: %v", err)
 	}
 }
 

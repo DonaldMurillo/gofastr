@@ -645,7 +645,9 @@ func TestWS5xxRefusalRetries(t *testing.T) {
 	})
 	script := wsConsoleTap + `
     __gofastr.loadModule('ws').then(() => {
-      window.__ws = __gofastr.connectWebSocket('ws://' + location.host + '/ws', {});
+      window.__ws = __gofastr.connectWebSocket('ws://' + location.host + '/ws', {
+        onGenerationStart: ({generation}) => { window.__openedGeneration = generation; },
+      });
       window.__ready = true;
     });
   `
@@ -653,7 +655,7 @@ func TestWS5xxRefusalRetries(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
 		wsBooted(base),
-		chromedp.Poll[chromedp.Void](`window.__ws.status.generation >= 2`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`window.__openedGeneration >= 2`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: a 5xx close was not retried: %v", err)
 	}

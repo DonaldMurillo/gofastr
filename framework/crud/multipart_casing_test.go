@@ -2,6 +2,7 @@ package crud
 
 import (
 	"bytes"
+	"errors"
 	"mime/multipart"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
+
+func TestMultipartPartLimitIsBodyTooLarge(t *testing.T) {
+	t.Setenv("GODEBUG", "multipartmaxparts=1")
+	part := "--boundary\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nx\r\n"
+	req := httptest.NewRequest("POST", "/", strings.NewReader(part+part+"--boundary--\r\n"))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
+	_, _, err := new(CrudHandler).parseMultipartBody(req)
+	if !errors.Is(err, errBodyTooLarge) {
+		t.Fatalf("part limit returned %v, want errBodyTooLarge", err)
+	}
+}
 
 // uploads.md said multipart field names are taken literally as column
 // names, with no JSON-case translation. They resolve through the same

@@ -4,11 +4,23 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+type failingTeeFlush struct{ *httptest.ResponseRecorder }
+
+func (failingTeeFlush) FlushError() error { return io.ErrClosedPipe }
+
+func TestTeePropagatesFlushError(t *testing.T) {
+	w := reveal(&teeWriter{ResponseWriter: failingTeeFlush{httptest.NewRecorder()}})
+	if err := http.NewResponseController(w).Flush(); err != io.ErrClosedPipe {
+		t.Fatalf("flush = %v, want closed pipe", err)
+	}
+}
 
 // serveMW runs one request through Middleware and returns what the
 // reporter saw.

@@ -1,6 +1,7 @@
 package moduleproto
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"sync"
 
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -613,6 +615,90 @@ func TestPeerEOFIsGraceful(t *testing.T) {
 	}
 	_ = connX.Close()
 	_ = io.EOF
+}
+
+func TestPeerReadEOFStopsOutboundFrames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The child closed stdout but can still read requests on stdin.
+		var stdin bytes.Buffer
+		codec, err := NewCodec(bytes.NewReader(nil), &stdin, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := NewPeer(codec, RoleHost)
+		host.Start()
+		<-host.Done()
+
+		if _, err := host.Call(t.Context(), MethodHTTP, HTTPRequestParams{Method: "POST"}); !errors.Is(err, ErrClosed) {
+			t.Errorf("Call after EOF = %v, want ErrClosed", err)
+		}
+		if err := host.Notify(t.Context(), MethodCancel, CancelParams{RequestID: "1"}); !errors.Is(err, ErrClosed) {
+			t.Errorf("Notify after EOF = %v, want ErrClosed", err)
+		}
+		synctest.Wait()
+		if stdin.Len() != 0 {
+			t.Fatalf("frames sent after EOF: %s", stdin.String())
+		}
+	})
+}
+
+// Call and Notify select on Done once they have queued their writes.
+type queuedWriteContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (c queuedWriteContext) Done() <-chan struct{} {
+	c.waiting <- struct{}{}
+	return c.Context.Done()
+}
+
+func TestPeerReadEOFDropsQueuedWritesButReplies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stdout, child := io.Pipe()
+		var stdin bytes.Buffer
+		codec, err := NewCodec(stdout, &stdin, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := NewPeer(codec, RoleHost)
+		host.Start()
+
+		// Hold the writer until the child has closed stdout and both
+		// callers have returned. A request already read still needs a reply.
+		codec.mu.Lock()
+		ctx := queuedWriteContext{t.Context(), make(chan struct{}, 2)}
+		errs := make(chan error, 2)
+		go func() {
+			_, err := host.Call(ctx, MethodHTTP, HTTPRequestParams{Method: "POST"})
+			errs <- err
+		}()
+		go func() {
+			errs <- host.Notify(ctx, MethodCancel, CancelParams{RequestID: "1"})
+		}()
+		<-ctx.waiting
+		<-ctx.waiting
+		_, err = io.WriteString(child, `{"jsonrpc":"2.0","id":8,"method":"unknown"}`+"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = child.Close()
+		<-host.Done()
+		for range 2 {
+			if err := <-errs; !errors.Is(err, ErrClosed) {
+				t.Errorf("queued write = %v, want ErrClosed", err)
+			}
+		}
+		codec.mu.Unlock()
+		synctest.Wait()
+		var reply Frame
+		if err := json.Unmarshal(stdin.Bytes(), &reply); err != nil {
+			t.Fatalf("expected exactly one reply, got %q: %v", stdin.String(), err)
+		}
+		if reply.ID == nil || *reply.ID != 8 || reply.Error == nil || reply.Error.Code != CodeMethodNotFound {
+			t.Fatalf("unexpected reply after EOF: %s", stdin.String())
+		}
+	})
 }
 
 // contains is a tiny helper so we don't import strings just for one check.

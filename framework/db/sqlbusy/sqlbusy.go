@@ -50,9 +50,14 @@ func Retry(ctx context.Context, fn func(context.Context) error) error {
 		if cerr := ctx.Err(); cerr != nil {
 			return fmt.Errorf("%w: %w", cerr, err)
 		}
-		if err = fn(ctx); err == nil || !Is(err) {
-			return err
+		next := fn(ctx)
+		if cerr := ctx.Err(); cerr != nil && errors.Is(next, cerr) {
+			return fmt.Errorf("%w: %w", next, err)
 		}
+		if !Is(next) {
+			return next
+		}
+		err = next
 	}
 }
 

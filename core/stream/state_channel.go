@@ -354,7 +354,12 @@ func (c *StateChannel[Role, Snapshot, Event]) deliver(conns []*WebSocketConn, ro
 	if err != nil {
 		return
 	}
+	c.conns.mu.RLock()
+	defer c.conns.mu.RUnlock()
 	for _, conn := range conns {
+		if _, registered := c.conns.conns[conn]; !registered {
+			continue
+		}
 		select {
 		case <-conn.Closed():
 		case conn.sendBuffer <- msg:

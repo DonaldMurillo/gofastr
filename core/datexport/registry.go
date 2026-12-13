@@ -90,7 +90,9 @@ func Register(e DataExporter) {
 	e = e.clone()
 	for _, column := range strings.Split(e.PrimaryKey, ",") {
 		column = strings.TrimSpace(column)
-		if column != "" && !slices.Contains(e.Columns, column) {
+		if column != "" && !slices.ContainsFunc(e.Columns, func(c string) bool {
+			return asciicase.EqualFold(c, column)
+		}) {
 			e.Columns = append(e.Columns, column)
 		}
 	}

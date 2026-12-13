@@ -115,3 +115,53 @@ func TestASCIIHeadersStayAsWritten(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyToPreservesAddressGroups(t *testing.T) {
+	e := simpleMail()
+	e.Headers = map[string]string{"Reply-To": `Équipe:;, Team: "Pérez, Zoë" <zoe@example.com>;, Other:;`}
+	raw, err := buildMessage(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := msg.Header.Get("Reply-To")
+	decoded, err := new(mime.WordDecoder).DecodeHeader(field)
+	if err != nil || !isASCII(field) || !strings.Contains(decoded, "Équipe:;") ||
+		!strings.Contains(decoded, "Team:") || !strings.Contains(decoded, "Other:;") {
+		t.Fatalf("lost group syntax in %q (%v)", field, err)
+	}
+	addresses, err := mail.ParseAddressList(field)
+	if err != nil || len(addresses) != 1 || addresses[0].Name != "Pérez, Zoë" || addresses[0].Address != "zoe@example.com" {
+		t.Fatalf("group mailboxes = %v, %v", addresses, err)
+	}
+}
+
+func TestCustomAddressHeadersEncodeDisplayNames(t *testing.T) {
+	e := simpleMail()
+	e.Headers = make(map[string]string)
+	fields := []string{"reply-TO", "Sender", "Resent-From", "Resent-Sender", "Resent-To", "Resent-Cc"}
+	for _, field := range fields {
+		e.Headers[field] = "Zoë Pérez <zoe@example.com>"
+	}
+	raw, err := buildMessage(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range fields {
+		value := msg.Header.Get(field)
+		if !isASCII(value) {
+			t.Errorf("%s contains raw UTF-8: %q", field, value)
+		}
+		addr, err := mail.ParseAddress(value)
+		if err != nil || addr.Name != "Zoë Pérez" || addr.Address != "zoe@example.com" {
+			t.Errorf("%s decoded to %v (%v)", field, addr, err)
+		}
+	}
+}

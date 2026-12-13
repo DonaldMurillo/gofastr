@@ -387,6 +387,7 @@ func serveNonSeekable(w http.ResponseWriter, r *http.Request, config Config, nam
 		defer reopened.Close()
 		f = reopened
 	}
+	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)
 }
 

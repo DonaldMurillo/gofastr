@@ -27,12 +27,48 @@ var timestampLayouts = []string{
 // strconv.ParseBool reads it, Timestamp in schema.TimestampLayout (RFC
 // 3339, a zone-less date-time read as UTC, or a bare date), and Decimal,
 // Date and JSON checked and bound as sent. Other types bind raw. Every
-// type refuses text Postgres cannot store, and Decimal, Timestamp and
-// Date refuse what Postgres refuses (an exponent past 1000, year 0).
+// type refuses text Postgres cannot store. Timestamps must fit the
+// four-digit year in the stored UTC layout.
 func CoerceValue(field string, t schema.FieldType, raw string) (any, error) {
 	if !textsafe.Storable(raw) {
 		return nil, valueTypeError(field, t)
 	}
+	switch t {
+	case schema.Timestamp:
+		return timestampValue(field, raw)
+	case schema.Int, schema.Float, schema.Decimal, schema.Bool:
+		return scalarValue(field, t, raw)
+	case schema.Date:
+		d, err := time.Parse(time.DateOnly, raw)
+		if err != nil || d.Year() < 1 {
+			return nil, valueTypeError(field, t)
+		}
+		return raw, nil
+	case schema.JSON:
+		if !json.Valid([]byte(raw)) {
+			return nil, valueTypeError(field, t)
+		}
+		return raw, nil
+	default:
+		return raw, nil
+	}
+}
+
+func timestampValue(field, raw string) (any, error) {
+	for _, layout := range timestampLayouts {
+		ts, err := time.Parse(layout, raw)
+		if err != nil {
+			continue
+		}
+		if year := ts.UTC().Year(); year >= 1 && year <= 9999 {
+			return schema.FormatTimestamp(ts), nil
+		}
+		break
+	}
+	return nil, valueTypeError(field, schema.Timestamp)
+}
+
+func scalarValue(field string, t schema.FieldType, raw string) (any, error) {
 	switch t {
 	case schema.Int:
 		n, err := strconv.ParseInt(raw, 10, 64)
@@ -45,13 +81,11 @@ func CoerceValue(field string, t schema.FieldType, raw string) (any, error) {
 			return nil, valueTypeError(field, t)
 		}
 		f, err := strconv.ParseFloat(raw, 64)
-
 		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			return nil, valueTypeError(field, t)
 		}
 		return f, nil
 	case schema.Decimal:
-
 		if !schema.DecimalRegexp.MatchString(raw) || !schema.DecimalExponentFits(raw) {
 			return nil, valueTypeError(field, t)
 		}
@@ -62,30 +96,8 @@ func CoerceValue(field string, t schema.FieldType, raw string) (any, error) {
 			return nil, valueTypeError(field, t)
 		}
 		return b, nil
-	case schema.Timestamp:
-		for _, layout := range timestampLayouts {
-			if ts, err := time.Parse(layout, raw); err == nil {
-				if ts.UTC().Year() < 1 {
-					return nil, valueTypeError(field, t)
-				}
-				return schema.FormatTimestamp(ts), nil
-			}
-		}
-		return nil, valueTypeError(field, t)
-	case schema.Date:
-		d, err := time.Parse(time.DateOnly, raw)
-		if err != nil || d.Year() < 1 {
-			return nil, valueTypeError(field, t)
-		}
-		return raw, nil
-	case schema.JSON:
-
-		if !json.Valid([]byte(raw)) {
-			return nil, valueTypeError(field, t)
-		}
-		return raw, nil
 	default:
-		return raw, nil
+		return nil, valueTypeError(field, t)
 	}
 }
 

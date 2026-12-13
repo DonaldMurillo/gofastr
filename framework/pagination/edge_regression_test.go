@@ -3,9 +3,27 @@ package pagination
 import (
 	"errors"
 	"math"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestParsePaginationCursorOverridesPage(t *testing.T) {
+	for _, tc := range []struct {
+		query, cursor string
+		offset        int
+	}{
+		{"", "", 20},
+		{"&cursor=", "", 0},
+		{"&cursor=next", "next", 0},
+	} {
+		req := httptest.NewRequest("GET", "/?page=3&limit=10"+tc.query, nil)
+		cursor, limit, offset := ParsePagination(req)
+		if cursor != tc.cursor || limit != 10 || offset != tc.offset {
+			t.Errorf("%s gave (%q, %d, %d), want (%q, 10, %d)", req.URL, cursor, limit, offset, tc.cursor, tc.offset)
+		}
+	}
+}
 
 func TestOffsetPageKeepsIntegerPrecision(t *testing.T) {
 	for _, total := range []int{math.MaxInt, math.MaxInt - 1} {

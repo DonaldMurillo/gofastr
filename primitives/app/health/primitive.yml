@@ -46,6 +46,13 @@ invariants:
     enforced_by:
       - test: framework.TestAppMetrics_DBPoolCollector
       - test: framework.TestAppMetrics_OutboxCollectorAutoWired
+  - id: shutdown-wins-during-probes
+    rule: If shutdown starts during a dependency probe, HTTP and MCP readiness report draining when the probe returns.
+    applies:
+      - framework/mcp_introspection.go
+    enforced_by:
+      - test: framework.TestReadinessShutdownDuringCheck
+      - test: framework.TestMCPAppReadinessShutdownDuringCheck
 decisions:
   - id: readiness-drain-five-seconds
     date: 2026-11-16

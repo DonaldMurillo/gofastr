@@ -546,7 +546,10 @@ func (q *DBQueue) Dequeue(ctx context.Context, types ...string) (Job, error) {
 }
 
 func (q *DBQueue) dequeue(ctx context.Context, lane string, types []string) (Job, error) {
-	if err := q.deadLetterExpiredFinalClaims(ctx); err != nil {
+	// Reclaim only leases the MaxAge sweep could have examined.
+	now := q.now().UTC()
+	cutoff := now.Add(-q.leaseTimeout())
+	if err := q.deadLetterExpiredFinalClaims(ctx, now, cutoff); err != nil {
 		return Job{}, err
 	}
 	if err := q.pruneDone(ctx); err != nil {
@@ -557,9 +560,9 @@ func (q *DBQueue) dequeue(ctx context.Context, lane string, types []string) (Job
 		var err error
 		switch q.dialect {
 		case dialectPostgres:
-			job, err = q.dequeuePostgres(ctx, lane, types)
+			job, err = q.dequeuePostgres(ctx, lane, types, cutoff)
 		default:
-			job, err = q.dequeueSQLite(ctx, lane, types)
+			job, err = q.dequeueSQLite(ctx, lane, types, cutoff)
 		}
 		if !isUniqueViolation(err) {
 			return job, err
@@ -570,14 +573,14 @@ func (q *DBQueue) dequeue(ctx context.Context, lane string, types []string) (Job
 
 const claimRetries = 3
 
-type strandedClaim struct {
-	id, jobType         string
-	attempts, maxAttspt int
-	maxAge              time.Duration
-	createdAt           any
+type expiredClaim struct {
+	id, jobType           string
+	attempts, maxAttempts int
+	maxAge                time.Duration
+	createdAt             any
 }
 
-func (q *DBQueue) loadExpiredClaimed(ctx context.Context, cutoff time.Time) ([]strandedClaim, error) {
+func (q *DBQueue) expiredClaims(ctx context.Context, cutoff time.Time) ([]expiredClaim, error) {
 	rows, err := q.db.QueryContext(ctx, fmt.Sprintf(
 		`SELECT id, type, attempts, max_attempts, max_age_ns, created_at FROM %s
 		WHERE status='claimed' AND claimed_at IS NOT NULL AND claimed_at <= $1
@@ -586,10 +589,10 @@ func (q *DBQueue) loadExpiredClaimed(ctx context.Context, cutoff time.Time) ([]s
 		return nil, err
 	}
 	defer rows.Close()
-	var found []strandedClaim
+	var found []expiredClaim
 	for rows.Next() {
-		var s strandedClaim
-		if err := rows.Scan(&s.id, &s.jobType, &s.attempts, &s.maxAttspt, &s.maxAge, &s.createdAt); err != nil {
+		var s expiredClaim
+		if err := rows.Scan(&s.id, &s.jobType, &s.attempts, &s.maxAttempts, &s.maxAge, &s.createdAt); err != nil {
 			return nil, err
 		}
 		found = append(found, s)
@@ -597,10 +600,8 @@ func (q *DBQueue) loadExpiredClaimed(ctx context.Context, cutoff time.Time) ([]s
 	return found, rows.Err()
 }
 
-func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context) error {
-	now := q.now().UTC()
-	cutoff := now.Add(-q.leaseTimeout())
-	found, err := q.loadExpiredClaimed(ctx, cutoff)
+func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context, now, cutoff time.Time) error {
+	found, err := q.expiredClaims(ctx, cutoff)
 	if err != nil {
 		return err
 	}
@@ -614,7 +615,7 @@ func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context) error {
 		AND max_age_ns > 0`, q.qt())
 	for _, s := range found {
 		stmt, reason, logMsg := finalStmt, leaseExpiredError, "queue: lease expired on final attempt; job dead-lettered"
-		if s.attempts < s.maxAttspt {
+		if s.attempts < s.maxAttempts {
 			created, err := query.ParseDBTime(s.createdAt)
 			if err != nil || !pastMaxAge(Job{CreatedAt: created, MaxAge: s.maxAge}, now) {
 				continue
@@ -630,7 +631,7 @@ func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context) error {
 				"job_id", textsafe.ScrubControlBytes(s.id),
 				"job_type", textsafe.ScrubControlBytes(s.jobType),
 				"attempt", s.attempts,
-				"max_attempts", s.maxAttspt)
+				"max_attempts", s.maxAttempts)
 		}
 	}
 	return nil
@@ -659,8 +660,8 @@ func (q *DBQueue) pruneDone(ctx context.Context) error {
 	return err
 }
 
-func (q *DBQueue) dequeuePostgres(ctx context.Context, lane string, types []string) (Job, error) {
-	where, args := q.eligibleWhere(types, 3, lane)
+func (q *DBQueue) dequeuePostgres(ctx context.Context, lane string, types []string, cutoff time.Time) (Job, error) {
+	where, args := q.eligibleWhere(types, 3, lane, cutoff)
 	token := randomID()
 	claimArgs := append([]any{q.now().UTC(), token}, args...)
 	sqlStr := fmt.Sprintf(`UPDATE %s SET status='claimed', claimed_at=$1, updated_at=$1, claim_token=$2, attempts = attempts + 1
@@ -682,7 +683,7 @@ func (q *DBQueue) dequeuePostgres(ctx context.Context, lane string, types []stri
 	return job, nil
 }
 
-func (q *DBQueue) dequeueSQLite(ctx context.Context, lane string, types []string) (Job, error) {
+func (q *DBQueue) dequeueSQLite(ctx context.Context, lane string, types []string, cutoff time.Time) (Job, error) {
 	conn, err := q.db.Conn(ctx)
 	if err != nil {
 		return Job{}, err
@@ -704,7 +705,7 @@ func (q *DBQueue) dequeueSQLite(ctx context.Context, lane string, types []string
 	}()
 	tx := sqliteConnTx{conn: conn}
 
-	where, args := q.eligibleWhere(types, 1, lane)
+	where, args := q.eligibleWhere(types, 1, lane, cutoff)
 	pickSQL := fmt.Sprintf(`SELECT `+jobColumns+`
 		FROM %s AS cand WHERE %s ORDER BY priority DESC, created_at ASC LIMIT 1`, q.qt(), where)
 	row := tx.QueryRowContext(ctx, pickSQL, args...)
@@ -743,12 +744,12 @@ func (t sqliteConnTx) Commit(ctx context.Context) error {
 	return err
 }
 
-func (q *DBQueue) eligibleWhere(types []string, startIdx int, lane string) (string, []any) {
+func (q *DBQueue) eligibleWhere(types []string, startIdx int, lane string, cutoff time.Time) (string, []any) {
 	var args []any
 	now := q.now().UTC()
 	idx := startIdx
 	leaseIdx := idx
-	args = append(args, now.Add(-q.leaseTimeout()))
+	args = append(args, cutoff)
 	idx++
 	schedIdx := idx
 	args = append(args, now)

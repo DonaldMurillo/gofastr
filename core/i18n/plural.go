@@ -1,7 +1,6 @@
 package i18n
 
 import (
-	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -173,48 +172,16 @@ func countOperands(p map[string]any) (operands, bool) {
 		if !ok {
 			continue
 		}
-		var s string
-		switch x := v.(type) {
-		case int:
-			s = strconv.FormatInt(int64(x), 10)
-		case int8:
-			s = strconv.FormatInt(int64(x), 10)
-		case int16:
-			s = strconv.FormatInt(int64(x), 10)
-		case int32:
-			s = strconv.FormatInt(int64(x), 10)
-		case int64:
-			s = strconv.FormatInt(x, 10)
-		case uint:
-			s = strconv.FormatUint(uint64(x), 10)
-		case uint8:
-			s = strconv.FormatUint(uint64(x), 10)
-		case uint16:
-			s = strconv.FormatUint(uint64(x), 10)
-		case uint32:
-			s = strconv.FormatUint(uint64(x), 10)
-		case uint64:
-			s = strconv.FormatUint(x, 10)
-		case float32:
-			s = finiteDecimal(float64(x), 32)
-		case float64:
-			s = finiteDecimal(x, 64)
-		case string:
-			s = x
+		if s, ok := v.(string); ok {
+			return decimalOperands(s)
 		}
-		if ops, ok := decimalOperands(s); ok {
-			return ops, true
+		if !isNumberParam(v) {
+			return operands{}, false
 		}
-		return operands{}, false
+		digits, _, _ := plainDecimal(v, -1, "")
+		return decimalOperands(digits)
 	}
 	return operands{}, false
-}
-
-func finiteDecimal(f float64, bits int) string {
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return ""
-	}
-	return strconv.FormatFloat(f, 'f', -1, bits)
 }
 
 const (

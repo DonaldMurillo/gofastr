@@ -82,6 +82,32 @@ func TestTypedFirstRunsAfterGet(t *testing.T) {
 	}
 }
 
+func TestTypedFirstPreservesLimitDuringAfterGet(t *testing.T) {
+	ch, _ := covItems(t, nil, 4)
+	q := NewTypedQuery[sweepItem](ch).Offset(1).Limit(2)
+	ch.Hooks = hook.NewHookRegistry()
+	var page []*sweepItem
+	ch.Hooks.RegisterHook(hook.AfterGet, func(ctx context.Context, _ any) error {
+		var err error
+		page, err = q.Find(ctx)
+		return err
+	})
+
+	first, err := q.First(WithReadHooks(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != "b" {
+		t.Fatalf("First returned %q, want b", first.ID)
+	}
+	if len(page) != 2 {
+		t.Fatalf("Find during AfterGet returned %d rows, want 2", len(page))
+	}
+	if page[0].ID != "b" || page[1].ID != "c" {
+		t.Fatalf("Find during AfterGet returned %q and %q, want b and c", page[0].ID, page[1].ID)
+	}
+}
+
 // Without the opt-in a typed read still hands back stored values, the
 // read-modify-write round trip every typed repo depends on.
 func TestTypedReadWithoutOptInIsRaw(t *testing.T) {

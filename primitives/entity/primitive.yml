@@ -177,6 +177,11 @@ invariants:
     rule: AccessControl.Declared counts Read, and TenantColumn defaults to tenant_id.
     enforced_by:
       - test: framework/entity.TestSweepEntityAccessAndTenantDefaults
+  - id: declaration-owns-nested-metadata
+    rule: EntityDeclaration.Config copies enum values, relation keys, endpoint schemas, search fields, index columns, form rows and state transitions.
+    enforced_by:
+      - test: framework/entity.TestDeclarationConfigOwnsEnumValues
+      - test: framework/entity.TestDeclarationConfigOwnsMetadataSlices
 decisions:
   - id: declaration-errors-fail-at-boot
     date: 2026-11-17

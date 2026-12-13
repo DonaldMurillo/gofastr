@@ -51,6 +51,10 @@ invariants:
     rule: Routes on any router of a tree returns every route registered in the tree, Groups included, in registration order.
     enforced_by:
       - test: core/router.TestRouter_RoutesIntrospection
+  - id: retry-after-construction-panic
+    rule: If middleware construction panics, the panic propagates and the next request can retry construction for the same route.
+    enforced_by:
+      - test: core/router.TestRouteRetriesAfterMiddlewareConstructionPanic
 decisions:
   - id: compose-chain-per-route-at-request-time
     date: 2026-11-18
@@ -69,3 +73,11 @@ decisions:
     rejected:
       - option: A distinct named type.
         why: Every core/middleware and battery value would need an explicit conversion before Use.
+  - id: release-route-lock-on-unwind
+    date: 2026-12-12
+    status: accepted
+    decision: Defer releasing the construction lock and cache only the completed handler.
+    rejected:
+      - option: Unlock only after building the handler.
+        why: A recovered panic would leave subsequent requests waiting on a lock whose owner has returned.
+    upholds: [retry-after-construction-panic]

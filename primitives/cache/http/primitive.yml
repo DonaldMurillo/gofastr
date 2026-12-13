@@ -69,3 +69,16 @@ invariants:
     rule: CacheMiddlewareWithLimit panics on a negative maxBodyBytes.
     enforced_by:
       - test: battery/cache.TestCacheLimitRefusesNegative
+  - id: absent-and-empty-vary-fields-differ
+    rule: A Vary field with an empty value selects a different cached response from a missing field.
+    enforced_by:
+      - test: battery/cache.TestVaryDistinguishesEmptyAndAbsentFields
+decisions:
+  - id: include-field-count
+    date: 2026-12-12
+    status: accepted
+    decision: Include the number of header lines when capturing each Vary field.
+    rejected:
+      - option: Join header values without recording the number of field lines.
+        why: A missing Accept-Encoding permits any coding, while an empty field requests identity.
+    upholds: [absent-and-empty-vary-fields-differ]

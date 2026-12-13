@@ -205,12 +205,13 @@ func TestCompressBlockWriteErrorIsSticky(t *testing.T) {
 	styleFlate, styleCRC := deflateSyncOnce(styleRaw)
 
 	fw := &failNthWriteRW{header: http.Header{}, failAt: 2, err: errBlock}
-	var preErr, suffixErr error
+	var preErr, suffixErr, flushErr error
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		pw := w.(precompressedFlateWriter)
 		_, preErr = pw.WritePrecompressedDeflate(styleFlate, styleCRC, styleRaw)
 		_, suffixErr = io.WriteString(w, "<p>trailing suffix</p>")
+		flushErr = http.NewResponseController(w).Flush()
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -223,7 +224,31 @@ func TestCompressBlockWriteErrorIsSticky(t *testing.T) {
 	if !errors.Is(suffixErr, errBlock) {
 		t.Fatalf("suffix write after block failure err = %v, want %v", suffixErr, errBlock)
 	}
+	if !errors.Is(flushErr, errBlock) {
+		t.Fatalf("flush after block failure = %v, want %v", flushErr, errBlock)
+	}
 	if fw.buf.Len() != len(gzipHeaderBytes) {
 		t.Fatalf("expected only the 10-byte header written before sticky error, got %d bytes", fw.buf.Len())
+	}
+}
+
+func TestTimeoutFlushReportsSegmentWriteFailure(t *testing.T) {
+	const block = "static content"
+	compressed, crc := deflateSyncOnce(block)
+	for i, part := range []string{"prefix", "block", "suffix"} {
+		t.Run(part, func(t *testing.T) {
+			dst := &failNthWriteRW{header: http.Header{}, failAt: i + 1, err: io.ErrClosedPipe}
+			var flushErr error
+			h := Timeout(time.Second)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, "before")
+				_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(compressed, crc, block)
+				_, _ = io.WriteString(w, "after")
+				flushErr = http.NewResponseController(w).Flush()
+			}))
+			h.ServeHTTP(dst, httptest.NewRequest(http.MethodGet, "/", nil))
+			if !errors.Is(flushErr, io.ErrClosedPipe) || dst.writes != dst.failAt {
+				t.Fatalf("flush = %v after %d writes, want closed pipe on write %d", flushErr, dst.writes, dst.failAt)
+			}
+		})
 	}
 }

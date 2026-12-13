@@ -11,12 +11,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 func notesDB(t *testing.T) *sql.DB {
 	t.Helper()
-	conn := sqltest.OpenMemory(t)
+	return seedNotes(t, sqltest.OpenMemory(t))
+}
+
+func seedNotes(t *testing.T, conn *sql.DB) *sql.DB {
+	t.Helper()
 	if _, err := conn.Exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, deleted_at TIMESTAMP); INSERT INTO notes (id) VALUES ('a'), ('b')`); err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +29,12 @@ func notesDB(t *testing.T) *sql.DB {
 }
 
 func TestHelpersWriteOnlyTheNamedRow(t *testing.T) {
-	conn := notesDB(t)
+	t.Run("sqlite", func(t *testing.T) { checkNamedRow(t, notesDB(t)) })
+	t.Run("positional", func(t *testing.T) { checkNamedRow(t, seedNotes(t, sqltest.OpenPositional(t))) })
+}
+
+func checkNamedRow(t *testing.T, conn *sql.DB) {
+	t.Helper()
 	ctx := context.Background()
 	state := func() (deletedA, deletedB bool, rows int) {
 		if err := conn.QueryRow(`SELECT COUNT(CASE WHEN id='a' AND deleted_at IS NOT NULL THEN 1 END), COUNT(CASE WHEN id='b' AND deleted_at IS NOT NULL THEN 1 END), COUNT(*) FROM notes`).Scan(&deletedA, &deletedB, &rows); err != nil {
@@ -98,5 +108,40 @@ func TestWithSoftDeleteOnAnEntityWithoutScope(t *testing.T) {
 	ent := WithSoftDelete(&entity.Entity{Config: entity.EntityConfig{Name: "notes"}})
 	if ent.Config.Scope == nil || !ent.Config.Scope.SoftDelete {
 		t.Fatal("WithSoftDelete did not create the scope it sets")
+	}
+	if fields := ent.GetFields(); len(fields) != 1 || fields[0].Name != "deleted_at" {
+		t.Fatalf("WithSoftDelete added unexpected fields: %v", ent.Schema().Names())
+	}
+}
+
+func TestWithSoftDeletePreservesDeclaredColumn(t *testing.T) {
+	ent := entity.Define("notes", entity.EntityConfig{Fields: []schema.Field{
+		{Name: "Deleted_At", Type: schema.Timestamp, ReadOnly: true, WireName: "removedAt"},
+	}}.WithTimestamps(false))
+	WithSoftDelete(ent)
+	if f, ok := ent.Schema().FieldByName("Deleted_At"); !ok || f.WireName != "removedAt" || f.Hidden {
+		t.Fatalf("WithSoftDelete changed the declared field: %+v", f)
+	}
+	if err := migrate.MigrateEntity(sqltest.OpenMemory(t), ent); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWithSoftDeleteMigratesDeletedAt(t *testing.T) {
+	conn := sqltest.OpenMemory(t)
+	ent := entity.Define("notes", entity.EntityConfig{}.WithTimestamps(false))
+	WithSoftDelete(ent)
+	if err := migrate.MigrateEntity(conn, ent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO notes (id) VALUES ('a')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := SoftDelete(t.Context(), conn, ent.GetTable(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	var deleted bool
+	if err := conn.QueryRow(`SELECT deleted_at IS NOT NULL FROM notes WHERE id='a'`).Scan(&deleted); err != nil || !deleted {
+		t.Fatalf("after SoftDelete, deleted=%v, err=%v", deleted, err)
 	}
 }

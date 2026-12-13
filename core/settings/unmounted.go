@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/internal/filelock"
 	"golang.org/x/mod/module"
@@ -184,8 +185,22 @@ func setSection(p, name, header, body string, check func(File) error) error {
 	if os.IsNotExist(err) && body == "" {
 		return nil
 	}
-	kept := withoutSection(string(data), name, header)
+	doc, hasBOM := strings.CutPrefix(string(data), bom.UTF8)
+	kept := withoutSection(doc, name, header)
+	if kept == "" && body == "" {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	return writeSection(p, kept, header, body, hasBOM, check)
+}
+
+func writeSection(p, kept, header, body string, hasBOM bool, check func(File) error) error {
 	var b strings.Builder
+	if hasBOM {
+		b.WriteString(bom.UTF8)
+	}
 	b.WriteString(kept)
 	if body != "" {
 		if kept != "" && !strings.HasSuffix(kept, "\n") {
@@ -198,12 +213,6 @@ func setSection(p, name, header, body string, check func(File) error) error {
 		b.WriteString(body)
 	}
 	out := b.String()
-	if out == "" {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
 	f, err := Parse(p, []byte(out))
 	if err != nil {
 		return err

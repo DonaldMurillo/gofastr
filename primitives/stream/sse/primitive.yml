@@ -58,6 +58,10 @@ invariants:
     enforced_by:
       - test: core/stream.TestSSE_SetRetryDropsNonPositive
       - test: core/stream.TestSetRetryCapsAtMaxInt64
+  - id: failed-flush-is-a-failed-send
+    rule: SSEWriter reports a flush failure to the caller even when writing the event succeeded.
+    enforced_by:
+      - test: core/stream.TestSSEWriterReportsFlushFailure
 decisions:
   - id: sse-frames-in-one-package
     date: 2026-11-19
@@ -87,3 +91,11 @@ decisions:
       - option: Keep StreamSSE's own framing.
         why: Its event cut and data loop were a second copy of the injection rule Append holds.
     upholds: [one-encoder-two-data-modes]
+  - id: check-sse-flush-result
+    date: 2026-12-12
+    status: accepted
+    decision: Report the result of flushing each completed frame through http.ResponseController.
+    rejected:
+      - option: Assume a successful write delivered the event.
+        why: A buffering writer can accept an event and report the connection failure only on flush.
+    upholds: [failed-flush-is-a-failed-send]

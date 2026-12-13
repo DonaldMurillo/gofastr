@@ -8,6 +8,35 @@ import (
 	"time"
 )
 
+func TestMemoryCacheExpiresAtDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := NewMemoryCache(WithMaxEntries(2), WithCleanupInterval(0))
+		defer c.Close()
+		ctx := t.Context()
+		set := func(key string, ttl time.Duration) {
+			t.Helper()
+			if err := c.Set(ctx, key, key, ttl); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set("live", 0)
+		set("expired", time.Second)
+		time.Sleep(time.Second)
+		if got := c.Len(); got != 1 {
+			t.Errorf("Len at deadline = %d, want 1", got)
+		}
+		set("new", time.Second)
+		if ok, err := c.Exists(ctx, "live"); err != nil || !ok {
+			t.Errorf("live entry evicted at expiry boundary: Exists = %t, %v", ok, err)
+		}
+		time.Sleep(time.Second)
+		var got string
+		if err := c.Get(ctx, "new", &got); err != ErrCacheMiss {
+			t.Errorf("Get at deadline = %q, %v, want ErrCacheMiss", got, err)
+		}
+	})
+}
+
 func TestMemoryCacheSetAtCapacityBoundsExpiryChecks(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

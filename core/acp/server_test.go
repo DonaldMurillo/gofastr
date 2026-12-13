@@ -1020,6 +1020,21 @@ func TestParseErrorReturnsCode32700(t *testing.T) {
 
 // --- golden frames -------------------------------------------------------
 
+func TestToolCallReplayKeepsEmptyTitle(t *testing.T) {
+	const frame = `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"","kind":"edit","status":"pending"}`
+	var update acp.Update
+	if err := json.Unmarshal([]byte(frame), &update); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(update)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != frame {
+		t.Fatalf("replayed tool call = %s, want %s", got, frame)
+	}
+}
+
 func TestUpdateFramesMarshalToSpecShape(t *testing.T) {
 	cases := []struct {
 		name string
@@ -1035,6 +1050,11 @@ func TestUpdateFramesMarshalToSpecShape(t *testing.T) {
 			"tool_call",
 			acp.NewToolCall(acp.ToolCall{ToolCallID: "c1", Title: "add_entity", Kind: acp.ToolKindEdit, Status: acp.ToolStatusPending}),
 			`{"sessionUpdate":"tool_call","toolCallId":"c1","title":"add_entity","kind":"edit","status":"pending"}`,
+		},
+		{
+			"tool_call_empty_title",
+			acp.NewToolCall(acp.ToolCall{ToolCallID: "c1"}),
+			`{"sessionUpdate":"tool_call","toolCallId":"c1","title":""}`,
 		},
 		{
 			"tool_call_update",

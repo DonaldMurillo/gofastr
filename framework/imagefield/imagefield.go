@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -126,12 +127,16 @@ func (d *Deriver) DeriveImage(ctx context.Context, store upload.Storage, data []
 	return out, nil
 }
 
+// When upload.UniqueFilename drops a trailing dot, path.Ext can include
+// the unique suffix after an earlier dot in the stem.
+var uploadTokenSuffix = regexp.MustCompile(`_[0-9]+_[0-9a-f]{16}$`)
+
 func baseNameFor(primaryRef string) string {
 	b := path.Base(primaryRef)
 	if b == "." || b == "/" || b == "" {
 		return "image"
 	}
-	if ext := path.Ext(b); ext != "" {
+	if ext := path.Ext(b); ext != "" && !uploadTokenSuffix.MatchString(ext) {
 		b = strings.TrimSuffix(b, ext)
 	}
 	if b == "" {
