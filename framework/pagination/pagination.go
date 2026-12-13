@@ -76,7 +76,7 @@ func ParsePagination(r *http.Request) (cursor string, limit int, offset int) {
 	cursor = q.Get("cursor")
 	limit = ParseLimit(q.Get("limit"), DefaultPageSize, MaxPageSize)
 
-	if cursor != "" {
+	if q.Has("cursor") {
 		return cursor, limit, 0
 	}
 

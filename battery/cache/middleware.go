@@ -404,14 +404,9 @@ func captureVariant(r *http.Request, vary []string) []string {
 
 func headerFieldValue(r *http.Request, name string) string {
 	values := r.Header.Values(name)
-	if len(values) == 0 {
-		return ""
-	}
-	escaped := make([]string, len(values))
-	for i, v := range values {
-		escaped[i] = strings.ReplaceAll(v, "\x00", "\\0")
-	}
-	return strings.Join(escaped, "\x00")
+	// Count field lines so a missing field differs from one empty line.
+	// A newline cannot occur in an HTTP field value.
+	return strconv.Itoa(len(values)) + "\n" + strings.Join(values, "\n")
 }
 
 func variantMatches(r *http.Request, vary []string) bool {

@@ -105,6 +105,7 @@ func TestAt(t *testing.T) {
 }
 
 func TestJitterBounds(t *testing.T) {
+	const aboveFloatPrecision = time.Duration(1<<53 + 1)
 	for _, tc := range []struct {
 		d        time.Duration
 		fraction float64
@@ -113,6 +114,7 @@ func TestJitterBounds(t *testing.T) {
 	}{
 		{100 * time.Second, 0.2, 0, 80 * time.Second},
 		{100 * time.Second, 0.2, 0.5, 100 * time.Second},
+		{aboveFloatPrecision, 0.2, 0.5, aboveFloatPrecision},
 		{100 * time.Second, 0.2, 0.75, 110 * time.Second},
 		{100 * time.Second, 0, 0.9, 100 * time.Second},
 		{100 * time.Second, 1, 0, 0},

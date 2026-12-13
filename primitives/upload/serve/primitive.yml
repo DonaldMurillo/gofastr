@@ -35,6 +35,10 @@ invariants:
       - test: core/upload.TestServeHandlerAdvertisesAcceptRanges
       - test: core/upload.TestServeHandlerFallsBackWithoutRangeGetter
       - test: core/upload.TestGetRangeRejectsTraversal
+  - id: abort-truncated-download
+    rule: When the storage reader has no RangeGetter, ServeHandler answers 500 on a failed sniff and aborts the HTTP response on a failed copy after headers.
+    enforced_by:
+      - test: core/upload.TestServeHandlerTruncatedStream
 decisions:
   - id: range-as-capability
     date: 2026-11-19
@@ -52,3 +56,11 @@ decisions:
       - option: Serve XML as sniffed.
         why: An XML file naming an XSLT sheet uploaded beside it renders arbitrary HTML with script.
     upholds: [scriptable-downgraded]
+  - id: abort-after-headers
+    date: 2026-12-12
+    status: accepted
+    decision: Use http.ErrAbortHandler when copying from storage fails after sending the response headers.
+    rejected:
+      - option: Return from the handler on a copy failure.
+        why: A clean HTTP ending can make a partial download look complete.
+    upholds: [abort-truncated-download]

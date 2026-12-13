@@ -73,6 +73,11 @@ Conservative shared-cache rules:
 
 `MemoryCache` keeps entries per process: a `Delete` on one replica leaves the old value on the others until it expires. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica warns when the app holds one, through `cache.NewBattery` or `app.AddDeployShapeChecker`.
 
+For a field listed in `Vary`, the cache distinguishes a missing header
+from an explicitly empty one. For example, an empty `Accept-Encoding`
+requests an uncompressed response. Existing cached variants may miss
+once after this change.
+
 ## Common mistakes
 
 - **Forgetting `Close()` on `MemoryCache`:** leaks the cleanup goroutine. Register it with `cache.NewBattery(c)`.

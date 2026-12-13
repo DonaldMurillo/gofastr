@@ -69,6 +69,21 @@ invariants:
     rule: A Bool accepts int64 0 and 1, the form crud decodes a body's integer literal to, and refuses any other int64.
     enforced_by:
       - test: core/schema.TestSweepSchemaBoolAcceptsInt64ZeroOne
+  - id: timestamp-fits-stored-utc-year
+    rule: Timestamp writes and typed filters refuse instants that convert to a UTC year above 9999.
+    applies:
+      - framework/filter/typed.go
+    enforced_by:
+      - test: core/schema.TestValidateTimestampUTCUpperBound
+      - test: framework/filter.TestCoerceValueByType
+  - id: sqlite-decimal-integer-rounding
+    rule: SQLite writes refuse a decimal or exponent spelling when numeric or integer affinity would store a different signed integer.
+    applies:
+      - framework/crud/decimal_sqlite.go
+    enforced_by:
+      - test: core/schema.TestDecimalExactOnSQLite
+      - test: core/schema.TestSQLiteDecimalRefusalReason
+      - test: framework/crud.TestDecimalSQLiteStorageBoundaries
 decisions:
   - id: decimal-text-checks-before-parse
     date: 2026-11-18
@@ -105,3 +120,19 @@ decisions:
       - option: Widen the value to float64.
         why: Above 2^53 the widened value rounds, admitting values strictly over Max or under Min.
     upholds: [int-bounds-compare-in-integer-space]
+  - id: check-the-stored-year
+    date: 2026-12-12
+    status: accepted
+    decision: Validate the four-digit year range after converting timestamps to UTC.
+    rejected:
+      - option: Check only the year written in the input.
+        why: An offset can push a timestamp in year 9999 into year 10000 and break lexical ordering.
+    upholds: [timestamp-fits-stored-utc-year]
+  - id: check-integer-conversion
+    date: 2026-12-12
+    status: accepted
+    decision: For integral floats beyond the exact range, compare the signed integer SQLite would store to the exact decimal input.
+    rejected:
+      - option: Rely on the significant digit count alone.
+        why: The 15 significant digits in 999999999999999e3 can still round to 999999999999998976 before SQLite stores the integer.
+    upholds: [sqlite-decimal-integer-rounding]

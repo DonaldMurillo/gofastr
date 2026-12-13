@@ -18,6 +18,11 @@ Integer fields, including declared integer entity IDs, use `number | string` in 
 
 For OpenAPI schemas, nullable scalar responses and nullable scalar or object collection members use Go pointers, so `null` remains distinct from zero values. TypeScript includes `null` in the types of nullable array items and dictionary values.
 
+When you publish a partial SDK using `--only`, the SDK docs site chooses
+a quickstart example from the entities in the download manifest. The site
+shows runnable Go and JavaScript examples only for published clients.
+Reference pages for other entities still show how to call the API with curl.
+
 ## Watching entity events
 
 The generated Go `Watch<Entity>` and JavaScript `client.<entity>.watch` methods ignore one leading UTF-8 BOM and accept LF, CRLF, or lone CR as a line ending. A field's value starts after its first colon, with at most one leading ASCII space removed. A bare field name has an empty value.

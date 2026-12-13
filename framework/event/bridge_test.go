@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
@@ -391,6 +392,64 @@ func TestAttachFanoutDetachReattach(t *testing.T) {
 		t.Fatalf("reattach after detach failed: %v", err)
 	}
 	stop2()
+}
+
+type delayedFanout struct {
+	payload []byte
+	deliver func([]byte)
+}
+
+func (f *delayedFanout) Publish(_ context.Context, _ string, payload []byte) error {
+	f.payload = payload
+	return nil
+}
+
+func (f *delayedFanout) Subscribe(_ string, fn func([]byte)) (func(), error) {
+	f.deliver = fn
+	return func() { f.deliver = nil }, nil
+}
+
+func TestBridgeReattachDropsDelayedSelfEcho(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := new(delayedFanout)
+		bus := event.NewEventBus()
+		var calls atomic.Int64
+		bus.On("ping", func(context.Context, event.Event) error {
+			calls.Add(1)
+			return nil
+		})
+		stop, err := event.AttachFanout(bus, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bus.Emit(t.Context(), event.Event{Type: "ping"}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		stop()
+		stop, err = event.AttachFanout(bus, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+
+		// The backend accepted this publish before detach but dispatches it
+		// to the current subscription after reattach.
+		_, body, err := fanout.Unwrap(f.payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.deliver(f.payload)
+		synctest.Wait()
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("delayed self-echo caused %d deliveries, want 1", got)
+		}
+		f.deliver(fanout.Wrap("another-node", body))
+		synctest.Wait()
+		if got := calls.Load(); got != 2 {
+			t.Fatalf("after foreign delivery got %d calls, want 2", got)
+		}
+	})
 }
 
 // TestIsRemoteReflectsOrigin: IsRemote is true inside a handler that received

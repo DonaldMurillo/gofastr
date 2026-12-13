@@ -112,20 +112,24 @@ func standardCurrencyDigits(code string) int {
 }
 
 func (l *cldrLocale) formatParam(v any) (string, bool) {
-	if l == nil || v == nil {
+	if l == nil || !isNumberParam(v) {
 		return "", false
 	}
+	return l.formatNumber(l.decimalPattern, v, 0, nil, ""), true
+}
+
+func isNumberParam(v any) bool {
 	switch v.(type) {
 	case fmt.Stringer, error:
-		return "", false
+		return false
 	}
 	switch reflect.ValueOf(v).Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64:
-		return l.formatNumber(l.decimalPattern, v, 0, nil, ""), true
+		return true
 	}
-	return "", false
+	return false
 }
 
 type numberPattern struct {

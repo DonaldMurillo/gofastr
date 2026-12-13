@@ -361,36 +361,28 @@ func loadManyToManyFiltered(ctx context.Context, db DBExecutor, safeEntity, targ
 	if err != nil {
 		return err
 	}
-	boolCols := databaseBoolColumnsForEntity(rows, len(cols), entityFieldsOf(target), cols)
+	// The pivot key follows target.*. A target may itself declare __parent_id.
+	targetCols := cols[:len(cols)-1]
+	boolCols := databaseBoolColumnsForEntity(rows, len(targetCols), entityFieldsOf(target), targetCols)
+	vals := make([]any, len(targetCols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	var parentID string
+	ptrs[len(targetCols)] = &parentID
 	for rows.Next() {
 		if err := budget.spend(1); err != nil {
 			return err
 		}
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return err
 		}
-		row := make(map[string]any, len(cols)-1)
-		var parentID string
-		for i, c := range cols {
-			if c == "__parent_id" {
-				parentID = fmt.Sprintf("%v", vals[i])
-			} else {
-				served.set(row, c, convertDatabaseValue(vals[i], boolCols[i]))
-			}
+		row := make(map[string]any, len(targetCols))
+		for i, c := range targetCols {
+			served.set(row, c, convertDatabaseValue(vals[i], boolCols[i]))
 		}
-		if entry, ok := result[parentID]; ok {
-			var slice []map[string]any
-			if prev, ok := entry[rel.Name]; ok {
-				slice = prev.([]map[string]any)
-			}
-			slice = append(slice, row)
-			entry[rel.Name] = slice
-		}
+		attachChildRow(rel, parentID, row, result)
 	}
 	return rows.Err()
 }

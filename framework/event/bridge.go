@@ -27,11 +27,11 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 	if f == nil {
 		return nil, fmt.Errorf("event: AttachFanout: nil fanout")
 	}
-	if !bus.claimFanoutAttach() {
+	nodeID, ok := bus.claimFanoutAttach()
+	if !ok {
 		return nil, fmt.Errorf("event: AttachFanout: fanout already attached")
 	}
 
-	nodeID := fanout.NewNodeID()
 	cancel, err := subscribeFanout(bus, f, nodeID)
 	if err != nil {
 		bus.releaseFanoutAttach()
@@ -55,14 +55,17 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 	}, nil
 }
 
-func (eb *EventBus) claimFanoutAttach() bool {
+func (eb *EventBus) claimFanoutAttach() (string, bool) {
 	eb.mu.Lock()
 	defer eb.mu.Unlock()
 	if eb.fanoutAttached {
-		return false
+		return "", false
 	}
 	eb.fanoutAttached = true
-	return true
+	if eb.fanoutNodeID == "" {
+		eb.fanoutNodeID = fanout.NewNodeID()
+	}
+	return eb.fanoutNodeID, true
 }
 
 func (eb *EventBus) releaseFanoutAttach() {

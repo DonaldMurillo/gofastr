@@ -12,6 +12,7 @@ twins:
     status: apart
     parity:
       - battery/queue.TestBrowseAndReplayParity
+      - battery/queue.TestBrowseAndReplayParityConcurrent
     sites:
       - path: battery/queue/memory.go
         note: MemoryQueue.Stats, ListJobs, pendingDepth and ReplayJob.
@@ -43,6 +44,8 @@ invariants:
     rule: ReplayJob on DBQueue, MemoryQueue and RedisQueue answers true only when it queued a failed job again, re-enqueues a dead job at most once across concurrent callers, leaves the job replayable if a replay fails or panics, and returns false with a nil error for an unknown id, a job that is not failed and a second replay.
     enforced_by:
       - test: battery/queue.TestReplayJobReportsWhetherItQueued
+      - test: battery/queue.TestBrowseAndReplayParityConcurrent
+      - test: battery/queue.TestMemoryReplayWhileFirstReplayIsReturning
       - test: battery/queue.TestMemoryReplayFencesConcurrentCalls
       - test: battery/queue.TestBrowseAndReplayParity
     judge: Does this change give a backend's Replay a body of its own instead of calling its ReplayJob and dropping the report?

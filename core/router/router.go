@@ -221,16 +221,19 @@ func (c *cachedRoute) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		e.h.ServeHTTP(w, req)
 		return
 	}
+	c.composeChain().ServeHTTP(w, req)
+}
+
+func (c *cachedRoute) composeChain() http.Handler {
 	c.composeMu.Lock()
-	if e := c.cached.Load(); e != nil && e.version == curVer {
-		c.composeMu.Unlock()
-		e.h.ServeHTTP(w, req)
-		return
+	defer c.composeMu.Unlock()
+	version := c.router.root.chainVersion.Load()
+	if e := c.cached.Load(); e != nil && e.version == version {
+		return e.h
 	}
 	composed := c.router.wrapBranch(c.raw, c.branch)
-	c.cached.Store(&chainEntry{h: composed, version: curVer})
-	c.composeMu.Unlock()
-	composed.ServeHTTP(w, req)
+	c.cached.Store(&chainEntry{h: composed, version: version})
+	return composed
 }
 
 // Prefix returns r's full path prefix, every enclosing Group's prefix joined.

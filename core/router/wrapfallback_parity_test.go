@@ -23,6 +23,33 @@ var fallbackKinds = []fallbackKind{
 
 func passThrough(next http.Handler) http.Handler { return next }
 
+func TestFallbackConstructionPanicAllowsRetry(t *testing.T) {
+	for _, k := range fallbackKinds {
+		t.Run(k.name, func(t *testing.T) {
+			r := New()
+			r.Get("/only-get", http.NotFoundHandler())
+			func() {
+				defer func() {
+					if got := recover(); got != "setup" {
+						t.Fatalf("construction panic = %v", got)
+					}
+				}()
+				k.wrap(r, func(http.Handler) http.Handler { panic("setup") })
+			}()
+			if !r.mu.TryLock() {
+				t.Fatal("fallback construction left the router locked")
+			}
+			r.mu.Unlock()
+			k.wrap(r, passThrough)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, k.req(""))
+			if rec.Code != k.code {
+				t.Fatalf("retry status = %d, want %d", rec.Code, k.code)
+			}
+		})
+	}
+}
+
 // TestWrapFallbackParity runs WrapNotFound and WrapMethodNotAllowed
 // through one table: the chain runs once on a delegated miss, and a Group
 // with no handler of its own delegates to the inherited one.

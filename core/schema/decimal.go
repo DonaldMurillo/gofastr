@@ -2,6 +2,7 @@ package schema
 
 import (
 	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -99,7 +100,18 @@ func SQLiteDecimalRefusal(colType, literal string) (Violation, bool) {
 	if math.Abs(magnitude) < SQLiteDecimalMinMagnitude {
 		return Violation{Reason: ReasonDecimalUnderflow, Params: map[string]any{"min": strconv.FormatFloat(SQLiteDecimalMinMagnitude, 'g', -1, 64)}}, true
 	}
+	if sqliteRoundsInteger(literal, magnitude, realAffinity) {
+		return Violation{Reason: ReasonDecimalRounding}, true
+	}
 	return Violation{}, false
+}
+
+func sqliteRoundsInteger(literal string, n float64, realAffinity bool) bool {
+	if realAffinity || math.Abs(n) < 1<<53 || math.Abs(n) >= 1<<63 {
+		return false
+	}
+	value, ok := new(big.Rat).SetString(literal)
+	return !ok || value.Cmp(big.NewRat(int64(n), 1)) != 0
 }
 
 func decimalSignificant(literal string) int {

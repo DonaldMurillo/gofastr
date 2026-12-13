@@ -225,6 +225,78 @@ func TestCompressRevalidatesGzipETag(t *testing.T) {
 	}
 }
 
+type failedFlushWriter struct{ *httptest.ResponseRecorder }
+
+func (*failedFlushWriter) FlushError() error { return io.ErrClosedPipe }
+
+type failedWriteRecorder struct{ *httptest.ResponseRecorder }
+
+func (*failedWriteRecorder) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (*failedWriteRecorder) FlushError() error         { return nil }
+
+func TestFlushReportsBufferedBodyWriteFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wrap Middleware
+	}{
+		{"timeout", Timeout(time.Second)},
+		{"gzip", Compress()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &failedWriteRecorder{httptest.NewRecorder()}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			var writeErr, flushErr error
+			tc.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/plain")
+				_, writeErr = w.Write([]byte("buffered"))
+				flushErr = http.NewResponseController(w).Flush()
+			})).ServeHTTP(rec, req)
+			if writeErr != nil || !errors.Is(flushErr, io.ErrClosedPipe) {
+				t.Fatalf("write = %v, flush = %v, want buffered write then flush error", writeErr, flushErr)
+			}
+			if tc.name == "gzip" && rec.Header().Get("Content-Encoding") != "gzip" {
+				t.Fatal("response was not compressed")
+			}
+		})
+	}
+}
+
+func TestStreamFlushFailureThroughMiddleware(t *testing.T) {
+	rec := &failedFlushWriter{httptest.NewRecorder()}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	var err error
+	h := Chain(Logging(), MetricsMiddleware(NewMetrics()), Tracing(), CORS(CORSConfig{}), Compress(), Timeout(time.Second))
+	h(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		err = http.NewResponseController(w).Flush()
+	})).ServeHTTP(rec, req)
+	if !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("flush returned %v, want the underlying error", err)
+	}
+}
+
+func TestCompressServeContentRevalidationKeepsVary(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"abc"`)
+		http.ServeContent(w, r, "page.html", time.Time{}, strings.NewReader(bigHTML))
+	})
+	for _, encoding := range []string{"gzip", "identity"} {
+		req := httptest.NewRequest(http.MethodGet, "/page.html", nil)
+		req.Header.Set("Accept-Encoding", encoding)
+		first := serveCompress(h, req)
+		if got := first.Header().Get("Vary"); got != "Accept-Encoding" {
+			t.Fatalf("%s response Vary = %q", encoding, got)
+		}
+		req.Header.Set("If-None-Match", first.Header().Get("ETag"))
+		revalidated := serveCompress(h, req)
+		if revalidated.Code != http.StatusNotModified || revalidated.Header().Get("Vary") != "Accept-Encoding" {
+			t.Errorf("%s revalidation: status %d, Vary = %q, want 304 and Accept-Encoding", encoding, revalidated.Code, revalidated.Header().Values("Vary"))
+		}
+	}
+}
+
 func TestCompressRelabels304OnlyForAMatchedGzipTag(t *testing.T) {
 	listHandler := func(etag string) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -383,6 +383,10 @@ func (ch *CrudHandler) BatchDelete() http.HandlerFunc {
 			event: event.EntityDeleted,
 			tx: func(ctx context.Context, r *http.Request, ch *CrudHandler, results []batchResult, _ []bool) error {
 				for i, id := range req.IDs {
+					if id == "" {
+						results[i] = batchResult{Index: i, Error: reasonMissingID.Text(ctx), Reason: reasonMissingID.Code()}
+						return errBatchAborted
+					}
 					if !ch.itemPermitted(ctx, opDelete, id) {
 						results[i] = batchResult{Index: i, Error: reasonAccessDenied.Text(ctx), Reason: reasonAccessDenied.Code()}
 						return errBatchAborted

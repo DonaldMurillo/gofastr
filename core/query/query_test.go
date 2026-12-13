@@ -438,3 +438,40 @@ func TestCursorAddsNoSecondOrderKeyForOrderedColumn(t *testing.T) {
 		t.Fatalf("SQL = %q, want the cursor key after seq", other)
 	}
 }
+
+func TestCursorReusesQualifiedKeywordOrder(t *testing.T) {
+	db := postsDB(t)
+	if _, err := db.Exec(`ALTER TABLE posts ADD COLUMN "order" TEXT`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE posts SET "order" = id`); err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{QuoteKeyword("posts.order"), "POSTS.order", `"posts"."order"`} {
+		q, args := Select("id").From("posts").Order(column, "ASC").
+			Cursor("posts.order", "b2", "backward").Limit(1).Build()
+		if ids := queryIDs(t, db, q, args); len(ids) != 1 || ids[0] != "b1" {
+			t.Errorf("previous row = %v, want [b1] (SQL %s)", ids, q)
+		}
+	}
+	q, _ := Select("id").From("posts").Order(`"Posts"."order"`, "ASC").
+		Cursor("posts.order", "b2", "backward").Build()
+	if !strings.Contains(q, `ORDER BY "Posts"."order" ASC, posts."order" DESC`) {
+		t.Fatalf("quoted mixed-case qualifier should remain a separate order key: %s", q)
+	}
+}
+
+func TestCursorReturnsAdjacentRowWithExistingOrder(t *testing.T) {
+	db := postsDB(t)
+	for _, tc := range []struct{ column, order, cursor, direction string }{
+		{"id", "ASC", "b2", "backward"},
+		{"id", "DESC", "a1", "forward"},
+		{"ID", "ASC", "b2", "backward"},
+	} {
+		q, args := Select("id").From("posts").Order(tc.column, tc.order).
+			Cursor("id", tc.cursor, tc.direction).Limit(1).Build()
+		if ids := queryIDs(t, db, q, args); len(ids) != 1 || ids[0] != "b1" {
+			t.Errorf("%s from %s returned %v, want [b1] (SQL %s)", tc.direction, tc.cursor, ids, q)
+		}
+	}
+}

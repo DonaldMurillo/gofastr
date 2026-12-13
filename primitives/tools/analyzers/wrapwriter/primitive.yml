@@ -1,5 +1,5 @@
 primitive: tools.analyzers.wrapwriter
-summary: The wrapwriter analyzer, which reports a ResponseWriter wrapper that hides the connection from http.ResponseController, a wrapper that latches what was sent on some send paths only, and a response header changed after the next handler ran.
+summary: The wrapwriter analyzer, which reports a ResponseWriter wrapper that hides the connection or a flush error from http.ResponseController, a wrapper that latches what was sent on some send paths only, and a response header changed after the next handler ran.
 code:
   - internal/analyzers/wrapwriter/
 invariants:
@@ -27,7 +27,25 @@ invariants:
     rule: Hijack, a sender that sets a bool of its own receiver, a buffering wrapper whose forward sits under an if, a status recorded from a parameter, a teeing Write, and an early latch no deferred recover reads are not reported.
     enforced_by:
       - test: internal/analyzers/wrapwriter.TestWrapWriter
+  - id: flush-error
+    rule: A named ResponseWriter wrapper handed to a handler in its package is reported once at its declaration if any dispatched value or pointer implements Flush() without an exact FlushError() error method, including when it implements Unwrap.
+    enforced_by:
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+  - id: flush-error-quiet
+    rule: The flush check stays quiet on wrappers dispatched only in tests, types with no wrapped writer, and dispatched method sets with no Flush() or with an exact FlushError() error, including promoted methods and aliases of error.
+    enforced_by:
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
 decisions:
+  - id: flush-error-on-dispatched-type
+    date: 2026-12-12
+    status: accepted
+    decision: Check both flush signatures on the concrete value or pointer that reaches the handler.
+    rejected:
+      - option: Accept Unwrap as a path to the underlying flush error.
+        why: http.ResponseController.Flush calls Flush and returns nil before it tries Unwrap.
+      - option: Accept a pointer receiver for every wrapper.
+        why: A value passed as http.ResponseWriter lacks methods declared only on its pointer.
+    upholds: [flush-error, flush-error-quiet]
   - id: unwrap-is-the-fix
     date: 2026-10-27
     status: accepted

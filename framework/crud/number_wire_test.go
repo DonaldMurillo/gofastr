@@ -114,6 +114,22 @@ func TestJSONFieldKeepsBigInt(t *testing.T) {
 	}
 }
 
+func TestJSONFieldKeepsHighPrecisionFractions(t *testing.T) {
+	w := newWireRig(t)
+	const doc = `{"rates":[1.0000000000000001,0.99999999999999999,1e-400,2.500000000000000001,123456789012345.6789]}`
+	code, body := w.post(`{"meta":` + doc + `}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	var stored string
+	if err := w.ch.DB.QueryRowContext(t.Context(), "SELECT meta FROM wire").Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != doc || !strings.Contains(body, `"meta":`+doc) {
+		t.Errorf("want %s in storage and response, stored %s, response %s", doc, stored, body)
+	}
+}
+
 // A body holding a second JSON value after the object is refused.
 func TestBodyRefusesTrailingJSON(t *testing.T) {
 	w := newWireRig(t)

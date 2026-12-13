@@ -112,23 +112,20 @@ func ServeHandler(storage Storage) http.HandlerFunc {
 }
 
 func serveStream(w http.ResponseWriter, r *http.Request, key string, rc io.Reader) {
-	head := make([]byte, 512)
-	n, readErr := io.ReadFull(rc, head)
-	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+	head, err := io.ReadAll(io.LimitReader(rc, 512))
+	if err != nil {
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
 	}
-	head = head[:n]
 
 	setServeHeaders(w, key, head)
-
+	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK)
 		return
 	}
-
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, io.MultiReader(bytes.NewReader(head), rc))
+	if _, err := io.Copy(w, io.MultiReader(bytes.NewReader(head), rc)); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func serveSeekable(w http.ResponseWriter, r *http.Request, key string, rs io.ReadSeeker) {

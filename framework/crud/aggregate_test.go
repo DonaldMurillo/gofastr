@@ -60,31 +60,44 @@ func TestSumAllWideIntParity(t *testing.T) {
 	} {
 		t.Run(dialect.name, func(t *testing.T) {
 			db := dialect.open(t)
-			if _, err := db.Exec(`CREATE TABLE ledger (id TEXT PRIMARY KEY, kind TEXT, amount BIGINT)`); err != nil {
+			if _, err := db.Exec(`CREATE TABLE ledger (id TEXT PRIMARY KEY, kind TEXT, amount_cents BIGINT)`); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(`INSERT INTO ledger (id, kind, amount) VALUES
+			if _, err := db.Exec(`INSERT INTO ledger (id, kind, amount_cents) VALUES
 				('1', 'positive', 9223372036854775807), ('2', 'positive', 1),
 				('3', 'negative', -9223372036854775808), ('4', 'negative', -1),
 				('5', 'empty', NULL)`); err != nil {
 				t.Fatal(err)
 			}
 			e := entity.Define("ledger", entity.EntityConfig{
-				Fields: []schema.Field{{Name: "kind", Type: schema.String}, {Name: "amount", Type: schema.Int}},
+				Fields: []schema.Field{{Name: "kind", Type: schema.String}, {Name: "amount_cents", Type: schema.Int}},
 			}.WithTimestamps(false))
 			ch := NewCrudHandler(e, db)
-			for _, tc := range []struct{ kind, want string }{
-				{"positive", "9223372036854775808"},
-				{"negative", "-9223372036854775809"},
-				{"empty", "0"},
-				{"missing", "0"},
+			for _, tc := range []struct{ field, kind, want string }{
+				{"amount_cents", "positive", "9223372036854775808"},
+				{"amountCents", "negative", "-9223372036854775809"},
+				{"amount_cents", "empty", "0"},
+				{"amountCents", "missing", "0"},
 			} {
 				opts := ListOptions{Where: &filter.Predicate{Field: "kind", Op: filter.OpEq, Value: tc.kind}}
-				if got, err := ch.SumAll(t.Context(), "amount", opts); err != nil || got != tc.want {
+				if got, err := ch.SumAll(t.Context(), tc.field, opts); err != nil || got != tc.want {
 					t.Errorf("SumAll over %s rows: got %q, %v; want %q", tc.kind, got, err, tc.want)
 				}
 			}
 		})
+	}
+}
+
+func TestGroupCountAllUsesHandlerWireKey(t *testing.T) {
+	ch := seedAggregateInvoices(t).WithJSONCase(CaseCamel)
+	ctx := ctxWithUser("alice")
+	got, err := ch.GroupCountAll(ctx, "userId", ListOptions{}, 0)
+	if err != nil || !slices.Equal(got, []GroupCount{{Value: "alice", Count: 3}}) {
+		t.Fatalf("GroupCountAll(userId) = %v, %v, want 3 invoices for alice", got, err)
+	}
+	ch.WithJSONCase(CaseSnake)
+	if _, err := ch.GroupCountAll(ctx, "userId", ListOptions{}, 0); err == nil {
+		t.Fatal("GroupCountAll accepted userId under snake case")
 	}
 }
 

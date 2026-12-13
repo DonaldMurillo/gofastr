@@ -3,7 +3,6 @@
 # line is a twin: see primitives/tools/dupl/primitive.yml first.
 battery/desktop/phrases.go:17 framework/i18nui/admin.go:17 # Phrase catalogs: each line defines a different translation key, so the lines are data, not logic.
 battery/email/scrub_header_value_test.go:26 core/textsafe/controlbytes_test.go:26 # Two pinned corpora test different functions with different expected output per input; sharing the inputs would hide what each expects.
-battery/relay/relay_test.go:14 core/webbotauth/authority_test.go:14 # Two unrelated table tests of different functions that share only the Go table-test shape.
 battery/setup/phrases.go:18 framework/i18nui/telemetry.go:18 # Phrase catalogs: each line defines a different translation key, so the lines are data, not logic.
 battery/storage/swapwindow_security_test.go:31 core/upload/swapwindow_security_test.go:31 # Both run the one localstoragetest suite; what is left is each package's test entry points, which Go cannot share.
 benchmarks/compare/apps/gofastr/data.go:190 benchmarks/compare/apps/htmx/data.go:190 # Standalone Docker-built benchmark apps in separate Go modules; identical deterministic dataset fixtures stay self-contained per container.

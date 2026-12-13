@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+func TestPositionalUsesFirstAppearance(t *testing.T) {
+	db := OpenPositional(t)
+	var first, second, repeated int
+	if err := db.QueryRow("SELECT $2, $1, $2", 10, 20).Scan(&first, &second, &repeated); err != nil {
+		t.Fatal(err)
+	}
+	if first != 10 || second != 20 || repeated != first {
+		t.Fatalf("positional values = %d %d %d, want 10 20 10", first, second, repeated)
+	}
+}
+
 func TestColumnReadsEveryRowInQueryOrder(t *testing.T) {
 	db := OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('b'), ('a'), ('c')`); err != nil {

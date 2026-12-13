@@ -84,6 +84,31 @@ func TestResult_StructuredContentAndTextMirror(t *testing.T) {
 	}
 }
 
+type sampledCount int
+
+func (n *sampledCount) MarshalJSON() ([]byte, error) {
+	*n++
+	return json.Marshal(int(*n))
+}
+
+func TestStructuredResultAndMirrorUseSameSample(t *testing.T) {
+	s := NewServer()
+	if err := s.RegisterTool("stat", "", nil, func(context.Context, map[string]any) (any, error) {
+		return ToolResult{Structured: map[string]any{"count": new(sampledCount)}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, params := range []string{`{"name":"stat"}`, `{"name":"stat",` + modernMeta + `}`} {
+		out := handleJSON(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`)
+		result := out["result"].(map[string]any)
+		structured := result["structuredContent"].(map[string]any)
+		block := result["content"].([]any)[0].(map[string]any)
+		if structured["count"] != float64(1) || block["text"] != `{"count":1}` {
+			t.Errorf("params %s: structuredContent = %v, text = %v, want the same first sample", params, structured, block["text"])
+		}
+	}
+}
+
 func TestResult_ExplicitBlocks(t *testing.T) {
 	s := NewServer()
 	_ = s.RegisterTool("multi", "", nil, func(context.Context, map[string]any) (any, error) {

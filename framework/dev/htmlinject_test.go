@@ -3,6 +3,7 @@ package dev
 import (
 	"bufio"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -189,6 +190,43 @@ func TestInjectorLeavesHeadAndRangeAlone(t *testing.T) {
 	}
 }
 
+type injectorFlushRecorder struct {
+	*httptest.ResponseRecorder
+	writeErr error
+}
+
+func (r *injectorFlushRecorder) Write(p []byte) (int, error) {
+	if r.writeErr != nil {
+		return 0, r.writeErr
+	}
+	return r.ResponseRecorder.Write(p)
+}
+
+func (*injectorFlushRecorder) FlushError() error { return io.ErrClosedPipe }
+
+func TestInjectorFlushReportsBufferedWriteAndFlushErrors(t *testing.T) {
+	for _, want := range []error{io.ErrShortWrite, io.ErrClosedPipe} {
+		rec := &injectorFlushRecorder{ResponseRecorder: httptest.NewRecorder()}
+		if want == io.ErrShortWrite {
+			rec.writeErr = want
+		}
+		h := LiveReloadHTMLInjector()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusCreated)
+			if _, err := io.WriteString(w, "first"); err != nil {
+				t.Fatal(err)
+			}
+			if err := http.NewResponseController(w).Flush(); !errors.Is(err, want) {
+				t.Errorf("flush error = %v, want %v", err, want)
+			}
+			if rec.Code != http.StatusCreated || rec.writeErr == nil && rec.Body.String() != "first" {
+				t.Errorf("response at flush = %d %q", rec.Code, rec.Body)
+			}
+		}))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	}
+}
+
 func TestInjectorStreamsSSEWithFlush(t *testing.T) {
 	flushes := 0
 	rec := httptest.NewRecorder()
@@ -282,6 +320,17 @@ func TestInjectorForwardsHijackForWebSockets(t *testing.T) {
 	}
 	if rec.Body.Len() != 0 {
 		t.Fatalf("injector wrote to a hijacked response: %q", rec.Body.String())
+	}
+}
+
+func TestInjectorFlushAfterHijack(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := &injectWriter{rw: rec, hijacked: true}
+	if err := http.NewResponseController(w).Flush(); !errors.Is(err, http.ErrHijacked) {
+		t.Errorf("flush after hijack = %v, want %v", err, http.ErrHijacked)
+	}
+	if rec.Flushed {
+		t.Error("flushed a hijacked connection")
 	}
 }
 

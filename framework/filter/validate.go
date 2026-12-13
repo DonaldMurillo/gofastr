@@ -187,5 +187,11 @@ func validatePredicateNode(p *Predicate, idx *fieldIndex, depth int, count *int)
 		}
 		return nil
 	}
+	if p.Op == "" {
+		if p.Values != nil {
+			return i18n.NewError(reasonWhereStrayMember, map[string]any{"op": strconv.Quote(string(OpEq)), "member": strconv.Quote("values")})
+		}
+		p.Op = OpEq
+	}
 	return validateLeaf(p, idx)
 }

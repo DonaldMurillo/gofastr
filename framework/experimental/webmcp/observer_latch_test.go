@@ -1,6 +1,7 @@
 package webmcp
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,21 @@ func TestStatusRecorderLatchesOnFlush(t *testing.T) {
 	rec.WriteHeader(http.StatusInternalServerError)
 	if rec.status != http.StatusOK {
 		t.Fatalf("status %d after a flush, want 200", rec.status)
+	}
+}
+
+type failedToolFlush struct{ *httptest.ResponseRecorder }
+
+func (*failedToolFlush) FlushError() error { return io.ErrClosedPipe }
+
+func TestStatusRecorderPropagatesFlushError(t *testing.T) {
+	rec := &statusRecorder{ResponseWriter: &failedToolFlush{httptest.NewRecorder()}}
+	if err := http.NewResponseController(rec).Flush(); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("flush error = %v, want %v", err, io.ErrClosedPipe)
+	}
+	rec.WriteHeader(http.StatusInternalServerError)
+	if rec.status != http.StatusOK {
+		t.Errorf("status after failed flush = %d, want 200", rec.status)
 	}
 }
 

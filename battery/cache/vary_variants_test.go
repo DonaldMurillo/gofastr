@@ -163,3 +163,39 @@ func TestVaryVariantsExpireWithTTL(t *testing.T) {
 		}
 	})
 }
+
+// An absent Accept-Encoding permits any coding, while an empty field
+// requests no coding (RFC 9110 §12.5.3).
+func TestVaryDistinguishesEmptyAndAbsentFields(t *testing.T) {
+	memory := cache.NewMemoryCache(cache.WithTTL(time.Hour))
+	defer memory.Close()
+	handler := cache.CacheMiddleware(memory, time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Vary", "Accept-Encoding")
+		if len(r.Header.Values("Accept-Encoding")) == 0 {
+			io.WriteString(w, "any")
+			return
+		}
+		io.WriteString(w, "identity")
+	}))
+
+	for _, step := range []struct {
+		present     bool
+		body, state string
+	}{
+		{false, "any", "MISS"},
+		{true, "identity", "MISS"},
+		{false, "any", "HIT"},
+		{true, "identity", "HIT"},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/page", nil)
+		if step.present {
+			request.Header.Set("Accept-Encoding", "")
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		body, state := recorder.Body.String(), recorder.Header().Get("X-Cache")
+		if body != step.body || state != step.state {
+			t.Errorf("Accept-Encoding present=%t: got %q %s, want %q %s", step.present, body, state, step.body, step.state)
+		}
+	}
+}

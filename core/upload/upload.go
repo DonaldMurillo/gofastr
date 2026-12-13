@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
@@ -111,7 +111,7 @@ func (cfg Config) handleUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, bodyCap)
 
 	if err := r.ParseMultipartForm(maxMultipartMemory); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		if bodylimit.TooLarge(err) {
 			i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, reasonFileTooLarge)
 			return
 		}

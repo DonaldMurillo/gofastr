@@ -7,6 +7,38 @@ import (
 	"testing"
 )
 
+func TestDownChecksEveryTargetBeforeRollback(t *testing.T) {
+	for _, tc := range []struct{ name, down string }{
+		{"comment only", "-- irreversible\n/* DROP TABLE posts; */"},
+		{"SQLite line comment with CR", "-- comment\rDROP TABLE posts;"},
+		{"SQLite BOM before comment", "\ufeff-- comment"},
+		{"unregistered", "DROP TABLE posts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, db := newSQLiteMigrator(t)
+			latest := Migration{Version: 2, Up: "CREATE TABLE tags (id INTEGER)", Down: "DROP TABLE tags"}
+			mustReg(t, m, Migration{Version: 1, Up: "CREATE TABLE posts (id INTEGER)", Down: tc.down})
+			mustReg(t, m, latest)
+			if err := m.Up(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			want := ErrNoDown.Error()
+			if tc.name == "unregistered" {
+				want = "not registered"
+				m = New(db, WithDialect(DialectSQLite))
+				mustReg(t, m, latest)
+			}
+			err := m.Down(t.Context(), 2)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Down(2) = %v, want error containing %q", err, want)
+			}
+			if !upRowRecorded(t, m, 1) || !upRowRecorded(t, m, 2) || !tableExists(t, db, "tags") {
+				t.Error("Down changed migration records or schema before refusing the rollback")
+			}
+		})
+	}
+}
+
 // A migration with no Down section has nothing to undo its Up. Down ran
 // the empty string, which succeeds, then deleted the tracking row: the
 // schema kept the Up's changes while the version read as pending, so

@@ -183,6 +183,19 @@ func (a *App) probeReadinessRegistrars() {
 	}
 }
 
+func (a *App) probeReadiness(ctx context.Context, verbose bool) ReadinessResponse {
+	if !a.draining.Load() {
+		ctx, cancel := context.WithTimeout(ctx, a.readinessTimeout())
+		defer cancel()
+		results := runReadinessChecks(ctx, a.readinessChecks(), verbose)
+		// Shutdown may have begun while the checks were running.
+		if !a.draining.Load() {
+			return results
+		}
+	}
+	return ReadinessResponse{Status: "draining", Checks: []ReadinessResult{}}
+}
+
 func (a *App) healthHandlers() (liveness, readiness http.HandlerFunc) {
 	liveness = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -192,17 +205,7 @@ func (a *App) healthHandlers() (liveness, readiness http.HandlerFunc) {
 		_, _ = w.Write([]byte("ok"))
 	}
 	readiness = func(w http.ResponseWriter, r *http.Request) {
-		if a.draining.Load() {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(ReadinessResponse{Status: "draining", Checks: []ReadinessResult{}})
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), a.readinessTimeout())
-		defer cancel()
-		results := runReadinessChecks(ctx, a.readinessChecks(), a.readinessVerbose())
+		results := a.probeReadiness(r.Context(), a.readinessVerbose())
 
 		status := http.StatusOK
 		if results.Status != "ready" {

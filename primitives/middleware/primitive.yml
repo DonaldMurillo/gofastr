@@ -56,6 +56,11 @@ invariants:
       - test: core/middleware.TestSampledLogging_SanitizesMethod
       - test: core/middleware.TestLogTraceScrubInvisibleChars
       - test: core/middleware.TestRecovery_EncodeBeforeTruncate
+  - id: flush-errors-reach-callers
+    rule: ResponseController.Flush reports a downstream failure through the middleware chain and reports a failed buffered response write during flush.
+    enforced_by:
+      - test: core/middleware.TestFlushReportsBufferedBodyWriteFailure
+      - test: core/middleware.TestStreamFlushFailureThroughMiddleware
 decisions:
   - id: recovery-writer-embeds-status-recorder
     date: 2026-11-30
@@ -73,3 +78,11 @@ decisions:
       - option: Inline the TLS, X-Forwarded-Proto and override test in each middleware.
         why: It was one rule written twice; both inline tests were removed.
     upholds: [one-https-test]
+  - id: forward-flush-errors
+    date: 2026-12-12
+    status: accepted
+    decision: A wrapper exposing Flush also forwards FlushError so callers can stop a failed stream.
+    rejected:
+      - option: Rely on Unwrap to expose the underlying flush result.
+        why: ResponseController checks Flush before Unwrap and returns success when only the errorless method is available.
+    upholds: [flush-errors-reach-callers]

@@ -46,6 +46,15 @@ when the viewport controls the layout.
 
 ### The `vet` stage
 
+Two checks cover mistakes at writer boundaries.
+
+- `wrapwriter` checks HTTP wrappers for a matching `FlushError() error`
+  when they expose `Flush()`. Forward the result of
+  `http.NewResponseController(w).Flush()` so a stream can stop on failure.
+- `retainwrite` checks for direct storage of a caller's byte slice or a
+  subslice in an `io.Writer` or a GoFastr log sink. Copy the bytes with
+  `bytes.Clone` before queuing them for later use.
+
 Before running contract analyzers, `gofastr verify` runs `go vet` followed by GoFastr's type-aware vettool analyzers (unbounded body reads, `==` secret compares, world-readable secret files, HTTP clients without timeouts, `discardeddecode`, `textbind`, required JSON arrays, `log.Fatal` or `os.Exit` outside `func main`, or a dropped error in setup code, in an app run by `framework.Main` or `framework.MainFunc` (`setupexit`), plus extra `x/tools` checks). Use `--no-vet` to skip both passes.
 
 To waive an intentional vettool finding, add a reasoned directive at the end of the line, or on a line of its own above it (it then covers the next non-blank line). A directive with no reason waives nothing:

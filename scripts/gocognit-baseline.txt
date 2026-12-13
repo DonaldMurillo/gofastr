@@ -1318,7 +1318,6 @@
 28 core/acp/callback_log_security_test.go TestCallbackPanicsAreLogged
 22 core/acp/panic_security_test.go TestEmbedderPanicBecomesInternalError
 30 core/acp/params_strict_security_test.go TestACPParamsRedRefuseFoldedKeys
-50 core/acp/protocol.go (Update).MarshalJSON
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
 16 core/acp/server_test.go TestHeldBytesReleased
@@ -1345,8 +1344,6 @@
 85 core/cliplugin/resolver.go Resolve
 19 core/config/config.go applyDefaults
 52 core/config/config.go bindStruct
-18 core/config/config.go checkConfigShape
-31 core/config/config.go collectConfigFields
 19 core/config/config.go collectLegacyKeys
 34 core/config/config.go collectSecrets
 18 core/config/config.go configFields
@@ -1451,14 +1448,11 @@
 16 core/migrate/pg_integration_more_test.go TestRT_PartialFailureIsAtomic
 17 core/migrate/runner.go (*Migrator).Force
 16 core/migrate/runner.go (*Migrator).Status
-26 core/migrate/runner.go (*Migrator).down
-49 core/migrate/split.go splitStatementsWithCommentNesting
 21 core/migrate/sqlite_crossproc_security_test.go TestSQLiteUpStaleReadWaitsNotFails
 30 core/moduleproto/callback_log_security_test.go TestDispatchPanicsAreLogged
 18 core/moduleproto/frame.go (*Frame).UnmarshalJSON
 17 core/moduleproto/frame_strict_security_test.go TestReadFrameRejectsAmbiguousKeysRed
 20 core/moduleproto/handshake_security_test.go TestHandshakeWarmupHostileAnswers
-30 core/moduleproto/peer.go (*Peer).call
 30 core/moduleproto/peer.go (*Peer).dispatch
 16 core/moduleproto/peer_security_test.go TestAbandonedWindowCountsOnlyUnansweredIDs
 31 core/moduleproto/peer_stall_security_test.go TestCallersAtTheCapNeverStall
@@ -1483,7 +1477,6 @@
 16 core/settings/endpoints.go checkEndpointPath
 16 core/settings/endpoints_test.go TestEndpointsRefuseBadEntries
 26 core/settings/unmounted.go (File).Unmounted
-23 core/settings/unmounted.go setSection
 23 core/settings/unmounted.go withoutSection
 27 core/settings/unmounted_crlf_test.go TestUnmountedHeaderLineEndings
 16 core/static/dir_redirect_test.go TestDirectoryWithoutSlashRedirects
@@ -1495,7 +1488,6 @@
 16 core/static/sweep_static_test.go TestSweepBackgroundHashPanicCostsOnlyTheETag
 20 core/stream/closehook_panic_security_test.go TestWSCloseHookRedPanicScrubbed
 19 core/stream/connset_test.go TestConnSetUnregisterEndsEachWatcher
-63 core/stream/sse_broker.go (*SSEBroker).Subscribe
 18 core/stream/sse_broker.go (*SSEBroker).deliver
 33 core/stream/sse_broker_evict_test.go TestEvictionEndsBlockedHandler
 16 core/stream/sse_crossdelivery_security_test.go TestSSEFanoutPreservesNameAndID
@@ -1532,7 +1524,6 @@
 18 core/yaml/yaml.go (*quoteScanner).next
 20 core/yaml/yaml.go decodeDoubleQuoted
 22 core/yaml/yaml.go isCoreFloat
-19 core/yaml/yaml.go parseScalar
 17 core/yaml/yaml_test.go TestMappingScalarColumnUsesValuePosition
 23 framework/a2a.go (*App).entitySkillSetsFrom
 26 framework/a2a.go entityInvocation
@@ -1752,7 +1743,6 @@
 33 framework/cron/cron_security_test.go TestCron_NextIsEarliestMatchNoSkips
 17 framework/cron/dst_test.go TestWildcardJobKeepsRealTimeAcrossDST
 17 framework/cron/tick_claim_test.go TestPGTickClaimFiresOnce
-16 framework/crud/aggregate.go (*CrudHandler).aggregateField
 68 framework/crud/ambient_delete_test.go TestAmbientDeleteFollowsCommit
 17 framework/crud/ambient_read_test.go TestReadsInTxSeeOwnWrites
 20 framework/crud/batch_race_security_test.go TestBatchRace_ConcurrentCreatePreservesOwner
@@ -1795,7 +1785,6 @@
 17 framework/crud/crud_softdelete.go (*CrudHandler).doPurge
 17 framework/crud/crud_softdelete.go (*CrudHandler).doRestore
 24 framework/crud/crud_stream.go (*CrudHandler).serveStreamingList
-57 framework/crud/crud_upload.go (*CrudHandler).parseMultipartBody
 243 framework/crud/crud_upsert.go (*CrudHandler).UpsertOne
 21 framework/crud/crud_upsert.go (*CrudHandler).upsertPreflight
 18 framework/crud/cursor_anchor_test.go TestCursorPagesPastLongSortValue
@@ -1804,14 +1793,12 @@
 17 framework/crud/cursor_fields_test.go TestCursorPageHonorsFields
 21 framework/crud/decimal_sqlite.go (*CrudHandler).refuseInexactDecimals
 38 framework/crud/decimal_sqlite_digits_test.go TestDecimalSQLiteRefusesDigitsItWouldDrop
-16 framework/crud/decimal_sqlite_storage_test.go TestDecimalSQLiteStorageBoundaries
 26 framework/crud/decimal_sum_test.go TestSQLiteDecimalSumIsExact
 18 framework/crud/dialect_cache_test.go TestDialectMemoDoesNotKeepADatabaseAlive
 51 framework/crud/eager.go EagerLoad
 25 framework/crud/eager_filtered.go loadBelongsToFiltered
 16 framework/crud/eager_filtered.go loadHasManyFiltered
 36 framework/crud/eager_filtered.go loadIncludeNode
-22 framework/crud/eager_filtered.go loadManyToManyFiltered
 69 framework/crud/error_wire_keys_test.go TestCascadeErrorsUseEachTargetsWireKeys
 31 framework/crud/error_wire_keys_test.go TestWriteErrorsUseWireKeys
 22 framework/crud/event_hidden_owner_security_test.go TestCreateRoutesStampHookOwner
@@ -1837,7 +1824,6 @@
 23 framework/crud/include_masked_fk_relation_security_test.go TestCascadeRefusesMaskedForeignKeyRelation
 55 framework/crud/include_masked_fk_relation_security_test.go TestMaskedForeignKeyRelationIsNotIncludable
 23 framework/crud/int64_wire_security_test.go TestIntJSONRoundTripsOrRefuses
-18 framework/crud/jsonfield.go storedJSONNumbers
 16 framework/crud/key.go (*CrudHandler).execOwn
 39 framework/crud/keyword_columns_test.go TestKeywordColumnsInProcess
 33 framework/crud/list_wirename_test.go TestListServesWireNames
@@ -1975,7 +1961,6 @@
 26 framework/endpoint_mcp_gated_security_test.go TestEndpointTwinKeepsGatedGate
 20 framework/endpoint_mcp_scope_security_test.go TestEndpointMCPTwinRequiresTokenScope
 19 framework/endpoint_route_security_test.go TestEndpointRouteGates
-17 framework/entity/declaration.go (EntityDeclaration).Config
 86 framework/entity/display.go (*DisplayConfig).validate
 70 framework/entity/display.go (*EntityForm).validate
 22 framework/entity/display.go (*FormItem).UnmarshalJSON
@@ -2200,7 +2185,6 @@
 18 framework/filter/injection_security_test.go TestLike_WildcardEscaped
 48 framework/filter/predicate.go parseNode
 17 framework/filter/repeat_scalar_test.go TestRepeatedScalarFilterKeyRefused
-28 framework/filter/typed.go CoerceValue
 23 framework/filter/validate.go validateLeaf
 38 framework/filter_bracket_test.go TestBracketFiltersReachCollidingFields
 22 framework/gallery/demo_form_test.go TestDemoFormsRedirectToDemo
@@ -2512,7 +2496,6 @@
 42 framework/sdkdocs/cache_security_test.go TestArtifactCachePrivacy
 20 framework/sdkdocs/opmatrix_test.go TestExampleTabsUseValuesTheServerAccepts
 21 framework/sdkdocs/readonly_reference_test.go TestReadOnlyReferenceOmitsWrites
-18 framework/sdkdocs/screens.go (*entityScreen).endpointsTable
 16 framework/sdkdocs/screens.go (*entityScreen).fieldsTable
 26 framework/sdkdocs/screens.go exampleFilter
 28 framework/sdkdocs/sdkdocs.go (*site).artifactHandler
@@ -3182,7 +3165,6 @@
 29 internal/analyzers/wrapwriter/latch.go sets
 25 internal/analyzers/wrapwriter/latch.go setsOwnFlag
 49 internal/analyzers/wrapwriter/wrapwriter.go checkBody
-83 internal/analyzers/wrapwriter/wrapwriter.go dispatchedTypes
 32 internal/analyzers/wrapwriter/wrapwriter.go dispatchedWrappers
 16 internal/analyzers/wrapwriter/wrapwriter.go mutates
 36 internal/analyzers/wrapwriter/wrapwriter.go passThroughBindings

@@ -157,6 +157,27 @@ func TestSaveWithChecksumSaveError(t *testing.T) {
 	}
 }
 
+func TestSaveWithChecksumStopsReadingAfterCancellation(t *testing.T) {
+	for name, s := range map[string]Storage{
+		"local":  newTestLocalStorage(t, t.TempDir()),
+		"memory": NewMemoryStorage(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tail := strings.NewReader("remaining bytes")
+			src := io.MultiReader(cancelingReader{strings.NewReader("first"), cancel}, tail)
+			res, err := SaveWithChecksum(ctx, s, "upload", src)
+			if !errors.Is(err, context.Canceled) || res != (SaveResult{}) {
+				t.Fatalf("SaveWithChecksum = (%+v, %v), want zero result and context.Canceled", res, err)
+			}
+			if tail.Len() != int(tail.Size()) {
+				t.Fatal("SaveWithChecksum read the next chunk after cancellation")
+			}
+		})
+	}
+}
+
 // sha256Hex returns the lowercase hex SHA-256 digest of b.
 func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)

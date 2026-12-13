@@ -80,9 +80,14 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 
 - **Ambient join & savepoints:** CRUD reads (`GetOne`, `ListAll`, `CountAll`, `TypedQuery`) and writes (`CreateOne`, `UpdateOne`, `DeleteOne`, `softdelete` helpers) automatically join the `InTx` transaction. Calling `App.InTx` (or a CRUD write) inside an existing transaction uses a **savepoint**, so a failed inner operation rolls back cleanly without poisoning the outer Postgres transaction.
 - **Options:** Pass `framework.TxIsolation(sql.LevelSerializable)` or `framework.TxReadOnly()` on the outermost `App.InTx` (passing options on a nested `InTx` returns `framework.ErrTxOptionsNested`).
+- On SQLite, `App.InTx` releases the read-only connection before running after-commit callbacks. A callback can use the database even when the pool has a single connection.
 - **Events on commit:** Lifecycle events emitted inside `App.InTx` are queued and published only after the outer transaction commits. If you manage a `*sql.Tx` manually instead of `App.InTx`, attach a commit queue with `ctx, q := db.WithTxQueue(ctx, tx)` and call `q.RunAfterCommit()` after `tx.Commit()`.
 - **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`.
 - **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
+
+If an after-commit callback panics, `RunAfterCommit` finishes the remaining
+callbacks in registration order, then propagates the first panic. The
+transaction has already committed.
 
 ## Hook-skip & behavior matrix
 
@@ -95,6 +100,11 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `_events` SSE deliveries | Evaluates each subscriber's `BeforeList`/`BeforeGet` and redacts with `AfterGet` at delivery time. |
 | Create/update HTTP responses | Runs `BeforeGet`/`AfterGet` on the returned body (if `BeforeGet` hides the written row, responds with its ID only). |
 | In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | Skips read hooks by default so background code and read-modify-write see stored values. Pass `crud.WithReadHooks(ctx)` whenever rows reach an end user (generated `entityui` screens opt in automatically). |
+
+`SumAll` and `GroupCountAll` accept a column name or its configured JSON
+name. For example, with default casing, `total_cents` and `totalCents`
+select the same field. With read hooks enabled, aggregating a masked field
+or a collection with an `AfterList` hook returns `crud.ErrAggregateMasked`.
 
 ## Typed hooks
 

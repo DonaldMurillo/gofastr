@@ -179,7 +179,11 @@ func (w *teeWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 type teeFlusher struct{ t *teeWriter }
 
-func (f teeFlusher) Flush() { f.t.ResponseWriter.(http.Flusher).Flush() }
+func (f teeFlusher) Flush() { _ = f.FlushError() }
+
+func (f teeFlusher) FlushError() error {
+	return http.NewResponseController(f.t.ResponseWriter).Flush()
+}
 
 type teeHijacker struct{ t *teeWriter }
 

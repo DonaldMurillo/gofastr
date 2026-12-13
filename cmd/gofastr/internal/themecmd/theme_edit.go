@@ -473,11 +473,16 @@ func (f *frameFriendlyWriter) ReadFrom(src io.Reader) (int64, error) {
 	return io.Copy(f.rw, src)
 }
 
-func (f *frameFriendlyWriter) Flush() {
-	if fl, ok := f.rw.(http.Flusher); ok {
-		f.strip()
-		fl.Flush()
+func (f *frameFriendlyWriter) Flush() { _ = f.FlushError() }
+
+func (f *frameFriendlyWriter) FlushError() error {
+	wasFlushed := f.flushed
+	f.strip()
+	err := http.NewResponseController(f.rw).Flush()
+	if errors.Is(err, http.ErrNotSupported) {
+		f.flushed = wasFlushed
 	}
+	return err
 }
 
 func (f *frameFriendlyWriter) Unwrap() http.ResponseWriter { return f.rw }

@@ -19,7 +19,6 @@ type SSEWriter struct {
 	w      http.ResponseWriter
 	mu     sync.Mutex
 	init   bool
-	flush  http.Flusher
 	nextID string
 	rc     *http.ResponseController
 }
@@ -28,14 +27,13 @@ var sseWriteTimeout = 10 * time.Second
 
 // NewSSEWriter wraps w. It panics if w is not an http.Flusher.
 func NewSSEWriter(w http.ResponseWriter) *SSEWriter {
-	flush, ok := w.(http.Flusher)
+	_, ok := w.(http.Flusher)
 	if !ok {
 		panic("stream: http.ResponseWriter does not implement http.Flusher")
 	}
 	return &SSEWriter{
-		w:     w,
-		flush: flush,
-		rc:    http.NewResponseController(w),
+		w:  w,
+		rc: http.NewResponseController(w),
 	}
 }
 
@@ -58,14 +56,17 @@ func (s *SSEWriter) ensureHeaders() {
 
 // Flush sends any buffered data to the client immediately, opening the
 // stream with SSE headers if no event has been written yet.
-func (s *SSEWriter) Flush() {
+func (s *SSEWriter) Flush() { _ = s.flush() }
+
+func (s *SSEWriter) flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.armDeadline() == nil {
-		s.ensureHeaders()
-		s.flush.Flush()
-		s.clearDeadline()
+	if err := s.armDeadline(); err != nil {
+		return err
 	}
+	defer s.clearDeadline()
+	s.ensureHeaders()
+	return s.rc.Flush()
 }
 
 func (s *SSEWriter) armDeadline() error {
@@ -83,10 +84,11 @@ func (s *SSEWriter) send(b string) error {
 	if err := s.armDeadline(); err != nil {
 		return err
 	}
-	_, err := s.w.Write([]byte(b))
-	s.flush.Flush()
-	s.clearDeadline()
-	return err
+	defer s.clearDeadline()
+	if _, err := s.w.Write([]byte(b)); err != nil {
+		return err
+	}
+	return s.rc.Flush()
 }
 
 // SetRetry writes the "retry:" field in milliseconds. A non-positive

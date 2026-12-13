@@ -17,6 +17,43 @@ type bindParityInput struct {
 	Q     string  `query:"q"`
 }
 
+func TestToolAdapterDoesNotRebindQueryKeyAsPath(t *testing.T) {
+	type input struct {
+		Path string `query:"path" path:"path" json:"-"`
+	}
+	echo := Handler[input, input](func(_ context.Context, in input) (input, error) { return in, nil })
+	ctx := WithRoutePattern(t.Context(), "/posts/files")
+	got, err := ToolAdapter(echo)(ctx, map[string]any{"path": "docs/guide"})
+	if err != nil || got != (input{Path: "docs/guide"}) {
+		t.Fatalf("got %+v, %v, want query value docs/guide", got, err)
+	}
+}
+
+func TestToolAdapterBindsEveryFieldSharingATag(t *testing.T) {
+	type input struct {
+		ID       int    `path:"id" json:"-"`
+		RawID    string `path:"id" json:"-"`
+		Limit    int    `query:"limit" json:"-"`
+		RawLimit string `query:"limit" json:"-"`
+	}
+	req := httptest.NewRequest(http.MethodGet, "/items/7?limit=10", nil)
+	req.SetPathValue("id", "7")
+	var viaHTTP input
+	if err := Bind(req, &viaHTTP); err != nil {
+		t.Fatal(err)
+	}
+	echo := Handler[input, input](func(_ context.Context, in input) (input, error) { return in, nil })
+	params := map[string]any{"id": "7", "limit": "10"}
+	viaTool, err := ToolAdapter(echo)(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := input{ID: 7, RawID: "7", Limit: 10, RawLimit: "10"}
+	if viaTool != viaHTTP || viaHTTP != want {
+		t.Fatalf("ToolAdapter bound %+v, Bind bound %+v, want %+v", viaTool, viaHTTP, want)
+	}
+}
+
 // One table of query and path values through Bind and through ToolAdapter's binding: both set the same fields
 // and refuse the same values with the same source and name.
 func TestBindAndToolParamsAgree(t *testing.T) {

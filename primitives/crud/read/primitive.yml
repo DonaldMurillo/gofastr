@@ -169,6 +169,15 @@ invariants:
     enforced_by:
       - test: framework/crud.TestMountLogsControlNamedFields
       - test: framework/crud.TestLLMMDNotesControlNamedField
+  - id: typed-first-preserves-query-limit
+    rule: Calling First leaves the query limit unchanged even inside its AfterGet hook.
+    enforced_by:
+      - test: framework/crud.TestTypedFirstPreservesLimitDuringAfterGet
+  - id: aggregate-wire-keys
+    rule: SumAll and GroupCountAll resolve default camelCase field names through the handler’s wire mapping.
+    enforced_by:
+      - test: framework/crud.TestSumAllHonorsListScopes
+      - test: framework/crud.TestGroupCountAllUsesHandlerWireKey
 decisions:
   - id: sqlite-sorts-nulls-as-postgres
     date: 2026-11-16
@@ -249,3 +258,11 @@ decisions:
       - option: Run AfterList as well.
         why: It would redact more than the entity's own routes do.
     upholds: [typed-reads-match-http-reads]
+  - id: local-first-limit
+    date: 2026-12-12
+    status: accepted
+    decision: Apply Limit(1) to a local copy of the typed query.
+    rejected:
+      - option: Change the shared limit and restore it on return.
+        why: A hook that reads the same page before First returns would see a single row.
+    upholds: [typed-first-preserves-query-limit]

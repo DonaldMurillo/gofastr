@@ -81,6 +81,10 @@ func bindToolSource(rv reflect.Value, st reflect.Type, source, pattern string, r
 			return err
 		}
 	}
+	// All fields in this source can use the key before the next source sees it.
+	for _, tf := range fields {
+		delete(rest, tf.name)
+	}
 	return nil
 }
 
@@ -89,7 +93,6 @@ func bindToolField(rv reflect.Value, tf taggedField, source, pattern string, res
 	if !ok {
 		return nil
 	}
-	delete(rest, tf.name)
 	s, err := toolParamString(raw)
 	if err != nil {
 		return Fail(400, ReasonInvalidParameter, map[string]any{"source": source, "name": strconv.Quote(tf.name), "detail": err.Error()})
