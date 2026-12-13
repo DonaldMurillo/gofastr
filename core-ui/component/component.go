@@ -20,6 +20,19 @@ type ContextComponent interface {
 	RenderCtx(ctx context.Context) render.HTML
 }
 
+// NodeComponent renders a lazy [render.Node] tree with the request context so
+// the host can stream the full page into a single pooled buffer with zero
+// intermediate subtree copies.
+type NodeComponent interface {
+	RenderNode(ctx context.Context) render.Node
+}
+
+// StreamComponent writes markup directly into a pooled [render.Buf] for
+// extreme-speed hot paths.
+type StreamComponent interface {
+	RenderTo(ctx context.Context, w *render.Buf)
+}
+
 // ContextOnly gives a RenderCtx-only type the Render that Component needs.
 type ContextOnly struct{}
 
@@ -43,12 +56,43 @@ func RenderComponent(c Component) render.HTML {
 	return RenderComponentCtx(context.Background(), c)
 }
 
-// RenderComponentCtx renders c, through RenderCtx when it is a ContextComponent.
+// RenderComponentCtx renders c, preferring StreamComponent, NodeComponent, and
+// ContextComponent before falling back to Render.
 func RenderComponentCtx(ctx context.Context, c Component) render.HTML {
+	if sc, ok := c.(StreamComponent); ok {
+		w := render.AcquireBuf(2048)
+		sc.RenderTo(ctx, w)
+		out := w.HTML()
+		render.ReleaseBuf(w)
+		return out
+	}
+	if nc, ok := c.(NodeComponent); ok {
+		return render.Render(nc.RenderNode(ctx))
+	}
 	if cc, ok := c.(ContextComponent); ok {
 		return cc.RenderCtx(ctx)
 	}
 	return c.Render()
+}
+
+// RenderComponentTo streams c directly into w, preferring StreamComponent and
+// NodeComponent before falling back to ContextComponent or Render.
+func RenderComponentTo(ctx context.Context, c Component, w *render.Buf) {
+	if sc, ok := c.(StreamComponent); ok {
+		sc.RenderTo(ctx, w)
+		return
+	}
+	if nc, ok := c.(NodeComponent); ok {
+		if n := nc.RenderNode(ctx); n != nil {
+			n.RenderTo(w)
+		}
+		return
+	}
+	if cc, ok := c.(ContextComponent); ok {
+		w.WriteHTML(cc.RenderCtx(ctx))
+		return
+	}
+	w.WriteHTML(c.Render())
 }
 
 // IsInteractive returns true if the component implements InteractiveComponent.
@@ -134,6 +178,31 @@ func SafeRenderCtx(ctx context.Context, c Component) (html render.HTML, err erro
 	}()
 	html = RenderComponentCtx(ctx, c)
 	return
+}
+
+// SafeRenderTo streams c into w, rolling back partial output and emitting the
+// component's ErrorBoundary or default fallback if c panics.
+func SafeRenderTo(ctx context.Context, c Component, w *render.Buf) (err error) {
+	mark := w.Len()
+	defer func() {
+		if r := recover(); r != nil {
+			w.Truncate(mark)
+			err = fmt.Errorf("component render panic: %v", r)
+			renderdiag.Report(ctx, "component", c, r)
+			if eb, ok := c.(ErrorBoundary); ok {
+				w.WriteHTML(eb.RenderError(err))
+				return
+			}
+			w.WriteHTML(render.Tag(
+				"div",
+				map[string]string{"class": "cui-render-error", "role": "alert"},
+				render.Tag("strong", nil, render.Text("Error:")),
+				render.Text(" "+textsafe.Recovered(r)),
+			))
+		}
+	}()
+	RenderComponentTo(ctx, c, w)
+	return nil
 }
 
 // ComponentList renders multiple components joined together.

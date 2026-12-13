@@ -1,0 +1,4 @@
+*
+!benchmarks/compare/apps/htmx
+!benchmarks/compare/apps/htmx/**
+benchmarks/compare/apps/htmx/static/htmx.min.js

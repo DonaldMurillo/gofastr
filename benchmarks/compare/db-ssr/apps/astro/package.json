@@ -1,0 +1,19 @@
+{
+  "name": "fieldnotes-dbssr-astro",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build",
+    "start": "node ./server.mjs"
+  },
+  "dependencies": {
+    "@astrojs/node": "9.2.2",
+    "astro": "5.9.3",
+    "marked": "15.0.12"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.18",
+    "typescript": "5.8.3"
+  }
+}

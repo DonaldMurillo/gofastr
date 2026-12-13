@@ -60,6 +60,7 @@ invariants:
       - test: core/render.TestWrittenIDsAfterLiteralLessThan
       - test: core/render.TestWrittenIDsUsesFirstAttribute
       - test: core/render.TestWrittenIDsIgnoresUnfinishedTag
+      - test: core/render.TestWrittenIDsMatchesHTMLTokenizer
   - id: attribute-reference-rules
     rule: An id attribute's character references decode by the HTML attribute rules, so a legacy entity with no semicolon before a letter, digit or = stays literal and numeric references decode as the tokenizer does.
     enforced_by:
@@ -103,11 +104,21 @@ decisions:
     upholds: [reserve-rendered-reads-elements-only, explicit-id-wins]
   - id: tokenizer-not-walktag
     date: 2026-11-30
-    status: accepted
+    status: superseded
+    superseded_by: fast-scanner-with-tokenizer-fallback
     decision: writtenIDs reads ids with golang.org/x/net/html's tokenizer and is not a twin of the registry's walkTag, because the two answer different questions; writtenIDs needs every complete start tag of a fragment with its id decoded by the attribute reference rules, past comments and raw text, while walkTag needs the byte offsets of one root tag's attributes to splice into.
     rejected:
       - option: Read ids with walkTag.
         why: It walks one tag, decodes no references and knows no raw-text element, so an id inside a script or after a comment would be read wrongly.
       - option: Splice with the tokenizer.
         why: The tokenizer gives decoded attribute values but no byte offsets, so the splice could not keep the source bytes it does not change.
+  - id: fast-scanner-with-tokenizer-fallback
+    date: 2026-12-11
+    status: accepted
+    decision: writtenIDs scans complete start tags past comments and raw-text elements in a dedicated zero-allocation HTML5-aware pass (still separate from registry's single-tag walkTag) and delegates any start tag whose id attribute contains '&', '\r', or NUL directly to golang.org/x/net/html's tokenizer; differential tests and FuzzWrittenIDsMatchesHTMLTokenizer hold the fast path identical to x/net/html.
+    rejected:
+      - option: Run golang.org/x/net/html's tokenizer unconditionally on every SSR page.
+        why: x/net/html allocates a lowercased string copy for every attribute of every tag, accounting for ~42% of heap objects and ~25% of SSR CPU on table-heavy pages.
+      - option: Reuse registry's walkTag or skip entity decoding.
+        why: walkTag inspects only one root tag without skipping comments or raw-text elements, and skipping x/net/html fallback would violate HTML5 attribute character reference rules.
     upholds: [reserve-rendered-reads-elements-only, attribute-reference-rules]

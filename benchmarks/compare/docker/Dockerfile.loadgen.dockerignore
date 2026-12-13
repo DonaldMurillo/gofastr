@@ -1,0 +1,3 @@
+*
+!benchmarks/compare/harness/loadgen
+!benchmarks/compare/harness/loadgen/**

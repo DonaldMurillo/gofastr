@@ -246,14 +246,18 @@ func DataTable(cfg DataTableConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      dataTableParts(cfg),
-		Strings:    StringsFor(ctx),
+		Strings:    stringsForReadOnly(ctx),
 	}, dataTableClasses))
 }
 
 func dataTableColumns(cfg DataTableConfig) []headless.Column {
+	return dataTableColumnsFor(cfg, len(cfg.Rows) == 0)
+}
+
+func dataTableColumnsFor(cfg DataTableConfig, empty bool) []headless.Column {
 	cols := make([]headless.Column, len(cfg.Columns))
 	for i, c := range cfg.Columns {
-		cols[i] = dataTableColumn(c, len(cfg.Rows) == 0)
+		cols[i] = dataTableColumn(c, empty)
 		if cfg.Responsive == ResponsiveRows && c.Phone != PhoneNone {
 			cols[i].Variant = strings.TrimPrefix(cols[i].Variant+"-phone-"+string(c.Phone), "-")
 		}
