@@ -291,7 +291,7 @@ func (p *EmailVerificationPlugin) refuseWithoutSession(w http.ResponseWriter, r 
 // the user's current address. Anything else is refused here. A link
 // minted for another account stays redeemable for its owner.
 func (p *EmailVerificationPlugin) linkFor(w http.ResponseWriter, r *http.Request, sess *Session, param string) (string, bool) {
-	tok, tag, tagged := strings.Cut(param, ".")
+	tok, tag, tagged := strings.CutLast(param, ".")
 	if !tagged {
 		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidToken)
 		return "", false
