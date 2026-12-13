@@ -66,17 +66,12 @@ func (n cardNode) RenderTo(w *render.Buf) {
 	if n.cfg.Article {
 		tag = "article"
 	}
-	var classB strings.Builder
-	classB.WriteString("fui-card")
+	cls := n.cfg.Class
 	if n.cfg.Variant != CardElevated && n.cfg.Variant != "" {
-		classB.WriteString(" fui-card--")
-		classB.WriteString(string(n.cfg.Variant))
+		cls = joinNonEmpty("fui-card--"+string(n.cfg.Variant), cls)
 	}
-	if n.cfg.Class != "" {
-		classB.WriteByte(' ')
-		classB.WriteString(n.cfg.Class)
-	}
-	writeSimpleRootOpen(w, tag, classB.String(), n.cfg.ID, "ui-card", headless.Safe(n.cfg.ExtraAttrs, "class", "id", "href"))
+	fullClass := joinNonEmpty("fui-card", strings.TrimSpace(cls))
+	writeSimpleRootOpen(w, tag, fullClass, n.cfg.ID, "ui-card", headless.Safe(n.cfg.ExtraAttrs, "class", "id", "href"))
 	n.writeHeader(w)
 	n.writeBody(w)
 	if footerHTML, hasFooter := resolveOptionalNode(n.cfg.Footer); hasFooter {
@@ -249,7 +244,7 @@ func (n statCardNode) RenderTo(w *render.Buf) {
 		w.WriteHTML(StatCard(n.cfg))
 		return
 	}
-	class := joinNonEmpty("fui-stat-card", statCardExtraClass(n.cfg))
+	class := joinNonEmpty("fui-stat-card", strings.TrimSpace(statCardExtraClass(n.cfg)))
 	writeSimpleRootOpen(w, "div", class, n.cfg.ID, "ui-stat-card", headless.Safe(n.cfg.ExtraAttrs, "class", "id"))
 	w.WriteString(`<p class="fui-stat-card__label" data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Label)

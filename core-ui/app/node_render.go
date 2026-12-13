@@ -44,14 +44,14 @@ func NewNodeLayout(name string, spec LayoutSpec, build NodeLayoutFunc) *Layout {
 }
 
 func layoutChromeCtx(ctx context.Context, key string) context.Context {
-	if key == "" {
+	if key == "" || !render.HasIDScope(ctx) {
 		return ctx
 	}
 	return render.WithIDNamespaceKind(ctx, 'k', idNamespace(key))
 }
 
 func routeAreaCtx(ctx context.Context, addr string) context.Context {
-	if addr == "" {
+	if addr == "" || !render.HasIDScope(ctx) {
 		return ctx
 	}
 	return render.WithIDNamespaceKind(ctx, 'r', idNamespace(addr))
@@ -125,15 +125,20 @@ func (t *LayoutTree) writePrimaryShell(w *render.Buf, tag string, attrs html.Att
 // [LayoutTree.RouteArea] with the same isolated area ID namespace.
 func (t *LayoutTree) RouteAreaNode(name string, fn func(ctx context.Context, m Match) render.Node) render.Node {
 	addr := t.key + "~" + name
-	if t.collect || t.fills != nil {
-		return t.renderRouteAreaHTML(name, addr, routeAreaCtx(t.ctx, addr), true, func(ctx context.Context, m Match) render.HTML {
-			if fn == nil {
-				return ""
-			}
-			return render.Render(fn(ctx, m))
-		})
-	}
 	return render.Func(func(w *render.Buf) {
+		if t.collect || t.fills != nil {
+			exclStart := w.Len()
+			w.WriteHTML(t.renderRouteAreaHTML(name, addr, routeAreaCtx(t.ctx, addr), true, func(ctx context.Context, m Match) render.HTML {
+				if fn == nil {
+					return ""
+				}
+				return render.Render(fn(ctx, m))
+			}))
+			if t.chromeExcl != nil && w == t.chromeBuf && w.Len() > exclStart {
+				*t.chromeExcl = append(*t.chromeExcl, [2]int{exclStart, w.Len()})
+			}
+			return
+		}
 		t.writeRouteAreaNode(w, name, addr, fn)
 	})
 }

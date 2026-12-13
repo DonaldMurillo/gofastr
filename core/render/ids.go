@@ -147,6 +147,15 @@ func WithIDScope(ctx context.Context) context.Context {
 	return context.WithValue(ctx, idScopeKey{}, newIDScope(nil))
 }
 
+// WithIDScopeFrom returns ctx carrying scopeCtx's id scope (or none if scopeCtx has none),
+// keeping ctx's deadline, cancellation, and other values intact.
+func WithIDScopeFrom(ctx, scopeCtx context.Context) context.Context {
+	if scopeOf(ctx) == scopeOf(scopeCtx) {
+		return ctx
+	}
+	return context.WithValue(ctx, idScopeKey{}, scopeOf(scopeCtx))
+}
+
 // WithIDNamespace returns ctx carrying a fresh scope whose derived ids read "<encoded ns>--<id>", suffixed within the namespace and reserved in ctx's scope too; an empty ns gives a plain fresh scope.
 func WithIDNamespace(ctx context.Context, ns string) context.Context {
 	s := newIDScope(scopeOf(ctx))
@@ -363,11 +372,12 @@ func (b *RegionBatch) settleInto(parent context.Context, i int) (*tokenReplacer,
 		if op.reserve {
 			continue
 		}
+		id, children := resolveOpPrev(parent, r.rec.prefix, tokens[:k], op)
 		if op.split {
-			pre, suf := scopeOf(parent).split(op.id, op.children)
+			pre, suf := scopeOf(parent).split(id, children)
 			tokens[k] = settledToken{p: pre, s: suf, hasSplit: true}
 		} else {
-			tokens[k] = settledToken{z: UniqueID(parent, op.id, op.children...), hasZ: true}
+			tokens[k] = settledToken{z: UniqueID(parent, id, children...), hasZ: true}
 		}
 		hasAny = true
 	}
@@ -375,6 +385,33 @@ func (b *RegionBatch) settleInto(parent context.Context, i int) (*tokenReplacer,
 		return nil, false
 	}
 	return &tokenReplacer{prefix: r.rec.prefix, tokens: tokens}, true
+}
+
+func resolveOpPrev(parent context.Context, prefix string, prev []settledToken, op idOp) (string, []string) {
+	resolve := func(s string) string {
+		if !containsToken(s) {
+			return s
+		}
+		s = SettleIDs(parent, s)
+		if len(prev) > 0 && strings.Contains(s, prefix) {
+			tr := &tokenReplacer{prefix: prefix, tokens: prev}
+			s = tr.Replace(s)
+		}
+		return s
+	}
+	id := resolve(op.id)
+	children := op.children
+	cloned := false
+	for i, c := range children {
+		if containsToken(c) {
+			if !cloned {
+				children = slices.Clone(op.children)
+				cloned = true
+			}
+			children[i] = resolve(c)
+		}
+	}
+	return id, children
 }
 
 // ReserveRendered reserves for region i every id attribute written in hs; call it before the first Settle, after which it reserves in the parent scope at once.
