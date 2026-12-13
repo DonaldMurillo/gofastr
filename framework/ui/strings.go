@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -128,30 +129,84 @@ var stringsKeys = map[string]i18n.Phrase{
 	"DatePickerMonthFailed": i18nui.HuiDatePickerFailed,
 }
 
+type stringsFieldSpec struct {
+	idx   int
+	name  string
+	key   i18n.Phrase
+	defPH []string
+}
+
+var (
+	stringsFieldsOnce sync.Once
+	stringsFieldsList []stringsFieldSpec
+)
+
+func compiledStringsFields() []stringsFieldSpec {
+	stringsFieldsOnce.Do(func() {
+		w := headless.DefaultStrings()
+		v := reflect.ValueOf(w).Elem()
+		t := v.Type()
+		specs := make([]stringsFieldSpec, 0, len(stringsKeys))
+		for i := range t.NumField() {
+			if !t.Field(i).IsExported() {
+				continue
+			}
+			name := t.Field(i).Name
+			key, mapped := stringsKeys[name]
+			if !mapped {
+				continue
+			}
+			f := v.Field(i)
+			if !f.CanSet() {
+				panic("ui: headless.Strings." + name + " is not settable — every field of Strings must be an exported string")
+			}
+			specs = append(specs, stringsFieldSpec{
+				idx:   i,
+				name:  name,
+				key:   key,
+				defPH: i18n.Placeholders(f.String()),
+			})
+		}
+		stringsFieldsList = specs
+	})
+	return stringsFieldsList
+}
+
+var sharedDefaultStrings = headless.DefaultStrings()
+
+func stringsForReadOnly(ctx context.Context) *headless.Strings {
+	if !hasActiveTranslator(ctx) && (ctx == nil || i18n.FromContext(ctx).Tag == "") {
+		return sharedDefaultStrings
+	}
+	return StringsFor(ctx)
+}
+
 // StringsFor returns headless.Strings in ctx's language, field by field with
 // English for a missing key or a translation whose placeholders differ.
 func StringsFor(ctx context.Context) *headless.Strings {
-	w := headless.DefaultStrings()
 	if ctx == nil {
-		return w
+		return headless.DefaultStrings()
 	}
-	w = w.ForRequest(ctx)
+	tr := i18n.TranslatorFrom(ctx)
+	if tr == nil {
+		tr = i18n.Default()
+	}
+	if tr == nil {
+		return (*headless.Strings)(nil).ForRequest(ctx)
+	}
+	w := (*headless.Strings)(nil).ForRequest(ctx)
 	v := reflect.ValueOf(w).Elem()
-	t := v.Type()
-	for i := range t.NumField() {
-		if !t.Field(i).IsExported() {
-			continue
-		}
-		name := t.Field(i).Name
-		key, mapped := stringsKeys[name]
-		if !mapped {
-			continue
-		}
-		f := v.Field(i)
+	for _, spec := range compiledStringsFields() {
+		f := v.Field(spec.idx)
 		if !f.CanSet() {
-			panic("ui: headless.Strings." + name + " is not settable — every field of Strings must be an exported string")
+			panic("ui: headless.Strings." + spec.name + " is not settable — every field of Strings must be an exported string")
 		}
-		if s := key.Text(ctx); slices.Equal(i18n.Placeholders(f.String()), i18n.Placeholders(s)) {
+		cur := f.String()
+		s := spec.key.Text(ctx)
+		if s == cur {
+			continue
+		}
+		if slices.Equal(spec.defPH, i18n.Placeholders(s)) {
 			f.SetString(s)
 		}
 	}

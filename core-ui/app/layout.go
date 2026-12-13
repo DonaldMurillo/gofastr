@@ -16,9 +16,10 @@ type Layout struct {
 	// "g:<prefix>:<Key>" inside a group) to decide what to swap, instead of deriving it from Name.
 	Key string
 
-	spec    *LayoutSpec
-	build   LayoutFunc
-	vtSheet string
+	spec      *LayoutSpec
+	build     LayoutFunc
+	nodeBuild NodeLayoutFunc
+	vtSheet   string
 }
 
 // WithKey sets the layout's layer key, the identity the runtime compares to decide what to swap,

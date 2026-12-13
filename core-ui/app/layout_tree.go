@@ -221,17 +221,23 @@ func (l *Layout) isTree() bool {
 
 // LayoutTree addresses one tree-layout layer's placement points during a build.
 type LayoutTree struct {
-	ctx        context.Context
-	layer      int // chain index of this layer
-	key        string
-	layoutName string
-	layout     *Layout
-	spec       *LayoutSpec
-	fills      *fillSet
-	primary    render.HTML
-	guards     regionGuards
-	collect    bool
-	outermost  bool
+	ctx                  context.Context
+	layer                int // chain index of this layer
+	key                  string
+	layoutName           string
+	layout               *Layout
+	spec                 *LayoutSpec
+	fills                *fillSet
+	primary              render.HTML
+	primaryStream        func(*render.Buf)
+	primaryCaptured      render.HTML
+	chromeExcl           *[][2]int
+	chromeBuf            *render.Buf
+	pendingAreas         []*render.RegionBatch
+	usedMaterializedSlot bool
+	guards               regionGuards
+	collect              bool
+	outermost            bool
 }
 
 func (t *LayoutTree) vtNameAttr(tr Transition, slot string) (string, bool) {
@@ -274,7 +280,13 @@ func (t *LayoutTree) VTRegion() html.Attrs {
 // key>"), the runtime's swap target.
 func (t *LayoutTree) Primary() render.HTML {
 	if t.collect {
+		if t.outermost {
+			render.ReserveID(t.ctx, "main-content")
+		}
 		return ""
+	}
+	if t.chromeExcl != nil {
+		t.usedMaterializedSlot = true
 	}
 	slotAttrs := html.Attrs{}
 	if t.key != "" {
@@ -283,14 +295,24 @@ func (t *LayoutTree) Primary() render.HTML {
 	for k, v := range t.vtCellAttrs(t.primaryTransition(), keyedSlotName("primary", t.primaryPickName())) {
 		slotAttrs[k] = v
 	}
+	content := t.primary
+	if t.primaryStream != nil {
+		pb := render.AcquireBuf(8 << 10)
+		defer render.ReleaseBuf(pb)
+		t.primaryStream(pb)
+		content = pb.HTML()
+		if t.primaryCaptured == "" {
+			t.primaryCaptured = content
+		}
+	}
 	var cell render.HTML
 	if t.outermost {
-		cell = html.Main(html.MainConfig{ExtraAttrs: slotAttrs}, t.primary)
+		cell = html.Main(html.MainConfig{ExtraAttrs: slotAttrs}, content)
 	} else {
 		if len(slotAttrs) > 0 {
 			slotAttrs["tabindex"] = "-1"
 		}
-		cell = html.Div(html.DivConfig{Class: "layout-content", ExtraAttrs: slotAttrs}, t.primary)
+		cell = html.Div(html.DivConfig{Class: "layout-content", ExtraAttrs: slotAttrs}, content)
 	}
 	var ld *Loading
 	if t.spec != nil {
@@ -327,6 +349,9 @@ func (t *LayoutTree) Place(o *Outlet) render.HTML {
 	if t.layout != nil && o.owner != t.layout {
 		return ""
 	}
+	if t.chromeExcl != nil {
+		t.usedMaterializedSlot = true
+	}
 	addr := t.key + "#" + o.Name()
 	attrs := html.Attrs{"data-cui-outlet": addr}
 	pick, tr := "", o.Transition
@@ -351,24 +376,33 @@ func (t *LayoutTree) Place(o *Outlet) render.HTML {
 // RouteArea renders a declared route area, addressed data-cui-area="<layer key>~<name>".
 func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
 	addr := t.key + "~" + name
+	areaCtx := t.ctx
+	isolate := false
+	if t.layout != nil && t.layout.nodeBuild != nil {
+		areaCtx = routeAreaCtx(t.ctx, addr)
+		isolate = true
+		if !t.collect && t.chromeExcl != nil {
+			t.usedMaterializedSlot = true
+		}
+	}
+	return t.renderRouteAreaHTML(name, addr, areaCtx, isolate, fn)
+}
+
+func (t *LayoutTree) renderRouteAreaHTML(name, addr string, areaCtx context.Context, isolate bool, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
 	var area render.HTML
-	if d, ok := t.guards[addr]; ok {
-		switch d.kind {
-		case DecisionBlock:
-			area = ""
-		case DecisionRenderAlt:
-			if d.factory != nil {
-				if html, err := component.SafeRenderCtx(t.ctx, d.factory()); err == nil {
-					area = html
-				}
-			}
-		default:
-			m, _ := MatchFromContext(t.ctx)
-			area = containedArea(t.ctx, fn, m)
+	if isolate {
+		ab := render.NewRegionBatch(areaCtx, 1)
+		area = t.resolveRouteAreaBody(addr, ab.Context(0), fn)
+		if strings.ContainsAny(string(area), "iI") {
+			ab.ReserveRendered(0, area)
+		}
+		if t.chromeExcl != nil {
+			t.pendingAreas = append(t.pendingAreas, ab)
+		} else {
+			area = ab.Settle(0)(area)
 		}
 	} else {
-		m, _ := MatchFromContext(t.ctx)
-		area = containedArea(t.ctx, fn, m)
+		area = t.resolveRouteAreaBody(addr, areaCtx, fn)
 	}
 	if t.fills != nil {
 		t.fills.set(addr, treeFill{layer: t.layer, html: area})
@@ -376,23 +410,7 @@ func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match
 	if t.collect {
 		return ""
 	}
-	attrs := html.Attrs{"data-cui-area": addr}
-	var ld *Loading
-	inline := false
-	contents := false
-	if t.spec != nil {
-		for _, a := range t.spec.Areas {
-			if a.Name != name {
-				continue
-			}
-			for k, v := range t.vtCellAttrs(a.Transition, a.Name) {
-				attrs[k] = v
-			}
-			ld, inline = a.Loading, a.Inline
-			contents = a.Contents
-			break
-		}
-	}
+	attrs, ld, inline, contents := t.routeAreaShellConfig(name, addr)
 	cell := html.Div(html.DivConfig{ExtraAttrs: attrs}, area)
 	if inline {
 		cell = html.Span(html.TextConfig{ExtraAttrs: attrs}, area)
@@ -401,6 +419,22 @@ func (t *LayoutTree) RouteArea(name string, fn func(ctx context.Context, m Match
 		cell = layoutAreaStyle.WrapHTML(cell)
 	}
 	return render.Join(cell, loadingTemplate(t.ctx, addr, ld))
+}
+
+func (t *LayoutTree) resolveRouteAreaBody(addr string, areaCtx context.Context, fn func(ctx context.Context, m Match) render.HTML) render.HTML {
+	if d, ok := t.guards[addr]; ok {
+		switch d.kind {
+		case DecisionBlock:
+			return ""
+		case DecisionRenderAlt:
+			if d.factory != nil {
+				return containedGuardAltHTML(areaCtx, d.factory)
+			}
+			return ""
+		}
+	}
+	m, _ := MatchFromContext(areaCtx)
+	return containedArea(areaCtx, fn, m)
 }
 
 var layoutAreaStyle = registry.RegisterStyle("cui-layout-area", func(_ style.Theme) string {
@@ -415,6 +449,34 @@ func containedArea(ctx context.Context, fn func(ctx context.Context, m Match) re
 		}
 	}()
 	return fn(ctx, m)
+}
+
+func containedGuardAltHTML(ctx context.Context, factory func() component.Component) (out render.HTML) {
+	defer func() {
+		if r := recover(); r != nil {
+			renderdiag.Report(ctx, "layout area alt", factory, r)
+			out = ""
+		}
+	}()
+	comp := factory()
+	if html, err := component.SafeRenderCtx(ctx, comp); err == nil {
+		return html
+	}
+	return ""
+}
+
+func containedGuardAltTo(ctx context.Context, factory func() component.Component, w *render.Buf) {
+	mark := w.Len()
+	defer func() {
+		if r := recover(); r != nil {
+			w.Truncate(mark)
+			renderdiag.Report(ctx, "layout area alt", factory, r)
+		}
+	}()
+	comp := factory()
+	if err := component.SafeRenderTo(ctx, comp, w); err != nil {
+		w.Truncate(mark)
+	}
 }
 
 func containedBuild(ctx context.Context, build LayoutFunc, t *LayoutTree) (out render.HTML) {
@@ -467,11 +529,14 @@ func (l *Layout) wrapTreeLayer(ctx context.Context, chain []LayoutLayer, i, from
 }
 
 func checkBuildInventory(l *Layout, key string, i int, body, primary render.HTML) error {
+	return checkInventoryCounts(l, key, i, func(needle string) int {
+		return strings.Count(string(body), needle) - strings.Count(string(primary), needle)
+	})
+}
+
+func checkInventoryCounts(l *Layout, key string, i int, count func(string) int) error {
 	if l.spec == nil {
 		return nil
-	}
-	count := func(needle string) int {
-		return strings.Count(string(body), needle) - strings.Count(string(primary), needle)
 	}
 	key = render.Escape(key)
 	wantMain := 0
@@ -510,6 +575,8 @@ func (l *Layout) collectTreeLayer(ctx context.Context, chain []LayoutLayer, i in
 		fills:      fills,
 		guards:     guards,
 		collect:    true,
+		outermost:  i == 0,
 	}
-	_ = containedBuild(ctx, l.build, t)
+	chrome := containedBuild(ctx, l.build, t)
+	recordRetainedHTML(ctx, chrome)
 }

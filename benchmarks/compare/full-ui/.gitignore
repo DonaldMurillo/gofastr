@@ -1,0 +1,12 @@
+apps/htmx/node_modules/
+apps/htmx/static/app.css
+apps/htmx/static/htmx.min.js
+apps/htmx/static/alpine.min.js
+apps/htmx/static/alpine-focus.min.js
+apps/nextjs/node_modules/
+apps/nextjs/.next/
+apps/nextjs/next-env.d.ts
+apps/astro/node_modules/
+apps/astro/dist/
+apps/astro/.astro/
+*.exe

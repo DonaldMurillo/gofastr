@@ -1,0 +1,10 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.27-bookworm AS builder
+WORKDIR /src
+COPY benchmarks/compare/harness/loadgen /src/loadgen
+WORKDIR /src/loadgen
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/loadgen .
+
+FROM debian:bookworm-slim
+COPY --from=builder /out/loadgen /usr/local/bin/loadgen
+ENTRYPOINT ["/usr/local/bin/loadgen"]
