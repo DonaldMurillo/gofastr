@@ -127,13 +127,13 @@ The options below wire the shared backend. `framework.WithOAuthProtectedResource
 |---|---|---|---|
 | `framework.WithDB(db)` | Yes (for entities/SQL) | `nil` | Attaches the shared `*sql.DB` backing both mobile REST routes and `/mcp` tools ([Entity declarations](entity-declarations.md)). |
 | `framework.WithMCP()` | Yes | Off | Mounts the remote Streamable HTTP/SSE MCP server at `/mcp` plus `/.well-known/mcp.json` ([Agent-readiness](agent-ready.md), [MCP server](mcp.md)). |
-| `framework.WithMCPGate(gate)` | Recommended | Open (entity routes still require auth) | Whole-endpoint gate (`framework.MCPRequireUser()` or `auth.MCPUser()`) applied to `tools/*`, `resources/*`, and `prompts/*` ([Agent-readiness](agent-ready.md#gating-mcp-tools--resources)). |
-| `framework.WithOAuthProtectedResource(cfg)` | For OAuth MCP hosts | Off | Serves RFC 9728 metadata at `/.well-known/oauth-protected-resource` (`Resource` and `AuthorizationServers` must be `https://` URLs; `ScopesSupported` optional). Does **not** validate tokens itself — pair with auth middleware ([Agent-readiness](agent-ready.md#well-known--oauth-discovery-endpoints), [Authentication](auth.md)). |
+| `framework.WithMCPGate(gate)` | Recommended | Open (entity routes still require auth) | Whole-endpoint gate (`framework.MCPRequireUser()` or `auth.MCPUser()`) applied to `tools/*`, `resources/*`, and `prompts/*` ([Agent-readiness](agent-ready.md), *Gating MCP tools & resources*). |
+| `framework.WithOAuthProtectedResource(cfg)` | For OAuth MCP hosts | Off | Serves RFC 9728 metadata at `/.well-known/oauth-protected-resource` (`Resource` and `AuthorizationServers` must be `https://` URLs; `ScopesSupported` optional). Does **not** validate tokens itself — pair with auth middleware ([Agent-readiness](agent-ready.md), *Well-known & OAuth discovery endpoints*; [Authentication](auth.md)). |
 | `framework.ScopeConfig.OwnerField` | Yes (per-user data) | Empty (not owner-isolated) | Enforces per-user row ownership on both REST CRUD and generated MCP entity tools ([Entity declarations](entity-declarations.md)). |
 | `framework.ExposureConfig.MCP` | Per entity | `false` | Exposes generated CRUD MCP tools for an entity alongside its REST endpoints ([Entity declarations](entity-declarations.md)). |
 | `mcp.WithToolGate(gate)` | Per custom tool | None | Hides restricted custom tools from `tools/list` and blocks `tools/call` ([MCP server](mcp.md#gating)). |
 | `mcp.WithAnnotations(a)` | Recommended | Omitted (`nil` fields) | Declares `ReadOnlyHint`, `DestructiveHint`, `IdempotentHint`, and `OpenWorldHint` via `mcp.Bool(...)` ([MCP server](mcp.md#tool-annotations)). |
-| `AppConfig.TrustedProxies` | Behind TLS proxy | Empty (proxy headers untrusted) | Allows `X-Forwarded-Proto` from trusted reverse proxies ([Agent-readiness](agent-ready.md#base-url--proxy-trust)). |
+| `AppConfig.TrustedProxies` | Behind TLS proxy | Empty (proxy headers untrusted) | Allows `X-Forwarded-Proto` from trusted reverse proxies ([Agent-readiness](agent-ready.md), *Base URL & proxy trust*). |
 | `framework.WithSecret` / `GOFASTR_SECRET` | Multi-replica | Random per process | Shared HMAC key for sessions and cross-replica MCP list cursors ([Deployment](deploy.md), [MCP server](mcp.md#pagination)). |
 
 ## Deployment and network requirements
@@ -141,7 +141,7 @@ The options below wire the shared backend. `framework.WithOAuthProtectedResource
 External MCP hosts connect over the public internet and enforce strict transport rules:
 
 - **Public HTTPS origin:** Deploy the GoFastr binary behind a TLS-terminating reverse proxy or serve HTTPS directly with `framework.WithTLS` (see [Deployment](deploy.md)). RFC 9728 metadata (`framework.WithOAuthProtectedResource`) requires `https://` URLs.
-- **Proxy headers and canonical URLs:** When terminating TLS at a proxy, set `AppConfig.TrustedProxies` (and `BaseURL` on discovery bundles; see [Agent-readiness](agent-ready.md#base-url--proxy-trust)) so `X-Forwarded-Proto` is honored and `X-Forwarded-Host` cannot spoof discovery links.
+- **Proxy headers and canonical URLs:** When terminating TLS at a proxy, set `AppConfig.TrustedProxies` (and `BaseURL` on discovery bundles; see *Base URL & proxy trust* in [Agent-readiness](agent-ready.md)) so `X-Forwarded-Proto` is honored and `X-Forwarded-Host` cannot spoof discovery links.
 - **Multi-replica cursors and streams:** Set `GOFASTR_SECRET` (or `framework.WithSecret`) when running more than one replica so MCP pagination cursors validate across instances. SSE notifications (`GET /mcp` and `subscriptions/listen`) are process-local, so use sticky routing for `/mcp` or design clients to tolerate reconnects (see [MCP server](mcp.md#common-mistakes)).
 - **Local network vs. internet hosts:** Serving over LAN mDNS (`LocalCA` in [Local network](local-network.md)) works for phones on the same Wi-Fi, not for cloud-hosted ChatGPT or Claude connectors. Cloud connectors require a publicly routable HTTPS hostname with a publicly trusted certificate.
 
