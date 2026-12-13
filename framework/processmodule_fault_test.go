@@ -20,8 +20,8 @@ func TestSupervisorRestartsFaultedModule(t *testing.T) {
 		return
 	}
 	store := newTestStore(t)
-	sup := newTestSupervisor(t, store, pmtestkit.ModeFault)
 	d := descriptorForChild(t, pmtestkit.ModeFault)
+	sup := newTestSupervisor(t, store, pmtestkit.ModeFault)
 	if _, err := sup.Register(context.Background(), d, ApprovedGrants{"articles:read"}); err != nil {
 		t.Fatalf("register: %v", err)
 	}

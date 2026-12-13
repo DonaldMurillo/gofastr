@@ -41,6 +41,26 @@ func TestRefererReducedToOrigin(t *testing.T) {
 	}
 }
 
+// assertLinksStripped serves each Link value through the relay and wants
+// no Link header to reach the browser.
+func assertLinksStripped(t *testing.T, why string, hostile []string) {
+	t.Helper()
+	for _, v := range hostile {
+		base := startRelay(t, defaultCfg, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Link", v)
+			w.WriteHeader(http.StatusOK)
+		})
+		res, err := http.Get(base + "/__gofastr/t/e/x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got := res.Header.Values("Link"); len(got) != 0 {
+			t.Errorf("SECURITY: %s Link %q reached the browser as %q: it names another origin", why, v, got)
+		}
+	}
+}
+
 // The Link strip read "://" and "<//" as the only spellings of another
 // origin. A browser parses a Link target with the URL parser, which
 // treats "\" as "/" in an http(s) URL and drops tabs and newlines, so
@@ -58,20 +78,7 @@ func TestLinkOtherOriginSpellingsStripped(t *testing.T) {
 		`<HTTPS://vendor.example>; rel=preconnect`,
 		`</ok>; rel=next, <\\vendor.example>; rel=preconnect`,
 	}
-	for _, v := range hostile {
-		base := startRelay(t, defaultCfg, func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Link", v)
-			w.WriteHeader(http.StatusOK)
-		})
-		res, err := http.Get(base + "/__gofastr/t/e/x")
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		if got := res.Header.Values("Link"); len(got) != 0 {
-			t.Errorf("SECURITY: upstream Link %q reached the browser as %q: it names another origin", v, got)
-		}
-	}
+	assertLinksStripped(t, "upstream", hostile)
 
 	// Control: relative targets on the app's own origin still pass.
 	for _, v := range []string{`</page/2>; rel="next"`, `<page/2>; rel="next"`, `<?page=2>; rel="next"`} {
@@ -87,5 +94,31 @@ func TestLinkOtherOriginSpellingsStripped(t *testing.T) {
 		if got := res.Header.Get("Link"); got != v {
 			t.Errorf("relative Link %q was dropped (got %q)", v, got)
 		}
+	}
+}
+
+// RFC 8288 quoted-string parameters on an earlier Link value may carry "<" or
+// ">"; link scanning must respect quoted strings so a following cross-origin
+// target cannot hide past the scanner.
+func TestQuotedLinkCrossOriginStripped(t *testing.T) {
+	hostile := []string{
+		`</ok>; title="<x/", <https://vendor.example/sdk.js>; rel=preload; as=script`,
+		`</ok>; title="<", <//vendor.example/sdk.js>; rel=preconnect`,
+		`</ok>; title="\"<x/", <https://vendor.example/sdk.js>; rel=preconnect`,
+		`</ok>; title="\\", <https://vendor.example/sdk.js>; rel=dns-prefetch`,
+	}
+	assertLinksStripped(t, "quoted-param", hostile)
+	good := `</page/2>; title="<next>", </page/3>; rel="next"`
+	base := startRelay(t, defaultCfg, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Link", good)
+		w.WriteHeader(http.StatusOK)
+	})
+	res, err := http.Get(base + "/__gofastr/t/e/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := res.Header.Get("Link"); got != good {
+		t.Errorf("valid quoted same-origin Link dropped: got %q, want %q", got, good)
 	}
 }

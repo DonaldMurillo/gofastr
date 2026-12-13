@@ -3,13 +3,15 @@ summary: Reading path parameters off a matched request, truncated at any byte th
 code:
   - core/router/params.go
   - internal/routepattern/wildcard.go
+  - internal/routepattern/param.go
 docs:
   - framework/docs/content/core-packages.md
 invariants:
   - id: truncate-unroutable-bytes
-    rule: SanitizePathParam truncates at the first CR, LF or NUL, at a ".." segment bounded by "/" or the ends, at any "/" for a single-segment wildcard, and at an empty leading or interior segment for a catch-all, leaving "..." and a trailing "/" alone.
+    rule: SanitizePathParam truncates at the first CR, LF, NUL or backslash, at a "." or ".." segment bounded by "/", "\" or the ends, at any "/" for a single-segment wildcard, and at an empty leading or interior segment for a catch-all, leaving "...", ".env" and a trailing "/" alone.
     enforced_by:
       - test: core/router.TestSanitizeTruncatesAtFirstBadByte
+      - test: core/router.TestSanitizeCutsBackslashAndDotSegment
       - test: core/router.TestRouter_ParamStripsNewlines
       - test: core/router.TestRouter_ParamStripsNUL
       - test: core/router.TestCatchAllRefusesEncodedEmptySegment

@@ -40,9 +40,10 @@ invariants:
       - test: battery/email.TestSmtpEnvelopeQuotesLocalPart
       - test: battery/email.TestSmtpEnvelopeRefusesPathBreak
   - id: one-mailbox-address
-    rule: ValidateAddress accepts exactly one mailbox with no control byte or invisible codepoint.
+    rule: ValidateAddress and SMTPSender.Send's From check accept exactly one RFC 5322 mailbox with no control byte or invisible codepoint, refusing RFC 5322 group syntax and obs-addr-list comma forms.
     enforced_by:
       - test: battery/email.TestValidateAddressOneMailbox
+      - test: battery/email.TestSingleMailboxRefusesGroupAndComma
   - id: recipients-do-not-alias-to
     rule: The RCPT list is a fresh slice of To, Cc then Bcc, so the caller's To is never written.
     enforced_by:

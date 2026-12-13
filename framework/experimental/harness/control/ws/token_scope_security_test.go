@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
@@ -345,5 +347,109 @@ func TestWsSocketStopsOnRevocation(t *testing.T) {
 	}
 	if !strings.Contains(got, "\x88\x02\x03\xf0") {
 		t.Errorf("a command frame on a revoked token must close with status 1008, got %q", got)
+	}
+}
+
+type scriptedWSProvider struct {
+	mu      sync.Mutex
+	replies []string
+	idx     int
+}
+
+func (*scriptedWSProvider) Name() string { return "scripted" }
+func (p *scriptedWSProvider) Chat(context.Context, *provider.Request) (<-chan provider.StreamEvent, error) {
+	p.mu.Lock()
+	reply := p.replies[p.idx]
+	if p.idx+1 < len(p.replies) {
+		p.idx++
+	}
+	p.mu.Unlock()
+	ch := make(chan provider.StreamEvent, 2)
+	ch <- provider.StreamEvent{Kind: provider.KindTextDelta, Text: reply}
+	ch <- provider.StreamEvent{Kind: provider.KindStop, FinishReason: "stop"}
+	close(ch)
+	return ch, nil
+}
+func (*scriptedWSProvider) Models(context.Context) ([]provider.Model, error) { return nil, nil }
+func (*scriptedWSProvider) TokenCount(context.Context, string, []provider.Message) (int, error) {
+	return 0, nil
+}
+
+func readUntilContains(t *testing.T, conn net.Conn, needle string) string {
+	t.Helper()
+	var all []byte
+	buf := make([]byte, 4096)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		n, err := conn.Read(buf)
+		if n > 0 {
+			all = append(all, buf[:n]...)
+			if strings.Contains(string(all), needle) {
+				return string(all)
+			}
+		}
+		if err != nil && !strings.Contains(err.Error(), "timeout") {
+			break
+		}
+	}
+	return string(all)
+}
+
+// TestWSEventPumpStopsOnRevocation pins that eventPump re-verifies the token
+// before writing each outbound event, closing a revoked socket immediately
+// rather than streaming events until the 10-second idle ticker fires.
+func TestWSEventPumpStopsOnRevocation(t *testing.T) {
+	sess := ids.NewSessionID()
+	bus := engine.NewBus(sess)
+	t.Cleanup(bus.Close)
+	prov := &scriptedWSProvider{replies: []string{"turn-one-ok", "turn-two-secret"}}
+	eng := engine.NewEngine(sess, bus, prov, "fake", engine.NewDispatcher(bus, tool.NewRegistry()))
+	mux := multiplex.New()
+	mux.RegisterEngine(eng)
+
+	secret, err := auth.GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := auth.NewEncoder(secret)
+	rl := auth.NewRevocationList()
+	mint := func() (string, ids.JTI) {
+		jti := ids.NewJTI()
+		tok, err := enc.Encode(auth.Claims{
+			Ver: auth.VerCurrent, JTI: jti, Sessions: []ids.SessionID{sess},
+			IdentityClass: control.IdentityHuman, ExpiresAt: time.Now().Add(time.Hour).Unix(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok, jti
+	}
+	tokWS, jtiWS := mint()
+	tokLive, _ := mint()
+
+	srv := httptest.NewServer(&Handler{Mux: mux, Encoder: enc, Revocations: rl})
+	t.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	wsConn := dialWS(t, host, sess, tokWS)
+	defer wsConn.Close()
+	liveConn := dialWS(t, host, sess, tokLive)
+	defer liveConn.Close()
+
+	sendCommandFrame(t, liveConn, control.SendInput{SessionID: sess, Content: engine.SimpleInput("one")})
+	if got := readUntilContains(t, wsConn, `"TurnEnded"`); !strings.Contains(got, "turn-one-ok") {
+		t.Fatalf("happy path: pre-revocation turn did not reach wsConn: %q", got)
+	}
+	_ = readUntilContains(t, liveConn, `"TurnEnded"`)
+
+	rl.Revoke(jtiWS)
+	sendCommandFrame(t, liveConn, control.SendInput{SessionID: sess, Content: engine.SimpleInput("two")})
+	if got := readUntilContains(t, liveConn, `"TurnEnded"`); !strings.Contains(got, "turn-two-secret") {
+		t.Fatalf("control: turn 2 did not reach liveConn: %q", got)
+	}
+
+	if got := readAllFrames(t, wsConn, 500*time.Millisecond); strings.Contains(got, "turn-two-secret") {
+		t.Errorf("revoked WS socket received post-revocation event payload: %.200q", got)
 	}
 }

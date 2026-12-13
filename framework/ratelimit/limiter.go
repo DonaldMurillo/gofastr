@@ -104,6 +104,17 @@ func foldKey(key string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// StoreKey is the key a Limiter over a Store hands it for key: the scope, a
+// "|", then the key as written, or its sha256 once the key is too long or
+// cannot be stored. Whatever erases a store's rows by key names this.
+func StoreKey(scope, key string) string {
+	return scopedKey(scope, foldKey(key))
+}
+
+func scopedKey(scope, key string) string {
+	return NamespaceScope(scope) + "|" + key
+}
+
 // AllowContext records an attempt for key and reports whether it is allowed and, if not, how long to wait.
 func (rl *Limiter) AllowContext(ctx context.Context, key string) (allowed bool, retryAfter time.Duration) {
 	allowed, retryAfter, err := rl.Admit(ctx, key)
@@ -121,7 +132,7 @@ func (rl *Limiter) Admit(ctx context.Context, key string) (allowed bool, retryAf
 	}
 	key = foldKey(key)
 	if rl.cfg.Store != nil {
-		ok, retry, err := rl.cfg.Store.Allow(ctx, NamespaceScope(rl.cfg.Scope)+"|"+key, rl.cfg)
+		ok, retry, err := rl.cfg.Store.Allow(ctx, scopedKey(rl.cfg.Scope, key), rl.cfg)
 		if err != nil {
 			return false, storeErrRetryAfter, err
 		}

@@ -46,7 +46,7 @@ Once any field in `Access` is set:
 ### Row-level filtering, OpenAPI & in-process reads
 
 - **Row-level read scoping:** `Exposure.Access` controls *whether* a caller can access the entity; `Exposure.ReadScope` controls *which rows* they see (e.g., `status=published` for anonymous callers, all rows for `Unrestricted` or signed-in users). See [entity-declarations.md](entity-declarations.md).
-- **OpenAPI filtering:** `/openapi.json` advertises `401`/`403` and `bearerAuth`/`cookieAuth` on every gated entity (everything except `Public: true`), and omits entities the caller cannot read so schemas aren't disclosed. Pass `WithPublicOpenAPI` to serve the full unfiltered spec. If you customize `AuthConfig.SessionCookie`, update the scheme via `Spec.SetSecurityScheme("cookieAuth", ...)`.
+- **OpenAPI filtering:** `/openapi.json` advertises `401`/`403` and `bearerAuth`/`cookieAuth` on every gated entity (everything except `Public: true`). Per-request `RequestView` filtering omits entities the caller cannot read, drops relations to unreadable entities from `?include=` descriptions and read schemas, and omits write CRUD, batch, bulk, pick, permission-gated transition, and custom-endpoint operations the caller's session, scopes, or RBAC grants cannot invoke. Pass `WithPublicOpenAPI` to serve the full unfiltered spec. If you customize `AuthConfig.SessionCookie`, update the scheme via `Spec.SetSecurityScheme("cookieAuth", ...)`.
 - **In-process Go calls:** `Exposure.Access` is HTTP-only. Trusted server-side Go (`CrudHandler.ListAll`, typed repos, SSR screens) still enforces owner and tenant scoping, but does not run `Exposure.Access` automatically—use `CanReadScoped` / `RequireRead` below or lifecycle hooks for SSR and custom handlers.
 - **Cross-owner reads:** Set `Scope.CrossOwnerRead` to a permission name so staff/admin roles can read across owners while writes remain owner-scoped. For trusted background code, use `owner.AllowCrossOwner(ctx)`.
 
@@ -97,7 +97,9 @@ if slices.Contains(roles, "admin") {
 }
 ```
 
-To avoid hitting the DB on every request, wrap your role loader with `access.NewCachedResolver` (30s default TTL, single-flight per `(userID, tenantID)`, bounded to 100,000 keys, never caches anonymous or canceled lookups):
+When you use `handler.SetTenant`, pass a nonblank string ID. With a row, typed ID, or blank string, `CachedResolver.Resolve` returns no roles without reading the cache or calling the loader. Omit the auth tenant for an unscoped request.
+
+To avoid hitting the DB on every request, wrap your role loader with `access.NewCachedResolver` (30s default TTL, single-flight per `(userID, tenantID, authTenant)`, bounded to 100,000 keys, never caches anonymous or canceled lookups):
 
 ```go
 roles := access.NewCachedResolver(

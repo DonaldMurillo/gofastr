@@ -59,7 +59,8 @@
         method: 'POST',
         headers: csrf({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(input ?? {}),
-        credentials: 'same-origin'
+        credentials: 'same-origin',
+        redirect: 'error'
       }).then((res) =>
         res.text().then((text) => {
           let body = null;

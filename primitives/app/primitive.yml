@@ -14,6 +14,20 @@ docs:
 on_change:
   - "A new or changed AppOption, App method or AppConfig field is exported API: document it in framework/docs/content and note a breaking change in upgrading.md."
 invariants:
+  - id: path-locale-named-before-server-wrappers
+    rule: Locale negotiation runs outside the server wrappers and names the request's path locale on its context, so a wrapper that decides by path reads the locale set off the context, and the router marks a request whose segment it stripped so a gate inside it takes none off again.
+    enforced_by:
+      - test: battery/service.TestGateJudgesThePathTheRouterRoutes
+      - test: battery/desktop.TestDesktopGateTakesLocaleOffOnce
+  - id: group-access-gate-covers-every-surface
+    rule: routegroup.WithAccess runs before the group's other middleware on every surface the group has, a route, one added through Router(), a nested group's route, a middleware added later with Use, and the 404 and 405 the group's router answers.
+    enforced_by:
+      - test: framework/routegroup.TestAccessGateCoversEveryGroupSurface
+  - id: role-muxes-confine-their-paths
+    rule: A worker process serves only /healthz and /readyz and an agent process only /healthz, /readyz, /mcp and the A2A path, whatever spelling a request uses for another path.
+    enforced_by:
+      - test: framework.TestAgentMuxServesOnlyItsPaths
+      - test: framework.TestWorkerMuxServesOnlyHealth
   - id: local-module-toggles-warned
     rule: NewApp warns that module toggles stay local when it has a fanout but no database, and not when it has a database.
     enforced_by:
@@ -219,12 +233,18 @@ invariants:
       - test: framework.TestWithConfigWarnsNamingDiscardedFields
       - test: framework.TestWithConfigAloneStaysSilent
   - id: idempotency-claim-outlives-request-budget
-    rule: Start refuses an idempotency store whose in-flight TTL is not longer than the enforced request budget (RequestTimeout, or 30s when unset), and the store NewApp builds for WithIdempotency passes that check.
+    rule: Start and Run refuse an idempotency store whose in-flight TTL is not longer than the enforced request deadline, RequestTimeout (or 30s when unset) or a longer budget a registered route, a group or a group's own 404 or 405 handler is given, names both values, warns when a route is exempt from the timeout, checks nothing when the request timeout is disabled, runs after the batteries' Init registered their routes on every host and again after the start hooks of an interactive setup, and the store NewApp builds for WithIdempotency passes that check.
     enforced_by:
       - test: framework.TestAppChecksIdempotencyTTLEdgeCases
       - test: framework.TestSweepApp1DefaultBudgetChecksIdempotencyClaim
       - test: framework.TestSweepApp1DefaultIdempotencyStorePassesItsOwnCheck
       - test: framework.TestAppSizesDefaultIdempotencyInFlightTTL
+      - test: framework.TestIdempotencyClaimOutlivesRouteBudget
+      - test: framework.TestIdempotencyClaimOutlivesEveryBudget
+      - test: framework.TestIdempotencyCheckSeesBatteryBudgets
+      - test: framework.TestIdempotencyCheckRunsForServicesHost
+      - test: framework.TestIdempotencyCheckSeesDeferredStartRoutes
+      - test: framework.TestIdempotencyTimeoutDisabledSkipsCheck
   - id: write-deadline-outlives-request-budget
     rule: An unset HTTPServerTimeouts.WriteTimeout no longer than the request budget is raised past the budget, and an explicit one no longer than the budget, the 30s default budget included, makes Start return an error.
     enforced_by:

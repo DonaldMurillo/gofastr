@@ -45,19 +45,19 @@ func listParamsFor(key string) listParams {
 }
 
 type listState struct {
-	m           *meta
-	key         string
-	p           listParams
-	q           url.Values
-	path        string
-	base        string
-	createPath  string
-	relBase     map[string]string
-	titles      map[string]string
-	rawRows     map[string]map[string]any
-	inlineDrawn bool
-	masked      map[string]bool
-
+	m            *meta
+	key          string
+	p            listParams
+	q            url.Values
+	path         string
+	base         string
+	createPath   string
+	relBase      map[string]string
+	refusedRel   map[string]bool
+	titles       map[string]string
+	rawRows      map[string]map[string]any
+	inlineDrawn  bool
+	masked       map[string]bool
 	view         string
 	implicitView string
 	viewPred     *filter.Predicate
@@ -106,7 +106,7 @@ func (s *listState) pinned(field string) bool {
 func (s *listState) facets() []string {
 	var out []string
 	for _, f := range s.m.d.Facets {
-		if !s.pinned(f) {
+		if !s.pinned(f) && !s.refusedRel[f] {
 			out = append(out, f)
 		}
 	}
@@ -162,12 +162,12 @@ func (s *listState) resolveColumns(b *ListBuilder) error {
 
 func (s *listState) sortable(col string) bool {
 	f, ok := s.m.field(col)
-	return ok && !f.NoQuery
+	return ok && !f.NoQuery && !s.m.omitted(col) && f.Type != schema.JSON && !s.refusedRel[col]
 }
 
 func (s *listState) resolveSort(b *ListBuilder) {
 	col := s.q.Get(s.p.sort)
-	if col != "" && s.sortable(col) && !b.top {
+	if col != "" && s.sortable(col) && (s.columns == nil || s.shownColumn(col)) && !b.top {
 		s.sortField = col
 		s.sortDesc = s.q.Get(s.p.dir) == "desc"
 		s.sorts = []filter.ParsedSort{{Field: col, Desc: s.sortDesc}}

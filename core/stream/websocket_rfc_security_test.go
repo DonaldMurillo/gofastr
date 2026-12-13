@@ -475,3 +475,72 @@ func oversizedMaskedPing() []byte {
 	f := []byte{0x80 | wsopcodePing, 0x80 | 126, 0, 126, 1, 2, 3, 4}
 	return append(f, make([]byte, 126)...)
 }
+
+// Property: CheckUpgradeRequest enforces RFC 6455 singleton headers and strict
+// 24-character base64 for Sec-WebSocket-Key, plus single-line Origin matching,
+// so the origin never upgrades requests an RFC 6455 intermediary rejects.
+func TestUpgradeRefusesDuplicateAndBadKey(t *testing.T) {
+	for name, mut := range map[string]func(*http.Request){
+		"duplicate Sec-WebSocket-Key": func(r *http.Request) {
+			r.Header.Add("Sec-WebSocket-Key", "AAAAAAAAAAAAAAAAAAAAAA==")
+		},
+		"duplicate Sec-WebSocket-Version": func(r *http.Request) {
+			r.Header.Add("Sec-WebSocket-Version", "8")
+		},
+		"CRLF inside Sec-WebSocket-Key": func(r *http.Request) {
+			r.Header.Set("Sec-WebSocket-Key", "dGhl\r\nIHNhbXBsZSBub25jZQ==")
+		},
+		"non-canonical base64 padding bits": func(r *http.Request) {
+			r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZR==")
+		},
+		"multi-line Origin smuggling": func(r *http.Request) {
+			r.Header["Origin"] = []string{"", "https://evil.example"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := validUpgradeReq()
+			mut(r)
+			if err := CheckUpgradeRequest(r, nil); err == nil {
+				t.Errorf("CheckUpgradeRequest accepted %s", name)
+			}
+		})
+	}
+}
+
+// Property: readFrame rejects cumulative ReadLimit violations and illegal
+// fragmentation opcodes on the frame header before reading payload bytes.
+func TestFrameRejectsBeforePayloadRead(t *testing.T) {
+	frag1 := maskedClientFrame(wsopcodeText, bytes.Repeat([]byte("a"), 10))
+	frag1[0] &^= 0x80
+	frag2Hdr := []byte{0x80 | wsopcodeContinuation, 0x80 | 10, 1, 2, 3, 4}
+	bareContHdr := []byte{0x80 | wsopcodeContinuation, 0x80 | 10, 1, 2, 3, 4}
+	midDataHdr := []byte{0x80 | wsopcodeText, 0x80 | 10, 1, 2, 3, 4}
+
+	for _, tc := range []struct {
+		name     string
+		wire     []byte
+		wantCode uint16
+	}{
+		{"oversized continuation rejected on header", append(append([]byte(nil), frag1...), frag2Hdr...), 1009},
+		{"bare continuation rejected on header", bareContHdr, 1002},
+		{"new data frame mid-fragment rejected on header", append(append([]byte(nil), frag1...), midDataHdr...), 1002},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &WebSocketConn{
+				conn:       readOnlyConn{Reader: bytes.NewReader(tc.wire)},
+				sendBuffer: make(chan wsMessage, 8),
+				closed:     make(chan struct{}),
+				peerClosed: make(chan struct{}),
+				config:     WSConfig{ReadLimit: 16, requireMask: true},
+			}
+			_, err := c.readFrame()
+			if err == nil {
+				t.Fatalf("readFrame accepted %s", tc.name)
+			}
+			own := c.ownClosePayload.Load()
+			if own == nil || len(*own) < 2 || binary.BigEndian.Uint16(*own) != tc.wantCode {
+				t.Errorf("%s: ownClosePayload = %v (err=%v), want close status %d without reading payload", tc.name, own, err, tc.wantCode)
+			}
+		})
+	}
+}

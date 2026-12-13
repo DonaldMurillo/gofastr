@@ -195,6 +195,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Gofastr-Embed': grant },
             credentials: 'omit',
+            redirect: 'error',
             signal: signal,
           });
           if (r.ok) body = await r.json();

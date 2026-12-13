@@ -31,10 +31,18 @@ type StrictOption func(*strictConfig)
 type strictConfig struct {
 	useNumber       bool
 	disallowUnknown bool
+	skipSources     bool
 }
 
 func disallowUnknownFields() StrictOption {
 	return func(c *strictConfig) { c.disallowUnknown = true }
+}
+
+// bodySkipsSourceFields keeps the body off a field that only a header,
+// query or path tag names, as it stays off a json:"-" field: a body key
+// spelling that field's Go name is an unknown key. Bind passes it.
+func bodySkipsSourceFields() StrictOption {
+	return func(c *strictConfig) { c.skipSources = true }
 }
 
 // UseNumber decodes numbers held in interface values (any,
@@ -56,7 +64,7 @@ func UnmarshalStrict(data []byte, dst any, opts ...StrictOption) error {
 	if err := CheckUTF8(data); err != nil {
 		return err
 	}
-	if err := validateBodyKeys(data, dst); err != nil {
+	if err := validateBodyKeys(data, dst, cfg.skipSources); err != nil {
 		return err
 	}
 	if err := CheckObjectKeys(data, FoldJSONKey); err != nil {

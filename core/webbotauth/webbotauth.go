@@ -219,77 +219,13 @@ func (v *Verifier) verifyOne(r *http.Request, inputs, sigs *sfDictionary, m sfMe
 	if err != nil {
 		return Result{Outcome: OutcomeInvalid, Label: label, Reason: err.Error()}
 	}
-
-	tagParam, ok := params.get("tag")
-	if !ok || tagParam.typ != sfString || tagParam.str != "web-bot-auth" {
-		return Result{Outcome: OutcomeUnverified, Label: label, Reason: "signature tag is not web-bot-auth; not a Web Bot Auth signature"}
+	keyid, failed := v.checkSignatureParams(params, label, now)
+	if failed != nil {
+		return *failed
 	}
-	created, ok := intParam(params, "created")
-	if !ok {
-		return Result{Outcome: OutcomeInvalid, Label: label, Reason: "missing created parameter"}
-	}
-	if now.Unix() < created-maxClockSkewSeconds {
-		return Result{Outcome: OutcomeInvalid, Label: label, Reason: fmt.Sprintf("created %d is in the future", created)}
-	}
-	expires, ok := intParam(params, "expires")
-	if !ok {
-		return Result{Outcome: OutcomeInvalid, Label: label, Reason: "missing expires parameter"}
-	}
-	if now.Unix() >= expires {
-		return Result{Outcome: OutcomeInvalid, Label: label, Reason: fmt.Sprintf("signature expired at %d (now %d)", expires, now.Unix())}
-	}
-	if limit := v.validityCap(); expires-created > limit {
-		return Result{Outcome: OutcomeInvalid, Label: label, Reason: fmt.Sprintf("signature validity window %ds exceeds the %ds limit", expires-created, limit)}
-	}
-	keyidItem, ok := params.get("keyid")
-	if !ok || keyidItem.typ != sfString || keyidItem.str == "" {
-		return Result{Outcome: OutcomeInvalid, Label: label, Reason: "missing keyid parameter"}
-	}
-	keyid := keyidItem.str
-	if alg, ok := params.get("alg"); ok && (alg.typ != sfString || alg.str != "ed25519") {
-		return Result{Outcome: OutcomeUnverified, Label: label, Reason: "unsupported signature algorithm; only ed25519 is verified"}
-	}
-
-	var hasAuthority bool
-	for _, c := range covered {
-		if c.typ != sfString {
-			continue
-		}
-		if c.str == "@authority" || c.str == "@target-uri" {
-			hasAuthority = true
-		}
-	}
-	if !hasAuthority {
-		return Result{Outcome: OutcomeInvalid, Label: label, Reason: "signature does not cover @authority or @target-uri"}
-	}
-
-	var coveredAgentKeys []string
-	var coveredBareAgent bool
-	for _, c := range covered {
-		if c.typ != sfString || c.str != "signature-agent" {
-			continue
-		}
-		if len(c.p.list) == 0 {
-			coveredBareAgent = true
-			continue
-		}
-		if k, ok := c.p.get("key"); ok && k.typ == sfString && len(c.p.list) == 1 {
-			coveredAgentKeys = append(coveredAgentKeys, k.str)
-		}
-	}
-	memberKey := label
-	switch {
-	case slices.Contains(coveredAgentKeys, label):
-	case len(coveredAgentKeys) == 1 && !coveredBareAgent:
-		memberKey = coveredAgentKeys[0]
-	case len(coveredAgentKeys) == 0 && coveredBareAgent:
-	default:
-		return Result{Outcome: OutcomeInvalid, Label: label,
-			Reason: "signature does not cover a single identifiable Signature-Agent member"}
-	}
-	if coveredBareAgent && len(coveredAgentKeys) > 0 {
-		return Result{Outcome: OutcomeInvalid, Label: label,
-			Reason: "signature covers both bare and keyed Signature-Agent components"}
+	memberKey, failed := coveredAgentKey(covered, label)
+	if failed != nil {
+		return *failed
 	}
 	agentHeader := combineFieldValues(r.Header.Values("Signature-Agent"))
 	ref, _, err := agentRefFor(r.Context(), agentHeader, memberKey)
@@ -300,14 +236,104 @@ func (v *Verifier) verifyOne(r *http.Request, inputs, sigs *sfDictionary, m sfMe
 		}
 		return Result{Outcome: OutcomeInvalid, Label: label, Reason: err.Error()}
 	}
-
-	reqCtx := newRequestCtx(r)
-	base, err := buildSignatureBase(reqCtx, covered, params)
+	base, err := buildSignatureBase(newRequestCtx(r), covered, params)
 	if err != nil {
 		return Result{Outcome: OutcomeInvalid, Label: label, Reason: "signature base: " + err.Error()}
 	}
+	return v.verifySignature(r.Context(), ref, label, keyid, base, sigEntry, now)
+}
 
-	set, err := v.resolver.resolve(r.Context(), ref)
+func (v *Verifier) checkSignatureParams(params sfParams, label string, now time.Time) (string, *Result) {
+	tagParam, ok := params.get("tag")
+	if !ok || tagParam.typ != sfString || tagParam.str != "web-bot-auth" {
+		return "", &Result{Outcome: OutcomeUnverified, Label: label, Reason: "signature tag is not web-bot-auth; not a Web Bot Auth signature"}
+	}
+	if failed := v.checkSignatureWindow(params, label, now); failed != nil {
+		return "", failed
+	}
+	keyidItem, ok := params.get("keyid")
+	if !ok || keyidItem.typ != sfString || keyidItem.str == "" {
+		return "", &Result{Outcome: OutcomeInvalid, Label: label, Reason: "missing keyid parameter"}
+	}
+	if alg, ok := params.get("alg"); ok && (alg.typ != sfString || alg.str != "ed25519") {
+		return "", &Result{Outcome: OutcomeUnverified, Label: label, Reason: "unsupported signature algorithm; only ed25519 is verified"}
+	}
+	return keyidItem.str, nil
+}
+
+func (v *Verifier) checkSignatureWindow(params sfParams, label string, now time.Time) *Result {
+	created, ok := intParam(params, "created")
+	if !ok {
+		return &Result{Outcome: OutcomeInvalid, Label: label, Reason: "missing created parameter"}
+	}
+	if now.Unix() < created-maxClockSkewSeconds {
+		return &Result{Outcome: OutcomeInvalid, Label: label, Reason: fmt.Sprintf("created %d is in the future", created)}
+	}
+	expires, ok := intParam(params, "expires")
+	if !ok {
+		return &Result{Outcome: OutcomeInvalid, Label: label, Reason: "missing expires parameter"}
+	}
+	if expires <= created {
+		return &Result{Outcome: OutcomeInvalid, Label: label, Reason: fmt.Sprintf("expires %d is not after created %d", expires, created)}
+	}
+	if now.Unix() >= expires {
+		return &Result{Outcome: OutcomeInvalid, Label: label, Reason: fmt.Sprintf("signature expired at %d (now %d)", expires, now.Unix())}
+	}
+	if limit := v.validityCap(); expires-created > limit {
+		return &Result{Outcome: OutcomeInvalid, Label: label, Reason: fmt.Sprintf("signature validity window %ds exceeds the %ds limit", expires-created, limit)}
+	}
+	return nil
+}
+
+func coveredAgentKey(covered []sfItem, label string) (string, *Result) {
+	if !coversAuthority(covered) {
+		return "", &Result{Outcome: OutcomeInvalid, Label: label, Reason: "signature does not cover @authority or @target-uri"}
+	}
+	keys, bare := scanCoveredAgents(covered)
+	if bare && len(keys) > 0 {
+		return "", &Result{Outcome: OutcomeInvalid, Label: label,
+			Reason: "signature covers both bare and keyed Signature-Agent components"}
+	}
+	switch {
+	case slices.Contains(keys, label):
+		return label, nil
+	case len(keys) == 1 && !bare:
+		return keys[0], nil
+	case len(keys) == 0 && bare:
+		return label, nil
+	default:
+		return "", &Result{Outcome: OutcomeInvalid, Label: label,
+			Reason: "signature does not cover a single identifiable Signature-Agent member"}
+	}
+}
+
+func coversAuthority(covered []sfItem) bool {
+	for _, c := range covered {
+		if c.typ == sfString && (c.str == "@authority" || c.str == "@target-uri") {
+			return true
+		}
+	}
+	return false
+}
+
+func scanCoveredAgents(covered []sfItem) (keys []string, bare bool) {
+	for _, c := range covered {
+		if c.typ != sfString || c.str != "signature-agent" {
+			continue
+		}
+		if len(c.p.list) == 0 {
+			bare = true
+			continue
+		}
+		if k, ok := c.p.get("key"); ok && k.typ == sfString && len(c.p.list) == 1 {
+			keys = append(keys, k.str)
+		}
+	}
+	return keys, bare
+}
+
+func (v *Verifier) verifySignature(ctx context.Context, ref *agentRef, label, keyid, base string, sigEntry []byte, now time.Time) Result {
+	set, err := v.resolver.resolve(ctx, ref)
 	if err != nil {
 		return Result{Outcome: OutcomeUnverified, Label: label, Reason: err.Error(),
 			Retryable: errors.Is(err, ErrResolverBusy)}

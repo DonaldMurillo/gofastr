@@ -41,7 +41,7 @@ Pull the logger anywhere in app code via `framework.PluginGetAs[*log.Plugin](app
 
 ## MCP debugging tools and metrics
 
-- **MCP tools:** under `gofastr dev`, `log_recent`, `log_filter`, `log_metrics`, and `log_set_level` auto-enable for local agents (`GOFASTR_DEV_MCP=0` opts out). In production, opt in with `Config.EnableMCP: true` (and `AllowMCPMutation: true` for `log_set_level`), which requires the `admin` role (`role:admin` scope on API tokens) or a custom `Config.MCPGate`.
+- **MCP tools:** under `gofastr dev`, `log_recent`, `log_filter`, `log_metrics`, and `log_set_level` auto-enable as dev-implied tools for local agents (`GOFASTR_DEV_MCP=0` opts out; all four are withdrawn on a non-loopback bind). In production, opt in with `Config.EnableMCP: true` (and `AllowMCPMutation: true` for `log_set_level`), which requires a platform `admin` (the `admin` role / `role:admin` scope with no tenant) or a custom `Config.MCPGate`; explicit `Config.EnableMCP: true` keeps its read-tool gate on `log_recent`, `log_filter`, and `log_metrics` under `gofastr dev` even when `AllowMCPMutation` is off.
 - **Metrics:** read drop/failure counters (`gofastr_log_post_stop_drops_total`, `gofastr_log_sink_write_failures_total`, `gofastr_log_webhook_dropped_total`, `gofastr_log_webhook_gave_up_total`) via `logp.Metrics()` or expose Prometheus text via `logp.MetricsHandler()`.
 - **Error reporting:** set `Config.ErrorReporter` to `log.NewHTTPErrorReporter(url, opts)` to forward recovered `http.panic` events (and manual `logp.Reporter().Report(...)` calls) to an external collector with control bytes scrubbed.
 

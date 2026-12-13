@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -138,6 +139,15 @@ func (ds *UIHost) handleActionsJS(w http.ResponseWriter, r *http.Request) {
 	serveVersionedText(w, r, "application/javascript; charset=utf-8", js, hashStrings(js), true)
 }
 
+// serverActionRequest is the body of POST /__gofastr/action.
+type serverActionRequest struct {
+	Action      string            `json:"action"`
+	Params      map[string]string `json:"params"`
+	Session     string            `json:"session"`
+	ComponentID string            `json:"componentId"`
+	Page        string            `json:"page"`
+}
+
 func (ds *UIHost) handleServerAction(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		methodNotAllowed(w, r)
@@ -150,94 +160,107 @@ func (ds *UIHost) handleServerAction(w http.ResponseWriter, r *http.Request) {
 		i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
 		return
 	}
-
-	var body struct {
-		Action      string            `json:"action"`
-		Params      map[string]string `json:"params"`
-		Session     string            `json:"session"`
-		ComponentID string            `json:"componentId"`
-		Page        string            `json:"page"`
-	}
+	var body serverActionRequest
 	if !decodeBounded(w, r, &body) {
 		return
 	}
-
-	componentID := body.ComponentID
-	actionName := body.Action
-
-	ds.mu.RLock()
-	reg, ok := ds.actionHandlers[componentID]
-	ds.mu.RUnlock()
-
-	if !ok || reg == nil {
+	actionDef, ok := ds.compiledAction(body.ComponentID, body.Action)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-
-	actionDef, found := reg.Get(actionName)
-	if !found {
-		http.NotFound(w, r)
-		return
-	}
-
 	if _, ok := ds.requireValidSession(w, r); !ok {
 		return
 	}
+	if !ds.actionAllowedOnPage(w, r, body.ComponentID, body.Page) {
+		return
+	}
+	runServerAction(w, r, body.Action, body.Params, actionDef)
+}
 
+// compiledAction is the action event a compiled component registered.
+func (ds *UIHost) compiledAction(componentID, actionName string) (component.ActionDef, bool) {
+	ds.mu.RLock()
+	reg, ok := ds.actionHandlers[componentID]
+	ds.mu.RUnlock()
+	if !ok || reg == nil {
+		return component.ActionDef{}, false
+	}
+	actionDef, found := reg.Get(actionName)
+	return actionDef, found
+}
+
+// actionAllowedOnPage runs the owning screen's policy, judged on the page the
+// client names when that page resolves to the screen; an action compiled with
+// no owning screen has no policy to run.
+func (ds *UIHost) actionAllowedOnPage(w http.ResponseWriter, r *http.Request, componentID, page string) bool {
 	ds.mu.RLock()
 	screen := ds.actionScreens[componentID]
 	ds.mu.RUnlock()
-	if screen != nil {
-		ctx := app.WithRequest(r.Context(), r)
-		var d app.Decision
-		judged := false
-		if body.Page != "" {
-			page := app.RoutePath(body.Page)
-			if m, ok := ds.App.Router.MatchFor(page); ok && m.ScreenID() == screen.Path {
-				var err error
-				d, _, err = ds.App.PagePolicy(app.WithMatch(ctx, m), page)
-				if err != nil {
-					d = app.Decision{Kind: app.DecisionBlock, Status: http.StatusForbidden}
-					if errors.Is(err, app.ErrNotFound) {
-						d.Status = http.StatusNotFound
-					}
-				}
-				judged = true
-			}
-		}
-		if !judged {
-			d = ds.App.PatternPolicy(ctx, screen)
-		}
-		if d.Kind != app.DecisionAllow {
-			status := http.StatusForbidden
-			if d.Kind == app.DecisionBlock && d.Status >= 400 && d.Status < 600 {
-				status = d.Status
-			}
-			i18n.HTTPError(w, r, status, i18n.StatusPhrase(status))
-			return
-		}
+	if screen == nil {
+		return true
 	}
-
-	if actionDef.Handler != nil {
-		ctx := component.NewComponentContextFor(r.Context(), actionName, "", body.Params)
-		actionDef.Handler(ctx)
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(map[string]any{
-			"status":  "ok",
-			"action":  actionName,
-			"message": reasonActionProcessed.Text(r.Context()),
-		})
-		return
+	ctx := app.WithRequest(r.Context(), r)
+	d, judged := ds.pageDecisionFor(ctx, screen, page)
+	if !judged {
+		d = ds.App.PatternPolicy(ctx, screen)
 	}
+	if d.Kind == app.DecisionAllow {
+		return true
+	}
+	status := http.StatusForbidden
+	if d.Kind == app.DecisionBlock && d.Status >= 400 && d.Status < 600 {
+		status = d.Status
+	}
+	i18n.HTTPError(w, r, status, i18n.StatusPhrase(status))
+	return false
+}
 
+// pageDecisionFor is the screen's page policy for page, in the routing form a
+// request for it is dispatched under; judged is false when page is empty or
+// names another screen.
+func (ds *UIHost) pageDecisionFor(ctx context.Context, screen *app.Screen, page string) (d app.Decision, judged bool) {
+	if page == "" {
+		return app.Decision{}, false
+	}
+	// A query or a fragment is no part of the path a page names.
+	if i := strings.IndexAny(page, "?#"); i >= 0 {
+		page = page[:i]
+	}
+	path := routingPath(page)
+	m, ok := ds.App.Router.MatchFor(path)
+	if !ok || m.ScreenID() != screen.Path {
+		return app.Decision{}, false
+	}
+	d, _, err := ds.App.PagePolicy(app.WithMatch(ctx, m), path)
+	if err != nil {
+		d = actionPolicyFailure(err)
+	}
+	return d, true
+}
+
+func actionPolicyFailure(err error) app.Decision {
+	d := app.Decision{Kind: app.DecisionBlock, Status: http.StatusForbidden}
+	if errors.Is(err, app.ErrNotFound) {
+		d.Status = http.StatusNotFound
+	}
+	return d
+}
+
+// runServerAction runs the action's handler, when it has one, and answers
+// the acknowledgement.
+func runServerAction(w http.ResponseWriter, r *http.Request, actionName string, params map[string]string, def component.ActionDef) {
+	message := reasonActionAcknowledged
+	if def.Handler != nil {
+		def.Handler(component.NewComponentContextFor(r.Context(), actionName, "", params))
+		message = reasonActionProcessed
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(map[string]any{
 		"status":  "ok",
 		"action":  actionName,
-		"message": reasonActionAcknowledged.Text(r.Context()),
+		"message": message.Text(r.Context()),
 	})
 }
 

@@ -44,18 +44,20 @@ invariants:
       - test: framework/experimental/harness/engine.TestEngineEmitsNonZeroUSDForKnownModel
       - test: framework/experimental/harness/engine.TestEngineEmitsZeroUSDForUnknownProvider
   - id: stream-bytes-capped
-    rule: A provider round that buffers more than its cap of text, thinking and tool-argument bytes fails with ErrStreamCapExceeded, the crossing delta dropped and the partial text kept.
+    rule: A provider round that buffers more than its cap of text, thinking, tool-use header (ID and name) and tool-argument bytes fails with ErrStreamCapExceeded, the crossing delta dropped and the partial text kept.
     enforced_by:
       - test: framework/experimental/harness/engine.TestCollectStreamCapsTurnBytes
+      - test: framework/experimental/harness/engine.TestStreamCapsToolUseHeadersAndThinking
   - id: bare-close-is-not-complete
     rule: A provider stream that closes without a stop event returns ErrStreamClosed, so a cut-off reply is never recorded as a complete turn.
     enforced_by:
       - test: framework/experimental/harness/engine.TestCollectStreamFailsClosedOnBareClose
       - test: framework/experimental/harness/engine.TestRunTurnBareCloseNotRecordedComplete
   - id: truncated-tool-input-stays-json
-    rule: Tool-call arguments that are not valid JSON are stored as an object holding the raw text under __gofastr_truncated_input, so history always marshals.
+    rule: Tool-call arguments and thinking blocks that are not valid JSON are stored as an object holding the raw text under __gofastr_truncated_input, so history and bus events always marshal.
     enforced_by:
       - test: framework/experimental/harness/engine.TestTruncatedToolInputKeepsHistoryValid
+      - test: framework/experimental/harness/engine.TestStreamCapsToolUseHeadersAndThinking
   - id: sub-agent-cannot-orchestrate
     rule: A sub-agent's catalog leaves out TaskList and Agent and its dispatcher refuses them by name, its history starts with the focus hint, and its tools see a spawn depth one above the parent's.
     enforced_by:

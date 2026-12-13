@@ -66,12 +66,15 @@ func TestRateLimit_TwoFAChallenge(t *testing.T) {
 	r := router.New()
 	mgr.RegisterRoutes(r)
 
-	// Need an authenticated session for /2fa/challenge.
-	sess, err := mgr.SessionStore().Create(t.Context(), "user-x", time.Hour)
+	// Need a live user and authenticated session for /2fa/challenge.
+	user, err := mgr.UserStore().CreateUser(t.Context(), "ux@example.com", "hash", []string{"user"})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	sess, err := mgr.SessionStore().Create(t.Context(), user.GetID(), time.Hour)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-
 	body := []byte(`{"code":"000000"}`)
 	for i := range 2 + 5 {
 		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/challenge", bytes.NewReader(body))

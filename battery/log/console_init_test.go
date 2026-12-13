@@ -1,6 +1,7 @@
 package log
 
 import (
+	"context"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -36,6 +37,7 @@ func newConsoleApp(t *testing.T, cfg Config) (*framework.App, *Plugin) {
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("InitPlugins: %v", err)
 	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
 	return app, p
 }
 

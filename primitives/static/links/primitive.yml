@@ -40,6 +40,10 @@ invariants:
       - test: framework/static.TestLocaleTreeKeepsFileLinks
       - test: framework/static.TestLocaleTreeTargetsFollowLinkRule
       - test: framework/static.TestSweepStaticKeepUnprefixedRedirect
+  - id: route-graph-lists-only-exported-routes
+    rule: Exported HTML pages and 404.html filter the inline gofastr-routes JSON to routes and redirects the export wrote, dropping gated, excluded and unexported routes along with their loading markup.
+    enforced_by:
+      - test: framework/static.TestExportRouteGraphHidesUnexported
 decisions:
   - id: slash-page-links
     date: 2026-11-17

@@ -8,6 +8,15 @@ docs:
 on_change:
   - framework/uihost serves what this package renders; a change to RenderResult, the route manifest or the partial answer moves with uihost and the runtime.
 invariants:
+  - id: route-params-drop-unroutable-bytes
+    rule: Dynamic route params, Match.Path(), the route.path seed, and PatternPath truncate at the first CR, LF, NUL, backslash, dot or dot-dot segment, and PatternPath drops empty substituted segments so no param can escape the route root or produce a protocol-relative path.
+    enforced_by:
+      - test: framework/uihost.TestRouteParamsDropUnroutableBytes
+      - test: core-ui/app.TestRouteParamsAndPathsDropUnsafe
+  - id: overlay-origin-is-safe-relative-path
+    rule: OverlayOriginFromContext accepts only a safe local relative path free of control bytes, encoded double slashes, backslashes, and dot segments, refusing anything else with an empty origin and no query.
+    enforced_by:
+      - test: core-ui/app.TestOverlayOriginRefusesUnsafePaths
   - id: value-component-with-inject-fails
     rule: A screen component registered by value whose type, embeds included, carries inject tags fails its render naming the pointer remedy, and a pointer component is injected on every render path.
     enforced_by:

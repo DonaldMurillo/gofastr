@@ -113,7 +113,7 @@ func (qb *QueryBuilder) OrderPinNulls(column string, dir string) *QueryBuilder {
 
 // OrderTerm renders one ORDER BY term; pinNulls spells Postgres's default null position.
 func OrderTerm(column, dir string, pinNulls bool) string {
-	term := identSlot(sanitizeFragment(column))
+	term := sanitizeOrderIdent(column)
 	dir = sanitizeDirection(dir)
 	if dir != "" {
 		term += " " + dir
@@ -142,7 +142,7 @@ func (qb *QueryBuilder) Offset(n int) *QueryBuilder {
 
 // Cursor adds a keyset condition, field > value for "forward" and field < value for "backward", ordered toward the cursor.
 func (qb *QueryBuilder) Cursor(field string, value any, dir string) *QueryBuilder {
-	field = identSlot(sanitizeFragment(field))
+	field = sanitizeOrderIdent(field)
 	op := ">"
 	orderDir := "ASC"
 	if dir == "backward" {
@@ -152,7 +152,7 @@ func (qb *QueryBuilder) Cursor(field string, value any, dir string) *QueryBuilde
 	condition := fmt.Sprintf("%s %s $1", field, op)
 	qb.wheres.add("AND", condition, value)
 	for _, o := range qb.orderBy {
-		if identSlot(sanitizeFragment(o.column)) == field {
+		if sanitizeOrderIdent(o.column) == field {
 			return qb
 		}
 	}

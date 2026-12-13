@@ -11,6 +11,7 @@ invariants:
       - test: framework/experimental/harness/control/multiplex.TestSendInputRejectsMidTurn
       - test: framework/experimental/harness/control/multiplex.TestTurnOwnerIsThePrincipal
       - test: framework/experimental/harness/control/mcpserver.TestHTTPToolCallsDispatchAsTokenPrincipal
+      - test: framework/experimental/harness/control/rest.TestRestHeldTurnRefusesSecondInputOfToken
   - id: slot-free-before-turn-ended
     rule: The turn slot is released through the engine's OnTurnEnd hook before TurnEnded is published, so a client that sends on seeing TurnEnded is never refused as mid-turn.
     enforced_by:
@@ -28,11 +29,16 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/multiplex.TestAnswerPermissionAgentCannotSelfApprove
       - test: framework/experimental/harness/control/multiplex.TestAgentCannotSelfApproveFromSecondConnection
+      - test: framework/experimental/harness/control/rest.TestRestAgentTokenCannotApproveItsOwnPrompt
   - id: human-answers-prompts
     rule: A permission prompt is answered only by a human-class client, so any other agent gets ErrHumanAnswerRequired.
     enforced_by:
       - test: framework/experimental/harness/control/multiplex.TestOtherAgentNeedsHumanToAnswer
       - test: framework/experimental/harness/control/multiplex.TestAnswerPermissionHumanAllowed
+  - id: unique-pending-call-id
+    rule: Subscribe returns a channel and an unsubscribe func bound to the exact pending entry it created, failing closed with a closed channel and no-op unsubscribe when CallID is already pending so a rejected duplicate neither overwrites the active prompt nor leaves a stale entry when the owner unsubscribes first.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestDuplicateCallIDCannotHijackApproval
 decisions:
   - id: mux-runs-per-turn-commands-only
     date: 2026-11-18

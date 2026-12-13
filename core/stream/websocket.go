@@ -130,22 +130,44 @@ func CheckUpgradeRequest(r *http.Request, originOK func(*http.Request) bool) err
 	if !headerHasToken(r.Header.Values("Upgrade"), "websocket") {
 		return errors.New("stream: not a websocket upgrade request")
 	}
-
 	if !checkOrigin(r, originOK) {
 		return errors.New("stream: cross-origin websocket upgrade rejected (set WSConfig.CheckOrigin to allow)")
 	}
 	if !headerHasToken(r.Header.Values("Connection"), "upgrade") {
 		return errors.New("stream: missing Connection: Upgrade")
 	}
-	if v := r.Header.Get("Sec-WebSocket-Version"); v != "13" {
+	if err := validWebSocketVersion(r.Header.Values("Sec-WebSocket-Version")); err != nil {
+		return err
+	}
+	return validWebSocketKey(r.Header.Values("Sec-WebSocket-Key"))
+}
+
+func validWebSocketVersion(vals []string) error {
+	if len(vals) != 1 {
+		v := ""
+		if len(vals) > 0 {
+			v = strings.Join(vals, ", ")
+		}
 		return fmt.Errorf("stream: unsupported websocket version %q (want 13)", v)
 	}
+	if vals[0] != "13" {
+		return fmt.Errorf("stream: unsupported websocket version %q (want 13)", vals[0])
+	}
+	return nil
+}
 
-	key := r.Header.Get("Sec-WebSocket-Key")
-	if key == "" {
+func validWebSocketKey(vals []string) error {
+	if len(vals) == 0 || vals[0] == "" {
 		return errors.New("stream: missing Sec-WebSocket-Key")
 	}
-	if kb, err := base64.StdEncoding.DecodeString(key); err != nil || len(kb) != 16 {
+	if len(vals) > 1 {
+		return errors.New("stream: duplicate Sec-WebSocket-Key")
+	}
+	key := vals[0]
+	if len(key) != 24 {
+		return errors.New("stream: malformed Sec-WebSocket-Key")
+	}
+	if kb, err := base64.StdEncoding.Strict().DecodeString(key); err != nil || len(kb) != 16 {
 		return errors.New("stream: malformed Sec-WebSocket-Key")
 	}
 	return nil
@@ -298,6 +320,12 @@ func (p *prefixConn) Read(b []byte) (int, error) {
 
 func (p *prefixConn) Write(b []byte) (int, error) { return p.conn.Write(b) }
 func (p *prefixConn) Close() error                { return p.conn.Close() }
+func (p *prefixConn) CloseWrite() error {
+	if cw, ok := p.conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
 
 func (p *prefixConn) SetReadDeadline(t time.Time) error {
 	if nc, ok := p.conn.(interface{ SetReadDeadline(time.Time) error }); ok {
@@ -446,14 +474,7 @@ func (c *WebSocketConn) Close() error {
 			c.drainQueued(by)
 		}
 
-		echo := c.peerClosePayload.Load()
-		var payload []byte
-		if echo != nil {
-			payload = *echo
-		} else if own := c.ownClosePayload.Load(); own != nil {
-			payload = *own
-		}
-		_ = c.writeFrameBy(wsopcodeClose, payload, time.Now().Add(c.drainBound()))
+		_ = c.writeFrameBy(wsopcodeClose, c.closeFramePayload(), time.Now().Add(c.drainBound()))
 		c.takeMu.Unlock()
 
 		c.awaitPeerClose()
@@ -463,21 +484,36 @@ func (c *WebSocketConn) Close() error {
 		c.onClose = nil
 		c.mu.Unlock()
 
+		c.drainUnreadAfterClose()
 		if closer, ok := c.conn.(interface{ Close() error }); ok {
 			err = closer.Close()
 		}
-		for _, fn := range callbacks {
-			go func(fn func()) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						slog.Default().Error("stream: websocket close hook panicked", "panic", textsafe.Recovered(rec))
-					}
-				}()
-				fn()
-			}(fn)
-		}
+		runCloseCallbacks(callbacks)
 	})
 	return err
+}
+
+func (c *WebSocketConn) closeFramePayload() []byte {
+	if echo := c.peerClosePayload.Load(); echo != nil {
+		return *echo
+	}
+	if own := c.ownClosePayload.Load(); own != nil {
+		return *own
+	}
+	return nil
+}
+
+func runCloseCallbacks(callbacks []func()) {
+	for _, fn := range callbacks {
+		go func(fn func()) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					slog.Default().Error("stream: websocket close hook panicked", "panic", textsafe.Recovered(rec))
+				}
+			}()
+			fn()
+		}(fn)
+	}
 }
 
 // CloseWithStatus is Close with a status code and reason (printable ASCII,
@@ -534,6 +570,56 @@ func (c *WebSocketConn) awaitPeerClose() {
 	case <-c.peerClosed:
 	case <-c.readDone:
 	case <-time.After(timeout):
+	}
+}
+
+const (
+	maxCloseDrainBytes = 64 << 10
+	closeDrainWait     = 20 * time.Millisecond
+)
+
+// drainUnreadAfterClose half-closes the write side and drains unread bytes the
+// peer already sent before Close() closes the underlying socket. Without this,
+// closing a TCP socket that still holds unread payload bytes (after a header
+// protocol error) sends a TCP RST, which on Windows discards the Close frame
+// before the peer reads it.
+func (c *WebSocketConn) drainUnreadAfterClose() {
+	if !c.readDoneClosed() || c.ownClosePayload.Load() == nil || c.writeFailed.Load() {
+		return
+	}
+	cw, ok := c.conn.(interface{ CloseWrite() error })
+	if !ok {
+		return
+	}
+	rd, ok := c.conn.(interface{ SetReadDeadline(time.Time) error })
+	if !ok {
+		return
+	}
+	_ = cw.CloseWrite()
+	wait := closeDrainWait
+	if c.config.CloseTimeout > 0 && c.config.CloseTimeout < wait {
+		wait = c.config.CloseTimeout
+	}
+	_ = rd.SetReadDeadline(time.Now().Add(wait))
+	var buf [4096]byte
+	for drained := 0; drained < maxCloseDrainBytes; {
+		n, err := c.conn.Read(buf[:min(len(buf), maxCloseDrainBytes-drained)])
+		drained += n
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (c *WebSocketConn) readDoneClosed() bool {
+	if c.readDone == nil {
+		return false
+	}
+	select {
+	case <-c.readDone:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -798,94 +884,141 @@ func (c *WebSocketConn) readFrame() (*wsFrame, error) {
 	var fragBuf []byte
 
 	for {
-		h, err := wsframe.ReadHeader(c.conn)
-		if perr, ok := errors.AsType[*wsframe.ProtocolError](err); ok {
-			return nil, c.failConn(1002, "stream: "+perr.Error())
-		}
+		h, payload, err := c.readNextFrame(fragOpcode, len(fragBuf), readLimit)
 		if err != nil {
 			return nil, err
 		}
-		fin, opcode, length := h.Fin, h.Opcode, h.Length
-
-		if length > uint64(readLimit) {
-			return nil, c.failConn(1009, fmt.Sprintf("stream: message too large (%d > %d)", length, readLimit))
-		}
-
-		if c.config.requireMask {
-			if err := wsframe.RequireMask(h); err != nil {
-				return nil, c.failConn(wsframe.CloseProtocolError, "stream: "+err.Error())
-			}
-		}
-
-		c.setReadDeadline(c.config.ReadIdleTimeout)
-		payload, err := wsframe.ReadPayload(c.conn, h)
-		c.clearReadDeadline()
-		if err != nil {
-			return nil, err
-		}
-
-		c.lastReadActivity.Store(time.Now().UnixNano())
-
-		if (opcode == wsopcodePing || opcode == wsopcodePong) && !c.allowControl(time.Now()) {
-			c.setOwnClose(1008, "control frame rate")
-			return nil, errors.New("stream: control frame rate exceeded")
-		}
-
-		switch opcode {
-		case wsopcodeClose:
-			var status []byte
-			switch {
-			case len(payload) == 0:
-			case len(payload) >= 2:
-				if wsEchoableCloseCode(binary.BigEndian.Uint16(payload[:2])) && utf8.Valid(payload[2:]) {
-					status = []byte{payload[0], payload[1]}
-				} else {
-					status = []byte{0x03, 0xEA}
-				}
-			default:
-				status = []byte{0x03, 0xEA}
-			}
-			c.peerClosePayload.Store(&status)
-			c.peerCloseOnce.Do(func() { close(c.peerClosed) })
-			return nil, io.EOF
-		case wsopcodePing:
-			if err := c.writeFrame(wsopcodePong, payload); err != nil && !errors.Is(err, ErrClosed) {
+		if h.IsControl() {
+			if err := c.handleControlFrame(h.Opcode, payload); err != nil {
 				return nil, err
 			}
 			continue
-		case wsopcodePong:
-			c.awaitingPong.Store(false)
-			continue
 		}
-
-		switch opcode {
-		case wsopcodeContinuation:
-			if fragOpcode == 0 {
-				return nil, c.failConn(1002, "stream: protocol error: continuation frame with nothing to continue")
-			}
-			if uint64(len(fragBuf))+uint64(len(payload)) > uint64(readLimit) {
-				return nil, c.failConn(1009, fmt.Sprintf("stream: message too large (> %d)", readLimit))
-			}
-			fragBuf = append(fragBuf, payload...)
-			if !fin {
-				continue
-			}
-			op, msg := fragOpcode, fragBuf
-			fragOpcode, fragBuf = 0, nil
-			return c.dataMessage(op, msg)
-		case wsopcodeText, wsopcodeBinary:
-			if fragOpcode != 0 {
-				return nil, c.failConn(1002, "stream: protocol error: new data frame while a fragmented message is open")
-			}
-			if !fin {
-				fragOpcode, fragBuf = opcode, append([]byte(nil), payload...)
-				continue
-			}
-			return c.dataMessage(opcode, payload)
-		default:
-			return nil, c.failConn(1002, fmt.Sprintf("stream: protocol error: reserved opcode 0x%X", opcode))
+		frame, done, err := c.appendDataFrame(h.Fin, h.Opcode, payload, &fragOpcode, &fragBuf)
+		if err != nil || done {
+			return frame, err
 		}
 	}
+}
+
+func (c *WebSocketConn) readNextFrame(fragOpcode byte, fragLen int, readLimit int64) (wsframe.Header, []byte, error) {
+	h, err := wsframe.ReadHeader(c.conn)
+	if err != nil {
+		return wsframe.Header{}, nil, c.wrapHeaderErr(err)
+	}
+	if err := c.checkFrameHeader(h, fragOpcode, fragLen, readLimit); err != nil {
+		return wsframe.Header{}, nil, err
+	}
+	payload, err := c.readFramePayload(h)
+	if err != nil {
+		return wsframe.Header{}, nil, err
+	}
+	return h, payload, nil
+}
+
+func (c *WebSocketConn) wrapHeaderErr(err error) error {
+	if perr, ok := errors.AsType[*wsframe.ProtocolError](err); ok {
+		return c.failConn(1002, "stream: "+perr.Error())
+	}
+	return err
+}
+
+func (c *WebSocketConn) checkFrameHeader(h wsframe.Header, fragOpcode byte, fragLen int, readLimit int64) error {
+	if c.config.requireMask {
+		if err := wsframe.RequireMask(h); err != nil {
+			return c.failConn(wsframe.CloseProtocolError, "stream: "+err.Error())
+		}
+	}
+	if h.IsControl() {
+		return nil
+	}
+	if err := c.checkDataOpcode(h.Opcode, fragOpcode); err != nil {
+		return err
+	}
+	if h.Length > uint64(readLimit) || uint64(fragLen)+h.Length > uint64(readLimit) {
+		return c.failConn(1009, fmt.Sprintf("stream: message too large (> %d)", readLimit))
+	}
+	return nil
+}
+
+func (c *WebSocketConn) checkDataOpcode(opcode, fragOpcode byte) error {
+	switch opcode {
+	case wsopcodeContinuation:
+		if fragOpcode == 0 {
+			return c.failConn(1002, "stream: protocol error: continuation frame with nothing to continue")
+		}
+	case wsopcodeText, wsopcodeBinary:
+		if fragOpcode != 0 {
+			return c.failConn(1002, "stream: protocol error: new data frame while a fragmented message is open")
+		}
+	default:
+		return c.failConn(1002, fmt.Sprintf("stream: protocol error: reserved opcode 0x%X", opcode))
+	}
+	return nil
+}
+
+func (c *WebSocketConn) readFramePayload(h wsframe.Header) ([]byte, error) {
+	c.setReadDeadline(c.config.ReadIdleTimeout)
+	payload, err := wsframe.ReadPayload(c.conn, h)
+	c.clearReadDeadline()
+	if err != nil {
+		return nil, err
+	}
+	c.lastReadActivity.Store(time.Now().UnixNano())
+	return payload, nil
+}
+
+func (c *WebSocketConn) handleControlFrame(opcode byte, payload []byte) error {
+	if (opcode == wsopcodePing || opcode == wsopcodePong) && !c.allowControl(time.Now()) {
+		c.setOwnClose(1008, "control frame rate")
+		return errors.New("stream: control frame rate exceeded")
+	}
+	switch opcode {
+	case wsopcodeClose:
+		c.handleClosePayload(payload)
+		return io.EOF
+	case wsopcodePing:
+		if err := c.writeFrame(wsopcodePong, payload); err != nil && !errors.Is(err, ErrClosed) {
+			return err
+		}
+	case wsopcodePong:
+		c.awaitingPong.Store(false)
+	default:
+		return c.failConn(1002, fmt.Sprintf("stream: protocol error: reserved opcode 0x%X", opcode))
+	}
+	return nil
+}
+
+func (c *WebSocketConn) handleClosePayload(payload []byte) {
+	var status []byte
+	switch {
+	case len(payload) == 0:
+	case len(payload) >= 2 && wsEchoableCloseCode(binary.BigEndian.Uint16(payload[:2])) && utf8.Valid(payload[2:]):
+		status = []byte{payload[0], payload[1]}
+	default:
+		status = []byte{0x03, 0xEA}
+	}
+	c.peerClosePayload.Store(&status)
+	c.peerCloseOnce.Do(func() { close(c.peerClosed) })
+}
+
+func (c *WebSocketConn) appendDataFrame(fin bool, opcode byte, payload []byte, fragOpcode *byte, fragBuf *[]byte) (*wsFrame, bool, error) {
+	if opcode == wsopcodeContinuation {
+		*fragBuf = append(*fragBuf, payload...)
+		if !fin {
+			return nil, false, nil
+		}
+		op, msg := *fragOpcode, *fragBuf
+		*fragOpcode, *fragBuf = 0, nil
+		f, err := c.dataMessage(op, msg)
+		return f, true, err
+	}
+	if !fin {
+		*fragOpcode, *fragBuf = opcode, append([]byte(nil), payload...)
+		return nil, false, nil
+	}
+	f, err := c.dataMessage(opcode, payload)
+	return f, true, err
 }
 
 func (c *WebSocketConn) dataMessage(opcode byte, payload []byte) (*wsFrame, error) {

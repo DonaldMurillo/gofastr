@@ -56,12 +56,7 @@ func translatedV4(ip net.IP) net.IP {
 	}
 	switch {
 	case ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b:
-		if ip[4] == 0x00 && ip[5] == 0x01 && ip[8] == 0x00 && isZero(ip[11:]) {
-			return net.IPv4(ip[6], ip[7], ip[9], ip[10])
-		}
-		if isZero(ip[4:12]) {
-			return net.IPv4(ip[12], ip[13], ip[14], ip[15])
-		}
+		return nat64V4(ip)
 	case ip[0] == 0x20 && ip[1] == 0x01 && ip[2] == 0 && ip[3] == 0:
 		server := net.IPv4(ip[4], ip[5], ip[6], ip[7])
 		if internalRange(server) {
@@ -70,7 +65,25 @@ func translatedV4(ip net.IP) net.IP {
 		return net.IPv4(^ip[12], ^ip[13], ^ip[14], ^ip[15])
 	case ip[0] == 0x20 && ip[1] == 0x02:
 		return net.IPv4(ip[2], ip[3], ip[4], ip[5])
+	case isZero(ip[0:8]) && ip[8] == 0xff && ip[9] == 0xff && ip[10] == 0 && ip[11] == 0:
+		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
 	case isZero(ip[0:12]):
+		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
+	}
+	return nil
+}
+
+func nat64V4(ip net.IP) net.IP {
+	if ip[4] == 0x00 && ip[5] == 0x01 {
+		if ip[8] == 0x00 && isZero(ip[11:]) {
+			return net.IPv4(ip[6], ip[7], ip[9], ip[10])
+		}
+		if isZero(ip[6:12]) {
+			return net.IPv4(ip[12], ip[13], ip[14], ip[15])
+		}
+		return nil
+	}
+	if isZero(ip[4:12]) {
 		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
 	}
 	return nil

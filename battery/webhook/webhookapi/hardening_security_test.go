@@ -408,3 +408,60 @@ func TestWriteThatKeepsLosingIsBusy(t *testing.T) {
 		}
 	}
 }
+
+// A forgeable POST carrying an opaque Origin: null (sandboxed iframe / data:
+// URL with no Fetch Metadata) is refused with 403 before Config.Middleware
+// (rate limiters) or any route runs, on owner and tenant routes alike.
+func TestOpaqueOriginCrossSiteRefused(t *testing.T) {
+	var limiterHits atomic.Int32
+	limiter := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			limiterHits.Add(1)
+			next.ServeHTTP(w, r)
+		})
+	}
+	e := newEnv(t, func(c *Config) { c.Middleware = append(c.Middleware, limiter) })
+	made := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)
+	id, origSecret := made["id"].(string), made["secret"].(string)
+	ctx := context.Background()
+	dead := webhook.Delivery{ID: "dead1", SubscriberID: id, Event: "order.paid", Payload: []byte(`{}`), Status: webhook.StatusDead}
+	if err := e.store.AddDelivery(ctx, dead); err != nil {
+		t.Fatal(err)
+	}
+	policy := access.NewRolePolicy()
+	if err := policy.Grant("admin", "webhooks:manage_tenant"); err != nil {
+		t.Fatal(err)
+	}
+	admin := caller{user: "carol", tenant: "t1", roles: []string{"admin"}, policy: policy}
+	teamID := e.create(admin, "/tenant-webhooks", `{"url":"https://example.com/t","events":["order.paid"]}`)["id"].(string)
+
+	opaqueForm := map[string]string{"Origin": "null", "Content-Type": "application/x-www-form-urlencoded"}
+	limiterHits.Store(0)
+	for _, req := range []struct {
+		who        caller
+		path, body string
+	}{
+		{alice, "/webhooks", "url=https://evil.example/h&events=order.paid"},
+		{alice, "/webhooks/" + id + "/test", ""},
+		{alice, "/webhooks/" + id + "/deliveries/dead1/replay", ""},
+		{alice, "/webhooks/" + id + "/rotate-secret", ""},
+		{admin, "/tenant-webhooks/" + teamID + "/rotate-secret", ""},
+	} {
+		if rec := e.raw(req.who, http.MethodPost, req.path, req.body, opaqueForm); rec.Code != http.StatusForbidden {
+			t.Errorf("Origin: null form POST %s = %d, want 403", req.path, rec.Code)
+		}
+	}
+	if hits := limiterHits.Load(); hits != 0 {
+		t.Errorf("Config.Middleware limiter counted %d refused cross-site POST(s), want 0", hits)
+	}
+	if sub, err := e.mgr.SubscriberIn(ctx, webhook.Scope{Owner: "alice", Tenant: "t1"}, id); err != nil || sub.Secret != origSecret {
+		t.Errorf("Origin: null POST rotated alice's secret")
+	}
+	if ds, _ := e.store.ListDeliveries(ctx, id, 0); len(ds) != 1 || ds[0].Status != webhook.StatusDead {
+		t.Errorf("Origin: null POST mutated deliveries: %+v", ds)
+	}
+	sameOrigin := map[string]string{"Origin": "http://example.com", "Content-Type": "application/json"}
+	if rec := e.raw(alice, http.MethodPost, "/webhooks", `{"url":"https://example.com/ok","events":["order.paid"]}`, sameOrigin); rec.Code != http.StatusCreated {
+		t.Errorf("same-origin JSON POST = %d, want 201", rec.Code)
+	}
+}

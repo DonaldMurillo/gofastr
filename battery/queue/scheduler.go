@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/deploy"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/cron"
 )
 
@@ -328,39 +329,41 @@ func (s *Scheduler) dispatchDue(ctx context.Context, now time.Time) {
 			continue
 		}
 		if now.After(sch.NextRun) || now.Equal(sch.NextRun) {
-			job := Job{
-				Type:        sch.Type,
-				Lane:        sch.Lane,
-				Priority:    sch.Priority,
-				MaxAttempts: sch.MaxAttempts,
-				UserID:      sch.UserID,
-				CreatedAt:   now,
-			}
-			if job.MaxAttempts == 0 {
-				job.MaxAttempts = 3
-			}
-
-			for _, q := range s.queues {
-				job.Payload = slices.Clone(sch.Payload)
-				if err := q.Enqueue(ctx, job); err != nil {
-					s.logger.Error("scheduler: enqueue failed",
-						"job_type", sch.Type,
-						"err", err,
-					)
-				}
-			}
-
-			if sch.cron != nil {
-				sch.NextRun = nextFire(*sch.cron, sch.loc, now)
-				if sch.NextRun.IsZero() {
-					s.logger.Warn("scheduler: cron schedule stopped, no next firing",
-						"job_type", sch.Type,
-					)
-				}
-			} else {
-				sch.NextRun = nextIntervalRun(sch.NextRun, sch.Interval, now)
-			}
+			s.fireSchedule(ctx, sch, now)
 		}
+	}
+}
+
+func (s *Scheduler) fireSchedule(ctx context.Context, sch *ScheduledJob, now time.Time) {
+	job := Job{
+		Type:        sch.Type,
+		Lane:        sch.Lane,
+		Priority:    sch.Priority,
+		MaxAttempts: sch.MaxAttempts,
+		UserID:      sch.UserID,
+		CreatedAt:   now,
+	}
+	if job.MaxAttempts == 0 {
+		job.MaxAttempts = 3
+	}
+	for _, q := range s.queues {
+		job.Payload = slices.Clone(sch.Payload)
+		if err := q.Enqueue(ctx, job); err != nil {
+			s.logger.Error("scheduler: enqueue failed",
+				"job_type", textsafe.ScrubControlBytes(sch.Type),
+				"err", scrubErr(err),
+			)
+		}
+	}
+	if sch.cron == nil {
+		sch.NextRun = nextIntervalRun(sch.NextRun, sch.Interval, now)
+		return
+	}
+	sch.NextRun = nextFire(*sch.cron, sch.loc, now)
+	if sch.NextRun.IsZero() {
+		s.logger.Warn("scheduler: cron schedule stopped, no next firing",
+			"job_type", textsafe.ScrubControlBytes(sch.Type),
+		)
 	}
 }
 

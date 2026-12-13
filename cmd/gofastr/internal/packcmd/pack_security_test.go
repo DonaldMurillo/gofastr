@@ -11,7 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
-	"github.com/DonaldMurillo/gofastr/internal/heldfiletest"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 // Property: a CLI-written artifact that carries secrets recovered from .env
@@ -133,11 +133,10 @@ func TestPackOutputReplacesWhole(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	old := heldfiletest.Held(t, path)
-	if err := writeSecretFile(path, "new"); err != nil {
-		t.Fatal(err)
-	}
-	if got := old(); got != "old" {
-		t.Fatalf("the old handle reads %q: rewritten in place", got)
+	filepermtest.AssertReplacesWhole(t, path, func() error {
+		return writeSecretFile(path, "new")
+	})
+	if got, _ := os.ReadFile(path); string(got) != "new" {
+		t.Fatalf("gofastr.yml = %q, want new", got)
 	}
 }

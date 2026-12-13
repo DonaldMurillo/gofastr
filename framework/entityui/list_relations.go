@@ -122,3 +122,37 @@ func (m *meta) readTitleFields() []string {
 	}
 	return fields
 }
+
+func (u *UI) refusedRelations(ctx context.Context, m *meta) map[string]bool {
+	var refused map[string]bool
+	for _, f := range m.fields {
+		if f.Type != schema.Relation || f.To == "" {
+			continue
+		}
+		if _, _, ok := u.relationTarget(ctx, m, f.Name); !ok {
+			if refused == nil {
+				refused = map[string]bool{}
+			}
+			refused[f.Name] = true
+		}
+	}
+	return refused
+}
+
+func (u *UI) queryableFields(ctx context.Context, m *meta, refused map[string]bool) []schema.Field {
+	if refused == nil {
+		refused = u.refusedRelations(ctx, m)
+	}
+	all := m.e.GetFields()
+	if len(refused) == 0 {
+		return all
+	}
+	out := make([]schema.Field, 0, len(all))
+	for _, f := range all {
+		if refused[f.Name] {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}

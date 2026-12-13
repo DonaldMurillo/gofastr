@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -295,10 +296,30 @@ func fitBaseName(base string, vs []Variant) string {
 	for cut < len(base) && !utf8.RuneStart(base[cut]) {
 		cut++
 	}
-	if cut == len(base) {
+	trimmed := trimCutHead(base[cut:])
+	if trimmed == "" {
 		return "image"[:min(budget, len("image"))]
 	}
-	return base[cut:]
+	return trimmed
+}
+
+func trimCutHead(s string) string {
+	s = strings.TrimLeft(s, " .")
+	if isReservedDeviceHead(s) {
+		s = strings.TrimLeft(s[1:], " .")
+	}
+	return s
+}
+
+func isReservedDeviceHead(s string) bool {
+	base, _, _ := strings.Cut(s, ".")
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
 }
 
 func variantName(base string, v Variant) string {

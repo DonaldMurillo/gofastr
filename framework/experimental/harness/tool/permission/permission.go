@@ -91,23 +91,14 @@ func (e *Engine) Evaluate(session ids.SessionID, toolName, argv string, mutating
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	for _, r := range e.sessionRules[session] {
-		if r.Match(toolName, argv) {
-			return r.Action
-		}
+	if d, ok := e.matchRules(e.sessionRules[session], toolName, argv, false); ok {
+		return d
 	}
-	for _, r := range e.persistentRules {
-		if r.Dir != e.WorkingDir {
-			continue
-		}
-		if r.Match(toolName, argv) {
-			return r.Action
-		}
+	if d, ok := e.matchRules(e.persistentRules, toolName, argv, true); ok {
+		return d
 	}
-	for _, r := range e.profileRules {
-		if r.Match(toolName, argv) {
-			return r.Action
-		}
+	if d, ok := e.matchRules(e.profileRules, toolName, argv, false); ok {
+		return d
 	}
 	if e.StrictPermissions {
 		return DecisionAsk
@@ -116,6 +107,18 @@ func (e *Engine) Evaluate(session ids.SessionID, toolName, argv string, mutating
 		return DecisionAllow
 	}
 	return DecisionAsk
+}
+
+func (e *Engine) matchRules(rules []Rule, toolName, argv string, checkDir bool) (Decision, bool) {
+	for _, r := range rules {
+		if checkDir && r.Dir != e.WorkingDir {
+			continue
+		}
+		if r.Match(toolName, argv) || (r.Action == DecisionDeny && denyPathAliasMatches(e.WorkingDir, r, toolName, argv)) {
+			return r.Action, true
+		}
+	}
+	return DecisionAsk, false
 }
 
 // AddSessionRule adds a rule that applies to session only.
@@ -231,13 +234,7 @@ func hasExecArg(cmd string) bool {
 
 func bashQuietAllow(cmd string) bool {
 	cmd = strings.TrimSpace(cmd)
-	if cmd == "" {
-		return false
-	}
-	if strings.ContainsAny(cmd, bashShellMetachars) {
-		return false
-	}
-	if hasExecArg(cmd) {
+	if cmd == "" || strings.ContainsAny(cmd, bashShellMetachars) || hasUnquotedBrace(cmd) || hasExecArg(cmd) {
 		return false
 	}
 	for _, p := range quietBashAllowed {
@@ -255,6 +252,30 @@ func bashQuietAllow(cmd string) bool {
 	return false
 }
 
+func hasUnquotedBrace(s string) bool {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if quote == '"' && c == '\\' && i+1 < len(s) {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			i++
+		case '\'', '"':
+			quote = c
+		case '{', '}':
+			return true
+		}
+	}
+	return false
+}
+
 var gitBranchListing = map[string]bool{
 	"-a": true, "--all": true, "-r": true, "--remotes": true,
 	"-v": true, "-vv": true, "--verbose": true, "--show-current": true,
@@ -262,7 +283,11 @@ var gitBranchListing = map[string]bool{
 }
 
 func gitBranchLists(args string) bool {
-	fields := strings.Fields(args)
+	raw := strings.Fields(args)
+	fields := make([]string, len(raw))
+	for i, f := range raw {
+		fields[i] = shellword.Strip(f)
+	}
 	list := slices.Contains(fields, "--list") || slices.Contains(fields, "-l")
 	for _, f := range fields {
 		if strings.HasPrefix(f, "-") {

@@ -8,11 +8,12 @@ docs:
   - framework/docs/content/auth.md
 invariants:
   - id: no-extractor-no-owner
-    rule: Get returns (nil, false) when no extractor is installed or after SetExtractor(nil), and the extractor's answer otherwise.
+    rule: Get returns (nil, false) when no extractor is installed, after SetExtractor(nil), or when the extractor returns nil or a whitespace-only string, and the extractor's answer otherwise.
     enforced_by:
       - test: framework/owner.TestGetWithoutExtractor
       - test: framework/owner.TestSetNilClearsSilently
       - test: framework/owner.TestRegisterAndGet
+      - test: framework/owner.TestOwnerGetRejectsBlankOrNil
   - id: replace-warns-last-wins
     rule: SetExtractor warns once when it replaces an installed extractor, not on the first install or a clear, and the last call wins.
     enforced_by:

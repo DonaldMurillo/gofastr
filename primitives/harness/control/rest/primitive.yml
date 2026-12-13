@@ -12,10 +12,11 @@ invariants:
       - test: framework/experimental/harness/control/rest.TestInvalidOriginRejected
       - test: framework/experimental/harness/control/rest.TestRestOriginDeniedWhenUnconfigured
   - id: token-gates-all-but-handshake-and-health
-    rule: Every route but /v1/handshake and /v1/health refuses a request without a verifying token with 401.
+    rule: The outer gate wraps the REST mux so every request, including unmatched paths and dot-segment redirects, passes CheckHostOrigin and carries Cache-Control no-store (202 command answers included), and every path other than exact /v1/handshake and /v1/health refuses a request without a verifying token with 401.
     enforced_by:
       - test: framework/experimental/harness/control/rest.TestSessionsRequiresToken
       - test: framework/experimental/harness/control/rest.TestSessionTasksEndpointRequiresToken
+      - test: framework/experimental/harness/control/rest.TestRestGateCoversEveryRouteAndStatus
   - id: session-and-command-scope
     rule: A /v1/sessions/{id} route answers 403 when the token does not allow that session, and a command POST answers 403 when the token does not allow that command, before the body is read or the session touched.
     enforced_by:
@@ -36,7 +37,7 @@ invariants:
     rule: A POSTed command is dispatched as a client with a fresh ClientID for that one request, the token's JTI as its Principal and the token's identity class.
     enforced_by:
       - test: framework/experimental/harness/control/rest.TestRestAnswerUsesTokenClass
-      - test: framework/experimental/harness/control/rest.TestRestConnectionPerRequestPrincipalPerToken
+      - test: framework/experimental/harness/control/rest.TestRestConnectionPerRequest
   - id: sse-subscribes-before-headers
     rule: The events stream subscribes to the session bus before it writes the 200, so a turn the client starts on seeing the headers reaches the stream.
     enforced_by:

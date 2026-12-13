@@ -526,8 +526,8 @@ func gateAllows(logger *slog.Logger, gate func(jobType string) bool, jobType, jo
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Error("queue: gate panic; failing closed",
-				"job_type", jobType,
-				"job_id", jobID,
+				"job_type", textsafe.ScrubControlBytes(jobType),
+				"job_id", textsafe.ScrubControlBytes(jobID),
 				"panic", textsafe.Recovered(r))
 			allow = false
 		}
@@ -570,36 +570,40 @@ func (q *DBQueue) dequeue(ctx context.Context, lane string, types []string) (Job
 
 const claimRetries = 3
 
-func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context) error {
-	now := q.now().UTC()
-	cutoff := now.Add(-q.leaseTimeout())
+type strandedClaim struct {
+	id, jobType         string
+	attempts, maxAttspt int
+	maxAge              time.Duration
+	createdAt           any
+}
+
+func (q *DBQueue) loadExpiredClaimed(ctx context.Context, cutoff time.Time) ([]strandedClaim, error) {
 	rows, err := q.db.QueryContext(ctx, fmt.Sprintf(
 		`SELECT id, type, attempts, max_attempts, max_age_ns, created_at FROM %s
 		WHERE status='claimed' AND claimed_at IS NOT NULL AND claimed_at <= $1
 		AND (attempts >= max_attempts OR max_age_ns > 0)`, q.qt()), cutoff)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	type stranded struct {
-		id, jobType         string
-		attempts, maxAttspt int
-		maxAge              time.Duration
-		createdAt           any
-	}
-	var found []stranded
+	defer rows.Close()
+	var found []strandedClaim
 	for rows.Next() {
-		var s stranded
+		var s strandedClaim
 		if err := rows.Scan(&s.id, &s.jobType, &s.attempts, &s.maxAttspt, &s.maxAge, &s.createdAt); err != nil {
-			rows.Close()
-			return err
+			return nil, err
 		}
 		found = append(found, s)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	return found, rows.Err()
+}
+
+func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context) error {
+	now := q.now().UTC()
+	cutoff := now.Add(-q.leaseTimeout())
+	found, err := q.loadExpiredClaimed(ctx, cutoff)
+	if err != nil {
 		return err
 	}
-	rows.Close()
 	finalStmt := fmt.Sprintf(
 		`UPDATE %s SET status='failed', updated_at=$1, last_error=$2
 		WHERE id=$3 AND status='claimed' AND claimed_at IS NOT NULL AND claimed_at <= $4
@@ -623,8 +627,8 @@ func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context) error {
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			q.logger.Error(logMsg,
-				"job_id", s.id,
-				"job_type", s.jobType,
+				"job_id", textsafe.ScrubControlBytes(s.id),
+				"job_type", textsafe.ScrubControlBytes(s.jobType),
 				"attempt", s.attempts,
 				"max_attempts", s.maxAttspt)
 		}
@@ -1152,7 +1156,7 @@ func (q *DBQueue) runClaimedJob(ctx context.Context, job Job) bool {
 	}
 	settleCtx, cancel := settle.Context(ctx)
 	if err := q.Ack(settleCtx, job); err != nil {
-		q.logger.Warn("queue: ack failed", "job_id", job.ID, "err", err)
+		q.logger.Warn("queue: ack failed", "job_id", textsafe.ScrubControlBytes(job.ID), "err", scrubErr(err))
 	}
 	cancel()
 	return false
@@ -1171,42 +1175,44 @@ func (q *DBQueue) settleMissingHandler(ctx context.Context, job Job) {
 	dead, err := q.settleFailure(settleCtx, job, fmt.Errorf("%w: no handler registered for job type %q", ErrPermanent, job.Type))
 	if err != nil {
 		q.logger.Warn("queue: dead-lettering a job with no handler failed; it reruns when its lease expires",
-			"job_id", job.ID, "err", err)
+			"job_id", textsafe.ScrubControlBytes(job.ID), "err", scrubErr(err))
 		return
 	}
 	if dead {
 		q.logger.Error("queue: no handler registered; job dead-lettered",
-			"job_id", job.ID, "job_type", job.Type)
+			"job_id", textsafe.ScrubControlBytes(job.ID), "job_type", textsafe.ScrubControlBytes(job.Type))
 	}
 }
 
 func (q *DBQueue) handleJobFailure(ctx context.Context, job Job, err error) bool {
+	jobID := textsafe.ScrubControlBytes(job.ID)
+	jobType := textsafe.ScrubControlBytes(job.Type)
 	if ctx.Err() != nil && !errors.Is(err, ErrPermanent) {
 		q.logger.Info("queue: shutdown interrupted a handler; job handed back",
-			"job_id", job.ID, "job_type", job.Type, "err", err)
+			"job_id", jobID, "job_type", jobType, "err", scrubErr(err))
 		q.handBack(ctx, job)
 		return true
 	}
 	q.logger.Warn("queue: handler failed",
-		"job_id", job.ID,
-		"job_type", job.Type,
+		"job_id", jobID,
+		"job_type", jobType,
 		"attempt", job.Attempts,
 		"max_attempts", job.MaxAttempts,
-		"err", err)
+		"err", scrubErr(err))
 	settleCtx, cancel := settle.Context(ctx)
 	dead, serr := q.settleFailure(settleCtx, job, err)
 	cancel()
 	if serr != nil {
-		q.logger.Warn("queue: nack failed", "job_id", job.ID, "err", serr)
+		q.logger.Warn("queue: nack failed", "job_id", jobID, "err", scrubErr(serr))
 		return false
 	}
 	if dead {
 		q.logger.Error("queue: job dead-lettered",
-			"job_id", job.ID,
-			"job_type", job.Type,
+			"job_id", jobID,
+			"job_type", jobType,
 			"attempt", job.Attempts,
 			"max_attempts", job.MaxAttempts,
-			"err", err)
+			"err", scrubErr(err))
 	}
 	return false
 }
@@ -1216,7 +1222,7 @@ func (q *DBQueue) handBack(ctx context.Context, job Job) {
 	defer cancel()
 	if err := q.release(settleCtx, job); err != nil {
 		q.logger.Warn("queue: handing back an unstarted job failed; it reruns when its lease expires",
-			"job_id", job.ID, "err", err)
+			"job_id", textsafe.ScrubControlBytes(job.ID), "err", scrubErr(err))
 	}
 }
 

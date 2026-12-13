@@ -140,6 +140,31 @@ func (s *userStoreWithPassword) MarkEmailVerified(_ context.Context, userID stri
 // ---------- email verification --------------
 
 func TestEmailVerification_Flow(t *testing.T) {
+	testEmailVerificationFlow(t, nil)
+}
+
+type dottedVerificationStore struct{ *MemoryMagicLinkTokenStore }
+
+func (s dottedVerificationStore) CreateToken(_ context.Context, payload string, ttl time.Duration) (string, error) {
+	const token = "region.v1.fixture" // not-a-secret: fixed dotted value for the in-memory test store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens[token] = &magicLinkEntry{email: payload, expiresAt: time.Now().Add(ttl)}
+	return token, nil
+}
+
+func TestEmailVerificationDottedStoreToken(t *testing.T) {
+	t.Run("with peek", func(t *testing.T) {
+		testEmailVerificationFlow(t, dottedVerificationStore{NewMemoryMagicLinkTokenStore()})
+	})
+	t.Run("without peek", func(t *testing.T) {
+		store := dottedVerificationStore{NewMemoryMagicLinkTokenStore()}
+		testEmailVerificationFlow(t, struct{ MagicLinkTokenStore }{store})
+	})
+}
+
+func testEmailVerificationFlow(t *testing.T, tokens MagicLinkTokenStore) {
+	t.Helper()
 	store := newUserStoreWithPassword()
 	mgr := New(AuthConfig{
 		SessionTTL:    time.Hour,
@@ -151,6 +176,7 @@ func TestEmailVerification_Flow(t *testing.T) {
 	sender := &stubEmailSender{}
 	plugin := NewEmailVerificationPlugin(EmailVerificationConfig{
 		BaseURL:     "http://localhost",
+		TokenStore:  tokens,
 		TokenTTL:    time.Hour,
 		EmailSender: sender,
 	})

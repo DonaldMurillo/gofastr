@@ -137,7 +137,8 @@ func RateKey(addr string) string {
 }
 
 // Scheme is https over TLS and http otherwise, unless a trusted peer sends
-// X-Forwarded-Proto; ok is false when that header is not exactly http or https.
+// X-Forwarded-Proto; ok is false when that header is not exactly http or
+// https, a header whose lines disagree included.
 func Scheme(r *http.Request, trusted Proxies) (scheme string, ok bool) {
 	scheme = "http"
 	if r.TLS != nil {
@@ -146,7 +147,11 @@ func Scheme(r *http.Request, trusted Proxies) (scheme string, ok bool) {
 	if !trusted.ContainsAddr(r.RemoteAddr) {
 		return scheme, true
 	}
-	switch p := r.Header.Get("X-Forwarded-Proto"); p {
+	p, single := forwardedProto(r, func(a, b string) bool { return a == b })
+	if !single {
+		return scheme, false
+	}
+	switch p {
 	case "":
 		return scheme, true
 	case "http", "https":
@@ -158,7 +163,8 @@ func Scheme(r *http.Request, trusted Proxies) (scheme string, ok bool) {
 
 // IsHTTPS reports whether r arrived over direct TLS, or via a peer listed in
 // trusted whose X-Forwarded-Proto header is exactly "https" (ASCII
-// case-insensitive, rejecting non-ASCII homoglyphs and comma-separated lists).
+// case-insensitive, rejecting non-ASCII homoglyphs, comma-separated lists and
+// a header whose lines disagree).
 func IsHTTPS(r *http.Request, trusted Proxies) bool {
 	if r.TLS != nil {
 		return true
@@ -166,5 +172,23 @@ func IsHTTPS(r *http.Request, trusted Proxies) bool {
 	if !trusted.ContainsAddr(r.RemoteAddr) {
 		return false
 	}
-	return asciicase.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	p, single := forwardedProto(r, asciicase.EqualFold)
+	return single && asciicase.EqualFold(p, "https")
+}
+
+// forwardedProto is r's X-Forwarded-Proto as one value: absent, or every line
+// matching the first under same. A header sent as a list that disagrees is
+// not one value, so single is false: reading only its first line would let a
+// client's own line stand in for the one a proxy appended.
+func forwardedProto(r *http.Request, same func(a, b string) bool) (proto string, single bool) {
+	lines := r.Header.Values("X-Forwarded-Proto")
+	if len(lines) == 0 {
+		return "", true
+	}
+	for _, line := range lines[1:] {
+		if !same(line, lines[0]) {
+			return "", false
+		}
+	}
+	return lines[0], true
 }

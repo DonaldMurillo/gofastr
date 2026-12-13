@@ -8,7 +8,7 @@ on_change:
   - A new Config field or a new record type goes in local-network.md and battery/mdns/agents.md.
 invariants:
   - id: probe-before-claim
-    rule: The responder sends three probes, with the QU bit clear so a defender answers by multicast, before claiming the name; a response that gives the name an address this machine does not hold while it probes makes start return ErrNameTaken, close the sockets and announce nothing; records with this machine's own addresses, its own packets looped back among them (a link-local bind included), and TTL 0 goodbyes are no conflict; and when one of the three rounds gets no probe out on any interface, start fails without claiming.
+    rule: The responder sends three probes, with the QU bit clear so a defender answers by multicast, before claiming the name; a response that gives the name an address this machine does not hold while it probes makes start return ErrNameTaken, close the sockets and announce nothing; records with this machine's own addresses, its own packets looped back among them (a link-local bind included), and TTL 0 goodbyes are no conflict; and when one of the three rounds gets no probe out on any interface, start fails without claiming. The responder reads the host's addresses once before probing and then at most every 5 seconds, so a slow interface query cannot run past the probe window and miss a conflict.
     enforced_by:
       - test: battery/mdns.TestResponderBacksOffATakenName
       - test: battery/mdns.TestResponderProbesAnnouncesAnswersAndSaysGoodbye
@@ -16,6 +16,7 @@ invariants:
       - test: battery/mdns.TestProbesAskForMulticastAnswers
       - test: battery/mdns.TestNoClaimWithoutAProbe
       - test: battery/mdns.TestBoundAddr
+      - test: battery/mdns.TestProbeConflictNotMissedBySlowHostAddrs
   - id: on-link-only
     rule: A packet whose sender is not on the link of the joined interface it came in on, or whose interface cannot be told, is neither answered nor taken as a conflict, while probing or after; an IPv6 link-local sender is on the link of the interface the platform names, zone or not.
     enforced_by:

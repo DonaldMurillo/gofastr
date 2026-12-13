@@ -163,6 +163,7 @@ var (
 	reasonPasskeyTooNew                  = i18n.Define("auth.passkey_too_new", "that passkey is too new to confirm this; use one added earlier, or sign in again later")
 	reasonResetIncomplete                = i18n.Define("auth.reset_incomplete", "password updated, but securing the account failed: request another reset link")
 	reasonChangeIncomplete               = i18n.Define("auth.change_incomplete", "password updated, but signing out your other sessions failed: change it again")
+	reasonChangeLinksRemain              = i18n.Define("auth.change_links_remain", "password updated, but dropping your outstanding sign-in mails failed: change it again")
 	reasonTwoFactorStateLookupFailed     = i18n.Define("auth.two_factor_state_lookup_failed", "two-factor state lookup failed")
 	reasonUnknownOauthProvider           = i18n.Define("auth.unknown_oauth_provider", "unknown oauth provider")
 	reasonUnlinkFailed                   = i18n.Define("auth.unlink_failed", "unlink failed")

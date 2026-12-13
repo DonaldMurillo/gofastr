@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/openapi"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
@@ -56,15 +57,12 @@ type Options struct {
 }
 
 // EntityOpenAPIFor builds the spec as o configures it; its RequestView
-// keeps only the entities the request's caller may read.
+// keeps only the entities and operations the request's caller may invoke.
 func EntityOpenAPIFor(registry entity.Registry, o Options) *openapi.Spec {
 	s := entityOpenAPI(registry, o, nil)
 
 	s.RequestView = func(r *http.Request) *openapi.Spec {
-		ctx := r.Context()
-		return entityOpenAPI(registry, o, func(ent *entity.Entity) bool {
-			return canReadSpecEntity(ctx, ent)
-		})
+		return entityOpenAPI(registry, o, r.Context())
 	}
 	return s
 }
@@ -72,6 +70,72 @@ func EntityOpenAPIFor(registry entity.Registry, o Options) *openapi.Spec {
 func canReadSpecEntity(ctx context.Context, ent *entity.Entity) bool {
 	return access.ScopeAllows(ctx, access.Permission(ent.GetTable()+":read")) &&
 		(&crud.CrudHandler{Entity: ent}).CanReadScoped(ctx)
+}
+
+type entityOpAccess struct {
+	ctx       context.Context
+	ent       *entity.Entity
+	canCreate bool
+	canUpdate bool
+	canDelete bool
+	canWrite  bool
+	hasUser   bool
+}
+
+func callerOpAccess(ctx context.Context, ent *entity.Entity) entityOpAccess {
+	if ctx == nil {
+		return entityOpAccess{ent: ent, canCreate: true, canUpdate: true, canDelete: true, canWrite: true, hasUser: true}
+	}
+	ch := &crud.CrudHandler{Entity: ent}
+	_, hasUser := handler.GetUser(ctx)
+	canWrite := access.ScopeAllows(ctx, access.Permission(ent.GetTable()+":write"))
+	return entityOpAccess{
+		ctx:       ctx,
+		ent:       ent,
+		canCreate: canWrite && ch.CanCreateScoped(ctx),
+		canUpdate: canWrite && ch.CanUpdateRecordScoped(ctx, ""),
+		canDelete: canWrite && ch.CanDeleteRecordScoped(ctx, ""),
+		canWrite:  canWrite,
+		hasUser:   hasUser,
+	}
+}
+
+func (a entityOpAccess) canTransition(t entity.Transition) bool {
+	if a.ctx == nil {
+		return true
+	}
+	if !a.canUpdate {
+		return false
+	}
+	if t.Permission == "" {
+		return true
+	}
+	return access.CanResourceExact(a.ctx, access.Permission(t.Permission), access.Ref{Type: a.ent.GetName()})
+}
+
+func (a entityOpAccess) canCustomEndpoint(method string, ep entity.Endpoint) bool {
+	if a.ctx == nil {
+		return true
+	}
+	if !ep.Public && !a.hasUser {
+		return false
+	}
+	if !isSafeReadMethod(method) && !a.canWrite {
+		return false
+	}
+	return true
+}
+
+func (a entityOpAccess) canBulk() bool {
+	return a.canWrite && (a.canCreate || a.canUpdate || a.canDelete)
+}
+
+func (a entityOpAccess) canPick() bool {
+	return a.canWrite && (a.canCreate || a.canUpdate)
+}
+
+func isSafeReadMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }
 
 func objectSchemaWith(props map[string]any) map[string]any {
@@ -106,16 +170,32 @@ func listEnvelopes(s *openapi.Spec, schemaName string, entityRef map[string]any,
 	return register(schemaName+"ListResponse", listResponse), register(schemaName+"CursorPage", cursorPage)
 }
 
-func entityOpenAPI(registry entity.Registry, o Options, keep func(*entity.Entity) bool) *openapi.Spec {
+func entityOpenAPI(registry entity.Registry, o Options, viewCtx context.Context) *openapi.Spec {
 	s := openapi.NewSpec(o.Title, o.Version)
-	crudMounted, bulkMounted := o.CRUDMounted, o.BulkMounted
-	jc := o.JSONCase
 	apiPrefix := ""
 	if o.BasePath != "" && o.BasePath != "/" {
 		apiPrefix = "/" + strings.Trim(o.BasePath, "/")
 	}
 	s.AddServer("/", "current")
+	addBaseSchemas(s)
 
+	components, emitted, schemaNames := collectEmittedEntities(registry, viewCtx)
+	anyGated := false
+	for _, ent := range registry.AllSorted() {
+		if viewCtx != nil && !canReadSpecEntity(viewCtx, ent) {
+			continue
+		}
+		if addEntitySpec(s, registry, o, ent, apiPrefix, viewCtx, components, emitted, schemaNames) {
+			anyGated = true
+		}
+	}
+	if anyGated {
+		addSecuritySchemes(s)
+	}
+	return s
+}
+
+func addBaseSchemas(s *openapi.Spec) {
 	s.AddSchema("Error", objectSchemaWith(map[string]any{
 		"error":         map[string]any{"type": "string"},
 		"success":       map[string]any{"type": "boolean"},
@@ -156,516 +236,538 @@ func entityOpenAPI(registry entity.Registry, o Options, keep func(*entity.Entity
 		"field_reasons": map[string]any{"type": "object", "description": "Stable code per entry of fields, in the same order.", "additionalProperties": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
 		"moves":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 	}))
+}
 
-	anyGated := false
+func addSecuritySchemes(s *openapi.Spec) {
+	s.SetSecurityScheme("bearerAuth", map[string]any{
+		"type":         "http",
+		"scheme":       "bearer",
+		"bearerFormat": "JWT",
+	})
+	s.SetSecurityScheme("cookieAuth", map[string]any{
+		"type":        "apiKey",
+		"in":          "cookie",
+		"name":        "__Host-session",
+		"description": "Session cookie issued by the auth battery. Name shown is the production default (`__Host-session`); DevMode uses `session_id`, and deployments overriding `AuthConfig.SessionCookie` should overwrite this scheme via `Spec.SetSecurityScheme` after building the spec.",
+	})
+}
 
-	components := map[string]bool{}
-
-	emitted := map[*entity.Entity]string{}
-
-	schemaNames := map[string]bool{}
+func collectEmittedEntities(registry entity.Registry, viewCtx context.Context) (components map[string]bool, emitted map[*entity.Entity]string, schemaNames map[string]bool) {
+	components = map[string]bool{}
+	emitted = map[*entity.Entity]string{}
+	schemaNames = map[string]bool{}
 	for _, ent := range registry.AllSorted() {
-		if keep != nil && !keep(ent) {
+		if viewCtx != nil && !canReadSpecEntity(viewCtx, ent) {
 			continue
 		}
-		emitted[ent] = componentName(ent)
-		schemaNames[componentName(ent)] = true
+		name := componentName(ent)
+		emitted[ent] = name
+		schemaNames[name] = true
 		if ent.Version == "" {
 			components[ent.GetName()] = true
 		}
 	}
+	return components, emitted, schemaNames
+}
 
-	for _, ent := range registry.AllSorted() {
-		if keep != nil && !keep(ent) {
+type entityBuildMeta struct {
+	ent           *entity.Entity
+	entityName    string
+	schemaName    string
+	tagName       string
+	entPrefix     string
+	path          string
+	recPath       string
+	keyProps      map[string]any
+	keyReq        []string
+	visibleFields []schema.Field
+	entitySchema  map[string]any
+	singleRef     map[string]any
+	errorRef      map[string]any
+	conflictRef   map[string]any
+	stateErrRef   map[string]any
+	batchRespRef  map[string]any
+	scopeSkip     []string
+	includeDesc   string
+	fieldsDesc    string
+	jc            crud.JSONCase
+	gated         bool
+	readOnly      bool
+	statesGuarded bool
+	perms         entityOpAccess
+}
+
+func addEntitySpec(s *openapi.Spec, registry entity.Registry, o Options, ent *entity.Entity, apiPrefix string, viewCtx context.Context, components map[string]bool, emitted map[*entity.Entity]string, schemaNames map[string]bool) bool {
+	filtered := viewCtx != nil
+	schemaName, tagName, entPrefix, pathPrefix := entityNaming(ent, apiPrefix, o.Grouped)
+	visibleFields, entitySchema := buildEntitySchema(registry, ent, o.JSONCase, filtered, emitted)
+	s.AddSchema(schemaName, readSchema(registry, ent, entitySchema, o.JSONCase, filtered, emitted))
+
+	perms := callerOpAccess(viewCtx, ent)
+	if !isEntityCRUDExposed(ent, o.CRUDMounted) {
+		count, customGated := addCustomEndpoints(s, ent, schemaName, tagName, entPrefix, components, perms)
+		if count > 0 {
+			s.AddTag(tagName, ent.GetName()+" operations")
+		}
+		return customGated
+	}
+
+	s.AddTag(tagName, ent.GetName()+" operations")
+	meta := newEntityBuildMeta(registry, o, ent, schemaName, tagName, entPrefix, pathPrefix, visibleFields, entitySchema, filtered, emitted, perms)
+	listRef, cursorRef := listEnvelopes(s, schemaName, map[string]any{"$ref": "#/components/schemas/" + schemaName}, schemaNames)
+
+	addListOp(s, registry, meta, listRef, cursorRef)
+	addGetOp(s, meta)
+	addEventsOp(s, meta)
+	if !meta.readOnly {
+		addCRUDWriteOps(s, meta)
+		addTransitionOps(s, meta)
+		addBatchOps(s, meta)
+		if o.BulkMounted != nil && o.BulkMounted(ent) {
+			addBulkPaths(s, meta.path, meta.entityName, meta.schemaName, meta.tagName, meta.gated, meta.errorRef, perms.canBulk(), perms.canPick())
+		}
+	}
+	_, customGated := addCustomEndpoints(s, ent, schemaName, tagName, entPrefix, components, perms)
+	return meta.gated || customGated
+}
+
+func entityNaming(ent *entity.Entity, apiPrefix string, grouped func(*entity.Entity) bool) (schemaName, tagName, entPrefix, pathPrefix string) {
+	entityName := ent.GetName()
+	tagName = entityName
+	entPrefix = apiPrefix
+	if ent.Version != "" || (grouped != nil && grouped(ent)) {
+		entPrefix = ""
+	}
+	disambig := ""
+	if ent.Version != "" {
+		disambig = "_" + versionSlug(ent.Version)
+		pathPrefix = ent.Version
+		tagName = entityName + disambig
+		if ent.OpenAPITag != "" {
+			tagName = ent.OpenAPITag
+		}
+	}
+	return entityName + disambig, tagName, entPrefix, pathPrefix
+}
+
+func isEntityCRUDExposed(ent *entity.Entity, crudMounted func(*entity.Entity) bool) bool {
+	if crudMounted != nil {
+		return crudMounted(ent)
+	}
+	return ent.Config.Exposure.CRUD == nil || *ent.Config.Exposure.CRUD
+}
+
+func buildEntitySchema(registry entity.Registry, ent *entity.Entity, jc crud.JSONCase, filtered bool, emitted map[*entity.Entity]string) ([]schema.Field, map[string]any) {
+	fields := ent.GetFields()
+	visibleFields := make([]schema.Field, 0, len(fields))
+	for _, f := range fields {
+		if !f.Hidden {
+			visibleFields = append(visibleFields, f)
+		}
+	}
+	wireFields := make([]schema.Field, len(visibleFields))
+	for i, f := range visibleFields {
+		f.Name = wireKeyOf(f, jc)
+		f.WireName = ""
+		wireFields[i] = f
+	}
+	entitySchema := openapi.FieldsToSchema(wireFields)
+	wireProps := entitySchema["properties"].(map[string]any)
+	keyCols := ent.KeyColumns()
+	for i, f := range visibleFields {
+		prop := wireProps[wireFields[i].Name].(map[string]any)
+		if f.Type == schema.Relation {
+			typeRelationKey(prop, registry, ent, f)
+			if !relationTargetVisible(registry, ent, f.To, filtered, emitted) {
+				delete(prop, "x-relation")
+			}
+		}
+		if !f.Required && f.AutoGenerate == schema.AutoNone && !slices.Contains(keyCols, f.Name) {
+			openapi.Nullable(prop)
+		}
+	}
+	return visibleFields, entitySchema
+}
+
+func relationTargetVisible(reg entity.Registry, ent *entity.Entity, targetName string, filtered bool, emitted map[*entity.Entity]string) bool {
+	if !filtered {
+		return true
+	}
+	target, err := entity.ResolveTarget(reg, ent, targetName)
+	return err == nil && target != nil && emitted[target] != ""
+}
+
+func newEntityBuildMeta(registry entity.Registry, o Options, ent *entity.Entity, schemaName, tagName, entPrefix, pathPrefix string, visibleFields []schema.Field, entitySchema map[string]any, filtered bool, emitted map[*entity.Entity]string, perms entityOpAccess) entityBuildMeta {
+	path := entPrefix + pathPrefix + "/" + ent.GetTable()
+	recPath, keyProps, keyReq := recordKey(ent, path, o.JSONCase)
+	entityRef := map[string]any{"$ref": "#/components/schemas/" + schemaName}
+	st := ent.Config.States
+	return entityBuildMeta{
+		ent:           ent,
+		entityName:    ent.GetName(),
+		schemaName:    schemaName,
+		tagName:       tagName,
+		entPrefix:     entPrefix,
+		path:          path,
+		recPath:       recPath,
+		keyProps:      keyProps,
+		keyReq:        keyReq,
+		visibleFields: visibleFields,
+		entitySchema:  entitySchema,
+		singleRef:     map[string]any{"type": "object", "required": []string{"data"}, "properties": map[string]any{"data": entityRef}},
+		errorRef:      map[string]any{"$ref": "#/components/schemas/Error"},
+		conflictRef:   map[string]any{"$ref": "#/components/schemas/TransitionConflict"},
+		stateErrRef:   map[string]any{"$ref": "#/components/schemas/StateError"},
+		batchRespRef:  map[string]any{"$ref": "#/components/schemas/BatchResponse"},
+		scopeSkip:     entityScopeSkip(ent),
+		includeDesc:   includeDescription(registry, ent, filtered, emitted),
+		fieldsDesc:    fieldsDescription(visibleFields, o.JSONCase),
+		jc:            o.JSONCase,
+		gated:         isEntityGated(ent),
+		readOnly:      o.ReadOnlyMounted != nil && o.ReadOnlyMounted(ent),
+		statesGuarded: st != nil && !st.Advisory,
+		perms:         perms,
+	}
+}
+
+func entityScopeSkip(ent *entity.Entity) []string {
+	var skip []string
+	if owner := ent.Config.Scope.OwnerField; owner != "" {
+		skip = append(skip, owner)
+	}
+	if ent.Config.Scope.MultiTenant {
+		skip = append(skip, ent.Config.TenantColumn())
+	}
+	return skip
+}
+
+func isEntityGated(ent *entity.Entity) bool {
+	acc := ent.Config.Exposure.Access
+	rbacGated := acc.Read != "" || acc.Create != "" || acc.Update != "" || acc.Delete != ""
+	return !ent.Config.Exposure.Public || ent.Config.Scope.OwnerField != "" || ent.Config.Scope.MultiTenant || rbacGated
+}
+
+func includeDescription(registry entity.Registry, ent *entity.Entity, filtered bool, emitted map[*entity.Entity]string) string {
+	includeNames := make([]string, 0, len(ent.Config.Relations))
+	for _, rel := range ent.Config.Relations {
+		if ent.HidesRelation(rel) || !relationTargetVisible(registry, ent, rel.Entity, filtered, emitted) {
 			continue
 		}
-		entityName := ent.GetName()
-		tableName := ent.GetTable()
-		fields := ent.GetFields()
+		includeNames = append(includeNames, rel.Name)
+	}
+	desc := "Comma-separated list of relations to eager-load."
+	if len(includeNames) > 0 {
+		desc += " Available: " + strings.Join(includeNames, ", ") + "."
+	}
+	return desc
+}
 
-		disambig := ""
-		tagName := entityName
-		pathPrefix := ""
-		entPrefix := apiPrefix
-		if ent.Version != "" || o.Grouped != nil && o.Grouped(ent) {
-			entPrefix = ""
-		}
-		if ent.Version != "" {
-			disambig = "_" + versionSlug(ent.Version)
-			pathPrefix = ent.Version
-			if ent.OpenAPITag != "" {
-				tagName = ent.OpenAPITag
-			} else {
-				tagName = entityName + disambig
-			}
-		}
-		schemaName := entityName + disambig
+func fieldsDescription(visibleFields []schema.Field, jc crud.JSONCase) string {
+	fieldNames := make([]string, 0, len(visibleFields))
+	for _, f := range visibleFields {
+		fieldNames = append(fieldNames, wireKeyOf(f, jc))
+	}
+	desc := "Comma-separated list of optional fields to return (projection); the primary key and required fields are always included."
+	if len(fieldNames) > 0 {
+		desc += " Available: " + strings.Join(fieldNames, ", ") + "."
+	}
+	return desc
+}
 
-		visibleFields := make([]schema.Field, 0, len(fields))
-		for _, f := range fields {
-			if !f.Hidden {
-				visibleFields = append(visibleFields, f)
-			}
-		}
+func addAuthResponses(op *openapi.Operation, gated bool, errorRef map[string]any) {
+	if !gated {
+		return
+	}
+	op.AddResponse(401, "Authentication required", errorRef)
+	op.AddResponse(403, "Forbidden", errorRef)
+	op.AddSecurity("bearerAuth", nil)
+	op.AddSecurity("cookieAuth", nil)
+}
 
-		wireFields := make([]schema.Field, len(visibleFields))
-		for i, f := range visibleFields {
-			f.Name = wireKeyOf(f, jc)
-			f.WireName = ""
-			wireFields[i] = f
-		}
-		entitySchema := openapi.FieldsToSchema(wireFields)
+func addListOp(s *openapi.Spec, registry entity.Registry, m entityBuildMeta, listRef, cursorRef map[string]any) {
+	listOp := openapi.NewOperation()
+	listOp.Summary = "List " + m.entityName
+	listOp.OperationID = "list_" + m.schemaName
+	listOp.Tags = []string{m.tagName}
 
-		wireProps := entitySchema["properties"].(map[string]any)
-		for i, f := range visibleFields {
-			if f.Type == schema.Relation {
-				prop := wireProps[wireFields[i].Name].(map[string]any)
-				typeRelationKey(prop, registry, ent, f)
+	strSchema := map[string]any{"type": "string"}
+	defLimit, maxLimit := crud.ListLimits(m.ent.Config.Pagination.MaxListLimit)
+	listOp.AddParameter("page", "query", "Page number (offset mode)", false, map[string]any{"type": "integer", "default": 1})
+	listOp.AddParameter("limit", "query", fmt.Sprintf("Items per page (max %d; a larger limit is cut to it)", maxLimit), false, map[string]any{"type": "integer", "default": defLimit})
+	listOp.AddParameter("per_page", "query", "Alias for limit (items per page); limit wins when both are sent, and the same max applies.", false, map[string]any{"type": "integer", "default": defLimit})
+	listOp.AddParameter("offset", "query", fmt.Sprintf("Rows to skip, replacing the page-derived skip (offset mode only; ignored with ?cursor). Refused with 400 past the offset ceiling (max %d rows, or the handler's MaxOffset).", maxLimit*1000), false, map[string]any{"type": "integer", "minimum": 0})
+	listOp.AddParameter("stream", "query", "Stream the response (chunked) instead of buffering it; refused with 400 when combined with ?include= or an AfterList hook.", false, map[string]any{"type": "boolean", "default": false})
+	listOp.AddParameter("sort", "query", "Sort field (offset mode only; ignored when ?cursor is present)", false, strSchema)
+	listOp.AddParameter("cursor", "query", "Opaque cursor; presence (even empty) switches the response to CursorPage shape and uses keyset pagination by primary key.", false, strSchema)
+	listOp.AddParameter("direction", "query", "Cursor walk direction: forward (default) or backward.", false, map[string]any{"type": "string", "enum": []string{"forward", "backward"}, "default": "forward"})
+	listOp.AddParameter("include", "query", m.includeDesc, false, strSchema)
+	listOp.AddParameter("fields", "query", m.fieldsDesc, false, strSchema)
+	if m.ent.Config.Scope.SoftDelete {
+		listOp.AddParameter("trashed", "query", "Include soft-deleted rows (requires authentication).", false, map[string]any{"type": "boolean", "default": false})
+	}
 
-				if keep != nil {
-					if target, err := entity.ResolveTarget(registry, ent, f.To); err != nil || target == nil || emitted[target] == "" {
-						delete(prop, "x-relation")
-					}
-				}
-			}
-		}
-		keyCols := ent.KeyColumns()
-		for i, f := range visibleFields {
-			if !f.Required && f.AutoGenerate == schema.AutoNone && !slices.Contains(keyCols, f.Name) {
-				openapi.Nullable(wireProps[wireFields[i].Name].(map[string]any))
-			}
-		}
+	addListFilterParams(listOp, registry, m.ent, m.visibleFields)
+	if len(m.ent.Config.SearchFields) > 0 {
+		desc := "Free-text search across: " + strings.Join(m.ent.Config.SearchFields, ", ")
+		listOp.AddParameter("q", "query", desc, false, strSchema)
+	}
+	listOp.AddResponse(200, "List of "+m.entityName, map[string]any{"oneOf": []any{listRef, cursorRef}})
+	listOp.AddResponse(400, "Invalid filters or unknown include", m.errorRef)
+	addAuthResponses(listOp, m.gated, m.errorRef)
+	s.AddPath("GET", m.path, *listOp)
+}
 
-		s.AddSchema(schemaName, readSchema(registry, ent, entitySchema, jc, emitted))
-
-		crudExposed := ent.Config.Exposure.CRUD == nil || *ent.Config.Exposure.CRUD
-		if crudMounted != nil {
-			crudExposed = crudMounted(ent)
-		}
-		if !crudExposed {
-			if hasCustomEndpoints(ent) {
-				s.AddTag(tagName, entityName+" operations")
-			}
-			anyGated = addCustomEndpoints(s, ent, schemaName, tagName, entPrefix, components) || anyGated
+func addListFilterParams(listOp *openapi.Operation, registry entity.Registry, ent *entity.Entity, visibleFields []schema.Field) {
+	spell := filter.SpellerFor(visibleFields)
+	hasSearch := len(ent.Config.SearchFields) > 0
+	for _, f := range visibleFields {
+		if f.NoQuery {
 			continue
 		}
-
-		s.AddTag(tagName, entityName+" operations")
-
-		readOnly := o.ReadOnlyMounted != nil && o.ReadOnlyMounted(ent)
-		addWrite := func(method, p string, op openapi.Operation) {
-			if !readOnly {
-				s.AddPath(method, p, op)
-			}
+		name := f.Name
+		if f.WireName != "" {
+			name = f.WireName
 		}
+		if f.Type == schema.Relation && f.RawType == "" && entity.RelationHoldsInt(registry, ent, f.Name) {
+			f.Type = schema.Int
+		}
+		addFieldFilterOps(listOp, spell, name, f, hasSearch)
+	}
+}
 
-		entityRef := map[string]any{"$ref": "#/components/schemas/" + schemaName}
-		singleRef := map[string]any{
-			"type":     "object",
-			"required": []string{"data"},
-			"properties": map[string]any{
-				"data": entityRef,
+func addFieldFilterOps(listOp *openapi.Operation, spell filter.KeySpeller, name string, f schema.Field, hasSearch bool) {
+	filterSchema := fieldToFilterSchema(f)
+	for _, o := range advertisedFilterOps {
+		if !filter.OpSuitsType(o.op, f.Type) {
+			continue
+		}
+		ps := filterSchema
+		if o.stringSchema {
+			ps = map[string]any{"type": "string"}
+		}
+		desc := o.desc(name)
+		if o.op == filter.OpEq && filter.IsListControl(name) && (name != "q" || hasSearch) {
+			desc += " (bracket form: a bare " + name + " is the list control)"
+		}
+		listOp.AddParameter(spell.Key(name, o.op), "query", desc, false, ps)
+	}
+}
+
+func addGetOp(s *openapi.Spec, m entityBuildMeta) {
+	strSchema := map[string]any{"type": "string"}
+	getOp := openapi.NewOperation()
+	getOp.Summary = "Get " + m.entityName + " by ID"
+	getOp.OperationID = "get_" + m.schemaName
+	getOp.Tags = []string{m.tagName}
+	getOp.AddParameter("include", "query", m.includeDesc, false, strSchema)
+	getOp.AddParameter("fields", "query", m.fieldsDesc, false, strSchema)
+	getOp.AddResponse(200, "Single "+m.entityName, m.singleRef)
+	getOp.AddResponse(400, "Unknown include", m.errorRef)
+	addAuthResponses(getOp, m.gated, m.errorRef)
+	getOp.AddResponse(404, m.entityName+" not found", m.errorRef)
+	s.AddPath("GET", m.recPath, *getOp)
+}
+
+func addEventsOp(s *openapi.Spec, m entityBuildMeta) {
+	eventsOp := openapi.NewOperation()
+	eventsOp.Summary = "Subscribe to " + m.entityName + " events (SSE)"
+	eventsOp.OperationID = "events_" + m.schemaName
+	eventsOp.Tags = []string{m.tagName}
+	eventsOp.Responses[200] = map[string]any{
+		"description": "Server-Sent Events stream of entity.created/updated/deleted",
+		"content": map[string]any{
+			"text/event-stream": map[string]any{
+				"schema": map[string]any{"type": "string"},
 			},
-		}
-		listRef, cursorRef := listEnvelopes(s, schemaName, entityRef, schemaNames)
-		errorRef := map[string]any{"$ref": "#/components/schemas/Error"}
-		conflictRef := map[string]any{"$ref": "#/components/schemas/TransitionConflict"}
-		stateErrRef := map[string]any{"$ref": "#/components/schemas/StateError"}
-		batchRespRef := map[string]any{"$ref": "#/components/schemas/BatchResponse"}
+		},
+	}
+	addAuthResponses(eventsOp, m.gated, m.errorRef)
+	s.AddPath("GET", m.path+"/_events", *eventsOp)
+}
 
-		st := ent.Config.States
-		statesGuarded := st != nil && !st.Advisory
-
-		var scopeSkip []string
-		if owner := ent.Config.Scope.OwnerField; owner != "" {
-			scopeSkip = append(scopeSkip, owner)
-		}
-		if ent.Config.Scope.MultiTenant {
-			scopeSkip = append(scopeSkip, ent.Config.TenantColumn())
-		}
-
-		path := entPrefix + pathPrefix + "/" + tableName
-		recPath, keyProps, keyReq := recordKey(ent, path, jc)
-
-		rbacGated := ent.Config.Exposure.Access.Read != "" ||
-			ent.Config.Exposure.Access.Create != "" ||
-			ent.Config.Exposure.Access.Update != "" ||
-			ent.Config.Exposure.Access.Delete != ""
-		gated := !ent.Config.Exposure.Public || ent.Config.Scope.OwnerField != "" || ent.Config.Scope.MultiTenant || rbacGated
-		if gated {
-			anyGated = true
-		}
-
-		includeNames := make([]string, 0, len(ent.Config.Relations))
-		for _, rel := range ent.Config.Relations {
-			if ent.HidesRelation(rel) {
-				continue
-			}
-			includeNames = append(includeNames, rel.Name)
-		}
-		includeDesc := "Comma-separated list of relations to eager-load."
-		includeSchema := map[string]any{"type": "string"}
-		if len(includeNames) > 0 {
-			includeDesc += " Available: " + strings.Join(includeNames, ", ") + "."
-		}
-
-		fieldNames := make([]string, 0, len(visibleFields))
-		for _, f := range visibleFields {
-			fieldNames = append(fieldNames, wireKeyOf(f, jc))
-		}
-		fieldsDesc := "Comma-separated list of optional fields to return (projection); the primary key and required fields are always included."
-		if len(fieldNames) > 0 {
-			fieldsDesc += " Available: " + strings.Join(fieldNames, ", ") + "."
-		}
-		fieldsSchema := map[string]any{"type": "string"}
-
-		listOp := openapi.NewOperation()
-		listOp.Summary = "List " + entityName
-		listOp.OperationID = "list_" + schemaName
-		listOp.Tags = []string{tagName}
-		listOp.AddParameter("page", "query", "Page number (offset mode)", false, map[string]any{"type": "integer", "default": 1})
-
-		defLimit, maxLimit := crud.ListLimits(ent.Config.Pagination.MaxListLimit)
-		listOp.AddParameter("limit", "query", fmt.Sprintf("Items per page (max %d; a larger limit is cut to it)", maxLimit), false, map[string]any{"type": "integer", "default": defLimit})
-
-		listOp.AddParameter("per_page", "query", "Alias for limit (items per page); limit wins when both are sent, and the same max applies.", false, map[string]any{"type": "integer", "default": defLimit})
-
-		listOp.AddParameter("offset", "query", fmt.Sprintf("Rows to skip, replacing the page-derived skip (offset mode only; ignored with ?cursor). Refused with 400 past the offset ceiling (max %d rows, or the handler's MaxOffset).", maxLimit*1000), false, map[string]any{"type": "integer", "minimum": 0})
-
-		listOp.AddParameter("stream", "query", "Stream the response (chunked) instead of buffering it; refused with 400 when combined with ?include= or an AfterList hook.", false, map[string]any{"type": "boolean", "default": false})
-		listOp.AddParameter("sort", "query", "Sort field (offset mode only; ignored when ?cursor is present)", false, map[string]any{"type": "string"})
-		listOp.AddParameter("cursor", "query", "Opaque cursor; presence (even empty) switches the response to CursorPage shape and uses keyset pagination by primary key.", false, map[string]any{"type": "string"})
-		listOp.AddParameter("direction", "query", "Cursor walk direction: forward (default) or backward.", false, map[string]any{"type": "string", "enum": []string{"forward", "backward"}, "default": "forward"})
-		listOp.AddParameter("include", "query", includeDesc, false, includeSchema)
-		listOp.AddParameter("fields", "query", fieldsDesc, false, fieldsSchema)
-
-		if ent.Config.Scope.SoftDelete {
-			listOp.AddParameter("trashed", "query", "Include soft-deleted rows (requires authentication).", false, map[string]any{"type": "boolean", "default": false})
-		}
-
-		spell := filter.SpellerFor(visibleFields)
-		for _, f := range visibleFields {
-			if f.NoQuery {
-				continue
-			}
-			name := f.Name
-			if f.WireName != "" {
-				name = f.WireName
-			}
-
-			if f.Type == schema.Relation && f.RawType == "" && entity.RelationHoldsInt(registry, ent, f.Name) {
-				f.Type = schema.Int
-			}
-			filterSchema := fieldToFilterSchema(f)
-
-			for _, o := range advertisedFilterOps {
-				if !filter.OpSuitsType(o.op, f.Type) {
-					continue
-				}
-				ps := filterSchema
-				if o.stringSchema {
-					ps = map[string]any{"type": "string"}
-				}
-				desc := o.desc(name)
-				if o.op == filter.OpEq && filter.IsListControl(name) && (name != "q" || len(ent.Config.SearchFields) > 0) {
-					desc += " (bracket form: a bare " + name + " is the list control)"
-				}
-				listOp.AddParameter(spell.Key(name, o.op), "query", desc, false, ps)
-			}
-		}
-
-		if len(ent.Config.SearchFields) > 0 {
-			desc := "Free-text search across: " + strings.Join(ent.Config.SearchFields, ", ")
-			listOp.AddParameter("q", "query", desc, false, map[string]any{"type": "string"})
-		}
-
-		listOp.AddResponse(200, "List of "+entityName, map[string]any{"oneOf": []any{listRef, cursorRef}})
-		listOp.AddResponse(400, "Invalid filters or unknown include", errorRef)
-		if gated {
-			listOp.AddResponse(401, "Authentication required", errorRef)
-			listOp.AddResponse(403, "Forbidden", errorRef)
-			listOp.AddSecurity("bearerAuth", nil)
-			listOp.AddSecurity("cookieAuth", nil)
-		}
-		s.AddPath("GET", path, *listOp)
-
+func addCRUDWriteOps(s *openapi.Spec, m entityBuildMeta) {
+	fields := m.ent.GetFields()
+	st := m.ent.Config.States
+	if m.perms.canCreate {
 		createOp := openapi.NewOperation()
-		createOp.Summary = "Create " + entityName
-		createOp.OperationID = "create_" + schemaName
-		createOp.Tags = []string{tagName}
-
-		createSchema := requestSchema(entitySchema, fields, st, scopeSkip, false, jc)
-		createOp.SetRequestBody("application/json", createSchema, true)
-		createOp.AddResponse(201, "Created "+entityName, singleRef)
-		createOp.AddResponse(400, "Validation error", errorRef)
-		createOp.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", errorRef)
-		addBodyRefusals(createOp, errorRef)
-		if statesGuarded {
-			createOp.AddResponse(422, "Tried to set the state field to a non-initial value, or to set a stamp", stateErrRef)
+		createOp.Summary = "Create " + m.entityName
+		createOp.OperationID = "create_" + m.schemaName
+		createOp.Tags = []string{m.tagName}
+		createOp.SetRequestBody("application/json", requestSchema(m.entitySchema, fields, st, m.scopeSkip, false, m.jc), true)
+		createOp.AddResponse(201, "Created "+m.entityName, m.singleRef)
+		createOp.AddResponse(400, "Validation error", m.errorRef)
+		createOp.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", m.errorRef)
+		addBodyRefusals(createOp, m.errorRef)
+		if m.statesGuarded {
+			createOp.AddResponse(422, "Tried to set the state field to a non-initial value, or to set a stamp", m.stateErrRef)
 		}
-		if gated {
-			createOp.AddResponse(401, "Authentication required", errorRef)
-			createOp.AddResponse(403, "Forbidden", errorRef)
-			createOp.AddSecurity("bearerAuth", nil)
-			createOp.AddSecurity("cookieAuth", nil)
-		}
-		addWrite("POST", path, *createOp)
-
-		getOp := openapi.NewOperation()
-		getOp.Summary = "Get " + entityName + " by ID"
-		getOp.OperationID = "get_" + schemaName
-		getOp.Tags = []string{tagName}
-		getOp.AddParameter("include", "query", includeDesc, false, includeSchema)
-		getOp.AddParameter("fields", "query", fieldsDesc, false, fieldsSchema)
-		getOp.AddResponse(200, "Single "+entityName, singleRef)
-		getOp.AddResponse(400, "Unknown include", errorRef)
-		if gated {
-			getOp.AddResponse(401, "Authentication required", errorRef)
-			getOp.AddResponse(403, "Forbidden", errorRef)
-			getOp.AddSecurity("bearerAuth", nil)
-			getOp.AddSecurity("cookieAuth", nil)
-		}
-		getOp.AddResponse(404, entityName+" not found", errorRef)
-		s.AddPath("GET", recPath, *getOp)
-
-		updateOp := openapi.NewOperation()
-		updateOp.Summary = "Update " + entityName
-		updateOp.OperationID = "update_" + schemaName
-		updateOp.Tags = []string{tagName}
-
-		updateOp.SetRequestBody("application/json", requestSchema(entitySchema, fields, st, scopeSkip, true, jc), false)
-		updateOp.AddResponse(200, "Updated "+entityName, singleRef)
-		updateOp.AddResponse(400, "Validation error", errorRef)
-		updateOp.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", errorRef)
-		addBodyRefusals(updateOp, errorRef)
-		if statesGuarded {
-			updateOp.AddResponse(422, "Tried to change the state field or a stamp outside a move", stateErrRef)
-		}
-		if gated {
-			updateOp.AddResponse(401, "Authentication required", errorRef)
-			updateOp.AddResponse(403, "Forbidden", errorRef)
-			updateOp.AddSecurity("bearerAuth", nil)
-			updateOp.AddSecurity("cookieAuth", nil)
-		}
-		updateOp.AddResponse(404, entityName+" not found", errorRef)
-		addWrite("PUT", recPath, *updateOp)
-
-		patchOp := openapi.NewOperation()
-		patchOp.Summary = "Patch " + entityName
-		patchOp.OperationID = "patch_" + schemaName
-		patchOp.Tags = []string{tagName}
-		patchSchema := requestSchema(entitySchema, fields, st, scopeSkip, true, jc)
-		patchOp.SetRequestBody("application/json", patchSchema, true)
-		patchOp.AddResponse(200, "Patched "+entityName, singleRef)
-		patchOp.AddResponse(400, "Validation error", errorRef)
-		patchOp.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", errorRef)
-		addBodyRefusals(patchOp, errorRef)
-		if statesGuarded {
-			patchOp.AddResponse(422, "Tried to change the state field or a stamp outside a move", stateErrRef)
-		}
-		if gated {
-			patchOp.AddResponse(401, "Authentication required", errorRef)
-			patchOp.AddResponse(403, "Forbidden", errorRef)
-			patchOp.AddSecurity("bearerAuth", nil)
-			patchOp.AddSecurity("cookieAuth", nil)
-		}
-		patchOp.AddResponse(404, entityName+" not found", errorRef)
-		addWrite("PATCH", recPath, *patchOp)
-
+		addAuthResponses(createOp, m.gated, m.errorRef)
+		s.AddPath("POST", m.path, *createOp)
+	}
+	if m.perms.canUpdate {
+		addUpdateOp(s, m, "PUT", "Update ", "update_", "Updated ", false)
+		addUpdateOp(s, m, "PATCH", "Patch ", "patch_", "Patched ", true)
+	}
+	if m.perms.canDelete {
 		deleteOp := openapi.NewOperation()
-		deleteOp.Summary = "Delete " + entityName
-		deleteOp.OperationID = "delete_" + schemaName
-		deleteOp.Tags = []string{tagName}
-		deleteOp.Responses = map[int]map[string]any{
-			204: {"description": "Deleted"},
-		}
-		if gated {
-			deleteOp.AddResponse(401, "Authentication required", errorRef)
-			deleteOp.AddResponse(403, "Forbidden", errorRef)
-			deleteOp.AddSecurity("bearerAuth", nil)
-			deleteOp.AddSecurity("cookieAuth", nil)
-		}
-		deleteOp.AddResponse(404, entityName+" not found", errorRef)
-		deleteOp.AddResponse(409, "Other records still reference this one", errorRef)
-		addWrite("DELETE", recPath, *deleteOp)
-
-		for _, t := range crud.RoutableTransitions(st) {
-			label := t.Label
-			if label == "" {
-				label = t.Key
-			}
-			moveOp := openapi.NewOperation()
-			moveOp.Summary = strings.ToUpper(label[:1]) + label[1:] + " " + entityName
-			moveOp.OperationID = t.Key + "_" + schemaName
-			moveOp.Tags = []string{tagName}
-			desc := fmt.Sprintf("Move %s from %s to %s", st.Field, strings.Join(t.From, " or "), t.To)
-			if t.Stamp != "" {
-				desc += fmt.Sprintf(", stamping %s with the server's current UTC date/time", t.Stamp)
-			}
-			if t.Permission != "" {
-				desc += ". Requires the entity's update permission and " + t.Permission
-			}
-
-			moveOp.SetRequestBody("application/json", map[string]any{
-				"type":                 "object",
-				"maxProperties":        0,
-				"additionalProperties": false,
-			}, true)
-			desc += ". Sends no payload but requires Content-Type: application/json: POST the declared empty object, {}."
-			moveOp.Description = desc
-			moveOp.AddResponse(200, "Moved "+entityName+" (Update's envelope)", singleRef)
-			moveOp.AddResponse(403, "Forbidden", errorRef)
-			moveOp.AddResponse(404, entityName+" not found, or unknown move key", errorRef)
-			moveOp.AddResponse(409, "The record's current value is not one the move starts from", conflictRef)
-			moveOp.AddResponse(415, "Content-Type must be application/json", errorRef)
-			if gated {
-				moveOp.AddResponse(401, "Authentication required", errorRef)
-				moveOp.AddSecurity("bearerAuth", nil)
-				moveOp.AddSecurity("cookieAuth", nil)
-			}
-			addWrite("POST", recPath+"/transitions/"+t.Key, *moveOp)
-		}
-
-		batchCreateBody := map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"items": map[string]any{
-					"type":     "array",
-					"maxItems": crud.MaxBatchSize,
-					"items":    createSchema,
-				},
-			},
-			"required": []string{"items"},
-		}
-		batchCreateOp := openapi.NewOperation()
-		batchCreateOp.Summary = "Batch create " + entityName + " (atomic)"
-		batchCreateOp.OperationID = "batch_create_" + schemaName
-		batchCreateOp.Tags = []string{tagName}
-		batchCreateOp.SetRequestBody("application/json", batchCreateBody, true)
-		batchCreateOp.AddResponse(200, "All items committed", batchRespRef)
-		batchCreateOp.AddResponse(400, "Batch rolled back; see results[]", batchRespRef)
-		addBodyRefusals(batchCreateOp, errorRef)
-		if gated {
-			batchCreateOp.AddResponse(401, "Authentication required", errorRef)
-			batchCreateOp.AddResponse(403, "Forbidden", errorRef)
-			batchCreateOp.AddSecurity("bearerAuth", nil)
-			batchCreateOp.AddSecurity("cookieAuth", nil)
-		}
-		addWrite("POST", path+"/_batch", *batchCreateOp)
-
-		entityProps, _ := entitySchema["properties"].(map[string]any)
-		itemKeys := make(map[string]any, len(keyReq))
-		for _, w := range keyReq {
-			itemKeys[w] = keyProps[w]
-			if fp, ok := entityProps[w].(map[string]any); ok {
-				cp := maps.Clone(fp)
-				delete(cp, "readOnly")
-				itemKeys[w] = cp
-			}
-		}
-
-		batchPatch := requestSchema(entitySchema, fields, st, scopeSkip, true, jc)
-		batchUpdateItem := map[string]any{
-			"allOf": []any{
-				batchPatch,
-				map[string]any{"type": "object", "properties": itemKeys, "required": keyReq},
-			},
-		}
-		batchUpdateBody := map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"items": map[string]any{
-					"type":     "array",
-					"maxItems": crud.MaxBatchSize,
-					"items":    batchUpdateItem,
-				},
-			},
-			"required": []string{"items"},
-		}
-		batchUpdateOp := openapi.NewOperation()
-		batchUpdateOp.Summary = "Batch update " + entityName + " (atomic)"
-		batchUpdateOp.OperationID = "batch_update_" + schemaName
-		batchUpdateOp.Tags = []string{tagName}
-		batchUpdateOp.SetRequestBody("application/json", batchUpdateBody, true)
-		batchUpdateOp.AddResponse(200, "All items committed", batchRespRef)
-		batchUpdateOp.AddResponse(400, "Batch rolled back; see results[]", batchRespRef)
-		addBodyRefusals(batchUpdateOp, errorRef)
-		if gated {
-			batchUpdateOp.AddResponse(401, "Authentication required", errorRef)
-			batchUpdateOp.AddResponse(403, "Forbidden", errorRef)
-			batchUpdateOp.AddSecurity("bearerAuth", nil)
-			batchUpdateOp.AddSecurity("cookieAuth", nil)
-		}
-		addWrite("PATCH", path+"/_batch", *batchUpdateOp)
-
-		eventsOp := openapi.NewOperation()
-		eventsOp.Summary = "Subscribe to " + entityName + " events (SSE)"
-		eventsOp.OperationID = "events_" + schemaName
-		eventsOp.Tags = []string{tagName}
-		eventsOp.Responses[200] = map[string]any{
-			"description": "Server-Sent Events stream of entity.created/updated/deleted",
-			"content": map[string]any{
-				"text/event-stream": map[string]any{
-					"schema": map[string]any{"type": "string"},
-				},
-			},
-		}
-		if gated {
-			eventsOp.AddResponse(401, "Authentication required", errorRef)
-			eventsOp.AddResponse(403, "Forbidden", errorRef)
-			eventsOp.AddSecurity("bearerAuth", nil)
-			eventsOp.AddSecurity("cookieAuth", nil)
-		}
-		s.AddPath("GET", path+"/_events", *eventsOp)
-
-		batchDeleteBody := map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"ids": map[string]any{
-					"type":        "array",
-					"maxItems":    crud.MaxBatchSize,
-					"items":       map[string]any{"type": "string"},
-					"description": batchIDsDesc(ent),
-				},
-			},
-			"required": []string{"ids"},
-		}
-		batchDeleteOp := openapi.NewOperation()
-		batchDeleteOp.Summary = "Batch delete " + entityName + " (atomic)"
-		batchDeleteOp.OperationID = "batch_delete_" + schemaName
-		batchDeleteOp.Tags = []string{tagName}
-		batchDeleteOp.SetRequestBody("application/json", batchDeleteBody, true)
-		batchDeleteOp.AddResponse(200, "All items committed", batchRespRef)
-		batchDeleteOp.AddResponse(400, "Batch rolled back; see results[]", batchRespRef)
-		addBodyRefusals(batchDeleteOp, errorRef)
-		if gated {
-			batchDeleteOp.AddResponse(401, "Authentication required", errorRef)
-			batchDeleteOp.AddResponse(403, "Forbidden", errorRef)
-			batchDeleteOp.AddSecurity("bearerAuth", nil)
-			batchDeleteOp.AddSecurity("cookieAuth", nil)
-		}
-		addWrite("DELETE", path+"/_batch", *batchDeleteOp)
-		if !readOnly && bulkMounted != nil && bulkMounted(ent) {
-			addBulkPaths(s, path, entityName, schemaName, tagName, gated, errorRef)
-		}
-
-		anyGated = addCustomEndpoints(s, ent, schemaName, tagName, entPrefix, components) || anyGated
+		deleteOp.Summary = "Delete " + m.entityName
+		deleteOp.OperationID = "delete_" + m.schemaName
+		deleteOp.Tags = []string{m.tagName}
+		deleteOp.Responses = map[int]map[string]any{204: {"description": "Deleted"}}
+		addAuthResponses(deleteOp, m.gated, m.errorRef)
+		deleteOp.AddResponse(404, m.entityName+" not found", m.errorRef)
+		deleteOp.AddResponse(409, "Other records still reference this one", m.errorRef)
+		s.AddPath("DELETE", m.recPath, *deleteOp)
 	}
+}
 
-	if anyGated {
-		s.SetSecurityScheme("bearerAuth", map[string]any{
-			"type":         "http",
-			"scheme":       "bearer",
-			"bearerFormat": "JWT",
-		})
-		s.SetSecurityScheme("cookieAuth", map[string]any{
-			"type":        "apiKey",
-			"in":          "cookie",
-			"name":        "__Host-session",
-			"description": "Session cookie issued by the auth battery. Name shown is the production default (`__Host-session`); DevMode uses `session_id`, and deployments overriding `AuthConfig.SessionCookie` should overwrite this scheme via `Spec.SetSecurityScheme` after building the spec.",
-		})
+func addUpdateOp(s *openapi.Spec, m entityBuildMeta, method, summaryPrefix, idPrefix, respPrefix string, required bool) {
+	op := openapi.NewOperation()
+	op.Summary = summaryPrefix + m.entityName
+	op.OperationID = idPrefix + m.schemaName
+	op.Tags = []string{m.tagName}
+	op.SetRequestBody("application/json", requestSchema(m.entitySchema, m.ent.GetFields(), m.ent.Config.States, m.scopeSkip, true, m.jc), required)
+	op.AddResponse(200, respPrefix+m.entityName, m.singleRef)
+	op.AddResponse(400, "Validation error", m.errorRef)
+	op.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", m.errorRef)
+	addBodyRefusals(op, m.errorRef)
+	if m.statesGuarded {
+		op.AddResponse(422, "Tried to change the state field or a stamp outside a move", m.stateErrRef)
 	}
-	return s
+	addAuthResponses(op, m.gated, m.errorRef)
+	op.AddResponse(404, m.entityName+" not found", m.errorRef)
+	s.AddPath(method, m.recPath, *op)
+}
+
+func addTransitionOps(s *openapi.Spec, m entityBuildMeta) {
+	st := m.ent.Config.States
+	for _, t := range crud.RoutableTransitions(st) {
+		if !m.perms.canTransition(t) {
+			continue
+		}
+		moveOp := buildTransitionOp(m, st, t)
+		s.AddPath("POST", m.recPath+"/transitions/"+t.Key, *moveOp)
+	}
+}
+
+func buildTransitionOp(m entityBuildMeta, st *entity.StatesConfig, t entity.Transition) *openapi.Operation {
+	label := t.Label
+	if label == "" {
+		label = t.Key
+	}
+	moveOp := openapi.NewOperation()
+	moveOp.Summary = strings.ToUpper(label[:1]) + label[1:] + " " + m.entityName
+	moveOp.OperationID = t.Key + "_" + m.schemaName
+	moveOp.Tags = []string{m.tagName}
+	desc := fmt.Sprintf("Move %s from %s to %s", st.Field, strings.Join(t.From, " or "), t.To)
+	if t.Stamp != "" {
+		desc += fmt.Sprintf(", stamping %s with the server's current UTC date/time", t.Stamp)
+	}
+	if t.Permission != "" {
+		desc += ". Requires the entity's update permission and " + t.Permission
+	}
+	moveOp.SetRequestBody("application/json", map[string]any{
+		"type":                 "object",
+		"maxProperties":        0,
+		"additionalProperties": false,
+	}, true)
+	moveOp.Description = desc + ". Sends no payload but requires Content-Type: application/json: POST the declared empty object, {}."
+	moveOp.AddResponse(200, "Moved "+m.entityName+" (Update's envelope)", m.singleRef)
+	moveOp.AddResponse(403, "Forbidden", m.errorRef)
+	moveOp.AddResponse(404, m.entityName+" not found, or unknown move key", m.errorRef)
+	moveOp.AddResponse(409, "The record's current value is not one the move starts from", m.conflictRef)
+	moveOp.AddResponse(415, "Content-Type must be application/json", m.errorRef)
+	if m.gated {
+		moveOp.AddResponse(401, "Authentication required", m.errorRef)
+		moveOp.AddSecurity("bearerAuth", nil)
+		moveOp.AddSecurity("cookieAuth", nil)
+	}
+	return moveOp
+}
+
+func addBatchOps(s *openapi.Spec, m entityBuildMeta) {
+	fields := m.ent.GetFields()
+	st := m.ent.Config.States
+	if m.perms.canCreate {
+		createSchema := requestSchema(m.entitySchema, fields, st, m.scopeSkip, false, m.jc)
+		addBatchItemsOp(s, m, "POST", "Batch create ", "batch_create_", createSchema)
+	}
+	if m.perms.canUpdate {
+		batchUpdateItem := buildBatchUpdateItemSchema(m, fields, st)
+		addBatchItemsOp(s, m, "PATCH", "Batch update ", "batch_update_", batchUpdateItem)
+	}
+	if m.perms.canDelete {
+		addBatchDeleteOp(s, m)
+	}
+}
+
+func addBatchItemsOp(s *openapi.Spec, m entityBuildMeta, method, summaryPrefix, idPrefix string, itemSchema map[string]any) {
+	body := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"items": map[string]any{
+				"type":     "array",
+				"maxItems": crud.MaxBatchSize,
+				"items":    itemSchema,
+			},
+		},
+		"required": []string{"items"},
+	}
+	op := openapi.NewOperation()
+	op.Summary = summaryPrefix + m.entityName + " (atomic)"
+	op.OperationID = idPrefix + m.schemaName
+	op.Tags = []string{m.tagName}
+	op.SetRequestBody("application/json", body, true)
+	op.AddResponse(200, "All items committed", m.batchRespRef)
+	op.AddResponse(400, "Batch rolled back; see results[]", m.batchRespRef)
+	addBodyRefusals(op, m.errorRef)
+	addAuthResponses(op, m.gated, m.errorRef)
+	s.AddPath(method, m.path+"/_batch", *op)
+}
+
+func buildBatchUpdateItemSchema(m entityBuildMeta, fields []schema.Field, st *entity.StatesConfig) map[string]any {
+	entityProps, _ := m.entitySchema["properties"].(map[string]any)
+	itemKeys := make(map[string]any, len(m.keyReq))
+	for _, w := range m.keyReq {
+		itemKeys[w] = m.keyProps[w]
+		if fp, ok := entityProps[w].(map[string]any); ok {
+			cp := maps.Clone(fp)
+			delete(cp, "readOnly")
+			itemKeys[w] = cp
+		}
+	}
+	batchPatch := requestSchema(m.entitySchema, fields, st, m.scopeSkip, true, m.jc)
+	return map[string]any{
+		"allOf": []any{
+			batchPatch,
+			map[string]any{"type": "object", "properties": itemKeys, "required": m.keyReq},
+		},
+	}
+}
+
+func addBatchDeleteOp(s *openapi.Spec, m entityBuildMeta) {
+	batchDeleteBody := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"ids": map[string]any{
+				"type":        "array",
+				"maxItems":    crud.MaxBatchSize,
+				"items":       map[string]any{"type": "string"},
+				"description": batchIDsDesc(m.ent),
+			},
+		},
+		"required": []string{"ids"},
+	}
+	batchDeleteOp := openapi.NewOperation()
+	batchDeleteOp.Summary = "Batch delete " + m.entityName + " (atomic)"
+	batchDeleteOp.OperationID = "batch_delete_" + m.schemaName
+	batchDeleteOp.Tags = []string{m.tagName}
+	batchDeleteOp.SetRequestBody("application/json", batchDeleteBody, true)
+	batchDeleteOp.AddResponse(200, "All items committed", m.batchRespRef)
+	batchDeleteOp.AddResponse(400, "Batch rolled back; see results[]", m.batchRespRef)
+	addBodyRefusals(batchDeleteOp, m.errorRef)
+	addAuthResponses(batchDeleteOp, m.gated, m.errorRef)
+	s.AddPath("DELETE", m.path+"/_batch", *batchDeleteOp)
 }
 
 func requestSchema(specSchema map[string]any, fields []schema.Field, st *entity.StatesConfig, scopeSkip []string, update bool, jc crud.JSONCase) map[string]any {
@@ -837,7 +939,7 @@ func componentName(ent *entity.Entity) string {
 	return ent.GetName() + "_" + versionSlug(ent.Version)
 }
 
-func readSchema(reg entity.Registry, ent *entity.Entity, base map[string]any, jc crud.JSONCase, emitted map[*entity.Entity]string) map[string]any {
+func readSchema(reg entity.Registry, ent *entity.Entity, base map[string]any, jc crud.JSONCase, filtered bool, emitted map[*entity.Entity]string) map[string]any {
 	if len(ent.Config.Relations) == 0 {
 		return base
 	}
@@ -848,46 +950,52 @@ func readSchema(reg entity.Registry, ent *entity.Entity, base map[string]any, jc
 	out := maps.Clone(base)
 	props = maps.Clone(props)
 	out["properties"] = props
-	wire := map[string]string{}
-	for _, f := range ent.GetFields() {
-		wire[f.Name] = wireKeyOf(f, jc)
-	}
+	wire := entityWireKeys(ent, jc)
 	for _, rel := range ent.Config.Relations {
-		if ent.HidesRelation(rel) {
+		if ent.HidesRelation(rel) || !relationTargetVisible(reg, ent, rel.Entity, filtered, emitted) {
 			continue
 		}
 		key, ok := wire[rel.Name]
 		if !ok {
 			key = columnKey(rel.Name, jc)
 		}
-
-		record, targetName := map[string]any{"type": "object"}, ""
-		if target, err := entity.ResolveTarget(reg, ent, rel.Entity); err == nil && target != nil {
-			if name, ok := emitted[target]; ok {
-				record = map[string]any{"$ref": "#/components/schemas/" + name}
-				targetName = rel.Entity + " "
-			}
-		}
-		desc := "With ?include=" + rel.Name + ": the related " + targetName + "record"
-		var loaded map[string]any
-		switch rel.Type {
-		case entity.RelHasMany, entity.RelManyToMany:
-			loaded = map[string]any{"type": "array", "items": record, "description": desc + "s."}
-		default:
-			loaded = map[string]any{"anyOf": []any{record, map[string]any{"type": "null"}}, "description": desc + ", or null when none is readable."}
-		}
-		if own, ok := props[key].(map[string]any); ok {
-			loaded = map[string]any{
-				"anyOf":       []any{own, record, map[string]any{"type": "null"}},
-				"description": "The key of the related " + targetName + "record; " + strings.ToLower(desc[:1]) + desc[1:] + " itself, or null when it is not readable.",
-			}
-			if x, ok := own["x-relation"]; ok {
-				loaded["x-relation"] = x
-			}
-		}
-		props[key] = loaded
+		own, _ := props[key].(map[string]any)
+		props[key] = relationSchemaProperty(reg, ent, rel, emitted, own)
 	}
 	return out
+}
+
+func entityWireKeys(ent *entity.Entity, jc crud.JSONCase) map[string]string {
+	wire := map[string]string{}
+	for _, f := range ent.GetFields() {
+		wire[f.Name] = wireKeyOf(f, jc)
+	}
+	return wire
+}
+
+func relationSchemaProperty(reg entity.Registry, ent *entity.Entity, rel entity.Relation, emitted map[*entity.Entity]string, own map[string]any) map[string]any {
+	record, targetName := map[string]any{"type": "object"}, ""
+	if target, err := entity.ResolveTarget(reg, ent, rel.Entity); err == nil && target != nil {
+		if name, ok := emitted[target]; ok {
+			record = map[string]any{"$ref": "#/components/schemas/" + name}
+			targetName = rel.Entity + " "
+		}
+	}
+	desc := "With ?include=" + rel.Name + ": the related " + targetName + "record"
+	if own != nil {
+		loaded := map[string]any{
+			"anyOf":       []any{own, record, map[string]any{"type": "null"}},
+			"description": "The key of the related " + targetName + "record; " + strings.ToLower(desc[:1]) + desc[1:] + " itself, or null when it is not readable.",
+		}
+		if x, ok := own["x-relation"]; ok {
+			loaded["x-relation"] = x
+		}
+		return loaded
+	}
+	if rel.Type == entity.RelHasMany || rel.Type == entity.RelManyToMany {
+		return map[string]any{"type": "array", "items": record, "description": desc + "s."}
+	}
+	return map[string]any{"anyOf": []any{record, map[string]any{"type": "null"}}, "description": desc + ", or null when none is readable."}
 }
 
 func typeRelationKey(prop map[string]any, reg entity.Registry, ent *entity.Entity, f schema.Field) {
@@ -952,53 +1060,49 @@ func batchIDsDesc(ent *entity.Entity) string {
 	return fmt.Sprintf("Record ids. An id joins the record's %s values, each path-escaped, with \"/\".", strings.Join(cols, ", "))
 }
 
-func hasCustomEndpoints(ent *entity.Entity) bool {
-	for _, endpoint := range ent.Config.Endpoints {
-		if EntityEndpointMethod(endpoint.Method) != "" && endpoint.Path != "" {
-			return true
-		}
-	}
-	return false
-}
-
 func addBodyRefusals(op *openapi.Operation, errorRef map[string]any) {
 	op.AddResponse(413, "Request body too large", errorRef)
 	op.AddResponse(415, "Content-Type must be application/json", errorRef)
 }
 
-func addCustomEndpoints(s *openapi.Spec, ent *entity.Entity, schemaName, tagName, apiPrefix string, components map[string]bool) (gated bool) {
+func addCustomEndpoints(s *openapi.Spec, ent *entity.Entity, schemaName, tagName, apiPrefix string, components map[string]bool, perms entityOpAccess) (emitted int, gated bool) {
 	errorRef := map[string]any{"$ref": "#/components/schemas/Error"}
 	for _, endpoint := range ent.Config.Endpoints {
 		method := EntityEndpointMethod(endpoint.Method)
-		if method == "" || endpoint.Path == "" {
+		if method == "" || endpoint.Path == "" || !perms.canCustomEndpoint(method, endpoint) {
 			continue
 		}
-		customOp := openapi.NewOperation()
-		customOp.Summary = endpoint.Description
-		if customOp.Summary == "" {
-			customOp.Summary = method + " " + endpoint.Path
-		}
-		customOp.OperationID = DefaultEndpointToolName(schemaName, method, EntityEndpointPath(ent, endpoint.Path))
-		customOp.Tags = []string{tagName}
-
-		path := EntityEndpointRoutePath(ent, endpoint.Path, apiPrefix)
-		addCustomEndpointInputs(customOp, endpoint, method, path)
+		customOp := buildCustomEndpointOp(ent, endpoint, method, schemaName, tagName, apiPrefix, components, errorRef)
 		if !endpoint.Public {
-			customOp.AddSecurity("bearerAuth", nil)
-			customOp.AddSecurity("cookieAuth", nil)
-			customOp.AddResponse(401, "Authentication required", errorRef)
 			gated = true
 		}
-
-		switch method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
-		default:
-			customOp.AddResponse(403, "A cross-site form post", errorRef)
-		}
-		customOp.AddResponse(200, "OK", customEndpointResult(endpoint, components))
-		s.AddPath(method, path, *customOp)
+		s.AddPath(method, EntityEndpointRoutePath(ent, endpoint.Path, apiPrefix), *customOp)
+		emitted++
 	}
-	return gated
+	return emitted, gated
+}
+
+func buildCustomEndpointOp(ent *entity.Entity, endpoint entity.Endpoint, method, schemaName, tagName, apiPrefix string, components map[string]bool, errorRef map[string]any) *openapi.Operation {
+	customOp := openapi.NewOperation()
+	customOp.Summary = endpoint.Description
+	if customOp.Summary == "" {
+		customOp.Summary = method + " " + endpoint.Path
+	}
+	customOp.OperationID = DefaultEndpointToolName(schemaName, method, EntityEndpointPath(ent, endpoint.Path))
+	customOp.Tags = []string{tagName}
+
+	path := EntityEndpointRoutePath(ent, endpoint.Path, apiPrefix)
+	addCustomEndpointInputs(customOp, endpoint, method, path)
+	if !endpoint.Public {
+		customOp.AddSecurity("bearerAuth", nil)
+		customOp.AddSecurity("cookieAuth", nil)
+		customOp.AddResponse(401, "Authentication required", errorRef)
+	}
+	if !isSafeReadMethod(method) {
+		customOp.AddResponse(403, "A cross-site form post", errorRef)
+	}
+	customOp.AddResponse(200, "OK", customEndpointResult(endpoint, components))
+	return customOp
 }
 
 func addCustomEndpointInputs(op *openapi.Operation, endpoint entity.Endpoint, method, path string) {
@@ -1011,6 +1115,9 @@ func addCustomEndpointInputs(op *openapi.Operation, endpoint entity.Endpoint, me
 	inQuery := endpoint.SDK && (method == http.MethodGet || method == http.MethodDelete)
 	var body []schema.Field
 	for _, f := range endpoint.InputSchema {
+		if f.Hidden {
+			continue
+		}
 		switch {
 		case pathParams[f.Name]:
 			op.AddParameter(f.Name, "path", "", true, openapi.FieldToSchema(f))

@@ -41,13 +41,23 @@ func (s *EntityUserStore) ensureNameColumn(ctx context.Context) error {
 
 // UserName reads the user's display name. Implements NameStore.
 func (s *EntityUserStore) UserName(ctx context.Context, userID string) (string, error) {
+	if !textsafe.Storable(userID) {
+		return "", ErrUserNotFound
+	}
 	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1",
 		query.QuoteFolded(s.fieldMap.Name),
 		query.QuoteFolded(s.table),
 		query.QuoteFolded(s.fieldMap.ID),
 	)
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return "", err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	var name string
-	err := s.db.QueryRowContext(ctx, q, userID).Scan(&name)
+	err = s.db.QueryRowContext(ctx, q, userID).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrUserNotFound
 	}
@@ -60,11 +70,21 @@ func (s *EntityUserStore) SetUserName(ctx context.Context, userID, name string) 
 	if err != nil {
 		return err
 	}
+	if !textsafe.Storable(userID) {
+		return ErrUserNotFound
+	}
 	q := fmt.Sprintf("UPDATE %s SET %s = $1 WHERE %s = $2",
 		query.QuoteFolded(s.table),
 		query.QuoteFolded(s.fieldMap.Name),
 		query.QuoteFolded(s.fieldMap.ID),
 	)
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	res, err := s.db.ExecContext(ctx, q, name, userID)
 	if err != nil {
 		return err

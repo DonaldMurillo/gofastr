@@ -308,12 +308,15 @@ func (p *TwoFAPlugin) swapTwoFAState(w http.ResponseWriter, r *http.Request, use
 }
 
 func (p *TwoFAPlugin) requireStepUpSession(w http.ResponseWriter, r *http.Request) (*Session, bool) {
-	if rejectInProcessAccountOperation(w, r) {
+	if rejectInProcessAccountOperation(w, r) || rejectDelegatedCaller(w, r) {
 		return nil, false
 	}
 	sess, err := p.mgr.requestSession(r, false)
 	if err != nil {
 		writeAuthError(w, r, http.StatusUnauthorized, reasonNotAuthenticated)
+		return nil, false
+	}
+	if !p.mgr.requireSessionUser(w, r, sess.UserID) {
 		return nil, false
 	}
 	if sess.PendingTwoFactor {
@@ -388,7 +391,7 @@ func (p *TwoFAPlugin) enrollHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *TwoFAPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
-	if p.challengeLimit != nil && !p.challengeLimit.guard(w, r) {
+	if rejectCrossSiteForm(w, r) {
 		return
 	}
 	sess, ok := p.requireStepUpSession(w, r)
@@ -396,6 +399,13 @@ func (p *TwoFAPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := sess.UserID
+
+	if refuseUndecodedMediaType(w, r, false) {
+		return
+	}
+	if p.challengeLimit != nil && !p.challengeLimit.guard(w, r) {
+		return
+	}
 
 	var body struct {
 		Code string `json:"code"`
@@ -456,123 +466,171 @@ func (p *TwoFAPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (p *TwoFAPlugin) challengeSession(w http.ResponseWriter, r *http.Request, isForm bool) (*Session, bool) {
+	if rejectDelegatedCaller(w, r) {
+		return nil, false
+	}
+	sess, err := p.mgr.requestSession(r, true)
+	if err != nil {
+		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonNotAuthenticated)
+		return nil, false
+	}
+	if status, reason, ok := p.mgr.checkSessionUser(r.Context(), sess.UserID); !ok {
+		refuseAuth(w, r, isForm, status, reason)
+		return nil, false
+	}
+	return sess, true
+}
+
 func (p *TwoFAPlugin) challengeHandler(w http.ResponseWriter, r *http.Request) {
 	if rejectCrossSiteForm(w, r) {
+		return
+	}
+	isForm := isFormRequest(r)
+	sess, ok := p.challengeSession(w, r, isForm)
+	if !ok {
+		return
+	}
+	if refuseUndecodedMediaType(w, r, true) {
 		return
 	}
 	if !guardAuthLimit(p.challengeLimit, w, r) {
 		return
 	}
-	isForm := isFormRequest(r)
-	verified := func(backupCode bool) {
-		if isForm {
-			http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if backupCode {
-			json.NewEncoder(w).Encode(map[string]any{"verified": true, "backup_code": true})
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"verified": true})
-	}
-	sess, err := p.mgr.requestSession(r, true)
-	if err != nil {
-		refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonNotAuthenticated)
-		return
-	}
 	userID := sess.UserID
 
-	var body struct {
-		Code string `json:"code"`
-	}
-	if isForm {
-		v, ok := decodeFormFields(w, r, "code")
-		if !ok {
-			return
-		}
-		body.Code = v["code"]
-	} else if !decodeJSONLimited(w, r, &body) {
+	code, ok := readChallengeCode(w, r, isForm)
+	if !ok {
 		return
 	}
-	if body.Code == "" {
-		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonCodeRequired)
+	state, ok := p.enabledState(w, r, isForm, userID)
+	if !ok {
+		return
+	}
+	if !p.sessionBudget(w, r, isForm, sess, userID) {
 		return
 	}
 
-	state, err := p.store.GetTwoFA(r.Context(), userID)
-	if err != nil || state == nil || !state.Enabled {
-		refuseAuth(w, r, isForm, http.StatusBadRequest, reason2faNotEnabled)
-		return
-	}
-
-	if p.sessionGuesses != nil {
-		allowed, retry, err := p.sessionGuesses.Admit(r.Context(), sha256hex(sess.Token))
-		if err != nil {
-			slog.Default().Warn("auth: 2fa session budget store error: failing closed", "err", err)
-			w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
-			refuseAuth(w, r, isForm, http.StatusServiceUnavailable, reasonTryAgainShortly)
-			return
-		}
-		if !allowed {
-			if err := p.mgr.SessionStore().Delete(r.Context(), sess.Token); err != nil {
-				refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonCouldNotEndTheSignIn)
-				return
-			}
-			p.mgr.emitSecurity(r.Context(), SecurityEvent{
-				Kind:   "2fa.challenge_locked",
-				UserID: userID,
-				Remote: remoteHost(r),
-			})
-			refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonTooManyAttempts)
-			return
-		}
-	}
-
-	if step, ok := ValidateTOTPStep(state.Secret, body.Code, p.config.Period, p.config.Skew); ok && step > state.LastUsedStep {
+	if step, ok := ValidateTOTPStep(state.Secret, code, p.config.Period, p.config.Skew); ok && step > state.LastUsedStep {
 		consumed := cloneTwoFAState(state)
 		consumed.LastUsedStep = step
 		if !p.swapTwoFAState(w, r, userID, state, consumed) {
 			return
 		}
-		if !p.completeStepUp(w, r, sess) {
-			return
-		}
-		p.mgr.emitSecurity(r.Context(), SecurityEvent{
-			Kind:   "2fa.challenge_succeeded",
-			UserID: userID,
-			Remote: remoteHost(r),
-			Meta:   map[string]string{"method": "totp"},
-		})
-		verified(false)
+		p.passChallenge(w, r, isForm, sess, userID, "totp")
 		return
 	}
 
-	consumed, err := p.store.ConsumeBackupCode(r.Context(), userID, body.Code)
+	consumed, err := p.store.ConsumeBackupCode(r.Context(), userID, code)
 	if err != nil {
 		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonBackupCodeCheckFailed)
 		return
 	}
 	if consumed {
-		if !p.completeStepUp(w, r, sess) {
-			return
-		}
-		p.mgr.emitSecurity(r.Context(), SecurityEvent{
-			Kind:   "2fa.challenge_succeeded",
-			UserID: userID,
-			Remote: remoteHost(r),
-			Meta:   map[string]string{"method": "backup_code"},
-		})
-		verified(true)
+		p.passChallenge(w, r, isForm, sess, userID, "backup_code")
 		return
 	}
-
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{
 		Kind:   "2fa.challenge_failed",
 		UserID: userID,
 		Remote: remoteHost(r),
 	})
 	refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
+}
+
+// readChallengeCode reads the submitted code from a form or JSON body and answers the refusal itself.
+func readChallengeCode(w http.ResponseWriter, r *http.Request, isForm bool) (string, bool) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if isForm {
+		v, ok := decodeFormFields(w, r, "code")
+		if !ok {
+			return "", false
+		}
+		body.Code = v["code"]
+	} else if !decodeJSONLimited(w, r, &body) {
+		return "", false
+	}
+	if body.Code == "" {
+		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonCodeRequired)
+		return "", false
+	}
+	return body.Code, true
+}
+
+// enabledState is the user's factor once it is enabled, or nil after the refusal.
+func (p *TwoFAPlugin) enabledState(w http.ResponseWriter, r *http.Request, isForm bool, userID string) (*TwoFAState, bool) {
+	state, err := p.store.GetTwoFA(r.Context(), userID)
+	if err != nil || state == nil || !state.Enabled {
+		refuseAuth(w, r, isForm, http.StatusBadRequest, reason2faNotEnabled)
+		return nil, false
+	}
+	return state, true
+}
+
+// sessionBudget spends one of the pending session's code checks, and
+// refuses without spending when the budget cannot be read.
+func (p *TwoFAPlugin) sessionBudget(w http.ResponseWriter, r *http.Request, isForm bool, sess *Session, userID string) bool {
+	if p.sessionGuesses == nil {
+		return true
+	}
+	allowed, retry, err := p.sessionGuesses.Admit(r.Context(), sha256hex(sess.Token))
+	if err != nil {
+		slog.Default().Warn("auth: 2fa session budget store error: failing closed", "err", err)
+		w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
+		refuseAuth(w, r, isForm, http.StatusServiceUnavailable, reasonTryAgainShortly)
+		return false
+	}
+	if allowed {
+		return true
+	}
+	return p.endSpentSession(w, r, isForm, sess, userID)
+}
+
+// endSpentSession deletes a pending session out of code checks and refuses it.
+func (p *TwoFAPlugin) endSpentSession(w http.ResponseWriter, r *http.Request, isForm bool, sess *Session, userID string) bool {
+	if err := p.mgr.SessionStore().Delete(r.Context(), sess.Token); err != nil {
+		refuseAuth(w, r, isForm, http.StatusInternalServerError, reasonCouldNotEndTheSignIn)
+		return false
+	}
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind:   "2fa.challenge_locked",
+		UserID: userID,
+		Remote: remoteHost(r),
+	})
+	refuseAuth(w, r, isForm, http.StatusUnauthorized, reasonTooManyAttempts)
+	return false
+}
+
+// passChallenge finishes a passed challenge: the fresh verified session is
+// minted, the success is audited and the request is answered.
+func (p *TwoFAPlugin) passChallenge(w http.ResponseWriter, r *http.Request, isForm bool, sess *Session, userID, method string) {
+	if !p.completeStepUp(w, r, sess) {
+		return
+	}
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind:   "2fa.challenge_succeeded",
+		UserID: userID,
+		Remote: remoteHost(r),
+		Meta:   map[string]string{"method": method},
+	})
+	p.answerVerified(w, r, isForm, method == "backup_code")
+}
+
+// answerVerified answers a passed challenge: a redirect for a form, else
+// JSON saying whether a backup code did it.
+func (p *TwoFAPlugin) answerVerified(w http.ResponseWriter, r *http.Request, isForm, backupCode bool) {
+	if isForm {
+		http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if backupCode {
+		json.NewEncoder(w).Encode(map[string]any{"verified": true, "backup_code": true})
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]any{"verified": true})
 }
 
 // HasTwoFactorEnabled reports whether userID has an enabled factor. Implements TwoFactorChecker.

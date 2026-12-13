@@ -9,6 +9,15 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: refused-before-the-limiter-counts
+    rule: Every limiter-bearing route of the mailed sign-in, verification and 2FA flows refuses a request it refuses anyway (a cross-site post, a media type it does not decode, a missing session) before its limiter counts it, so a page on another site cannot spend a visitor's budget.
+    enforced_by:
+      - test: battery/auth.TestRefusedRequestsSpareTheBudget
+  - id: reset-fails-when-sibling-links-stay
+    rule: A password reset whose purge of the account's other reset links fails answers 500, as it does for a failed magic-link purge, while a token store without MagicLinkTokenPurger is warned about and serves on.
+    enforced_by:
+      - test: battery/auth.TestResetFailsIfSiblingPurgeFails
+      - test: battery/auth.TestNonPeekingStoreStillServesOwnFlows
   - id: plugin-config
     rule: A link lives 15 minutes by default, send gets a 10/min and verify a 30/min per-IP floor, and Init refuses a bad BaseURL, the in-memory token store in production, and a missing or unsafe TwoFactorURL next to a 2FA plugin.
     enforced_by:

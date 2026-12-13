@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/query"
 )
 
@@ -61,5 +62,48 @@ func TestInjectTenantIDFailsClosedNoTenant(t *testing.T) {
 	InjectTenantID(data2, SetTenantID(context.Background(), "real-tenant"))
 	if data2["tenant_id"] != "real-tenant" {
 		t.Fatalf("resolved tenant did not overwrite body value: %v", data2["tenant_id"])
+	}
+}
+
+func TestBlankTenantFailsClosed(t *testing.T) {
+	for _, b := range []string{"", " ", "\t\n"} {
+		qb := query.Select("id").From("items")
+		ApplyTenantFilter(qb, b)
+		sqlStr, args := qb.Build()
+		if !strings.Contains(sqlStr, "tenant_id IS NULL AND 1=0") || len(args) != 0 {
+			t.Fatalf("ApplyTenantFilter(%q) = (%q, %v); want fail-closed tenant_id IS NULL AND 1=0 with no args", b, sqlStr, args)
+		}
+
+		data := map[string]any{"tenant_id": "victim", "name": "x"}
+		InjectTenantID(data, SetTenantID(context.Background(), b))
+		if v, ok := data["tenant_id"]; ok {
+			t.Fatalf("InjectTenantID with blank tenant %q left tenant_id=%v", b, v)
+		}
+
+		var mwSeen string
+		h := TenantMiddleware("X-Tenant-ID")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mwSeen = GetTenantID(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req = req.WithContext(handler.SetTenant(req.Context(), b))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if mwSeen != "" {
+			t.Fatalf("TenantMiddleware set blank tenant %q -> %q", b, mwSeen)
+		}
+
+		var resSeen string
+		rh := ResolveMiddleware(func(context.Context) string { return b })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			resSeen = GetTenantID(r.Context())
+		}))
+		rh.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+		if resSeen != "" {
+			t.Fatalf("ResolveMiddleware set blank tenant %q -> %q", b, resSeen)
+		}
+		if got := handler.GetTenantID(SetTenantID(context.Background(), b)); got != "" {
+			t.Fatalf("SetTenantID(%q) stored %q; want empty", b, got)
+		}
+		if got := GetTenantID(handler.SetTenantID(context.Background(), b)); got != "" {
+			t.Fatalf("GetTenantID(handler.SetTenantID(%q)) = %q; want empty", b, got)
+		}
 	}
 }

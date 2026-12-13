@@ -216,3 +216,84 @@ func TestMemoryDeadLetterListIsBounded(t *testing.T) {
 		t.Errorf("kept %s..%s, want j1000..j1 with the oldest evicted", dead[0].ID, dead[len(dead)-1].ID)
 	}
 }
+
+// TestMemoryReplayFencesConcurrentCalls pins that concurrent ReplayJob calls
+// for the same dead-letter job re-enqueue it at most once, while a failed or
+// panicking replay releases the claim so a retry succeeds.
+func TestMemoryReplayFencesConcurrentCalls(t *testing.T) {
+	t.Parallel()
+	q := NewMemoryQueue(0)
+	t.Cleanup(func() { _ = q.Close() })
+	ctx := context.Background()
+
+	q.retainDead(Job{ID: "pay-1", Type: "charge", MaxAttempts: 1})
+	pctx := &pauseCtx{Context: ctx, arrived: make(chan struct{}), release: make(chan struct{})}
+	type result struct {
+		ok  bool
+		err error
+	}
+	first := make(chan result, 1)
+	go func() {
+		ok, err := q.ReplayJob(pctx, "pay-1")
+		first <- result{ok, err}
+	}()
+	<-pctx.arrived
+
+	secondOK, secondErr := q.ReplayJob(ctx, "pay-1")
+	close(pctx.release)
+	r1 := <-first
+	if r1.err != nil || secondErr != nil || r1.ok == secondOK {
+		t.Fatalf("concurrent ReplayJob = (%v,%v) and (%v,%v), want exactly one true with nil errors",
+			r1.ok, r1.err, secondOK, secondErr)
+	}
+
+	if got, err := q.Dequeue(ctx); err != nil || got.ID != "pay-1" {
+		t.Fatalf("first Dequeue = %+v, %v; want pay-1", got, err)
+	}
+	if dup, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+		t.Errorf("concurrent ReplayJob enqueued duplicate copy: %+v (err=%v)", dup, err)
+	}
+
+	q.retainDead(Job{ID: "pay-2", Type: "charge", MaxAttempts: 1})
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if ok, err := q.ReplayJob(cctx, "pay-2"); ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled ReplayJob = %v, %v; want false, context.Canceled", ok, err)
+	}
+	if ok, err := q.ReplayJob(ctx, "pay-2"); !ok || err != nil {
+		t.Fatalf("retry ReplayJob after failure = %v, %v; want true, nil", ok, err)
+	}
+	assertReplaySurvivesPanic(t, ctx)
+}
+
+func assertReplaySurvivesPanic(t *testing.T, ctx context.Context) {
+	t.Helper()
+	q := NewMemoryQueue(0)
+	t.Cleanup(func() { _ = q.Close() })
+	q.retainDead(Job{ID: "pay-panic", Type: "charge", MaxAttempts: 1})
+	panicked := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		var nilCtx context.Context
+		_, _ = q.ReplayJob(nilCtx, "pay-panic")
+	}()
+	if !panicked {
+		t.Fatal("expected nil-ctx ReplayJob to panic")
+	}
+	if ok, err := q.ReplayJob(ctx, "pay-panic"); !ok || err != nil {
+		t.Fatalf("ReplayJob after panic = %v, %v; want true, nil (replay flag wedged)", ok, err)
+	}
+	if ok, err := q.ReplayJob(ctx, "pay-panic"); ok || err != nil {
+		t.Fatalf("second ReplayJob after panic recovery = %v, %v; want false, nil", ok, err)
+	}
+	if got, err := q.Dequeue(ctx); err != nil || got.ID != "pay-panic" {
+		t.Fatalf("Dequeue after panic recovery = %+v, %v; want pay-panic", got, err)
+	}
+	if dup, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("unexpected second job after panic recovery: %+v (err=%v)", dup, err)
+	}
+}

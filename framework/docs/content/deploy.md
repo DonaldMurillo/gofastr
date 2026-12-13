@@ -156,7 +156,7 @@ framework.WithTLS(framework.TLSConfig{AutoCert: &framework.AutoCertConfig{
 
 For an app on a home or office network, `framework.TLSConfig{LocalCA: &framework.LocalCAConfig{Dir: "/var/lib/myapp/ca"}}` issues the certificate from a private certificate authority that each device installs once; see [Local network](local-network.md#https-on-the-network-tlsconfiglocalca).
 
-You can also pass a custom `*tls.Config` via `TLSConfig.Config` (TLS 1.2 minimum enforced). `AutoCert` refuses handshakes for unlisted hostnames; set `DirectoryURL` to Let's Encrypt staging while testing. Plain HTTP on the TLS port returns 400—run a separate `:80` listener or proxy if you need HTTP→HTTPS redirects.
+You can also pass a custom `*tls.Config` via `TLSConfig.Config` (TLS 1.2 minimum enforced; a `GetConfigForClient` callback cannot lower the outer `Config.MinVersion` or drop its configured `CipherSuites`). `AutoCert` refuses handshakes for unlisted hostnames; set `DirectoryURL` to Let's Encrypt staging while testing. Plain HTTP on the TLS port returns 400—run a separate `:80` listener or proxy if you need HTTP→HTTPS redirects.
 
 ### HTTP versions
 
@@ -219,6 +219,8 @@ app.Router().SetRouteTimeout("POST", "/exports", router.NoTimeout)
 ```
 
 Note that `WriteTimeout` still caps the whole response, so a route budget above 60s also needs `WithHTTPServerTimeouts` raised. `AppConfig.DisableRequestTimeout` removes the timeout middleware (including per-route budgets) and zeroes unset `ReadTimeout`/`WriteTimeout`.
+
+`app.Router().LongestBudget()` reports the longest budget a registered route is enforced under, and whether a route is exempt. With `WithIdempotency`, `Start` refuses a store whose in-flight TTL does not outlive that deadline (see [Idempotency](idempotency.md)), so raise the store's in-flight TTL (`middleware.WithMemoryIdempotencyInFlightTTL` / `WithSQLIdempotencyInFlightTTL`) together with a route budget.
 
 ### SSE and streaming
 

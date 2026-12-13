@@ -35,6 +35,10 @@ invariants:
     rule: New panics on a negative MaxAge.
     enforced_by:
       - test: battery/sitesearch.TestNegativeMaxAgePanics
+  - id: only-anonymously-allowed-pages-indexed
+    rule: Live builds and initialized static exports index a route only when its anonymous PagePolicy returns DecisionAllow, keeping Block, Redirect and RenderAlt gated screens out of the anonymous index.
+    enforced_by:
+      - test: battery/sitesearch.TestRenderAltGatedPageExcluded
 decisions:
   - id: build-slot-is-a-channel
     date: 2026-11-20
