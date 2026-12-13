@@ -412,18 +412,11 @@ func isClassByte(c byte) bool {
 }
 
 func droppableClasses(css string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	if _, ok := pruneCSS(css, func(t string) bool {
-		if _, dup := seen[t]; !dup {
-			seen[t] = struct{}{}
-			out = append(out, t)
-		}
-		return false
-	}); !ok {
+	plan := compileCSSPrunePlan(css)
+	if plan == nil {
 		return nil
 	}
-	return out
+	return plan.droppable
 }
 
 var groupAtRules = map[string]bool{
@@ -431,106 +424,19 @@ var groupAtRules = map[string]bool{
 }
 
 func pruneCSS(css string, has func(string) bool) (string, bool) {
-	var b strings.Builder
-	end, ok := pruneBlock(css, 0, has, &b)
-	if !ok || end != len(css) {
+	plan := compileCSSPrunePlan(css)
+	if plan == nil {
 		return "", false
 	}
-	return b.String(), true
-}
-
-func pruneBlock(css string, i int, has func(string) bool, out *strings.Builder) (int, bool) {
-	for {
-		i = skipSpaceAndComments(css, i)
-		if i >= len(css) || css[i] == '}' {
-			return i, true
-		}
-		start := i
-		j, ok := scanPrelude(css, i)
-		if !ok {
-			return 0, false
-		}
-		if css[j] == ';' { // a statement: @import, @layer a, b;
-			out.WriteString(css[start : j+1])
-			i = j + 1
-			continue
-		}
-		if j == start {
-			return 0, false
-		}
-		prelude := css[start:j]
-		close, ok := matchBrace(css, j)
-		if !ok {
-			return 0, false
-		}
-		if prelude[0] == '@' {
-			name := prelude
-			if k := strings.IndexAny(name, " \t\n\r\f({"); k >= 0 {
-				name = name[:k]
-			}
-			if groupAtRules[strings.ToLower(name)] {
-				var inner strings.Builder
-				end, ok := pruneBlock(css, j+1, has, &inner)
-				if !ok || end != close {
-					return 0, false
-				}
-				if inner.Len() > 0 || strings.EqualFold(name, "@layer") {
-					out.WriteString(prelude)
-					out.WriteByte('{')
-					out.WriteString(inner.String())
-					out.WriteByte('}')
-				}
-			} else {
-				out.WriteString(css[start : close+1])
-			}
-		} else if selectorMayMatch(prelude, has) {
-			out.WriteString(css[start : close+1])
-		}
-		i = close + 1
-	}
-}
-
-func selectorMayMatch(sel string, has func(string) bool) bool {
-	depth, alive := 0, true
-	for i := 0; i < len(sel); i++ {
-		switch c := sel[i]; c {
-		case '\\':
-			return true
-		case '"', '\'':
-			i = skipString(sel, i) - 1
-		case '/':
-			if i+1 < len(sel) && sel[i+1] == '*' {
-				i = skipSpaceAndComments(sel, i) - 1
-			}
-		case '(', '[':
-			depth++
-		case ')', ']':
-			depth--
-		case ',':
-			if depth == 0 {
-				if alive {
-					return true
-				}
-				alive = true
-			}
-		case '.':
-			if depth > 0 || !strings.HasPrefix(sel[i+1:], subsetPrefix) {
-				continue
-			}
-			j := i + 1 + len(subsetPrefix)
-			for j < len(sel) && isClassByte(sel[j]) {
-				j++
-			}
-			if j < len(sel) && (sel[j] == '\\' || sel[j] >= 0x80) {
-				return true
-			}
-			if !has(sel[i+1 : j]) {
-				alive = false
-			}
-			i = j - 1
+	present := make([]byte, len(plan.droppable))
+	for i, cls := range plan.droppable {
+		if has(cls) {
+			present[i] = '1'
+		} else {
+			present[i] = '0'
 		}
 	}
-	return alive
+	return plan.prune(present), true
 }
 
 func scanPrelude(css string, i int) (int, bool) {

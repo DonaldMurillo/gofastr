@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -23,14 +23,19 @@ var ErrNoResolver = errors.New("app: no such resolver")
 
 type resolverFn func(ctx context.Context) (any, error)
 
-type resolverID struct{ name string }
+var resolverKeySeq atomic.Uint64
+
+type resolverID struct {
+	name string
+	seq  uint64
+}
 
 // Key names a route resolver and the type it resolves to.
 type Key[T any] struct{ id *resolverID }
 
 // NewKey returns a new resolver key for values of type T.
 func NewKey[T any](name string) *Key[T] {
-	return &Key[T]{id: &resolverID{name: name}}
+	return &Key[T]{id: &resolverID{name: name, seq: resolverKeySeq.Add(1)}}
 }
 
 // Name returns the name the key was created with.
@@ -209,22 +214,16 @@ func runEagerResolvers(ctx context.Context, screen *Screen) {
 	if !ok {
 		return
 	}
-	eager := eagerDeclsFor(screen)
-	if len(eager) == 0 {
-		return
-	}
-	decls := resolverDecls(screen)
-	for _, d := range eager {
+	for _, d := range eagerDeclsFor(screen) {
 		cell := st.store.cellFor(d.id)
 		if cell.done != nil {
 			continue // a guard read it before the eager pass
 		}
-		idx := slices.IndexFunc(decls, func(x resolverDecl) bool { return x.id == d.id })
-		cell.resolve(resolverRunCtx(ctx, decls, idx), d.fn, st.phase)
+		cell.resolve(resolverRunCtx(ctx, d.id), d.fn, st.phase)
 	}
 }
 
-func resolverRunCtx(ctx context.Context, decls []resolverDecl, idx int) context.Context {
+func resolverRunCtx(ctx context.Context, id *resolverID) context.Context {
 	scopeCtx := ctx
 	if pageCtx, ok := ctx.Value(pageIDCtxKey{}).(context.Context); ok {
 		scopeCtx = pageCtx
@@ -233,27 +232,11 @@ func resolverRunCtx(ctx context.Context, decls []resolverDecl, idx int) context.
 	if !render.HasIDScope(base) {
 		return base
 	}
-	return render.WithIDNamespaceKind(base, 'v', resolverNamespace(decls, idx))
+	return render.WithIDNamespaceKind(base, 'v', resolverNamespace(id))
 }
 
-func resolverNamespace(decls []resolverDecl, idx int) string {
-	name := ""
-	if idx >= 0 && idx < len(decls) {
-		name = decls[idx].id.name
-	}
-	if name != "" && !strings.Contains(name, "#") && !resolverNameDup(decls, idx, name) {
-		return name
-	}
-	return name + "#" + strconv.Itoa(idx)
-}
-
-func resolverNameDup(decls []resolverDecl, idx int, name string) bool {
-	for i, d := range decls {
-		if i != idx && d.id.name == name {
-			return true
-		}
-	}
-	return false
+func resolverNamespace(id *resolverID) string {
+	return id.name + "#" + strconv.FormatUint(id.seq, 10)
 }
 
 // ResolverError is the error Key.Get returns (and a failing fill or Load propagates): the resolver
@@ -347,19 +330,19 @@ func (k *Key[T]) Get(ctx context.Context) (T, error) {
 	if !ok {
 		return zero, fmt.Errorf("app: %q read outside a render: %w", k.id.name, ErrNoResolver)
 	}
-	decls := resolverDecls(st.screen)
-	idx := -1
-	for i, d := range decls {
+	var decl resolverDecl
+	found := false
+	for _, d := range resolverDecls(st.screen) {
 		if d.id == k.id {
-			idx = i
+			decl, found = d, true
 			break
 		}
 	}
-	if idx < 0 {
+	if !found {
 		return zero, fmt.Errorf("%w: %q", ErrNoResolver, k.id.name)
 	}
 	cell := st.store.cellFor(k.id)
-	val, err := cell.resolve(resolverRunCtx(ctx, decls, idx), decls[idx].fn, st.phase)
+	val, err := cell.resolve(resolverRunCtx(ctx, k.id), decl.fn, st.phase)
 	if err != nil {
 		return zero, &ResolverError{Name: k.id.name, Phase: cell.phase, Err: err}
 	}

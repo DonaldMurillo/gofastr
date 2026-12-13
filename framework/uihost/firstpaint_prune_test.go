@@ -82,31 +82,27 @@ func TestCSSPrunePlanMatchesPruneCSSWithoutReparsing(t *testing.T) {
 		t.Fatalf("compileCSSPrunePlan returned nil")
 	}
 	idx, _ := buildDroppableIndex(plan.droppable, nil)
-	for _, active := range [][]string{
-		nil,
-		{"fui-a"},
-		{"fui-a", "fui-b"},
-		{"fui-c"},
-		{"fui-b", "fui-e"},
+	for _, tc := range []struct {
+		active []string
+		want   string
+	}{
+		{nil, `@layer base{}@layer ui{.plain,.fui-d{color:green}}`},
+		{[]string{"fui-a"}, `@layer base{}@layer ui{.fui-a{color:red}.plain,.fui-d{color:green}}`},
+		{[]string{"fui-a", "fui-b"}, `@layer base{}@layer ui{.fui-a{color:red}.fui-a.fui-b,.fui-c{color:blue}.plain,.fui-d{color:green}@media (min-width:40rem){.fui-b{display:flex}}}`},
+		{[]string{"fui-c"}, `@layer base{}@layer ui{.fui-a.fui-b,.fui-c{color:blue}.plain,.fui-d{color:green}}`},
+		{[]string{"fui-b", "fui-e"}, `@layer base{}@layer ui{.plain,.fui-d{color:green}@media (min-width:40rem){.fui-b{display:flex}.fui-e{display:none}}}`},
 	} {
 		present := make([]byte, len(plan.droppable))
 		for i := range present {
 			present[i] = '0'
 		}
-		activeSet := map[string]bool{}
-		for _, c := range active {
-			activeSet[c] = true
+		for _, c := range tc.active {
 			if pos, ok := idx[c]; ok {
 				present[pos] = '1'
 			}
 		}
-		got := plan.prune(present)
-		want, ok := pruneCSS(css, func(tok string) bool { return activeSet[tok] })
-		if !ok {
-			t.Fatalf("pruneCSS failed")
-		}
-		if got != want {
-			t.Errorf("active=%v mismatch:\ngot:  %s\nwant: %s", active, got, want)
+		if got := plan.prune(present); got != tc.want {
+			t.Errorf("active=%v mismatch:\ngot:  %s\nwant: %s", tc.active, got, tc.want)
 		}
 	}
 }

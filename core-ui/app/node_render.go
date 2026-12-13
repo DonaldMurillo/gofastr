@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
+	nethtml "golang.org/x/net/html"
 )
 
 // NodeLayoutFunc builds one layout layer's body as a lazy [render.Node] tree
@@ -31,12 +32,19 @@ func NewNodeLayout(name string, spec LayoutSpec, build NodeLayoutFunc) *Layout {
 		defer render.ReleaseBuf(w)
 		var excl [][2]int
 		t.chromeExcl, t.chromeBuf = &excl, w
-		defer func() { t.chromeExcl, t.chromeBuf = nil, nil }()
 		cb := render.NewRegionBatch(layoutChromeCtx(ctx, t.key), 1)
+		settled := false
+		defer func() {
+			if !settled {
+				settleChromeBatch(cb, w, 0, t, excl, t.fills)
+			}
+			t.chromeExcl, t.chromeBuf, t.pendingAreas, t.usedMaterializedSlot = nil, nil, nil, false
+		}()
 		if n := build(cb.Context(0), t); n != nil {
 			n.RenderTo(w)
 		}
-		settleChromeBatch(cb, w, 0, excl, t.fills)
+		settleChromeBatch(cb, w, 0, t, excl, t.fills)
+		settled = true
 		return w.HTML()
 	})
 	l.nodeBuild = build
@@ -198,7 +206,7 @@ func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx 
 			if d.factory != nil {
 				containedGuardAltTo(areaCtx, d.factory, w)
 			}
-			settleBufBatch(ab, w, bodyStart)
+			t.finishRouteAreaBuf(ab, w, bodyStart)
 			return
 		}
 	}
@@ -207,15 +215,19 @@ func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx 
 	}
 	m, _ := MatchFromContext(t.ctx)
 	writeContainedAreaNode(areaCtx, fn, m, w)
-	settleBufBatch(ab, w, bodyStart)
+	t.finishRouteAreaBuf(ab, w, bodyStart)
 }
 
-func settleBufBatch(b *render.RegionBatch, w *render.Buf, start int) {
+func (t *LayoutTree) finishRouteAreaBuf(ab *render.RegionBatch, w *render.Buf, start int) {
 	seg := w.Bytes()[start:]
 	if bytes.ContainsAny(seg, "iI") {
-		b.ReserveRendered(0, render.HTML(seg))
+		ab.ReserveRendered(0, render.HTML(seg))
 	}
-	settle := b.Settle(0)
+	if t.chromeExcl != nil {
+		t.pendingAreas = append(t.pendingAreas, ab)
+		return
+	}
+	settle := ab.Settle(0)
 	if bytes.Contains(seg, []byte("gofastr-idref-")) {
 		raw := string(seg)
 		if settled := settle(render.HTML(raw)); string(settled) != raw {
@@ -225,48 +237,136 @@ func settleBufBatch(b *render.RegionBatch, w *render.Buf, start int) {
 	}
 }
 
-func settleChromeBatch(cb *render.RegionBatch, w *render.Buf, start int, excl [][2]int, fills *fillSet) {
+func settleChromeBatch(cb *render.RegionBatch, w *render.Buf, start int, t *LayoutTree, excl [][2]int, fills *fillSet) {
 	end := w.Len()
-	reserveChromeSlices(cb, w.Bytes(), start, end, excl)
-	settle := cb.Settle(0)
-	settleLayerFills(fills, settle)
+	reserveChromeSlices(cb, w.Bytes(), start, end, excl, t)
+	settles := make([]func(render.HTML) render.HTML, 0, 1+len(t.pendingAreas))
+	settles = append(settles, cb.Settle(0))
+	for _, ab := range t.pendingAreas {
+		settles = append(settles, ab.Settle(0))
+	}
+	settleLayerFills(fills, settles)
 	if bytes.Contains(w.Bytes()[start:end], []byte("gofastr-idref-")) {
 		raw := string(w.Bytes()[start:end])
-		if settled := settle(render.HTML(raw)); string(settled) != raw {
+		cur := render.HTML(raw)
+		for _, s := range settles {
+			cur = s(cur)
+		}
+		if string(cur) != raw {
 			w.Truncate(start)
-			w.WriteHTML(settled)
+			w.WriteHTML(cur)
 		}
 	}
 }
 
-func reserveChromeSlices(b *render.RegionBatch, buf []byte, start, end int, excl [][2]int) {
+func reserveChromeSlices(b *render.RegionBatch, buf []byte, start, end int, excl [][2]int, t *LayoutTree) {
+	reserveSeg := func(seg []byte) {
+		if !bytes.ContainsAny(seg, "iI") {
+			return
+		}
+		if t.usedMaterializedSlot && t.key != "" {
+			reserveChromeExcludingSlots(b, seg, t.key)
+			return
+		}
+		b.ReserveRendered(0, render.HTML(seg))
+	}
 	pos := start
 	for _, r := range excl {
 		if r[0] > pos {
-			if seg := buf[pos:min(r[0], end)]; bytes.ContainsAny(seg, "iI") {
-				b.ReserveRendered(0, render.HTML(seg))
-			}
+			reserveSeg(buf[pos:min(r[0], end)])
 		}
 		if r[1] > pos {
 			pos = r[1]
 		}
 	}
 	if pos < end {
-		if seg := buf[pos:end]; bytes.ContainsAny(seg, "iI") {
-			b.ReserveRendered(0, render.HTML(seg))
+		reserveSeg(buf[pos:end])
+	}
+}
+
+func reserveChromeExcludingSlots(b *render.RegionBatch, seg []byte, key string) {
+	z := nethtml.NewTokenizer(bytes.NewReader(seg))
+	skipTag, skipDepth := "", 0
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			return
+		}
+		if tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken {
+			handleChromeStartTag(b, z, tt == nethtml.StartTagToken, key, &skipTag, &skipDepth)
+		} else if tt == nethtml.EndTagToken && skipDepth > 0 {
+			if tag, _ := z.TagName(); string(tag) == skipTag {
+				skipDepth--
+			}
 		}
 	}
 }
 
-func settleLayerFills(fills *fillSet, settle func(render.HTML) render.HTML) {
+func handleChromeStartTag(b *render.RegionBatch, z *nethtml.Tokenizer, isStart bool, key string, skipTag *string, skipDepth *int) {
+	tag, id, isSlot := inspectChromeTag(z, key)
+	if *skipDepth > 0 {
+		if isStart && tag == *skipTag {
+			*skipDepth++
+		}
+		return
+	}
+	if isSlot {
+		if isStart {
+			*skipTag, *skipDepth = tag, 1
+		}
+		return
+	}
+	if id != "" {
+		render.ReserveID(b.Context(0), id)
+	}
+}
+
+func inspectChromeTag(z *nethtml.Tokenizer, key string) (tag, id string, isSlot bool) {
+	rawTag, more := z.TagName()
+	tag = string(rawTag)
+	for more {
+		k, v, next := z.TagAttr()
+		more = next
+		ks := string(k)
+		if id == "" && ks == "id" {
+			id = string(v)
+		}
+		if !isSlot && isMaterializedSlotAttr(ks, string(v), key) {
+			isSlot = true
+		}
+	}
+	return tag, id, isSlot
+}
+
+func isMaterializedSlotAttr(attr, val, key string) bool {
+	switch attr {
+	case "data-cui-layout-slot":
+		return val == key
+	case "data-cui-outlet":
+		return strings.HasPrefix(val, key+"#")
+	case "data-cui-area":
+		return strings.HasPrefix(val, key+"~")
+	case "data-cui-loading":
+		return val == key || strings.HasPrefix(val, key+"#") || strings.HasPrefix(val, key+"~")
+	default:
+		return false
+	}
+}
+
+func settleLayerFills(fills *fillSet, settles []func(render.HTML) render.HTML) {
 	if fills == nil {
 		return
 	}
 	for addr, tf := range fills.entries {
-		if strings.Contains(string(tf.html), "gofastr-idref-") {
-			tf.html = settle(tf.html)
-			fills.entries[addr] = tf
+		if !strings.Contains(string(tf.html), "gofastr-idref-") {
+			continue
 		}
+		cur := tf.html
+		for _, s := range settles {
+			cur = s(cur)
+		}
+		tf.html = cur
+		fills.entries[addr] = tf
 	}
 }
 
@@ -436,17 +536,24 @@ func (a *App) streamNodeDocument(
 	var excl [][2]int
 	tree.chromeExcl, tree.chromeBuf = &excl, w
 	cb := render.NewRegionBatch(layoutChromeCtx(ctx, key), 1)
+	settled := false
+	defer func() {
+		if !settled {
+			settleChromeBatch(cb, w, bodyStart, tree, excl, nil)
+		}
+		tree.chromeExcl, tree.chromeBuf, tree.pendingAreas, tree.usedMaterializedSlot = nil, nil, nil, false
+	}()
 	if layoutErr := runContainedNodeBuild(cb.Context(0), l.nodeBuild, tree, w); layoutErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, layoutErr)
 	}
-	tree.chromeExcl, tree.chromeBuf = nil, nil
 	if st.renderErr != nil {
 		return RenderResult{}, true, screenRenderPanicError(path, st.renderErr)
 	}
 	if invErr := checkNodeBuildInventory(l, key, w.Bytes()[bodyStart:], st.calls, st.hasStreamed, st.primStart-bodyStart, st.primEnd-bodyStart, tree.primaryCaptured); invErr != nil {
 		return RenderResult{}, true, invErr
 	}
-	settleChromeBatch(cb, w, bodyStart, excl, nil)
+	settleChromeBatch(cb, w, bodyStart, tree, excl, nil)
+	settled = true
 	writeDocShellClose(w, groupPrefix)
 
 	out := RenderResult{

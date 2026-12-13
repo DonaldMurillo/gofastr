@@ -2779,8 +2779,6 @@
 19 framework/uihost/exposure_headers_security_test.go TestLinkAlternatePathControlBytes
 18 framework/uihost/first_load_contract_test.go TestOnlyColorSchemeScriptBlocks
 27 framework/uihost/firstpaint.go patchPolicy
-33 framework/uihost/firstpaint_prune.go pruneBlock
-30 framework/uihost/firstpaint_prune.go selectorMayMatch
 17 framework/uihost/firstpaint_test.go TestFirstPaintCSPAllowsInlined
 16 framework/uihost/forwarded_proto_security_test.go TestForwardedProtoNeedsTrustedPeer
 16 framework/uihost/head_description_test.go descriptionContents
