@@ -362,18 +362,18 @@ secret-scan:
 		'Dockerfile' '*/Dockerfile' 'Dockerfile.*' '*/Dockerfile.*' \
 		'Makefile' '*/Makefile' \
 		| grep -v -E '(^|/)(node_modules|vendor|testdata/fixtures)/' || true); do \
-		for pattern in 'BEGIN RSA PRIVATE KEY' 'BEGIN PRIVATE KEY' 'BEGIN OPENSSH PRIVATE KEY' \
-			'(password|passwd|secret_key|api[-_]?key)(["'"'"']?\s*={1,2}|\s*:)\s*["'"'"'][A-Za-z0-9+/_.-]{8,}["'"'"']' \
-			'sk_(live|test)_[A-Za-z0-9]{10,}' 'ghp_[A-Za-z0-9]{36}' 'AKIA[0-9A-Z]{16}' 'xoxb-[0-9A-Za-z-]{10,}'; do \
-			matches=$$(grep -n -i -E "$$pattern" "$$file" 2>/dev/null | grep -v -E "not-a-secret:|nosecret:|for pattern in" || true); \
-			if [ -n "$$matches" ]; then \
-				found="$$found\n  $$file: $$matches"; \
-			fi; \
+		lines=$$(grep -niE -e 'BEGIN (RSA |OPENSSH )?PRIVATE KEY' \
+			-e '(password|passwd|secret_key|api[-_]?key)(["'"'"']?[[:space:]]*={1,2}|[[:space:]]*:)[[:space:]]*["'"'"'][A-Za-z0-9+/_.-]{8,}["'"'"']' \
+			-e 'sk_(live|test)_[A-Za-z0-9]{10,}' -e 'ghp_[A-Za-z0-9]{36}' \
+			-e 'AKIA[0-9A-Z]{16}' -e 'xoxb-[0-9A-Za-z-]{10,}' -- "$$file" 2>/dev/null \
+			| awk -F: '/^[0-9]+:/ && !/not-a-secret:|nosecret:/ {print $$1}'); \
+		for line in $$lines; do \
+			if [ -z "$$found" ]; then echo "✗ Potential secrets found:"; fi; \
+			found=yes; \
+			printf '  %s:%s\n' "$$file" "$$line"; \
 		done; \
 	done; \
 	if [ -n "$$found" ]; then \
-		echo "✗ Potential secrets found:"; \
-		printf '%b\n' "$$found"; \
 		exit 1; \
 	fi
 	@echo "  ✓ No secrets detected"

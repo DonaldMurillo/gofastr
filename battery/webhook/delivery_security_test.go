@@ -250,3 +250,47 @@ func mustSQLStore(t *testing.T) *SQLStore {
 	_, s := openSQLStore(t)
 	return s
 }
+
+func TestDeliveryLookupErrorPrivacy(t *testing.T) {
+	store := &leasedFlakyStore{MemoryStore: NewMemoryStore()}
+	mgr := New(store, Options{AllowPrivateNetworks: true})
+	ctx := t.Context()
+	sub, err := mgr.Subscribe(ctx, Subscriber{URL: "https://receiver.example", Secret: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Publish(ctx, "orders.created", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	mgr.tick(ctx)
+	rows, err := store.ListDeliveries(ctx, sub.ID, 1)
+	if err != nil || len(rows) != 1 || rows[0].LastError != "subscriber lookup failed" || rows[0].Status != StatusPending {
+		t.Fatalf("expected retry with generic lookup error, got %+v, %v", rows, err)
+	}
+}
+
+func TestInvalidStoredRequestClearsPreviousResponse(t *testing.T) {
+	ctx := t.Context()
+	store := NewMemoryStore()
+	mgr := New(store, Options{MaxAttempts: 3})
+	sub := Subscriber{ID: "sub", Active: true, URL: "https://receiver.example/%zz"}
+	if err := store.AddSubscriber(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	d := Delivery{ID: "delivery", SubscriberID: sub.ID, Status: StatusPending, Attempts: 1,
+		ResponseStatus: http.StatusBadGateway, ResponseBody: "previous response"}
+	if err := store.AddDelivery(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	mgr.tick(ctx)
+	got, err := store.GetDelivery(ctx, d.ID)
+	if err != nil || got == nil {
+		t.Fatalf("missing delivery: %v", err)
+	}
+	if got.LastError != "invalid webhook request" || got.ResponseStatus != 0 || got.ResponseBody != "" {
+		t.Errorf("unexpected request failure: %+v", got)
+	}
+	if got.Status != StatusPending || got.Attempts != 2 || got.NextAttemptAt.IsZero() {
+		t.Errorf("expected scheduled retry: %+v", got)
+	}
+}

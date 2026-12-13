@@ -19,7 +19,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 const requestDeadline = 30 * time.Second
@@ -274,10 +273,9 @@ func isTimeoutError(err error) bool {
 }
 
 func (r *Relay) modifyResponse(rt *routeRuntime, resp *http.Response) {
-	if loc := redirectLocation(resp); loc != "" {
+	if redirectLocation(resp) != "" {
 		r.logger.Warn("relay: refused upstream redirect",
 			"status", resp.StatusCode,
-			"location", textsafe.ScrubControlBytes(loc),
 			"upstream", rt.upstream.Host)
 		replaceWith502(resp, "upstream redirect refused\n")
 	}

@@ -34,8 +34,12 @@ func TestInteriorQuotesStayInValue(t *testing.T) {
 }
 
 func TestParserRejectsNULValues(t *testing.T) {
-	if _, err := Parse(strings.NewReader("KEY=value\x00suffix")); err == nil {
+	_, err := Parse(strings.NewReader("# comment\nKEY=private-prefix\x00private-suffix"))
+	if err == nil {
 		t.Fatal("NUL value accepted even though process environment cannot store it")
+	}
+	if got := err.Error(); !strings.Contains(got, "line 2") || !strings.Contains(got, "NUL") || strings.Contains(got, "private-") {
+		t.Errorf("expected line and reason without the value, got %q", got)
 	}
 }
 

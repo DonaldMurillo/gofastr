@@ -910,7 +910,7 @@ func (m *Manager) lookupAttemptSubscriber(ctx context.Context, d *Delivery) (*Su
 	if err != nil {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
-		d.LastError = fmt.Sprintf("subscriber lookup failed: %v", err)
+		d.LastError = "subscriber lookup failed"
 		m.schedule(d)
 		m.saveDelivery(*d)
 		return nil, false
@@ -963,7 +963,7 @@ func (m *Manager) authorizeAttempt(ctx context.Context, sub Subscriber, d *Deliv
 func (m *Manager) prepareAttemptRequest(ctx context.Context, sub Subscriber, d Delivery) (*http.Request, *http.Client, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.URL, bytes.NewReader(d.Payload))
 	if err != nil {
-		return nil, nil, errors.New(transportError(err, sub.Auth))
+		return nil, nil, errors.New("invalid webhook request")
 	}
 	now := m.nowFn()
 	ts := now.Unix()
@@ -1000,7 +1000,7 @@ func (m *Manager) executeAttempt(ctx context.Context, sub Subscriber, d *Deliver
 	if err != nil {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
-		d.LastError = transportError(err, sub.Auth)
+		d.LastError = transportError(err)
 		d.ResponseStatus, d.ResponseBody = 0, ""
 		m.settleFailure(ctx, sub, d)
 		return

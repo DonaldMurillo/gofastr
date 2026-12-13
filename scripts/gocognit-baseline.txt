@@ -1531,7 +1531,6 @@
 17 core/upload/local.go ResolveUnderRoot
 16 core/upload/serve_security_test.go TestServeGuardAppliesToHeadRequests
 29 core/upload/symlink_security_test.go TestLocalStorageRefusesSymlinkEscape
-26 core/upload/upload.go Handler
 19 core/webbotauth/base.go responseComponentValue
 22 core/webbotauth/directory.go responseTTL
 19 core/webbotauth/jwks.go parseJWK
@@ -3219,8 +3218,6 @@
 16 internal/browserpath/browserpath.go installLocations
 17 internal/deepcopy/deepcopy.go Value
 16 internal/deepcopy/deepcopy_test.go TestValuePreservesNilnessOnTypedPaths
-21 internal/dsnredact/dsnredact.go HasSecret
-27 internal/dsnredact/dsnredact.go Redact
 36 internal/dsnredact/dsnredact.go splitFields
 19 internal/dsnredact/dsnredact_test.go TestRedact
 17 internal/dsnredact/fallback_security_test.go TestRedactMalformedURLPasswordDelimiters

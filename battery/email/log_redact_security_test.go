@@ -131,3 +131,18 @@ func assertRedactBodySeesThroughObfuscation(t *testing.T) {
 		t.Errorf("RedactBody altered benign text with newline/tab: got %q, want %q", RedactBody(want), want)
 	}
 }
+
+func TestRedactLogHeaderNormalizesControls(t *testing.T) {
+	for _, tc := range []struct{ name, value, want string }{
+		{"URL with an encoded control", "Reset /reset?token=\tfixture", "Reset [REDACTED-URL]"},
+		{"Bearer with an invisible value prefix", "Bearer \u200b fixture", "Bearer [REDACTED]"},
+		{"Bearer with C1 and tab", "Bea\u0085rer\tfixture", "Bearer [REDACTED]"},
+		{"ordinary controls are still encoded", "Ready\tfor review", "Ready%09for review"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := redactLogHeader(tc.value); got != tc.want {
+				t.Errorf("redactLogHeader() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
