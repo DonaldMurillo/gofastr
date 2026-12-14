@@ -153,8 +153,8 @@ func TestTableIsATableWithScopedColumnHeaders(t *testing.T) {
 	}, nil)
 	// Two substrings bind every role to its element: the head with
 	// both headers scoped, and the body row with both cells.
-	has(t, got, `<table role="table"><caption id="table-applications-caption">Applications</caption>`+
-		`<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col"><a href="?dir=asc&amp;sort=name">Name</a></th>`+
+	has(t, got, `<table role="table"><caption data-cui-internal="" id="table-applications-caption">Applications</caption>`+
+		`<thead data-cui-internal="" role="rowgroup"><tr role="row"><th role="columnheader" scope="col"><a href="?dir=asc&amp;sort=name">Name</a></th>`+
 		`<th role="columnheader" scope="col">Environment</th></tr></thead>`,
 		"the head lost a role, a scope, or the caption that names the table")
 	has(t, got, `<tbody role="rowgroup"><tr role="row"><td data-label="Name" role="cell">blog</td><td data-label="Environment" role="cell">production</td></tr></tbody></table>`,
@@ -176,7 +176,7 @@ func TestTableScrollRegionIsFocusableAndNamedByItsCaption(t *testing.T) {
 	// One substring binds the three attributes to the one element
 	// that wraps the table, and the caption's id to the name that
 	// points at it: attributes render sorted, so the shape is exact.
-	has(t, got, `<div aria-labelledby="apps-caption" data-cui-internal="" data-hui-table-scroll="" role="region" tabindex="0"><table role="table"><caption id="apps-caption">Applications</caption>`,
+	has(t, got, `<div aria-labelledby="apps-caption" data-hui-table-scroll="" role="region" tabindex="0"><table role="table"><caption data-cui-internal="" id="apps-caption">Applications</caption>`,
 		"the scroll region does not carry focus and the caption's name on the one element that wraps the table")
 
 	unnamed := Table(TableProps{

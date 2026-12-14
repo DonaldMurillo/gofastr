@@ -20,7 +20,6 @@
 18 battery/admin/rbac_admin.go (*Battery).handlePermissions
 20 battery/admin/rbac_admin.go (*Battery).nonAssignableRole
 19 battery/admin/rbac_admin.go (*Battery).ownPermissionLost
-27 battery/admin/rbac_admin.go (*Battery).renderRoles
 18 battery/admin/rbac_test.go TestAssignAndGrantChangesHonorDeciderDeny
 23 battery/admin/rbac_test.go TestWildcardRoleChangesRequireDeciderAllow
 29 battery/admin/rbac_text_security_test.go TestRBACRefusesUnstorableNames
@@ -509,7 +508,6 @@
 18 battery/telemetry/telemetryui/review_test.go TestTabsSitOutsideMainAndKeepTheRange
 16 battery/telemetry/telemetryui/screens.go (*Screens).logs
 19 battery/telemetry/telemetryui/screens.go (*Screens).request
-23 battery/telemetry/telemetryui/screens.go (*Screens).requests
 24 battery/telemetry/telemetryui/screens.go readLine
 20 battery/telemetry/telemetryui/telemetryui_test.go TestIssuesGroupFailuresAndLeadToTheirRequests
 22 battery/webhook/attempts_security_test.go TestClaimConsumesAttemptCrashLoop
@@ -617,7 +615,6 @@
 53 cmd/gofastr/internal/appgen/appspec_blocks.go renderAppSpecCatalogBlock
 46 cmd/gofastr/internal/appgen/appspec_blocks.go renderAppSpecNodeExpressionForScreen
 37 cmd/gofastr/internal/appgen/appspec_composite_key_test.go TestSeedCountKeysDistinct
-25 cmd/gofastr/internal/appgen/appspec_controls.go renderAppSpecControlBlock
 34 cmd/gofastr/internal/appgen/appspec_ctx_literals_test.go TestEmittedUIConfigsSetCtx
 26 cmd/gofastr/internal/appgen/appspec_ctx_literals_test.go uiConfigsWithCtx
 26 cmd/gofastr/internal/appgen/appspec_e2e.go appSpecE2ECreateBody
@@ -798,7 +795,6 @@
 60 cmd/gofastr/internal/appspec/pack.go PackEntityDeclFromCall
 32 cmd/gofastr/internal/appspec/pack.go packDisplayFromExpr
 41 cmd/gofastr/internal/appspec/pack.go packReadFields
-33 cmd/gofastr/internal/appspec/render_parity_test.go TestRenderPanicParity
 18 cmd/gofastr/internal/appspec/screenroute.go screenRouteOnFrameworkRoute
 18 cmd/gofastr/internal/appspec/screenroute.go screenRouteProblem
 18 cmd/gofastr/internal/appspec/screens.go AppSpecLoginScreen
@@ -943,7 +939,6 @@
 17 cmd/gofastr/internal/packcmd/pack_check_test.go TestPackCheckNamesUnreadAndMissing
 17 cmd/gofastr/internal/packcmd/pack_cleanup_regression_test.go TestPackRecoversScreenTypes
 45 cmd/gofastr/internal/packcmd/pack_cleanup_regression_test.go TestPackRecoverySkipsSymlinkedGo
-28 cmd/gofastr/internal/packcmd/pack_controls.go reverseControlBlock
 17 cmd/gofastr/internal/packcmd/pack_entity_form_fields_test.go TestPackFormKeepsMultiWordFields
 25 cmd/gofastr/internal/packcmd/pack_node_blocks_test.go TestPackKeepsNodeBlocks
 20 cmd/gofastr/internal/packcmd/pack_nodes.go packAttachActions
@@ -2082,7 +2077,6 @@
 39 framework/entityui/list_render.go (*ListBuilder).render
 21 framework/entityui/list_render.go (*ListBuilder).state
 22 framework/entityui/list_render.go (*ListBuilder).toolbar
-40 framework/entityui/list_table.go (*ListBuilder).table
 17 framework/entityui/list_table.go (*UI).cellHTML
 20 framework/entityui/list_table.go phoneSlots
 25 framework/entityui/list_views.go (*ListBuilder).viewTabs
@@ -2346,7 +2340,6 @@
 61 framework/headless/strings_test.go TestHeadlessSaysNothingInEnglishOutsideStrings
 44 framework/headless/surface.go Card
 18 framework/headless/surface.go holdsInteractiveContent
-27 framework/headless/table.go Table
 21 framework/headless/table.go tableHeaderCell
 57 framework/headless/tabs.go Tabs
 21 framework/headless/tree.go treeNode
@@ -2612,8 +2605,6 @@
 42 framework/sdkdocs/cache_security_test.go TestArtifactCachePrivacy
 20 framework/sdkdocs/opmatrix_test.go TestExampleTabsUseValuesTheServerAccepts
 21 framework/sdkdocs/readonly_reference_test.go TestReadOnlyReferenceOmitsWrites
-18 framework/sdkdocs/screens.go (*entityScreen).endpointsTable
-16 framework/sdkdocs/screens.go (*entityScreen).fieldsTable
 26 framework/sdkdocs/screens.go exampleFilter
 28 framework/sdkdocs/sdkdocs.go (*site).artifactHandler
 16 framework/sdkdocs/sdkdocs.go (*site).includedEntities
@@ -2705,7 +2696,6 @@
 22 framework/ui/content_row.go ContentRow
 46 framework/ui/copybutton.go CopyButton
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
-20 framework/ui/datatable_variant_test.go TestDataTableEveryAlignAndWidthVariantIsDressed
 50 framework/ui/diffviewer.go DiffViewer
 19 framework/ui/diffviewer.go diffFileHeaders
 27 framework/ui/dropzone.go FileDropzone
@@ -2733,7 +2723,6 @@
 27 framework/ui/internal/treegate/alias_tokens_test.go TestNoRemovedAliasTokenReferences
 22 framework/ui/internal/treegate/inventory_test.go componentConstructorNames
 26 framework/ui/internal_marks_test.go TestKitMarksInternalSubtrees
-27 framework/ui/internal_marks_test.go exportedHTMLFuncs
 37 framework/ui/internal_marks_test.go parseStartTag
 38 framework/ui/internal_marks_test.go parseTagTree
 32 framework/ui/internal_marks_test.go prepInstead
@@ -2766,7 +2755,6 @@
 24 framework/ui/toast_ctlbytes_security_test.go TestToastCtlBytesDropped
 19 framework/ui/token_references_test.go TestEveryThemeTokenReferenceResolves
 16 framework/ui/tooltip_toplayer_e2e_test.go withoutBlock
-21 framework/ui/ui_datatable_card_security_test.go TestDataTable_QueryCarrySurvivesSortHref
 29 framework/ui/video.go Video
 22 framework/ui/waterfall.go Waterfall
 16 framework/ui/waterfall_test.go TestWaterfallKeepsEveryBarInsideTheAxis

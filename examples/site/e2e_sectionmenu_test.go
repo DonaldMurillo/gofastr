@@ -315,6 +315,7 @@ func TestE2E_SectionMenu_Gallery(t *testing.T) {
 						&& rect(linked, 'group-label').right <= toggle.getBoundingClientRect().left;
 				})()`, &aligned),
 				chromedp.Click(chromedp.CSS(menu+` `+toggle)),
+				chromedp.Click(chromedp.CSS(menu+` .cui-section-menu__subgroup:has(a[href="/components/button"]) > summary`)),
 				chromedp.WaitVisible(chromedp.CSS(menu+` details[open] a[href="/components/button"]`)),
 				chromedp.Click(chromedp.CSS(menu+` `+toggle)),
 				waitFor(`!document.querySelector('`+menu+` `+toggle+`').parentElement.open && location.pathname === '/docs/overview'`),
@@ -356,7 +357,7 @@ func TestE2E_SectionMenu_CurrentPageAndSheetFilter(t *testing.T) {
 		chromedp.Click(chromedp.CSS(docsTrigger)),
 		sheetOpen(drawer),
 		waitFor(`!!document.querySelector('`+sheet+` details[open] a[aria-current="page"]')`),
-		chromedptest.EvalInto(`[...document.querySelectorAll('`+sheet+` details[open]')].map(el=>el.closest('.cui-section-menu__group').querySelector('.cui-section-menu__group-label').textContent).join('|')`, &openGroup),
+		chromedptest.EvalInto(`[...document.querySelectorAll('`+sheet+` details[open]')].map(el=>el.matches('.cui-section-menu__subgroup') ? el.querySelector('summary').textContent : el.closest('.cui-section-menu__group').querySelector('.cui-section-menu__group-label').textContent).join('|')`, &openGroup),
 		chromedptest.EvalInto(`document.querySelector('`+sheet+` details[open] a[aria-current="page"]').textContent.trim()`, &current),
 		chromedptest.EvalInto(sheetTop, &before),
 		chromedp.SendKeys(chromedp.CSS(sheet+` .cui-section-menu__filter-input`), "datefield"),
@@ -369,8 +370,8 @@ func TestE2E_SectionMenu_CurrentPageAndSheetFilter(t *testing.T) {
 	if current != "Tabs" {
 		t.Errorf("current page = %q, want Tabs", current)
 	}
-	if openGroup != "Components" {
-		t.Errorf("sheet opened groups %q, want only Components", openGroup)
+	if openGroup != "Components|Navigation" {
+		t.Errorf("sheet opened groups %q, want only Components and Navigation", openGroup)
 	}
 	if shown != "DateField" {
 		t.Errorf(`filter "datefield" shows %q, want DateField`, shown)

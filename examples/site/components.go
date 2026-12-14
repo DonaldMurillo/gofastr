@@ -63,10 +63,6 @@ var (
 	categorySlug = gallery.CategorySlug
 )
 
-// groupCatalog, demoSectionMenuConfig, and componentGroup live in
-// components_sidebar.go, they share the SectionMenu builder with the
-// sidebar render. They are thin re-exports of gallery.Grouped(),
-// gallery.DemoSectionMenuConfig(), and gallery.Group respectively.
 // columnByID looks up a column in this session's board by container id.
 // Caller must hold sess.mu.
 func (sess *demoState) columnByID(id string) (int, *kanbanColumn) {
@@ -118,51 +114,6 @@ func optimisticDeleteDemo(ctx context.Context) render.HTML {
 	html := gallery.RenderOptimisticDeleteDemoFor(sess.deleteNotes)
 	sess.mu.Unlock()
 	return html
-}
-
-// =============================================================================
-// /components/, the index page listing every catalog entry as a card,
-// grouped by category: a ui.PageHeader, then one ui.Section per category
-// holding a ui.Grid of linked ui.Cards.
-// =============================================================================
-
-type ComponentsIndexScreen struct{}
-
-func (s *ComponentsIndexScreen) ScreenTitle(ctx context.Context) string { return "Components" }
-func (s *ComponentsIndexScreen) ScreenDescription(ctx context.Context) string {
-	return "Every framework/ui constructor, one page each."
-}
-func (s *ComponentsIndexScreen) ScreenType() app.ScreenType { return app.ScreenPage }
-
-func (s *ComponentsIndexScreen) Render() render.HTML {
-	groups := groupCatalog()
-
-	head := ui.PageHeader(ui.PageHeaderConfig{
-		Eyebrow:  "Components · " + versionLabel(),
-		Title:    "Every component, as typed Go.",
-		Subtitle: "One page per constructor. Use the sidebar to jump between them; it tracks the page you're on.",
-	})
-
-	sections := make([]render.HTML, 0, len(groups))
-	for _, g := range groups {
-		cards := make([]render.HTML, 0, len(g.Entries))
-		for _, c := range g.Entries {
-			cards = append(cards, ui.Card(ui.CardConfig{
-				Heading:      c.Name,
-				HeadingLevel: 3,
-				Description:  c.Desc,
-				Href:         "/components/" + c.Slug,
-				Variant:      ui.CardOutlined,
-			}))
-		}
-		sections = append(sections, ui.Section(ui.SectionConfig{
-			Heading:     g.Name,
-			Description: itoa(len(g.Entries)) + " constructors",
-			ID:          categorySlug(g.Name),
-		}, ui.Grid(ui.GridConfig{Min: "16rem", Gap: ui.GapMD}, cards...)))
-	}
-
-	return pageBody(head, ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, sections...))
 }
 
 // =============================================================================
@@ -236,14 +187,18 @@ func (s *ComponentShowcaseScreen) demoStage(ctx context.Context) render.HTML {
 }
 
 func (s *ComponentShowcaseScreen) crumbs(ctx context.Context) render.HTML {
+	group := groupForComponent(s.Entry.Slug)
 	return docpage.Crumbs(ctx, "Components", []ui.Crumb{
 		{Text: "Components", Href: "/components/"},
-		{Text: s.Entry.Category, Href: "/components/#" + categorySlug(s.Entry.Category)},
+		{Text: group.Name, Href: "/components/#" + group.ID},
 		{Text: s.Entry.Name, Current: true},
 	})
 }
 
 func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
+	if s.Entry.Slug == "datatable" {
+		return invoiceGuide(ctx)
+	}
 	pkg := componentPkg(s.Entry.Slug)
 	head := ui.PageHeader(ui.PageHeaderConfig{
 		Eyebrow:  s.Entry.Category,
@@ -264,6 +219,7 @@ func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
 		// instance are labeled "Live"; ones that show an explanatory
 		// note (need per-page wiring) are labeled "Note".
 		s.demoStage(ctx),
+		componentCLI(s.Entry.Slug),
 		// The site-local registered behaviour (behavior_ping.go), on the
 		// Button page: proof a host package ships behaviour the same way
 		// it ships a stylesheet.

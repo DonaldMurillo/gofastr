@@ -1,7 +1,15 @@
 # Implementation regression notes
 
+## 2026-12-14 - UI: typed DataTable columns
+
+- `ui.DataTable` pairs typed field access with each column. Keep stable sort keys independent of translated headings. Use `ui.DataTableRows` for schema-driven lists and explicit row IDs. Run `TestDataTableMatchesPrebuiltRows`, `TestNewComponentStartersBuild` and `TestE2E_InvoiceGuide` together. The [gallery review](proposals/component-gallery.md#datatable-add-a-sortable-amount-to-an-invoice-list) tracks the remaining work.
+- `TestKitMarksInternalSubtrees` needs an instantiated generic function and a sentinel returned by a real cell callback. A nil cell map missed the scroll wrapper marking caller content as framework-owned. Check both populated and empty tables when changing the boundary.
+
 ## 2026-12-13 - GoFastr website navigation
 
+- **Component starters** — `gofastr new component <slug>` and the guide preview share `internal/componentstarter/templates/<slug>.go`. Keep each file self-contained. Next time, run `TestNewComponent` and `TestComponentCLISection`, then log the first awkward change in the [gallery review](proposals/component-gallery.md#review-the-api-while-writing-each-example). Separate application logic from duplicated framework wiring.
+
+- **DataTable guide** — `ResponsiveRows` switches at 720px of container width, not viewport width. The prose column caps at that breakpoint, so use the catalog layout for the live table. `TestE2E_InvoiceGuide` checks desktop headings and phone row alignment: a trailing stack must not span empty meta/detail tracks at 320px.
 - **Scope** — [Website rework](proposals/gofastr-website.md), `examples/site`.
 - **Search focus** — `SectionMenu` used to inherit 14px menu text and was missing from `TestTextControlsAreBaseSizeOnPhones`. Reuse `internal/searchfield` for the native input and `style.TextControlCSS` for text sizing. Run `go test -tags chromium ./core-ui/interactive -run TestSectionMenuSheetFilterRestoresGroups` and tap Filter documentation in iPhone Safari: Close must stay visible without restricting pinch zoom.
 - **Search results** — Test with the software keyboard open and just one match. A content-sized bottom sheet shrinks down behind the keyboard. `TestE2E_SectionMenu_CurrentPageAndSheetFilter` checks the sheet’s top edge, not the sticky filter’s offset (the drag handle can scroll out of view).

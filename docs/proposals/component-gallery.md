@@ -1,0 +1,288 @@
+# Components: find a control, try it, copy the Go
+
+Proposal only · December 13, 2026 · Follow-up to [the website rework](gofastr-website.md).
+
+## What a reader sees today
+
+The [index](../../examples/site/components.go) groups 168 text cards under 16 headings. The [sidebar](../../examples/site/components_sidebar.go) puts all 168 names in one alphabetical list. A reader comparing a native date field with a calendar has to know both names. Someone looking for a slider has to guess whether it belongs under Forms or Inputs.
+
+I checked the rendered article for every index link on the live Go server. Of 168 pages, 24 have an **Example** section. Eight more embed a code sample inside a demo. Three display code or a diff as their *content*, not instructions for using the component. The remaining 133 have no preformatted block. Seven show **Note** instead of **Live**. Every API link goes to a package rather than the relevant symbol.
+
+Chrome loaded the index and all 168 pages at 320×568 and 1280×900 without document-level horizontal overflow or uncaught page errors. The index is 44 viewport heights on the phone and 15.5 on desktop. At 320px the first screen shows one complete card, no picture of a control, and instructions to use a sidebar that isn't there.
+
+I followed the Button card, toggled Ping, selected a Combobox suggestion, switched Tabs and tried Clear all on FilterChipBar at both sizes (emulated touch on the phone). Tabs shows Overview, Details and Settings; the example builds Overview and Pricing. Clear all returns 204 and leaves both chips in place, as the small print says. This is a structural audit with interaction spot checks, not a usability or accessibility sign-off on 168 demos.
+
+## Gallery
+
+- Keep **Components** as the link to `/components/`. The adjacent disclosure opens grouped links in the existing rail or phone sheet. Open the current group, show matches across groups when filtering, and restore expansion and scroll on return. Never list the gallery as its own child.
+- Title the page **Components**. Use the available content width. Start with a labeled search field and a group selector, then previews. Search for `calendar`, `date picker` or `DatePicker` and get the same result. Use the existing search field and server GET query, not another custom input or client filter engine.
+- Give each group a small visual sample and a link to its members. A group view shows the actual choices together: DateField, DatePicker, DateTimeField and TimePicker. Show the difference between typing a date and booking a range. Keep the query and selected group in the URL. Provide a clear reset and a useful no-results state.
+- One link per tile. Use inert illustrations or static samples without form controls, event handlers, IDs or runtime markers. Never put a button inside an anchor. Load working examples on the detail page so browsing the gallery doesn't fetch every optional behavior module.
+- Use one grouping for the gallery, breadcrumbs, rail and phone sheet. Preserve existing paths, category anchors and search aliases. Keep the [shared catalog](../../framework/gallery/gallery.go) usable by the theme editor; editorial groupings don't need to reorder its previews. Put recipes under **Building interfaces**, with links back from the relevant controls.
+
+## Component pages
+
+Use one reading column. Put the choice first: **Button** performs an action. For a destination, use **Link** or **LinkButton**. Follow with a working example and the smallest matching Go snippet, visible together. A plain submit button needs a form to do anything; show what submission did. Keep custom behavior registration as an advanced example, not the first thing after the preview.
+
+1. **Default.** Show the result, matching source and Copy. For examples that need setup, distinguish registration, screen and handler. Never offer mixed HTML and Go as a single copyable Go block.
+2. **Named examples.** Each shows one decision or state with its own source. For Button: four variants, sizes, disabled, icon-only and submit. For Combobox: local options versus an island. For DataTable: start with rows and a caption before adding GET sorting or an island. No empty sections for irrelevant states.
+3. **Interaction.** Say what is native, local or server-driven when it affects implementation. Demonstrate keyboard behavior, focus and recovery where relevant. Offer a reset for mutable demos. Include loading, empty and failure states only where meaningful.
+4. **Reference.** Required fields, types, defaults and dependencies, linked to the constructor and config, not just the package. End with useful alternatives. Link longer pages into the existing outline.
+
+References: [shadcn Button](https://ui.shadcn.com/docs/components/button) for small named examples, [Mantine Button](https://mantine.dev/core/button/) for states and variants, [Radix Dialog](https://www.radix-ui.com/primitives/docs/components/dialog) for anatomy and keyboard guidance. Borrow the organization, not their installation ceremony.
+
+**Prove it on Button, Combobox and DataTable first.** Extract displayed Go from the same compiled examples that render each preview. Test the published example with its imports, setup and routes. At 320px and desktop, find it by task, try it, copy it, then go Back without losing the gallery position. Check touch, keyboard, light and dark themes. Only expand to the next group after reviewing those three pages.
+
+## Review the API while writing each example
+
+For each entry in the queue, record **the task, the shortest working call, the first awkward change, and a recommendation**. Link the code and say what was actually run. Keep the findings here, not in the public guide. A compiling starter alone doesn't count as a design review.
+
+- **Build it twice.** Start from `gofastr new component <slug>`, then build the realistic example. Count what the developer has to coordinate: repeated keys, IDs, state, imports, handlers and setup outside the component. Separate app policy from plumbing.
+- **Use it.** Check the result at 320px and desktop. Try touch, keyboard, long values and the relevant empty or error state. Can someone tell what will happen, complete the task and recover? Note what still needs a real device.
+- **Change it.** Modify one thing a developer would reasonably change. List all the places that had to agree and what happens if one is missed. Rate the effort **low** (one edit), **medium** (multiple explicit steps) or **high** (hidden coupling or silent failure).
+- **Decide.** Keep the API, improve the example, or propose a framework change. For a proposal, show the smaller call, what stays under app control, the existing primitive it builds on, and a regression check. Get agreement before changing the public API.
+
+### DataTable: add a sortable amount to an invoice list
+
+**Basic table: low with typed columns, formerly medium. Filtered, selectable list: high.** The original starter repeated `customer` and `amount` in the cell map and column definitions. Changing just the cell key from `customer` to `client` compiled, but `TestNewComponentStartersBuild` panicked on the first row. The [renderer](../../framework/headless/table.go) rejects an unknown key; omitting a cell entirely is allowed and leaves it blank.
+
+The [full example](../../examples/site/guide_invoices.go) also formats money, filters records, follows invoice links and totals the selection. Those are app decisions. Three things make the UI harder to build than they need to be, in priority order:
+
+1. **Define a column and its cell together (implemented).** The [starter](../../internal/componentstarter/templates/datatable.go) now takes 6 lines for the function instead of 17. `ui.TextColumn` escapes the field value. A deliberate `row.Client` typo failed at compile time. `ui.HTMLColumn` handles the checkbox, link and amount stack in the full list. [DataTable](../../framework/ui/datatable.go) renders typed records through `DataTableRows`; `TestDataTableMatchesPrebuiltRows` compares the complete output. The full example lost its row loop and five repeated cell keys, but callbacks and shared selection constants still cost space.
+2. **Give sorting and paging one URL representation.** The toolbar sends `order=amount-desc`; the header sends `sort=amount&dir=desc`. `invoiceResults` reconciles them and `invoiceTable` copies the path and query into pagination. Look at [entity list queries](../../framework/entityui/list_query.go) before extracting a shared helper. Switching sort from either control should preserve the same filters and reset the page. The app still chooses valid sorts and runs the query on the server.
+3. **Bind selection once.** The example now shares `selectedIDs` and `bulkForm`, but still wires the header, row controls and form separately. Try letting a selection config supply those controls, including the form association. Check select-all on page two, review the total and return with the filters intact. The app must still validate the submitted IDs.
+
+`TestE2E_InvoiceGuide` exercises sorting, pagination, detail links, totals and clearing filters. At 320, 390 and 1280 CSS pixels in Chrome the filter and retry paths worked and axe reported no violations on initial load. This is not a real-device or screen-reader review. Keep the desktop table and phone rows from the same markup. A generator that copied the entire invoice app would hide these costs without removing any of them.
+
+### Other starters: first awkward change
+
+These are API findings, not completed interaction reviews. `TestNewComponentStartersBuild` builds every starter in its own package, then renders Button, Combobox and DataTable together. The changes below are proposals, not names to use in the public guides.
+
+| Task | Effort and evidence | Next check or proposal |
+| --- | --- | --- |
+| Change a [submit button](../../internal/componentstarter/templates/button.go) to a secondary action | Low. The variant is one field, but changing the visual style doesn't change the submit behavior. | Keep the API. Show `Type` beside `Variant` and check that Cancel does not submit. |
+| Replace a select with a [Combobox](../../internal/componentstarter/templates/combobox.go) | Medium. Options require a `framework/headless` import. [FormField](../../internal/componentstarter/templates/formfield.go) has the same issue for its input callback. | Try re-exporting `headless.ComboboxOption` and `headless.FieldControl` in `framework/ui`, following `ui.MultiSelectOption`. Compile an existing caller and a new UI-only caller against the same types. |
+| Restore the query in [SearchInput](../../internal/componentstarter/templates/searchinput.go) | Medium. The query goes in `ExtraAttrs["value"]` rather than a field on the config. | Try `SearchInputConfig{Value: query}`. Check prefilled text, clearing, and returning to a filtered page. |
+| Give a [modal](../../internal/componentstarter/templates/modal.go) an accessible name and a close button | High. Eight imports, a matching heading ID and `LabelledBy`, a header slot and a manual close action. [Drawer](../../internal/componentstarter/templates/drawer.go) repeats that work. | Try a shared `DialogHeader(title)` on the existing presets, with a localized close control. Keep custom slots. Check two dialogs on one page, keyboard dismissal and focus return. |
+| Enhance a [form](../../internal/componentstarter/templates/rpc-form-signal.go) with an RPC | High. The same endpoint goes into `Action` and `interactive.Post`, so the normal and enhanced submissions can drift. | Try deriving the default form action from a typed request. Verify both paths submit to the same handler; keep explicit fallback URLs possible. |
+| Add a [bar chart](../../internal/componentstarter/templates/barchart.go) without a visible heading | Medium. The starter builds a separate heading and passes its ID to `LabelledBy`, while Gauge accepts a label directly. | Try `Label` as a fallback when `LabelledBy` is absent. Check the accessible name and retain a decorative mode. |
+
+## Page-by-page review queue
+
+Each slug is the current `/components/{slug}` URL, grouped below by proposed destination. The marker describes today's page: **E** = Example section, **I** = inline sample, **D** = code displayed as demo data, **N** = note only, **–** = Live without a preformatted block. The text is the next example or review task, not a claim that the feature already works. All pages need matching source, including E pages.
+
+### Actions and shortcuts
+
+- `button` – Pair each variant with Go; contrast button and submit defaults.
+- `link` – Compare internal, external and button-styled navigation.
+- `copybutton` – Show the copied value, success and denied clipboard feedback.
+- `toolbar` – Group actions and distinguish separators from controls.
+- `actionlist` – Mix a destination and an action; contrast with Menu keyboard handling.
+- `shortcuthint` – Bind an actual shortcut and show the platform-specific hint.
+- `kbd` E Compare a key name in prose with a bound ShortcutHint.
+- `optimisticaction` – Make success and rollback independently reproducible.
+- `toggleaction` – Contrast a reversible action with mutually exclusive choices.
+
+### Text and number inputs
+
+- `textfield` – Show help, required and server-error states together.
+- `textarea` – Grow and shrink a multiline value; show the submitted text.
+- `searchinput` – Compare a standalone field with a GET form; verify clear and refocus.
+- `passwordinput` – Demonstrate reveal and the correct autofill purpose.
+- `onetimecode` – Paste a code with a leading zero and explain autofill.
+- `numberfield` – Illustrate native bounds and an out-of-range submission.
+- `numberinput` – Show stepper behavior at both limits; compare NumberField.
+- `inputgroup` – Attach units to a labeled amount and show what gets submitted.
+- `counter` E Compare a named local signal with a seeded store value.
+
+### Choices and sliders
+
+- `checkbox` – Show checked and unchecked form payloads.
+- `checkboxgroup` – Show several submitted values under one name.
+- `radio` – Show a labeled group, default selection and arrow-key changes.
+- `switch` – Show a boolean form setting; contrast with SignalToggle.
+- `toggle` E Index by SignalToggle too; display what the local signal changes.
+- `select` – Demonstrate a native single choice and a placeholder.
+- `combobox` – Compare static options and remote suggestions, empty results, Escape and no-script GET.
+- `multiselect` – Show chip removal and why the label need not equal the submitted value.
+- `taginput` – Contrast free entry with Multiselect; handle duplicates and removal.
+- `segmented` – Show one local choice versus SegmentedLinks navigation.
+- `slider` – Expose the value, bounds, step and keyboard adjustments.
+- `rangeslider` – Label both thumbs and demonstrate close values on touch.
+- `rating` – Show how RatingInput submits its radio value; link to read-only Rating.
+- `colorpicker` – Show a native color selection and submitted value.
+- `colorfield` – Demonstrate text and swatch synchronization, including invalid text.
+
+### Dates and time
+
+- `datefield` – Show native min/max constraints beside the calendar alternative.
+- `datepicker` E Start with one date; follow with a range, refused days and the month handler.
+- `datetimefield` – Show the local value received by Go and where timezone interpretation belongs.
+- `timepicker` – Show keyboard entry, selected time and the submitted format.
+
+### Forms and uploads
+
+- `form` – Submit, show rejected input, correct it and show success.
+- `formfield` – Trace one label, hint and error to their input.
+- `formsection` – Group related controls under one heading without adding a nested form.
+- `formframe` – Show the same two-column form in phone reading order.
+- `validationsummary` – Make each error link focus the affected field.
+- `conditionalfield` – Toggle a dependent input and explain what posts when hidden.
+- `formrepeater` – Add and remove a row, then inspect names and submitted values.
+- `repeater` – Contrast generic repeated content with FormRepeater's field wiring.
+- `fileupload` – Show native selection, announced names and a rejected file.
+- `dropzone` – Show thumbnail removal and the keyboard alternative to dropping files.
+- `stepwizard` – Try an invalid step, correct it and preserve data when going back.
+- `progresssteps` – Contrast progress indication with interactive wizard controls.
+
+### Layout and page structure
+
+- `container` – Compare reading width with an application-width container.
+- `stack` – Show the same children with two gap tokens.
+- `cluster` – Let several actions wrap on a narrow phone.
+- `grid` – Show when the minimum track width changes the column count.
+- `center` – Give the parent visible height so vertical alignment is evident.
+- `box` – Compare padding and surface tokens on identical content.
+- `divider` – Show horizontal and vertical placement in context.
+- `aspectratio` – Compare wide and square media with stable reserved space.
+- `sticky` – Scroll a bounded region and demonstrate the offset.
+- `card` – Contrast a linked card with a card containing independent actions.
+- `pageheader` – Show title alone and actions wrapping under a long title.
+- `listdetail` E Route to a second record while preserving list position; show the phone view.
+- `workbench` – Demonstrate independent scrolling with enough items to overflow.
+- `panehost` – Open a side pane and return focus after closing it on a phone.
+
+### Navigation
+
+- `breadcrumbs` – Show current location and long trails at narrow widths.
+- `tabs` E Match all three panels in source; distinguish local switching from TabNav.
+- `tabnav` – Navigate between URLs and show server-selected state on Back.
+- `segmentedlinks` – Use real filter URLs and counts; compare SegmentedControl.
+- `sidebar` – Move between destinations with an active item and an open group.
+- `sidebardrawertrigger` – Pair the relocated trigger with its actual drawer and close path.
+- `sidebarbrand` – Compare a logo and an initial in expanded and compact sidebars.
+- `section-menu` E Show the rail, drawer registration, filtering and active-link restoration.
+- `toc` – Jump to headings and show the current section changing as the reader scrolls.
+- `anchoredrail` – Contrast persistent section tracking with a simple table of contents.
+- `steprail` – Link numbered steps to real anchors; show the current step.
+- `backtotop` – Provide a long section and check keyboard focus after the jump.
+- `skiplink` – Invite the reader to Tab and confirm focus moves to the intended landmark.
+- `tree` E Show expansion, arrow keys and type-ahead on a nested branch.
+- `languagemenu` – Switch to a translated destination while retaining the current path.
+
+### Search, filters and tables
+
+- `globalsearch` N Connect a query to results; compare the inline field with CommandPalette.
+- `commandpalette` N Mount a small command set; support keyboard and a visible touch trigger.
+- `searchresults` E Run an actual query and show empty and paginated results.
+- `filtertoolbar` – Submit search, sort and facets together; inspect the resulting URL.
+- `filterchipbar` – Replace the no-op POST so dismiss and Clear all update the result set.
+- `filterrows` – Submit two conditions; show the parsed field, operator and value.
+- `datatable` N Render a real captioned table first; add sorting, pagination, empty and phone views.
+- `pagination` – Walk first, middle and last pages without losing filters.
+- `selection` – Select two rows and perform the advertised bulk action.
+- `columnpicker` – Change visible columns on the table beside the picker.
+- `sortablelist` E Start with one list, then show board movement, keyboard reorder and conflict recovery.
+
+### Menus, dialogs and disclosure
+
+- `menu` – Show opening, keyboard traversal and focus after dismissal.
+- `dropdown` E Contrast arbitrary dropdown content with Menu semantics; test outside click and Escape.
+- `tooltip` – Demonstrate focus as well as hover, with an accessible trigger.
+- `collapsible` E Show native closed and initially open examples.
+- `disclosure` E Both demos use ui.Collapsible. Keep this URL as an alias to its FAQ example.
+- `modal` E Separate registration, trigger and body; show focus return and deep linking.
+- `confirmaction` N Wire the returned modal and trigger to a reversible example with Cancel.
+- `drawer` E Supply the missing filter form; split registration from trigger code.
+- `drawerbar` – Place the bar inside a working drawer and try close and copy.
+- `bottomsheet` E Provide the share body and demonstrate drag and button dismissal.
+
+### Feedback and loading
+
+- `banner` – Offer a working action and dismissal, not just a warning.
+- `callout` – Compare inline advice and a warning without interrupting reading.
+- `notification` – Show a persistent message next to the transient Toast alternative.
+- `notificationbell` N Open the popover and update the visible and spoken unread count.
+- `toast` E Split client and server examples, label the languages and show stacking.
+- `emptystate` – Contrast no records with no matches and give each a useful action.
+- `spinner` – Put the indicator in a real busy region with a completion state.
+- `progress` E Pair determinate and indeterminate values with their labels and source.
+- `skeleton` – Replace row, avatar and card placeholders with their actual content.
+- `skeletontimeline` – Load a timeline in place without shifting its neighbors.
+- `skeletonline` – Replace a placeholder with the breadcrumb it reserves space for.
+- `pollingindicator` – Show the last refresh and a stopped or stale state.
+- `networkretrybanner` – Let the reader trigger a failed request and successfully retry it.
+
+### Records and activity
+
+- `recordsummary` E Show the same record with and without optional metadata.
+- `detaillist` – Show short, long and missing values in a labeled record.
+- `factbox` – Compare secondary facts beside and below the main content.
+- `entrylist` – Show ranked links, optional metadata and a wrapping title.
+- `timeline` – Use dated events and an event with a long description.
+- `commentthread` – Show nested replies and narrow-screen indentation.
+- `changelist` – Show added, removed and changed values without relying on color.
+- `shortid` – Display an abbreviated ID and demonstrate copying the complete value.
+- `tag` – Compare a label with a dismissible tag; include the dismiss handler.
+- `statusbadge` – Pair each color with its text and compare StatusPill.
+- `statuspill` – Show the same status with and without the dot.
+- `rating-display` – Compare a read-only average with the editable RatingInput.
+
+### Metrics and charts
+
+- `statcard` – Show increase, decrease and a value without a comparison.
+- `statstrip` – Compare one figure with several at a narrow width.
+- `metricband` E Contrast the same measurements in MetricBand and StatStrip.
+- `animatedcounter` – Show the settled value with reduced motion enabled.
+- `gauge` – Map thresholds to text as well as tone.
+- `barchart` – Show labels and values for a small dataset including zero.
+- `linechart` – Compare line and area presentations of the same series.
+- `piechart` – Compare pie and donut and provide readable slice values.
+- `scatterchart` – Label both axes and identify series without relying on color.
+- `heatmap` – Pair the scale with readable values for individual cells.
+- `sparkline` – Place the tiny trend next to its numeric summary.
+- `waterfall` – Explain start and duration using overlapping request steps.
+
+### Images and icons
+
+- `icon` E Keep the searchable picker; show the chosen icon's Go, including accessible naming.
+- `image` – Show intrinsic dimensions, responsive sources and meaningful alt text.
+- `pipelineimage` – Compare a source image, placeholder and processed result.
+- `thumbnail` – Place the preview in a record with a missing-image state.
+- `avatar` – Show photo, initials fallback and optional presence.
+- `avatargroup` – Explain overflow and how to identify people beyond the limit.
+- `gallery` N Provide a small image set and open the chosen item in Lightbox.
+- `lightbox` N Mount the viewer; test next, previous, zoom, dismissal and return focus.
+- `carousel` – Show touch scrolling, labeled controls and first/last behavior.
+
+### Code and documents
+
+- `codeblock` D Separate the sample being displayed from the Go that renders it.
+- `codetabs` D Show the Go defining the tabs, not just the samples in each panel.
+- `diffviewer` D Render one diff in unified and split modes with its constructor.
+- `jsonviewer` – Expand a nested object and show the input data and constructor.
+- `markdown` – Pair markdown source with rendered headings, links and lists.
+- `terminalblock` – Distinguish copyable commands from their output.
+
+### Page patterns and appearance
+
+- `hero` – Show a single call to action, then add secondary actions and media.
+- `herosplit` – Compare with Hero using the same content; check phone order.
+- `pricingcard` – Contrast standard and featured plans with working destinations.
+- `authcard` – Show what belongs to the shell versus the sign-in form and handler.
+- `themetoggle` – Cycle system, light and dark and restore the starting preference.
+- `themepicker` – Show theme registration and how to reset the selection.
+
+### Building interfaces → Interaction recipes
+
+- `rpc-signal` I Show the returned value and the signal consuming it.
+- `rpc-open-widget` I Show registration and the response that opens the dialog only on success.
+- `rpc-form-signal` I Keep the form in place and demonstrate an invalid response.
+- `rpc-navigate` I Contrast successful navigation with a failed action that stays on the page.
+- `optimisticinlineedit` I Reject an edit and restore the prior value.
+- `optimisticcreate` I Reconcile the pending row with the authoritative server list.
+- `optimisticdelete` I Show cancel, confirm and recovery when deletion fails.
+- `optimisticslow` I Contrast a delayed success and a failed save with retry.
+- `signal-store` E Trace one producer, two consumers and a reset.
+- `signal-animate` E Match the real signal and targets; include a reduced-motion path.
+- `scroll-reveal` E Compare first appearance with reduced motion and content without script.

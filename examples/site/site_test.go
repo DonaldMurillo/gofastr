@@ -329,8 +329,11 @@ func TestComponentDemoLabels(t *testing.T) {
 		// The demo sits in a ui.Section whose heading names it.
 		return regexp.MustCompile(`<h2[^>]*class="[^"]*\bfui-section__heading\b[^"]*"[^>]*>` + label + `</h2>`)
 	}
-	if !labelPattern("Note").MatchString(body(t, "/components/datatable")) {
-		t.Error("note-only component (datatable) should be labeled 'Note'")
+	if !labelPattern("Note").MatchString(body(t, "/components/lightbox")) {
+		t.Error("note-only component (lightbox) should be labeled 'Note'")
+	}
+	if page := body(t, "/components/datatable"); labelPattern("Note").MatchString(page) || !strings.Contains(page, `id="invoice-table"`) {
+		t.Error("DataTable should render the working invoice list instead of a wiring note")
 	}
 	if !labelPattern("Live").MatchString(body(t, "/components/button")) {
 		t.Error("live component (button) should be labeled 'Live'")

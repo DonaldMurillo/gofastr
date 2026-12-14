@@ -1,0 +1,1141 @@
+package main
+
+import (
+	"context"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/gallery"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+var choiceGuides = map[string]componentGuide{
+	"checkbox": {
+		Use:     "Use Checkbox for a single opt-in or boolean form field submitted with its enclosing form. For several choices under one field name use CheckboxGroup; for an immediate client-only toggle outside a form use SignalToggle.",
+		Notes:   "Name and Label are required. An unchecked HTML checkbox omits its key from form data; a checked box submits Value or \"on\" when Value is empty. Place a hidden false input before the checkbox when a POST JSON form or Go decoder expects an explicit false scalar. Error replaces Help outside the label and sets aria-invalid; LabelHidden keeps the accessible name for compact table rows.",
+		Related: []string{"checkboxgroup", "switch", "toggle"},
+		Examples: []componentExample{
+			{
+				Title:       "Checked and unchecked payloads",
+				Description: "Submit the GET form to compare a checkbox backed by a hidden false fallback against a standalone checkbox omitted when unchecked.",
+				Demo:        exampleCheckboxPayloads,
+			},
+			{
+				Title:       "Required, error, and disabled",
+				Description: "Error replaces Help outside the label and sets aria-invalid; Disabled keeps the current value read-only.",
+				Demo:        exampleCheckboxStates,
+			},
+		},
+	},
+	"checkboxgroup": {
+		Use:     "Use CheckboxGroup when a reader selects zero, one, or many options under one shared field name inside a fieldset. For a single exclusive choice use RadioGroup; for a collapsible list with removable chips use MultiSelect.",
+		Notes:   "Name and Legend are required; leaf inputs receive IDs <group-id>-0, <group-id>-1, and so on. Each checked box submits as a repeated key under Name (read with r.Form[\"name\"] in Go). Help and Error render at the end of the fieldset and bind to its aria-describedby, with Error replacing Help. Required marks both the legend and every leaf checkbox.",
+		Related: []string{"checkbox", "multiselect", "radio"},
+		Examples: []componentExample{
+			{
+				Title:       "Several submitted values under one name",
+				Description: "Submit the GET form to see each checked option repeated under guide-channels, while the disabled option stays excluded.",
+				Demo:        exampleCheckboxGroupSubmit,
+			},
+			{
+				Title:       "Group validation error",
+				Description: "Errors attach to the fieldset and its aria-describedby rather than repeating on each checkbox.",
+				Demo:        exampleCheckboxGroupError,
+			},
+		},
+	},
+	"radio": {
+		Use:     "Use RadioGroup (or standalone Radio controls sharing a Name) when the reader picks exactly one visible option from a short set. For longer lists use Select; for a compact horizontal bar use SegmentedControl.",
+		Notes:   "RadioGroup requires Name and Legend; standalone Radio requires Name, Label, and a non-empty Value (deriving ID Name-slug(Value)). Tab focuses the checked radio (or first option), and ArrowUp/ArrowDown or ArrowLeft/ArrowRight move and check the next enabled option natively. Required marks the legend and every radio leaf; Error replaces Help.",
+		Related: []string{"segmented", "select", "checkboxgroup"},
+		Examples: []componentExample{
+			{
+				Title:       "Labeled group with default and arrow-key navigation",
+				Description: "Focus the checked option and press Arrow keys to move selection while skipping disabled items.",
+				Demo:        exampleRadioGroupDefault,
+			},
+			{
+				Title:       "Standalone Radio options with per-option help and error",
+				Description: "Compose individual ui.Radio calls with a shared Name when each choice needs its own hint or error message.",
+				Demo:        exampleRadioStandalone,
+			},
+		},
+	},
+	"switch": {
+		Use:     "Use Switch for an on/off boolean setting inside a form that submits on save. For an immediate client-only toggle that flips a local signal without a form use SignalToggle; for a server RPC toggle button use ToggleAction.",
+		Notes:   "Switch renders an <input type=\"checkbox\" role=\"switch\"> wrapped in its label, so Space toggles it and assistive tech announces on or off. Name and Label are required; an off switch omits its key unless preceded by a hidden false input. Help sets aria-describedby to <id>-hint; Error replaces Help and sets aria-invalid.",
+		Related: []string{"toggle", "checkbox", "toggleaction"},
+		Examples: []componentExample{
+			{
+				Title:       "Boolean form settings",
+				Description: "Submit the GET form to see on switches sent as key=value pairs while off switches are omitted.",
+				Demo:        exampleSwitchFormSetting,
+			},
+			{
+				Title:       "Error and disabled states",
+				Description: "Server validation errors render outside the label and replace Help; disabled switches remain focusable read-only indicators.",
+				Demo:        exampleSwitchErrorAndDisabled,
+			},
+		},
+	},
+	"toggle": {
+		Use:     "Use SignalToggle (Toggle Switch) for an immediate client-side boolean switch that updates bound DOM nodes through a signal without submitting a form or making an RPC. For form settings use Switch; for server-backed toggles use ToggleAction.",
+		Notes:   "SignalToggle renders a <button type=\"button\" role=\"switch\"> wired with data-cui-signal-toggle and an aria-checked signal binding. Set SignalName (starts false) or Slice (*store.Slice[bool], which supplies both the signal name and initial value and takes precedence over SignalName). Label sets aria-label and defaults to the signal name. Bind consumers with interactive.BindText, interactive.BindAttr, or Slice.Bind.",
+		Related: []string{"switch", "toggleaction", "signal-store"},
+		Examples: []componentExample{
+			{
+				Title:       "Local signal controlling text and visibility",
+				Description: "Flipping SignalToggle updates both a BindText readout and a BindAttr(\"hidden\") panel client-side with zero RPC.",
+				Demo:        exampleSignalToggleConsumer,
+			},
+			{
+				Title:       "Typed store.Slice seeded true",
+				Description: "Pass a *store.Slice[bool] to seed the initial on state at SSR and keep consumers synchronized.",
+				Demo:        exampleSignalToggleSlice,
+			},
+		},
+	},
+	"select": {
+		Use:     "Use Select for choosing one option from a known list using the browser's native <select> control. For fewer than five always-visible choices use RadioGroup; for type-ahead filtering or remote options use Combobox.",
+		Notes:   "Name and Label are required. Placeholder adds a disabled first <option value=\"\"> so Required blocks submission until a real option is picked. Selected overrides per-option Selected flags; if neither is set and Placeholder is empty, an option with an empty Value defaults to the first option. Help and Error wire through FormField; Action places a companion control on the same row.",
+		Related: []string{"combobox", "radio", "multiselect"},
+		Examples: []componentExample{
+			{
+				Title:       "Placeholder and required selection",
+				Description: "Submit without choosing to see native required validation hold on the disabled empty placeholder option.",
+				Demo:        exampleSelectPlaceholder,
+			},
+			{
+				Title:       "Preselected, error, and disabled",
+				Description: "Selected picks the initial value by key; Error sets aria-invalid while keeping Help visible.",
+				Demo:        exampleSelectStates,
+			},
+		},
+	},
+	"combobox": {
+		Use:     "Use Combobox when a reader types to filter suggestions in a listbox, either from a static option slice or from a server island endpoint. For a fixed list without typing use Select; for multiple values use MultiSelect.",
+		Notes:   "ID, Name, and Label are required; the listbox receives ID+\"-listbox\". Provide Options (client-side substring filter, takes precedence over Island) or Island (&headless.Island{Endpoint, Signal}) with a same-origin NoScriptAction GET destination; the island POST handler returns headless.ComboboxRows(listboxID, opts, classes). DebounceMs defaults to 250 ms. Keyboard: ArrowDown/ArrowUp open and wrap across enabled options, Home/End jump, Enter picks or navigates when Href is set, first Escape closes the listbox, second Escape clears the query, and Tab closes. Zero matches announce No results in the polite status region.",
+		Related: []string{"select", "multiselect", "searchinput"},
+		Examples: []componentExample{
+			{
+				Title:       "Static options with links, metadata, and disabled rows",
+				Description: "Type \"color\" to filter, type \"zzz\" for the empty state, press Escape once to close and again to clear, or pick a linked row to navigate.",
+				Demo:        exampleComboboxStaticRich,
+			},
+			{
+				Title:       "No-script GET form fallback",
+				Description: "Setting NoScriptAction wraps the combobox in a GET form so readers without JavaScript still submit to a real search route.",
+				Demo:        exampleComboboxNoScript,
+			},
+		},
+	},
+	"multiselect": {
+		Use:     "Use MultiSelect when a reader picks multiple items from a fixed list and wants removable summary chips above a collapsible checkbox panel. For free-text user-entered items use TagInput; for a flat always-open list use CheckboxGroup.",
+		Notes:   "Name, Label, and Options are required; Placeholder defaults to localized \"Choose…\" when nothing is checked. Every option renders a native checkbox sharing Name, so submission works without JavaScript and sends each checked Value while chips display the human-readable Label. Set Open: true to start expanded. Removing a chip unchecks its checkbox and moves focus to the next chip or the disclosure summary; Escape or an outside click closes the panel.",
+		Related: []string{"checkboxgroup", "taginput", "combobox"},
+		Examples: []componentExample{
+			{
+				Title:       "Human labels with machine submit values",
+				Description: "Check regions to build removable label chips, remove one with its button, and submit the GET form to inspect the machine values.",
+				Demo:        exampleMultiSelectDistinctValues,
+			},
+		},
+	},
+	"taginput": {
+		Use:     "Use TagInput when readers enter arbitrary free-form tags rather than selecting from a predefined list. When valid choices are known ahead of time, use MultiSelect instead.",
+		Notes:   "Name and Label are required. Each committed tag renders a chip with a remove button and a hidden <input name=Name value=...> so all tags submit together. Enter, comma, blur, or the Add button commits the trimmed draft; duplicates are cleared without adding a second chip; MaxLength truncates in Unicode runes before duplicate checks (0 means uncapped). Backspace on an empty input removes the last chip, removing a chip returns focus to the field, and Enter commits without triggering implicit form submission.",
+		Related: []string{"multiselect", "tag", "combobox"},
+		Examples: []componentExample{
+			{
+				Title:       "Free-form entry, duplicates, and removal",
+				Description: "Type a new tag and press Enter or comma, try typing \"go\" to see duplicate suppression, press Backspace on empty to remove the last chip, then submit.",
+				Demo:        exampleTagInputForm,
+			},
+			{
+				Title:       "Disabled tag list",
+				Description: "Disabled locks existing chips and suppresses adding or removing values.",
+				Demo:        exampleTagInputDisabled,
+			},
+		},
+	},
+	"segmented": {
+		Use:     "Use SegmentedControl for a single in-page choice (inside a form or wired to an RPC) rendered as a compact pill bar. When each segment navigates to a distinct URL or filter query, use SegmentedLinks instead.",
+		Notes:   "Name and at least two Options (each with non-empty Label and Value) are required; empty Selected checks the first option. Renders native radios inside a role=\"radiogroup\" with arrow-key navigation and a CSS anchor-positioned sliding indicator. Setting RPCPath POSTs the enclosing form on change (and optionally broadcasts to RPCSignal), so always place an RPCPath control inside a <form>.",
+		Related: []string{"segmentedlinks", "radio", "tabs"},
+		Examples: []componentExample{
+			{
+				Title:       "Form choice and RPC change dispatch",
+				Description: "First control submits with its form and disables one segment; second control posts its enclosing form to /__site/toggle/noop on change.",
+				Demo:        exampleSegmentedFormAndRPC,
+			},
+			{
+				Title:       "Compare with SegmentedLinks navigation",
+				Description: "Use SegmentedLinks when switching segments should change the URL and preserve browser history.",
+				Demo:        exampleSegmentedVsLinks,
+			},
+		},
+	},
+	"slider": {
+		Use:     "Use Slider for choosing one approximate numeric value within known bounds. When exact numeric typing matters more than visual proportion use NumberField or NumberInput; for a low/high band use RangeSlider.",
+		Notes:   "Name and Label are required. Min defaults to 0, Max to 100, Step to 1, and Value is clamped into Min..Max. ShowValue renders an <output> beside the label and keeps aria-valuetext synchronized as the thumb moves; ShowEdgeLabels displays Min and Max under the track. Native keyboard controls: ArrowLeft/ArrowDown step down, ArrowRight/ArrowUp step up, PageUp/PageDown jump by larger steps, and Home/End jump to Min and Max.",
+		Related: []string{"rangeslider", "numberinput", "numberfield"},
+		Examples: []componentExample{
+			{
+				Title:       "Bounds, step, live output, and edge labels",
+				Description: "Drag or use Arrow, PageUp/PageDown, and Home/End keys to step by 2 between 2 and 32, then submit.",
+				Demo:        exampleSliderSteps,
+			},
+			{
+				Title:       "Disabled slider",
+				Description: "Disabled freezes the range input while keeping its current value and bounds readable.",
+				Demo:        exampleSliderDisabled,
+			},
+		},
+	},
+	"rangeslider": {
+		Use:     "Use RangeSlider when the reader sets both a lower and an upper numeric bound on one scale, such as price or latency filters. For a single value use Slider.",
+		Notes:   "Name and Label are required; the two native range inputs submit as Name+\"-min\" and Name+\"-max\" and derive accessible thumb names from Label. Min defaults to 0, Max to 100, Step to 1; nil ValueLow or ValueHigh defaults to Min or Max, and set values are clamped and ordered. The headless-controls module prevents thumbs from crossing and mirrors the live \"low to high\" readout when ShowValue is true. Use Tab to reach either thumb cleanly when values sit close together.",
+		Related: []string{"slider", "numberfield", "filtertoolbar"},
+		Examples: []componentExample{
+			{
+				Title:       "Close bounds with stepped cross-clamping",
+				Description: "Both thumbs start near each other (85 and 100) to show cross-clamping and independent Tab/touch focus; submit to inspect -min and -max.",
+				Demo:        exampleRangeSliderCloseValues,
+			},
+			{
+				Title:       "Disabled range",
+				Description: "Disabled locks both thumbs while preserving the visible range summary.",
+				Demo:        exampleRangeSliderDisabled,
+			},
+		},
+	},
+	"rating": {
+		Use:     "Use RatingInput to collect a discrete score from 1 to Max inside a form. To display a fixed score or average without form inputs, use the read-only Rating component.",
+		Notes:   "Name and Label are required; Max defaults to 5 and Value 0 leaves no radio checked. Renders a radio group submitting Name=<1..Max> with CSS-only fill and hover preview. Shape selects star (default), heart, thumb, fire, diamond, circle, or square (or supply a currentColor SVG via Icon). Size sets glyph size (16px small, 24px default, 32px large); Gap defaults to 44px touch targets per star while RatingGapTight relaxes inline width to at least 24px.",
+		Related: []string{"rating-display", "radio", "slider"},
+		Examples: []componentExample{
+			{
+				Title:       "Form submission with radio value",
+				Description: "Pick a star by pointer or arrow keys and submit the GET form to inspect guide-score=1..5.",
+				Demo:        exampleRatingFormSubmit,
+			},
+			{
+				Title:       "Shapes, disabled state, and read-only Rating",
+				Description: "Compare editable RatingInput shapes and disabled mode beside read-only ui.Rating.",
+				Demo:        exampleRatingVariants,
+			},
+		},
+	},
+	"colorpicker": {
+		Use:     "Use ColorPicker when the reader only needs the browser's native #rrggbb color swatch. When readers must also type hex codes or preserve CSS tokens such as var(--color-accent), use ColorField instead.",
+		Notes:   "Name and Label are required; ID defaults to Name and wraps in <ID>-wrap. Value must be a 7-character #rrggbb hex string (empty falls back to #000000 in the browser) and always submits lowercase #rrggbb. Native <input type=\"color\"> provides keyboard activation and OS color dialogs with zero JavaScript.",
+		Related: []string{"colorfield", "textfield", "themepicker"},
+		Examples: []componentExample{
+			{
+				Title:       "Native swatch in a form",
+				Description: "Choose a color in the OS swatch and submit the GET form to inspect the encoded #rrggbb value.",
+				Demo:        exampleColorPickerSubmit,
+			},
+			{
+				Title:       "Disabled color picker",
+				Description: "Disabled keeps the current swatch visible without opening the color dialog.",
+				Demo:        exampleColorPickerDisabled,
+			},
+		},
+	},
+	"colorfield": {
+		Use:     "Use ColorField when a color input needs both swatch picking and typed values, including shorthand hex or CSS custom properties. For a swatch-only #rrggbb input without text entry use ColorPicker.",
+		Notes:   "Name and SwatchLabel are required; the text input owns Name and is the submitted source of truth. Picking from the swatch writes uppercase #RRGGBB into the text input; typing #rgb or #rrggbb expands and updates the swatch. Any other non-empty text stays intact in the text input, leaves the swatch at its fallback, and sets data-invalid on the shell without erasing the value. Wrap in ui.FormField and pass Field: c for visible labels, help, and server errors.",
+		Related: []string{"colorpicker", "formfield", "textfield"},
+		Examples: []componentExample{
+			{
+				Title:       "Synchronized swatch and hex text in a form",
+				Description: "Edit either the swatch or text input to watch them synchronize, then submit to see the text value sent under Name.",
+				Demo:        exampleColorFieldInFormField,
+			},
+			{
+				Title:       "Invalid text and shorthand #rgb",
+				Description: "Unparseable text marks the shell invalid without clearing what was typed; three-digit #rgb expands onto the swatch on input.",
+				Demo:        exampleColorFieldInvalidText,
+			},
+		},
+	},
+	"datefield": {
+		Use:     "Use DateField for a single date using the browser's native date input with YYYY-MM-DD bounds and zero JavaScript. When you need date ranges, server-refused days, or per-day notes, use DatePicker instead.",
+		Notes:   "Name and Label are required; Value, Min, and Max use ISO YYYY-MM-DD strings. Renders a FormField around <input type=\"date\"> with native constraint validation. Always re-validate bounds on the server in Go with time.Parse(time.DateOnly, v).",
+		Related: []string{"datepicker", "datetimefield", "timepicker"},
+		Examples: []componentExample{
+			{
+				Title:       "Native min and max constraints",
+				Description: "Restrict selection to September 2026 and submit the GET form to inspect the ISO YYYY-MM-DD payload.",
+				Demo:        exampleDateFieldBounds,
+			},
+			{
+				Title:       "Validation error and calendar alternative",
+				Description: "Show a server-rendered error message alongside a link to DatePicker when ranges or blocked days are needed.",
+				Demo:        exampleDateFieldErrorAndAlternative,
+			},
+		},
+	},
+	"datepicker": {
+		Use:     "Use DatePicker when a native date input is not enough: date ranges, server-refused days, or per-day availability notes beside synced native date inputs. For a simple single date without blocked days or notes, use DateField.",
+		Notes:   "ID, Label, Endpoint, and either Name (single date) or Range (&ui.DatePickerRange{StartName, EndName}) are required; Today, Min, and Max must be YYYY-MM-DD. Build the page and the GET Endpoint from one config function and return ui.DatePickerMonth(cfg) so both agree on days and notes; set Path to the page's constant path for no-script month links. Keyboard inside the grid: Arrow keys move by day or week (mirrored in RTL), Home/End jump to week edges, PageUp/PageDown switch months, Shift+PageUp/PageDown switch years, and Enter or Space picks the focused day.",
+		Related: []string{"datefield", "datetimefield", "timepicker"},
+		Examples: []componentExample{
+			{
+				Title:       "Single date selection",
+				Description: "Pick a day on the calendar or type YYYY-MM-DD directly in the synced input; both stay in lockstep.",
+				Demo:        exampleDatePickerSingle,
+			},
+			{
+				Title:       "Range with refused days and notes",
+				Description: "Click a start and end date across available days; refused days stay keyboard-reachable and announce as unavailable.",
+				Demo:        exampleDatePickerRangeAndRefused,
+			},
+		},
+	},
+	"datetimefield": {
+		Use:     "Use DateTimeField to collect a wall-clock date and time with native <input type=\"datetime-local\">. When date and time are independent or you need a calendar with blocked days, pair DateField or DatePicker with TimePicker.",
+		Notes:   "Name and Label are required; Value, Min, and Max use YYYY-MM-DDTHH:MM (or with seconds when Step > 0 and < 60, in seconds). Browsers submit a wall-clock value with no timezone offset, so Go handlers should parse with time.ParseInLocation(\"2006-01-02T15:04\", v, loc) using an explicit user or organization IANA timezone before converting to UTC.",
+		Related: []string{"datefield", "timepicker", "select"},
+		Examples: []componentExample{
+			{
+				Title:       "Local wall-clock value with explicit timezone",
+				Description: "Submit the GET form to see the offset-free datetime-local string sent beside an explicit IANA timezone selector.",
+				Demo:        exampleDateTimeWithTimezone,
+			},
+			{
+				Title:       "Seconds precision and validation error",
+				Description: "Setting Step: 1 exposes seconds in the native control; Error displays server validation feedback.",
+				Demo:        exampleDateTimeSecondsAndError,
+			},
+		},
+	},
+	"timepicker": {
+		Use:     "Use TimePicker for selecting a time of day with the browser's native <input type=\"time\"> control. For a combined date and time in one control use DateTimeField.",
+		Notes:   "Name and Label are required; ID defaults to Name. Value, Min, and Max use 24-hour HH:MM strings (or HH:MM:SS when Step < 60), and browsers always submit 24-hour format regardless of locale 12-hour display. Step is in seconds (default 60; use 900 for 15-minute intervals or 1 for seconds). Keyboard: type digits directly or press ArrowUp/ArrowDown on each segment. TimePicker keeps Help visible alongside Error and lists the error ID first in aria-describedby.",
+		Related: []string{"datetimefield", "datefield", "datepicker"},
+		Examples: []componentExample{
+			{
+				Title:       "Keyboard entry, 15-minute step, and 24-hour payload",
+				Description: "Edit the time with digits or Arrow keys and submit the GET form to verify the 24-hour HH:MM query value.",
+				Demo:        exampleTimePickerSubmit,
+			},
+			{
+				Title:       "Seconds precision, error with help, and disabled",
+				Description: "Step: 1 reveals seconds; Error renders beneath Help without hiding the rule.",
+				Demo:        exampleTimePickerStates,
+			},
+		},
+	},
+}
+
+func exampleCheckboxPayloads() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-checkbox-form",
+		Action:      "/components/checkbox",
+		Method:      "GET",
+		SubmitLabel: "Inspect query",
+	},
+		render.VoidTag("input", map[string]string{
+			"type":  "hidden",
+			"name":  "guide-digest",
+			"value": "false",
+		}),
+		ui.Checkbox(ui.ToggleConfig{
+			ID:      "guide-digest",
+			Name:    "guide-digest",
+			Value:   "true",
+			Label:   "Weekly digest",
+			Checked: true,
+			Help:    "Preceded by a hidden false input so unchecked submits false.",
+		}),
+		ui.Checkbox(ui.ToggleConfig{
+			ID:    "guide-marketing",
+			Name:  "guide-marketing",
+			Value: "yes",
+			Label: "Product announcements",
+			Help:  "Omitted from the query string when unchecked.",
+		}),
+	)
+}
+
+func exampleCheckboxStates() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Checkbox(ui.ToggleConfig{
+			ID:       "guide-terms",
+			Name:     "guide-terms",
+			Value:    "accepted",
+			Label:    "Accept terms of service",
+			Required: true,
+			Error:    "Accept the terms before continuing.",
+		}),
+		ui.Checkbox(ui.ToggleConfig{
+			ID:       "guide-audit",
+			Name:     "guide-audit",
+			Value:    "on",
+			Label:    "Audit logging (managed by organization)",
+			Checked:  true,
+			Disabled: true,
+		}),
+	)
+}
+
+func exampleCheckboxGroupSubmit() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-channels-form",
+		Action:      "/components/checkboxgroup",
+		Method:      "GET",
+		SubmitLabel: "Inspect query",
+	},
+		ui.CheckboxGroup(ui.CheckboxGroupConfig{
+			ID:     "guide-channels",
+			Name:   "guide-channels",
+			Legend: "Alert channels",
+			Help:   "Each checked option appends guide-channels=<value>.",
+			Options: []ui.CheckboxGroupOption{
+				{Label: "Email", Value: "email", Checked: true},
+				{Label: "Slack", Value: "slack", Checked: true},
+				{Label: "Webhook", Value: "webhook"},
+				{Label: "SMS (upgrade required)", Value: "sms", Disabled: true},
+			},
+		}),
+	)
+}
+
+func exampleCheckboxGroupError() render.HTML {
+	return ui.CheckboxGroup(ui.CheckboxGroupConfig{
+		ID:     "guide-regions",
+		Name:   "guide-regions",
+		Legend: "Deployment regions",
+		Error:  "Select at least one region.",
+		Options: []ui.CheckboxGroupOption{
+			{Label: "US East", Value: "us-east"},
+			{Label: "EU West", Value: "eu-west"},
+			{Label: "AP South", Value: "ap-south"},
+		},
+	})
+}
+
+func exampleRadioGroupDefault() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-plan-form",
+		Action:      "/components/radio",
+		Method:      "GET",
+		SubmitLabel: "Submit choice",
+	},
+		ui.RadioGroup(ui.RadioGroupConfig{
+			ID:       "guide-plan",
+			Name:     "guide-plan",
+			Legend:   "Billing cycle",
+			Help:     "Use Arrow keys to move selection inside the group.",
+			Required: true,
+			Options: []ui.RadioGroupOption{
+				{Label: "Monthly", Value: "monthly", Checked: true},
+				{Label: "Annual (save 20%)", Value: "annual"},
+				{Label: "Invoice (enterprise only)", Value: "invoice", Disabled: true},
+			},
+		}),
+	)
+}
+
+func exampleRadioStandalone() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Radio(ui.ToggleConfig{
+			ID:      "guide-deploy-rolling",
+			Name:    "guide-deploy",
+			Value:   "rolling",
+			Label:   "Rolling deploy",
+			Checked: true,
+			Help:    "Replaces instances one at a time.",
+		}),
+		ui.Radio(ui.ToggleConfig{
+			ID:    "guide-deploy-bluegreen",
+			Name:  "guide-deploy",
+			Value: "blue-green",
+			Label: "Blue-green deploy",
+			Help:  "Cuts traffic over after health checks pass.",
+		}),
+		ui.Radio(ui.ToggleConfig{
+			ID:    "guide-deploy-canary",
+			Name:  "guide-deploy",
+			Value: "canary",
+			Label: "Canary deploy",
+			Error: "Canary routing is unavailable in this environment.",
+		}),
+	)
+}
+
+func exampleSwitchFormSetting() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-switch-form",
+		Action:      "/components/switch",
+		Method:      "GET",
+		SubmitLabel: "Save setting",
+	},
+		ui.Switch(ui.ToggleConfig{
+			ID:      "guide-auto-deploy",
+			Name:    "guide-auto-deploy",
+			Value:   "true",
+			Label:   "Deploy on merge to main",
+			Checked: true,
+			Help:    "Submits guide-auto-deploy=true when on.",
+		}),
+		ui.Switch(ui.ToggleConfig{
+			ID:    "guide-maintenance",
+			Name:  "guide-maintenance",
+			Value: "true",
+			Label: "Maintenance mode",
+			Help:  "Omitted from the query string while off.",
+		}),
+	)
+}
+
+func exampleSwitchErrorAndDisabled() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Switch(ui.ToggleConfig{
+			ID:    "guide-enforce-mfa",
+			Name:  "guide-enforce-mfa",
+			Value: "true",
+			Label: "Require MFA for all members",
+			Error: "Configure at least one recovery key before enabling MFA.",
+		}),
+		ui.Switch(ui.ToggleConfig{
+			ID:       "guide-sso",
+			Name:     "guide-sso",
+			Value:    "true",
+			Label:    "SAML single sign-on",
+			Disabled: true,
+			Help:     "Managed by your identity provider.",
+		}),
+	)
+}
+
+func exampleSignalToggleConsumer() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Cluster(ui.ClusterConfig{},
+			ui.SignalToggle(ui.SignalToggleConfig{
+				SignalName: "guide-hide-note",
+				Label:      "Hide helper note",
+			}),
+			html.Span(html.TextConfig{},
+				render.Text("Signal value: "),
+				interactive.BindText(html.Strong(html.TextConfig{}, render.Text("false")), "guide-hide-note"),
+			),
+		),
+		interactive.BindAttr(
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
+				html.Paragraph(html.TextConfig{}, render.Text("Visible while guide-hide-note is false; hidden when toggled true.")),
+			),
+			"guide-hide-note",
+			"hidden",
+		),
+	)
+}
+
+func exampleSignalToggleSlice() render.HTML {
+	compact := store.New("guide").Bool("compact", true)
+	return ui.Cluster(ui.ClusterConfig{},
+		ui.SignalToggle(ui.SignalToggleConfig{
+			Slice: compact,
+			Label: "Compact density",
+		}),
+		html.Span(html.TextConfig{},
+			render.Text("Store slice: "),
+			compact.Bind(context.Background(), "strong", nil),
+		),
+	)
+}
+
+func exampleSelectPlaceholder() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-role-form",
+		Action:      "/components/select",
+		Method:      "GET",
+		SubmitLabel: "Apply role",
+	},
+		ui.Select(ui.SelectConfig{
+			ID:          "guide-role",
+			Name:        "guide-role",
+			Label:       "Team role",
+			Placeholder: "Choose a role…",
+			Required:    true,
+			Help:        "Required native select stays invalid until a non-empty option is chosen.",
+			Options: []ui.SelectOption{
+				{Value: "viewer", Text: "Viewer"},
+				{Value: "editor", Text: "Editor"},
+				{Value: "admin", Text: "Administrator"},
+			},
+		}),
+	)
+}
+
+func exampleSelectStates() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Select(ui.SelectConfig{
+			ID:       "guide-tz",
+			Name:     "guide-tz",
+			Label:    "Time zone",
+			Selected: "America/Chicago",
+			Options: []ui.SelectOption{
+				{Value: "UTC", Text: "UTC"},
+				{Value: "America/New_York", Text: "Eastern (New York)"},
+				{Value: "America/Chicago", Text: "Central (Chicago)"},
+				{Value: "Europe/London", Text: "London"},
+			},
+		}),
+		ui.Select(ui.SelectConfig{
+			ID:          "guide-region",
+			Name:        "guide-region",
+			Label:       "Primary region",
+			Placeholder: "Select a region…",
+			Error:       "Choose a region before provisioning.",
+			Options: []ui.SelectOption{
+				{Value: "us", Text: "United States"},
+				{Value: "eu", Text: "European Union"},
+			},
+		}),
+		ui.Select(ui.SelectConfig{
+			ID:       "guide-env",
+			Name:     "guide-env",
+			Label:    "Environment",
+			Selected: "prod",
+			Disabled: true,
+			Options: []ui.SelectOption{
+				{Value: "prod", Text: "Production"},
+				{Value: "stage", Text: "Staging"},
+			},
+		}),
+	)
+}
+
+func exampleComboboxStaticRich() render.HTML {
+	return ui.Combobox(ui.ComboboxConfig{
+		ID:          "guide-combobox-nav",
+		Name:        "guide-component",
+		Label:       "Jump to a choice control",
+		Placeholder: "Type \"color\" or \"zzz\"…",
+		Options: []headless.ComboboxOption{
+			{Label: "Select", Value: "select", Meta: "Native single choice", Href: "/components/select"},
+			{Label: "MultiSelect", Value: "multiselect", Meta: "Multiple choices with chips", Href: "/components/multiselect"},
+			{Label: "ColorField", Value: "colorfield", Meta: "Hex text and swatch sync", Href: "/components/colorfield"},
+			{Label: "DatePicker", Value: "datepicker", Meta: "Calendar grid and ranges", Href: "/components/datepicker"},
+			{Label: "Legacy Picker (deprecated)", Value: "legacy", Disabled: true},
+		},
+	})
+}
+
+func exampleComboboxNoScript() render.HTML {
+	return ui.Combobox(ui.ComboboxConfig{
+		ID:             "guide-combobox-search",
+		Name:           "guide-query",
+		Label:          "Search site topics",
+		Placeholder:    "Filter locally or submit GET…",
+		NoScriptAction: "/search",
+		Options: []headless.ComboboxOption{
+			{Label: "Forms", Value: "forms", Meta: "/docs/forms", Href: "/docs/forms"},
+			{Label: "Reactivity", Value: "reactivity", Meta: "/docs/reactivity", Href: "/docs/reactivity"},
+			{Label: "Routing", Value: "routing", Meta: "/docs/routing", Href: "/docs/routing"},
+		},
+	})
+}
+
+func exampleMultiSelectDistinctValues() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-regions-form",
+		Action:      "/components/multiselect",
+		Method:      "GET",
+		SubmitLabel: "Inspect query",
+	},
+		ui.MultiSelect(ui.MultiSelectConfig{
+			ID:          "guide-regions",
+			Name:        "guide-regions",
+			Label:       "Target regions",
+			Placeholder: "No regions chosen",
+			Open:        true,
+			Options: []ui.MultiSelectOption{
+				{Value: "us-east-1", Label: "US East (Virginia)"},
+				{Value: "eu-central-1", Label: "EU Central (Frankfurt)"},
+				{Value: "ap-northeast-1", Label: "Asia Pacific (Tokyo)"},
+				{Value: "sa-east-1", Label: "South America (São Paulo)"},
+			},
+		}),
+	)
+}
+
+func exampleTagInputForm() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-keywords-form",
+		Action:      "/components/taginput",
+		Method:      "GET",
+		SubmitLabel: "Inspect query",
+	},
+		ui.TagInput(ui.TagInputConfig{
+			ID:          "guide-keywords",
+			Name:        "guide-keywords",
+			Label:       "Release keywords",
+			Values:      []string{"ssr", "go"},
+			Placeholder: "Type a keyword and press Enter or comma…",
+			MaxLength:   24,
+			Help:        "Duplicates are ignored; Backspace on an empty input removes the last chip.",
+		}),
+	)
+}
+
+func exampleTagInputDisabled() render.HTML {
+	return ui.TagInput(ui.TagInputConfig{
+		ID:       "guide-locked-tags",
+		Name:     "guide-locked-tags",
+		Label:    "Inherited labels",
+		Values:   []string{"production", "eu-west"},
+		Disabled: true,
+		Help:     "Disabled prevents adding or removing chips.",
+	})
+}
+
+func exampleSegmentedFormAndRPC() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Form(ui.FormConfig{
+			ID:          "guide-density-form",
+			Action:      "/components/segmented",
+			Method:      "GET",
+			SubmitLabel: "Apply density",
+		},
+			ui.SegmentedControl(ui.SegmentedControlConfig{
+				ID:       "guide-density",
+				Name:     "guide-density",
+				Label:    "Density",
+				Selected: "comfortable",
+				Options: []ui.SegmentedOption{
+					{Label: "Compact", Value: "compact"},
+					{Label: "Comfortable", Value: "comfortable"},
+					{Label: "Spacious", Value: "spacious", Disabled: true},
+				},
+			}),
+		),
+		ui.Form(ui.FormConfig{
+			ID:         "guide-billing-rpc",
+			Action:     "/__site/toggle/noop",
+			HideSubmit: true,
+		},
+			ui.SegmentedControl(ui.SegmentedControlConfig{
+				ID:       "guide-billing",
+				Name:     "guide-billing",
+				Label:    "Billing interval",
+				Selected: "monthly",
+				RPCPath:  "/__site/toggle/noop",
+				Options: []ui.SegmentedOption{
+					{Label: "Monthly", Value: "monthly"},
+					{Label: "Annual", Value: "annual"},
+				},
+			}),
+		),
+	)
+}
+
+func exampleSegmentedVsLinks() render.HTML {
+	return ui.SegmentedLinks(ui.SegmentedLinksConfig{
+		Label: "Related choice pages",
+		Items: []ui.SegmentLink{
+			{Text: "SegmentedControl", Href: "/components/segmented", Current: true},
+			{Text: "SegmentedLinks", Href: "/components/segmentedlinks"},
+			{Text: "Radio", Href: "/components/radio"},
+		},
+	})
+}
+
+func exampleSliderSteps() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-slider-form",
+		Action:      "/components/slider",
+		Method:      "GET",
+		SubmitLabel: "Submit value",
+	},
+		ui.Slider(ui.SliderConfig{
+			ID:             "guide-concurrency",
+			Name:           "guide-concurrency",
+			Label:          "Worker concurrency",
+			Min:            2,
+			Max:            32,
+			Step:           2,
+			Value:          8,
+			ShowValue:      true,
+			ShowEdgeLabels: true,
+		}),
+	)
+}
+
+func exampleSliderDisabled() render.HTML {
+	return ui.Slider(ui.SliderConfig{
+		ID:             "guide-rate-limit",
+		Name:           "guide-rate-limit",
+		Label:          "Quota ceiling (locked)",
+		Min:            0,
+		Max:            500,
+		Step:           25,
+		Value:          250,
+		ShowValue:      true,
+		ShowEdgeLabels: true,
+		Disabled:       true,
+	})
+}
+
+func exampleRangeSliderCloseValues() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-range-form",
+		Action:      "/components/rangeslider",
+		Method:      "GET",
+		SubmitLabel: "Apply range",
+	},
+		ui.RangeSlider(ui.RangeSliderConfig{
+			ID:        "guide-latency",
+			Name:      "guide-latency",
+			Label:     "Target latency (ms)",
+			Min:       0,
+			Max:       200,
+			Step:      5,
+			ValueLow:  new(85),
+			ValueHigh: new(100),
+			ShowValue: true,
+		}),
+	)
+}
+
+func exampleRangeSliderDisabled() render.HTML {
+	return ui.RangeSlider(ui.RangeSliderConfig{
+		ID:        "guide-budget",
+		Name:      "guide-budget",
+		Label:     "Locked budget band",
+		Min:       0,
+		Max:       500,
+		Step:      50,
+		ValueLow:  new(150),
+		ValueHigh: new(350),
+		ShowValue: true,
+		Disabled:  true,
+	})
+}
+
+func exampleRatingFormSubmit() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-rating-form",
+		Action:      "/components/rating",
+		Method:      "GET",
+		SubmitLabel: "Submit rating",
+	},
+		ui.RatingInput(ui.RatingConfig{
+			ID:    "guide-score",
+			Name:  "guide-score",
+			Label: "Support experience",
+			Max:   5,
+			Value: 3,
+		}),
+	)
+}
+
+func exampleRatingVariants() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.RatingInput(ui.RatingConfig{
+			ID:    "guide-hearts",
+			Name:  "guide-hearts",
+			Label: "Favorite score",
+			Max:   5,
+			Value: 4,
+			Shape: ui.RatingShapeHeart,
+			Size:  ui.RatingSizeLarge,
+		}),
+		ui.RatingInput(ui.RatingConfig{
+			ID:       "guide-locked-rating",
+			Name:     "guide-locked-rating",
+			Label:    "Closed poll rating",
+			Max:      5,
+			Value:    5,
+			Disabled: true,
+		}),
+		ui.Cluster(ui.ClusterConfig{},
+			ui.Rating(ui.RatingDisplayConfig{
+				ID:    "guide-readonly-avg",
+				Value: 4,
+				Max:   5,
+				Label: "Average 4 out of 5",
+			}),
+			ui.Link(ui.LinkConfig{
+				Href: "/components/rating-display",
+				Text: "Read-only Rating guide",
+			}),
+		),
+	)
+}
+
+func exampleColorPickerSubmit() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-color-form",
+		Action:      "/components/colorpicker",
+		Method:      "GET",
+		SubmitLabel: "Submit color",
+	},
+		ui.ColorPicker(ui.ColorPickerConfig{
+			ID:    "guide-brand-hex",
+			Name:  "guide-brand-hex",
+			Label: "Brand color",
+			Value: "#1d4ed8",
+		}),
+	)
+}
+
+func exampleColorPickerDisabled() render.HTML {
+	return ui.ColorPicker(ui.ColorPickerConfig{
+		ID:       "guide-locked-hex",
+		Name:     "guide-locked-hex",
+		Label:    "System accent (locked)",
+		Value:    "#0f766e",
+		Disabled: true,
+	})
+}
+
+func exampleColorFieldInFormField() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-colorfield-form",
+		Action:      "/components/colorfield",
+		Method:      "GET",
+		SubmitLabel: "Inspect query",
+	},
+		ui.FormField(ui.FormFieldConfig{
+			Label: "Primary color",
+			For:   "guide-primary-color",
+			Help:  "Pick from the swatch or type #rgb / #rrggbb.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.ColorField(ui.ColorFieldConfig{
+					Name:        "guide-primary-color",
+					Value:       "#2563EB",
+					SwatchLabel: "Primary color",
+					Field:       c,
+				})
+			},
+		}),
+	)
+}
+
+func exampleColorFieldInvalidText() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.FormField(ui.FormFieldConfig{
+			Label: "Invalid hex input",
+			For:   "guide-bad-color",
+			Help:  "Non-hex text marks the shell invalid without erasing what was typed.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.ColorField(ui.ColorFieldConfig{
+					Name:        "guide-bad-color",
+					Value:       "not-a-color",
+					SwatchLabel: "Invalid hex input",
+					Field:       c,
+				})
+			},
+		}),
+		ui.FormField(ui.FormFieldConfig{
+			Label: "Shorthand hex",
+			For:   "guide-short-color",
+			Help:  "Three-digit #rgb expands onto the swatch on input.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.ColorField(ui.ColorFieldConfig{
+					Name:        "guide-short-color",
+					Value:       "#0af",
+					SwatchLabel: "Shorthand hex",
+					Field:       c,
+				})
+			},
+		}),
+	)
+}
+
+func exampleDateFieldBounds() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-datefield-form",
+		Action:      "/components/datefield",
+		Method:      "GET",
+		SubmitLabel: "Submit date",
+	},
+		ui.DateField(ui.DateFieldConfig{
+			ID:       "guide-release-date",
+			Name:     "guide-release-date",
+			Label:    "Target release date",
+			Value:    "2026-09-15",
+			Min:      "2026-09-01",
+			Max:      "2026-09-30",
+			Required: true,
+			Help:     "Restricted to September 2026.",
+		}),
+	)
+}
+
+func exampleDateFieldErrorAndAlternative() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.DateField(ui.DateFieldConfig{
+			ID:    "guide-expiry-date",
+			Name:  "guide-expiry-date",
+			Label: "Certificate renewal",
+			Value: "2025-12-31",
+			Min:   "2026-01-01",
+			Error: "Renewal date must be in 2026 or later.",
+		}),
+		ui.Cluster(ui.ClusterConfig{},
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "Need ranges or blocked days? See DatePicker",
+				Href:    "/components/datepicker",
+				Variant: ui.ButtonSecondary,
+			}),
+		),
+	)
+}
+
+func exampleDatePickerSingle() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-appointment-form",
+		Action:      "/components/datepicker",
+		Method:      "GET",
+		SubmitLabel: "Book day",
+	},
+		ui.DatePicker(ui.DatePickerConfig{
+			ID:       "guide-appointment",
+			Name:     "guide-appointment",
+			Label:    "Consultation day",
+			Value:    "2026-12-10",
+			Month:    "2026-12",
+			Today:    "2026-12-02",
+			Min:      "2026-12-01",
+			Max:      "2026-12-31",
+			Endpoint: gallery.DatePickerDemoEndpoint,
+			Path:     "/components/datepicker",
+			Help:     "Click a day or type YYYY-MM-DD in the synced input.",
+		}),
+	)
+}
+
+func exampleDatePickerRangeAndRefused() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-stay-form",
+		Action:      "/components/datepicker",
+		Method:      "GET",
+		SubmitLabel: "Reserve range",
+	},
+		ui.DatePicker(ui.DatePickerConfig{
+			ID:    "guide-stay",
+			Label: "Workshop dates",
+			Range: &ui.DatePickerRange{
+				StartName:  "guide-start",
+				EndName:    "guide-end",
+				Start:      "2026-12-14",
+				End:        "2026-12-16",
+				StartLabel: "Arrival",
+				EndLabel:   "Departure",
+			},
+			Month:    "2026-12",
+			Today:    "2026-12-02",
+			Min:      "2026-12-01",
+			Max:      "2026-12-31",
+			Endpoint: gallery.DatePickerDemoEndpoint,
+			Path:     "/components/datepicker",
+			Days: map[string]ui.DatePickerDay{
+				"2026-12-11": {Disabled: true, Note: "Full"},
+				"2026-12-12": {Disabled: true, Note: "Full"},
+				"2026-12-18": {Note: "2 left"},
+			},
+			Help: "Disabled days remain reachable with arrow keys and announce as unavailable.",
+		}),
+	)
+}
+
+func exampleDateTimeWithTimezone() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-schedule-form",
+		Action:      "/components/datetimefield",
+		Method:      "GET",
+		SubmitLabel: "Inspect query",
+	},
+		ui.DateTimeField(ui.DateTimeFieldConfig{
+			ID:       "guide-publish-at",
+			Name:     "guide-publish-at",
+			Label:    "Publish at",
+			Value:    "2026-10-15T14:30",
+			Min:      "2026-10-01T00:00",
+			Max:      "2026-12-31T23:59",
+			Required: true,
+			Help:     "Submits YYYY-MM-DDTHH:MM without a timezone offset.",
+		}),
+		ui.Select(ui.SelectConfig{
+			ID:       "guide-publish-tz",
+			Name:     "guide-publish-tz",
+			Label:    "Interpret in timezone",
+			Selected: "America/New_York",
+			Options: []ui.SelectOption{
+				{Value: "UTC", Text: "UTC"},
+				{Value: "America/New_York", Text: "America/New_York"},
+				{Value: "Europe/Berlin", Text: "Europe/Berlin"},
+				{Value: "Asia/Tokyo", Text: "Asia/Tokyo"},
+			},
+		}),
+	)
+}
+
+func exampleDateTimeSecondsAndError() render.HTML {
+	return ui.DateTimeField(ui.DateTimeFieldConfig{
+		ID:    "guide-window-end",
+		Name:  "guide-window-end",
+		Label: "Maintenance cutoff",
+		Value: "2026-10-15T02:00:00",
+		Step:  1,
+		Error: "Cutoff must be after the start window.",
+	})
+}
+
+func exampleTimePickerSubmit() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-time-form",
+		Action:      "/components/timepicker",
+		Method:      "GET",
+		SubmitLabel: "Inspect query",
+	},
+		ui.TimePicker(ui.TimePickerConfig{
+			ID:       "guide-standup",
+			Name:     "guide-standup",
+			Label:    "Daily stand-up",
+			Value:    "09:30",
+			Min:      "08:00",
+			Max:      "18:00",
+			Step:     900,
+			Required: true,
+			Help:     "Type digits or use ArrowUp/ArrowDown; submits 24-hour HH:MM.",
+		}),
+	)
+}
+
+func exampleTimePickerStates() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.TimePicker(ui.TimePickerConfig{
+			ID:    "guide-sync-time",
+			Name:  "guide-sync-time",
+			Label: "Exact snapshot time",
+			Value: "04:15:30",
+			Step:  1,
+			Help:  "Step: 1 exposes the seconds segment.",
+		}),
+		ui.TimePicker(ui.TimePickerConfig{
+			ID:    "guide-cutoff",
+			Name:  "guide-cutoff",
+			Label: "Same-day cutoff",
+			Value: "19:00",
+			Max:   "17:00",
+			Help:  "Orders after 17:00 ship the next business day.",
+			Error: "Choose 17:00 or earlier.",
+		}),
+		ui.TimePicker(ui.TimePickerConfig{
+			ID:       "guide-quiet-start",
+			Name:     "guide-quiet-start",
+			Label:    "Quiet hours start (locked)",
+			Value:    "22:00",
+			Disabled: true,
+		}),
+	)
+}

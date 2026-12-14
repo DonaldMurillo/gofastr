@@ -20,26 +20,31 @@ func TestDataTableEveryAlignAndWidthVariantIsDressed(t *testing.T) {
 	}
 	for _, align := range []string{"", "start", "center", "end"} {
 		for width, set := range widths {
-			col := Column{Key: "v", Header: "Value", Align: align}
-			set(&col)
-			h := string(DataTable(DataTableConfig{
-				Columns: []Column{col},
-				Rows:    []Row{{Cells: map[string]render.HTML{"v": "x"}}},
-			}))
-			th := h[strings.Index(h, "<th "):]
-			th = th[:strings.Index(th, ">")]
-			td := h[strings.Index(h, "<td "):]
-			td = td[:strings.Index(td, ">")]
-			if align == "center" || align == "end" {
-				for name, tag := range map[string]string{"header": th, "cell": td} {
-					if !strings.Contains(tag, "is-align-"+align) {
-						t.Errorf("align %q width %q: the %s is not aligned: %s", align, width, name, tag)
-					}
-				}
-			}
-			if width != "" && !strings.Contains(td, "is-"+width) {
-				t.Errorf("align %q width %q: the cell does not carry is-%s: %s", align, width, width, td)
+			checkAlignWidthVariant(t, align, width, set)
+		}
+	}
+}
+
+func checkAlignWidthVariant(t *testing.T, align, width string, set func(*Column)) {
+	t.Helper()
+	col := Column{Key: "v", Header: "Value", Align: align}
+	set(&col)
+	h := string(DataTableRows(DataTableConfig{}, []Column{col}, []Row{{Cells: map[string]render.HTML{"v": "x"}}}))
+	th := openingTag(h, "<th ")
+	td := openingTag(h, "<td ")
+	if align == "center" || align == "end" {
+		for name, tag := range map[string]string{"header": th, "cell": td} {
+			if !strings.Contains(tag, "is-align-"+align) {
+				t.Errorf("align %q width %q: the %s is not aligned: %s", align, width, name, tag)
 			}
 		}
 	}
+	if width != "" && !strings.Contains(td, "is-"+width) {
+		t.Errorf("align %q width %q: the cell does not carry is-%s: %s", align, width, width, td)
+	}
+}
+
+func openingTag(h, start string) string {
+	tag := h[strings.Index(h, start):]
+	return tag[:strings.Index(tag, ">")]
 }

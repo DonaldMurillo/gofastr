@@ -219,22 +219,28 @@ func exportedHTMLFuncs(t *testing.T, dir string) []string {
 			t.Fatal(err)
 		}
 		for _, d := range af.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Recv != nil || !fd.Name.IsExported() || fd.Type.TypeParams != nil {
-				continue
-			}
-			res := fd.Type.Results
-			if res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 {
-				continue
-			}
-			if sel, ok := res.List[0].Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "HTML" {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "render" {
-					out = append(out, fd.Name.Name)
-				}
+			if fd, ok := d.(*ast.FuncDecl); ok && returnsOnlyRenderHTML(fd) {
+				out = append(out, fd.Name.Name)
 			}
 		}
 	}
 	return out
+}
+
+func returnsOnlyRenderHTML(fd *ast.FuncDecl) bool {
+	if fd.Recv != nil || !fd.Name.IsExported() {
+		return false
+	}
+	res := fd.Type.Results
+	if res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 {
+		return false
+	}
+	sel, ok := res.List[0].Type.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "HTML" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == "render"
 }
 
 // TestKitMarksInternalSubtrees renders each component twice: with a
@@ -679,7 +685,11 @@ var kitComponents = []kitComponent{
 	{name: "CopyButton", fn: CopyButton},
 	{name: "ShortID", fn: ShortID, required: []string{"Value"}},
 	{name: "Counter", fn: Counter, prep: prepZero("Slice")},
-	{name: "DataTable", fn: DataTable, prep: prepSet("Pages", 3, "Page", 1)},
+	{name: "DataTable", fn: DataTable[render.HTML], prep: func(args []reflect.Value) {
+		prepSet("Pages", 3, "Page", 1)(args)
+		args[2] = reflect.ValueOf([]ColumnOf[render.HTML]{HTMLColumn(Column{Header: "Name"}, func(value render.HTML) render.HTML { return value })})
+	}},
+	{name: "DataTableRows", fn: DataTableRows, prep: prepSet("Pages", 3, "Page", 1)},
 	{name: "DateField", fn: DateField},
 	{name: "DateTimeField", fn: DateTimeField},
 	{name: "DetailList", fn: DetailList},

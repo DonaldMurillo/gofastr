@@ -32,6 +32,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
   - `--module=<path>`: set the Go module path.
   - `--reinit`: refresh agent onboarding files in an existing project without touching Go code (`--force` overwrites edits).
 - **`gofastr new handler <name>`** / **`gofastr new route <path>`**: scaffold a single handler file or print a validated route registration (`--method`, `--path`, `--handler`).
+- **`gofastr new component [slug]`**: list available [component starters](codegen.md#component-starters) or write one Go file in the current package. Use `--dry-run` after the slug to print the source instead.
 - **`gofastr agents init|sync|skill [dir]`**: generate or refresh `AGENTS.md`, `.agents/`, and the coding-agent skill (`skill --force` overwrites a hand-edited skill).
 - **`gofastr theme init`** / **`gofastr theme edit`**: write an owned `theme/theme.go` (`--out`, `--force`) or launch the live browser theme editor (`--addr`).
 

@@ -8,7 +8,7 @@
 // CheckboxGroup, Cluster, CodeBlock, CodeTabs, Collapsible, ColorField,
 // ColorPicker, ColorScheme, ColumnPicker, Combobox, CommandPalette, CommentThread,
 // ConditionalField, ConfirmAction, Container, ContentRow, Control,
-// CopyButton, Counter, DataTable, DateField, DatePicker, DatePickerMonth,
+// CopyButton, Counter, DataTable, DataTableRows, DateField, DatePicker, DatePickerMonth,
 // DateTimeField, DetailList, DiffViewer, Divider, DrawerBar, Dropdown,
 // EmptyState, EntryList, FactBox, FileDropzone, FileUpload, FilterChipBar,
 // FilterRows, FilterToolbar, Form, FormField, FormFrame, FormRepeater,

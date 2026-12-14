@@ -1,0 +1,1094 @@
+package main
+
+import (
+	"context"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+var inputGuides = map[string]componentGuide{
+	"button": {
+		Use:     "Use Button to trigger an in-page action, RPC, or form submission. For navigation to another URL, use Link or LinkButton instead.",
+		Notes:   "Label is required. Variant defaults to ButtonPrimary (primary, secondary, ghost, danger) and Type defaults to \"button\" so buttons inside forms never submit accidentally; pass Type: \"submit\" or \"reset\" explicitly. ButtonSizeSmall drops the 44px touch-target floor for dense rows that supply their own tap area. IconOnly: true requires a registered Icon and uses Label as aria-label. Shortcut binds a chord and requires ID.",
+		Related: []string{"link", "optimisticaction", "toggleaction", "toolbar"},
+		Examples: []componentExample{
+			{
+				Title:       "Variants",
+				Description: "Choose visual emphasis by risk and hierarchy; each button writes to a local signal so clicks give immediate feedback.",
+				Demo:        exampleButtonVariants,
+			},
+			{
+				Title:       "Sizes and disabled state",
+				Description: "Default and large buttons keep the 44px touch-target floor, small buttons fit dense rows, and disabled buttons ignore input.",
+				Demo:        exampleButtonSizesAndDisabled,
+			},
+			{
+				Title:       "Icons, icon-only and shortcuts",
+				Description: "Pair a leading icon with text, set IconOnly with a registered icon so Label becomes aria-label, or attach Shortcut with an explicit ID.",
+				Demo:        exampleButtonIconsAndShortcut,
+			},
+			{
+				Title:       "Button vs. submit inside a form",
+				Description: "Default type=\"button\" triggers local logic without submitting; Type: \"submit\" posts the form and shows the server reply.",
+				Demo:        exampleButtonSubmit,
+			},
+		},
+	},
+	"link": {
+		Use:     "Use Link for text navigation and LinkButton when a destination needs button prominence. Both render native <a> elements with client-side SPA navigation.",
+		Notes:   "Link requires Href and Text; unsafe URL schemes are sanitized to \"#\". Variants are LinkInline (default, underlined in prose), LinkAction (44px tap target beside buttons), LinkMuted, and LinkTitle. LinkButton requires Label and Href, panics on unsafe or protocol-relative URLs, and accepts External: true to emit target=\"_blank\" with rel=\"noopener noreferrer\".",
+		Related: []string{"button", "actionlist", "breadcrumbs", "tabnav"},
+		Examples: []componentExample{
+			{
+				Title:       "Internal link variants",
+				Description: "Inline links keep their underline in prose; title, action, and muted variants omit the resting underline for structured chrome.",
+				Demo:        exampleLinkVariants,
+			},
+			{
+				Title:       "External and button-styled destinations",
+				Description: "Use LinkButton for primary calls to action that navigate, and External: true for off-site destinations opening in a new tab.",
+				Demo:        exampleLinkExternalAndButton,
+			},
+		},
+	},
+	"copybutton": {
+		Use:     "Use CopyButton beside tokens, commands, or URLs that readers need on their clipboard without manual text selection.",
+		Notes:   "Target is required and must be an element ID (a leading \"#\" is stripped), not an arbitrary CSS selector. The headless-copy module waits for navigator.clipboard.writeText to resolve before switching to CopiedLabel (1.2s) and firing an optional toast (ToastOnCopy); if clipboard access is denied or unavailable, it shows FailedLabel (default \"Not copied\", 3s) and announces the failure in a polite live region. Password inputs are never copied, and Tile cannot be combined with IconOnly, Inline, or Ghost.",
+		Related: []string{"shortid", "codeblock", "terminalblock", "button"},
+		Examples: []componentExample{
+			{
+				Title:       "Copied value with success and denied feedback",
+				Description: "Keep the copied text visible, customize CopiedLabel and FailedLabel for clipboard refusal, and confirm success with a toast.",
+				Demo:        exampleCopyButtonWithFeedback,
+			},
+			{
+				Title:       "Inline icon-only and ghost styles",
+				Description: "Use Inline with IconOnly inside dense lines (supplying a specific AriaLabel) or Ghost beside links and headers.",
+				Demo:        exampleCopyButtonVariants,
+			},
+		},
+	},
+	"toolbar": {
+		Use:     "Use Toolbar to organize related controls into a single horizontal strip with automatic visual separators between groups.",
+		Notes:   "Label (aria-label) and at least one non-empty ToolbarGroup are required; empty groups are skipped. Each group with a Label gets its own role=\"group\", and CSS draws a divider after every group except the last so separators never take focus. The root uses role=\"group\" so every control stays in normal Tab order. Align accepts \"start\" (default), \"center\", \"end\", or \"between\"; set Plain: true inside existing chrome.",
+		Related: []string{"button", "actionlist", "filtertoolbar", "cluster"},
+		Examples: []componentExample{
+			{
+				Title:       "Grouped actions with visual separators",
+				Description: "Separate formatting, insert, and reset controls into labelled groups; hairline dividers render between groups only.",
+				Demo:        exampleToolbarGrouped,
+			},
+			{
+				Title:       "Plain bar with split alignment",
+				Description: "Combine Plain: true and Align: \"between\" to distribute navigation and publish actions inside an existing container.",
+				Demo:        exampleToolbarPlainBetween,
+			},
+		},
+	},
+	"actionlist": {
+		Use:     "Use ActionList inside a card, drawer, or account popover that mixes links and action buttons alongside other controls. Use Menu instead when you want a popup with roving arrow-key navigation that closes on activation.",
+		Notes:   "Items is required, and each ActionListItem must set a non-empty Label and exactly one of Href (renders <a>) or Do (*interactive.Action, renders <button type=\"button\">). Optional Icon must be a registered icon name. ActionList renders a plain <ul> rather than role=\"menu\", so Tab moves naturally across its rows and any neighboring controls.",
+		Related: []string{"menu", "dropdown", "link", "button"},
+		Examples: []componentExample{
+			{
+				Title:       "Mixed destinations and RPC actions",
+				Description: "Combine navigation links (Href), server RPC buttons (Do), and a confirmed danger action in one Tab-traversable list.",
+				Demo:        exampleActionListMixed,
+			},
+		},
+	},
+	"shortcuthint": {
+		Use:     "Use ShortcutHint to render keyboard chords as keycaps and optionally bind the chord to click a control on the page.",
+		Notes:   "Chord is required (for example \"Mod+K\", \"Alt+R\", \"Shift+/\", or \"Esc\"). Mod renders ⌘ on macOS and Ctrl elsewhere via html[data-cui-os], and hints hide on coarse-pointer touch devices. Setting BindTarget to a CSS selector wires headless-navigation to click that element on keydown; unmodified keys are ignored while focus is inside text fields, while chords with Mod or Alt still fire. For a single button, ButtonConfig.Shortcut with ID wires both the hint and aria-keyshortcuts automatically.",
+		Related: []string{"kbd", "button", "commandpalette", "globalsearch"},
+		Examples: []componentExample{
+			{
+				Title:       "Bound shortcut firing a control",
+				Description: "Point BindTarget at a button selector so pressing Mod+Shift+P increments the counter; Mod adapts between ⌘ and Ctrl by OS.",
+				Demo:        exampleShortcutHintBound,
+			},
+			{
+				Title:       "Inline shortcut on a Button",
+				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button with aria-keyshortcuts.",
+				Demo:        exampleShortcutHintOnButton,
+			},
+		},
+	},
+	"kbd": {
+		Use:     "Use html.Kbd for semantic <kbd> key names inside prose when documenting keys without binding a listener. Use ui.ShortcutHint when you need styled keycaps, OS-aware Mod symbols, or a bound shortcut target.",
+		Notes:   "html.Kbd lives in core-ui/html, takes html.TextConfig and child render.HTML, and emits a plain <kbd> element with no runtime module. Switch to ui.ShortcutHint whenever the chord should switch between ⌘ and Ctrl per platform or trigger a control.",
+		Related: []string{"shortcuthint", "button", "commandpalette"},
+		Examples: []componentExample{
+			{
+				Title:       "Key names in prose vs. a bound ShortcutHint",
+				Description: "Keep documentation references in html.Kbd, and pair live shortcuts with ui.ShortcutHint and BindTarget.",
+				Demo:        exampleKbdVsShortcutHint,
+			},
+		},
+	},
+	"optimisticaction": {
+		Use:     "Use OptimisticAction for one-way mutations (such as approving, acknowledging, or marking read) that flip immediately on click and roll back if the server rejects the request.",
+		Notes:   "Endpoint, IdleLabel, and SuccessLabel are required; Method defaults to \"POST\" (POST, DELETE, PATCH, PUT). Clicking enters data-state=\"pending\" with SuccessLabel and disables the button while in flight, commits on 2xx, or shakes (data-state=\"error\", respecting prefers-reduced-motion), restores IdleLabel, and announces FailedText in a polite live region on non-2xx. For reversible on/off actions, use ToggleAction instead.",
+		Related: []string{"toggleaction", "button", "optimisticslow", "optimisticinlineedit"},
+		Examples: []componentExample{
+			{
+				Title:       "Commit, slow commit and rollback",
+				Description: "Exercise each server outcome independently: an immediate 204 commit, a 500ms pending window before commit, and a 422 rejection that shakes and reverts.",
+				Demo:        exampleOptimisticActionOutcomes,
+			},
+		},
+	},
+	"toggleaction": {
+		Use:     "Use ToggleAction for server-backed toggles whose pressed state flips immediately and rolls back on failure. Use Switch or Checkbox inside forms, and SignalToggle for purely client-side toggles.",
+		Notes:   "Endpoint, IdleLabel, and CommittedLabel are required; keep IdleLabel's core word in CommittedLabel because IdleLabel stays the accessible name while aria-pressed conveys state. Set UntoggleEndpoint (or AllowUntoggle: true for a local revert) to make a committed button reversible. Set Group to create a client-side mutex where committing one sibling reverts the previously committed one. Pass Committed: true to match server-rendered state.",
+		Related: []string{"optimisticaction", "toggle", "switch", "segmented"},
+		Examples: []componentExample{
+			{
+				Title:       "Reversible toggles",
+				Description: "UntoggleEndpoint allows toggling on and off repeatedly, sending a POST in both directions and updating aria-pressed.",
+				Demo:        exampleToggleActionReversible,
+			},
+			{
+				Title:       "Mutually exclusive group",
+				Description: "Sharing a Group name turns sibling ToggleActions into a mutex so committing one option automatically reverts the previous choice.",
+				Demo:        exampleToggleActionMutex,
+			},
+		},
+	},
+	"textfield": {
+		Use:     "Use TextField for single-line text entry with built-in label, help text, required marker, and server error wiring. For other input types like email or URL, compose ui.FormField with ui.Control.",
+		Notes:   "Name and Label are required. When ID is omitted, it derives from Name via Ctx's ID scope; set explicit IDs when two fields share a name on one page. Setting Error marks aria-invalid=\"true\" and lists the error ID before the help ID in aria-describedby so assistive tech announces the error first. Supports AutoComplete, MinLength, MaxLength, Disabled, and LabelHidden.",
+		Related: []string{"formfield", "textarea", "passwordinput", "form"},
+		Examples: []componentExample{
+			{
+				Title:       "Help, required, server-error and disabled states",
+				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled read-only field in one form.",
+				Demo:        exampleTextFieldStates,
+			},
+		},
+	},
+	"textarea": {
+		Use:     "Use TextArea for multi-line prose, notes, or structured payloads such as JSON. Enable Autogrow when the box should expand and shrink with its content.",
+		Notes:   "Name and Label are required; ID defaults to Name and Rows defaults to 3. Autogrow: true disables manual drag-resizing and tracks line count automatically. Monospace: true applies the monospace font token, and JSON: true adds browser JSON syntax checks (setCustomValidity and aria-invalid) while leaving authoritative validation to the server.",
+		Related: []string{"textfield", "form", "formfield", "jsonviewer"},
+		Examples: []componentExample{
+			{
+				Title:       "Autogrow field with live submission",
+				Description: "Add or remove lines to see the height grow and shrink, then submit to display the exact multiline text received by the server.",
+				Demo:        exampleTextAreaAutogrowSubmit,
+			},
+			{
+				Title:       "Monospace JSON validation",
+				Description: "Combine Monospace and JSON for fixed-width editing with immediate browser validity feedback on malformed JSON.",
+				Demo:        exampleTextAreaJSON,
+			},
+		},
+	},
+	"searchinput": {
+		Use:     "Use SearchInput for search and filter fields that need a leading search icon, an inline clear button, and Escape-to-clear behavior. Pass Action to wrap it in a <search> landmark and GET form automatically.",
+		Notes:   "Name and ID are required; Placeholder defaults to \"Search...\" and Method defaults to \"GET\" (GET or POST). The searchinput module reveals the clear button whenever the field is non-empty, clears and refocuses the input on click, clears on Escape (outside IME composition), and re-submits a plain GET form when clearing a query already present in the URL.",
+		Related: []string{"searchresults", "globalsearch", "filtertoolbar", "textfield"},
+		Examples: []componentExample{
+			{
+				Title:       "Standalone field with clear and refocus",
+				Description: "Omit Action to place SearchInput inside an existing layout; click the clear button or press Escape to clear the value and keep focus in the input.",
+				Demo:        exampleSearchInputStandalone,
+			},
+			{
+				Title:       "GET form inside a <search> landmark",
+				Description: "Setting Action wraps the field in <search><form method=\"GET\">; press Enter to update the URL query string, then clear to resubmit without it.",
+				Demo:        exampleSearchInputGETForm,
+			},
+		},
+	},
+	"passwordinput": {
+		Use:     "Use PasswordInput inside a FormField for sign-in, sign-up, and password-change forms that need a show/hide reveal toggle.",
+		Notes:   "Name and either ID or Field.ID are required; pass Field from ui.FormField so labels, hints, required markers, and server errors stay wired. Always set Autocomplete to match the task: \"current-password\" for sign-in and \"new-password\" for registration or resets. Toggling reveal switches type between password and text, updates aria-pressed, and keeps focus in the input. CopyButton refuses to copy password inputs.",
+		Related: []string{"onetimecode", "textfield", "formfield", "authcard"},
+		Examples: []componentExample{
+			{
+				Title:       "Reveal toggle and autofill purpose",
+				Description: "Pair current-password for existing credentials with new-password and MinLength for password updates; click Show on either field.",
+				Demo:        examplePasswordInputAutofill,
+			},
+		},
+	},
+	"onetimecode": {
+		Use:     "Use OneTimeCode inside a FormField for authenticator TOTP codes or SMS/email verification codes instead of a numeric input.",
+		Notes:   "Field from ui.FormField is required. Defaults: Name \"code\", Digits 6, EnterKeyHint \"done\". Renders type=\"text\" (never type=\"number\") so leading zeros like 042819 are preserved and no spinner appears, while setting autocomplete=\"one-time-code\" for OS autofill, inputmode=\"numeric\" for the digit keyboard, pattern=\"[0-9]{N}\", matching minlength/maxlength, and spellcheck=\"false\".",
+		Related: []string{"passwordinput", "textfield", "formfield", "authcard"},
+		Examples: []componentExample{
+			{
+				Title:       "6-digit code preserving leading zeros",
+				Description: "Paste or type a code starting with zero such as 042819 and submit; type=\"text\" keeps leading zeros while pattern enforces six digits.",
+				Demo:        exampleOneTimeCodeVerify,
+			},
+			{
+				Title:       "8-digit verification code",
+				Description: "Override Digits and Name for longer email or recovery verification codes.",
+				Demo:        exampleOneTimeCodeEightDigits,
+			},
+		},
+	},
+	"numberfield": {
+		Use:     "Use NumberField for typed numeric inputs that accept decimals, wide ranges, or direct keyboard entry with native constraint validation. Use NumberInput when touch-friendly steppers matter more than free-form decimals.",
+		Notes:   "Name and Label are required. Min, Max, and Step are *float64 pointers so a zero bound (0.0) is emitted while nil omits the attribute. Native form submission blocks out-of-range or off-step values; pass Error to display server-side rejections with aria-invalid and aria-describedby.",
+		Related: []string{"numberinput", "slider", "inputgroup", "form"},
+		Examples: []componentExample{
+			{
+				Title:       "Native bounds and out-of-range submission",
+				Description: "Enter a number above 100 or off the 0.5 step and submit to see native constraint validation block the request.",
+				Demo:        exampleNumberFieldBounds,
+			},
+			{
+				Title:       "Server-rejected range error",
+				Description: "Pass Error after server validation rejects an out-of-range value to mark the field invalid and link the error message.",
+				Demo:        exampleNumberFieldError,
+			},
+		},
+	},
+	"numberinput": {
+		Use:     "Use NumberInput for small integer quantities adjusted with − and + buttons. Use NumberField for decimals or wide ranges, and Counter when the value lives only in a client signal rather than a form input.",
+		Notes:   "Name and Label are required; Step defaults to 1. Both Min and Max are ints: leaving both 0 makes the field unbounded, otherwise Min applies even at 0 and Max applies when non-zero. The headless-controls module invokes native stepUp()/stepDown() so values clamp at both limits, stay aligned to Step, and emit real input and change events. Each stepper button keeps a 44px touch target.",
+		Related: []string{"numberfield", "counter", "slider", "form"},
+		Examples: []componentExample{
+			{
+				Title:       "Stepper behavior at both limits",
+				Description: "Click − at 1 or step up to 5 and click + to verify both bounds clamp cleanly without producing an invalid value.",
+				Demo:        exampleNumberInputBounds,
+			},
+			{
+				Title:       "Custom step size and error state",
+				Description: "Set Step: 5 to move in five-second increments from Min, and pass Error to highlight the whole stepper control.",
+				Demo:        exampleNumberInputStepAndError,
+			},
+		},
+	},
+	"inputgroup": {
+		Use:     "Use InputGroup inside a FormField to attach decorative prefixes or suffixes (currency symbols, units, URL hosts) inside the input border.",
+		Notes:   "Input is required; build it with ui.Control inside ui.FormField so label, hint, and error wiring stay intact. Prepend and Append render with aria-hidden=\"true\" and are never submitted — only the inner control's name=value reaches the server, so include the unit in the label or help text for screen-reader users.",
+		Related: []string{"formfield", "numberfield", "textfield", "form"},
+		Examples: []componentExample{
+			{
+				Title:       "Labeled currency amount showing submitted payload",
+				Description: "Submit the amount to confirm only the raw number is posted while the $ prefix and USD suffix remain purely visual.",
+				Demo:        exampleInputGroupAmount,
+			},
+			{
+				Title:       "Fixed URL prefix and domain suffix",
+				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment.",
+				Demo:        exampleInputGroupDomain,
+			},
+		},
+	},
+	"counter": {
+		Use:     "Use Counter for client-side numeric adjustments stored in a signal with no server round-trip. Use NumberInput when the value must submit inside a form.",
+		Notes:   "Either SignalName or Slice (*store.Slice[int]) is required; Slice wins and supplies both the signal name and the SSR initial value. Step defaults to 1 and must be positive. Pressing − or + emits data-cui-signal-inc, updating the counter and any other element bound to the same signal via interactive.BindText or Slice.Bind.",
+		Related: []string{"numberinput", "animatedcounter", "signal-store", "toggle"},
+		Examples: []componentExample{
+			{
+				Title:       "Named local signal with a live consumer",
+				Description: "Use SignalName for a lightweight local counter starting at 0; any sibling bound with interactive.BindText mirrors changes immediately.",
+				Demo:        exampleCounterLocalSignal,
+			},
+			{
+				Title:       "Seeded store slice with custom step",
+				Description: "Pass a typed store.Slice[int] so SSR renders and seeds the starting count (4) and each click adjusts it by Step: 2.",
+				Demo:        exampleCounterSeededStore,
+			},
+		},
+	},
+}
+
+func exampleButtonVariants() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Cluster(ui.ClusterConfig{},
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Save draft", Variant: ui.ButtonPrimary}), "guide-btn-variant", "Primary (Save draft)"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Duplicate", Variant: ui.ButtonSecondary}), "guide-btn-variant", "Secondary (Duplicate)"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Preview", Variant: ui.ButtonGhost}), "guide-btn-variant", "Ghost (Preview)"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Delete", Variant: ui.ButtonDanger}), "guide-btn-variant", "Danger (Delete)"),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Last clicked: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("None yet")), "guide-btn-variant"),
+		),
+	)
+}
+
+func exampleButtonSizesAndDisabled() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+			interactive.IncLocal(ui.Button(ui.ButtonConfig{Label: "Small", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-btn-size-clicks", 1),
+			interactive.IncLocal(ui.Button(ui.ButtonConfig{Label: "Default", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeDefault}), "guide-btn-size-clicks", 1),
+			interactive.IncLocal(ui.Button(ui.ButtonConfig{Label: "Large", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeLarge}), "guide-btn-size-clicks", 1),
+			ui.Button(ui.ButtonConfig{Label: "Disabled", Variant: ui.ButtonPrimary, Disabled: true}),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Active clicks: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("0")), "guide-btn-size-clicks"),
+		),
+	)
+}
+
+func exampleButtonIconsAndShortcut() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{
+				Label:   "New note",
+				Icon:    "plus",
+				Variant: ui.ButtonPrimary,
+			}), "guide-btn-icon-state", "Created new note"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{
+				Label:    "Delete item",
+				Icon:     "trash",
+				IconOnly: true,
+				Variant:  ui.ButtonGhost,
+			}), "guide-btn-icon-state", "Triggered icon-only Delete item"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{
+				ID:       "guide-btn-shortcut-save",
+				Label:    "Save",
+				Icon:     "save",
+				Shortcut: "Mod+Shift+S",
+				Variant:  ui.ButtonSecondary,
+			}), "guide-btn-icon-state", "Saved with shortcut"),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Action: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Waiting")), "guide-btn-icon-state"),
+		),
+	)
+}
+
+func exampleButtonSubmit() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Form(ui.FormConfig{
+			ID:         "guide-btn-submit-form",
+			Action:     "/__gallery/demo-form?demo=button",
+			HideSubmit: true,
+			ExtraAttrs: interactive.Post("/__site/interactive/submit").
+				OnSuccess(
+					interactive.SetSignal("guide-btn-submit-result"),
+					interactive.ResetForm(),
+				).Attrs(),
+		},
+			ui.TextField(ui.TextFieldConfig{
+				ID:          "guide-btn-submit-message",
+				Name:        "message",
+				Label:       "Status note",
+				Placeholder: "Deploying v2.4",
+				Required:    true,
+			}),
+			ui.Cluster(ui.ClusterConfig{},
+				ui.Button(ui.ButtonConfig{Label: "Send", Type: "submit", Variant: ui.ButtonPrimary}),
+				interactive.SetLocal(
+					ui.Button(ui.ButtonConfig{Label: "Check locally", Variant: ui.ButtonSecondary}),
+					"guide-btn-submit-result",
+					"Default type=\"button\" stayed local without posting.",
+				),
+				ui.Button(ui.ButtonConfig{Label: "Reset", Type: "reset", Variant: ui.ButtonGhost}),
+			),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Result: "),
+			interactive.BindText(html.Span(html.TextConfig{}, render.Text("Not submitted yet")), "guide-btn-submit-result"),
+		),
+	)
+}
+
+func exampleLinkVariants() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		html.Paragraph(html.TextConfig{},
+			render.Text("Read the "),
+			ui.Link(ui.LinkConfig{Href: "/docs/", Text: "framework documentation"}),
+			render.Text(" for server-rendered routing and reactivity."),
+		),
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+			ui.Link(ui.LinkConfig{Href: "/components/button", Text: "Button", Variant: ui.LinkTitle}),
+			ui.Link(ui.LinkConfig{Href: "/components/form", Text: "Inspect form", Variant: ui.LinkAction}),
+			ui.Link(ui.LinkConfig{Href: "/components/", Text: "View all components", Variant: ui.LinkMuted}),
+		),
+	)
+}
+
+func exampleLinkExternalAndButton() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{},
+		ui.LinkButton(ui.LinkButtonConfig{
+			Label:   "Browse components",
+			Href:    "/components/",
+			Variant: ui.ButtonPrimary,
+		}),
+		ui.LinkButton(ui.LinkButtonConfig{
+			Label:   "Read docs",
+			Href:    "/docs/",
+			Variant: ui.ButtonSecondary,
+			Icon:    "book-open",
+		}),
+		ui.LinkButton(ui.LinkButtonConfig{
+			Label:    "Go package reference",
+			Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui",
+			Variant:  ui.ButtonGhost,
+			Icon:     "external-link",
+			External: true,
+		}),
+	)
+}
+
+func exampleCopyButtonWithFeedback() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+		html.Code(html.TextConfig{ID: "guide-copy-cmd"}, render.Text("go run ./cmd/gofastr dev")),
+		ui.CopyButton(ui.CopyButtonConfig{
+			ID:           "guide-copy-cmd-btn",
+			Target:       "guide-copy-cmd",
+			Label:        "Copy command",
+			CopiedLabel:  "Copied",
+			FailedLabel:  "Clipboard blocked",
+			AnnounceText: "Copied command to clipboard",
+			ToastOnCopy:  true,
+			ToastTitle:   "Copied command",
+			ToastBody:    "go run ./cmd/gofastr dev",
+		}),
+	)
+}
+
+func exampleCopyButtonVariants() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+			html.Code(html.TextConfig{ID: "guide-copy-token"}, render.Text("gfr_live_9f4c2a")),
+			ui.CopyButton(ui.CopyButtonConfig{
+				ID:        "guide-copy-inline-btn",
+				Target:    "guide-copy-token",
+				IconOnly:  true,
+				Icon:      "copy",
+				Inline:    true,
+				AriaLabel: "Copy API key prefix",
+			}),
+		),
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+			html.Code(html.TextConfig{ID: "guide-copy-url"}, render.Text("https://gofastr.dev/components/copybutton")),
+			ui.CopyButton(ui.CopyButtonConfig{
+				ID:          "guide-copy-ghost-btn",
+				Target:      "guide-copy-url",
+				Label:       "Copy link",
+				Icon:        "link",
+				Ghost:       true,
+				FailedLabel: "Copy denied",
+			}),
+		),
+	)
+}
+
+func exampleToolbarGrouped() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Toolbar(ui.ToolbarConfig{
+			ID:    "guide-toolbar-editor",
+			Label: "Formatting actions",
+			Groups: []ui.ToolbarGroup{
+				{
+					Label: "Text style",
+					Children: []render.HTML{
+						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Bold", Icon: "bold", IconOnly: true, Variant: ui.ButtonGhost}), "guide-toolbar-status", "Toggled Bold"),
+						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Italic", Icon: "italic", IconOnly: true, Variant: ui.ButtonGhost}), "guide-toolbar-status", "Toggled Italic"),
+						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Underline", Icon: "underline", IconOnly: true, Variant: ui.ButtonGhost}), "guide-toolbar-status", "Toggled Underline"),
+					},
+				},
+				{
+					Label: "Insert",
+					Children: []render.HTML{
+						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Code", Icon: "code", Variant: ui.ButtonGhost}), "guide-toolbar-status", "Inserted code block"),
+						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Link", Icon: "link", Variant: ui.ButtonGhost}), "guide-toolbar-status", "Inserted link"),
+					},
+				},
+				{
+					Label: "Reset",
+					Children: []render.HTML{
+						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Clear", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-toolbar-status", "Ready"),
+					},
+				},
+			},
+		}),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Toolbar state: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Ready")), "guide-toolbar-status"),
+		),
+	)
+}
+
+func exampleToolbarPlainBetween() render.HTML {
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Toolbar(ui.ToolbarConfig{
+				ID:    "guide-toolbar-plain",
+				Label: "Document actions",
+				Plain: true,
+				Align: "between",
+				Groups: []ui.ToolbarGroup{
+					{
+						Label: "Destinations",
+						Children: []render.HTML{
+							ui.LinkButton(ui.LinkButtonConfig{Label: "Components", Href: "/components/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
+							ui.LinkButton(ui.LinkButtonConfig{Label: "Docs", Href: "/docs/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
+						},
+					},
+					{
+						Label: "Publish",
+						Children: []render.HTML{
+							interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Save draft", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-toolbar-doc", "Draft saved"),
+							interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Publish", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeSmall}), "guide-toolbar-doc", "Published"),
+						},
+					},
+				},
+			}),
+			html.Paragraph(html.TextConfig{},
+				render.Text("Document: "),
+				interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Unpublished")), "guide-toolbar-doc"),
+			),
+		),
+	)
+}
+
+func exampleActionListMixed() render.HTML {
+	notify := interactive.Post("/__site/toast/push")
+	archive := interactive.Post("/__site/toggle/noop").
+		WithConfirmDialog(interactive.Confirm{
+			Title:   "Archive draft?",
+			Message: "This demo sends a 204 POST and shows a confirmation toast.",
+			Accept:  "Archive",
+			Danger:  true,
+		}).
+		OnSuccessToast("Draft archived")
+
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true},
+		ui.ActionList(ui.ActionListConfig{
+			ID:    "guide-actionlist-panel",
+			Label: "Workspace actions",
+			Items: []ui.ActionListItem{
+				{Label: "Component catalog", Href: "/components/", Icon: "grid"},
+				{Label: "Documentation", Href: "/docs/", Icon: "book-open"},
+				{Label: "Send test notification", Icon: "bell", Do: &notify},
+				{Label: "Archive draft", Icon: "archive", Danger: true, Do: &archive},
+			},
+		}),
+	)
+}
+
+func exampleShortcutHintBound() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+			interactive.IncLocal(ui.Button(ui.ButtonConfig{
+				ID:      "guide-shortcut-ping",
+				Label:   "Ping counter",
+				Variant: ui.ButtonSecondary,
+			}), "guide-shortcut-hits", 1),
+			ui.ShortcutHint(ui.ShortcutHintConfig{
+				ID:          "guide-shortcut-hint",
+				Chord:       "Mod+Shift+P",
+				BindTarget:  "#guide-shortcut-ping",
+				SROnlyLabel: "Mod Shift P to ping counter",
+			}),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Triggered count: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("0")), "guide-shortcut-hits"),
+		),
+	)
+}
+
+func exampleShortcutHintOnButton() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{
+				ID:       "guide-shortcut-refresh",
+				Label:    "Refresh view",
+				Icon:     "refresh-cw",
+				Shortcut: "Alt+R",
+				Variant:  ui.ButtonPrimary,
+			}), "guide-shortcut-status", "Refreshed via Alt+R"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{
+				Label:   "Reset",
+				Variant: ui.ButtonGhost,
+			}), "guide-shortcut-status", "Idle"),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Status: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Idle")), "guide-shortcut-status"),
+		),
+	)
+}
+
+func exampleKbdVsShortcutHint() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		html.Paragraph(html.TextConfig{},
+			render.Text("In prose, name keys with html.Kbd: press "),
+			html.Kbd(html.TextConfig{}, render.Text("Tab")),
+			render.Text(" to move focus or "),
+			html.Kbd(html.TextConfig{}, render.Text("Enter")),
+			render.Text(" to activate the focused control."),
+		),
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+			interactive.ToggleLocal(ui.Button(ui.ButtonConfig{
+				ID:      "guide-kbd-toggle",
+				Label:   "Toggle preview flag",
+				Variant: ui.ButtonSecondary,
+			}), "guide-kbd-flag"),
+			ui.ShortcutHint(ui.ShortcutHintConfig{
+				ID:         "guide-kbd-hint",
+				Chord:      "Alt+T",
+				BindTarget: "#guide-kbd-toggle",
+			}),
+			html.Span(html.TextConfig{},
+				render.Text("Flag: "),
+				interactive.BindText(html.Strong(html.TextConfig{}, render.Text("false")), "guide-kbd-flag"),
+			),
+		),
+	)
+}
+
+func exampleOptimisticActionOutcomes() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{},
+		ui.OptimisticAction(ui.OptimisticActionConfig{
+			ID:           "guide-opt-ok",
+			Endpoint:     "/__site/optimistic/edit/ok",
+			IdleLabel:    "Approve",
+			SuccessLabel: "Approved",
+			IdleIcon:     ui.Icon("check", ui.IconConfig{Size: "16"}),
+			Variant:      ui.ButtonPrimary,
+		}),
+		ui.OptimisticAction(ui.OptimisticActionConfig{
+			ID:           "guide-opt-slow",
+			Endpoint:     "/__site/optimistic/slow",
+			IdleLabel:    "Publish (slow)",
+			SuccessLabel: "Published",
+			Variant:      ui.ButtonSecondary,
+		}),
+		ui.OptimisticAction(ui.OptimisticActionConfig{
+			ID:           "guide-opt-fail",
+			Endpoint:     "/__site/optimistic/fail",
+			IdleLabel:    "Sync (fails 422)",
+			SuccessLabel: "Synced",
+			FailedText:   "Sync failed and was reverted.",
+			Variant:      ui.ButtonDanger,
+		}),
+	)
+}
+
+func exampleToggleActionReversible() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{},
+		ui.ToggleAction(ui.ToggleActionConfig{
+			ID:               "guide-toggle-bookmark",
+			Endpoint:         "/__site/toggle/noop",
+			UntoggleEndpoint: "/__site/toggle/noop",
+			IdleLabel:        "Bookmark",
+			CommittedLabel:   "Bookmarked",
+			IdleIcon:         ui.Icon("bookmark", ui.IconConfig{Size: "16"}),
+			Variant:          ui.ButtonSecondary,
+		}),
+		ui.ToggleAction(ui.ToggleActionConfig{
+			ID:               "guide-toggle-star",
+			Endpoint:         "/__site/toggle/noop",
+			UntoggleEndpoint: "/__site/toggle/noop",
+			IdleLabel:        "Star",
+			CommittedLabel:   "Starred",
+			IdleIcon:         ui.Icon("star", ui.IconConfig{Size: "16"}),
+			Committed:        true,
+			Variant:          ui.ButtonSecondary,
+		}),
+	)
+}
+
+func exampleToggleActionMutex() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+		ui.ToggleAction(ui.ToggleActionConfig{
+			ID:             "guide-toggle-digest-daily",
+			Endpoint:       "/__site/toggle/noop",
+			IdleLabel:      "Daily",
+			CommittedLabel: "Daily (active)",
+			Group:          "guide-digest-freq",
+			Committed:      true,
+			Variant:        ui.ButtonSecondary,
+		}),
+		ui.ToggleAction(ui.ToggleActionConfig{
+			ID:             "guide-toggle-digest-weekly",
+			Endpoint:       "/__site/toggle/noop",
+			IdleLabel:      "Weekly",
+			CommittedLabel: "Weekly (active)",
+			Group:          "guide-digest-freq",
+			Variant:        ui.ButtonSecondary,
+		}),
+		ui.ToggleAction(ui.ToggleActionConfig{
+			ID:             "guide-toggle-digest-paused",
+			Endpoint:       "/__site/toggle/noop",
+			IdleLabel:      "Paused",
+			CommittedLabel: "Paused (active)",
+			Group:          "guide-digest-freq",
+			Variant:        ui.ButtonSecondary,
+		}),
+	)
+}
+
+func exampleTextFieldStates() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-tf-form",
+		Action:      "/__gallery/demo-form?demo=textfield",
+		SubmitLabel: "Validate and save",
+		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+			OnSuccessToast("Workspace fields accepted").Attrs(),
+	},
+		ui.TextField(ui.TextFieldConfig{
+			ID:           "guide-tf-slug",
+			Name:         "workspace_slug",
+			Label:        "Workspace slug",
+			Value:        "acme-ops",
+			Help:         "Lowercase letters and hyphens only (3 to 32 characters).",
+			Required:     true,
+			MinLength:    3,
+			MaxLength:    32,
+			AutoComplete: "off",
+		}),
+		ui.TextField(ui.TextFieldConfig{
+			ID:       "guide-tf-domain",
+			Name:     "custom_domain",
+			Label:    "Custom domain",
+			Value:    "bad domain",
+			Help:     "Point a CNAME record before verifying.",
+			Error:    "Must be a valid hostname without spaces.",
+			Required: true,
+		}),
+		ui.TextField(ui.TextFieldConfig{
+			ID:       "guide-tf-region",
+			Name:     "region",
+			Label:    "Region",
+			Value:    "us-east-1",
+			Help:     "Assigned when the workspace is created.",
+			Disabled: true,
+		}),
+	)
+}
+
+func exampleTextAreaAutogrowSubmit() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Form(ui.FormConfig{
+			ID:          "guide-ta-form",
+			Action:      "/__gallery/demo-form?demo=textarea",
+			SubmitLabel: "Post note",
+			ExtraAttrs: interactive.Post("/__site/interactive/submit").
+				OnSuccess(interactive.SetSignal("guide-ta-result")).Attrs(),
+		},
+			ui.TextArea(ui.TextAreaConfig{
+				ID:       "guide-ta-message",
+				Name:     "message",
+				Label:    "Release note",
+				Value:    "First line of notes.\nAdd more lines to grow the box.",
+				Rows:     2,
+				Autogrow: true,
+				Required: true,
+				Help:     "Height expands and shrinks automatically as you type or delete lines.",
+			}),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Submitted: "),
+			interactive.BindText(html.Span(html.TextConfig{}, render.Text("Nothing submitted yet")), "guide-ta-result"),
+		),
+	)
+}
+
+func exampleTextAreaJSON() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-ta-json-form",
+		Action:      "/__gallery/demo-form?demo=textarea",
+		SubmitLabel: "Check JSON",
+		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+			OnSuccessToast("Valid JSON payload").Attrs(),
+	},
+		ui.TextArea(ui.TextAreaConfig{
+			ID:        "guide-ta-json",
+			Name:      "webhook_payload",
+			Label:     "Webhook payload",
+			Value:     "{\n  \"event\": \"invoice.paid\"\n}",
+			Rows:      4,
+			Monospace: true,
+			JSON:      true,
+			Help:      "Break a brace or quote to trigger browser JSON validity.",
+		}),
+	)
+}
+
+func exampleSearchInputStandalone() render.HTML {
+	return ui.SearchInput(ui.SearchInputConfig{
+		ID:          "guide-search-standalone",
+		Name:        "filter",
+		Placeholder: "Filter items…",
+		ExtraAttrs:  map[string]string{"value": "button"},
+	})
+}
+
+func exampleSearchInputGETForm() render.HTML {
+	return ui.SearchInput(ui.SearchInputConfig{
+		ID:          "guide-search-get",
+		Name:        "q",
+		Action:      "/components/searchinput",
+		Placeholder: "Submit GET query…",
+	})
+}
+
+func examplePasswordInputAutofill() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-pw-form",
+		Action:      "/__gallery/demo-form?demo=passwordinput",
+		SubmitLabel: "Update password",
+		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+			OnSuccessToast("Password form submitted").Attrs(),
+	},
+		ui.FormField(ui.FormFieldConfig{
+			Label:    "Current password",
+			For:      "guide-pw-current",
+			Required: true,
+			Help:     "Sets autocomplete=\"current-password\" for sign-in autofill.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.PasswordInput(ui.PasswordInputConfig{
+					Name:         "current_password",
+					Field:        c,
+					Autocomplete: "current-password",
+					EnterKeyHint: "next",
+				})
+			},
+		}),
+		ui.FormField(ui.FormFieldConfig{
+			Label:    "New password",
+			For:      "guide-pw-new",
+			Required: true,
+			Help:     "Sets autocomplete=\"new-password\" and MinLength: 12 for password generation.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.PasswordInput(ui.PasswordInputConfig{
+					Name:         "new_password",
+					Field:        c,
+					Autocomplete: "new-password",
+					MinLength:    12,
+					EnterKeyHint: "done",
+				})
+			},
+		}),
+	)
+}
+
+func exampleOneTimeCodeVerify() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-otp-form",
+		Action:      "/__gallery/demo-form?demo=onetimecode",
+		SubmitLabel: "Verify code",
+		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+			OnSuccessToast("6-digit code accepted").Attrs(),
+	},
+		ui.FormField(ui.FormFieldConfig{
+			Label:    "Verification code",
+			For:      "guide-otp-code",
+			Required: true,
+			Help:     "Try pasting 042819 — leading zeros stay intact and non-digits fail validation.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.OneTimeCode(ui.OneTimeCodeConfig{
+					Field:        c,
+					Name:         "totp_code",
+					Digits:       6,
+					EnterKeyHint: "done",
+				})
+			},
+		}),
+	)
+}
+
+func exampleOneTimeCodeEightDigits() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-otp-eight-form",
+		Action:      "/__gallery/demo-form?demo=onetimecode",
+		SubmitLabel: "Verify 8-digit code",
+		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+			OnSuccessToast("8-digit code accepted").Attrs(),
+	},
+		ui.FormField(ui.FormFieldConfig{
+			Label:    "Email recovery code",
+			For:      "guide-otp-eight",
+			Required: true,
+			Help:     "Expects exactly 8 digits, such as 00814290.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.OneTimeCode(ui.OneTimeCodeConfig{
+					Field:  c,
+					Name:   "email_code",
+					Digits: 8,
+				})
+			},
+		}),
+	)
+}
+
+func exampleNumberFieldBounds() render.HTML {
+	min, max, step := 0.0, 100.0, 0.5
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-nf-form",
+		Action:      "/__gallery/demo-form?demo=numberfield",
+		SubmitLabel: "Save discount",
+		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+			OnSuccessToast("Discount saved").Attrs(),
+	},
+		ui.NumberField(ui.NumberFieldConfig{
+			ID:       "guide-nf-discount",
+			Name:     "discount_pct",
+			Label:    "Discount percentage",
+			Value:    "12.5",
+			Min:      &min,
+			Max:      &max,
+			Step:     &step,
+			Required: true,
+			Help:     "Between 0 and 100 in 0.5 increments. Try submitting 150 to trigger range validation.",
+		}),
+	)
+}
+
+func exampleNumberFieldError() render.HTML {
+	min, max := 1.0, 50.0
+	return ui.NumberField(ui.NumberFieldConfig{
+		ID:       "guide-nf-seats",
+		Name:     "max_seats",
+		Label:    "Seat limit",
+		Value:    "75",
+		Min:      &min,
+		Max:      &max,
+		Required: true,
+		Help:     "Your current plan allows up to 50 seats.",
+		Error:    "Seat limit must be between 1 and 50.",
+	})
+}
+
+func exampleNumberInputBounds() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-ni-form",
+		Action:      "/__gallery/demo-form?demo=numberinput",
+		SubmitLabel: "Save retries",
+		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+			OnSuccessToast("Retry limit saved").Attrs(),
+	},
+		ui.NumberInput(ui.NumberInputConfig{
+			ID:    "guide-ni-retries",
+			Name:  "retries",
+			Label: "Retry attempts",
+			Min:   1,
+			Max:   5,
+			Step:  1,
+			Value: 1,
+			Help:  "Clamped from 1 to 5. Click − at 1 or + at 5 to verify both limits.",
+		}),
+	)
+}
+
+func exampleNumberInputStepAndError() render.HTML {
+	return ui.NumberInput(ui.NumberInputConfig{
+		ID:    "guide-ni-timeout",
+		Name:  "timeout_sec",
+		Label: "Timeout (seconds)",
+		Min:   5,
+		Max:   30,
+		Step:  5,
+		Value: 10,
+		Help:  "Steps by 5 between 5 and 30.",
+		Error: "Choose 20 seconds or less for synchronous webhooks.",
+	})
+}
+
+func exampleInputGroupAmount() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Form(ui.FormConfig{
+			ID:          "guide-ig-amount-form",
+			Action:      "/__gallery/demo-form?demo=inputgroup",
+			SubmitLabel: "Submit amount",
+			ExtraAttrs: interactive.Post("/__site/interactive/submit").
+				OnSuccess(interactive.SetSignal("guide-ig-amount-result")).Attrs(),
+		},
+			ui.FormField(ui.FormFieldConfig{
+				Label:    "Monthly budget (USD)",
+				For:      "guide-ig-amount",
+				Required: true,
+				Help:     "The $ and USD addons are decorative; only the numeric value posts.",
+				Input: func(c headless.FieldControl) render.HTML {
+					return ui.InputGroup(ui.InputGroupConfig{
+						Prepend: render.Text("$"),
+						Input: ui.Control(ui.ControlConfig{
+							Field:       c,
+							Type:        "number",
+							Name:        "message",
+							Value:       "250.00",
+							Step:        "0.01",
+							Min:         "0",
+							Placeholder: "0.00",
+						}),
+						Append: render.Text("USD"),
+					})
+				},
+			}),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Server received: "),
+			interactive.BindText(html.Span(html.TextConfig{}, render.Text("Not submitted yet")), "guide-ig-amount-result"),
+		),
+	)
+}
+
+func exampleInputGroupDomain() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Form(ui.FormConfig{
+			ID:          "guide-ig-domain-form",
+			Action:      "/__gallery/demo-form?demo=inputgroup",
+			SubmitLabel: "Check subdomain",
+			ExtraAttrs: interactive.Post("/__site/interactive/submit").
+				OnSuccess(interactive.SetSignal("guide-ig-domain-result")).Attrs(),
+		},
+			ui.FormField(ui.FormFieldConfig{
+				Label:    "Workspace URL",
+				For:      "guide-ig-subdomain",
+				Required: true,
+				Help:     "Enter only the subdomain segment.",
+				Input: func(c headless.FieldControl) render.HTML {
+					return ui.InputGroup(ui.InputGroupConfig{
+						Prepend: render.Text("https://"),
+						Input: ui.Control(ui.ControlConfig{
+							Field:        c,
+							Type:         "text",
+							Name:         "message",
+							Value:        "acme",
+							NoSpellCheck: true,
+						}),
+						Append: render.Text(".gofastr.app"),
+					})
+				},
+			}),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Submitted segment: "),
+			interactive.BindText(html.Span(html.TextConfig{}, render.Text("Not submitted yet")), "guide-ig-domain-result"),
+		),
+	)
+}
+
+func exampleCounterLocalSignal() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Counter(ui.CounterConfig{SignalName: "guide-counter-local"}),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Mirrored value: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("0")), "guide-counter-local"),
+		),
+	)
+}
+
+func exampleCounterSeededStore() render.HTML {
+	ctx := context.Background()
+	seats := store.New("guidecounter").Int("seats", 4)
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Counter(ui.CounterConfig{Slice: seats, Step: 2, Ctx: ctx}),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Seeded slice (guidecounter.seats): "),
+			seats.Bind(ctx, "strong", nil),
+		),
+	)
+}

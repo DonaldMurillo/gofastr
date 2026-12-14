@@ -37,7 +37,7 @@ func TestDataTableScrollKeepsPageWidth(t *testing.T) {
 		cells[k] = render.HTML(`<span style="white-space: nowrap">a value wide enough</span>` +
 			`<span class="fui-visually-hidden">hidden label</span>`)
 	}
-	table := ui.DataTable(ui.DataTableConfig{Columns: cols, Rows: []ui.Row{{Cells: cells}}})
+	table := ui.DataTableRows(ui.DataTableConfig{}, cols, []ui.Row{{Cells: cells}})
 	srv := themeTestPageWithHead(t, head, string(table))
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(390, 844), prefersScheme("light"))
 
@@ -73,22 +73,19 @@ func TestDataTableCellsHoldOneLine(t *testing.T) {
 	}
 	head := `<meta name="viewport" content="width=device-width, initial-scale=1">` +
 		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
-	table := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{
-			{Key: "time", Header: "Time"},
-			{Key: "amount", Header: "Amount", Align: "end"},
-			{Key: "note", Header: "Note", Wrap: true},
-			{Key: "record", Header: "Record"},
-			{Key: "actor", Header: "Actor"},
-		},
-		Rows: []ui.Row{{Cells: map[string]render.HTML{
-			"time":   render.HTML(`<span id="time">2026-10-07 08:10 UTC</span>`),
-			"amount": render.HTML(`<span id="amount">1,299.00 USD</span>`),
-			"note":   render.HTML(`<span id="note">A customer asked for the invoice to be split across two cost centres next quarter</span>`),
-			"record": render.HTML(`d6e20896-980b-4eac-9c98-3858d6b8e36f`),
-			"actor":  render.HTML(`admin@meridian.dev`),
-		}}},
-	})
+	table := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{
+		{Key: "time", Header: "Time"},
+		{Key: "amount", Header: "Amount", Align: "end"},
+		{Key: "note", Header: "Note", Wrap: true},
+		{Key: "record", Header: "Record"},
+		{Key: "actor", Header: "Actor"},
+	}, []ui.Row{{Cells: map[string]render.HTML{
+		"time":   render.HTML(`<span id="time">2026-10-07 08:10 UTC</span>`),
+		"amount": render.HTML(`<span id="amount">1,299.00 USD</span>`),
+		"note":   render.HTML(`<span id="note">A customer asked for the invoice to be split across two cost centres next quarter</span>`),
+		"record": render.HTML(`d6e20896-980b-4eac-9c98-3858d6b8e36f`),
+		"actor":  render.HTML(`admin@meridian.dev`),
+	}}})
 	srv := themeTestPageWithHead(t, head, string(table))
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(390, 844), prefersScheme("light"))
 	var got map[string]float64

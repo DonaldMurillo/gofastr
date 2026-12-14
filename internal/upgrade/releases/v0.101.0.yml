@@ -31,3 +31,14 @@ notes:
       uses:
         - gofastr/framework/ui.FilterToolbar
         - gofastr/framework/ui.SearchInput
+  - change: "ui.DataTable takes typed records and column functions instead of DataTableConfig.Columns and Rows"
+    breaking: true
+    hits: edit
+    guidance: "Remove Columns and Rows from the config. For Go records call ui.DataTable(cfg, items, columns...) with ui.TextColumn or ui.HTMLColumn. For existing []ui.Column and []ui.Row values call ui.DataTableRows(cfg, columns, rows)."
+    find:
+      shapes:
+        - symbol: gofastr/framework/ui.DataTable
+          type: '^func\(cfg ui\.DataTableConfig\) render\.HTML$'
+      uses:
+        - gofastr/framework/ui.DataTableConfig.Columns
+        - gofastr/framework/ui.DataTableConfig.Rows

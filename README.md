@@ -46,6 +46,8 @@ gofastr dev
 
 `gofastr init` scaffolds plain Go you own—server-rendered screens, auth, SQLite, hot reload, and onboarding files for coding agents. Prefer declaring an entire app in one file first? Scaffold it with `gofastr generate app gofastr.yml` ([app spec tutorial](framework/docs/content/tutorial-app-spec.md)), then keep and edit the generated Go.
 
+Run `gofastr new component` to list [component starters](framework/docs/content/codegen.md#component-starters). For example, `gofastr new component datatable` adds a [typed invoice table](framework/docs/content/ui-new-components.md#tables-from-go-structs) to the current Go package.
+
 ## As barebones or as productive as you want
 
 GoFastr is layered so you never have to buy the whole framework just to start—and you can always drop back to `net/http` or `database/sql` in the same app.

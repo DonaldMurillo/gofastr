@@ -25,9 +25,10 @@ var _ = registry.RegisterBehavior("sectionmenu", sectionMenuJS,
 
 // SectionItem is one navigable link in a SectionMenu group.
 type SectionItem struct {
-	Label  string
-	Href   string
-	Active bool // marks the current page (aria-current="page" + .is-active)
+	Subgroup string
+	Label    string
+	Href     string
+	Active   bool // marks the current page (aria-current="page" + .is-active)
 }
 
 // SectionGroup is a labelled, collapsible cluster of items.
@@ -242,17 +243,39 @@ func sectionMenuBody(cfg SectionMenuConfig, rail bool) render.HTML {
 	return html.Div(html.DivConfig{Class: "cui-section-menu__body"}, children...)
 }
 
-func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTML {
+func sectionMenuItems(g SectionGroup) (render.HTML, bool) {
 	items := make([]render.HTML, 0, len(g.Items))
 	hasActive := false
-	for _, it := range g.Items {
-		if it.Active {
-			hasActive = true
+	for start := 0; start < len(g.Items); {
+		name := g.Items[start].Subgroup
+		var links []render.HTML
+		active := false
+		for start < len(g.Items) && g.Items[start].Subgroup == name {
+			item := g.Items[start]
+			active = active || item.Active
+			links = append(links, html.ListItem(html.ListItemConfig{Class: "cui-section-menu__item"},
+				sectionMenuLink(item, "cui-section-menu__link")))
+			start++
 		}
-		items = append(items, html.ListItem(html.ListItemConfig{Class: "cui-section-menu__item"},
-			sectionMenuLink(it, "cui-section-menu__link")))
+		hasActive = hasActive || active
+		if name == "" {
+			items = append(items, links...)
+			continue
+		}
+		attrs := map[string]string{"class": "cui-section-menu__subgroup", "data-hui-disclosure": ""}
+		if active {
+			attrs["open"] = ""
+		}
+		items = append(items, html.ListItem(html.ListItemConfig{}, render.Tag("details", attrs,
+			render.Tag("summary", nil, render.Text(name)),
+			html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, links...))))
 	}
 
+	return html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...), hasActive
+}
+
+func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTML {
+	list, hasActive := sectionMenuItems(g)
 	labelChildren := []render.HTML{}
 	if g.Eyebrow != "" {
 		labelChildren = append(labelChildren,
@@ -264,7 +287,6 @@ func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTM
 	}
 	labelChildren = append(labelChildren, label,
 		html.Span(html.TextConfig{Class: "cui-section-menu__count"}, render.Text(i18n.Number(ctx, len(g.Items)))))
-	list := html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...)
 
 	group := func(children ...render.HTML) render.HTML {
 		return render.Tag("div", map[string]string{
@@ -449,6 +471,21 @@ func sectionMenuCSS(theme style.Theme) string {
   list-style: none;
   margin: 0;
   padding: 0 0 var(--spacing-sm, 4px);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary {
+  cursor: pointer;
+  padding: var(--spacing-sm) var(--cui-section-menu-inset);
+  font-weight: var(--font-weight-medium, 500);
+  line-height: var(--leading-snug, 1.4);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary::marker { color: var(--color-text-subtle); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > ul { padding-inline-start: var(--spacing-md); }
+@media (pointer: coarse) {
+  [data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary,
+  [data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup .cui-section-menu__link {
+    min-block-size: var(--spacing-touch-target, 44px);
+    padding-block: var(--spacing-md);
+  }
 }
 
 /* ── Filter ───────────────────────────────────────────────────────── */

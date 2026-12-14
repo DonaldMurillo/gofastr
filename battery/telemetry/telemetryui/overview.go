@@ -356,9 +356,9 @@ func (s *Screens) countTable(ctx context.Context, routes []itel.RouteStats, q ur
 		note = ui.Muted(render.Text(i18nui.TelemetryRoutesMore.Text(ctx, map[string]any{"n": i18n.Number(ctx, left)})))
 	}
 	return page(
-		ui.DataTable(ui.DataTableConfig{Columns: cols, Rows: rows, Ctx: ctx, Responsive: ui.ResponsiveCards,
+		ui.DataTableRows(ui.DataTableConfig{Ctx: ctx, Responsive: ui.ResponsiveCards,
 			Caption: caption.Text(ctx), SortBy: key, SortDir: dir,
-			Path: s.OverviewPath(), Query: carried, SortParam: sortParam, DirParam: dirParam}),
+			Path: s.OverviewPath(), Query: carried, SortParam: sortParam, DirParam: dirParam}, cols, rows),
 		note)
 }
 

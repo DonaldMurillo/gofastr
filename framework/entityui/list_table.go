@@ -15,11 +15,34 @@ import (
 )
 
 func (b *ListBuilder) table(ctx context.Context, s *listState, lb *listBulk, rows []map[string]any, total int, known bool, page int) render.HTML {
-	labels := b.ui.resolveRowLabels(ctx, s, rows, s.columns)
-	linkCol := linkColumn(s)
-	phone := phoneSlots(s, linkCol)
+	t := tableShape{
+		s:       s,
+		lb:      lb,
+		labels:  b.ui.resolveRowLabels(ctx, s, rows, s.columns),
+		linkCol: linkColumn(s),
+		noLinks: b.noLinks || s.deletedView,
+	}
+	cols := b.tableColumns(ctx, t)
+	uiRows := make([]ui.Row, 0, len(rows))
+	for i, row := range rows {
+		uiRows = append(uiRows, b.tableRow(ctx, t, row, i))
+	}
+	return ui.DataTableRows(b.tableConfig(ctx, s, len(rows), total, known, page), cols, uiRows)
+}
+
+type tableShape struct {
+	s       *listState
+	lb      *listBulk
+	labels  labelResolver
+	linkCol string
+	noLinks bool
+}
+
+func (b *ListBuilder) tableColumns(ctx context.Context, t tableShape) []ui.Column {
+	s := t.s
+	phone := phoneSlots(s, t.linkCol)
 	cols := make([]ui.Column, 0, len(s.columns)+2)
-	if lb != nil {
+	if t.lb != nil {
 		cols = append(cols, ui.Column{Key: "_s", SelectAll: "ids", Fit: true, Phone: ui.PhoneLead})
 	}
 	for _, name := range s.columns {
@@ -31,50 +54,56 @@ func (b *ListBuilder) table(ctx context.Context, s *listState, lb *listBulk, row
 		col.Wrap = f.Type == schema.Text
 		cols = append(cols, col)
 	}
-	noLinks := b.noLinks || s.deletedView
-	if (!noLinks && !b.top) || s.deletedView {
+	if (!t.noLinks && !b.top) || s.deletedView {
 		cols = append(cols, ui.Column{Key: "_a", Header: "", Align: "end", Fit: true, Phone: ui.PhoneEnd})
 	}
+	return cols
+}
 
-	uiRows := make([]ui.Row, 0, len(rows))
-	for i, row := range rows {
-		id := s.m.rowID(row)
-		cells := map[string]render.HTML{}
-		if lb != nil {
-			cells["_s"] = selectCell(ctx, s, lb, row, i)
-		}
-		editable := s.rawRows != nil && canUpdate(ctx, s.m, id)
-		for _, name := range s.columns {
-			f, _ := s.m.field(name)
-			cells[name] = b.ui.cellHTML(ctx, s, labels, f, row, name)
-			if editable && name != linkCol {
-				if ed := b.inlineEditor(ctx, s, f, row, cells[name], id, i); ed != "" {
-					cells[name] = ed
-				}
-			}
-			if name == linkCol && !noLinks {
-				text := b.ui.plainText(ctx, s, labels, f, row, name)
-				if text == "" {
-					text = id
-				}
-				cells[name] = ui.Link(ui.LinkConfig{
-					Href:    s.recordHref(id),
-					Text:    text,
-					Variant: ui.LinkTitle,
-				})
-			}
-		}
-		if s.deletedView {
-			cells["_a"] = b.deletedActions(ctx, s, row)
-		} else if !noLinks && !b.top {
-			cells["_a"] = b.rowActions(ctx, s, row, i)
-		}
-		uiRows = append(uiRows, ui.Row{ID: id, Cells: cells})
+func (b *ListBuilder) tableRow(ctx context.Context, t tableShape, row map[string]any, i int) ui.Row {
+	s := t.s
+	id := s.m.rowID(row)
+	cells := map[string]render.HTML{}
+	if t.lb != nil {
+		cells["_s"] = selectCell(ctx, s, t.lb, row, i)
 	}
+	editable := s.rawRows != nil && canUpdate(ctx, s.m, id)
+	for _, name := range s.columns {
+		cells[name] = b.tableCell(ctx, t, row, name, id, i, editable)
+	}
+	if s.deletedView {
+		cells["_a"] = b.deletedActions(ctx, s, row)
+	} else if !t.noLinks && !b.top {
+		cells["_a"] = b.rowActions(ctx, s, row, i)
+	}
+	return ui.Row{ID: id, Cells: cells}
+}
 
+func (b *ListBuilder) tableCell(ctx context.Context, t tableShape, row map[string]any, name, id string, i int, editable bool) render.HTML {
+	s := t.s
+	f, _ := s.m.field(name)
+	cell := b.ui.cellHTML(ctx, s, t.labels, f, row, name)
+	if editable && name != t.linkCol {
+		if ed := b.inlineEditor(ctx, s, f, row, cell, id, i); ed != "" {
+			cell = ed
+		}
+	}
+	if name != t.linkCol || t.noLinks {
+		return cell
+	}
+	text := b.ui.plainText(ctx, s, t.labels, f, row, name)
+	if text == "" {
+		text = id
+	}
+	return ui.Link(ui.LinkConfig{
+		Href:    s.recordHref(id),
+		Text:    text,
+		Variant: ui.LinkTitle,
+	})
+}
+
+func (b *ListBuilder) tableConfig(ctx context.Context, s *listState, shown, total int, known bool, page int) ui.DataTableConfig {
 	dt := ui.DataTableConfig{
-		Columns:       cols,
-		Rows:          uiRows,
 		Responsive:    ui.ResponsiveRows,
 		Flush:         b.flush,
 		SortBy:        s.sortField,
@@ -98,12 +127,12 @@ func (b *ListBuilder) table(ctx context.Context, s *listState, lb *listBulk, row
 			Ctx:       ctx,
 		}
 	}
-	if known && total > 0 && len(rows) > 0 && !b.top {
+	if known && total > 0 && shown > 0 && !b.top {
 		//gofastr:allow(intwrap) page is clampPage'd to the total's page count before table runs (list_render.go), and s.limit is one of the offered page sizes under maxListLimit (list_query.go)
 		from := (page-1)*s.limit + 1
 		dt.Summary = i18nui.EntityRange.Text(ctx, map[string]any{
 			"from":  from,
-			"to":    from + len(rows) - 1,
+			"to":    from + shown - 1,
 			"total": total,
 		})
 		dt.FooterTools = b.perPageMenu(ctx, s, total)
@@ -111,7 +140,7 @@ func (b *ListBuilder) table(ctx context.Context, s *listState, lb *listBulk, row
 	if s.inlineDrawn {
 		dt.Note = i18nui.EntityInlineEditHint.Text(ctx)
 	}
-	return ui.DataTable(dt)
+	return dt
 }
 
 func (b *ListBuilder) perPageMenu(ctx context.Context, s *listState, total int) render.HTML {

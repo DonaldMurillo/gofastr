@@ -82,68 +82,25 @@ func Table(p TableProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
 	w := p.Strings.Resolve()
 
-	if len(p.Columns) == 0 {
-		panic("headless: Table requires Columns — a table with no columns has no cells to render and, empty, a slot spanning nothing")
-	}
-	for i, col := range p.Columns {
-		if col.Key == "" {
-			panic("headless: Table column " + strconv.Itoa(i) + " has no Key — Row.Cells are matched by column Key, so a column without one can neither be sorted nor receive a cell")
-		}
-	}
-	if !p.Island.zero() {
-		p.Island.check()
-	}
-	if p.Path != "" {
-		checkSameOrigin("Table", "Path", p.Path)
-		if strings.ContainsAny(p.Path, "?#") {
-			panic("headless: Table Path " + strconv.Quote(p.Path) +
-				" carries its own query or fragment — the carry belongs in Query, where it survives the sort; a Path query is silently replaced, and a value lost with no error is the defect this component exists to make structural")
-		}
-	}
-	cols := make(map[string]bool, len(p.Columns))
-	for _, col := range p.Columns {
-		if cols[col.Key] {
-			panic("headless: Table has two columns with the Key " + strconv.Quote(col.Key) + " — Row.Cells are matched by Key, so a repeated one is two columns claiming one cell")
-		}
-		cols[col.Key] = true
-	}
-	for _, r := range p.Rows {
-		for _, k := range slices.Sorted(maps.Keys(r.Cells)) {
-			if !cols[k] {
-				panic("headless: Table Row cells name " + strconv.Quote(k) +
-					", which is no column's Key — a cell key that matches no column is a typo, not an omission; give the column that Key or drop the cell")
-			}
-		}
-	}
+	hasContent := tableHasContent(p, checkTableProps(p))
 
 	sortParam := orDefault(p.SortParam, "sort")
 	dirParam := orDefault(p.DirParam, "dir")
 
-	capID := ""
-	if p.Caption != "" {
-		capID = p.ID
-		if capID == "" {
-			capID = slugID("table", p.Caption)
-		}
-		capID += "-caption"
-	}
+	capID := tableCaptionID(p)
 	kids := []render.HTML{}
 	if p.Caption != "" {
 		kids = append(kids, b.El("caption", PartCaption,
-			Attrs(map[string]string{"id": capID}), render.Text(p.Caption)))
+			internalIf(hasContent, Attrs(map[string]string{"id": capID})), render.Text(p.Caption)))
 	}
-	kids = append(kids, tableHead(b, p, w, sortParam, dirParam), tableBody(b, p))
+	kids = append(kids, tableHead(b, p, w, sortParam, dirParam, hasContent), tableBody(b, p, hasContent))
 
 	scroll := Attrs(map[string]string{"tabindex": "0", "role": "region"})
 	if capID != "" {
 		scroll["aria-labelledby"] = capID
 	}
 	Mark(scroll, "data-hui-table-scroll")
-	emptyHasCallerContent := len(p.Rows) == 0 && p.Empty != ""
-	if !emptyHasCallerContent {
-		scroll = Internal(scroll)
-	}
-	scrollRegion := b.El("div", PartScroll, scroll,
+	scrollRegion := b.El("div", PartScroll, internalIf(!hasContent, scroll),
 		b.El("table", PartTable, Attrs(map[string]string{"role": "table"}), kids...))
 
 	rootKids := []render.HTML{scrollRegion}
@@ -161,6 +118,68 @@ func Table(p TableProps, s Classes) render.HTML {
 		own["data-hui-table-announcement"] = ann
 	}
 	return b.El("div", PartRoot, own, rootKids...)
+}
+
+func checkTableProps(p TableProps) map[string]bool {
+	if len(p.Columns) == 0 {
+		panic("headless: Table requires Columns — a table with no columns has no cells to render and, empty, a slot spanning nothing")
+	}
+	for i, col := range p.Columns {
+		if col.Key == "" {
+			panic("headless: Table column " + strconv.Itoa(i) + " has no Key — Row.Cells are matched by column Key, so a column without one can neither be sorted nor receive a cell")
+		}
+	}
+	if !p.Island.zero() {
+		p.Island.check()
+	}
+	if p.Path != "" {
+		checkTablePath(p.Path)
+	}
+	return tableColumnKeys(p.Columns)
+}
+
+func checkTablePath(path string) {
+	checkSameOrigin("Table", "Path", path)
+	if strings.ContainsAny(path, "?#") {
+		panic("headless: Table Path " + strconv.Quote(path) +
+			" carries its own query or fragment — the carry belongs in Query, where it survives the sort; a Path query is silently replaced, and a value lost with no error is the defect this component exists to make structural")
+	}
+}
+
+func tableColumnKeys(columns []Column) map[string]bool {
+	cols := make(map[string]bool, len(columns))
+	for _, col := range columns {
+		if cols[col.Key] {
+			panic("headless: Table has two columns with the Key " + strconv.Quote(col.Key) + " — Row.Cells are matched by Key, so a repeated one is two columns claiming one cell")
+		}
+		cols[col.Key] = true
+	}
+	return cols
+}
+
+func tableHasContent(p TableProps, cols map[string]bool) bool {
+	hasContent := len(p.Rows) == 0 && p.Empty != "" && !ownedSlot(p.Empty)
+	for _, r := range p.Rows {
+		for _, k := range slices.Sorted(maps.Keys(r.Cells)) {
+			hasContent = hasContent || r.Cells[k] != ""
+			if !cols[k] {
+				panic("headless: Table Row cells name " + strconv.Quote(k) +
+					", which is no column's Key — a cell key that matches no column is a typo, not an omission; give the column that Key or drop the cell")
+			}
+		}
+	}
+	return hasContent
+}
+
+func tableCaptionID(p TableProps) string {
+	if p.Caption == "" {
+		return ""
+	}
+	capID := p.ID
+	if capID == "" {
+		capID = slugID("table", p.Caption)
+	}
+	return capID + "-caption"
 }
 
 // tableAnnouncement is the sort sentence plus the caller's Summary; no sort and no Summary is none.
@@ -188,12 +207,12 @@ func tableAnnouncement(p TableProps, w *Strings) string {
 	return sentence
 }
 
-func tableHead(b Box, p TableProps, w *Strings, sortParam, dirParam string) render.HTML {
+func tableHead(b Box, p TableProps, w *Strings, sortParam, dirParam string, hasContent bool) render.HTML {
 	cells := make([]render.HTML, len(p.Columns))
 	for i, col := range p.Columns {
 		cells[i] = tableHeaderCell(b, p, w, col, sortParam, dirParam)
 	}
-	return b.El("thead", PartHead, Attrs(map[string]string{"role": "rowgroup"}),
+	return b.El("thead", PartHead, internalIf(hasContent, Attrs(map[string]string{"role": "rowgroup"})),
 		b.El("tr", PartRow, Attrs(map[string]string{"role": "row"}), cells...))
 }
 
@@ -303,7 +322,7 @@ func scrubControlBytes(s string) string {
 	return b.String()
 }
 
-func tableBody(b Box, p TableProps) render.HTML {
+func tableBody(b Box, p TableProps, hasContent bool) render.HTML {
 	if len(p.Rows) == 0 {
 		if p.Empty == "" {
 			return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}))
@@ -317,15 +336,18 @@ func tableBody(b Box, p TableProps) render.HTML {
 	rows := make([]render.HTML, len(p.Rows))
 	for i, r := range p.Rows {
 		cells := make([]render.HTML, len(p.Columns))
+		rowContent := false
 		for j, col := range p.Columns {
-			cells[j] = tableBodyCell(b, col, r.Cells[col.Key])
+			content := r.Cells[col.Key]
+			rowContent = rowContent || content != ""
+			cells[j] = tableBodyCell(b, col, content, hasContent)
 		}
-		rows[i] = b.El("tr", PartRow, Attrs(map[string]string{"role": "row", "id": r.ID}), cells...)
+		rows[i] = b.El("tr", PartRow, internalIf(hasContent && !rowContent, Attrs(map[string]string{"role": "row", "id": r.ID})), cells...)
 	}
 	return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}), rows...)
 }
 
-func tableBodyCell(b Box, col Column, content render.HTML) render.HTML {
+func tableBodyCell(b Box, col Column, content render.HTML, hasContent bool) render.HTML {
 	tag := "td"
 	td := Attrs(map[string]string{"role": "cell"})
 	if col.RowHeader {
@@ -339,7 +361,7 @@ func tableBodyCell(b Box, col Column, content render.HTML) render.HTML {
 		td["class"] = cls
 	}
 	return b.El(tag, PartCell,
-		Merge(Safe(col.CellAttrs, "role", "data-label", "class", "scope"), td),
+		Merge(Safe(col.CellAttrs, "role", "data-label", "class", "scope"), internalIf(hasContent && content == "", td)),
 		content)
 }
 
