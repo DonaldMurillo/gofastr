@@ -48,7 +48,7 @@ func TestAutoHideRailWidensOnFocus(t *testing.T) {
 
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.WSURLReadTimeout(90*time.Second),
+			chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
 	ctx, cancel := chromedp.NewContext(allocCtx)

@@ -56,7 +56,7 @@ func hoverPixels(t *testing.T, css string, page render.HTML) (before, after [4]u
 
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.WSURLReadTimeout(90*time.Second),
+			chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(800, 400))...)
 	defer cancelAlloc()
 	ctx, cancel := chromedp.NewContext(allocCtx)
