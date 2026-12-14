@@ -81,7 +81,7 @@ func renderGridColumns(t *testing.T, css, body string) map[string]float64 {
 
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.WSURLReadTimeout(90*time.Second),
+			chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1400, 900))...)
 	defer cancelAlloc()
 	ctx, cancel := chromedp.NewContext(allocCtx)

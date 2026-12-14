@@ -244,7 +244,7 @@ func TestViewTransitionReducedMotionE2E(t *testing.T) {
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("force-prefers-reduced-motion", true),
-		chromedp.WSURLReadTimeout(90*time.Second),
+		chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 		chromedp.WindowSize(1280, 800),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
