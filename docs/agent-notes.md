@@ -1,5 +1,14 @@
 # Implementation regression notes
 
+## 2026-12-14 - Site search and component guides
+
+- **Sortable drafts** — A hidden input travels with each named row. Inspect `new FormData(form).getAll(name)` rather than the first value or a comma-joined string. Native reset resets values, not DOM order. Re-render the saved list after a successful submit to start a new draft. Run `TestE2E_SortableFormOrder`, `TestE2E_SortableFormColumns`, `TestE2E_SortablePriorities` and `TestRegisteredBehaviorSizeBudgets` together.
+- **Phone rows** — A `PhoneEnd` cell spans both lines. A separate `PhoneMeta` badge drifts with the amount's width. Group them in `invoiceBalance`, or use `PhoneMeta` and `PhoneDetail` for independently switchable columns. Check `TestE2E_ListGuides` and screenshots with all columns shown at 320px and 390px.
+- **Sortable previews** — Inspect the held drag at the viewport edge, not just after release. Clone only the `Preview` template, never the live row. Preview-only component sheets can change the card’s size after pickup, even with the pointer still. Check `TestE2E_SortablePreviewResizesAtEdge`, `TestE2E_SortablePointerDragMovesOnRelease` and `TestE2E_SortableReducedMotion`.
+- **Gallery rail** — Scrolling to the first link in a subgroup put the disclosure under the pinned header. Reveal its heading too when both fit. Check `go test -tags chromium ./core-ui/interactive -run TestSectionMenuRevealsSubgroupHeading` and scan the entire site: long, wrapped subgroup labels also triggered axe on unrelated docs routes.
+- **Live results** — Adopting nodes while iterating live `childNodes` removed every other match (10 of 20), even though the count and pager were correct. Spread the collection into `replaceChildren` before moving nodes. Run `go test -tags chromium ./battery/sitesearch -run TestPageUpdatesInPlace`.
+- **Next guide** — Point `Source` and `Setup` at embedded Go declarations. Run `TestLiveGuides` and the relevant `TestE2E_…Guides` flow. For debounced suggestions, wait for the final query's link and check `aria-activedescendant` before Enter, not just a match shared with an earlier query. Record the [first awkward change](proposals/component-gallery.md#search-and-invoice-guides-ten-working-examples).
+
 ## 2026-12-14 - UI: typed DataTable columns
 
 - `ui.DataTable` pairs typed field access with each column. Keep stable sort keys independent of translated headings. Use `ui.DataTableRows` for schema-driven lists and explicit row IDs. Run `TestDataTableMatchesPrebuiltRows`, `TestNewComponentStartersBuild` and `TestE2E_InvoiceGuide` together. The [gallery review](proposals/component-gallery.md#datatable-add-a-sortable-amount-to-an-invoice-list) tracks the remaining work.

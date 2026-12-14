@@ -158,6 +158,10 @@
       while (first.previousElementSibling && first.getBoundingClientRect().top > target) {
         first = first.previousElementSibling;
       }
+      const subgroup = first.closest('.cui-section-menu__subgroup');
+      if (subgroup && !first.previousElementSibling && r.bottom - subgroup.getBoundingClientRect().top <= b.bottom - top - 8) {
+        first = subgroup;
+      }
       box.scrollTop += first.getBoundingClientRect().top - top;
     } else {
       box.scrollTop += r.top - top;

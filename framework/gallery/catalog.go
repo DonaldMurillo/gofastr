@@ -1496,7 +1496,7 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 			ui.Button(ui.ButtonConfig{Label: "Server: header", Variant: ui.ButtonSecondary, ExtraAttrs: interactive.Post("/__site/toast/push").WithBody("{}").Attrs()}),
 		)
 	}},
-	{"sortablelist", "SortableList", "Forms", "Drag + keyboard reorderable list: single list or linked kanban columns with version-aware 409 recovery.", func() render.HTML {
+	{"sortablelist", "SortableList", "Forms", "Drag or use the keyboard to reorder locally, submit with a form or autosave linked columns.", func() render.HTML {
 		return RenderKanbanBoard(InitialKanbanColumns(), 1)
 	}},
 
@@ -1783,10 +1783,10 @@ func stay(r *http.Request) ui.DatePickerConfig {
 // Page: ui.DatePicker(stay(r)) inside the booking form.
 // GET /book/month: w.Write([]byte(ui.DatePickerMonth(stay(r))))`,
 
-	"sortablelist": `ui.SortableList(ui.SortableListConfig{
-    Label: "Priorities", RPCPath: "/api/reorder",
-    Items: []ui.SortableItem{{Key: "a", Label: "A"}},
-})
+	"sortablelist": `ui.SortableList(ui.SortableListConfig{Label: "Agenda", Items: items})
+ui.Form(ui.FormConfig{Action: "/priorities", Ctx: ctx},
+    ui.SortableList(ui.SortableListConfig{Label: "Priorities", Name: "priorities", Items: items}),
+)
 // Kanban: one SortableList per column, same Group, unique Container
 ui.SortableList(ui.SortableListConfig{
     Label: "To do", Group: "board-1", Container: "todo",

@@ -2,7 +2,7 @@
 
 Proposal only · December 13, 2026 · Follow-up to [the website rework](gofastr-website.md).
 
-## What a reader sees today
+## Baseline before the rework
 
 The [index](../../examples/site/components.go) groups 168 text cards under 16 headings. The [sidebar](../../examples/site/components_sidebar.go) puts all 168 names in one alphabetical list. A reader comparing a native date field with a calendar has to know both names. Someone looking for a slider has to guess whether it belongs under Forms or Inputs.
 
@@ -54,6 +54,25 @@ The [full example](../../examples/site/guide_invoices.go) also formats money, fi
 
 `TestE2E_InvoiceGuide` exercises sorting, pagination, detail links, totals and clearing filters. At 320, 390 and 1280 CSS pixels in Chrome the filter and retry paths worked and axe reported no violations on initial load. This is not a real-device or screen-reader review. Keep the desktop table and phone rows from the same markup. A generator that copied the entire invoice app would hide these costs without removing any of them.
 
+### Search and invoice guides: ten working examples
+
+December 14, 2026. Start with **Selection** and **GlobalSearch** if we change the framework next. A caller can get a convincing preview of either while the submitted IDs or keyboard navigation are broken. The smaller calls in the last column are proposals, not shipped APIs.
+
+| Task and working example | First awkward change | Recommendation and regression check |
+| --- | --- | --- |
+| [GlobalSearch](../../examples/site/guide_search.go) · `guideGlobalSearch(ctx)` finds a component | High. Renaming the input also changes the listbox ID in the response. Six strings configure the field, yet the handler still supplies two internal class names to `headless.ComboboxRows`. | Propose `GlobalSearchRows(id, options)` over that renderer. The app ranks results. Rename the input and open the first match with ArrowDown and Enter. |
+| [CommandPalette](../../examples/site/guide_search.go) · `ui.CommandPaletteTrigger(ctx, searchPalette())` opens a jump list | Medium. A second palette needs a distinct name and shortcut at registration and render time. | Keep one config for both calls. Check the touch trigger and `Mod+/` open the example, not site search, and Escape dismisses it. |
+| [SearchResults](../../examples/site/guide_search.go) · `guideSearchResults(ctx)` pages through catalog matches | Medium. Changing page size affects the server slice and `PerPage`; `Total` counts all matches. A live swap also dropped alternate rows, even with the correct total. | Keep the shared page-size constant. Fixed the swap in `battery/sitesearch`. Compare rendered counts on a full page, a partial page and after clearing an empty query. |
+| [FilterToolbar](../../examples/site/guide_filters.go) · `filterInvoiceToolbar(id, path, query)` finds overdue invoices | Medium. A new sort needs an option and a matching server sort. Reset must drop the previous page. | Keep the GET form. Derive validation from the options, keep sorting in Go and check the selected values match the URL after navigation. |
+| [FilterChipBar](../../examples/site/guide_filters.go) · `guideFilterChipBar(ctx)` removes one filter | High. Dismiss needs the remaining query, the POST signal, a matching GET and a history update. No query restores the preset; `?q=` clears it. | Propose `FilterChipLinks(path, query, labels)` for ordinary GET navigation. Keep explicit signal swaps for custom regions. Dismiss status, retain sort, clear and reopen the URL. |
+| [FilterRows](../../examples/site/guide_filters.go) · `filterRowsControl(rows)` combines two conditions | High. Eight required strings precede the options. The server must zip three repeated parameters without pairing values from different rows. | Try `cfg.DecodeRows(query)` using the same names as the controls. Reject unequal lengths; leave allowed operators, limits and value parsing to the app. Test a blank middle row and invalid amount. |
+| [Pagination](../../examples/site/guide_lists.go) · `guidePagination(ctx)` pages through paid invoices | Medium. The default key is `p`; this screen reads `page`. Forget `Query` and the next page loses the filter. | Keep `PageParam` explicit. Check the last paid page, then switch status and start at page one. |
+| [Selection](../../examples/site/guide_lists.go) · `guideSelection(ctx)` marks invoices paid and restores them | High. The external form, header, bar and row checkboxes share IDs and field names. Missing `ExtraAttrs["form"]` can leave a visible checkmark out of the submission. | Try `selection.Checkbox(id, label)` and `selection.SelectAll()` over `ui.Checkbox`. The app validates IDs and computes totals. Select twice, verify the cumulative receipt, then restore. |
+| [ColumnPicker](../../examples/site/guide_lists.go) · `columnMenu(shown)` changes the invoice columns | High. Each column needs toggle and move URLs, a known key and a label. Omitting `col` restores defaults; `?col=` hides all optional columns. | Propose `ColumnChoices(path, keys, shown)` over `ui.ColumnChoice`. Keep locked columns and phone slots explicit. Check order, duplicate keys, hide all and reset. |
+| [SortableList](../../examples/site/guide_sortable.go) · `priorityForm` reorders release tasks | Low for a draft. A versioned board still coordinates writes across columns. | Local by default. `Name` submits repeated keys with a form and supports Reset. `RPCPath` saves on drop. Test keyboard drop, reload, reset and a failed save separately from a stale board move. |
+
+`TestLiveGuides` checks the guide structure and CLI sections. Chrome ran `TestE2E_SearchGuides`, `TestE2E_FilterGuides`, `TestE2E_ListGuides` and `TestE2E_SortablePriorities`. Initial-load axe checks at 320, 390 (dark) and 1280 CSS pixels found no violations on these ten pages. Touch was emulated; the on-screen keyboard and screen-reader announcements still need a device pass.
+
 ### Other starters: first awkward change
 
 These are API findings, not completed interaction reviews. `TestNewComponentStartersBuild` builds every starter in its own package, then renders Button, Combobox and DataTable together. The changes below are proposals, not names to use in the public guides.
@@ -69,7 +88,7 @@ These are API findings, not completed interaction reviews. `TestNewComponentStar
 
 ## Page-by-page review queue
 
-Each slug is the current `/components/{slug}` URL, grouped below by proposed destination. The marker describes today's page: **E** = Example section, **I** = inline sample, **D** = code displayed as demo data, **N** = note only, **–** = Live without a preformatted block. The text is the next example or review task, not a claim that the feature already works. All pages need matching source, including E pages.
+Each slug is the current `/components/{slug}` URL, grouped below by proposed destination. The marker describes the original audit: **E** = Example section, **I** = inline sample, **D** = code displayed as demo data, **N** = note only, **–** = Live without a preformatted block. The text is the next example or review task, not a claim that the feature already works. All pages need matching source, including E pages.
 
 ### Actions and shortcuts
 
@@ -172,19 +191,9 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 
 ### Search, filters and tables
 
-- `globalsearch` N Connect a query to results; compare the inline field with CommandPalette.
-- `commandpalette` N Mount a small command set; support keyboard and a visible touch trigger.
-- `searchresults` E Run an actual query and show empty and paginated results.
-- `filtertoolbar` – Submit search, sort and facets together; inspect the resulting URL.
-- `filterchipbar` – Replace the no-op POST so dismiss and Clear all update the result set.
-- `filterrows` – Submit two conditions; show the parsed field, operator and value.
-- `datatable` N Render a real captioned table first; add sorting, pagination, empty and phone views.
-- `pagination` – Walk first, middle and last pages without losing filters.
-- `selection` – Select two rows and perform the advertised bulk action.
-- `columnpicker` – Change visible columns on the table beside the picker.
-- `sortablelist` E Start with one list, then show board movement, keyboard reorder and conflict recovery.
+All eleven now have working examples. See [DataTable](#datatable-add-a-sortable-amount-to-an-invoice-list) and [the other ten reviews](#search-and-invoice-guides-ten-working-examples).
 
-### Menus, dialogs and disclosure
+### Menus and dialogs
 
 - `menu` – Show opening, keyboard traversal and focus after dismissal.
 - `dropdown` E Contrast arbitrary dropdown content with Menu semantics; test outside click and Escape.
@@ -264,7 +273,7 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 - `markdown` – Pair markdown source with rendered headings, links and lists.
 - `terminalblock` – Distinguish copyable commands from their output.
 
-### Page patterns and appearance
+### Page patterns and themes
 
 - `hero` – Show a single call to action, then add secondary actions and media.
 - `herosplit` – Compare with Hero using the same content; check phone order.

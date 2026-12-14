@@ -13,30 +13,15 @@ import (
 
 var inputGuides = map[string]componentGuide{
 	"button": {
-		Use:     "Use Button to trigger an in-page action, RPC, or form submission. For navigation to another URL, use Link or LinkButton instead.",
-		Notes:   "Label is required. Variant defaults to ButtonPrimary (primary, secondary, ghost, danger) and Type defaults to \"button\" so buttons inside forms never submit accidentally; pass Type: \"submit\" or \"reset\" explicitly. ButtonSizeSmall drops the 44px touch-target floor for dense rows that supply their own tap area. IconOnly: true requires a registered Icon and uses Label as aria-label. Shortcut binds a chord and requires ID.",
+		Use:     "A button performs an action. To take someone to another page, use a link instead.",
+		Notes:   "The default type is button, even inside a form. Use submit to send the form or reset to restore its initial values.",
 		Related: []string{"link", "optimisticaction", "toggleaction", "toolbar"},
 		Examples: []componentExample{
-			{
-				Title:       "Variants",
-				Description: "Choose visual emphasis by risk and hierarchy; each button writes to a local signal so clicks give immediate feedback.",
-				Demo:        exampleButtonVariants,
-			},
-			{
-				Title:       "Sizes and disabled state",
-				Description: "Default and large buttons keep the 44px touch-target floor, small buttons fit dense rows, and disabled buttons ignore input.",
-				Demo:        exampleButtonSizesAndDisabled,
-			},
-			{
-				Title:       "Icons, icon-only and shortcuts",
-				Description: "Pair a leading icon with text, set IconOnly with a registered icon so Label becomes aria-label, or attach Shortcut with an explicit ID.",
-				Demo:        exampleButtonIconsAndShortcut,
-			},
-			{
-				Title:       "Button vs. submit inside a form",
-				Description: "Default type=\"button\" triggers local logic without submitting; Type: \"submit\" posts the form and shows the server reply.",
-				Demo:        exampleButtonSubmit,
-			},
+			{ID: "example", Title: "Local action", Description: "Add a seat. The count changes without a request to the server.", Demo: addSeat, Source: []string{"addSeat"}},
+			{ID: "variants", Title: "Variants", Description: "Try each button to see which variant it uses.", Demo: exampleButtonVariants, Source: []string{"exampleButtonVariants"}},
+			{ID: "sizes", Title: "Sizes and disabled state", Description: "Only the first three buttons update the count.", Demo: exampleButtonSizesAndDisabled, Source: []string{"exampleButtonSizesAndDisabled"}},
+			{ID: "icons", Title: "Icons and shortcuts", Description: "The trash icon still needs a label for screen readers.", Demo: exampleButtonIconsAndShortcut, Source: []string{"exampleButtonIconsAndShortcut"}},
+			{ID: "submit", Title: "Submitting a form", Description: "Enter a note. Compare Check locally with Send, which waits for a reply from Go.", Demo: exampleButtonSubmit, Source: []string{"exampleButtonSubmit"}},
 		},
 	},
 	"link": {
@@ -303,6 +288,15 @@ var inputGuides = map[string]componentGuide{
 			},
 		},
 	},
+}
+
+func addSeat() render.HTML {
+	button := ui.Button(ui.ButtonConfig{Label: "Add a seat"})
+	count := html.Span(html.TextConfig{}, render.Text("0"))
+	return ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+		interactive.IncLocal(button, "seats", 1),
+		render.Text("Seats:"), interactive.BindText(count, "seats"),
+	)
 }
 
 func exampleButtonVariants() render.HTML {

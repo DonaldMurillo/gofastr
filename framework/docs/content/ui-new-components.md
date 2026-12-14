@@ -85,6 +85,7 @@ raw (enumerated in `framework/ui/extraattrs_contract_test.go`). See
 - **onetimecode**: `framework/ui.OneTimeCode`, the input for a one-time code (an authenticator app's TOTP code, a code sent by SMS or email), built on `ui.Control` inside a FormField: `type="text"`, `autocomplete="one-time-code"`, `inputmode="numeric"`, a digits-only `pattern` with matching `minlength`/`maxlength` (`Digits`, default 6), `enterkeyhint="done"`, no spell check; `Name` defaults to `code`, the field `/auth/2fa/challenge` reads
 - **searchinput**: `framework/ui.SearchInput`, search field with an icon prefix and clear button. The button tracks the value after input and native form reset, including a server-prefilled value. Clicking Clear or pressing Escape re-submits a plain GET form when the address carries a value for the field, including fields named `requestSubmit` or `submit`. Clearing unsubmitted text sends nothing.
   `SearchInput` and the `SectionMenu` filter use `style.TextControlCSS(selector, theme)` from `core-ui/style` in their component sheets. Pass a fixed selector for the input. The rule uses `--text-sm` on desktop and `--text-base` below the theme's `md` breakpoint (768px by default) or on a coarse pointer to avoid focus zoom on phones.
+  For other kit controls, `style.BelowMD(theme)` returns the media condition for that same breakpoint. Dismissible tags and sortable grips combine it with `(pointer: coarse)` to give touch users a 44px target without enlarging read-only tags.
 - **searchresults**: `framework/ui.SearchResults`, a full search results page (GET form, match count, results with section links, pagination) that works without script
 - **inputgroup**: `framework/ui.InputGroup`, input with prepend / append addons
 - **rating**: `framework/ui.RatingInput`, 1-N star/heart with Size / Gap / Shape / Icon knobs; the radios are in reading order (1 to Max in the DOM), so arrows move the way the stars read, and the checked and hover fill is `:has()` in the kit sheet
@@ -226,7 +227,7 @@ same field on the primitive. `headless.ComboboxRows` renders the rows for any is
 - **gallery**: `framework/ui.Gallery`, Grid / Strip / Masonry thumbnail surface
 - **lightbox**: `framework/ui.Lightbox`, zoom-overlay modal; pairs with Gallery
 - **carousel**: `framework/ui.Carousel`, horizontal scroll-snap slider. Prev and Next are buttons before the track and the dots buttons after it; with `AutoRotateMs` a pause button (WCAG 2.2.2) ends the dot row, and its choice holds until pressed again (a reduced-motion reader starts held). The arrows follow the reading direction, pointing right for Prev and left for Next in RTL. With script off the track still scrolls and the buttons are not drawn. Knobs: `--ui-carousel-gap`, `--ui-carousel-cols`, `--ui-carousel-arrow-size` (9px), `--ui-carousel-dot-size` (10px), `--ui-carousel-pause-size` (10px), `--ui-carousel-arrow-disabled-opacity` (0.4)
-- **sortablelist**: `framework/ui.SortableList`, pointer-drag (by the grip, mouse, pen or touch) + keyboard reorderable list on the headless primitive (Space grabs, arrows move, columns following the screen in RTL, Space drops, Esc, focus leaving the row or a new grab cancels; a drag marks where the row would land and moves it once on release, and one released off the list, Esc or a cancelled pointer moves nothing); the commit is the pattern's server round trip — 2xx confirms, non-2xx reverts, linked columns share `Group`, a versioned 409 refetches fresh rows (`SortableListItems` is that fragment)
+- **sortablelist**: `ui.SortableList` reorders locally by default. Use `Name` inside `ui.Form` to submit the ordered keys on Save and restore the rendered order on Reset. Use `RPCPath` instead for autosave with rollback and optional versioned Kanban recovery (`SortableListItems` renders the refreshed rows fragment on a 409 conflict). Drag a grip or press Space, move with the arrows, then press Space to drop or Escape to cancel. `SortableItem.Preview` replaces the floating label with custom markup. See [sortable examples](interactive-patterns.md#sortable-list-and-kanban).
 - **optimisticaction**: `framework/ui.OptimisticAction`, button that flips to its SSR-declared success state on click; the RPC fires underneath and rolls back with a shake on non-2xx
 - **toggleaction**: `framework/ui.ToggleAction`, OptimisticAction's three-state cousin: idle ↔ committed with optional untoggle endpoint and `Group` mutex (committing one reverts its siblings)
 - **networkretrybanner**: `framework/ui.NetworkRetryBanner`, the offline banner: it ships hidden and the runtime shows it when the connection is lost; its Retry control is a real link to `HealthEndpoint` (a relative path or an http(s) URL), which with script is fetched in place and a 2xx hides the banner. `window.__gofastr.networkStatus.reportFailure()` / `reportRecovery()` drive it from app-level signals. Mount it once, in the persistent shell. Knobs: `--ui-network-retry-banner-desc-opacity` (0.9) dims the description, `--ui-network-retry-banner-retry-checking-opacity` (0.7) dims the link while a check runs
@@ -306,9 +307,11 @@ credentials. StepWizard uses the docs site's `POST /forms/wizard` for live
 step transitions. The theme editor shows the wizard with submission
 disabled.
 
-The FilterChipBar gallery is a static preview: its dismiss and Clear all
-controls use the docs site's no-op POST endpoint rather than a GET-only page.
-Hosts supply their own state-changing endpoints and bound response region.
+On `/components/filterchipbar`, dismiss **Status: Overdue** to keep the sort
+order, or use **Clear all** to show every invoice. Each link carries the
+remaining query. The POST response updates the chips, toolbar, results and
+URL together; without script, GET renders the same filter state. On phones
+and coarse pointers, dismissible tags use a 44px touch target by default.
 
 The gallery's Tag dismissal is a live island on `/components/tag`.
 `gallery.TagDemo(dismissed)` renders its seed or dismissed state; the docs

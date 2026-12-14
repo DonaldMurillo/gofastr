@@ -148,6 +148,35 @@ func TestSectionMenuSwapAtMatchesRow(t *testing.T) {
 	}
 }
 
+func TestSectionMenuRevealsSubgroupHeading(t *testing.T) {
+	cfg := longMenu()
+	cfg.FillColumn = true
+	items := cfg.Groups[1].Items
+	for index := 0; index < 6; index++ {
+		items[index].Subgroup = "Menus, dialogs and disclosure"
+	}
+	items[1].Active = true
+	url := menuPage(t, `<div style="width:185px;height:360px;display:flex;flex-direction:column">`+string(SectionMenu(cfg))+`</div>`, true)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	var visible bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(url+"/beta/1"),
+		chromedptest.EvalInto(`(() => {
+			const rail = document.querySelector('.cui-section-menu__rail > .cui-section-menu__body');
+			const link = rail.querySelector('a[href="/beta/1"]');
+			const heading = link.closest('details').querySelector('summary');
+			const pinned = link.closest('.cui-section-menu__group').querySelector('.cui-section-menu__group-summary');
+			return rail.scrollTop > 0 && heading.getBoundingClientRect().top >= pinned.getBoundingClientRect().bottom - 1 &&
+				link.getBoundingClientRect().bottom <= rail.getBoundingClientRect().bottom;
+		})()`, &visible),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !visible {
+		t.Fatal("expected the subgroup heading and current link below the pinned group header")
+	}
+}
+
 // Headers and links sit inset from the rail's edge: a header 12px in
 // (16px in a filled column, drawn edge to edge), and the lead and links
 // 14px deeper, where the current page's dot sits.

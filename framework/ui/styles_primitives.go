@@ -861,6 +861,16 @@ func tagCSS(t style.Theme) string {
   text-decoration: none;
 }
 [data-cui-comp="ui-tag"] .fui-tag__dismiss:hover { opacity: 1; background: color-mix(in oklab, currentColor 12%, transparent); }
+@media ` + style.BelowMD(t) + `, (pointer: coarse) {
+  [data-cui-comp="ui-tag"]:where(:has(> .fui-tag__dismiss)) {
+    --ui-tag-dismiss-size: var(--spacing-touch-target, 44px);
+    max-inline-size: 100%;
+    padding-block: 0;
+    padding-inline-end: 0;
+    font-size: var(--text-sm, 0.875rem);
+  }
+  [data-cui-comp="ui-tag"] .fui-tag__dismiss { margin-inline-end: 0; }
+}
 [data-cui-comp="ui-tag"] .fui-tag__dismiss:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);

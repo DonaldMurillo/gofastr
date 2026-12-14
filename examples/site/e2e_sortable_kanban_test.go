@@ -100,7 +100,8 @@ func TestE2E_SortableKanbanThreeMoves(t *testing.T) {
 		})()`)
 	}
 	settled := func(token string) chromedp.Action[chromedp.Void] {
-		return waitFor(`Array.from(document.querySelectorAll('[data-hui-sortable]')).every(function (list) {
+		return waitFor(`document.querySelectorAll('[data-hui-sortable-group="kanban-demo"]').length === 3 &&
+		Array.from(document.querySelectorAll('[data-hui-sortable-group="kanban-demo"]')).every(function (list) {
 			return !list.__huiN && list.getAttribute('data-hui-sortable-version') === '` + token + `';
 		})`)
 	}
