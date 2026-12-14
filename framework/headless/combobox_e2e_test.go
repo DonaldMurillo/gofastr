@@ -11,6 +11,8 @@ package headless
 
 import (
 	"encoding/json"
+	"net/http"
+	"sync/atomic"
 	"testing"
 
 	"github.com/chromedp/chromedp"
@@ -431,5 +433,109 @@ func TestE2E_ComboboxEscapeStaysInListbox(t *testing.T) {
 	}
 	if st.Open {
 		t.Fatal("a second Escape, listbox closed, did not reach the disclosure")
+	}
+}
+
+// An inline island combobox with SSR initial Options shows them on
+// focus without fetching the endpoint, then swaps in RPC rows on input.
+func TestE2E_ComboboxIslandInitialOptionsThenRPC(t *testing.T) {
+	box := Combobox(ComboboxProps{
+		ID:             "hub",
+		Name:           "q",
+		Label:          "Jump",
+		Island:         &Island{Endpoint: "/hub/search", Signal: "hub-res"},
+		NoScriptAction: "/search",
+		DebounceMS:     10,
+		Inline:         true,
+		Options:        []ComboboxOption{{Label: "Recent invoice"}, {Label: "Settings"}},
+	}, nil)
+	var hits atomic.Int32
+	b := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+		mux.HandleFunc("/hub/search", func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(ComboboxRows("hub-listbox", []ComboboxOption{{Label: "Invoice #42"}}, nil)))
+		})
+	})
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, comboboxLoaded) {
+		t.Fatal("headless-combobox never loaded")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#hub`)))
+	if !pollTrue(ctx, `document.getElementById('hub').getAttribute('aria-expanded') === 'true' && !document.getElementById('hub-listbox').hidden`) {
+		t.Fatal("focus did not reveal the SSR initial options")
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("endpoint received %d requests before the first keystroke, want 0", n)
+	}
+	// Highlight the initial opt-0 row, then type to swap in a different
+	// opt-0 row from the endpoint: the stale active ID must clear so
+	// Enter does not commit an unhighlighted replacement.
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('hub').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`),
+	)
+	if !pollTrue(ctx, `document.getElementById('hub').getAttribute('aria-activedescendant') === 'hub-listbox-opt-0'`) {
+		t.Fatal("ArrowDown did not highlight the initial SSR option")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(`#hub`), "42"))
+	if !pollTrue(ctx, `document.querySelector('#hub-listbox [data-value="Invoice #42"]') !== null && document.querySelector('#hub-listbox [data-value="Settings"]') === null`) {
+		t.Fatal("typing did not swap in the RPC results")
+	}
+	if !pollTrue(ctx, `document.getElementById('hub').getAttribute('aria-activedescendant') === ''`) {
+		t.Fatal("island swap left stale aria-activedescendant pointing at an unhighlighted row")
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('hub').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`),
+	)
+	var afterEnter string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.getElementById('hub').value`, &afterEnter))
+	if afterEnter != "42" {
+		t.Fatalf("Enter committed unhighlighted replacement row: input value = %q, want 42", afterEnter)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("endpoint was never called after typing")
+	}
+}
+
+// An inline island combobox with EmptyHTML shows that fallback before
+// the first keystroke and swaps in RPC rows once the reader types.
+func TestE2E_ComboboxIslandEmptyHTMLThenRPC(t *testing.T) {
+	box := Combobox(ComboboxProps{
+		ID:             "emp",
+		Name:           "q",
+		Label:          "Search",
+		Island:         &Island{Endpoint: "/emp/search", Signal: "emp-res"},
+		NoScriptAction: "/search",
+		DebounceMS:     10,
+		Inline:         true,
+		EmptyHTML:      render.HTML(`<li role="option" aria-disabled="true" id="emp-empty">Type to search…</li>`),
+	}, nil)
+	var hits atomic.Int32
+	b := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+		mux.HandleFunc("/emp/search", func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(ComboboxRows("emp-listbox", []ComboboxOption{{Label: "Billing"}}, nil)))
+		})
+	})
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, comboboxLoaded) {
+		t.Fatal("headless-combobox never loaded")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#emp`)))
+	if !pollTrue(ctx, `!document.getElementById('emp-listbox').hidden && document.getElementById('emp-empty') !== null`) {
+		t.Fatal("focus did not reveal EmptyHTML before the first keystroke")
+	}
+	var statusText string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('[data-hui-combobox-status]').textContent`, &statusText))
+	if statusText != "" {
+		t.Fatalf("disabled EmptyHTML fallback was announced as %q, want empty status", statusText)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("endpoint received %d requests before the first keystroke, want 0", n)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(`#emp`), "bi"))
+	if !pollTrue(ctx, `document.querySelector('#emp-listbox [data-value="Billing"]') !== null && document.getElementById('emp-empty') === null`) {
+		t.Fatal("typing did not replace EmptyHTML with RPC results")
 	}
 }

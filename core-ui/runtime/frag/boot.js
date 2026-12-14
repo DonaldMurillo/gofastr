@@ -262,7 +262,7 @@
       // element carrying each attribute.
       if (e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
       const node = e.target.closest('[data-cui-rpc],[data-kiln-tool]');
-      if (!node || node.tagName === 'FORM') return;
+      if (!node || node.tagName === 'FORM' || node.matches('[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
       e.preventDefault();
       try {
         await loadModule('rpc');
@@ -282,7 +282,7 @@
       // submit again (marked form._ok); a module that cannot load fails
       // closed.
       const sub = e.submitter;
-      const msg = (sub && sub.getAttribute('data-cui-confirm')) || form.getAttribute('data-cui-confirm');
+      const msg = sub?.getAttribute('data-cui-confirm') || form.getAttribute('data-cui-confirm');
       if (msg && !form._ok) {
         e.preventDefault();
         loadModule('confirm').then(() => window.__gofastr.confirm(form, sub));
@@ -295,7 +295,7 @@
         // Preserve native browsing contexts, dialog submits, image coordinates
         // and plain-text POSTs before any asynchronous module loading.
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
-            (sub && sub.type === 'image') || (method !== 'get' && enctype === 'text/plain')) return;
+            sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
         const action = _formAttr(form, sub, 'action') || location.href;
         if (!window.__gofastr._sameOrigin(new URL(action, document.baseURI))) return;
         if (enctype !== 'application/json' && !form.hasAttribute('data-cui-spa')) return;
@@ -311,7 +311,7 @@
       // Open a focused combobox immediately. The network request remains
       // debounced in the RPC module, but the listbox should react to typing
       // before the response arrives.
-      const combo = e.target && e.target.closest && e.target.closest('[role="combobox"]');
+      const combo = e.target?.closest?.('[role="combobox"]');
       if (combo) {
         const lbId = combo.getAttribute('aria-controls');
         const lb = lbId ? document.getElementById(lbId) : null;

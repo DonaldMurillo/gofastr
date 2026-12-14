@@ -67,7 +67,7 @@
     // no-results word travels on the status region it is said in.
     const fmt = lb.getAttribute('data-hui-combobox-count');
     if (!fmt) return;
-    const n = lb.querySelectorAll('[role="option"]:not([hidden])').length;
+    const n = options(lb).length;
     if (n === 0) {
       const status = statusOf(lb);
       say(lb, (status && status.getAttribute('data-hui-combobox-no-results')) || '');
@@ -168,9 +168,9 @@
   // closed, Escape travels on as usual. An inline listbox (a command
   // palette's results) is the dialog's own content, so its Escape
   // goes on to close the dialog.
-  document.addEventListener('keydown', function (e) {
+  document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
+    const input = e.target?.closest?.('[data-hui-combobox-input]');
     if (!input || input.hasAttribute('data-hui-combobox-inline') || input.getAttribute('aria-expanded') !== 'true') return;
     const lbId = input.getAttribute('aria-controls');
     const lb = lbId && document.getElementById(lbId);
@@ -180,24 +180,15 @@
     closeListbox(input, lb);
   }, true);
 
-  document.addEventListener('keydown', function (e) {
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
-    if (!input) return;
-    // IME composition (CJK input): the keys belong to the candidate
-    // window. The Enter that confirms a conversion would otherwise
-    // pick the highlighted option and its preventDefault would kill
-    // the composition; the arrows move through candidates, and Escape
-    // cancels the conversion, not the query. Safari reports the
-    // keydown that ends a composition with isComposing false and the
-    // IME's keyCode 229, so that is the input method's key too.
-    if (e.isComposing || e.keyCode === 229) return;
+  document.addEventListener('keydown', (e) => {
+    const input = e.target?.closest?.('[data-hui-combobox-input]');
+    if (!input || e.isComposing || e.keyCode === 229) return;
     const lbId = input.getAttribute('aria-controls');
-    if (!lbId) return;
-    const lb = document.getElementById(lbId);
+    const lb = lbId && document.getElementById(lbId);
     if (!lb) return;
     const opts = options(lb);
     const activeId = input.getAttribute('aria-activedescendant');
-    const activeIdx = opts.findIndex(function (o) { return o.id === activeId; });
+    const activeIdx = opts.findIndex((o) => o.id === activeId);
     const isOpen = input.getAttribute('aria-expanded') === 'true';
 
     switch (e.key) {
@@ -251,15 +242,15 @@
     }
   });
 
-  document.addEventListener('mousedown', function (e) {
-    const opt = e.target && e.target.closest && e.target.closest('[role="option"]');
+  document.addEventListener('mousedown', (e) => {
+    const opt = e.target?.closest?.('[role="option"]');
     if (opt && opt.closest('[data-hui-combobox-listbox]')) e.preventDefault();
   });
 
   // Click-to-pick, delegated so island-swapped options are covered.
-  document.addEventListener('click', function (e) {
+  document.addEventListener('click', (e) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    const opt = e.target && e.target.closest && e.target.closest('[role="option"]');
+    const opt = e.target?.closest?.('[role="option"]');
     if (!opt || opt.getAttribute('aria-disabled') === 'true') return;
     const lb = opt.closest('[data-hui-combobox-listbox]');
     if (!lb || !lb.id) return;
@@ -271,22 +262,22 @@
 
   // Focus auto-open: a refocused input whose listbox already holds
   // options reopens so the reader can continue.
-  document.addEventListener('focusin', function (e) {
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
+  document.addEventListener('focusin', (e) => {
+    const input = e.target?.closest?.('[data-hui-combobox-input]');
     if (!input) return;
     // A picker selects its label on focus: typing searches afresh
     // rather than appending to the picked name.
     if (pickValueOf(input) && input.select) input.select();
     const lbId = input.getAttribute('aria-controls');
-    const lb = lbId ? document.getElementById(lbId) : null;
-    if (lb && lb.querySelector('[role="option"]')) openListbox(input, lb);
+    const lb = lbId && document.getElementById(lbId);
+    if (lb && (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) openListbox(input, lb);
   });
 
   // A picker's input leaving focus keeps the value it shows: typed
   // text that was never picked goes back to the committed label, and
   // an emptied input clears the value.
-  document.addEventListener('focusout', function (e) {
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
+  document.addEventListener('focusout', (e) => {
+    const input = e.target?.closest?.('[data-hui-combobox-input]');
     if (!input) return;
     const hidden = pickValueOf(input);
     if (!hidden) return;
@@ -295,10 +286,10 @@
   });
 
   // Outside-click closes any open combobox.
-  document.addEventListener('click', function (e) {
+  document.addEventListener('click', (e) => {
     for (const input of document.querySelectorAll('[data-hui-combobox-input][aria-expanded="true"]')) {
       const lbId = input.getAttribute('aria-controls');
-      const lb = lbId ? document.getElementById(lbId) : null;
+      const lb = lbId && document.getElementById(lbId);
       if (input.contains(e.target) || (lb && lb.contains(e.target))) continue;
       closeListbox(input, lb);
     }
@@ -308,8 +299,8 @@
   // (the kernel owns the debounce and the swap); the status region
   // says the word until the swap lands and the arrival pass announces
   // the count. The word rides the loader carrier's hook.
-  document.addEventListener('input', function (e) {
-    const loader = e.target && e.target.closest && e.target.closest('[data-hui-combobox-loader]');
+  document.addEventListener('input', (e) => {
+    const loader = e.target?.closest?.('[data-hui-combobox-loader]');
     if (loader) {
       const root = loader.closest('[data-hui-combobox]');
       const status = root && root.querySelector('[data-hui-combobox-status]');
@@ -321,20 +312,20 @@
   // Static-option filtering: hide non-matches, show all when the query
   // clears, highlight the first match, and announce through the count
   // sentence.
-  document.addEventListener('input', function (e) {
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
+  document.addEventListener('input', (e) => {
+    const input = e.target?.closest?.('[data-hui-combobox-input]');
     if (!input) return;
     const lbId = input.getAttribute('aria-controls');
-    const lb = lbId ? document.getElementById(lbId) : null;
+    const lb = lbId && document.getElementById(lbId);
     if (!lb || !lb.hasAttribute('data-hui-combobox-static')) return;
     const q = (input.value || '').toLowerCase().trim();
     let firstVisible = null;
     let anyVisible = false;
-    lb.querySelectorAll('[role="option"]').forEach(function (opt) {
+    for (const opt of lb.querySelectorAll('[role="option"]')) {
       const match = !q || (opt.textContent || '').toLowerCase().indexOf(q) !== -1;
       opt.hidden = !match;
       if (match) { anyVisible = true; if (!firstVisible) firstVisible = opt; }
-    });
+    }
     if (anyVisible) { openListbox(input, lb); highlight(lb, firstVisible); }
     else input.setAttribute('aria-activedescendant', '');
     announce(lb);
@@ -350,7 +341,11 @@
   function watchIsland(lb) {
     if (watched.has(lb) || typeof MutationObserver !== 'function') return;
     watched.add(lb);
-    new MutationObserver(function () { announce(lb); }).observe(lb, { childList: true });
+    new MutationObserver(() => {
+      const input = inputOf(lb);
+      if (input) input.setAttribute('aria-activedescendant', '');
+      announce(lb);
+    }).observe(lb, { childList: true });
   }
 
   // The arrival pass: announce the static list's count, and watch each
@@ -361,11 +356,11 @@
   function scan(root) {
     const scope = root && root.querySelectorAll ? root : document;
     for (const lb of within(scope, '[data-hui-combobox-listbox]')) {
-      if (lb.hasAttribute('data-hui-combobox-static')) {
-        announce(lb);
-        const input = inputOf(lb);
-        if (input && document.activeElement === input && lb.querySelector('[role="option"]')) openListbox(input, lb);
-      } else watchIsland(lb);
+      const hasOpt = options(lb).length;
+      if (lb.hasAttribute('data-hui-combobox-static')) announce(lb);
+      else { watchIsland(lb); if (hasOpt) announce(lb); }
+      const input = inputOf(lb);
+      if (input && document.activeElement === input && (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) openListbox(input, lb);
     }
   }
 
