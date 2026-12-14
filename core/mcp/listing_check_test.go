@@ -2,6 +2,10 @@ package mcp
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -119,27 +123,87 @@ func assertDirectPromptAndResourceClearMarker(t *testing.T) {
 	}
 }
 
+type sseNotifyRecorder struct {
+	mu      sync.Mutex
+	rec     *httptest.ResponseRecorder
+	ready   chan struct{}
+	notif   chan struct{}
+	readyFn sync.Once
+	notifFn sync.Once
+}
+
+func (r *sseNotifyRecorder) Header() http.Header { return r.rec.Header() }
+func (r *sseNotifyRecorder) WriteHeader(code int) {
+	r.mu.Lock()
+	r.rec.WriteHeader(code)
+	r.mu.Unlock()
+}
+func (r *sseNotifyRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	n, err := r.rec.Write(p)
+	body := r.rec.Body.String()
+	r.mu.Unlock()
+	if strings.Contains(body, "notifications/tools/list_changed") {
+		r.notifFn.Do(func() { close(r.notif) })
+	}
+	return n, err
+}
+func (r *sseNotifyRecorder) Flush() {
+	r.mu.Lock()
+	r.rec.Flush()
+	r.mu.Unlock()
+	r.readyFn.Do(func() { close(r.ready) })
+}
+
 func assertNotificationCheckMarker(t *testing.T) {
 	t.Helper()
 	srv := NewServer()
+	var mu sync.Mutex
 	var srvNotif, itemNotif, srvList, itemList bool
 	srv.SetGate(func(ctx context.Context) error {
-		srvNotif = IsNotificationCheck(ctx)
-		srvList = IsListingCheck(ctx)
+		if IsNotificationCheck(ctx) {
+			mu.Lock()
+			srvNotif, srvList = true, IsListingCheck(ctx)
+			mu.Unlock()
+		}
 		return nil
 	})
-	itemGate := func(ctx context.Context) error {
-		itemNotif = IsNotificationCheck(ctx)
-		itemList = IsListingCheck(ctx)
-		return nil
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(ctx)
+	req.Header.Set("Accept", "text/event-stream")
+	rec := &sseNotifyRecorder{
+		rec:   httptest.NewRecorder(),
+		ready: make(chan struct{}),
+		notif: make(chan struct{}),
 	}
-	ok := srv.subscriberMayReceive(withListingCheck(context.Background()), sseNotification{
-		method:   "notifications/tools/list_changed",
-		itemGate: itemGate,
-	})
-	if !ok {
-		t.Fatal("subscriberMayReceive = false, want true")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.ServeSSE("/mcp").ServeHTTP(rec, req)
+	}()
+
+	<-rec.ready
+	err := srv.RegisterTool("live_notify_tool", "Notify", map[string]any{"type": "object"},
+		func(context.Context, map[string]any) (any, error) { return "ok", nil },
+		WithToolGate(func(ctx context.Context) error {
+			mu.Lock()
+			itemNotif, itemList = IsNotificationCheck(ctx), IsListingCheck(ctx)
+			mu.Unlock()
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("RegisterTool: %v", err)
 	}
+
+	<-rec.notif
+	cancel()
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
 	if !srvNotif || !itemNotif || srvList || itemList {
 		t.Fatalf("notification markers = (srvNotif=%v itemNotif=%v srvList=%v itemList=%v), want (true true false false)",
 			srvNotif, itemNotif, srvList, itemList)

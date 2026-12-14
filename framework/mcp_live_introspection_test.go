@@ -888,14 +888,14 @@ func TestLiveAdminIntrospectionDecodedControlBytesAndMultiCookie(t *testing.T) {
 	t.Setenv("GOFASTR_ENV", "production")
 
 	app := NewApp(
-		WithConfig(AppConfig{Name: "acme-app"}),
+		WithConfig(AppConfig{Name: "before\r\nafter"}),
 		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}),
 	)
 	app.RegisterModule(&modStub{
 		name: "web",
 		manifest: ModuleManifest{
 			Version:     "1.0",
-			Description: "before\r\nafter Cookie: theme=dark; session=sess_live_987 password=\"spaced pass\"", // not-a-secret: synthetic redaction test fixture
+			Description: "Cookie: theme=dark; session=sess_live_987 password=\"spaced pass\"", // not-a-secret: synthetic redaction test fixture
 		},
 		init: noopInit,
 	})
@@ -904,7 +904,9 @@ func TestLiveAdminIntrospectionDecodedControlBytesAndMultiCookie(t *testing.T) {
 	}
 	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
 
-	// Inspect decoded HTTP JSON value directly (not serialized JSON where \r\n is escaped).
+	assertConfigControlBytesScrubbed(t, app, admin)
+
+	// Inspect decoded HTTP JSON and raw MCP values for multi-cookie + quoted-password redaction.
 	rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath+"/modules", admin)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET modules = %d", rec.Code)
@@ -927,6 +929,31 @@ func TestLiveAdminIntrospectionDecodedControlBytesAndMultiCookie(t *testing.T) {
 	}
 	mcpMods := mcpRes.(map[string]any)["modules"].([]map[string]any)
 	assertDecodedDescriptionRedacted(t, "MCP", mcpMods[0]["description"].(string))
+}
+
+func assertConfigControlBytesScrubbed(t *testing.T, app *App, admin context.Context) {
+	t.Helper()
+	cfgRec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath+"/config", admin)
+	if cfgRec.Code != http.StatusOK {
+		t.Fatalf("GET config = %d", cfgRec.Code)
+	}
+	var cfgDecoded struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(cfgRec.Body.Bytes(), &cfgDecoded); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if strings.ContainsAny(cfgDecoded.Name, "\r\n") {
+		t.Errorf("SECURITY: HTTP decoded config name retained control bytes: %q", cfgDecoded.Name)
+	}
+	mcpCfgRes, err := app.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "config"})
+	if err != nil {
+		t.Fatalf("MCP config: %v", err)
+	}
+	mcpName := mcpCfgRes.(map[string]any)["name"].(string)
+	if strings.ContainsAny(mcpName, "\r\n") {
+		t.Errorf("SECURITY: MCP raw config name retained control bytes: %q", mcpName)
+	}
 }
 
 func assertDecodedDescriptionRedacted(t *testing.T, label, desc string) {
