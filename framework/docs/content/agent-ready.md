@@ -124,6 +124,38 @@ uihost.WithOrganization(uihost.OrganizationConfig{
 
 - **Custom tools & docs:** pass `framework.WithMCPTools(fn)` to register custom `core/mcp` tools—or `framework.WithMCPTools(mcptools.Register)` (from `framework/docs/mcptools`) to expose `framework_docs_list`, `framework_docs_get`, and `framework_docs_search`. Set server instructions with `framework.WithMCPInstructions(text)`. See [MCP server](mcp.md) for annotations, resources, and prompts.
 - **Introspection & control:** `framework.WithMCPIntrospection()` adds read-only runtime tools (`app_routes`, `app_plugins`, `app_batteries`, `app_modules`, `app_config`, `app_readiness`, `app_goroutine_leaks`, `app_routines`, `app_unmounted`) plus the contract catalog tools (`contracts_list`, `contracts_explain`, `contracts_capabilities`). `framework.WithMCPControl()` adds `app_module_enable`/`disable` gated behind `admin` by default (customize with `framework.WithMCPControlGate`). Argument and dependency refusals return `-32602`; module-store persistence errors are logged on the server and return `"internal tool error"`.
+- **Live administrator introspection:** For production servers, use `framework.WithLiveAdminIntrospection(framework.LiveAdminIntrospectionConfig{...})` instead of enabling development mode or ungated `WithMCPIntrospection()`. It is off by default and unaffected by `GOFASTR_DEV`, `GOFASTR_DEV_MCP`, `GOFASTR_DEV_MCP_EXPOSE`, or `AppConfig.DebugEndpoints`. Both discovery (`GET /.admin/introspect` and MCP `tools/list`) and use (`GET /.admin/introspect/{section}` and MCP `tools/call` on `admin_introspect`) require an authenticated system administrator and fail closed whenever identity, role, scope, `access.Decider`, or a custom `Authorize` check is unavailable. It serves only a curated read-only set of redacted sections (`runtime`, `readiness`, `config`, `routes`, `modules`, `plugins`, `batteries`, `routines`, `unmounted`), excludes development tools (`contracts_verify`, `contracts_fix`), mutating controls (`app_module_enable`, `app_module_disable`), and raw goroutine stack dumps, and audits HTTP discovery/reads (allowed and denied), authorized MCP `tools/list` discovery, and direct MCP `admin_introspect` calls (allowed and denied) to structured logs, `audit_log` (when `WithAuditLog` is wired, under `entity="live_introspection"`), and any `Audit` callback. Unauthorized callers are silently filtered out of shared MCP `tools/list` responses so ordinary user traffic does not flood audit storage.
+
+### Live administrator introspection configuration
+
+| Field | Default | Purpose |
+|---|---|---|
+| `Roles` | `[]string{"admin"}` | System administrator roles allowed to discover and read diagnostics (scope-restricted callers must also hold `access.RoleScope` for an admitting role) |
+| `Authorize` | `nil` | Optional extra check run after identity, embed-grant, `access.Decider`, and scope checks (fails closed on error or panic) |
+| `Redact` | `nil` | Optional post-redaction hook over a copy of each section payload (runs after built-in credential/DSN/control-byte redaction; fails closed on panic) |
+| `Audit` | `nil` | Optional callback receiving `LiveAdminIntrospectionAuditEvent` for HTTP discovery/reads (allowed and denied), authorized MCP `tools/list` discovery, and direct MCP calls (allowed and denied) alongside structured logs and `audit_log` |
+| `DisableHTTP` | `false` | Set `true` to skip mounting `/.admin/introspect` and `/.admin/introspect/{section}` and expose only the `admin_introspect` MCP tool |
+
+<!-- gofastr:compile
+import (
+	"context"
+
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+-->
+```go
+app := framework.NewApp(
+	framework.WithMCP(),
+	framework.WithLiveAdminIntrospection(framework.LiveAdminIntrospectionConfig{
+		Roles: []string{"admin", "sysadmin"},
+		Audit: func(ctx context.Context, ev framework.LiveAdminIntrospectionAuditEvent) {
+			_ = ctx
+			_ = ev
+		},
+	}),
+)
+_ = app
+```
 - **Dev loop auto-wiring:** under `gofastr dev` (`GOFASTR_DEV`), `/mcp`, introspection, control, `contracts_verify`/`contracts_fix`, `battery/log` tools, and entity CRUD tools activate automatically on loopback listeners (`GOFASTR_DEV_MCP=0` disables; non-loopback binds refuse dev tools unless `GOFASTR_DEV_MCP_EXPOSE=1`). An explicit `WithMCPControlGate` applies to both listing and calling control tools in development. Setting `GOFASTR_ENV` to `production`, `prod`, `live`, or `staging` disables development mode even with `GOFASTR_DEV=1` and `GOFASTR_DEV_MCP_EXPOSE=1`. Dev-implied tools (control tools included) carry `mcp.WithDevImplied` so `UnregisterDevImpliedTools` withdraws them together.
 
 ### Gating MCP tools & resources
@@ -199,6 +231,7 @@ Behind a TLS-terminating proxy, set `BaseURL` or list the proxy in `AppConfig.Tr
 | `uihost.WithOrganization(cfg)` | Organization JSON-LD in `<head>` |
 | `framework.WithMCP()` | `/mcp` + MCP server card & manifest |
 | `framework.WithMCPIntrospection()` | Read-only `app_*` and `contracts_*` tools |
+| `framework.WithLiveAdminIntrospection(cfg)` | Admin-gated, redacted, audited live diagnostics (`/.admin/introspect` + `admin_introspect` MCP tool) |
 | `framework.WithMCPTools(register)` | Custom MCP tools (pass `mcptools.Register` for `framework_docs_*`) |
 | `framework.WithMCPControl()` | Admin-gated `app_module_enable` / `app_module_disable` |
 | `framework.WithMCPGate(gate)` | Endpoint-wide MCP auth gate |

@@ -159,6 +159,26 @@ invariants:
     applies:
       - kiln/agent/mcp/mcp.go
       - kiln/protocol/descriptors.go
+  - id: live-admin-introspection-explicit-opt-in
+    rule: Live administrator introspection (WithLiveAdminIntrospection) is off by default and never enabled by development environment variables (GOFASTR_DEV, GOFASTR_DEV_MCP, GOFASTR_DEV_MCP_EXPOSE) or AppConfig.DebugEndpoints.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionOffByDefault
+      - test: framework.TestLiveAdminIntrospectionDevSettingsNeverOptLiveServerIn
+  - id: live-admin-introspection-fail-closed-admin
+    rule: Both discovery and use of live administrator introspection (HTTP /.admin/introspect and MCP admin_introspect) require an authenticated system administrator and fail closed when identity, role, scope, access.Decider, or a custom Authorize check is unavailable or panics.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionUnauthorizedFailClosed
+      - test: framework.TestLiveAdminIntrospectionCustomAuthorizerFailClosed
+      - test: framework.TestLiveAdminIntrospectionAuthorizedDiscoveryAndUse
+      - test: framework.TestLiveAdminIntrospectionCustomRoles
+  - id: live-admin-introspection-readonly-redacted-audited
+    rule: Live administrator introspection exposes only a read-only set of redacted diagnostic sections with full read-only listing hints, never registers development tools or mutating controls, redacts sensitive data and raw readiness errors, and audits access attempts to structured logs, audit_log when wired, and any Audit callback.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionExcludesDevAndMutatingControls
+      - test: framework.TestLiveAdminIntrospectionRedactsSensitiveData
+      - test: framework.TestLiveAdminIntrospectionRedactionHelpers
+      - test: framework.TestLiveAdminIntrospectionAuditsToLogDBAndHook
+      - test: framework.TestLiveAdminIntrospectionDisableHTTPAndListingHints
 decisions:
   - id: control-separate-from-introspection
     date: 2026-11-16
