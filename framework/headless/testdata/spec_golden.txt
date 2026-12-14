@@ -186,6 +186,22 @@ the widest bounded measure — wide content such as a table of apps, still stopp
 full drops the maximum and keeps the gutter — a dashboard should use the whole screen, and the gutter is the one thing it may not lose, because the edge of a phone is where text stops being readable
 <div><p>CPU, memory and network for every node.</p></div>
 
+=== CopyButton / default ===
+unstyled copy control swaps its label in place via headless-copy so it works with zero CSS and announces success or clipboard refusal politely
+<span data-hui-copy="" data-hui-copy-back="Copy" data-hui-copy-copied="Copied" data-hui-copy-failed="Could not copy to the clipboard" data-hui-copy-failed-label="Not copied" data-hui-copy-name="install-cmd" data-hui-copy-sentence="Copied" data-hui-copy-target="install-cmd"><button data-cui-internal="" type="button"><span data-hui-copy-label="">Copy</span></button><span aria-live="polite" data-cui-internal="" data-hui-copy-status="" role="status"></span></span>
+
+=== CopyButton / css-state-labels ===
+design systems can opt into separate copied and failed spans swapped by CSS on the copy state attribute while keeping the original label as the accessible name
+<span data-hui-copy="" data-hui-copy-back="Copy" data-hui-copy-copied="Copied" data-hui-copy-failed="Could not copy to the clipboard" data-hui-copy-name="install-cmd" data-hui-copy-sentence="Copied" data-hui-copy-target="install-cmd"><button type="button"><span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M5.5 8.25 7.25 10l3.25-3.5"/></svg></span><span data-cui-internal="">Copy</span><span aria-hidden="true" data-cui-internal="">Copied</span><span aria-hidden="true" data-cui-internal="">Not copied</span></button><span aria-live="polite" data-cui-internal="" data-hui-copy-status="" role="status"></span></span>
+
+=== CopyButton / icon-only ===
+an icon-only copy control omits visible text and supplies a localized aria-label so keyboard and screen-reader users still know what it copies
+<span data-hui-copy="" data-hui-copy-back="Copy" data-hui-copy-copied="Copied" data-hui-copy-failed="Could not copy to the clipboard" data-hui-copy-name="api-token" data-hui-copy-sentence="Copied" data-hui-copy-target="api-token"><button aria-label="Copy to clipboard" type="button"><span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M5.5 8.25 7.25 10l3.25-3.5"/></svg></span></button><span aria-live="polite" data-cui-internal="" data-hui-copy-status="" role="status"></span></span>
+
+=== CopyButton / with-toast ===
+attaching CopyToast fires a confirmation toast through headless-feedback only after navigator.clipboard.writeText resolves
+<span data-hui-copy="" data-hui-copy-back="Copy" data-hui-copy-copied="Copied" data-hui-copy-failed="Could not copy to the clipboard" data-hui-copy-failed-label="Not copied" data-hui-copy-name="install-cmd" data-hui-copy-sentence="Copied" data-hui-copy-target="install-cmd"><button data-cui-internal="" data-hui-copy-toast="{&quot;body&quot;:&quot;go run ./cmd/gofastr dev&quot;,&quot;title&quot;:&quot;Copied&quot;,&quot;ttl&quot;:3000,&quot;variant&quot;:&quot;success&quot;}" type="button"><span data-hui-copy-label="">Copy</span></button><span aria-live="polite" data-cui-internal="" data-hui-copy-status="" role="status"></span></span>
+
 === Counter / a signal counter ===
 the value is on the page before any script runs and the buttons speak the kernel's increment contract — the counter works with no module of this package loaded at all
 <div aria-label="Quantity" data-hui-counter-value="2" role="group"><button aria-label="Decrement" data-cui-internal="" data-cui-signal-inc="qty:-1" type="button">−</button><span aria-live="polite" data-cui-internal="" data-cui-signal="qty" data-cui-signal-mode="number">2</span><button aria-label="Increment" data-cui-internal="" data-cui-signal-inc="qty" type="button">+</button></div>

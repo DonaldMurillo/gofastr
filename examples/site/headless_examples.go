@@ -1,9 +1,46 @@
 package main
 
 import (
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
+
+func headlessButtonExample(icon render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot: "my-btn",
+		"root--primary":   "my-btn--primary",
+		headless.PartIcon: "my-btn__icon",
+	}
+	save := headless.Button(headless.ButtonProps{
+		Label:   "Save changes",
+		Variant: "primary",
+		Action:  html.Attrs{"data-cui-rpc": "/api/profile"},
+	}, classes)
+	docs := headless.Button(headless.ButtonProps{
+		Label:    "Package docs",
+		Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/headless#Button",
+		External: true,
+		Icon:     icon,
+	}, classes)
+	return render.Join(save, docs)
+}
+
+func headlessCopyButtonExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:    "my-copy",
+		headless.PartControl: "my-copy__btn",
+		headless.PartLabel:   "my-copy__label",
+		headless.PartStatus:  "sr-only",
+	}
+	return headless.CopyButton(headless.CopyButtonProps{
+		Target:      "install-cmd",
+		Label:       "Copy command",
+		CopiedLabel: "Copied",
+		FailedLabel: "Clipboard blocked",
+		Toast:       &headless.CopyToast{Title: "Copied", Body: "go run ./cmd/gofastr dev"},
+	}, classes)
+}
 
 func headlessSelectionExample(body, bar render.HTML) render.HTML {
 	classes := headless.Classes{

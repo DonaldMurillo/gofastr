@@ -72,6 +72,16 @@ type Strings struct {
 	SelectionCopied string
 	// SelectionCopyFailed is the toast when the rows could not be copied.
 	SelectionCopyFailed string
+	// CopyLabel is the default CopyButton label ("Copy").
+	CopyLabel string
+	// CopyCopied is the default CopyButton copied label and status announcement ("Copied").
+	CopyCopied string
+	// CopyNotCopied is the short failure label shown on a CopyButton ("Not copied").
+	CopyNotCopied string
+	// CopyToClipboard is the default accessible name for an icon-only CopyButton.
+	CopyToClipboard string
+	// CopyFailed is the polite status announcement when the clipboard refuses a copy.
+	CopyFailed string
 	// TableSortedBy announces a new sort; {{column}} and {{direction}} are filled at render.
 	TableSortedBy string
 	// SortAscending is the ascending direction word inside TableSortedBy. Lowercase.
@@ -285,6 +295,11 @@ var defaultStrings = Strings{
 	SelectionCopy:       "Copy CSV",
 	SelectionCopied:     "Copied {{n}} rows as CSV",
 	SelectionCopyFailed: "The rows could not be copied.",
+	CopyLabel:           "Copy",
+	CopyCopied:          "Copied",
+	CopyNotCopied:       "Not copied",
+	CopyToClipboard:     "Copy to clipboard",
+	CopyFailed:          "Could not copy to the clipboard",
 	TableSortedBy:       "Sorted by {{column}}, {{direction}}",
 	SortAscending:       "ascending",
 	SortDescending:      "descending",

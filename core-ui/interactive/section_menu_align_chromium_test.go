@@ -567,3 +567,40 @@ func TestSectionMenuSheetRevealsBelowChrome(t *testing.T) {
 		t.Errorf("current page sits %.1fpx below the pinned chrome and %.1fpx above the sheet's bottom; want it clear of both", m["gap"], m["below"])
 	}
 }
+
+// Navigating to another page via SPA navigation must reveal the newly active
+// link in the desktop rail, scrolling down to an off-screen destination and
+// back up when returning to an earlier section.
+func TestSectionMenuRailRevealsOnNavigate(t *testing.T) {
+	cfg := longMenu()
+	cfg.FillColumn = true
+	cfg.Groups[0].Items[0].Href = "/top"
+	cfg.Groups[1].Items[12].Href = "/deep"
+	url := menuPage(t, `<div style="width:240px;height:260px;display:flex;flex-direction:column">`+string(SectionMenu(cfg))+`</div>`, true)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	const checkInView = `((href) => {
+		const body = document.querySelector('.cui-section-menu__rail > .cui-section-menu__body');
+		const a = body.querySelector('a[href="' + href + '"]');
+		const b = body.getBoundingClientRect();
+		const r = a.getBoundingClientRect();
+		const head = a.closest('.cui-section-menu__group').querySelector('.cui-section-menu__group-summary');
+		const top = b.top + (head ? head.getBoundingClientRect().height : 0);
+		return { scrollTop: body.scrollTop, gap: r.top - top, below: b.bottom - r.bottom };
+	})`
+	var down, up map[string]float64
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(url+"/top"),
+		chromedp.Evaluate[chromedp.Void](`history.pushState({}, '', '/deep'); window.dispatchEvent(new CustomEvent('gofastr:navigate', {detail: {path: '/deep'}}));`),
+		chromedptest.EvalInto(checkInView+`('/deep')`, &down),
+		chromedp.Evaluate[chromedp.Void](`history.pushState({}, '', '/top'); window.dispatchEvent(new CustomEvent('gofastr:navigate', {detail: {path: '/top'}}));`),
+		chromedptest.EvalInto(checkInView+`('/top')`, &up),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if down["scrollTop"] <= 0 || down["gap"] < -1 || down["below"] < 8 {
+		t.Errorf("after navigating to /deep, rail did not reveal active link: %+v", down)
+	}
+	if up["gap"] < -1 || up["below"] < 8 {
+		t.Errorf("after navigating back to /top, rail did not reveal active link: %+v", up)
+	}
+}

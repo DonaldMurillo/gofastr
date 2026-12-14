@@ -2319,7 +2319,6 @@
 18 framework/headless/harness_test.go TestEveryPartDrawnIsDeclared
 32 framework/headless/harness_test.go TestEveryPropsTypeWithPartsHasAFixture
 24 framework/headless/harness_test.go TestFilledSlotsKeepTheContract
-39 framework/headless/harness_test.go TestOverridesCannotBreakAComponent
 26 framework/headless/harness_test.go exportedComponents
 18 framework/headless/menu.go checkMenuItemCoherence
 19 framework/headless/menu.go checkMenuRowShape
@@ -2693,7 +2692,6 @@
 16 framework/ui/componentoptions_test.go TestCompilerEmitsTreatmentVariables
 44 framework/ui/components.go CodeBlock
 22 framework/ui/content_row.go ContentRow
-46 framework/ui/copybutton.go CopyButton
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
 50 framework/ui/diffviewer.go DiffViewer
 19 framework/ui/diffviewer.go diffFileHeaders

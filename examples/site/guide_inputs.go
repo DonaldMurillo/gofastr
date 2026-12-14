@@ -26,35 +26,44 @@ var inputGuides = map[string]componentGuide{
 	},
 	"link": {
 		Use:     "Use Link for text navigation and LinkButton when a destination needs button prominence. Both render native <a> elements with client-side SPA navigation.",
-		Notes:   "Link requires Href and Text; unsafe URL schemes are sanitized to \"#\". Variants are LinkInline (default, underlined in prose), LinkAction (44px tap target beside buttons), LinkMuted, and LinkTitle. LinkButton requires Label and Href, panics on unsafe or protocol-relative URLs, and accepts External: true to emit target=\"_blank\" with rel=\"noopener noreferrer\".",
+		Notes:   "Link requires Href and Text; unsafe URL schemes degrade to \"#\". Variants are LinkInline (default, underlined in prose), LinkAction (44px tap target beside buttons), LinkMuted, and LinkTitle. Set External: true on either Link or LinkButton to open off-site destinations in a new tab with rel=\"noopener noreferrer\". LinkButton requires Label and Href and panics on unsafe or protocol-relative URLs.",
+		Symbols: []string{"Link", "LinkConfig", "LinkVariant", "LinkButton", "LinkButtonConfig"},
 		Related: []string{"button", "actionlist", "breadcrumbs", "tabnav"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Internal link variants",
-				Description: "Inline links keep their underline in prose; title, action, and muted variants omit the resting underline for structured chrome.",
+				Description: "Inline links stay underlined in prose; title, action, and muted variants drop the resting underline for structured chrome.",
 				Demo:        exampleLinkVariants,
+				Source:      []string{"exampleLinkVariants"},
 			},
 			{
-				Title:       "External and button-styled destinations",
-				Description: "Use LinkButton for primary calls to action that navigate, and External: true for off-site destinations opening in a new tab.",
+				ID:          "external",
+				Title:       "External links and LinkButton",
+				Description: "Set External: true on Link for off-site text links, or use LinkButton when a destination calls for button emphasis.",
 				Demo:        exampleLinkExternalAndButton,
+				Source:      []string{"exampleLinkExternalAndButton"},
 			},
 		},
 	},
 	"copybutton": {
 		Use:     "Use CopyButton beside tokens, commands, or URLs that readers need on their clipboard without manual text selection.",
-		Notes:   "Target is required and must be an element ID (a leading \"#\" is stripped), not an arbitrary CSS selector. The headless-copy module waits for navigator.clipboard.writeText to resolve before switching to CopiedLabel (1.2s) and firing an optional toast (ToastOnCopy); if clipboard access is denied or unavailable, it shows FailedLabel (default \"Not copied\", 3s) and announces the failure in a polite live region. Password inputs are never copied, and Tile cannot be combined with IconOnly, Inline, or Ghost.",
+		Notes:   "Target is required and must be an element ID (a leading \"#\" is stripped), not a CSS selector. The headless-copy module waits for navigator.clipboard.writeText to resolve before switching to CopiedLabel (1.2s) and firing an optional toast (ToastOnCopy); if clipboard access is denied or unavailable, it shows FailedLabel (default \"Not copied\", 3s) and announces the failure in a polite live region. Password inputs are never copied, and Tile cannot be combined with IconOnly, Inline, or Ghost.",
 		Related: []string{"shortid", "codeblock", "terminalblock", "button"},
 		Examples: []componentExample{
 			{
-				Title:       "Copied value with success and denied feedback",
-				Description: "Keep the copied text visible, customize CopiedLabel and FailedLabel for clipboard refusal, and confirm success with a toast.",
+				ID:          "example",
+				Title:       "Copied value with toast and status feedback",
+				Description: "Keep the copied text visible and selectable, customize CopiedLabel and FailedLabel for clipboard refusal, and confirm success with a toast.",
 				Demo:        exampleCopyButtonWithFeedback,
+				Source:      []string{"exampleCopyButtonWithFeedback"},
 			},
 			{
-				Title:       "Inline icon-only and ghost styles",
-				Description: "Use Inline with IconOnly inside dense lines (supplying a specific AriaLabel) or Ghost beside links and headers.",
+				ID:          "variants",
+				Title:       "Inline icon-only, ghost, and tile styles",
+				Description: "Use Inline with IconOnly inside dense lines (supplying a specific AriaLabel), Ghost beside links, or Tile for copyable cards.",
 				Demo:        exampleCopyButtonVariants,
+				Source:      []string{"exampleCopyButtonVariants"},
 			},
 		},
 	},
@@ -410,25 +419,36 @@ func exampleLinkVariants() render.HTML {
 }
 
 func exampleLinkExternalAndButton() render.HTML {
-	return ui.Cluster(ui.ClusterConfig{},
-		ui.LinkButton(ui.LinkButtonConfig{
-			Label:   "Browse components",
-			Href:    "/components/",
-			Variant: ui.ButtonPrimary,
-		}),
-		ui.LinkButton(ui.LinkButtonConfig{
-			Label:   "Read docs",
-			Href:    "/docs/",
-			Variant: ui.ButtonSecondary,
-			Icon:    "book-open",
-		}),
-		ui.LinkButton(ui.LinkButtonConfig{
-			Label:    "Go package reference",
-			Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui",
-			Variant:  ui.ButtonGhost,
-			Icon:     "external-link",
-			External: true,
-		}),
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		html.Paragraph(html.TextConfig{},
+			render.Text("See the "),
+			ui.Link(ui.LinkConfig{
+				Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui#Link",
+				Text:     "framework/ui Link reference",
+				External: true,
+			}),
+			render.Text(" on pkg.go.dev (opens in a new tab with noopener noreferrer)."),
+		),
+		ui.Cluster(ui.ClusterConfig{},
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "Browse components",
+				Href:    "/components/",
+				Variant: ui.ButtonPrimary,
+			}),
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "Read docs",
+				Href:    "/docs/",
+				Variant: ui.ButtonSecondary,
+				Icon:    "book-open",
+			}),
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:    "Go package reference",
+				Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui",
+				Variant:  ui.ButtonGhost,
+				Icon:     "external-link",
+				External: true,
+			}),
+		),
 	)
 }
 
@@ -450,7 +470,7 @@ func exampleCopyButtonWithFeedback() render.HTML {
 }
 
 func exampleCopyButtonVariants() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
 			html.Code(html.TextConfig{ID: "guide-copy-token"}, render.Text("gfr_live_9f4c2a")),
 			ui.CopyButton(ui.CopyButtonConfig{
@@ -463,7 +483,7 @@ func exampleCopyButtonVariants() render.HTML {
 			}),
 		),
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
-			html.Code(html.TextConfig{ID: "guide-copy-url"}, render.Text("https://gofastr.dev/components/copybutton")),
+			html.Code(html.TextConfig{ID: "guide-copy-url"}, render.Text("https://example.com/share/8f3a")),
 			ui.CopyButton(ui.CopyButtonConfig{
 				ID:          "guide-copy-ghost-btn",
 				Target:      "guide-copy-url",
@@ -471,6 +491,16 @@ func exampleCopyButtonVariants() render.HTML {
 				Icon:        "link",
 				Ghost:       true,
 				FailedLabel: "Copy denied",
+			}),
+		),
+		ui.Grid(ui.GridConfig{Min: "10rem", Gap: ui.GapSM, Fill: true},
+			ui.CopyButton(ui.CopyButtonConfig{
+				ID:        "guide-copy-tile-btn",
+				Target:    "guide-copy-token",
+				Label:     "gfr_live_9f4c2a",
+				Icon:      "key",
+				Tile:      true,
+				AriaLabel: "Copy API key tile",
 			}),
 		),
 	)

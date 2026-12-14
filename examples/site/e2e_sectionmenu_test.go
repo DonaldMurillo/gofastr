@@ -95,6 +95,54 @@ func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
 	}
 }
 
+// Following an in-page link (same layout or across to the /headless layout)
+// must reveal the newly active item inside the desktop rail.
+func TestE2E_SectionMenu_RailRefocusesOnInPageLink(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+
+	inView := func(href string) string {
+		return `(() => {
+			const rail = document.querySelector('.cui-section-menu__rail');
+			const a = rail && rail.querySelector('a[href="` + href + `"][aria-current="page"]');
+			if (!a || !a.getClientRects().length) return false;
+			let box = a.parentElement;
+			while (box && box !== document.body) {
+				const o = getComputedStyle(box).overflowY;
+				if ((o === 'auto' || o === 'scroll') && box.scrollHeight > box.clientHeight) break;
+				box = box.parentElement;
+			}
+			if (!box || box === document.body) return false;
+			const b = box.getBoundingClientRect();
+			const head = a.closest('.cui-section-menu__group')?.querySelector('.cui-section-menu__group-summary');
+			const top = b.top + (head && !head.contains(a) ? head.getBoundingClientRect().height : 0);
+			const r = a.getBoundingClientRect();
+			return r.top >= top - 1 && r.bottom <= b.bottom - 4;
+		})()`
+	}
+
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/components/link"),
+		pageReady(),
+		waitFor(inView("/components/link")),
+		// Follow an in-page link to a component in a different subgroup.
+		chromedp.Click(chromedp.CSS(`#example a[href="/components/form"]`)),
+		waitFor(`location.pathname === '/components/form'`),
+		waitFor(inView("/components/form")),
+		// Navigate back to /components/link and follow its cross-layout link to /headless/button.
+		chromedp.Navigate(base+"/components/link"),
+		pageReady(),
+		chromedp.Click(chromedp.CSS(`#headless a[href="/headless/button"]`)),
+		waitFor(`location.pathname === '/headless/button'`),
+		waitFor(inView("/headless/button")),
+	); err != nil {
+		t.Fatalf("rail refocus on in-page link: %v", err)
+	}
+}
+
 // Mobile: the trigger opens the framework drawer. Asserts no layout shift, a
 // scroll-locked backdrop, and close-on-outside-click (the two reported bugs).
 func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {

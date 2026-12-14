@@ -208,9 +208,9 @@ func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
 		// Real source package, linked to its API docs: the per-component
 		// usage/reference link.
 		Actions: ui.Link(ui.LinkConfig{
-			Href:       "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/" + pkg,
-			Text:       pkg + " ↗",
-			ExtraAttrs: html.Attrs{"rel": "external"},
+			Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/" + pkg,
+			Text:     pkg + " ↗",
+			External: true,
 		}),
 	})
 

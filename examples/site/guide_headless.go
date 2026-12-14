@@ -47,6 +47,7 @@ var headlessSlugSpecs = map[string][]string{
 	"globalsearch":   {"Combobox", "ComboboxRows"},
 	"jsonviewer":     {"JSONTree"},
 	"lightbox":       {"LightboxViewer"},
+	"link":           {"Button"},
 	"notification":   {"Alert"},
 	"passwordinput":  {"Field", "Password"},
 	"progresssteps":  {"Steps"},

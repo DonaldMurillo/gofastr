@@ -14,6 +14,7 @@ code:
   - framework/headless/system.go
   - framework/headless/disclosure.go
   - framework/headless/disclosure_behavior.go
+  - framework/headless/copy.go
   - framework/headless/copy_behavior.go
   - framework/headless/copy.js
   - framework/headless/selectioncopy_behavior.go

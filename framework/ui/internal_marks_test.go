@@ -875,6 +875,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.ComboboxRows", fn: headless.ComboboxRows},
 	{name: "headless.ConditionalField", fn: headless.ConditionalField},
 	{name: "headless.Container", fn: headless.Container},
+	{name: "headless.CopyButton", fn: headless.CopyButton},
 	{name: "headless.Counter", fn: headless.Counter},
 	{name: "headless.DetailList", fn: headless.DetailList, required: []string{"Value"}},
 	{name: "headless.Disclosure", fn: headless.Disclosure, required: []string{"Summary"}},

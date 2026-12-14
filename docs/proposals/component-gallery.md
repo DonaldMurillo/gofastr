@@ -92,9 +92,9 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 
 ### Actions and shortcuts
 
-- `button` – Pair each variant with Go; contrast button and submit defaults.
-- `link` – Compare internal, external and button-styled navigation.
-- `copybutton` – Show the copied value, success and denied clipboard feedback.
+- `button` – Published. Pair each variant with Go; contrast button and submit defaults.
+- `link` – Published. Found `ui.LinkConfig` lacked `External: true` even though `LinkButtonConfig` and the docs advertised external-link affordances; shipped `LinkConfig.External` (emits `target="_blank"` + `rel="noopener noreferrer"` and owns both attributes), cross-linked with `/headless/button`, and polished `/headless/button` with compiled examples.
+- `copybutton` – Published. Added `headless.CopyButton` primitive (with zero-CSS JS label swap by default and `CSSStateLabels` for styled design systems), wired `ui.CopyButton` through it, fixed missing `.fui-copy-btn__failed` truncation on `Tile`, published `/headless/copybutton`, and added E2E coverage for clipboard success and refusal.
 - `toolbar` – Group actions and distinguish separators from controls.
 - `actionlist` – Mix a destination and an action; contrast with Menu keyboard handling.
 - `shortcuthint` – Bind an actual shortcut and show the platform-specific hint.

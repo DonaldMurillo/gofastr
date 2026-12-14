@@ -27,6 +27,18 @@ type headlessGuide struct {
 }
 
 var headlessGuides = map[string]headlessGuide{
+	"Button": {
+		Summary:     "Renders a semantic <button> for actions or an <a> for destinations, with variant classes, icon slots, disabled link semantics, and typed RPC/signal Action wiring.",
+		Description: "Omit Href to emit a <button type=\"button\"> (preventing accidental form submits). Set Href to render an <a> that supports middle-click and client-side SPA navigation, and set External: true to emit target=\"_blank\" with rel=\"noopener noreferrer\".",
+		Source:      []string{"headlessButtonExample"},
+		Notes:       "Variant classes resolve as \"root--<variant>\" (and sizes as \"root--<size>\") in headless.Classes. When Disabled is set alongside Href, headless.Button omits href and emits aria-disabled=\"true\" so the link cannot be activated.",
+	},
+	"CopyButton": {
+		Summary:     "Copies the text of a target element by ID via headless-copy, announces success or clipboard refusal in a polite live region, and optionally fires a toast.",
+		Description: "By default headless-copy swaps the label text in place inside the PartLabel span so the control works with zero CSS. Set CSSStateLabels: true if your stylesheet prefers separate PartCopyCopied and PartCopyFailed spans.",
+		Source:      []string{"headlessCopyButtonExample"},
+		Notes:       "Target must be an element ID (a leading \"#\" is stripped). Keeping the target readable in the DOM guarantees copyable text even without JavaScript; password inputs are refused automatically.",
+	},
 	"Selection": {
 		Summary:     "Tracks checked items in a form or list, drives an action bar, syncs an optional client signal, and dispatches bubbling selection:change events.",
 		Description: "Supply your own headless.Classes map to style the wrapper and action bar, or set Floating and CustomBar to render your own Bar while keeping the counter, SelectAll, signal sync, and Clear behavior.",
@@ -127,9 +139,9 @@ func (s *HeadlessPrimitiveScreen) RenderCtx(ctx context.Context) render.HTML {
 		Title:    "headless." + s.Spec.Name,
 		Subtitle: headlessSpecSummary(s.Spec),
 		Actions: ui.Link(ui.LinkConfig{
-			Href:       docsBase + s.Spec.Name,
-			Text:       "pkg.go.dev ↗",
-			ExtraAttrs: html.Attrs{"rel": "external"},
+			Href:     docsBase + s.Spec.Name,
+			Text:     "pkg.go.dev ↗",
+			External: true,
 		}),
 	})
 	blocks := []render.HTML{
@@ -182,7 +194,7 @@ func (s *HeadlessPrimitiveScreen) usageSection() render.HTML {
 		Heading:     "Class map and usage",
 		Description: desc,
 		Compact:     true,
-	}, ui.Stack(ui.StackConfig{Gap: ui.GapMD}, parts...))
+	}, ui.Stack(ui.StackConfig{Gap: ui.GapMD, ExtraAttrs: html.Attrs{sitesearch.IgnoreAttr: "true"}}, parts...))
 }
 
 func (s *HeadlessPrimitiveScreen) anatomySection() render.HTML {
