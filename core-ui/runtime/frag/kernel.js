@@ -523,7 +523,7 @@
     loadComponentCSS(name) {
       if (!name || this._pendingLinks.has(name)) return;
       if (document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]')) return;
-      const e = (window.__gofastr_catalog || {})[name];
+      const e = window.__gofastr_catalog?.[name];
       if (!e) return;
       this._pendingLinks.add(name);
       const link = document.createElement('link');
@@ -554,11 +554,13 @@
     // root (data-cui-scope) under root names. Descendants only: a
     // caller whose swapped element may itself be a root scans its
     // parent (swapShell).
-    scanAndLoadCSS(root) {
-      if (!root?.querySelectorAll) return;
-      root.querySelectorAll('[data-cui-comp],[data-cui-scope]').forEach((el) => {
-        this.loadComponentCSS(el.dataset.cuiComp);
-        this.loadComponentCSS(el.dataset.cuiScope);
+    scanAndLoadCSS(root, names) {
+      root?.querySelectorAll?.('[data-cui-comp],[data-cui-scope]').forEach(({dataset}) => {
+        for (const name of [dataset.cuiComp, dataset.cuiScope]) {
+          if (!name) continue;
+          this.loadComponentCSS(name);
+          names?.push(name);
+        }
       });
     },
     // Starts the sheets of the components under root and resolves once
@@ -567,21 +569,19 @@
     // Sheets root does not render (idle prewarms, a prefetch's) are not
     // waited on. Each wait is bounded: a stalled fetch fires neither
     // load nor error, and <link> has no timeout of its own.
-    async _sheetsFor(root) {
+    async _sheetsFor(root, ...names) {
       // A first-paint subset whose full bundle is not linked yet: the
       // fullbundle module links it, so wait for that module first,
       // bounded like a sheet. One wait, then on: a marker the module
       // does not spend (page content, a module from another release)
       // must not send the wait back to the module forever.
       if (document.querySelector('[data-cui-bundle-href]')) await new Promise((r) => { this.loadModule('fullbundle').then(r, r); setTimeout(r, 3000); });
-      this.scanAndLoadCSS(root);
+      this.scanAndLoadCSS(root, names);
       const links = new Set();
-      root.querySelectorAll?.('[data-cui-comp],[data-cui-scope]').forEach((el) => {
-        for (const n of [el.dataset.cuiComp, el.dataset.cuiScope]) {
-          const l = n && (document.querySelector('link[data-cui-style="' + CSS.escape(n) + '"]') || document.querySelector('link[data-cui-bundle]'));
-          if (l && !l.sheet && !this._sheetDone.has(l)) links.add(l);
-        }
-      });
+      for (const name of names) {
+        const link = document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') || document.querySelector('link[data-cui-bundle]');
+        if (link && !link.sheet && !this._sheetDone.has(link)) links.add(link);
+      }
       return Promise.all([...links].map((l) => new Promise((r) => {
         l.addEventListener('load', r);
         l.addEventListener('error', r);
@@ -610,14 +610,12 @@
       if (this._idleFlushing || !this._idleQueue.length) return;
       this._idleFlushing = true;
       const rIC = window.requestIdleCallback || ((fn) => setTimeout(fn, 200));
-      const self = this;
       rIC(() => {
         try {
-          const n = self._idleQueue.shift();
-          if (n) self.loadComponentCSS(n);
+          this.loadComponentCSS(this._idleQueue.shift());
         } finally {
-          self._idleFlushing = false;
-          if (self._idleQueue.length) self._flushIdle();
+          this._idleFlushing = false;
+          this._flushIdle();
         }
       });
     },

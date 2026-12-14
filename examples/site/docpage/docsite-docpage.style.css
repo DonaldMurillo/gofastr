@@ -32,13 +32,6 @@
   max-inline-size: 720px;
 }
 
-/* The layer shape (Layer): nav | article | rail. The rail cell comes
-   before the article in source order so it stacks above it on phones;
-   on wide screens each cell names its column. An unfilled rail outlet
-   is an empty cell: the column collapses and the shell is nav |
-   article. The rail is sticky inside a full-height column, the same
-   flex shape the nav uses. On phones the rail folds into a pill (its
-   PhoneSheet). */
 .rail {
   display: flex;
   flex-direction: column;
@@ -114,9 +107,6 @@
   .page { transition: none; }
 }
 
-/* One column below SectionMenu's own swap point: the rail becomes the
-   "Sections" pill + sheet there, so this grid must give up its column
-   in the same breath. */
 /* gofastr:allow(GOFASTR1812) collapses in lockstep with interactive.SectionMenu's own 899.98px rail→sheet swap, the one width neither sheet may drift from */
 @media (max-width: 899.98px) {
   :scope {
@@ -124,13 +114,9 @@
     max-inline-size: none;
     padding: var(--spacing-lg) var(--size-page-gutter);
   }
-  /* display:block drops the grid gap — restore separation between the
-     stacked SectionMenu pill and the article below it. */
-  :scope > * + * { margin-block-start: var(--spacing-xl); }
-  /* The rail folds into a bar pinned under the header here (its
-     PhoneSheet). Neither its cell nor the outlet inside it lays out a
-     box, so the bar pins against the whole shell rather than a box
-     its own height, and it runs edge to edge across the gutters. */
+  :scope:has(> .rail) { padding-block-start: 0; }
+  :scope:has(> .rail) > .nav { display: none; }
+  .rail ~ .content { margin-block-start: var(--spacing-lg); }
   .rail,
   .rail > * { display: contents; }
   .rail { --ui-sheet-bar-bleed: var(--size-page-gutter); }

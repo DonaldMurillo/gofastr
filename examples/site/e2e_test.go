@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -1190,33 +1191,32 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var tablet struct {
-		InlineNav string  `json:"inlineNav"`
-		Drawer    string  `json:"drawer"`
-		SearchH   float64 `json:"searchH"`
-		Overflow  float64 `json:"overflow"`
+		Docs     bool    `json:"docs"`
+		Menu     bool    `json:"menu"`
+		SearchH  float64 `json:"searchH"`
+		Overflow float64 `json:"overflow"`
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1024, 768),
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitReady("body"),
 		chromedptest.EvalInto(`(() => {
-			const nav = document.querySelector('[data-cui-scope="docsite-header"] .links');
-			const drawer = document.querySelector('[data-cui-scope="docsite-header"] .menu');
-			const search = document.querySelector('[data-cui-scope="docsite-header"] .cmd');
+			const header = document.querySelector('[data-cui-scope="docsite-header"]');
+			const docs = header.querySelector('a[href="/philosophy"]');
 			return {
-				inlineNav: getComputedStyle(nav).display,
-				drawer: getComputedStyle(drawer).display,
-				searchH: search.getBoundingClientRect().height,
+				docs: !!docs?.checkVisibility() && docs.textContent.trim() === 'Docs',
+				menu: !!header.querySelector('nav, details'),
+				searchH: header.querySelector('.cmd').getBoundingClientRect().height,
 				overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
 			};
 		})()`, &tablet),
 	); err != nil {
 		t.Fatalf("tablet home: %v", err)
 	}
-	if tablet.InlineNav != "none" || tablet.Drawer == "none" {
-		t.Errorf("tablet header did not collapse: %+v", tablet)
+	if !tablet.Docs || tablet.Menu {
+		t.Errorf("tablet header should show Docs without a subject menu: %+v", tablet)
 	}
-	if tablet.SearchH > 44 || tablet.Overflow > 0 {
+	if tablet.SearchH <= 0 || tablet.SearchH > 44 || tablet.Overflow > 0 {
 		t.Errorf("tablet header is cramped or overflowing: %+v", tablet)
 	}
 
@@ -1224,6 +1224,7 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 		CTAEnd   float64 `json:"ctaEnd"`
 		Overflow float64 `json:"overflow"`
 		MinTouch float64 `json:"minTouch"`
+		Targets  int     `json:"targets"`
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 844),
@@ -1231,24 +1232,14 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 		chromedp.WaitReady("body"),
 		chromedptest.EvalInto(`(() => {
 			const cta = document.querySelector('[aria-label="Hero"] a[href="/get-started"]');
-			// Every target a reader can see: the bar's, then the phone
-			// menu's with it open. A closed <details> still lays out
-			// its content at a squashed width, so visibility, not a
-			// non-zero box, decides what counts.
-			const sel = '[data-cui-scope="docsite-header"] .cmd, [data-cui-scope="docsite-header"] .icon, [data-cui-scope="docsite-header"] .toggle, [data-cui-scope="docsite-header"] .panel-actions button';
-			const sizes = () => [...document.querySelectorAll(sel)]
-				.filter(el => el.checkVisibility())
-				.map(el => el.getBoundingClientRect())
-				.map(rect => Math.min(rect.width, rect.height));
-			const headerTargets = sizes();
-			const menu = document.querySelector('[data-cui-scope="docsite-header"] details');
-			menu.open = true;
-			headerTargets.push(...sizes());
-			menu.open = false;
+			const header = document.querySelector('[data-cui-scope="docsite-header"]');
+			const headerTargets = [...header.querySelectorAll('a, button, summary')]
+				.filter(el => el.checkVisibility()).map(el => el.getBoundingClientRect());
 			return {
 				ctaEnd: cta.getBoundingClientRect().bottom,
 				overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-				minTouch: Math.min(...headerTargets)
+				targets: headerTargets.length,
+				minTouch: Math.min(...headerTargets.map(rect => Math.min(rect.width, rect.height)))
 			};
 		})()`, &phone),
 	); err != nil {
@@ -1257,7 +1248,51 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 	if phone.CTAEnd > 844 {
 		t.Errorf("primary CTA falls below the first phone viewport: bottom=%.1f", phone.CTAEnd)
 	}
-	if phone.Overflow > 0 || phone.MinTouch < 44 {
-		t.Errorf("phone layout overflow or undersized header target: %+v", phone)
+	if phone.Overflow > 0 || phone.Targets != 5 || phone.MinTouch < 44 {
+		t.Errorf("phone layout overflow, missing or undersized header target: %+v", phone)
+	}
+}
+
+func TestE2EPhoneHeaderDocsAndSearch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	t.Run("live", func(t *testing.T) {
+		checkPhoneHeader(t, siteE2EServer(t), "/philosophy", "/search")
+	})
+	t.Run("static", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(http.StripPrefix("/gofastr", http.FileServer(http.Dir(dir))))
+		t.Cleanup(server.Close)
+		checkPhoneHeader(t, server.URL+"/gofastr", "/gofastr/philosophy/", "/gofastr/search/")
+	})
+}
+
+func checkPhoneHeader(t *testing.T, base, philosophy, search string) {
+	t.Helper()
+	ctx := siteBrowserCtx(t)
+	const oneMenu = `document.querySelectorAll('[data-cui-open="docs-section-menu"]').length === 1 && document.querySelector('` + docsTrigger + `')?.checkVisibility()`
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(390, 844),
+		chromedp.Navigate(base+"/"),
+		pageReady(),
+		waitFor(oneMenu),
+		chromedp.Click(chromedp.CSS(docsTrigger)),
+		sheetOpen("docs-section-menu"),
+		chromedp.SendKeys(chromedp.CSS(`[data-cui-widget="docs-section-menu"] .cui-section-menu__filter-input`), "Why GoFastr"),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="docs-section-menu"] a[href="`+philosophy+`"]`)),
+		sheetClosed("docs-section-menu"),
+		waitFor(`location.pathname === '`+philosophy+`' && `+oneMenu),
+		chromedp.Click(chromedp.CSS(docsTrigger)),
+		sheetOpen("docs-section-menu"),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="docs-section-menu"] .cui-sheet-head__close`)),
+		sheetClosed("docs-section-menu"),
+		chromedp.Click(chromedp.CSS(`header a[href="`+search+`"]`)),
+		chromedp.WaitVisible(chromedp.ID("site-command-palette-input")),
+	); err != nil {
+		t.Fatalf("open Docs and search from the phone header: %v", err)
 	}
 }

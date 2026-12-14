@@ -135,13 +135,10 @@ func (s *ComponentsIndexScreen) ScreenDescription(ctx context.Context) string {
 func (s *ComponentsIndexScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
 func (s *ComponentsIndexScreen) Render() render.HTML {
-	// The inner /components/* layout supplies the sidebar (ComponentsSidebar
-	// component), this screen is just the overview content cell. Grouped
-	// card grid, no rail (the sidebar is the persistent nav).
 	groups := groupCatalog()
 
 	head := ui.PageHeader(ui.PageHeaderConfig{
-		Eyebrow:  "Components · v" + siteVersion,
+		Eyebrow:  "Components · " + versionLabel(),
 		Title:    "Every component, as typed Go.",
 		Subtitle: "One page per constructor. Use the sidebar to jump between them; it tracks the page you're on.",
 	})
@@ -165,8 +162,7 @@ func (s *ComponentsIndexScreen) Render() render.HTML {
 		}, ui.Grid(ui.GridConfig{Min: "16rem", Gap: ui.GapMD}, cards...)))
 	}
 
-	return ui.Container(ui.ContainerConfig{Width: ui.ContainerWide, Pad: ui.ContainerPadPage},
-		ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, head, ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, sections...)))
+	return pageBody(head, ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, sections...))
 }
 
 // =============================================================================
@@ -239,6 +235,14 @@ func (s *ComponentShowcaseScreen) demoStage(ctx context.Context) render.HTML {
 	)
 }
 
+func (s *ComponentShowcaseScreen) crumbs(ctx context.Context) render.HTML {
+	return docpage.Crumbs(ctx, "Components", []ui.Crumb{
+		{Text: "Components", Href: "/components/"},
+		{Text: s.Entry.Category, Href: "/components/#" + categorySlug(s.Entry.Category)},
+		{Text: s.Entry.Name, Current: true},
+	})
+}
+
 func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
 	pkg := componentPkg(s.Entry.Slug)
 	head := ui.PageHeader(ui.PageHeaderConfig{
@@ -254,31 +258,18 @@ func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
 		}),
 	})
 
-	// Narrow (no-rail) docpage: breadcrumb + head + live demo + usage
-	// code, the article centered in the shell the site's docpage
-	// package draws.
-	return docpage.Render(docpage.Config{
-		Framed: true,
-		Crumbs: []ui.Crumb{
-			{Text: "Components", Href: "/components/"},
-			{Text: s.Entry.Category, Href: "/components/#" + categorySlug(s.Entry.Category)},
-			{Text: s.Entry.Name, Current: true},
-		},
-		CrumbsLabel: "Components",
-	},
-		ui.Stack(ui.StackConfig{Gap: ui.Gap2XL},
-			head,
-			// Demo panel. Components that render a self-contained live
-			// instance are labeled "Live"; ones that show an explanatory
-			// note (need per-page wiring) are labeled "Note".
-			s.demoStage(ctx),
-			// The site-local registered behaviour (behavior_ping.go), on the
-			// Button page: proof a host package ships behaviour the same way
-			// it ships a stylesheet.
-			s.registeredBehaviorSection(),
-			// Example code, the Go that produced the live demo above.
-			s.usage(),
-		),
+	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL},
+		head,
+		// Demo panel. Components that render a self-contained live
+		// instance are labeled "Live"; ones that show an explanatory
+		// note (need per-page wiring) are labeled "Note".
+		s.demoStage(ctx),
+		// The site-local registered behaviour (behavior_ping.go), on the
+		// Button page: proof a host package ships behaviour the same way
+		// it ships a stylesheet.
+		s.registeredBehaviorSection(),
+		// Example code, the Go that produced the live demo above.
+		s.usage(),
 	)
 }
 

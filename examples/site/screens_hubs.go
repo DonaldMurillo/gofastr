@@ -1,11 +1,5 @@
 package main
 
-// Area hubs, one taught landing page per top-level area from the homepage
-// explore grid (Primitives, Framework, Agents, Interactivity, Generator). Each
-// hub reads top to bottom: a short intro with the area's pieces named up front,
-// then one "concept → show it → reference link" block per piece, then where to
-// go next. Examples keeps its own screen (/examples).
-//
 // The teaching machinery (TeachHubScreen, hubConcept, renderHubConcept) is
 // shared; each area supplies its own concepts. Every code sample is verified
 // real API, the site's standing rule is that no snippet teaches an API that
@@ -18,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -29,7 +24,7 @@ type hubRoute struct {
 }
 
 // hubScreens lists every taught area hub with its route. main.go registers
-// them into the hub ScreenGroup (one shared layout with the on-this-page
+// them into the docs ScreenGroup (one shared layout with the on-this-page
 // rail), and each hub fills that rail's outlet with its own concepts.
 func hubScreens() []hubRoute {
 	return []hubRoute{
@@ -104,13 +99,17 @@ type hubNextLink struct {
 	Hint  string
 }
 
+func quickstartLink() hubNextLink {
+	return hubNextLink{Title: "Get started", Href: "/get-started", Hint: "Install the CLI, run your app, and add a page."}
+}
+
 // TeachHubScreen renders a taught area page from its concepts.
 type TeachHubScreen struct {
-	Name     string // area name, the eyebrow pill and the page <title>
-	Title    string // the h1
-	Desc     string // meta description
-	Lede     string
-	Moves    []string // the pieces of this area, named up front
+	Name  string // area name, the eyebrow pill and the page <title>
+	Title string // the h1
+	Desc  string // meta description
+	Lede  string
+
 	Concepts []hubConcept
 	Next     []hubNextLink
 }
@@ -119,21 +118,9 @@ func (h *TeachHubScreen) ScreenTitle(ctx context.Context) string       { return 
 func (h *TeachHubScreen) ScreenDescription(ctx context.Context) string { return h.Desc }
 func (h *TeachHubScreen) ScreenType() app.ScreenType                   { return app.ScreenPage }
 
-// Render is the hub body: the hero with the area's pieces named under it,
-// one section per concept, then where to go next. The page frame (reading
-// column + on-this-page rail) is the hub layout's, not the screen's.
 func (h *TeachHubScreen) Render() render.HTML {
-	movePills := make([]render.HTML, 0, len(h.Moves))
-	for _, m := range h.Moves {
-		movePills = append(movePills, ui.StatusPill(ui.StatusPillConfig{Label: m}))
-	}
-	blocks := make([]render.HTML, 0, len(h.Concepts)+3)
-	blocks = append(blocks,
-		ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-			ui.Hero(ui.HeroConfig{Eyebrow: h.Name, Title: h.Title, Subtitle: h.Lede, AriaLabel: h.Name}),
-			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, movePills...),
-		),
-	)
+	heading := html.Heading(html.HeadingConfig{Level: 1}, render.Text(h.Title))
+	blocks := []render.HTML{ui.Stack(ui.StackConfig{Gap: ui.GapMD, TrimMargins: true}, heading, hubP(h.Lede))}
 	for i, c := range h.Concepts {
 		blocks = append(blocks, renderHubConcept(fmt.Sprintf("%02d", i+1), c))
 	}
@@ -142,7 +129,7 @@ func (h *TeachHubScreen) Render() render.HTML {
 }
 
 // TOC is the hub's on-this-page rail fill: one entry per concept plus
-// "Where next". main.go fills the hub layout's toc outlet with it.
+// "Where next". main.go fills the docs layout's rail outlet with it.
 func (h *TeachHubScreen) TOC() *hubTOCFill {
 	items := make([]ui.TOCItem, 0, len(h.Concepts)+1)
 	for _, c := range h.Concepts {
@@ -152,18 +139,19 @@ func (h *TeachHubScreen) TOC() *hubTOCFill {
 	return &hubTOCFill{items: items}
 }
 
-// hubTOCFill renders a hub's concept list as the sticky on-this-page rail,
-// and on phones as the pill and sheet naming the concept in view.
+// hubTOCFill renders a hub's concept list as the sticky on-this-page rail.
 type hubTOCFill struct{ items []ui.TOCItem }
 
 func (f *hubTOCFill) Render() render.HTML {
-	return ui.TableOfContents(ui.TOCConfig{
-		Label:      "On this page",
-		Items:      f.items,
-		Target:     "main",
-		Sticky:     true,
-		PhoneSheet: true,
-	})
+	return contentsRail(f.items)
+}
+
+func contentsRail(items []ui.TOCItem) render.HTML {
+	return outlineSheet(ui.TableOfContents(ui.TOCConfig{Label: "On this page", Items: items, Target: "main", Sticky: true}))
+}
+
+func outlineSheet(body render.HTML) render.HTML {
+	return interactive.PhoneSheet(interactive.PhoneSheetConfig{ID: "doc-outline", Title: "On this page", Top: true}, body)
 }
 
 // hubNextID anchors the closing "Where next" section.
@@ -189,19 +177,14 @@ func renderHubConcept(num string, c hubConcept) render.HTML {
 		ui.Stack(ui.StackConfig{Gap: ui.GapMD}, kids...))
 }
 
-// hubNext renders the "where next" card row at the bottom of a taught hub.
 func hubNext(links []hubNextLink) render.HTML {
-	cards := make([]render.HTML, 0, len(links))
-	for _, l := range links {
-		cards = append(cards, ui.Card(ui.CardConfig{
-			Heading:      l.Title,
-			HeadingLevel: 3,
-			Description:  l.Hint,
-			Href:         l.Href,
-		}))
+	items := make([]render.HTML, 0, len(links))
+	for _, link := range links {
+		items = append(items, html.Paragraph(html.TextConfig{},
+			ui.Link(ui.LinkConfig{Href: link.Href, Text: link.Title}), render.Text(": "+link.Hint)))
 	}
 	return ui.Section(ui.SectionConfig{ID: hubNextID, Eyebrow: "Next", Heading: "Where next", Compact: true},
-		ui.Grid(ui.GridConfig{Min: "16rem"}, cards...),
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD}, items...),
 	)
 }
 
@@ -213,8 +196,7 @@ func interactivityHub() *TeachHubScreen {
 		Name:  "Interactivity",
 		Title: "The server drives the UI",
 		Desc:  "The server-driven UI model in GoFastr: islands, signals, server push over SSE, server-validated forms, and optimistic actions. No client framework to ship.",
-		Lede:  "You write Go. The browser gets HTML. There's no client framework to ship. Almost everything you'll do is one of five moves:",
-		Moves: []string{"islands", "signals", "push (SSE)", "forms", "optimistic actions"},
+		Lede:  "Start with the interaction. Does it need the server, or can the browser handle it locally?",
 		Concepts: []hubConcept{
 			{
 				Title:    "Islands",
@@ -296,7 +278,7 @@ ui.Form(ui.FormConfig{Method: "POST", Action: "/login", ID: "login", SubmitLabel
 			},
 		},
 		Next: []hubNextLink{
-			{Title: "Build a real app", Href: "/get-started", Hint: "The four-minute guide, from install to a running page."},
+			quickstartLink(),
 			{Title: "Next area: Framework", Href: "/framework", Hint: "framework/ui components, theming, auth, migrations, and optional entities."},
 		},
 	}
@@ -314,7 +296,6 @@ func primitivesHub() *TeachHubScreen {
 		Title: "Stdlib-first building blocks",
 		Desc:  "The core layer of GoFastr: router, typed handlers, render, schema, the MCP server, and a client store, plain stdlib-first Go you can use on their own.",
 		Lede:  "core and core-ui are small Go packages, each usable on its own, no framework required. When you want more, the framework composes them for you.",
-		Moves: []string{"router", "typed handlers", "render", "schema", "MCP server", "client store"},
 		Concepts: []hubConcept{
 			{
 				Title:    "Router",
@@ -410,10 +391,9 @@ count := cart.Int("count", 0)`,
 func frameworkHub() *TeachHubScreen {
 	return &TeachHubScreen{
 		Name:  "Framework",
-		Title: "Turn on the full stack when you want it",
+		Title: "Building an application",
 		Desc:  "The framework layer of GoFastr: UI components, theming, auth, access control, migrations, and optional CRUD entities on top of core.",
-		Lede:  "framework and framework/ui compose the core primitives into a productive full-stack app: themed UI components, auth, access control, migrations, and optional entity declarations—while letting you drop to plain Go anywhere.",
-		Moves: []string{"components", "theming", "auth", "access control", "migrations", "entities"},
+		Lede:  "Start with a screen. Add sign-in when you need to know who’s using it, permissions when people have different roles, and entities when several interfaces share the same data.",
 		Concepts: []hubConcept{
 			{
 				Title:    "Components",
@@ -517,10 +497,9 @@ func agentsHub() *TeachHubScreen {
 	codeText := func(s string) render.HTML { return html.Code(html.TextConfig{}, render.Text(s)) }
 	return &TeachHubScreen{
 		Name:  "Agents",
-		Title: "Built for coding agents and the agentic web",
+		Title: "Agents that build and use your app",
 		Desc:  "GoFastr's agent surface: dev MCP and contract verification while you build, plus /mcp tools and discovery endpoints once you ship.",
 		Lede:  "One MCP surface for coding agents while you build, and one for user agents once you ship. Under gofastr dev, your coding agent reads live routes, config, logs, and contract checks; in production, user agents call /mcp under the same login and permissions as your HTTP API.",
-		Moves: []string{"production MCP", "dev MCP", "per-screen llm.md", "discovery", "local search"},
 		Concepts: []hubConcept{
 			{
 				Title:    "Production MCP tools",
@@ -590,7 +569,7 @@ hits, _ := idx.Query(ctx, semantic.Query{Text: "how do hooks work", K: 5, Hybrid
 		},
 		Next: []hubNextLink{
 			{Title: "Next area: Primitives", Href: "/primitives", Hint: "The core/mcp package the tools are built on."},
-			{Title: "Build a real app", Href: "/get-started", Hint: "The four-minute guide, from install to a running page."},
+			quickstartLink(),
 		},
 	}
 }
@@ -603,8 +582,7 @@ func generatorHub() *TeachHubScreen {
 		Name:  "Generator",
 		Title: "Scaffold plain Go from a declaration",
 		Desc:  "GoFastr's code generators: app code from an app spec, client SDKs, and a customer CLI. Each writes plain Go you own and edit, not a runtime you configure.",
-		Lede:  "When you want a head start, generate the code. It writes plain Go to disk. You own it, read it, and edit it. One shot: nothing to keep regenerating against.",
-		Moves: []string{"code generation", "SDKs", "customer CLI", "app-spec"},
+		Lede:  "Generate a starting point for a service, SDK or command-line client, then edit the Go files directly.",
 		Concepts: []hubConcept{
 			{
 				Title:    "Code generation",
@@ -628,10 +606,10 @@ gofastr generate --config gofastr.settings.yml`,
 				Title:    "Customer CLI",
 				Body:     []render.HTML{hubP("Generate a branded terminal client for your API, with scoped API-token auth. Your customers get a real CLI; you own the generated code under cmd/.")},
 				CodeLang: "shell",
-				Code: `gofastr generate cli --binary=meridian --only=customers,invoices
+				Code: `gofastr generate cli --binary=billing --only=customers,invoices
 
 # customers sign in with a scoped token, read from stdin
-echo "$TOKEN" | ./meridian login --url https://app.example.com --with-token`,
+echo "$TOKEN" | ./billing login --url https://app.example.com --with-token`,
 				RefSlug: "app-cli",
 			},
 			{
@@ -658,7 +636,7 @@ echo "$TOKEN" | ./meridian login --url https://app.example.com --with-token`,
 		},
 		Next: []hubNextLink{
 			{Title: "Next area: Framework", Href: "/framework", Hint: "What the generated code is built from."},
-			{Title: "Build a real app", Href: "/get-started", Hint: "The four-minute guide, by hand this time."},
+			quickstartLink(),
 		},
 	}
 }

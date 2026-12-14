@@ -22,8 +22,9 @@ type HeroConfig struct {
 	Actions []render.HTML
 	// Footer is optional content under the actions, as wide as the copy column.
 	Footer render.HTML
-	// Media is an optional visual beside the copy; it makes the hero a two-column split.
-	Media render.HTML
+	// Media sits beside the copy by default, or above it when Centered is set.
+	Media    render.HTML
+	Centered bool
 	// AriaLabel names the hero <section>. Defaults to the Title.
 	AriaLabel string
 	// Class is appended to the ui-hero wrapper.
@@ -36,7 +37,9 @@ type HeroConfig struct {
 // Hero renders a single-column (or copy+media split) hero section.
 func Hero(cfg HeroConfig) render.HTML {
 	cls := "fui-hero"
-	if cfg.Media != "" {
+	if cfg.Centered {
+		cls += " fui-hero--centered"
+	} else if cfg.Media != "" {
 		cls += " fui-hero--split"
 	}
 	if cfg.Class != "" {
@@ -52,7 +55,9 @@ func Hero(cfg HeroConfig) render.HTML {
 		attrs["aria-label"] = label
 	}
 	copy := heroCopy(cfg)
-	if cfg.Media != "" {
+	if cfg.Centered {
+		copy = render.Join(cfg.Media, copy)
+	} else if cfg.Media != "" {
 		copy = html.Div(html.DivConfig{Class: "fui-hero__grid"},
 			copy, html.Div(html.DivConfig{Class: "fui-hero__media"}, cfg.Media))
 	}
@@ -150,6 +155,36 @@ func heroCSS(_ style.Theme) string {
   inline-size: 100%;
   height: auto;
   border-radius: var(--radii-lg, 10px);
+}
+[data-cui-comp="ui-hero"].fui-hero--centered {
+  flex-direction: column;
+  align-items: center;
+  padding-block-start: var(--spacing-xl);
+  gap: var(--spacing-lg);
+  text-align: center;
+}
+[data-cui-comp="ui-hero"].fui-hero--centered > img {
+  inline-size: min(100%, var(--size-page-width, 66rem));
+  block-size: auto;
+  min-block-size: var(--ui-hero-media-min-height, 7rem);
+  object-fit: cover;
+}
+[data-cui-comp="ui-hero"].fui-hero--centered .fui-hero__copy {
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  padding-inline: var(--size-page-gutter, clamp(20px, 5vw, 32px));
+  align-items: center;
+  gap: var(--spacing-xl);
+}
+[data-cui-comp="ui-hero"].fui-hero--centered .fui-hero__lede {
+  max-inline-size: 61ch;
+  text-wrap: balance;
+}
+[data-cui-comp="ui-hero"].fui-hero--centered .fui-hero__actions { justify-content: center; }
+[data-cui-comp="ui-hero"].fui-hero--centered .fui-hero__footer {
+  align-self: center;
+  max-inline-size: 100%;
+  text-align: start;
 }
 @container fui-hero (inline-size <= 980px) {
   [data-cui-comp="ui-hero"] > .fui-hero__grid { grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg, 16px); }

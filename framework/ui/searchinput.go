@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	_ "embed"
-	"maps"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -12,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/searchfield"
 )
 
 //go:embed searchinput.js
@@ -70,22 +70,21 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 		cls += " " + cfg.Class
 	}
 
-	inputAttrs := map[string]string{
-		"type":        "search",
-		"name":        cfg.Name,
-		"id":          cfg.ID,
-		"class":       "fui-search__input",
-		"placeholder": placeholder,
-		"aria-label":  i18nui.SearchLabel.Text(ctx),
+	field := searchfield.Field{
+		Class:       "fui-search__input",
+		Label:       i18nui.SearchLabel.Text(ctx),
+		Placeholder: placeholder,
+		Name:        cfg.Name,
+		ID:          cfg.ID,
+		SafeAttrs:   html.SafeExtraAttrs(cfg.ExtraAttrs, "type", "name"),
 	}
-	maps.Copy(inputAttrs, html.SafeExtraAttrs(cfg.ExtraAttrs, "type", "name"))
 
 	inner := []render.HTML{
 		html.Span(html.TextConfig{
 			Class:      "fui-search__icon",
 			ExtraAttrs: html.Attrs{"aria-hidden": "true"},
 		}, Icon("search", IconConfig{Size: "16"})),
-		render.VoidTag("input", inputAttrs),
+		field.Render(),
 		render.Tag("button", map[string]string{
 			"type":       "button",
 			"class":      "fui-search__clear",
@@ -118,7 +117,7 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 
 var searchInputStyle = registry.RegisterStyle("ui-search-input", searchInputCSS)
 
-func searchInputCSS(_ style.Theme) string {
+func searchInputCSS(theme style.Theme) string {
 	return `.fui-search {
   display: inline-flex;
   align-items: stretch;
@@ -149,8 +148,6 @@ func searchInputCSS(_ style.Theme) string {
   min-inline-size: 0;
   border: 0;
   background: transparent;
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   padding: var(--ui-control-padding-y, 10px) var(--spacing-xs, 2px);
   color: var(--color-text, #09090B);
   /* Remove native search clear button (we provide our own). */
@@ -160,10 +157,7 @@ func searchInputCSS(_ style.Theme) string {
 .fui-search .fui-search__input::placeholder {
   color: var(--color-text-subtle, #71717A);
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) {
-  .fui-search .fui-search__input { font-size: var(--text-base, 1rem); }
-}
+` + style.TextControlCSS(".fui-search .fui-search__input", theme) + `
 .fui-search .fui-search__input::-webkit-search-cancel-button,
 .fui-search .fui-search__input::-webkit-search-decoration {
   -webkit-appearance: none;

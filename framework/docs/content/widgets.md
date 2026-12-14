@@ -39,7 +39,9 @@ Pages served via `framework/uihost` load the widget runtime automatically; bare-
 ## Slots, chrome & native `<dialog>`
 
 - **Slots:** Canonical slots render in order: `header`, `body`, `footer` (additional custom slots follow).
+- **Searchable sheets:** Put `.cui-slot-fill` on a slot’s root element to keep a `BottomSheet` at its 75vh limit even when the results shrink. `SectionMenuDrawer` does this when filtering is enabled so the input doesn’t drop behind the phone keyboard.
 - **Native `<dialog>`:** Widgets with `Backdrop` (`Modal`, `Drawer`, `BottomSheet`, `Center`) render `<dialog>` and open with `showModal()`, giving top-layer stacking, `::backdrop` scrim, inert background, Escape/back-gesture dismissal, and focus return automatically.
+- **First open:** When the runtime fetches a dialog, it requests the widget CSS alongside the HTML and waits for the dialog’s styles, including its components, before showing it. Unrelated stylesheets don’t block the dialog. A failed or stalled stylesheet won’t keep it closed indefinitely. Behavior modules still load on demand.
 - **Surface contract:** Centered modals paint one `.cui-panel` card around all slots (don't add another card/padding inside `body`). Full-bleed bodies (like `ui.Lightbox` or `ui.CommandPalette`) opt out by placing `.cui-slot-bare` directly on the slot's root element. Corner/banner panels opt into a card surface with `.Surface()`.
 
 ## Signals, polling & RPCs
