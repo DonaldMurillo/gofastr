@@ -44,7 +44,11 @@ func (guide componentGuide) render(ctx context.Context, screen *ComponentShowcas
 	if hs := headlessSection(entry.Slug, entry.Name); hs != "" {
 		blocks = append(blocks, hs)
 	}
-	blocks = append(blocks, guideReference(guide.Notes, entry.Name, entry.Name+"Config"), guide.related())
+	symbols := guide.Symbols
+	if len(symbols) == 0 {
+		symbols = []string{entry.Name, entry.Name + "Config"}
+	}
+	blocks = append(blocks, guideReference(guide.Notes, symbols...), guide.related())
 	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL, Class: docpage.Style.Catalog()}, blocks...)
 }
 

@@ -137,19 +137,29 @@
   // group's header) leaves visible. A page already clear of it stays.
   // A sheet's stylesheet may land after it opens, so a list with no
   // scroller yet is retried for a few frames.
-  function reveal(scope, tries) {
-    const a = currentLink(scope, true);
-    if (!a || !a.getClientRects().length) return;
+  function reveal(scope, tries, useServerMark) {
+    if (!scope) return;
+    const a = currentLink(scope, useServerMark !== false);
+    if (!a) {
+      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark));
+      return;
+    }
+    if (!a.getClientRects().length) {
+      if (tries && getComputedStyle(scope).display !== 'none') {
+        requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark));
+      }
+      return;
+    }
     const box = scroller(a);
     if (!box) {
-      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1));
+      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark));
       return;
     }
     const b = box.getBoundingClientRect();
     const bar = box.querySelector('.cui-section-menu__sheet-top');
     const head = a.closest('.cui-section-menu__group');
     const pinned = head && head.querySelector('.cui-section-menu__group-summary');
-    const top = (bar ? bar.getBoundingClientRect().bottom : b.top) + (pinned && !pinned.contains(a) ? pinned.offsetHeight : 0);
+    const top = (bar ? bar.getBoundingClientRect().bottom : b.top) + (pinned && !pinned.contains(a) ? pinned.getBoundingClientRect().height : 0);
     const r = a.getBoundingClientRect();
     if (r.top >= top && r.bottom <= b.bottom - 8) return;
     const target = r.top - (b.bottom - top) / 3;
@@ -189,7 +199,7 @@
     // to what the box says now.
     if (input) filter(menu, input.value);
     sync(menu, true);
-    reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 0);
+    reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, true);
   }
 
   // The arrival pass: at load, after an island swap and after a client
@@ -208,7 +218,9 @@
   window.addEventListener('gofastr:navigate', (e) => {
     const root = e.detail && e.detail.root;
     for (const menu of document.querySelectorAll(ROOT)) {
-      sync(menu, !!(root && root.contains && root.contains(menu)));
+      const fresh = !!(root && root.contains && root.contains(menu));
+      sync(menu, fresh);
+      reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, fresh);
     }
   });
   // The sheet mounts when it opens: wire its filter and bring the

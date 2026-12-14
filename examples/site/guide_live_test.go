@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -39,6 +39,8 @@ func TestLiveGuides(t *testing.T) {
 		})
 	}
 	for slug, want := range map[string][]string{
+		"link":         {"headless.Button", `href="/headless/button"`, `target="_blank"`, `rel="noopener noreferrer"`, "ui.LinkButton"},
+		"copybutton":   {"headless.CopyButton", `href="/headless/copybutton"`, "/docs/ui-headless"},
 		"selection":    {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch": {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":    {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -91,6 +93,28 @@ func TestE2E_SearchGuides(t *testing.T) {
 		waitFor(`location.search.includes('page=2') && document.querySelectorAll('[data-search-page-list] > li').length === 6`),
 	); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestE2E_CopyButtonGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(320, 720),
+		chromedp.Navigate(base+"/components/copybutton"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-copy']`),
+		waitFor(`document.documentElement.scrollWidth <= innerWidth`),
+		chromedp.Evaluate[chromedp.Void](`window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } } });`),
+		chromedp.Click(chromedp.ID("guide-copy-cmd-btn")),
+		waitFor(`window.__copied === 'go run ./cmd/gofastr dev' && document.querySelector('#guide-copy-cmd-btn').closest('[data-hui-copy]').getAttribute('data-hui-copy-state') === 'done'`),
+		chromedp.Evaluate[chromedp.Void](`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } });`),
+		chromedp.Click(chromedp.ID("guide-copy-ghost-btn")),
+		waitFor(`document.querySelector('#guide-copy-ghost-btn').closest('[data-hui-copy]').getAttribute('data-hui-copy-state') === 'failed'`),
+	); err != nil {
+		t.Fatalf("copybutton e2e: %v", err)
 	}
 }
 

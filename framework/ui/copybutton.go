@@ -2,17 +2,12 @@ package ui
 
 import (
 	"context"
-	"strconv"
-	"strings"
-
-	"encoding/json"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
-
-	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
 // CopyButtonConfig configures the copy button.
@@ -59,165 +54,102 @@ type CopyButtonConfig struct {
 	ExtraAttrs html.Attrs
 }
 
+var copyButtonClasses = headless.Classes{
+	headless.PartRoot:       "fui-copy-btn-wrap",
+	headless.PartControl:    "fui-copy-btn",
+	headless.PartIcon:       "fui-copy-btn__icon",
+	headless.PartLabel:      "fui-copy-btn__label",
+	headless.PartCopyCopied: "fui-copy-btn__copied",
+	headless.PartCopyFailed: "fui-copy-btn__failed",
+	headless.PartStatus:     "fui-visually-hidden",
+}
+
 // CopyButton renders the button.
 func CopyButton(cfg CopyButtonConfig) render.HTML {
 	if cfg.Tile && (cfg.IconOnly || cfg.Inline || cfg.Ghost) {
 		panic("ui: CopyButton Tile cannot be combined with IconOnly, Inline or Ghost")
 	}
-	if cfg.Target == "" {
-		panic("ui: CopyButton requires Target")
-	}
-	targetID := strings.TrimPrefix(cfg.Target, "#")
-	if targetID == "" || strings.ContainsAny(targetID, " \t\n\r\f.>[:#") {
-		panic("ui: CopyButton Target must be an element id (a leading # is allowed), not a CSS selector: " +
-			strconv.Quote(cfg.Target))
-	}
 	ctx := cfg.Ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	label := cfg.Label
-	if label == "" {
-		label = i18nui.CopyCopy.Text(ctx)
-	}
-	copied := cfg.CopiedLabel
-	if copied == "" {
-		copied = i18nui.CopyCopied.Text(ctx)
-	}
-	failedLabel := cfg.FailedLabel
-	if failedLabel == "" {
-		failedLabel = i18nui.CopyNotCopied.Text(ctx)
-	}
-	announce := cfg.AnnounceText
-	if announce == "" {
-		announce = i18nui.CopyCopied.Text(ctx)
-	}
-
-	cls := "fui-copy-btn"
-	if cfg.IconOnly {
-		cls += " fui-copy-btn--icon"
-	}
-	if cfg.Inline {
-		cls += " fui-copy-btn--inline"
-	}
-	if cfg.Ghost {
-		cls += " fui-copy-btn--ghost"
-	}
+	strings := StringsFor(ctx)
+	title := ""
 	if cfg.Tile {
-		cls += " fui-copy-btn--tile"
-	}
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
-
-	btnAttrs := html.Attrs{
-		"type":              "button",
-		"data-cui-internal": "",
-	}
-	if cfg.Tile {
-		btnAttrs["title"] = label
-	}
-	if cfg.ToastOnCopy {
-		variant := cfg.ToastVariant
-		if variant == "" {
-			variant = "success"
-		}
-		title := cfg.ToastTitle
+		title = cfg.Label
 		if title == "" {
-			title = i18nui.CopyCopied.Text(ctx)
-		}
-		ttl := cfg.ToastTTLms
-		if ttl <= 0 {
-			ttl = 3000
-		}
-		toastCfg := map[string]any{
-			"variant": variant,
-			"title":   title,
-			"ttl":     ttl,
-		}
-		if cfg.ToastBody != "" {
-			toastCfg["body"] = cfg.ToastBody
-		}
-		if b, err := json.Marshal(toastCfg); err == nil {
-			btnAttrs["data-hui-copy-toast"] = string(b)
+			title = strings.CopyLabel
 		}
 	}
-	if cfg.IconOnly {
-		al := cfg.AriaLabel
-		if al == "" {
-			al = i18nui.CopyToClipboard.Text(ctx)
+	var toast *headless.CopyToast
+	if cfg.ToastOnCopy {
+		toast = &headless.CopyToast{
+			Title:   cfg.ToastTitle,
+			Body:    cfg.ToastBody,
+			Variant: cfg.ToastVariant,
+			TTLMS:   cfg.ToastTTLms,
 		}
-		btnAttrs["aria-label"] = al
-	} else if cfg.AriaLabel != "" {
-		btnAttrs["aria-label"] = cfg.AriaLabel
 	}
+	return copyButtonStyle.WrapHTML(headless.CopyButton(headless.CopyButtonProps{
+		Target:         cfg.Target,
+		Label:          cfg.Label,
+		CopiedLabel:    cfg.CopiedLabel,
+		FailedLabel:    cfg.FailedLabel,
+		AnnounceText:   cfg.AnnounceText,
+		IconOnly:       cfg.IconOnly,
+		Icon:           copyButtonIcon(cfg),
+		AriaLabel:      cfg.AriaLabel,
+		Title:          title,
+		Toast:          toast,
+		CSSStateLabels: true,
+		ID:             cfg.ID,
+		ExtraAttrs:     html.SafeExtraAttrs(cfg.ExtraAttrs),
+		Parts:          copyButtonParts(cfg),
+		Strings:        strings,
+	}, copyButtonClasses))
+}
 
-	var inner []render.HTML
-	if !cfg.IconOnly {
-		if cfg.Icon != "" && IconRegistered(cfg.Icon) {
-			size := "16"
-			if cfg.Tile {
-				size = "24"
-			}
-			inner = append(inner, html.Span(html.TextConfig{Class: "fui-copy-btn__icon", ExtraAttrs: html.Attrs{"aria-hidden": "true"}},
-				Icon(cfg.Icon, IconConfig{Size: size})))
-		}
-		inner = append(inner,
-			html.Span(html.TextConfig{Class: "fui-copy-btn__label"}, render.Text(label)),
-			html.Span(html.TextConfig{
-				Class:      "fui-copy-btn__copied",
-				ExtraAttrs: html.Attrs{"aria-hidden": "true"},
-			}, render.Text(copied)),
-			html.Span(html.TextConfig{
-				Class:      "fui-copy-btn__failed",
-				ExtraAttrs: html.Attrs{"aria-hidden": "true"},
-			}, render.Text(failedLabel)))
-	} else {
-		inner = []render.HTML{
-			render.Raw(`<span class="fui-copy-btn__icon" aria-hidden="true">⧉</span>`),
-		}
-		if cfg.Icon != "" && IconRegistered(cfg.Icon) {
-			inner = []render.HTML{html.Span(html.TextConfig{Class: "fui-copy-btn__icon", ExtraAttrs: html.Attrs{"aria-hidden": "true"}},
-				Icon(cfg.Icon, IconConfig{Size: "16"}))}
-		}
+func copyButtonIcon(cfg CopyButtonConfig) render.HTML {
+	if cfg.Icon == "" || !IconRegistered(cfg.Icon) {
+		return ""
 	}
-
-	if cfg.ID != "" {
-		btnAttrs["id"] = cfg.ID
-	}
-	btn := render.Tag("button", flattenAttrs(html.MergeAttrs(html.Attrs{"class": cls}, btnAttrs)),
-		inner...)
-
-	status := html.Span(html.TextConfig{
-		Class: "fui-visually-hidden",
-		ExtraAttrs: html.Attrs{
-			"role":                 "status",
-			"aria-live":            "polite",
-			"data-hui-copy-status": "",
-			"data-cui-internal":    "",
-		},
-	})
-
-	wrapAttrs := html.Attrs{
-		"data-hui-copy":          "",
-		"data-hui-copy-target":   targetID,
-		"data-hui-copy-name":     targetID,
-		"data-hui-copy-copied":   copied,
-		"data-hui-copy-back":     label,
-		"data-hui-copy-sentence": announce,
-		"data-hui-copy-failed":   i18nui.CopyFailed.Text(ctx),
-	}
-	for k, v := range html.SafeExtraAttrs(cfg.ExtraAttrs) {
-		wrapAttrs[k] = v
-	}
-	wrapClass := "fui-copy-btn-wrap"
+	size := "16"
 	if cfg.Tile {
-		wrapClass += " fui-copy-btn-wrap--tile"
+		size = "24"
 	}
-	return copyButtonStyle.WrapHTML(html.Span(html.TextConfig{
-		Class:      wrapClass,
-		ExtraAttrs: wrapAttrs,
-	}, btn, status))
+	return headless.Own(Icon(cfg.Icon, IconConfig{Size: size}))
+}
+
+func copyButtonParts(cfg CopyButtonConfig) headless.Parts {
+	attrs := headless.PartAttrs{}
+	var btnMods string
+	for _, m := range []struct {
+		on  bool
+		cls string
+	}{
+		{cfg.IconOnly, "fui-copy-btn--icon"},
+		{cfg.Inline, "fui-copy-btn--inline"},
+		{cfg.Ghost, "fui-copy-btn--ghost"},
+		{cfg.Tile, "fui-copy-btn--tile"},
+		{cfg.Class != "", cfg.Class},
+	} {
+		if m.on {
+			if btnMods != "" {
+				btnMods += " "
+			}
+			btnMods += m.cls
+		}
+	}
+	if btnMods != "" {
+		attrs[headless.PartControl] = html.Attrs{"class": btnMods}
+	}
+	if cfg.Tile {
+		attrs[headless.PartRoot] = html.Attrs{"class": "fui-copy-btn-wrap--tile"}
+	}
+	if len(attrs) == 0 {
+		return headless.Parts{}
+	}
+	return headless.Parts{Attrs: attrs}
 }
 
 var copyButtonStyle = registry.RegisterStyle("ui-copy-btn", copyButtonCSS)
@@ -339,7 +271,7 @@ func copyButtonCSS(_ style.Theme) string {
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile .fui-copy-btn__icon {
   display: flex;
 }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile :is(.fui-copy-btn__label, .fui-copy-btn__copied) {
+[data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed) {
   max-inline-size: 100%;
   overflow: hidden;
   white-space: nowrap;

@@ -25,7 +25,7 @@ var headlessGroups = []headlessGroup{
 	newHeadlessGroup("data", "Search, lists and tables", "search",
 		"Table Pagination Selection SelectionItem SortableList SortableItems Toolbar ToolbarGroup ToolbarSpacer ToolbarSearch"),
 	newHeadlessGroup("actions", "Actions and feedback", "bell",
-		"Button OptimisticAction ToggleAction Counter Alert SystemBanner Toast ToastStack ToastTemplate NotificationBell Tooltip Progress Spinner Skeleton"),
+		"Button CopyButton OptimisticAction ToggleAction Counter Alert SystemBanner Toast ToastStack ToastTemplate NotificationBell Tooltip Progress Spinner Skeleton"),
 	newHeadlessGroup("navigation", "Navigation and overlays", "compass",
 		"Breadcrumbs Tabs Disclosure Menu Tree Rail TableOfContents Sidebar SidebarRegion SidebarDrawerTrigger PaneHost BackToTop Steps"),
 	newHeadlessGroup("layout", "Layout and display", "layout",

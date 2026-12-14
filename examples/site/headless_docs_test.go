@@ -75,9 +75,16 @@ func TestHeadlessIndexFilters(t *testing.T) {
 }
 
 func TestHeadlessAndComponentCrossLinks(t *testing.T) {
-	item := headlessSelectionItemExample("<span>AL</span>")
-	sel := headlessSelectionExample(item, "<form id=\"invite-form\"></form>")
-	if !strings.Contains(string(sel), `data-hui-selection-signal="selected-reviewers"`) || !strings.Contains(string(item), `class="avatar-pick"`) {
+	btn := headlessButtonExample(`<svg viewBox="0 0 16 16"></svg>`)
+	if !strings.Contains(string(btn), `type="button"`) || !strings.Contains(string(btn), `target="_blank"`) || !strings.Contains(string(btn), `rel="noopener noreferrer"`) {
+		t.Fatalf("compiled headlessButtonExample missing expected button/external anchor markup:\n%s", btn)
+	}
+	cp := headlessCopyButtonExample()
+	if !strings.Contains(string(cp), `data-hui-copy-target="install-cmd"`) || !strings.Contains(string(cp), `data-hui-copy-label=""`) {
+		t.Fatalf("compiled headlessCopyButtonExample missing expected hooks:\n%s", cp)
+	}
+	sel := headlessSelectionExample(headlessSelectionItemExample("<span>AL</span>"), "<button>Invite</button>")
+	if !strings.Contains(string(sel), `data-hui-selection-signal="selected-reviewers"`) || !strings.Contains(string(sel), `class="avatar-pick"`) {
 		t.Fatalf("compiled headless examples did not render expected hooks/classes")
 	}
 	pretty := formatHeadlessHTML(`<div><div><form id="bulk"></form></div><div><p>rows</p></div></div>`)
@@ -91,8 +98,10 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		t.Fatalf("starterClassesCode not gofmt-aligned:\n%s", starter)
 	}
 	for specName, want := range map[string][]string{
-		"Selection":     {"data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
-		"SelectionItem": {`href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
+		"Button":        {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
+		"CopyButton":    {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
+		"Selection":     {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
+		"SelectionItem": {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
 		"Combobox":      {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
 		"Table":         {`href="/components/datatable"`, "data-hui-table-select-all"},
 		"SortableList":  {`href="/components/sortablelist"`},
@@ -116,7 +125,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64

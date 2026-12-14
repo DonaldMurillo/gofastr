@@ -20,6 +20,7 @@ type componentGuide struct {
 	Wide     bool
 	Use      string
 	Notes    string
+	Symbols  []string
 	Related  []string
 	Examples []componentExample
 }
