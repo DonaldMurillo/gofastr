@@ -48,7 +48,7 @@ func TestStartWithinGivesUpOnSilentChrome(t *testing.T) {
 	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	alloc, allocCancel := chromedp.NewExecAllocator(context.Background(), chromedp.ExecPath(fake), chromedp.WSURLReadTimeout(90*time.Second))
+	alloc, allocCancel := chromedp.NewExecAllocator(context.Background(), chromedp.ExecPath(fake), chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second))
 	defer allocCancel()
 	browser, browserCancel := chromedp.NewContext(alloc)
 	defer browserCancel()

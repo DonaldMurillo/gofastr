@@ -33,7 +33,7 @@ func geometryOf(t *testing.T, css string, page render.HTML, probe string) map[st
 
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.WSURLReadTimeout(90*time.Second),
+			chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1000, 800))...)
 	defer cancelAlloc()
 	ctx, cancel := chromedp.NewContext(allocCtx)

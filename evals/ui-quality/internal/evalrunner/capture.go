@@ -378,7 +378,7 @@ func captureCandidate(ctx context.Context, baseURL, blindDir string, scenario Sc
 		// Mobile browsers use overlay scrollbars. Hiding classic headless-Chrome
 		// scrollbars preserves the configured CSS viewport width in the evidence.
 		chromedp.Flag("hide-scrollbars", true),
-		chromedp.WSURLReadTimeout(90*time.Second),
+		chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(browserStartBudget),
 	)
 	alloc, allocCancel := chromedp.NewExecAllocator(ctx, opts...)
 	defer allocCancel()
