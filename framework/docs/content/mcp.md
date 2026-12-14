@@ -2,7 +2,7 @@
 
 `core/mcp` is GoFastr's Model Context Protocol (JSON-RPC 2.0) server. It manages tools, resources, resource templates, prompts, per-caller authorization gates, and both stdio and Streamable HTTP/SSE transports.
 
-A `framework.App` creates one at `app.MCP` and mounts it at `/mcp` via `framework.WithMCP()`. Framework options (`WithMCPIntrospection`, `WithMCPControl`, `WithMCPApp`, `WithMCPInstructions`, `WithMCPTools(mcptools.Register)`) are covered in [Agent-readiness](agent-ready.md), and the mobile-client + hosted `/mcp` backend architecture is in [Mobile apps with a hosted MCP backend](mobile-mcp-backend.md); this page is the `core/mcp` reference.
+A `framework.App` creates one at `app.MCP` and mounts it at `/mcp` via `framework.WithMCP()`. Framework options (`WithMCPIntrospection`, `WithLiveAdminIntrospection` — which registers the production opt-in, admin-gated, read-only `admin_introspect` tool, never dev-implied — `WithMCPControl`, `WithMCPApp`, `WithMCPInstructions`, `WithMCPTools(mcptools.Register)`) are covered in [Agent-readiness](agent-ready.md), and the mobile-client + hosted `/mcp` backend architecture is in [Mobile apps with a hosted MCP backend](mobile-mcp-backend.md); this page is the `core/mcp` reference.
 
 Used standalone without `framework.App`:
 
@@ -281,7 +281,7 @@ srv.RegisterResourceTemplate("help://docs/{topic}", "Internal doc by topic", "te
 srv.SetGate(auth.MCPUser())
 ```
 
-Prefer `WithToolGate` over `mcp.Gated(gate, handler)`—`Gated` only runs at `tools/call` and leaves the tool visible in `tools/list`. When wrapping an already-gated `ToolHandler`, use `mcp.Decorate(h, wrap)` so gates stay outermost before argument validation.
+Prefer `WithToolGate` over `mcp.Gated(gate, handler)`—`Gated` only runs at `tools/call` and leaves the tool visible in `tools/list`. When wrapping an already-gated `ToolHandler`, use `mcp.Decorate(h, wrap)` so gates stay outermost before argument validation. Inside a gate, call `mcp.IsListingCheck(ctx)` to detect explicit listing checks (`tools/list`, `ListToolsFor`, `resources/list`, `resources/templates/list`, `prompts/list`) and `mcp.IsNotificationCheck(ctx)` to detect SSE notification fanout checks (`list_changed`, `updated`), both returning `false` on direct invocations (`tools/call`, `resources/read`, `prompts/get`).
 
 ## Server-initiated notifications & pagination
 

@@ -1403,7 +1403,6 @@
 39 core/mcp/pagination_test.go TestListPaginationCoversAllItems
 34 core/mcp/params_security_test.go TestParamsDuplicateKeysRefused
 16 core/mcp/prompts.go (*Server).handlePromptsGet
-16 core/mcp/server.go (*Server).callTool
 27 core/mcp/server_security_test.go TestToolPanicBecomesRPCError
 25 core/mcp/toolargs.go jsonEqual
 49 core/mcp/toolargs.go validateObject
@@ -1542,7 +1541,6 @@
 16 framework/api_method_security_test.go TestAPIWrongMethodIsProblemJSON
 21 framework/api_prefix_llmmd_test.go TestLLMIndexLinksUnderAPIPrefix
 20 framework/app.go (*App).GroupEntity
-34 framework/app.go (*App).InitPlugins
 43 framework/app.go (*App).Mount
 24 framework/app.go (*App).TryEntity
 50 framework/app.go (*App).finalizeRoutes
