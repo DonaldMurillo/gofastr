@@ -103,7 +103,7 @@ func paletteChromeCtx(t *testing.T, w, h int64) context.Context {
 			// surfaces as "websocket url timeout reached" and looks like a test
 			// failure rather than a slow launch. The cmd/gofastr chromedp tests
 			// already raise it to 90s; these did not.
-			chromedp.WSURLReadTimeout(90*time.Second),
+			chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	t.Cleanup(cancelAlloc)
 	ctx, cancel := chromedp.NewContext(allocCtx)

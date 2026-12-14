@@ -38,7 +38,7 @@ func TestHandBootedChromeKeepsLaunchAllowance(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range bad {
-		t.Errorf("%s boots Chrome on chromedp's short start waits: use chromedptest.Context, or pass chromedp.WSURLReadTimeout to the allocator that starts Chrome", p)
+		t.Errorf("%s boots Chrome on chromedp's short start waits: use chromedptest.Context, or pass chromedp.WSURLReadTimeout and chromedp.StartTimeout to the allocator that starts Chrome", p)
 	}
 }
 
@@ -144,17 +144,22 @@ func goFileLacksLaunchAllowance(path string) (bool, error) {
 }
 
 // lacksLaunchAllowance reports whether a file boots Chrome more times
-// than it raises the start wait. Counting per call, not per file: a
-// file with two allocators and one allowance still has a call on the
-// default.
+// than it raises either start wait: the websocket-URL read, and the pipe
+// transport's first-answer wait, which chromedp caps at 30s since
+// v0.24.8 unless chromedp.StartTimeout raises it. Counting per call, not
+// per file: a file with two allocators and one allowance still has a
+// call on the default.
 func lacksLaunchAllowance(src string) bool {
 	boots := strings.Count(src, "chromedp.NewExecAllocator(")
-	return boots > strings.Count(src, "chromedp.WSURLReadTimeout(")
+	return boots > strings.Count(src, "chromedp.WSURLReadTimeout(") ||
+		boots > strings.Count(src, "chromedp.StartTimeout(")
 }
 
 func TestLaunchAllowanceCountsEachAllocator(t *testing.T) {
 	const boot = "chromedp.NewExecAllocator(ctx, opts...)\n"
-	const allow = "chromedp.WSURLReadTimeout(90*time.Second),\n"
+	const ws = "chromedp.WSURLReadTimeout(90*time.Second),\n"
+	const start = "chromedp.StartTimeout(90*time.Second),\n"
+	const allow = ws + start
 	for _, tc := range []struct {
 		name string
 		src  string
@@ -165,6 +170,8 @@ func TestLaunchAllowanceCountsEachAllocator(t *testing.T) {
 		{"one boot, allowance", allow + boot, false},
 		{"two boots, one allowance", allow + boot + boot, true},
 		{"two boots, two allowances", allow + boot + allow + boot, false},
+		{"one boot, websocket read only", ws + boot, true},
+		{"one boot, start wait only", start + boot, true},
 	} {
 		if got := lacksLaunchAllowance(tc.src); got != tc.want {
 			t.Errorf("%s: lacksLaunchAllowance = %v, want %v", tc.name, got, tc.want)
