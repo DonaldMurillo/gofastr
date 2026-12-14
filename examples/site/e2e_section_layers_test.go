@@ -1,11 +1,5 @@
 package main
 
-// The section layers (layout.go): the taught hubs, the examples section and
-// the plugins registry each own a ScreenGroup layer under the default
-// layout. A client navigation between two pages of one section must keep
-// that layer's DOM (its nav column, its rail) and swap only the primary
-// slot plus the route's outlet fills; leaving the section replaces it.
-//
 // Each test tags the kept node with an expando before the click. A swap
 // that rebuilt the layer would drop the tag even when the new markup looks
 // identical, so the tag surviving is the "kept, not re-rendered" proof.
@@ -67,10 +61,10 @@ func TestE2E_SectionLayers_HubKeepsFrameAndRefillsTOC(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
-	const layer = `[data-cui-layout-key="g:/:hub"]`
+	const layer = `[data-cui-layout-key="g:/:docs"]`
 	path, kept, toc := sectionLayerNav(t, "/primitives", layer,
-		`[data-cui-layout-key="g:/:hub"] a[href="/framework"]`, // the "Where next" card
-		`[data-cui-layout-key="g:/:hub"] [data-cui-comp="ui-toc"]`)
+		`#where-next a[href="/framework"]`,
+		`[data-cui-layout-key="g:/:docs"] [data-cui-comp="ui-toc"]`)
 	if path != "/framework" {
 		t.Fatalf("path after hub link = %q, want /framework", path)
 	}
@@ -89,9 +83,9 @@ func TestE2E_SectionLayers_PluginNavColumnKept(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
-	const nav = `[data-cui-layout-key="g:/plugins/:plugins"] .fui-content-row__nav`
+	const nav = `[data-cui-layout-key="g:/:docs"] .cui-section-menu__rail`
 	path, kept, h1 := sectionLayerNav(t, "/plugins", nav,
-		`[data-cui-layout-key="g:/plugins/:plugins"] .layout-content a[href="/plugins/mermaid"]`,
+		`[data-cui-layout-key="g:/:docs"] article a[href="/plugins/mermaid"]`,
 		`h1`)
 	if path != "/plugins/mermaid" {
 		t.Fatalf("path = %q, want /plugins/mermaid", path)
@@ -109,7 +103,7 @@ func TestE2E_SectionLayers_ExamplesNavColumnKept(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
-	const nav = `[data-cui-layout-key="g:/examples/:examples"] .fui-content-row__nav`
+	const nav = `[data-cui-layout-key="g:/:docs"] .cui-section-menu__rail`
 	path, kept, h1 := sectionLayerNav(t, "/examples/workspace", nav,
 		nav+` a[href="/examples/catalog"]`, `h1`)
 	if path != "/examples/catalog" {
@@ -128,14 +122,14 @@ func TestE2E_SectionLayers_LeavingSectionDropsLayer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
-	const nav = `[data-cui-layout-key="g:/plugins/:plugins"]`
+	const nav = `[data-cui-layout-key="g:/:docs"]`
 	path, kept, _ := sectionLayerNav(t, "/plugins", nav,
-		`[data-cui-scope="docsite-header"] a[href="/primitives"]`, `h1`)
-	if path != "/primitives" {
-		t.Fatalf("path = %q, want /primitives", path)
+		`[data-cui-scope="docsite-header"] a[href="/"]`, `h1`)
+	if path != "/" {
+		t.Fatalf("path = %q, want /", path)
 	}
 	if kept {
-		t.Error("the plugins layer survived navigating to a hub; the chains share only the main layer")
+		t.Error("the docs layer survived navigating home; the chains share only the main layer")
 	}
 }
 
@@ -148,9 +142,8 @@ func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
-	flat := flatDocs()
-	dest := flat[len(flat)-3] // far down the rail, so reaching it means scrolling it
-	const layer = `[data-cui-layout-key="g:/docs/:docs"]`
+	_, dest, _ := findDocEntry("health-checks")
+	const layer = `[data-cui-layout-key="g:/:docs"]`
 	// The rail is found by its own name, not through the layer, so a
 	// regression that draws the nav per screen fails the kept/scroll
 	// assertions below instead of timing out on a missing layer.
@@ -165,7 +158,7 @@ func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
 	// The rail's list scrolls under its filter box.
 	list := rail + " > .cui-section-menu__body"
 	if err := chromedp.Do(ctx,
-		chromedp.Navigate(base+"/docs/query-dsl"),
+		chromedp.Navigate(base+"/docs/auth"),
 		chromedp.WaitReady(chromedp.CSS(rail)),
 		waitModule("window.__gofastr && window.__gofastr.loadedModules"),
 		chromedptest.EvalInto(`(()=>{const r=document.querySelector(`+jsString(rail)+`); r.__keepTag=1; const l=document.querySelector(`+jsString(list)+`); l.scrollTop=l.scrollHeight; return l.scrollTop})()`, &scrollBefore),
@@ -198,7 +191,41 @@ func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
 	if !strings.Contains(crumbs, dest.Title) {
 		t.Errorf("crumbs after nav = %q, want the destination's title %q: the crumbs fill did not follow the route", crumbs, dest.Title)
 	}
-	if want := "/docs/" + flat[len(flat)-4].Slug; prevHref != want {
+	if want := "/docs/dotenv"; prevHref != want {
 		t.Errorf("pager's first card = %q, want the previous doc %q: the pager fill did not follow the route", prevHref, want)
+	}
+}
+
+func TestE2E_SectionLayers_GuideToComponent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	const rail = `nav[aria-label="Documentation sections"] .cui-section-menu__rail`
+	path, kept, current := sectionLayerNav(t, "/docs/overview", rail, rail+` a[href="/components/tabs"]`, rail+` [role="group"] a[aria-current="page"]`)
+	if !kept || path != "/components/tabs" || strings.TrimSpace(current) != "Tabs" {
+		t.Fatalf("guide to component: kept=%v, path=%q, active=%q", kept, path, current)
+	}
+}
+
+func TestE2E_SectionLayers_PagerKeepsCurrentTopicVisible(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	var visible bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/"),
+		pageReady(),
+		sectionLayerClick(`header a[href="/philosophy"]`),
+		chromedp.WaitVisible(`.cui-section-menu__rail a[aria-current="page"]`),
+		pageReady(),
+		sectionLayerClick(`nav[aria-label="Docs pages"] a[href="/docs/browser-runtime"]`),
+		chromedptest.EvalInto(`document.querySelector('.cui-section-menu__rail a[href="/docs/browser-runtime"][aria-current="page"]')?.checkVisibility() ?? false`, &visible),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !visible {
+		t.Fatal("Next hid the current page in the Start here group")
 	}
 }

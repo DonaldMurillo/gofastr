@@ -26,7 +26,6 @@ import (
 	gflog "github.com/DonaldMurillo/gofastr/battery/log"
 	"github.com/DonaldMurillo/gofastr/battery/sitesearch"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
-	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/island"
@@ -168,12 +167,10 @@ func setupServer() *framework.App {
 	// writes for both to search with no server.
 	search := sitesearch.New(siteSearchConfig())
 
-	// The default layer every page renders in; the section layers nest
-	// under it (the tree is drawn in layout.go).
-	site.SetDefaultLayout(mainLayout())
-
-	registerScreens(site)
-	site.Register("/search", sitesearch.Screen(search), nil)
+	docsLink := app.NewOutlet("docs-link")
+	site.SetDefaultLayout(mainLayout(docsLink))
+	registerHome(site, docsLink, siteheader.HomeDocs())
+	registerScreens(site, search)
 
 	// allowAIBots is the *bool passed into WithAgentReady below so the
 	// robots.txt advertises explicit AI-crawler rules.
@@ -231,6 +228,7 @@ func setupServer() *framework.App {
 		// mirrors dashStatusLabel in screen_livedash.go.
 		uihost.WithExtraScripts("/__site/livedash-reducers.js"),
 	)
+	host.SetStaticFS(homeAssets)
 
 	// ── Presence demo wiring (additive) ────────────────────────────
 	// Expose the island manager to the presence screen and wire the live
@@ -293,15 +291,8 @@ func setupServer() *framework.App {
 	// /llms.txt indexes. The HTML page stays at /docs/<name>.
 	registerDocMarkdownRoutes(fwApp.Router())
 
-	// SectionMenu mobile drawers, the docs + components navs each mount a
-	// preset.Drawer once (backdrop + click-outside/Escape close + scroll lock
-	// + focus trap, all from the framework widget). The section layers'
-	// rails render the same configs.
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(docsSectionMenuConfig()))
-	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(componentsSectionMenuConfig()))
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(demoSectionMenuConfig()))
-	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(examplesSectionMenuConfig()))
-	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(pluginsSectionMenuConfig()))
 	// The tracker's phone nav drawer and its notification bell.
 	tracker.MountWidgets(widgetMounter{fwApp.Router()})
 	// Kiln panel approve/reject, no-op endpoints. The OptimisticAction
@@ -642,6 +633,7 @@ func setupServer() *framework.App {
 		Slot("body", app.NewStaticComponent(modalBody)).
 		Hidden())
 
+	mountHomeDemo(fwApp.Router())
 	gallery.MountDemoWidgets(fwApp.Router(), gallery.DemoWidgetPages{
 		Modal:       []string{"/components/modal"},
 		Drawer:      []string{"/components/drawer"},
@@ -785,12 +777,12 @@ func setupServer() *framework.App {
 func paletteCommands() []ui.PaletteCommand {
 	return []ui.PaletteCommand{
 		{Label: "Get started", Href: "/get-started", Meta: "/get-started"},
-		{Label: "Docs", Href: "/docs/", Meta: "/docs/"},
+		{Label: "Why GoFastr?", Href: "/philosophy", Meta: "/philosophy"},
+		{Label: "All docs", Href: "/docs/", Meta: "/docs/"},
 		{Label: "Components", Href: "/components/", Meta: "/components/"},
 		{Label: "Examples", Href: "/examples", Meta: "/examples"},
 		{Label: "Plugins", Href: "/plugins", Meta: "/plugins"},
 		{Label: "Kiln", Href: "/kiln", Meta: "/kiln"},
-		{Label: "Philosophy", Href: "/philosophy", Meta: "/philosophy"},
 	}
 }
 
@@ -819,62 +811,43 @@ func siteSearchConfig() sitesearch.Config {
 // registerScreens wires every route, the main pages plus the per-
 // component showcase pages. Lives in main.go so the route catalog and
 // the palette seed stay editable side by side.
-func registerScreens(site *app.App) {
-	site.Register("/", &HomeScreen{}, nil)
-
-	// The taught area hubs share one layer: the reading column and the
-	// on-this-page rail. The group sits at "/" because the hubs are
-	// top-level siblings (/primitives, /framework, …); the layer key is
-	// the group, so moving between hubs keeps the frame and swaps the
-	// primary plus the rail's fill.
-	hubFrame, hubTOC := hubLayout()
-	hubs := app.NewScreenGroup("/", hubFrame)
-	for _, h := range hubScreens() {
-		hubs.Screen(groupScreen(h.Path, h.Screen).Fill(hubTOC, h.Screen.TOC()), nil)
+func registerScreens(site *app.App, search *sitesearch.Battery) {
+	group, out := docsGroup()
+	group.Screen(groupScreen("/search", sitesearch.Screen(search)), nil)
+	for _, hub := range hubScreens() {
+		group.Screen(guideScreen(hub.Path, hub.Screen, out).Fill(out.Rail, hub.Screen.TOC()), nil)
 	}
-	site.Router.ScreenGroup(hubs)
-
-	site.Register("/get-started", &GetStartedScreen{}, nil)
-	// The docs section: /docs/ and the /docs/{path...} catch-all share
-	// the docs layer (docs nav, crumbs, pager, rail; layout.go), so a
-	// doc-to-doc navigation swaps the article and its fills and keeps
-	// the nav. See registerDocsGroup (docs_catalog.go).
-	registerDocsGroup(site)
-
-	// The examples section: the reference-app index and the in-site demo
-	// apps share the examples nav column (layout.go), so moving between
-	// them swaps only the primary slot beside it.
-	examples := app.NewScreenGroup("/examples", sectionNavLayout("examples", examplesSectionMenuConfig))
-	examples.Screen(groupScreen("/examples", &ExamplesScreen{}), nil)
+	group.Screen(guideScreen("/get-started", &GetStartedScreen{}, out).Fill(out.Rail, app.NewStaticComponent(contentsRail(gsPath))), nil)
+	group.Screen(guideScreen("/philosophy", &PhilosophyScreen{}, out).Fill(out.Rail, app.NewStaticComponent(phTOC())), nil)
+	group.Screen(groupScreen("/examples", &ExamplesScreen{}), nil)
 	// Advanced, full-page interactive example: a master-detail workspace
 	// on ui.PaneHost. Its /__site/workspace/* detail endpoints are mounted
 	// in setupServer.
-	examples.Screen(groupScreen("/examples/workspace", &WorkspaceScreen{}), nil)
+	group.Screen(groupScreen("/examples/workspace", &WorkspaceScreen{}), nil)
 	// Intercepting route: the detail is a normal page registration, and
 	// InterceptFrom only changes how a soft nav that STARTED on the list
 	// presents it. Hard load, refresh, or an external link still render
 	// the full page, the deep link stays the canonical render.
-	examples.Screen(groupScreen("/examples/catalog", &CatalogScreen{}), nil)
-	examples.Screen(groupScreen("/examples/catalog/:id", &CatalogItemScreen{},
+	group.Screen(groupScreen("/examples/catalog", &CatalogScreen{}), nil)
+	group.Screen(groupScreen("/examples/catalog/:id", &CatalogItemScreen{},
 		app.InterceptFrom("/examples/catalog", app.ScreenDrawer)), nil)
 	// ── Presence demo ──────────────────────────────────────────────
 	// /examples/presence, a live avatar roster. The screen declares its
 	// topic (PresenceTopics), and handlePage signs it into the SSE <meta>
 	// tag so the connection joins it.
-	examples.Screen(groupScreen("/examples/presence", &PresenceScreen{}), nil)
+	group.Screen(groupScreen("/examples/presence", &PresenceScreen{}), nil)
 	// ── Live-dashboard demo ────────────────────────────────────────
 	// /examples/live-dashboard, an ops
 	// dashboard fed by SSE island push. The ticker that advances the
 	// demo state is wired in setupServer; see screen_livedash.go.
-	examples.Screen(groupScreen("/examples/live-dashboard", &LiveDashboardScreen{}), nil)
-	site.Router.ScreenGroup(examples)
+	group.Screen(groupScreen("/examples/live-dashboard", &LiveDashboardScreen{}), nil)
 
 	// Acme Tracker, the tree-layout showcase: a whole product app with its
 	// own shell (app bar, sidebar, toolbar, aside), so it is a standalone
-	// group like the headless showcases, outside the examples layer.
+	// group like the headless showcases, outside the docs layer.
 	tracker.Register(site, "/examples/tracker")
 
-	// The headless showcases stay out of the examples layer on purpose:
+	// The headless showcases stay out of the docs layer on purpose:
 	// each renders a whole themed product page (its own theme scope), so a
 	// site nav column beside it would misrepresent the page it demos.
 	// ── Headless landing, the theme-layer showcase (additive) ──────
@@ -886,17 +859,9 @@ func registerScreens(site *app.App) {
 	// The form family's dashboard: same parameterised shape, scoped by
 	// the theme segment (screen_headless_dashboard.go).
 	site.Register("/examples/headless/:theme/dashboard", &HeadlessDashboardScreen{}, nil)
-	// The gofastr-plugins registry: one index plus one page per row of the
-	// vendored plugins.json (see screen_plugins.go). PluginScreen 404s an
-	// unknown name (Load) and enumerates every row via StaticPaths. The
-	// registry nav column is the plugins layer's (list on the left, the
-	// plugin on the right), kept across plugin pages.
-	plugins := app.NewScreenGroup("/plugins", sectionNavLayout("plugins", pluginsSectionMenuConfig))
-	plugins.Screen(groupScreen("/plugins", &PluginsScreen{}), nil)
-	plugins.Screen(groupScreen("/plugins/:name", &PluginScreen{}), nil)
-	site.Router.ScreenGroup(plugins)
-	site.Register("/kiln", &KilnScreen{}, nil)
-	site.Register("/philosophy", &PhilosophyScreen{}, nil)
+	group.Screen(groupScreen("/plugins", &PluginsScreen{}), nil)
+	group.Screen(groupScreen("/plugins/:name", &PluginScreen{}), nil)
+	group.Screen(guideScreen("/kiln", &KilnScreen{}, out), nil)
 	// /reader: a reader-ready article, the simple way. This is a normal
 	// screen; app.AsArticle() on its registration is the whole reader-mode
 	// switch (wraps content in <article>, emits Article JSON-LD +
@@ -907,34 +872,15 @@ func registerScreens(site *app.App) {
 	site.Register("/seo", &SEOScreen{}, nil)
 	site.Register("/seo-bundle", &SEOBundleScreen{}, nil)
 
-	// Components, registered through a ScreenGroup so every /components/*
-	// page shares an inner layout. The inner layout puts the multi-level
-	// ComponentsSidebar in the sidebar slot; the framework's runtime
-	// detects sibling-nav inside the group (via data-cui-screen-group on
-	// the layout wrapper) and swaps ONLY the inner content cell, the
-	// sidebar stays in place across navigations, no full reload.
-	componentsLayout := app.NewLayout("components", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
-		nav, _ := component.SafeRenderCtx(ctx, &ComponentsSidebar{})
-		// The row (not a second screen-tall stack: this layer nests
-		// inside the default layout's page column) arranges the
-		// multi-level sidebar beside the primary slot. Sticky pins the
-		// sidebar under the site header (the page stack's StickyHeader
-		// says where it ends) at the height of what's left of the
-		// viewport, scrolling on its own while the page scrolls; the
-		// colophon stays full width below.
-		// PhoneNavFlush: below the breakpoint the menu's pill floats at
-		// the bottom of the viewport, so the stacked column is empty.
-		return ui.ContentRow(ui.ContentRowConfig{Sidebar: nav, Sticky: true, PhoneNavFlush: true}, l.Primary())
-	})
-	componentsGroup := app.NewScreenGroup("/components", componentsLayout)
-	componentsGroup.Screen(app.NewScreen("/components/", &ComponentsIndexScreen{}).
+	group.Screen(app.NewScreen("/components/", &ComponentsIndexScreen{}).
 		WithTitle("Components").
 		WithDescription("Every framework/ui constructor, one page each."), nil)
-	for _, c := range componentCatalog {
-		componentsGroup.Screen(app.NewScreen("/components/"+c.Slug, &ComponentShowcaseScreen{Entry: c}).
-			WithTitle(c.Name), nil)
+	for _, entry := range componentCatalog {
+		showcase := &ComponentShowcaseScreen{Entry: entry}
+		group.Screen(groupScreen("/components/"+entry.Slug, showcase).
+			Fill(out.Crumbs, app.NewContextComponent(showcase.crumbs)), nil)
 	}
-	site.Router.ScreenGroup(componentsGroup)
+	site.Router.ScreenGroup(group)
 }
 
 // widgetMounter adapts the router to ui.WidgetMounter for packages that

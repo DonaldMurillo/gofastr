@@ -165,25 +165,26 @@
       if (ctx) existing.remove();
       else { NS.mountWidget(cfg, null, existing); stamp(name, epoch, layer); return; }
     }
+    if (cfg.backdrop) loadStyle(cfg);
     const path = cfg.chromePath || ('/core-ui/widget/' + name + '/chrome');
     // #321: key by (name, ctx) so triggers carrying different contexts
     // fetch distinct chromes while a repeat of the same ctx hits the
     // cache. '\0' cannot survive HTML attribute parsing, so name+ctx
     // pairs cannot collide.
     const key = name + '\0' + (ctx || '');
-    const cached = NS._chromeCache[key];
+    const cache = NS._chromeCache;
+    const cached = cache[key];
     if (cached) {
       // LRU refresh: delete + re-insert moves the key to the recency
       // tail (plain-object key order is insertion order).
-      delete NS._chromeCache[key];
-      NS._chromeCache[key] = cached;
+      delete cache[key];
+      cache[key] = cached;
     } else {
       // Capture the cache object this fetch starts against: a
       // gofastr:navigate mid-flight swaps NS._chromeCache for a fresh
       // object, and the failure path below must not delete from the
       // new one — that would evict the new page's entry for the same
       // key and cost it a refetch on its next open.
-      const cache = NS._chromeCache;
       cache[key] = (async () => {
         try {
           const url = ctx
@@ -221,10 +222,10 @@
       // delete dialog per row would otherwise cache 200 chromes. Evict
       // the least recently used; an evicted entry refetches on its next
       // open, which is the same request its first open made.
-      const ks = Object.keys(NS._chromeCache);
-      if (ks.length > 32) delete NS._chromeCache[ks[0]];
+      const ks = Object.keys(cache);
+      if (ks.length > 32) delete cache[ks[0]];
     }
-    let html = '';
+    let html;
     // Reporting lives in the fetch's own catch above, so this one stays
     // silent: it runs per awaiter, and a shared in-flight promise can have
     // several. Rethrowing here would surface an unhandled rejection for a
@@ -234,13 +235,16 @@
     // the answer now opens the panel on a page the reader never opened
     // it on. The cached branch awaits a promise too, so both are
     // covered.
-    try { html = await NS._chromeCache[key]; } catch (_) {}
-    if (html && !left(epoch) && entry.tok === tok && layerCurrent(layer, generation)) { NS.mountWidget(cfg, html, null, ctx); stamp(name, epoch, layer); }
+    try { html = await cache[key]; } catch (_) { return; }
+    const current = () => !left(epoch) && entry.tok === tok && layerCurrent(layer, generation);
+    if (!html || !current()) return;
+    const chrome = parseChrome(html);
+    if (cfg.backdrop) await NS._sheetsFor?.(chrome, name);
+    if (current()) { NS.mountWidget(cfg, chrome, null, ctx); stamp(name, epoch, layer); }
   };
 
   NS.closeWidget = function (name) {
-    const w = own(name);
-    if (w && typeof w.dismiss === 'function') w.dismiss();
+    own(name)?.dismiss?.();
   };
 
   // Open/close widgets to match the URL's query. Derived straight from
@@ -289,35 +293,33 @@
     return Promise.allSettled(mounts.concat(NS._syncDeepLinks()));
   };
 
-  NS.mountWidget = function (cfg, html, existing, ctx) {
-    if (own(cfg.name)) return; // already mounted
-    // ctx: the data-cui-ctx this chrome was rendered for ('' for none).
-    NS._widgets[cfg.name] = { cfg, ctx: ctx || '' };
-
-    // Stylesheet
-    if (!document.querySelector('link[data-cui-style="' + CSS.escape(cfg.name) + '"]')) {
+  function loadStyle(cfg) {
+    if (cfg.stylePath && !document.querySelector('link[data-cui-style="' + CSS.escape(cfg.name) + '"]')) {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
       link.href = cfg.stylePath;
+      link.onerror = () => link.remove();
       link.setAttribute('data-cui-style', cfg.name);
       // Before the app stylesheet (the kernel's helper), so a host
       // override wins ties; appended last where the helper is absent.
       NS._insertSheet ? NS._insertSheet(link) : document.head.appendChild(link);
     }
+  }
 
-    let w;
-    if (existing) {
-      w = existing;
-      w.removeAttribute('hidden');
-    } else if (html) {
-      const tmp = document.createElement('div');
-      tmp.innerHTML = NS._html?.(html) ?? html;
-      w = tmp.firstElementChild;
-    } else {
-      delete NS._widgets[cfg.name];
-      return;
-    }
+  function parseChrome(html) {
+    const container = document.createElement('div');
+    container.innerHTML = NS._html?.(html) ?? html;
+    return container;
+  }
+
+  NS.mountWidget = function (cfg, html, existing, ctx) {
+    if (own(cfg.name)) return;
+    const w = existing || (typeof html === 'string' ? parseChrome(html) : html)?.firstElementChild;
+    if (!w) return;
+    const reg = NS._widgets[cfg.name] = { cfg, ctx: ctx || '', root: w, hydrated: !!existing };
+    if (existing) w.removeAttribute('hidden');
     const isModal = !!cfg.backdrop;
+    if (!isModal || existing || typeof html === 'string') loadStyle(cfg);
     // A default-chrome modal is a <dialog> (#701): showModal() gives it
     // the top layer, ::backdrop, an inert page and the close requests
     // (Escape, the back gesture), so it needs no backdrop div; widgetfocus
@@ -337,10 +339,7 @@
         NS.doc.appendBody(backdrop);
       }
     }
-    const reg = NS._widgets[cfg.name];
-    reg.root = w;
     reg.backdrop = backdrop;
-    reg.hydrated = !!existing;
     // A hydrated root is re-hidden on close and mounted again on reopen,
     // so the root's listeners belong to this mount and go with it.
     const ac = new AbortController();
@@ -386,8 +385,8 @@
         // stop, which skips hidden controls.
         const explicit = w.querySelector('[autofocus]');
         const target = explicit && NS._rendered(explicit) ? explicit : NS._firstStop(w) || explicit;
-        if (explicit) explicit.removeAttribute('autofocus');
-        if (target) target.focus({ preventScroll: true });
+        explicit?.removeAttribute('autofocus');
+        target?.focus({ preventScroll: true });
       });
     }
     function dismiss() {
@@ -402,29 +401,16 @@
       // chrome's own close button, backdrop click, deep-link strip), so
       // this is the single announce point.
       _wEv('fui:widget-close', { name: cfg.name, root: w });
-      const st = NS._widgets[cfg.name] || {};
-      const hydrated = st.hydrated;
-      const ar = st.anchorResize;
-      const as = st.anchorScroll;
-      const at = st.anchorTrigger;
-      const stop = st.pollStop;
+      const {anchorResize: ar, anchorScroll: as, anchorTrigger: at} = reg;
       if (ar) window.removeEventListener('resize', ar);
       if (as) window.removeEventListener('scroll', as, { capture: true });
       if (at) {
         at.classList.remove('is-popover-trigger-active');
         at.removeAttribute('data-cui-popover-trigger');
       }
-      if (stop) stop();
-      if (w && w.style) {
-        w.style.left = '';
-        w.style.top = '';
-        w.style.right = '';
-        w.style.bottom = '';
-        w.style.position = '';
-        w.style.removeProperty('--ui-popover-arrow-x');
-        w.style.removeProperty('--ui-popover-arrow-y');
-        w.removeAttribute('data-cui-popover-side');
-      }
+      reg.pollStop?.();
+      for (const prop of ['left', 'top', 'right', 'bottom', 'position', '--ui-popover-arrow-x', '--ui-popover-arrow-y']) w.style.removeProperty(prop);
+      w.removeAttribute('data-cui-popover-side');
       if (dlg) {
         // Panels held inside this dialog go back to <body> with it.
         for (const n in NS._widgets) {
@@ -433,27 +419,19 @@
         }
         w.close();
       }
-      if (hydrated && w) {
-        w.setAttribute('hidden', '');
-      } else if (w?.parentNode) {
-        w.parentNode.removeChild(w);
-      }
-      if (backdrop?.parentNode) backdrop.parentNode.removeChild(backdrop);
+      if (existing) w.hidden = true;
+      else w.remove();
+      backdrop?.remove();
       delete NS._widgets[cfg.name];
-      if (NS._popoverStack && NS._popoverStack.length) {
-        const pIdx = NS._popoverStack.indexOf(cfg.name);
-        if (pIdx >= 0) NS._popoverStack.splice(pIdx, 1);
-      }
+      const stack = isModal ? NS._modalStack : NS._popoverStack;
+      const index = stack?.indexOf(cfg.name);
+      if (index >= 0) stack.splice(index, 1);
       if (isModal) {
-        const idx = NS._modalStack.indexOf(cfg.name);
-        if (idx >= 0) NS._modalStack.splice(idx, 1);
         NS.doc.unlockScroll('widget:' + cfg.name);
         // preventScroll: restoring focus to the trigger on close must not
         // scroll the page to it (the trigger may be off-screen after the
         // user scrolled), which otherwise jumps the page on dismiss.
-        if (pf && typeof pf.focus === 'function') {
-          try { pf.focus({ preventScroll: true }); } catch (_) {}
-        }
+        try { pf?.focus({ preventScroll: true }); } catch (_) {}
       }
       // mountWidget starts the widgetlinks load for every deep-linkable
       // widget, so the strip helper is only absent inside the module's

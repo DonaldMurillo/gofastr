@@ -10,6 +10,7 @@ code:
   - framework/ui/commandpalette.go
   - framework/ui/globalsearch.go
   - framework/ui/searchinput.go
+  - internal/searchfield/
   - framework/ui/shortcuthint.go
   - framework/ui/shortcutsheet.go
   - framework/ui/toolbar.go

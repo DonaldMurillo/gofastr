@@ -60,16 +60,25 @@
       // client cache restores carries the last filter's "n/total".
       const total = g.querySelectorAll('.cui-section-menu__item').length;
       const shown = g.querySelectorAll('.cui-section-menu__item:not([hidden])').length;
-      const hit = shown > 0;
-      g.hidden = !hit;
+      const link = g.querySelector('a.cui-section-menu__group-label');
+      const match = link && labelOf(link).toLowerCase().includes(q);
+      if (link) paint(link, labelOf(link), match ? q : '');
+      if (match) any = true;
+      g.hidden = !shown && !match;
       const count = g.querySelector('.cui-section-menu__count');
-      if (count) count.textContent = q ? NS.formatNumber(shown) + '/' + NS.formatNumber(total) : NS.formatNumber(total);
+      if (count) {
+        count.hidden = !shown;
+        count.textContent = q ? NS.formatNumber(shown) + '/' + NS.formatNumber(total) : NS.formatNumber(total);
+      }
+      const disclosure = g.matches('details') ? g : g.querySelector(':scope > details');
+      if (!disclosure) continue;
+      if (link) disclosure.hidden = !shown;
       if (q) {
-        if (!opened.has(g)) opened.set(g, g.open);
-        if (hit) g.open = true;
-      } else if (opened.has(g)) {
-        g.open = opened.get(g);
-        opened.delete(g);
+        if (!opened.has(disclosure)) opened.set(disclosure, disclosure.open);
+        if (shown) disclosure.open = true;
+      } else if (opened.has(disclosure)) {
+        disclosure.open = opened.get(disclosure);
+        opened.delete(disclosure);
       }
     }
     const empty = menu.querySelector('.cui-section-menu__empty');
@@ -80,7 +89,7 @@
 
   function currentLink(scope, useServerMark) {
     if (!scope) return null;
-    const links = Array.from(scope.querySelectorAll(LINKS));
+    const links = Array.from(scope.querySelectorAll(LINKS + ', a.cui-section-menu__group-label'));
     const current = (a) => a.getAttribute('aria-current') === 'page';
     return links.find((a) => current(a) && a.classList.contains('active')) ||
       (useServerMark ? links.find(current) : null);
@@ -98,7 +107,7 @@
       label.textContent = labelOf(a);
       const g = a.closest('.cui-section-menu__group');
       const gl = g && g.querySelector('.cui-section-menu__group-label');
-      group.textContent = gl ? gl.textContent : '';
+      group.textContent = gl && gl !== a ? gl.textContent : '';
       return;
     }
     const sr = btn.querySelector('.cui-sheet-pill__sr');
@@ -131,10 +140,19 @@
     const bar = box.querySelector('.cui-section-menu__sheet-top');
     const head = a.closest('.cui-section-menu__group');
     const pinned = head && head.querySelector('.cui-section-menu__group-summary');
-    const top = (bar ? bar.getBoundingClientRect().bottom : b.top) + (pinned ? pinned.offsetHeight : 0);
+    const top = (bar ? bar.getBoundingClientRect().bottom : b.top) + (pinned && !pinned.contains(a) ? pinned.offsetHeight : 0);
     const r = a.getBoundingClientRect();
     if (r.top >= top && r.bottom <= b.bottom - 8) return;
-    box.scrollTop += r.top - top - (b.bottom - top) / 3;
+    const target = r.top - (b.bottom - top) / 3;
+    let first = a.closest('.cui-section-menu__item');
+    if (first && pinned) {
+      while (first.previousElementSibling && first.getBoundingClientRect().top > target) {
+        first = first.previousElementSibling;
+      }
+      box.scrollTop += first.getBoundingClientRect().top - top;
+    } else {
+      box.scrollTop += r.top - top;
+    }
   }
 
   function wire(menu) {

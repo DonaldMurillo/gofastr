@@ -155,14 +155,14 @@ func TestDocCountMatchesCatalog(t *testing.T) {
 		t.Fatalf("docCount()=%d but catalog has %d", docCount(), n)
 	}
 	html := body(t, "/docs/")
-	want := itoa(docCount()) + " docs · " + itoa(len(docIntents)) + " intents"
+	want := itoa(docCount()) + " docs · " + itoa(len(docIntents)) + " topics"
 	if !strings.Contains(html, want) {
 		t.Fatalf("/docs/ header should contain %q", want)
 	}
 }
 
 func TestDocIndexCardsAreLinks(t *testing.T) {
-	html := body(t, "/docs/")
+	html := between(body(t, "/docs/"), "<article", "</article>")
 	for _, it := range docIntents {
 		for _, d := range it.Docs {
 			if !strings.Contains(html, `href="/docs/`+d.Slug+`"`) {
@@ -182,30 +182,41 @@ func TestDocPageRendersEmbeddedMarkdown(t *testing.T) {
 	}
 }
 
-// TestPhilosophyContentsResolve pins the essay's contents rail to the ids
-// ui.Markdown derives from its headings: the rail's ids are written by
-// hand, so a renamed heading would leave a link that jumps nowhere.
 func TestPhilosophyContentsResolve(t *testing.T) {
-	html := body(t, "/philosophy")
-	for _, it := range phSections {
-		if !strings.Contains(html, `href="#`+it.ID+`"`) {
-			t.Errorf("/philosophy contents missing entry #%s", it.ID)
+	page := body(t, "/philosophy")
+	for _, link := range []string{"/docs/runtime-contract#registered-behaviours", "/docs/plugin-platform#building-a-custom-ui-plugin"} {
+		path, id, _ := strings.Cut(link, "#")
+		if !strings.Contains(page, `href="`+link+`"`) || !strings.Contains(body(t, path), `id="`+id+`"`) {
+			t.Errorf("missing extension guide link or destination %s", link)
 		}
-		if !strings.Contains(html, `id="`+it.ID+`"`) {
-			t.Errorf("/philosophy contents entry #%s has no heading with that id", it.ID)
+	}
+	for _, id := range []string{"progressive-complexity", "building-applications", "owning-the-software-you-build", "running-on-small-hardware", "the-trade-offs"} {
+		if !strings.Contains(page, `href="#`+id+`"`) || !strings.Contains(page, `id="`+id+`"`) {
+			t.Errorf("missing heading or outline link for %s", id)
+		}
+	}
+	for _, id := range []string{"render-driven-progressive-hydration", "optional-layers", "agents-building-and-using-the-app", "keeping-the-application-understandable", "introducing-complexity-gradually", "why-go"} {
+		if !strings.Contains(page, `id="`+id+`"`) {
+			t.Errorf("lost existing bookmark #%s", id)
 		}
 	}
 }
 
-// TestGetStartedRailAnchorsResolve: every step-rail entry lands on a
-// step section of the same id inside the region the rail observes.
 func TestGetStartedRailAnchorsResolve(t *testing.T) {
 	html := body(t, "/get-started")
+	if !strings.Contains(html, `<nav aria-label="On this page"`) || strings.Contains(html, `>Step 01<`) {
+		t.Error("expected the docs navigation outline and plain tutorial headings")
+	}
+	for _, previous := range []string{"s1", "s2", "s3", "s4", "layout", "slider", "signal", "island", "s5", "s6"} {
+		if strings.Count(html, `id="`+previous+`"`) != 1 || strings.Contains(html, `href="#`+previous+`"`) {
+			t.Errorf("#%s should resolve only as a legacy bookmark", previous)
+		}
+	}
 	if !strings.Contains(html, `id="gs-steps"`) {
-		t.Fatal("/get-started lost the #gs-steps region the rail observes")
+		t.Fatal("/get-started lost the #gs-steps bookmark")
 	}
 	for _, st := range gsPath {
-		if !strings.Contains(html, `href="#`+st.ID+`"`) || !strings.Contains(html, `id="`+st.ID+`"`) {
+		if !strings.Contains(html, `href="#`+st.ID+`">`+st.Label+`</a>`) || strings.Count(html, `id="`+st.ID+`"`) != 1 {
 			t.Errorf("/get-started rail entry #%s does not resolve to a step section", st.ID)
 		}
 	}
@@ -264,15 +275,12 @@ func TestExamplesHaveSourceLinksAndAnchors(t *testing.T) {
 	}
 }
 
-func TestHomeLinksToExamples(t *testing.T) {
-	html := body(t, "/")
-	// The explore grid links to the examples hub; the "Built with GoFastr"
-	// section deep-links the flagship.
-	if !strings.Contains(html, `href="/examples"`) {
-		t.Error("home should link to the examples hub at /examples")
-	}
-	if !strings.Contains(html, `href="/examples#meridian"`) {
-		t.Error("home 'Built with GoFastr' section should deep-link the flagship at /examples#meridian")
+func TestHomeReadingLinks(t *testing.T) {
+	page := body(t, "/")
+	for _, path := range []string{"/philosophy/llm.md", "/philosophy", "/get-started", "/docs/browser-runtime"} {
+		if !strings.Contains(page, `href="`+path+`"`) {
+			t.Errorf("missing homepage link to %s", path)
+		}
 	}
 }
 
@@ -441,30 +449,57 @@ func firstN(s string, n int) string {
 	return s
 }
 
-// TestPhoneMenuOrder: the header's phone menu leads with Get started and
-// Docs, then the sections, and names GitHub once (the mark in its icon
-// row), never Home (the logo is home).
-func TestPhoneMenuOrder(t *testing.T) {
-	page := body(t, "/get-started")
-	i := strings.Index(page, `aria-label="Mobile primary"`)
-	if i < 0 {
-		t.Fatal("no phone menu nav")
+func TestDocumentationTree(t *testing.T) {
+	menu := docsSectionMenuConfig()
+	labels := []string{"Start here", "Building interfaces", "Components", "Routing and handlers", "Data and entities", "Application services", "Working with agents", "Generators and tooling", "Testing and deployment", "Examples", "Plugins", "Reference", "Experimental"}
+	if len(menu.Groups) != len(labels) {
+		t.Fatalf("got %d groups, want %d", len(menu.Groups), len(labels))
 	}
-	menu := page[i:]
-	menu = menu[:strings.Index(menu, "</details>")]
-	want := []string{`href="/get-started"`, `href="/docs/"`, `href="/primitives"`, `href="/plugins"`}
-	at := 0
-	for _, w := range want {
-		j := strings.Index(menu[at:], w)
-		if j < 0 {
-			t.Fatalf("phone menu: %s missing or out of order (want %v)", w, want)
+	for index, label := range labels {
+		if menu.Groups[index].Label != label {
+			t.Errorf("group %d: got %q, want %q", index, menu.Groups[index].Label, label)
 		}
-		at += j
 	}
-	if n := strings.Count(menu, "github.com/DonaldMurillo/gofastr\""); n != 1 {
-		t.Errorf("phone menu links GitHub %d times, want 1", n)
+	seen := map[string]int{}
+	for _, group := range menu.Groups {
+		for _, item := range group.Items {
+			seen[item.Href]++
+		}
 	}
-	if strings.Contains(menu, `href="/"`) {
-		t.Error("phone menu lists Home; the logo links there")
+	if seen["/components/"] != 0 || menu.Groups[2].Href != "/components/" {
+		t.Error("Components must link to the gallery instead of listing it as a child")
+	}
+	for _, entry := range flatDocs() {
+		if seen["/docs/"+entry.Slug] != 1 {
+			t.Errorf("expected one link for %s", entry.Slug)
+		}
+	}
+	for _, entry := range componentCatalog {
+		if seen["/components/"+entry.Slug] != 1 {
+			t.Errorf("expected one component link for %s", entry.Slug)
+		}
+	}
+	for _, hub := range hubScreens() {
+		if seen[hub.Path] != 1 {
+			t.Errorf("expected one guide for %s", hub.Path)
+		}
+	}
+	if !strings.Contains(body(t, "/docs/overview"), `id="introduction"`) {
+		t.Error("lost the original Introduction bookmark")
+	}
+	for index, path := range []string{"/philosophy", "/docs/browser-runtime", "/get-started", "/docs/building-with-agents", "/docs/project-structure"} {
+		items := menu.Groups[0].Items
+		if index >= len(items) || items[index].Href != path {
+			t.Fatalf("reading order at %d: want %s", index, path)
+		}
+		page := body(t, path)
+		if strings.Contains(page, `aria-label="Mobile primary"`) || !strings.Contains(page, `aria-label="Documentation sections"`) {
+			t.Errorf("%s: expected the unified docs tree", path)
+		}
+		_, pager, found := strings.Cut(page, `aria-label="Docs pages"`)
+		pager, _, _ = strings.Cut(pager, "</nav>")
+		if !found || (index+1 < len(items) && !strings.Contains(pager, `href="`+items[index+1].Href+`"`)) {
+			t.Errorf("%s: missing reading path pager", path)
+		}
 	}
 }

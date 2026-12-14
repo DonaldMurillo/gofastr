@@ -472,12 +472,14 @@ func TestSectionMenuSheetFilterRestoresGroups(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800))
 	const open = `[...document.querySelectorAll('details.cui-section-menu__group')].map(d => d.open ? 'open' : 'shut').join('|')`
 	var before, typed, cleared string
+	var fontSize float64
 	var first, second int
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners.sectionmenu(document.body)`),
 		chromedptest.EvalInto(open, &before),
 		chromedp.SendKeys(chromedp.CSS(`.cui-section-menu__filter-input`), "http"),
+		chromedptest.EvalInto(`parseFloat(getComputedStyle(document.activeElement).fontSize)`, &fontSize),
 		chromedptest.EvalInto(open, &typed),
 		chromedp.KeyEvent(""),
 		chromedptest.EvalInto(open, &cleared),
@@ -486,6 +488,9 @@ func TestSectionMenuSheetFilterRestoresGroups(t *testing.T) {
 		chromedptest.EvalInto(`window.escapes`, &second),
 	); err != nil {
 		t.Fatal(err)
+	}
+	if fontSize < 16 {
+		t.Errorf("focused sheet filter uses %gpx text; want at least 16px to avoid iOS focus zoom", fontSize)
 	}
 	if before != "open|shut" || typed != "open|open" || cleared != "open|shut" {
 		t.Errorf("groups before/typing/after Escape: %s, %s, %s; want open|shut, open|open, open|shut", before, typed, cleared)

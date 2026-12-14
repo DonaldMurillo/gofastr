@@ -1,35 +1,13 @@
-# UI getting started
+# Building screens
 
-GoFastr renders HTML on the server in plain Go and hydrates it in place with a small JS runtime—no React, Vue, or bundler required. This guide walks through scaffolding an app, building screens, customizing the theme, and composing real pages.
+In [Get started](/get-started) you put two screens inside a shared layout. Here you’ll work on what goes inside the layout: the screen’s markup, the data it can read from a request and the components that give it structure.
 
----
+## Inspect a component
 
-## 1. Scaffold and run
+Open `screens.go` and find `ui.PageHeaderConfig`. To see which fields you can change, ask Go about the version your application imports:
 
 ```bash
-gofastr init myapp
-cd myapp
-go mod tidy
-gofastr dev
-```
-
-`gofastr dev` watches your Go, CSS, JS, and HTML files, rebuilds on save, reloads the browser, and exposes dev MCP tools to your coding agent. (Plain `go run .` works for one-shot runs, but does not hot-reload.)
-
-Open <http://localhost:8080> to see the scaffolded home screen from `screens.go`. If you kept the default full-stack scaffold, `/api/posts` returns `401` until you create an account at `/register` and sign in at `/login` (pass `--no-entity` to `gofastr init` to skip the entity, auth screens, and database wiring).
-
-What `gofastr init` writes:
-
-```text
-myapp/
-├── main.go              # app wiring, theme, UI host, Start()
-├── screens.go           # home screen
-├── screens_auth.go      # /login and /register (skipped with --no-entity)
-├── entities/entities.go # sample entity (skipped with --no-entity)
-├── migrations/
-├── DESIGN.md            # product hierarchy and layout notes
-├── gofastr.settings.yml
-├── .env
-└── AGENTS.md, CLAUDE.md, .agents/   # coding-agent onboarding
+go doc github.com/DonaldMurillo/gofastr/framework/ui PageHeaderConfig
 ```
 
 Tip: browse every component offline with `gofastr docs ui-new-components`, or inspect exact struct fields directly from your pinned module with `go doc`:
@@ -41,7 +19,7 @@ go doc -all github.com/DonaldMurillo/gofastr/framework/ui Gap
 
 ---
 
-## 2. Build a screen
+## Build a screen
 
 A screen is a Go struct with a `Render()` method returning `render.HTML`, plus optional metadata methods (`ScreenTitle`, `ScreenDescription`, `ScreenType`).
 
@@ -77,13 +55,13 @@ func (a *AboutScreen) ScreenDescription(ctx context.Context) string { return "" 
 func (a *AboutScreen) ScreenType() app.ScreenType                   { return app.ScreenPage }
 ```
 
-Register it in `main.go`:
+To add this screen to the application from Get started, put the example in `about.go`. Register it alongside the home and session screens in `main.go`:
 
 ```go
 site.Register("/about", &AboutScreen{}, nil)
 ```
 
-Cross-page links navigate client-side automatically with no full page reload once `runtime.js` is loaded.
+Add `ui.Link(ui.LinkConfig{Href: "/about", Text: "About"})` to the navigation in `layout.go`. The new screen uses the same default layout as the other two.
 
 ### Reading the request context and database
 
@@ -114,7 +92,7 @@ When the app has a DB configured, `App.DBContextMiddleware()` attaches `*sql.DB`
 
 ---
 
-## 3. Customize the theme
+## Customize the theme
 
 Every scaffold starts with the adaptive light + dark default theme:
 
@@ -144,7 +122,7 @@ This writes `theme/theme.go` with every light and dark token populated. **You ow
 
 ---
 
-## 4. Compose pages and navigation
+## Compose pages and navigation
 
 Build screens from `framework/ui` primitives instead of writing custom CSS. For full desktop/mobile patterns, see [UI composition recipes](ui-composition-recipes.md).
 

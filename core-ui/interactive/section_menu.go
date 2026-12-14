@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/searchfield"
 )
 
 //go:embed section_menu.js
@@ -32,6 +33,7 @@ type SectionItem struct {
 // SectionGroup is a labelled, collapsible cluster of items.
 type SectionGroup struct {
 	Label   string
+	Href    string
 	Eyebrow string // optional ordinal/kicker shown before the label (e.g. "01")
 	Items   []SectionItem
 	// Collapsed starts the group closed in the sheet unless it holds the active item.
@@ -133,17 +135,19 @@ func sectionMenuFilter(cfg SectionMenuConfig) render.HTML {
 	if ph == "" {
 		ph = filterLabel.Text(cfg.Ctx)
 	}
-	return html.Div(html.DivConfig{Class: "cui-section-menu__filter"},
-		render.Raw(`<svg class="cui-section-menu__filter-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>`),
-		render.VoidTag("input", map[string]string{
-			"class":        "cui-section-menu__filter-input",
-			"type":         "search",
-			"placeholder":  ph,
-			"aria-label":   ph,
+	field := searchfield.Field{
+		Class:       "cui-section-menu__filter-input",
+		Label:       ph,
+		Placeholder: ph,
+		SafeAttrs: html.Attrs{
 			"autocomplete": "off",
 			"spellcheck":   "false",
 			"enterkeyhint": "search",
-		}),
+		},
+	}
+	return html.Div(html.DivConfig{Class: "cui-section-menu__filter"},
+		render.Raw(`<svg class="cui-section-menu__filter-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>`),
+		field.Render(),
 	)
 }
 
@@ -203,7 +207,7 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 	cls := "cui-section-menu cui-section-menu--drawer"
 	if s.cfg.Filter {
 		top = append(top, sectionMenuFilter(s.cfg))
-		cls += " cui-section-menu--filter"
+		cls += " cui-section-menu--filter cui-slot-fill"
 	}
 	aria := s.cfg.AriaLabel
 	if aria == "" {
@@ -254,29 +258,36 @@ func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTM
 		labelChildren = append(labelChildren,
 			html.Span(html.TextConfig{Class: "cui-section-menu__eyebrow"}, render.Text(g.Eyebrow)))
 	}
-	labelChildren = append(labelChildren,
-		html.Span(html.TextConfig{Class: "cui-section-menu__group-label"}, render.Text(g.Label)),
+	label := html.Span(html.TextConfig{Class: "cui-section-menu__group-label"}, render.Text(g.Label))
+	if g.Href != "" {
+		label = sectionMenuLink(SectionItem{Label: g.Label, Href: g.Href}, "cui-section-menu__group-label")
+	}
+	labelChildren = append(labelChildren, label,
 		html.Span(html.TextConfig{Class: "cui-section-menu__count"}, render.Text(i18n.Number(ctx, len(g.Items)))))
 	list := html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...)
 
-	if rail {
+	group := func(children ...render.HTML) render.HTML {
 		return render.Tag("div", map[string]string{
 			"class": "cui-section-menu__group", "role": "group", "aria-label": g.Label,
-		}, html.Div(html.DivConfig{Class: "cui-section-menu__group-summary"}, labelChildren...), list)
+		}, children...)
+	}
+	header := html.Div(html.DivConfig{Class: "cui-section-menu__group-summary"}, labelChildren...)
+	if rail {
+		return group(header, list)
 	}
 
-	labelChildren = append(labelChildren,
-		render.Raw(`<svg class="cui-section-menu__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`))
-
-	attrs := map[string]string{
-		"class":               "cui-section-menu__group",
-		"data-hui-disclosure": "",
-	}
+	chevron := render.Raw(`<svg class="cui-section-menu__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`)
+	attrs := map[string]string{"data-hui-disclosure": ""}
 	if !g.Collapsed || hasActive {
 		attrs["open"] = ""
 	}
+	if g.Href != "" {
+		toggle := render.Tag("summary", map[string]string{"class": "cui-section-menu__group-summary", "aria-label": g.Label}, chevron)
+		return group(header, render.Tag("details", attrs, toggle, list))
+	}
+	attrs["class"] = "cui-section-menu__group"
 	return render.Tag("details", attrs,
-		render.Tag("summary", map[string]string{"class": "cui-section-menu__group-summary"}, labelChildren...),
+		render.Tag("summary", map[string]string{"class": "cui-section-menu__group-summary"}, append(labelChildren, chevron)...),
 		list,
 	)
 }
@@ -300,7 +311,7 @@ func mapWith(m map[string]string, k, v string) map[string]string {
 
 var sectionMenuStyle = registry.RegisterStyle("cui-section-menu", sectionMenuCSS)
 
-func sectionMenuCSS(_ style.Theme) string {
+func sectionMenuCSS(theme style.Theme) string {
 	return `[data-cui-comp="cui-section-menu"] {
   --cui-section-menu-inset: var(--ui-section-menu-inset, calc(var(--spacing-sm, 4px) * 3));
   --cui-section-menu-bg: var(--ui-section-menu-bg, var(--color-background, #fff));
@@ -377,8 +388,41 @@ func sectionMenuCSS(_ style.Theme) string {
 }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__group-summary::-webkit-details-marker { display: none; }
 [data-cui-comp="cui-section-menu"] summary.cui-section-menu__group-summary:hover { color: var(--color-text, currentColor); }
-/* A rail header is a label, not a control. */
 [data-cui-comp="cui-section-menu"] div.cui-section-menu__group-summary { cursor: default; }
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--spacing-touch-target, 44px);
+  color: inherit;
+  text-decoration: none;
+  text-underline-offset: 0.25em;
+}
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label:is(:hover, :focus-visible) { text-decoration: underline; }
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label:is(:hover, [aria-current="page"]) { color: var(--color-accent, #2563EB); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail a.cui-section-menu__group-label {
+  min-block-size: calc(var(--text-sm, 0.875rem) * var(--leading-snug, 1.4) + var(--spacing-sm, 4px) * 2.5);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group-summary:has(a) { align-items: center; padding-block: 0; }
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group + .cui-section-menu__group { margin-block-start: 0; }
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group-summary {
+  min-block-size: var(--spacing-touch-target, 44px);
+  align-items: center;
+  padding-block: 0;
+  padding-inline-end: 0;
+}
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__chevron { flex: 0 0 var(--spacing-touch-target, 44px); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(> details:not([hidden])) > .cui-section-menu__group-summary {
+  margin-inline-end: var(--spacing-touch-target, 44px);
+  padding-inline-end: calc(var(--spacing-sm, 4px) * 1.5);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details { margin-block-start: calc(-1 * var(--spacing-touch-target, 44px)); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details > summary {
+  margin-inline-start: auto;
+  padding: 0;
+  inline-size: var(--spacing-touch-target, 44px);
+  block-size: var(--spacing-touch-target, 44px);
+  justify-content: center;
+}
 /* The group holding the current page names itself in the accent. */
 [data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(.cui-section-menu__link[aria-current="page"]) > .cui-section-menu__group-summary { color: var(--color-accent, #2563EB); }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__eyebrow { color: var(--fui-section-menu-eyebrow-color, var(--color-text-subtle, #71717A)); font-family: var(--font-mono, ui-monospace, monospace); letter-spacing: 0; }
@@ -395,7 +439,7 @@ func sectionMenuCSS(_ style.Theme) string {
   transition: transform var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
   opacity: var(--ui-section-menu-chevron-opacity, 0.7);
 }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__group[open] > .cui-section-menu__group-summary .cui-section-menu__chevron {
+[data-cui-comp="cui-section-menu"] details[open] > .cui-section-menu__group-summary .cui-section-menu__chevron {
   transform: rotate(180deg);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -433,9 +477,9 @@ func sectionMenuCSS(_ style.Theme) string {
   border-radius: var(--radii-md, 8px);
   background: var(--color-background, #fff);
   color: var(--color-text, currentColor);
-  font: inherit;
   outline: none;
 }
+` + style.TextControlCSS(`[data-cui-comp="cui-section-menu"] .cui-section-menu__filter-input`, theme) + `
 [data-cui-comp="cui-section-menu"] .cui-section-menu__filter-input:focus-visible {
   border-color: var(--color-accent, #2563EB);
   box-shadow: 0 0 0 calc(var(--stroke-thin, 1px) * 3) var(--cui-section-menu-dot-ring);

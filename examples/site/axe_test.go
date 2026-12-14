@@ -264,7 +264,7 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	// would double the suite, so only the pages whose responsive layout is most
 	// likely to collapse tap targets below the 24px WCAG 2.2 target-size floor.
 	mobileSubset := []string{
-		"/", "/get-started", "/components/", "/components/datatable",
+		"/", "/philosophy", "/get-started", "/components/", "/components/datatable",
 		"/components/filtertoolbar", "/components/multiselect",
 		"/components/recordsummary", "/components/metricband",
 		"/components/toggleaction", "/components/pagination",

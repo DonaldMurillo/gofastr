@@ -2,11 +2,26 @@ package ui
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
+
+func TestSearchControlsFollowThemeBreakpoint(t *testing.T) {
+	theme := style.DefaultTheme()
+	theme.Breakpoints.MD.Value = 840
+	for _, entry := range registry.All() {
+		if entry.Name != "ui-search-input" && entry.Name != "cui-section-menu" {
+			continue
+		}
+		css := entry.CSSFor(theme)
+		if !strings.Contains(css, "@media (max-width: 839.98px)") || !strings.Contains(css, "@media (pointer: coarse)") {
+			t.Errorf("%s should restore base text below the theme's md breakpoint and on coarse pointers", entry.Name)
+		}
+	}
+}
 
 // Text controls draw at text-sm on desktop, but iOS Safari zooms the
 // page into any focused control whose text is under 16px. Each sheet
@@ -17,6 +32,7 @@ func TestTextControlsAreBaseSizeOnPhones(t *testing.T) {
 		"ui-form-field", "ui-textarea", "ui-select", "ui-combobox",
 		"ui-tag-input", "ui-input-group", "ui-password-input",
 		"ui-number-input", "ui-time-picker", "ui-search-input",
+		"cui-section-menu",
 	}
 	thm := style.DefaultTheme()
 	sheets := map[string]string{}

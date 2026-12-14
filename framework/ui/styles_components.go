@@ -275,10 +275,14 @@ func codeBlockCSS(_ style.Theme) string {
   border-radius: var(--radii-full, 9999px);
   background: var(--ui-code-block-status-color, var(--color-success, #166534));
 }
-[data-cui-comp="ui-code-block"] .fui-code-block__file { color: var(--color-code-text, #E4E4E7); }
+[data-cui-comp="ui-code-block"] .fui-code-block__file {
+  color: var(--color-code-text, #E4E4E7);
+  overflow-wrap: anywhere;
+}
 [data-cui-comp="ui-code-block"] .fui-code-block__meta {
   margin-inline-start: auto;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: calc(var(--spacing-sm, 4px) * 2.5);
 }

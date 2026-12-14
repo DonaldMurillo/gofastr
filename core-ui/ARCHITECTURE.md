@@ -1097,6 +1097,9 @@ Initial or freshly rendered menus can also use the server's current-page
 mark. SectionMenu formats both filtered and total counts through the kernel's
 `formatNumber`, retaining the page language's digits after filtering and
 clearing; the number-fill lint also rejects raw slash-separated count ratios.
+With `SectionGroup.Href`, the group label links to its index independently
+of the sheet's native disclosure. The filter matches the index by label
+without counting it as a child. A matching child keeps its group visible.
 
 **The flow for an in-page update** (e.g. clicking "page 2" on a pagination island):
 
@@ -2769,7 +2772,11 @@ breakpoint so the trail's text still determines its width in a toolbar.
 `StepRail` queries the nearest `ui.Container`, with the hosted page body as
 its fallback. Viewport queries still belong to behavior that depends on the
 browser window, such as the sidebar drawer and form controls' phone zoom
-floor.
+floor. `interactive.SectionMenu` and `ui.SearchInput` share the native
+field in `internal/searchfield` and text sizing in `style.TextControlCSS`. Only the form control
+needs a name and ID. A filterable menu puts `cui-slot-fill` on its slot
+root so the bottom sheet stays at its 75vh limit when the list shrinks
+with the software keyboard open.
 
 Hosted pages expose the logical safe-area insets to fixed controls. The skip
 link, floating notifications, and back-to-top button add those insets to
@@ -3519,10 +3526,14 @@ Component action registries return actions in event-name order, keeping
 generated action scripts byte-stable across renders and replicas.
 
 The `core-ui/widget` registry continues to drive widgets (their
-position chrome, slot composition, RPC endpoints). Widgets that
-host styled components benefit from the same on-demand loader: the
-mounted chrome HTML is scanned in `mountWidget` and any new
-`data-cui-comp` triggers a load. Widget chrome CSS itself still
+position chrome, slot composition, RPC endpoints). For a fetched
+backdrop widget, `_mountByName` requests the widget stylesheet alongside
+the HTML. It parses the HTML off-document and uses `_sheetsFor` to wait
+for the widget and its marked components before `mountWidget` calls
+`showModal()`. This wait is bounded. Navigation, a newer open or a
+replaced layer can invalidate the pending mount. Behavior modules still
+load on insertion. Other widgets scan for component CSS at mount.
+Widget chrome CSS itself still
 serves from the widget's `StylePath` (default
 `/core-ui/widget/<name>/style.css`) under the prefix of the router
 group `Mount` was given, the URL the widget catalog publishes; future

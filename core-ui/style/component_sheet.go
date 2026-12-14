@@ -7,6 +7,17 @@ import (
 	"strings"
 )
 
+func TextControlCSS(selector string, theme Theme) string {
+	width := theme.Breakpoints.MD.Value
+	if width == 0 {
+		width = DefaultTheme().Breakpoints.MD.Value
+	}
+	belowMD := fmt.Sprintf("(max-width: %.2fpx)", float64(width)-0.02)
+	return strings.NewReplacer("CONTROL", selector, "(--below-md)", belowMD).Replace(`CONTROL { font: inherit; font-size: var(--text-sm, 0.875rem); }
+@media (--below-md) { CONTROL { font-size: var(--text-base, 1rem); } }
+@media (pointer: coarse) { CONTROL { font-size: var(--text-base, 1rem); } }`)
+}
+
 // ComponentSheet builds component-scoped CSS.
 type ComponentSheet struct {
 	name  string

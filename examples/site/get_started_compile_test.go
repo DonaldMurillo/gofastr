@@ -1,52 +1,170 @@
 package main
 
-// Executable-docs gate for the /get-started page.
-//
-// The Get Started page is the most-traveled adoption path, and its two Go
-// code blocks (the sample entity declaration and the "add a page" screen)
-// are the first Go a reader pastes. They drifted before: the entity sample
-// used a top-level `CRUD:` field after that field moved onto
-// entity.ExposureConfig, so the sample stopped compiling as Go and nobody
-// noticed, there was no test rendering the page and compiling what it shows.
-//
-// This gate renders GetStartedScreen, extracts every Go code block (the
-// ui.CodeBlock samples, the terminal blocks are shell, not Go), wraps each
-// snippet in a minimal harness that supplies the package context + imports a
-// reader would already have, and compiles it against the local tree via a
-// replace directive. A snippet that drifts from the framework's real API
-// fails CI here, not in a reader's editor.
-//
-// Red-first: this test was committed against the broken `CRUD:` sample and
-// watched fail before the fix landed.
-
 import (
+	"bufio"
+	"context"
 	"html"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
 )
 
 const gsGoFastrModule = "github.com/DonaldMurillo/gofastr"
 
 func TestGetStartedGoBlocksCompile(t *testing.T) {
 	page := string((&GetStartedScreen{}).Render())
-
+	plain := html.UnescapeString(gsStripTags(page))
+	for _, commands := range []string{
+		"go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest",
+		"gofastr init myapp --no-entity\ncd myapp\ngo mod tidy\ngofastr dev",
+		"gofastr verify\ngofastr build",
+	} {
+		if !strings.Contains(plain, commands) {
+			t.Fatalf("missing tutorial commands: %s", commands)
+		}
+	}
 	blocks := extractGetStartedGoBlocks(t, page)
-	if len(blocks) == 0 {
-		t.Fatal("no Go code blocks found on /get-started — extraction is broken or the page changed shape")
+	next := func(file string) string {
+		t.Helper()
+		if len(blocks) == 0 || blocks[0].filename != file {
+			t.Fatalf("expected next tutorial edit in %s, remaining blocks: %v", file, blocks)
+		}
+		source := blocks[0].source
+		blocks = blocks[1:]
+		return source
 	}
 
-	for _, b := range blocks {
-		t.Run(b.label, func(t *testing.T) {
-			src, ok := wrapGetStartedSnippet(b.filename, b.source)
-			if !ok {
-				t.Fatalf("no compile harness for code block %q — add one in wrapGetStartedSnippet", b.filename)
-			}
-			compileGetStartedSnippet(t, src, b.label)
-		})
+	root, work := gsRepoRoot(t), t.TempDir()
+	cli := filepath.Join(work, "gofastr")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	project := filepath.Join(work, "myapp")
+	run := func(dir, name string, args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), name, args...)
+		cmd.WaitDelay = 5 * time.Second
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", cmd, err, out)
+		}
+	}
+	run(root, "go", "build", "-o", cli, "./cmd/gofastr")
+	run(work, cli, "init", "myapp", "--no-entity")
+	if err := gsCopyFile(filepath.Join(root, "go.sum"), filepath.Join(project, "go.sum")); err != nil {
+		t.Fatal(err)
+	}
+	run(project, "go", "mod", "edit", "-require="+gsGoFastrModule+"@v0.0.0", "-replace="+gsGoFastrModule+"="+root)
+	run(project, "go", "mod", "tidy")
+
+	write := func(file string) {
+		t.Helper()
+		gsWriteFile(t, filepath.Join(project, file), next(file)+"\n")
+	}
+	edit := func(file, anchor, replacement string) {
+		t.Helper()
+		path := filepath.Join(project, file)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(data), anchor) != 1 {
+			t.Fatalf("expected one %q in %s", anchor, file)
+		}
+		gsWriteFile(t, path, strings.Replace(string(data), anchor, replacement, 1))
+	}
+	check := func() { run(project, "go", "build", "-o", os.DevNull, ".") }
+	edit("screens.go", `Title:    "myapp",`, next("screens.go"))
+	check()
+	write("screens.go")
+	const home = `site.Register("/", &HomeScreen{}, nil)`
+	edit("main.go", home, home+"\n"+next("main.go"))
+	check()
+	write("layout.go")
+	edit("main.go", home, next("main.go")+"\n"+home)
+	check()
+	insertAfter := `ui.PageHeader(ui.PageHeaderConfig{Title: "Writing session"}),`
+	addChild := func() {
+		t.Helper()
+		child := next("screens.go")
+		edit("screens.go", insertAfter, insertAfter+"\n"+child)
+		insertAfter = child
+		check()
+	}
+	addChild()
+	addChild()
+	write("prompt.go")
+	const mount = "fwApp.Mount(uihost.New(site))"
+	edit("main.go", mount, next("main.go")+"\n"+mount)
+	addChild()
+	if len(blocks) != 0 {
+		t.Fatalf("untested tutorial edits: %v", blocks)
+	}
+	if !testing.Short() {
+		run(project, cli, "verify")
+		run(project, cli, "build")
+		t.Run("browser", func(t *testing.T) { gsTryApp(t, project) })
+	}
+}
+
+func gsTryApp(t *testing.T, project string) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	server := exec.CommandContext(ctx, filepath.Join(project, "bin", "server"))
+	server.Dir = project
+	server.Env = append(os.Environ(), "PORT=127.0.0.1:0")
+	server.WaitDelay = 5 * time.Second
+	server.Stderr = os.Stderr
+	stdout, err := server.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = server.Wait()
+	}()
+	var base string
+	lines := bufio.NewScanner(stdout)
+	for lines.Scan() {
+		if _, addr, ok := strings.Cut(lines.Text(), "Server running at "); ok {
+			base = addr
+			break
+		}
+	}
+	if base == "" {
+		t.Fatalf("generated server did not report its address: %v", lines.Err())
+	}
+	if err := chromedp.Do(siteBrowserCtx(t),
+		chromedp.Navigate(base+"/"), pageReady(),
+		waitFor(`document.querySelector('h1').textContent === 'Writing room' && !window.__gofastr.loadedModules['headless-controls']`),
+		chromedp.Evaluate[chromedp.Void](`window.writingNav = document.querySelector('nav[aria-label="Main"]')`),
+		chromedp.Click(chromedp.CSS(`main a[href="/session"]`)),
+		waitFor(`location.pathname === '/session' && window.__gofastr.loadedModules['headless-controls']`),
+		waitFor(`window.writingNav.isConnected && document.querySelector('h1').textContent === 'Writing session'`),
+		chromedp.Evaluate[chromedp.Void](`const minutes = document.querySelector('input[name="minutes"]'); minutes.value = 30; minutes.dispatchEvent(new Event('input', {bubbles:true}))`),
+		chromedp.Click(chromedp.CSS(".fui-counter__inc")),
+		chromedp.Click(chromedp.CSS(".fui-counter__inc")),
+		waitFor(`document.querySelector('[data-cui-signal="rounds"]').textContent === '2'`),
+		chromedp.Click(chromedp.CSS(`[data-cui-rpc="/islands/prompt"]`)),
+		waitFor(`/^(A stranger|The last train|A postcard)/.test(document.querySelector('[data-cui-signal="prompt"]').textContent)`),
+		waitFor(`document.querySelector('[data-hui-slider-output]').textContent === '30' && document.querySelector('[data-cui-signal="rounds"]').textContent === '2'`),
+		chromedp.Click(chromedp.CSS(`nav[aria-label="Main"] a[href="/"]`)),
+		waitFor(`location.pathname === '/' && window.writingNav.isConnected`),
+		chromedp.Navigate(base+"/session"), pageReady(),
+		waitFor(`document.querySelector('[data-cui-signal="rounds"]').textContent === '0'`),
+	); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -109,42 +227,6 @@ func gsSplitLines(body string) []string {
 		lines = append(lines, line)
 	}
 	return lines
-}
-
-// wrapGetStartedSnippet wraps an extracted snippet in the package context +
-// imports a reader pasting it would already have, keyed by the block's
-// filename. The entity snippet is a bare app.Entity(...) statement, so it
-// needs a host function; the screen snippet is a type + methods, so it just
-// needs a package and imports. Adding a new Go block to the page means adding
-// a case here, the default returns false so a missing harness fails loudly
-// instead of silently compiling the wrong thing.
-func wrapGetStartedSnippet(filename, source string) (string, bool) {
-	switch {
-	case strings.HasSuffix(filename, "entities.go"):
-		// Mirrors entities/entities.go as `gofastr init` writes it: the
-		// declaration lives in package entities next to a boolPtr helper.
-		return "package entities\n\n" +
-			"import (\n" +
-			"\t\"github.com/DonaldMurillo/gofastr/core/schema\"\n" +
-			"\t\"github.com/DonaldMurillo/gofastr/framework\"\n" +
-			"\t\"github.com/DonaldMurillo/gofastr/framework/entity\"\n" +
-			")\n\n" +
-			"func boolPtr(b bool) *bool { return &b }\n\n" +
-			"func registerSample(app *framework.App) {\n" +
-			source + "\n" +
-			"}\n", true
-	case strings.HasSuffix(filename, "about.go"):
-		// A screen is a package main type whose Render returns markup.
-		return "package main\n\n" +
-			"import (\n" +
-			"\t\"github.com/DonaldMurillo/gofastr/core/render\"\n" +
-			"\t\"github.com/DonaldMurillo/gofastr/framework/ui\"\n" +
-			")\n\n" +
-			source + "\n\n" +
-			"func main() {}\n", true
-	default:
-		return "", false
-	}
 }
 
 // compileGetStartedSnippet writes the wrapped source into a throwaway module

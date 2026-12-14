@@ -328,13 +328,17 @@ Scoped sheets stop at nested owners and load automatically when their owner rend
 
 Compose page frames from `framework/ui` structural components:
 
-- **`ui.Stack{Screen: true, StickyHeader: true}`:** Makes the page at least viewport-tall, pins its `<header>` child, publishes `--ui-sticky-top` so sticky rails/toolbars/TOCs sit below it, and adds focus scroll margins (WCAG 2.4.11). Put the header *inside* the `Screen: true` stack as its first child.
+- **`ui.Stack{Screen: true, StickyHeader: true}`:** Put the `<header>` first inside the stack. The stack fills at least the viewport, pins the header, and publishes `--ui-sticky-top` for rails and toolbars. It also reserves room above focused controls and fragment targets so the header doesn’t cover them when you tab or follow a link.
 - **`ui.ContentRow`:** Combines `Sidebar`, `Toolbar`, `Aside`, and `l.Primary()`. Pick one scroll model (mutually exclusive):
   - `Viewport: true` — desktop panes scroll independently (good for full-screen workspaces and `ui.ListDetail`).
   - `Sticky: true` — window stays the scroller while sidebar and toolbar stick below `--ui-sticky-top` (good for docs and admin consoles).
   - `Dense: true` — applies compact density (36px controls) on fine pointers (mouse/trackpad) while keeping 44px touch targets on phones.
   - `PhoneNavFlush: true` / `PhoneAsideFlush: true` — removes mobile column separators when navigation/TOC uses a floating `PhoneSheet` or header drawer trigger (`ui.SidebarDrawerTrigger`).
 - **Mobile navigation & TOC sheets:** `interactive.SectionMenu` (`FillColumn: true`, `Filter: true`, `SwapAt: interactive.SwapMD`/`SwapLG`, paired with `SectionMenuDrawer`/`SectionMenuDrawerFunc`) and `ui.TableOfContents` / `ui.AnchoredRail` (`PhoneSheet: true`, or `PhoneSheetTop: true` when a page already has a bottom pill) fold smoothly into native mobile sheets.
+- **Phone outline:** Wrap a custom rail in `interactive.PhoneSheet` with `Top: true` to pin its trigger below the sticky header. The trigger shows the active heading as you scroll. On desktop the same rail renders beside the article.
+- **Long navigation trees:** Set `SectionMenuConfig.Filter` to `true` so readers can narrow the list. Desktop groups stay expanded. On phones, `SectionGroup.Collapsed` starts a group closed unless it contains the current page. The drawer’s search field uses `--text-base` (16px by default) to avoid zooming the page on focus in iOS Safari.
+- **Group landing pages:** Set `SectionGroup.Href` to link the group name directly to its index. For example, `SectionGroup{Label: "Components", Href: "/components/", Items: controls}` lists only the individual controls. On phones, the chevron beside the link expands or collapses the list without navigating.
+- **Heading links:** `ui.Markdown` headings with an ID use the same scroll margin as `ui.Section`. A jump from the outline leaves the heading below the sticky header and phone bar. Set `--ui-section-scroll-margin` to override the combined offset.
 
 ## Prefetch, scroll & history
 

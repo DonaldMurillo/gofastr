@@ -52,7 +52,7 @@ func layoutCSS(_ style.Theme) string {
    sheet's bar and the focus ring's room) makes it scroll out. A control
    in a sticky bar is already where the bar holds it, and the browser
    does not scroll for it. */
-:where([data-cui-comp="ui-layout"].fui-stack--sticky-header :focus) {
+:where([data-cui-comp="ui-layout"].fui-stack--sticky-header :is(:focus, :target)) {
   scroll-margin-block-start: calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-offset, 0px) + var(--spacing-sm, 4px));
 }
 :where([data-cui-comp="ui-layout"]).fui-stack {
