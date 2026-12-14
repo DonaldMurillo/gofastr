@@ -200,10 +200,17 @@ var panicShapes = []struct {
 	{"string", func() { panic("boom") }},
 	{"error", func() { panic(errors.New("boom")) }},
 	{"struct", func() { panic(struct{ Code int }{500}) }},
-	{"nil-deref", func() { var p *int; _ = *p }},
-	{"index-out-of-range", func() { var s []string; _ = s[1] }},
-	{"nil-map-write", func() { var m map[string]string; m["x"] = "y" }},
+	{"nil-deref", func() { p := nilIntPtr(); _ = *p }},
+	{"index-out-of-range", func() { s := nilStrings(); _ = s[1] }},
+	{"nil-map-write", func() { m := nilStringMap(); m["x"] = "y" }},
 }
+
+// nilStrings and nilStringMap, like nilIntPtr, hand the shapes their nil
+// through a call so the nilness analyzer does not read the deliberate
+// panic as a defect.
+func nilStrings() []string { return nil }
+
+func nilStringMap() map[string]string { return nil }
 
 func TestHooks_RecoverPanicsAsErrors(t *testing.T) {
 	for _, shape := range panicShapes {
