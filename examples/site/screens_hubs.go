@@ -207,16 +207,14 @@ func interactivityHub() *TeachHubScreen {
 // it: without script it navigates, with it the runtime swaps this
 // island in place and writes the URL after the swap.
 ui.DataTable(ui.DataTableConfig{
-    Columns: []ui.Column{
-        {Key: "name", Header: "Name", Sortable: true},
-        {Key: "email", Header: "Email"},
-    },
-    Rows: rows,
     Island: headless.Island{
         Signal:   "customers",
         Endpoint: "/customers/table",
     },
-})`,
+}, customers,
+    ui.TextColumn(ui.Column{Key: "name", Header: "Name", Sortable: true}, func(row Customer) string { return row.Name }),
+    ui.TextColumn(ui.Column{Header: "Email"}, func(row Customer) string { return row.Email }),
+)`,
 				RefSlug: "interactive-patterns",
 			},
 			{
@@ -392,12 +390,12 @@ func frameworkHub() *TeachHubScreen {
 	return &TeachHubScreen{
 		Name:  "Framework",
 		Title: "Building an application",
-		Desc:  "The framework layer of GoFastr: UI components, theming, auth, access control, migrations, and optional CRUD entities on top of core.",
-		Lede:  "Start with a screen. Add sign-in when you need to know who’s using it, permissions when people have different roles, and entities when several interfaces share the same data.",
+		Desc:  "GoFastr screens, themes, authentication, permissions, migrations and entities.",
+		Lede:  "Build a settings screen, apply your theme and decide who can change the settings.",
 		Concepts: []hubConcept{
 			{
 				Title:    "Components",
-				Body:     []render.HTML{hubP("framework/ui composes intent, not tags: PageHeader, DataTable, Form, Card, charts. Each ships its own CSS through the theme, so a page inherits your look for free.")},
+				Body:     []render.HTML{hubP("Put the screen title and its main action together in a PageHeader.")},
 				CodeFile: "screen.go",
 				CodeLang: "go",
 				Code: `ui.PageHeader(ui.PageHeaderConfig{
@@ -411,7 +409,7 @@ func frameworkHub() *TeachHubScreen {
 			},
 			{
 				Title:    "Theming",
-				Body:     []render.HTML{hubP("One typed theme drives every color, space, and font as CSS variables. Change a token and every component updates. You never edit a component's CSS to reskin an app.")},
+				Body:     []render.HTML{hubP("Set Primary once to change the accent color across components, including the Save button.")},
 				CodeFile: "theme.go",
 				CodeLang: "go",
 				Code: `t := theme.Default(theme.Overrides{
@@ -425,7 +423,7 @@ site.WithTheme(t)`,
 			},
 			{
 				Title:    "Auth",
-				Body:     []render.HTML{hubP("Login, sessions, OAuth, magic-link, 2FA, password reset. Each is a plugin you add to an auth manager; the middleware puts the signed-in user on the request.")},
+				Body:     []render.HTML{hubP("Register sign-in methods with the auth manager. Its middleware identifies the user on each request.")},
 				CodeFile: "auth.go",
 				CodeLang: "go",
 				Code: `authMgr := auth.New(auth.AuthConfig{

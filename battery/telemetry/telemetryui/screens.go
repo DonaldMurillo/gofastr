@@ -432,14 +432,7 @@ func (s *Screens) requests(ctx context.Context, rowsOnly bool) render.HTML {
 	cur := readCursor(q)
 	lo, hi, oldestFirst := cur.bounds(from)
 	tq := itel.TraceQuery{Route: route, Issue: issue, From: lo, To: hi, OldestFirst: oldestFirst}
-	switch show {
-	case "failed":
-		tq.Failed = true
-	case "slow":
-		tq.MinDur = s.tel.SlowThreshold()
-	default:
-		show = ""
-	}
+	show = s.narrowByShow(&tq, show)
 	traces, err := store.Traces(tq, requestsPerPage+1)
 	if err != nil {
 		slog.ErrorContext(ctx, "telemetry: list requests", "err", err)
@@ -470,56 +463,20 @@ func (s *Screens) requests(ctx context.Context, rowsOnly bool) render.HTML {
 	if route != "" || issue != "" {
 		emptySub = i18nui.TelemetryRequestsEmptyNarrow
 	}
-	var routeChip render.HTML
-	if route != "" {
-		routeChip = ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
-			ui.Tag(ui.TagConfig{Ctx: ctx, Label: i18nui.TelemetryRouteFilter.Text(ctx, map[string]any{"route": route})}),
-			ui.Link(ui.LinkConfig{Href: here(show, ""), Text: i18nui.TelemetryRouteClear.Text(ctx), Variant: ui.LinkMuted}))
-	}
+	routeChip := requestFilterChips(ctx, route, issue, here(show, ""), link(path, "show", show, "route", route, "window", wkey))
 
-	if issue != "" {
-		routeChip = page(routeChip, ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
-			ui.Tag(ui.TagConfig{Ctx: ctx, Label: i18nui.TelemetryIssueFilter.Text(ctx), Variant: ui.StatusInfo}),
-			ui.Link(ui.LinkConfig{Href: link(path, "show", show, "route", route, "window", wkey), Text: i18nui.TelemetryIssueClear.Text(ctx)})))
-	}
-
-	now := s.now()
 	cols := []ui.Column{
 		{Key: "route", Header: i18nui.TelemetryColRoute.Text(ctx), Phone: ui.PhoneTitle, Wrap: true},
 		{Key: "status", Header: i18nui.TelemetryColStatus.Text(ctx), Phone: ui.PhoneMeta},
 		{Key: "took", Header: i18nui.TelemetryColDuration.Text(ctx), Align: "end", Phone: ui.PhoneDetail},
 		{Key: "time", Header: i18nui.TelemetryColTime.Text(ctx), Phone: ui.PhoneSubtitle},
 	}
-	rows := make([]ui.Row, len(traces))
-	for i, t := range traces {
-		name := t.Route
-		if name == "" {
-			name = i18nui.TelemetryRequest.Text(ctx)
-		}
-		routeCell := ui.Link(ui.LinkConfig{Href: link(path, "show", show, "route", route, "issue", issue, "window", wkey,
-			"before", cursorParam(cur.before), "after", cursorParam(cur.after), "trace", t.TraceID) + atTop, Text: name,
-			ExtraAttrs: html.Attrs{"aria-label": i18nui.TelemetryOpenTraceOf.Text(ctx, map[string]any{
-				"route": name, "time": i18n.DateTime(ctx, t.Time.UTC(), i18n.DateMedium, i18n.TimeLong)})}})
-		switch p := pathBeside(t.Route, t.Path); {
-		case t.Error && t.Err != "":
-			routeCell = ui.Stack(ui.StackConfig{Gap: ui.GapNone}, routeCell, ui.Muted(render.Text(t.Err)))
-		case p != "":
-			routeCell = ui.Stack(ui.StackConfig{Gap: ui.GapNone}, routeCell, ui.Muted(render.Text(p)))
-		}
-		took := render.HTML(render.Text(ui.DurationText(ctx, t.Dur)))
-		if slow := s.tel.SlowThreshold(); slow > 0 && t.Dur >= slow {
-			took = ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter, Justify: ui.JustifyEnd, NoWrap: true},
-				ui.StatusBadge(ui.StatusBadgeConfig{Label: i18nui.TelemetrySlow.Text(ctx), Variant: ui.StatusWarning}), took)
-		}
-		rows[i] = ui.Row{ID: t.TraceID, Cells: map[string]render.HTML{
-			"route":  routeCell,
-			"status": statusBadge(ctx, t.Status, t.Error, t.FailedSteps),
-			"took":   took,
-			"time":   timeCell(ctx, now, t.Time),
-		}}
-	}
-	table := ui.DataTable(ui.DataTableConfig{
-		Columns: cols, Rows: rows, Ctx: ctx,
+	rows := s.requestRows(ctx, traces, func(traceID string) string {
+		return link(path, "show", show, "route", route, "issue", issue, "window", wkey,
+			"before", cursorParam(cur.before), "after", cursorParam(cur.after), "trace", traceID) + atTop
+	})
+	table := ui.DataTableRows(ui.DataTableConfig{
+		Ctx:     ctx,
 		Caption: i18nui.TelemetryRequests.Text(ctx), CaptionHidden: true,
 		Responsive: ui.ResponsiveRows,
 		Empty: ui.EmptyStateConfig{
@@ -527,7 +484,7 @@ func (s *Screens) requests(ctx context.Context, rowsOnly bool) render.HTML {
 			HeadingLevel: 2,
 			Description:  emptySub.Text(ctx),
 		},
-	})
+	}, cols, rows)
 	var newest, oldest time.Time
 	if len(traces) > 0 {
 		newest, oldest = traces[0].Time, traces[len(traces)-1].Time
@@ -550,6 +507,73 @@ func (s *Screens) requests(ctx context.Context, rowsOnly bool) render.HTML {
 		Actions:  s.liveBadge(ctx, live),
 	})
 	return page(s.tabNav(ctx, tabRequests), header, s.firing(ctx), controls(segments, ranges), filters, routeChip, s.rows(live, src, table, pages))
+}
+
+func (s *Screens) narrowByShow(tq *itel.TraceQuery, show string) string {
+	switch show {
+	case "failed":
+		tq.Failed = true
+	case "slow":
+		tq.MinDur = s.tel.SlowThreshold()
+	default:
+		return ""
+	}
+	return show
+}
+
+func requestFilterChips(ctx context.Context, route, issue, clearRoute, clearIssue string) render.HTML {
+	var chips render.HTML
+	if route != "" {
+		chips = ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
+			ui.Tag(ui.TagConfig{Ctx: ctx, Label: i18nui.TelemetryRouteFilter.Text(ctx, map[string]any{"route": route})}),
+			ui.Link(ui.LinkConfig{Href: clearRoute, Text: i18nui.TelemetryRouteClear.Text(ctx), Variant: ui.LinkMuted}))
+	}
+	if issue != "" {
+		chips = page(chips, ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
+			ui.Tag(ui.TagConfig{Ctx: ctx, Label: i18nui.TelemetryIssueFilter.Text(ctx), Variant: ui.StatusInfo}),
+			ui.Link(ui.LinkConfig{Href: clearIssue, Text: i18nui.TelemetryIssueClear.Text(ctx)})))
+	}
+	return chips
+}
+
+func (s *Screens) requestRows(ctx context.Context, traces []itel.TraceSummary, open func(traceID string) string) []ui.Row {
+	now := s.now()
+	rows := make([]ui.Row, len(traces))
+	for i, t := range traces {
+		rows[i] = ui.Row{ID: t.TraceID, Cells: map[string]render.HTML{
+			"route":  requestRouteCell(ctx, t, open(t.TraceID)),
+			"status": statusBadge(ctx, t.Status, t.Error, t.FailedSteps),
+			"took":   s.requestTookCell(ctx, t.Dur),
+			"time":   timeCell(ctx, now, t.Time),
+		}}
+	}
+	return rows
+}
+
+func requestRouteCell(ctx context.Context, t itel.TraceSummary, href string) render.HTML {
+	name := t.Route
+	if name == "" {
+		name = i18nui.TelemetryRequest.Text(ctx)
+	}
+	cell := ui.Link(ui.LinkConfig{Href: href, Text: name,
+		ExtraAttrs: html.Attrs{"aria-label": i18nui.TelemetryOpenTraceOf.Text(ctx, map[string]any{
+			"route": name, "time": i18n.DateTime(ctx, t.Time.UTC(), i18n.DateMedium, i18n.TimeLong)})}})
+	switch p := pathBeside(t.Route, t.Path); {
+	case t.Error && t.Err != "":
+		return ui.Stack(ui.StackConfig{Gap: ui.GapNone}, cell, ui.Muted(render.Text(t.Err)))
+	case p != "":
+		return ui.Stack(ui.StackConfig{Gap: ui.GapNone}, cell, ui.Muted(render.Text(p)))
+	}
+	return cell
+}
+
+func (s *Screens) requestTookCell(ctx context.Context, dur time.Duration) render.HTML {
+	took := render.HTML(render.Text(ui.DurationText(ctx, dur)))
+	if slow := s.tel.SlowThreshold(); slow > 0 && dur >= slow {
+		took = ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter, Justify: ui.JustifyEnd, NoWrap: true},
+			ui.StatusBadge(ui.StatusBadgeConfig{Label: i18nui.TelemetrySlow.Text(ctx), Variant: ui.StatusWarning}), took)
+	}
+	return took
 }
 
 func pathBeside(route, path string) string {
@@ -784,8 +808,8 @@ func (s *Screens) Issues(ctx context.Context) render.HTML {
 	if leftOut > 0 {
 		note = ui.Callout(ui.CalloutConfig{Variant: ui.StatusWarning, Standing: true}, render.Text(i18nui.TelemetryIssuesLeftOut.Text(ctx, map[string]any{"n": i18n.Number(ctx, leftOut)})))
 	}
-	table := ui.DataTable(ui.DataTableConfig{
-		Columns: cols, Rows: rows, Ctx: ctx,
+	table := ui.DataTableRows(ui.DataTableConfig{
+		Ctx:     ctx,
 		Caption: i18nui.TelemetryIssues.Text(ctx), CaptionHidden: true,
 		Responsive: ui.ResponsiveCards,
 		Empty: ui.EmptyStateConfig{
@@ -793,7 +817,7 @@ func (s *Screens) Issues(ctx context.Context) render.HTML {
 			HeadingLevel: 2,
 			Description:  i18nui.TelemetryIssuesEmptySub.Text(ctx),
 		},
-	})
+	}, cols, rows)
 	return page(s.tabNav(ctx, tabIssues), header, s.firing(ctx), filters, note, table)
 }
 
@@ -952,11 +976,11 @@ func (s *Screens) logTable(ctx context.Context, lines []itel.LogEntry, linkReque
 	if emptySub != (i18n.Phrase{}) {
 		es.Description = emptySub.Text(ctx)
 	}
-	return ui.DataTable(ui.DataTableConfig{
-		Columns: cols, Rows: rows, Ctx: ctx,
+	return ui.DataTableRows(ui.DataTableConfig{
+		Ctx:     ctx,
 		Caption: i18nui.TelemetryLogsCaption.Text(ctx), CaptionHidden: true,
 		Responsive: ui.ResponsiveCards, Empty: es,
-	})
+	}, cols, rows)
 }
 
 func levelBadge(l slog.Level) render.HTML {

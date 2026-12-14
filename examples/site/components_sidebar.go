@@ -1,38 +1,91 @@
 package main
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/framework/gallery"
 )
 
-func componentBranch() interactive.SectionGroup {
-	items := make([]interactive.SectionItem, 0, len(componentCatalog))
-	for _, entry := range componentCatalog {
-		items = append(items, interactive.SectionItem{Label: entry.Name, Href: "/components/" + entry.Slug})
-	}
-	slices.SortFunc(items, func(left, right interactive.SectionItem) int { return strings.Compare(left.Label, right.Label) })
-	return interactive.SectionGroup{Label: "Components", Href: "/components/", Items: items, Collapsed: true}
+type componentGroup struct {
+	ID, Name, Icon string
+	Entries        []componentEntry
 }
 
-// demoSectionMenuConfig powers the /components/section-menu showcase, a small
-// self-contained menu whose drawer is mounted in main.go like any real menu.
-//
-// Re-exported here as a wrapper because main.go and the catalog both call it
-// by this name; gallery owns the actual config.
+var componentGroups = []componentGroup{
+	newComponentGroup("buttons-links", "Actions and shortcuts", "mouse-pointer",
+		"button link copybutton toolbar actionlist shortcuthint kbd optimisticaction toggleaction"),
+	newComponentGroup("inputs", "Text and number inputs", "type",
+		"textfield textarea searchinput passwordinput onetimecode numberfield numberinput inputgroup counter"),
+	newComponentGroup("choices", "Choices and sliders", "sliders",
+		"checkbox checkboxgroup radio switch toggle select combobox multiselect taginput segmented slider rangeslider rating colorpicker colorfield"),
+	newComponentGroup("dates", "Dates and time", "calendar",
+		"datefield datepicker datetimefield timepicker"),
+	newComponentGroup("forms", "Forms and uploads", "upload-cloud",
+		"form formfield formsection formframe validationsummary conditionalfield formrepeater repeater fileupload dropzone stepwizard progresssteps"),
+	newComponentGroup("layout", "Layout and page structure", "layout",
+		"container stack cluster grid center box divider aspectratio sticky card pageheader listdetail workbench panehost"),
+	newComponentGroup("navigation", "Navigation", "compass",
+		"breadcrumbs tabs tabnav segmentedlinks sidebar sidebardrawertrigger sidebarbrand section-menu toc anchoredrail steprail backtotop skiplink tree languagemenu"),
+	newComponentGroup("data", "Search, filters and tables", "search",
+		"globalsearch commandpalette searchresults filtertoolbar filterchipbar filterrows datatable pagination selection columnpicker sortablelist"),
+	newComponentGroup("disclosure", "Menus, dialogs and disclosure", "layers",
+		"menu dropdown tooltip collapsible disclosure modal confirmaction drawer drawerbar bottomsheet"),
+	newComponentGroup("feedback", "Feedback and loading", "bell",
+		"banner callout notification notificationbell toast emptystate spinner progress skeleton skeletontimeline skeletonline pollingindicator networkretrybanner"),
+	newComponentGroup("tags-badges", "Records and activity", "list",
+		"recordsummary detaillist factbox entrylist timeline commentthread changelist shortid tag statusbadge statuspill rating-display"),
+	newComponentGroup("charts", "Metrics and charts", "activity",
+		"statcard statstrip metricband animatedcounter gauge barchart linechart piechart scatterchart heatmap sparkline waterfall"),
+	newComponentGroup("media", "Images and icons", "image",
+		"icon image pipelineimage thumbnail avatar avatargroup gallery lightbox carousel"),
+	newComponentGroup("code", "Code and documents", "code",
+		"codeblock codetabs diffviewer jsonviewer markdown terminalblock"),
+	newComponentGroup("marketing", "Page patterns and appearance", "sun",
+		"hero herosplit pricingcard authcard themetoggle themepicker"),
+	newComponentGroup("clientside-interactivity", "Interaction recipes", "zap",
+		"rpc-signal rpc-open-widget rpc-form-signal rpc-navigate optimisticinlineedit optimisticcreate optimisticdelete optimisticslow signal-store signal-animate scroll-reveal"),
+}
+
+func newComponentGroup(id, name, icon, slugs string) componentGroup {
+	group := componentGroup{ID: id, Name: name, Icon: icon}
+	for _, slug := range strings.Fields(slugs) {
+		entry, ok := gallery.Lookup(slug)
+		if !ok {
+			panic("unknown component: " + slug)
+		}
+		group.Entries = append(group.Entries, entry)
+	}
+	return group
+}
+
+func groupForComponent(slug string) componentGroup {
+	for _, group := range componentGroups {
+		for _, entry := range group.Entries {
+			if entry.Slug == slug {
+				return group
+			}
+		}
+	}
+	panic("missing component group: " + slug)
+}
+
+func componentBranches() (interactive.SectionGroup, []interactive.SectionItem) {
+	branch := interactive.SectionGroup{Label: "Components", Href: "/components/", Collapsed: true}
+	var recipes []interactive.SectionItem
+	for _, group := range componentGroups {
+		for _, entry := range group.Entries {
+			item := interactive.SectionItem{Label: entry.Name, Href: "/components/" + entry.Slug, Subgroup: group.Name}
+			if group.ID == "clientside-interactivity" {
+				recipes = append(recipes, item)
+			} else {
+				branch.Items = append(branch.Items, item)
+			}
+		}
+	}
+	return branch, recipes
+}
+
 func demoSectionMenuConfig() interactive.SectionMenuConfig {
 	return gallery.DemoSectionMenuConfig()
 }
-
-// groupCatalog, category-grouped catalog. Shared here to keep navigation
-// in lock-step with the showcase.
-func groupCatalog() []componentGroup {
-	return gallery.Grouped()
-}
-
-// componentGroup is the category-grouped slice the sidebar and the index
-// screen iterate. Alias of gallery.Group so callers can keep using the
-// unexported name they did when the catalog was local.
-type componentGroup = gallery.Group

@@ -1100,6 +1100,9 @@ clearing; the number-fill lint also rejects raw slash-separated count ratios.
 With `SectionGroup.Href`, the group label links to its index independently
 of the sheet's native disclosure. The filter matches the index by label
 without counting it as a child. A matching child keeps its group visible.
+Adjacent links with the same nonempty `SectionItem.Subgroup` share a native
+disclosure on both surfaces. Filtering opens matching branches temporarily;
+clearing the filter restores the reader's previous choices.
 
 **The flow for an in-page update** (e.g. clicking "page 2" on a pagination island):
 
@@ -2044,7 +2047,7 @@ attributes `runtime.js` acts on via its `extraAttrs` passthrough). The
 closed wire type makes that forgery **unrepresentable**, not merely denied:
 `Bindings`, `Actions`, and free prop bags have no place to live in the
 typed tree. A validated tree may never panic the renderer: the two named
-hazards (`html.Section` requiring a label, `ui.DataTable` panicking on empty
+hazards (`html.Section` requiring a label, `ui.DataTableRows` panicking on empty
 columns) are guarded, not `recover`'d, so a real component bug surfaces
 rather than hides.
 
@@ -3756,7 +3759,7 @@ the layer that matches your need:
 
 | You want | Use | Notes |
 | --- | --- | --- |
-| Table with sort / filter / pagination | `framework/ui.DataTable` | Island-driven, server-side sort/filter/pagination. No client-side re-implementation. |
+| Table with sort / filter / pagination | `framework/ui.DataTable` for typed records, `framework/ui.DataTableRows` for explicit rows | `TextColumn` escapes strings; `HTMLColumn` accepts component output. Both feed the same DataTable renderer. Sorting, filtering and pagination stay on the server. |
 | Categorical bar chart | `framework/ui.BarChart` | Pure-SVG, no JS. Per-bar color overrides, theme-primary default. Finite readings keep finite axes and fitted heights, including subnormal values and values near the float64 limit; unrepresentable headroom falls back to the data maximum. |
 | Multi-series line / area chart | `framework/ui.LineChart` | Pure-SVG time-series, no JS. Multiple series, area fill mode, palette cycling. The legend wraps by rune-counted entry width and reserves each row's height. Small heights expand to fit labels, the legend, and at least an 8px plot. |
 | Ratio chart (pie / donut) | `framework/ui.PieChart` | Pure-SVG, no JS. Slice colors from theme palette, configurable inner radius for donut. A zero or non-finite total renders the shared localized empty state instead of a blank SVG. |

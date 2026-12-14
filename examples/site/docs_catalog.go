@@ -639,7 +639,10 @@ func docsSectionMenuConfig() interactive.SectionMenuConfig {
 		groups = append(groups, readingGroups[intent.Slug])
 		switch intent.Slug {
 		case "ui":
-			groups = append(groups, componentBranch())
+			components, recipes := componentBranches()
+			interfaces := &groups[len(groups)-1]
+			interfaces.Items = append(interfaces.Items[:len(interfaces.Items):len(interfaces.Items)], recipes...)
+			groups = append(groups, components)
 		case "shipping":
 			groups = append(groups,
 				interactive.SectionGroup{Label: "Examples", Items: examples, Collapsed: true},

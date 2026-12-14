@@ -32,29 +32,27 @@ func TestDataTableRowsOnPhone(t *testing.T) {
 	}
 	head := `<meta name="viewport" content="width=device-width, initial-scale=1">` +
 		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
-	table := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{
-			{Key: "s", Fit: true, Phone: ui.PhoneLead},
-			{Key: "name", Header: "Name", Phone: ui.PhoneTitle},
-			{Key: "email", Header: "Email", Phone: ui.PhoneSubtitle},
-			{Key: "company", Header: "Company"},
-			{Key: "notes", Header: "Notes", Wrap: true},
-			{Key: "status", Header: "Status", Phone: ui.PhoneMeta},
-			{Key: "mrr", Header: "MRR", Align: "end", Phone: ui.PhoneDetail},
-			{Key: "a", Fit: true, Align: "end", Phone: ui.PhoneEnd},
-		},
+	table := ui.DataTableRows(ui.DataTableConfig{
 		Responsive: ui.ResponsiveRows,
-		Rows: []ui.Row{{Cells: map[string]render.HTML{
-			"s":       ui.Checkbox(ui.ToggleConfig{Name: "ids", ID: "sel", Value: "1", Label: "Select Ada", LabelHidden: true}),
-			"name":    render.HTML(`<a id="title" href="/c/1">Ada Lovelace of the Analytical Engine Company</a>`),
-			"email":   render.HTML(`<span id="sub">ada@analytical-engine.example</span>`),
-			"company": render.HTML(`<span id="co">Babbage Ltd</span>`),
-			"notes":   render.Text(strings.Repeat("a long note ", 20)),
-			"status":  render.HTML(`<span id="meta">active</span>`),
-			"mrr":     render.HTML(`<span id="detail">$99.00</span>`),
-			"a":       render.HTML(`<button id="menu">…</button>`),
-		}}},
-	})
+	}, []ui.Column{
+		{Key: "s", Fit: true, Phone: ui.PhoneLead},
+		{Key: "name", Header: "Name", Phone: ui.PhoneTitle},
+		{Key: "email", Header: "Email", Phone: ui.PhoneSubtitle},
+		{Key: "company", Header: "Company"},
+		{Key: "notes", Header: "Notes", Wrap: true},
+		{Key: "status", Header: "Status", Phone: ui.PhoneMeta},
+		{Key: "mrr", Header: "MRR", Align: "end", Phone: ui.PhoneDetail},
+		{Key: "a", Fit: true, Align: "end", Phone: ui.PhoneEnd},
+	}, []ui.Row{{Cells: map[string]render.HTML{
+		"s":       ui.Checkbox(ui.ToggleConfig{Name: "ids", ID: "sel", Value: "1", Label: "Select Ada", LabelHidden: true}),
+		"name":    render.HTML(`<a id="title" href="/c/1">Ada Lovelace of the Analytical Engine Company</a>`),
+		"email":   render.HTML(`<span id="sub">ada@analytical-engine.example</span>`),
+		"company": render.HTML(`<span id="co">Babbage Ltd</span>`),
+		"notes":   render.Text(strings.Repeat("a long note ", 20)),
+		"status":  render.HTML(`<span id="meta">active</span>`),
+		"mrr":     render.HTML(`<span id="detail">$99.00</span>`),
+		"a":       render.HTML(`<button id="menu">…</button>`),
+	}}})
 	body := `<div id="t">` + string(table) + `</div>`
 	srv := themeTestPageWithHead(t, head, body)
 	geom := `(() => {
@@ -104,13 +102,10 @@ func TestDataTableTruncatedColumn(t *testing.T) {
 		css.WriteString("\n")
 	}
 	head := "<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
-	table := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "a", Header: "Job"}, {Key: "e", Header: "Last error", Truncate: true}},
-		Rows: []ui.Row{{Cells: map[string]render.HTML{
-			"a": render.Text("j1"),
-			"e": ui.InlineCodeDanger("webhook: 502 Bad Gateway from " + strings.Repeat("https://hooks.example.com/billing/", 6)),
-		}}},
-	})
+	table := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "a", Header: "Job"}, {Key: "e", Header: "Last error", Truncate: true}}, []ui.Row{{Cells: map[string]render.HTML{
+		"a": render.Text("j1"),
+		"e": ui.InlineCodeDanger("webhook: 502 Bad Gateway from " + strings.Repeat("https://hooks.example.com/billing/", 6)),
+	}}})
 	srv := themeTestPageWithHead(t, head, `<div id="t" style="inline-size: 900px">`+string(table)+`</div>`)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800), prefersScheme("light"))
 	var got map[string]any
@@ -149,25 +144,23 @@ func TestDataTableRowsNarrowKeepTitle(t *testing.T) {
 	}
 	head := `<meta name="viewport" content="width=device-width, initial-scale=1">` +
 		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
-	table := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{
-			{Key: "s", Fit: true, Phone: ui.PhoneLead},
-			{Key: "name", Header: "Name", Phone: ui.PhoneTitle},
-			{Key: "stock", Header: "In stock", Phone: ui.PhoneSubtitle},
-			{Key: "category", Header: "Category", Phone: ui.PhoneMeta},
-			{Key: "price", Header: "Price", Align: "end", Phone: ui.PhoneDetail},
-			{Key: "a", Fit: true, Align: "end", Phone: ui.PhoneEnd},
-		},
+	table := ui.DataTableRows(ui.DataTableConfig{
 		Responsive: ui.ResponsiveRows,
-		Rows: []ui.Row{{Cells: map[string]render.HTML{
-			"s":        ui.Checkbox(ui.ToggleConfig{Name: "ids", ID: "sel", Value: "1", Label: "Select", LabelHidden: true}),
-			"name":     render.HTML(`<a id="title" href="/p/1">Cordless Drill</a>`),
-			"stock":    ui.StatusBadge(ui.StatusBadgeConfig{Label: "Yes", ID: "sub"}),
-			"category": ui.StatusBadge(ui.StatusBadgeConfig{Label: "Accessories", Dot: true, ID: "meta"}),
-			"price":    render.HTML(`<span id="detail">129.00</span>`),
-			"a":        render.HTML(`<button id="menu" style="inline-size: 36px">…</button>`),
-		}}},
-	})
+	}, []ui.Column{
+		{Key: "s", Fit: true, Phone: ui.PhoneLead},
+		{Key: "name", Header: "Name", Phone: ui.PhoneTitle},
+		{Key: "stock", Header: "In stock", Phone: ui.PhoneSubtitle},
+		{Key: "category", Header: "Category", Phone: ui.PhoneMeta},
+		{Key: "price", Header: "Price", Align: "end", Phone: ui.PhoneDetail},
+		{Key: "a", Fit: true, Align: "end", Phone: ui.PhoneEnd},
+	}, []ui.Row{{Cells: map[string]render.HTML{
+		"s":        ui.Checkbox(ui.ToggleConfig{Name: "ids", ID: "sel", Value: "1", Label: "Select", LabelHidden: true}),
+		"name":     render.HTML(`<a id="title" href="/p/1">Cordless Drill</a>`),
+		"stock":    ui.StatusBadge(ui.StatusBadgeConfig{Label: "Yes", ID: "sub"}),
+		"category": ui.StatusBadge(ui.StatusBadgeConfig{Label: "Accessories", Dot: true, ID: "meta"}),
+		"price":    render.HTML(`<span id="detail">129.00</span>`),
+		"a":        render.HTML(`<button id="menu" style="inline-size: 36px">…</button>`),
+	}}})
 	srv := themeTestPageWithHead(t, head, `<div id="t" style="padding-inline: 24px">`+string(table)+`</div>`)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(320, 720), prefersScheme("light"))
 	var got map[string]any
@@ -221,21 +214,19 @@ func TestDataTableRowsFitCellsKeepTheirContent(t *testing.T) {
 	}
 	head := `<meta name="viewport" content="width=device-width, initial-scale=1">` +
 		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
-	table := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{
-			{Key: "event", Header: "Event", Phone: ui.PhoneTitle},
-			{Key: "status", Header: "Status", Fit: true, Phone: ui.PhoneMeta},
-			{Key: "code", Header: "Response", Fit: true, Phone: ui.PhoneDetail},
-			{Key: "when", Header: "When", Fit: true, Phone: ui.PhoneSubtitle},
-		},
+	table := ui.DataTableRows(ui.DataTableConfig{
 		Responsive: ui.ResponsiveRows,
-		Rows: []ui.Row{{Cells: map[string]render.HTML{
-			"event":  render.HTML(`<span id="title">webhook.test</span>`),
-			"status": ui.StatusBadge(ui.StatusBadgeConfig{Label: "Retrying", ID: "meta"}),
-			"code":   render.HTML(`<span id="detail">502</span>`),
-			"when":   render.HTML(`<span id="sub">just now</span>`),
-		}}},
-	})
+	}, []ui.Column{
+		{Key: "event", Header: "Event", Phone: ui.PhoneTitle},
+		{Key: "status", Header: "Status", Fit: true, Phone: ui.PhoneMeta},
+		{Key: "code", Header: "Response", Fit: true, Phone: ui.PhoneDetail},
+		{Key: "when", Header: "When", Fit: true, Phone: ui.PhoneSubtitle},
+	}, []ui.Row{{Cells: map[string]render.HTML{
+		"event":  render.HTML(`<span id="title">webhook.test</span>`),
+		"status": ui.StatusBadge(ui.StatusBadgeConfig{Label: "Retrying", ID: "meta"}),
+		"code":   render.HTML(`<span id="detail">502</span>`),
+		"when":   render.HTML(`<span id="sub">just now</span>`),
+	}}})
 	for _, width := range []int64{375, 320} {
 		srv := themeTestPageWithHead(t, head, `<div id="t">`+string(table)+`</div>`)
 		ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(width, 720), prefersScheme("light"))

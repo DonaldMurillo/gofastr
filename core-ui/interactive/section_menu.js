@@ -45,6 +45,16 @@
     a.replaceChildren(label.slice(0, at), mark, label.slice(at + q.length));
   }
 
+  function filterDisclosure(disclosure, query, shown) {
+    if (query) {
+      if (!opened.has(disclosure)) opened.set(disclosure, disclosure.open);
+      if (shown) disclosure.open = true;
+    } else if (opened.has(disclosure)) {
+      disclosure.open = opened.get(disclosure);
+      opened.delete(disclosure);
+    }
+  }
+
   function filter(menu, raw) {
     const q = raw.trim().toLowerCase();
     let any = false;
@@ -54,6 +64,11 @@
       (a.closest('.cui-section-menu__item') || a).hidden = !hit;
       paint(a, label, hit ? q : '');
       if (hit) any = true;
+    }
+    for (const subgroup of menu.querySelectorAll('.cui-section-menu__subgroup')) {
+      const shown = subgroup.querySelector('.cui-section-menu__item:not([hidden])');
+      subgroup.parentElement.hidden = !shown;
+      filterDisclosure(subgroup, q, shown);
     }
     for (const g of menu.querySelectorAll('.cui-section-menu__group')) {
       // Totals come from the items, not the count's text: a menu the
@@ -73,13 +88,7 @@
       const disclosure = g.matches('details') ? g : g.querySelector(':scope > details');
       if (!disclosure) continue;
       if (link) disclosure.hidden = !shown;
-      if (q) {
-        if (!opened.has(disclosure)) opened.set(disclosure, disclosure.open);
-        if (shown) disclosure.open = true;
-      } else if (opened.has(disclosure)) {
-        disclosure.open = opened.get(disclosure);
-        opened.delete(disclosure);
-      }
+      filterDisclosure(disclosure, q, shown);
     }
     const empty = menu.querySelector('.cui-section-menu__empty');
     if (empty) empty.hidden = any;

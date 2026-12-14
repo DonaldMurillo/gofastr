@@ -1718,11 +1718,17 @@ func dataTableCSS(_ style.Theme) string {
 @container (max-width: 21rem) {
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr {
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "lead title end" "lead subtitle end" "lead meta end" "lead detail end";
+    grid-template-areas: "lead title end" "lead subtitle end";
     column-gap: var(--spacing-md, 8px);
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-lead)) {
     grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title end" "subtitle end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-meta, > .is-phone-detail) {
+    grid-template-areas: "lead title end" "lead subtitle end" "lead meta end" "lead detail end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-meta, > .is-phone-detail):not(:has(> .is-phone-lead)) {
     grid-template-areas: "title end" "subtitle end" "meta end" "detail end";
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail,

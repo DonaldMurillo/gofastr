@@ -1,0 +1,1275 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+)
+
+var (
+	guideForestTheme = style.RegisterThemeOverride(theme.Default(theme.Overrides{
+		Primary:   "#15803D",
+		PrimaryFg: "#FFFFFF",
+		Dark: &theme.Overrides{
+			Primary:   "#4ADE80",
+			PrimaryFg: "#052E16",
+		},
+	}))
+	guideForestLabel = i18n.Define("site.guide.theme.forest", "Forest")
+)
+
+var formGuides = map[string]componentGuide{
+	"form": {
+		Use:   "Use Form for server-validated submissions, CSRF-protected POST forms, or forms that render a top-of-form validation summary. Use Method \"GET\" for non-mutating filter forms that reflect state in the URL.",
+		Notes: "Action is required and panics if empty or unsafe; Method defaults to \"POST\" (\"GET\" or \"POST\" only). Pass Ctx on POST forms so Form emits the masked _csrf hidden input automatically. Setting Errors or Summary requires ID (the summary derives <ID>-errors) and pairs with ui.FormFieldFor per field. SubmitLabel defaults to \"Save\"; set HideSubmit for custom action rows, Wide to lift the readable-measure cap around FormFrame, Multipart for file uploads, and LeaveGuard to warn before discarding unsaved edits.",
+		Related: []string{
+			"formfield",
+			"validationsummary",
+			"formsection",
+			"formframe",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "GET form with default submit",
+				Description: "Submits non-sensitive parameters into the page query string so the browser URL shows the serialized field names and values.",
+				Demo:        exampleFormGet,
+			},
+			{
+				Title:       "Server validation errors",
+				Description: "Setting Errors and ID renders a focusable ValidationSummary above the fields while FormFieldFor attaches each error to its input.",
+				Demo:        exampleFormValidation,
+			},
+			{
+				Title:       "Full-width submit and leave guard",
+				Description: "SubmitFullWidth stretches the primary submit button across narrow shells, and LeaveGuard prompts before navigating away from edited fields.",
+				Demo:        exampleFormLeaveGuard,
+			},
+		},
+	},
+	"formfield": {
+		Use:   "Use FormField to wrap custom controls such as PasswordInput, InputGroup, or ui.Control with consistent label, help text, required state, and error wiring. For standard inputs, prefer TextField, NumberField, or DateField.",
+		Notes: "Label, For, and Input are required and panic when omitted. FormField passes a headless.FieldControl into Input carrying id, aria-describedby (error id before help id), aria-invalid, and required so the label and descriptions stay synchronized. Set ReserveError: true when an RPC form populates errors into the reserved [data-hui-field-error] slot without vertical layout shift.",
+		Related: []string{
+			"form",
+			"textfield",
+			"validationsummary",
+			"passwordinput",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Help, required, error, and reserved error slot",
+				Description: "Compares a field wired with Help, Required, and Error against a field reserving an error slot for RPC validation.",
+				Demo:        exampleFormFieldStates,
+			},
+		},
+	},
+	"formsection": {
+		Use:   "Use FormSection inside a single Form to group related fields under one heading and description without nesting <form> elements.",
+		Notes: "When Heading is set, FormSection renders a semantic <fieldset> and <legend> and links Description through aria-describedby (<ID>-desc, or derived from Heading when ID is empty). Without Heading, it renders a plain <div>.",
+		Related: []string{
+			"form",
+			"formframe",
+			"formfield",
+			"conditionalfield",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Grouped sections in one outer form",
+				Description: "Two FormSection fieldsets share one outer GET form so Tab order, validation, and submission stay unified.",
+				Demo:        exampleFormSectionGrouped,
+			},
+		},
+	},
+	"formframe": {
+		Use:   "Use FormFrame for record editors that pair primary fields in a wide main column with metadata or status controls in a narrower side rail. For short vertical forms, Form and FormSection are simpler.",
+		Notes: "When FormFrame has less than 48rem of space, Main stacks above Side, even in a drawer on a wide screen. Wrap it in ui.Form with Wide: true so the outer form does not cap width below 48rem. SideWidth accepts FormFrameSideDefault (16rem), FormFrameSideNarrow (12rem), or FormFrameSideWide (22rem); SidePanel: true draws the side rail as a sticky bordered surface in two-column mode.",
+		Related: []string{
+			"form",
+			"formsection",
+			"container",
+			"factbox",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Wide form with sticky side panel",
+				Description: "Wide: true on Form lets FormFrame split into two columns above 48rem while SidePanel frames the metadata rail.",
+				Demo:        exampleFormFrameWidePanel,
+			},
+			{
+				Title:       "Phone reading order in a narrow container",
+				Description: "Inside a narrow Container below 48rem, the same two-column structure stacks Main before Side in source order.",
+				Demo:        exampleFormFrameNarrow,
+			},
+		},
+	},
+	"validationsummary": {
+		Use:   "Use ValidationSummary at the top of a failed form to list every error in one focusable alert whose links move focus straight to each affected input. Form and StepWizard render one automatically when Errors is non-empty.",
+		Notes: "ID is required and panics if empty because its heading id derives from <ID>-title. When Errors and General are both empty, ValidationSummary renders nothing. Links point to #<field> by default or #<FieldIDs[field]> when input ids differ from field names; FieldOrder sets link order (unlisted keys sort alphabetically). The root carries role=\"alert\", tabindex=\"-1\", and an <h2> title.",
+		Related: []string{
+			"form",
+			"formfield",
+			"stepwizard",
+			"callout",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Summary links wired to form fields",
+				Description: "Activate any error link with click or Enter to move focus directly to the matching input via FieldIDs.",
+				Demo:        exampleValidationSummaryWired,
+			},
+		},
+	},
+	"conditionalfield": {
+		Use:   "Use ConditionalField to reveal dependent inputs only when another control in the same form matches one value (WhenValue) or any value in a list (WhenValues).",
+		Notes: "WhenName and exactly one of WhenValue or WhenValues are required; setting neither or both panics. Regions render visible on first paint so no-script clients can still complete them. After headless-when hydrates, non-matching regions gain hidden and their descendant controls are disabled (marked data-hui-when-off), omitting them from form submission and native required checks. Always validate the controlling field on the server as well.",
+		Related: []string{
+			"form",
+			"radio",
+			"select",
+			"formsection",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Single-value and multi-value rules with GET inspection",
+				Description: "Switch deployment targets and submit to see hidden controls disabled and omitted from the URL query string.",
+				Demo:        exampleConditionalFieldRules,
+			},
+		},
+	},
+	"formrepeater": {
+		Use:   "Use FormRepeater inside a server-handled Form when each repeated row contains multiple pre-rendered fields in Items. Use Repeater when you want a visible group label, a Template callback, or in-place island updates via RPCPath.",
+		Notes: "Name is required and panics if empty; MinItems > MaxItems (when MaxItems > 0) also panics. Add submits <Name>_add=1 and each Remove button submits <Name>_remove=<0-based index> to the enclosing form. Remove disables automatically at MinItems and Add disables at MaxItems (0 means unlimited).",
+		Related: []string{
+			"repeater",
+			"form",
+			"formsection",
+			"formfield",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Multi-field rows with add and remove submit names",
+				Description: "Submit Add header or Remove to inspect indexed field names alongside guide-headers_add=1 or guide-headers_remove=<index> in the GET query string.",
+				Demo:        exampleFormRepeaterRows,
+			},
+			{
+				Title:       "Floor and ceiling disabled states",
+				Description: "When len(Items) matches both MinItems and MaxItems, both Remove and Add render disabled.",
+				Demo:        exampleFormRepeaterBounds,
+			},
+		},
+	},
+	"repeater": {
+		Use:   "Use Repeater for a labelled repeatable list backed by Template (when Items is empty) or in-place island updates via RPCPath. Use FormRepeater when the server renders multi-field [][]render.HTML rows inside a plain form.",
+		Notes: "Name is required; ID auto-scopes when omitted. When Items is empty and Template is set, Repeater renders max(MinItems, 1) rows from Template(i). Setting RPCPath wires Add and Remove to POST <RPCPath>?op=add and <RPCPath>?op=remove&index=<i> targeting the <ID>-items HTML signal, while falling back to <Name>_add and <Name>_remove submit controls without script.",
+		Related: []string{
+			"formrepeater",
+			"form",
+			"formsection",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Template-seeded list with visible label",
+				Description: "Leaves Items empty so Repeater seeds MinItems rows from Template(i) under a visible group label.",
+				Demo:        exampleRepeaterTemplate,
+			},
+			{
+				Title:       "Explicit Items list",
+				Description: "Passes pre-rendered row controls directly in Items when server state already holds existing values.",
+				Demo:        exampleRepeaterItems,
+			},
+		},
+	},
+	"fileupload": {
+		Use:   "Use FileUpload for a compact drag-and-drop file input that lists selected filenames and announces picks via a status live region. Use FileDropzone when users pick images and benefit from a thumbnail strip.",
+		Notes: "Name and Label are required and panic if empty; ID defaults to Name. Wrap FileUpload in ui.Form with Method \"POST\" and Multipart: true when uploading to a server. The drop zone is a <label> for a visually clipped real <input type=\"file\">, so keyboard users Tab to the zone and press Space or Enter to open the OS picker. MaxSizeMB and Accept are hints only; enforce limits on the server and return rejection text in Error (which sets aria-invalid=\"true\" and wires <id>-error into aria-describedby).",
+		Related: []string{
+			"dropzone",
+			"form",
+			"formfield",
+			"validationsummary",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Multiple selection with size hint",
+				Description: "Multiple and MaxSizeMB update the prompt and hint; picked filenames list below and announce in role=status locally without uploading.",
+				Demo:        exampleFileUploadMultiple,
+			},
+			{
+				Title:       "Server-rejected and disabled states",
+				Description: "Error marks the picker invalid and describes it with the rejection sentence; Disabled blocks both clicks and drops.",
+				Demo:        exampleFileUploadStates,
+			},
+		},
+	},
+	"dropzone": {
+		Use:   "Use FileDropzone as a prominent upload surface for images or batches where a thumbnail strip helps confirm chosen files. For compact inline file rows without previews, use FileUpload.",
+		Notes: "Name and Label are required; ID defaults to Name. Keyboard users do not need drag-and-drop: Tab focuses the native <input type=\"file\"> inside the label and Space or Enter opens the file dialog. ShowPreview: true demand-loads the filedropzone module to draw local image thumbnails via FileReader; picking again replaces the preview strip (per-thumbnail remove buttons are not built in). Prompt overrides the localized call to action, MaxSizeMB is display-only, and Error renders below Help while keeping Help visible (aria-describedby=\"<id>-error <id>-help\").",
+		Related: []string{
+			"fileupload",
+			"form",
+			"image",
+			"thumbnail",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Custom prompt with keyboard picker and preview strip",
+				Description: "Focus with Tab and press Space or Enter to choose an image without dragging; ShowPreview renders a local thumbnail without uploading.",
+				Demo:        exampleDropzoneCustomPrompt,
+			},
+			{
+				Title:       "Error and disabled states",
+				Description: "Error highlights the drop surface while preserving Help text; Disabled prevents both file selection and drops.",
+				Demo:        exampleDropzoneStates,
+			},
+		},
+	},
+	"stepwizard": {
+		Use:   "Use StepWizard for multi-step server-driven forms where each step validates on submit and earlier answers travel forward in HiddenFields. For a non-form progress indicator, use ProgressSteps.",
+		Notes: "Steps (at least one, each with Heading), Action, and an in-range 0-based CurrentStep are required and panic otherwise. Method defaults to \"POST\" (\"GET\" or \"POST\"). Back and Continue/Submit send wizard_action=back or next alongside _step=<CurrentStep>; pressing Enter in an input triggers the hidden default next submit. Pass prior answers in HiddenFields so going back preserves data. Setting Errors or Summary requires ID and renders a focusable ValidationSummary; setting Island turns step transitions into in-place swaps where headless-wizard focuses the summary on failure or the new step <h2> on advance.",
+		Related: []string{
+			"progresssteps",
+			"form",
+			"validationsummary",
+			"steprail",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Failed step carrying prior data in HiddenFields",
+				Description: "Re-renders the same step with Errors, ID, and HiddenFields so earlier choices survive validation failures and Back navigation.",
+				Demo:        exampleStepWizardValidation,
+			},
+			{
+				Title:       "Final review step and live multi-step flow",
+				Description: "On the final step the primary action becomes Submit; follow the link below to test the site's live multi-step POST handler at /forms/wizard.",
+				Demo:        exampleStepWizardFinal,
+			},
+		},
+	},
+	"progresssteps": {
+		Use:   "Use ProgressSteps to show linear progress across ordered milestones outside or alongside a form. When you need built-in Back/Continue submission and step validation, use StepWizard.",
+		Notes: "Steps requires at least one entry and every step requires Label; unknown Status or Orientation values panic. Status defaults to ProgressStepUpcoming (\"\"), with ProgressStepCurrent and ProgressStepComplete (check icon). Href links only ProgressStepComplete steps and is ignored on current or upcoming steps. Label sets <nav aria-label> (default \"Progress\").",
+		Related: []string{
+			"stepwizard",
+			"steprail",
+			"progress",
+			"timeline",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Vertical progress with hints and completed links",
+				Description: "ProgressStepsVertical stacks stages with Hint lines; completed steps with Href become links while current and upcoming stages stay read-only.",
+				Demo:        exampleProgressStepsVertical,
+			},
+		},
+	},
+	"hero": {
+		Use:   "Use Hero for the opening section of a landing or product page with a headline, lede, and primary call to action. Use HeroSplit when you need custom heading levels, arbitrary two-column markup, or explicit track ratios.",
+		Notes: "Title always renders as an <h1> with no HeadingLevel option, so render Hero once at the top of a landing page. By default Hero is left-aligned; setting Media switches to a 1.2fr / 1fr split grid that collapses below 980px via a container query, while Centered: true stacks Media above centered copy. Lede accepts inline render.HTML and takes precedence over Subtitle; AriaLabel names the <section> and defaults to Title. Use LinkButton for navigation actions.",
+		Related: []string{
+			"herosplit",
+			"pageheader",
+			"pricingcard",
+			"link",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Centered hero with one action",
+				Description: "Centered stacks Eyebrow, Title, Subtitle, and a single LinkButton call to action.",
+				Demo:        exampleHeroCentered,
+			},
+			{
+				Title:       "Split hero with secondary action, footer, and media",
+				Description: "Adding Media without Centered places copy beside media above 980px and stacks media underneath on narrow screens.",
+				Demo:        exampleHeroSplitMedia,
+			},
+		},
+	},
+	"herosplit": {
+		Use:   "Use HeroSplit for two-column heroes where you supply both Copy and Media slots, choose your own heading level, and pick a column ratio. Use Hero when the standard eyebrow, <h1>, lede, and action row fit.",
+		Notes: "HeroSplit emits no <h1> of its own; put an appropriate heading level inside Copy. Set AriaLabel or HeadingID (matching the heading id in Copy) so the <section> is a named landmark (AriaLabel wins). Ratio accepts HeroSplitEqual (1:1 default), HeroSplitCopyWide (1.4:1), or HeroSplitMediaWide (1:1.2); unknown values panic. Below 980px container width, the grid collapses to one column with Copy above Media.",
+		Related: []string{
+			"hero",
+			"grid",
+			"card",
+			"codeblock",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Media-wide split with HeadingID",
+				Description: "HeroSplitMediaWide gives code or screenshots a 1:1.2 track while keeping Copy above Media when stacked on phones.",
+				Demo:        exampleHeroSplitMediaWide,
+			},
+			{
+				Title:       "Copy-wide split",
+				Description: "HeroSplitCopyWide gives longer copy a 1.4:1 track beside a compact summary card.",
+				Demo:        exampleHeroSplitCopyWide,
+			},
+		},
+	},
+	"pricingcard": {
+		Use:   "Use PricingCard to compare subscription tiers with a headline price, feature checklist, and destination link. Place cards directly inside ui.Grid so CSS subgrid aligns headings, prices, features, and CTAs.",
+		Notes: "Featured: true adds a localized \"Recommended\" badge beside the plan name, draws a primary border ring, and switches the CTA from ButtonSecondary to ButtonPrimary. CTALabel defaults to \"Choose <Name>\" whenever CTAHref is set; omit both to omit the CTA. HeadingLevel defaults to 3 (valid range 1 to 6). Subgrid alignment applies automatically when a ui.Grid contains only PricingCard children.",
+		Related: []string{
+			"grid",
+			"card",
+			"link",
+			"hero",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Three-tier aligned grid",
+				Description: "Standard and featured plans inside ui.Grid align prices and working GET destinations even with uneven feature lists.",
+				Demo:        examplePricingCardGrid,
+			},
+		},
+	},
+	"authcard": {
+		Use:   "Use AuthCard as the centered outer frame for sign-in, registration, or password-reset screens. Keep the form element, CSRF context, validation, and action URL in ui.Form inside Body.",
+		Notes: "AuthCard renders a centered 24rem-max panel with optional Title, Alert (role=\"alert\"), Notice (role=\"status\"), Body, and Footer slots. Title renders as an <h1> for dedicated auth routes (omitted in the embedded examples below to avoid a duplicate page <h1>; pass Title: \"Sign in\" on standalone screens). Pair with ui.Form using SubmitFullWidth: true and Ctx on POST handlers.",
+		Related: []string{
+			"form",
+			"passwordinput",
+			"formfield",
+			"validationsummary",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Shell with Alert and wired Form",
+				Description: "AuthCard owns the panel, Alert banner, and Footer link while ui.Form inside Body owns the field and full-width submit.",
+				Demo:        exampleAuthCardAlert,
+			},
+			{
+				Title:       "Shell with Notice confirmation",
+				Description: "Notice renders a calm role=status confirmation above Body without interrupting screen readers as an error alert.",
+				Demo:        exampleAuthCardNotice,
+			},
+		},
+	},
+	"themetoggle": {
+		Use:   "Use ThemeToggle to let readers switch between light, dark, and system color schemes directly in the browser. To switch between distinct registered palettes or component option sets, use ThemePicker.",
+		Notes: "Variant defaults to ThemeToggleIcon; ThemeToggleLabel renders a text cycle button and ThemeTogglePill renders a three-way role=\"radiogroup\" (Light, Auto, Dark, customizable via LightLabel, AutoLabel, DarkLabel, plus Fill: true). Icon and label variants cycle dark -> light -> auto, skipping any step that matches the rendered OS scheme so every click changes appearance; selecting Auto restores the OS preference. Choices persist in localStorage[\"gofastr.colorScheme\"] and synchronize across all ThemeToggle instances on the page. In pill mode, Arrow keys, Home, and End move focus and select immediately.",
+		Related: []string{
+			"themepicker",
+			"segmented",
+			"toggle",
+			"toolbar",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Three-way pill with system reset",
+				Description: "ThemeTogglePill exposes Light, System, and Dark directly so readers can pick any mode or return to OS auto in one step.",
+				Demo:        exampleThemeTogglePill,
+			},
+			{
+				Title:       "Icon and custom-label cycle buttons",
+				Description: "Icon and Label variants cycle modes on click and stay synchronized with the pill above.",
+				Demo:        exampleThemeToggleButtons,
+			},
+		},
+	},
+	"themepicker": {
+		Use:   "Use ThemePicker to switch the entire page between the app's default theme and registered style.ThemeRef overrides. For light/dark/system color scheme switching, use ThemeToggle.",
+		Notes: "Register each override once at package init with style.RegisterThemeOverride and its label with i18n.Define so /__gofastr/app.css emits the .cui-theme-<hash> rules before serving. ThemePicker always prepends the reset option (named by DefaultLabel, default \"Default\"), which removes the override class from <html> and clears localStorage[\"gofastr.theme\"]. Fill: true stretches the pill across its container; Arrow keys, Home, and End navigate the role=\"radiogroup\" and synchronize all pickers on the page.",
+		Related: []string{
+			"themetoggle",
+			"segmented",
+			"radio",
+			"toolbar",
+		},
+		Examples: []componentExample{
+			{
+				Title:       "Registered theme override with reset option",
+				Description: "Selecting Forest applies the package-registered override class to <html>; selecting App default restores the base theme.",
+				Demo:        exampleThemePickerOverride,
+			},
+			{
+				Title:       "Full-width picker in a settings block",
+				Description: "Fill: true stretches the segmented control across its container while staying synchronized with other pickers on the page.",
+				Demo:        exampleThemePickerFill,
+			},
+		},
+	},
+}
+
+func exampleFormGet() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-form-get",
+		Action:      "/components/form",
+		Method:      "GET",
+		SubmitLabel: "Apply filter",
+	},
+		ui.TextField(ui.TextFieldConfig{
+			Name:     "guide-workspace",
+			ID:       "guide-form-workspace",
+			Label:    "Workspace",
+			Value:    "meridian",
+			Help:     "Submits as ?guide-workspace=… on GET.",
+			Required: true,
+		}),
+		ui.Select(ui.SelectConfig{
+			Name:     "guide-region",
+			ID:       "guide-form-region",
+			Label:    "Region",
+			Selected: "us-east",
+			Options: []ui.SelectOption{
+				{Value: "us-east", Text: "US East"},
+				{Value: "eu-west", Text: "EU West"},
+			},
+		}),
+	)
+}
+
+func exampleFormValidation() render.HTML {
+	errs := ui.FieldErrors{
+		"guide-slug":       "use lowercase letters, numbers, and hyphens only",
+		"guide-seat-limit": "must be at least 1",
+	}
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-form-errors",
+		Action:      "/components/form",
+		Method:      "GET",
+		NoValidate:  true,
+		SubmitLabel: "Retry save",
+		Errors:      errs,
+		Summary:     "Fix the highlighted fields and submit again.",
+		FieldLabels: map[string]string{
+			"guide-slug":       "Project slug",
+			"guide-seat-limit": "Seat limit",
+		},
+		FieldIDs: map[string]string{
+			"guide-slug":       "guide-form-slug",
+			"guide-seat-limit": "guide-form-seats",
+		},
+		FieldOrder: []string{"guide-slug", "guide-seat-limit"},
+	},
+		ui.FormFieldFor(errs, "guide-slug", ui.FormFieldConfig{
+			Label:    "Project slug",
+			For:      "guide-form-slug",
+			Required: true,
+			Help:     "Used in workspace URLs.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.Control(ui.ControlConfig{
+					Field:        c,
+					Type:         "text",
+					Name:         "guide-slug",
+					Value:        "My Project!",
+					NoSpellCheck: true,
+				})
+			},
+		}),
+		ui.FormFieldFor(errs, "guide-seat-limit", ui.FormFieldConfig{
+			Label:    "Seat limit",
+			For:      "guide-form-seats",
+			Required: true,
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.Control(ui.ControlConfig{
+					Field: c,
+					Type:  "number",
+					Name:  "guide-seat-limit",
+					Value: "0",
+					Min:   "1",
+				})
+			},
+		}),
+	)
+}
+
+func exampleFormLeaveGuard() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:              "guide-form-guarded",
+		Action:          "/components/form",
+		Method:          "GET",
+		SubmitLabel:     "Save draft",
+		SubmitFullWidth: true,
+		LeaveGuard:      "Discard unsaved draft changes?",
+	},
+		ui.TextField(ui.TextFieldConfig{
+			Name:        "guide-draft-title",
+			ID:          "guide-form-draft-title",
+			Label:       "Draft title",
+			Placeholder: "Release checklist",
+		}),
+	)
+}
+
+func exampleFormFieldStates() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+		ui.FormField(ui.FormFieldConfig{
+			Label:    "Workspace handle",
+			For:      "guide-ff-handle",
+			Required: true,
+			Help:     "Lowercase letters and hyphens, 3 to 24 characters.",
+			Error:    "Handle is already taken.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.Control(ui.ControlConfig{
+					Field:        c,
+					Type:         "text",
+					Name:         "guide-handle",
+					Value:        "meridian",
+					NoSpellCheck: true,
+				})
+			},
+		}),
+		ui.FormField(ui.FormFieldConfig{
+			Label:        "Webhook secret",
+			For:          "guide-ff-secret",
+			Help:         "ReserveError keeps an empty error slot so RPC feedback avoids layout shift.",
+			ReserveError: true,
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.PasswordInput(ui.PasswordInputConfig{
+					Field:        c,
+					Name:         "guide-secret",
+					Autocomplete: "off",
+				})
+			},
+		}),
+	)
+}
+
+func exampleFormSectionGrouped() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-formsection-form",
+		Action:      "/components/formsection",
+		Method:      "GET",
+		SubmitLabel: "Save settings",
+	},
+		ui.FormSection(ui.FormSectionConfig{
+			ID:          "guide-section-general",
+			Heading:     "Workspace",
+			Description: "Shown in navigation and exported reports.",
+		},
+			ui.TextField(ui.TextFieldConfig{
+				Name:  "guide-ws-name",
+				ID:    "guide-fs-ws-name",
+				Label: "Workspace name",
+				Value: "Meridian",
+			}),
+			ui.Select(ui.SelectConfig{
+				Name:     "guide-ws-tz",
+				ID:       "guide-fs-ws-tz",
+				Label:    "Timezone",
+				Selected: "UTC",
+				Options: []ui.SelectOption{
+					{Value: "UTC", Text: "UTC"},
+					{Value: "America/New_York", Text: "America/New_York"},
+					{Value: "Europe/Berlin", Text: "Europe/Berlin"},
+				},
+			}),
+		),
+		ui.FormSection(ui.FormSectionConfig{
+			ID:          "guide-section-alerts",
+			Heading:     "Notifications",
+			Description: "Choose which events trigger summaries.",
+		},
+			ui.Checkbox(ui.ToggleConfig{
+				Name:    "guide-notify-deploys",
+				ID:      "guide-fs-notify-deploys",
+				Label:   "Deployment failures",
+				Checked: true,
+			}),
+			ui.Checkbox(ui.ToggleConfig{
+				Name:  "guide-notify-digest",
+				ID:    "guide-fs-notify-digest",
+				Label: "Weekly usage digest",
+			}),
+		),
+	)
+}
+
+func exampleFormFrameWidePanel() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-formframe-wide",
+		Action:      "/components/formframe",
+		Method:      "GET",
+		Wide:        true,
+		SubmitLabel: "Update release",
+	},
+		ui.FormFrame(ui.FormFrameConfig{
+			ID:        "guide-ff-panel",
+			SidePanel: true,
+			SideWidth: ui.FormFrameSideDefault,
+			Main: []render.HTML{
+				ui.TextField(ui.TextFieldConfig{
+					Name:  "guide-release-tag",
+					ID:    "guide-ff-tag",
+					Label: "Release tag",
+					Value: "v1.4.0",
+				}),
+				ui.TextArea(ui.TextAreaConfig{
+					Name:  "guide-release-notes",
+					ID:    "guide-ff-notes",
+					Label: "Release summary",
+					Value: "Improves form validation focus and narrow-container stacking.",
+					Rows:  3,
+				}),
+			},
+			Side: []render.HTML{
+				ui.Select(ui.SelectConfig{
+					Name:     "guide-channel",
+					ID:       "guide-ff-channel",
+					Label:    "Channel",
+					Selected: "stable",
+					Options: []ui.SelectOption{
+						{Value: "stable", Text: "Stable"},
+						{Value: "canary", Text: "Canary"},
+					},
+				}),
+				ui.Checkbox(ui.ToggleConfig{
+					Name:    "guide-pin",
+					ID:      "guide-ff-pin",
+					Label:   "Pin on changelog",
+					Checked: true,
+				}),
+			},
+		}),
+	)
+}
+
+func exampleFormFrameNarrow() render.HTML {
+	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Start: true},
+		ui.FormFrame(ui.FormFrameConfig{
+			ID:        "guide-ff-stacked",
+			SideWidth: ui.FormFrameSideNarrow,
+			SidePanel: true,
+			Main: []render.HTML{
+				ui.TextField(ui.TextFieldConfig{
+					Name:  "guide-order-ref",
+					ID:    "guide-ff-ref",
+					Label: "Reference",
+					Value: "ORD-204",
+				}),
+			},
+			Side: []render.HTML{
+				ui.Select(ui.SelectConfig{
+					Name:  "guide-priority",
+					ID:    "guide-ff-priority",
+					Label: "Priority",
+					Options: []ui.SelectOption{
+						{Value: "normal", Text: "Normal"},
+						{Value: "urgent", Text: "Urgent"},
+					},
+				}),
+			},
+		}),
+	)
+}
+
+func exampleValidationSummaryWired() render.HTML {
+	errs := ui.FieldErrors{
+		"guide-title":  "must be at least 3 characters",
+		"guide-budget": "must be greater than zero",
+	}
+	minBudget := 1.0
+	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+		ui.ValidationSummary(ui.ValidationSummaryConfig{
+			ID:      "guide-vs-summary",
+			Errors:  errs,
+			General: "Check the two fields below before publishing.",
+			FieldLabels: map[string]string{
+				"guide-title":  "Campaign title",
+				"guide-budget": "Monthly budget",
+			},
+			FieldIDs: map[string]string{
+				"guide-title":  "guide-vs-title",
+				"guide-budget": "guide-vs-budget",
+			},
+			FieldOrder: []string{"guide-title", "guide-budget"},
+		}),
+		ui.Form(ui.FormConfig{
+			ID:          "guide-vs-form",
+			Action:      "/components/validationsummary",
+			Method:      "GET",
+			NoValidate:  true,
+			SubmitLabel: "Re-validate",
+		},
+			ui.TextField(ui.TextFieldConfig{
+				Name:  "guide-title",
+				ID:    "guide-vs-title",
+				Label: "Campaign title",
+				Value: "Q4",
+				Error: errs["guide-title"],
+			}),
+			ui.NumberField(ui.NumberFieldConfig{
+				Name:  "guide-budget",
+				ID:    "guide-vs-budget",
+				Label: "Monthly budget",
+				Value: "0",
+				Min:   &minBudget,
+				Error: errs["guide-budget"],
+			}),
+		),
+	)
+}
+
+func exampleConditionalFieldRules() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-cf-form",
+		Action:      "/components/conditionalfield",
+		Method:      "GET",
+		SubmitLabel: "Inspect query",
+	},
+		ui.RadioGroup(ui.RadioGroupConfig{
+			ID:     "guide-cf-target",
+			Legend: "Deployment target",
+			Name:   "guide-target",
+			Options: []ui.RadioGroupOption{
+				{Label: "Managed cloud", Value: "cloud", Checked: true},
+				{Label: "Self-hosted", Value: "self"},
+				{Label: "Air-gapped", Value: "airgap"},
+			},
+		}),
+		ui.ConditionalField(ui.ConditionalFieldConfig{
+			WhenName:  "guide-target",
+			WhenValue: "self",
+			Children: []render.HTML{
+				ui.TextField(ui.TextFieldConfig{
+					Name:  "guide-host",
+					ID:    "guide-cf-host",
+					Label: "Registry host",
+					Value: "registry.internal",
+					Help:  "Disabled and omitted from submission unless Self-hosted is selected.",
+				}),
+			},
+		}),
+		ui.ConditionalField(ui.ConditionalFieldConfig{
+			WhenName:   "guide-target",
+			WhenValues: []string{"self", "airgap"},
+			Children: []render.HTML{
+				ui.TextField(ui.TextFieldConfig{
+					Name:  "guide-bundle-id",
+					ID:    "guide-cf-bundle",
+					Label: "License bundle ID",
+					Value: "LIC-2026",
+					Help:  "Shown and submitted for both Self-hosted and Air-gapped targets.",
+				}),
+			},
+		}),
+	)
+}
+
+func exampleFormRepeaterRows() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:         "guide-fr-form",
+		Action:     "/components/formrepeater",
+		Method:     "GET",
+		HideSubmit: true,
+	},
+		ui.FormRepeater(ui.FormRepeaterConfig{
+			ID:          "guide-fr-headers",
+			Name:        "guide-headers",
+			MinItems:    1,
+			MaxItems:    3,
+			AddLabel:    "Add header",
+			RemoveLabel: "Remove",
+			Items: [][]render.HTML{
+				{
+					ui.TextField(ui.TextFieldConfig{
+						Name:  "guide-headers[0].key",
+						ID:    "guide-fr-k0",
+						Label: "Header name",
+						Value: "X-Region",
+					}),
+					ui.TextField(ui.TextFieldConfig{
+						Name:  "guide-headers[0].value",
+						ID:    "guide-fr-v0",
+						Label: "Header value",
+						Value: "us-east",
+					}),
+				},
+				{
+					ui.TextField(ui.TextFieldConfig{
+						Name:  "guide-headers[1].key",
+						ID:    "guide-fr-k1",
+						Label: "Header name",
+						Value: "X-Tier",
+					}),
+					ui.TextField(ui.TextFieldConfig{
+						Name:  "guide-headers[1].value",
+						ID:    "guide-fr-v1",
+						Label: "Header value",
+						Value: "standard",
+					}),
+				},
+			},
+		}),
+	)
+}
+
+func exampleFormRepeaterBounds() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:         "guide-fr-capped-form",
+		Action:     "/components/formrepeater",
+		Method:     "GET",
+		HideSubmit: true,
+	},
+		ui.FormRepeater(ui.FormRepeaterConfig{
+			ID:          "guide-fr-capped",
+			Name:        "guide-primary",
+			MinItems:    1,
+			MaxItems:    1,
+			AddLabel:    "Add endpoint",
+			RemoveLabel: "Remove",
+			Items: [][]render.HTML{
+				{
+					ui.TextField(ui.TextFieldConfig{
+						Name:  "guide-primary[0].url",
+						ID:    "guide-fr-u0",
+						Label: "Primary endpoint",
+						Value: "https://hooks.example.test/v1",
+					}),
+				},
+			},
+		}),
+	)
+}
+
+func exampleRepeaterTemplate() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:         "guide-rep-template-form",
+		Action:     "/components/repeater",
+		Method:     "GET",
+		HideSubmit: true,
+	},
+		ui.Repeater(ui.RepeaterConfig{
+			ID:          "guide-rep-reviewers",
+			Name:        "guide-reviewers",
+			Label:       "Required reviewers",
+			MinItems:    2,
+			MaxItems:    4,
+			AddLabel:    "Add reviewer",
+			RemoveLabel: "Remove",
+			Template: func(i int) render.HTML {
+				return ui.TextField(ui.TextFieldConfig{
+					Name:        fmt.Sprintf("guide-reviewers[%d]", i),
+					ID:          fmt.Sprintf("guide-rep-rev-%d", i),
+					Label:       fmt.Sprintf("Reviewer %d", i+1),
+					Placeholder: "team-handle",
+				})
+			},
+		}),
+	)
+}
+
+func exampleRepeaterItems() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:         "guide-rep-items-form",
+		Action:     "/components/repeater",
+		Method:     "GET",
+		HideSubmit: true,
+	},
+		ui.Repeater(ui.RepeaterConfig{
+			ID:          "guide-rep-checks",
+			Name:        "guide-checks",
+			Label:       "Pre-deploy checks",
+			MinItems:    1,
+			MaxItems:    3,
+			AddLabel:    "Add check",
+			RemoveLabel: "Remove",
+			Items: []render.HTML{
+				ui.TextField(ui.TextFieldConfig{
+					Name:  "guide-checks[0]",
+					ID:    "guide-rep-chk-0",
+					Label: "Check 1",
+					Value: "Run smoke suite",
+				}),
+				ui.TextField(ui.TextFieldConfig{
+					Name:  "guide-checks[1]",
+					ID:    "guide-rep-chk-1",
+					Label: "Check 2",
+					Value: "Verify database backup",
+				}),
+			},
+		}),
+	)
+}
+
+func exampleFileUploadMultiple() render.HTML {
+	return ui.FileUpload(ui.FileUploadConfig{
+		Name:      "guide-attachments",
+		ID:        "guide-upload-multi",
+		Label:     "Attach build logs",
+		Accept:    ".log,.txt,.json",
+		Multiple:  true,
+		MaxSizeMB: 5,
+		Help:      "Plain text or JSON logs",
+	})
+}
+
+func exampleFileUploadStates() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+		ui.FileUpload(ui.FileUploadConfig{
+			Name:      "guide-cert",
+			ID:        "guide-upload-err",
+			Label:     "Upload TLS certificate",
+			Accept:    ".pem,.crt",
+			MaxSizeMB: 2,
+			Error:     "Rejected: expected a .pem or .crt file under 2 MB.",
+		}),
+		ui.FileUpload(ui.FileUploadConfig{
+			Name:     "guide-locked",
+			ID:       "guide-upload-disabled",
+			Label:    "Archived bundle",
+			Disabled: true,
+			Help:     "Uploads are locked while a release is frozen.",
+		}),
+	)
+}
+
+func exampleDropzoneCustomPrompt() render.HTML {
+	return ui.FileDropzone(ui.FileDropzoneConfig{
+		Name:        "guide-cover",
+		ID:          "guide-dz-cover",
+		Label:       "Cover image",
+		Prompt:      "Drop a PNG or WebP image here, or press Enter to browse",
+		Accept:      "image/png,image/webp",
+		ShowPreview: true,
+		MaxSizeMB:   4,
+		Help:        "16:9 images look best.",
+	})
+}
+
+func exampleDropzoneStates() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+		ui.FileDropzone(ui.FileDropzoneConfig{
+			Name:      "guide-batch",
+			ID:        "guide-dz-err",
+			Label:     "Screenshot batch",
+			Accept:    "image/*",
+			Multiple:  true,
+			MaxSizeMB: 5,
+			Help:      "Up to 5 MB per file.",
+			Error:     "File exceeds the 5 MB limit; pick a smaller image.",
+		}),
+		ui.FileDropzone(ui.FileDropzoneConfig{
+			Name:     "guide-dz-off",
+			ID:       "guide-dz-disabled",
+			Label:    "Read-only media slot",
+			Disabled: true,
+			Help:     "Editing is disabled for published drafts.",
+		}),
+	)
+}
+
+func exampleStepWizardValidation() render.HTML {
+	errs := ui.FieldErrors{
+		"guide-wiz-slug": "workspace slug is required",
+	}
+	return ui.StepWizard(ui.StepWizardConfig{
+		ID:          "guide-wiz-err",
+		Action:      "/components/stepwizard",
+		Method:      "GET",
+		CurrentStep: 1,
+		Errors:      errs,
+		FieldLabels: map[string]string{
+			"guide-wiz-slug": "Workspace slug",
+		},
+		FieldIDs: map[string]string{
+			"guide-wiz-slug": "guide-wiz-slug-input",
+		},
+		HiddenFields: []render.HTML{
+			render.Tag("input", html.Attrs{
+				"type":  "hidden",
+				"name":  "guide-wiz-plan",
+				"value": "team",
+			}),
+		},
+		Steps: []ui.StepWizardStep{
+			{Heading: "Plan", Description: "Choose a workspace tier."},
+			{
+				Heading:     "Workspace",
+				Description: "Name your workspace.",
+				Fields: []render.HTML{
+					ui.TextField(ui.TextFieldConfig{
+						Name:     "guide-wiz-slug",
+						ID:       "guide-wiz-slug-input",
+						Label:    "Workspace slug",
+						Error:    errs["guide-wiz-slug"],
+						Help:     "Previous step choice (team) stays in HiddenFields.",
+						Required: true,
+					}),
+				},
+			},
+			{Heading: "Confirm", Description: "Review before creating."},
+		},
+	})
+}
+
+func exampleStepWizardFinal() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.StepWizard(ui.StepWizardConfig{
+			ID:          "guide-wiz-final",
+			Action:      "/components/stepwizard",
+			Method:      "GET",
+			CurrentStep: 2,
+			HiddenFields: []render.HTML{
+				render.Tag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-plan", "value": "team"}),
+				render.Tag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-slug", "value": "meridian"}),
+			},
+			Steps: []ui.StepWizardStep{
+				{Heading: "Plan"},
+				{Heading: "Workspace"},
+				{
+					Heading:     "Confirm",
+					Description: "Verify carried values before submitting.",
+					Fields: []render.HTML{
+						ui.DetailList(ui.DetailListConfig{
+							Inline: true,
+							Items: []ui.DetailItem{
+								{Label: "Plan", Value: render.Text("team")},
+								{Label: "Workspace", Value: render.Text("meridian")},
+							},
+						}),
+					},
+				},
+			},
+		}),
+		ui.Cluster(ui.ClusterConfig{},
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "Try live multi-step wizard",
+				Href:    "/forms/wizard",
+				Variant: ui.ButtonSecondary,
+			}),
+		),
+	)
+}
+
+func exampleProgressStepsVertical() render.HTML {
+	return ui.ProgressSteps(ui.ProgressStepsConfig{
+		ID:          "guide-progress-vertical",
+		Label:       "Release rollout",
+		Orientation: ui.ProgressStepsVertical,
+		Steps: []ui.ProgressStep{
+			{Label: "Build artifact", Hint: "Completed in 42s", Status: ui.ProgressStepComplete, Href: "?guide-stage=build"},
+			{Label: "Staging verification", Hint: "Smoke tests passed", Status: ui.ProgressStepComplete, Href: "?guide-stage=staging"},
+			{Label: "Production canary", Hint: "Serving 10% of traffic", Status: ui.ProgressStepCurrent},
+			{Label: "Full rollout", Hint: "Waiting for approval", Status: ui.ProgressStepUpcoming},
+		},
+	})
+}
+
+func exampleHeroCentered() render.HTML {
+	return ui.Hero(ui.HeroConfig{
+		Centered:  true,
+		Eyebrow:   "Release 1.0",
+		Title:     "Typed Go pages with zero client build",
+		Subtitle:  "Render HTML on the server and hydrate only the interactions each screen needs.",
+		AriaLabel: "Release announcement",
+		Actions: []render.HTML{
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "Read the quickstart",
+				Href:    "/get-started",
+				Variant: ui.ButtonPrimary,
+			}),
+		},
+	})
+}
+
+func exampleHeroSplitMedia() render.HTML {
+	return ui.Hero(ui.HeroConfig{
+		Title: "One binary from SQL to UI",
+		Lede: render.Join(
+			render.Text("Compose "),
+			html.Code(html.TextConfig{}, render.Text("framework/ui")),
+			render.Text(" screens alongside typed handlers and migrations."),
+		),
+		AriaLabel: "Product overview",
+		Actions: []render.HTML{
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "Browse components",
+				Href:    "/components/",
+				Variant: ui.ButtonPrimary,
+			}),
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "Explore docs",
+				Href:    "/docs/",
+				Variant: ui.ButtonSecondary,
+			}),
+		},
+		Footer: html.Paragraph(html.TextConfig{}, render.Text("MIT licensed · Go standard library router")),
+		Media: ui.Card(ui.CardConfig{
+			Heading:      "cmd/app/main.go",
+			HeadingLevel: 2,
+			Description:  "Server-rendered HTML, partial navigation, and scoped CSS in one binary.",
+		}),
+	})
+}
+
+func exampleHeroSplitMediaWide() render.HTML {
+	return ui.HeroSplit(ui.HeroSplitConfig{
+		HeadingID: "guide-hs-heading",
+		Ratio:     ui.HeroSplitMediaWide,
+		Copy: ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			html.Heading(html.HeadingConfig{Level: 2, ID: "guide-hs-heading"}, render.Text("One binary from SQL to UI")),
+			html.Paragraph(html.TextConfig{}, render.Text("Compose server-rendered views and typed handlers without a separate frontend toolchain.")),
+			ui.Cluster(ui.ClusterConfig{},
+				ui.LinkButton(ui.LinkButtonConfig{
+					Label:   "Browse components",
+					Href:    "/components/",
+					Variant: ui.ButtonPrimary,
+				}),
+				ui.LinkButton(ui.LinkButtonConfig{
+					Label:   "Read docs",
+					Href:    "/docs/",
+					Variant: ui.ButtonSecondary,
+				}),
+			),
+		),
+		Media: ui.CodeBlock(ui.CodeBlockConfig{
+			Language: "go",
+			Code:     "ui.HeroSplit(ui.HeroSplitConfig{\n\tHeadingID: \"hero-title\",\n\tRatio:     ui.HeroSplitMediaWide,\n\tCopy:      copyBlock,\n\tMedia:     preview,\n})",
+		}),
+	})
+}
+
+func exampleHeroSplitCopyWide() render.HTML {
+	return ui.HeroSplit(ui.HeroSplitConfig{
+		AriaLabel: "Architecture summary",
+		Ratio:     ui.HeroSplitCopyWide,
+		Copy: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			html.Heading(html.HeadingConfig{Level: 2, ID: "guide-hs-copy-heading"}, render.Text("Server truth, hydrated in place")),
+			html.Paragraph(html.TextConfig{}, render.Text("Pages render complete HTML on the first request and upgrade links and forms without client re-renders.")),
+			ui.Cluster(ui.ClusterConfig{},
+				ui.LinkButton(ui.LinkButtonConfig{
+					Label:   "See live examples",
+					Href:    "/examples/catalog",
+					Variant: ui.ButtonSecondary,
+				}),
+			),
+		),
+		Media: ui.Card(ui.CardConfig{
+			Heading:      "First load",
+			HeadingLevel: 3,
+			Description:  "Full SSR HTML with scoped styles and zero client data fetch.",
+		}),
+	})
+}
+
+func examplePricingCardGrid() render.HTML {
+	return ui.Grid(ui.GridConfig{Min: "15rem", Gap: ui.GapLG},
+		ui.PricingCard(ui.PricingCardConfig{
+			ID:          "guide-plan-hobby",
+			Name:        "Hobby",
+			Price:       "$0",
+			Period:      "/mo",
+			Description: "Personal prototypes and static docs.",
+			Features:    []string{"1 workspace", "Community support"},
+			CTALabel:    "Start with Hobby",
+			CTAHref:     "/components/pricingcard?guide-plan=hobby",
+		}),
+		ui.PricingCard(ui.PricingCardConfig{
+			ID:          "guide-plan-team",
+			Name:        "Team",
+			Price:       "$49",
+			Period:      "/mo",
+			Description: "Production apps with shared environments.",
+			Features:    []string{"Unlimited workspaces", "Role-based access", "Audit log retention", "Email support"},
+			CTAHref:     "/components/pricingcard?guide-plan=team",
+			Featured:    true,
+		}),
+		ui.PricingCard(ui.PricingCardConfig{
+			ID:          "guide-plan-enterprise",
+			Name:        "Enterprise",
+			Price:       "Custom",
+			Description: "Dedicated infrastructure and SLAs.",
+			Features:    []string{"SAML SSO and SCIM", "Custom retention windows", "Dedicated support channel"},
+			CTALabel:    "Inspect Enterprise",
+			CTAHref:     "/components/pricingcard?guide-plan=enterprise",
+		}),
+	)
+}
+
+func exampleAuthCardAlert() render.HTML {
+	return ui.AuthCard(ui.AuthCardConfig{
+		Alert: render.Text("That invite code has expired. Request a fresh link or enter another code."),
+		Body: ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			html.Heading(html.HeadingConfig{Level: 2, ID: "guide-auth-alert-heading"}, render.Text("Workspace access")),
+			ui.Form(ui.FormConfig{
+				ID:              "guide-auth-form",
+				Action:          "/components/authcard",
+				Method:          "GET",
+				SubmitLabel:     "Continue",
+				SubmitFullWidth: true,
+			},
+				ui.TextField(ui.TextFieldConfig{
+					Name:        "guide-invite",
+					ID:          "guide-auth-invite",
+					Label:       "Workspace code",
+					Placeholder: "meridian-2026",
+					Required:    true,
+					Help:        "Non-personal demo code; submits via GET.",
+				}),
+			),
+		),
+		Footer: ui.Link(ui.LinkConfig{
+			Href: "/components/authcard?guide-view=reset",
+			Text: "Need a new workspace code?",
+		}),
+	})
+}
+
+func exampleAuthCardNotice() render.HTML {
+	return ui.AuthCard(ui.AuthCardConfig{
+		Notice: render.Text("If that workspace exists, instructions are ready in the next step."),
+		Body: ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			html.Heading(html.HeadingConfig{Level: 2, ID: "guide-auth-notice-heading"}, render.Text("Check your inbox")),
+			html.Paragraph(html.TextConfig{}, render.Text("Return to the sign-in screen once your session is active.")),
+		),
+		Footer: ui.Link(ui.LinkConfig{
+			Href: "/components/authcard?guide-view=signin",
+			Text: "Back to sign in",
+		}),
+	})
+}
+
+func exampleThemeTogglePill() render.HTML {
+	return ui.ThemeToggle(ui.ThemeToggleConfig{
+		ID:         "guide-theme-pill",
+		Variant:    ui.ThemeTogglePill,
+		Fill:       true,
+		LightLabel: "Light",
+		AutoLabel:  "System",
+		DarkLabel:  "Dark",
+	})
+}
+
+func exampleThemeToggleButtons() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD, Align: ui.AlignCenter},
+		ui.ThemeToggle(ui.ThemeToggleConfig{
+			ID:      "guide-theme-icon",
+			Variant: ui.ThemeToggleIcon,
+		}),
+		ui.ThemeToggle(ui.ThemeToggleConfig{
+			ID:         "guide-theme-label",
+			Variant:    ui.ThemeToggleLabel,
+			LightLabel: "Light mode",
+			DarkLabel:  "Dark mode",
+		}),
+	)
+}
+
+func exampleThemePickerOverride() render.HTML {
+	return ui.ThemePicker(ui.ThemePickerConfig{
+		ID:           "guide-theme-picker",
+		DefaultLabel: "App default",
+		Themes: []ui.ThemeChoice{
+			{Label: guideForestLabel, Theme: guideForestTheme},
+		},
+	})
+}
+
+func exampleThemePickerFill() render.HTML {
+	return ui.ThemePicker(ui.ThemePickerConfig{
+		ID:           "guide-theme-picker-fill",
+		DefaultLabel: "Reset theme",
+		Fill:         true,
+		Themes: []ui.ThemeChoice{
+			{Label: guideForestLabel, Theme: guideForestTheme},
+		},
+	})
+}

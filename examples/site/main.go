@@ -872,9 +872,7 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	site.Register("/seo", &SEOScreen{}, nil)
 	site.Register("/seo-bundle", &SEOBundleScreen{}, nil)
 
-	group.Screen(app.NewScreen("/components/", &ComponentsIndexScreen{}).
-		WithTitle("Components").
-		WithDescription("Every framework/ui constructor, one page each."), nil)
+	group.Screen(groupScreen("/components/", &ComponentsIndexScreen{}), nil)
 	for _, entry := range componentCatalog {
 		showcase := &ComponentShowcaseScreen{Entry: entry}
 		group.Screen(groupScreen("/components/"+entry.Slug, showcase).

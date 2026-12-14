@@ -1,4 +1,4 @@
-# Authentication
+# Auth
 
 GoFastr's authentication lives in `battery/auth`. An `AuthManager` holds shared configuration (user store, session store, JWT secret, rate limits), and opt-in plugins add individual auth methods so unused flows stay out of your binary.
 

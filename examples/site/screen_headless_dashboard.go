@@ -540,7 +540,7 @@ func dashboardInvoicesTable(segment, sortBy string, dir ui.SortDir) render.HTML 
 			},
 		}
 	}
-	return ui.DataTable(ui.DataTableConfig{
+	return ui.DataTableRows(ui.DataTableConfig{
 		ID: "hd-invoices-table",
 		// The caption names the table's scroll region for AT. It must
 		// differ from the section heading's text ("Recent invoices"):
@@ -549,13 +549,6 @@ func dashboardInvoicesTable(segment, sortBy string, dir ui.SortDir) render.HTML 
 		// place the words appear.
 		Caption:       "Invoice table, five most recent",
 		CaptionHidden: true,
-		Columns: []ui.Column{
-			{Key: "invoice", Header: "Invoice"},
-			{Key: "issued", Header: "Issued", Sortable: true},
-			{Key: "amount", Header: "Amount", Sortable: true, Align: "end"},
-			{Key: "status", Header: "Status"},
-		},
-		Rows: out,
 		// The active sort travels. Path is this page under this theme:
 		// the no-script href re-enters through Load, which reads the
 		// same parameters back out.
@@ -566,7 +559,12 @@ func dashboardInvoicesTable(segment, sortBy string, dir ui.SortDir) render.HTML 
 			Signal:   dashboardInvoicesSignal,
 			Endpoint: dashboardInvoicesEndpoint(segment),
 		},
-	})
+	}, []ui.Column{
+		{Key: "invoice", Header: "Invoice"},
+		{Key: "issued", Header: "Issued", Sortable: true},
+		{Key: "amount", Header: "Amount", Sortable: true, Align: "end"},
+		{Key: "status", Header: "Status"},
+	}, out)
 }
 
 // dashboardInvoicesRegion is the signal-bound region the island
