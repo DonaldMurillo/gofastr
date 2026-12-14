@@ -78,6 +78,79 @@ func sortablePage(items ...SortableItem) string {
 	}, nil))
 }
 
+func TestE2E_SortableFormOrder(t *testing.T) {
+	list := SortableList(SortableListProps{Label: "Draft", Name: "rank", Items: []SortableItem{
+		{Key: "a,b", Label: "Alpha"}, {Key: "c", Label: "Charlie"}, {Key: "d", Label: "Delta"},
+	}}, nil)
+	server, commits := sortableServer(t, sortableLayout+`<form action="/commit" method="post"><input name="title" value="Plan">`+string(list)+`<button type="reset">Reset</button></form>`, false)
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, sortableDragLoaded) {
+		t.Fatal("sortable drag not loaded")
+	}
+	const fields = `new URLSearchParams(new FormData(document.forms[0])).toString()`
+	const original = "title=Plan&rank=a%2Cb&rank=c&rank=d"
+	if got := evalString(t, ctx, fields); got != original {
+		t.Fatalf("initial fields: %q", got)
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Focus(chromedp.CSS(`[data-hui-sortable-item]`)),
+		sortKey(" "), sortKey("ArrowDown"), sortKey(" "),
+		pointerDrag("mouse", "d", upperHalfOf("c")),
+		chromedp.Evaluate[chromedp.Void](`document.forms[0].addEventListener('reset', event => event.preventDefault(), {once:true}); document.forms[0].reset()`),
+	)
+	if got := evalString(t, ctx, fields); got != "title=Plan&rank=d&rank=c&rank=a%2Cb" || len(commits.get()) != 0 {
+		t.Fatalf("draft fields: %q, requests: %v", got, commits.get())
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`button[type=reset]`)))
+	if got := evalString(t, ctx, fields); got != original {
+		t.Fatalf("reset fields: %q", got)
+	}
+}
+
+func TestE2E_SortableLocalDrop(t *testing.T) {
+	list := SortableList(SortableListProps{Label: "Draft", Group: "board", Items: []SortableItem{
+		{Key: "a", Label: "Alpha"}, {Key: "b", Label: "Beta"},
+	}}, nil)
+	other := SortableList(SortableListProps{Label: "Autosave", Group: "board", RPCPath: "/commit"}, nil)
+	server, commits := sortableServer(t, sortableLayout+string(list)+string(other), false)
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, sortableDragLoaded) {
+		t.Fatal("sortable drag not loaded")
+	}
+	chromedptest.MustDo(t, ctx, pointerDrag("touch", "a", lowerHalfOf("b")))
+	if !waitLive(ctx, "Position 2 in Draft.") || evalString(t, ctx, sortOrder) != "b,a" {
+		t.Fatalf("local drop: %s, %s", evalString(t, ctx, sortOrder), evalString(t, ctx, `document.getElementById('hui-sortable-live').textContent`))
+	}
+	chromedptest.MustDo(t, ctx, kbCrossMove("a"))
+	if evalString(t, ctx, `document.querySelector('[data-hui-sort-key=a]').parentElement.getAttribute('aria-label')`) != "Draft" || len(commits.get()) != 0 {
+		t.Fatal("a local drop submitted the order")
+	}
+}
+
+func TestE2E_SortableFormColumns(t *testing.T) {
+	column := func(name string, items ...SortableItem) string {
+		return string(SortableList(SortableListProps{Label: name, Group: "board", Name: name, Items: items}, nil))
+	}
+	other := SortableList(SortableListProps{Label: "Autosave", Group: "board", RPCPath: "/commit"}, nil)
+	markup := `<form>` + column("todo", SortableItem{Key: "a", Label: "Alpha"}) + string(other) + column("done") + `</form><form>` + column("other") + `</form>`
+	server, commits := sortableServer(t, markup, false)
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, sortableLoaded) {
+		t.Fatal("sortable not loaded")
+	}
+	const fields = `new URLSearchParams(new FormData(document.forms[0])).toString()`
+	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-sortable-item]`)),
+		sortKey(" "), sortKey("ArrowRight"), sortKey("ArrowRight"), sortKey(" "))
+	if got := evalString(t, ctx, fields); got != "done=a" || len(commits.get()) != 0 {
+		t.Fatalf("crossed fields: %q, requests: %v", got, commits.get())
+	}
+	chromedptest.MustDo(t, ctx, sortKey(" "), sortKey("ArrowLeft"),
+		chromedp.Evaluate[chromedp.Void](`document.forms[0].reset()`))
+	if got := evalString(t, ctx, fields); got != "todo=a" || evalString(t, ctx, `document.querySelector('[data-hui-sortable-name=todo]').children.length.toString()`) != "1" {
+		t.Fatalf("reset while grabbed: %q", got)
+	}
+}
+
 // TestE2E_SortableKeyboardReorderAnnouncesAndCommits walks the whole
 // keyboard model: Space grabs (the grabbed announcement lands in the
 // live region), ArrowDown moves the row (the position announcement

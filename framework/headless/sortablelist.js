@@ -3,7 +3,7 @@
 // moves within the column, Arrow Left/Right crosses to an adjacent
 // column of the same group, the one on screen to that side in RTL,
 // Space drops, Escape or focus leaving the row cancels, a new grab
-// cancels the old) and the server round trip every move ends in, the
+// cancels the old) and the optional server round trip after a move, the
 // pointer drag's too (headless-sortabledrag), with the server
 // authoritative: non-2xx reverts the DOM to the last order the server
 // confirmed, unless a newer commit on the list has gone out since.
@@ -46,43 +46,29 @@
 
   const listOf = (item) => item?.closest?.('[data-hui-sortable]');
 
-  const rowsOf = (list) => Array.from(list.querySelectorAll(':scope > [data-hui-sortable-item]'));
+  const rowsOf = list => [...list.querySelectorAll(':scope > [data-hui-sortable-item]')];
 
   const attr = (el, name) => el?.getAttribute?.(name) || '';
 
   const VERSION = 'data-hui-sortable-version';
+  const FIELD = 'data-hui-sortable-name';
+  const RPC = 'data-hui-sortable-rpc';
+
+  const scope = list => attr(list, RPC) ? RPC : attr(list, FIELD) && (list.closest('form') || FIELD);
 
   // peers: lists of the same group, excluding lists inside the moving row.
   function peers(list, item) {
     const group = attr(list, 'data-hui-sortable-group');
     if (!group) return [list];
-    const lists = Array.from(document.querySelectorAll('[data-hui-sortable-group="' + CSS.escape(group) + '"]'));
-    return item ? lists.filter((peer) => !item.contains(peer)) : lists;
+    const owner = scope(list);
+    return [...document.querySelectorAll('[data-hui-sortable-group]')].filter(peer =>
+      attr(peer, 'data-hui-sortable-group') === group && !item?.contains(peer) && scope(peer) === owner);
   }
 
   // renewed: the version a response says the server holds now, '' when
   // it names none or the value does not decode.
   function renewed(res) {
     try { return decodeURIComponent(res.headers.get('X-Gofastr-Sortable-Version') || ''); } catch (_) { return ''; }
-  }
-
-  // fill substitutes the announcement's tokens: {{label}} the row's
-  // name, {{list}} the list's own name, {{position}} the 1-based place.
-  function fill(tpl, map) {
-    return tpl.replace(/\{\{(label|list|position)\}\}/g, (_, k) => String(map[k] ?? ''));
-  }
-
-  function canCross(overList, srcList, item) {
-    return !!overList && overList !== srcList && peers(srcList, item).includes(overList);
-  }
-
-  // CSRF: forward meta[name="csrf-token"] via X-CSRF-Token so the
-  // auth.CSRF middleware accepts this state-changing POST.
-  function csrfHeaders() {
-    const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    const tok = attr(document.querySelector('meta[name="csrf-token"]'), 'content');
-    if (tok) headers['X-CSRF-Token'] = tok;
-    return headers;
   }
 
   // post sends the list's order, plus version=<token> when versioned
@@ -92,15 +78,17 @@
   // column from the keys; a crossing (moved set) adds moved=<key> and
   // ALWAYS carries container= (empty when the list has no configured
   // id).
-  function post(list, moved, version) {
-    const rpc = attr(list, 'data-hui-sortable-rpc');
-    if (!rpc || !NS._originOK?.(rpc)) return Promise.resolve();
-    const c = attr(list, 'data-hui-sortable-container');
-    let body = 'order=' + encodeURIComponent(rowsOf(list).map((r) => attr(r, 'data-hui-sort-key')).join(','));
-    if (version) body += '&version=' + encodeURIComponent(version);
-    if (moved) body += '&moved=' + encodeURIComponent(attr(moved, 'data-hui-sort-key'));
-    if (c || moved) body += '&container=' + encodeURIComponent(c);
-    return NS.fetch(rpc, { method: 'POST', credentials: 'same-origin', headers: csrfHeaders(), body: body });
+  async function post(list, moved, version) {
+    const rpc = attr(list, RPC);
+    if (!NS._originOK?.(rpc)) return;
+    const container = attr(list, 'data-hui-sortable-container');
+    const token = document.querySelector('meta[name="csrf-token"]')?.content;
+    const key = row => attr(row, 'data-hui-sort-key');
+    const fields = {order: rowsOf(list).map(key).join(',')};
+    if (version) fields.version = version;
+    if (moved) fields.moved = key(moved);
+    if (container || moved) fields.container = container;
+    return NS.fetch(rpc, { method: 'POST', headers: token ? {'X-CSRF-Token': token} : {}, body: new URLSearchParams(fields) });
   }
 
   // ── aria-live announcements ────────────────────────────────────────
@@ -116,48 +104,37 @@
       live.setAttribute('data-hui-sortable-live', '');
       document.body.appendChild(live);
     }
-    const msg = raw || fill(attr(list, key), map || {});
+    const msg = raw || attr(list, key).replace(/\{\{(label|list|position)\}\}/g, (_, token) => map?.[token] ?? '');
     live.textContent = '';
     setTimeout(() => { if (!seq || seq === list.__huiSeq) live.textContent = msg; }, 30);
-  }
-
-  // readBounded: read at most `max` chars from res's body via the
-  // stream reader, a hard safety bound so a hostile/buggy server
-  // can't make us buffer an unbounded 409 body. cb(txt).
-  function readBounded(res, max, cb) {
-    // No stream reader, no read: the caller's generic copy stands.
-    const r = res.body?.getReader?.(), dec = new TextDecoder();
-    if (!r) return cb('');
-    let out = '', n = 0;
-    (function step() {
-      r.read().then((x) => {
-        if (x.done) return cb(out.slice(0, max));
-        if (x.value) { out += dec.decode(x.value, { stream: true }); n += x.value.length; }
-        if (n >= max) { try { r.cancel(); } catch (_) {} cb(out.slice(0, max)); }
-        else step();
-      }, () => cb(''));
-    })();
   }
 
   // conflictMessage: safely extract the "error" message from a 409 in
   // the one error envelope every route answers ({error: "...", code,
   // reason}). JSON content-type only, ~4 KB max, string message capped
-  // ~300 chars; malformed/oversized/empty → cb('') so the caller falls
+  // ~300 chars; malformed/oversized/empty → '' so the caller falls
   // back to the generic copy.
-  function conflictMessage(res, cb) {
-    if (!isJSON(res)) return cb('');
-    readBounded(res, 4096, (txt) => {
-      // An empty or malformed body throws in the parse: generic copy.
-      try {
-        const m = JSON.parse(txt)?.error;
-        cb(typeof m === 'string' ? m.slice(0, 300) : '');
-      } catch (_) { cb(''); }
-    });
+  async function conflictMessage(res) {
+    if (!isJSON(res)) return '';
+    try {
+      const reader = res.body.getReader(), decoder = new TextDecoder();
+      let size = 0, text = '';
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 4096) { reader.cancel(); return ''; }
+        text += decoder.decode(value, {stream: true});
+      }
+      const message = JSON.parse(text + decoder.decode())?.error;
+      return typeof message === 'string' ? message.slice(0, 300) : '';
+    } catch { return ''; }
   }
 
-  function posOf(item) {
+  function position(item, moved) {
     const list = listOf(item);
-    return list ? rowsOf(list).indexOf(item) + 1 : 0;
+    announce(list, moved ? 'data-hui-sortable-s-moved' : 'data-hui-sortable-s-position',
+      { position: rowsOf(list).indexOf(item) + 1, list: attr(list, 'aria-label') });
   }
 
   // ── Commit + rollback ──────────────────────────────────────────────
@@ -221,7 +198,7 @@
       // navigator hand-off here: the module sits on the shared 3 KB
       // line, and the reverted announcement already says the save
       // failed; the reader's next navigation meets the same redirect.
-      if (res && res.ok && !res.redirected) {
+      if (res?.ok && !res.redirected) {
         const next = was && renewed(res);
         if (next) peers(dest).forEach((peer) => { if (attr(peer, VERSION) === was) peer.setAttribute(VERSION, next); });
         record(true);
@@ -229,11 +206,11 @@
         announce(dest, 'data-hui-sortable-s-saved');
         return;
       }
-      const is409 = res && res.status === 409;
+      const is409 = res?.status === 409;
       if (!is409 || !was) return fail(is409 ? 'data-hui-sortable-s-conflict-reverted' : 'data-hui-sortable-s-reverted');
       const ownsDest = () => mine[0] === dest.__huiSeq;
       const newerAck = () => dest.__huiOk > mine[0];
-      conflictMessage(res, (msg) => {
+      conflictMessage(res).then((msg) => {
         if (newerAck()) return record(false);
         const crpc = attr(dest, 'data-hui-sortable-conflict');
         // A real server message is the announcement AND an error
@@ -284,16 +261,33 @@
   function settle(item, src, prev) {
     const dest = listOf(item);
     if (!dest) return;
-    const after = rowsOf(dest);
-    if (dest !== src) commit(dest, prev, src, item);
-    else if (!prev || prev.length !== after.length || prev.some((r, i) => r !== after[i]))
-      commit(dest, prev || []);
+    const crossed = dest !== src;
+    if (!attr(dest, RPC)) {
+      if (attr(dest, FIELD)) {
+        src.__huiInitial ??= prev;
+        if (crossed) {
+          dest.__huiInitial ??= rowsOf(dest).filter(row => row !== item);
+          item.lastElementChild.name = attr(dest, FIELD);
+        }
+      }
+      position(item, crossed);
+    } else if (crossed) commit(dest, prev, src, item);
+    else if (prev.indexOf(item) !== rowsOf(dest).indexOf(item)) commit(dest, prev);
   }
+
+  document.addEventListener('reset', event => queueMicrotask(() => {
+    if (event.defaultPrevented) return;
+    if (kbGrab && scope(kbSrcList) === event.target) kbEnd(false);
+    for (const list of event.target.querySelectorAll('[data-hui-sortable-name]')) putBack(list, list.__huiInitial);
+  }));
 
   // putBack undoes a live move: every row of the source list returns
   // to its old place, the moved row included wherever it went.
   function putBack(src, prev) {
-    if (src && prev) prev.forEach((r) => src.appendChild(r));
+    for (const row of prev || []) {
+      if (attr(src, FIELD)) row.lastElementChild.name = attr(src, FIELD);
+      src.append(row);
+    }
   }
 
   // ── Keyboard ───────────────────────────────────────────────────────
@@ -357,7 +351,7 @@
       if (!sib || !sib.hasAttribute('data-hui-sortable-item')) return;
       sib.parentNode.insertBefore(t, ev.key === 'ArrowUp' ? sib : sib.nextSibling);
       t.focus();
-      announce(listOf(t), 'data-hui-sortable-s-position', { position: posOf(t), list: attr(listOf(t), 'aria-label') });
+      position(t);
       return;
     }
 
@@ -374,7 +368,7 @@
       if (!target) return;
       target.appendChild(t);
       t.focus();
-      announce(target, 'data-hui-sortable-s-moved', { list: attr(target, 'aria-label'), position: posOf(t) });
+      position(t, true);
       return;
     }
   });
@@ -386,7 +380,7 @@
   function scan() {}
   // The pointer drag (headless-sortabledrag, which requires this
   // module) ends its drags through the same commit and announcements.
-  NS._sortable = { settle, canCross, announce, listOf, rowsOf, cancelGrab: () => kbGrab && kbEnd(false) };
+  NS._sortable = { settle, announce, listOf, rowsOf, peers, cancelGrab: () => kbGrab && kbEnd(false) };
   NS._moduleScanners = NS._moduleScanners || {};
   NS._moduleScanners[NAME] = scan;
 })();

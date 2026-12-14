@@ -335,8 +335,8 @@ func TestComponentDemoLabels(t *testing.T) {
 	if page := body(t, "/components/datatable"); labelPattern("Note").MatchString(page) || !strings.Contains(page, `id="invoice-table"`) {
 		t.Error("DataTable should render the working invoice list instead of a wiring note")
 	}
-	if !labelPattern("Live").MatchString(body(t, "/components/button")) {
-		t.Error("live component (button) should be labeled 'Live'")
+	if page := body(t, "/components/button"); !labelPattern("Local action").MatchString(page) || !strings.Contains(page, `>Add a seat<`) {
+		t.Error("Button should open with a working local action")
 	}
 }
 

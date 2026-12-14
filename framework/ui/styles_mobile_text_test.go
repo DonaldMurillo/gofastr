@@ -9,16 +9,21 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
-func TestSearchControlsFollowThemeBreakpoint(t *testing.T) {
+func TestMobileControlsFollowThemeBreakpoint(t *testing.T) {
 	theme := style.DefaultTheme()
 	theme.Breakpoints.MD.Value = 840
 	for _, entry := range registry.All() {
-		if entry.Name != "ui-search-input" && entry.Name != "cui-section-menu" {
+		coarse := "@media (pointer: coarse)"
+		switch entry.Name {
+		case "ui-search-input", "cui-section-menu":
+		case "ui-tag", "ui-sortablelist":
+			coarse = "@media (max-width: 839.98px), (pointer: coarse)"
+		default:
 			continue
 		}
 		css := entry.CSSFor(theme)
-		if !strings.Contains(css, "@media (max-width: 839.98px)") || !strings.Contains(css, "@media (pointer: coarse)") {
-			t.Errorf("%s should restore base text below the theme's md breakpoint and on coarse pointers", entry.Name)
+		if !strings.Contains(css, "@media (max-width: 839.98px)") || !strings.Contains(css, coarse) {
+			t.Errorf("%s should switch to mobile sizing below the theme's md breakpoint and on coarse pointers", entry.Name)
 		}
 	}
 }

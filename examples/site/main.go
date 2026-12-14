@@ -290,6 +290,9 @@ func setupServer() *framework.App {
 	// Raw markdown for every embedded doc at /docs/<name>.md, the URLs
 	// /llms.txt indexes. The HTML page stays at /docs/<name>.
 	registerDocMarkdownRoutes(fwApp.Router())
+	registerGuideSuggestions(fwApp)
+	registerGuidePalette(fwApp)
+	registerGuideFilters(fwApp)
 
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(docsSectionMenuConfig()))
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(demoSectionMenuConfig()))
@@ -502,6 +505,10 @@ func setupServer() *framework.App {
 		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("list") == "priorities" {
+			savePriorities(w, r)
 			return
 		}
 		container := r.FormValue("container")
@@ -875,8 +882,12 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	group.Screen(groupScreen("/components/", &ComponentsIndexScreen{}), nil)
 	for _, entry := range componentCatalog {
 		showcase := &ComponentShowcaseScreen{Entry: entry}
-		group.Screen(groupScreen("/components/"+entry.Slug, showcase).
-			Fill(out.Crumbs, app.NewContextComponent(showcase.crumbs)), nil)
+		detail := groupScreen("/components/"+entry.Slug, showcase).
+			Fill(out.Crumbs, app.NewContextComponent(showcase.crumbs))
+		if guide := componentGuides[entry.Slug]; guide.published() && !guide.Wide {
+			detail.Fill(out.Rail, app.NewStaticComponent(guide.outline()))
+		}
+		group.Screen(detail, nil)
 	}
 	site.Router.ScreenGroup(group)
 }

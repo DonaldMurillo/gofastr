@@ -1,0 +1,135 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+)
+
+func TestLiveGuides(t *testing.T) {
+	for _, slug := range []string{"button", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+		t.Run(slug, func(t *testing.T) {
+			guide := componentGuides[slug]
+			if !guide.published() {
+				t.Fatal("guide not published")
+			}
+			page := body(t, "/components/"+slug)
+			if strings.Count(page, "<h1") != 1 || !strings.Contains(page, "gofastr new component "+slug) {
+				t.Error("expected one page title and the component generator command")
+			}
+			for _, example := range guide.Examples {
+				if len(example.Source) == 0 || strings.Count(page, `id="`+example.ID+`"`) != 1 {
+					t.Errorf("%s: expected Go source and a unique anchor", example.Title)
+				}
+			}
+			for _, anchor := range []string{"generate", "reference", "related"} {
+				if !strings.Contains(page, `id="`+anchor+`"`) {
+					t.Errorf("missing %s", anchor)
+				}
+			}
+		})
+	}
+}
+
+func TestE2E_SearchGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	if err := chromedp.Do(siteBrowserCtx(t),
+		chromedp.Navigate(base+"/components/globalsearch"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-combobox']`),
+		chromedp.SendKeys(chromedp.ID("component-search"), "date pick"),
+		waitFor(`!!document.querySelector('#component-search-listbox a[href="/components/searchresults?q=date+pick"]')`),
+		chromedp.KeyEvent(kb.ArrowDown),
+		waitFor(`document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))?.pathname === '/components/datepicker'`),
+		chromedp.KeyEvent(kb.Enter),
+		waitFor(`location.pathname === '/components/datepicker'`),
+	); err != nil {
+		t.Fatalf("suggestions: %v", err)
+	}
+	if err := chromedp.Do(siteBrowserCtx(t),
+		chromedp.Navigate(base+"/components/commandpalette"), pageReady(),
+		chromedp.KeyEvent("/", chromedp.KeyModifiers(chromedp.ModifierCtrl)),
+		waitFor(`document.activeElement.id === 'search-guide-palette-input'`),
+		chromedp.SendKeys(chromedp.ID("search-guide-palette-input"), "filter"),
+		waitFor(`[...document.querySelectorAll('#search-guide-palette-input-listbox [role=option]')].filter(row => row.offsetParent).map(row => row.getAttribute('href')).join() === '/components/filtertoolbar'`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('#search-guide-palette-input')?.offsetParent`),
+	); err != nil {
+		t.Fatalf("palette: %v", err)
+	}
+	if err := chromedp.Do(siteBrowserCtx(t),
+		chromedp.Navigate(base+catalogSearchPath), pageReady(),
+		chromedp.SendKeys(chromedp.ID("catalog-search"), "zzz"),
+		waitFor(`document.querySelector('[data-search-page-status]').textContent.includes('No pages match') && !document.querySelector('[data-search-page-list] li')`),
+		chromedp.Click(chromedp.CSS(`#example .fui-search__clear`)),
+		waitFor(`document.querySelectorAll('[data-search-page-list] > li').length === 6`),
+		chromedp.Click(chromedp.CSS(`[data-search-page-pager] a[href*="page=2"]`)),
+		waitFor(`location.search.includes('page=2') && document.querySelectorAll('[data-search-page-list] > li').length === 6`),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvalidPriorityOrder(t *testing.T) {
+	site := newTestApp(t)
+	for _, order := range []string{"", "retry,search", "retry,search,retry", "export,search,unknown"} {
+		fields := "priorities=" + strings.ReplaceAll(order, ",", "&priorities=")
+		req := httptest.NewRequest(http.MethodPost, "/__site/sortable/move?list=priorities", strings.NewReader(fields))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		site.Router().ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || rec.Header().Get("Set-Cookie") != "" {
+			t.Errorf("unexpected response for %q: %d, headers %v", order, rec.Code, rec.Header())
+		}
+	}
+}
+
+func TestNativePriorityOrder(t *testing.T) {
+	const fields = "priorities=search&priorities=retry&priorities=export"
+	req := httptest.NewRequest(http.MethodPost, "/__site/sortable/move?list=priorities", strings.NewReader(fields))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	newTestApp(t).Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/components/sortablelist" || !strings.Contains(rec.Header().Get("Set-Cookie"), "search,retry,export") {
+		t.Fatalf("native save: %d, %v", rec.Code, rec.Header())
+	}
+}
+
+func TestE2E_SortablePriorities(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	const order = `[...document.querySelectorAll('#priorities [data-hui-sort-key]')].map(item => item.dataset.huiSortKey).join()`
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(320, 720),
+		chromedp.Navigate(base+"/components/sortablelist"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-sortablelist']`),
+		chromedp.Focus(chromedp.CSS(`#priorities [data-hui-sort-key="retry"]`)),
+		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(" "),
+		waitFor(order+` === 'export,retry,search'`),
+		chromedp.Click(chromedp.CSS(`#example button[type=reset]`)),
+		waitFor(order+` === 'retry,export,search'`),
+		chromedp.Focus(chromedp.CSS(`#priorities [data-hui-sort-key="retry"]`)),
+		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(" "),
+		chromedp.Evaluate[chromedp.Void](`window.draft = document.querySelector('#priorities')`),
+		chromedp.Click(chromedp.CSS(`#example button[type=submit]`)),
+		waitFor(`!window.draft.isConnected`),
+		chromedp.Focus(chromedp.CSS(`#priorities [data-hui-sort-key="retry"]`)),
+		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(" "),
+		waitFor(order+` === 'export,search,retry'`),
+		chromedp.Click(chromedp.CSS(`#example button[type=reset]`)),
+		waitFor(order+` === 'export,retry,search'`),
+		chromedp.Navigate(base+"/components/sortablelist"), pageReady(),
+		waitFor(order+` === 'export,retry,search'`),
+	); err != nil {
+		t.Fatal(err)
+	}
+}

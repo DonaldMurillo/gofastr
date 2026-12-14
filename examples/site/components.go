@@ -161,8 +161,6 @@ func (s *ComponentShowcaseScreen) renderDemo(ctx context.Context) render.HTML {
 		// the page reads it, so a reader without script turns months too.
 		cfg := gallery.DatePickerDemoFor(ctx, app.QueryFromContext(ctx).Get("month"))
 		return ui.DatePicker(cfg)
-	case "sortablelist":
-		return kanbanDemo(ctx)
 	case "optimisticcreate":
 		return optimisticCreateDemo(ctx)
 	case "optimisticdelete":
@@ -198,6 +196,9 @@ func (s *ComponentShowcaseScreen) crumbs(ctx context.Context) render.HTML {
 func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
 	if s.Entry.Slug == "datatable" {
 		return invoiceGuide(ctx)
+	}
+	if guide := componentGuides[s.Entry.Slug]; guide.published() {
+		return guide.render(ctx, s)
 	}
 	pkg := componentPkg(s.Entry.Slug)
 	head := ui.PageHeader(ui.PageHeaderConfig{

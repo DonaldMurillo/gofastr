@@ -116,20 +116,12 @@ var choiceGuides = map[string]componentGuide{
 		},
 	},
 	"combobox": {
-		Use:     "Use Combobox when a reader types to filter suggestions in a listbox, either from a static option slice or from a server island endpoint. For a fixed list without typing use Select; for multiple values use MultiSelect.",
-		Notes:   "ID, Name, and Label are required; the listbox receives ID+\"-listbox\". Provide Options (client-side substring filter, takes precedence over Island) or Island (&headless.Island{Endpoint, Signal}) with a same-origin NoScriptAction GET destination; the island POST handler returns headless.ComboboxRows(listboxID, opts, classes). DebounceMs defaults to 250 ms. Keyboard: ArrowDown/ArrowUp open and wrap across enabled options, Home/End jump, Enter picks or navigates when Href is set, first Escape closes the listbox, second Escape clears the query, and Tab closes. Zero matches announce No results in the polite status region.",
+		Use:     "Let someone type part of a name to narrow a list, then choose one match.",
+		Notes:   "Supply ID, Name and Label. For a short list, pass Options. For a server search, use Island instead and provide a GET route in NoScriptAction.",
 		Related: []string{"select", "multiselect", "searchinput"},
 		Examples: []componentExample{
-			{
-				Title:       "Static options with links, metadata, and disabled rows",
-				Description: "Type \"color\" to filter, type \"zzz\" for the empty state, press Escape once to close and again to clear, or pick a linked row to navigate.",
-				Demo:        exampleComboboxStaticRich,
-			},
-			{
-				Title:       "No-script GET form fallback",
-				Description: "Setting NoScriptAction wraps the combobox in a GET form so readers without JavaScript still submit to a real search route.",
-				Demo:        exampleComboboxNoScript,
-			},
+			{ID: "example", Title: "Local options", Description: "Type “car” to find Card and Carousel. Use the arrow keys to move and Enter to choose.", Demo: pickComponent, Source: []string{"pickComponent"}},
+			{ID: "links", Title: "Link to a result", Description: "Here each result opens its component page. Press Escape to close the list without leaving.", Demo: exampleComboboxStaticRich, Source: []string{"exampleComboboxStaticRich"}},
 		},
 	},
 	"multiselect": {
@@ -331,6 +323,19 @@ var choiceGuides = map[string]componentGuide{
 			},
 		},
 	},
+}
+
+func pickComponent() render.HTML {
+	return ui.Combobox(ui.ComboboxConfig{
+		ID: "demo-combobox", Name: "component",
+		Label: "Component", Placeholder: "Type a name…",
+		Options: []headless.ComboboxOption{
+			{Label: "Accordion", Value: "accordion"},
+			{Label: "Card", Value: "card"},
+			{Label: "Carousel", Value: "carousel"},
+			{Label: "Tabs", Value: "tabs"},
+		},
+	})
 }
 
 func exampleCheckboxPayloads() render.HTML {
@@ -624,21 +629,6 @@ func exampleComboboxStaticRich() render.HTML {
 			{Label: "ColorField", Value: "colorfield", Meta: "Hex text and swatch sync", Href: "/components/colorfield"},
 			{Label: "DatePicker", Value: "datepicker", Meta: "Calendar grid and ranges", Href: "/components/datepicker"},
 			{Label: "Legacy Picker (deprecated)", Value: "legacy", Disabled: true},
-		},
-	})
-}
-
-func exampleComboboxNoScript() render.HTML {
-	return ui.Combobox(ui.ComboboxConfig{
-		ID:             "guide-combobox-search",
-		Name:           "guide-query",
-		Label:          "Search site topics",
-		Placeholder:    "Filter locally or submit GET…",
-		NoScriptAction: "/search",
-		Options: []headless.ComboboxOption{
-			{Label: "Forms", Value: "forms", Meta: "/docs/forms", Href: "/docs/forms"},
-			{Label: "Reactivity", Value: "reactivity", Meta: "/docs/reactivity", Href: "/docs/reactivity"},
-			{Label: "Routing", Value: "routing", Meta: "/docs/routing", Href: "/docs/routing"},
 		},
 	})
 }

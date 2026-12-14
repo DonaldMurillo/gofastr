@@ -8,7 +8,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/examples/site/docpage"
-	"github.com/DonaldMurillo/gofastr/framework/gallery"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/internal/componentstarter/templates"
 )
@@ -50,17 +49,7 @@ func invoiceGuide(ctx context.Context) render.HTML {
 	} {
 		topics = append(topics, ui.Collapsible(ui.CollapsibleConfig{Summary: topic.title}, invoiceExample(topic.start, topic.end)))
 	}
-	const docs = "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui#"
-	var links []render.HTML
-	for _, name := range []string{"DataTable", "DataTableConfig", "TextColumn", "HTMLColumn", "Column", "ColumnOf", "PhoneSlot", "DataTableRows", "Row"} {
-		links = append(links, ui.Link(ui.LinkConfig{Text: "ui." + name, Href: docs + name}))
-	}
-	var related []render.HTML
-	for _, slug := range guide.Related {
-		if entry, ok := gallery.Lookup(slug); ok {
-			related = append(related, tourLink(entry.Name, "/components/"+slug))
-		}
-	}
+	const reference = "Use DataTable for a slice of Go records. If the columns come from a schema or you need explicit row IDs, pass columns and rows to DataTableRows."
 	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL, Class: docpage.Style.Catalog()},
 		ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 			ui.PageHeader(ui.PageHeaderConfig{Title: "DataTable", Subtitle: guide.Use}),
@@ -75,9 +64,7 @@ func invoiceGuide(ctx context.Context) render.HTML {
 			Description: "An empty search needs a way to clear filters. A failed request needs a retry."},
 			ui.Stack(ui.StackConfig{Gap: ui.GapMD}, invoiceStates(),
 				ui.Collapsible(ui.CollapsibleConfig{Summary: "View Go code"}, invoiceExample("emptyInvoices", "")))),
-		ui.Section(ui.SectionConfig{Heading: "API reference", ID: "reference", Compact: true,
-			Description: "Use DataTable for a slice of Go records. If the columns come from a schema or you need explicit row IDs, pass columns and rows to DataTableRows."},
-			ui.Cluster(ui.ClusterConfig{}, links...)),
-		ui.Section(ui.SectionConfig{Heading: "Related", ID: "related", Compact: true}, ui.Cluster(ui.ClusterConfig{}, related...)),
+		guideReference(reference, "DataTable", "DataTableConfig", "TextColumn", "HTMLColumn", "Column", "ColumnOf", "PhoneSlot", "DataTableRows", "Row"),
+		guide.related(),
 	)
 }

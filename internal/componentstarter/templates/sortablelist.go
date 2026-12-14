@@ -7,11 +7,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-func SortableList(ctx context.Context, label, rpcPath string, items []ui.SortableItem) render.HTML {
+func SortableList(ctx context.Context, name, label string, items []ui.SortableItem) render.HTML {
 	return ui.SortableList(ui.SortableListConfig{
-		Ctx:     ctx,
-		Label:   label,
-		RPCPath: rpcPath,
-		Items:   items,
+		Ctx:   ctx,
+		Name:  name,
+		Label: label,
+		Items: items,
 	})
 }

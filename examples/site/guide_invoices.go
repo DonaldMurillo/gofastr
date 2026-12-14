@@ -72,13 +72,14 @@ func invoiceColumns(query url.Values) []ui.ColumnOf[invoice] {
 			func(item invoice) string { return "#" + item.number }),
 		ui.TextColumn(ui.Column{Key: "due", Header: "Due date", Sortable: true},
 			func(item invoice) string { return item.due }),
-		ui.HTMLColumn(ui.Column{Key: "amount", Header: "Amount", Align: "end", Sortable: true, Phone: ui.PhoneEnd},
-			func(item invoice) render.HTML {
-				return ui.Stack(ui.StackConfig{Align: ui.AlignEnd, Gap: ui.GapXS},
-					html.Strong(html.TextConfig{}, render.Text(invoiceAmount(item.cents))),
-					invoiceStatus(item.status))
-			}),
+		ui.HTMLColumn(ui.Column{Key: "amount", Header: "Amount", Align: "end", Sortable: true, Phone: ui.PhoneEnd}, invoiceBalance),
 	}
+}
+
+func invoiceBalance(item invoice) render.HTML {
+	return ui.Stack(ui.StackConfig{Align: ui.AlignEnd, Gap: ui.GapXS},
+		html.Strong(html.TextConfig{}, render.Text(invoiceAmount(item.cents))),
+		invoiceStatus(item.status))
 }
 
 func invoiceStatus(status string) render.HTML {

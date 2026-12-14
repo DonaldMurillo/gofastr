@@ -1,12 +1,12 @@
 // headless-sortabledrag: the pointer drag of this package's sortable
 // lists, for mouse, pen and touch alike. It requires
 // headless-sortablelist and ends every drag through that module's
-// commit (NS._sortable), so a drop POSTs, announces and reverts
+// commit (NS._sortable), so a drop handles drafts and saves
 // exactly as a keyboard drop does.
 //
 // The grip is the handle: a pointer pressed there is captured by it,
 // so a touch anywhere else on the row still scrolls the page (the kit
-// sheet sets touch-action none on the grip alone). Nothing moves
+// sheet sets touch-action none on the grip alone). No row moves
 // while the pointer does: a class marks where the row would land
 // (is-drop-before or is-drop-after on a row, is-drop-target on a list
 // with no other row), and the release moves the row once. A release
@@ -35,12 +35,82 @@
     return pd.item.isConnected && pd.item.contains(pd.grip);
   }
 
+  function showPreview(ev) {
+    if (!pd.preview) {
+      const preview = document.createElement('div');
+      if (!preview.showPopover || !preview.animate || !dragIsLive()) return;
+      preview.className = 'hui-sortable-preview is-drag-preview';
+      preview.inert = true;
+      preview.setAttribute('aria-hidden', 'true');
+      preview.popover = 'manual';
+      const template = pd.item.querySelector(':scope > template[data-hui-sortable-preview]');
+      if (template) {
+        preview.append(template.content.cloneNode(true));
+        for (const node of preview.querySelectorAll('[id]')) node.removeAttribute('id');
+      } else preview.textContent = pd.item.dataset.huiSortablePreview || pd.item.textContent.trim();
+      document.body.append(preview);
+      try { preview.showPopover(); } catch { preview.remove(); return; }
+      pd.preview = preview;
+      pd.motion = preview.animate([], { duration: 1, fill: 'both' });
+      pd.motion.pause();
+      pd.origin = preview.getBoundingClientRect();
+      if (template) {
+        pd.resize = new ResizeObserver(() => {
+          if (pd?.preview !== preview) return;
+          pd.motion.effect.setKeyframes([]);
+          pd.origin = preview.getBoundingClientRect();
+          positionPreview(pd.point);
+        });
+        pd.resize.observe(preview);
+      }
+    }
+    positionPreview(ev);
+  }
+
+  function positionPreview(ev) {
+    const touch = ev.pointerType === 'touch';
+    const gap = touch ? 32 : 12;
+    const origin = pd.origin;
+    const left = Math.max(8, Math.min(ev.clientX - (touch ? origin.width / 2 : 20), innerWidth - origin.width - 8));
+    const above = ev.clientY - gap - origin.height;
+    const top = above >= 8 ? above : Math.max(8, Math.min(ev.clientY + gap, innerHeight - origin.height - 8));
+    const offset = `translate(${left - origin.left}px,${top - origin.top}px)`;
+    pd.motion.effect.setKeyframes({ transform: [offset, offset] });
+  }
+
+  function positions(src, dest, rows) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !Element.prototype.animate) return [];
+    const affected = src === dest ? rows : rows.concat(NS._sortable.rowsOf(dest));
+    const before = affected.map(row => [row, row.getBoundingClientRect()]);
+    for (const row of affected) {
+      for (const motion of row.getAnimations()) {
+        if (motion.id === NAME) motion.cancel();
+      }
+    }
+    return before;
+  }
+
+  function settleMotion(before, drag) {
+    const shifts = before.map(([row, start]) => {
+      const finish = row.getBoundingClientRect();
+      if (row === drag.item) return [row, 0, drag.point.clientY - finish.top - finish.height / 2];
+      return [row, start.left - finish.left, start.top - finish.top];
+    });
+    for (const [row, dx, dy] of shifts) {
+      if (dx || dy) row.animate([{ translate: `${dx}px ${dy}px` }, { translate: 'none' }],
+        { id: NAME, duration: 150, easing: 'ease-out' });
+    }
+  }
+
   function end(keep) {
     const p = pd, S = NS._sortable;
     // A row the page re-rendered mid-drag is gone: moving the detached
     // node would put a second copy in the fresh list.
     const live = dragIsLive(), a = keep && live && p.at;
     if (p.frame !== null) cancelAnimationFrame(p.frame);
+    p.resize?.disconnect();
+    p.motion?.cancel();
+    p.preview?.remove();
     mark(false);
     pd = null;
     S.dragging = false;
@@ -48,8 +118,10 @@
     try { p.grip.releasePointerCapture(p.id); } catch (_) {}
     if (!a) { if (!keep && live) S.announce(S.listOf(p.item), 'data-hui-sortable-s-cancelled'); return; }
     const src = S.listOf(p.item), prev = S.rowsOf(src);
+    const before = positions(src, a[0], prev);
     if (!a[1]) a[0].append(p.item); else if (a[2]) a[1].after(p.item); else a[1].before(p.item);
     S.settle(p.item, src, prev);
+    settleMotion(before, p);
   }
 
   document.addEventListener('pointerdown', (ev) => {
@@ -71,7 +143,7 @@
     const S = NS._sortable, el = document.elementFromPoint(ev.clientX, ev.clientY);
     const list = el?.closest('[data-hui-sortable]'), src = S.listOf(pd.item);
     mark(false);
-    if (!list || (list !== src && !S.canCross(list, src, pd.item))) pd.at = null;
+    if (!list || (list !== src && !S.peers(src, pd.item).includes(list))) pd.at = null;
     else {
       // Only a row of this list lands the drop: over a list nested in a
       // row, closest() would find the outer row and drop beside it.
@@ -142,11 +214,16 @@
   document.addEventListener('pointermove', (ev) => {
     if (pd?.id !== ev.pointerId) return;
     pd.point = ev;
+    showPreview(ev);
     aim(ev);
     scheduleScroll();
   });
   document.addEventListener('scroll', () => { if (pd) scheduleScroll(); }, true);
   document.addEventListener('pointerup', (ev) => { if (pd?.id === ev.pointerId) { aim(ev); end(true); } });
+  document.addEventListener('pointercancel', (ev) => { if (pd?.id === ev.pointerId) end(false); });
+  document.addEventListener('reset', event => queueMicrotask(() => {
+    if (pd && !event.defaultPrevented && event.target.contains(pd.item)) end(false);
+  }));
   // A removed grip loses its capture at the document, not at the grip.
   document.addEventListener('lostpointercapture', (ev) => {
     if (pd && (pd.grip === ev.target || !pd.grip.isConnected)) end(false);

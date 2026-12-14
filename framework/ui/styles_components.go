@@ -1733,6 +1733,19 @@ func dataTableCSS(_ style.Theme) string {
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail,
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { justify-self: start; }
+}
+@container (17rem <= width <= 21rem) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) {
+    grid-template-columns: auto minmax(0, 1fr) fit-content(40%);
+    grid-template-areas: "lead title meta" "lead subtitle detail";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)):not(:has(> .is-phone-lead)) {
+    grid-template-columns: minmax(0, 1fr) fit-content(40%);
+    grid-template-areas: "title meta" "subtitle detail";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) > :is(.is-phone-meta, .is-phone-detail) {
+    justify-self: end;
+  }
 }` + inlineScrollEdgesCSS(`[data-cui-comp="ui-data-table"] .fui-data-table__scroll`)
 }
 
