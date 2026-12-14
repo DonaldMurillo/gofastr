@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,5 +74,121 @@ func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
 		if _, ok := last[name]; ok {
 			t.Errorf("button input %q rode the body (%v): a form never submits one it was not submitted with", name, last)
 		}
+	}
+}
+
+// Clicking inside a non-form data-cui-rpc-trigger="input" carrier must
+// not dispatch the RPC: only input events trigger it.
+func TestInputTriggeredCarrierIgnoresClicks(t *testing.T) {
+	var hits atomic.Int32
+	js := MustRuntimeJS()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = io.WriteString(w, js)
+	})
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/rpc", func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<!doctype html><html><body>
+<div id="carrier" data-cui-rpc="/rpc" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="20">
+  <input id="q" name="q">
+</div>
+<script src="/__gofastr/runtime.js"></script></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL),
+		chromedp.WaitReady(chromedp.CSS(`#q`)),
+		chromedp.Click(chromedp.CSS(`#q`)),
+		chromedp.Sleep(200*time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("clicking the input inside an input-triggered carrier fired %d RPCs, want 0", n)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.SendKeys(chromedp.CSS(`#q`), "x"),
+		chromedp.Sleep(200*time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("typing into the input-triggered carrier did not fire the RPC")
+	}
+}
+
+// An input-triggered carrier nested inside an outer non-form click
+// carrier must stop click dispatch instead of falling through to the
+// outer carrier, on both the document bridge and the widget bridge;
+// an explicit click button nested inside still dispatches its own RPC.
+func TestNestedInputCarrierBlocksOuterRPCInDocumentAndWidget(t *testing.T) {
+	var outerHits, innerHits, btnHits atomic.Int32
+	js := MustRuntimeJS()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = io.WriteString(w, js)
+	})
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/outer", func(w http.ResponseWriter, _ *http.Request) { outerHits.Add(1); w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/inner", func(w http.ResponseWriter, _ *http.Request) { innerHits.Add(1); w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/btn", func(w http.ResponseWriter, _ *http.Request) { btnHits.Add(1); w.WriteHeader(http.StatusNoContent) })
+	nested := func(prefix string) string {
+		return `<div data-cui-rpc="/outer">
+  <div data-cui-rpc="/inner" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="20">
+    <input id="` + prefix + `-q" name="q">
+    <button id="` + prefix + `-btn" type="button" data-cui-rpc="/btn">Go</button>
+  </div>
+</div>`
+	}
+	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[{"hidden":true,"cfg":{"name":"panel","chromePath":"/widget/panel/chrome"}}]`)
+	})
+	mux.HandleFunc("/widget/panel/chrome", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<div class="cui-widget" data-cui-widget="panel">`+nested("w")+`</div>`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<!doctype html><html><body>
+`+nested("doc")+`
+<button id="open-panel" type="button" data-cui-open="panel">Open</button>
+<script src="/__gofastr/runtime.js"></script></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL),
+		chromedp.WaitReady(chromedp.CSS(`#doc-q`)),
+		chromedp.Click(chromedp.CSS(`#doc-q`)),
+		chromedp.Click(chromedp.CSS(`#open-panel`)),
+		chromedp.WaitVisible(chromedp.CSS(`#w-q`)),
+		chromedp.Click(chromedp.CSS(`#w-q`)),
+		chromedp.Sleep(200*time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if o, i := outerHits.Load(), innerHits.Load(); o != 0 || i != 0 {
+		t.Fatalf("clicking nested input fired outer=%d inner=%d, want 0/0", o, i)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#doc-btn`)),
+		chromedp.Click(chromedp.CSS(`#w-btn`)),
+		chromedp.Sleep(250*time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if b, o := btnHits.Load(), outerHits.Load(); b != 2 || o != 0 {
+		t.Fatalf("nested click buttons fired btn=%d outer=%d, want 2/0", b, o)
 	}
 }
