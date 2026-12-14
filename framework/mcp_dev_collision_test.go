@@ -31,12 +31,32 @@ func TestDevEntityCatalogCollisionBoots(t *testing.T) {
 func TestDevExplicitCollisionStillFails(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_ENV", "development")
-	app := NewApp(WithMCPIntrospection())
-	if err := app.MCP.RegisterTool("contracts_list", "host tool", nil, func(context.Context, map[string]any) (any, error) { return nil, nil }); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.InitPlugins(); err == nil || !strings.Contains(err.Error(), "already registered") {
-		t.Fatalf("explicit collision = %v", err)
+	noop := func(context.Context, map[string]any) (any, error) { return nil, nil }
+
+	for _, tc := range []struct {
+		name     string
+		tool     string
+		opts     []AppOption
+		wantFail bool
+	}{
+		{"explicit introspection vs contracts_list", "contracts_list", []AppOption{WithMCPIntrospection()}, true},
+		{"dev-implied introspection vs contracts_list", "contracts_list", nil, false},
+		{"explicit control vs app_module_enable", "app_module_enable", []AppOption{WithMCPControl()}, true},
+		{"dev-implied control vs app_module_enable", "app_module_enable", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := NewApp(tc.opts...)
+			if err := app.MCP.RegisterTool(tc.tool, "host tool", nil, noop); err != nil {
+				t.Fatal(err)
+			}
+			err := app.InitPlugins()
+			if tc.wantFail && (err == nil || !strings.Contains(err.Error(), "already registered")) {
+				t.Fatalf("explicit collision = %v, want already registered error", err)
+			}
+			if !tc.wantFail && err != nil {
+				t.Fatalf("dev-implied collision failed InitPlugins: %v", err)
+			}
+		})
 	}
 }
 

@@ -439,6 +439,7 @@ The root package `framework/` itself contains:
 - **Process modules**: `processmodule*.go` (supervisor, runner, broker,
   proxy, store, sandbox backends, P1–P7 probes, migration/tool wiring)
 - **MCP surfaces**: `mcp_introspection.go` (`WithMCPIntrospection`),
+  `mcp_live_introspection.go` (`WithLiveAdminIntrospection`),
   `mcp_control.go` (`WithMCPControl` / `WithMCPGate`), `mcp_app.go`
   (`WithMCPApp`), `mcp_manifest.go` (`/.well-known/mcp.json`),
   `mcp_contracts.go` + `mcp_contracts_dev.go` (contract tools),

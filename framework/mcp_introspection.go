@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
+	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
@@ -114,6 +115,10 @@ func (a *App) registerIntrospectionTools() error {
 }
 
 func (a *App) toolRoutes(_ context.Context, _ map[string]any) (any, error) {
+	return a.routesSnapshot(), nil
+}
+
+func (a *App) routesSnapshot() map[string]any {
 	routes := a.router.Routes()
 	out := make([]map[string]any, 0, len(routes))
 	for _, r := range routes {
@@ -125,18 +130,26 @@ func (a *App) toolRoutes(_ context.Context, _ map[string]any) (any, error) {
 	return map[string]any{
 		"routes": out,
 		"count":  len(out),
-	}, nil
+	}
 }
 
 func (a *App) toolPlugins(_ context.Context, _ map[string]any) (any, error) {
+	return a.pluginsSnapshot(), nil
+}
+
+func (a *App) pluginsSnapshot() map[string]any {
 	names := a.Plugins.Names()
 	return map[string]any{
 		"plugins": names,
 		"count":   len(names),
-	}, nil
+	}
 }
 
 func (a *App) toolBatteries(_ context.Context, _ map[string]any) (any, error) {
+	return a.batteriesSnapshot(), nil
+}
+
+func (a *App) batteriesSnapshot() map[string]any {
 	names := a.Batteries.Names()
 	out := make([]map[string]any, 0, len(names))
 	for _, n := range names {
@@ -153,10 +166,14 @@ func (a *App) toolBatteries(_ context.Context, _ map[string]any) (any, error) {
 	return map[string]any{
 		"batteries": out,
 		"count":     len(out),
-	}, nil
+	}
 }
 
 func (a *App) toolModules(_ context.Context, _ map[string]any) (any, error) {
+	return a.modulesSnapshot(), nil
+}
+
+func (a *App) modulesSnapshot() map[string]any {
 	mods := a.Modules().List()
 	out := make([]map[string]any, 0, len(mods))
 	for _, m := range mods {
@@ -175,7 +192,7 @@ func (a *App) toolModules(_ context.Context, _ map[string]any) (any, error) {
 	return map[string]any{
 		"modules": out,
 		"count":   len(out),
-	}, nil
+	}
 }
 
 func (a *App) toolConfig(_ context.Context, _ map[string]any) (any, error) {
@@ -233,17 +250,21 @@ func (a *App) toolGoroutineLeaks(_ context.Context, _ map[string]any) (any, erro
 }
 
 func (a *App) toolReadiness(ctx context.Context, _ map[string]any) (any, error) {
+	return a.readinessSnapshot(ctx), nil
+}
+
+func (a *App) readinessSnapshot(ctx context.Context) map[string]any {
 	resp := a.probeReadiness(ctx, false)
 	out := make([]map[string]any, 0, len(resp.Checks))
 	if resp.Status == "draining" {
-		return map[string]any{"ready": false, "reason": "draining", "checks": out}, nil
+		return map[string]any{"ready": false, "reason": "draining", "checks": out}
 	}
 	if len(resp.Checks) == 0 {
 		return map[string]any{
 			"ready":  false,
 			"reason": "no readiness checks registered",
 			"checks": out,
-		}, nil
+		}
 	}
 	for _, c := range resp.Checks {
 		entry := map[string]any{
@@ -259,10 +280,14 @@ func (a *App) toolReadiness(ctx context.Context, _ map[string]any) (any, error) 
 	return map[string]any{
 		"ready":  resp.Status == "ready",
 		"checks": out,
-	}, nil
+	}
 }
 
 func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
+	return a.routinesSnapshot(ctx), nil
+}
+
+func (a *App) routinesSnapshot(ctx context.Context) map[string]any {
 	registered := a.migrationRoutines
 	out := make([]map[string]any, 0, len(registered))
 
@@ -280,7 +305,7 @@ func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
 			"routines": out,
 			"count":    len(out),
 			"db_wired": false,
-		}, nil
+		}
 	}
 
 	dialect, dialectErr := a.txDialect()
@@ -317,7 +342,7 @@ func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
 		"routines": out,
 		"count":    len(out),
 		"db_wired": true,
-	}, nil
+	}
 }
 
 func (a *App) readRoutineLedger(ctx context.Context, dialect migrate.Dialect) (map[string]string, bool) {
@@ -361,6 +386,73 @@ func (a *App) probeRoutineLiveness(ctx context.Context, name string, dialect mig
 	default:
 		return "unknown"
 	}
+}
+
+func (a *App) initMCPTools() error {
+	for _, register := range a.mcpRegistrars {
+		if err := register(a.MCP); err != nil {
+			return fmt.Errorf("register MCP tools: %w", err)
+		}
+	}
+	if err := a.initMCPIntrospection(); err != nil {
+		return err
+	}
+	if err := a.initMCPControl(); err != nil {
+		return err
+	}
+	liveRegistered := false
+	if a.liveAdminIntrospection != nil {
+		if err := a.registerLiveAdminIntrospection(); err != nil {
+			return err
+		}
+		liveRegistered = true
+	}
+	for _, appCfg := range a.mcpApps {
+		if err := a.MCP.RegisterApp(appCfg); err != nil {
+			if liveRegistered {
+				a.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
+			}
+			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
+		}
+	}
+	return nil
+}
+
+func (a *App) initMCPIntrospection() error {
+	if !a.mcpIntrospection {
+		return nil
+	}
+	if err := a.registerIntrospectionTools(); err != nil {
+		if !a.mcpIntrospectionDevImplied {
+			return err
+		}
+		a.Logger().Warn("dev MCP introspection tools partially skipped", "error", err)
+	}
+	if err := a.registerContractTools(); err != nil {
+		if !a.mcpIntrospectionDevImplied {
+			return err
+		}
+		a.Logger().Warn("dev MCP contract tools partially skipped", "error", err)
+	}
+	if dev.DevMCPEnabled() {
+		if err := a.registerContractDevTools(); err != nil {
+			a.Logger().Warn("dev MCP contract source tools partially skipped", "error", err)
+		}
+	}
+	return nil
+}
+
+func (a *App) initMCPControl() error {
+	if !a.mcpControl {
+		return nil
+	}
+	if err := a.registerControlTools(); err != nil {
+		if !a.mcpControlDevImplied {
+			return err
+		}
+		a.Logger().Warn("dev MCP control tools partially skipped", "error", err)
+	}
+	return nil
 }
 
 func readOnlyToolHints() mcp.ToolOption {

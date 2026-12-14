@@ -317,6 +317,8 @@ type App struct {
 	mcpIntrospection           bool
 	mcpControl                 bool
 	mcpControlGate             func(ctx context.Context) error
+	liveAdminIntrospection     *LiveAdminIntrospectionConfig
+	liveAdminHTTPMounted       atomic.Bool
 	localRunInfo               LocalRunInfo
 	mcpRegistrars              []func(*mcp.Server) error
 	mcpApps                    []mcp.AppConfig
@@ -2039,46 +2041,7 @@ func (a *App) InitPlugins() (err error) {
 	}
 	a.reserveEmbedPrefixes()
 	a.probeReadinessRegistrars()
-	for _, register := range a.mcpRegistrars {
-		if err := register(a.MCP); err != nil {
-			return fmt.Errorf("register MCP tools: %w", err)
-		}
-	}
-
-	if a.mcpIntrospection {
-		if err := a.registerIntrospectionTools(); err != nil {
-			if !a.mcpIntrospectionDevImplied {
-				return err
-			}
-			a.Logger().Warn("dev MCP introspection tools partially skipped", "error", err)
-		}
-		if err := a.registerContractTools(); err != nil {
-			if !a.mcpIntrospectionDevImplied {
-				return err
-			}
-			a.Logger().Warn("dev MCP contract tools partially skipped", "error", err)
-		}
-		if dev.DevMCPEnabled() {
-			if err := a.registerContractDevTools(); err != nil {
-				a.Logger().Warn("dev MCP contract source tools partially skipped", "error", err)
-			}
-		}
-	}
-	if a.mcpControl {
-		if err := a.registerControlTools(); err != nil {
-			if !a.mcpControlDevImplied {
-				return err
-			}
-			a.Logger().Warn("dev MCP control tools partially skipped", "error", err)
-		}
-	}
-	for _, appCfg := range a.mcpApps {
-		if err := a.MCP.RegisterApp(appCfg); err != nil {
-			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
-		}
-	}
-
-	return nil
+	return a.initMCPTools()
 }
 
 // Events returns the application's event bus.
