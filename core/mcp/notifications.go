@@ -124,7 +124,8 @@ func (s *Server) subscriberMayReceive(ctx context.Context, n sseNotification) bo
 
 func gateAllows(gate func(ctx context.Context) error, ctx context.Context) bool {
 	var err error
-	return !guarded("notification gate", func() { err = gate(ctx) }) && err == nil
+	checkCtx := withListingCheck(ctx)
+	return !guarded("notification gate", func() { err = gate(checkCtx) }) && err == nil
 }
 
 type jsonrpcNotification struct {

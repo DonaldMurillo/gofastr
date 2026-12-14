@@ -367,7 +367,7 @@ func (s *Server) ListTools() []Tool {
 
 // ListToolsFor returns the tools visible to the caller in ctx, as tools/list serves them.
 func (s *Server) ListToolsFor(ctx context.Context) ([]Tool, error) {
-	if err := s.checkServerGate(ctx); err != nil {
+	if err := s.checkServerGate(withListingCheck(ctx)); err != nil {
 		return nil, err
 	}
 	return s.listTools(ctx), nil
@@ -422,12 +422,30 @@ func nameAttr(key, name string) slog.Attr {
 	return slog.String(key, textsafe.SanitizeControlBytes(name))
 }
 
+type listingCheckKey struct{}
+
+// IsListingCheck reports whether ctx is running a listing or notification
+// visibility check (such as tools/list or list_changed fanout) rather than a
+// direct invocation (such as tools/call).
+func IsListingCheck(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(listingCheckKey{}).(bool)
+	return v
+}
+
+func withListingCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, listingCheckKey{}, true)
+}
+
 func gateRefused(gate func(ctx context.Context) error, ctx context.Context) bool {
 	if gate == nil {
 		return false
 	}
 	var err error
-	return guarded("listing gate", func() { err = gate(ctx) }) || err != nil
+	checkCtx := withListingCheck(ctx)
+	return guarded("listing gate", func() { err = gate(checkCtx) }) || err != nil
 }
 
 func (s *Server) checkToolGate(ctx context.Context, t Tool) (err error) {
@@ -486,7 +504,7 @@ func (s *Server) CallTool(ctx context.Context, name string, params map[string]an
 
 // CallToolFor runs a tool for a remote caller arriving through another surface: the server-wide gate first, then everything CallTool runs.
 func (s *Server) CallToolFor(ctx context.Context, name string, params map[string]any) (any, error) {
-	if err := s.checkServerGate(ctx); err != nil {
+	if err := s.checkServerGate(withoutListingCheck(ctx)); err != nil {
 		return nil, gateRefusal(err)
 	}
 	//gofastr:allow(nilmapwrite) omitted arguments reach the handler as a nil map by contract (mcp.md, schema enforcement)
@@ -499,30 +517,14 @@ func ToolNotFound(name string) *RPCError {
 }
 
 func (s *Server) callTool(ctx context.Context, name string, params map[string]any) (any, error) {
+	ctx = withoutListingCheck(ctx)
 	t, ok := s.getTool(name)
 	if !ok {
 		return nil, ToolNotFound(name)
 	}
-
-	s.mu.RLock()
-	gate := s.callGate
-	s.mu.RUnlock()
-	if gate != nil {
-		if err := runCallGate(gate, name); err != nil {
-			return nil, ToolNotFound(name)
-		}
+	if err := s.checkCallGates(ctx, name, t); err != nil {
+		return nil, err
 	}
-
-	if gErr := s.checkToolGate(ctx, t); gErr != nil {
-		return nil, maskedRefusalRPC(gErr, ToolNotFound(name))
-	}
-
-	for _, gate := range t.handlerGates {
-		if gErr := gatedCall(gate, ctx); gErr != nil {
-			return nil, maskedRefusalRPC(gErr, ToolNotFound(name))
-		}
-	}
-
 	if !t.LaxArgs {
 		if err := validateToolArgs(t.InputSchema, params); err != nil {
 			return nil, &RPCError{
@@ -535,21 +537,49 @@ func (s *Server) callTool(ctx context.Context, name string, params map[string]an
 
 	result, err := s.invokeHandler(ctx, t, params)
 	if err != nil {
-		if errors.Is(err, errGatedHidden) {
-			return nil, ToolNotFound(name)
-		}
-		if rpcErr, ok := callerFacingError(ctx, err); ok {
-			return nil, rpcErr
-		}
-		slog.Error("mcp: tool handler failed",
-			slog.String("tool", name),
-			slog.String("err", err.Error()))
-		return nil, &RPCError{
-			Code:    ErrInternalError,
-			Message: "internal tool error",
-		}
+		return nil, s.formatCallError(ctx, name, err)
 	}
 	return result, nil
+}
+
+func withoutListingCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, listingCheckKey{}, false)
+}
+
+func (s *Server) checkCallGates(ctx context.Context, name string, t Tool) error {
+	s.mu.RLock()
+	gate := s.callGate
+	s.mu.RUnlock()
+	if gate != nil {
+		if err := runCallGate(gate, name); err != nil {
+			return ToolNotFound(name)
+		}
+	}
+	if gErr := s.checkToolGate(ctx, t); gErr != nil {
+		return maskedRefusalRPC(gErr, ToolNotFound(name))
+	}
+	for _, hGate := range t.handlerGates {
+		if gErr := gatedCall(hGate, ctx); gErr != nil {
+			return maskedRefusalRPC(gErr, ToolNotFound(name))
+		}
+	}
+	return nil
+}
+
+func (s *Server) formatCallError(ctx context.Context, name string, err error) error {
+	if errors.Is(err, errGatedHidden) {
+		return ToolNotFound(name)
+	}
+	if rpcErr, ok := callerFacingError(ctx, err); ok {
+		return rpcErr
+	}
+	slog.Error("mcp: tool handler failed",
+		slog.String("tool", name),
+		slog.String("err", err.Error()))
+	return &RPCError{
+		Code:    ErrInternalError,
+		Message: "internal tool error",
+	}
 }
 
 func callerFacingError(ctx context.Context, err error) (*RPCError, bool) {

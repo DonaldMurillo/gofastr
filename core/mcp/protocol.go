@@ -69,10 +69,13 @@ func (s *Server) HandleRequest(ctx context.Context, req Request) Response {
 
 func (s *Server) dispatch(ctx context.Context, req Request) Response {
 	switch req.Method {
-	case "tools/list", "tools/call", "resources/list", "resources/read",
-		"resources/templates/list", "resources/subscribe",
-		"resources/unsubscribe", "prompts/list", "prompts/get":
-		if err := s.checkServerGate(ctx); err != nil {
+	case "tools/list", "resources/list", "resources/templates/list", "prompts/list":
+		if err := s.checkServerGate(withListingCheck(ctx)); err != nil {
+			return Response{JSONRPC: "2.0", ID: req.ID, Error: gateRefusal(err)}
+		}
+	case "tools/call", "resources/read", "resources/subscribe",
+		"resources/unsubscribe", "prompts/get":
+		if err := s.checkServerGate(withoutListingCheck(ctx)); err != nil {
 			return Response{JSONRPC: "2.0", ID: req.ID, Error: gateRefusal(err)}
 		}
 	}

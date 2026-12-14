@@ -223,6 +223,10 @@ invariants:
     rule: "RegisterApp propagates the gates of a Gated or Decorate(Gated) handler to its ui:// resource gate and its tool listing and notification gate, while running the handler's gates once on tools/call."
     enforced_by:
       - test: core/mcp.TestGatedAppProtectsResourceAndList
+  - id: listing-check-distinguished-from-call
+    rule: "IsListingCheck reports true inside both server-wide (SetGate) and per-item listing and notification visibility gates (tools/list, ListToolsFor, list_changed fanout) and false inside direct tools/call and CallToolFor gates and handlers, even when a caller supplies a listing-marked context."
+    enforced_by:
+      - test: core/mcp.TestIsListingCheckDistinguishesListFromCall
 decisions:
   - id: duplicate-key-refusal-lives-in-handler
     date: 2026-11-30
