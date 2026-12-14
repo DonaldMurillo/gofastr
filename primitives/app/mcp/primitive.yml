@@ -169,6 +169,7 @@ invariants:
     enforced_by:
       - test: framework.TestLiveAdminIntrospectionUnauthorizedFailClosed
       - test: framework.TestLiveAdminIntrospectionCustomAuthorizerFailClosed
+      - test: framework.TestLiveAdminIntrospectionDeciderPanicAuditsAuthorizationUnavailable
       - test: framework.TestLiveAdminIntrospectionAuthorizedDiscoveryAndUse
       - test: framework.TestLiveAdminIntrospectionCustomRoles
   - id: live-admin-introspection-readonly-redacted-audited
@@ -177,8 +178,11 @@ invariants:
       - test: framework.TestLiveAdminIntrospectionExcludesDevAndMutatingControls
       - test: framework.TestLiveAdminIntrospectionRedactsSensitiveData
       - test: framework.TestLiveAdminIntrospectionRedactionHelpers
+      - test: framework.TestLiveAdminIntrospectionDecodedControlBytesAndMultiCookie
       - test: framework.TestLiveAdminIntrospectionAuditsToLogDBAndHook
       - test: framework.TestLiveAdminIntrospectionDisableHTTPAndListingHints
+      - test: framework.TestLiveAdminIntrospectionCollisionAndInitRetry
+      - test: framework.TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover
 decisions:
   - id: control-separate-from-introspection
     date: 2026-11-16
