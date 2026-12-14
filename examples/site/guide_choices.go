@@ -329,7 +329,7 @@ func pickComponent() render.HTML {
 	return ui.Combobox(ui.ComboboxConfig{
 		ID: "demo-combobox", Name: "component",
 		Label: "Component", Placeholder: "Type a name…",
-		Options: []headless.ComboboxOption{
+		Options: []ui.ComboboxOption{
 			{Label: "Accordion", Value: "accordion"},
 			{Label: "Card", Value: "card"},
 			{Label: "Carousel", Value: "carousel"},
@@ -623,7 +623,7 @@ func exampleComboboxStaticRich() render.HTML {
 		Name:        "guide-component",
 		Label:       "Jump to a choice control",
 		Placeholder: "Type \"color\" or \"zzz\"…",
-		Options: []headless.ComboboxOption{
+		Options: []ui.ComboboxOption{
 			{Label: "Select", Value: "select", Meta: "Native single choice", Href: "/components/select"},
 			{Label: "MultiSelect", Value: "multiselect", Meta: "Multiple choices with chips", Href: "/components/multiselect"},
 			{Label: "ColorField", Value: "colorfield", Meta: "Hex text and swatch sync", Href: "/components/colorfield"},

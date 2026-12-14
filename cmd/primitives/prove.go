@@ -228,7 +228,7 @@ func planFile(c *primitives.Registry, tree *os.Root, file string, changed []int)
 }
 
 func provable(root, file string) bool {
-	if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") || testdataPath(file) {
+	if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") || ignoredGoPath(path.Dir(file)) {
 		return false
 	}
 	return enclosingModule(root, filepath.Join(root, filepath.FromSlash(path.Dir(file)))) == root

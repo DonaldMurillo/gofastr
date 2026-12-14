@@ -15,13 +15,16 @@ func (guide componentGuide) published() bool {
 	return len(guide.Examples) > 0 && len(guide.Examples[0].Source) > 0
 }
 
-func (guide componentGuide) outline() render.HTML {
+func (guide componentGuide) outline(slug, name string) render.HTML {
 	var items []ui.TOCItem
 	for index, example := range guide.Examples {
 		items = append(items, ui.TOCItem{ID: example.ID, Label: example.Title})
 		if index == 0 {
 			items = append(items, ui.TOCItem{ID: "generate", Label: "Generate with the CLI"})
 		}
+	}
+	if len(headlessSpecsFor(slug, name)) > 0 {
+		items = append(items, ui.TOCItem{ID: "headless", Label: "Headless primitive"})
 	}
 	return contentsRail(append(items, ui.TOCItem{ID: "reference", Label: "API reference"}, ui.TOCItem{ID: "related", Label: "Related"}))
 }
@@ -37,6 +40,9 @@ func (guide componentGuide) render(ctx context.Context, screen *ComponentShowcas
 	}
 	if entry.Slug == "button" {
 		blocks = append(blocks, screen.registeredBehaviorSection())
+	}
+	if hs := headlessSection(entry.Slug, entry.Name); hs != "" {
+		blocks = append(blocks, hs)
 	}
 	blocks = append(blocks, guideReference(guide.Notes, entry.Name, entry.Name+"Config"), guide.related())
 	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL, Class: docpage.Style.Catalog()}, blocks...)

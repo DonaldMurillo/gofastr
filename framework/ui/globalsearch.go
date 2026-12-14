@@ -19,7 +19,7 @@ type GlobalSearchConfig struct {
 	Name string
 	// Label is the visually hidden label. Required.
 	Label string
-	// RPCPath is the search endpoint. Required.
+	// RPCPath is the search endpoint; it answers with GlobalSearchRows or cfg.Rows. Required.
 	RPCPath string
 	// SignalName is the signal the listbox HTML is swapped through. Required.
 	SignalName string
@@ -42,8 +42,7 @@ type GlobalSearchConfig struct {
 	Ctx context.Context
 }
 
-// GlobalSearch renders the search bar.
-func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
+func validateGlobalSearchConfig(cfg GlobalSearchConfig) {
 	if cfg.ID == "" {
 		panic("ui: GlobalSearch requires ID")
 	}
@@ -59,6 +58,25 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 	if cfg.SignalName == "" {
 		panic("ui: GlobalSearch requires SignalName")
 	}
+}
+
+func globalSearchShortcut(cfg GlobalSearchConfig) (string, bool) {
+	shortcut := cfg.Shortcut
+	if shortcut == "" {
+		shortcut = "/"
+	} else if shortcut == " " {
+		shortcut = ""
+	}
+	showHint := shortcut != ""
+	if cfg.ShowHint != nil {
+		showHint = *cfg.ShowHint
+	}
+	return shortcut, showHint
+}
+
+// GlobalSearch renders the search bar.
+func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
+	validateGlobalSearchConfig(cfg)
 	ctx := cfg.Ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -67,17 +85,7 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 	if placeholder == "" {
 		placeholder = i18nui.SearchPlaceholder.Text(ctx)
 	}
-	shortcut := cfg.Shortcut
-	if cfg.Shortcut == "" && cfg.Shortcut != " " {
-		shortcut = "/"
-	}
-	if cfg.Shortcut == " " {
-		shortcut = ""
-	}
-	showHint := shortcut != ""
-	if cfg.ShowHint != nil {
-		showHint = *cfg.ShowHint
-	}
+	shortcut, showHint := globalSearchShortcut(cfg)
 	debounceMs := cfg.DebounceMs
 	if debounceMs == 0 {
 		debounceMs = 200
@@ -88,9 +96,10 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 		headless.PartComboboxForm:    "fui-global-search__field",
 		headless.PartComboboxInput:   "fui-global-search__input",
 		headless.PartComboboxListbox: "fui-global-search__listbox",
-		headless.PartComboboxOption:  "fui-global-search__option",
+		headless.PartComboboxOption:  globalSearchRowClasses[headless.PartComboboxOption],
 		headless.PartComboboxStatus:  "fui-visually-hidden",
-		headless.PartText:            "fui-global-search__option-label",
+		headless.PartText:            globalSearchRowClasses[headless.PartText],
+		headless.PartComboboxMeta:    globalSearchRowClasses[headless.PartComboboxMeta],
 	}
 
 	box := headless.Combobox(headless.ComboboxProps{
@@ -129,12 +138,32 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 	return globalSearchStyle.WrapHTML(boxWrapped)
 }
 
+var globalSearchRowClasses = headless.Classes{
+	headless.PartComboboxOption: "fui-global-search__option",
+	headless.PartText:           "fui-global-search__option-label",
+	headless.PartComboboxMeta:   "fui-global-search__option-meta",
+}
+
+// GlobalSearchRows renders the suggestion rows a GlobalSearch endpoint
+// answers for the search input whose ID is id.
+func GlobalSearchRows(id string, opts []ComboboxOption) render.HTML {
+	if id == "" {
+		panic("ui: GlobalSearchRows requires id")
+	}
+	return headless.ComboboxRows(id+"-listbox", opts, globalSearchRowClasses)
+}
+
+// Rows renders the suggestion rows for this search bar's listbox.
+func (cfg GlobalSearchConfig) Rows(opts []ComboboxOption) render.HTML {
+	return GlobalSearchRows(cfg.ID, opts)
+}
+
 var globalSearchStyle = registry.RegisterStyle("ui-global-search", globalSearchCSS)
 
 func globalSearchCSS(_ style.Theme) string {
 	return `:where([data-cui-comp="ui-global-search"]).fui-global-search {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--spacing-sm, 4px);
 }
 :where([data-cui-comp="ui-global-search"]).fui-global-search--sticky {
@@ -144,6 +173,7 @@ func globalSearchCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-global-search"] .fui-global-search__field {
   flex: 1;
+  min-inline-size: 0;
 }
 [data-cui-comp="ui-global-search"] .fui-global-search__input {
   width: 100%;
@@ -154,13 +184,14 @@ func globalSearchCSS(_ style.Theme) string {
   color: var(--color-text, #09090B);
   font: inherit;
   min-height: var(--spacing-touch-target, 44px);
+  box-sizing: border-box;
 }
 [data-cui-comp="ui-global-search"] .fui-global-search__input:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: calc(var(--stroke-focus-offset, 2px) / 2);
 }
 [data-cui-comp="ui-global-search"] .fui-global-search__listbox {
-  margin: 0;
+  margin: var(--spacing-xs, 2px) 0 0;
   padding: var(--spacing-xs, 2px);
   list-style: none;
   background: var(--color-surface, #FFF);
@@ -170,17 +201,33 @@ func globalSearchCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-global-search"] .fui-global-search__option {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--spacing-sm, 4px);
   padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
   border-radius: var(--radii-sm, 6px);
+  color: var(--color-text, #09090B);
+  text-decoration: none;
   cursor: pointer;
   min-height: var(--spacing-touch-target, 44px);
+  box-sizing: border-box;
 }
+[data-cui-comp="ui-global-search"] .fui-global-search__option:hover,
 [data-cui-comp="ui-global-search"] .fui-global-search__option.is-active {
   background: var(--color-surface-soft, #F4F4F5);
 }
+[data-cui-comp="ui-global-search"] .fui-global-search__option[aria-disabled="true"] {
+  color: var(--color-text-muted, #52525B);
+  cursor: default;
+}
+[data-cui-comp="ui-global-search"] .fui-global-search__option-meta {
+  margin-inline-start: auto;
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--color-text-muted, #52525B);
+}
 [data-cui-comp="ui-global-search"] .fui-global-search__hint {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--spacing-touch-target, 44px);
   font-size: var(--text-xs, 0.75rem);
   color: var(--color-text-muted, #52525B);
 }

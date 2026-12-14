@@ -35,7 +35,7 @@ func TestPagerKeepsStatus(t *testing.T) {
 
 func TestMarkPaidAndRestore(t *testing.T) {
 	start := renderListGuide(guideSelection, "")
-	if strings.Count(start, `id="paid-pick-`) != 6 || strings.Contains(start, `id="paid-receipt"`) {
+	if strings.Count(start, `id="mark-paid-`) != 6 || strings.Contains(start, `id="paid-receipt"`) {
 		t.Fatalf("selection start: want 6 unpaid rows and no receipt")
 	}
 	marked := renderListGuide(guideSelection, "?paid=1046&paid=1042&paid=1046&paid=1047&paid=fake")
@@ -44,7 +44,7 @@ func TestMarkPaidAndRestore(t *testing.T) {
 			t.Errorf("selection marked: missing %q", want)
 		}
 	}
-	if strings.Count(marked, `id="paid-pick-`) != 4 || strings.Contains(marked, "paid-pick-1046") {
+	if strings.Count(marked, `id="mark-paid-`) != 4 || strings.Contains(marked, "mark-paid-1046") {
 		t.Errorf("selection marked: 1046 and 1042 should leave the unpaid rows")
 	}
 	all := renderListGuide(guideSelection, "?paid=1048&paid=1046&paid=1045&paid=1043&paid=1042&paid=1038")
@@ -87,13 +87,19 @@ func TestE2E_ListGuides(t *testing.T) {
 	fits := func(path string, width int64) {
 		var ok bool
 		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 760), chromedp.Navigate(base+path), pageReady(),
-			chromedptest.EvalInto(`document.documentElement.scrollWidth <= innerWidth &&
-				(document.querySelector('#example table').tHead.getBoundingClientRect().width > 1) === (innerWidth === 1280) &&
-				[...document.querySelectorAll('[data-cui-comp="ui-data-table"] .fui-data-table__scroll')].every(box => box.scrollWidth <= box.clientWidth)`, &ok)); err != nil {
+			chromedptest.EvalInto(`(() => {
+				const article = document.getElementById('docs-article');
+				const scopeStyle = article && getComputedStyle(article.parentElement);
+				const focusRoom = !article || getComputedStyle(article).overflowX === 'visible' &&
+					(innerWidth >= 900 || (parseFloat(scopeStyle.paddingLeft) >= 4 && parseFloat(scopeStyle.paddingRight) >= 4));
+				return focusRoom && document.documentElement.scrollWidth <= innerWidth &&
+					(document.querySelector('#example table').tHead.getBoundingClientRect().width > 1) === (innerWidth === 1280) &&
+					[...document.querySelectorAll('[data-cui-comp="ui-data-table"] .fui-data-table__scroll')].every(box => box.scrollWidth <= box.clientWidth);
+			})()`, &ok)); err != nil {
 			t.Fatal(err)
 		}
 		if !ok {
-			t.Fatalf("%s overflows or uses the wrong table layout at %dpx", path, width)
+			t.Fatalf("%s overflows, clips focus rings, or uses the wrong table layout at %dpx", path, width)
 		}
 	}
 	for _, width := range []int64{320, 390, 444, 1280} {
@@ -121,6 +127,23 @@ func TestE2E_ListGuides(t *testing.T) {
 			waitFor(`!location.search && !document.querySelector('#paid-receipt') && document.querySelectorAll('#paid-invoices tbody tr').length === 6`),
 		); err != nil {
 			t.Fatalf("%dpx selection: %v", width, err)
+		}
+		if width == 1280 {
+			if err := chromedp.Do(ctx,
+				chromedp.Click(chromedp.CSS(`#paid-invoices thead input[data-hui-table-select-all="paid"]`)),
+				waitFor(`document.querySelector('#paid-selection .fui-selection__count')?.textContent.trim() === '6 selected'`),
+				chromedp.Click(chromedp.CSS(`#mark-paid button[type="submit"]`)),
+				waitFor(`document.querySelector('#paid-invoices')?.textContent.includes('Every invoice is paid')`),
+				chromedp.Click(chromedp.CSS(`#paid-receipt a`)),
+				waitFor(`!location.search && document.querySelectorAll('#paid-invoices tbody tr').length === 6`),
+				chromedp.Click(chromedp.CSS(`#avatar-selection label:has(#avatar-invite-ada)`)),
+				chromedp.Click(chromedp.CSS(`#avatar-selection label:has(#avatar-invite-grace)`)),
+				waitFor(`document.querySelector('#avatar-invite')?.textContent.includes('2 reviewers selected')`),
+				chromedp.Click(chromedp.CSS(`#avatar-invite button[type="reset"]`)),
+				waitFor(`document.querySelector('#avatar-selection .fui-selection__bar').offsetParent === null`),
+			); err != nil {
+				t.Fatalf("1280px selection select-all and avatars: %v", err)
+			}
 		}
 		fits("/components/columnpicker", width)
 		if err := chromedp.Do(ctx,

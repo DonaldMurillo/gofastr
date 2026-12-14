@@ -10,6 +10,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
+// ComboboxOption is one row in a Combobox or GlobalSearch listbox.
+type ComboboxOption = headless.ComboboxOption
+
 // ComboboxConfig configures a Combobox.
 type ComboboxConfig struct {
 	// ID, Name and Label are required; the listbox takes <ID>-listbox.
@@ -22,7 +25,7 @@ type ComboboxConfig struct {
 
 	// Options is a static list the module filters client-side. It
 	// takes precedence over Island.
-	Options []headless.ComboboxOption
+	Options []ComboboxOption
 
 	// Island is the endpoint that re-renders the listbox and its signal.
 	Island *headless.Island

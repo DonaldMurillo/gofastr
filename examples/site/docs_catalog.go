@@ -642,7 +642,7 @@ func docsSectionMenuConfig() interactive.SectionMenuConfig {
 			components, recipes := componentBranches()
 			interfaces := &groups[len(groups)-1]
 			interfaces.Items = append(interfaces.Items[:len(interfaces.Items):len(interfaces.Items)], recipes...)
-			groups = append(groups, components)
+			groups = append(groups, components, headlessBranch())
 		case "shipping":
 			groups = append(groups,
 				interactive.SectionGroup{Label: "Examples", Items: examples, Collapsed: true},

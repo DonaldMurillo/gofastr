@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
 // newTestApp boots the site via setupServer and wires app.Shutdown
@@ -454,7 +455,7 @@ func firstN(s string, n int) string {
 
 func TestDocumentationTree(t *testing.T) {
 	menu := docsSectionMenuConfig()
-	labels := []string{"Start here", "Building interfaces", "Components", "Routing and handlers", "Data and entities", "Application services", "Working with agents", "Generators and tooling", "Testing and deployment", "Examples", "Plugins", "Reference", "Experimental"}
+	labels := []string{"Start here", "Building interfaces", "Components", "Headless", "Routing and handlers", "Data and entities", "Application services", "Working with agents", "Generators and tooling", "Testing and deployment", "Examples", "Plugins", "Reference", "Experimental"}
 	if len(menu.Groups) != len(labels) {
 		t.Fatalf("got %d groups, want %d", len(menu.Groups), len(labels))
 	}
@@ -472,6 +473,9 @@ func TestDocumentationTree(t *testing.T) {
 	if seen["/components/"] != 0 || menu.Groups[2].Href != "/components/" {
 		t.Error("Components must link to the gallery instead of listing it as a child")
 	}
+	if seen["/headless/"] != 0 || menu.Groups[3].Href != "/headless/" {
+		t.Error("Headless must link to the primitives index instead of listing it as a child")
+	}
 	for _, entry := range flatDocs() {
 		if seen["/docs/"+entry.Slug] != 1 {
 			t.Errorf("expected one link for %s", entry.Slug)
@@ -480,6 +484,11 @@ func TestDocumentationTree(t *testing.T) {
 	for _, entry := range componentCatalog {
 		if seen["/components/"+entry.Slug] != 1 {
 			t.Errorf("expected one component link for %s", entry.Slug)
+		}
+	}
+	for _, spec := range headless.Specs() {
+		if seen[headlessPath(spec.Name)] != 1 {
+			t.Errorf("expected one headless link for %s", spec.Name)
 		}
 	}
 	for _, hub := range hubScreens() {

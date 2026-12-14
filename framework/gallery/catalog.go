@@ -736,14 +736,11 @@ var Catalog = []Entry{
 		)
 	}},
 	{"selection", "Selection", "Data", "A bar that acts on the checked rows below it; it shows only while a row is checked, with no script.", func() render.HTML {
-		row := func(id, label string) render.HTML {
-			return ui.Checkbox(ui.ToggleConfig{Name: "ids", ID: "demo-sel-" + id, Value: id, Label: label, ExtraAttrs: html.Attrs{"form": "demo-selection-bar"}})
-		}
-		return ui.Selection(ui.SelectionConfig{
-			Bar: ui.Form(ui.FormConfig{ID: "demo-selection-bar", Action: demoFormAction("selection"), Method: "POST", HideSubmit: true},
-				ui.Button(ui.ButtonConfig{Label: "Archive selected", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, Type: "button"})),
-			Body: ui.Stack(ui.StackConfig{}, row("a", "INV-1041"), row("b", "INV-1042"), row("c", "INV-1043")),
-		})
+		sel := ui.SelectionConfig{Form: "demo-selection-bar", Name: "ids"}
+		sel.Bar = ui.Form(ui.FormConfig{ID: sel.Form, Action: demoFormAction("selection"), Method: "POST", HideSubmit: true},
+			ui.Button(ui.ButtonConfig{Label: "Archive selected", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, Type: "button"}))
+		sel.Body = ui.Stack(ui.StackConfig{}, sel.Checkbox("a", "INV-1041"), sel.Checkbox("b", "INV-1042"), sel.Checkbox("c", "INV-1043"))
+		return ui.Selection(sel)
 	}},
 	{"jsonviewer", "JSONViewer", "Data", "Pretty-printed expandable JSON.", func() render.HTML {
 		return ui.JSONViewer(ui.JSONViewerConfig{

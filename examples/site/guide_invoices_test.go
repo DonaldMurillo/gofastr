@@ -10,8 +10,8 @@ import (
 
 func TestInvoiceGuideQueries(t *testing.T) {
 	for query, want := range map[string]string{
-		"":                     "invoice-pick-1048",
-		"?q=north&status=Paid": "invoice-pick-1039",
+		"":                     "invoice-bulk-1048",
+		"?q=north&status=Paid": "invoice-bulk-1039",
 		"?q=absent":            "No matching invoices",
 		"?selected=1048&selected=1048&selected=1047&selected=fake": "2 invoices · $1,725.00",
 	} {
@@ -71,12 +71,12 @@ func TestE2E_InvoiceGuide(t *testing.T) {
 		chromedp.SetValue(chromedp.CSS(`#invoice-filters select[name="status"]`), "Paid"),
 		chromedp.SetValue(chromedp.CSS(`#invoice-filters select[name="order"]`), "amount-desc"),
 		chromedp.Click(chromedp.CSS(`#invoice-filters button[type="submit"]`)),
-		waitFor(`document.querySelector('#invoice-table tbody tr:first-child #invoice-pick-1039') !== null`),
+		waitFor(`document.querySelector('#invoice-table tbody tr:first-child #invoice-bulk-1039') !== null`),
 		chromedp.SetValue(chromedp.CSS(`#invoice-filters input[name="q"]`), "absent"),
 		chromedp.Click(chromedp.CSS(`#invoice-filters summary`)),
 		chromedp.Click(chromedp.CSS(`#invoice-filters button[type="submit"]`)),
 		chromedp.Click(chromedp.CSS(`#invoice-table [data-cui-comp="ui-empty-state"] a`)),
-		waitFor(`!location.search && document.querySelector('#invoice-pick-1048') !== null`),
+		waitFor(`!location.search && document.querySelector('#invoice-bulk-1048') !== null`),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -34,28 +34,11 @@ func (b *ListBuilder) render(ctx context.Context) (render.HTML, error) {
 	if !canRead(ctx, m.ch) {
 		return accessDenied(ctx, b.title(ctx, m), m.plural(ctx), b.headingLevel()), nil
 	}
-
-	if b.key != "" && !entity.ValidKey(b.key) {
-		return "", fmt.Errorf("entityui: entity %q: list key %q is not a key (lowercase ASCII slug)", m.name, b.key)
+	if err := b.claimKey(ctx, m.name); err != nil {
+		return "", err
 	}
-	if !claimListKey(ctx, b.key) {
-		return "", fmt.Errorf("entityui: entity %q: list key %q is already taken by another list on this page; two lists each need their own key", m.name, b.key)
-	}
-
 	if m.ext.List != nil {
-		cctx := asCaller(ctx)
-		comp, err := m.ext.List(ListContext{Ctx: cctx, UI: b.ui, Entity: m.name})
-		if err != nil {
-			return "", err
-		}
-		if comp == nil {
-			return "", fmt.Errorf("entityui: entity %q: replaced list returned no component", m.name)
-		}
-		out, err := component.SafeRenderCtx(cctx, comp)
-		if err != nil {
-			return "", err
-		}
-		return out, nil
+		return b.renderReplacementList(ctx, m)
 	}
 
 	s, read, err := b.state(ctx, m)
@@ -74,27 +57,64 @@ func (b *ListBuilder) render(ctx context.Context) (render.HTML, error) {
 	listOpts.Offset = fwpagination.OffsetForPage(page, s.limit)
 	rows, err := m.listRows(ctx, listOpts)
 	if err != nil {
-		return ui.Callout(ui.CalloutConfig{
-			Title:   i18nui.EntityLoadFailed.Text(ctx, map[string]any{"entity": m.plural(ctx)}),
-			Variant: ui.StatusDanger,
-		}, render.Text(i18nui.EntitySlotFailedBody.Text(ctx))), nil
+		return listLoadFailed(ctx, m), nil
 	}
+	b.prepareRows(ctx, s, rows, listOpts)
+	if b.embedded {
+		return b.embeddedBody(ctx, s, rows, total, known, page), nil
+	}
+	return b.renderFullBody(ctx, s, rows, total, known, page), nil
+}
+
+func (b *ListBuilder) claimKey(ctx context.Context, name string) error {
+	if b.key != "" && !entity.ValidKey(b.key) {
+		return fmt.Errorf("entityui: entity %q: list key %q is not a key (lowercase ASCII slug)", name, b.key)
+	}
+	if !claimListKey(ctx, b.key) {
+		return fmt.Errorf("entityui: entity %q: list key %q is already taken by another list on this page; two lists each need their own key", name, b.key)
+	}
+	return nil
+}
+
+func (b *ListBuilder) renderReplacementList(ctx context.Context, m *meta) (render.HTML, error) {
+	cctx := asCaller(ctx)
+	comp, err := m.ext.List(ListContext{Ctx: cctx, UI: b.ui, Entity: m.name})
+	if err != nil {
+		return "", err
+	}
+	if comp == nil {
+		return "", fmt.Errorf("entityui: entity %q: replaced list returned no component", m.name)
+	}
+	return component.SafeRenderCtx(cctx, comp)
+}
+
+func listLoadFailed(ctx context.Context, m *meta) render.HTML {
+	return ui.Callout(ui.CalloutConfig{
+		Title:   i18nui.EntityLoadFailed.Text(ctx, map[string]any{"entity": m.plural(ctx)}),
+		Variant: ui.StatusDanger,
+	}, render.Text(i18nui.EntitySlotFailedBody.Text(ctx)))
+}
+
+func (b *ListBuilder) prepareRows(ctx context.Context, s *listState, rows []map[string]any, listOpts crud.ListOptions) {
+	m := s.m
 	b.ui.pageTitles(ctx, s, rows)
 	if len(rows) > 0 && !b.embedded && !b.noLinks && !s.deletedView {
 		b.ui.checkRecordScreen(ctx, m.name, s.base, m.idPath(m.rowID(rows[0])))
 	}
-	if b.inlineEdit && !s.deletedView && !b.top && m.hasAPI {
-		if raw, err := m.listRowsUnhooked(ctx, listOpts); err == nil {
-			s.rawRows = make(map[string]map[string]any, len(raw))
-			for _, r := range raw {
-				s.rawRows[m.rowID(r)] = r
-			}
-		}
+	if !b.inlineEdit || s.deletedView || b.top || !m.hasAPI {
+		return
 	}
+	raw, err := m.listRowsUnhooked(ctx, listOpts)
+	if err != nil {
+		return
+	}
+	s.rawRows = make(map[string]map[string]any, len(raw))
+	for _, r := range raw {
+		s.rawRows[m.rowID(r)] = r
+	}
+}
 
-	if b.embedded {
-		return b.embeddedBody(ctx, s, rows, total, known, page), nil
-	}
+func (b *ListBuilder) renderFullBody(ctx context.Context, s *listState, rows []map[string]any, total int, known bool, page int) render.HTML {
 	lb := b.bulkFor(ctx, s)
 	var body []render.HTML
 	tabs := b.viewTabs(ctx, s, total, known)
@@ -115,7 +135,11 @@ func (b *ListBuilder) render(ctx context.Context) (render.HTML, error) {
 	if chips := filterChips(ctx, s, facets); chips != "" {
 		body = append(body, chips)
 	}
+	body = append(body, b.renderListData(ctx, s, lb, rows, total, known, page)...)
+	return render.Join(body...)
+}
 
+func (b *ListBuilder) renderListData(ctx context.Context, s *listState, lb *listBulk, rows []map[string]any, total int, known bool, page int) []render.HTML {
 	var bar render.HTML
 	if lb != nil {
 		bar = b.bulkBar(ctx, s, lb, rows, total, known)
@@ -123,26 +147,22 @@ func (b *ListBuilder) render(ctx context.Context) (render.HTML, error) {
 	switch {
 	case s.as == "cards":
 		if bar != "" {
-			body = append(body, bar)
+			return []render.HTML{bar, b.cards(ctx, s, rows, total, known, page)}
 		}
-		body = append(body, b.cards(ctx, s, rows, total, known, page))
+		return []render.HTML{b.cards(ctx, s, rows, total, known, page)}
 	case bar != "":
 		var copyURL string
-		if bulkOn(m) && len(b.where) == 0 && s.savedID == "" && !s.deletedView {
-			copyURL = m.api + "/_export.csv"
+		if bulkOn(s.m) && len(b.where) == 0 && s.savedID == "" && !s.deletedView {
+			copyURL = s.m.api + "/_export.csv"
 		}
-		body = append(body, ui.Selection(ui.SelectionConfig{
-			Bar:      bar,
-			Body:     b.table(ctx, s, lb, rows, total, known, page),
-			Floating: true,
-			Form:     lb.form,
-			Copy:     copyURL,
-			Ctx:      ctx,
-		}))
+		sel := lb.sel
+		sel.Bar = bar
+		sel.Body = b.table(ctx, s, lb, rows, total, known, page)
+		sel.Copy = copyURL
+		return []render.HTML{ui.Selection(sel)}
 	default:
-		body = append(body, b.table(ctx, s, lb, rows, total, known, page))
+		return []render.HTML{b.table(ctx, s, lb, rows, total, known, page)}
 	}
-	return render.Join(body...), nil
 }
 
 func (b *ListBuilder) narrow(ctx context.Context, s *listState) error {

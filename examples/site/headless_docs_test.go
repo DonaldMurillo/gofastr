@@ -1,0 +1,133 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/chromedp/chromedp"
+
+	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+)
+
+func TestHeadlessCatalogCoversEverySpec(t *testing.T) {
+	seen := make(map[string]int)
+	for _, group := range headlessGroups {
+		for _, spec := range group.Specs {
+			seen[spec.Name]++
+		}
+	}
+	all := headless.Specs()
+	if len(seen) != len(all) {
+		t.Fatalf("headlessGroups has %d unique specs, want %d", len(seen), len(all))
+	}
+	for _, spec := range all {
+		if seen[spec.Name] != 1 {
+			t.Errorf("headless spec %q appears %d times in headlessGroups, want 1", spec.Name, seen[spec.Name])
+		}
+	}
+
+	app := newTestApp(t)
+	for _, spec := range all {
+		path := headlessPath(spec.Name)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "localhost:8083"
+		app.Router().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: got %d, want 200", path, rec.Code)
+		}
+		page := rec.Body.String()
+		if strings.Count(page, "<h1") != 1 {
+			t.Errorf("%s: expected exactly 1 <h1>", path)
+		}
+		for _, anchor := range []string{"usage", "reference"} {
+			if !strings.Contains(page, `id="`+anchor+`"`) {
+				t.Errorf("%s: missing section #%s", path, anchor)
+			}
+		}
+	}
+}
+
+func TestHeadlessIndexFilters(t *testing.T) {
+	index := body(t, "/headless/")
+	for _, want := range []string{"Headless primitives", "Forms and inputs", "Search, lists and tables", "/headless/?group=data"} {
+		if !strings.Contains(index, want) {
+			t.Errorf("/headless/: missing %q", want)
+		}
+	}
+	filtered := body(t, "/headless/?group=data")
+	for _, want := range []string{"headless.Selection", "headless.SelectionItem", "headless.Table", "/headless/selection"} {
+		if !strings.Contains(filtered, want) {
+			t.Errorf("/headless/?group=data: missing %q", want)
+		}
+	}
+	searched := body(t, "/headless/?q=selection-signal")
+	if !strings.Contains(searched, "/headless/selection") {
+		t.Errorf("/headless/?q=selection-signal: expected Selection primitive match by hook")
+	}
+	empty := body(t, "/headless/?q=zzzznotaprimitive")
+	if !strings.Contains(empty, "No matching primitives") {
+		t.Errorf("/headless/?q=zzzznotaprimitive: expected empty state")
+	}
+}
+
+func TestHeadlessAndComponentCrossLinks(t *testing.T) {
+	item := headlessSelectionItemExample("<span>AL</span>")
+	sel := headlessSelectionExample(item, "<form id=\"invite-form\"></form>")
+	if !strings.Contains(string(sel), `data-hui-selection-signal="selected-reviewers"`) || !strings.Contains(string(item), `class="avatar-pick"`) {
+		t.Fatalf("compiled headless examples did not render expected hooks/classes")
+	}
+	pretty := formatHeadlessHTML(`<div><div><form id="bulk"></form></div><div><p>rows</p></div></div>`)
+	wantHTML := "<div>\n  <div>\n    <form id=\"bulk\"></form>\n  </div>\n  <div>\n    <p>rows</p>\n  </div>\n</div>"
+	if pretty != wantHTML {
+		t.Fatalf("formatHeadlessHTML:\ngot:\n%s\nwant:\n%s", pretty, wantHTML)
+	}
+	spec, _ := headless.SpecOf("Combobox")
+	starter := starterClassesCode(spec)
+	if !strings.Contains(starter, "headless.PartRoot:  ") {
+		t.Fatalf("starterClassesCode not gofmt-aligned:\n%s", starter)
+	}
+	for specName, want := range map[string][]string{
+		"Selection":     {"data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
+		"SelectionItem": {`href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
+		"Combobox":      {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
+		"Table":         {`href="/components/datatable"`, "data-hui-table-select-all"},
+		"SortableList":  {`href="/components/sortablelist"`},
+	} {
+		path := headlessPath(specName)
+		page := body(t, path)
+		for _, fragment := range want {
+			if !strings.Contains(page, fragment) {
+				t.Errorf("%s: missing %q", path, fragment)
+			}
+		}
+	}
+}
+
+func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	browser := axetest.NewBrowser(t)
+	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
+		t.Fatalf("chrome warm-up: %v", err)
+	}
+	for _, path := range []string{"/headless/", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table"} {
+		for _, vp := range []struct {
+			name string
+			w, h int64
+		}{
+			{"desktop", 0, 0},
+			{"mobile", 390, 844},
+		} {
+			vs := runAxeIn(t, browser, base, path, vp.name, vp.w, vp.h)
+			for _, v := range vs {
+				t.Errorf("%s [%s] axe violation [%s · %s · %s]: %s", path, vp.name, v.ID, v.Impact, v.Scheme, v.Help)
+			}
+		}
+	}
+}

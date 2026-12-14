@@ -7,8 +7,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-func GlobalSearch(ctx context.Context, rpcPath, fallbackAction string) render.HTML {
-	return ui.GlobalSearch(ui.GlobalSearchConfig{
+func GlobalSearchConfig(ctx context.Context, rpcPath, fallbackAction string) ui.GlobalSearchConfig {
+	return ui.GlobalSearchConfig{
 		Ctx:            ctx,
 		ID:             "global-search",
 		Name:           "q",
@@ -16,5 +16,13 @@ func GlobalSearch(ctx context.Context, rpcPath, fallbackAction string) render.HT
 		RPCPath:        rpcPath,
 		SignalName:     "global-search-results",
 		NoScriptAction: fallbackAction,
-	})
+	}
+}
+
+func GlobalSearch(ctx context.Context, rpcPath, fallbackAction string) render.HTML {
+	return ui.GlobalSearch(GlobalSearchConfig(ctx, rpcPath, fallbackAction))
+}
+
+func GlobalSearchRows(results []ui.ComboboxOption) render.HTML {
+	return GlobalSearchConfig(context.Background(), "", "").Rows(results)
 }

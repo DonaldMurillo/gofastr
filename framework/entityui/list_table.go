@@ -43,7 +43,9 @@ func (b *ListBuilder) tableColumns(ctx context.Context, t tableShape) []ui.Colum
 	phone := phoneSlots(s, t.linkCol)
 	cols := make([]ui.Column, 0, len(s.columns)+2)
 	if t.lb != nil {
-		cols = append(cols, ui.Column{Key: "_s", SelectAll: "ids", Fit: true, Phone: ui.PhoneLead})
+		col := t.lb.sel.SelectAll("")
+		col.Key = "_s"
+		cols = append(cols, col)
 	}
 	for _, name := range s.columns {
 		f, _ := s.m.field(name)
@@ -65,7 +67,7 @@ func (b *ListBuilder) tableRow(ctx context.Context, t tableShape, row map[string
 	id := s.m.rowID(row)
 	cells := map[string]render.HTML{}
 	if t.lb != nil {
-		cells["_s"] = selectCell(ctx, s, t.lb, row, i)
+		cells["_s"] = selectCell(ctx, s, t.lb, row)
 	}
 	editable := s.rawRows != nil && canUpdate(ctx, s.m, id)
 	for _, name := range s.columns {

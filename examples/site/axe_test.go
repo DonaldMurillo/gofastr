@@ -152,7 +152,7 @@ func axePages(t *testing.T) []string {
 	}
 	out = append(out,
 		"/", "/get-started", "/docs/", "/examples", "/examples/workspace", "/kiln",
-		"/philosophy", "/seo", "/seo-bundle", "/components/",
+		"/philosophy", "/seo", "/seo-bundle", "/components/", "/headless/",
 	)
 	// Acme Tracker, the tree-layout showcase: the overview (deferred
 	// aside), a project list and an issue (the project layer and its

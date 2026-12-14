@@ -227,6 +227,7 @@ func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
 		s.registeredBehaviorSection(),
 		// Example code, the Go that produced the live demo above.
 		s.usage(),
+		headlessSection(s.Entry.Slug, s.Entry.Name),
 	)
 }
 

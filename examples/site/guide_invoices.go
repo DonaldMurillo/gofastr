@@ -50,16 +50,14 @@ func invoiceAmount(cents int) string {
 	return fmt.Sprintf("$%s.%02d", dollars, cents%100)
 }
 
+var invoicePick = ui.SelectionConfig{Form: bulkForm, Name: selectedIDs, Floating: true}
+
 func invoiceColumns(query url.Values) []ui.ColumnOf[invoice] {
 	detail := invoicePath + "?" + query.Encode() + "&invoice="
 	return []ui.ColumnOf[invoice]{
-		ui.HTMLColumn(ui.Column{Header: "Select this page", SelectAll: selectedIDs, Fit: true, Phone: ui.PhoneLead},
+		ui.HTMLColumn(invoicePick.SelectAll("Select this page"),
 			func(item invoice) render.HTML {
-				return ui.Checkbox(ui.ToggleConfig{
-					Name: selectedIDs, Value: item.number, ID: "invoice-pick-" + item.number,
-					Label: "Select invoice #" + item.number, LabelHidden: true,
-					ExtraAttrs: html.Attrs{"form": bulkForm},
-				})
+				return invoicePick.RowCheckbox(item.number, "Select invoice #"+item.number)
 			}),
 		ui.HTMLColumn(ui.Column{Key: "customer", Header: "Customer", RowHeader: true, Sortable: true, Phone: ui.PhoneTitle},
 			func(item invoice) render.HTML {
@@ -185,10 +183,10 @@ func invoiceSelection(table render.HTML, query url.Values) render.HTML {
 		}
 	}
 	fields = append(fields, ui.Button(ui.ButtonConfig{Type: "submit", Label: "Total selected", Size: ui.ButtonSizeSmall}))
-	return ui.Selection(ui.SelectionConfig{
-		Body: table, Form: bulkForm, Floating: true,
-		Bar: html.Form(html.FormConfig{ID: bulkForm, Method: "GET", Action: invoicePath, ExtraAttrs: html.Attrs{"data-cui-spa": ""}}, fields...),
-	})
+	sel := invoicePick
+	sel.Body = table
+	sel.Bar = html.Form(html.FormConfig{ID: sel.Form, Method: "GET", Action: invoicePath, ExtraAttrs: html.Attrs{"data-cui-spa": ""}}, fields...)
+	return ui.Selection(sel)
 }
 
 func invoiceReview(window []invoice, input, current url.Values) render.HTML {

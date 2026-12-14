@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -18,11 +19,7 @@ const (
 	pagerSize = 4
 )
 
-const (
-	paidPath  = "/components/selection"
-	paidForm  = "mark-paid"
-	paidField = "paid"
-)
+const paidPath = "/components/selection"
 
 const (
 	columnsPath = "/components/columnpicker"
@@ -65,22 +62,22 @@ func pagerStatusLinks(current string) render.HTML {
 }
 
 func guideSelection(ctx context.Context) render.HTML {
-	paid := paidNumbers(app.QueryFromContext(ctx)[paidField])
+	sel := ui.SelectionConfig{ID: "paid-selection", Form: "mark-paid", Name: "paid", Floating: true, Ctx: ctx}
+	paid := paidNumbers(app.QueryFromContext(ctx)[sel.Name])
 	unpaid := slices.DeleteFunc(invoices(), func(item invoice) bool {
 		return item.status == "Paid" || slices.Contains(paid, item.number)
 	})
-	columns := append([]ui.ColumnOf[invoice]{paidCheckbox()}, ledgerColumns("customer", "number", "balance")...)
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		paidReceipt(paid),
-		ui.Selection(ui.SelectionConfig{
-			ID: "paid-selection", Form: paidForm, Floating: true,
-			Bar: paidBar(paid),
-			Body: ui.DataTable(ui.DataTableConfig{
-				ID: "paid-invoices", Caption: "Unpaid invoices", CaptionHidden: true, Responsive: ui.ResponsiveRows,
-				Empty: ui.EmptyStateConfig{Title: "Every invoice is paid", HeadingLevel: 3, Action: paidRestore()},
-			}, unpaid, columns...),
+	columns := append([]ui.ColumnOf[invoice]{
+		ui.HTMLColumn(sel.SelectAll("Select all unpaid invoices"), func(item invoice) render.HTML {
+			return sel.RowCheckbox(item.number, "Select invoice #"+item.number)
 		}),
-	)
+	}, ledgerColumns("customer", "number", "balance")...)
+	sel.Bar = paidBar(sel, paid)
+	sel.Body = ui.DataTable(ui.DataTableConfig{
+		ID: "paid-invoices", Caption: "Unpaid invoices", CaptionHidden: true, Responsive: ui.ResponsiveRows,
+		Empty: ui.EmptyStateConfig{Title: "Every invoice is paid", HeadingLevel: 3, Action: paidRestore()},
+	}, unpaid, columns...)
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD}, paidReceipt(paid), ui.Selection(sel))
 }
 
 func paidNumbers(submitted []string) []string {
@@ -93,24 +90,13 @@ func paidNumbers(submitted []string) []string {
 	return paid
 }
 
-func paidCheckbox() ui.ColumnOf[invoice] {
-	return ui.HTMLColumn(ui.Column{Header: "Select all unpaid invoices", SelectAll: paidField, Fit: true, Phone: ui.PhoneLead},
-		func(item invoice) render.HTML {
-			return ui.Checkbox(ui.ToggleConfig{
-				Name: paidField, Value: item.number, ID: "paid-pick-" + item.number,
-				Label: "Select invoice #" + item.number, LabelHidden: true,
-				ExtraAttrs: html.Attrs{"form": paidForm},
-			})
-		})
-}
-
-func paidBar(paid []string) render.HTML {
+func paidBar(sel ui.SelectionConfig, paid []string) render.HTML {
 	var fields []render.HTML
 	for _, number := range paid {
-		fields = append(fields, html.Input(html.InputConfig{Type: "hidden", Name: paidField, Value: number}))
+		fields = append(fields, html.Input(html.InputConfig{Type: "hidden", Name: sel.Name, Value: number}))
 	}
 	fields = append(fields, ui.Button(ui.ButtonConfig{Type: "submit", Label: "Mark paid", Size: ui.ButtonSizeSmall}))
-	return html.Form(html.FormConfig{ID: paidForm, Method: "GET", Action: paidPath + "#example", ExtraAttrs: html.Attrs{"data-cui-spa": ""}}, fields...)
+	return html.Form(html.FormConfig{ID: sel.Form, Method: "GET", Action: paidPath + "#example", ExtraAttrs: html.Attrs{"data-cui-spa": ""}}, fields...)
 }
 
 func paidReceipt(paid []string) render.HTML {
@@ -135,6 +121,56 @@ func paidReceipt(paid []string) render.HTML {
 
 func paidRestore() render.HTML {
 	return ui.LinkButton(ui.LinkButtonConfig{Label: "Restore invoices", Href: paidPath, Variant: ui.ButtonSecondary})
+}
+
+func customSelectionBar() render.HTML {
+	sel := ui.SelectionConfig{
+		ID: "custom-selection", Form: "custom-export", Name: "report",
+		Floating: true, CustomBar: true, SignalName: "custom-selection-count",
+	}
+	count := interactive.BindText(html.Strong(html.TextConfig{}, render.Text("0")), sel.SignalName)
+	sel.Bar = html.Form(html.FormConfig{ID: sel.Form, Method: "GET"},
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Justify: ui.JustifyBetween, Gap: ui.GapMD},
+			html.Span(html.TextConfig{}, count, render.Text(" ready to share")),
+			ui.Button(ui.ButtonConfig{Label: "Clear picks", Type: "reset", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}),
+		),
+	)
+	sel.Body = ui.Stack(ui.StackConfig{Gap: ui.GapXS},
+		sel.Checkbox("q4-ledger", "Q4 ledger summary"),
+		sel.Checkbox("aging-report", "Overdue aging report"),
+		sel.Checkbox("tax-pack", "Year-end tax pack"),
+	)
+	status := html.Paragraph(html.TextConfig{},
+		render.Text("Live signal count outside the bar: "),
+		interactive.BindText(html.Strong(html.TextConfig{ID: "custom-selection-readout"}, render.Text("0")), sel.SignalName),
+	)
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD}, status, ui.Selection(sel))
+}
+
+func avatarSelection() render.HTML {
+	sel := ui.SelectionConfig{
+		ID: "avatar-selection", Form: "avatar-invite", Name: "member",
+		Floating: true, CustomBar: true, SignalName: "avatar-selection-count",
+	}
+	count := interactive.BindText(html.Strong(html.TextConfig{}, render.Text("0")), sel.SignalName)
+	sel.Bar = html.Form(html.FormConfig{ID: sel.Form, Method: "GET"},
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Justify: ui.JustifyBetween, Gap: ui.GapMD},
+			html.Span(html.TextConfig{}, count, render.Text(" reviewers selected")),
+			ui.Button(ui.ButtonConfig{Label: "Clear", Type: "reset", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}),
+		),
+	)
+	members := []struct{ id, name string }{
+		{"ada", "Ada Lovelace"},
+		{"grace", "Grace Hopper"},
+		{"alan", "Alan Turing"},
+		{"katherine", "Katherine Johnson"},
+	}
+	picks := make([]render.HTML, 0, len(members))
+	for _, m := range members {
+		picks = append(picks, sel.Item(m.id, "Select "+m.name, ui.Avatar(ui.AvatarConfig{Name: m.name, Size: ui.AvatarLg})))
+	}
+	sel.Body = ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD}, picks...)
+	return ui.Selection(sel)
 }
 
 func guideColumnPicker(ctx context.Context) render.HTML {
