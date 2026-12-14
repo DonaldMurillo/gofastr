@@ -423,10 +423,11 @@ func nameAttr(key, name string) slog.Attr {
 }
 
 type listingCheckKey struct{}
+type notificationCheckKey struct{}
 
-// IsListingCheck reports whether ctx is running a listing or notification
-// visibility check (such as tools/list or list_changed fanout) rather than a
-// direct invocation (such as tools/call).
+// IsListingCheck reports whether ctx is running an explicit listing visibility
+// check (tools/list, ListToolsFor, resources/list, resources/templates/list,
+// prompts/list) rather than a direct invocation or notification fanout.
 func IsListingCheck(ctx context.Context) bool {
 	if ctx == nil {
 		return false
@@ -435,8 +436,23 @@ func IsListingCheck(ctx context.Context) bool {
 	return v
 }
 
+// IsNotificationCheck reports whether ctx is running an SSE notification
+// visibility check (such as list_changed or resource updated fanout) rather
+// than an explicit listing or direct invocation.
+func IsNotificationCheck(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(notificationCheckKey{}).(bool)
+	return v
+}
+
 func withListingCheck(ctx context.Context) context.Context {
 	return context.WithValue(ctx, listingCheckKey{}, true)
+}
+
+func withNotificationCheck(ctx context.Context) context.Context {
+	return context.WithValue(context.WithValue(ctx, listingCheckKey{}, false), notificationCheckKey{}, true)
 }
 
 func gateRefused(gate func(ctx context.Context) error, ctx context.Context) bool {
@@ -543,7 +559,7 @@ func (s *Server) callTool(ctx context.Context, name string, params map[string]an
 }
 
 func withoutListingCheck(ctx context.Context) context.Context {
-	return context.WithValue(ctx, listingCheckKey{}, false)
+	return context.WithValue(context.WithValue(ctx, listingCheckKey{}, false), notificationCheckKey{}, false)
 }
 
 func (s *Server) checkCallGates(ctx context.Context, name string, t Tool) error {

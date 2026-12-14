@@ -75,7 +75,8 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 		}
 	case "tools/call", "resources/read", "resources/subscribe",
 		"resources/unsubscribe", "prompts/get":
-		if err := s.checkServerGate(withoutListingCheck(ctx)); err != nil {
+		ctx = withoutListingCheck(ctx)
+		if err := s.checkServerGate(ctx); err != nil {
 			return Response{JSONRPC: "2.0", ID: req.ID, Error: gateRefusal(err)}
 		}
 	}

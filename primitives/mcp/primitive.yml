@@ -224,7 +224,7 @@ invariants:
     enforced_by:
       - test: core/mcp.TestGatedAppProtectsResourceAndList
   - id: listing-check-distinguished-from-call
-    rule: "IsListingCheck reports true inside both server-wide (SetGate) and per-item listing and notification visibility gates (tools/list, ListToolsFor, list_changed fanout) and false inside direct tools/call and CallToolFor gates and handlers, even when a caller supplies a listing-marked context."
+    rule: "IsListingCheck reports true inside server-wide (SetGate) and per-item explicit listing gates (tools/list, ListToolsFor, resources/list, resources/templates/list, prompts/list), IsNotificationCheck reports true inside SSE notification visibility checks (list_changed fanout), and both report false inside direct invocations (tools/call, CallToolFor, prompts/get, resources/read) even when a caller supplies a listing-marked context."
     enforced_by:
       - test: core/mcp.TestIsListingCheckDistinguishesListFromCall
 decisions:

@@ -124,7 +124,7 @@ func (s *Server) subscriberMayReceive(ctx context.Context, n sseNotification) bo
 
 func gateAllows(gate func(ctx context.Context) error, ctx context.Context) bool {
 	var err error
-	checkCtx := withListingCheck(ctx)
+	checkCtx := withNotificationCheck(ctx)
 	return !guarded("notification gate", func() { err = gate(checkCtx) }) && err == nil
 }
 

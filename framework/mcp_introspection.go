@@ -400,13 +400,18 @@ func (a *App) initMCPTools() error {
 	if err := a.initMCPControl(); err != nil {
 		return err
 	}
+	liveRegistered := false
 	if a.liveAdminIntrospection != nil {
 		if err := a.registerLiveAdminIntrospection(); err != nil {
 			return err
 		}
+		liveRegistered = true
 	}
 	for _, appCfg := range a.mcpApps {
 		if err := a.MCP.RegisterApp(appCfg); err != nil {
+			if liveRegistered {
+				a.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
+			}
 			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
 		}
 	}

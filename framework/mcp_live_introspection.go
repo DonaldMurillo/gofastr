@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -38,17 +39,21 @@ const LiveAdminIntrospectionToolName = "admin_introspect"
 // DefaultLiveAdminIntrospectionPath.
 type LiveAdminIntrospectionConfig struct {
 	// Roles lists the system administrator roles permitted to discover and
-	// read live introspection diagnostics. Empty defaults to []string{"admin"}.
+	// read live introspection diagnostics. Empty defaults to []string{"admin"}
+	// unless Authorize is set, in which case Authorize replaces that role
+	// check for callers without a scope restriction. Set Roles to
+	// []string{"admin"} to require both the admin role and Authorize.
 	// A scope-restricted caller must also hold access.RoleScope for an
 	// admitting role.
 	Roles []string
 
-	// Authorize optionally adds a custom system-administrator check that runs
+	// Authorize optionally provides a custom system-administrator check run
 	// after authentication (handler.GetUser), embed-grant refusal,
-	// access.Decider checks, and scope narrowing. When Roles is empty and
-	// Authorize is set, scope-restricted callers must still hold
-	// access.RoleScope("admin"), matching WithDebugAuthorize. Returning an
-	// error or panicking denies access (fail closed).
+	// access.Decider checks, and scope narrowing. When Roles is empty,
+	// Authorize replaces the default "admin" role check for unscoped callers
+	// while scope-restricted callers still require access.RoleScope("admin"),
+	// matching WithDebugAuthorize. Returning an error or panicking denies
+	// access (fail closed).
 	Authorize func(ctx context.Context) error
 
 	// Redact optionally transforms a shallow copy of each diagnostic section
@@ -59,14 +64,19 @@ type LiveAdminIntrospectionConfig struct {
 	// Audit is an optional callback notified on every HTTP discovery or
 	// section read attempt (both allowed and denied), every authorized MCP
 	// discovery (tools/list and omitted-section admin_introspect calls), and
-	// every direct MCP admin_introspect call (both allowed and denied).
-	// Unauthorized callers are silently hidden from shared MCP tools/list
-	// calls so regular user traffic does not flood audit storage.
+	// every MCP tools/call dispatched to admin_introspect (allowed, denied,
+	// or invalid schema arguments). Malformed JSON-RPC envelopes (such as
+	// non-object or null arguments) are rejected by core/mcp before tool
+	// lookup; unauthorized callers and SSE notification checks are filtered
+	// without emitting audit events so shared /mcp endpoints do not flood
+	// audit storage.
 	Audit func(ctx context.Context, event LiveAdminIntrospectionAuditEvent)
 
 	// DisableHTTP skips mounting the read-only HTTP routes
 	// (/.admin/introspect and /.admin/introspect/{section}), leaving only
-	// the admin_introspect MCP tool registered.
+	// the admin_introspect MCP tool registered. Pair DisableHTTP with
+	// WithMCP() (or mount app.MCP on a custom transport); initialization logs
+	// a warning if DisableHTTP is set while /mcp is not mounted.
 	DisableHTTP bool
 }
 
@@ -175,7 +185,13 @@ func (a *App) registerLiveAdminIntrospection() error {
 	if err := a.registerLiveAdminMCPTool(); err != nil {
 		return err
 	}
-	if !a.liveAdminIntrospection.DisableHTTP && a.liveAdminHTTPMounted.CompareAndSwap(false, true) {
+	if a.liveAdminIntrospection.DisableHTTP {
+		if !a.mcpAutoMount && !a.routerHasMCPRoute() {
+			a.Logger().Warn("WithLiveAdminIntrospection has DisableHTTP enabled but /mcp is not mounted: admin_introspect will be unreachable over HTTP; add framework.WithMCP() or mount app.MCP on a transport")
+		}
+		return nil
+	}
+	if a.liveAdminHTTPMounted.CompareAndSwap(false, true) {
 		a.registerLiveAdminHTTPRoutes()
 	}
 	return nil
@@ -196,19 +212,21 @@ func (a *App) liveAdminMCPInputSchema() map[string]any {
 }
 
 func (a *App) registerLiveAdminMCPTool() error {
-	spec := mcpToolSpec{
-		name: LiveAdminIntrospectionToolName,
-		description: "Read-only, redacted, audited diagnostics for live servers. " +
-			"Requires an authenticated system administrator. Omit section to discover available sections, " +
-			"or pass a section name to read that diagnostic snapshot.",
-		schema:  a.liveAdminMCPInputSchema(),
-		handler: a.toolLiveAdminIntrospect,
-	}
-	return a.registerBuiltinTools("live admin introspection tool", []mcpToolSpec{spec},
+	desc := "Read-only, redacted, audited diagnostics for live servers. " +
+		"Requires an authenticated system administrator. Omit section to discover available sections, " +
+		"or pass a section name to read that diagnostic snapshot."
+	if err := a.MCP.RegisterTool(
+		LiveAdminIntrospectionToolName,
+		desc,
+		a.liveAdminMCPInputSchema(),
+		a.toolLiveAdminIntrospect,
 		readOnlyToolHints(),
 		mcp.WithLaxArgs(),
 		mcp.WithToolGate(a.liveAdminMCPGate),
-	)
+	); err != nil {
+		return fmt.Errorf("framework: register MCP live admin introspection tool %q: %w", LiveAdminIntrospectionToolName, err)
+	}
+	return nil
 }
 
 var (
@@ -225,7 +243,7 @@ func (a *App) liveAdminMCPGate(ctx context.Context) error {
 		}
 		return nil
 	}
-	if !mcp.IsListingCheck(ctx) {
+	if !mcp.IsListingCheck(ctx) && !mcp.IsNotificationCheck(ctx) {
 		a.auditLiveAdminIntrospection(ctx, "mcp", "call", false, reason)
 	}
 	return errors.New("live admin introspection denied")
@@ -317,7 +335,15 @@ func (a *App) writeLiveAdminJSON(w http.ResponseWriter, r *http.Request, payload
 	_, _ = w.Write([]byte("\n"))
 }
 
-func (a *App) authorizeLiveAdmin(ctx context.Context) (int, string) {
+func (a *App) authorizeLiveAdmin(ctx context.Context) (status int, reason string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			a.Logger().ErrorContext(ctx, "live admin introspection authorization panicked; denying access",
+				"panic", textsafe.Recovered(rec))
+			status = http.StatusForbidden
+			reason = "authorization_unavailable"
+		}
+	}()
 	cfg := a.liveAdminIntrospection
 	if cfg == nil {
 		return http.StatusNotFound, "disabled"
@@ -334,10 +360,12 @@ func (a *App) authorizeLiveAdmin(ctx context.Context) (int, string) {
 	if !liveAdminRolesOrScopeAllowed(ctx, cfg) {
 		return http.StatusForbidden, "forbidden"
 	}
-	if cfg.Authorize == nil {
-		return http.StatusOK, ""
+	if cfg.Authorize != nil {
+		if err := cfg.Authorize(ctx); err != nil {
+			return http.StatusForbidden, "forbidden"
+		}
 	}
-	return a.runLiveAdminAuthorizer(ctx, cfg.Authorize)
+	return http.StatusOK, ""
 }
 
 func liveAdminRolesOrScopeAllowed(ctx context.Context, cfg *LiveAdminIntrospectionConfig) bool {
@@ -358,21 +386,6 @@ func callerHoldsAnyRole(ctx context.Context, roles []string) bool {
 		}
 	}
 	return false
-}
-
-func (a *App) runLiveAdminAuthorizer(ctx context.Context, authz func(context.Context) error) (status int, reason string) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			a.Logger().ErrorContext(ctx, "live admin introspection authorizer panicked; denying access",
-				"panic", textsafe.Recovered(rec))
-			status = http.StatusForbidden
-			reason = "authorization_unavailable"
-		}
-	}()
-	if err := authz(ctx); err != nil {
-		return http.StatusForbidden, "forbidden"
-	}
-	return http.StatusOK, ""
 }
 
 func (a *App) liveIntrospectionDiscoveryPayload(includeHTTPPaths bool) map[string]any {
@@ -521,17 +534,19 @@ func (a *App) liveSectionUnmounted(_ context.Context) map[string]any {
 const redactedPlaceholder = "[REDACTED]"
 
 var (
+	reCookieHeader     = regexp.MustCompile(`(?i)\b((?:set-)?cookie\s*:\s*)[^\s;]+=[^\s;]*(?:\s*;\s*[^\s;]+(?:=[^\s;]*)?)*`)
 	reAuthSchemeSecret = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
-	reInlineKeySecret  = regexp.MustCompile(`(?i)(['"]?\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|session[_-]?key|authorization|cookie|set-cookie)\b['"]?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;'"` + "`" + `}\]]+)`)
+	reInlineKeySecret  = regexp.MustCompile(`(?i)(['"]?(?:[A-Za-z0-9_-]*[_-])?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|session[_-]?key|authorization|cookie|set-cookie)(?:[_-][A-Za-z0-9_-]*)?['"]?\s*[:=]\s*)(?:\[REDACTED\][^\s,;'"` + "`" + `}\]]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;'"` + "`" + `}\]]+)`)
 	rePEMPrivateKey    = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
 )
 
 func redactDiagnosticString(s string) string {
 	s = textsafe.ScrubControlBytes(s)
 	s = rePEMPrivateKey.ReplaceAllString(s, redactedPlaceholder)
-	s = dsnredact.Redact(s)
+	s = reCookieHeader.ReplaceAllString(s, "${1}"+redactedPlaceholder)
 	s = reAuthSchemeSecret.ReplaceAllString(s, "$1 "+redactedPlaceholder)
 	s = reInlineKeySecret.ReplaceAllString(s, "${1}"+redactedPlaceholder)
+	s = dsnredact.Redact(s)
 	return s
 }
 

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
@@ -811,7 +812,14 @@ func hasAuditHookPanicLog(logs []liveAuditLogRecord, wantPanic string) bool {
 func TestLiveAdminIntrospectionDisableHTTPAndListingHints(t *testing.T) {
 	t.Setenv("GOFASTR_ENV", "production")
 
-	app := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{DisableHTTP: true}))
+	warnLog := &liveAuditLogRecorder{}
+	app := mustInitLiveApp(t,
+		WithLogger(slog.New(warnLog)),
+		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{DisableHTTP: true}),
+	)
+	if !hasLogContaining(warnLog.snapshot(), "DisableHTTP") {
+		t.Fatalf("expected startup warning when DisableHTTP=true without WithMCP(), got %+v", warnLog.snapshot())
+	}
 	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
 	if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin); rec.Code != http.StatusNotFound {
 		t.Fatalf("DisableHTTP: GET %s = %d, want 404", DefaultLiveAdminIntrospectionPath, rec.Code)
@@ -830,6 +838,15 @@ func TestLiveAdminIntrospectionDisableHTTPAndListingHints(t *testing.T) {
 	}
 }
 
+func hasLogContaining(logs []liveAuditLogRecord, substr string) bool {
+	for _, entry := range logs {
+		if strings.Contains(entry.msg, substr) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestLiveAdminIntrospectionRedactionHelpers(t *testing.T) {
 	in := map[string]any{
 		"password":      "hunter2",
@@ -840,18 +857,218 @@ func TestLiveAdminIntrospectionRedactionHelpers(t *testing.T) {
 		},
 		"items": []any{
 			"pwd=mysecret",
-			`{"password":"json_secret","api_key":"json_key"}`, // not-a-secret: synthetic redaction test fixture
-			`'token': 'quoted_tok' password="spaced secret"`,  // not-a-secret: synthetic redaction test fixture
+			`{"password":"json_secret","api_key":"json_key"}`,                                                          // not-a-secret: synthetic redaction test fixture
+			`'token': 'quoted_tok' password="spaced_val secret_tail" host=db password='single_val pass_tail' user=app`, // not-a-secret: synthetic redaction test fixture
+			`refresh_token=rt_live_111 password_hash=ph_live_222 password=[REDACTED]tail_secret`,                       // not-a-secret: synthetic redaction test fixture
+			`Cookie: session=only_one`,                       // not-a-secret: synthetic redaction test fixture
+			`Cookie: theme=dark; session=sess_live_123`,      // not-a-secret: synthetic redaction test fixture
+			`Set-Cookie: sid=set_live_456; Path=/; HttpOnly`, // not-a-secret: synthetic redaction test fixture
+			"before\r\nafter",
 			map[string]any{"session_key": "sess_123"},
 		},
 	}
 	out := redactDiagnosticMap(in)
+	items := out["items"].([]any)
+	scrubbed := items[7].(string)
+	if strings.ContainsAny(scrubbed, "\r\n") {
+		t.Fatalf("control bytes survived in decoded string: %q", scrubbed)
+	}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
 	assertNoLeaks(t, "redactDiagnosticMap", string(raw), []string{
 		"hunter2", "cs_999", "ak_secret", "tok_abc", "dXNlcjpwYXNz", "secret123", "MIIE",
-		"mysecret", "json_secret", "json_key", "quoted_tok", "spaced secret", "sess_123",
+		"mysecret", "json_secret", "json_key", "quoted_tok", "spaced_val", "secret_tail", "single_val", "pass_tail",
+		"rt_live_111", "ph_live_222", "tail_secret", "only_one", "sess_live_123", "set_live_456", "sess_123",
 	})
+}
+
+func TestLiveAdminIntrospectionDecodedControlBytesAndMultiCookie(t *testing.T) {
+	t.Setenv("GOFASTR_ENV", "production")
+
+	app := NewApp(
+		WithConfig(AppConfig{Name: "acme-app"}),
+		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}),
+	)
+	app.RegisterModule(&modStub{
+		name: "web",
+		manifest: ModuleManifest{
+			Version:     "1.0",
+			Description: "before\r\nafter Cookie: theme=dark; session=sess_live_987 password=\"spaced pass\"", // not-a-secret: synthetic redaction test fixture
+		},
+		init: noopInit,
+	})
+	if err := app.InitPlugins(); err != nil {
+		t.Fatalf("InitPlugins: %v", err)
+	}
+	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
+
+	// Inspect decoded HTTP JSON value directly (not serialized JSON where \r\n is escaped).
+	rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath+"/modules", admin)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET modules = %d", rec.Code)
+	}
+	var decoded struct {
+		Modules []struct {
+			Description string `json:"description"`
+		} `json:"modules"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode modules: %v", err)
+	}
+	httpDesc := decoded.Modules[0].Description
+	assertDecodedDescriptionRedacted(t, "HTTP", httpDesc)
+
+	// Inspect raw MCP map before JSON serialization.
+	mcpRes, err := app.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "modules"})
+	if err != nil {
+		t.Fatalf("MCP modules: %v", err)
+	}
+	mcpMods := mcpRes.(map[string]any)["modules"].([]map[string]any)
+	assertDecodedDescriptionRedacted(t, "MCP", mcpMods[0]["description"].(string))
+}
+
+func assertDecodedDescriptionRedacted(t *testing.T, label, desc string) {
+	t.Helper()
+	if strings.ContainsAny(desc, "\r\n") {
+		t.Errorf("SECURITY: %s decoded description retained control bytes: %q", label, desc)
+	}
+	assertNoLeaks(t, label, desc, []string{"sess_live_987", "spaced", "pass"})
+}
+
+func TestLiveAdminIntrospectionDeciderPanicAuditsAuthorizationUnavailable(t *testing.T) {
+	t.Setenv("GOFASTR_ENV", "production")
+
+	var mu sync.Mutex
+	var events []LiveAdminIntrospectionAuditEvent
+	app := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
+		Audit: func(_ context.Context, ev LiveAdminIntrospectionAuditEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	}))
+
+	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
+	panicking := access.WithDecider(admin, func(context.Context, []string, access.Permission, access.Ref) access.Decision {
+		panic("decider store down")
+	})
+
+	if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, panicking); rec.Code != http.StatusForbidden {
+		t.Fatalf("HTTP panicking decider status = %d, want 403", rec.Code)
+	}
+	if _, err := app.MCP.CallTool(panicking, LiveAdminIntrospectionToolName, map[string]any{"section": "config"}); err == nil {
+		t.Fatal("MCP panicking decider must be refused")
+	}
+
+	mu.Lock()
+	got := slices.Clone(events)
+	mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("got %d audit events, want 2: %+v", len(got), got)
+	}
+	for _, ev := range got {
+		if ev.Allowed || ev.Reason != "authorization_unavailable" {
+			t.Errorf("event = %+v, want allowed=false reason=authorization_unavailable", ev)
+		}
+	}
+}
+
+func TestLiveAdminIntrospectionCollisionAndInitRetry(t *testing.T) {
+	t.Run("dev entity collision fails InitPlugins instead of silently skipping", func(t *testing.T) {
+		t.Setenv("GOFASTR_ENV", "development")
+		t.Setenv("GOFASTR_DEV", "1")
+		app := NewApp(WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}))
+		app.devEntityMCPTools.Store(LiveAdminIntrospectionToolName, struct{}{})
+		if err := app.MCP.RegisterTool(LiveAdminIntrospectionToolName, "entity tool", nil, func(context.Context, map[string]any) (any, error) {
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.InitPlugins(); err == nil || !strings.Contains(err.Error(), "already registered") {
+			t.Fatalf("InitPlugins with dev entity collision = %v, want already registered error", err)
+		}
+	})
+
+	t.Run("retry succeeds after earlier RegisterApp failure", func(t *testing.T) {
+		t.Setenv("GOFASTR_ENV", "production")
+		app := NewApp(
+			WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}),
+			WithMCPApp(mcp.AppConfig{
+				Name:        "widget",
+				Description: "Widget",
+				ResourceURI: "ui://widget/app",
+				HTML:        "<p>hi</p>",
+				Handler:     func(context.Context, map[string]any) (any, error) { return "ok", nil },
+			}),
+		)
+		if err := app.MCP.RegisterTool("widget", "conflict", nil, func(context.Context, map[string]any) (any, error) {
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.InitPlugins(); err == nil {
+			t.Fatal("first InitPlugins must fail on widget collision")
+		}
+		app.MCP.UnregisterTool("widget")
+		if err := app.InitPlugins(); err != nil {
+			t.Fatalf("retry InitPlugins after clearing conflict failed: %v", err)
+		}
+		if !app.MCP.HasTool(LiveAdminIntrospectionToolName) {
+			t.Fatalf("%s missing after InitPlugins retry", LiveAdminIntrospectionToolName)
+		}
+	})
+}
+
+type sseReadyRecorder struct {
+	*httptest.ResponseRecorder
+	once  sync.Once
+	ready chan struct{}
+}
+
+func (r *sseReadyRecorder) Flush() {
+	r.ResponseRecorder.Flush()
+	r.once.Do(func() { close(r.ready) })
+}
+
+func TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover(t *testing.T) {
+	t.Setenv("GOFASTR_ENV", "production")
+
+	var mu sync.Mutex
+	var events []LiveAdminIntrospectionAuditEvent
+	app := mustInitLiveApp(t,
+		WithMCP(),
+		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
+			Audit: func(_ context.Context, ev LiveAdminIntrospectionAuditEvent) {
+				mu.Lock()
+				events = append(events, ev)
+				mu.Unlock()
+			},
+		}),
+	)
+
+	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
+	streamCtx, cancel := context.WithCancel(admin)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(streamCtx)
+	req.Header.Set("Accept", "text/event-stream")
+	rec := &sseReadyRecorder{ResponseRecorder: httptest.NewRecorder(), ready: make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.MCP.ServeSSE("/mcp").ServeHTTP(rec, req)
+	}()
+
+	<-rec.ready
+	app.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
+	cancel()
+	<-done
+
+	mu.Lock()
+	got := slices.Clone(events)
+	mu.Unlock()
+	if len(got) != 0 {
+		t.Fatalf("UnregisterTool notification unexpectedly emitted audit events: %+v", got)
+	}
 }
