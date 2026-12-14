@@ -64,6 +64,7 @@ func invoiceGuide(ctx context.Context) render.HTML {
 			Description: "An empty search needs a way to clear filters. A failed request needs a retry."},
 			ui.Stack(ui.StackConfig{Gap: ui.GapMD}, invoiceStates(),
 				ui.Collapsible(ui.CollapsibleConfig{Summary: "View Go code"}, invoiceExample("emptyInvoices", "")))),
+		headlessSection("datatable", "DataTable"),
 		guideReference(reference, "DataTable", "DataTableConfig", "TextColumn", "HTMLColumn", "Column", "ColumnOf", "PhoneSlot", "DataTableRows", "Row"),
 		guide.related(),
 	)

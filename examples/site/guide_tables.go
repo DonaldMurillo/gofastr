@@ -12,10 +12,10 @@ var toolbarSetupLink = ui.LinkConfig{Text: "Shared toolbar and invoice results c
 var tableGuides = map[string]componentGuide{
 	"globalsearch": {
 		Use:     "Keep search in sight when people use it throughout a task. For occasional jumps, use CommandPalette instead.",
-		Notes:   "Give the field an ID, name and label. RPCPath returns matching rows for the listbox, SignalName connects the response, and NoScriptAction points to a GET results page.",
+		Notes:   "Share one GlobalSearchConfig between ui.GlobalSearch and cfg.Rows (or call ui.GlobalSearchRows with the same ID) so the input and listbox stay paired. NoScriptAction points to a GET results page.",
 		Related: []string{"commandpalette", "searchresults", "combobox", "searchinput"},
 		Examples: []componentExample{{ID: "example", Title: "Find a component", Description: "Type “date”, then use the arrow keys and Enter to open a match. Escape closes the list.",
-			RenderCtx: guideGlobalSearch, Source: []string{"guideGlobalSearch"},
+			RenderCtx: guideGlobalSearch, Source: []string{"componentSearch", "guideGlobalSearch"},
 			Setup: []string{"catalogSearchPath", "registerGuideSuggestions", "serveComponentSuggestions", "componentSuggestions", "componentEntry", "catalogMatch", "catalogMatches", "componentSearchTerm", "componentAliases", "matchesComponent"}}},
 	},
 	"commandpalette": {
@@ -82,11 +82,17 @@ var tableGuides = map[string]componentGuide{
 	"selection": {
 		Wide:    true,
 		Use:     "Offer a bulk action only after someone selects a row. Keep the action within reach as they scroll.",
-		Notes:   "Form links the action bar to each checkbox. Use a unique checkbox ID per row, one shared field name and a stable record ID as the value. This preview changes only the URL, not billing records.",
+		Notes:   "Set Form and Name once on SelectionConfig, then build the header with SelectAll and each row with RowCheckbox (or Checkbox outside a table) so every checkbox submits with Bar. Set CustomBar with Floating to replace the built-in count and clear chrome with your own Bar, set SignalName to mirror the checked count to a client signal, or listen for the bubbling selection:change event (detail.count and detail.values) in a custom behavior.",
 		Related: []string{"checkbox", "datatable", "form"},
-		Examples: []componentExample{{ID: "example", Title: "Mark invoices paid", Description: "Select two invoices and choose Mark paid. Check the total, then restore the invoices to try again.",
-			RenderCtx: guideSelection, Source: []string{"guideSelection", "paidCheckbox"}, SetupLink: invoiceSetupLink,
-			Setup: []string{"paidPath", "paidBar", "paidNumbers", "paidReceipt", "paidRestore", "ledgerColumns"}}},
+		Examples: []componentExample{
+			{ID: "example", Title: "Mark invoices paid", Description: "Select two invoices and choose Mark paid. Check the total, then restore the invoices to try again.",
+				RenderCtx: guideSelection, Source: []string{"guideSelection"}, SetupLink: invoiceSetupLink,
+				Setup: []string{"paidPath", "paidBar", "paidNumbers", "paidReceipt", "paidRestore", "ledgerColumns"}},
+			{ID: "custom", Title: "Custom floating bar and live signal", Description: "Set CustomBar to compose your own floating pill and SignalName to keep other controls in sync without custom JavaScript.",
+				Demo: customSelectionBar, Source: []string{"customSelectionBar"}},
+			{ID: "avatars", Title: "Selectable custom visuals", Description: "Click avatars to select reviewers with sel.Item (backed by headless.SelectionItem). Real checkboxes stay in the DOM for keyboard Space, form submission, and reset.",
+				Demo: avatarSelection, Source: []string{"avatarSelection"}},
+		},
 	},
 	"columnpicker": {
 		Wide:    true,

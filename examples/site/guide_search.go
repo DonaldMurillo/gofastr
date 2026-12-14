@@ -14,26 +14,28 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
-	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
 const (
 	catalogSearchPath  = "/components/searchresults"
 	suggestionsPath    = "/__site/components/suggest"
-	componentSearchID  = "component-search"
 	catalogPerPage     = 6
 	suggestionsShown   = 5
 	searchGuidePalette = "search-guide-palette"
 )
 
-func guideGlobalSearch(ctx context.Context) render.HTML {
-	return ui.GlobalSearch(ui.GlobalSearchConfig{
-		ID: componentSearchID, Name: "q", Label: "Search components",
+func componentSearch(ctx context.Context) ui.GlobalSearchConfig {
+	return ui.GlobalSearchConfig{
+		ID: "component-search", Name: "q", Label: "Search components",
 		Placeholder: "Try date or table",
 		RPCPath:     suggestionsPath, SignalName: "component-suggestions",
 		NoScriptAction: catalogSearchPath, Ctx: ctx,
-	})
+	}
+}
+
+func guideGlobalSearch(ctx context.Context) render.HTML {
+	return ui.GlobalSearch(componentSearch(ctx))
 }
 
 func guideCommandPalette(ctx context.Context) render.HTML {
@@ -99,21 +101,18 @@ func serveComponentSuggestions(writer http.ResponseWriter, req *http.Request) {
 func componentSuggestions(search string) render.HTML {
 	search = strings.TrimSpace(search)
 	matches := catalogMatches(search)
-	options := []headless.ComboboxOption{{Label: "No components match", Disabled: true}}
+	options := []ui.ComboboxOption{{Label: "No components match", Disabled: true}}
 	if len(matches) > 0 {
 		options = options[:0]
 		for _, match := range matches[:min(suggestionsShown, len(matches))] {
-			options = append(options, headless.ComboboxOption{Label: match.entry.Name, Href: "/components/" + match.entry.Slug})
+			options = append(options, ui.ComboboxOption{Label: match.entry.Name, Href: "/components/" + match.entry.Slug})
 		}
-		options = append(options, headless.ComboboxOption{
+		options = append(options, ui.ComboboxOption{
 			Label: "View all matches (" + strconv.Itoa(len(matches)) + ")",
 			Href:  catalogSearchPath + "?" + url.Values{"q": {search}}.Encode(),
 		})
 	}
-	return headless.ComboboxRows(componentSearchID+"-listbox", options, headless.Classes{
-		headless.PartComboboxOption: "fui-global-search__option",
-		headless.PartText:           "fui-global-search__option-label",
-	})
+	return componentSearch(context.Background()).Rows(options)
 }
 
 type catalogMatch struct {

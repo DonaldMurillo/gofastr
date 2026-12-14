@@ -80,6 +80,23 @@ func TestStopSkipsTestdataPackages(t *testing.T) {
 	}
 }
 
+func TestStopSkipsUnderscoreAndDotPackages(t *testing.T) {
+	root := fixtureRepo(t, map[string]string{
+		"go.mod":                   "module example.test/m\n",
+		"a/a.go":                   "package a\n",
+		"fixtures/_overlay/bad.go": "package bad\n",
+		"fixtures/.hidden/bad.go":  "package bad\n",
+		"fixtures/_overlay/go.mod": "module example.test/overlay\n",
+	})
+	groups := changedPackageGroups(root, []string{"a/a.go", "fixtures/_overlay/bad.go", "fixtures/.hidden/bad.go"})
+	if len(groups) != 1 || len(groups[0].pkgs) != 1 || groups[0].pkgs[0] != "./a" {
+		t.Errorf("changedPackageGroups = %+v, want ./a alone: go skips _ and . directories", groups)
+	}
+	if mods := changedModules(root, []string{"fixtures/_overlay/go.mod"}); len(mods) != 0 {
+		t.Errorf("changedModules = %+v, want none for _-prefixed overlay module", mods)
+	}
+}
+
 func TestStopDoesNotRetestATreeThatPassed(t *testing.T) {
 	root := fixtureRepo(t, map[string]string{
 		".gitignore":                 ".gofastr/\n",

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -91,5 +92,121 @@ func TestSelectionIgnoresSelectAll(t *testing.T) {
 	css := selectionStyle.Entry().CSSFor(style.DefaultTheme())
 	if !strings.Contains(css, `:not([data-hui-table-select-all]):not(.fui-selection__body form input):checked`) {
 		t.Errorf("the hide rule counts the select-all box:\n%s", css)
+	}
+}
+
+func TestSelectionControlHelpersBindFormAndName(t *testing.T) {
+	ctx := render.WithIDScope(context.Background())
+	sel := SelectionConfig{Ctx: ctx, Form: "bulk-pay", Name: "paid", Floating: true}
+
+	col := sel.SelectAll("Select all unpaid")
+	if col.Header != "Select all unpaid" || col.SelectAll != "paid" || !col.Fit || col.Phone != PhoneLead {
+		t.Errorf("unexpected SelectAll column: %+v", col)
+	}
+
+	visible := string(sel.Checkbox("1048", "Invoice #1048"))
+	for _, want := range []string{`id="bulk-pay-1048"`, `name="paid"`, `value="1048"`, `form="bulk-pay"`, "Invoice #1048"} {
+		if !strings.Contains(visible, want) {
+			t.Errorf("Checkbox missing %q:\n%s", want, visible)
+		}
+	}
+	if strings.Contains(visible, "fui-visually-hidden") {
+		t.Errorf("Checkbox should keep its label visible:\n%s", visible)
+	}
+
+	row := string(sel.RowCheckbox("1046", "Select invoice #1046"))
+	for _, want := range []string{`id="bulk-pay-1046"`, `name="paid"`, `value="1046"`, `form="bulk-pay"`, "fui-visually-hidden"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("RowCheckbox missing %q:\n%s", want, row)
+		}
+	}
+
+	first := string(sel.RowCheckbox("a/b", "First"))
+	second := string(sel.RowCheckbox("a b", "Second"))
+	if !strings.Contains(first, `id="bulk-pay-a-b"`) || !strings.Contains(second, `id="bulk-pay-a-b-2"`) {
+		t.Errorf("colliding slugs should get unique scoped IDs:\nfirst=%s\nsecond=%s", first, second)
+	}
+}
+
+func TestSelectionControlHelpersRefuseIncompleteConfig(t *testing.T) {
+	cases := map[string]func(){
+		"selectAll no name": func() { SelectionConfig{Form: "f"}.SelectAll("All") },
+		"checkbox no form":  func() { SelectionConfig{Name: "ids"}.Checkbox("1", "One") },
+		"checkbox no name":  func() { SelectionConfig{Form: "f"}.Checkbox("1", "One") },
+		"checkbox no value": func() { SelectionConfig{Form: "f", Name: "ids"}.Checkbox("", "One") },
+		"checkbox no label": func() { SelectionConfig{Form: "f", Name: "ids"}.Checkbox("1", "") },
+		"row no form":       func() { SelectionConfig{Name: "ids"}.RowCheckbox("1", "One") },
+	}
+	for name, fn := range cases {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("expected panic")
+				}
+			}()
+			fn()
+		})
+	}
+}
+
+func TestSelectionCustomBarAndSignal(t *testing.T) {
+	custom := string(Selection(SelectionConfig{
+		ID: "s", Floating: true, CustomBar: true, Form: "bulk", SignalName: "picked", Copy: "/export.csv",
+		Bar:  render.HTML(`<form id="bulk"><button type="reset">Clear</button></form>`),
+		Body: render.HTML(`<p>rows</p>`),
+	}))
+	for _, want := range []string{`fui-selection--floating`, `fui-selection--custom-bar`, `data-hui-selection=""`, `data-hui-selection-signal="picked"`} {
+		if !strings.Contains(custom, want) {
+			t.Errorf("custom floating selection missing %q:\n%s", want, custom)
+		}
+	}
+	for _, unwanted := range []string{`fui-selection__count`, `fui-selection__clear`, `data-hui-selection-copy`} {
+		if strings.Contains(custom, unwanted) {
+			t.Errorf("CustomBar should omit built-in %q:\n%s", unwanted, custom)
+		}
+	}
+
+	above := string(Selection(SelectionConfig{
+		SignalName: "picked",
+		Bar:        render.HTML(`<p>bar</p>`),
+		Body:       render.HTML(`<p>body</p>`),
+	}))
+	for _, want := range []string{`data-hui-selection=""`, `data-hui-selection-signal="picked"`} {
+		if !strings.Contains(above, want) {
+			t.Errorf("non-floating selection with SignalName missing %q:\n%s", want, above)
+		}
+	}
+
+	for _, bad := range []string{"__proto__", "constructor", "prototype"} {
+		t.Run("reserved-"+bad, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("expected panic for reserved signal %q", bad)
+				}
+			}()
+			Selection(SelectionConfig{SignalName: bad, Bar: render.Text("b"), Body: render.Text("r")})
+		})
+	}
+}
+
+func TestSelectionItemBindsCustomContent(t *testing.T) {
+	ctx := render.WithIDScope(context.Background())
+	sel := SelectionConfig{Ctx: ctx, Form: "avatar-invite", Name: "member"}
+	got := string(sel.Item("ada", "Select Ada Lovelace", Avatar(AvatarConfig{Name: "Ada Lovelace"})))
+	for _, want := range []string{
+		`class="fui-selection__item"`,
+		`class="fui-selection__item-input"`,
+		`type="checkbox"`,
+		`name="member"`,
+		`value="ada"`,
+		`form="avatar-invite"`,
+		`id="avatar-invite-ada"`,
+		`aria-label="Select Ada Lovelace"`,
+		`class="fui-selection__item-content"`,
+		`AL`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("sel.Item missing %q:\n%s", want, got)
+		}
 	}
 }

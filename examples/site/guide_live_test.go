@@ -31,7 +31,25 @@ func TestLiveGuides(t *testing.T) {
 					t.Errorf("missing %s", anchor)
 				}
 			}
+			if specs := headlessSpecsFor(slug, componentGuides[slug].Use); len(specs) > 0 {
+				if !strings.Contains(page, `id="headless"`) || !strings.Contains(page, `/docs/ui-headless`) {
+					t.Errorf("missing headless section or /docs/ui-headless link")
+				}
+			}
 		})
+	}
+	for slug, want := range map[string][]string{
+		"selection":    {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
+		"globalsearch": {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
+		"datatable":    {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
+		"sortablelist": {"headless.SortableList", `href="/headless/sortablelist"`, "headless.SortableItems", `href="/headless/sortableitems"`, "/docs/ui-headless"},
+	} {
+		page := body(t, "/components/"+slug)
+		for _, fragment := range want {
+			if !strings.Contains(page, fragment) {
+				t.Errorf("/components/%s: missing %q", slug, fragment)
+			}
+		}
 	}
 }
 

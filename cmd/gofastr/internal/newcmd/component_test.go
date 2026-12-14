@@ -91,7 +91,7 @@ func TestNewComponentStartersBuild(t *testing.T) {
 
 func checkRenderedStarters(t *testing.T) {
 	t.Helper()
-	for _, slug := range []string{"datatable", "button", "combobox"} {
+	for _, slug := range []string{"datatable", "button", "combobox", "selection", "globalsearch"} {
 		if code, output := runComponent(t, slug); code != -1 {
 			t.Fatalf("%s: exit %d: %s", slug, code, output)
 		}
@@ -99,19 +99,28 @@ func checkRenderedStarters(t *testing.T) {
 	clitest.WriteTestFile(t, "screen_test.go", `package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
 func TestScreen(t *testing.T) {
+	ctx := context.Background()
 	invoices := string(DataTable([]InvoiceRow{{Customer: "North & Pier", Amount: "$85.00"}}))
+	selection := string(Selection(ctx, "/archive", "Archive", []ui.SelectOption{{Value: "1048", Text: "North Pier"}}))
+	rows := string(GlobalSearchRows([]ui.ComboboxOption{{Label: "Invoices", Href: "/invoices"}}))
 	for want, markup := range map[string]string{
-		"North &amp; Pier": invoices,
-		"$85.00": invoices,
-		"scope=\"row\"": invoices,
-		"Save": string(Button("Save")),
-		"Juniper": string(Combobox("customer", "Customer", []headless.ComboboxOption{{Label: "Juniper"}})),
+		"North &amp; Pier":           invoices,
+		"$85.00":                     invoices,
+		"scope=\"row\"":              invoices,
+		"Save":                       string(Button("Save")),
+		"Juniper":                    string(Combobox("customer", "Customer", []headless.ComboboxOption{{Label: "Juniper"}})),
+		"Marble":                     string(Combobox("vendor", "Vendor", []ui.ComboboxOption{{Label: "Marble"}})),
+		"form=\"bulk-selection-form\"":       selection,
+		"id=\"global-search-listbox-opt-0\"": rows,
+		"id=\"global-search\"":               string(GlobalSearch(ctx, "/api/search", "/search")),
 	} {
 		if !strings.Contains(markup, want) {
 			t.Errorf("missing %q in %s", want, markup)

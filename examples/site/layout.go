@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -37,13 +38,21 @@ type docsOutlets struct {
 }
 
 func docsLayout() (*app.Layout, docsOutlets) {
+	return sectionDocLayout("docs", docsRailMenuConfig)
+}
+
+func headlessLayout() (*app.Layout, docsOutlets) {
+	return sectionDocLayout("headless", docsSectionMenuConfig)
+}
+
+func sectionDocLayout(name string, buildMenu func() interactive.SectionMenuConfig) (*app.Layout, docsOutlets) {
 	o := docsOutlets{
 		Crumbs: app.NewOutlet("crumbs"),
 		Pager:  app.NewOutlet("pager"),
 		Rail:   app.NewOutlet("rail"),
 	}
-	return app.NewLayout("docs", app.LayoutSpec{Outlets: []*app.Outlet{o.Crumbs, o.Pager, o.Rail}}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
-		menu := docsSectionMenuConfig()
+	return app.NewLayout(name, app.LayoutSpec{Outlets: []*app.Outlet{o.Crumbs, o.Pager, o.Rail}}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
+		menu := buildMenu()
 		menu.Ctx = ctx
 		menu.DrawerName = ""
 		return docpage.Layer(docpage.LayerConfig{
@@ -54,6 +63,18 @@ func docsLayout() (*app.Layout, docsOutlets) {
 			Rail:   l.Place(o.Rail),
 		})
 	}), o
+}
+
+func docsRailMenuConfig() interactive.SectionMenuConfig {
+	menu := docsSectionMenuConfig()
+	menu.Groups = slices.Clone(menu.Groups)
+	for i := range menu.Groups {
+		if menu.Groups[i].Href == "/headless/" {
+			menu.Groups[i] = headlessFamilyBranch()
+			break
+		}
+	}
+	return menu
 }
 
 // groupScreen builds a group member from a component the way App.Register
@@ -135,6 +156,8 @@ func siteFooterColumns() []sitefooter.Column {
 			{Label: "Journal", Href: "https://github.com/DonaldMurillo/gofastr/commits/main", External: true},
 		}},
 		{Title: "Use", Links: []sitefooter.Link{
+			{Label: "Components", Href: "/components/"},
+			{Label: "Headless", Href: "/headless/"},
 			{Label: "Examples", Href: "/examples"},
 			{Label: "Plugins", Href: "/plugins"},
 			{Label: "Kiln (experimental)", Href: "/kiln"},

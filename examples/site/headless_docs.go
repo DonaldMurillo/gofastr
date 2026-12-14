@@ -1,0 +1,456 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"go/format"
+	"slices"
+	"strings"
+	"unicode"
+
+	xnethtml "golang.org/x/net/html"
+
+	"github.com/DonaldMurillo/gofastr/battery/sitesearch"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/examples/site/docpage"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+type headlessGuide struct {
+	Summary     string
+	Description string
+	Source      []string
+	Notes       string
+}
+
+var headlessGuides = map[string]headlessGuide{
+	"Selection": {
+		Summary:     "Tracks checked items in a form or list, drives an action bar, syncs an optional client signal, and dispatches bubbling selection:change events.",
+		Description: "Supply your own headless.Classes map to style the wrapper and action bar, or set Floating and CustomBar to render your own Bar while keeping the counter, SelectAll, signal sync, and Clear behavior.",
+		Source:      []string{"headlessSelectionExample"},
+		Notes:       "Pair with headless.SelectionItem for clickable custom visuals (avatars, cards, tiles), or regular checkboxes carrying form=\"invite-form\". Every change updates Signal and dispatches a bubbling selection:change CustomEvent with detail { count, values }.",
+	},
+	"SelectionItem": {
+		Summary:     "Turns any custom visual (avatar, card, tile) into an accessible selectable checkbox inside a headless.Selection scope.",
+		Description: "Renders a <label> wrapping a real <input type=\"checkbox\"> and your Content, so clicking the visual or toggling via keyboard works natively and updates the enclosing Selection count, signal, and form payload.",
+		Source:      []string{"headlessSelectionItemExample"},
+		Notes:       "Hide the PartControl class visually (keep it accessible to screen readers and keyboard focus) and style checked and focus-visible rings on PartRoot with :has(input:checked) and :has(input:focus-visible).",
+	},
+}
+
+var sharedPartSymbols = map[headless.Part]string{
+	headless.PartRoot:           "headless.PartRoot",
+	headless.PartLabel:          "headless.PartLabel",
+	headless.PartControl:        "headless.PartControl",
+	headless.PartHint:           "headless.PartHint",
+	headless.PartError:          "headless.PartError",
+	headless.PartIcon:           "headless.PartIcon",
+	headless.PartText:           "headless.PartText",
+	headless.PartFooter:         "headless.PartFooter",
+	headless.PartHeader:         "headless.PartHeader",
+	headless.PartTitle:          "headless.PartTitle",
+	headless.PartDesc:           "headless.PartDesc",
+	headless.PartBody:           "headless.PartBody",
+	headless.PartMarker:         "headless.PartMarker",
+	headless.PartActions:        "headless.PartActions",
+	headless.PartStatus:         "headless.PartStatus",
+	headless.PartVisuallyHidden: "headless.PartVisuallyHidden",
+	headless.PartDefaultAction:  "headless.PartDefaultAction",
+}
+
+// styledWrappersBySpec maps a headless Spec name to the framework/ui catalog
+// entries that wrap it, derived from headlessSpecsFor so both directions share
+// one source of truth.
+var styledWrappersBySpec = func() map[string][]componentEntry {
+	out := make(map[string][]componentEntry)
+	for _, entry := range componentCatalog {
+		for _, spec := range headlessSpecsFor(entry.Slug, entry.Name) {
+			out[spec.Name] = append(out[spec.Name], entry)
+		}
+	}
+	return out
+}()
+
+func styledWrappersFor(specName string) []componentEntry {
+	return styledWrappersBySpec[specName]
+}
+
+type HeadlessPrimitiveScreen struct {
+	Spec headless.Spec
+}
+
+func (s *HeadlessPrimitiveScreen) ScreenTitle(context.Context) string {
+	return "headless." + s.Spec.Name
+}
+
+func (s *HeadlessPrimitiveScreen) ScreenDescription(context.Context) string {
+	return headlessSpecSummary(s.Spec)
+}
+
+func (*HeadlessPrimitiveScreen) ScreenType() app.ScreenType { return app.ScreenPage }
+
+func (s *HeadlessPrimitiveScreen) Render() render.HTML {
+	return s.RenderCtx(context.Background())
+}
+
+func (s *HeadlessPrimitiveScreen) crumbs(ctx context.Context) render.HTML {
+	group := groupForHeadless(s.Spec.Name)
+	return docpage.Crumbs(ctx, "Headless", []ui.Crumb{
+		{Text: "Headless", Href: "/headless/"},
+		{Text: group.Name, Href: "/headless/?group=" + group.ID},
+		{Text: s.Spec.Name, Current: true},
+	})
+}
+
+func (s *HeadlessPrimitiveScreen) outline() render.HTML {
+	items := []ui.TOCItem{
+		{ID: "usage", Label: "Class map and usage"},
+		{ID: "anatomy", Label: "Anatomy and hooks"},
+	}
+	if s.Spec.Cases != nil && len(s.Spec.Cases(headless.Kit{})) > 0 {
+		items = append(items, ui.TOCItem{ID: "markup", Label: "Rendered HTML"})
+	}
+	if len(styledWrappersFor(s.Spec.Name)) > 0 {
+		items = append(items, ui.TOCItem{ID: "styled", Label: "Styled wrapper"})
+	}
+	items = append(items, ui.TOCItem{ID: "reference", Label: "API reference"})
+	return contentsRail(items)
+}
+
+func (s *HeadlessPrimitiveScreen) RenderCtx(ctx context.Context) render.HTML {
+	const docsBase = "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/headless#"
+	head := ui.PageHeader(ui.PageHeaderConfig{
+		Eyebrow:  "framework/headless",
+		Title:    "headless." + s.Spec.Name,
+		Subtitle: headlessSpecSummary(s.Spec),
+		Actions: ui.Link(ui.LinkConfig{
+			Href:       docsBase + s.Spec.Name,
+			Text:       "pkg.go.dev ↗",
+			ExtraAttrs: html.Attrs{"rel": "external"},
+		}),
+	})
+	blocks := []render.HTML{
+		head,
+		s.usageSection(),
+		s.anatomySection(),
+	}
+	if markup := s.markupSection(); markup != "" {
+		blocks = append(blocks, markup)
+	}
+	if styled := s.styledSection(); styled != "" {
+		blocks = append(blocks, styled)
+	}
+	blocks = append(blocks, s.referenceSection())
+	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL, Class: docpage.Style.Catalog()}, blocks...)
+}
+
+func (s *HeadlessPrimitiveScreen) usageSection() render.HTML {
+	guide := headlessGuides[s.Spec.Name]
+	desc := guide.Description
+	var code string
+	if len(guide.Source) > 0 {
+		var chunks []string
+		for _, name := range guide.Source {
+			src, ok := guideSources()[name]
+			if !ok {
+				panic("missing headless example: " + name)
+			}
+			chunks = append(chunks, src)
+		}
+		code = strings.Join(chunks, "\n\n")
+	} else {
+		desc = "Pass a headless.Classes map to attach your stylesheet classes to each part, or pass nil to render pure semantic HTML with zero class attributes."
+		code = starterClassesCode(s.Spec)
+	}
+	parts := []render.HTML{
+		ui.CodeBlock(ui.CodeBlockConfig{
+			Filename: headlessSlug(s.Spec.Name) + ".go",
+			Language: "go",
+			ShowCopy: true,
+			Scroll:   true,
+			Lines:    ui.HighlightLines(code, "go"),
+		}),
+	}
+	if guide.Notes != "" {
+		parts = append(parts, html.Paragraph(html.TextConfig{}, render.Text(guide.Notes)))
+	}
+	return ui.Section(ui.SectionConfig{
+		ID:          "usage",
+		Heading:     "Class map and usage",
+		Description: desc,
+		Compact:     true,
+	}, ui.Stack(ui.StackConfig{Gap: ui.GapMD}, parts...))
+}
+
+func (s *HeadlessPrimitiveScreen) anatomySection() render.HTML {
+	var details []ui.DetailItem
+	if len(s.Spec.Anatomy) > 0 {
+		details = append(details, ui.DetailItem{
+			Label: "Parts (headless.Classes)",
+			Value: codeList(partNames(s.Spec.Anatomy)),
+		})
+	}
+	if len(s.Spec.Fillable) > 0 {
+		details = append(details, ui.DetailItem{
+			Label: "Fillable slots (Parts.Slots)",
+			Value: codeList(partNames(s.Spec.Fillable)),
+		})
+	}
+	if len(s.Spec.Hooks) > 0 {
+		details = append(details, ui.DetailItem{
+			Label: "Behavior hooks",
+			Value: codeList(s.Spec.Hooks),
+		})
+	}
+	if len(details) == 0 {
+		return ""
+	}
+	return ui.Section(ui.SectionConfig{
+		ID:          "anatomy",
+		Heading:     "Anatomy and hooks",
+		Description: "Generated directly from the compiled headless.Spec registry. Behavior modules bind only to data-hui-* attributes, never to class names.",
+		Compact:     true,
+	}, ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
+		ui.DetailList(ui.DetailListConfig{Items: details}),
+	))
+}
+
+func (s *HeadlessPrimitiveScreen) markupSection() render.HTML {
+	if s.Spec.Cases == nil {
+		return ""
+	}
+	cases := s.Spec.Cases(headless.Kit{})
+	if len(cases) == 0 {
+		return ""
+	}
+	nodes := make([]render.HTML, 0, len(cases))
+	for i, c := range cases {
+		block := ui.CodeBlock(ui.CodeBlockConfig{
+			Filename: caseFileName(c.Name) + ".html",
+			Language: "html",
+			ShowCopy: true,
+			Scroll:   true,
+			Lines:    ui.HighlightLines(formatHeadlessHTML(string(c.HTML)), "html"),
+		})
+		title := formatCaseTitle(c.Name)
+		why := formatSentence(c.Why)
+		if i == 0 {
+			header := []render.HTML{html.Heading(html.HeadingConfig{Level: 3}, render.Text(title))}
+			if why != "" {
+				header = append(header, ui.Muted(render.Text(why)))
+			}
+			nodes = append(nodes, ui.Stack(ui.StackConfig{Gap: ui.GapXS, TrimMargins: true}, append(header, block)...))
+			continue
+		}
+		body := block
+		if why != "" {
+			body = ui.Stack(ui.StackConfig{Gap: ui.GapSM, TrimMargins: true}, ui.Muted(render.Text(why)), block)
+		}
+		nodes = append(nodes, ui.Collapsible(ui.CollapsibleConfig{Summary: title}, body))
+	}
+	return ui.Section(ui.SectionConfig{
+		ID:          "markup",
+		Heading:     "Rendered HTML",
+		Description: "Exact unstyled HTML emitted when headless.Classes is nil, showing the tags, ARIA attributes, and data-hui-* hooks your CSS and scripts can target.",
+		Compact:     true,
+	}, ui.Stack(ui.StackConfig{Gap: ui.GapMD, ExtraAttrs: html.Attrs{sitesearch.IgnoreAttr: "true"}}, nodes...))
+}
+
+func (s *HeadlessPrimitiveScreen) styledSection() render.HTML {
+	wrappers := styledWrappersFor(s.Spec.Name)
+	if len(wrappers) == 0 {
+		return ""
+	}
+	links := make([]render.HTML, 0, len(wrappers))
+	for _, entry := range wrappers {
+		links = append(links, tourLink("ui."+entry.Name, "/components/"+entry.Slug))
+	}
+	return ui.Section(ui.SectionConfig{
+		ID:          "styled",
+		Heading:     "Styled wrapper",
+		Description: "Want GoFastr's theme tokens and default stylesheet instead of styling every part yourself? Use the framework/ui wrapper built on this primitive.",
+		Compact:     true,
+	}, ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, links...))
+}
+
+func (s *HeadlessPrimitiveScreen) referenceSection() render.HTML {
+	const docsBase = "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/headless#"
+	links := []render.HTML{
+		ui.Link(ui.LinkConfig{Text: "headless." + s.Spec.Name, Href: docsBase + s.Spec.Name}),
+	}
+	if !slices.Contains(headlessNoPropsStruct, s.Spec.Name) {
+		links = append(links, ui.Link(ui.LinkConfig{Text: "headless." + s.Spec.Name + "Props", Href: docsBase + s.Spec.Name + "Props"}))
+	}
+	links = append(links,
+		ui.Link(ui.LinkConfig{Text: "headless.Classes", Href: docsBase + "Classes"}),
+		ui.Link(ui.LinkConfig{Text: "headless.Parts", Href: docsBase + "Parts"}),
+	)
+	return ui.Section(ui.SectionConfig{
+		ID:      "reference",
+		Heading: "API reference",
+		Compact: true,
+	}, ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD}, links...),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+			tourLink("All headless primitives", "/headless/"),
+			tourLink("Headless components guide", "/docs/ui-headless"),
+			tourLink("Live headless theme demo", "/examples/headless/minimal/dashboard"),
+		),
+	))
+}
+
+func starterClassesCode(spec headless.Spec) string {
+	prefix := "my-" + headlessSlug(spec.Name)
+	var b strings.Builder
+	b.WriteString("package p\nfunc f() {\nclasses := headless.Classes{\n")
+	for _, part := range spec.Anatomy {
+		key := fmt.Sprintf("%q", string(part))
+		if sym, ok := sharedPartSymbols[part]; ok {
+			key = sym
+		}
+		cls := prefix
+		if part != headless.PartRoot {
+			cls = prefix + "__" + string(part)
+		}
+		fmt.Fprintf(&b, "%s: %q,\n", key, cls)
+	}
+	b.WriteString("}\n")
+	if !slices.Contains(headlessNoPropsStruct, spec.Name) {
+		fmt.Fprintf(&b, "\n// Pass classes (or nil for unstyled HTML) to headless.%s:\n// headless.%s(headless.%sProps{...}, classes)\n", spec.Name, spec.Name, spec.Name)
+	}
+	b.WriteString("}\n")
+	formatted, err := format.Source([]byte(b.String()))
+	if err != nil {
+		return strings.TrimSpace(b.String())
+	}
+	body := string(formatted)
+	_, body, _ = strings.Cut(body, "func f() {\n")
+	body = strings.TrimSuffix(strings.TrimSpace(body), "}")
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimPrefix(line, "\t")
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+var voidHTMLTags = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true,
+	"hr": true, "img": true, "input": true, "link": true, "meta": true,
+	"param": true, "source": true, "track": true, "wbr": true,
+}
+
+type htmlFragToken struct {
+	kind xnethtml.TokenType
+	raw  string
+	tag  string
+	void bool
+}
+
+func tokenizeHeadlessHTML(raw string) []htmlFragToken {
+	z := xnethtml.NewTokenizer(strings.NewReader(raw))
+	var out []htmlFragToken
+	for {
+		tt := z.Next()
+		if tt == xnethtml.ErrorToken {
+			return out
+		}
+		chunk := string(z.Raw())
+		if tt == xnethtml.TextToken {
+			trimmed := strings.TrimSpace(chunk)
+			if trimmed == "" {
+				continue
+			}
+			out = append(out, htmlFragToken{kind: tt, raw: trimmed})
+			continue
+		}
+		nameBytes, _ := z.TagName()
+		tag := strings.ToLower(string(nameBytes))
+		out = append(out, htmlFragToken{
+			kind: tt,
+			raw:  chunk,
+			tag:  tag,
+			void: tt == xnethtml.SelfClosingTagToken || voidHTMLTags[tag],
+		})
+	}
+}
+
+func formatHeadlessHTML(raw string) string {
+	toks := tokenizeHeadlessHTML(raw)
+	var lines []string
+	depth := 0
+	for i := 0; i < len(toks); i++ {
+		tok := toks[i]
+		if tok.kind == xnethtml.StartTagToken && !tok.void {
+			if inline, advance := inlineTagSpan(toks, i); advance > 0 {
+				lines = append(lines, strings.Repeat("  ", depth)+inline)
+				i += advance
+				continue
+			}
+			lines = append(lines, strings.Repeat("  ", depth)+tok.raw)
+			depth++
+			continue
+		}
+		if tok.kind == xnethtml.EndTagToken {
+			depth = max(0, depth-1)
+		}
+		lines = append(lines, strings.Repeat("  ", depth)+tok.raw)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func inlineTagSpan(toks []htmlFragToken, i int) (string, int) {
+	open := toks[i]
+	if i+1 < len(toks) && toks[i+1].kind == xnethtml.EndTagToken && toks[i+1].tag == open.tag {
+		return open.raw + toks[i+1].raw, 1
+	}
+	if i+2 < len(toks) && toks[i+1].kind == xnethtml.TextToken && toks[i+2].kind == xnethtml.EndTagToken && toks[i+2].tag == open.tag {
+		if len(toks[i+1].raw) <= 80 && !strings.Contains(toks[i+1].raw, "\n") {
+			return open.raw + toks[i+1].raw + toks[i+2].raw, 2
+		}
+	}
+	return "", 0
+}
+
+func formatCaseTitle(name string) string {
+	s := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(name, "-", " "), "_", " "))
+	if s == "" {
+		return "Example"
+	}
+	runes := []rune(s)
+	runes[0] = unicode.ToUpper(runes[0])
+	return string(runes)
+}
+
+func formatSentence(text string) string {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	runes[0] = unicode.ToUpper(runes[0])
+	s = string(runes)
+	if !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "!") && !strings.HasSuffix(s, "?") {
+		s += "."
+	}
+	return s
+}
+
+func caseFileName(name string) string {
+	slug := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		if r == ' ' || r == '-' || r == '_' {
+			return '-'
+		}
+		return -1
+	}, name)
+	slug = strings.Trim(slug, "-")
+	if slug == "" {
+		return "example"
+	}
+	return slug
+}

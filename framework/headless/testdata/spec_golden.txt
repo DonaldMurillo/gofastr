@@ -590,6 +590,14 @@ a floating bar can copy the checked rows as CSV: the wrapper around the control 
 a floating bar comes after the rows so it can stay in view at the bottom of the screen, says how many rows it acts on, and clears them by resetting their form, which needs no script
 <div data-hui-selection=""><div><p>rows</p></div><div><span data-cui-internal=""><span data-hui-selection-count="">0</span> selected</span><form id="bulk"></form><button aria-label="Clear selection" data-cui-internal="" form="bulk" type="reset"><span aria-hidden="true">×</span></button></div></div>
 
+=== Selection / custom-signal ===
+a custom floating bar with Signal keeps the floating pill and behaviour hooks while letting the caller own the bar chrome and bind other regions to the checked count
+<div data-hui-selection="" data-hui-selection-signal="picked"><div><p>rows</p></div><div><form id="bulk"></form></div></div>
+
+=== SelectionItem / clickable visual ===
+a label wrapping a real checkbox and caller markup turns any visual (an avatar, card or tile) into a selectable item that works with CSS :has(), form submit, keyboard Space and reset without script
+<label><input aria-label="Select Ada" data-cui-internal="" form="bulk" name="members" type="checkbox" value="ada"><span><span>AL</span></span></label>
+
 === Sidebar / a persistent sidebar ===
 every leaf is a real link and every group a native details, so the whole navigation works with no script
 <div data-hui-sidebar="" data-hui-sidebar-variant="persistent"><div id="sidebar-inline"><h2 data-cui-internal="">Workspace</h2><div>Workspace: acme</div><nav aria-label="Primary"><ul><li><a aria-current="page" data-cui-activelink="" href="/"><span aria-hidden="true">◆</span><span data-cui-internal="">Home</span></a></li><li><details data-hui-disclosure="" data-hui-disclosure-persist="sidebar-inline-g1"><summary data-cui-internal=""><span>Settings</span></summary><ul data-cui-internal=""><li><a data-cui-activelink="" href="/settings/profile"><span>Profile</span></a></li><li><a data-cui-activelink="" href="/settings/team"><span>Team</span></a></li></ul></details></li></ul></nav><div>v1.2.3</div></div></div>

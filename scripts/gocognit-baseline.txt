@@ -2074,7 +2074,6 @@
 20 framework/entityui/list_query.go (*listState).resolveColumns
 20 framework/entityui/list_querybox.go queryExample
 19 framework/entityui/list_render.go (*ListBuilder).facetControls
-39 framework/entityui/list_render.go (*ListBuilder).render
 21 framework/entityui/list_render.go (*ListBuilder).state
 22 framework/entityui/list_render.go (*ListBuilder).toolbar
 17 framework/entityui/list_table.go (*UI).cellHTML
@@ -2707,7 +2706,6 @@
 21 framework/ui/form.go ValidationSummary
 26 framework/ui/gallery.go Gallery
 20 framework/ui/gauge.go Gauge
-17 framework/ui/globalsearch.go GlobalSearch
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
 32 framework/ui/heatmap.go Heatmap
 18 framework/ui/highlight.go classifyWord

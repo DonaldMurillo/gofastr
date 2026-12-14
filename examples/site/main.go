@@ -43,6 +43,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/docs"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/gallery"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
@@ -787,6 +788,7 @@ func paletteCommands() []ui.PaletteCommand {
 		{Label: "Why GoFastr?", Href: "/philosophy", Meta: "/philosophy"},
 		{Label: "All docs", Href: "/docs/", Meta: "/docs/"},
 		{Label: "Components", Href: "/components/", Meta: "/components/"},
+		{Label: "Headless primitives", Href: "/headless/", Meta: "/headless/"},
 		{Label: "Examples", Href: "/examples", Meta: "/examples"},
 		{Label: "Plugins", Href: "/plugins", Meta: "/plugins"},
 		{Label: "Kiln", Href: "/kiln", Meta: "/kiln"},
@@ -885,11 +887,23 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 		detail := groupScreen("/components/"+entry.Slug, showcase).
 			Fill(out.Crumbs, app.NewContextComponent(showcase.crumbs))
 		if guide := componentGuides[entry.Slug]; guide.published() && !guide.Wide {
-			detail.Fill(out.Rail, app.NewStaticComponent(guide.outline()))
+			detail.Fill(out.Rail, app.NewStaticComponent(guide.outline(entry.Slug, entry.Name)))
 		}
 		group.Screen(detail, nil)
 	}
 	site.Router.ScreenGroup(group)
+
+	hFrame, hOut := headlessLayout()
+	hGroup := app.NewScreenGroup("/headless", hFrame)
+	hGroup.Screen(groupScreen("/headless/", &HeadlessIndexScreen{}), nil)
+	for _, spec := range headless.Specs() {
+		prim := &HeadlessPrimitiveScreen{Spec: spec}
+		detail := groupScreen(headlessPath(spec.Name), prim).
+			Fill(hOut.Crumbs, app.NewContextComponent(prim.crumbs)).
+			Fill(hOut.Rail, app.NewStaticComponent(prim.outline()))
+		hGroup.Screen(detail, nil)
+	}
+	site.Router.ScreenGroup(hGroup)
 }
 
 // widgetMounter adapts the router to ui.WidgetMounter for packages that
