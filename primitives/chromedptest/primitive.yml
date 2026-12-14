@@ -56,13 +56,13 @@ invariants:
     enforced_by:
       - test: internal/chromedptest.TestNoSharingOnWindows
   - id: startup-allowance
-    rule: Only the start timeout, 90s by default, bounds Chrome's start; chromedp's own start waits, the pipe transport's first-answer wait (chromedp.StartTimeout, 30s by default since v0.24.8) and the websocket-URL read a websocket start would wait on (chromedp.WSURLReadTimeout), each get the start timeout too, here and in every hand-booted Chrome in the tree.
+    rule: Only the start timeout, 90s by default, bounds Chrome's start; the pipe transport adds no wait of its own, and the websocket-URL read, which a websocket start would wait on, gets the start timeout too, here and in every hand-booted Chrome in the tree.
     enforced_by:
       - test: internal/chromedptest.TestSlowStartWithinStartTimeout
       - test: internal/chromedptest.TestHandBootedChromeKeepsLaunchAllowance
       - test: internal/chromedptest.TestLaunchAllowanceCountsEachAllocator
   - id: library-start-is-bounded
-    rule: Library code that boots Chrome starts it through StartWithin, which gives up after its budget on a Chrome that never answers, since a pipe start waits for Chrome's first answer as long as chromedp.StartTimeout allows, and a zero allows forever; only a file whose Chrome lives under a context deadline is exempt, by name.
+    rule: Library code that boots Chrome starts it through StartWithin, which gives up after its budget on a Chrome that never answers, since the pipe transport waits for Chrome's first answer with no limit; only a file whose Chrome lives under a context deadline is exempt, by name.
     enforced_by:
       - test: internal/chromedptest.TestStartWithinGivesUpOnSilentChrome
       - test: internal/chromedptest.TestLibraryChromeStartIsBounded
