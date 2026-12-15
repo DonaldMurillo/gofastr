@@ -91,13 +91,23 @@ var inputGuides = map[string]componentGuide{
 	},
 	"actionlist": {
 		Use:     "Use ActionList inside a card, drawer, or account popover that mixes links and action buttons alongside other controls. Use Menu instead when you want a popup with roving arrow-key navigation that closes on activation.",
-		Notes:   "Items is required, and each ActionListItem must set a non-empty Label and exactly one of Href (renders <a>) or Do (*interactive.Action, renders <button type=\"button\">). Optional Icon must be a registered icon name. ActionList renders a plain <ul> rather than role=\"menu\", so Tab moves naturally across its rows and any neighboring controls.",
+		Notes:   "Items is required, and each ActionListItem is either Separator: true or sets a non-empty Label and exactly one of Href (renders <a>, with optional External: true for target=\"_blank\" rel=\"noopener noreferrer\") or Action (*interactive.Action, renders <button type=\"button\">). Optional Icon (registered icon name), Description (muted secondary line), Disabled, and Danger style individual rows. ActionList renders a plain <ul> rather than role=\"menu\", so Tab moves naturally across its rows and any neighboring controls.",
 		Related: []string{"menu", "dropdown", "link", "button"},
+		Symbols: []string{"ActionList", "ActionListConfig", "ActionListItem"},
 		Examples: []componentExample{
 			{
-				Title:       "Mixed destinations and RPC actions",
-				Description: "Combine navigation links (Href), server RPC buttons (Do), and a confirmed danger action in one Tab-traversable list.",
+				ID:          "example",
+				Title:       "Mixed destinations, descriptions, and RPC actions",
+				Description: "Combine navigation links, descriptions, a live toast RPC, a separator, a disabled row, and a confirmed danger action in one Tab-traversable list.",
 				Demo:        exampleActionListMixed,
+				Source:      []string{"exampleActionListMixed"},
+			},
+			{
+				ID:          "account-panel",
+				Title:       "Account popover beside theme controls",
+				Description: "Pair ui.ActionList with ui.ThemeTogglePill inside a ui.Dropdown panel—a mixed control surface that role=\"menu\" forbids.",
+				Demo:        exampleActionListAccountPanel,
+				Source:      []string{"exampleActionListAccountPanel"},
 			},
 		},
 	},
@@ -661,13 +671,52 @@ func exampleActionListMixed() render.HTML {
 			ID:    "guide-actionlist-panel",
 			Label: "Workspace actions",
 			Items: []ui.ActionListItem{
-				{Label: "Component catalog", Href: "/components/", Icon: "grid"},
-				{Label: "Documentation", Href: "/docs/", Icon: "book-open"},
-				{Label: "Send test notification", Icon: "bell", Do: &notify},
-				{Label: "Archive draft", Icon: "archive", Danger: true, Do: &archive},
+				{Label: "Component catalog", Description: "Browse all styled framework/ui components", Href: "/components/", Icon: "grid"},
+				{Label: "Documentation", Description: "Architecture guides and runtime contracts", Href: "/docs/", Icon: "book-open"},
+				{Label: "Send test notification", Icon: "bell", Action: &notify},
+				{Separator: true},
+				{Label: "Export audit CSV", Description: "Requires workspace owner role", Href: "/export", Icon: "download", Disabled: true},
+				{Label: "Archive draft", Icon: "archive", Danger: true, Action: &archive},
 			},
 		}),
 	)
+}
+
+func exampleActionListAccountPanel() render.HTML {
+	signOut := interactive.Post("/__site/toggle/noop").
+		WithConfirmDialog(interactive.Confirm{
+			Title:   "Sign out?",
+			Message: "Demo confirmation: sends a 204 POST and shows a toast.",
+			Accept:  "Sign out",
+			Danger:  true,
+		}).
+		OnSuccessToast("Signed out")
+
+	panel := ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Stack(ui.StackConfig{Gap: ui.GapXS},
+			html.Strong(html.TextConfig{}, render.Text("Ada Lovelace")),
+			ui.Muted(render.Text("ada@gofastr.dev")),
+		),
+		ui.ThemeToggle(ui.ThemeToggleConfig{Variant: ui.ThemeTogglePill, Fill: true}),
+		ui.Divider(ui.DividerConfig{}),
+		ui.ActionList(ui.ActionListConfig{
+			ID:    "guide-actionlist-account",
+			Label: "Account",
+			Items: []ui.ActionListItem{
+				{Label: "Button guide", Href: "/components/button", Icon: "settings"},
+				{Label: "pkg.go.dev", Href: "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui#ActionList", External: true, Icon: "external-link"},
+				{Separator: true},
+				{Label: "Sign out", Icon: "log-out", Danger: true, Action: &signOut},
+			},
+		}),
+	)
+
+	return ui.Dropdown(ui.DropdownConfig{
+		ID:      "guide-actionlist-dropdown",
+		Label:   "Account menu",
+		Avatar:  &ui.AvatarConfig{Name: "Ada Lovelace"},
+		Content: panel,
+	})
 }
 
 func exampleShortcutHintBound() render.HTML {

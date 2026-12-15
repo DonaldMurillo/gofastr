@@ -2679,7 +2679,6 @@
 18 framework/typed_repo_e2e_test.go TestTypedRepoContract_BatchOps
 19 framework/typed_repo_e2e_test.go TestTypedRepoContract_ExistsCountFirstOrCreate
 22 framework/typed_repo_e2e_test.go TestTypedRepoContract_RoundTrip
-26 framework/ui/actionlist.go ActionList
 18 framework/ui/avatargroup.go AvatarGroup
 68 framework/ui/barchart.go BarChart
 19 framework/ui/barchart.go plausibleCSSColor

@@ -214,7 +214,7 @@ func confirmActionCSS(_ style.Theme) string {
 [data-cui-comp="ui-confirm-action"] .fui-confirm-action__actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--spacing-sm, 4px);
+  gap: var(--ui-confirm-action-actions-gap, var(--spacing-md, 8px));
 }
 `
 }

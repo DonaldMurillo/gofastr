@@ -230,3 +230,29 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		t.Fatalf("toolbar guide e2e: %v", err)
 	}
 }
+
+func TestE2E_ActionListGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/actionlist"), pageReady(),
+		waitFor(`document.getElementById('guide-actionlist-panel').getAttribute('role') === null`),
+		waitFor(`document.querySelectorAll('#guide-actionlist-panel .fui-action-list__sep').length === 1`),
+		waitFor(`document.querySelector('#guide-actionlist-panel .fui-action-list__item--disabled').getAttribute('aria-disabled') === 'true'`),
+		// Confirm-gated danger RPC row opens confirm dialog and toasts on accept.
+		chromedp.Click(chromedp.CSS(`#guide-actionlist-panel .fui-action-list__item--danger`)),
+		waitFor(`document.querySelector('dialog[open] [data-cui-confirm-part="accept-danger"]') !== null`),
+		chromedp.Click(chromedp.CSS(`dialog[open] [data-cui-confirm-part="accept-danger"]`)),
+		waitFor(`document.querySelector('[data-cui-toast-stack] [data-hui-toast-title]')?.textContent?.includes('Draft archived')`),
+		// Account panel dropdown mixes ThemeTogglePill with ActionList rows and external link.
+		chromedp.Click(chromedp.CSS(`#account-panel details summary`)),
+		waitFor(`document.querySelector('#account-panel details').open === true`),
+		waitFor(`document.querySelector('#guide-actionlist-account a[target="_blank"][rel="noopener noreferrer"]') !== null`),
+	); err != nil {
+		t.Fatalf("actionlist guide e2e: %v", err)
+	}
+}
