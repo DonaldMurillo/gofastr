@@ -12,8 +12,10 @@ import (
 type HeroConfig struct {
 	// Eyebrow is an optional kicker rendered as an accent pill above the title.
 	Eyebrow string
-	// Title is the display headline (rendered as the page <h1>).
+	// Title is the display headline (rendered as <h1> by default, or <hN> via HeadingLevel).
 	Title string
+	// HeadingLevel sets the title heading element (1-6); defaults to 1.
+	HeadingLevel int
 	// Subtitle is the supporting lede under the title.
 	Subtitle string
 	// Lede is an inline-markup lede that replaces Subtitle; it renders inside a <p>.
@@ -79,7 +81,14 @@ func heroCopy(cfg HeroConfig) render.HTML {
 		}
 		copyParts = append(copyParts, pill)
 	}
-	copyParts = append(copyParts, html.Heading(html.HeadingConfig{Level: 1, Class: "fui-hero__title", ExtraAttrs: partsOwn}, render.Text(cfg.Title)))
+	level := cfg.HeadingLevel
+	if level == 0 {
+		level = 1
+	}
+	if level < 1 || level > 6 {
+		panic("ui: Hero HeadingLevel must be 1-6")
+	}
+	copyParts = append(copyParts, html.Heading(html.HeadingConfig{Level: level, Class: "fui-hero__title", ExtraAttrs: partsOwn}, render.Text(cfg.Title)))
 	if cfg.Lede != "" {
 		copyParts = append(copyParts, html.Paragraph(html.TextConfig{Class: "fui-hero__lede"}, cfg.Lede))
 	} else if cfg.Subtitle != "" {

@@ -334,8 +334,9 @@ var formGuides = map[string]componentGuide{
 		},
 	},
 	"hero": {
-		Use:   "Use Hero for the opening section of a landing or product page with a headline, lede, and primary call to action. Use HeroSplit when you need custom heading levels, arbitrary two-column markup, or explicit track ratios.",
-		Notes: "Title always renders as an <h1> with no HeadingLevel option, so render Hero once at the top of a landing page. By default Hero is left-aligned; setting Media switches to a 1.2fr / 1fr split grid that collapses below 980px via a container query, while Centered: true stacks Media above centered copy. Lede accepts inline render.HTML and takes precedence over Subtitle; AriaLabel names the <section> and defaults to Title. Use LinkButton for navigation actions.",
+		Use:     "Use Hero for the opening section of a landing or product page with a headline, lede, and primary call to action. Use HeroSplit when you need arbitrary two-column markup or explicit track ratios.",
+		Notes:   "Title renders as <h1> by default for top-of-page heroes; pass HeadingLevel (1-6) when embedding a Hero preview beneath an existing page <h1>. By default Hero is left-aligned; setting Media switches to a 1.2fr / 1fr split grid that collapses below 980px via a container query, while Centered: true stacks Media above centered copy. Lede accepts inline render.HTML and takes precedence over Subtitle; AriaLabel names the <section> and defaults to Title. Use LinkButton for navigation actions.",
+		Symbols: []string{"Hero", "HeroConfig"},
 		Related: []string{
 			"herosplit",
 			"pageheader",
@@ -344,20 +345,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Centered hero with one action",
 				Description: "Centered stacks Eyebrow, Title, Subtitle, and a single LinkButton call to action.",
 				Demo:        exampleHeroCentered,
+				Source:      []string{"exampleHeroCentered"},
 			},
 			{
+				ID:          "split-media",
 				Title:       "Split hero with secondary action, footer, and media",
 				Description: "Adding Media without Centered places copy beside media above 980px and stacks media underneath on narrow screens.",
 				Demo:        exampleHeroSplitMedia,
+				Source:      []string{"exampleHeroSplitMedia"},
 			},
 		},
 	},
 	"herosplit": {
-		Use:   "Use HeroSplit for two-column heroes where you supply both Copy and Media slots, choose your own heading level, and pick a column ratio. Use Hero when the standard eyebrow, <h1>, lede, and action row fit.",
-		Notes: "HeroSplit emits no <h1> of its own; put an appropriate heading level inside Copy. Set AriaLabel or HeadingID (matching the heading id in Copy) so the <section> is a named landmark (AriaLabel wins). Ratio accepts HeroSplitEqual (1:1 default), HeroSplitCopyWide (1.4:1), or HeroSplitMediaWide (1:1.2); unknown values panic. Below 980px container width, the grid collapses to one column with Copy above Media.",
+		Use:     "Use HeroSplit for two-column heroes where you supply both Copy and Media slots, choose your own heading level, and pick a column ratio. Use Hero when the standard eyebrow, title, lede, and action row fit.",
+		Notes:   "HeroSplit emits no <h1> of its own; put an appropriate heading level inside Copy. Set AriaLabel or HeadingID (matching the heading id in Copy) so the <section> is a named landmark (AriaLabel wins). Ratio accepts HeroSplitEqual (1:1 default), HeroSplitCopyWide (1.4:1), or HeroSplitMediaWide (1:1.2); unknown values panic. Below 980px container width, the grid collapses to one column with Copy above Media.",
+		Symbols: []string{"HeroSplit", "HeroSplitConfig", "HeroSplitRatio"},
 		Related: []string{
 			"hero",
 			"grid",
@@ -366,20 +372,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Media-wide split with HeadingID",
 				Description: "HeroSplitMediaWide gives code or screenshots a 1:1.2 track while keeping Copy above Media when stacked on phones.",
 				Demo:        exampleHeroSplitMediaWide,
+				Source:      []string{"exampleHeroSplitMediaWide"},
 			},
 			{
+				ID:          "copy-wide",
 				Title:       "Copy-wide split",
 				Description: "HeroSplitCopyWide gives longer copy a 1.4:1 track beside a compact summary card.",
 				Demo:        exampleHeroSplitCopyWide,
+				Source:      []string{"exampleHeroSplitCopyWide"},
 			},
 		},
 	},
 	"pricingcard": {
-		Use:   "Use PricingCard to compare subscription tiers with a headline price, feature checklist, and destination link. Place cards directly inside ui.Grid so CSS subgrid aligns headings, prices, features, and CTAs.",
-		Notes: "Featured: true adds a localized \"Recommended\" badge beside the plan name, draws a primary border ring, and switches the CTA from ButtonSecondary to ButtonPrimary. CTALabel defaults to \"Choose <Name>\" whenever CTAHref is set; omit both to omit the CTA. HeadingLevel defaults to 3 (valid range 1 to 6). Subgrid alignment applies automatically when a ui.Grid contains only PricingCard children.",
+		Use:     "Use PricingCard to compare subscription tiers with a headline price, feature checklist, and destination link. Place cards directly inside ui.Grid so CSS subgrid aligns headings, prices, features, and CTAs.",
+		Notes:   "Featured: true adds a localized \"Recommended\" badge beside the plan name, draws a primary border ring, and switches the CTA from ButtonSecondary to ButtonPrimary. CTALabel defaults to \"Choose <Name>\" whenever CTAHref is set; omit both to omit the CTA. HeadingLevel defaults to 3 (valid range 1 to 6). Subgrid alignment applies automatically when a ui.Grid contains only PricingCard children.",
+		Symbols: []string{"PricingCard", "PricingCardConfig"},
 		Related: []string{
 			"grid",
 			"card",
@@ -388,15 +399,18 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Three-tier aligned grid",
 				Description: "Standard and featured plans inside ui.Grid align prices and working GET destinations even with uneven feature lists.",
 				Demo:        examplePricingCardGrid,
+				Source:      []string{"examplePricingCardGrid"},
 			},
 		},
 	},
 	"authcard": {
-		Use:   "Use AuthCard as the centered outer frame for sign-in, registration, or password-reset screens. Keep the form element, CSRF context, validation, and action URL in ui.Form inside Body.",
-		Notes: "AuthCard renders a centered 24rem-max panel with optional Title, Alert (role=\"alert\"), Notice (role=\"status\"), Body, and Footer slots. Title renders as an <h1> for dedicated auth routes (omitted in the embedded examples below to avoid a duplicate page <h1>; pass Title: \"Sign in\" on standalone screens). Pair with ui.Form using SubmitFullWidth: true and Ctx on POST handlers.",
+		Use:     "Use AuthCard as the centered outer frame for sign-in, registration, or password-reset screens. Keep the form element, CSRF context, validation, and action URL in ui.Form inside Body.",
+		Notes:   "AuthCard renders a centered 24rem-max panel with optional Title, Alert (role=\"alert\"), Notice (role=\"status\"), Body, and Footer slots. Title renders as an <h1> for dedicated auth routes (omitted in the embedded examples below to avoid a duplicate page <h1>; pass Title: \"Sign in\" on standalone screens). Pair with ui.Form using SubmitFullWidth: true and Ctx on POST handlers.",
+		Symbols: []string{"AuthCard", "AuthCardConfig"},
 		Related: []string{
 			"form",
 			"passwordinput",
@@ -405,20 +419,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Shell with Alert and wired Form",
 				Description: "AuthCard owns the panel, Alert banner, and Footer link while ui.Form inside Body owns the field and full-width submit.",
 				Demo:        exampleAuthCardAlert,
+				Source:      []string{"exampleAuthCardAlert"},
 			},
 			{
+				ID:          "notice",
 				Title:       "Shell with Notice confirmation",
 				Description: "Notice renders a calm role=status confirmation above Body without interrupting screen readers as an error alert.",
 				Demo:        exampleAuthCardNotice,
+				Source:      []string{"exampleAuthCardNotice"},
 			},
 		},
 	},
 	"themetoggle": {
-		Use:   "Use ThemeToggle to let readers switch between light, dark, and system color schemes directly in the browser. To switch between distinct registered palettes or component option sets, use ThemePicker.",
-		Notes: "Variant defaults to ThemeToggleIcon; ThemeToggleLabel renders a text cycle button and ThemeTogglePill renders a three-way role=\"radiogroup\" (Light, Auto, Dark, customizable via LightLabel, AutoLabel, DarkLabel, plus Fill: true). Icon and label variants cycle dark -> light -> auto, skipping any step that matches the rendered OS scheme so every click changes appearance; selecting Auto restores the OS preference. Choices persist in localStorage[\"gofastr.colorScheme\"] and synchronize across all ThemeToggle instances on the page. In pill mode, Arrow keys, Home, and End move focus and select immediately.",
+		Use:     "Use ThemeToggle to let readers switch between light, dark, and system color schemes directly in the browser. To switch between distinct registered palettes or component option sets, use ThemePicker.",
+		Notes:   "Variant defaults to ThemeToggleIcon; ThemeToggleLabel renders a text cycle button and ThemeTogglePill renders a three-way role=\"radiogroup\" (Light, Auto, Dark, customizable via LightLabel, AutoLabel, DarkLabel, plus Fill: true). Icon and label variants cycle dark -> light -> auto, skipping any step that matches the rendered OS scheme so every click changes appearance; selecting Auto restores the OS preference. Choices persist in localStorage[\"gofastr.colorScheme\"] and synchronize across all ThemeToggle instances on the page. In pill mode, Arrow keys, Home, and End move focus and select immediately.",
+		Symbols: []string{"ThemeToggle", "ThemeToggleConfig", "ThemeToggleVariant"},
 		Related: []string{
 			"themepicker",
 			"segmented",
@@ -427,20 +446,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Three-way pill with system reset",
 				Description: "ThemeTogglePill exposes Light, System, and Dark directly so readers can pick any mode or return to OS auto in one step.",
 				Demo:        exampleThemeTogglePill,
+				Source:      []string{"exampleThemeTogglePill"},
 			},
 			{
+				ID:          "buttons",
 				Title:       "Icon and custom-label cycle buttons",
 				Description: "Icon and Label variants cycle modes on click and stay synchronized with the pill above.",
 				Demo:        exampleThemeToggleButtons,
+				Source:      []string{"exampleThemeToggleButtons"},
 			},
 		},
 	},
 	"themepicker": {
-		Use:   "Use ThemePicker to switch the entire page between the app's default theme and registered style.ThemeRef overrides. For light/dark/system color scheme switching, use ThemeToggle.",
-		Notes: "Register each override once at package init with style.RegisterThemeOverride and its label with i18n.Define so /__gofastr/app.css emits the .cui-theme-<hash> rules before serving. ThemePicker always prepends the reset option (named by DefaultLabel, default \"Default\"), which removes the override class from <html> and clears localStorage[\"gofastr.theme\"]. Fill: true stretches the pill across its container; Arrow keys, Home, and End navigate the role=\"radiogroup\" and synchronize all pickers on the page.",
+		Use:     "Use ThemePicker to switch the entire page between the app's default theme and registered style.ThemeRef overrides. For light/dark/system color scheme switching, use ThemeToggle.",
+		Notes:   "Register each override once at package init with style.RegisterThemeOverride and its label with i18n.Define so /__gofastr/app.css emits the .cui-theme-<hash> rules before serving. ThemePicker always prepends the reset option (named by DefaultLabel, default \"Default\"), which removes the override class from <html> and clears localStorage[\"gofastr.theme\"]. Fill: true stretches the pill across its container; Arrow keys, Home, and End navigate the role=\"radiogroup\" and synchronize all pickers on the page.",
+		Symbols: []string{"ThemePicker", "ThemePickerConfig", "ThemeChoice"},
 		Related: []string{
 			"themetoggle",
 			"segmented",
@@ -449,14 +473,19 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Registered theme override with reset option",
 				Description: "Selecting Forest applies the package-registered override class to <html>; selecting App default restores the base theme.",
 				Demo:        exampleThemePickerOverride,
+				Source:      []string{"exampleThemePickerOverride"},
+				Setup:       []string{"guideForestTheme"},
 			},
 			{
+				ID:          "fill",
 				Title:       "Full-width picker in a settings block",
 				Description: "Fill: true stretches the segmented control across its container while staying synchronized with other pickers on the page.",
 				Demo:        exampleThemePickerFill,
+				Source:      []string{"exampleThemePickerFill"},
 			},
 		},
 	},
@@ -1451,11 +1480,12 @@ func exampleProgressStepsVertical() render.HTML {
 
 func exampleHeroCentered() render.HTML {
 	return ui.Hero(ui.HeroConfig{
-		Centered:  true,
-		Eyebrow:   "Release 1.0",
-		Title:     "Typed Go pages with zero client build",
-		Subtitle:  "Render HTML on the server and hydrate only the interactions each screen needs.",
-		AriaLabel: "Release announcement",
+		Centered:     true,
+		HeadingLevel: 3,
+		Eyebrow:      "Release 1.0",
+		Title:        "Typed Go pages with zero client build",
+		Subtitle:     "Render HTML on the server and hydrate only the interactions each screen needs.",
+		AriaLabel:    "Release announcement",
 		Actions: []render.HTML{
 			ui.LinkButton(ui.LinkButtonConfig{
 				Label:   "Read the quickstart",
@@ -1468,7 +1498,8 @@ func exampleHeroCentered() render.HTML {
 
 func exampleHeroSplitMedia() render.HTML {
 	return ui.Hero(ui.HeroConfig{
-		Title: "One binary from SQL to UI",
+		HeadingLevel: 3,
+		Title:        "One binary from SQL to UI",
 		Lede: render.Join(
 			render.Text("Compose "),
 			html.Code(html.TextConfig{}, render.Text("framework/ui")),

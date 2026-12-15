@@ -63,3 +63,24 @@ func TestHeroLedeAndFooterSlots(t *testing.T) {
 		t.Errorf("a copy column holding a caller slot must not be marked internal:\n%s", bare)
 	}
 }
+
+func TestHeroHeadingLevel(t *testing.T) {
+	def := string(Hero(HeroConfig{Title: "Default"}))
+	if !strings.Contains(def, `<h1 class="fui-hero__title"`) {
+		t.Errorf("default Hero must render <h1>:\n%s", def)
+	}
+	nested := string(Hero(HeroConfig{Title: "Nested", HeadingLevel: 3}))
+	if !strings.Contains(nested, `<h3 class="fui-hero__title"`) || strings.Contains(nested, "<h1") {
+		t.Errorf("Hero with HeadingLevel 3 must render <h3>:\n%s", nested)
+	}
+	for _, bad := range []int{-1, 7} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("Hero HeadingLevel %d must panic", bad)
+				}
+			}()
+			Hero(HeroConfig{Title: "Bad", HeadingLevel: bad})
+		}()
+	}
+}
