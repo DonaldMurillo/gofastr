@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -47,6 +47,7 @@ func TestLiveGuides(t *testing.T) {
 		"textarea":         {"headless.Field", `href="/headless/field"`, "headless.Textarea", `href="/headless/textarea"`, "/docs/ui-headless"},
 		"searchinput":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"passwordinput":    {"headless.Field", `href="/headless/field"`, "headless.Password", `href="/headless/password"`, "/docs/ui-headless"},
+		"onetimecode":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -543,5 +544,34 @@ func TestE2E_PasswordInputGuide(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/password"]') !== null`),
 	); err != nil {
 		t.Fatalf("passwordinput guide e2e: %v", err)
+	}
+}
+
+func TestE2E_OneTimeCodeGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/onetimecode"), pageReady(),
+		// Text input with one-time-code autocomplete, numeric keypad, and 6-digit pattern.
+		waitFor(`(() => { const el = document.getElementById('guide-otp-code'); return el && el.type === 'text' && el.getAttribute('autocomplete') === 'one-time-code' && el.getAttribute('inputmode') === 'numeric' && el.getAttribute('pattern') === '[0-9]{6}'; })()`),
+		// Non-digit code fails native pattern validation.
+		chromedp.SendKeys(chromedp.ID(`guide-otp-code`), "12ab56"),
+		waitFor(`document.getElementById('guide-otp-code').checkValidity() === false`),
+		// Leading-zero code submits verbatim and echoes back with leading zero intact.
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-otp-code'); el.value = '042819'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		waitFor(`document.getElementById('guide-otp-code').checkValidity() === true`),
+		chromedp.Click(chromedp.CSS(`#guide-otp-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-cui-signal="guide-otp-result"]')?.textContent?.includes('042819')`),
+		// 8-digit code and disabled input.
+		waitFor(`document.getElementById('guide-otp-eight')?.getAttribute('pattern') === '[0-9]{8}'`),
+		waitFor(`document.getElementById('guide-otp-disabled')?.disabled === true`),
+		// Cross-links to headless.Field and headless.Input.
+		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
+	); err != nil {
+		t.Fatalf("onetimecode guide e2e: %v", err)
 	}
 }

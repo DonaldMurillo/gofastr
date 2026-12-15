@@ -49,6 +49,7 @@ var headlessSlugSpecs = map[string][]string{
 	"lightbox":       {"LightboxViewer"},
 	"link":           {"Button"},
 	"notification":   {"Alert"},
+	"onetimecode":    {"Field", "Input"},
 	"passwordinput":  {"Field", "Password"},
 	"progresssteps":  {"Steps"},
 	"radio":          {"Choice"},
