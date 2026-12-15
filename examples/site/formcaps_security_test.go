@@ -174,3 +174,25 @@ func TestCheckboxTermsDemoValidation(t *testing.T) {
 		t.Errorf("oversized terms = %d, want 413", rec.Code)
 	}
 }
+
+func TestSwitchMFADemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/__site/switch/mfa", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(`{}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "enforce_mfa") {
+		t.Errorf("off switch = %d (%s), want 400 with enforce_mfa error", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"enforce_mfa":"true"}`); rec.Code != http.StatusNoContent {
+		t.Errorf("on switch = %d (%s), want 204", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"enforce_mfa":"` + strings.Repeat("t", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized enforce_mfa = %d, want 413", rec.Code)
+	}
+}

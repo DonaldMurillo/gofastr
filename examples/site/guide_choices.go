@@ -87,34 +87,44 @@ var choiceGuides = map[string]componentGuide{
 	"switch": {
 		Use:     "Use Switch for an on/off boolean setting inside a form that submits on save. For an immediate client-only toggle that flips a local signal without a form use SignalToggle; for a server RPC toggle button use ToggleAction.",
 		Notes:   "Switch renders an <input type=\"checkbox\" role=\"switch\"> wrapped in its label, so Space toggles it and assistive tech announces on or off. Name and Label are required; an off switch omits its key unless preceded by a hidden false input. Help sets aria-describedby to <id>-hint; Error replaces Help and sets aria-invalid.",
+		Symbols: []string{"Switch", "ToggleConfig"},
 		Related: []string{"toggle", "checkbox", "toggleaction"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Boolean form settings",
 				Description: "Submit the GET form to see on switches sent as key=value pairs while off switches are omitted.",
-				Demo:        exampleSwitchFormSetting,
+				RenderCtx:   exampleSwitchFormSetting,
+				Source:      []string{"exampleSwitchFormSetting"},
 			},
 			{
-				Title:       "Error and disabled states",
-				Description: "Server validation errors render outside the label and replace Help; disabled switches remain focusable read-only indicators.",
+				ID:          "states",
+				Title:       "Server validation error and disabled state",
+				Description: "Turn the switch on and save to clear the server validation error via formerrors.js, or turn it off and save to trigger it again; disabled switches stay read-only.",
 				Demo:        exampleSwitchErrorAndDisabled,
+				Source:      []string{"exampleSwitchErrorAndDisabled"},
 			},
 		},
 	},
 	"toggle": {
 		Use:     "Use SignalToggle (Toggle Switch) for an immediate client-side boolean switch that updates bound DOM nodes through a signal without submitting a form or making an RPC. For form settings use Switch; for server-backed toggles use ToggleAction.",
-		Notes:   "SignalToggle renders a <button type=\"button\" role=\"switch\"> wired with data-cui-signal-toggle and an aria-checked signal binding. Set SignalName (starts false) or Slice (*store.Slice[bool], which supplies both the signal name and initial value and takes precedence over SignalName). Label sets aria-label and defaults to the signal name. Bind consumers with interactive.BindText, interactive.BindAttr, or Slice.Bind.",
-		Related: []string{"switch", "toggleaction", "signal-store"},
+		Notes:   "SignalToggle renders a <button type=\"button\" role=\"switch\"> wired with data-cui-signal-toggle and an aria-checked signal binding. Set SignalName (starts false) or Slice (*store.Slice[bool], which supplies both the signal name and SSR seed and takes precedence over SignalName). Label sets aria-label and defaults to the signal name. Bind consumers with interactive.BindText, interactive.BindAttr, or Slice.Bind.",
+		Symbols: []string{"SignalToggle", "SignalToggleConfig"},
+		Related: []string{"switch", "toggleaction", "counter"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Local signal controlling text and visibility",
 				Description: "Flipping SignalToggle updates both a BindText readout and a BindAttr(\"hidden\") panel client-side with zero RPC.",
 				Demo:        exampleSignalToggleConsumer,
+				Source:      []string{"exampleSignalToggleConsumer"},
 			},
 			{
+				ID:          "slice",
 				Title:       "Typed store.Slice seeded true",
-				Description: "Pass a *store.Slice[bool] to seed the initial on state at SSR and keep consumers synchronized.",
-				Demo:        exampleSignalToggleSlice,
+				Description: "Declare a package-level *store.Slice[bool] and pass Ctx so SSR paints and seeds the initial true state and keeps consumers synchronized.",
+				RenderCtx:   exampleSignalToggleSlice,
+				Source:      []string{"guideCompactSlice", "exampleSignalToggleSlice"},
 			},
 		},
 	},
@@ -602,39 +612,73 @@ func exampleRadioStandalone() render.HTML {
 	)
 }
 
-func exampleSwitchFormSetting() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-switch-form",
-		Action:      "/components/switch",
-		Method:      "GET",
-		SubmitLabel: "Save setting",
-	},
-		ui.Switch(ui.ToggleConfig{
-			ID:      "guide-auto-deploy",
-			Name:    "guide-auto-deploy",
-			Value:   "true",
-			Label:   "Deploy on merge to main",
-			Checked: true,
-			Help:    "Submits guide-auto-deploy=true when on.",
-		}),
-		ui.Switch(ui.ToggleConfig{
-			ID:    "guide-maintenance",
-			Name:  "guide-maintenance",
-			Value: "true",
-			Label: "Maintenance mode",
-			Help:  "Omitted from the query string while off.",
-		}),
+func exampleSwitchFormSetting(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Get("guide-switch-submitted") == "1"
+	autoDeploy := !submitted || q.Has("guide-auto-deploy")
+	maintenance := q.Has("guide-maintenance")
+	readout := "Not submitted yet"
+	if submitted {
+		format := func(on bool) string {
+			if on {
+				return "true"
+			}
+			return "(omitted)"
+		}
+		readout = fmt.Sprintf("guide-auto-deploy=%s, guide-maintenance=%s", format(autoDeploy), format(maintenance))
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-switch-form",
+				Action:      "/components/switch",
+				Method:      "GET",
+				SubmitLabel: "Save setting",
+			},
+				render.VoidTag("input", map[string]string{
+					"type":  "hidden",
+					"name":  "guide-switch-submitted",
+					"value": "1",
+				}),
+				ui.Switch(ui.ToggleConfig{
+					ID:      "guide-auto-deploy",
+					Name:    "guide-auto-deploy",
+					Value:   "true",
+					Label:   "Deploy on merge to main",
+					Checked: autoDeploy,
+					Help:    "Submits guide-auto-deploy=true when on.",
+				}),
+				ui.Switch(ui.ToggleConfig{
+					ID:      "guide-maintenance",
+					Name:    "guide-maintenance",
+					Value:   "true",
+					Label:   "Maintenance mode",
+					Checked: maintenance,
+					Help:    "Omitted from the query string while off.",
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-switch-payload": ""}},
+				render.Text("Query received by Go: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
 func exampleSwitchErrorAndDisabled() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-switch-mfa-form",
+		Action:      "/__gallery/demo-form?demo=switch-mfa",
+		SubmitLabel: "Save policy",
+		ExtraAttrs: interactive.Post("/__site/switch/mfa").
+			OnSuccessToast("MFA policy saved").Attrs(),
+	},
 		ui.Switch(ui.ToggleConfig{
 			ID:    "guide-enforce-mfa",
-			Name:  "guide-enforce-mfa",
+			Name:  "enforce_mfa",
 			Value: "true",
 			Label: "Require MFA for all members",
-			Error: "Configure at least one recovery key before enabling MFA.",
+			Error: "Enable MFA before saving the workspace policy.",
 		}),
 		ui.Switch(ui.ToggleConfig{
 			ID:       "guide-sso",
@@ -660,7 +704,7 @@ func exampleSignalToggleConsumer() render.HTML {
 			),
 		),
 		interactive.BindAttr(
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true, ExtraAttrs: html.Attrs{"data-guide-toggle-panel": ""}},
 				html.Paragraph(html.TextConfig{}, render.Text("Visible while guide-hide-note is false; hidden when toggled true.")),
 			),
 			"guide-hide-note",
@@ -669,16 +713,20 @@ func exampleSignalToggleConsumer() render.HTML {
 	)
 }
 
-func exampleSignalToggleSlice() render.HTML {
-	compact := store.New("guide").Bool("compact", true)
-	return ui.Cluster(ui.ClusterConfig{},
-		ui.SignalToggle(ui.SignalToggleConfig{
-			Slice: compact,
-			Label: "Compact density",
-		}),
-		html.Span(html.TextConfig{},
-			render.Text("Store slice: "),
-			compact.Bind(context.Background(), "strong", nil),
+var guideCompactSlice = store.New("guide").Bool("compact", true)
+
+func exampleSignalToggleSlice(ctx context.Context) render.HTML {
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Cluster(ui.ClusterConfig{},
+			ui.SignalToggle(ui.SignalToggleConfig{
+				Slice: guideCompactSlice,
+				Label: "Compact density",
+				Ctx:   ctx,
+			}),
+			html.Span(html.TextConfig{},
+				render.Text("Store slice (guide.compact): "),
+				guideCompactSlice.Bind(ctx, "strong", nil),
+			),
 		),
 	)
 }
