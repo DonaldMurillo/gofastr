@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -283,5 +283,27 @@ func TestE2E_ShortcutHintGuide(t *testing.T) {
 		waitFor(`getComputedStyle(document.querySelector('#guide-shortcut-refresh .fui-shortcut-hint__mod-other')).display !== 'none' && getComputedStyle(document.querySelector('#guide-shortcut-refresh .fui-shortcut-hint__mod-mac')).display === 'none'`),
 	); err != nil {
 		t.Fatalf("shortcuthint guide e2e: %v", err)
+	}
+}
+
+func TestE2E_KbdGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/kbd"), pageReady(),
+		// Leaf <kbd> gets built-in keycap border, while nested wrapper <kbd> stays unboxed.
+		waitFor(`getComputedStyle(document.querySelector('#guide-kbd-chord kbd')).borderTopStyle === 'solid'`),
+		waitFor(`getComputedStyle(document.getElementById('guide-kbd-chord')).borderTopStyle === 'none'`),
+		// Package-qualified symbol links to core-ui/html#Kbd instead of framework/ui#Kbd.
+		waitFor(`document.querySelector('#reference a[href="https://pkg.go.dev/github.com/DonaldMurillo/gofastr/core-ui/html#Kbd"]') !== null`),
+		// Bound Alt+T shortcut (including macOS Option+T e.code fallback) toggles the live flag.
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'†',code:'KeyT',altKey:true,bubbles:true,cancelable:true}))`),
+		waitFor(`document.querySelector('[data-cui-signal="guide-kbd-flag"]')?.textContent?.trim() === 'true'`),
+	); err != nil {
+		t.Fatalf("kbd guide e2e: %v", err)
 	}
 }

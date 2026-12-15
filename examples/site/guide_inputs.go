@@ -141,14 +141,24 @@ var inputGuides = map[string]componentGuide{
 		},
 	},
 	"kbd": {
-		Use:     "Use html.Kbd for semantic <kbd> key names inside prose when documenting keys without binding a listener. Use ui.ShortcutHint when you need styled keycaps, OS-aware Mod symbols, or a bound shortcut target.",
-		Notes:   "html.Kbd lives in core-ui/html, takes html.TextConfig and child render.HTML, and emits a plain <kbd> element with no runtime module. Switch to ui.ShortcutHint whenever the chord should switch between ⌘ and Ctrl per platform or trigger a control.",
+		Use:     "Use html.Kbd for semantic <kbd> key names inside prose when documenting keys without binding a listener. Use ui.ShortcutHint when you need OS-aware Mod/Alt symbols or a bound keyboard listener.",
+		Notes:   "html.Kbd lives in core-ui/html, takes html.TextConfig and child render.HTML, and emits a plain <kbd> element with no runtime module. The built-in app.css floor gives leaf <kbd> elements zero-specificity keycap styling (nested <kbd> chord wrappers box only their inner keys), so prose key names read clearly while ShortcutHint and app stylesheets override freely. Switch to ui.ShortcutHint whenever a chord should swap ⌘/Ctrl and ⌥/Alt per platform or trigger a control via BindTarget.",
 		Related: []string{"shortcuthint", "button", "commandpalette"},
+		Symbols: []string{"html.Kbd", "html.TextConfig", "ShortcutHint", "ShortcutHintConfig"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Key names in prose vs. a bound ShortcutHint",
 				Description: "Keep documentation references in html.Kbd, and pair live shortcuts with ui.ShortcutHint and BindTarget.",
 				Demo:        exampleKbdVsShortcutHint,
+				Source:      []string{"exampleKbdVsShortcutHint"},
+			},
+			{
+				ID:          "chords-and-sequences",
+				Title:       "Nested chords and menu paths",
+				Description: "Nest html.Kbd elements for chords, key sequences, and menu paths: the built-in floor boxes only leaf <kbd> tags so wrappers never double-border.",
+				Demo:        exampleKbdNested,
+				Source:      []string{"exampleKbdNested"},
 			},
 		},
 	},
@@ -791,13 +801,15 @@ func exampleShortcutHintChords() render.HTML {
 }
 
 func exampleKbdVsShortcutHint() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 		html.Paragraph(html.TextConfig{},
 			render.Text("In prose, name keys with html.Kbd: press "),
 			html.Kbd(html.TextConfig{}, render.Text("Tab")),
-			render.Text(" to move focus or "),
+			render.Text(" to move focus, "),
 			html.Kbd(html.TextConfig{}, render.Text("Enter")),
-			render.Text(" to activate the focused control."),
+			render.Text(" to activate the focused control, or "),
+			html.Kbd(html.TextConfig{}, render.Text("Esc")),
+			render.Text(" to close an open dialog."),
 		),
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
 			interactive.ToggleLocal(ui.Button(ui.ButtonConfig{
@@ -809,12 +821,40 @@ func exampleKbdVsShortcutHint() render.HTML {
 				ID:         "guide-kbd-hint",
 				Chord:      "Alt+T",
 				BindTarget: "#guide-kbd-toggle",
+				AlwaysShow: true,
 			}),
 			html.Span(html.TextConfig{},
 				render.Text("Flag: "),
 				interactive.BindText(html.Strong(html.TextConfig{}, render.Text("false")), "guide-kbd-flag"),
 			),
 		),
+	)
+}
+
+func exampleKbdNested() render.HTML {
+	chord := html.Kbd(html.TextConfig{ID: "guide-kbd-chord"},
+		html.Kbd(html.TextConfig{}, render.Text("Ctrl")),
+		render.Text(" + "),
+		html.Kbd(html.TextConfig{}, render.Text("Shift")),
+		render.Text(" + "),
+		html.Kbd(html.TextConfig{}, render.Text("R")),
+	)
+	seq := html.Kbd(html.TextConfig{},
+		html.Kbd(html.TextConfig{}, render.Text("g")),
+		render.Text(" "),
+		html.Kbd(html.TextConfig{}, render.Text("i")),
+	)
+	menu := html.Kbd(html.TextConfig{},
+		html.Kbd(html.TextConfig{}, render.Text("File")),
+		render.Text(" → "),
+		html.Kbd(html.TextConfig{}, render.Text("Export")),
+		render.Text(" → "),
+		html.Kbd(html.TextConfig{}, render.Text("CSV")),
+	)
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM, TrimMargins: true},
+		html.Paragraph(html.TextConfig{}, render.Text("Hard reload chord: "), chord),
+		html.Paragraph(html.TextConfig{}, render.Text("Two-key sequence (go to inbox): "), seq),
+		html.Paragraph(html.TextConfig{}, render.Text("Menu navigation path: "), menu),
 	)
 }
 

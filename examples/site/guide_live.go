@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/battery/sitesearch"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -76,10 +77,25 @@ func (example componentExample) section(ctx context.Context, first bool) render.
 }
 
 func guideReference(description string, symbols ...string) render.HTML {
-	const docs = "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui#"
+	const base = "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/"
+	pkgPaths := map[string]string{
+		"html":        "core-ui/html",
+		"interactive": "core-ui/interactive",
+		"preset":      "core-ui/widget/preset",
+		"widget":      "core-ui/widget",
+		"ui":          "framework/ui",
+	}
 	var links []render.HTML
 	for _, name := range symbols {
-		links = append(links, ui.Link(ui.LinkConfig{Text: "ui." + name, Href: docs + name}))
+		pkg, sym, qualified := strings.Cut(name, ".")
+		if !qualified {
+			pkg, sym = "ui", name
+		}
+		path, ok := pkgPaths[pkg]
+		if !ok {
+			path = "framework/ui"
+		}
+		links = append(links, ui.Link(ui.LinkConfig{Text: pkg + "." + sym, Href: base + path + "#" + sym}))
 	}
 	return ui.Section(ui.SectionConfig{Heading: "API reference", ID: "reference", Description: description, Compact: true},
 		ui.Cluster(ui.ClusterConfig{}, links...))
