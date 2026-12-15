@@ -1143,3 +1143,58 @@ func headlessBackToTopExample() render.HTML {
 		Smooth:    true,
 	}, classes)
 }
+
+func headlessMenuExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-menu",
+		headless.PartSummary:     "my-menu__trigger",
+		headless.PartPanel:       "my-menu__panel",
+		headless.PartMenuItem:    "my-menu__item",
+		headless.PartMenuSubmenu: "my-menu__submenu",
+		headless.PartMenuCaret:   "my-menu__caret",
+	}
+	return headless.Menu(headless.MenuProps{
+		ID:       "invoice-menu",
+		Label:    "Invoice actions",
+		Position: "bottom-end",
+		Items: []headless.MenuItem{
+			{Label: "View details", Href: "/invoices/42"},
+			{Label: "Copy ID", Copy: &headless.MenuCopy{Target: "invoice-id", Toast: "Copied"}},
+			{Label: "Density", Children: []headless.MenuItem{
+				{Label: "Comfortable", Radio: "density", Checked: true},
+				{Label: "Compact", Radio: "density"},
+			}},
+			{Separator: true},
+			{Label: "Archive", RPC: "/api/invoices/42/archive", Danger: true},
+		},
+	}, classes)
+}
+
+func headlessDisclosureExample(body render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:    "my-disclosure",
+		headless.PartSummary: "my-disclosure__summary",
+		headless.PartPanel:   "my-disclosure__panel",
+	}
+	return headless.Disclosure(headless.DisclosureProps{
+		ID:      "advanced-settings",
+		Name:    "settings-accordion",
+		Summary: render.Text("Advanced network settings"),
+		Content: body,
+		Open:    true,
+		Dismiss: true,
+	}, classes)
+}
+
+func headlessTooltipExample(trigger render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:       "my-tooltip",
+		headless.PartTooltipPop: "my-tooltip__pop",
+	}
+	return headless.Tooltip(headless.TooltipProps{
+		ID:        "copy-hint",
+		Text:      "Copy share link",
+		Placement: "top",
+		Trigger:   trigger,
+	}, classes)
+}

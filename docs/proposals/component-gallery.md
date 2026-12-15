@@ -195,16 +195,16 @@ All eleven now have working examples. See [DataTable](#datatable-add-a-sortable-
 
 ### Menus and dialogs
 
-- `menu` – Show opening, keyboard traversal and focus after dismissal.
-- `dropdown` E Contrast arbitrary dropdown content with Menu semantics; test outside click and Escape.
-- `tooltip` – Demonstrate focus as well as hover, with an accessible trigger.
-- `collapsible` E Show native closed and initially open examples.
-- `disclosure` E Both demos use ui.Collapsible. Keep this URL as an alias to its FAQ example.
-- `modal` E Separate registration, trigger and body; show focus return and deep linking.
-- `confirmaction` N Wire the returned modal and trigger to a reversible example with Cancel.
-- `drawer` E Supply the missing filter form; split registration from trigger code.
-- `drawerbar` – Place the bar inside a working drawer and try close and copy.
-- `bottomsheet` E Provide the share body and demonstrate drag and button dismissal.
+- `menu` – Published (needs user check). Published `/components/menu` (icons, copy, nested radio submenu, checkbox, disabled, separator, danger RPC + `IconOnly` and `Avatar` triggers) and `/headless/menu` (with compiled `headlessMenuExample`), verified open, ArrowDown roving, and Escape focus return in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
+- `dropdown` – Published (needs user check). Published `/components/dropdown` (rich status panel contrasting `interactive.Dropdown` against `ui.Menu`), verified open and Escape dismissal in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
+- `tooltip` – Published (needs user check). Published `/components/tooltip` (all four placements on buttons and icon-only trigger) and `/headless/tooltip` (with compiled `headlessTooltipExample`), verified `aria-describedby` + `role="tooltip"` in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
+- `collapsible` – Published (needs user check). Published `/components/collapsible` (native exclusive `Name` accordion + closed/open structured bodies) and `/headless/disclosure` (with compiled `headlessDisclosureExample`), verified exclusive accordion toggling in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
+- `disclosure` – Published (needs user check). Published `/components/disclosure` (independent FAQ disclosures via `ui.Collapsible`, cross-linked to `/headless/disclosure`), verified concurrent open panels in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
+- `modal` – Published (needs user check). Published `/components/modal` (deep-link trigger + RPC-backed trigger with separate `guideRegisterModal` Setup snippet), verified `:modal` open and Escape dismissal in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
+- `confirmaction` – Published (needs user check). Fixed a real bug in `framework/ui/confirmaction.go`: the Cancel button emitted `data-cui-rpc-close=""` (only read after an RPC on buttons with `data-cui-rpc`) instead of `data-cui-action="close"` (which `widgets.js` listens to), so clicking Cancel did nothing; fixed to `data-cui-action="close"` with `TestConfirmActionCancelUsesWidgetCloseAction`, published `/components/confirmaction` (wired to mounted `opt-delete-fail-n1` `alertdialog`), and verified open & Cancel close in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
+- `drawer` – Published (needs user check). Published `/components/drawer` (direct and RPC-backed triggers with separate `guideRegisterDrawer` filter-form Setup snippet), verified `:modal` open & Escape close in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
+- `drawerbar` – Published (needs user check). Published `/components/drawerbar` (full prev/next/copy/page controls + first-record disabled Previous boundary) and axe-core checks.
+- `bottomsheet` – Published (needs user check). Published `/components/bottomsheet` (share trigger + RPC-backed trigger with separate `guideRegisterBottomSheet` Setup snippet), verified `:modal` open & Escape close in `TestE2E_MenusAndDialogsGuides` + axe-core checks.
 
 ### Feedback and loading
 

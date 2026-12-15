@@ -7,7 +7,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
 )
@@ -285,140 +288,181 @@ var navigationGuides = map[string]componentGuide{
 	"menu": {
 		Use:     "Display a dropdown list of commands, navigation links, radio/checkbox options, or nested submenus with full WAI-ARIA role=\"menu\" keyboard navigation. Use ActionList for a non-menu panel or Dropdown for arbitrary popover content.",
 		Notes:   "Built on native <details>/<summary> enhanced by headless-disclosure and headless-menu: ArrowDown/ArrowUp traverse enabled items, Home/End jump to ends, character keys type-ahead, ArrowRight/ArrowLeft open and close Children submenus, and Escape or outside click dismisses the panel and returns focus to the trigger. Trigger modes: Label, Icon+Label, IconOnly ('more' glyph), Avatar, TriggerHTML, or TriggerElement. Items support Href, RPC/Do, Action (CSRF form), Copy, Radio, Check, Disabled, Danger, Separator, and Children. Set LazyPanel to defer panel DOM until first open.",
+		Symbols: []string{"Menu", "MenuConfig", "MenuItem", "MenuPosition", "MenuCopy"},
 		Related: []string{"dropdown", "actionlist", "languagemenu", "columnpicker"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Icons, submenu, checkboxes, copy, and danger RPC",
 				Description: "Combines navigation, clipboard copy with toast, nested radio submenu, checkbox state, disabled item, separator, and a danger RPC action.",
 				Demo:        exampleMenuActionsAndStates,
+				Source:      []string{"exampleMenuActionsAndStates"},
 			},
 			{
+				ID:          "triggers",
 				Title:       "IconOnly and Avatar triggers aligned to bottom-end",
 				Description: "Compact row-actions and account-avatar triggers using MenuBottomEnd.",
 				Demo:        exampleMenuTriggers,
+				Source:      []string{"exampleMenuTriggers"},
 			},
 		},
 	},
 	"dropdown": {
 		Use:     "Toggle a lightweight anchored panel holding arbitrary markup (status summaries, mixed links, or inline controls) with click-outside and Escape dismissal. Use ui.Menu when the panel is a command list needing role=\"menu\" arrow-key roving.",
 		Notes:   "Lives in core-ui/interactive. Dropdown injects data-cui-dropdown, aria-expanded=\"false\", and aria-haspopup=\"true\" onto trigger, and data-cui-dropdown-panel plus hidden onto panel. Outside clicks and Escape close the panel and reset aria-expanded while letting standard Tab focus work across mixed controls inside the panel.",
+		Symbols: []string{"interactive.Dropdown"},
 		Related: []string{"menu", "tooltip", "collapsible", "actionlist"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Arbitrary content panel with status and link action",
 				Description: "Contrasts Dropdown's free-form panel content against ui.Menu's strict menuitem list.",
 				Demo:        exampleDropdownRichPanel,
+				Source:      []string{"exampleDropdownRichPanel"},
 			},
 		},
 	},
 	"tooltip": {
 		Use:     "Attach a short, non-essential hint or keyboard shortcut label to an already-focusable control on hover and keyboard focus. Never put required instructions or interactive controls inside a tooltip.",
 		Notes:   "Text is required and panics if empty. Tooltip wraps the trigger with a role=\"tooltip\" pop and links it via aria-describedby. Placement accepts TooltipTop (default), TooltipBottom, TooltipLeft, or TooltipRight. The headless-tooltip module raises the pop into the top layer, keeps it open while hovering the pop, and closes it on Escape. Always wrap a natively focusable element such as Button or LinkButton.",
+		Symbols: []string{"Tooltip", "TooltipConfig", "TooltipPlacement"},
 		Related: []string{"dropdown", "shortcuthint", "button"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Four placements on focusable and icon-only buttons",
 				Description: "Tab through or hover each control to test TooltipTop, TooltipBottom, TooltipLeft, and TooltipRight; press Escape to dismiss.",
 				Demo:        exampleTooltipPlacements,
+				Source:      []string{"exampleTooltipPlacements"},
 			},
 		},
 	},
 	"collapsible": {
 		Use:     "Hide secondary details behind a clickable heading using native <details>/<summary>, working with zero JavaScript and browser find-in-page.",
 		Notes:   "Summary is required and panics if empty. Set Open: true to start expanded. Pass the same Name across sibling Collapsibles to form a native mutually exclusive accordion where opening one closes the others. Enter and Space toggle natively, and headless-disclosure adds Escape to close and mirrors aria-expanded.",
+		Symbols: []string{"Collapsible", "CollapsibleConfig"},
 		Related: []string{"disclosure", "tree", "tabs"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Exclusive accordion group using Name",
 				Description: "Sharing Name links native <details> elements so opening one automatically closes the others.",
 				Demo:        exampleCollapsibleAccordion,
+				Source:      []string{"exampleCollapsibleAccordion"},
 			},
 			{
+				ID:          "rich-body",
 				Title:       "Closed and open sections with structured body",
 				Description: "Independent collapsibles mixing badges, prose, and links inside their body slots.",
 				Demo:        exampleCollapsibleRichBody,
+				Source:      []string{"exampleCollapsibleRichBody"},
 			},
 		},
 	},
 	"disclosure": {
 		Use:     "Reveal a single FAQ answer or block of supporting copy inline via ui.Collapsible. GoFastr uses ui.Collapsible as its single native <details>/<summary> primitive for both collapsible sections and disclosures.",
 		Notes:   "Both /components/collapsible and /components/disclosure use ui.Collapsible. Native <details> supports keyboard Enter/Space toggling and browser find-in-page with zero JS; headless-disclosure adds Escape to close. Omit Name so readers can keep multiple FAQ answers open at once, or set Name for an exclusive accordion.",
+		Symbols: []string{"Collapsible", "CollapsibleConfig"},
 		Related: []string{"collapsible", "tooltip", "dropdown"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Independent FAQ disclosures",
 				Description: "Multiple questions without Name so readers can compare answers side by side.",
 				Demo:        exampleDisclosureFAQ,
+				Source:      []string{"exampleDisclosureFAQ"},
 			},
 		},
 	},
 	"modal": {
 		Use:     "Interrupt the current workflow for a focused dialog (editing a record, reviewing a form, or confirming an action) with a backdrop, focus trap, and Escape dismissal.",
 		Notes:   "Mount the modal once at startup via widget.MountBuilder(r, preset.Modal(name).Hidden().LabelledBy(headingID).Slot(\"body\", body)), optionally scoped with .Pages(...). Add .DeepLink(key, value).DeepLinkParam(param) to mirror open state into the URL query string so reloads and shared links reopen it. Trigger with interactive.OpenOnClick(btn, name) or after a 2xx server response with interactive.OnClick(btn, interactive.Post(path).OnSuccess(interactive.OpenWidget(name))). Dismissal returns focus to the trigger.",
+		Symbols: []string{"preset.Modal", "widget.MountBuilder", "interactive.OpenOnClick", "interactive.OpenWidget"},
 		Related: []string{"confirmaction", "drawer", "bottomsheet", "rpc-open-widget"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Trigger with a URL deep-link parameter",
 				Description: "Opens the mounted site-demo-modal widget and writes ?modal=user-edit&user_id=7 into the URL.",
 				Demo:        exampleModalDeepLinkTrigger,
+				Source:      []string{"exampleModalDeepLinkTrigger"},
+				Setup:       []string{"guideRegisterModal"},
 			},
 			{
+				ID:          "after-rpc",
 				Title:       "Open modal only after a 2xx server RPC",
 				Description: "Posts to the server first and opens demo-result-modal only when the response succeeds.",
 				Demo:        exampleModalAfterRPC,
+				Source:      []string{"exampleModalAfterRPC"},
 			},
 		},
 	},
 	"confirmaction": {
 		Use:     "Guard destructive or high-impact mutations behind a two-step alertdialog that focuses Cancel by default before posting an RPC.",
 		Notes:   "ui.ConfirmAction returns (triggerHTML, *widget.Builder); mount the returned builder once at startup with widget.MountBuilder(r, modal). Required fields: Name, TriggerLabel, Title, Body, and RPCPath. TriggerVariant defaults to \"danger\" and RPCMethod defaults to \"POST\"; CancelLabel and ConfirmLabel default to localized strings. Cancel receives initial focus unless AutofocusConfirm is true, and SuccessSignal writes a 2xx response body to a bound signal. Below, the live trigger targets the site's pre-mounted opt-delete-fail-n1 alertdialog so Cancel and Confirm can be tested safely without deleting demo rows.",
+		Symbols: []string{"ConfirmAction", "ConfirmActionConfig", "widget.MountBuilder"},
 		Related: []string{"modal", "optimisticdelete", "button"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Trigger wired to a mounted alertdialog",
 				Description: "Opens a real role=\"alertdialog\" with Cancel focused first and a safe 422 demo handler on Confirm.",
 				Demo:        exampleConfirmActionWired,
+				Source:      []string{"exampleConfirmActionWired"},
 			},
 		},
 	},
 	"drawer": {
 		Use:     "Slide an edge-mounted panel over the current screen for filters, inspectors, or navigation while keeping the underlying page mounted.",
 		Notes:   "Build with preset.Drawer(name) (left edge by default; chain .Mount(widget.EdgeRight) for a right-edge panel), add .Hidden(), .LabelledBy(headingID), and .Slot(\"body\", body), then mount once via widget.MountBuilder(r, builder). Includes backdrop, focus trap, scroll lock, Escape, click-outside dismissal, and optional .DeepLink(...). Trigger directly with interactive.OpenOnClick or after an RPC with interactive.OpenWidget.",
+		Symbols: []string{"preset.Drawer", "widget.MountBuilder", "interactive.OpenOnClick", "interactive.OpenWidget"},
 		Related: []string{"drawerbar", "bottomsheet", "modal", "sidebar"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Direct and RPC-backed triggers for a mounted drawer",
 				Description: "Both triggers open the mounted site-demo-drawer widget directly or after a 2xx POST.",
 				Demo:        exampleDrawerTriggers,
+				Source:      []string{"exampleDrawerTriggers"},
+				Setup:       []string{"guideRegisterDrawer"},
 			},
 		},
 	},
 	"drawerbar": {
 		Use:     "Render the sticky top chrome bar inside an intercepted detail drawer (app.InterceptFrom), offering close, mono URL path, prev/next stepping, copy link, full-page link, and trailing actions.",
 		Notes:   "Path is required and panics if empty. Setting either Prev or Next renders both step buttons (an empty side renders disabled) using data-cui-intercept-swap. CopyURL wires an icon-only CopyButton with a success toast, PageURL adds a full-page link with data-cui-intercept-page, and the close button emits data-cui-intercept-close for an active intercepted drawer (open any item at /examples/catalog to test closing in a live drawer).",
+		Symbols: []string{"DrawerBar", "DrawerBarConfig"},
 		Related: []string{"drawer", "copybutton", "pageheader", "listdetail"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Full bar with prev/next stepping, copy link, and full-page link",
 				Description: "All links point to real /examples/catalog routes and CopyURL copies with toast feedback.",
 				Demo:        exampleDrawerBarFullControls,
+				Source:      []string{"exampleDrawerBarFullControls"},
 			},
 			{
+				ID:          "boundary-step",
 				Title:       "First-record boundary with disabled Previous button",
 				Description: "Setting only Next renders Previous disabled automatically.",
 				Demo:        exampleDrawerBarBoundaryStep,
+				Source:      []string{"exampleDrawerBarBoundaryStep"},
 			},
 		},
 	},
 	"bottomsheet": {
 		Use:     "Present a bottom-anchored modal sheet tailored for mobile actions, pickers, or share menus with touch drag-to-dismiss.",
 		Notes:   "Build with preset.BottomSheet(name), which mounts at widget.Bottom with Backdrop, Dismissible (Escape and backdrop click), role=\"dialog\", and DragDismiss (~80px downward drag on the handle dismisses the sheet). Mount once via widget.MountBuilder(r, builder.Hidden().LabelledBy(headingID).Slot(\"body\", body)). Add data-cui-action=\"close\" to any button inside the sheet body for explicit button dismissal.",
+		Symbols: []string{"preset.BottomSheet", "widget.MountBuilder", "interactive.OpenOnClick", "interactive.OpenWidget"},
 		Related: []string{"drawer", "modal", "section-menu"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Icon trigger and RPC-backed trigger for a mounted sheet",
 				Description: "Opens the mounted site-demo-bottomsheet widget directly or after a 2xx server response.",
 				Demo:        exampleBottomSheetTriggers,
+				Source:      []string{"exampleBottomSheetTriggers"},
+				Setup:       []string{"guideRegisterBottomSheet"},
 			},
 		},
 	},
@@ -1048,9 +1092,9 @@ func exampleCollapsibleRichBody() render.HTML {
 			),
 		),
 		ui.Collapsible(ui.CollapsibleConfig{ID: "guide-col-open", Summary: "Documentation links (open initially)", Open: true},
-			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-				ui.Link(ui.LinkConfig{Href: "/docs/", Text: "Read docs"}),
-				ui.Link(ui.LinkConfig{Href: "/components/disclosure", Text: "See FAQ disclosure"}),
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD},
+				ui.LinkButton(ui.LinkButtonConfig{Href: "/docs/", Label: "Read docs", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}),
+				ui.LinkButton(ui.LinkButtonConfig{Href: "/components/disclosure", Label: "See FAQ disclosure", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
 			),
 		),
 	)
@@ -1190,4 +1234,49 @@ func exampleBottomSheetTriggers() render.HTML {
 				OnSuccess(interactive.OpenWidget("site-demo-bottomsheet")),
 		),
 	)
+}
+
+func guideRegisterModal(r *router.Router) {
+	body := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-modal-heading"}, render.Text("Edit user")),
+		html.Paragraph(html.TextConfig{}, render.Text("Modal focus traps Tab, closes on Escape or backdrop click, and returns focus to the trigger.")),
+		ui.Button(ui.ButtonConfig{Label: "Close", ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+	)
+	widget.MountBuilder(r, preset.Modal("site-demo-modal").
+		DeepLink("modal", "user-edit").
+		DeepLinkParam("user_id").
+		LabelledBy("site-demo-modal-heading").
+		Slot("body", app.NewStaticComponent(body)).
+		Hidden())
+}
+
+func guideRegisterDrawer(r *router.Router) {
+	body := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-drawer-heading"}, render.Text("Filter results")),
+		ui.Select(ui.SelectConfig{
+			Name:  "status",
+			Label: "Status",
+			Options: []ui.SelectOption{
+				{Value: "all", Text: "All statuses"},
+				{Value: "active", Text: "Active"},
+			},
+		}),
+		ui.Button(ui.ButtonConfig{Label: "Done", ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+	)
+	widget.MountBuilder(r, preset.Drawer("site-demo-drawer").
+		LabelledBy("site-demo-drawer-heading").
+		Slot("body", app.NewStaticComponent(body)).
+		Hidden())
+}
+
+func guideRegisterBottomSheet(r *router.Router) {
+	body := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-sheet-heading"}, render.Text("Share page")),
+		html.Paragraph(html.TextConfig{}, render.Text("Drag down on the handle, press Escape, or click Close to dismiss.")),
+		ui.Button(ui.ButtonConfig{Label: "Close", ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+	)
+	widget.MountBuilder(r, preset.BottomSheet("site-demo-bottomsheet").
+		LabelledBy("site-demo-sheet-heading").
+		Slot("body", app.NewStaticComponent(body)).
+		Hidden())
 }
