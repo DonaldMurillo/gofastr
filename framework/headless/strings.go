@@ -98,6 +98,8 @@ type Strings struct {
 
 	// BackToTop names the back-to-top anchor. A short imperative.
 	BackToTop string
+	// ToolbarMore names a collapsible toolbar's overflow trigger.
+	ToolbarMore string
 
 	// NumberDecrement names a stepper's decrement button; {{label}} is the field's name.
 	NumberDecrement string
@@ -308,7 +310,8 @@ var defaultStrings = Strings{
 	CounterDecrement: "Decrement",
 	CounterIncrement: "Increment",
 
-	BackToTop: "Back to top",
+	BackToTop:   "Back to top",
+	ToolbarMore: "More actions",
 
 	NumberDecrement: "Decrement {{label}}",
 	NumberIncrement: "Increment {{label}}",

@@ -227,6 +227,7 @@ var (
 	AvatarGroupMore     = i18n.Define("ui.avatarGroup.more", "{{count}} more")
 	ContentRowSidebar   = i18n.Define("ui.contentRow.sidebar", "Sidebar")
 	ContentRowToolbar   = i18n.Define("ui.contentRow.toolbar", "Toolbar")
+	ToolbarMore         = i18n.Define("ui.toolbar.more", "More actions")
 	ContentRowAside     = i18n.Define("ui.contentRow.aside", "Context")
 	FilterChipBarLabel  = i18n.Define("ui.filterChipBar.label", "Active filters")
 	GalleryLabel        = i18n.Define("ui.gallery.label", "Image gallery")

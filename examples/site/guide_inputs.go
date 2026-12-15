@@ -68,19 +68,24 @@ var inputGuides = map[string]componentGuide{
 		},
 	},
 	"toolbar": {
-		Use:     "Use Toolbar to organize related controls into a single horizontal strip with automatic visual separators between groups.",
-		Notes:   "Label (aria-label) and at least one non-empty ToolbarGroup are required; empty groups are skipped. Each group with a Label gets its own role=\"group\", and CSS draws a divider after every group except the last so separators never take focus. The root uses role=\"group\" so every control stays in normal Tab order. Align accepts \"start\" (default), \"center\", \"end\", or \"between\"; set Plain: true inside existing chrome.",
-		Related: []string{"button", "actionlist", "filtertoolbar", "cluster"},
+		Use:     "Use Toolbar to organize related controls—toggles, menus, copy actions, and buttons—into a single horizontal strip with automatic separators and optional responsive overflow.",
+		Notes:   "Label (aria-label) and at least one non-empty ToolbarGroup are required; empty groups are skipped. Each group with a Label gets its own role=\"group\", and CSS draws a divider between adjacent sibling groups (suppressed under Align: \"between\", where whitespace separates groups) so separators never take focus. The root uses role=\"group\" so every control stays in normal Tab order, which lets ui.Menu, ui.Dropdown, ui.CopyButton, and toggle buttons compose directly inside any group. Set Collapsible: true to collapse trailing unpinned groups into an anchored overflow disclosure popover on narrow widths via headless-toolbar (without script, groups wrap normally), and set Pin: true on any ToolbarGroup that should stay on the bar. Align accepts \"start\" (default), \"center\", \"end\", or \"between\"; set Plain: true inside existing chrome.",
+		Related: []string{"button", "menu", "actionlist", "filtertoolbar", "cluster"},
+		Symbols: []string{"Toolbar", "ToolbarConfig", "ToolbarGroup"},
 		Examples: []componentExample{
 			{
-				Title:       "Grouped actions with visual separators",
-				Description: "Separate formatting, insert, and reset controls into labelled groups; hairline dividers render between groups only.",
+				ID:          "example",
+				Title:       "Rich text toolbar with toggles, menus, and responsive collapse",
+				Description: "Pair pressed-state toggle buttons (interactive.ToggleLocal + BindAttr on aria-pressed) with an Insert menu, copy button, and overflow menu. Collapsible: true keeps the pinned Text style group on the bar and moves trailing groups into a top-layer overflow popover on narrow viewports.",
 				Demo:        exampleToolbarGrouped,
+				Source:      []string{"exampleToolbarGrouped", "toolbarToggleButton"},
 			},
 			{
-				Title:       "Plain bar with split alignment",
-				Description: "Combine Plain: true and Align: \"between\" to distribute navigation and publish actions inside an existing container.",
+				ID:          "plain-between",
+				Title:       "Plain bar with split alignment and pinned publish actions",
+				Description: "Combine Plain: true, Align: \"between\", and Collapsible: true with Pin: true on the Publish group so Save draft and Publish stay visible while Destinations collapse into overflow on phones.",
 				Demo:        exampleToolbarPlainBetween,
+				Source:      []string{"exampleToolbarPlainBetween"},
 			},
 		},
 	},
@@ -506,39 +511,83 @@ func exampleCopyButtonVariants() render.HTML {
 	)
 }
 
+func toolbarToggleButton(label, icon, signal string) render.HTML {
+	btn := ui.Button(ui.ButtonConfig{
+		Label:      label,
+		Icon:       icon,
+		IconOnly:   true,
+		Variant:    ui.ButtonGhost,
+		ExtraAttrs: html.Attrs{"aria-pressed": "false"},
+	})
+	return interactive.ToggleLocal(interactive.BindAttr(btn, signal, "aria-pressed"), signal)
+}
+
 func exampleToolbarGrouped() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 		ui.Toolbar(ui.ToolbarConfig{
-			ID:    "guide-toolbar-editor",
-			Label: "Formatting actions",
+			ID:          "guide-toolbar-editor",
+			Label:       "Formatting actions",
+			Collapsible: true,
 			Groups: []ui.ToolbarGroup{
 				{
 					Label: "Text style",
+					Pin:   true,
 					Children: []render.HTML{
-						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Bold", Icon: "bold", IconOnly: true, Variant: ui.ButtonGhost}), "guide-toolbar-status", "Toggled Bold"),
-						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Italic", Icon: "italic", IconOnly: true, Variant: ui.ButtonGhost}), "guide-toolbar-status", "Toggled Italic"),
-						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Underline", Icon: "underline", IconOnly: true, Variant: ui.ButtonGhost}), "guide-toolbar-status", "Toggled Underline"),
+						toolbarToggleButton("Bold", "bold", "guide-toolbar-bold"),
+						toolbarToggleButton("Italic", "italic", "guide-toolbar-italic"),
+						toolbarToggleButton("Underline", "underline", "guide-toolbar-underline"),
 					},
 				},
 				{
 					Label: "Insert",
 					Children: []render.HTML{
-						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Code", Icon: "code", Variant: ui.ButtonGhost}), "guide-toolbar-status", "Inserted code block"),
-						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Link", Icon: "link", Variant: ui.ButtonGhost}), "guide-toolbar-status", "Inserted link"),
+						ui.Menu(ui.MenuConfig{
+							ID:    "guide-toolbar-insert",
+							Label: "Insert",
+							Icon:  "plus",
+							Items: []ui.MenuItem{
+								{Label: "Copy Markdown snippet", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
+								{Separator: true},
+								{Label: "CodeBlock guide", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Href: "/components/codeblock"},
+								{Label: "Link guide", Icon: ui.Icon("link", ui.IconConfig{Size: "16"}), Href: "/components/link"},
+							},
+						}),
+						ui.CopyButton(ui.CopyButtonConfig{
+							Target:      "guide-toolbar-snippet",
+							Label:       "Copy snippet",
+							Icon:        "copy",
+							Ghost:       true,
+							ToastOnCopy: true,
+							ToastTitle:  "Copied snippet",
+						}),
 					},
 				},
 				{
-					Label: "Reset",
+					Label: "Export",
 					Children: []render.HTML{
-						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Clear", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-toolbar-status", "Ready"),
+						ui.Menu(ui.MenuConfig{
+							ID:       "guide-toolbar-more",
+							Label:    "Export",
+							Position: ui.MenuBottomEnd,
+							Items: []ui.MenuItem{
+								{Label: "Formats", Children: []ui.MenuItem{
+									{Label: "Copy Markdown", Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
+									{Label: "Headless primitive", Href: "/headless/toolbar"},
+								}},
+								{Separator: true},
+								{Label: "Menu component docs", Href: "/components/menu"},
+							},
+						}),
 					},
 				},
 			},
 		}),
-		html.Paragraph(html.TextConfig{},
-			render.Text("Toolbar state: "),
-			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Ready")), "guide-toolbar-status"),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD},
+			ui.Muted(render.Text("Bold: "), interactive.BindText(html.Strong(html.TextConfig{}, render.Text("false")), "guide-toolbar-bold")),
+			ui.Muted(render.Text("Italic: "), interactive.BindText(html.Strong(html.TextConfig{}, render.Text("false")), "guide-toolbar-italic")),
+			ui.Muted(render.Text("Underline: "), interactive.BindText(html.Strong(html.TextConfig{}, render.Text("false")), "guide-toolbar-underline")),
 		),
+		ui.Muted(render.Text("Snippet: "), html.Code(html.TextConfig{ID: "guide-toolbar-snippet"}, render.Text("**GoFastr** _toolbar_"))),
 	)
 }
 
@@ -546,10 +595,11 @@ func exampleToolbarPlainBetween() render.HTML {
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 			ui.Toolbar(ui.ToolbarConfig{
-				ID:    "guide-toolbar-plain",
-				Label: "Document actions",
-				Plain: true,
-				Align: "between",
+				ID:          "guide-toolbar-plain",
+				Label:       "Document actions",
+				Plain:       true,
+				Align:       "between",
+				Collapsible: true,
 				Groups: []ui.ToolbarGroup{
 					{
 						Label: "Destinations",
@@ -560,16 +610,36 @@ func exampleToolbarPlainBetween() render.HTML {
 					},
 					{
 						Label: "Publish",
+						Pin:   true,
 						Children: []render.HTML{
 							interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Save draft", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-toolbar-doc", "Draft saved"),
 							interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Publish", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeSmall}), "guide-toolbar-doc", "Published"),
 						},
 					},
+					{
+						Label: "Options",
+						Children: []render.HTML{
+							ui.Menu(ui.MenuConfig{
+								ID:       "guide-toolbar-doc-menu",
+								Label:    "Options",
+								Position: ui.MenuBottomEnd,
+								Items: []ui.MenuItem{
+									{Label: "Copy document slug", Copy: &ui.MenuCopy{Target: "guide-toolbar-doc-slug", Toast: "Copied slug"}},
+									{Label: "Headless Toolbar", Href: "/headless/toolbar"},
+									{Separator: true},
+									{Label: "Archive document", Danger: true, Disabled: true},
+								},
+							}),
+						},
+					},
 				},
 			}),
-			html.Paragraph(html.TextConfig{},
-				render.Text("Document: "),
-				interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Unpublished")), "guide-toolbar-doc"),
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD},
+				html.Paragraph(html.TextConfig{},
+					render.Text("Document: "),
+					interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Unpublished")), "guide-toolbar-doc"),
+				),
+				ui.Muted(html.Code(html.TextConfig{ID: "guide-toolbar-doc-slug"}, render.Text("/components/toolbar"))),
 			),
 		),
 	)

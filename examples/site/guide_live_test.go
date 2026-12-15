@@ -175,3 +175,58 @@ func TestE2E_SortablePriorities(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestE2E_ToolbarGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/toolbar"), pageReady(),
+		waitFor(`document.querySelectorAll('#guide-toolbar-editor .fui-toolbar__group').length === 3`),
+		waitFor(`getComputedStyle(document.querySelector('#guide-toolbar-editor .fui-toolbar__group'), '::after').display !== 'none'`),
+		waitFor(`getComputedStyle(document.querySelector('#guide-toolbar-plain .fui-toolbar__group'), '::after').display === 'none'`),
+		chromedp.Click(chromedp.CSS(`#guide-toolbar-editor button[aria-label="Bold"]`)),
+		waitFor(`document.querySelector('#guide-toolbar-editor button[aria-label="Bold"]').getAttribute('aria-pressed') === 'true'`),
+		waitFor(`document.querySelector('#example strong[data-cui-signal="guide-toolbar-bold"]').textContent.trim() === 'true'`),
+		chromedp.Click(chromedp.CSS(`#guide-toolbar-editor button[aria-label="Italic"]`)),
+		waitFor(`document.querySelector('#guide-toolbar-editor button[aria-label="Italic"]').getAttribute('aria-pressed') === 'true'`),
+		chromedp.Click(chromedp.CSS(`#guide-toolbar-editor button[aria-label="Bold"]`)),
+		waitFor(`document.querySelector('#guide-toolbar-editor button[aria-label="Bold"]').getAttribute('aria-pressed') === 'false'`),
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-insert"] > summary`)),
+		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-insert"]').open === true`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-insert"]').open === false`),
+		chromedp.Click(chromedp.CSS(`#guide-toolbar-plain [aria-label="Publish"] button.fui-button--primary`)),
+		waitFor(`document.querySelector('#plain-between strong').textContent.trim() === 'Published'`),
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-doc-menu"] > summary`)),
+		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-doc-menu"]').open === true`),
+		chromedp.KeyEvent(kb.Escape),
+		// Shrink to phone width: pinned Text style stays on bar, trailing groups move into overflow popover.
+		chromedp.EmulateViewport(390, 844),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').hidden === false`),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Text style"]') !== null`),
+		waitFor(`document.querySelector('#guide-toolbar-editor [data-hui-toolbar-overflow-panel] [aria-label="Insert"]') !== null`),
+		chromedp.Click(chromedp.CSS(`#guide-toolbar-editor > [data-hui-toolbar-overflow-menu] > summary`)),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').open === true`),
+		chromedp.KeyEvent(kb.Escape),
+		// Navigate away via a link inside the collapsed overflow popover, then press Browser Back:
+		// the overflow trigger and collapsed items must survive SPA cache replay intact.
+		chromedp.Click(chromedp.CSS(`#guide-toolbar-plain > [data-hui-toolbar-overflow-menu] > summary`)),
+		waitFor(`document.querySelector('#guide-toolbar-plain > [data-hui-toolbar-overflow-menu]').open === true`),
+		chromedp.Click(chromedp.CSS(`#guide-toolbar-plain [data-hui-toolbar-overflow-panel] a[href="/docs/"]`)),
+		waitFor(`location.pathname === '/docs/'`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		waitFor(`location.pathname === '/components/toolbar'`),
+		waitFor(`document.querySelector('#guide-toolbar-plain > [data-hui-toolbar-overflow-menu]').hidden === false`),
+		waitFor(`document.querySelector('#guide-toolbar-plain [data-hui-toolbar-overflow-panel] a[href="/docs/"]') !== null`),
+		// Widen back to desktop: all groups return to the bar and the overflow trigger hides again.
+		chromedp.EmulateViewport(1280, 900),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').hidden === true`),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Insert"]') !== null`),
+	); err != nil {
+		t.Fatalf("toolbar guide e2e: %v", err)
+	}
+}

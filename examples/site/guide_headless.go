@@ -60,9 +60,10 @@ var headlessSlugSpecs = map[string][]string{
 	"textarea":       {"Field", "Textarea"},
 	"textfield":      {"Field", "Input"},
 	"toast":          {"Toast", "ToastStack", "ToastTemplate"},
+	"toolbar":        {"Toolbar", "ToolbarGroup", "ToolbarSpacer", "ToolbarSearch"},
 }
 
-var headlessNoPropsStruct = []string{"ComboboxRows", "DatePickerMonth", "SortableItems", "ToastTemplate"}
+var headlessNoPropsStruct = []string{"ComboboxRows", "DatePickerMonth", "SortableItems", "ToastTemplate", "ToolbarGroup", "ToolbarSpacer"}
 
 func headlessSpecsFor(slug, name string) []headless.Spec {
 	if names, ok := headlessSlugSpecs[slug]; ok {

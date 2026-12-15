@@ -1,0 +1,194 @@
+// headless-toolbar: responsive priority+ overflow for toolbars carrying
+// data-hui-toolbar-overflow. Every item renders once in the server HTML;
+// without script items wrap and the overflow disclosure stays hidden.
+// When armed, this module measures the bar's inline width via a shared
+// ResizeObserver, moves trailing unpinned direct children into the
+// overflow disclosure panel in reading order, and restores the exact
+// live DOM nodes (keeping ids, aria-pressed states and signal bindings
+// intact) as the bar widens.
+(function () {
+  'use strict';
+  const NAME = 'headless-toolbar';
+  const NS = window.__gofastr = window.__gofastr || {};
+  if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, NAME)) return;
+  NS.loadedModules = NS.loadedModules || {};
+  NS.loadedModules[NAME] = true;
+
+  const states = new WeakMap();
+  const observed = new Set();
+
+  function within(root, sel) {
+    const out = [];
+    if (root.matches && root.matches(sel)) out.push(root);
+    if (root.querySelectorAll) out.push(...root.querySelectorAll(sel));
+    return out;
+  }
+
+  function directChild(parent, sel) {
+    for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
+      if (el.matches && el.matches(sel)) return el;
+    }
+    return null;
+  }
+
+  function layout(bar, force) {
+    const st = states.get(bar);
+    if (!st) return;
+    if (!bar.isConnected) {
+      if (ro) ro.unobserve(bar);
+      observed.delete(bar);
+      return;
+    }
+    const width = Math.round(bar.clientWidth);
+    if (width <= 0) return;
+    if (!force && width === st.lastWidth) return;
+    st.lastWidth = width;
+
+    const menu = st.menu;
+    const panel = st.panel;
+    const wasOpen = menu.open;
+    const active = document.activeElement;
+    const focusInPanel = active && panel.contains(active);
+
+    // Put every tracked item back onto the bar in its original DOM order
+    // so scrollWidth reflects the uncollapsed single-row width.
+    for (const item of st.items) {
+      if (item.parentNode !== bar) {
+        bar.insertBefore(item, menu);
+      }
+    }
+    menu.hidden = true;
+    bar.removeAttribute('data-hui-toolbar-collapsed');
+
+    if (bar.scrollWidth <= bar.clientWidth + 1) {
+      menu.open = false;
+      return;
+    }
+
+    // Reveal the overflow trigger so its own width counts toward the row.
+    menu.hidden = false;
+    menu.removeAttribute('data-cui-internal');
+    panel.removeAttribute('data-cui-internal');
+
+    // Collapse trailing unpinned items (right-to-left), prepending each into
+    // the panel so collapsed controls keep their left-to-right reading order.
+    const collapsible = [];
+    for (const item of st.items) {
+      if (item.hasAttribute('data-hui-toolbar-pin') || item.hasAttribute('data-hui-toolbar-spacer')) {
+        continue;
+      }
+      collapsible.push(item);
+    }
+    for (let i = collapsible.length - 1; i >= 0; i--) {
+      if (bar.scrollWidth <= bar.clientWidth + 1) break;
+      const item = collapsible[i];
+      panel.insertBefore(item, panel.firstChild);
+    }
+
+    if (panel.childElementCount === 0) {
+      menu.hidden = true;
+      menu.open = false;
+      return;
+    }
+
+    bar.setAttribute('data-hui-toolbar-collapsed', '');
+    if (wasOpen) {
+      menu.open = true;
+      if (focusInPanel && active && panel.contains(active) && typeof active.focus === 'function') {
+        active.focus();
+      }
+    } else if (active && panel.contains(active)) {
+      const trigger = directChild(menu, 'summary');
+      if (trigger && typeof trigger.focus === 'function') trigger.focus();
+    }
+  }
+
+  let rafPending = false;
+  const dirty = new Set();
+  function schedule(bar, force) {
+    dirty.add(bar);
+    if (force) {
+      const st = states.get(bar);
+      if (st) st.lastWidth = -1;
+    }
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      const batch = Array.from(dirty);
+      dirty.clear();
+      for (const b of batch) layout(b, false);
+    });
+  }
+
+  const ro = typeof ResizeObserver === 'function'
+    ? new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          schedule(entry.target, false);
+        }
+      })
+    : null;
+
+  function collectItems(bar, menu, panel) {
+    const items = [];
+    for (let el = bar.firstElementChild; el; el = el.nextElementSibling) {
+      if (el !== menu) items.push(el);
+    }
+    for (let el = panel.firstElementChild; el; el = el.nextElementSibling) {
+      items.push(el);
+    }
+    const indexed = items.every((el) => el.hasAttribute('data-hui-toolbar-idx'));
+    if (indexed) {
+      items.sort((a, b) => Number(a.getAttribute('data-hui-toolbar-idx')) - Number(b.getAttribute('data-hui-toolbar-idx')));
+    } else {
+      for (let i = 0; i < items.length; i++) {
+        items[i].setAttribute('data-hui-toolbar-idx', String(i));
+      }
+    }
+    return items;
+  }
+
+  function wire(bar) {
+    if (states.has(bar)) {
+      schedule(bar, true);
+      return;
+    }
+    const menu = directChild(bar, '[data-hui-toolbar-overflow-menu]');
+    const panel = menu && menu.querySelector('[data-hui-toolbar-overflow-panel]');
+    if (!menu || !panel) return;
+    const items = collectItems(bar, menu, panel);
+    if (items.length === 0) return;
+
+    menu.open = false;
+    panel.removeAttribute('popover');
+    states.set(bar, { menu, panel, items, lastWidth: -1 });
+    bar.setAttribute('data-hui-toolbar-ready', '');
+    observed.add(bar);
+    if (ro) ro.observe(bar);
+    layout(bar, true);
+  }
+
+  function scan(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    for (const bar of within(scope, '[data-hui-toolbar-overflow]')) {
+      wire(bar);
+    }
+  }
+
+  if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+    document.fonts.ready.then(() => {
+      for (const bar of Array.from(observed)) {
+        if (!bar.isConnected) {
+          if (ro) ro.unobserve(bar);
+          observed.delete(bar);
+          continue;
+        }
+        schedule(bar, true);
+      }
+    }).catch(() => {});
+  }
+
+  scan(document);
+  NS._moduleScanners = NS._moduleScanners || {};
+  NS._moduleScanners[NAME] = scan;
+})();

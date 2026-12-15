@@ -87,6 +87,19 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(sel), `data-hui-selection-signal="selected-reviewers"`) || !strings.Contains(string(sel), `class="avatar-pick"`) {
 		t.Fatalf("compiled headless examples did not render expected hooks/classes")
 	}
+	tb := headlessToolbarExample(`<input type="search">`, `<button>Sort</button>`, `<button>New</button>`)
+	if !strings.Contains(string(tb), `id="records-toolbar"`) || !strings.Contains(string(tb), `data-cui-rpc="/island/records"`) || !strings.Contains(string(tb), `class="my-toolbar__spacer"`) {
+		t.Fatalf("compiled headlessToolbarExample missing expected structure:\n%s", tb)
+	}
+	if got := string(headlessToolbarGroupExample(`<button>Name</button>`, `<button>Date</button>`)); !strings.Contains(got, `class="my-toolbar__label"`) {
+		t.Fatalf("compiled headlessToolbarGroupExample missing label part:\n%s", got)
+	}
+	if got := string(headlessToolbarSpacerExample(`<span>A</span>`, `<span>B</span>`)); !strings.Contains(got, `class="my-toolbar__spacer"`) {
+		t.Fatalf("compiled headlessToolbarSpacerExample missing spacer part:\n%s", got)
+	}
+	if got := string(headlessToolbarSearchExample(`<input type="search">`)); !strings.Contains(got, `data-cui-rpc-signal="records"`) {
+		t.Fatalf("compiled headlessToolbarSearchExample missing signal:\n%s", got)
+	}
 	pretty := formatHeadlessHTML(`<div><div><form id="bulk"></form></div><div><p>rows</p></div></div>`)
 	wantHTML := "<div>\n  <div>\n    <form id=\"bulk\"></form>\n  </div>\n  <div>\n    <p>rows</p>\n  </div>\n</div>"
 	if pretty != wantHTML {
@@ -102,6 +115,10 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"CopyButton":    {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
 		"Selection":     {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
 		"SelectionItem": {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
+		"Toolbar":       {"headlessToolbarExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
+		"ToolbarGroup":  {"headlessToolbarGroupExample", `href="/components/toolbar"`},
+		"ToolbarSpacer": {"headlessToolbarSpacerExample", `href="/components/toolbar"`},
+		"ToolbarSearch": {"headlessToolbarSearchExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
 		"Combobox":      {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
 		"Table":         {`href="/components/datatable"`, "data-hui-table-select-all"},
 		"SortableList":  {`href="/components/sortablelist"`},
@@ -112,6 +129,22 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 			if !strings.Contains(page, fragment) {
 				t.Errorf("%s: missing %q", path, fragment)
 			}
+		}
+	}
+	assertNoDeadHeadlessProps(t)
+}
+
+func assertNoDeadHeadlessProps(t *testing.T) {
+	t.Helper()
+	for _, bad := range []struct {
+		path   string
+		absent string
+	}{
+		{"/headless/toolbargroup", "ToolbarGroupProps"},
+		{"/headless/toolbarspacer", "ToolbarSpacerProps"},
+	} {
+		if strings.Contains(body(t, bad.path), bad.absent) {
+			t.Errorf("%s: unexpected dead props symbol %q", bad.path, bad.absent)
 		}
 	}
 }
@@ -125,7 +158,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64
