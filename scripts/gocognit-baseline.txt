@@ -2302,7 +2302,6 @@
 64 framework/headless/button.go actionAttrs
 37 framework/headless/carousel.go Carousel
 33 framework/headless/collections.go Repeater
-51 framework/headless/combobox.go Combobox
 22 framework/headless/confirm_wording_test.go TestConfirmWordingRefusals
 16 framework/headless/controls.go RangeSlider
 20 framework/headless/counter.go Counter

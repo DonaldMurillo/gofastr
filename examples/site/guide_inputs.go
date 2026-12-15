@@ -342,7 +342,7 @@ var inputGuides = map[string]componentGuide{
 	},
 	"numberfield": {
 		Use:     "Use NumberField for typed numeric inputs that accept decimals, wide ranges, or direct keyboard entry with native constraint validation. Use NumberInput when touch-friendly steppers matter more than free-form decimals.",
-		Notes:   "Name and Label are required; ID derives from Name via Ctx's ID scope. Min, Max, and Step are *float64 pointers so a zero bound (0.0) is emitted while nil omits the attribute. Native form submission blocks out-of-range or off-step values; pass Error to display server-side rejections with aria-invalid and aria-describedby. Supports Disabled and LabelHidden.",
+		Notes:   "Name and Label are required; ID derives from Name via Ctx's ID scope. Min, Max, and Step are *float64 pointers so a zero bound (0.0) is emitted while nil omits the attribute. Non-negative fields (Min >= 0) automatically emit inputmode=\"numeric\" for integer steps or inputmode=\"decimal\" for fractional steps so mobile keyboards open on the numeric keypad (negative-capable fields leave inputmode unset so iOS keeps the minus key, unless set via ExtraAttrs). Native form submission blocks out-of-range or off-step values; pass Error to display server-side rejections with aria-invalid and aria-describedby. Supports Disabled and LabelHidden.",
 		Symbols: []string{"NumberField", "NumberFieldConfig", "FormField", "Control"},
 		Related: []string{"numberinput", "slider", "inputgroup", "form"},
 		Examples: []componentExample{
@@ -364,7 +364,7 @@ var inputGuides = map[string]componentGuide{
 	},
 	"numberinput": {
 		Use:     "Use NumberInput for small integer quantities adjusted with − and + buttons. Use NumberField for decimals or wide ranges, and Counter when the value lives only in a client signal rather than a form input.",
-		Notes:   "Name and Label are required; Step defaults to 1. Both Min and Max are ints: leaving both 0 makes the field unbounded, otherwise Min applies even at 0 and Max applies when non-zero. The headless-controls module invokes native stepUp()/stepDown() so values clamp at both limits, stay aligned to Step, and emit real input and change events. Each stepper button keeps a 44px touch target.",
+		Notes:   "Name and Label are required; Step defaults to 1. Both Min and Max are ints: leaving both 0 makes the field unbounded, otherwise Min applies even at 0 and Max applies when non-zero. Non-negative steppers (Min >= 0) automatically emit inputmode=\"numeric\" so mobile keyboards open on the digit keypad. The headless-controls module invokes native stepUp()/stepDown() so values clamp at both limits, stay aligned to Step, and emit real input and change events. Each stepper button keeps a 44px touch target.",
 		Symbols: []string{"NumberInput", "NumberInputConfig"},
 		Related: []string{"numberfield", "counter", "slider", "form"},
 		Examples: []componentExample{
@@ -1509,13 +1509,14 @@ func exampleNumberFieldError() render.HTML {
 			OnSuccessToast("Seat limit updated").Attrs(),
 	},
 		ui.NumberField(ui.NumberFieldConfig{
-			ID:       "guide-nf-seats",
-			Name:     "max_seats",
-			Label:    "Seat limit",
-			Value:    "75",
-			Required: true,
-			Help:     "Your current plan allows between 1 and 50 seats.",
-			Error:    "Must be at most 50.",
+			ID:         "guide-nf-seats",
+			Name:       "max_seats",
+			Label:      "Seat limit",
+			Value:      "75",
+			Required:   true,
+			Help:       "Your current plan allows between 1 and 50 seats.",
+			Error:      "Must be at most 50.",
+			ExtraAttrs: html.Attrs{"inputmode": "numeric"},
 		}),
 		ui.NumberField(ui.NumberFieldConfig{
 			ID:       "guide-nf-included",

@@ -83,14 +83,21 @@ var rangeSliderStyle = registry.RegisterStyle("ui-range-slider", rangeSliderCSS)
 func rangeSliderCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-range-slider"] {
   display: grid;
-  gap: var(--spacing-xs, 2px);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--spacing-xs, 2px) var(--spacing-md, 8px);
 }
 [data-cui-comp="ui-range-slider"] .fui-range-slider__label {
+  grid-column: 1 / -1;
   font-weight: var(--font-weight-medium);
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text, #09090B);
 }
+[data-cui-comp="ui-range-slider"]:has(.fui-range-slider__value) .fui-range-slider__label {
+  grid-column: 1;
+}
 [data-cui-comp="ui-range-slider"] .fui-range-slider__label + .fui-range-slider__value {
+  grid-column: 2;
   justify-self: end;
 }
 [data-cui-comp="ui-range-slider"] .fui-range-slider__value {
@@ -102,6 +109,7 @@ func rangeSliderCSS(_ style.Theme) string {
 /* The track is the positioning context the two thumbs overlay; its
    own bar is drawn behind them. */
 [data-cui-comp="ui-range-slider"] .fui-range-slider__track {
+  grid-column: 1 / -1;
   position: relative;
   block-size: var(--spacing-touch-target, 44px);
   padding-block: calc((var(--spacing-touch-target, 44px) - var(--ui-range-slider-track-height, 6px)) / 2);
@@ -125,6 +133,9 @@ func rangeSliderCSS(_ style.Theme) string {
   -webkit-appearance: none;
   background: transparent;
   pointer-events: none;
+}
+[data-cui-comp="ui-range-slider"] .fui-range-slider__input[data-hui-range-slider-top] {
+  z-index: 1;
 }
 /* The thumbs ARE clickable (pointer-events:auto on the thumb only). */
 [data-cui-comp="ui-range-slider"] .fui-range-slider__input::-webkit-slider-thumb {

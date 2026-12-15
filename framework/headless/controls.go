@@ -81,6 +81,9 @@ func NumberInput(p NumberInputProps, s Classes) render.HTML {
 	}
 	if p.Min != nil {
 		input["min"] = strconv.Itoa(*p.Min)
+		if *p.Min >= 0 {
+			input["inputmode"] = "numeric"
+		}
 	}
 	if p.Max != nil {
 		input["max"] = strconv.Itoa(*p.Max)

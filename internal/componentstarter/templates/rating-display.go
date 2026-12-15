@@ -7,7 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-func RatingDisplay(ctx context.Context, value, maxScore int, label string) render.HTML {
+func RatingDisplay(ctx context.Context, value float64, maxScore int, label string) render.HTML {
 	return ui.Rating(ui.RatingDisplayConfig{
 		Ctx:   ctx,
 		Value: value,

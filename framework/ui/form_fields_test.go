@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -40,6 +41,22 @@ func TestNumberFieldWiresBoundsAndError(t *testing.T) {
 		if !strings.Contains(h, want) {
 			t.Errorf("NumberField output missing %q: %s", want, h)
 		}
+	}
+	if strings.Contains(h, `inputmode=`) {
+		t.Errorf("negative-capable NumberField must omit inputmode so iOS keeps the minus key: %s", h)
+	}
+}
+
+func TestNumberFieldInputMode(t *testing.T) {
+	zero, max, dec, whole := 0.0, 100.0, 0.5, 1.0
+	if h := string(NumberField(NumberFieldConfig{Name: "pct", Label: "Discount", Min: &zero, Max: &max, Step: &dec})); !strings.Contains(h, `inputmode="decimal"`) {
+		t.Errorf("non-negative fractional NumberField should emit inputmode=decimal: %s", h)
+	}
+	if h := string(NumberField(NumberFieldConfig{Name: "qty", Label: "Quantity", Min: &zero, Step: &whole})); !strings.Contains(h, `inputmode="numeric"`) {
+		t.Errorf("non-negative integer NumberField should emit inputmode=numeric: %s", h)
+	}
+	if h := string(NumberField(NumberFieldConfig{Name: "seats", Label: "Seats", ExtraAttrs: html.Attrs{"inputmode": "numeric"}})); !strings.Contains(h, `inputmode="numeric"`) {
+		t.Errorf("explicit ExtraAttrs inputmode should pass through: %s", h)
 	}
 }
 

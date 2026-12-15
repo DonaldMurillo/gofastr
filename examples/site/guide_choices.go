@@ -132,10 +132,10 @@ var choiceGuides = map[string]componentGuide{
 		},
 	},
 	"select": {
-		Use:     "Use Select for choosing one option from a known list using the browser's native <select> control. For fewer than five always-visible choices use RadioGroup; for type-ahead filtering or remote options use Combobox.",
+		Use:     "Use Select for choosing one option from a known list using the browser's native <select> control (zero JS, native mobile picker). For fewer than five always-visible choices use RadioGroup; for a custom styled dropdown panel, rich rows, type-ahead filtering, or remote options use Combobox; for custom action/choice popovers outside a form use Dropdown or Menu.",
 		Notes:   "Name and Label are required. Placeholder adds a disabled first <option value=\"\"> so Required blocks submission until a real option is picked. Selected overrides per-option Selected flags; if neither is set and Placeholder is empty, an option with an empty Value defaults to the first option. Help and Error wire through FormField; Action places a companion control on the same row.",
 		Symbols: []string{"Select", "SelectConfig", "SelectOption"},
-		Related: []string{"combobox", "radio", "multiselect"},
+		Related: []string{"combobox", "dropdown", "menu", "radio", "multiselect"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
@@ -154,12 +154,14 @@ var choiceGuides = map[string]componentGuide{
 		},
 	},
 	"combobox": {
-		Use:     "Let someone type part of a name to narrow a list, then choose one match.",
-		Notes:   "Supply ID, Name and Label. For a short list, pass Options. For a server search, use Island instead and provide a GET route in NoScriptAction.",
-		Related: []string{"select", "multiselect", "searchinput"},
+		Use:     "Use Combobox when someone types part of a name to narrow a list and choose one match, or when you need a styled dropdown panel with descriptions, links, or server-backed search. For a simple native single choice without filtering use Select; for multiple choices with chips use MultiSelect.",
+		Notes:   "Supply ID, Name, and Label. Pass Options for a static list filtered in the browser, or Island plus a GET NoScriptAction route for server-backed search. Long lists scroll automatically inside the popup (max-block-size: 18rem) while ArrowUp/ArrowDown/Home/End keep the active option in view. Set EmptyText to customize the non-clickable no-results panel shown when a query matches zero options (defaults to localized \"No matches\"). Press Escape once to close the popup and a second time to clear the query.",
+		Symbols: []string{"Combobox", "ComboboxConfig", "ComboboxOption"},
+		Related: []string{"select", "multiselect", "picker", "searchinput"},
 		Examples: []componentExample{
-			{ID: "example", Title: "Local options", Description: "Type “car” to find Card and Carousel. Use the arrow keys to move and Enter to choose.", Demo: pickComponent, Source: []string{"pickComponent"}},
-			{ID: "links", Title: "Link to a result", Description: "Here each result opens its component page. Press Escape to close the list without leaving.", Demo: exampleComboboxStaticRich, Source: []string{"exampleComboboxStaticRich"}},
+			{ID: "example", Title: "Local options", Description: "Type “car” to find Card and Carousel, or “zzz” to see the default “No matches” panel. Use Arrow keys to move and Enter to choose.", Demo: pickComponent, Source: []string{"pickComponent"}},
+			{ID: "links", Title: "Link results and custom empty text", Description: "Each option carries metadata and navigates to its page, disabled rows are skipped, and typing “zzz” shows the custom EmptyText message.", Demo: exampleComboboxStaticRich, Source: []string{"exampleComboboxStaticRich"}},
+			{ID: "scrolling", Title: "Scrollable long list", Description: "Open the field to scroll through 24 time zones by mouse, touch, or ArrowDown/End keys while typing filters the list in place.", Demo: exampleComboboxScrolling, Source: []string{"exampleComboboxScrolling"}},
 		},
 	},
 	"multiselect": {
@@ -208,15 +210,15 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Form choice and RPC change dispatch",
-				Description: "First control submits with its form and disables one segment; second control posts its enclosing form to /__site/toggle/noop on change.",
+				Description: "Pick Compact or Comfortable and submit the form (Spacious is intentionally disabled to show per-segment locking); the billing toggle below POSTs its enclosing form to /__site/toggle/noop immediately on change without changing the URL.",
 				RenderCtx:   exampleSegmentedFormAndRPC,
 				Source:      []string{"exampleSegmentedFormAndRPC"},
 			},
 			{
 				ID:          "links",
-				Title:       "Compare with SegmentedLinks navigation",
-				Description: "Use SegmentedLinks when switching segments should change the URL and preserve browser history.",
-				Demo:        exampleSegmentedVsLinks,
+				Title:       "Compare with SegmentedLinks (URL-driven view switch)",
+				Description: "Unlike SegmentedControl (form/RPC state on one URL), SegmentedLinks renders real <a> links: click Table, Cards, or Timeline to update ?guide-view= in the address bar and step back through browser history.",
+				RenderCtx:   exampleSegmentedVsLinks,
 				Source:      []string{"exampleSegmentedVsLinks"},
 			},
 		},
@@ -655,12 +657,11 @@ func exampleRadioGroupDefault(ctx context.Context) render.HTML {
 func exampleRadioStandalone() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 		ui.Radio(ui.ToggleConfig{
-			ID:      "guide-deploy-rolling",
-			Name:    "guide-deploy",
-			Value:   "rolling",
-			Label:   "Rolling deploy",
-			Checked: true,
-			Help:    "Replaces instances one at a time.",
+			ID:    "guide-deploy-rolling",
+			Name:  "guide-deploy",
+			Value: "rolling",
+			Label: "Rolling deploy",
+			Help:  "Replaces instances one at a time.",
 		}),
 		ui.Radio(ui.ToggleConfig{
 			ID:    "guide-deploy-bluegreen",
@@ -670,11 +671,12 @@ func exampleRadioStandalone() render.HTML {
 			Help:  "Cuts traffic over after health checks pass.",
 		}),
 		ui.Radio(ui.ToggleConfig{
-			ID:    "guide-deploy-canary",
-			Name:  "guide-deploy",
-			Value: "canary",
-			Label: "Canary deploy",
-			Error: "Canary routing is unavailable in this environment.",
+			ID:      "guide-deploy-canary",
+			Name:    "guide-deploy",
+			Value:   "canary",
+			Label:   "Canary deploy",
+			Checked: true,
+			Error:   "Canary routing requires a health-check probe. Pick another strategy or add a probe.",
 		}),
 	)
 }
@@ -887,12 +889,49 @@ func exampleComboboxStaticRich() render.HTML {
 		Name:        "guide-component",
 		Label:       "Jump to a choice control",
 		Placeholder: "Type \"color\" or \"zzz\"…",
+		EmptyText:   "No matching choice controls.",
 		Options: []ui.ComboboxOption{
 			{Label: "Select", Value: "select", Meta: "Native single choice", Href: "/components/select"},
 			{Label: "MultiSelect", Value: "multiselect", Meta: "Multiple choices with chips", Href: "/components/multiselect"},
 			{Label: "ColorField", Value: "colorfield", Meta: "Hex text and swatch sync", Href: "/components/colorfield"},
 			{Label: "DatePicker", Value: "datepicker", Meta: "Calendar grid and ranges", Href: "/components/datepicker"},
 			{Label: "Legacy Picker (deprecated)", Value: "legacy", Disabled: true},
+		},
+	})
+}
+
+func exampleComboboxScrolling() render.HTML {
+	return ui.Combobox(ui.ComboboxConfig{
+		ID:          "guide-combobox-timezone",
+		Name:        "guide-timezone",
+		Label:       "Deployment time zone",
+		Placeholder: "Filter 24 time zones…",
+		EmptyText:   "No time zones match your search.",
+		Options: []ui.ComboboxOption{
+			{Label: "UTC", Value: "UTC", Meta: "UTC+00:00"},
+			{Label: "Pacific/Honolulu", Value: "Pacific/Honolulu", Meta: "UTC-10:00"},
+			{Label: "America/Anchorage", Value: "America/Anchorage", Meta: "UTC-09:00"},
+			{Label: "America/Los_Angeles", Value: "America/Los_Angeles", Meta: "UTC-08:00"},
+			{Label: "America/Denver", Value: "America/Denver", Meta: "UTC-07:00"},
+			{Label: "America/Chicago", Value: "America/Chicago", Meta: "UTC-06:00"},
+			{Label: "America/New_York", Value: "America/New_York", Meta: "UTC-05:00"},
+			{Label: "America/Toronto", Value: "America/Toronto", Meta: "UTC-05:00"},
+			{Label: "America/Sao_Paulo", Value: "America/Sao_Paulo", Meta: "UTC-03:00"},
+			{Label: "Atlantic/Reykjavik", Value: "Atlantic/Reykjavik", Meta: "UTC+00:00"},
+			{Label: "Europe/London", Value: "Europe/London", Meta: "UTC+00:00"},
+			{Label: "Europe/Dublin", Value: "Europe/Dublin", Meta: "UTC+00:00"},
+			{Label: "Europe/Paris", Value: "Europe/Paris", Meta: "UTC+01:00"},
+			{Label: "Europe/Berlin", Value: "Europe/Berlin", Meta: "UTC+01:00"},
+			{Label: "Europe/Warsaw", Value: "Europe/Warsaw", Meta: "UTC+01:00"},
+			{Label: "Europe/Athens", Value: "Europe/Athens", Meta: "UTC+02:00"},
+			{Label: "Africa/Johannesburg", Value: "Africa/Johannesburg", Meta: "UTC+02:00"},
+			{Label: "Asia/Dubai", Value: "Asia/Dubai", Meta: "UTC+04:00"},
+			{Label: "Asia/Kolkata", Value: "Asia/Kolkata", Meta: "UTC+05:30"},
+			{Label: "Asia/Bangkok", Value: "Asia/Bangkok", Meta: "UTC+07:00"},
+			{Label: "Asia/Singapore", Value: "Asia/Singapore", Meta: "UTC+08:00"},
+			{Label: "Asia/Tokyo", Value: "Asia/Tokyo", Meta: "UTC+09:00"},
+			{Label: "Australia/Sydney", Value: "Australia/Sydney", Meta: "UTC+10:00"},
+			{Label: "Pacific/Auckland", Value: "Pacific/Auckland", Meta: "UTC+12:00"},
 		},
 	})
 }
@@ -1029,17 +1068,23 @@ func exampleSegmentedFormAndRPC(ctx context.Context) render.HTML {
 				Method:      "GET",
 				SubmitLabel: "Apply density",
 			},
-				ui.SegmentedControl(ui.SegmentedControlConfig{
-					ID:       "guide-density",
-					Name:     "guide-density",
-					Label:    "Density",
-					Selected: density,
-					Options: []ui.SegmentedOption{
-						{Label: "Compact", Value: "compact"},
-						{Label: "Comfortable", Value: "comfortable"},
-						{Label: "Spacious", Value: "spacious", Disabled: true},
-					},
-				}),
+				ui.Stack(ui.StackConfig{Gap: ui.GapXS},
+					html.Paragraph(html.TextConfig{},
+						html.Strong(html.TextConfig{}, render.Text("Layout density")),
+						render.Text(" — submits with the form; Spacious is disabled."),
+					),
+					ui.SegmentedControl(ui.SegmentedControlConfig{
+						ID:       "guide-density",
+						Name:     "guide-density",
+						Label:    "Density",
+						Selected: density,
+						Options: []ui.SegmentedOption{
+							{Label: "Compact", Value: "compact"},
+							{Label: "Comfortable", Value: "comfortable"},
+							{Label: "Spacious", Value: "spacious", Disabled: true},
+						},
+					}),
+				),
 			),
 			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-segmented-payload": ""}},
 				render.Text("Submitted density: "),
@@ -1050,31 +1095,50 @@ func exampleSegmentedFormAndRPC(ctx context.Context) render.HTML {
 				Action:     "/__site/toggle/noop",
 				HideSubmit: true,
 			},
-				ui.SegmentedControl(ui.SegmentedControlConfig{
-					ID:       "guide-billing",
-					Name:     "guide-billing",
-					Label:    "Billing interval",
-					Selected: "monthly",
-					RPCPath:  "/__site/toggle/noop",
-					Options: []ui.SegmentedOption{
-						{Label: "Monthly", Value: "monthly"},
-						{Label: "Annual", Value: "annual"},
-					},
-				}),
+				ui.Stack(ui.StackConfig{Gap: ui.GapXS},
+					html.Paragraph(html.TextConfig{},
+						html.Strong(html.TextConfig{}, render.Text("Billing interval")),
+						render.Text(" — POSTs on change via RPCPath without changing the URL."),
+					),
+					ui.SegmentedControl(ui.SegmentedControlConfig{
+						ID:       "guide-billing",
+						Name:     "guide-billing",
+						Label:    "Billing interval",
+						Selected: "monthly",
+						RPCPath:  "/__site/toggle/noop",
+						Options: []ui.SegmentedOption{
+							{Label: "Monthly", Value: "monthly"},
+							{Label: "Annual", Value: "annual"},
+						},
+					}),
+				),
 			),
 		),
 	)
 }
 
-func exampleSegmentedVsLinks() render.HTML {
-	return ui.SegmentedLinks(ui.SegmentedLinksConfig{
-		Label: "Related choice pages",
-		Items: []ui.SegmentLink{
-			{Text: "SegmentedControl", Href: "/components/segmented", Current: true},
-			{Text: "SegmentedLinks", Href: "/components/segmentedlinks"},
-			{Text: "Radio", Href: "/components/radio"},
-		},
-	})
+func exampleSegmentedVsLinks(ctx context.Context) render.HTML {
+	view := guideQuery(ctx).Get("guide-view")
+	if view != "cards" && view != "timeline" {
+		view = "table"
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.SegmentedLinks(ui.SegmentedLinksConfig{
+				Label: "Project list view",
+				Items: []ui.SegmentLink{
+					{Text: "Table", Href: "/components/segmented?guide-view=table#links", Current: view == "table"},
+					{Text: "Cards", Href: "/components/segmented?guide-view=cards#links", Current: view == "cards"},
+					{Text: "Timeline", Href: "/components/segmented?guide-view=timeline#links", Current: view == "timeline"},
+				},
+			}),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-segmented-view": ""}},
+				render.Text("Active URL view (?guide-view="),
+				html.Strong(html.TextConfig{}, render.Text(view)),
+				render.Text(") — try browser Back after switching."),
+			),
+		),
+	)
 }
 
 func exampleSliderSteps(ctx context.Context) render.HTML {
@@ -1228,13 +1292,25 @@ func exampleRatingVariants() render.HTML {
 			Value:    5,
 			Disabled: true,
 		}),
-		ui.Cluster(ui.ClusterConfig{},
-			ui.Rating(ui.RatingDisplayConfig{
-				ID:    "guide-readonly-avg",
-				Value: 4,
-				Max:   5,
-				Label: "Average 4 out of 5",
-			}),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD, Align: ui.AlignCenter},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter},
+				ui.Rating(ui.RatingDisplayConfig{
+					ID:    "guide-readonly-avg",
+					Value: 4.8,
+					Max:   5,
+					Size:  ui.RatingSizeLarge,
+				}),
+				ui.Muted(render.Text("4.8")),
+			),
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter},
+				ui.Rating(ui.RatingDisplayConfig{
+					ID:    "guide-readonly-mid",
+					Value: 3.3,
+					Max:   5,
+					Size:  ui.RatingSizeLarge,
+				}),
+				ui.Muted(render.Text("3.3")),
+			),
 			ui.Link(ui.LinkConfig{
 				Href: "/components/rating-display",
 				Text: "Read-only Rating guide",

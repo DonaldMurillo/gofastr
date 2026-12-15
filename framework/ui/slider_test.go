@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestSliderRequiresName(t *testing.T) {
@@ -119,6 +121,26 @@ func TestSliderExtraAttrsCannotOverrideOwned(t *testing.T) {
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("missing %q:\n%s", want, h)
+		}
+	}
+}
+
+func TestSliderAndRangeSliderPutValueBesideLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		css  string
+	}{
+		{"slider", sliderCSS(style.Theme{})},
+		{"range-slider", rangeSliderCSS(style.Theme{})},
+	} {
+		for _, want := range []string{
+			`grid-template-columns: minmax(0, 1fr) auto;`,
+			`grid-column: 2;`,
+			`grid-column: 1 / -1;`,
+		} {
+			if !strings.Contains(tc.css, want) {
+				t.Errorf("%s CSS missing %q:\n%s", tc.name, want, tc.css)
+			}
 		}
 	}
 }

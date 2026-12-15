@@ -389,7 +389,7 @@ func imageCSS(_ style.Theme) string {
 }`
 }
 
-func toggleCSS(_ style.Theme) string {
+func toggleCSS(t style.Theme) string {
 	return `/* Choice rows are drawn from the native input itself
    (appearance: none): headless.Choice's anatomy has no indicator
    span, and an input cannot host a pseudo-element — so the box, the
@@ -436,14 +436,12 @@ func toggleCSS(_ style.Theme) string {
   line-height: var(--leading-snug, 1.4);
   min-inline-size: 0;
 }
+.fui-choice:has(.fui-choice__hint) {
+  align-items: flex-start;
+}
 .fui-choice__hint {
   display: block;
-  flex-basis: 100%;
   margin-block-start: var(--spacing-xs, 2px);
-  /* Logical inline-start, like the rest of this sheet: the indent
-     follows the control in RTL, staying under the label, instead of
-     detaching to the physical left of the row. */
-  margin-inline-start: calc(var(--ui-choice-box-size, 1.25rem) + var(--spacing-sm, 4px));
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text-muted, #52525B);
 }
@@ -512,10 +510,10 @@ func toggleCSS(_ style.Theme) string {
   border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
   border-radius: var(--radii-full, 9999px);
   background-color: var(--color-surface-soft, #F4F4F5);
-  background-image: radial-gradient(circle, var(--color-primary-fg, #FFFFFF) 0 7.5px, var(--ui-switch-thumb-rim, rgba(0, 0, 0, 0.18)) 7.5px 8.5px, transparent 9px);
+  background-image: radial-gradient(circle closest-side, var(--color-text-muted, #52525B) 0 80%, transparent 88%);
   background-repeat: no-repeat;
-  background-size: 1.125rem 1.125rem;
-  background-position: left 0.0625rem center;
+  background-size: calc(var(--ui-switch-track-height, 1.25rem) - var(--stroke-thin, 1px) * 2) calc(var(--ui-switch-track-height, 1.25rem) - var(--stroke-thin, 1px) * 2);
+  background-position: left var(--stroke-thin, 1px) center;
   cursor: inherit;
   transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease),
               background-position var(--duration-fast, 150ms) ease;
@@ -523,11 +521,18 @@ func toggleCSS(_ style.Theme) string {
 .fui-switch__input:checked {
   background-color: var(--color-primary, #18181B);
   border-color: var(--color-primary, #18181B);
-  background-position: right 0.0625rem center;
+  background-image: radial-gradient(circle closest-side, var(--color-primary-fg, #FFFFFF) 0 82%, transparent 90%);
+  background-position: right var(--stroke-thin, 1px) center;
 }
 /* The thumb starts and ends on the reading direction's sides. */
-.fui-switch__input:dir(rtl) { background-position: right 0.0625rem center; }
-.fui-switch__input:checked:dir(rtl) { background-position: left 0.0625rem center; }
+.fui-switch__input:dir(rtl) { background-position: right var(--stroke-thin, 1px) center; }
+.fui-switch__input:checked:dir(rtl) { background-position: left var(--stroke-thin, 1px) center; }
+@media ` + style.BelowMD(t) + `, (pointer: coarse) {
+  .fui-switch__input {
+    --ui-switch-track-width: var(--ui-switch-track-width-touch, 3rem);
+    --ui-switch-track-height: var(--ui-switch-track-height-touch, 1.75rem);
+  }
+}
 .fui-switch__text {
   flex: 1 1 auto;
   font-size: var(--text-sm);
@@ -541,9 +546,14 @@ func toggleCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
+.fui-choice--checkbox .fui-choice__input:is(:user-invalid, [aria-invalid="true"]),
+.fui-choice--radio .fui-choice__input:is(:user-invalid, [aria-invalid="true"]),
 .fui-choice__input:is(:user-invalid, [aria-invalid="true"]),
 .fui-switch__input:is(:user-invalid, [aria-invalid="true"]) {
   border-color: var(--color-danger, #B91C1C);
+}
+.fui-choice--radio .fui-choice__input:checked:is(:user-invalid, [aria-invalid="true"]) {
+  background-image: radial-gradient(circle at center, var(--color-danger, #B91C1C) 0 5px, transparent 5.5px);
 }
 .fui-choice__input:disabled,
 .fui-switch__input:disabled {
@@ -639,12 +649,12 @@ func toggleCSS(_ style.Theme) string {
     background-image: radial-gradient(circle at center, Highlight 0 5px, transparent 5.5px);
   }
   .fui-switch__input {
-    background-image: radial-gradient(circle, CanvasText 0 7.5px, transparent 8.5px);
+    background-image: radial-gradient(circle, CanvasText 0 58%, transparent 66%);
   }
   .fui-switch__input:checked {
     background-color: Highlight;
     border-color: Highlight;
-    background-image: radial-gradient(circle, HighlightText 0 7.5px, transparent 8.5px);
+    background-image: radial-gradient(circle, HighlightText 0 58%, transparent 66%);
   }
 }`
 }

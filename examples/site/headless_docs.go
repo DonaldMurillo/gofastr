@@ -508,10 +508,10 @@ var headlessGuides = map[string]headlessGuide{
 		Notes:       "Give PartFieldRow flex-wrap or a responsive minmax grid track so paired fields stack cleanly on narrow phones.",
 	},
 	"Combobox": {
-		Summary:     "Renders an ARIA 1.2 combobox input paired with a role=\"listbox\" popup, keyboard navigation, live status announcements, and either static client filtering, server Island search, or form-embedded Pick mode.",
-		Description: "ID, Name, Label, and either Options or Island (plus NoScriptAction outside Pick mode) are required. headless-combobox drives ArrowUp/ArrowDown active-descendant tracking, Enter activation, Escape dismissal, debounced Island fetches, and hidden Pick value syncing.",
+		Summary:     "Renders an ARIA 1.2 combobox input paired with a role=\"listbox\" popup, customizable non-clickable empty state, keyboard navigation, live status announcements, and either static client filtering, server Island search, or form-embedded Pick mode.",
+		Description: "ID, Name, Label, and either Options or Island (plus NoScriptAction outside Pick mode) are required. headless-combobox drives ArrowUp/ArrowDown active-descendant tracking, Enter activation, Escape dismissal, debounced Island fetches, hidden Pick value syncing, and reveals PartComboboxEmpty (data-hui-combobox-empty, customizable via EmptyText and defaulting to Strings.ComboboxNoResults) while hiding the empty listbox when a query matches zero options.",
 		Source:      []string{"headlessComboboxExample"},
-		Notes:       "Set Inline: true inside a command palette dialog so Escape bubbles out to close the enclosing modal rather than stopping at the listbox.",
+		Notes:       "Set Inline: true inside a command palette dialog so Escape bubbles out to close the enclosing modal rather than stopping at the listbox. Style PartComboboxEmpty with [hidden]{display:none} so the empty message only paints when zero options match.",
 	},
 	"ComboboxRows": {
 		Summary:     "Renders just the role=\"option\" list items returned by an Island search endpoint to swap into a Combobox listbox.",

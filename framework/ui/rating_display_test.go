@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"math"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 )
 
@@ -44,15 +46,57 @@ func TestRatingLabelAndMax(t *testing.T) {
 }
 
 func TestRatingRejectsOutOfRange(t *testing.T) {
-	for _, v := range []int{-1, 6} {
+	for _, v := range []float64{-1, -0.1, 5.1, 6, math.NaN(), math.Inf(1)} {
 		func() {
 			defer func() {
 				if recover() == nil {
-					t.Errorf("Value %d did not panic", v)
+					t.Errorf("Value %v did not panic", v)
 				}
 			}()
 			Rating(RatingDisplayConfig{Value: v})
 		}()
+	}
+}
+
+func TestRatingFractionalPartialFill(t *testing.T) {
+	out := string(Rating(RatingDisplayConfig{Value: 4.8}))
+	for _, want := range []string{
+		`aria-label="4.8 out of 5"`,
+		`data-value="4.8"`,
+		`is-partial`,
+		`width="19.2" height="24" viewBox="0 0 19.2 24" class="fui-rating-display__fill"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("4.8 rating missing %q:\n%s", want, out)
+		}
+	}
+	if got := strings.Count(out, "is-on"); got != 4 {
+		t.Errorf("4.8 full glyphs = %d, want 4", got)
+	}
+	if got := strings.Count(out, "is-partial"); got != 1 {
+		t.Errorf("4.8 partial glyphs = %d, want 1", got)
+	}
+
+	low := string(Rating(RatingDisplayConfig{Value: 3.3}))
+	if !strings.Contains(low, `width="7.2" height="24" viewBox="0 0 7.2 24"`) {
+		t.Errorf("3.3 rating missing 30%% clip (7.2/24):\n%s", low)
+	}
+	if got := strings.Count(low, "is-on"); got != 3 {
+		t.Errorf("3.3 full glyphs = %d, want 3", got)
+	}
+}
+
+func TestRatingCustomIconPartialFill(t *testing.T) {
+	icon := render.HTML(`<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,2 22,22 2,22"/></svg>`)
+	out := string(Rating(RatingDisplayConfig{Value: 2.3, Icon: icon}))
+	for _, want := range []string{
+		`is-partial is-custom`,
+		`class="fui-rating-display__overlay"`,
+		`data-fill="30"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("custom icon partial rating missing %q:\n%s", want, out)
+		}
 	}
 }
 
