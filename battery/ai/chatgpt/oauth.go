@@ -85,10 +85,50 @@ func (s *Session) discover(ctx context.Context) (discovery, error) {
 }
 
 type tokens struct {
-	Access  string  `json:"access_token"`
-	Refresh string  `json:"refresh_token"`
-	ID      string  `json:"id_token"`
-	Kind    string  `json:"token_type"`
-	Life    int64   `json:"expires_in"`
-	Scope   *string `json:"scope"`
+	Access   string      `json:"access_token"`
+	Refresh  string      `json:"refresh_token"`
+	ID       string      `json:"id_token"`
+	Kind     string      `json:"token_type"`
+	Life     int64       `json:"expires_in"`
+	Earliest refreshTime `json:"earliest_refresh_at"`
+	Scope    string      `json:"scope"`
+}
+
+// Explicit null and empty identity or scope fields are invalid. Only
+// omission on a refresh is permission to retain the prior binding.
+func (t *tokens) UnmarshalJSON(data []byte) error {
+	type wire tokens
+	var fields map[string]json.RawMessage
+	var v wire
+	if json.Unmarshal(data, &fields) != nil || json.Unmarshal(data, &v) != nil {
+		return ai.ErrUnauthorized
+	}
+	if fields["scope"] != nil && v.Scope == "" || fields["id_token"] != nil && v.ID == "" {
+		return ai.ErrUnauthorized
+	}
+	*t = tokens(v)
+	return nil
+}
+
+type refreshTime int64
+
+func (t *refreshTime) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var text string
+		if json.Unmarshal(b, &text) != nil {
+			return ai.ErrUnauthorized
+		}
+		when, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			return ai.ErrUnauthorized
+		}
+		*t = refreshTime(when.Unix())
+		return nil
+	}
+	var seconds int64
+	if json.Unmarshal(b, &seconds) != nil || seconds <= 0 {
+		return ai.ErrUnauthorized
+	}
+	*t = refreshTime(seconds)
+	return nil
 }

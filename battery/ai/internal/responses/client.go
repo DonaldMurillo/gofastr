@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"io"
 	"mime"
 	"net/http"
@@ -45,7 +46,9 @@ func (c Client) do(ctx context.Context, key string, body []byte) (*http.Response
 	}
 	res.Body.Close()
 	switch res.StatusCode {
-	case 401, 403:
+	case 403:
+		return nil, ai.ErrUnsupported
+	case 401:
 		return nil, ai.ErrUnauthorized
 	case 429:
 		return nil, ai.ErrLimit
@@ -84,6 +87,9 @@ func (c Client) Models(ctx context.Context, key string, plan bool) ([]ai.Model, 
 }
 
 func (c Client) Stream(ctx context.Context, key string, q ai.Request, yield ai.Yield) error {
+	if yield == nil {
+		return ai.ErrInvalid
+	}
 	payload := map[string]any{"model": q.Model, "stream": true, "store": false, "input": []map[string]string{{"role": "user", "content": q.Input}}}
 	if q.Instructions != "" {
 		payload["instructions"] = q.Instructions
@@ -177,20 +183,29 @@ func (catalog listing) listed() ([]ai.Model, error) {
 
 func dispatch(event, data string, yield ai.Yield) (bool, error) {
 	var msg struct {
-		Type, Delta string
-		Response    struct{ Status string }
+		Type     string           `json:"type"`
+		Delta    *string          `json:"delta"`
+		Error    *json.RawMessage `json:"error"`
+		Response struct {
+			Status     string           `json:"status"`
+			Error      *json.RawMessage `json:"error"`
+			Incomplete *json.RawMessage `json:"incomplete_details"`
+		} `json:"response"`
 	}
-	if json.Unmarshal([]byte(data), &msg) != nil || msg.Type == "" || event != "" && event != msg.Type {
+	if jsonv2.Unmarshal([]byte(data), &msg) != nil || msg.Error != nil || msg.Type == "" || event != "" && event != msg.Type {
 		return false, ai.ErrIncomplete
 	}
 
 	switch msg.Type {
 	case "response.output_text.delta":
-		if err := yield(msg.Delta); err != nil {
+		if msg.Delta == nil {
+			return false, ai.ErrIncomplete
+		}
+		if err := yield(*msg.Delta); err != nil {
 			return false, err
 		}
 	case "response.completed":
-		if msg.Response.Status != "completed" {
+		if msg.Response.Status != "completed" || msg.Response.Error != nil || msg.Response.Incomplete != nil {
 			return false, ai.ErrIncomplete
 		}
 		return true, nil
