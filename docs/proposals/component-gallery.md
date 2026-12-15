@@ -208,19 +208,19 @@ All eleven now have working examples. See [DataTable](#datatable-add-a-sortable-
 
 ### Feedback and loading
 
-- `banner` – Offer a working action and dismissal, not just a warning.
-- `callout` – Compare inline advice and a warning without interrupting reading.
-- `notification` – Show a persistent message next to the transient Toast alternative.
-- `notificationbell` N Open the popover and update the visible and spoken unread count.
-- `toast` E Split client and server examples, label the languages and show stacking.
-- `emptystate` – Contrast no records with no matches and give each a useful action.
-- `spinner` – Put the indicator in a real busy region with a completion state.
-- `progress` E Pair determinate and indeterminate values with their labels and source.
-- `skeleton` – Replace row, avatar and card placeholders with their actual content.
-- `skeletontimeline` – Load a timeline in place without shifting its neighbors.
-- `skeletonline` – Replace a placeholder with the breadcrumb it reserves space for.
-- `pollingindicator` – Show the last refresh and a stopped or stale state.
-- `networkretrybanner` – Let the reader trigger a failed request and successfully retry it.
+- `banner` – Published (needs user check). Published `/components/banner` (working action link + session-remembered dismissal + variants and strip mode) and `/headless/systembanner` + `/headless/alert`, verified live dismissal in `TestE2E_FeedbackAndLoadingGuides` + axe-core checks.
+- `callout` – Published (needs user check). Published `/components/callout` (inline advice vs `Standing: true` warning + semantic tones, cross-linked to `/headless/alert`) and axe-core checks.
+- `notification` – Published (needs user check). Published `/components/notification` (persistent inline row beside transient Toast trigger + semantic variants, cross-linked to `/headless/alert`) and axe-core checks.
+- `notificationbell` – Published (needs user check). Published `/components/notificationbell` (mounted `tracker-bell` popover + live `SignalUnread` controls + `guideSetupNotificationBell` Setup) and `/headless/notificationbell` (with compiled `headlessNotificationBellExample`), verified live badge/aria-label updates and popover open in `TestE2E_FeedbackAndLoadingGuides` + axe-core checks.
+- `toast` – Published (needs user check). Published `/components/toast` (split client stacking and server `X-Gofastr-Toast`/RPC hooks with `guideSetupToastStack` and `guideServeToastPush` Setup blocks) and `/headless/toast`, `/headless/toaststack`, `/headless/toasttemplate`, verified stacking and server-header push in `TestE2E_FeedbackAndLoadingGuides` + axe-core checks.
+- `emptystate` – Published (needs user check). Published `/components/emptystate` (no records vs no search matches with distinct actions + compact mode) and `/headless/emptystate` (with compiled `headlessEmptyStateExample`), verified axe-core checks.
+- `spinner` – Published (needs user check). Published `/components/spinner` (aria-busy region vs completion state + live 500ms RPC button + variants/sizes) and `/headless/spinner` (with compiled `headlessSpinnerExample`), verified live RPC completion in `TestE2E_FeedbackAndLoadingGuides` + axe-core checks.
+- `progress` – Published (needs user check). Published `/components/progress` (determinate and indeterminate `<progress>` bars with visible labels and counts) and `/headless/progress` (with compiled `headlessProgressExample`), verified axe-core checks.
+- `skeleton` – Published (needs user check). Published `/components/skeleton` (avatar, row, and card shimmer placeholders toggling with real content) and `/headless/skeleton` (with compiled `headlessSkeletonExample`), verified tab swap in `TestE2E_FeedbackAndLoadingGuides` + axe-core checks.
+- `skeletontimeline` – Published (needs user check). Published `/components/skeletontimeline` (in-place swap between `SkeletonTimeline` and `ui.Timeline` between fixed neighbors, cross-linked to `/headless/skeleton`) and axe-core checks.
+- `skeletonline` – Published (needs user check). Published `/components/skeletonline` (in-place swap between `SkeletonLine` and `ui.Breadcrumbs`, cross-linked to `/headless/skeleton`) and axe-core checks.
+- `pollingindicator` – Published (needs user check). Published `/components/pollingindicator` (active, paused, and stale heartbeat states plus mode switcher) and axe-core checks.
+- `networkretrybanner` – Published (needs user check). Published `/components/networkretrybanner` (simulated connection loss + live `/__site/livedash/health` retry recovery + 500 RPC contrast, cross-linked to `/headless/systembanner`), verified offline reveal and recovery in `TestE2E_FeedbackAndLoadingGuides` + axe-core checks.
 
 ### Records and activity
 
