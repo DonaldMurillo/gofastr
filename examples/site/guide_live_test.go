@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "statcard", "statstrip", "metricband", "animatedcounter", "gauge", "barchart", "linechart", "piechart", "scatterchart", "heatmap", "sparkline", "waterfall", "icon", "image", "pipelineimage", "thumbnail", "avatar", "avatargroup", "gallery", "lightbox", "carousel", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "rpc-signal", "rpc-open-widget", "rpc-form-signal", "rpc-navigate", "optimisticinlineedit", "optimisticcreate", "optimisticdelete", "optimisticslow", "signal-store", "signal-animate", "scroll-reveal", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "statcard", "statstrip", "metricband", "animatedcounter", "gauge", "barchart", "linechart", "piechart", "scatterchart", "heatmap", "sparkline", "waterfall", "icon", "image", "pipelineimage", "thumbnail", "avatar", "avatargroup", "gallery", "lightbox", "carousel", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "hero", "herosplit", "pricingcard", "authcard", "themetoggle", "themepicker", "rpc-signal", "rpc-open-widget", "rpc-form-signal", "rpc-navigate", "optimisticinlineedit", "optimisticcreate", "optimisticdelete", "optimisticslow", "signal-store", "signal-animate", "scroll-reveal", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -37,6 +37,14 @@ func TestLiveGuides(t *testing.T) {
 				}
 			}
 		})
+	}
+	for _, entry := range componentCatalog {
+		if entry.Slug == "datatable" {
+			continue
+		}
+		if !componentGuides[entry.Slug].published() {
+			t.Errorf("catalog entry %q is not yet published in componentGuides", entry.Slug)
+		}
 	}
 	for slug, want := range map[string][]string{
 		"link":                 {"headless.Button", `href="/headless/button"`, `target="_blank"`, `rel="noopener noreferrer"`, "ui.LinkButton"},
@@ -1502,5 +1510,37 @@ func TestE2E_InteractionRecipeGuides(t *testing.T) {
 		chromedp.Navigate(base+"/components/scroll-reveal"), pageReady(),
 		waitModule(`!!window.__gofastr?.loadedModules?.['reveal']`),
 		waitFor(`document.getElementById('guide-reveal-fade-up')?.classList?.contains('cui-revealed') === true`),
+	)
+}
+
+func TestE2E_PagePatternsAndThemesGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	run := func(name string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Run(name, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(1280, 900)}, actions...)
+			if err := chromedp.Do(ctx, all...); err != nil {
+				t.Fatalf("%s e2e: %v", name, err)
+			}
+		})
+	}
+	run("themetoggle",
+		chromedp.Navigate(base+"/components/themetoggle"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-theme-pill [data-hui-theme-option="light"]`)),
+		waitFor(`document.documentElement.getAttribute('data-color-scheme') === 'light'`),
+		chromedp.Click(chromedp.CSS(`#guide-theme-pill [data-hui-theme-option="dark"]`)),
+		waitFor(`document.documentElement.getAttribute('data-color-scheme') === 'dark'`),
+		chromedp.Click(chromedp.CSS(`#guide-theme-pill [data-hui-theme-option="auto"]`)),
+		waitFor(`localStorage.getItem('gofastr.colorScheme') === null && document.querySelector('#guide-theme-pill [data-hui-theme-option="auto"]')?.getAttribute('aria-checked') === 'true'`),
+	)
+	run("themepicker",
+		chromedp.Navigate(base+"/components/themepicker"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-theme-picker [role="radio"]:nth-of-type(2)`)),
+		waitFor(`Array.from(document.documentElement.classList).some(c => c.startsWith('cui-theme-'))`),
+		chromedp.Click(chromedp.CSS(`#guide-theme-picker [role="radio"]:nth-of-type(1)`)),
+		waitFor(`!Array.from(document.documentElement.classList).some(c => c.startsWith('cui-theme-'))`),
 	)
 }

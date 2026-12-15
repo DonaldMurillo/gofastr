@@ -275,12 +275,12 @@ All eleven now have working examples. See [DataTable](#datatable-add-a-sortable-
 
 ### Page patterns and themes
 
-- `hero` – Show a single call to action, then add secondary actions and media.
-- `herosplit` – Compare with Hero using the same content; check phone order.
-- `pricingcard` – Contrast standard and featured plans with working destinations.
-- `authcard` – Show what belongs to the shell versus the sign-in form and handler.
-- `themetoggle` – Cycle system, light and dark and restore the starting preference.
-- `themepicker` – Show theme registration and how to reset the selection.
+- `hero` – Published (needs user check). Added `HeroConfig.HeadingLevel` (1–6, default 1) in `framework/ui/hero.go` with `TestHeroHeadingLevel` and updated `framework/docs/content/ui-new-components.md` so embedded hero previews keep a single page `<h1>`; published `/components/hero` (centered single CTA + split media hero with secondary action and footer) and axe-core checks.
+- `herosplit` – Published (needs user check). Published `/components/herosplit` (media-wide with `HeadingID` + copy-wide split, checking phone stacking order) and axe-core checks.
+- `pricingcard` – Published (needs user check). Published `/components/pricingcard` (three-tier CSS subgrid-aligned comparison contrasting standard and featured plans with working GET destinations) and axe-core checks.
+- `authcard` – Published (needs user check). Published `/components/authcard` (shell `Alert` + `Notice` framing `ui.Form` inside `Body` + footer links) and axe-core checks.
+- `themetoggle` – Published (needs user check). Published `/components/themetoggle` (three-way pill + icon and custom-label cycle buttons), verified Light → Dark → System reset cycle in `TestE2E_PagePatternsAndThemesGuides` + axe-core checks.
+- `themepicker` – Published (needs user check). Published `/components/themepicker` (registered `guideForestTheme` override with `Setup` snippet + full-width picker), verified Forest override and App default reset in `TestE2E_PagePatternsAndThemesGuides` + axe-core checks.
 
 ### Building interfaces → Interaction recipes
 
