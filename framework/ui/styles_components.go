@@ -604,6 +604,12 @@ func formFieldCSS(_ style.Theme) string {
   border-color: var(--color-danger, #B91C1C);
   box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
 }
+.fui-input:disabled {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text-muted, #52525B);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
 /* A control an InputGroup wraps fills the field's control track, and
    a whole Field inside a group keeps the group from overflowing: the
    group's flex children need min-width 0 the same way the grid's

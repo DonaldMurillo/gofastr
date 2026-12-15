@@ -39,6 +39,18 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessCopyButtonExample"},
 		Notes:       "Target must be an element ID (a leading \"#\" is stripped). Keeping the target readable in the DOM guarantees copyable text even without JavaScript; password inputs are refused automatically.",
 	},
+	"Field": {
+		Summary:     "Pairs a <label>, optional hint, control callback, and server error message with automatic aria-describedby (error before hint) and aria-invalid wiring.",
+		Description: "Field invokes your build callback with a headless.FieldControl holding ID, DescribedBy, Invalid, and Required, so any input, textarea, or select receives consistent accessibility wiring. Set ReserveError: true to emit an empty data-hui-field-error node that client scripts can populate without shifting markup.",
+		Source:      []string{"headlessFieldExample"},
+		Notes:       "Label and For are required. Hint renders between the label and the control, while Error renders below the control and is listed first in aria-describedby so assistive technology announces errors ahead of help text.",
+	},
+	"Input": {
+		Summary:     "Renders a semantic <input> control carrying typed Name, Type, Value, Placeholder, Disabled, Required, Invalid, and aria-describedby wiring.",
+		Description: "Compose headless.Input inside headless.Field to receive ID, DescribedBy, Invalid, and Required from FieldControl, or render it standalone with AriaLabel where a visible label cannot appear. Pass standard HTML attributes such as autocomplete or minlength via Extra, and numeric/date bounds (min, max, step) via Owned.",
+		Source:      []string{"headlessInputExample"},
+		Notes:       "Name is required so every input submits a value. Type defaults to \"text\". Owned accepts only min, max, and step and takes precedence over Extra.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",
