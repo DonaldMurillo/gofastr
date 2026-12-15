@@ -36,6 +36,10 @@ type ComboboxConfig struct {
 	// DebounceMs is the input debounce. Default 250.
 	DebounceMs int
 
+	// EmptyText is the non-clickable message shown when no options match
+	// the query. Empty defaults to localized "No matches".
+	EmptyText string
+
 	// Class rides the wrapper beside the component's own class.
 	Class string
 
@@ -63,6 +67,7 @@ func Combobox(cfg ComboboxConfig) render.HTML {
 		headless.PartComboboxInput:   "fui-combobox__input",
 		headless.PartComboboxListbox: "fui-combobox__listbox",
 		headless.PartComboboxOption:  "fui-combobox__option",
+		headless.PartComboboxEmpty:   "fui-combobox__empty",
 		headless.PartComboboxStatus:  "fui-visually-hidden",
 		headless.PartText:            "fui-combobox__option-label",
 		headless.PartComboboxMeta:    "fui-combobox__option-meta",
@@ -75,6 +80,7 @@ func Combobox(cfg ComboboxConfig) render.HTML {
 		Island:         cfg.Island,
 		NoScriptAction: cfg.NoScriptAction,
 		DebounceMS:     cfg.DebounceMs,
+		EmptyText:      cfg.EmptyText,
 		Options:        cfg.Options,
 		ExtraAttrs:     headless.Safe(cfg.ExtraAttrs),
 		Strings:        StringsFor(ctx),
@@ -151,6 +157,23 @@ func comboboxCSS(_ style.Theme) string {
   z-index: var(--z-dropdown, 100);
 }
 [data-cui-comp="ui-combobox"] .fui-combobox__listbox[hidden] { display: none; }
+[data-cui-comp="ui-combobox"] .fui-combobox__empty {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  margin: var(--spacing-sm, 4px) 0 0 0;
+  padding: calc(var(--spacing-sm, 4px) * 2) calc(var(--spacing-sm, 4px) * 3);
+  background: var(--color-surface, #FFFFFF);
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-radius: var(--radii-lg, 10px);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+  cursor: default;
+  user-select: none;
+  z-index: var(--z-dropdown, 100);
+}
+[data-cui-comp="ui-combobox"] .fui-combobox__empty[hidden] { display: none; }
 [data-cui-comp="ui-combobox"] .fui-combobox__option[hidden] {
   /* Author origin beats the UA's [hidden]{display:none} regardless of
      specificity, so the option rules below (display:block, and

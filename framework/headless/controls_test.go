@@ -121,9 +121,13 @@ func TestNumberInputStepsAreNamedAndWired(t *testing.T) {
 		`aria-label="Decrement Replicas"`,
 		`aria-label="Increment Replicas"`,
 		`data-hui-number-input-for="replicas"`,
-		`min="1"`, `max="10"`, `step="1"`, `value="3"`,
+		`min="1"`, `max="10"`, `step="1"`, `value="3"`, `inputmode="numeric"`,
 	} {
 		has(t, got, want, "the stepper's wiring is incomplete")
+	}
+	neg := -5
+	if h := string(NumberInput(NumberInputProps{Name: "offset", Label: "Offset", Min: &neg}, nil)); strings.Contains(h, `inputmode=`) {
+		t.Errorf("negative-capable NumberInput should omit inputmode so iOS keeps the minus key: %s", h)
 	}
 	// The control's description carries the rule it obeys.
 	helped := NumberInput(NumberInputProps{Name: "port", Label: "Port", Help: "1024 up"}, nil)

@@ -16,30 +16,31 @@
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
 
-  function within(root, sel) {
-    const out = [];
-    if (root.matches && root.matches(sel)) out.push(root);
-    if (root.querySelectorAll) out.push(...root.querySelectorAll(sel));
-    return out;
-  }
-
   function inputOf(lb) {
-    if (!lb.id) return null;
-    return document.querySelector('[data-hui-combobox-input][aria-controls="' + cssEscape(lb.id) + '"]');
+    return lb && lb.id ? document.querySelector('[data-hui-combobox-input][aria-controls="' + CSS.escape(lb.id) + '"]') : null;
   }
 
-  function cssEscape(s) {
-    if (window.CSS && CSS.escape) return CSS.escape(s);
-    let out = '';
-    if (s.length > 0 && s.charCodeAt(0) >= 48 && s.charCodeAt(0) <= 57) {
-      out = '\\3' + s.charAt(0) + ' ';
-      s = s.slice(1);
-    }
-    return out + s.replace(/([!"#$%&'()*+,./:;<=>?@[\]^`{|}~])/g, '\\$1');
+  function partOf(lb, sel) {
+    const input = inputOf(lb);
+    const root = input && input.closest('[data-hui-combobox]');
+    return root && root.querySelector(sel);
+  }
+
+  function lbOf(input) {
+    const id = input && input.getAttribute('aria-controls');
+    return id ? document.getElementById(id) : null;
+  }
+
+  function closest(t, sel) {
+    return t && t.closest ? t.closest(sel) : null;
+  }
+
+  function clearActive(lb) {
+    for (const o of lb.querySelectorAll('[role="option"].is-active')) o.classList.remove('is-active');
   }
 
   function highlight(lb, opt) {
-    for (const o of lb.querySelectorAll('[role="option"].is-active')) o.classList.remove('is-active');
+    clearActive(lb);
     if (opt) {
       opt.classList.add('is-active');
       // The list scrolls to keep the active row in sight; "nearest"
@@ -50,14 +51,8 @@
     }
   }
 
-  function statusOf(lb) {
-    const input = inputOf(lb);
-    const root = input && input.closest('[data-hui-combobox]');
-    return root && root.querySelector('[data-hui-combobox-status]');
-  }
-
   function say(lb, what) {
-    const status = statusOf(lb);
+    const status = partOf(lb, '[data-hui-combobox-status]');
     if (status) status.textContent = what || '';
   }
 
@@ -69,26 +64,29 @@
     if (!fmt) return;
     const n = lb.querySelectorAll('[role="option"]:not([hidden])').length;
     if (n === 0) {
-      const status = statusOf(lb);
+      const status = partOf(lb, '[data-hui-combobox-status]');
       say(lb, (status && status.getAttribute('data-hui-combobox-no-results')) || '');
       return;
     }
     say(lb, fmt.replaceAll('{{n}}', () => NS.formatNumber(n)));
   }
 
-  function closeListbox(input, lb) {
-    input.setAttribute('aria-expanded', 'false');
-    input.setAttribute('aria-activedescendant', '');
+  // mode: 0 closed, 1 listbox open, 2 empty message open.
+  function setPanel(input, lb, mode) {
+    const empty = partOf(lb, '[data-hui-combobox-empty]');
+    if (empty) empty.hidden = mode !== 2;
     if (lb) {
-      lb.setAttribute('hidden', '');
-      for (const o of lb.querySelectorAll('[role="option"].is-active')) o.classList.remove('is-active');
+      lb.hidden = mode !== 1;
+      if (mode !== 1) clearActive(lb);
     }
+    input.setAttribute('aria-expanded', mode === 1 || (mode === 2 && !!empty) ? 'true' : 'false');
+    if (mode !== 1) input.setAttribute('aria-activedescendant', '');
   }
 
-  function openListbox(input, lb) {
-    if (!lb) return;
-    input.setAttribute('aria-expanded', 'true');
-    lb.removeAttribute('hidden');
+  function syncPanel(input, lb) {
+    if (lb.querySelector('[role="option"]:not([hidden])')) setPanel(input, lb, 1);
+    else if ((input.value || '').trim()) setPanel(input, lb, 2);
+    else setPanel(input, lb, 0);
   }
 
   // sameOriginDest for the pre-boot pick path: a javascript: or data:
@@ -128,13 +126,13 @@
     if (hidden) {
       setPicked(input, hidden, opt.getAttribute('data-value') || '',
         opt.getAttribute('data-label') || (opt.textContent || '').trim());
-      closeListbox(input, lb);
+      setPanel(input, lb, 0);
       return;
     }
     const val = opt.getAttribute('data-value') || (opt.textContent || '').trim();
     input.value = val;
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    closeListbox(input, lb);
+    setPanel(input, lb, 0);
     if (navigationClaimed) return;
     // A picked option's destination rides data-cui-push-state (or the
     // anchor's own href): a same-origin pick navigates through the SPA
@@ -170,30 +168,19 @@
   // goes on to close the dialog.
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
+    const input = closest(e.target, '[data-hui-combobox-input]');
     if (!input || input.hasAttribute('data-hui-combobox-inline') || input.getAttribute('aria-expanded') !== 'true') return;
-    const lbId = input.getAttribute('aria-controls');
-    const lb = lbId && document.getElementById(lbId);
+    const lb = lbOf(input);
     if (!lb) return;
     e.preventDefault();
     e.stopPropagation();
-    closeListbox(input, lb);
+    setPanel(input, lb, 0);
   }, true);
 
   document.addEventListener('keydown', function (e) {
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
-    if (!input) return;
-    // IME composition (CJK input): the keys belong to the candidate
-    // window. The Enter that confirms a conversion would otherwise
-    // pick the highlighted option and its preventDefault would kill
-    // the composition; the arrows move through candidates, and Escape
-    // cancels the conversion, not the query. Safari reports the
-    // keydown that ends a composition with isComposing false and the
-    // IME's keyCode 229, so that is the input method's key too.
-    if (e.isComposing || e.keyCode === 229) return;
-    const lbId = input.getAttribute('aria-controls');
-    if (!lbId) return;
-    const lb = document.getElementById(lbId);
+    const input = closest(e.target, '[data-hui-combobox-input]');
+    if (!input || e.isComposing || e.keyCode === 229) return;
+    const lb = lbOf(input);
     if (!lb) return;
     const opts = options(lb);
     const activeId = input.getAttribute('aria-activedescendant');
@@ -204,14 +191,14 @@
       case 'ArrowDown': {
         if (opts.length === 0) return;
         e.preventDefault();
-        if (!isOpen) { openListbox(input, lb); highlight(lb, opts[0]); return; }
+        if (!isOpen) { setPanel(input, lb, 1); highlight(lb, opts[0]); return; }
         highlight(lb, opts[(activeIdx + 1 + opts.length) % opts.length]);
         return;
       }
       case 'ArrowUp': {
         if (opts.length === 0) return;
         e.preventDefault();
-        if (!isOpen) { openListbox(input, lb); highlight(lb, opts[opts.length - 1]); return; }
+        if (!isOpen) { setPanel(input, lb, 1); highlight(lb, opts[opts.length - 1]); return; }
         highlight(lb, opts[activeIdx < 0 ? opts.length - 1 : (activeIdx - 1 + opts.length) % opts.length]);
         return;
       }
@@ -240,30 +227,31 @@
           e.preventDefault();
           input.value = '';
           input.dispatchEvent(new Event('input', { bubbles: true }));
-          closeListbox(input, lb);
+          setPanel(input, lb, 0);
         }
         return;
       }
       case 'Tab': {
-        if (isOpen) closeListbox(input, lb);
+        if (isOpen) setPanel(input, lb, 0);
         return;
       }
     }
   });
 
   document.addEventListener('mousedown', function (e) {
-    const opt = e.target && e.target.closest && e.target.closest('[role="option"]');
-    if (opt && opt.closest('[data-hui-combobox-listbox]')) e.preventDefault();
+    const opt = closest(e.target, '[role="option"]');
+    if ((opt && opt.closest('[data-hui-combobox-listbox]')) || closest(e.target, '[data-hui-combobox-empty]')) {
+      e.preventDefault();
+    }
   });
 
   // Click-to-pick, delegated so island-swapped options are covered.
   document.addEventListener('click', function (e) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    const opt = e.target && e.target.closest && e.target.closest('[role="option"]');
+    const opt = closest(e.target, '[role="option"]');
     if (!opt || opt.getAttribute('aria-disabled') === 'true') return;
     const lb = opt.closest('[data-hui-combobox-listbox]');
-    if (!lb || !lb.id) return;
-    const input = inputOf(lb);
+    const input = lb && lb.id && inputOf(lb);
     if (!input) return;
     pickOption(input, lb, opt, e._cuiNav || (e.defaultPrevented && !e._cuiSig));
     e.preventDefault();
@@ -272,23 +260,23 @@
   // Focus auto-open: a refocused input whose listbox already holds
   // options reopens so the reader can continue.
   document.addEventListener('focusin', function (e) {
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
+    const input = closest(e.target, '[data-hui-combobox-input]');
     if (!input) return;
     // A picker selects its label on focus: typing searches afresh
     // rather than appending to the picked name.
     if (pickValueOf(input) && input.select) input.select();
-    const lbId = input.getAttribute('aria-controls');
-    const lb = lbId ? document.getElementById(lbId) : null;
-    if (lb && lb.querySelector('[role="option"]')) openListbox(input, lb);
+    const lb = lbOf(input);
+    if (!lb) return;
+    if (lb.hasAttribute('data-hui-combobox-static')) syncPanel(input, lb);
+    else if (lb.querySelector('[role="option"]')) setPanel(input, lb, 1);
   });
 
   // A picker's input leaving focus keeps the value it shows: typed
   // text that was never picked goes back to the committed label, and
   // an emptied input clears the value.
   document.addEventListener('focusout', function (e) {
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
-    if (!input) return;
-    const hidden = pickValueOf(input);
+    const input = closest(e.target, '[data-hui-combobox-input]');
+    const hidden = input && pickValueOf(input);
     if (!hidden) return;
     if (!(input.value || '').trim()) setPicked(input, hidden, '', '');
     else if (input.value !== committedLabel(input)) input.value = committedLabel(input);
@@ -297,10 +285,10 @@
   // Outside-click closes any open combobox.
   document.addEventListener('click', function (e) {
     for (const input of document.querySelectorAll('[data-hui-combobox-input][aria-expanded="true"]')) {
-      const lbId = input.getAttribute('aria-controls');
-      const lb = lbId ? document.getElementById(lbId) : null;
-      if (input.contains(e.target) || (lb && lb.contains(e.target))) continue;
-      closeListbox(input, lb);
+      const lb = lbOf(input);
+      const empty = partOf(lb, '[data-hui-combobox-empty]');
+      if (input.contains(e.target) || (lb && lb.contains(e.target)) || (empty && empty.contains(e.target))) continue;
+      setPanel(input, lb, 0);
     }
   });
 
@@ -309,7 +297,7 @@
   // says the word until the swap lands and the arrival pass announces
   // the count. The word rides the loader carrier's hook.
   document.addEventListener('input', function (e) {
-    const loader = e.target && e.target.closest && e.target.closest('[data-hui-combobox-loader]');
+    const loader = closest(e.target, '[data-hui-combobox-loader]');
     if (loader) {
       const root = loader.closest('[data-hui-combobox]');
       const status = root && root.querySelector('[data-hui-combobox-status]');
@@ -322,21 +310,18 @@
   // clears, highlight the first match, and announce through the count
   // sentence.
   document.addEventListener('input', function (e) {
-    const input = e.target && e.target.closest && e.target.closest('[data-hui-combobox-input]');
-    if (!input) return;
-    const lbId = input.getAttribute('aria-controls');
-    const lb = lbId ? document.getElementById(lbId) : null;
+    const input = closest(e.target, '[data-hui-combobox-input]');
+    const lb = lbOf(input);
     if (!lb || !lb.hasAttribute('data-hui-combobox-static')) return;
     const q = (input.value || '').toLowerCase().trim();
     let firstVisible = null;
-    let anyVisible = false;
-    lb.querySelectorAll('[role="option"]').forEach(function (opt) {
-      const match = !q || (opt.textContent || '').toLowerCase().indexOf(q) !== -1;
+    for (const opt of lb.querySelectorAll('[role="option"]')) {
+      const match = !q || (opt.textContent || '').toLowerCase().includes(q);
       opt.hidden = !match;
-      if (match) { anyVisible = true; if (!firstVisible) firstVisible = opt; }
-    });
-    if (anyVisible) { openListbox(input, lb); highlight(lb, firstVisible); }
-    else input.setAttribute('aria-activedescendant', '');
+      if (match && !firstVisible) firstVisible = opt;
+    }
+    if (firstVisible) { setPanel(input, lb, 1); highlight(lb, firstVisible); }
+    else setPanel(input, lb, 2);
     announce(lb);
   });
 
@@ -350,7 +335,12 @@
   function watchIsland(lb) {
     if (watched.has(lb) || typeof MutationObserver !== 'function') return;
     watched.add(lb);
-    new MutationObserver(function () { announce(lb); }).observe(lb, { childList: true });
+    new MutationObserver(function () {
+      announce(lb);
+      if (lb.hasAttribute('data-search')) return;
+      const input = inputOf(lb);
+      if (input && document.activeElement === input) syncPanel(input, lb);
+    }).observe(lb, { childList: true });
   }
 
   // The arrival pass: announce the static list's count, and watch each
@@ -360,11 +350,13 @@
   // would open the list never reaches it.
   function scan(root) {
     const scope = root && root.querySelectorAll ? root : document;
-    for (const lb of within(scope, '[data-hui-combobox-listbox]')) {
+    const list = scope.matches && scope.matches('[data-hui-combobox-listbox]')
+      ? [scope] : scope.querySelectorAll('[data-hui-combobox-listbox]');
+    for (const lb of list) {
       if (lb.hasAttribute('data-hui-combobox-static')) {
         announce(lb);
         const input = inputOf(lb);
-        if (input && document.activeElement === input && lb.querySelector('[role="option"]')) openListbox(input, lb);
+        if (input && document.activeElement === input && lb.querySelector('[role="option"]')) setPanel(input, lb, 1);
       } else watchIsland(lb);
     }
   }

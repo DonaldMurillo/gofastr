@@ -89,3 +89,17 @@ func TestTagInputDisabledCSS(t *testing.T) {
 		}
 	}
 }
+
+func TestTagInputAnchorsAddButtonAndShrinksField(t *testing.T) {
+	css := tagInputCSS(style.Theme{})
+	for _, want := range []string{
+		`position: relative;`,
+		`min-inline-size: 0;`,
+		`position: absolute;`,
+		`inset-inline-end: var(--spacing-sm, 4px);`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("tagInputCSS missing %q:\n%s", want, css)
+		}
+	}
+}

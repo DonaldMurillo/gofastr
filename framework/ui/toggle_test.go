@@ -91,6 +91,41 @@ func TestCheckboxHelpRidesTheRunAsTheHintPart(t *testing.T) {
 	}
 }
 
+func TestChoiceHintAlignsFlushWithLabelText(t *testing.T) {
+	css := toggleCSS(style.Theme{})
+	hintRule := css[strings.Index(css, ".fui-choice__hint {"):]
+	hintRule = hintRule[:strings.Index(hintRule, "}")+1]
+	if strings.Contains(hintRule, "margin-inline-start") {
+		t.Fatalf(".fui-choice__hint sits inside .fui-choice__text and must not double-indent with margin-inline-start:\n%s", hintRule)
+	}
+	if !strings.Contains(css, ".fui-choice:has(.fui-choice__hint)") {
+		t.Fatalf("toggleCSS must top-align the checkbox/radio box with the first line when a hint is present:\n%s", css)
+	}
+}
+
+func TestCheckedChoiceInvalidBeatsCheckedSpecificity(t *testing.T) {
+	css := toggleCSS(style.Theme{})
+	for _, want := range []string{
+		`.fui-choice--checkbox .fui-choice__input:is(:user-invalid, [aria-invalid="true"])`,
+		`.fui-choice--radio .fui-choice__input:is(:user-invalid, [aria-invalid="true"])`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("toggleCSS missing checked-equal-specificity invalid rule %q (without it, :checked overrides the danger border)", want)
+		}
+	}
+}
+
+func TestSwitchScalesUpOnTouchAndNarrowViewports(t *testing.T) {
+	css := toggleCSS(style.Theme{})
+	if !strings.Contains(css, "--ui-switch-track-width-touch") || !strings.Contains(css, "circle closest-side") {
+		t.Fatalf("toggleCSS must scale switch track and thumb proportionally on touch/narrow screens:\n%s", css)
+	}
+	stCSS := signalToggleCSS(style.Theme{})
+	if !strings.Contains(stCSS, "--ui-toggle-track-width-touch") {
+		t.Fatalf("signalToggleCSS must scale toggle track on touch/narrow screens:\n%s", stCSS)
+	}
+}
+
 func TestRadioRequiresValue(t *testing.T) {
 	defer func() { recover() }()
 	Radio(ToggleConfig{Name: "n", Label: "x"})

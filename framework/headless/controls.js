@@ -157,10 +157,19 @@
     const high = root.querySelector('[data-hui-range-slider-high]');
     const out = root.querySelector('[data-hui-range-slider-output]');
     if (!low || !high) return;
-    if (parseFloat(low.value) > parseFloat(high.value)) {
-      if (moved === low) low.value = high.value;
-      else high.value = low.value;
+    let lo = parseFloat(low.value);
+    let hi = parseFloat(high.value);
+    if (lo > hi) {
+      if (moved === low) { low.value = high.value; lo = hi; }
+      else { high.value = low.value; hi = lo; }
     }
+    const min = parseFloat(low.min || '0');
+    const max = parseFloat(low.max || '100');
+    // When both thumbs stack in the upper half (especially at Max), mark
+    // low as top so the stylesheet raises it above high and pointer/touch
+    // dragging can always pull low left.
+    if (lo >= hi && lo > (min + max) / 2) low.setAttribute('data-hui-range-slider-top', '');
+    else low.removeAttribute('data-hui-range-slider-top');
     if (out) {
       const fmt = out.getAttribute('data-hui-range-slider-output') || '';
       out.textContent = fmt.replaceAll('{{low}}', () => valueText(low)).replaceAll('{{high}}', () => valueText(high));

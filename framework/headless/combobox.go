@@ -15,6 +15,7 @@ const (
 	PartComboboxInput   Part = "combobox-input"
 	PartComboboxListbox Part = "combobox-listbox"
 	PartComboboxOption  Part = "combobox-option"
+	PartComboboxEmpty   Part = "combobox-empty"
 	PartComboboxStatus  Part = "combobox-status"
 	PartComboboxMeta    Part = "combobox-meta"
 )
@@ -77,14 +78,17 @@ type ComboboxProps struct {
 	// Inline lays the listbox out in flow, and Escape goes on to the surface around it.
 	Inline bool
 
+	// EmptyText is the non-clickable message shown when filtering or searching
+	// yields no matches. Empty falls back to Strings.ComboboxNoResults ("No matches").
+	EmptyText string
+
 	ExtraAttrs html.Attrs
 
 	Parts   Parts
 	Strings *Strings
 }
 
-// Combobox renders the search input with its listbox.
-func Combobox(p ComboboxProps, s Classes) render.HTML {
+func validateCombobox(p ComboboxProps, hasStatic bool) {
 	if p.ID == "" {
 		panic("headless: Combobox requires ID — the listbox is paired to the input by it")
 	}
@@ -92,18 +96,7 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 		panic("headless: Combobox requires Name — the no-script form submits the query under it")
 	}
 	checkLabel("Combobox", "Label", p.Label)
-	hasStatic := len(p.Options) > 0 && p.Pick == nil
-	if p.Pick != nil {
-		if p.Island == nil {
-			panic("headless: Combobox Pick requires Island — a picker searches the server")
-		}
-		if p.NoScriptAction != "" {
-			panic("headless: Combobox Pick refuses NoScriptAction — its form would nest inside the host form the picker submits with")
-		}
-		if p.Pick.Name == "" {
-			panic("headless: Combobox Pick requires Name — the hidden input submits the picked value under it")
-		}
-	}
+	validateComboboxPick(p)
 	if p.Island == nil && !hasStatic {
 		panic("headless: Combobox requires Island or Options — a combobox whose results come from nowhere is a text field")
 	}
@@ -122,17 +115,24 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 	if p.DebounceMS < 0 {
 		panic("headless: Combobox DebounceMS " + strconv.Itoa(p.DebounceMS) + " is negative — a negative debounce fires before the keystroke")
 	}
-	w := p.Strings.Resolve()
-	debounce := p.DebounceMS
-	if debounce == 0 {
-		debounce = 250
+}
+
+func validateComboboxPick(p ComboboxProps) {
+	if p.Pick == nil {
+		return
 	}
-	listboxID := p.ID + "-listbox"
+	if p.Island == nil {
+		panic("headless: Combobox Pick requires Island — a picker searches the server")
+	}
+	if p.NoScriptAction != "" {
+		panic("headless: Combobox Pick refuses NoScriptAction — its form would nest inside the host form the picker submits with")
+	}
+	if p.Pick.Name == "" {
+		panic("headless: Combobox Pick requires Name — the hidden input submits the picked value under it")
+	}
+}
 
-	p.Options = slices.Clone(p.Options)
-	checkNoDuplicateIDs("Combobox", deriveOptionIDs(listboxID, p.Options))
-
-	b := p.Parts.Box(s)
+func comboboxInputAttrs(p ComboboxProps, listboxID string) map[string]string {
 	inputAttrs := Attrs(map[string]string{
 		"type":              "text",
 		"id":                p.ID,
@@ -151,36 +151,34 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 	if p.Placeholder != "" {
 		inputAttrs["placeholder"] = scrubControlBytes(p.Placeholder)
 	}
-	if c := p.Control; c != nil {
-		if c.ID != p.ID {
-			panic("headless: Combobox Control.ID " + c.ID + " is not the input's ID " + p.ID + " — the field's label would name nothing")
-		}
-		if c.DescribedBy != "" {
-			inputAttrs["aria-describedby"] = c.DescribedBy
-		}
-		if c.Invalid {
-			inputAttrs["aria-invalid"] = "true"
-		}
-		if c.Required {
-			inputAttrs["aria-required"] = "true"
-		}
-	}
+	applyComboboxControl(inputAttrs, p.ID, p.Control)
 	if p.Pick != nil {
 		inputAttrs["form"] = p.ID + "-search"
 		inputAttrs["value"] = scrubControlBytes(p.Pick.Label)
 	}
+	return inputAttrs
+}
 
-	carrierAttrs := Attrs(map[string]string{})
-	if p.Island != nil && !hasStatic {
-		carrierAttrs["data-cui-rpc"] = p.Island.Endpoint
-		carrierAttrs["data-cui-rpc-method"] = "POST"
-		carrierAttrs["data-cui-rpc-trigger"] = "input"
-		carrierAttrs["data-cui-rpc-debounce-ms"] = strconv.Itoa(debounce)
-		carrierAttrs["data-cui-rpc-signal"] = p.Island.Signal
-		carrierAttrs["data-hui-combobox-loading"] = w.ComboboxLoading
-		Mark(carrierAttrs, "data-hui-combobox-loader")
+func applyComboboxControl(inputAttrs map[string]string, id string, c *FieldControl) {
+	if c == nil {
+		return
 	}
+	if c.ID != id {
+		panic("headless: Combobox Control.ID " + c.ID + " is not the input's ID " + id + " — the field's label would name nothing")
+	}
+	if c.DescribedBy != "" {
+		inputAttrs["aria-describedby"] = c.DescribedBy
+	}
+	if c.Invalid {
+		inputAttrs["aria-invalid"] = "true"
+	}
+	if c.Required {
+		inputAttrs["aria-required"] = "true"
+	}
+}
 
+func comboboxListboxParts(b Box, p ComboboxProps, w *Strings, listboxID string, hasStatic bool, debounce int) (map[string]string, map[string]string, []render.HTML) {
+	carrierAttrs := Attrs(map[string]string{})
 	listboxAttrs := Attrs(map[string]string{
 		"id":         listboxID,
 		"role":       "listbox",
@@ -189,14 +187,20 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 	Mark(listboxAttrs, "data-hui-combobox-listbox")
 	listboxAttrs["data-hui-combobox-count"] = w.ComboboxResultCount
 	if p.Island != nil && !hasStatic {
+		carrierAttrs["data-cui-rpc"] = p.Island.Endpoint
+		carrierAttrs["data-cui-rpc-method"] = "POST"
+		carrierAttrs["data-cui-rpc-trigger"] = "input"
+		carrierAttrs["data-cui-rpc-debounce-ms"] = strconv.Itoa(debounce)
+		carrierAttrs["data-cui-rpc-signal"] = p.Island.Signal
+		carrierAttrs["data-hui-combobox-loading"] = w.ComboboxLoading
+		Mark(carrierAttrs, "data-hui-combobox-loader")
 		listboxAttrs["data-cui-signal"] = p.Island.Signal
 		listboxAttrs["data-cui-signal-mode"] = "html"
 		Mark(listboxAttrs, "hidden")
 	}
 	var rows []render.HTML
 	if hasStatic {
-		Mark(listboxAttrs, "data-hui-combobox-static")
-		Mark(listboxAttrs, "hidden")
+		Mark(listboxAttrs, "data-hui-combobox-static", "hidden")
 		for _, o := range p.Options {
 			rows = append(rows, comboboxOptionEl(b, o, false, false))
 		}
@@ -206,10 +210,43 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 			rows = append(rows, comboboxOptionEl(b, o, true, false))
 		}
 	}
+	return carrierAttrs, listboxAttrs, rows
+}
 
-	statusAttrs := Attrs(map[string]string{"role": "status"})
+func comboboxPickHidden(pick *ComboboxPick) render.HTML {
+	value := Attrs(map[string]string{"type": "hidden", "name": pick.Name, "value": pick.Value})
+	if pick.Form != "" {
+		value["form"] = pick.Form
+	}
+	Mark(value, "data-hui-combobox-value")
+	return render.VoidTag("input", Internal(value))
+}
+
+// Combobox renders the search input with its listbox.
+func Combobox(p ComboboxProps, s Classes) render.HTML {
+	hasStatic := len(p.Options) > 0 && p.Pick == nil
+	validateCombobox(p, hasStatic)
+	w := p.Strings.Resolve()
+	debounce := p.DebounceMS
+	if debounce == 0 {
+		debounce = 250
+	}
+	listboxID := p.ID + "-listbox"
+	p.Options = slices.Clone(p.Options)
+	checkNoDuplicateIDs("Combobox", deriveOptionIDs(listboxID, p.Options))
+
+	b := p.Parts.Box(s)
+	inputAttrs := comboboxInputAttrs(p, listboxID)
+	carrierAttrs, listboxAttrs, rows := comboboxListboxParts(b, p, w, listboxID, hasStatic, debounce)
+
+	noResults := w.ComboboxNoResults
+	if p.EmptyText != "" {
+		noResults = scrubControlBytes(p.EmptyText)
+	}
+	statusAttrs := Attrs(map[string]string{"role": "status", "data-hui-combobox-no-results": noResults})
 	Mark(statusAttrs, "data-hui-combobox-status")
-	statusAttrs["data-hui-combobox-no-results"] = w.ComboboxNoResults
+	emptyAttrs := Attrs(map[string]string{"aria-hidden": "true"})
+	Mark(emptyAttrs, "data-hui-combobox-empty", "hidden")
 
 	wrapped := p.NoScriptAction != ""
 	labelAttrs := Attrs(map[string]string{"for": p.ID})
@@ -217,9 +254,9 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 		labelAttrs = Internal(labelAttrs)
 		carrierAttrs = Internal(carrierAttrs)
 		listboxAttrs = Internal(listboxAttrs)
+		emptyAttrs = Internal(emptyAttrs)
 		statusAttrs = Internal(statusAttrs)
 	}
-	status := b.El("span", PartComboboxStatus, statusAttrs, render.HTML(""))
 
 	var body []render.HTML
 	if p.Control == nil {
@@ -227,18 +264,14 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 			render.Text(scrubControlBytes(p.Label))))
 	}
 	if p.Pick != nil {
-		value := Attrs(map[string]string{"type": "hidden", "name": p.Pick.Name, "value": p.Pick.Value})
-		if p.Pick.Form != "" {
-			value["form"] = p.Pick.Form
-		}
-		Mark(value, "data-hui-combobox-value")
-		body = append(body, render.VoidTag("input", Internal(value)))
+		body = append(body, comboboxPickHidden(p.Pick))
 	}
 	body = append(body,
 		b.El("div", PartComboboxForm, carrierAttrs,
 			b.El("input", PartComboboxInput, inputAttrs)),
 		b.El("ul", PartComboboxListbox, listboxAttrs, rows...),
-		status,
+		b.El("p", PartComboboxEmpty, emptyAttrs, render.Text(noResults)),
+		b.El("span", PartComboboxStatus, statusAttrs, render.HTML("")),
 	)
 
 	rootAttrs := Merge(Safe(p.ExtraAttrs, "role"), nil)
@@ -251,12 +284,11 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 	}
 	inner := b.El("div", PartRoot, rootAttrs, body...)
 	if wrapped {
-		form := b.El("form", PartComboboxForm, Attrs(map[string]string{
+		return b.El("form", PartComboboxForm, Attrs(map[string]string{
 			"action": p.NoScriptAction,
 			"method": "GET",
 			"role":   "none",
 		}), inner)
-		return form
 	}
 	return inner
 }
@@ -336,10 +368,10 @@ func init() {
 	Register(Spec{
 		Name: "Combobox",
 		Anatomy: []Part{PartRoot, PartLabel, PartComboboxForm, PartComboboxInput,
-			PartComboboxListbox, PartComboboxOption, PartComboboxStatus, PartText, PartComboboxMeta},
+			PartComboboxListbox, PartComboboxOption, PartComboboxEmpty, PartComboboxStatus, PartText, PartComboboxMeta},
 		Hooks: []string{"data-hui-combobox", "data-hui-combobox-input",
 			"data-hui-combobox-listbox", "data-hui-combobox-static",
-			"data-hui-combobox-loader", "data-hui-combobox-status",
+			"data-hui-combobox-loader", "data-hui-combobox-empty", "data-hui-combobox-status",
 			"data-hui-combobox-count", "data-hui-combobox-no-results",
 			"data-hui-combobox-loading", "data-hui-combobox-pick",
 			"data-hui-combobox-value", "data-hui-combobox-inline"},

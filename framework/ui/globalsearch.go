@@ -97,6 +97,7 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 		headless.PartComboboxInput:   "fui-global-search__input",
 		headless.PartComboboxListbox: "fui-global-search__listbox",
 		headless.PartComboboxOption:  globalSearchRowClasses[headless.PartComboboxOption],
+		headless.PartComboboxEmpty:   "fui-global-search__empty",
 		headless.PartComboboxStatus:  "fui-visually-hidden",
 		headless.PartText:            globalSearchRowClasses[headless.PartText],
 		headless.PartComboboxMeta:    globalSearchRowClasses[headless.PartComboboxMeta],
@@ -198,6 +199,21 @@ func globalSearchCSS(_ style.Theme) string {
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
   border-radius: var(--radii-md, 8px);
   box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.10));
+}
+[data-cui-comp="ui-global-search"] .fui-global-search__empty {
+  margin: var(--spacing-xs, 2px) 0 0;
+  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+  background: var(--color-surface, #FFFFFF);
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-radius: var(--radii-md, 8px);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+  cursor: default;
+  user-select: none;
+}
+[data-cui-comp="ui-global-search"] .fui-global-search__empty[hidden] {
+  display: none;
 }
 [data-cui-comp="ui-global-search"] .fui-global-search__option {
   display: flex;
