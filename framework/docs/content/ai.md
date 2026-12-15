@@ -47,3 +47,39 @@ struct and a required validator for field lengths, required values and
 business rules. Review the draft, recheck ownership and authorize the write
 separately. Treat every delta as untrusted text. Keep model output out of HTML,
 commands, destination URLs and access decisions.
+
+## Experimental local ChatGPT plan adapter
+
+For an eligible local open-source application only, review the current
+[terms](https://openai.com/policies/sign-in-with-chatgpt-terms/) and
+[preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+before enabling access. The implementation follows the October 2026
+[local DevKit protocol](https://github.com/openai/sign-in-with-chatgpt-devkit/tree/0a36fefeb913055c8c7a1a29b63d82b96b2e841a).
+Compatibility and eligibility remain unverified. No paid gate, pooling,
+hosted inference, unattended use or browser-only deployment is supported.
+
+1. In the trusted desktop process open `aivault.Open(appID, owner, workspace)`
+   from `battery/desktop/aivault`. Supply stable IDs from authorized app
+   state. Keep a single instance for that profile and close it on shutdown.
+   The workspace names an app-local slot. The browser consent flow selects
+   the ChatGPT account. The adapter pins its subject, including across unlink.
+2. Call `chatgpt.New(appName, vault)` from `battery/ai/chatgpt`. A custom
+   Host must open the system browser, exclusively own a protected slot,
+   implement atomic Write and return nil from Read only for a missing record.
+   Never expose these methods to the renderer.
+3. Call Connect(ctx) from a foreground action. Allow up to three minutes
+   for browser consent. Status(ctx) reports the last known Connected state
+   and email. Use the session as an ai.Provider. It supports streamed text
+   with local context. Native JSON schema requests are rejected. Keep
+   progress callbacks short and never reenter a session from a callback.
+4. Cancel generation before Disconnect(ctx). Local deletion precedes
+   best-effort remote revocation. Check Status on error. When remote
+   revocation is uncertain, review linked apps in ChatGPT. If rotation
+   fails, reconnect interactively. The previous grant is retired before
+   refresh to prevent replay after a crash.
+
+macOS uses Keychain via /usr/bin/security and Linux uses an unlocked
+Secret Service via /usr/bin/secret-tool. Both protect an AES-GCM key.
+Windows uses user DPAPI. No plaintext fallback exists. These protections
+do not cover arbitrary code running as the same OS user. Never sync the
+sealed profile or include it in backups, diagnostics or exports.
