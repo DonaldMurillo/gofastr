@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -14,186 +18,240 @@ var feedbackGuides = map[string]componentGuide{
 	"banner": {
 		Use:     "Persistent page-level status announcements with an optional action and session-remembered dismissal. Use Callout for inline prose notes or Toast for transient action feedback.",
 		Notes:   "Title is required. Variant defaults to BannerInfo (BannerInfo, BannerSuccess, BannerWarn, BannerDanger); every variant renders role=\"status\". Dismissible adds a 44px dismiss control; with DismissID set, dismissal writes sessionStorage and a gofastr.banner-dismiss.<id> cookie so requests carrying Ctx skip rendering it server-side. Strip renders a full-width announcement bar with inline copy and no icon.",
+		Symbols: []string{"Banner", "BannerConfig", "BannerVariant"},
 		Related: []string{"callout", "notification", "toast", "networkretrybanner"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Action and dismissal",
 				Description: "Pair a real destination link with session-remembered dismissal so readers can act on or clear the notice.",
 				Demo:        exampleBannerActionAndDismiss,
+				Source:      []string{"exampleBannerActionAndDismiss"},
 			},
 			{
+				ID:          "variants",
 				Title:       "Variants and strip mode",
 				Description: "Semantic tones for status banners plus Strip: true for a compact top announcement.",
 				Demo:        exampleBannerVariants,
+				Source:      []string{"exampleBannerVariants"},
 			},
 		},
 	},
 	"callout": {
 		Use:     "Persistent inline advice, notes, and warnings inside reading flow. Use Banner for page-wide status announcements or Notification for a toast-styled status row.",
 		Notes:   "Variant defaults to StatusInfo (StatusInfo, StatusSuccess, StatusWarning, StatusDanger, StatusNeutral). StatusWarning and StatusDanger emit role=\"alert\" by default; set Standing: true to keep the warning or danger styling without asserting role=\"alert\" when the notice is standing documentation rather than breaking news.",
+		Symbols: []string{"Callout", "CalloutConfig"},
 		Related: []string{"banner", "notification", "toast"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Inline advice and standing warning",
 				Description: "Compare an info note with a Standing warning that keeps its visual tone without interrupting reading.",
 				Demo:        exampleCalloutAdviceAndWarning,
+				Source:      []string{"exampleCalloutAdviceAndWarning"},
 			},
 			{
+				ID:          "tones",
 				Title:       "Semantic tones",
 				Description: "Success, standing danger, and neutral callouts in reading flow.",
 				Demo:        exampleCalloutTones,
+				Source:      []string{"exampleCalloutTones"},
 			},
 		},
 	},
 	"notification": {
 		Use:     "Stateless, persistent status rows rendered inline in document flow. Use Toast (preset.ToastStack) when feedback should stack transiently and auto-dismiss.",
 		Notes:   "Title is required. Variant defaults to StatusInfo; StatusWarning and StatusDanger render role=\"alert\" (assertive), while other tones render role=\"status\" (polite). Position defaults to NotificationInline; corner positions pin floating chrome. DismissHref requires Island (Endpoint and Signal) so dismissal works with and without script.",
+		Symbols: []string{"Notification", "NotificationConfig", "NotificationPosition"},
 		Related: []string{"toast", "banner", "callout", "notificationbell"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Persistent row beside a transient toast",
 				Description: "Keep an inline Notification on screen while contrasting it with a Toast that stacks and auto-dismisses.",
 				Demo:        exampleNotificationPersistentVsToast,
+				Source:      []string{"exampleNotificationPersistentVsToast"},
 			},
 			{
+				ID:          "variants",
 				Title:       "Status variants",
 				Description: "Inline notifications across info, success, warning, and danger tones.",
 				Demo:        exampleNotificationVariants,
+				Source:      []string{"exampleNotificationVariants"},
 			},
 		},
 	},
 	"notificationbell": {
 		Use:     "Header bell trigger paired with a mounted popover list of notifications and a live unread badge. Use Notification or Toast for immediate action results.",
 		Notes:   "Requires Name (matching the mounted preset.Popover widget), Label, and a real Href (never \"#\") for no-script navigation. Mount the popover once at startup with _, pop := ui.NotificationBell(cfg); widget.MountBuilder(router, pop), and render ui.NotificationBellTrigger(ctx, cfg) per request. When SignalUnread is set, headless-bell observes badge text changes, hides the badge when empty, and updates the anchor's spoken aria-label. SignalList binds the popover list HTML; EmptyText defaults to \"No new notifications\".",
+		Symbols: []string{"NotificationBell", "NotificationBellTrigger", "NotificationBellConfig", "NotificationItem"},
 		Related: []string{"notification", "toast", "dropdown"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Popover trigger and live unread count",
 				Description: "Open the mounted popover and update both the visible badge and spoken aria-label through SignalUnread.",
 				Demo:        exampleNotificationBellLiveCount,
+				Source:      []string{"exampleNotificationBellLiveCount"},
+				Setup:       []string{"guideSetupNotificationBell"},
 			},
 		},
 	},
 	"toast": {
 		Use:     "Transient, stacked notifications anchored to a viewport corner via preset.ToastStack. Use Notification or Banner when a message must stay in document flow.",
 		Notes:   "Mount one preset.ToastStack(\"toasts\").Mount(widget.TopRight) at app startup. Client triggers wrap elements with interactive.ToastOnClick(el, interactive.Toast{...}); server handlers call ui.AddToast, ui.AddToastSuccess, ui.AddToastWarning, or ui.AddToastError on any data-cui-rpc 2xx response (setting the X-Gofastr-Toast header). TTLMs: 0 keeps a toast open until dismissed; toasts with an action stay up at least 10 seconds and pause on hover or focus. Warning and danger toasts assert role=\"alert\"; info and success use role=\"status\".",
+		Symbols: []string{"AddToast", "AddToastSuccess", "AddToastWarning", "AddToastError", "ToastTrigger", "ToastSlot"},
 		Related: []string{"notification", "banner", "callout"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Client toasts and stacking",
 				Description: "Click triggers in sequence to stack info, warning, and persistent danger toasts.",
 				Demo:        exampleToastClientStacking,
+				Source:      []string{"exampleToastClientStacking"},
+				Setup:       []string{"guideSetupToastStack"},
 			},
 			{
+				ID:          "server-rpc",
 				Title:       "Server header and RPC toast hooks",
 				Description: "Push a toast from Go with X-Gofastr-Toast or attach OnSuccessToast and OnErrorToast to an RPC action.",
 				Demo:        exampleToastServerRPC,
+				Source:      []string{"exampleToastServerRPC"},
+				Setup:       []string{"guideServeToastPush"},
 			},
 		},
 	},
 	"emptystate": {
 		Use:     "Zero-data placeholder explaining why a list or view has no records and offering the next action. Use Skeleton while data is still loading.",
 		Notes:   "Title is required. HeadingLevel defaults to 3 (1-6) so it nests cleanly under a section heading. Compact: true draws a quiet single-line empty state for secondary lists or sub-panels. Pair first-run emptiness with a primary creation action and zero search matches with a secondary filter reset.",
+		Symbols: []string{"EmptyState", "EmptyStateConfig"},
 		Related: []string{"skeleton", "callout", "banner"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "No records vs no search matches",
 				Description: "Contrast a first-run creation prompt with a filtered search reset.",
 				Demo:        exampleEmptyStateNoRecordsVsNoMatches,
+				Source:      []string{"exampleEmptyStateNoRecordsVsNoMatches"},
 			},
 			{
+				ID:          "compact",
 				Title:       "Compact empty state",
 				Description: "Quiet inline placeholder for a nested panel or secondary list.",
 				Demo:        exampleEmptyStateCompact,
+				Source:      []string{"exampleEmptyStateCompact"},
 			},
 		},
 	},
 	"spinner": {
 		Use:     "Indeterminate busy indicator when an operation's completion percentage is unknown. Use Progress for determinate work or Skeleton to hold content geometry.",
 		Notes:   "Label defaults to localized \"Loading…\" and is announced with role=\"status\". Size supports SpinnerSm, SpinnerMd (default), and SpinnerLg; Variant supports SpinnerRing (default), SpinnerDots, and SpinnerGrid. Set Inline: true to align a spinner beside text. Mark the loading container aria-busy=\"true\" and replace it with the settled state once complete.",
+		Symbols: []string{"Spinner", "SpinnerConfig", "SpinnerSize", "SpinnerVariant"},
 		Related: []string{"progress", "skeleton", "pollingindicator"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Busy region and completion state",
 				Description: "Switch between an aria-busy region and its completed result, or trigger a live 500ms RPC round-trip.",
 				Demo:        exampleSpinnerBusyRegion,
+				Source:      []string{"exampleSpinnerBusyRegion"},
 			},
 			{
+				ID:          "variants",
 				Title:       "Variants, sizes, and inline alignment",
 				Description: "Ring, dots, and grid spinners across sizes plus an inline status row.",
 				Demo:        exampleSpinnerVariantsAndSizes,
+				Source:      []string{"exampleSpinnerVariantsAndSizes"},
 			},
 		},
 	},
 	"progress": {
 		Use:     "Native <progress> bar for determinate completion (Value >= 0) or indeterminate ongoing work (Value < 0). Use Spinner for compact inline indicators or ProgressSteps for discrete wizard stages.",
 		Notes:   "Label is required; it sets aria-label by default and renders visibly when ShowLabel: true. Max defaults to 100 when 0, and Value is clamped to Max. Negative Value renders an indeterminate sweeping track that degrades to a slow opacity pulse under prefers-reduced-motion: reduce. Use Description for human counts beside the bar.",
+		Symbols: []string{"Progress", "ProgressConfig"},
 		Related: []string{"spinner", "progresssteps", "gauge"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Determinate and indeterminate bars",
 				Description: "Visible labels and counts for determinate progress alongside an indeterminate negative Value.",
 				Demo:        exampleProgressDeterminateAndIndeterminate,
+				Source:      []string{"exampleProgressDeterminateAndIndeterminate"},
 			},
 		},
 	},
 	"skeleton": {
 		Use:     "Shimmer placeholders (SkeletonAvatar, SkeletonRow, SkeletonCard) that match incoming layout geometry during asynchronous island or deferred-outlet loads. Never render skeletons on initial SSR page loads.",
 		Notes:   "Each preset emits one visually-hidden polite Label announcement (default \"Loading…\") and stops animation under prefers-reduced-motion: reduce. SkeletonCardConfig.BodyLines defaults to 2 (ShowFooter: true adds a separated footer bar); SkeletonRowConfig.HideChevron removes the trailing chevron; SkeletonAvatarConfig.HideSubline collapses the text stack to one line.",
+		Symbols: []string{"SkeletonAvatar", "SkeletonAvatarConfig", "SkeletonRow", "SkeletonRowConfig", "SkeletonCard", "SkeletonCardConfig"},
 		Related: []string{"skeletontimeline", "skeletonline", "spinner", "emptystate"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Replace placeholders with loaded content",
 				Description: "Toggle between avatar, row, and card skeletons and the real components they reserve space for.",
 				Demo:        exampleSkeletonReplaceWithContent,
+				Source:      []string{"exampleSkeletonReplaceWithContent"},
 			},
 		},
 	},
 	"skeletontimeline": {
 		Use:     "Timeline-shaped loading placeholder matching ui.Timeline's 16px dot rail and text rhythm while an activity feed arrives.",
 		Notes:   "Rows defaults to 3; each row draws a dot and three shimmer bars aligned to ui.Timeline's column grid. Provide a specific Label (such as \"Loading release history\") for screen readers.",
+		Symbols: []string{"SkeletonTimeline", "SkeletonTimelineConfig"},
 		Related: []string{"timeline", "skeleton", "skeletonline"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Load a timeline in place",
 				Description: "Swap SkeletonTimeline for a matching ui.Timeline between fixed neighboring elements.",
 				Demo:        exampleSkeletonTimelineSwap,
+				Source:      []string{"exampleSkeletonTimelineSwap"},
 			},
 		},
 	},
 	"skeletonline": {
 		Use:     "Single short shimmer bar capped at 12rem for one-line labels or breadcrumb trails where multi-line presets would misrepresent the incoming shape.",
 		Notes:   "Renders one bar with a polite Label announcement (default \"Loading…\"). Tune the cap with --ui-skeleton-line-max-width in theme tokens if needed.",
+		Symbols: []string{"SkeletonLine", "SkeletonLineConfig"},
 		Related: []string{"breadcrumbs", "skeleton", "skeletontimeline"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Breadcrumb placeholder and loaded trail",
 				Description: "Toggle between SkeletonLine and the ui.Breadcrumbs trail it reserves space for.",
 				Demo:        exampleSkeletonLineBreadcrumb,
+				Source:      []string{"exampleSkeletonLineBreadcrumb"},
 			},
 		},
 	},
 	"pollingindicator": {
 		Use:     "Compact heartbeat badge indicating whether a data-cui-poll region or SSE stream is actively refreshing, paused, or stale.",
 		Notes:   "Renders role=\"status\" with aria-live=\"polite\". Label defaults to \"Live\". Set Paused: true to dim the dot and stop the pulse when polling is stopped or stale; motion also stops automatically under prefers-reduced-motion: reduce.",
+		Symbols: []string{"PollingIndicator", "PollingIndicatorConfig"},
 		Related: []string{"networkretrybanner", "statusbadge", "spinner"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Active refresh, paused, and stale states",
 				Description: "Compare live refresh timestamps with stopped and stale polling indicators.",
 				Demo:        examplePollingIndicatorStates,
+				Source:      []string{"examplePollingIndicatorStates"},
 			},
 		},
 	},
 	"networkretrybanner": {
 		Use:     "Persistent shell banner that stays hidden until the connection drops and offers a Retry link against a health endpoint. Mount once in the app's root layout shell.",
 		Notes:   "HealthEndpoint is required and must be a safe relative or http(s) URL returning 2xx when healthy. Title defaults to \"Connection lost\" and RetryLabel to \"Retry now\". Ships hidden with role=\"alert\" and data-hui-system-offline; headless-behavior reveals it when gofastr:sse-status schedules a retry or window.__gofastr.networkStatus.reportFailure() runs. Selecting Retry probes HealthEndpoint in place (setting aria-busy=\"true\" and data-state=\"checking\") and hides the banner on 2xx; without script, the link navigates directly to HealthEndpoint.",
+		Symbols: []string{"NetworkRetryBanner", "NetworkRetryBannerConfig"},
 		Related: []string{"banner", "pollingindicator", "toast"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Simulate outage and retry health check",
 				Description: "Contrast a single failed RPC toast with revealing the offline banner and recovering via /__site/livedash/health.",
 				Demo:        exampleNetworkRetryBannerRecovery,
+				Source:      []string{"exampleNetworkRetryBannerRecovery"},
 			},
 		},
 	},
@@ -1262,4 +1320,26 @@ func exampleRatingDisplayVsInput() render.HTML {
 			Value: 4,
 		}),
 	)
+}
+
+func guideSetupNotificationBell(r *router.Router) {
+	_, pop := ui.NotificationBell(ui.NotificationBellConfig{
+		Name:         "tracker-bell",
+		Label:        "Inbox",
+		Href:         "/examples/tracker/inbox",
+		SignalUnread: "guide-bell-unread",
+		Items: []ui.NotificationItem{
+			{Title: "Deploy finished", Body: "v2.14.0 serving 100% traffic", Time: "2m ago", Unread: true},
+		},
+	})
+	widget.MountBuilder(r, pop)
+}
+
+func guideSetupToastStack(r *router.Router) {
+	widget.MountBuilder(r, preset.ToastStack("site-toasts").Mount(widget.TopRight))
+}
+
+func guideServeToastPush(w http.ResponseWriter, _ *http.Request) {
+	ui.AddToastSuccess(w, "Saved", "Pushed from the server via the X-Gofastr-Toast header.", 5000)
+	w.WriteHeader(http.StatusNoContent)
 }

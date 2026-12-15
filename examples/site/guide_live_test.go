@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -98,6 +98,18 @@ func TestLiveGuides(t *testing.T) {
 		"tooltip":              {"headless.Tooltip", `href="/headless/tooltip"`, "/docs/ui-headless"},
 		"collapsible":          {"headless.Disclosure", `href="/headless/disclosure"`, "/docs/ui-headless"},
 		"disclosure":           {"headless.Disclosure", `href="/headless/disclosure"`, "/docs/ui-headless"},
+		"banner":               {"headless.SystemBanner", `href="/headless/systembanner"`, "headless.Alert", `href="/headless/alert"`, "/docs/ui-headless"},
+		"callout":              {"headless.Alert", `href="/headless/alert"`, "/docs/ui-headless"},
+		"notification":         {"headless.Alert", `href="/headless/alert"`, "/docs/ui-headless"},
+		"notificationbell":     {"headless.NotificationBell", `href="/headless/notificationbell"`, "/docs/ui-headless"},
+		"toast":                {"headless.Toast", `href="/headless/toast"`, "headless.ToastStack", `href="/headless/toaststack"`, "headless.ToastTemplate", `href="/headless/toasttemplate"`, "/docs/ui-headless"},
+		"emptystate":           {"headless.EmptyState", `href="/headless/emptystate"`, "/docs/ui-headless"},
+		"spinner":              {"headless.Spinner", `href="/headless/spinner"`, "/docs/ui-headless"},
+		"progress":             {"headless.Progress", `href="/headless/progress"`, "/docs/ui-headless"},
+		"skeleton":             {"headless.Skeleton", `href="/headless/skeleton"`, "/docs/ui-headless"},
+		"skeletontimeline":     {"headless.Skeleton", `href="/headless/skeleton"`, "/docs/ui-headless"},
+		"skeletonline":         {"headless.Skeleton", `href="/headless/skeleton"`, "/docs/ui-headless"},
+		"networkretrybanner":   {"headless.SystemBanner", `href="/headless/systembanner"`, "/docs/ui-headless"},
 		"selection":            {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":         {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":            {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -1290,5 +1302,61 @@ func TestE2E_MenusAndDialogsGuides(t *testing.T) {
 		pageReady(),
 		chromedp.KeyEvent(kb.Escape),
 		waitFor(`!document.querySelector('[data-cui-widget="site-demo-bottomsheet"]')?.matches(':modal')`),
+	)
+}
+
+func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	run := func(name string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Run(name, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(1280, 900)}, actions...)
+			if err := chromedp.Do(ctx, all...); err != nil {
+				t.Fatalf("%s e2e: %v", name, err)
+			}
+		})
+	}
+	run("banner",
+		chromedp.Navigate(base+"/components/banner"), pageReady(),
+		waitFor(`document.getElementById('guide-banner-maintenance') !== null && !document.getElementById('guide-banner-maintenance').hidden`),
+		chromedp.Click(chromedp.CSS(`#guide-banner-maintenance button`)),
+		waitFor(`document.getElementById('guide-banner-maintenance')?.hidden === true || document.getElementById('guide-banner-maintenance') === null`),
+	)
+	run("notificationbell",
+		chromedp.Navigate(base+"/components/notificationbell"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-bell']`),
+		chromedp.Click(chromedp.ID("guide-bell-set-five")),
+		waitFor(`document.getElementById('guide-bell-trigger')?.getAttribute('aria-label')?.includes('5') === true`),
+		chromedp.Click(chromedp.ID("guide-bell-mark-read")),
+		waitFor(`document.getElementById('guide-bell-trigger')?.getAttribute('aria-label')?.includes('0') === true`),
+		chromedp.Click(chromedp.ID("guide-bell-trigger")),
+		waitFor(`document.querySelector('[data-cui-widget="tracker-bell"]')?.getAttribute('data-open') === 'true' || document.querySelector('[data-cui-widget="tracker-bell"]')?.matches(':popover-open, :modal')`),
+	)
+	run("toast",
+		chromedp.Navigate(base+"/components/toast"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-toast-info")),
+		chromedp.Click(chromedp.ID("guide-toast-warning")),
+		waitFor(`document.querySelectorAll('[data-hui-toast]').length >= 2`),
+		chromedp.Click(chromedp.ID("guide-toast-server-header")),
+		waitFor(`document.body.textContent.includes('Pushed from the server via the X-Gofastr-Toast header.')`),
+	)
+	run("spinner-and-skeletons",
+		chromedp.Navigate(base+"/components/spinner"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-spinner-live-rpc")),
+		waitFor(`document.getElementById('guide-spinner-live-rpc')?.textContent?.trim() === 'Synced'`),
+		chromedp.Navigate(base+"/components/skeleton"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-skeleton-tabs-tab-1")),
+		waitFor(`document.getElementById('guide-skeleton-tabs-tab-1')?.getAttribute('aria-selected') === 'true' && getComputedStyle(document.getElementById('guide-skeleton-tabs-panel-1')).display !== 'none'`),
+	)
+	run("networkretrybanner",
+		chromedp.Navigate(base+"/components/networkretrybanner"), pageReady(),
+		waitFor(`document.getElementById('guide-network-retry')?.hidden === true`),
+		chromedp.Click(chromedp.ID("guide-network-show-offline")),
+		waitFor(`document.getElementById('guide-network-retry')?.hidden === false`),
+		chromedp.Click(chromedp.CSS(`#guide-network-retry a`)),
+		waitFor(`document.getElementById('guide-network-retry')?.hidden === true`),
 	)
 }

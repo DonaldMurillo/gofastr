@@ -1198,3 +1198,221 @@ func headlessTooltipExample(trigger render.HTML) render.HTML {
 		Trigger:   trigger,
 	}, classes)
 }
+
+func headlessAlertExample(icon, actions render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:     "my-alert",
+		"root--danger":        "my-alert--danger",
+		headless.PartHeader:   "my-alert__header",
+		headless.PartIcon:     "my-alert__icon",
+		headless.PartToneWord: "sr-only",
+		headless.PartTitle:    "my-alert__title",
+		headless.PartDesc:     "my-alert__desc",
+		headless.PartBody:     "my-alert__body",
+		headless.PartFooter:   "my-alert__footer",
+		headless.PartDismiss:  "my-alert__dismiss",
+	}
+	return headless.Alert(headless.AlertProps{
+		ID:           "deploy-failed",
+		Tone:         "danger",
+		ToneWord:     "Error",
+		Title:        "Deploy failed",
+		Text:         "Build exited 1 during migration verification.",
+		Icon:         icon,
+		Actions:      actions,
+		Live:         headless.LiveAssertive,
+		DismissHref:  "/deploys?dismiss=42",
+		DismissLabel: "Dismiss deploy failure",
+		Island:       headless.Island{Endpoint: "/islands/alerts", Signal: "alerts"},
+	}, classes)
+}
+
+func headlessSystemBannerExample(action render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-sys-banner",
+		"root--warning":             "my-sys-banner--warning",
+		headless.PartTitle:          "my-sys-banner__title",
+		headless.PartText:           "my-sys-banner__text",
+		headless.PartActions:        "my-sys-banner__actions",
+		headless.PartDismiss:        "my-sys-banner__dismiss",
+		headless.PartVisuallyHidden: "sr-only",
+	}
+	noDismiss := false
+	return render.Join(
+		headless.SystemBanner(headless.SystemBannerProps{
+			ID:     "maint-2026-12",
+			Tone:   "warning",
+			Shown:  true,
+			Title:  "Scheduled maintenance",
+			Text:   "Failover drill runs Sunday at 02:00 UTC.",
+			Action: action,
+		}, classes),
+		headless.SystemBanner(headless.SystemBannerProps{
+			ID:      "offline",
+			Tone:    "warning",
+			Offline: true,
+			Dismiss: &noDismiss,
+			Title:   "Connection lost",
+			Text:    "Live updates pause until the connection recovers.",
+		}, classes),
+	)
+}
+
+func headlessToastExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:          "my-toast",
+		"root--success":            "my-toast--success",
+		headless.PartToastToneWord: "sr-only",
+		headless.PartIcon:          "my-toast__icon",
+		headless.PartTitle:         "my-toast__title",
+		headless.PartBody:          "my-toast__body",
+		headless.PartDismiss:       "my-toast__dismiss",
+	}
+	return headless.Toast(headless.ToastProps{
+		Tone:        "success",
+		Icon:        render.Text("✓"),
+		Title:       "Settings saved",
+		Body:        "Changes apply to new sessions immediately.",
+		TTLMS:       4000,
+		DismissHref: "/notifications?dismiss=1",
+		Island:      headless.Island{Endpoint: "/islands/toasts", Signal: "toasts"},
+	}, classes)
+}
+
+func headlessToastStackExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot: "my-toast-stack",
+	}
+	return headless.ToastStack(headless.ToastStackProps{
+		ID:    "app-toasts",
+		Label: "Notifications",
+		Max:   4,
+		Toasts: []render.HTML{
+			headlessToastExample(),
+		},
+	}, classes)
+}
+
+func headlessToastTemplateExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartToastItem:     "my-toast-item",
+		headless.PartRoot:          "my-toast",
+		"root--info":               "my-toast--info",
+		"root--success":            "my-toast--success",
+		"root--warning":            "my-toast--warning",
+		"root--danger":             "my-toast--danger",
+		"root--neutral":            "my-toast--neutral",
+		headless.PartToastToneWord: "sr-only",
+		headless.PartIcon:          "my-toast__icon",
+		headless.PartTitle:         "my-toast__title",
+		headless.PartBody:          "my-toast__body",
+		headless.PartToastAction:   "my-toast__action",
+		headless.PartDismiss:       "my-toast__dismiss",
+	}
+	return headless.ToastTemplate(headless.ToastTemplateProps{
+		StyleName: "my-toast",
+		Variants:  []string{"neutral"},
+		Glyphs: map[string]string{
+			"info":    "i",
+			"success": "✓",
+			"warning": "!",
+			"danger":  "✕",
+			"neutral": "•",
+		},
+	}, classes)
+}
+
+func headlessNotificationBellExample(icon render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:   "my-bell",
+		headless.PartIcon:   "my-bell__icon",
+		headless.PartMarker: "my-bell__badge",
+		headless.PartText:   "my-bell__count",
+	}
+	return headless.NotificationBell(headless.NotificationBellProps{
+		ID:          "inbox-bell",
+		Href:        "/notifications",
+		Label:       "Inbox",
+		UnreadCount: 3,
+		UnreadBind:  &headless.Bind{Signal: "inbox_unread"},
+		Opens:       "inbox-popover",
+		Icon:        icon,
+	}, classes)
+}
+
+func headlessProgressExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:          "my-progress",
+		headless.PartLabel:         "my-progress__label",
+		headless.PartProgressValue: "my-progress__bar",
+		headless.PartDesc:          "my-progress__desc",
+	}
+	return render.Join(
+		headless.Progress(headless.ProgressProps{
+			ID:           "media-upload",
+			Value:        48,
+			Max:          120,
+			Label:        "Media upload",
+			LabelVisible: true,
+			Description:  "48 of 120 files uploaded",
+		}, classes),
+		headless.Progress(headless.ProgressProps{
+			Value: -1,
+			Label: "Rebuilding search index",
+		}, classes),
+	)
+}
+
+func headlessSpinnerExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-spinner",
+		"root--size-sm":             "my-spinner--sm",
+		"root--dots":                "my-spinner--dots",
+		headless.PartSpinnerRing:    "my-spinner__ring",
+		headless.PartSpinnerDots:    "my-spinner__dots",
+		headless.PartSpinnerDot:     "my-spinner__dot",
+		headless.PartVisuallyHidden: "sr-only",
+	}
+	return render.Join(
+		headless.Spinner(headless.SpinnerProps{
+			Label:    "Syncing workspace records",
+			Announce: true,
+			Size:     "sm",
+		}, classes),
+		headless.Spinner(headless.SpinnerProps{
+			Label:   "Saving changes",
+			Variant: "dots",
+		}, classes),
+	)
+}
+
+func headlessSkeletonExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-skeleton",
+		headless.PartSkeleton:       "my-skeleton__line",
+		"skeleton-line--text":       "my-skeleton__line--text",
+		headless.PartVisuallyHidden: "sr-only",
+	}
+	return headless.Skeleton(headless.SkeletonProps{
+		ID:    "loading-activity",
+		Label: "Loading activity feed",
+		Lines: 3,
+		Shape: "text",
+	}, classes)
+}
+
+func headlessEmptyStateExample(action render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:       "my-empty",
+		headless.PartEmptyTitle: "my-empty__title",
+		headless.PartEmptyDesc:  "my-empty__desc",
+		headless.PartEmptyAct:   "my-empty__action",
+	}
+	return headless.EmptyState(headless.EmptyStateProps{
+		ID:          "empty-webhooks",
+		Title:       "No webhooks configured",
+		Level:       3,
+		Description: "Add an endpoint to receive delivery events when records change.",
+		Action:      action,
+	}, classes)
+}

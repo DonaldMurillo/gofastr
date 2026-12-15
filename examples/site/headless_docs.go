@@ -381,6 +381,66 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessTooltipExample"},
 		Notes:       "Always wrap an already-focusable control (button or link) and never place interactive elements or required instructions inside a tooltip.",
 	},
+	"Alert": {
+		Summary:     "Renders a persistent inline message with optional ToneWord, Icon, Body markup, Actions, assertive/polite Live roles, autofocus after redirects, and Island-backed dismissal.",
+		Description: "At least one of Title, Text, or Body is required. Live defaults to LiveOff for standing messages (so they do not interrupt reading); choose LivePolite (role=\"status\") or LiveAssertive (role=\"alert\") for news, or Focus: true to announce post-redirect confirmations present on initial paint.",
+		Source:      []string{"headlessAlertExample"},
+		Notes:       "Setting DismissHref requires an Island (Endpoint and Signal) so dismissal updates in place with script while staying a working link without script. Map PartToneWord to your visually-hidden class when the visual color needs a spoken prefix.",
+	},
+	"SystemBanner": {
+		Summary:     "Renders a shell-level announcement or built-in Offline banner with remembered ID dismissal (data-hui-system) and spoken tone prefixes.",
+		Description: "ID and Title are required; Tone accepts \"info\" (default), \"success\", \"warning\", or \"danger\". Regular banners use role=\"status\", ship hidden unless Shown: true, and remember dismissal by ID. Setting Offline: true emits role=\"alert\" and data-hui-system-offline (must ship hidden with Dismiss: false) so headless-behavior reveals it when connectivity drops.",
+		Source:      []string{"headlessSystemBannerExample"},
+		Notes:       "Mount an Offline SystemBanner once in your root layout shell. Because dismissal of regular banners persists by ID, rotate ID whenever a new maintenance window or release notice ships.",
+	},
+	"Toast": {
+		Summary:     "Renders one server-painted notification row with tone word, optional TTL auto-dismiss (data-hui-toast-ttl-ms), polite/assertive live role, and Island-backed dismissal.",
+		Description: "At least one of Title or Body is required; Tone defaults to info (or \"success\", \"warning\", \"danger\"), Live defaults to polite (role=\"status\") or LiveAssertive (role=\"alert\"), and TTLMS: 0 stays open until dismissed.",
+		Source:      []string{"headlessToastExample"},
+		Notes:       "Place server-rendered Toast rows inside headless.ToastStack so headless-feedback manages auto-dismiss timers, hover/focus pause, and stacking limits alongside runtime-injected toasts.",
+	},
+	"ToastStack": {
+		Summary:     "Renders the labelled viewport region (role=\"region\", data-cui-toast-stack) that holds server-rendered Toast rows and receives runtime toasts from X-Gofastr-Toast or ToastOnClick.",
+		Description: "Label is required and names both the landmark region and the kernel's toast stack target. Always render the stack even when Toasts is empty so runtime toasts have a live container ready on first action.",
+		Source:      []string{"headlessToastStackExample"},
+		Notes:       "Max sets the maximum simultaneous toasts retained by headless-feedback (default 4). Mount one ToastStack once in your application shell layout.",
+	},
+	"ToastTemplate": {
+		Summary:     "Renders an inert <template data-hui-toast-template> encoding every part class, tone glyph, and localized string headless-feedback clones for runtime toasts.",
+		Description: "Place ToastTemplate inside your mounted ToastStack so the runtime clones your stylesheet's exact part classes and variant names without hard-coding kit styles in JavaScript. Use Variants and Glyphs to register custom status tones beyond info, success, warning, and danger.",
+		Source:      []string{"headlessToastTemplateExample"},
+		Notes:       "Set StyleName to emit data-cui-comp so cloned toast rows keep stylesheet registration intact when rendered on demand.",
+	},
+	"NotificationBell": {
+		Summary:     "Renders a header bell anchor whose accessible name always includes the unread count, paired with a live signal badge (UnreadBind) and optional popover widget trigger (Opens).",
+		Description: "Href (the no-script notifications destination) and Label are required. When UnreadCount is 0 and UnreadBind is nil, no badge renders; with UnreadBind set, headless-bell observes text changes, hides the badge when empty, and rewrites aria-label using data-hui-notification-count-fmt.",
+		Source:      []string{"headlessNotificationBellExample"},
+		Notes:       "Setting Opens attaches data-cui-open and data-cui-popover-anchor=\"bottom\" so the same anchor opens your mounted popover with script and navigates to Href without script.",
+	},
+	"Progress": {
+		Summary:     "Renders a native <progress> bar clamped to 0..Max for determinate work or omitting value for indeterminate sweeps, with an optional visible label wired via aria-labelledby.",
+		Description: "Label is required; Max defaults to 100 when <= 0, and negative or non-finite Value renders an indeterminate bar. Set LabelVisible: true to render a visible PartLabel linked by aria-labelledby alongside Description.",
+		Source:      []string{"headlessProgressExample"},
+		Notes:       "Using native <progress> preserves built-in browser semantics and forced-colors rendering without custom ARIA role bookkeeping.",
+	},
+	"Spinner": {
+		Summary:     "Renders a decorative aria-hidden busy shape (ring, dots, or 9-cell grid) paired with a required visually-hidden Label and optional role=\"status\" announcement.",
+		Description: "Label is required so assistive technology announces what is loading rather than silence. Variant accepts \"\" (ring), \"dots\", or \"grid\"; set Announce: true to emit role=\"status\" when a spinner replaces content after an action.",
+		Source:      []string{"headlessSpinnerExample"},
+		Notes:       "Map PartVisuallyHidden to your screen-reader-only class, and stop or soften spin animations under prefers-reduced-motion: reduce.",
+	},
+	"Skeleton": {
+		Summary:     "Renders aria-hidden shimmer placeholder bars wrapped in one polite role=\"status\" container that announces a single Label while asynchronous content loads.",
+		Description: "Label is required; Lines defaults to 1 and emits data-hui-skeleton-last on the trailing bar when Lines > 1 so CSS can shorten the last line naturally. Shape appends a variant suffix (\"skeleton-line--<shape>\") for text, title, block, or circle silhouettes.",
+		Source:      []string{"headlessSkeletonExample"},
+		Notes:       "Keep skeletons for asynchronous island or deferred-outlet loads rather than initial SSR renders, and halt shimmer motion under prefers-reduced-motion: reduce.",
+	},
+	"EmptyState": {
+		Summary:     "Renders a named role=\"region\" placeholder for zero-data lists or zero-match searches, linking its heading (default <h3>) through aria-labelledby and offering a recovery Action.",
+		Description: "Title is required and names the region (via aria-labelledby when ID is set, or aria-label otherwise). Adjust Level (1..6) so the empty-state heading nests properly beneath the enclosing section heading.",
+		Source:      []string{"headlessEmptyStateExample"},
+		Notes:       "Pair first-run emptiness with a primary creation action and filtered zero-match states with a reset link so the user is never stranded at a dead end.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{
