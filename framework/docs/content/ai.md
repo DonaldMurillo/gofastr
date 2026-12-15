@@ -67,7 +67,7 @@ hosted inference, unattended use or browser-only deployment is supported.
    the ChatGPT account. The adapter pins its subject, including across unlink.
 2. Call `chatgpt.New(appName, vault)` from `battery/ai/chatgpt`. A custom
    Host must open the system browser, exclusively own a protected slot,
-   implement atomic Write and return nil from Read only for a missing record.
+   implement atomic Write, provide a stable installation HostID and return nil from Read only for a missing record.
    Never expose these methods to the renderer.
 3. Call Connect(ctx) from a foreground action. Allow up to three minutes
    for browser consent. Status(ctx) reports the last known Connected state

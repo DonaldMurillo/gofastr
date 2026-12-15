@@ -23,13 +23,15 @@ import (
 )
 
 type fixture struct {
-	raw             []byte
-	t               *testing.T
-	key             *rsa.PrivateKey
-	query           url.Values
-	refresh, revoke int
+	tokenError, modelStatus int
+	raw                     []byte
+	t                       *testing.T
+	key                     *rsa.PrivateKey
+	query                   url.Values
+	refresh, revoke         int
 }
 
+func (f *fixture) HostID() string        { return "test-installation" }
 func (f *fixture) Read() ([]byte, error) { return f.raw, nil }
 func (f *fixture) Write(b []byte) error  { f.raw = bytes.Clone(b); return nil }
 func (f *fixture) OpenBrowser(ctx context.Context, raw string) error {
@@ -38,7 +40,7 @@ func (f *fixture) OpenBrowser(ctx context.Context, raw string) error {
 		f.t.Fatal("issuer")
 	}
 	f.query = u.Query()
-	if f.query.Get("client_id") != dynamic || f.query.Get("code_challenge_method") != "S256" || f.query.Get("resource") != resource {
+	if f.query.Get("client_id") != dynamic && f.query.Get("client_id") != "assigned" || f.query.Get("code_challenge_method") != "S256" || f.query.Get("resource") != resource {
 		f.t.Fatal("registration")
 	}
 	cb := f.query.Get("redirect_uri")
@@ -86,6 +88,9 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	case issuer + "/keys":
 		body = fmt.Sprintf(`{"keys":[{"kid":"one","kty":"RSA","n":"%s","e":"AQAB"}]}`, enc(f.key.N.Bytes()))
 	case issuer + "/token":
+		if f.tokenError != 0 {
+			return &http.Response{StatusCode: f.tokenError, Body: http.NoBody}, nil
+		}
 		if err := r.ParseForm(); err != nil {
 			return nil, err
 		}
@@ -99,6 +104,9 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		body = fmt.Sprintf(`{"token_type":"Bearer","access_token":"synthetic-access","refresh_token":"synthetic-refresh","scope":"resource.invoke chatgpt.tokens.use.direct","expires_in":3600,"id_token":"%s"}`, f.sign(nil))
 	case resource + "/models":
+		if f.modelStatus != 0 {
+			return &http.Response{StatusCode: f.modelStatus, Body: http.NoBody}, nil
+		}
 		body = `{"models":[{"slug":"demo","visibility":"list"}]}`
 	case resource + "/responses":
 		body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
@@ -209,9 +217,65 @@ func TestCallback(t *testing.T) {
 
 func TestGrantedScope(t *testing.T) {
 	for _, v := range []string{"openid", "resource.invoke", "chatgpt.tokens.use.direct", "chatgpt.tokens.use.direct.extra resource.invoke"} {
-		tok := tokens{Access: "fake", Refresh: "fake", Kind: "Bearer", Life: 3600, Scope: &v}
+		tok := tokens{Access: "fake", Refresh: "fake", Kind: "Bearer", Life: 3600, Scope: v}
 		if tok.validate(true) == nil {
 			t.Fatal(v)
 		}
+	}
+}
+
+func TestRotationContract(t *testing.T) {
+	for _, bad := range []string{`{"id_token":null}`, `{"scope":null}`, `{"id_token":""}`, `{"scope":""}`, `{"earliest_refresh_at":"invalid"}`} {
+		var tok tokens
+		if json.Unmarshal([]byte(bad), &tok) == nil {
+			t.Fatal(bad)
+		}
+	}
+	for _, valid := range []string{`{"earliest_refresh_at":"2026-01-01T00:00:00Z"}`, `{"earliest_refresh_at":1767225600}`} {
+		var tok tokens
+		if json.Unmarshal([]byte(valid), &tok) != nil || tok.Earliest != 1767225600 {
+			t.Fatal(valid)
+		}
+	}
+}
+
+func TestRegistrationAndDenial(t *testing.T) {
+	s, f := mockSession(t)
+	ctx := t.Context()
+	f.tokenError = 400
+	if s.Connect(ctx) == nil {
+		t.Fatal("failed exchange accepted")
+	}
+	s, err := New("Test", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.api.Transport = f
+	f.tokenError = 0
+	if s.Connect(ctx) != nil || f.query.Get("client_id") != "assigned" {
+		t.Fatal("lost registration")
+	}
+	s.record.Expires = time.Now().Unix() + 20
+	s.record.RefreshAfter = time.Now().Unix() + 10
+	if _, err = s.Models(ctx); err != nil || f.refresh != 0 {
+		t.Fatal("premature refresh")
+	}
+	if err = s.Stream(ctx, ai.Request{Model: "demo", Input: "hi"}, func(string) error { return ai.ErrUnauthorized }); err != ai.ErrUnauthorized {
+		t.Fatal(err)
+	}
+	f.modelStatus = 403
+	if _, err = s.Models(ctx); err != ai.ErrUnsupported {
+		t.Fatal("model denial cleared authorization")
+	}
+	f.modelStatus = 401
+	if _, err = s.Models(ctx); err != ai.ErrUnauthorized {
+		t.Fatal("credential denial")
+	}
+	status, err := s.Status(ctx)
+	if status.Connected || err != nil {
+		t.Fatal("expired access still connected")
+	}
+	if err = s.Disconnect(ctx); err != nil || f.revoke != 1 {
+		t.Fatal("lost revocation grant")
 	}
 }
