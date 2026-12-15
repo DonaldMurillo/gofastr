@@ -69,6 +69,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessNumberInputExample"},
 		Notes:       "Name and Label are required (the button aria-labels derive from Label through Strings). Min above Max or a non-positive Step panics at render. Disabled disables the input and both stepper buttons together, and the control stays a plain named number input without JavaScript.",
 	},
+	"InputGroup": {
+		Summary:     "Groups an input or select alongside decorative prefix/suffix addons or adjacent controls inside a single container, with an optional role=\"group\" label.",
+		Description: "Place headless.InputGroup inside headless.Field's control builder so the inner input keeps its FieldControl ID, DescribedBy, Invalid, and Required attributes. Mark purely visual addons (currency symbols, domain suffixes) with aria-hidden=\"true\" and state the unit in the Field label or hint.",
+		Source:      []string{"headlessInputGroupExample"},
+		Notes:       "When Label is set, InputGroup emits role=\"group\" and aria-label; leave Label empty when an enclosing headless.Field already names the single control. Only the inner input submits its value — addons are never posted.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",

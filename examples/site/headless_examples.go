@@ -172,6 +172,32 @@ func headlessNumberInputExample() render.HTML {
 	}, classes)
 }
 
+func headlessInputGroupExample() render.HTML {
+	fieldClasses := headless.Classes{
+		headless.PartRoot:  "my-field",
+		headless.PartLabel: "my-field__label",
+	}
+	groupClasses := headless.Classes{headless.PartRoot: "my-input-group"}
+	inputClasses := headless.Classes{headless.PartRoot: "my-input-group__input"}
+	return headless.Field(headless.FieldProps{
+		Label: "Monthly budget (USD)",
+		For:   "monthly-budget",
+	}, fieldClasses, func(c headless.FieldControl) render.HTML {
+		return headless.InputGroup(headless.InputGroupProps{}, groupClasses,
+			html.Span(html.TextConfig{Class: "my-input-group__addon", ExtraAttrs: html.Attrs{"aria-hidden": "true"}}, render.Text("$")),
+			headless.Input(headless.InputProps{
+				ID:          c.ID,
+				Name:        "budget",
+				Type:        "number",
+				Value:       "250.00",
+				DescribedBy: c.DescribedBy,
+				Owned:       html.Attrs{"min": "0", "step": "0.01"},
+			}, inputClasses),
+			html.Span(html.TextConfig{Class: "my-input-group__addon", ExtraAttrs: html.Attrs{"aria-hidden": "true"}}, render.Text("USD")),
+		)
+	})
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",
