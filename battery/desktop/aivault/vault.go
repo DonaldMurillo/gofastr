@@ -107,6 +107,13 @@ func (v *Vault) OpenBrowser(ctx context.Context, raw string) error {
 	if err != nil || u.Scheme != "https" || u.Host != "auth.openai.com" || u.User != nil || u.Fragment != "" {
 		return ErrVault
 	}
+	return launch(ctx, raw)
+}
+
+// ManageUsage opens the fixed ChatGPT usage page outside the WebView.
+func ManageUsage(ctx context.Context) error { return launch(ctx, "https://chatgpt.com/settings/usage") }
+
+func launch(ctx context.Context, raw string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":

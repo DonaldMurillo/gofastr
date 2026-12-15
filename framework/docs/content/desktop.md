@@ -127,10 +127,16 @@ Use `battery/desktop/desktoptest` (`desktoptest.Run(t, app, d)`) to test the rea
 
 ### Local ticket assistant example
 
-Run `go run ./examples/ai-desktop` to exercise a simulated provider behind
+Run `go run ./examples/ai-desktop` to exercise a simulated provider by default behind
 the Desktop permission gate. The example serves its script at `/panel.js`.
 The `tickets` capability requires `tickets:assist` and the installation owner.
-`connect` lists simulated models, `summarize` takes a model and returns text,
-`cancel` stops the active operation and `disconnect` ends the simulation.
-The main window receives provisional text on `ticket_delta`. These methods
+Pass `provider` (demo, plan or api) to `connect` to obtain identity and
+models. Only demo is enabled by default. The example flags `-chatgpt`
+and `-api-model` opt into plan and API billing respectively. See the AI
+providers guide before connecting a real account. The `usage` method calls
+`aivault.ManageUsage(ctx)` for the fixed ChatGPT usage URL in the system
+browser. The `summarize` method takes the connected provider and model
+and returns text,
+`cancel` stops the active operation and `disconnect` ends the selected connection.
+The main window receives provisional text deltas on `ticket_delta`. These methods
 exist only in the example. No AI authorization is granted by app sign-in.

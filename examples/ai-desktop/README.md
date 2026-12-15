@@ -1,14 +1,17 @@
 # Ticket desk
 
 From the repository root run `go run ./examples/ai-desktop` on a graphical
-desktop with WKWebView, WebView2 or WebKitGTK. Choose **Connect simulator**,
+desktop with WKWebView, WebView2 or WebKitGTK. Choose **Simulator** and **Connect**,
 allow the ticket permission, select demo, and summarize. Cancel while words
 are arriving, run again, then disconnect. A saved denial persists. For a
 fresh disposable profile on macOS run
 `GOFASTR_DESKTOP_DATA_DIR="$(mktemp -d)" go run ./examples/ai-desktop`.
 
-This spike simulates a connection and output locally. It never opens a
-login page, reads an API key or spends a subscription. The application
+With no flags the app simulates a connection and output locally.
+The experimental `-chatgpt` flag offers a separate plan choice.
+Check eligibility before enabling it. The `-api-model MODEL` flag adds a
+separately billed API choice when TICKET_DESK_API_KEY is set. Disconnect
+before changing providers. Neither choice is a fallback. The application
 identity comes from Desktop. The permission gate and the local owner check
 apply to all operations. The WebView supplies a model choice, never
 instructions or a destination. Progress goes to the main window, and only
