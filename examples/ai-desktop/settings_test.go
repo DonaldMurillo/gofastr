@@ -16,9 +16,9 @@ func TestSelectionBoundary(t *testing.T) {
 	}
 	h.Call("tickets", "connect", selection{Provider: "demo"}).AssertOK(t)
 	for _, input := range []any{
-		selection{Provider: "api", Model: "demo"},
-		map[string]string{"provider": "demo", "model": "demo", "prompt": "arbitrary"},
-		map[string]string{"provider": "demo", "model": "demo", "url": "https://example.org"},
+		selection{Provider: "api", Model: "demo", Tickets: []int{1}},
+		map[string]any{"provider": "demo", "model": "demo", "tickets": []int{1}, "prompt": "arbitrary"},
+		map[string]any{"provider": "demo", "model": "demo", "tickets": []int{1}, "url": "https://example.org"},
 	} {
 		if h.Call("tickets", "summarize", input).OK {
 			t.Fatal("unapproved operation")

@@ -5,12 +5,13 @@ window.addEventListener('load', async () => {
   const provider = document.querySelector('select[name=provider]');
   const status = byID('status');
   const answer = byID('answer');
-  let linked = false, streaming = false;
+  let linked = false, streaming = false, review = '';
   function controls(active) {
     provider.disabled = linked || active;
     byID('connect').disabled = active || linked;
     byID('disconnect').disabled = active || !linked;
-    byID('run').disabled = model.disabled = active || !linked || !model.value;
+    byID('confirm').disabled = active || !review;
+    byID('draft').disabled = byID('run').disabled = model.disabled = active || !linked || !model.value;
     byID('cancel').disabled = !active;
   }
   try {
@@ -28,17 +29,30 @@ window.addEventListener('load', async () => {
       status.textContent = 'Unable to cancel. Try again.';
     });
     async function perform(action) {
+      const tickets = Array.from(document.querySelectorAll('input[name=ticket]:checked'), el => Number(el.value));
+      if (['draft', 'summarize'].includes(action) && !tickets.length) {
+        status.textContent = 'Select at least one ticket.';
+        return;
+      }
+      const request = { provider: provider.value, model: model.value, tickets, review };
+      review = '';
       controls(true);
       streaming = action === 'summarize';
       answer.textContent = '';
       status.textContent = 'Working…';
       try {
-        const result = await bridge.call('tickets', action, { provider: provider.value, model: model.value });
+        const result = await bridge.call('tickets', action, request);
         if (action === 'connect') {
           linked = true;
           model.replaceChildren(...(result.models || []).map(id => new Option(id, id)));
           byID('identity').textContent = result.identity;
           status.textContent = model.value ? 'Choose a model to continue.' : 'No available models. Disconnect and check plan access.';
+        } else if (action === 'draft') {
+          answer.textContent = result.draft.title + ' · ' + result.draft.body;
+          review = result.id;
+          status.textContent = 'Review the draft before creating this ticket.';
+        } else if (action === 'confirm') {
+          status.textContent = 'Ticket saved. Reopen Ticket desk to see it in the project.';
         } else if (action === 'disconnect') {
           reset();
           status.textContent = 'Disconnected';
@@ -64,6 +78,8 @@ window.addEventListener('load', async () => {
     }
     byID('connect').onclick = () => perform('connect');
     byID('disconnect').onclick = () => perform('disconnect');
+    byID('draft').onclick = () => perform('draft');
+    byID('confirm').onclick = () => perform('confirm');
     byID('run').onclick = () => perform('summarize');
   } catch {
     status.textContent = 'Open this app in GoFastr Desktop.';
