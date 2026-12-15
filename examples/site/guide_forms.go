@@ -173,8 +173,9 @@ var formGuides = map[string]componentGuide{
 		},
 	},
 	"formrepeater": {
-		Use:   "Use FormRepeater inside a server-handled Form when each repeated row contains multiple pre-rendered fields in Items. Use Repeater when you want a visible group label, a Template callback, or in-place island updates via RPCPath.",
-		Notes: "Name is required and panics if empty; MinItems > MaxItems (when MaxItems > 0) also panics. Add submits <Name>_add=1 and each Remove button submits <Name>_remove=<0-based index> to the enclosing form. Remove disables automatically at MinItems and Add disables at MaxItems (0 means unlimited).",
+		Use:     "Use FormRepeater inside a server-handled Form when each repeated row contains multiple pre-rendered fields in Items. Use Repeater when you want a visible group label, a Template callback, or in-place island updates via RPCPath.",
+		Notes:   "Name is required and panics if empty; MinItems > MaxItems (when MaxItems > 0) also panics. Add submits <Name>_add=1 and each Remove button submits <Name>_remove=<0-based index> to the enclosing form. Remove disables automatically at MinItems and Add disables at MaxItems (0 means unlimited).",
+		Symbols: []string{"FormRepeater", "FormRepeaterConfig"},
 		Related: []string{
 			"repeater",
 			"form",
@@ -183,20 +184,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Multi-field rows with add and remove submit names",
-				Description: "Submit Add header or Remove to inspect indexed field names alongside guide-headers_add=1 or guide-headers_remove=<index> in the GET query string.",
-				Demo:        exampleFormRepeaterRows,
+				Description: "Click Add header or Remove to watch the server add or drop rows via guide-headers_add=1 and guide-headers_remove=<index> while re-indexing every input name.",
+				RenderCtx:   exampleFormRepeaterRows,
+				Source:      []string{"exampleFormRepeaterRows"},
 			},
 			{
+				ID:          "bounds",
 				Title:       "Floor and ceiling disabled states",
 				Description: "When len(Items) matches both MinItems and MaxItems, both Remove and Add render disabled.",
 				Demo:        exampleFormRepeaterBounds,
+				Source:      []string{"exampleFormRepeaterBounds"},
 			},
 		},
 	},
 	"repeater": {
-		Use:   "Use Repeater for a labelled repeatable list backed by Template (when Items is empty) or in-place island updates via RPCPath. Use FormRepeater when the server renders multi-field [][]render.HTML rows inside a plain form.",
-		Notes: "Name is required; ID auto-scopes when omitted. When Items is empty and Template is set, Repeater renders max(MinItems, 1) rows from Template(i). Setting RPCPath wires Add and Remove to POST <RPCPath>?op=add and <RPCPath>?op=remove&index=<i> targeting the <ID>-items HTML signal, while falling back to <Name>_add and <Name>_remove submit controls without script.",
+		Use:     "Use Repeater for a labelled repeatable list backed by Template (when Items is empty) or in-place island updates via RPCPath. Use FormRepeater when the server renders multi-field [][]render.HTML rows inside a plain form.",
+		Notes:   "Name is required; ID auto-scopes when omitted. When Items is empty and Template is set, Repeater renders max(MinItems, 1) rows from Template(i). Setting RPCPath wires Add and Remove to POST <RPCPath>?op=add and <RPCPath>?op=remove&index=<i> targeting the <ID>-items HTML signal, while falling back to <Name>_add and <Name>_remove submit controls without script.",
+		Symbols: []string{"Repeater", "RepeaterConfig"},
 		Related: []string{
 			"formrepeater",
 			"form",
@@ -204,20 +210,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Template-seeded list with visible label",
-				Description: "Leaves Items empty so Repeater seeds MinItems rows from Template(i) under a visible group label.",
-				Demo:        exampleRepeaterTemplate,
+				Description: "Leaves Items empty on initial render so Repeater seeds MinItems rows from Template(i) under a visible group label; Add and Remove update the list over GET.",
+				RenderCtx:   exampleRepeaterTemplate,
+				Source:      []string{"exampleRepeaterTemplate"},
 			},
 			{
+				ID:          "explicit-items",
 				Title:       "Explicit Items list",
 				Description: "Passes pre-rendered row controls directly in Items when server state already holds existing values.",
 				Demo:        exampleRepeaterItems,
+				Source:      []string{"exampleRepeaterItems"},
 			},
 		},
 	},
 	"fileupload": {
-		Use:   "Use FileUpload for a compact drag-and-drop file input that lists selected filenames and announces picks via a status live region. Use FileDropzone when users pick images and benefit from a thumbnail strip.",
-		Notes: "Name and Label are required and panic if empty; ID defaults to Name. Wrap FileUpload in ui.Form with Method \"POST\" and Multipart: true when uploading to a server. The drop zone is a <label> for a visually clipped real <input type=\"file\">, so keyboard users Tab to the zone and press Space or Enter to open the OS picker. MaxSizeMB and Accept are hints only; enforce limits on the server and return rejection text in Error (which sets aria-invalid=\"true\" and wires <id>-error into aria-describedby).",
+		Use:     "Use FileUpload for a compact drag-and-drop file input that lists selected filenames and announces picks via a status live region. Use FileDropzone when users pick images and benefit from a thumbnail strip.",
+		Notes:   "Name and Label are required and panic if empty; ID defaults to Name. Wrap FileUpload in ui.Form with Method \"POST\" and Multipart: true when uploading to a server. The drop zone is a <label> for a visually clipped real <input type=\"file\">, so keyboard users Tab to the zone and press Space or Enter to open the OS picker. MaxSizeMB and Accept are hints only; enforce limits on the server and return rejection text in Error (which sets aria-invalid=\"true\" and wires <id>-error into aria-describedby).",
+		Symbols: []string{"FileUpload", "FileUploadConfig"},
 		Related: []string{
 			"dropzone",
 			"form",
@@ -226,20 +237,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Multiple selection with size hint",
 				Description: "Multiple and MaxSizeMB update the prompt and hint; picked filenames list below and announce in role=status locally without uploading.",
 				Demo:        exampleFileUploadMultiple,
+				Source:      []string{"exampleFileUploadMultiple"},
 			},
 			{
+				ID:          "states",
 				Title:       "Server-rejected and disabled states",
 				Description: "Error marks the picker invalid and describes it with the rejection sentence; Disabled blocks both clicks and drops.",
 				Demo:        exampleFileUploadStates,
+				Source:      []string{"exampleFileUploadStates"},
 			},
 		},
 	},
 	"dropzone": {
-		Use:   "Use FileDropzone as a prominent upload surface for images or batches where a thumbnail strip helps confirm chosen files. For compact inline file rows without previews, use FileUpload.",
-		Notes: "Name and Label are required; ID defaults to Name. Keyboard users do not need drag-and-drop: Tab focuses the native <input type=\"file\"> inside the label and Space or Enter opens the file dialog. ShowPreview: true demand-loads the filedropzone module to draw local image thumbnails via FileReader; picking again replaces the preview strip (per-thumbnail remove buttons are not built in). Prompt overrides the localized call to action, MaxSizeMB is display-only, and Error renders below Help while keeping Help visible (aria-describedby=\"<id>-error <id>-help\").",
+		Use:     "Use FileDropzone as a prominent upload surface for images or batches where a thumbnail strip helps confirm chosen files. For compact inline file rows without previews, use FileUpload.",
+		Notes:   "Name and Label are required; ID defaults to Name. Keyboard users do not need drag-and-drop: Tab focuses the native <input type=\"file\"> inside the label and Space or Enter opens the file dialog. ShowPreview: true demand-loads the filedropzone module to draw local image thumbnails via FileReader; picking again replaces the preview strip (per-thumbnail remove buttons are not built in). Prompt overrides the localized call to action, MaxSizeMB is display-only, and Error renders below Help while keeping Help visible (aria-describedby=\"<id>-error <id>-help\"). FileDropzone reuses headless.DropHooks, DropListHooks, and DropStatusHooks directly.",
+		Symbols: []string{"FileDropzone", "FileDropzoneConfig"},
 		Related: []string{
 			"fileupload",
 			"form",
@@ -248,20 +264,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Custom prompt with keyboard picker and preview strip",
-				Description: "Focus with Tab and press Space or Enter to choose an image without dragging; ShowPreview renders a local thumbnail without uploading.",
+				Description: "Focus with Tab and press Space or Enter to choose an image without dragging; ShowPreview renders a local thumbnail without uploading and replaces the strip when you pick again.",
 				Demo:        exampleDropzoneCustomPrompt,
+				Source:      []string{"exampleDropzoneCustomPrompt"},
 			},
 			{
+				ID:          "states",
 				Title:       "Error and disabled states",
 				Description: "Error highlights the drop surface while preserving Help text; Disabled prevents both file selection and drops.",
 				Demo:        exampleDropzoneStates,
+				Source:      []string{"exampleDropzoneStates"},
 			},
 		},
 	},
 	"stepwizard": {
-		Use:   "Use StepWizard for multi-step server-driven forms where each step validates on submit and earlier answers travel forward in HiddenFields. For a non-form progress indicator, use ProgressSteps.",
-		Notes: "Steps (at least one, each with Heading), Action, and an in-range 0-based CurrentStep are required and panic otherwise. Method defaults to \"POST\" (\"GET\" or \"POST\"). Back and Continue/Submit send wizard_action=back or next alongside _step=<CurrentStep>; pressing Enter in an input triggers the hidden default next submit. Pass prior answers in HiddenFields so going back preserves data. Setting Errors or Summary requires ID and renders a focusable ValidationSummary; setting Island turns step transitions into in-place swaps where headless-wizard focuses the summary on failure or the new step <h2> on advance.",
+		Use:     "Use StepWizard for multi-step server-driven forms where each step validates on submit and earlier answers travel forward in HiddenFields. For a non-form progress indicator, use ProgressSteps.",
+		Notes:   "Steps (at least one, each with Heading), Action, and an in-range 0-based CurrentStep are required and panic otherwise. Method defaults to \"POST\" (\"GET\" or \"POST\"). Back and Continue/Submit send wizard_action=back or next alongside your step fields; pressing Enter in an input triggers the hidden default next submit. Pass prior answers in HiddenFields so going back preserves data. Setting Errors or Summary requires ID and renders a focusable ValidationSummary; setting Island turns step transitions into in-place swaps where headless-wizard focuses the summary on failure or the new step <h2> on advance.",
+		Symbols: []string{"StepWizard", "StepWizardConfig", "StepWizardStep"},
 		Related: []string{
 			"progresssteps",
 			"form",
@@ -270,20 +291,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
-				Title:       "Failed step carrying prior data in HiddenFields",
-				Description: "Re-renders the same step with Errors, ID, and HiddenFields so earlier choices survive validation failures and Back navigation.",
-				Demo:        exampleStepWizardValidation,
+				ID:          "example",
+				Title:       "Interactive three-step flow with validation and Back preservation",
+				Description: "Advance from Plan to Workspace, submit an invalid slug to trigger ValidationSummary, click Back to confirm your Plan choice survives via HiddenFields, then enter a valid slug and finish.",
+				RenderCtx:   exampleStepWizardInteractive,
+				Source:      []string{"exampleStepWizardInteractive"},
 			},
 			{
-				Title:       "Final review step and live multi-step flow",
-				Description: "On the final step the primary action becomes Submit; follow the link below to test the site's live multi-step POST handler at /forms/wizard.",
+				ID:          "final-review",
+				Title:       "Final review step and live POST wizard",
+				Description: "On the final step the primary action becomes Submit while earlier answers stay in HiddenFields; follow the link below to test the site's full POST + Island wizard at /forms/wizard.",
 				Demo:        exampleStepWizardFinal,
+				Source:      []string{"exampleStepWizardFinal"},
 			},
 		},
 	},
 	"progresssteps": {
-		Use:   "Use ProgressSteps to show linear progress across ordered milestones outside or alongside a form. When you need built-in Back/Continue submission and step validation, use StepWizard.",
-		Notes: "Steps requires at least one entry and every step requires Label; unknown Status or Orientation values panic. Status defaults to ProgressStepUpcoming (\"\"), with ProgressStepCurrent and ProgressStepComplete (check icon). Href links only ProgressStepComplete steps and is ignored on current or upcoming steps. Label sets <nav aria-label> (default \"Progress\").",
+		Use:     "Use ProgressSteps to show linear progress across ordered milestones outside or alongside a form. When you need built-in Back/Continue submission and step validation, use StepWizard.",
+		Notes:   "Steps requires at least one entry and every step requires Label; unknown Status or Orientation values panic. Status defaults to ProgressStepUpcoming (\"\"), with ProgressStepCurrent and ProgressStepComplete (check icon). Href links only ProgressStepComplete steps and is ignored on current or upcoming steps. Label sets <nav aria-label> (default \"Progress\").",
+		Symbols: []string{"ProgressSteps", "ProgressStepsConfig", "ProgressStep", "ProgressStepStatus", "ProgressStepsOrientation"},
 		Related: []string{
 			"stepwizard",
 			"steprail",
@@ -292,9 +318,18 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
-				Title:       "Vertical progress with hints and completed links",
-				Description: "ProgressStepsVertical stacks stages with Hint lines; completed steps with Href become links while current and upcoming stages stay read-only.",
+				ID:          "example",
+				Title:       "Horizontal milestones with linked completed stages",
+				Description: "Completed steps with Href become clickable links; current and upcoming stages stay read-only.",
+				RenderCtx:   exampleProgressStepsHorizontal,
+				Source:      []string{"exampleProgressStepsHorizontal"},
+			},
+			{
+				ID:          "vertical",
+				Title:       "Vertical progress with hints",
+				Description: "ProgressStepsVertical stacks stages with Hint lines and keeps completed links navigable.",
 				Demo:        exampleProgressStepsVertical,
+				Source:      []string{"exampleProgressStepsVertical"},
 			},
 		},
 	},
@@ -907,51 +942,89 @@ func exampleConditionalFieldRules(ctx context.Context) render.HTML {
 	)
 }
 
-func exampleFormRepeaterRows() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:         "guide-fr-form",
-		Action:     "/components/formrepeater",
-		Method:     "GET",
-		HideSubmit: true,
-	},
-		ui.FormRepeater(ui.FormRepeaterConfig{
-			ID:          "guide-fr-headers",
-			Name:        "guide-headers",
-			MinItems:    1,
-			MaxItems:    3,
-			AddLabel:    "Add header",
-			RemoveLabel: "Remove",
-			Items: [][]render.HTML{
-				{
-					ui.TextField(ui.TextFieldConfig{
-						Name:  "guide-headers[0].key",
-						ID:    "guide-fr-k0",
-						Label: "Header name",
-						Value: "X-Region",
-					}),
-					ui.TextField(ui.TextFieldConfig{
-						Name:  "guide-headers[0].value",
-						ID:    "guide-fr-v0",
-						Label: "Header value",
-						Value: "us-east",
-					}),
-				},
-				{
-					ui.TextField(ui.TextFieldConfig{
-						Name:  "guide-headers[1].key",
-						ID:    "guide-fr-k1",
-						Label: "Header name",
-						Value: "X-Tier",
-					}),
-					ui.TextField(ui.TextFieldConfig{
-						Name:  "guide-headers[1].value",
-						ID:    "guide-fr-v1",
-						Label: "Header value",
-						Value: "standard",
-					}),
-				},
-			},
-		}),
+type guideHeaderPair struct {
+	Key   string
+	Value string
+}
+
+func exampleFormRepeaterRows(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Has("guide-headers[0].key") || q.Has("guide-headers_add") || q.Has("guide-headers_remove")
+	rows := []guideHeaderPair{
+		{Key: "X-Region", Value: "us-east"},
+		{Key: "X-Tier", Value: "standard"},
+	}
+	action := "Initial state (2 rows)"
+	if submitted {
+		rows = nil
+		for i := range 3 {
+			kName := fmt.Sprintf("guide-headers[%d].key", i)
+			vName := fmt.Sprintf("guide-headers[%d].value", i)
+			if !q.Has(kName) && !q.Has(vName) {
+				break
+			}
+			rows = append(rows, guideHeaderPair{Key: q.Get(kName), Value: q.Get(vName)})
+		}
+		if len(rows) == 0 {
+			rows = append(rows, guideHeaderPair{Key: "X-Region", Value: "us-east"})
+		}
+		switch {
+		case q.Get("guide-headers_add") == "1" && len(rows) < 3:
+			rows = append(rows, guideHeaderPair{Key: "X-Env", Value: "staging"})
+			action = fmt.Sprintf("guide-headers_add=1 (%d rows)", len(rows))
+		case q.Has("guide-headers_remove"):
+			idx, err := strconv.Atoi(q.Get("guide-headers_remove"))
+			if err == nil && idx >= 0 && idx < len(rows) && len(rows) > 1 {
+				rows = append(rows[:idx], rows[idx+1:]...)
+				action = fmt.Sprintf("guide-headers_remove=%d (%d rows)", idx, len(rows))
+			}
+		default:
+			action = fmt.Sprintf("Submitted %d header rows", len(rows))
+		}
+	}
+	items := make([][]render.HTML, len(rows))
+	parts := make([]string, len(rows))
+	for i, row := range rows {
+		kName := fmt.Sprintf("guide-headers[%d].key", i)
+		vName := fmt.Sprintf("guide-headers[%d].value", i)
+		parts[i] = fmt.Sprintf("%s=%q, %s=%q", kName, row.Key, vName, row.Value)
+		items[i] = []render.HTML{
+			ui.TextField(ui.TextFieldConfig{
+				Name:  kName,
+				ID:    fmt.Sprintf("guide-fr-k%d", i),
+				Label: "Header name",
+				Value: row.Key,
+			}),
+			ui.TextField(ui.TextFieldConfig{
+				Name:  vName,
+				ID:    fmt.Sprintf("guide-fr-v%d", i),
+				Label: "Header value",
+				Value: row.Value,
+			}),
+		}
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Form(ui.FormConfig{
+			ID:          "guide-fr-form",
+			Action:      "/components/formrepeater",
+			Method:      "GET",
+			SubmitLabel: "Inspect headers",
+		},
+			ui.FormRepeater(ui.FormRepeaterConfig{
+				ID:          "guide-fr-headers",
+				Name:        "guide-headers",
+				MinItems:    1,
+				MaxItems:    3,
+				AddLabel:    "Add header",
+				RemoveLabel: "Remove",
+				Items:       items,
+			}),
+		),
+		html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-fr-payload": ""}},
+			render.Text("Server state: "),
+			html.Strong(html.TextConfig{}, render.Text(action)),
+			render.Text(" · "+strings.Join(parts, " | ")),
+		),
 	)
 }
 
@@ -983,30 +1056,74 @@ func exampleFormRepeaterBounds() render.HTML {
 	)
 }
 
-func exampleRepeaterTemplate() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:         "guide-rep-template-form",
-		Action:     "/components/repeater",
-		Method:     "GET",
-		HideSubmit: true,
-	},
-		ui.Repeater(ui.RepeaterConfig{
-			ID:          "guide-rep-reviewers",
-			Name:        "guide-reviewers",
-			Label:       "Required reviewers",
-			MinItems:    2,
-			MaxItems:    4,
-			AddLabel:    "Add reviewer",
-			RemoveLabel: "Remove",
-			Template: func(i int) render.HTML {
-				return ui.TextField(ui.TextFieldConfig{
-					Name:        fmt.Sprintf("guide-reviewers[%d]", i),
-					ID:          fmt.Sprintf("guide-rep-rev-%d", i),
-					Label:       fmt.Sprintf("Reviewer %d", i+1),
-					Placeholder: "team-handle",
-				})
-			},
-		}),
+func exampleRepeaterTemplate(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Has("guide-reviewers[0]") || q.Has("guide-reviewers_add") || q.Has("guide-reviewers_remove")
+	var items []render.HTML
+	readout := "Template seeded 2 initial rows (MinItems: 2)"
+	if submitted {
+		values := []string{}
+		for i := range 4 {
+			key := fmt.Sprintf("guide-reviewers[%d]", i)
+			if !q.Has(key) {
+				break
+			}
+			values = append(values, q.Get(key))
+		}
+		for len(values) < 2 {
+			values = append(values, "")
+		}
+		switch {
+		case q.Get("guide-reviewers_add") == "1" && len(values) < 4:
+			values = append(values, "")
+		case q.Has("guide-reviewers_remove"):
+			idx, err := strconv.Atoi(q.Get("guide-reviewers_remove"))
+			if err == nil && idx >= 0 && idx < len(values) && len(values) > 2 {
+				values = append(values[:idx], values[idx+1:]...)
+			}
+		}
+		items = make([]render.HTML, len(values))
+		for i, v := range values {
+			items[i] = ui.TextField(ui.TextFieldConfig{
+				Name:        fmt.Sprintf("guide-reviewers[%d]", i),
+				ID:          fmt.Sprintf("guide-rep-rev-%d", i),
+				Label:       fmt.Sprintf("Reviewer %d", i+1),
+				Value:       v,
+				Placeholder: "team-handle",
+			})
+		}
+		readout = fmt.Sprintf("%d reviewer rows (%s)", len(values), strings.Join(values, ", "))
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Form(ui.FormConfig{
+			ID:         "guide-rep-template-form",
+			Action:     "/components/repeater",
+			Method:     "GET",
+			HideSubmit: true,
+		},
+			ui.Repeater(ui.RepeaterConfig{
+				ID:          "guide-rep-reviewers",
+				Name:        "guide-reviewers",
+				Label:       "Required reviewers",
+				MinItems:    2,
+				MaxItems:    4,
+				AddLabel:    "Add reviewer",
+				RemoveLabel: "Remove",
+				Items:       items,
+				Template: func(i int) render.HTML {
+					return ui.TextField(ui.TextFieldConfig{
+						Name:        fmt.Sprintf("guide-reviewers[%d]", i),
+						ID:          fmt.Sprintf("guide-rep-rev-%d", i),
+						Label:       fmt.Sprintf("Reviewer %d", i+1),
+						Placeholder: "team-handle",
+					})
+				},
+			}),
+		),
+		html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-rep-payload": ""}},
+			render.Text("Repeater state: "),
+			html.Strong(html.TextConfig{}, render.Text(readout)),
+		),
 	)
 }
 
@@ -1097,7 +1214,7 @@ func exampleDropzoneStates() render.HTML {
 			Accept:    "image/*",
 			Multiple:  true,
 			MaxSizeMB: 5,
-			Help:      "Up to 5 MB per file.",
+			Help:      "PNG, JPEG, or WebP images",
 			Error:     "File exceeds the 5 MB limit; pick a smaller image.",
 		}),
 		ui.FileDropzone(ui.FileDropzoneConfig{
@@ -1110,46 +1227,128 @@ func exampleDropzoneStates() render.HTML {
 	)
 }
 
-func exampleStepWizardValidation() render.HTML {
-	errs := ui.FieldErrors{
-		"guide-wiz-slug": "workspace slug is required",
+func exampleStepWizardInteractive(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	step := 0
+	if raw := q.Get("guide-wiz-step"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 && parsed <= 2 {
+			step = parsed
+		}
 	}
+	plan := q.Get("guide-wiz-plan")
+	if plan != "starter" && plan != "team" && plan != "enterprise" {
+		plan = "team"
+	}
+	slug := strings.TrimSpace(q.Get("guide-wiz-slug"))
+	action := q.Get("wizard_action")
+
+	var errs ui.FieldErrors
+	completed := false
+	switch action {
+	case "back":
+		if step > 0 {
+			step--
+		}
+	case "next":
+		switch step {
+		case 0:
+			step = 1
+		case 1:
+			if !isSlugToken(slug) {
+				errs = ui.FieldErrors{"guide-wiz-slug": "use lowercase letters, numbers, and hyphens only (3+ chars)"}
+			} else {
+				step = 2
+			}
+		case 2:
+			if !isSlugToken(slug) {
+				step = 1
+				errs = ui.FieldErrors{"guide-wiz-slug": "use lowercase letters, numbers, and hyphens only (3+ chars)"}
+			} else {
+				completed = true
+			}
+		}
+	}
+
+	if completed {
+		return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Callout(ui.CalloutConfig{
+				Variant: ui.StatusSuccess,
+				Title:   "Workspace ready",
+			}, render.Text(fmt.Sprintf("Created %q on the %s plan.", slug, plan))),
+			ui.Cluster(ui.ClusterConfig{},
+				ui.LinkButton(ui.LinkButtonConfig{
+					Label:   "Start wizard over",
+					Href:    "/components/stepwizard",
+					Variant: ui.ButtonSecondary,
+				}),
+			),
+		)
+	}
+
+	hidden := []render.HTML{
+		render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-step", "value": strconv.Itoa(step)}),
+	}
+	if step != 0 {
+		hidden = append(hidden, render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-plan", "value": plan}))
+	}
+	if step != 1 && slug != "" {
+		hidden = append(hidden, render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-slug", "value": slug}))
+	}
+
 	return ui.StepWizard(ui.StepWizardConfig{
-		ID:          "guide-wiz-err",
-		Action:      "/components/stepwizard",
-		Method:      "GET",
-		CurrentStep: 1,
-		Errors:      errs,
-		FieldLabels: map[string]string{
-			"guide-wiz-slug": "Workspace slug",
-		},
-		FieldIDs: map[string]string{
-			"guide-wiz-slug": "guide-wiz-slug-input",
-		},
-		HiddenFields: []render.HTML{
-			render.Tag("input", html.Attrs{
-				"type":  "hidden",
-				"name":  "guide-wiz-plan",
-				"value": "team",
-			}),
-		},
+		ID:           "guide-wiz-live",
+		Action:       "/components/stepwizard",
+		Method:       "GET",
+		CurrentStep:  step,
+		Errors:       errs,
+		FieldLabels:  map[string]string{"guide-wiz-slug": "Workspace slug"},
+		FieldIDs:     map[string]string{"guide-wiz-slug": "guide-wiz-live-slug"},
+		HiddenFields: hidden,
 		Steps: []ui.StepWizardStep{
-			{Heading: "Plan", Description: "Choose a workspace tier."},
 			{
-				Heading:     "Workspace",
-				Description: "Name your workspace.",
+				Heading:     "Plan",
+				Description: "Choose a workspace tier; the choice rides forward in HiddenFields.",
 				Fields: []render.HTML{
-					ui.TextField(ui.TextFieldConfig{
-						Name:     "guide-wiz-slug",
-						ID:       "guide-wiz-slug-input",
-						Label:    "Workspace slug",
-						Error:    errs["guide-wiz-slug"],
-						Help:     "Previous step choice (team) stays in HiddenFields.",
-						Required: true,
+					ui.RadioGroup(ui.RadioGroupConfig{
+						ID:     "guide-wiz-plan",
+						Legend: "Workspace plan",
+						Name:   "guide-wiz-plan",
+						Options: []ui.RadioGroupOption{
+							{Label: "Starter", Value: "starter", Checked: plan == "starter"},
+							{Label: "Team", Value: "team", Checked: plan == "team"},
+							{Label: "Enterprise", Value: "enterprise", Checked: plan == "enterprise"},
+						},
 					}),
 				},
 			},
-			{Heading: "Confirm", Description: "Review before creating."},
+			{
+				Heading:     "Workspace",
+				Description: "Enter a lowercase slug (3+ characters), or click Back to verify Plan is preserved.",
+				Fields: []render.HTML{
+					ui.TextField(ui.TextFieldConfig{
+						Name:        "guide-wiz-slug",
+						ID:          "guide-wiz-live-slug",
+						Label:       "Workspace slug",
+						Value:       slug,
+						Placeholder: "meridian-ops",
+						Error:       errs["guide-wiz-slug"],
+						Help:        fmt.Sprintf("Selected plan carried in HiddenFields: %s.", plan),
+					}),
+				},
+			},
+			{
+				Heading:     "Confirm",
+				Description: "Review carried answers before submitting.",
+				Fields: []render.HTML{
+					ui.DetailList(ui.DetailListConfig{
+						Inline: true,
+						Items: []ui.DetailItem{
+							{Label: "Plan", Value: render.Text(plan)},
+							{Label: "Workspace", Value: render.Text(slug)},
+						},
+					}),
+				},
+			},
 		},
 	})
 }
@@ -1162,8 +1361,9 @@ func exampleStepWizardFinal() render.HTML {
 			Method:      "GET",
 			CurrentStep: 2,
 			HiddenFields: []render.HTML{
-				render.Tag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-plan", "value": "team"}),
-				render.Tag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-slug", "value": "meridian"}),
+				render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-step", "value": "2"}),
+				render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-plan", "value": "team"}),
+				render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-slug", "value": "meridian"}),
 			},
 			Steps: []ui.StepWizardStep{
 				{Heading: "Plan"},
@@ -1185,10 +1385,52 @@ func exampleStepWizardFinal() render.HTML {
 		}),
 		ui.Cluster(ui.ClusterConfig{},
 			ui.LinkButton(ui.LinkButtonConfig{
-				Label:   "Try live multi-step wizard",
+				Label:   "Try live POST + Island wizard",
 				Href:    "/forms/wizard",
 				Variant: ui.ButtonSecondary,
 			}),
+		),
+	)
+}
+
+func exampleProgressStepsHorizontal(ctx context.Context) render.HTML {
+	stages := []string{"plan", "configure", "verify", "launch"}
+	labels := []string{"Plan", "Configure", "Verify", "Launch"}
+	currentIdx := 2
+	switch guideQuery(ctx).Get("guide-stage") {
+	case "plan":
+		currentIdx = 0
+	case "configure":
+		currentIdx = 1
+	case "verify":
+		currentIdx = 2
+	case "launch":
+		currentIdx = 3
+	}
+	steps := make([]ui.ProgressStep, len(stages))
+	for i, key := range stages {
+		status := ui.ProgressStepUpcoming
+		switch {
+		case i < currentIdx:
+			status = ui.ProgressStepComplete
+		case i == currentIdx:
+			status = ui.ProgressStepCurrent
+		}
+		steps[i] = ui.ProgressStep{
+			Label:  labels[i],
+			Status: status,
+			Href:   "/components/progresssteps?guide-stage=" + key,
+		}
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.ProgressSteps(ui.ProgressStepsConfig{
+			ID:    "guide-progress-horizontal",
+			Label: "Deployment progress",
+			Steps: steps,
+		}),
+		html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-progress-stage": ""}},
+			render.Text("Active stage: "),
+			html.Strong(html.TextConfig{}, render.Text(labels[currentIdx])),
 		),
 	)
 }

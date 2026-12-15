@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestFileDropzoneRequiresName(t *testing.T) {
@@ -198,5 +199,20 @@ func TestDropzoneErrorKeepsHelpDescribed(t *testing.T) {
 	h := string(FileDropzone(FileDropzoneConfig{Name: "f", Label: "Files", Help: "PDF only", Error: "Too big"}))
 	if !strings.Contains(h, `aria-describedby="f-error f-help"`) {
 		t.Fatalf("input must name the error, then the help it still shows:\n%s", h)
+	}
+}
+
+func TestUploadAndDropzoneDisabledCSS(t *testing.T) {
+	upload := fileUploadCSS(style.Theme{})
+	if !strings.Contains(upload, ".fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone") ||
+		!strings.Contains(upload, "cursor: not-allowed") {
+		t.Fatalf("fileUploadCSS missing disabled not-allowed cursor rule:\n%s", upload)
+	}
+	drop := dropzoneCSS(style.Theme{})
+	if !strings.Contains(drop, ".fui-drop.is-disabled .fui-drop__label-wrap") {
+		t.Fatalf("dropzoneCSS missing disabled label-wrap cursor rule:\n%s", drop)
+	}
+	if !strings.Contains(drop, ".fui-drop:not(.is-disabled) .fui-drop__label-wrap:hover .fui-drop__zone") {
+		t.Fatalf("dropzoneCSS hover rule should not highlight disabled dropzones:\n%s", drop)
 	}
 }

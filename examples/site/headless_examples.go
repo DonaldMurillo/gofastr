@@ -708,3 +708,104 @@ func headlessToolbarSearchExample(input render.HTML) render.HTML {
 		Island: headless.Island{Endpoint: "/island/records", Signal: "records"},
 	}, classes, input)
 }
+
+func headlessRepeaterExample(rows []headless.RepeaterItem) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-repeater",
+		headless.PartLabel:          "my-repeater__label",
+		headless.PartRepeaterItems:  "my-repeater__items",
+		headless.PartRepeaterItem:   "my-repeater__item",
+		headless.PartRepeaterFields: "my-repeater__fields",
+		headless.PartActions:        "my-repeater__actions",
+		headless.PartDismiss:        "my-repeater__remove",
+		headless.PartRepeaterAdd:    "my-repeater__add",
+		headless.PartStatus:         "sr-only",
+	}
+	return headless.Repeater(headless.RepeaterProps{
+		ID:          "headers",
+		Name:        "headers",
+		Label:       "Webhook headers",
+		Items:       rows,
+		MinItems:    1,
+		MaxItems:    4,
+		AddLabel:    "Add header",
+		RemoveLabel: "Remove",
+		Action:      "/island/headers",
+		Island:      headless.Island{Endpoint: "/island/headers", Signal: "headers-items"},
+	}, classes)
+}
+
+func headlessFileUploadExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:      "my-upload",
+		headless.PartDropZone:  "my-upload__zone",
+		headless.PartText:      "my-upload__label",
+		headless.PartDropCTA:   "my-upload__cta",
+		headless.PartDropHint:  "my-upload__hint",
+		headless.PartDropInput: "sr-only",
+		headless.PartDropList:  "my-upload__list",
+		headless.PartStatus:    "my-upload__status",
+	}
+	return headless.FileUpload(headless.FileUploadProps{
+		ID:       "release-logs",
+		Name:     "attachments",
+		Label:    "Attach build logs",
+		CTA:      "Drop files here or click to browse",
+		Hint:     ".log, .txt, or .json · Max 5 MB",
+		Accept:   ".log,.txt,.json",
+		Multiple: true,
+	}, classes)
+}
+
+func headlessStepWizardExample(planField render.HTML, summary render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:     "my-wizard",
+		headless.PartSteps:    "my-wizard__rail",
+		headless.PartStep:     "my-wizard__step",
+		headless.PartMarker:   "sr-only",
+		headless.PartStepText: "sr-only",
+		headless.PartTitle:    "my-wizard__heading",
+		headless.PartDesc:     "my-wizard__desc",
+		headless.PartBody:     "my-wizard__fields",
+		headless.PartActions:  "my-wizard__actions",
+		headless.PartPrev:     "my-wizard__back",
+		headless.PartNext:     "my-wizard__next",
+		headless.PartStatus:   "sr-only",
+	}
+	return headless.StepWizard(headless.StepWizardProps{
+		ID:      "setup-wizard",
+		Action:  "/setup",
+		Method:  "POST",
+		Current: 1,
+		Errors:  summary,
+		HiddenFields: []render.HTML{
+			render.VoidTag("input", html.Attrs{"type": "hidden", "name": "plan", "value": "team"}),
+		},
+		Steps: []headless.WizardStep{
+			{Heading: "Plan"},
+			{Heading: "Workspace", Description: "Choose a workspace slug.", Fields: []render.HTML{planField}},
+			{Heading: "Confirm"},
+		},
+	}, classes)
+}
+
+func headlessStepsExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:     "my-steps",
+		headless.PartStep:     "my-steps__item",
+		headless.PartStepRow:  "my-steps__row",
+		headless.PartMarker:   "my-steps__marker",
+		headless.PartStepText: "my-steps__text",
+		headless.PartLabel:    "my-steps__label",
+		headless.PartStepHint: "my-steps__hint",
+	}
+	return headless.Steps(headless.StepsProps{
+		Current: 3,
+		Steps: []headless.Step{
+			{Label: "Build artifact", Hint: "Completed in 42s", Href: "/releases/1?stage=build"},
+			{Label: "Staging checks", Hint: "Smoke suite passed", Href: "/releases/1?stage=staging"},
+			{Label: "Production canary", Hint: "10% traffic"},
+			{Label: "Full rollout", Hint: "Pending approval"},
+		},
+	}, classes)
+}

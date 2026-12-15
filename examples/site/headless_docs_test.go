@@ -8,6 +8,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 )
@@ -156,7 +157,7 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		t.Fatalf("compiled headlessDatePickerExample missing expected hooks:\n%s", dp)
 	}
 	dpm := headlessDatePickerMonthExample("2026-12")
-	if !strings.Contains(string(dpm), `data-hui-datepicker-grid=""`) || !strings.Contains(string(dpm), `2026-12-01`) {
+	if !strings.Contains(string(dpm), `data-hui-datepicker-grid="2026-12"`) || !strings.Contains(string(dpm), `2026-12-01`) {
 		t.Fatalf("compiled headlessDatePickerMonthExample missing expected markup:\n%s", dpm)
 	}
 	frm := headlessFormExample(headlessValidationSummaryExample(), headlessFieldsetExample(`<input name="x">`), `<button type="submit">Save</button>`)
@@ -164,8 +165,24 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		t.Fatalf("compiled headlessForm/Fieldset/ValidationSummary examples missing expected hooks:\n%s", frm)
 	}
 	cf := headlessConditionalFieldExample(`<input name="host">`)
-	if !strings.Contains(string(cf), `data-hui-when="deploy_target"`) || !strings.Contains(string(cf), `data-hui-when-values="self,airgap"`) {
+	if !strings.Contains(string(cf), `data-hui-when="deploy_target"`) || !strings.Contains(string(cf), `data-hui-when-in=`) {
 		t.Fatalf("compiled headlessConditionalFieldExample missing expected hooks:\n%s", cf)
+	}
+	rep := headlessRepeaterExample([]headless.RepeaterItem{{Fields: []render.HTML{`<input name="h[0]">`}}})
+	if !strings.Contains(string(rep), `data-hui-repeater="headers"`) || !strings.Contains(string(rep), `data-cui-rpc="/island/headers?op=add"`) {
+		t.Fatalf("compiled headlessRepeaterExample missing expected hooks:\n%s", rep)
+	}
+	fu := headlessFileUploadExample()
+	if !strings.Contains(string(fu), `data-hui-drop-input="release-logs"`) || !strings.Contains(string(fu), `data-hui-drop-list=""`) {
+		t.Fatalf("compiled headlessFileUploadExample missing expected hooks:\n%s", fu)
+	}
+	swz := headlessStepWizardExample(`<input name="slug">`, `<div role="alert">err</div>`)
+	if !strings.Contains(string(swz), `data-hui-step-wizard=""`) || !strings.Contains(string(swz), `data-hui-form-errors=""`) {
+		t.Fatalf("compiled headlessStepWizardExample missing expected hooks:\n%s", swz)
+	}
+	stp := headlessStepsExample()
+	if !strings.Contains(string(stp), `aria-current="step"`) || !strings.Contains(string(stp), `data-state="done"`) {
+		t.Fatalf("compiled headlessStepsExample missing expected markup:\n%s", stp)
 	}
 	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
@@ -224,10 +241,14 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"Color":             {"headlessColorExample", `href="/components/colorfield"`, "ColorProps", "data-hui-color"},
 		"DatePicker":        {"headlessDatePickerExample", `href="/components/datepicker"`, "DatePickerProps", "data-hui-datepicker"},
 		"DatePickerMonth":   {"headlessDatePickerMonthExample", `href="/components/datepicker"`, "data-hui-datepicker-grid"},
-		"Form":              {"headlessFormExample", `href="/components/form"`, "FormProps", "data-hui-leave-guard"},
+		"Form":              {"headlessFormExample", `href="/components/form"`, "FormProps", "data-hui-form-errors"},
 		"Fieldset":          {"headlessFieldsetExample", `href="/components/formsection"`, "FieldsetProps", "my-fieldset__legend"},
 		"ValidationSummary": {"headlessValidationSummaryExample", `href="/components/validationsummary"`, "ValidationSummaryProps", "my-summary__link"},
 		"ConditionalField":  {"headlessConditionalFieldExample", `href="/components/conditionalfield"`, "ConditionalFieldProps", "data-hui-when"},
+		"Repeater":          {"headlessRepeaterExample", `href="/components/formrepeater"`, `href="/components/repeater"`, "RepeaterProps", "data-hui-repeater"},
+		"FileUpload":        {"headlessFileUploadExample", `href="/components/fileupload"`, "FileUploadProps", "data-hui-drop-input"},
+		"StepWizard":        {"headlessStepWizardExample", `href="/components/stepwizard"`, "StepWizardProps", "data-hui-step-wizard"},
+		"Steps":             {"headlessStepsExample", `href="/components/progresssteps"`, "StepsProps", "my-steps__marker"},
 		"OptimisticAction":  {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
 		"ToggleAction":      {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
 		"Selection":         {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
@@ -275,7 +296,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/slider", "/headless/rangeslider", "/headless/rating", "/headless/color", "/headless/datepicker", "/headless/datepickermonth", "/headless/form", "/headless/fieldset", "/headless/validationsummary", "/headless/conditionalfield", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput", "/components/segmented", "/components/slider", "/components/rangeslider", "/components/rating", "/components/colorpicker", "/components/colorfield", "/components/datefield", "/components/datepicker", "/components/datetimefield", "/components/timepicker", "/components/form", "/components/formfield", "/components/formsection", "/components/formframe", "/components/validationsummary", "/components/conditionalfield"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/slider", "/headless/rangeslider", "/headless/rating", "/headless/color", "/headless/datepicker", "/headless/datepickermonth", "/headless/form", "/headless/fieldset", "/headless/validationsummary", "/headless/conditionalfield", "/headless/repeater", "/headless/fileupload", "/headless/stepwizard", "/headless/steps", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput", "/components/segmented", "/components/slider", "/components/rangeslider", "/components/rating", "/components/colorpicker", "/components/colorfield", "/components/datefield", "/components/datepicker", "/components/datetimefield", "/components/timepicker", "/components/form", "/components/formfield", "/components/formsection", "/components/formframe", "/components/validationsummary", "/components/conditionalfield", "/components/formrepeater", "/components/repeater", "/components/fileupload", "/components/dropzone", "/components/stepwizard", "/components/progresssteps"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64
