@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -94,6 +94,10 @@ func TestLiveGuides(t *testing.T) {
 		"steprail":             {"headless.Rail", `href="/headless/rail"`, "/docs/ui-headless"},
 		"backtotop":            {"headless.BackToTop", `href="/headless/backtotop"`, "/docs/ui-headless"},
 		"tree":                 {"headless.Tree", `href="/headless/tree"`, "/docs/ui-headless"},
+		"menu":                 {"headless.Menu", `href="/headless/menu"`, "/docs/ui-headless"},
+		"tooltip":              {"headless.Tooltip", `href="/headless/tooltip"`, "/docs/ui-headless"},
+		"collapsible":          {"headless.Disclosure", `href="/headless/disclosure"`, "/docs/ui-headless"},
+		"disclosure":           {"headless.Disclosure", `href="/headless/disclosure"`, "/docs/ui-headless"},
 		"selection":            {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":         {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":            {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -1212,5 +1216,79 @@ func TestE2E_NavigationGuides(t *testing.T) {
 		waitModule(`!!window.__gofastr?.loadedModules?.['headless-navigation']`),
 		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 500)`),
 		waitFor(`document.getElementById('guide-btt-secondary')?.hasAttribute('data-visible') || document.getElementById('guide-btt-secondary')?.getAttribute('data-hui-visible') === 'true' || !document.getElementById('guide-btt-secondary')?.hidden`),
+	)
+}
+
+func TestE2E_MenusAndDialogsGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	run := func(name string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Run(name, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(1280, 900)}, actions...)
+			if err := chromedp.Do(ctx, all...); err != nil {
+				t.Fatalf("%s e2e: %v", name, err)
+			}
+		})
+	}
+	run("menu",
+		chromedp.Navigate(base+"/components/menu"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-menu']`),
+		chromedp.Click(chromedp.CSS(`#example details.fui-menu > summary`)),
+		waitFor(`document.querySelector('#example details.fui-menu')?.open === true`),
+		chromedp.KeyEvent(kb.ArrowDown),
+		waitFor(`!!document.activeElement?.closest?.('#example details.fui-menu [role="menuitem"], #example details.fui-menu [role="menuitemcheckbox"], #example details.fui-menu [role="menuitemradio"]')`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`document.querySelector('#example details.fui-menu')?.open === false && document.activeElement === document.querySelector('#example details.fui-menu > summary')`),
+	)
+	run("dropdown",
+		chromedp.Navigate(base+"/components/dropdown"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-dropdown-trigger")),
+		waitFor(`document.getElementById('guide-dropdown-trigger')?.getAttribute('aria-expanded') === 'true' && !document.getElementById('guide-dropdown-panel')?.hidden`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`document.getElementById('guide-dropdown-trigger')?.getAttribute('aria-expanded') === 'false' && document.getElementById('guide-dropdown-panel')?.hidden === true`),
+	)
+	run("tooltip",
+		chromedp.Navigate(base+"/components/tooltip"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-tooltip']`),
+		waitFor(`document.querySelector('#example button[aria-describedby="guide-tip-top"]') !== null && document.getElementById('guide-tip-top')?.getAttribute('role') === 'tooltip'`),
+	)
+	run("collapsible-and-disclosure",
+		chromedp.Navigate(base+"/components/collapsible"), pageReady(),
+		waitFor(`document.getElementById('guide-col-1')?.open === true && document.getElementById('guide-col-2')?.open === false`),
+		chromedp.Click(chromedp.CSS(`#guide-col-2 > summary`)),
+		waitFor(`document.getElementById('guide-col-2')?.open === true && document.getElementById('guide-col-1')?.open === false`),
+		chromedp.Navigate(base+"/components/disclosure"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-disc-2 > summary`)),
+		waitFor(`document.getElementById('guide-disc-1')?.open === true && document.getElementById('guide-disc-2')?.open === true`),
+	)
+	run("confirmaction",
+		chromedp.Navigate(base+"/components/confirmaction"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#example button[data-cui-open="opt-delete-fail-n1"]`)),
+		waitFor(`document.querySelector('[data-cui-widget="opt-delete-fail-n1"]')?.matches(':modal')`),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="opt-delete-fail-n1"] button[data-cui-action="close"]`)),
+		waitFor(`!document.querySelector('[data-cui-widget="opt-delete-fail-n1"]')?.matches(':modal')`),
+	)
+	run("modal-drawer-sheet",
+		chromedp.Navigate(base+"/components/modal"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-modal-deeplink")),
+		waitFor(`document.querySelector('[data-cui-widget="site-demo-modal"]')?.matches(':modal')`),
+		pageReady(),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('[data-cui-widget="site-demo-modal"]')?.matches(':modal')`),
+		chromedp.Navigate(base+"/components/drawer"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-drawer-filters")),
+		waitFor(`document.querySelector('[data-cui-widget="site-demo-drawer"]')?.matches(':modal')`),
+		pageReady(),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('[data-cui-widget="site-demo-drawer"]')?.matches(':modal')`),
+		chromedp.Navigate(base+"/components/bottomsheet"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-sheet-share")),
+		waitFor(`document.querySelector('[data-cui-widget="site-demo-bottomsheet"]')?.matches(':modal')`),
+		pageReady(),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('[data-cui-widget="site-demo-bottomsheet"]')?.matches(':modal')`),
 	)
 }

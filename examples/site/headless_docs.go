@@ -363,6 +363,24 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessBackToTopExample"},
 		Notes:       "Keep PartLabel visually hidden when styling an icon-only floating button while preserving an accessible name through aria-label.",
 	},
+	"Menu": {
+		Summary:     "Renders a native <details> dropdown holding a WAI-ARIA role=\"menu\" list of links, RPC actions, clipboard commands, radio/check rows, and nested submenus.",
+		Description: "Provide Items (required) plus Label, TriggerHTML, or a caller-owned TriggerElement. headless-disclosure and headless-menu add ArrowUp/ArrowDown/Home/End roving focus, type-ahead, ArrowRight/ArrowLeft submenu traversal, and Escape/outside-click dismissal with focus return.",
+		Source:      []string{"headlessMenuExample"},
+		Notes:       "Set LazyPanel: true to ship menu rows inside an inert <template> mounted on first open, keeping repeated row-action menus lightweight on large tables.",
+	},
+	"Disclosure": {
+		Summary:     "Renders a native <details>/<summary> disclosure supporting exclusive accordion groups (Name), Escape/outside-click light dismiss (Dismiss), focus trapping (Trap), and navigation persistence (PersistKey).",
+		Description: "Summary is required and non-blank. Because Disclosure builds on native <details>, toggling and browser find-in-page work with zero JavaScript; headless-disclosure mirrors aria-expanded and enables Escape, light dismiss, and PersistKey behavior.",
+		Source:      []string{"headlessDisclosureExample"},
+		Notes:       "Both PartSummary and PartPanel are fillable via Parts. Share one Name across sibling Disclosures for a native mutually exclusive accordion.",
+	},
+	"Tooltip": {
+		Summary:     "Wraps a focusable trigger and links it via aria-describedby to a role=\"tooltip\" pop positioned in the top layer by headless-tooltip.",
+		Description: "Text, Trigger, and a fragment-safe ID are required; Placement accepts \"top\" (default), \"bottom\", \"left\", or \"right\". Tooltip injects ID into Trigger's aria-describedby so assistive technology reads the hint on focus while headless-tooltip elevates the pop as a manual popover and dismisses it on Escape.",
+		Source:      []string{"headlessTooltipExample"},
+		Notes:       "Always wrap an already-focusable control (button or link) and never place interactive elements or required instructions inside a tooltip.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{

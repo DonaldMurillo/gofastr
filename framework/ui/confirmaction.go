@@ -155,7 +155,7 @@ type confirmDialogSlot struct {
 
 func (s *confirmDialogSlot) Render() render.HTML {
 	cancelAttrs := html.Attrs{
-		"data-cui-rpc-close": "",
+		"data-cui-action": "close",
 	}
 	confirmAttrs := html.Attrs{
 		"data-cui-rpc-close": "",
