@@ -96,6 +96,10 @@
   // undo. When the spec asked for pressed, aria-pressed mirrors
   // committed, which is the pressed-toggle convention.
   function setState(el, spec, state) {
+    if (state === 'pending' && !el.style.getPropertyValue('--cui-action-min-w')) {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) el.style.setProperty('--cui-action-min-w', w + 'px');
+    }
     el.setAttribute('data-state', state);
     if (spec.idle && spec.done) {
       if (state === 'pending' || state === 'committed') {
@@ -106,6 +110,7 @@
         spec.done.setAttribute('hidden', '');
       }
     }
+    if (state === 'idle') el.style.removeProperty('--cui-action-min-w');
     if (state === 'pending') {
       el.setAttribute('aria-busy', 'true');
     } else {

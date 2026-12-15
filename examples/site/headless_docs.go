@@ -39,6 +39,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessCopyButtonExample"},
 		Notes:       "Target must be an element ID (a leading \"#\" is stripped). Keeping the target readable in the DOM guarantees copyable text even without JavaScript; password inputs are refused automatically.",
 	},
+	"OptimisticAction": {
+		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
+		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",
+		Source:      []string{"headlessOptimisticActionExample"},
+		Notes:       "Endpoint must be a same-origin path starting with \"/\". IdleLabel and SuccessLabel must differ so colour is never the sole state signal. Method defaults to POST (accepting PUT, PATCH, or DELETE), and the headless-controls behavior binds automatically via data-hui-action.",
+	},
 	"Selection": {
 		Summary:     "Tracks checked items in a form or list, drives an action bar, syncs an optional client signal, and dispatches bubbling selection:change events.",
 		Description: "Supply your own headless.Classes map to style the wrapper and action bar, or set Floating and CustomBar to render your own Bar while keeping the counter, SelectAll, signal sync, and Clear behavior.",
@@ -95,6 +101,8 @@ var sharedPartSymbols = map[headless.Part]string{
 	headless.PartStatus:         "headless.PartStatus",
 	headless.PartVisuallyHidden: "headless.PartVisuallyHidden",
 	headless.PartDefaultAction:  "headless.PartDefaultAction",
+	headless.PartActionIdle:     "headless.PartActionIdle",
+	headless.PartActionDone:     "headless.PartActionDone",
 }
 
 // styledWrappersBySpec maps a headless Spec name to the framework/ui catalog

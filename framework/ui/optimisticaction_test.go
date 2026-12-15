@@ -100,3 +100,24 @@ func TestOptimisticActionExtraAttrsOnRoot(t *testing.T) {
 		t.Errorf("OptimisticAction root missing data-test:\n%s", root)
 	}
 }
+
+func TestOptimisticActionDisabledStatusVisuallyHiddenAndIcons(t *testing.T) {
+	got := string(OptimisticAction(OptimisticActionConfig{
+		Endpoint:     "/approve",
+		IdleLabel:    "Approve",
+		SuccessLabel: "Approved",
+		IdleIcon:     Icon("check", IconConfig{Size: "16"}),
+		SuccessIcon:  Icon("check-circle", IconConfig{Size: "16"}),
+		Disabled:     true,
+	}))
+	for _, want := range []string{
+		`disabled=""`,
+		`class="fui-optimistic-action__label"`,
+		`class="fui-optimistic-action__icon"`,
+		`class="fui-visually-hidden" data-cui-internal="" data-hui-action-status="" role="status"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("OptimisticAction missing %q:\n%s", want, got)
+		}
+	}
+}

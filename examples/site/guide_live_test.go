@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -39,12 +39,13 @@ func TestLiveGuides(t *testing.T) {
 		})
 	}
 	for slug, want := range map[string][]string{
-		"link":         {"headless.Button", `href="/headless/button"`, `target="_blank"`, `rel="noopener noreferrer"`, "ui.LinkButton"},
-		"copybutton":   {"headless.CopyButton", `href="/headless/copybutton"`, "/docs/ui-headless"},
-		"selection":    {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
-		"globalsearch": {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
-		"datatable":    {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
-		"sortablelist": {"headless.SortableList", `href="/headless/sortablelist"`, "headless.SortableItems", `href="/headless/sortableitems"`, "/docs/ui-headless"},
+		"link":             {"headless.Button", `href="/headless/button"`, `target="_blank"`, `rel="noopener noreferrer"`, "ui.LinkButton"},
+		"copybutton":       {"headless.CopyButton", `href="/headless/copybutton"`, "/docs/ui-headless"},
+		"optimisticaction": {"headless.OptimisticAction", `href="/headless/optimisticaction"`, "/docs/ui-headless"},
+		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
+		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
+		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
+		"sortablelist":     {"headless.SortableList", `href="/headless/sortablelist"`, "headless.SortableItems", `href="/headless/sortableitems"`, "/docs/ui-headless"},
 	} {
 		page := body(t, "/components/"+slug)
 		for _, fragment := range want {
@@ -305,5 +306,32 @@ func TestE2E_KbdGuide(t *testing.T) {
 		waitFor(`document.querySelector('[data-cui-signal="guide-kbd-flag"]')?.textContent?.trim() === 'true'`),
 	); err != nil {
 		t.Fatalf("kbd guide e2e: %v", err)
+	}
+}
+
+func TestE2E_OptimisticActionGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/optimisticaction"), pageReady(),
+		waitFor(`document.getElementById('guide-opt-disabled')?.disabled === true`),
+		waitFor(`document.querySelector('#headless a[href="/headless/optimisticaction"]') !== null`),
+		// 204 commit flips immediately to committed and stays there.
+		chromedp.Click(chromedp.ID(`guide-opt-ok`)),
+		waitFor(`document.getElementById('guide-opt-ok').getAttribute('data-state') === 'committed'`),
+		// 500ms slow commit sets aria-busy without disabling focus, then commits.
+		chromedp.Click(chromedp.ID(`guide-opt-slow`)),
+		waitFor(`document.getElementById('guide-opt-slow').getAttribute('data-state') === 'committed'`),
+		// 422 rollback announces FailedText in a visually-hidden status span (1px wide, never expanding button) and reverts to idle.
+		chromedp.Click(chromedp.ID(`guide-opt-fail`)),
+		waitFor(`document.querySelector('#guide-opt-fail [data-hui-action-status]')?.textContent === 'Sync failed and was reverted.'`),
+		waitFor(`getComputedStyle(document.querySelector('#guide-opt-fail [data-hui-action-status]')).width === '1px'`),
+		waitFor(`document.getElementById('guide-opt-fail').getAttribute('data-state') === 'idle'`),
+	); err != nil {
+		t.Fatalf("optimisticaction guide e2e: %v", err)
 	}
 }

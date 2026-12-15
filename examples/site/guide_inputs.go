@@ -164,13 +164,23 @@ var inputGuides = map[string]componentGuide{
 	},
 	"optimisticaction": {
 		Use:     "Use OptimisticAction for one-way mutations (such as approving, acknowledging, or marking read) that flip immediately on click and roll back if the server rejects the request.",
-		Notes:   "Endpoint, IdleLabel, and SuccessLabel are required; Method defaults to \"POST\" (POST, DELETE, PATCH, PUT). Clicking enters data-state=\"pending\" with SuccessLabel and disables the button while in flight, commits on 2xx, or shakes (data-state=\"error\", respecting prefers-reduced-motion), restores IdleLabel, and announces FailedText in a polite live region on non-2xx. For reversible on/off actions, use ToggleAction instead.",
+		Notes:   "Endpoint, IdleLabel, and SuccessLabel are required (IdleLabel and SuccessLabel must differ so colour is never the sole state signal); Method defaults to \"POST\" (POST, DELETE, PATCH, PUT). Clicking enters data-state=\"pending\" with aria-busy=\"true\" (preserving keyboard focus while ignoring duplicate clicks), commits to data-state=\"committed\" on 2xx, or shakes (data-state=\"error\", respecting prefers-reduced-motion), restores IdleLabel, and announces FailedText in a visually-hidden polite live region on non-2xx. Set Disabled: true for initially unavailable actions. For reversible on/off actions, use ToggleAction instead.",
 		Related: []string{"toggleaction", "button", "optimisticslow", "optimisticinlineedit"},
+		Symbols: []string{"OptimisticAction", "OptimisticActionConfig"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Commit, slow commit and rollback",
-				Description: "Exercise each server outcome independently: an immediate 204 commit, a 500ms pending window before commit, and a 422 rejection that shakes and reverts.",
+				Description: "Exercise each server outcome independently: an immediate 204 commit, a 500ms pending window before commit, and a 422 rejection that shakes, announces FailedText to screen readers, and reverts.",
 				Demo:        exampleOptimisticActionOutcomes,
+				Source:      []string{"exampleOptimisticActionOutcomes"},
+			},
+			{
+				ID:          "variants-and-disabled",
+				Title:       "Methods, sizes, and disabled state",
+				Description: "Set Method for DELETE/PATCH/PUT endpoints, mix button variants and sizes, or pass Disabled: true when an action is locked at render time.",
+				Demo:        exampleOptimisticActionVariants,
+				Source:      []string{"exampleOptimisticActionVariants"},
 			},
 		},
 	},
@@ -866,6 +876,7 @@ func exampleOptimisticActionOutcomes() render.HTML {
 			IdleLabel:    "Approve",
 			SuccessLabel: "Approved",
 			IdleIcon:     ui.Icon("check", ui.IconConfig{Size: "16"}),
+			SuccessIcon:  ui.Icon("check-circle", ui.IconConfig{Size: "16"}),
 			Variant:      ui.ButtonPrimary,
 		}),
 		ui.OptimisticAction(ui.OptimisticActionConfig{
@@ -873,6 +884,8 @@ func exampleOptimisticActionOutcomes() render.HTML {
 			Endpoint:     "/__site/optimistic/slow",
 			IdleLabel:    "Publish (slow)",
 			SuccessLabel: "Published",
+			IdleIcon:     ui.Icon("upload", ui.IconConfig{Size: "16"}),
+			SuccessIcon:  ui.Icon("check", ui.IconConfig{Size: "16"}),
 			Variant:      ui.ButtonSecondary,
 		}),
 		ui.OptimisticAction(ui.OptimisticActionConfig{
@@ -880,8 +893,39 @@ func exampleOptimisticActionOutcomes() render.HTML {
 			Endpoint:     "/__site/optimistic/fail",
 			IdleLabel:    "Sync (fails 422)",
 			SuccessLabel: "Synced",
+			IdleIcon:     ui.Icon("refresh-cw", ui.IconConfig{Size: "16"}),
+			SuccessIcon:  ui.Icon("check", ui.IconConfig{Size: "16"}),
 			FailedText:   "Sync failed and was reverted.",
 			Variant:      ui.ButtonDanger,
+		}),
+	)
+}
+
+func exampleOptimisticActionVariants() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+		ui.OptimisticAction(ui.OptimisticActionConfig{
+			ID:           "guide-opt-ack",
+			Endpoint:     "/__site/optimistic/edit/ok",
+			IdleLabel:    "Acknowledge",
+			SuccessLabel: "Acknowledged",
+			Variant:      ui.ButtonSecondary,
+			Size:         ui.ButtonSizeSmall,
+		}),
+		ui.OptimisticAction(ui.OptimisticActionConfig{
+			ID:           "guide-opt-delete",
+			Endpoint:     "/__site/optimistic/edit/ok",
+			Method:       "DELETE",
+			IdleLabel:    "Dismiss alert",
+			SuccessLabel: "Dismissed",
+			Variant:      ui.ButtonGhost,
+		}),
+		ui.OptimisticAction(ui.OptimisticActionConfig{
+			ID:           "guide-opt-disabled",
+			Endpoint:     "/__site/optimistic/edit/ok",
+			IdleLabel:    "Archive (locked)",
+			SuccessLabel: "Archived",
+			Variant:      ui.ButtonSecondary,
+			Disabled:     true,
 		}),
 	)
 }
