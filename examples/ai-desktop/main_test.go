@@ -2,16 +2,16 @@ package main
 
 import (
 	"context"
-	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/network"
-	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/desktoptest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
 )
 
 //gofastr:test-reads /gofastr.settings.yml
@@ -36,22 +36,22 @@ func TestAssistantBridge(t *testing.T) {
 		t.Fatalf("stranger: %d", res.StatusCode)
 	}
 	h.Answer(desktop.DecisionDeny)
-	h.Call("tickets", "connect", nil).AssertCode(t, "denied")
+	h.Call("tickets", "connect", map[string]string{"provider": "demo"}).AssertCode(t, "denied")
 }
 func TestConnection(t *testing.T) {
 	h := harness(t)
 	h.Answer(desktop.DecisionAllow)
-	h.Call("tickets", "connect", nil).AssertOK(t)
-	if h.Call("tickets", "summarize", map[string]string{"model": "other"}).OK {
+	h.Call("tickets", "connect", map[string]string{"provider": "demo"}).AssertOK(t)
+	if h.Call("tickets", "summarize", map[string]string{"provider": "demo", "model": "other"}).OK {
 		t.Fatal("unknown model")
 	}
-	input := map[string]string{"model": "demo"}
+	input := map[string]string{"provider": "demo", "model": "demo"}
 	var summary string
 	h.Call("tickets", "summarize", input).MustResult(t, &summary)
 	if !strings.Contains(summary, "duplicates") {
 		t.Fatal(summary)
 	}
-	h.Call("tickets", "disconnect", nil).AssertOK(t)
+	h.Call("tickets", "disconnect", map[string]string{"provider": "demo"}).AssertOK(t)
 	if h.Call("tickets", "summarize", input).OK {
 		t.Fatal("disconnected")
 	}
@@ -59,15 +59,21 @@ func TestConnection(t *testing.T) {
 
 func TestCancel(t *testing.T) {
 	first := make(chan struct{}, 1)
-	a := &assistant{connected: true, emit: func(string) error {
+	a := &assistant{emit: func(string) error {
 		select {
 		case first <- struct{}{}:
 		default:
 		}
 		return nil
 	}}
+	if _, err := a.connect(t.Context(), "demo"); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
-	go func() { _, err := a.call(t.Context(), "summarize", []byte(`{"model":"demo"}`)); done <- err }()
+	go func() {
+		_, err := a.call(t.Context(), "summarize", []byte(`{"provider":"demo","model":"demo"}`))
+		done <- err
+	}()
 	select {
 	case <-first:
 	case <-time.After(3 * time.Second):

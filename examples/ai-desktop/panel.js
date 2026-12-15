@@ -2,37 +2,45 @@
 window.addEventListener('load', async () => {
   const byID = id => document.getElementById(id);
   const model = document.querySelector('select[name=model]');
+  const provider = document.querySelector('select[name=provider]');
   const status = byID('status');
   const answer = byID('answer');
-  let busy = false;
+  let linked = false, streaming = false;
   function controls(active) {
-    busy = active;
-    const linked = !!model.value;
+    provider.disabled = linked || active;
     byID('connect').disabled = active || linked;
     byID('disconnect').disabled = active || !linked;
-    byID('run').disabled = model.disabled = active || !linked;
-    byID('cancel').disabled = !active || !linked;
+    byID('run').disabled = model.disabled = active || !linked || !model.value;
+    byID('cancel').disabled = !active;
   }
   try {
     await window.__gofastr.loadModule('desktop');
     const bridge = window.__gofastr.desktop;
     bridge.on('ticket_delta', text => {
-      if (busy) answer.textContent = text;
+      if (streaming) answer.append(document.createTextNode(text));
+    });
+    provider.onchange = () => { byID('usage').hidden = provider.value !== 'plan'; };
+    provider.onchange();
+    byID('usage').onclick = () => bridge.call('tickets', 'usage', { provider: provider.value }).catch(() => {
+      status.textContent = 'Visit https://chatgpt.com/settings/usage in your system browser.';
     });
     byID('cancel').onclick = () => bridge.call('tickets', 'cancel').catch(() => {
       status.textContent = 'Unable to cancel. Try again.';
     });
     async function perform(action) {
       controls(true);
+      streaming = action === 'summarize';
       answer.textContent = '';
       status.textContent = 'Working…';
       try {
-        const result = await bridge.call('tickets', action, { model: model.value });
+        const result = await bridge.call('tickets', action, { provider: provider.value, model: model.value });
         if (action === 'connect') {
-          model.replaceChildren(...result.map(id => new Option(id, id)));
-          status.textContent = 'Simulator connected';
+          linked = true;
+          model.replaceChildren(...(result.models || []).map(id => new Option(id, id)));
+          byID('identity').textContent = result.identity;
+          status.textContent = model.value ? 'Choose a model to continue.' : 'No available models. Disconnect and check plan access.';
         } else if (action === 'disconnect') {
-          model.replaceChildren(new Option('Connect to list models', ''));
+          reset();
           status.textContent = 'Disconnected';
         } else {
           answer.textContent = result;
@@ -40,10 +48,19 @@ window.addEventListener('load', async () => {
         }
       } catch {
         answer.textContent = '';
-        status.textContent = 'Stopped. Check desktop permissions and try again.';
+        if (action === 'disconnect') reset();
+        status.textContent = action === 'disconnect'
+          ? 'Disconnect could not be confirmed. Check your protected storage and ChatGPT usage settings.'
+          : 'Stopped. Check permissions, account access and local secure storage, then reconnect.';
       } finally {
+        streaming = false;
         controls(false);
       }
+    }
+    function reset() {
+      linked = false;
+      model.replaceChildren(new Option('Connect to list models', ''));
+      byID('identity').textContent = '';
     }
     byID('connect').onclick = () => perform('connect');
     byID('disconnect').onclick = () => perform('disconnect');
