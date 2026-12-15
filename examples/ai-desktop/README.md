@@ -12,8 +12,8 @@ The experimental `-chatgpt` flag offers a separate plan choice.
 Check eligibility before enabling it. The `-api-model MODEL` flag adds a
 separately billed API choice when TICKET_DESK_API_KEY is set. Disconnect
 before changing providers. Neither choice is a fallback. The application
-identity comes from Desktop. The permission gate and the local owner check
-apply to all operations. The WebView supplies a model choice, never
+identity comes from Desktop. Native use permissions and the local owner check
+protect inference. Owner-only cancel and disconnect remain available after denial. The WebView supplies a model choice, never
 instructions or a destination. Progress goes to the main window, and only
 the completed bridge call supplies the final answer.
 
