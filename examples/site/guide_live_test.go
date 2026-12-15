@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "statcard", "statstrip", "metricband", "animatedcounter", "gauge", "barchart", "linechart", "piechart", "scatterchart", "heatmap", "sparkline", "waterfall", "icon", "image", "pipelineimage", "thumbnail", "avatar", "avatargroup", "gallery", "lightbox", "carousel", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "statcard", "statstrip", "metricband", "animatedcounter", "gauge", "barchart", "linechart", "piechart", "scatterchart", "heatmap", "sparkline", "waterfall", "icon", "image", "pipelineimage", "thumbnail", "avatar", "avatargroup", "gallery", "lightbox", "carousel", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "rpc-signal", "rpc-open-widget", "rpc-form-signal", "rpc-navigate", "optimisticinlineedit", "optimisticcreate", "optimisticdelete", "optimisticslow", "signal-store", "signal-animate", "scroll-reveal", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -68,7 +68,7 @@ func TestLiveGuides(t *testing.T) {
 		"datetimefield":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"timepicker":           {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"form":                 {"headless.Form", `href="/headless/form"`, "/docs/ui-headless"},
-		"formfield":            {"headless.Field", `href="/headless/field"`, "/docs/ui-headless"},
+		"formfield":            {"headless.Field", `href="/headless/field"`, "headless.FieldRow", `href="/headless/fieldrow"`, "/docs/ui-headless"},
 		"formsection":          {"headless.Fieldset", `href="/headless/fieldset"`, "/docs/ui-headless"},
 		"validationsummary":    {"headless.ValidationSummary", `href="/headless/validationsummary"`, "/docs/ui-headless"},
 		"conditionalfield":     {"headless.ConditionalField", `href="/headless/conditionalfield"`, "/docs/ui-headless"},
@@ -1457,5 +1457,50 @@ func TestE2E_MetricsAndMediaGuides(t *testing.T) {
 		waitFor(`document.querySelector('#guide-carousel-bounded [data-hui-carousel-prev]')?.getAttribute('aria-disabled') !== 'true'`),
 		chromedp.Click(chromedp.CSS(`#guide-carousel-loop [data-hui-carousel-pause]`)),
 		waitFor(`document.querySelector('#guide-carousel-loop [data-hui-carousel-pause]')?.getAttribute('aria-pressed') === 'true'`),
+	)
+}
+
+func TestE2E_InteractionRecipeGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	run := func(name string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Run(name, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(1280, 900)}, actions...)
+			if err := chromedp.Do(ctx, all...); err != nil {
+				t.Fatalf("%s e2e: %v", name, err)
+			}
+		})
+	}
+	run("rpc-signal-and-open-widget",
+		chromedp.Navigate(base+"/components/rpc-signal"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-rpc-fanout-btn")),
+		waitFor(`document.getElementById('guide-rpc-count-primary')?.textContent?.trim() !== '0' && document.getElementById('guide-rpc-count-primary')?.textContent?.trim() === document.getElementById('guide-rpc-count-mirror')?.textContent?.trim()`),
+		chromedp.Navigate(base+"/components/rpc-open-widget"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#example button[data-cui-rpc="/__site/interactive/open-drawer"]`)),
+		waitFor(`document.querySelector('[data-cui-widget="demo-result-modal"]')?.matches(':modal')`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('[data-cui-widget="demo-result-modal"]')?.matches(':modal')`),
+	)
+	run("signal-store-and-animate",
+		chromedp.Navigate(base+"/components/signal-store"), pageReady(),
+		waitFor(`document.getElementById('guide-store-consumer-header')?.textContent?.trim() === 'Northwind'`),
+		chromedp.Click(chromedp.ID("guide-store-contoso")),
+		waitFor(`document.getElementById('guide-store-consumer-header')?.textContent?.trim() === 'Contoso' && document.getElementById('guide-store-consumer-summary')?.textContent?.trim() === 'Contoso'`),
+		chromedp.Click(chromedp.ID("guide-store-reset")),
+		waitFor(`document.getElementById('guide-store-consumer-header')?.textContent?.trim() === 'Northwind'`),
+		chromedp.Navigate(base+"/components/signal-animate"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['animate']`),
+		chromedp.Click(chromedp.ID("guide-anim-toggle-btn")),
+		waitFor(`document.getElementById('guide-anim-target-a')?.classList?.contains('is-open') === true && document.getElementById('guide-anim-target-b')?.classList?.contains('is-highlighted') === true`),
+		chromedp.Click(chromedp.ID("guide-anim-reset-btn")),
+		waitFor(`document.getElementById('guide-anim-target-a')?.classList?.contains('is-open') === false`),
+	)
+	run("scroll-reveal",
+		chromedp.Navigate(base+"/components/scroll-reveal"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['reveal']`),
+		waitFor(`document.getElementById('guide-reveal-fade-up')?.classList?.contains('cui-revealed') === true`),
 	)
 }

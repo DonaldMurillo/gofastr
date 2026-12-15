@@ -82,6 +82,7 @@ func guideReference(description string, symbols ...string) render.HTML {
 		"html":        "core-ui/html",
 		"interactive": "core-ui/interactive",
 		"preset":      "core-ui/widget/preset",
+		"store":       "core-ui/store",
 		"widget":      "core-ui/widget",
 		"ui":          "framework/ui",
 	}

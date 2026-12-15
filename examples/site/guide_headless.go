@@ -44,7 +44,7 @@ var headlessSlugSpecs = map[string][]string{
 	"datepicker":         {"DatePicker", "DatePickerMonth"},
 	"datetimefield":      {"Field", "Input"},
 	"filtertoolbar":      {"Toolbar", "ToolbarSearch"},
-	"formfield":          {"Field"},
+	"formfield":          {"Field", "FieldRow"},
 	"formrepeater":       {"Repeater"},
 	"formsection":        {"Fieldset"},
 	"globalsearch":       {"Combobox", "ComboboxRows"},
@@ -76,7 +76,7 @@ var headlessSlugSpecs = map[string][]string{
 	"toolbar":            {"Toolbar", "ToolbarGroup", "ToolbarSpacer", "ToolbarSearch"},
 }
 
-var headlessNoPropsStruct = []string{"ComboboxRows", "DatePickerMonth", "SidebarDrawerTrigger", "SidebarRegion", "SortableItems", "ToolbarGroup", "ToolbarSpacer"}
+var headlessNoPropsStruct = []string{"ComboboxRows", "DatePickerMonth", "FieldRow", "SidebarDrawerTrigger", "SidebarRegion", "SortableItems", "ToolbarGroup", "ToolbarSpacer"}
 
 func headlessSpecsFor(slug, name string) []headless.Spec {
 	if names, ok := headlessSlugSpecs[slug]; ok {
