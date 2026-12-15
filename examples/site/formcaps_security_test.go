@@ -152,3 +152,25 @@ func TestNumberFieldSeatsDemoValidation(t *testing.T) {
 		t.Errorf("oversized seats = %d, want 413", rec.Code)
 	}
 }
+
+func TestCheckboxTermsDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/__site/checkbox/terms", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(`{}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "terms") {
+		t.Errorf("unchecked terms = %d (%s), want 400 with terms error", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"terms":"accepted"}`); rec.Code != http.StatusNoContent {
+		t.Errorf("checked terms = %d (%s), want 204", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"terms":"` + strings.Repeat("a", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized terms = %d, want 413", rec.Code)
+	}
+}

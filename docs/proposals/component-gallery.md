@@ -116,9 +116,9 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 
 ### Choices and sliders
 
-- `checkbox` – Show checked and unchecked form payloads.
-- `checkboxgroup` – Show several submitted values under one name.
-- `radio` – Show a labeled group, default selection and arrow-key changes.
+- `checkbox` – Published (needs user check). Fixed `Symbols` to reference `ToggleConfig`, added live GET payload readout (hidden false fallback vs omitted key) and live server validation round-trip (`POST /__site/checkbox/terms`) plus disabled state, published `/components/checkbox` and `/headless/choice` (with compiled `headlessChoiceExample`), and added `TestCheckboxTermsDemoValidation`, `TestE2E_CheckboxAndRadioGuides`, and axe-core checks.
+- `checkboxgroup` – Published (needs user check). Fixed `Symbols` to include `CheckboxGroupOption`, added live GET repeated-values readout and live fieldset error clearing, published `/components/checkboxgroup` and `/headless/group` (with compiled `headlessGroupExample`), and added E2E + axe-core checks.
+- `radio` – Published (needs user check). Fixed `Symbols` to reference `RadioGroup`/`Radio`/`ToggleConfig`, mapped `radio` to both `headless.Group` and `headless.Choice` in `guide_headless.go`, added live GET readout with native Arrow-key navigation plus standalone `ui.Radio` options, published `/components/radio`, and added E2E + axe-core checks.
 - `switch` – Show a boolean form setting; contrast with SignalToggle.
 - `toggle` E Index by SignalToggle too; display what the local signal changes.
 - `select` – Demonstrate a native single choice and a placeholder.

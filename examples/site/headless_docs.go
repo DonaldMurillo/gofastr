@@ -81,6 +81,18 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessCounterExample"},
 		Notes:       "Stepping uses the core kernel's data-cui-signal-inc contract so buttons work immediately without waiting for extra scripts. Set Name to emit a bound <input type=\"number\"> when the counter should submit inside a form; Display cannot be combined with Name.",
 	},
+	"Choice": {
+		Summary:     "Renders a semantic <label> wrapping a native checkbox or radio <input>, label text, and an optional inline hint with data-hui-choice.",
+		Description: "Type must be \"checkbox\" or \"radio\", and Name and Label are required (radios also require Value so sibling options submit distinct keys). Wrapping the input inside the label makes the entire row clickable without a fragile for/id pair, and data-hui-choice lets formerrors.js place server validation messages directly after a bare choice.",
+		Source:      []string{"headlessChoiceExample"},
+		Notes:       "An unchecked checkbox omits its key from form data unless preceded by a hidden false input. For grouped sets under a shared legend, compose Choice leaves inside headless.Group.",
+	},
+	"Group": {
+		Summary:     "Renders a semantic <fieldset> with a required <legend> around Choice leaves, separating the visual data-required cue from leaf-level required constraints.",
+		Description: "Pass Legend (required) and child Choice nodes. When Required is true, Group marks the legend with data-required while the caller sets required on the leaf inputs so assistive technology and browser validation agree.",
+		Source:      []string{"headlessGroupExample"},
+		Notes:       "Attach shared help or error messages at the end of the fieldset and point the fieldset's Extra[\"aria-describedby\"] at the message ID rather than repeating the same error text on every leaf.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",
