@@ -91,6 +91,10 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(inp), `name="workspace_slug"`) || !strings.Contains(string(inp), `min="1"`) {
 		t.Fatalf("compiled headlessInputExample missing expected attributes:\n%s", inp)
 	}
+	tx := headlessTextareaExample()
+	if !strings.Contains(string(tx), `data-cui-autogrow=""`) || !strings.Contains(string(tx), `data-hui-json="Enter valid JSON"`) {
+		t.Fatalf("compiled headlessTextareaExample missing expected hooks:\n%s", tx)
+	}
 	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
 		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
@@ -131,6 +135,7 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"CopyButton":       {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
 		"Field":            {"headlessFieldExample", `href="/components/textfield"`, "data-hui-field-error"},
 		"Input":            {"headlessInputExample", `href="/components/textfield"`, "InputProps", "workspace_slug"},
+		"Textarea":         {"headlessTextareaExample", `href="/components/textarea"`, "TextareaProps", "data-hui-json"},
 		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
 		"ToggleAction":     {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
 		"Selection":        {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
@@ -178,7 +183,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64

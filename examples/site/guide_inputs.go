@@ -237,18 +237,37 @@ var inputGuides = map[string]componentGuide{
 	},
 	"textarea": {
 		Use:     "Use TextArea for multi-line prose, notes, or structured payloads such as JSON. Enable Autogrow when the box should expand and shrink with its content.",
-		Notes:   "Name and Label are required; ID defaults to Name and Rows defaults to 3. Autogrow: true disables manual drag-resizing and tracks line count automatically. Monospace: true applies the monospace font token, and JSON: true adds browser JSON syntax checks (setCustomValidity and aria-invalid) while leaving authoritative validation to the server.",
+		Notes:   "Name and Label are required; ID derives from Name via Ctx's ID scope and Rows defaults to 3. Autogrow: true disables manual drag-resizing and tracks line count automatically. Monospace: true applies the monospace font token, LabelHidden hides the label visually while preserving it for assistive tech, and JSON: true adds browser JSON syntax checks (setCustomValidity and aria-invalid) while leaving authoritative validation to the server.",
+		Symbols: []string{"TextArea", "TextAreaConfig", "FormField"},
 		Related: []string{"textfield", "form", "formfield", "jsonviewer"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Autogrow field with live submission",
 				Description: "Add or remove lines to see the height grow and shrink, then submit to display the exact multiline text received by the server.",
 				Demo:        exampleTextAreaAutogrowSubmit,
+				Source:      []string{"exampleTextAreaAutogrowSubmit"},
 			},
 			{
+				ID:          "scrolling",
+				Title:       "Fixed height with vertical scrolling",
+				Description: "Leave Autogrow off when a field should stay bounded by Rows. Longer text scrolls inside the box and keeps the vertical resize handle.",
+				Demo:        exampleTextAreaScrolling,
+				Source:      []string{"exampleTextAreaScrolling"},
+			},
+			{
+				ID:          "json",
 				Title:       "Monospace JSON validation",
 				Description: "Combine Monospace and JSON for fixed-width editing with immediate browser validity feedback on malformed JSON.",
 				Demo:        exampleTextAreaJSON,
+				Source:      []string{"exampleTextAreaJSON"},
+			},
+			{
+				ID:          "states",
+				Title:       "Server validation and disabled state",
+				Description: "Server errors stay visible until the next submit settles. Enter at least 20 characters and click Save summary to clear the error via the validation envelope, or shorten it and submit again to re-trigger it.",
+				Demo:        exampleTextAreaErrorAndDisabled,
+				Source:      []string{"exampleTextAreaErrorAndDisabled"},
 			},
 		},
 	},
@@ -1123,6 +1142,28 @@ func exampleTextAreaAutogrowSubmit() render.HTML {
 	)
 }
 
+func exampleTextAreaScrolling() render.HTML {
+	const logExcerpt = "09:14:02 UTC  build: compiled 14 packages in 1.8s\n" +
+		"09:14:04 UTC  migrate: 0 pending migrations\n" +
+		"09:14:05 UTC  health: /healthz returned 200 OK\n" +
+		"09:14:06 UTC  canary: routed 10% traffic to rev-482\n" +
+		"09:14:18 UTC  metrics: p95 latency 18ms, error rate 0.00%\n" +
+		"09:14:32 UTC  canary: routed 50% traffic to rev-482\n" +
+		"09:14:49 UTC  metrics: p95 latency 19ms, error rate 0.00%\n" +
+		"09:15:01 UTC  promote: 100% traffic on rev-482\n" +
+		"09:15:03 UTC  cleanup: drained rev-481 in 1.4s\n" +
+		"09:15:04 UTC  done: deploy rev-482 complete"
+	return ui.TextArea(ui.TextAreaConfig{
+		ID:        "guide-ta-scroll",
+		Name:      "deploy_log",
+		Label:     "Deploy log excerpt",
+		Value:     logExcerpt,
+		Rows:      4,
+		Monospace: true,
+		Help:      "Bounded to 4 rows with internal vertical scrolling and manual drag-resize.",
+	})
+}
+
 func exampleTextAreaJSON() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-ta-json-form",
@@ -1140,6 +1181,36 @@ func exampleTextAreaJSON() render.HTML {
 			Monospace: true,
 			JSON:      true,
 			Help:      "Break a brace or quote to trigger browser JSON validity.",
+		}),
+	)
+}
+
+func exampleTextAreaErrorAndDisabled() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-ta-states-form",
+		Action:      "/__gallery/demo-form?demo=textarea-summary",
+		SubmitLabel: "Save summary",
+		ExtraAttrs: interactive.Post("/__site/textarea/summary").
+			OnSuccessToast("Incident summary saved").Attrs(),
+	},
+		ui.TextArea(ui.TextAreaConfig{
+			ID:       "guide-ta-error",
+			Name:     "incident_summary",
+			Label:    "Incident summary",
+			Value:    "Too brief.",
+			Rows:     3,
+			Required: true,
+			Help:     "Include impact, root cause, and mitigation steps (at least 20 characters).",
+			Error:    "Must be at least 20 characters.",
+		}),
+		ui.TextArea(ui.TextAreaConfig{
+			ID:       "guide-ta-disabled",
+			Name:     "audit_snapshot",
+			Label:    "Signed audit note",
+			Value:    "Locked after Q4 compliance sign-off.",
+			Rows:     2,
+			Help:     "Archived notes cannot be edited.",
+			Disabled: true,
 		}),
 	)
 }

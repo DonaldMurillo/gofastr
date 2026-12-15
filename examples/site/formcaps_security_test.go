@@ -64,3 +64,25 @@ func TestDemoSubmitDecodesStrictly(t *testing.T) {
 		t.Errorf("POST /__site/interactive/submit with a case-folded duplicate key = %d, want 400: encoding/json matches struct tags case-insensitively, so DecodeStrict must refuse the ambiguity", code)
 	}
 }
+
+func TestTextareaSummaryDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/__site/textarea/summary", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(`{"incident_summary":"Too brief."}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "incident_summary") {
+		t.Errorf("short summary = %d (%s), want 400 with incident_summary field error", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"incident_summary":"Primary replica stalled for 4m and failed over cleanly."}`); rec.Code != http.StatusNoContent {
+		t.Errorf("valid summary = %d (%s), want 204", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"incident_summary":"` + strings.Repeat("x", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized summary = %d, want 413", rec.Code)
+	}
+}

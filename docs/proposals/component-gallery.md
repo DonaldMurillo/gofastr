@@ -105,7 +105,7 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 ### Text and number inputs
 
 - `textfield` – Published. Added missing `.fui-input:disabled` styling in `framework/ui/styles_components.go` (`--color-surface-soft`, `--color-text-muted`, `--opacity-muted`, `cursor: not-allowed`) so disabled text inputs are visually distinct from enabled ones, published `/components/textfield` (help/required/error/disabled states + `LabelHidden` live RPC submit) and both `/headless/field` and `/headless/input` (with compiled `headlessFieldExample` and `headlessInputExample`), and added `TestE2E_TextFieldGuide` + axe-core checks.
-- `textarea` – Grow and shrink a multiline value; show the submitted text.
+- `textarea` – Published. Wired `TextAreaConfig.Ctx` through `fieldID` for render-scoped IDs, added `TextAreaConfig.LabelHidden` matching sibling form fields, added `width: 100%` / `box-sizing: border-box` and disabled surface/color/`resize: none` styling in `framework/ui/textarea.go`, documented both in `framework/docs/content/ui-new-components.md`, published `/components/textarea` (autogrow + live RPC submit, fixed-height scrolling with vertical resize, monospace JSON validation, live server validation round-trip + disabled state) and `/headless/textarea` (with compiled `headlessTextareaExample`), and added `TestE2E_TextAreaGuide` + axe-core checks.
 - `searchinput` – Compare a standalone field with a GET form; verify clear and refocus.
 - `passwordinput` – Demonstrate reveal and the correct autofill purpose.
 - `onetimecode` – Paste a code with a leading zero and explain autofill.
