@@ -86,3 +86,25 @@ func TestTextareaSummaryDemoValidation(t *testing.T) {
 		t.Errorf("oversized summary = %d, want 413", rec.Code)
 	}
 }
+
+func TestPasswordCheckDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/__site/password/check", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(`{"passphrase":"short"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "passphrase") {
+		t.Errorf("short passphrase = %d (%s), want 400 with passphrase field error", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"passphrase":"correct-horse-battery-staple"}`); rec.Code != http.StatusNoContent {
+		t.Errorf("valid passphrase = %d (%s), want 204", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"passphrase":"` + strings.Repeat("x", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized passphrase = %d, want 413", rec.Code)
+	}
+}

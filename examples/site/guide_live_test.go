@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -46,6 +46,7 @@ func TestLiveGuides(t *testing.T) {
 		"textfield":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"textarea":         {"headless.Field", `href="/headless/field"`, "headless.Textarea", `href="/headless/textarea"`, "/docs/ui-headless"},
 		"searchinput":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"passwordinput":    {"headless.Field", `href="/headless/field"`, "headless.Password", `href="/headless/password"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -502,5 +503,45 @@ func TestE2E_SearchInputGuide(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
 	); err != nil {
 		t.Fatalf("searchinput guide e2e: %v", err)
+	}
+}
+
+func TestE2E_PasswordInputGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/passwordinput"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.headless`),
+		// Autofill attributes and spellcheck/autocapitalize guards on both inputs.
+		waitFor(`document.getElementById('guide-pw-current')?.getAttribute('autocomplete') === 'current-password' && document.getElementById('guide-pw-current')?.getAttribute('spellcheck') === 'false'`),
+		waitFor(`document.getElementById('guide-pw-new')?.getAttribute('autocomplete') === 'new-password'`),
+		// Reveal toggle flips type password <-> text, updates aria-pressed, and keeps focus on the input.
+		chromedp.SendKeys(chromedp.ID(`guide-pw-current`), "hunter2secret"),
+		chromedp.Click(chromedp.CSS(`#guide-pw-form [data-hui-reveal]`)),
+		waitFor(`document.getElementById('guide-pw-current')?.type === 'text' && document.querySelector('#guide-pw-form [data-hui-reveal]')?.getAttribute('aria-pressed') === 'true' && document.activeElement?.id === 'guide-pw-current'`),
+		chromedp.Click(chromedp.CSS(`#guide-pw-form [data-hui-reveal]`)),
+		waitFor(`document.getElementById('guide-pw-current')?.type === 'password' && document.querySelector('#guide-pw-form [data-hui-reveal]')?.getAttribute('aria-pressed') === 'false'`),
+		// Server validation clears on valid >=12-char passphrase and re-triggers on short submit.
+		waitFor(`document.getElementById('guide-pw-vault')?.getAttribute('aria-invalid') === 'true'`),
+		chromedp.SendKeys(chromedp.ID(`guide-pw-vault`), "correct-horse-battery"),
+		chromedp.Click(chromedp.CSS(`#guide-pw-states-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-pw-vault')?.getAttribute('aria-invalid') === null && (document.getElementById('guide-pw-vault-error')?.textContent || '').trim() === ''`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const el = document.getElementById('guide-pw-vault');
+			el.value = 'short';
+			el.dispatchEvent(new Event('input', { bubbles: true }));
+		})()`),
+		chromedp.Click(chromedp.CSS(`#guide-pw-states-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-pw-vault')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-pw-vault-error')?.textContent?.includes('at least 12 characters')`),
+		// Disabled PasswordInput disables both the input and its reveal toggle.
+		waitFor(`document.getElementById('guide-pw-disabled')?.disabled === true && document.getElementById('guide-pw-disabled')?.closest('[data-hui-affix]')?.querySelector('[data-hui-reveal]')?.disabled === true`),
+		// Cross-links to headless.Field and headless.Password.
+		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/password"]') !== null`),
+	); err != nil {
+		t.Fatalf("passwordinput guide e2e: %v", err)
 	}
 }

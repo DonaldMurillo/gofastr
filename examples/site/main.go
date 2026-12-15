@@ -495,6 +495,8 @@ func setupServer() *framework.App {
 	}))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/textarea/summary", http.HandlerFunc(handleTextareaSummaryDemo))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/password/check", http.HandlerFunc(handlePasswordCheckDemo))
 
 	// Sortable kanban demo (/components/sortablelist): a 3-column board held
 	// per visitor in demoState (see demo_state.go). The move endpoint accepts
@@ -932,6 +934,28 @@ func handleTextareaSummaryDemo(w http.ResponseWriter, r *http.Request) {
 	if utf8.RuneCountInString(strings.TrimSpace(body.Summary)) < 20 {
 		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
 			"incident_summary": {{Reason: schema.ReasonMinLength, Params: map[string]any{"min": 20}}},
+		}))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func handlePasswordCheckDemo(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	var body struct {
+		Passphrase string `json:"passphrase"`
+	}
+	if err := handler.DecodeStrict(r.Body, &body); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if utf8.RuneCountInString(body.Passphrase) < 12 {
+		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
+			"passphrase": {{Reason: schema.ReasonMinLength, Params: map[string]any{"min": 12}}},
 		}))
 		return
 	}

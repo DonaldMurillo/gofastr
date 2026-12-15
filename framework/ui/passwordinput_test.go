@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
@@ -182,5 +183,30 @@ func TestPasswordInputCarriesTheFieldsWiring(t *testing.T) {
 	}
 	if strings.Contains(h, `id="ignored"`) {
 		t.Errorf("the field's id must win over the config's own:\n%s", h)
+	}
+}
+
+func TestPasswordInputDisabled(t *testing.T) {
+	h := string(PasswordInput(PasswordInputConfig{
+		Name: "pw", ID: "pw", Disabled: true,
+	}))
+	input := extraAttrsOpeningTag(t, h, "input")
+	if !strings.Contains(input, "disabled") {
+		t.Errorf("Disabled=true must disable the password input:\n%s", input)
+	}
+	btn := extraAttrsOpeningTag(t, h, "button")
+	if !strings.Contains(btn, "disabled") {
+		t.Errorf("Disabled=true must disable the reveal button:\n%s", btn)
+	}
+	css := passwordInputCSS(style.Theme{})
+	for _, want := range []string{
+		".fui-password:has(> .fui-password__input:disabled)",
+		"background: var(--color-surface-soft, #F4F4F5);",
+		".fui-password__input:disabled",
+		"color: var(--color-text-muted, #52525B);",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("passwordInputCSS missing %q:\n%s", want, css)
+		}
 	}
 }

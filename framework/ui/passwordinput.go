@@ -19,6 +19,8 @@ type PasswordInputConfig struct {
 	ID          string
 	Placeholder string
 	Required    bool
+	// Disabled disables both the password input and its reveal toggle.
+	Disabled bool
 	// Autocomplete lands on the inner input.
 	Autocomplete string
 	// MinLength and EnterKeyHint land on the inner input.
@@ -68,13 +70,14 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 		Name:        cfg.Name,
 		Placeholder: cfg.Placeholder,
 		Required:    cfg.Required || cfg.Field.Required,
+		Disabled:    cfg.Disabled,
 		Invalid:     cfg.Field.Invalid,
 		ID:          id,
 		DescribedBy: cfg.Field.DescribedBy,
 		Extra:       inputExtra,
 		Parts: headless.Parts{Attrs: headless.PartAttrs{
 			headless.PartRoot: html.SafeExtraAttrs(cfg.ExtraAttrs,
-				"type", "name", "placeholder", "required", "autocomplete",
+				"type", "name", "placeholder", "required", "disabled", "autocomplete",
 				"minlength", "enterkeyhint", "spellcheck", "autocapitalize",
 				"aria-invalid", "aria-describedby"),
 		}},
@@ -146,6 +149,14 @@ func passwordInputCSS(_ style.Theme) string {
   outline-offset: 0;
 }
 .fui-password__reveal:disabled {
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+.fui-password:has(> .fui-password__input:disabled) {
+  background: var(--color-surface-soft, #F4F4F5);
+}
+.fui-password__input:disabled {
+  color: var(--color-text-muted, #52525B);
   opacity: var(--opacity-muted, 0.6);
   cursor: not-allowed;
 }

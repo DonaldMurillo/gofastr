@@ -120,6 +120,34 @@ func headlessTextareaExample() render.HTML {
 	return render.Join(notes, payload)
 }
 
+func headlessPasswordExample() render.HTML {
+	fieldClasses := headless.Classes{
+		headless.PartRoot:  "my-field",
+		headless.PartLabel: "my-field__label",
+		headless.PartHint:  "my-field__hint",
+	}
+	pwClasses := headless.Classes{
+		headless.PartRoot:        "my-password",
+		headless.PartControl:     "my-password__input",
+		headless.PartAffixButton: "my-password__reveal",
+	}
+	return headless.Field(headless.FieldProps{
+		Label:    "API secret",
+		For:      "api-secret",
+		Hint:     "Spellcheck and autocapitalize stay off even when revealed.",
+		Required: true,
+	}, fieldClasses, func(c headless.FieldControl) render.HTML {
+		return headless.Password(headless.PasswordProps{
+			ID:          c.ID,
+			Name:        "api_secret",
+			Required:    c.Required,
+			Invalid:     c.Invalid,
+			DescribedBy: c.DescribedBy,
+			Extra:       html.Attrs{"autocomplete": "new-password", "minlength": "12"},
+		}, pwClasses)
+	})
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

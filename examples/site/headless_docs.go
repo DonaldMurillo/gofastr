@@ -57,6 +57,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessTextareaExample"},
 		Notes:       "Name is required so the control submits a value. Value is escaped as the element body (with a leading newline preserved via html.TextAreaContent), not an attribute. Empty text is left to Required; the server remains the authority on JSON validity.",
 	},
+	"Password": {
+		Summary:     "Renders a password input and show/hide toggle button inside an affix shell, with spellcheck and autocapitalize disabled, clipboard protection, and aria-pressed reveal state.",
+		Description: "Compose headless.Password inside headless.Field so FieldControl wires ID, DescribedBy, Invalid, and Required. The headless behavior module handles clicks on data-hui-reveal, toggling the input between password and text while keeping focus and the caret at the end of the value.",
+		Source:      []string{"headlessPasswordExample"},
+		Notes:       "The reveal toggle keeps one accessible name (Show password) and visible label (Show) while conveying visibility through aria-pressed, preventing confusing \"Hide password, pressed\" announcements. Setting Disabled disables both the input and the reveal button, and headless-copy refuses to copy inputs carrying data-hui-password even while revealed.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",
