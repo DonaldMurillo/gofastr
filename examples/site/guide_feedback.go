@@ -258,149 +258,188 @@ var feedbackGuides = map[string]componentGuide{
 	"recordsummary": {
 		Use:     "Dominant header summary for a single record, incident, or release with optional status, highlight callout, MetricBand, aside, actions, and footer. Use PageHeader for simpler page titles or DetailList for flat key/value fields.",
 		Notes:   "Title is required. HeadingLevel defaults to 1; pass 2 or 3 when rendered below a page h1. Tone accepts RecordSummaryToneNeutral (default), RecordSummaryToneInfo, RecordSummaryToneSuccess, RecordSummaryToneWarning, and RecordSummaryToneDanger. Below 720px, the support column stacks underneath the copy with actions promoted first.",
+		Symbols: []string{"RecordSummary", "RecordSummaryConfig", "RecordSummaryTone"},
 		Related: []string{"detaillist", "factbox", "metricband", "pageheader"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Minimal record vs full metadata",
 				Description: "Compare the same release record with only core fields against the full summary with tone, metrics, aside, actions, and footer.",
 				Demo:        exampleRecordSummaryMinimalVsFull,
+				Source:      []string{"exampleRecordSummaryMinimalVsFull"},
 			},
 		},
 	},
 	"detaillist": {
 		Use:     "Semantic <dl> of label/value rows for record detail pages, sidebars, and read-only form views. Use FactBox for a single standalone tile or ChangeList for field diffs.",
 		Notes:   "Empty Items renders nothing. Any DetailItem with an empty Value renders ui.EmptyValue() (—). Inline, Stacked, and Spread are mutually exclusive layout flags: default collapses to one column at <= 30rem, Inline keeps narrow pairs on one row with wrapping values, Spread aligns label start and value end for sidebars, and Stacked boxes each value like a read-only control.",
+		Symbols: []string{"DetailList", "DetailListConfig", "DetailItem", "EmptyValue"},
 		Related: []string{"factbox", "recordsummary", "changelist"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Short, long, and missing values",
 				Description: "Default two-column description list with short text, a status badge, a wrapping URL, and an empty value.",
 				Demo:        exampleDetailListValues,
+				Source:      []string{"exampleDetailListValues"},
 			},
 			{
+				ID:          "layouts",
 				Title:       "Spread and stacked layouts",
 				Description: "Compare Spread for compact side columns with Stacked for read-only form-style rows.",
 				Demo:        exampleDetailListLayouts,
+				Source:      []string{"exampleDetailListLayouts"},
 			},
 		},
 	},
 	"factbox": {
 		Use:     "Single labelled fact tile for secondary metadata beside or below main content, or large KPI numbers with FactStyleValueFirst. Use DetailList for multi-row descriptions or StatCard for trends.",
 		Notes:   "Requires Label and either Value or ValueHTML (ValueHTML takes precedence for inline components). Style defaults to FactStyleLabelFirst (bordered tile with muted label over value); FactStyleValueFirst removes the border and puts a large tabular-nums value above its caption. FullWidth: true spans an entire CSS grid row.",
+		Symbols: []string{"FactBox", "FactBoxConfig", "FactStyle"},
 		Related: []string{"detaillist", "statcard", "metricband", "recordsummary"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Secondary facts beside and below main content",
 				Description: "Pair a main summary card with side tiles, a FullWidth note, and a value-first KPI strip underneath.",
 				Demo:        exampleFactBoxBesideAndBelow,
+				Source:      []string{"exampleFactBoxBesideAndBelow"},
 			},
 		},
 	},
 	"entrylist": {
 		Use:     "Dense feed of clickable titles with optional domain source and metadata lines. Use ActionList for interactive panel rows or DataTable for multi-column tabular data.",
 		Notes:   "Label is required and sets aria-label on the list. Ranked: true renders an ordered <ol> starting at Start (minimum 1, suited to paginated lists); otherwise renders <ul role=\"list\">. Each Entry requires Title and Href; Source and Meta are optional, and long titles wrap cleanly with overflow-wrap: anywhere.",
+		Symbols: []string{"EntryList", "EntryListConfig", "Entry"},
 		Related: []string{"actionlist", "timeline", "commentthread", "pagination"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Ranked links, optional metadata, and wrapping titles",
 				Description: "Start numbering at 11 for page two, mix entries with and without Source or Meta, and wrap a long title.",
 				Demo:        exampleEntryListRankedAndWrapping,
+				Source:      []string{"exampleEntryListRankedAndWrapping"},
 			},
 		},
 	},
 	"timeline": {
 		Use:     "Vertical chronological list of events on a rail with optional icons, variant dots, and machine-readable timestamps. Use SkeletonTimeline while loading or CommentThread for nested replies.",
 		Notes:   "Requires at least one TimelineEvent; each event must set exactly one of Title (plain text) or Lead (caller HTML). Variant supports TimelineNeutral (default), TimelineSuccess, TimelineWarn, TimelineDanger, and TimelineInfo. Pairing When with an RFC 3339 Machine timestamp renders <time datetime>; invalid Machine values panic. Setting Icon to a registered icon name widens the rail marker into a bordered badge.",
+		Symbols: []string{"Timeline", "TimelineConfig", "TimelineEvent", "TimelineEventVariant"},
 		Related: []string{"skeletontimeline", "changelist", "commentthread", "entrylist"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Dated events with icons and long descriptions",
 				Description: "Combine RFC 3339 timestamps, registered icons, rich Lead markup, and a multi-sentence incident note.",
 				Demo:        exampleTimelineDatedAndDetailed,
+				Source:      []string{"exampleTimelineDatedAndDetailed"},
 			},
 		},
 	},
 	"commentthread": {
 		Use:     "Nested discussion tree where replies indent under their parent comment. Use Timeline for flat chronological activity logs.",
 		Notes:   "Label is required and sets aria-label on the root <ul role=\"list\">. Each Comment renders an <article> with optional ID, Byline, Body, and recursive Replies. The root declares container-type: inline-size so reply indentation automatically tightens from 16px to 4px below 30rem on narrow screens.",
+		Symbols: []string{"CommentThread", "CommentThreadConfig", "Comment"},
 		Related: []string{"timeline", "entrylist", "changelist"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Nested replies and narrow-container indentation",
 				Description: "Multi-level replies with distinct comment IDs and multi-paragraph bodies.",
 				Demo:        exampleCommentThreadNested,
+				Source:      []string{"exampleCommentThreadNested"},
 			},
 		},
 	},
 	"changelist": {
 		Use:     "Field-by-field audit diff showing added, removed, and modified values for a single edit. Use DiffViewer for multi-line source or text diffs.",
 		Notes:   "Requires at least one Change. Each row renders <del> (struck through with a visually-hidden localized \"from\" label) and <ins> (with a visually-hidden \"to\" label) around an aria-hidden arrow, so additions, removals, and edits never depend on color alone. Empty From or To renders ui.EmptyValue() (—); pass Ctx to localize the screen-reader words.",
+		Symbols: []string{"ChangeList", "ChangeListConfig", "Change"},
 		Related: []string{"diffviewer", "timeline", "detaillist"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Added, removed, and modified fields",
 				Description: "Express edits, additions, and deletions structurally with <del>, <ins>, and the empty-value mark.",
 				Demo:        exampleChangeListAddedRemovedChanged,
+				Source:      []string{"exampleChangeListAddedRemovedChanged"},
 			},
 		},
 	},
 	"shortid": {
 		Use:     "Truncates long UUIDs, hashes, or tokens to a compact prefix while copying the complete identifier in one click. Use CopyButton directly for arbitrary text blocks.",
 		Notes:   "Value is required. Length defaults to 8 runes; longer values display a truncated prefix with title set to the full string and keep the complete value in a visually-hidden span for CopyButton and assistive tech. Values at or under Length render in full with no ellipsis. Because the internal copy target ID hashes Value, avoid repeating the exact same Value twice on one page.",
+		Symbols: []string{"ShortID", "ShortIDConfig"},
 		Related: []string{"copybutton", "detaillist", "factbox"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Default length, custom length, and short identifiers",
 				Description: "Copy the complete UUID, 12-character digest prefix, or short code without ellipsis.",
 				Demo:        exampleShortIDLengths,
+				Source:      []string{"exampleShortIDLengths"},
 			},
 		},
 	},
 	"tag": {
 		Use:     "Compact labels, filter links, or removable chips. Use StatusBadge for non-interactive states or FilterChipBar for an active-filter bar with Clear all.",
 		Notes:   "Label is required. Variant defaults to StatusNeutral (StatusNeutral, StatusInfo, StatusSuccess, StatusWarning, StatusDanger). Href turns the tag into a link. Dismiss adds a × removal anchor and requires Island (Endpoint and Signal); DismissMethod defaults to GET (use POST for mutations; DismissBody requires a non-GET method) and DismissLabel defaults to localized \"Remove <Label>\".",
+		Symbols: []string{"Tag", "TagConfig"},
 		Related: []string{"statusbadge", "statuspill", "filterchipbar"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Static, linked, and dismissible tags",
 				Description: "Compare plain labels and filter links with a server-backed dismissible tag bound to its own island signal.",
 				Demo:        exampleTagStaticLinkedAndDismissible,
+				Source:      []string{"exampleTagStaticLinkedAndDismissible"},
+				Setup:       []string{"guideServeTagDismiss"},
 			},
 		},
 	},
 	"statusbadge": {
 		Use:     "Inline semantic status indicator where visible text always pairs with tone color and an optional leading dot. Use StatusPill for neutral or accent version kickers, or Tag for clickable and removable chips.",
 		Notes:   "Label is required. Variant defaults to StatusNeutral (StatusNeutral, StatusInfo, StatusSuccess, StatusWarning, StatusDanger). Set Dot: true to add a decorative tone circle before the label while keeping the text self-explanatory without color.",
+		Symbols: []string{"StatusBadge", "StatusBadgeConfig"},
 		Related: []string{"statuspill", "tag", "pollingindicator"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Semantic tones with dots vs StatusPill",
 				Description: "Show every StatusBadge variant with text and optional dot alongside StatusPill kickers.",
 				Demo:        exampleStatusBadgeVsPill,
+				Source:      []string{"exampleStatusBadgeVsPill"},
 			},
 		},
 	},
 	"statuspill": {
 		Use:     "Presentational kicker pill for versions, release channels, or environment labels with an optional leading dot. Use StatusBadge when semantic success, warning, or danger colors are needed.",
 		Notes:   "Label is required. Tone defaults to StatusPillNeutral (muted text on surface); StatusPillAccent uses full-strength text on a soft surface with a primary dot. Dot: true prepends an aria-hidden dot indicator.",
+		Symbols: []string{"StatusPill", "StatusPillConfig", "StatusPillTone"},
 		Related: []string{"statusbadge", "tag", "pollingindicator"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "With and without the leading dot",
 				Description: "Compare the same neutral and accent pills with Dot false and Dot true.",
 				Demo:        exampleStatusPillDotComparison,
+				Source:      []string{"exampleStatusPillDotComparison"},
 			},
 		},
 	},
 	"rating-display": {
 		Use:     "Read-only score display rendered as a single role=\"img\" element with an accessible name. Use RatingInput (/components/rating) to collect a user rating in a form.",
 		Notes:   "Max defaults to 5 and Value must be within 0..Max. Label defaults to localized \"<Value> out of <Max>\"; set Label explicitly when pairing rounded stars with a decimal average. Supports Shape (star, heart, thumb, fire, diamond, circle, square) and Size (RatingSizeSmall, RatingSizeDefault, RatingSizeLarge).",
+		Symbols: []string{"Rating", "RatingDisplayConfig"},
 		Related: []string{"rating", "statcard", "factbox"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Read-only average vs editable RatingInput",
 				Description: "Contrast read-only Rating glyphs and shapes with an interactive RatingInput radio group.",
 				Demo:        exampleRatingDisplayVsInput,
+				Source:      []string{"exampleRatingDisplayVsInput"},
 			},
 		},
 	},
@@ -1342,4 +1381,13 @@ func guideSetupToastStack(r *router.Router) {
 func guideServeToastPush(w http.ResponseWriter, _ *http.Request) {
 	ui.AddToastSuccess(w, "Saved", "Pushed from the server via the X-Gofastr-Toast header.", 5000)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func guideServeTagDismiss(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if r.URL.Query().Get("dismissed") == "beta" {
+		_, _ = w.Write([]byte(ui.Muted(render.Text("Removed beta tag."))))
+		return
+	}
+	_, _ = w.Write([]byte(exampleTagStaticLinkedAndDismissible()))
 }

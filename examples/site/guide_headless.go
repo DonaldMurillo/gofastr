@@ -67,6 +67,7 @@ var headlessSlugSpecs = map[string][]string{
 	"skeletonline":       {"Skeleton"},
 	"skeletontimeline":   {"Skeleton"},
 	"sortablelist":       {"SortableList", "SortableItems"},
+	"statusbadge":        {"Badge"},
 	"steprail":           {"Rail"},
 	"textarea":           {"Field", "Textarea"},
 	"textfield":          {"Field", "Input"},

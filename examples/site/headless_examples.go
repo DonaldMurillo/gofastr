@@ -1416,3 +1416,111 @@ func headlessEmptyStateExample(action render.HTML) render.HTML {
 		Action:      action,
 	}, classes)
 }
+
+func headlessDetailListExample(statusBadge render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-details",
+		headless.PartDetailRow:   "my-details__row",
+		headless.PartDetailTerm:  "my-details__term",
+		headless.PartDetailValue: "my-details__value",
+	}
+	return headless.DetailList(headless.DetailListProps{
+		ID: "release-details",
+		Rows: []headless.DetailRow{
+			{Label: "Region", Value: render.Text("us-east-1")},
+			{Label: "Status", Value: statusBadge},
+			{Label: "Notes", Value: render.Text("—")},
+		},
+	}, classes)
+}
+
+func headlessBadgeExample(icon render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot: "my-badge",
+		headless.PartIcon: "my-badge__icon",
+	}
+	return headless.Badge(headless.BadgeProps{
+		ID:    "status-healthy",
+		Label: "Healthy",
+		Icon:  icon,
+	}, classes)
+}
+
+func headlessTagExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:         "my-tag",
+		headless.PartLabel:        "my-tag__label",
+		headless.PartBadgeDismiss: "my-tag__dismiss",
+	}
+	return headless.Tag(headless.TagProps{
+		ID:            "filter-beta",
+		Label:         "beta",
+		DismissHref:   "/items?dismiss=beta",
+		DismissMethod: "POST",
+		Island:        headless.Island{Endpoint: "/islands/tags", Signal: "active_tags"},
+	}, classes)
+}
+
+func headlessTimelineExample(icon render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:         "my-timeline",
+		headless.PartTimelineItem: "my-timeline__item",
+		headless.PartTimelineMark: "my-timeline__mark",
+		headless.PartTimelineHead: "my-timeline__head",
+		headless.PartTimelineMeta: "my-timeline__meta",
+		headless.PartTimelineTime: "my-timeline__time",
+		headless.PartTimelineBody: "my-timeline__body",
+		headless.PartTitle:        "my-timeline__title",
+		headless.PartDesc:         "my-timeline__desc",
+	}
+	return headless.Timeline(headless.TimelineProps{
+		ID:    "deploy-timeline",
+		Label: "Release history",
+		Events: []headless.Event{
+			{
+				Title:   "Production rollout completed",
+				Meta:    "by mina",
+				Detail:  "Serving v2.14.0 across 4 regions.",
+				When:    "2m ago",
+				Machine: "2026-12-13T14:32:00Z",
+				Tone:    "success",
+				Icon:    icon,
+			},
+			{
+				Title:   "Canary verified",
+				Detail:  "Error rate stayed below 0.02%.",
+				When:    "12m ago",
+				Machine: "2026-12-13T14:20:00Z",
+				Tone:    "info",
+			},
+		},
+	}, classes)
+}
+
+func headlessJSONTreeExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:      "my-json",
+		headless.PartControl:   "my-json__group",
+		headless.PartTitle:     "my-json__summary",
+		headless.PartBody:      "my-json__list",
+		headless.PartLabel:     "my-json__key",
+		headless.PartText:      "my-json__entry",
+		headless.PartJSONColon: "my-json__colon",
+		headless.PartJSONType:  "my-json__type",
+		headless.PartJSONCount: "my-json__count",
+		headless.PartJSONStr:   "my-json__str",
+		headless.PartJSONNum:   "my-json__num",
+		headless.PartJSONBool:  "my-json__bool",
+		headless.PartJSONNull:  "my-json__null",
+		headless.PartJSONEmpty: "my-json__empty",
+	}
+	return headless.JSONTree(headless.JSONTreeProps{
+		ID:        "payload-tree",
+		OpenDepth: 1,
+		Value: map[string]any{
+			"service": "billing-api",
+			"healthy": true,
+			"limits":  map[string]any{"burst": 40, "perMinute": 600},
+		},
+	}, classes)
+}

@@ -80,6 +80,33 @@ func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
 	}
 }
 
+func TestRecordSummaryAsideFillsSupportColumn(t *testing.T) {
+	css := recordSummaryCSS(style.Theme{})
+	want := `[data-cui-comp="ui-record-summary"] .fui-record-summary__aside {`
+	idx := strings.Index(css, want)
+	if idx < 0 {
+		t.Fatalf("RecordSummary CSS missing aside rule:\n%s", css)
+	}
+	block := css[idx:]
+	if end := strings.Index(block, "}"); end > 0 {
+		block = block[:end]
+	}
+	// .fui-record-summary__support uses justify-items: start so Actions stays
+	// fit-content; Aside must set inline-size: 100% so container-query children
+	// like DetailList (contain: inline-size) do not collapse to 0px and overlap.
+	body := block[len(want):]
+	found := false
+	for _, decl := range strings.Split(body, ";") {
+		if strings.TrimSpace(decl) == "inline-size: 100%" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("fui-record-summary__aside must set inline-size: 100%%:\n%s", block)
+	}
+}
+
 func TestRecordSummaryRejectsInvalidConfig(t *testing.T) {
 	for name, fn := range map[string]func(){
 		"missing title": func() { RecordSummary(RecordSummaryConfig{}) },
