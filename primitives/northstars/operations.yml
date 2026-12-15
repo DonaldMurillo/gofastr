@@ -8,6 +8,7 @@ when:
   - reading config, environment variables, settings, or feature flags
   - hosting desktop apps, OS services, or process modules
 covers:
+  - ai
   - app
   - stream
   - fanout
