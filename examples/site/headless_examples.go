@@ -148,6 +148,38 @@ func headlessPasswordExample() render.HTML {
 	})
 }
 
+func headlessOneTimeCodeExample() render.HTML {
+	fieldClasses := headless.Classes{
+		headless.PartRoot:  "my-field",
+		headless.PartLabel: "my-field__label",
+		headless.PartHint:  "my-field__hint",
+	}
+	otpClasses := headless.Classes{
+		headless.PartRoot:                 "my-otp",
+		headless.PartOneTimeCodeCells:     "my-otp__cells",
+		headless.PartOneTimeCodeCell:      "my-otp__cell",
+		headless.PartOneTimeCodeSeparator: "my-otp__sep",
+		headless.PartControl:              "my-otp__input",
+	}
+	return headless.Field(headless.FieldProps{
+		Label:    "Verification code",
+		For:      "verify-code",
+		Hint:     "Enter or paste the 6-digit code from your authenticator app.",
+		Required: true,
+	}, fieldClasses, func(c headless.FieldControl) render.HTML {
+		return headless.OneTimeCode(headless.OneTimeCodeProps{
+			ID:          c.ID,
+			Name:        "code",
+			Digits:      6,
+			GroupSize:   3,
+			Placeholder: "042819",
+			Required:    c.Required,
+			Invalid:     c.Invalid,
+			DescribedBy: c.DescribedBy,
+		}, otpClasses)
+	})
+}
+
 func headlessNumberInputExample() render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:            "my-stepper",

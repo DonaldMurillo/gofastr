@@ -1,9 +1,11 @@
 package ui
 
 import (
-	"strconv"
+	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -20,6 +22,12 @@ type OneTimeCodeConfig struct {
 	// Digits is how many digits the code has. Default 6, an
 	// authenticator app's TOTP code.
 	Digits int
+	// GroupSize inserts a visual dash separator after every GroupSize
+	// digit cells (for example 3 for "123 – 456" or 4 for "1234 – 5678").
+	// Zero renders a flat row of cells.
+	GroupSize int
+	// Value is an optional initial code value (digits only are kept).
+	Value string
 	// EnterKeyHint labels the on-screen keyboard's enter key.
 	// Default "done".
 	EnterKeyHint string
@@ -27,24 +35,30 @@ type OneTimeCodeConfig struct {
 	Placeholder string
 	// Disabled renders the code input disabled.
 	Disabled bool
+	// Class appends an extra class to the root wrapper.
+	Class string
+	// Ctx resolves the digit cell labels; nil reads English.
+	Ctx context.Context
 	// ExtraAttrs forwards additional attributes (data-* test hooks) to
-	// the input, under Control's rules; the code attributes above are
-	// the component's own and win.
+	// the canonical input, under headless.Safe's rules; the code
+	// attributes above are the component's own and win.
 	ExtraAttrs html.Attrs
 }
 
-// OneTimeCode renders the input for a one-time code (an authenticator
-// app's TOTP code, a code sent by SMS or email): a text input the
-// browser and the phone treat as a one-time code. It carries
-// autocomplete="one-time-code" (so the OS offers the code it just
-// received), inputmode="numeric" (the digit keyboard), a digits-only
-// pattern with matching minlength and maxlength, and no spell check or
-// auto-capitalisation. Build it inside a FormField, whose label names
-// it:
+// OneTimeCode renders a segmented one-time code control (separate,
+// tabbable, pasteable per-digit cells) backed by a canonical text input
+// carrying autocomplete="one-time-code", inputmode="numeric", a
+// digits-only pattern with matching minlength and maxlength, and no
+// spell check or auto-capitalisation. With JavaScript enabled, the
+// headless-otp behavior syncs typing, paste, SMS autofill, and keyboard
+// navigation across cells into the single submitted field value; without
+// JavaScript, the canonical text input submits the code directly.
+//
+// Build it inside a FormField, whose label names it:
 //
 //	ui.FormField(ui.FormFieldConfig{Label: i18nui.AuthOneTimeCode.Text(ctx), For: "otp", Required: true,
 //	    Input: func(c headless.FieldControl) render.HTML {
-//	        return ui.OneTimeCode(ui.OneTimeCodeConfig{Field: c})
+//	        return ui.OneTimeCode(ui.OneTimeCodeConfig{Field: c, GroupSize: 3})
 //	    }})
 //
 // The type stays text, not number: a code keeps its leading zeros and
@@ -54,31 +68,171 @@ func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
 	if name == "" {
 		name = "code"
 	}
-	digits := cfg.Digits
-	if digits <= 0 {
-		digits = 6
+	ctx := cfg.Ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	enter := cfg.EnterKeyHint
-	if enter == "" {
-		enter = "done"
-	}
-	extra := html.SafeExtraAttrs(cfg.ExtraAttrs, "pattern")
-	if extra == nil {
-		extra = html.Attrs{}
-	}
-	extra["pattern"] = "[0-9]{" + strconv.Itoa(digits) + "}"
-	return Control(ControlConfig{
-		Field:        cfg.Field,
-		Type:         "text",
+	return oneTimeCodeStyle.WrapHTML(headless.OneTimeCode(headless.OneTimeCodeProps{
 		Name:         name,
+		Digits:       cfg.Digits,
+		GroupSize:    cfg.GroupSize,
+		Value:        cfg.Value,
 		Placeholder:  cfg.Placeholder,
+		EnterKeyHint: cfg.EnterKeyHint,
+		Required:     cfg.Field.Required,
 		Disabled:     cfg.Disabled,
-		AutoComplete: "one-time-code",
-		InputMode:    "numeric",
-		EnterKeyHint: enter,
-		NoSpellCheck: true,
-		MinLength:    digits,
-		MaxLength:    digits,
-		ExtraAttrs:   extra,
-	})
+		Invalid:      cfg.Field.Invalid,
+		ID:           cfg.Field.ID,
+		DescribedBy:  cfg.Field.DescribedBy,
+		Extra: html.SafeExtraAttrs(cfg.ExtraAttrs,
+			"type", "name", "value", "autocomplete", "inputmode", "pattern",
+			"minlength", "maxlength", "spellcheck", "autocapitalize", "enterkeyhint",
+			"required", "disabled", "aria-invalid", "aria-describedby", "placeholder"),
+		Strings: StringsFor(ctx),
+	}, withRootClass(oneTimeCodeClasses, cfg.Class)))
+}
+
+var oneTimeCodeStyle = registry.RegisterStyle("ui-onetimecode", oneTimeCodeCSS)
+
+func oneTimeCodeCSS(_ style.Theme) string {
+	return `.fui-otp {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  max-inline-size: 100%;
+}
+.fui-otp__input {
+  width: 100%;
+  box-sizing: border-box;
+  min-block-size: var(--fui-density-control-h);
+  padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
+  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
+  border-radius: var(--fui-field-radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-xs);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-base, 1rem);
+  letter-spacing: var(--tracking-wider, 0.08em);
+  transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+.fui-otp__input::placeholder { color: var(--color-text-subtle); }
+.fui-otp__input:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+.fui-otp__input:is(:user-invalid, [aria-invalid="true"]) {
+  border-color: var(--color-danger, #B91C1C);
+  box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
+}
+.fui-otp__input:disabled {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text-muted, #52525B);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+.fui-otp__cells {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm, 4px);
+}
+@media (scripting: enabled) {
+  .fui-otp__cells {
+    display: inline-flex;
+  }
+  .fui-otp__input {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.fui-otp[data-hui-otp-ready] .fui-otp__cells {
+  display: inline-flex;
+}
+.fui-otp[data-hui-otp-ready] .fui-otp__input {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.fui-otp__cell {
+  inline-size: var(--fui-density-control-h);
+  block-size: var(--fui-density-control-h);
+  box-sizing: border-box;
+  padding: 0;
+  text-align: center;
+  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
+  border-radius: var(--fui-field-radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-xs);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-lg, 1.125rem);
+  font-weight: var(--font-weight-semibold, 600);
+  caret-color: var(--color-primary);
+  transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), box-shadow var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+.fui-otp__cell::placeholder {
+  color: var(--color-text-subtle);
+  font-weight: var(--font-weight-normal, 400);
+}
+.fui-otp__cell:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+  border-color: var(--color-text-subtle);
+}
+.fui-otp__cell:is(:user-invalid, [aria-invalid="true"]) {
+  border-color: var(--color-danger, #B91C1C);
+  box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
+}
+.fui-otp__cell:disabled {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text-muted, #52525B);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+.fui-otp__sep {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-semibold, 600);
+  user-select: none;
+  padding-inline: var(--spacing-xs, 2px);
+}
+@media (forced-colors: active) {
+  .fui-otp__cell,
+  .fui-otp__input {
+    border-color: ButtonText;
+  }
+  .fui-otp__cell:focus-visible,
+  .fui-otp__input:focus-visible {
+    outline-color: Highlight;
+    border-color: Highlight;
+  }
+  .fui-otp__cell:disabled,
+  .fui-otp__input:disabled {
+    border-color: GrayText;
+    color: GrayText;
+  }
+}`
 }

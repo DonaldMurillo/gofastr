@@ -22,7 +22,7 @@ GoFastr ships accessible, server-first form primitives in `core-ui/html` and `fr
 |---|:---:|:---:|---|
 | `html.Checkbox` / `html.Radio` | ✓ | — | Native HTML primitives |
 | `ui.PasswordInput` | ✗ (use `FormField`) | ✓ (`headless`) | Show/hide toggle, no spellcheck/autocapitalize |
-| `ui.OneTimeCode` | ✗ (use `FormField`) | — | 6-digit numeric text input (`autocomplete="one-time-code"`) |
+| `ui.OneTimeCode` | ✗ (use `FormField`) | optional (`headless-otp`) | Segmented per-digit cells backed by a canonical `autocomplete="one-time-code"` text input (works without JS) |
 | `ui.SearchInput` | ✗ (use `FormField`) | ✓ (`searchinput`) | Clear button + `<search>` landmark |
 | `ui.InputGroup` | ✗ (use `FormField`) | — | Prefix/suffix adornments |
 | `ui.NumberInput` | ✓ | ✓ (`headless-controls`) | Stepper +/− controls |

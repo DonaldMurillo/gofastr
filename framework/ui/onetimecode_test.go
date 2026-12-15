@@ -41,6 +41,35 @@ func TestOneTimeCodePlaceholderAndDisabled(t *testing.T) {
 	}
 }
 
+func TestOneTimeCodeSegmentedCellsAndGrouping(t *testing.T) {
+	out := string(OneTimeCode(OneTimeCodeConfig{
+		Field:     headless.FieldControl{ID: "otp-seg", Required: true},
+		Digits:    6,
+		GroupSize: 3,
+		Value:     "042819",
+	}))
+	for _, want := range []string{
+		`data-cui-comp="ui-onetimecode"`,
+		`data-hui-otp=""`,
+		`class="fui-otp"`,
+		`class="fui-otp__cells"`,
+		`class="fui-otp__cell"`,
+		`class="fui-otp__sep"`,
+		`class="fui-otp__input"`,
+		`value="042819"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("OneTimeCode segmented output missing %q:\n%s", want, out)
+		}
+	}
+	if got := strings.Count(out, `data-hui-otp-cell=`); got != 6 {
+		t.Errorf("expected 6 digit cells, got %d:\n%s", got, out)
+	}
+	if got := strings.Count(out, `class="fui-otp__sep"`); got != 1 {
+		t.Errorf("expected 1 group separator for 6 digits / GroupSize 3, got %d:\n%s", got, out)
+	}
+}
+
 // A revealed password is a text input: spell check and capitalisation
 // stay off on it, and the sign-in hints reach the input that submits.
 func TestPasswordInputSignInHints(t *testing.T) {

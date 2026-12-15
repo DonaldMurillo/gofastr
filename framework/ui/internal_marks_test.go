@@ -899,6 +899,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.MultiSelect", fn: headless.MultiSelect},
 	{name: "headless.NotificationBell", fn: headless.NotificationBell, prep: prepSet("Attr", "")},
 	{name: "headless.NumberInput", fn: headless.NumberInput},
+	{name: "headless.OneTimeCode", fn: headless.OneTimeCode},
 	{name: "headless.OptimisticAction", fn: headless.OptimisticAction},
 	{name: "headless.PageHeader", fn: headless.PageHeader},
 	{name: "headless.Pagination", fn: headless.Pagination, prep: prepSet("Pages", 3, "Page", 1)},

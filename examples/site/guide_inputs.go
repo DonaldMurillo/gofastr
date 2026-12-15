@@ -320,21 +320,21 @@ var inputGuides = map[string]componentGuide{
 	},
 	"onetimecode": {
 		Use:     "Use OneTimeCode inside a FormField for authenticator TOTP codes or SMS/email verification codes instead of a numeric input.",
-		Notes:   "Field from ui.FormField is required. Defaults: Name \"code\", Digits 6, EnterKeyHint \"done\". Renders type=\"text\" (never type=\"number\") so leading zeros like 042819 are preserved and no spinner appears, while setting autocomplete=\"one-time-code\" for OS autofill, inputmode=\"numeric\" for the digit keyboard, pattern=\"[0-9]{N}\", matching minlength/maxlength, and spellcheck=\"false\". Supports Placeholder and Disabled.",
-		Symbols: []string{"OneTimeCode", "OneTimeCodeConfig", "FormField", "Control"},
+		Notes:   "Field from ui.FormField is required. Defaults: Name \"code\", Digits 6, EnterKeyHint \"done\". Renders separate, tabbable, pasteable per-digit inputs backed by a canonical <input type=\"text\"> carrying autocomplete=\"one-time-code\", inputmode=\"numeric\", pattern=\"[0-9]{N}\", matching minlength/maxlength, and spellcheck=\"false\" — preserving leading zeros like 042819 and submitting natively even without JavaScript. Set GroupSize (e.g. 3 for 123 – 456 or 4 for 1234 – 5678) for visual grouping, or pass Value, Placeholder, and Disabled.",
+		Symbols: []string{"OneTimeCode", "OneTimeCodeConfig", "FormField"},
 		Related: []string{"passwordinput", "textfield", "formfield", "authcard"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "6-digit code preserving leading zeros",
-				Description: "Paste or type a code starting with zero such as 042819 and submit; type=\"text\" preserves leading zeros verbatim while pattern=\"[0-9]{6}\" blocks non-digits.",
+				Title:       "6-digit segmented code preserving leading zeros",
+				Description: "Type digits (auto-advances across cells), Tab or arrow between cells, Backspace to step back, or paste 042819 (or 042-819) into any cell and submit — all cells sync into one code field with leading zeros intact.",
 				Demo:        exampleOneTimeCodeVerify,
 				Source:      []string{"exampleOneTimeCodeVerify"},
 			},
 			{
-				ID:          "eight-digits",
-				Title:       "8-digit recovery code and disabled state",
-				Description: "Override Digits and Name for longer email or recovery codes, pass Placeholder to hint the length, or set Disabled when verification is locked.",
+				ID:          "grouped-and-states",
+				Title:       "Grouped digits, 8-digit recovery code, and disabled state",
+				Description: "Set GroupSize to insert visual separators between digit groups (3–3 for TOTP, 4–4 for 8-digit recovery codes), or set Disabled when verification is locked.",
 				Demo:        exampleOneTimeCodeEightDigits,
 				Source:      []string{"exampleOneTimeCodeEightDigits"},
 			},
@@ -1426,20 +1426,35 @@ func exampleOneTimeCodeEightDigits() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-otp-eight-form",
 		Action:      "/__gallery/demo-form?demo=onetimecode",
-		SubmitLabel: "Verify 8-digit code",
+		SubmitLabel: "Verify codes",
 		ExtraAttrs: interactive.Post("/__site/toggle/noop").
-			OnSuccessToast("8-digit code accepted").Attrs(),
+			OnSuccessToast("Recovery code accepted").Attrs(),
 	},
 		ui.FormField(ui.FormFieldConfig{
-			Label:    "Email recovery code",
+			Label: "Authenticator code (3–3 grouped)",
+			For:   "guide-otp-grouped",
+			Help:  "GroupSize: 3 adds a visual separator between halves while submitting one 6-digit value.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.OneTimeCode(ui.OneTimeCodeConfig{
+					Field:       c,
+					Name:        "totp_code",
+					Digits:      6,
+					GroupSize:   3,
+					Placeholder: "042819",
+				})
+			},
+		}),
+		ui.FormField(ui.FormFieldConfig{
+			Label:    "Email recovery code (4–4 grouped)",
 			For:      "guide-otp-eight",
 			Required: true,
-			Help:     "Expects exactly 8 digits, such as 00814290.",
+			Help:     "Expects 8 digits, such as 0081-4290.",
 			Input: func(c headless.FieldControl) render.HTML {
 				return ui.OneTimeCode(ui.OneTimeCodeConfig{
 					Field:       c,
 					Name:        "email_code",
 					Digits:      8,
+					GroupSize:   4,
 					Placeholder: "00814290",
 				})
 			},
@@ -1453,6 +1468,7 @@ func exampleOneTimeCodeEightDigits() render.HTML {
 					Field:       c,
 					Name:        "backup_code",
 					Digits:      6,
+					GroupSize:   3,
 					Placeholder: "Locked",
 					Disabled:    true,
 				})

@@ -197,6 +197,14 @@ var passwordClasses = headless.Classes{
 	headless.PartAffixButton: "fui-password__reveal",
 }
 
+var oneTimeCodeClasses = headless.Classes{
+	headless.PartRoot:                 "fui-otp",
+	headless.PartOneTimeCodeCells:     "fui-otp__cells",
+	headless.PartOneTimeCodeCell:      "fui-otp__cell",
+	headless.PartOneTimeCodeSeparator: "fui-otp__sep",
+	headless.PartControl:              "fui-otp__input",
+}
+
 var colorClasses = headless.Classes{
 	headless.PartRoot:        "fui-color",
 	headless.PartControl:     "fui-color__text",

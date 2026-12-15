@@ -55,7 +55,7 @@ func TestLiveGuides(t *testing.T) {
 		"textarea":             {"headless.Field", `href="/headless/field"`, "headless.Textarea", `href="/headless/textarea"`, "/docs/ui-headless"},
 		"searchinput":          {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"passwordinput":        {"headless.Field", `href="/headless/field"`, "headless.Password", `href="/headless/password"`, "/docs/ui-headless"},
-		"onetimecode":          {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"onetimecode":          {"headless.Field", `href="/headless/field"`, "headless.OneTimeCode", `href="/headless/onetimecode"`, "/docs/ui-headless"},
 		"numberfield":          {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"numberinput":          {"headless.NumberInput", `href="/headless/numberinput"`, "/docs/ui-headless"},
 		"inputgroup":           {"headless.InputGroup", `href="/headless/inputgroup"`, "/docs/ui-headless"},
@@ -636,21 +636,29 @@ func TestE2E_OneTimeCodeGuide(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 900),
 		chromedp.Navigate(base+"/components/onetimecode"), pageReady(),
-		// Text input with one-time-code autocomplete, numeric keypad, and 6-digit pattern.
-		waitFor(`(() => { const el = document.getElementById('guide-otp-code'); return el && el.type === 'text' && el.getAttribute('autocomplete') === 'one-time-code' && el.getAttribute('inputmode') === 'numeric' && el.getAttribute('pattern') === '[0-9]{6}'; })()`),
-		// Non-digit code fails native pattern validation.
-		chromedp.SendKeys(chromedp.ID(`guide-otp-code`), "12ab56"),
-		waitFor(`document.getElementById('guide-otp-code').checkValidity() === false`),
-		// Leading-zero code submits verbatim and echoes back with leading zero intact.
-		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-otp-code'); el.value = '042819'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
-		waitFor(`document.getElementById('guide-otp-code').checkValidity() === true`),
+		// Segmented cells hydrated by headless-otp alongside canonical input.
+		waitFor(`(() => { const el = document.getElementById('guide-otp-code'); const root = el && el.closest('[data-hui-otp]'); return root && root.hasAttribute('data-hui-otp-ready') && root.querySelectorAll('[data-hui-otp-cell]').length === 6 && el.type === 'text' && el.getAttribute('autocomplete') === 'one-time-code' && el.getAttribute('inputmode') === 'numeric' && el.getAttribute('pattern') === '[0-9]{6}'; })()`),
+		// Typing digits into cell 0 auto-advances across all 6 cells, ignores letters, and preserves leading zeros.
+		chromedp.Click(chromedp.CSS(`#guide-otp-form [data-hui-otp-cell="0"]`)),
+		chromedp.SendKeys(chromedp.CSS(`#guide-otp-form [data-hui-otp-cell="0"]`), "0a42819"),
+		waitFor(`document.getElementById('guide-otp-code').value === '042819' && document.getElementById('guide-otp-code').checkValidity() === true`),
+		// Pasting a formatted code into any cell distributes across all 6 cells.
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const cell = document.querySelector('#guide-otp-form [data-hui-otp-cell="3"]');
+			cell.focus();
+			const dt = new DataTransfer();
+			dt.setData('text/plain', '042-819');
+			cell.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+		})()`),
+		waitFor(`document.getElementById('guide-otp-code').value === '042819'`),
 		chromedp.Click(chromedp.CSS(`#guide-otp-form button[type="submit"]`)),
 		waitFor(`document.querySelector('[data-cui-signal="guide-otp-result"]')?.textContent?.includes('042819')`),
-		// 8-digit code and disabled input.
-		waitFor(`document.getElementById('guide-otp-eight')?.getAttribute('pattern') === '[0-9]{8}'`),
-		waitFor(`document.getElementById('guide-otp-disabled')?.disabled === true`),
-		// Cross-links to headless.Field and headless.Input.
-		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
+		// Grouped 3-3, 8-digit 4-4 recovery code, and disabled cells.
+		waitFor(`document.getElementById('guide-otp-grouped')?.closest('[data-hui-otp]')?.querySelectorAll('.fui-otp__sep').length === 1`),
+		waitFor(`document.getElementById('guide-otp-eight')?.getAttribute('pattern') === '[0-9]{8}' && document.getElementById('guide-otp-eight')?.closest('[data-hui-otp]')?.querySelectorAll('[data-hui-otp-cell]').length === 8`),
+		waitFor(`document.getElementById('guide-otp-disabled')?.disabled === true && [...document.getElementById('guide-otp-disabled').closest('[data-hui-otp]').querySelectorAll('[data-hui-otp-cell]')].every(c => c.disabled)`),
+		// Cross-links to headless.Field and headless.OneTimeCode.
+		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/onetimecode"]') !== null`),
 	); err != nil {
 		t.Fatalf("onetimecode guide e2e: %v", err)
 	}
