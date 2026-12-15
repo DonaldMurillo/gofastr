@@ -1524,3 +1524,98 @@ func headlessJSONTreeExample() render.HTML {
 		},
 	}, classes)
 }
+
+func headlessStatCardExample(icon, action render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:      "my-stat",
+		headless.PartHeader:    "my-stat__header",
+		headless.PartIcon:      "my-stat__icon",
+		headless.PartLabel:     "my-stat__label",
+		headless.PartStatLink:  "my-stat__link",
+		headless.PartStatValue: "my-stat__value",
+		headless.PartStatTrend: "my-stat__trend",
+		"stat-trend--up":       "my-stat__trend--up",
+	}
+	return headless.StatCard(headless.StatCardProps{
+		ID:        "stat-mrr",
+		Label:     "Monthly recurring revenue",
+		Value:     "$48,210",
+		Trend:     "+8.4% vs last month",
+		Direction: "up",
+		Href:      "/billing/revenue",
+		Icon:      icon,
+		Action:    action,
+	}, classes)
+}
+
+func headlessGalleryExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:    "my-gallery",
+		headless.PartControl: "my-gallery__item",
+		headless.PartHeader:  "my-gallery__figure",
+		headless.PartLabel:   "my-gallery__link",
+		headless.PartBody:    "my-gallery__img",
+		headless.PartText:    "my-gallery__caption",
+	}
+	return headless.Gallery(headless.GalleryProps{
+		ID:       "release-gallery",
+		Label:    "Release screenshots",
+		Lightbox: headless.GalleryLightbox{Name: "asset-viewer", Group: "release-shots"},
+		Items: []headless.GalleryItem{
+			{Src: "/flight.svg", Alt: "GoFastr flight-path banner", Caption: "Banner", Width: 600, Height: 100},
+			{Src: "/__gofastr/icons/icon-512.png", Thumb: "/__gofastr/icons/icon-192.png", Alt: "GoFastr emblem", Caption: "Emblem", Width: 192, Height: 192},
+		},
+	}, classes)
+}
+
+func headlessLightboxViewerExample(prevIcon, nextIcon, downloadIcon render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-lightbox",
+		headless.PartVisuallyHidden: "sr-only",
+		headless.PartFigure:         "my-lightbox__figure",
+		headless.PartViewport:       "my-lightbox__viewport",
+		headless.PartImage:          "my-lightbox__image",
+		headless.PartStatus:         "sr-only",
+		headless.PartCaption:        "my-lightbox__caption",
+		headless.PartToolbar:        "my-lightbox__toolbar",
+		headless.PartPrev:           "my-lightbox__prev",
+		headless.PartNext:           "my-lightbox__next",
+		headless.PartDownload:       "my-lightbox__download",
+	}
+	return headless.LightboxViewer(headless.LightboxViewerProps{
+		Name:         "asset-viewer",
+		Label:        "Asset viewer",
+		Nav:          true,
+		Caption:      true,
+		Download:     true,
+		PrevIcon:     prevIcon,
+		NextIcon:     nextIcon,
+		DownloadIcon: downloadIcon,
+	}, classes)
+}
+
+func headlessCarouselExample(first, second, third render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-carousel",
+		headless.PartCarouselStage:  "my-carousel__stage",
+		headless.PartCarouselTrack:  "my-carousel__track",
+		headless.PartCarouselSlide:  "my-carousel__slide",
+		headless.PartCarouselDot:    "my-carousel__dot",
+		headless.PartCarouselPrev:   "my-carousel__prev",
+		headless.PartCarouselNext:   "my-carousel__next",
+		headless.PartCarouselPause:  "my-carousel__pause",
+		headless.PartVisuallyHidden: "sr-only",
+		headless.PartMarker:         "my-carousel__dots",
+	}
+	return headless.Carousel(headless.CarouselProps{
+		ID:           "featured-carousel",
+		Label:        "Featured highlights",
+		Loop:         true,
+		AutoRotateMS: 6000,
+		Slides: []headless.CarouselSlide{
+			{Label: "Slide 1", Content: first},
+			{Label: "Slide 2", Content: second},
+			{Label: "Slide 3", Content: third},
+		},
+	}, classes)
+}

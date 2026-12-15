@@ -239,30 +239,30 @@ All eleven now have working examples. See [DataTable](#datatable-add-a-sortable-
 
 ### Metrics and charts
 
-- `statcard` – Show increase, decrease and a value without a comparison.
-- `statstrip` – Compare one figure with several at a narrow width.
-- `metricband` E Contrast the same measurements in MetricBand and StatStrip.
-- `animatedcounter` – Show the settled value with reduced motion enabled.
-- `gauge` – Map thresholds to text as well as tone.
-- `barchart` – Show labels and values for a small dataset including zero.
-- `linechart` – Compare line and area presentations of the same series.
-- `piechart` – Compare pie and donut and provide readable slice values.
-- `scatterchart` – Label both axes and identify series without relying on color.
-- `heatmap` – Pair the scale with readable values for individual cells.
-- `sparkline` – Place the tiny trend next to its numeric summary.
-- `waterfall` – Explain start and duration using overlapping request steps.
+- `statcard` – Published (needs user check). Published `/components/statcard` (TrendUp, TrendDown, and baseline figure + linked card with icon tile and independent header action) and `/headless/statcard` (with compiled `headlessStatCardExample`), verified axe-core checks.
+- `statstrip` – Published (needs user check). Published `/components/statstrip` (four-figure folding strip + single-figure strip) and axe-core checks.
+- `metricband` – Published (needs user check). Published `/components/metricband` (contrasting the same three measurements in flat `MetricBand` vs framed `StatStrip`) and axe-core checks.
+- `animatedcounter` – Published (needs user check). Published `/components/animatedcounter` (formatted animated counters with offset + settled value without motion, cross-linked to `/headless/counter`) and axe-core checks.
+- `gauge` – Published (needs user check). Published `/components/gauge` (threshold bands mapped to explicit `ValueText` + custom millisecond bounds) and axe-core checks.
+- `barchart` – Published (needs user check). Published `/components/barchart` (small dataset including zero value with `Max` and `FitHeight` + empty dataset fallback) and axe-core checks.
+- `linechart` – Published (needs user check). Published `/components/linechart` (line vs area presentation of identical multi-series data with x-axis labels and legend) and axe-core checks.
+- `piechart` – Published (needs user check). Published `/components/piechart` (pie and donut comparison paired with a readable `DetailList` breakdown) and axe-core checks.
+- `scatterchart` – Published (needs user check). Published `/components/scatterchart` (labeled x/y axes, legend, named points, and text summary) and axe-core checks.
+- `heatmap` – Published (needs user check). Published `/components/heatmap` (`Less…More` scale legend paired with formatted cell tooltips and readable summary values) and axe-core checks.
+- `sparkline` – Published (needs user check). Published `/components/sparkline` (area, line, and single-point no-data sparklines beside numeric summaries) and axe-core checks.
+- `waterfall` – Published (needs user check). Published `/components/waterfall` (overlapping request spans sharing start offsets, fixed total axis, and text notes on slow/failed steps) and axe-core checks.
 
 ### Images and icons
 
-- `icon` E Keep the searchable picker; show the chosen icon's Go, including accessible naming.
-- `image` – Show intrinsic dimensions, responsive sources and meaningful alt text.
-- `pipelineimage` – Compare a source image, placeholder and processed result.
-- `thumbnail` – Place the preview in a record with a missing-image state.
-- `avatar` – Show photo, initials fallback and optional presence.
-- `avatargroup` – Explain overflow and how to identify people beyond the limit.
-- `gallery` N Provide a small image set and open the chosen item in Lightbox.
-- `lightbox` N Mount the viewer; test next, previous, zoom, dismissal and return focus.
-- `carousel` – Show touch scrolling, labeled controls and first/last behavior.
+- `icon` – Published (needs user check). Published `/components/icon` (decorative vs `AriaLabel` named icons + full live searchable/categorized `RenderIconCatalog` picker, verified `?q=bell` filtering in `TestE2E_MetricsAndMediaGuides` + axe-core checks).
+- `image` – Published (needs user check). Published `/components/image` (responsive `Sources`/`Sizes` with intrinsic dimensions + eager wide artwork) and axe-core checks.
+- `pipelineimage` – Published (needs user check). Published `/components/pipelineimage` (source image, server-decoded BlurHash placeholder, and multi-source `PipelineImage` result) and axe-core checks.
+- `thumbnail` – Published (needs user check). Published `/components/thumbnail` (record preview paired with explicit missing-image fallback) and axe-core checks.
+- `avatar` – Published (needs user check). Published `/components/avatar` (photo, initials fallback, square workspace tile, and presence dots across sizes) and axe-core checks.
+- `avatargroup` – Published (needs user check). Published `/components/avatargroup` (`Max` overflow pill, `ShowNames` tooltips, and `Collapsible` full reviewer list) and axe-core checks.
+- `gallery` – Published (needs user check). Mounted `guide-lightbox` via `registerGuideLightbox` in `examples/site/main.go`, published `/components/gallery` (grid + strip overlay wired to `guide-lightbox`) and `/headless/gallery` (with compiled `headlessGalleryExample`), verified opening the chosen item in Lightbox in `TestE2E_MetricsAndMediaGuides` + axe-core checks.
+- `lightbox` – Published (needs user check). Mounted `guide-lightbox` viewer in `examples/site/main.go`, published `/components/lightbox` (grouped thumbnails + standalone button triggers with `registerGuideLightbox` Setup) and `/headless/lightboxviewer` (with compiled `headlessLightboxViewerExample`), verified Next/Prev arrows, Enter zoom, Escape dismissal, and focus return in `TestE2E_MetricsAndMediaGuides` + axe-core checks.
+- `carousel` – Published (needs user check). Published `/components/carousel` (bounded multi-slide carousel + looping auto-rotate carousel with pause control) and `/headless/carousel` (with compiled `headlessCarouselExample`), verified first-slide `aria-disabled`, Next stepping, and pause toggle in `TestE2E_MetricsAndMediaGuides` + axe-core checks.
 
 ### Code and documents
 

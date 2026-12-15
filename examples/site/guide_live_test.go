@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "statcard", "statstrip", "metricband", "animatedcounter", "gauge", "barchart", "linechart", "piechart", "scatterchart", "heatmap", "sparkline", "waterfall", "icon", "image", "pipelineimage", "thumbnail", "avatar", "avatargroup", "gallery", "lightbox", "carousel", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -114,6 +114,11 @@ func TestLiveGuides(t *testing.T) {
 		"timeline":             {"headless.Timeline", `href="/headless/timeline"`, "/docs/ui-headless"},
 		"tag":                  {"headless.Tag", `href="/headless/tag"`, "/docs/ui-headless"},
 		"statusbadge":          {"headless.Badge", `href="/headless/badge"`, "/docs/ui-headless"},
+		"statcard":             {"headless.StatCard", `href="/headless/statcard"`, "/docs/ui-headless"},
+		"animatedcounter":      {"headless.Counter", `href="/headless/counter"`, "/docs/ui-headless"},
+		"gallery":              {"headless.Gallery", `href="/headless/gallery"`, "/docs/ui-headless"},
+		"lightbox":             {"headless.LightboxViewer", `href="/headless/lightboxviewer"`, "/docs/ui-headless"},
+		"carousel":             {"headless.Carousel", `href="/headless/carousel"`, "/docs/ui-headless"},
 		"jsonviewer":           {"headless.JSONTree", `href="/headless/jsontree"`, "/docs/ui-headless"},
 		"selection":            {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":         {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
@@ -1404,5 +1409,53 @@ func TestE2E_RecordsAndCodeGuides(t *testing.T) {
 		waitFor(`document.querySelectorAll('#guide-json-nested details[open]').length >= 2`),
 		chromedp.Click(chromedp.CSS(`#guide-json-nested details:not([open]) > summary`)),
 		waitFor(`document.querySelector('#guide-json-nested details:not([open])') === null`),
+	)
+}
+
+func TestE2E_MetricsAndMediaGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	run := func(name string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Run(name, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(1280, 900)}, actions...)
+			if err := chromedp.Do(ctx, all...); err != nil {
+				t.Fatalf("%s e2e: %v", name, err)
+			}
+		})
+	}
+	run("icon-catalog",
+		chromedp.Navigate(base+"/components/icon?q=bell"), pageReady(),
+		waitFor(`document.querySelector('[data-icon-name="bell"]') !== null && document.querySelectorAll('[data-icon-name]').length < 20`),
+	)
+	run("gallery-and-lightbox",
+		chromedp.Navigate(base+"/components/gallery"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-gallery-grid a[data-cui-open="guide-lightbox"]`)),
+		waitFor(`document.querySelector('[data-cui-widget="guide-lightbox"]')?.matches(':modal')`),
+		chromedp.KeyEvent(kb.ArrowRight),
+		waitFor(`document.querySelector('[data-cui-widget="guide-lightbox"] img')?.getAttribute('src')?.includes('icon-512.png') === true`),
+		chromedp.KeyEvent(kb.ArrowLeft),
+		waitFor(`document.querySelector('[data-cui-widget="guide-lightbox"] img')?.getAttribute('src')?.includes('flight.svg') === true`),
+		chromedp.Focus(chromedp.CSS(`[data-cui-widget="guide-lightbox"] [data-fui-lightbox-viewport]`)),
+		chromedp.KeyEvent(kb.Enter),
+		waitFor(`document.querySelector('[data-cui-widget="guide-lightbox"] [data-fui-lightbox-zoom-status]')?.textContent?.trim() !== '' || document.querySelector('[data-cui-widget="guide-lightbox"] [data-fui-lightbox-image]')?.getAttribute('data-zoomed') === 'true'`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('[data-cui-widget="guide-lightbox"]')?.matches(':modal') && document.activeElement?.closest?.('#guide-gallery-grid') !== null`),
+		chromedp.Navigate(base+"/components/lightbox"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-lightbox-open-btn")),
+		waitFor(`document.querySelector('[data-cui-widget="guide-lightbox"]')?.matches(':modal') && document.querySelector('[data-cui-widget="guide-lightbox"] img')?.getAttribute('src')?.includes('icon-512.png') === true`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('[data-cui-widget="guide-lightbox"]')?.matches(':modal') && document.activeElement?.id === 'guide-lightbox-open-btn'`),
+	)
+	run("carousel",
+		chromedp.Navigate(base+"/components/carousel"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-carousel']`),
+		waitFor(`document.querySelector('#guide-carousel-bounded [data-hui-carousel-prev]')?.getAttribute('aria-disabled') === 'true'`),
+		chromedp.Click(chromedp.CSS(`#guide-carousel-bounded [data-hui-carousel-next]`)),
+		waitFor(`document.querySelector('#guide-carousel-bounded [data-hui-carousel-prev]')?.getAttribute('aria-disabled') !== 'true'`),
+		chromedp.Click(chromedp.CSS(`#guide-carousel-loop [data-hui-carousel-pause]`)),
+		waitFor(`document.querySelector('#guide-carousel-loop [data-hui-carousel-pause]')?.getAttribute('aria-pressed') === 'true'`),
 	)
 }
