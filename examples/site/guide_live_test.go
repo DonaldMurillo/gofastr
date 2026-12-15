@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -48,6 +48,7 @@ func TestLiveGuides(t *testing.T) {
 		"searchinput":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"passwordinput":    {"headless.Field", `href="/headless/field"`, "headless.Password", `href="/headless/password"`, "/docs/ui-headless"},
 		"onetimecode":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"numberfield":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -573,5 +574,39 @@ func TestE2E_OneTimeCodeGuide(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
 	); err != nil {
 		t.Fatalf("onetimecode guide e2e: %v", err)
+	}
+}
+
+func TestE2E_NumberFieldGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/numberfield"), pageReady(),
+		// Native bounds emitted including zero Min="0".
+		waitFor(`(() => { const el = document.getElementById('guide-nf-discount'); return el && el.type === 'number' && el.min === '0' && el.max === '100' && el.step === '0.5'; })()`),
+		// Out-of-range and off-step values fail native validity.
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-nf-discount'); el.value = '150'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		waitFor(`document.getElementById('guide-nf-discount').checkValidity() === false`),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-nf-discount'); el.value = '12.3'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		waitFor(`document.getElementById('guide-nf-discount').checkValidity() === false`),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-nf-discount'); el.value = '25.5'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		waitFor(`document.getElementById('guide-nf-discount').checkValidity() === true`),
+		// Server range validation clears on valid 1..50 submit and returns on >50 submit.
+		waitFor(`document.getElementById('guide-nf-seats')?.getAttribute('aria-invalid') === 'true'`),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-nf-seats'); el.value = '25'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		chromedp.Click(chromedp.CSS(`#guide-nf-seats-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-nf-seats')?.getAttribute('aria-invalid') === null && (document.getElementById('guide-nf-seats-error')?.textContent || '').trim() === ''`),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-nf-seats'); el.value = '99'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		chromedp.Click(chromedp.CSS(`#guide-nf-seats-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-nf-seats')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-nf-seats-error')?.textContent?.includes('at most 50')`),
+		// Disabled NumberField and headless cross-links.
+		waitFor(`document.getElementById('guide-nf-included')?.disabled === true`),
+		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
+	); err != nil {
+		t.Fatalf("numberfield guide e2e: %v", err)
 	}
 }

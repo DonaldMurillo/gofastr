@@ -130,3 +130,25 @@ func TestOneTimeCodeDemoVerify(t *testing.T) {
 		t.Errorf("oversized code = %d, want 413", rec.Code)
 	}
 }
+
+func TestNumberFieldSeatsDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/__site/numberfield/seats", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(`{"max_seats":"75"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "max_seats") {
+		t.Errorf("out-of-range seats = %d (%s), want 400 with max_seats error", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"max_seats":"25"}`); rec.Code != http.StatusNoContent {
+		t.Errorf("valid seats = %d (%s), want 204", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"max_seats":"` + strings.Repeat("9", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized seats = %d, want 413", rec.Code)
+	}
+}

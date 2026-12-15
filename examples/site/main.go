@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -499,6 +500,8 @@ func setupServer() *framework.App {
 	fwApp.Router().Post("/__site/password/check", http.HandlerFunc(handlePasswordCheckDemo))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/onetimecode/verify", http.HandlerFunc(handleOneTimeCodeDemo))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/numberfield/seats", http.HandlerFunc(handleNumberFieldSeatsDemo))
 
 	// Sortable kanban demo (/components/sortablelist): a 3-column board held
 	// per visitor in demoState (see demo_state.go). The move endpoint accepts
@@ -997,4 +1000,39 @@ func isDigits(s string, n int) bool {
 		}
 	}
 	return true
+}
+
+func handleNumberFieldSeatsDemo(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	var body struct {
+		Seats string `json:"max_seats"`
+	}
+	if err := handler.DecodeStrict(r.Body, &body); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(body.Seats))
+	if err != nil {
+		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
+			"max_seats": {{Reason: schema.ReasonNotInteger}},
+		}))
+		return
+	}
+	if n < 1 {
+		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
+			"max_seats": {{Reason: schema.ReasonMin, Params: map[string]any{"min": 1}}},
+		}))
+		return
+	}
+	if n > 50 {
+		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
+			"max_seats": {{Reason: schema.ReasonMax, Params: map[string]any{"max": 50}}},
+		}))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
