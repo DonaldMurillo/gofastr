@@ -190,7 +190,13 @@ func tagInputCSS(_ style.Theme) string {
   color: var(--color-text-muted, #52525B);
 }
 [data-cui-comp="ui-tag-input"].is-disabled .fui-tag-input__zone {
+  background: var(--color-surface-soft, #F4F4F5);
   opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+[data-cui-comp="ui-tag-input"] .fui-tag-input__field:disabled,
+[data-cui-comp="ui-tag-input"] .fui-tag-input__add:disabled,
+[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] > button:disabled {
   cursor: not-allowed;
 }
 /* Scoped copy of the visually-hidden recipe: the status live region

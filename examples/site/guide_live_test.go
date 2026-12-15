@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -56,6 +56,9 @@ func TestLiveGuides(t *testing.T) {
 		"checkboxgroup":    {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
 		"radio":            {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
 		"switch":           {"headless.Switch", `href="/headless/switch"`, "/docs/ui-headless"},
+		"select":           {"headless.Field", `href="/headless/field"`, "headless.Select", `href="/headless/select"`, "/docs/ui-headless"},
+		"multiselect":      {"headless.MultiSelect", `href="/headless/multiselect"`, "/docs/ui-headless"},
+		"taginput":         {"headless.TagInput", `href="/headless/taginput"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -781,5 +784,56 @@ func TestE2E_SwitchAndToggleGuides(t *testing.T) {
 		waitFor(`document.querySelector('a[href="/components/toggle"]') !== null`),
 	); err != nil {
 		t.Fatalf("switch/toggle guides e2e: %v", err)
+	}
+}
+
+func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		// Select: required placeholder blocks empty submit, selecting applies GET readout, live RPC region validation clears error.
+		chromedp.Navigate(base+"/components/select"), pageReady(),
+		waitFor(`document.getElementById('guide-role')?.checkValidity() === false`),
+		chromedp.SetValue(chromedp.ID("guide-role"), "editor"),
+		waitFor(`document.getElementById('guide-role')?.checkValidity() === true`),
+		chromedp.Click(chromedp.CSS(`#guide-role-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-select-payload]')?.textContent?.includes('editor')`),
+		waitFor(`document.getElementById('guide-region')?.getAttribute('aria-invalid') === 'true'`),
+		chromedp.SetValue(chromedp.ID("guide-region"), "eu"),
+		chromedp.Click(chromedp.CSS(`#guide-select-states-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-region')?.getAttribute('aria-invalid') === null && (document.getElementById('guide-region-error')?.textContent || '').trim() === ''`),
+		waitFor(`document.getElementById('guide-env')?.disabled === true && document.querySelector('#headless a[href="/headless/select"]') !== null`),
+		// MultiSelect: preselected chip renders label, checking second adds chip, removing first chip unchecks it, GET submits machine value.
+		chromedp.Navigate(base+"/components/multiselect"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-multiselect']`),
+		waitFor(`document.querySelectorAll('#guide-regions [data-hui-multiselect-chip]').length === 1`),
+		chromedp.Click(chromedp.ID("guide-regions-opt-1")),
+		waitFor(`document.querySelectorAll('#guide-regions [data-hui-multiselect-chip]').length === 2`),
+		chromedp.Click(chromedp.CSS(`#guide-regions [data-hui-multiselect-chip]:first-child [data-hui-multiselect-remove]`)),
+		waitFor(`document.querySelectorAll('#guide-regions [data-hui-multiselect-chip]').length === 1 && document.getElementById('guide-regions-opt-0')?.checked === false`),
+		chromedp.Click(chromedp.CSS(`#guide-regions-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-ms-payload]')?.textContent?.includes('eu-central-1') && !document.querySelector('[data-guide-ms-payload]')?.textContent?.includes('us-east-1')`),
+		waitFor(`document.querySelector('#headless a[href="/headless/multiselect"]') !== null`),
+		// TagInput: add new tag via Enter, duplicate "go" ignored, GET submits all tags; disabled TagInput refuses chip removal.
+		chromedp.Navigate(base+"/components/taginput"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-collections']`),
+		chromedp.SendKeys(chromedp.ID("guide-keywords-field"), "htmx\r"),
+		waitFor(`document.querySelectorAll('#guide-keywords [data-hui-tag-input-remove]').length === 3`),
+		chromedp.SendKeys(chromedp.ID("guide-keywords-field"), "go"),
+		chromedp.Click(chromedp.CSS(`#guide-keywords [data-hui-tag-input-add]`)),
+		waitFor(`document.getElementById('guide-keywords-field')?.value === '' && document.querySelectorAll('#guide-keywords [data-hui-tag-input-remove]').length === 3`),
+		chromedp.Click(chromedp.CSS(`#guide-keywords-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-tags-payload]')?.textContent?.includes('ssr, go, htmx')`),
+		// Clicking a chip in the disabled TagInput must NOT remove it.
+		waitFor(`document.querySelector('#guide-locked-tags [data-hui-tag-input-remove] > button')?.disabled === true`),
+		chromedp.Click(chromedp.CSS(`#guide-locked-tags [data-hui-tag-input-remove]:first-child`)),
+		waitFor(`document.querySelectorAll('#guide-locked-tags [data-hui-tag-input-remove]').length === 2`),
+		waitFor(`document.querySelector('#headless a[href="/headless/taginput"]') !== null`),
+	); err != nil {
+		t.Fatalf("select/multiselect/taginput guides e2e: %v", err)
 	}
 }
