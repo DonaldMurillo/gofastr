@@ -42,6 +42,27 @@ func headlessCopyButtonExample() render.HTML {
 	}, classes)
 }
 
+func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-action",
+		"root--primary":             "my-action--primary",
+		headless.PartActionIdle:     "my-action__label",
+		headless.PartActionDone:     "my-action__label",
+		headless.PartIcon:           "my-action__icon",
+		headless.PartVisuallyHidden: "sr-only",
+	}
+	return headless.OptimisticAction(headless.OptimisticActionProps{
+		Endpoint:     "/api/invoices/42/approve",
+		Method:       "POST",
+		IdleLabel:    "Approve",
+		SuccessLabel: "Approved",
+		IdleIcon:     idleIcon,
+		DoneIcon:     doneIcon,
+		Variant:      "primary",
+		FailedText:   "Could not approve invoice. Try again.",
+	}, classes)
+}
+
 func headlessSelectionExample(body, bar render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:          "my-selection",

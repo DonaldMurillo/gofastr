@@ -83,6 +83,10 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(cp), `data-hui-copy-target="install-cmd"`) || !strings.Contains(string(cp), `data-hui-copy-label=""`) {
 		t.Fatalf("compiled headlessCopyButtonExample missing expected hooks:\n%s", cp)
 	}
+	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
+	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
+		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
+	}
 	sel := headlessSelectionExample(headlessSelectionItemExample("<span>AL</span>"), "<button>Invite</button>")
 	if !strings.Contains(string(sel), `data-hui-selection-signal="selected-reviewers"`) || !strings.Contains(string(sel), `class="avatar-pick"`) {
 		t.Fatalf("compiled headless examples did not render expected hooks/classes")
@@ -111,17 +115,18 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		t.Fatalf("starterClassesCode not gofmt-aligned:\n%s", starter)
 	}
 	for specName, want := range map[string][]string{
-		"Button":        {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
-		"CopyButton":    {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
-		"Selection":     {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
-		"SelectionItem": {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
-		"Toolbar":       {"headlessToolbarExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
-		"ToolbarGroup":  {"headlessToolbarGroupExample", `href="/components/toolbar"`},
-		"ToolbarSpacer": {"headlessToolbarSpacerExample", `href="/components/toolbar"`},
-		"ToolbarSearch": {"headlessToolbarSearchExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
-		"Combobox":      {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
-		"Table":         {`href="/components/datatable"`, "data-hui-table-select-all"},
-		"SortableList":  {`href="/components/sortablelist"`},
+		"Button":           {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
+		"CopyButton":       {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
+		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
+		"Selection":        {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
+		"SelectionItem":    {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
+		"Toolbar":          {"headlessToolbarExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
+		"ToolbarGroup":     {"headlessToolbarGroupExample", `href="/components/toolbar"`},
+		"ToolbarSpacer":    {"headlessToolbarSpacerExample", `href="/components/toolbar"`},
+		"ToolbarSearch":    {"headlessToolbarSearchExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
+		"Combobox":         {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
+		"Table":            {`href="/components/datatable"`, "data-hui-table-select-all"},
+		"SortableList":     {`href="/components/sortablelist"`},
 	} {
 		path := headlessPath(specName)
 		page := body(t, path)
@@ -158,7 +163,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/optimisticaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64
