@@ -47,7 +47,7 @@ func TestDecode(t *testing.T) {
 	if v, err := Decode(`{"title":"x"}`, validate); err != nil || v.Title != "x" {
 		t.Fatal(v, err)
 	}
-	for _, bad := range []string{`null`, `{}`, `{"title":"a","title":"b"}`, `{"title":"a","owner":1}`, `{"title":"a"}{}`} {
+	for _, bad := range []string{`null`, `{}`, `{"title":"a","title":"b"}`, `{"title":"a","Title":"b"}`, `{"title":"a","owner":1}`, `{"title":"a"}{}`} {
 		if _, err := Decode(bad, validate); err == nil {
 			t.Fatal(bad)
 		}
