@@ -51,6 +51,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessInputExample"},
 		Notes:       "Name is required so every input submits a value. Type defaults to \"text\". Owned accepts only min, max, and step and takes precedence over Extra.",
 	},
+	"Textarea": {
+		Summary:     "Renders a semantic multiline <textarea> with HTML-escaped body text, optional data-cui-autogrow resizing, and live client-side JSON validation via data-hui-json.",
+		Description: "Compose headless.Textarea inside headless.Field to inherit ID, DescribedBy, Invalid, and Required from FieldControl. Enable Autogrow to delegate vertical resizing to the core textarea runtime module, and set JSON to a localized validation sentence to enable live JSON.parse checks via headless-controls.",
+		Source:      []string{"headlessTextareaExample"},
+		Notes:       "Name is required so the control submits a value. Value is escaped as the element body (with a leading newline preserved via html.TextAreaContent), not an attribute. Empty text is left to Required; the server remains the authority on JSON validity.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",

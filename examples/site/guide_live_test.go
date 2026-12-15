@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -44,6 +44,7 @@ func TestLiveGuides(t *testing.T) {
 		"optimisticaction": {"headless.OptimisticAction", `href="/headless/optimisticaction"`, "/docs/ui-headless"},
 		"toggleaction":     {"headless.ToggleAction", `href="/headless/toggleaction"`, "/docs/ui-headless"},
 		"textfield":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"textarea":         {"headless.Field", `href="/headless/field"`, "headless.Textarea", `href="/headless/textarea"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -391,5 +392,74 @@ func TestE2E_TextFieldGuide(t *testing.T) {
 		waitFor(`document.querySelector('[data-cui-signal="guide-tf-reply"]')?.textContent?.includes('Deployed v2')`),
 	); err != nil {
 		t.Fatalf("textfield guide e2e: %v", err)
+	}
+}
+
+func TestE2E_TextAreaGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/textarea"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.textarea && !!window.__gofastr?.loadedModules?.['headless-controls']`),
+		// Autogrow expands when adding lines and shrinks back when shortened.
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const ta = document.getElementById('guide-ta-message');
+			window.__taInitialH = ta.getBoundingClientRect().height;
+			ta.value = 'Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7';
+			ta.dispatchEvent(new Event('input', { bubbles: true }));
+		})()`),
+		waitFor(`document.getElementById('guide-ta-message').getBoundingClientRect().height > window.__taInitialH`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const ta = document.getElementById('guide-ta-message');
+			window.__taGrownH = ta.getBoundingClientRect().height;
+			ta.value = 'Short note';
+			ta.dispatchEvent(new Event('input', { bubbles: true }));
+		})()`),
+		waitFor(`document.getElementById('guide-ta-message').getBoundingClientRect().height < window.__taGrownH`),
+		// Submitting the form updates the bound signal from Go.
+		chromedp.Click(chromedp.CSS(`#guide-ta-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-cui-signal="guide-ta-result"]')?.textContent?.includes('Short note')`),
+		// Invalid JSON marks aria-invalid and sets custom validity; valid JSON clears both.
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const ta = document.getElementById('guide-ta-json');
+			ta.value = '{"broken": ';
+			ta.dispatchEvent(new Event('input', { bubbles: true }));
+		})()`),
+		waitFor(`document.getElementById('guide-ta-json')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-ta-json').validationMessage !== ''`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const ta = document.getElementById('guide-ta-json');
+			ta.value = '{"event": "invoice.paid"}';
+			ta.dispatchEvent(new Event('input', { bubbles: true }));
+		})()`),
+		waitFor(`document.getElementById('guide-ta-json')?.getAttribute('aria-invalid') === null && document.getElementById('guide-ta-json').validationMessage === ''`),
+		// Fixed-height scrollable textarea overflows vertically and keeps vertical resize.
+		waitFor(`(() => { const ta = document.getElementById('guide-ta-scroll'); return ta && ta.scrollHeight > ta.clientHeight && getComputedStyle(ta).resize === 'vertical'; })()`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('guide-ta-scroll').scrollTop = 40`),
+		waitFor(`document.getElementById('guide-ta-scroll').scrollTop > 0`),
+		// Server error starts invalid, clears on valid >=20-char submit, and returns on short submit.
+		waitFor(`document.getElementById('guide-ta-error')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-ta-error')?.getAttribute('aria-describedby') === 'guide-ta-error-error guide-ta-error-hint'`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const ta = document.getElementById('guide-ta-error');
+			ta.value = 'Primary replica stalled for 4m; failed over cleanly and verified replication.';
+			ta.dispatchEvent(new Event('input', { bubbles: true }));
+		})()`),
+		chromedp.Click(chromedp.CSS(`#guide-ta-states-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-ta-error')?.getAttribute('aria-invalid') === null && (document.getElementById('guide-ta-error-error')?.textContent || '').trim() === ''`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const ta = document.getElementById('guide-ta-error');
+			ta.value = 'Still short.';
+			ta.dispatchEvent(new Event('input', { bubbles: true }));
+		})()`),
+		chromedp.Click(chromedp.CSS(`#guide-ta-states-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-ta-error')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-ta-error-error')?.textContent?.includes('at least 20 characters')`),
+		waitFor(`document.getElementById('guide-ta-disabled')?.disabled === true && getComputedStyle(document.getElementById('guide-ta-disabled')).cursor === 'not-allowed' && getComputedStyle(document.getElementById('guide-ta-disabled')).resize === 'none'`),
+		// Cross-links to headless.Field and headless.Textarea.
+		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/textarea"]') !== null`),
+	); err != nil {
+		t.Fatalf("textarea guide e2e: %v", err)
 	}
 }

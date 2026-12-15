@@ -21,6 +21,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/assets/brand"
 	gflog "github.com/DonaldMurillo/gofastr/battery/log"
@@ -34,6 +35,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/examples/site/docpage"
 	"github.com/DonaldMurillo/gofastr/examples/site/sitefooter"
 	"github.com/DonaldMurillo/gofastr/examples/site/siteheader"
@@ -491,6 +493,8 @@ func setupServer() *framework.App {
 	fwApp.Router().Post("/__site/interactive/navigate", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/textarea/summary", http.HandlerFunc(handleTextareaSummaryDemo))
 
 	// Sortable kanban demo (/components/sortablelist): a 3-column board held
 	// per visitor in demoState (see demo_state.go). The move endpoint accepts
@@ -911,3 +915,25 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 type widgetMounter struct{ r *router.Router }
 
 func (m widgetMounter) MountWidget(def *widget.Definition) { widget.Mount(m.r, def) }
+
+func handleTextareaSummaryDemo(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	var body struct {
+		Summary string `json:"incident_summary"`
+	}
+	if err := handler.DecodeStrict(r.Body, &body); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(body.Summary)) < 20 {
+		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
+			"incident_summary": {{Reason: schema.ReasonMinLength, Params: map[string]any{"min": 20}}},
+		}))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

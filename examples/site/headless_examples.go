@@ -88,6 +88,38 @@ func headlessInputExample() render.HTML {
 	return render.Join(slug, seats)
 }
 
+func headlessTextareaExample() render.HTML {
+	fieldClasses := headless.Classes{
+		headless.PartRoot:  "my-field",
+		headless.PartLabel: "my-field__label",
+		headless.PartHint:  "my-field__hint",
+	}
+	taClasses := headless.Classes{headless.PartRoot: "my-textarea"}
+	notes := headless.Field(headless.FieldProps{
+		Label: "Release notes",
+		For:   "release-notes",
+		Hint:  "Expands automatically as you add lines.",
+	}, fieldClasses, func(c headless.FieldControl) render.HTML {
+		return headless.Textarea(headless.TextareaProps{
+			ID:          c.ID,
+			Name:        "release_notes",
+			Value:       "First line of notes.",
+			Rows:        2,
+			Autogrow:    true,
+			DescribedBy: c.DescribedBy,
+		}, taClasses)
+	})
+	payload := headless.Textarea(headless.TextareaProps{
+		ID:    "webhook-payload",
+		Name:  "payload",
+		Value: `{"event": "invoice.paid"}`,
+		Rows:  4,
+		JSON:  "Enter valid JSON",
+		Extra: html.Attrs{"aria-label": "Webhook payload"},
+	}, taClasses)
+	return render.Join(notes, payload)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

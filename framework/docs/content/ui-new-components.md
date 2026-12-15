@@ -94,7 +94,7 @@ raw (enumerated in `framework/ui/extraattrs_contract_test.go`). See
 - **slider**: `framework/ui.Slider`, `<input type=range>` with optional live value mirror
 - **rangeslider**: `framework/ui.RangeSlider`, dual-thumb range with cross-clamp; `ValueLow` / `ValueHigh` are `*int`, nil the unset end (low on `Min`, high on `Max`), so a set pair of `new(0)`, `new(0)` renders as 0 to 0 rather than the whole range
 - **numberinput**: `framework/ui.NumberInput`, number field with explicit +/- buttons
-- **textarea**: `framework/ui.TextArea`, multi-line input with typed Autogrow and Monospace (the mono font token, for JSON and code) and JSON (checks the text as JSON as it is typed: an invalid value reads aria-invalid and stops the form's submit with "Enter valid JSON", through `headless.Textarea`'s `JSON` sentence and the `data-hui-json` hook of the headless-controls module; empty text is left to Required, and the server still validates)
+- **textarea**: `framework/ui.TextArea`, multi-line input with typed Autogrow, `LabelHidden` (keeps the label for assistive tech while hiding it from view), and Monospace (the mono font token, for JSON and code) and JSON (checks the text as JSON as it is typed: an invalid value reads aria-invalid and stops the form's submit with "Enter valid JSON", through `headless.Textarea`'s `JSON` sentence and the `data-hui-json` hook of the headless-controls module; empty text is left to Required, and the server still validates)
 - **colorpicker**: `framework/ui.ColorPicker`, styled native `<input type=color>`
 - **timepicker**: `framework/ui.TimePicker`, styled native `<input type=time>`
 - **datepicker**: `framework/ui.DatePicker`, a calendar that stays on the page beside the native `<input type=date>` it fills, for a range in one control, refused days, or notes on days; the native input is the value and posts without script, the `headless-datepicker` module owns the date-grid keyboard, and a month change is an island the page serves (`ui.DatePickerMonth`). An ordinary date stays `DateField`
@@ -120,7 +120,7 @@ raw (enumerated in `framework/ui/extraattrs_contract_test.go`). See
 ### Selection & input composition
 
 Pass the page or island render context as `Ctx` to `TextField`,
-`NumberField`, `DateField`, `DateTimeField`, `Select`, and `FormRepeater`.
+`TextArea`, `NumberField`, `DateField`, `DateTimeField`, `Select`, and `FormRepeater`.
 Their derived IDs then share the render ID scope, so same-named controls
 keep distinct labels and hint/error targets. Explicit `ID` values remain
 caller-owned and reserve their dependent IDs; callers must keep explicit
