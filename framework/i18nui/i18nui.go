@@ -331,6 +331,7 @@ var (
 	HuiSortableConflictReverted  = i18n.Define("ui.sortable.conflictReverted", "Conflict. Reverted.")
 	HuiSortableConflictRefreshed = i18n.Define("ui.sortable.conflictRefreshed", "Conflict. List refreshed from server.")
 	HuiMultiSelectPlaceholder    = i18n.Define("ui.multiselect.placeholder", "Choose…")
+	HuiOneTimeCodeDigit          = i18n.Define("ui.oneTimeCode.digit", "Digit {{n}} of {{total}}")
 )
 
 var (

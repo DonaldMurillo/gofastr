@@ -54,7 +54,7 @@ var headlessSlugSpecs = map[string][]string{
 	"networkretrybanner": {"SystemBanner"},
 	"notification":       {"Alert"},
 	"numberfield":        {"Field", "Input"},
-	"onetimecode":        {"Field", "Input"},
+	"onetimecode":        {"Field", "OneTimeCode"},
 	"passwordinput":      {"Field", "Password"},
 	"progresssteps":      {"Steps"},
 	"radio":              {"Group", "Choice"},

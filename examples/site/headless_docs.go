@@ -63,6 +63,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessPasswordExample"},
 		Notes:       "The reveal toggle keeps one accessible name (Show password) and visible label (Show) while conveying visibility through aria-pressed, preventing confusing \"Hide password, pressed\" announcements. Setting Disabled disables both the input and the reveal button, and headless-copy refuses to copy inputs carrying data-hui-password even while revealed.",
 	},
+	"OneTimeCode": {
+		Summary:     "Renders separate, tabbable, pasteable per-digit inputs backed by a canonical single text input carrying name, pattern, minlength, maxlength, and autocomplete=\"one-time-code\".",
+		Description: "Compose headless.OneTimeCode inside headless.Field so FieldControl wires ID, DescribedBy, Invalid, and Required. With JavaScript enabled, headless-otp wires auto-advance, full-code paste into any cell, SMS autofill on cell 0, Backspace-to-previous, arrow navigation, and aria-invalid mirroring into the single canonical input; without JavaScript, the canonical input submits directly.",
+		Source:      []string{"headlessOneTimeCodeExample"},
+		Notes:       "Name is required and only the canonical input carries it, so the form submits one combined value (preserving leading zeros). Set GroupSize (e.g. 3 for 123 – 456 or 4 for 1234 – 5678) to render aria-hidden visual separators between digit groups.",
+	},
 	"NumberInput": {
 		Summary:     "Renders a labelled <input type=\"number\"> flanked by accessible − and + stepper buttons bound by headless-controls via native stepUp()/stepDown().",
 		Description: "Pass Min and Max pointers (nil for unbounded) and a positive Step (default 1). Clicking − or + invokes native stepUp()/stepDown() on the sibling input inside the same row, keeping values clamped to Min/Max, aligned to Step, and dispatching real input and change events.",

@@ -13,7 +13,7 @@ For the wider reactivity ladder (signals → RPC → polling → SSE), see [Reac
   - `ui.SignalToggle` (`role="switch"` bound to `"true"`/`"false"`).
   - `ui.Collapsible` (native `<details>`, optional `Name` for native exclusive accordions).
   - `ui.CopyButton` (`Target` element ID, clipboard copy + screen-reader status).
-  - `ui.PasswordInput` (show/hide toggle, `spellcheck="false"`, `autocapitalize="off"`), `ui.OneTimeCode` (6-digit numeric text input, `autocomplete="one-time-code"`), `ui.TextArea` (`Autogrow: true`).
+  - `ui.PasswordInput` (show/hide toggle, `spellcheck="false"`, `autocapitalize="off"`), `ui.OneTimeCode` (segmented per-digit inputs backed by a canonical `autocomplete="one-time-code"` text input, optional `GroupSize`), `ui.TextArea` (`Autogrow: true`).
   - `preset.ToastStack` (bottom-right auto-dismissing notifications), `ui.ThemeToggle` / `ui.ThemePicker`, `ui.AnchoredRail` / `ui.TableOfContents` (scroll spy + mobile `PhoneSheet`).
 - **Dropdowns & panes:** `interactive.Dropdown(trigger, panel)` for click-toggle panels; `interactive.OpenPaneOnClick` / `ClosePaneOnClick` / `SwapPaneOnClick` / `PaneKey` for `ui.PaneHost` (see [pane-host.md](pane-host.md)); `interactive.OpenOnClick` / `ToastOnClick` for widgets and toasts:
 

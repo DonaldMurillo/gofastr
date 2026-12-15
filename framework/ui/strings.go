@@ -18,8 +18,10 @@ var stringsKeys = map[string]i18n.Phrase{
 
 	"PickColor": i18nui.ColorPick,
 
-	"ShowPassword": i18nui.PasswordInputShow,
-	"RevealShow":   i18nui.PasswordRevealShow,
+	"ShowPassword":     i18nui.PasswordInputShow,
+	"RevealShow":       i18nui.PasswordRevealShow,
+	"OneTimeCodeGroup": i18nui.AuthOneTimeCode,
+	"OneTimeCodeDigit": i18nui.HuiOneTimeCodeDigit,
 
 	"Previous": i18nui.PaginationPrevious,
 	"Next":     i18nui.PaginationNext,

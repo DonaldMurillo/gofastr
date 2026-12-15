@@ -21,7 +21,7 @@ type headlessGroup struct {
 
 var headlessGroups = []headlessGroup{
 	newHeadlessGroup("forms", "Forms and inputs", "type",
-		"Form Field FieldRow Fieldset ConditionalField ValidationSummary Input Textarea Select Password Color Choice Switch Group InputGroup NumberInput Slider RangeSlider Rating FileUpload MultiSelect TagInput Repeater StepWizard DatePicker DatePickerMonth Combobox ComboboxRows"),
+		"Form Field FieldRow Fieldset ConditionalField ValidationSummary Input Textarea Select Password OneTimeCode Color Choice Switch Group InputGroup NumberInput Slider RangeSlider Rating FileUpload MultiSelect TagInput Repeater StepWizard DatePicker DatePickerMonth Combobox ComboboxRows"),
 	newHeadlessGroup("data", "Search, lists and tables", "search",
 		"Table Pagination Selection SelectionItem SortableList SortableItems Toolbar ToolbarGroup ToolbarSpacer ToolbarSearch"),
 	newHeadlessGroup("actions", "Actions and feedback", "bell",

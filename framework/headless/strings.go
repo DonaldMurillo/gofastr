@@ -30,6 +30,11 @@ type Strings struct {
 	// RevealShow is the reveal button's visible word, contained in ShowPassword.
 	RevealShow string
 
+	// OneTimeCodeGroup names the segmented one-time code group.
+	OneTimeCodeGroup string
+	// OneTimeCodeDigit names each digit cell; {{n}} and {{total}} are filled at render.
+	OneTimeCodeDigit string
+
 	// Previous labels the pager's first end. One word, no arrow.
 	Previous string
 	// Next labels the pager's last end. One word, no arrow.
@@ -392,6 +397,8 @@ var defaultStrings = Strings{
 	DatePickerRange:     "{{start}} to {{end}} selected.",
 
 	DatePickerMonthFailed: "The month could not be loaded.",
+	OneTimeCodeGroup:      "Authentication code",
+	OneTimeCodeDigit:      "Digit {{n}} of {{total}}",
 }
 
 // DefaultStrings returns a fresh copy of the English defaults.
