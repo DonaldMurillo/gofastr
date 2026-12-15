@@ -39,7 +39,9 @@ var headlessSlugSpecs = map[string][]string{
 	"combobox":        {"Combobox", "ComboboxRows"},
 	"commandpalette":  {"Combobox", "ComboboxRows"},
 	"datatable":       {"Table"},
+	"datefield":       {"Field", "Input"},
 	"datepicker":      {"DatePicker", "DatePickerMonth"},
+	"datetimefield":   {"Field", "Input"},
 	"filtertoolbar":   {"Toolbar", "ToolbarSearch"},
 	"formfield":       {"Field"},
 	"formrepeater":    {"Repeater"},
@@ -62,6 +64,7 @@ var headlessSlugSpecs = map[string][]string{
 	"steprail":        {"Rail"},
 	"textarea":        {"Field", "Textarea"},
 	"textfield":       {"Field", "Input"},
+	"timepicker":      {"Field", "Input"},
 	"toast":           {"Toast", "ToastStack", "ToastTemplate"},
 	"toolbar":         {"Toolbar", "ToolbarGroup", "ToolbarSpacer", "ToolbarSearch"},
 }

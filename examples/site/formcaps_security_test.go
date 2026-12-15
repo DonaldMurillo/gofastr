@@ -218,3 +218,13 @@ func TestSelectRegionDemoValidation(t *testing.T) {
 		t.Errorf("oversized region = %d, want 413", rec.Code)
 	}
 }
+
+func TestDatePickerSingleMonthDemo(t *testing.T) {
+	app := newTestApp(t)
+	req := httptest.NewRequest(http.MethodGet, "/__site/datepicker/single-month?single_month=2027-01", nil)
+	rec := httptest.NewRecorder()
+	app.Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "January 2027") {
+		t.Fatalf("single-month demo = %d (%s), want 200 with January 2027", rec.Code, rec.Body.String())
+	}
+}

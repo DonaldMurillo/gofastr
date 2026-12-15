@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -332,68 +334,89 @@ var choiceGuides = map[string]componentGuide{
 	"datefield": {
 		Use:     "Use DateField for a single date using the browser's native date input with YYYY-MM-DD bounds and zero JavaScript. When you need date ranges, server-refused days, or per-day notes, use DatePicker instead.",
 		Notes:   "Name and Label are required; Value, Min, and Max use ISO YYYY-MM-DD strings. Renders a FormField around <input type=\"date\"> with native constraint validation. Always re-validate bounds on the server in Go with time.Parse(time.DateOnly, v).",
+		Symbols: []string{"DateField", "DateFieldConfig"},
 		Related: []string{"datepicker", "datetimefield", "timepicker"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Native min and max constraints",
 				Description: "Restrict selection to September 2026 and submit the GET form to inspect the ISO YYYY-MM-DD payload.",
-				Demo:        exampleDateFieldBounds,
+				RenderCtx:   exampleDateFieldBounds,
+				Source:      []string{"exampleDateFieldBounds"},
 			},
 			{
+				ID:          "error",
 				Title:       "Validation error and calendar alternative",
 				Description: "Show a server-rendered error message alongside a link to DatePicker when ranges or blocked days are needed.",
 				Demo:        exampleDateFieldErrorAndAlternative,
+				Source:      []string{"exampleDateFieldErrorAndAlternative"},
 			},
 		},
 	},
 	"datepicker": {
 		Use:     "Use DatePicker when a native date input is not enough: date ranges, server-refused days, or per-day availability notes beside synced native date inputs. For a simple single date without blocked days or notes, use DateField.",
 		Notes:   "ID, Label, Endpoint, and either Name (single date) or Range (&ui.DatePickerRange{StartName, EndName}) are required; Today, Min, and Max must be YYYY-MM-DD. Build the page and the GET Endpoint from one config function and return ui.DatePickerMonth(cfg) so both agree on days and notes; set Path to the page's constant path for no-script month links. Keyboard inside the grid: Arrow keys move by day or week (mirrored in RTL), Home/End jump to week edges, PageUp/PageDown switch months, Shift+PageUp/PageDown switch years, and Enter or Space picks the focused day.",
+		Symbols: []string{"DatePicker", "DatePickerConfig", "DatePickerMonth", "DatePickerRange", "DatePickerDay"},
 		Related: []string{"datefield", "datetimefield", "timepicker"},
 		Examples: []componentExample{
 			{
-				Title:       "Single date selection",
-				Description: "Pick a day on the calendar or type YYYY-MM-DD directly in the synced input; both stay in lockstep.",
-				Demo:        exampleDatePickerSingle,
+				ID:          "example",
+				Title:       "Single date selection with month navigation",
+				Description: "Click a day on the calendar or type YYYY-MM-DD in the synced input, step between November and January via the month island, and submit.",
+				RenderCtx:   exampleDatePickerSingle,
+				Source:      []string{"exampleDatePickerSingle"},
+				Setup:       []string{"guideSingleDateConfig", "serveGuideSingleDateMonth"},
 			},
 			{
-				Title:       "Range with refused days and notes",
-				Description: "Click a start and end date across available days; refused days stay keyboard-reachable and announce as unavailable.",
-				Demo:        exampleDatePickerRangeAndRefused,
+				ID:          "range",
+				Title:       "Range with refused days, notes, and month handler",
+				Description: "Pick a start and end date across available days; Full days stay keyboard-reachable and announce as unavailable while Next/Previous swap months via the server endpoint.",
+				RenderCtx:   exampleDatePickerRangeAndRefused,
+				Source:      []string{"exampleDatePickerRangeAndRefused"},
 			},
 		},
 	},
 	"datetimefield": {
 		Use:     "Use DateTimeField to collect a wall-clock date and time with native <input type=\"datetime-local\">. When date and time are independent or you need a calendar with blocked days, pair DateField or DatePicker with TimePicker.",
 		Notes:   "Name and Label are required; Value, Min, and Max use YYYY-MM-DDTHH:MM (or with seconds when Step > 0 and < 60, in seconds). Browsers submit a wall-clock value with no timezone offset, so Go handlers should parse with time.ParseInLocation(\"2006-01-02T15:04\", v, loc) using an explicit user or organization IANA timezone before converting to UTC.",
+		Symbols: []string{"DateTimeField", "DateTimeFieldConfig"},
 		Related: []string{"datefield", "timepicker", "select"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Local wall-clock value with explicit timezone",
-				Description: "Submit the GET form to see the offset-free datetime-local string sent beside an explicit IANA timezone selector.",
-				Demo:        exampleDateTimeWithTimezone,
+				Description: "Submit the GET form to see the offset-free datetime-local string received by Go and converted to UTC via time.ParseInLocation.",
+				RenderCtx:   exampleDateTimeWithTimezone,
+				Source:      []string{"exampleDateTimeWithTimezone"},
 			},
 			{
+				ID:          "seconds",
 				Title:       "Seconds precision and validation error",
 				Description: "Setting Step: 1 exposes seconds in the native control; Error displays server validation feedback.",
 				Demo:        exampleDateTimeSecondsAndError,
+				Source:      []string{"exampleDateTimeSecondsAndError"},
 			},
 		},
 	},
 	"timepicker": {
 		Use:     "Use TimePicker for selecting a time of day with the browser's native <input type=\"time\"> control. For a combined date and time in one control use DateTimeField.",
 		Notes:   "Name and Label are required; ID defaults to Name. Value, Min, and Max use 24-hour HH:MM strings (or HH:MM:SS when Step < 60), and browsers always submit 24-hour format regardless of locale 12-hour display. Step is in seconds (default 60; use 900 for 15-minute intervals or 1 for seconds). Keyboard: type digits directly or press ArrowUp/ArrowDown on each segment. TimePicker keeps Help visible alongside Error and lists the error ID first in aria-describedby.",
+		Symbols: []string{"TimePicker", "TimePickerConfig"},
 		Related: []string{"datetimefield", "datefield", "datepicker"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Keyboard entry, 15-minute step, and 24-hour payload",
 				Description: "Edit the time with digits or Arrow keys and submit the GET form to verify the 24-hour HH:MM query value.",
-				Demo:        exampleTimePickerSubmit,
+				RenderCtx:   exampleTimePickerSubmit,
+				Source:      []string{"exampleTimePickerSubmit"},
 			},
 			{
+				ID:          "states",
 				Title:       "Seconds precision, error with help, and disabled",
-				Description: "Step: 1 reveals seconds; Error renders beneath Help without hiding the rule.",
+				Description: "Step: 1 reveals seconds; Error renders beneath Help without hiding the rule; Disabled mutes the control.",
 				Demo:        exampleTimePickerStates,
+				Source:      []string{"exampleTimePickerStates"},
 			},
 		},
 	},
@@ -1346,23 +1369,39 @@ func exampleColorFieldInvalidText() render.HTML {
 	)
 }
 
-func exampleDateFieldBounds() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-datefield-form",
-		Action:      "/components/datefield",
-		Method:      "GET",
-		SubmitLabel: "Submit date",
-	},
-		ui.DateField(ui.DateFieldConfig{
-			ID:       "guide-release-date",
-			Name:     "guide-release-date",
-			Label:    "Target release date",
-			Value:    "2026-09-15",
-			Min:      "2026-09-01",
-			Max:      "2026-09-30",
-			Required: true,
-			Help:     "Restricted to September 2026.",
-		}),
+func exampleDateFieldBounds(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	val := q.Get("guide-release-date")
+	readout := "Not submitted yet"
+	if val != "" {
+		readout = val
+	} else {
+		val = "2026-09-15"
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-datefield-form",
+				Action:      "/components/datefield",
+				Method:      "GET",
+				SubmitLabel: "Submit date",
+			},
+				ui.DateField(ui.DateFieldConfig{
+					ID:       "guide-release-date",
+					Name:     "guide-release-date",
+					Label:    "Target release date",
+					Value:    val,
+					Min:      "2026-09-01",
+					Max:      "2026-09-30",
+					Required: true,
+					Help:     "Restricted to September 2026.",
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-datefield-payload": ""}},
+				render.Text("Submitted ISO date: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
@@ -1386,92 +1425,156 @@ func exampleDateFieldErrorAndAlternative() render.HTML {
 	)
 }
 
-func exampleDatePickerSingle() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-appointment-form",
-		Action:      "/components/datepicker",
-		Method:      "GET",
-		SubmitLabel: "Book day",
-	},
-		ui.DatePicker(ui.DatePickerConfig{
-			ID:       "guide-appointment",
-			Name:     "guide-appointment",
-			Label:    "Consultation day",
-			Value:    "2026-12-10",
-			Month:    "2026-12",
-			Today:    "2026-12-02",
-			Min:      "2026-12-01",
-			Max:      "2026-12-31",
-			Endpoint: gallery.DatePickerDemoEndpoint,
-			Path:     "/components/datepicker",
-			Help:     "Click a day or type YYYY-MM-DD in the synced input.",
-		}),
+func guideSingleDateConfig(ctx context.Context, month, val string) ui.DatePickerConfig {
+	if month == "" {
+		month = "2026-12"
+	}
+	if val == "" {
+		val = "2026-12-10"
+	}
+	return ui.DatePickerConfig{
+		ID:         "guide-appointment",
+		Name:       "guide-appointment",
+		Label:      "Consultation day",
+		Value:      val,
+		Month:      month,
+		MonthParam: "single_month",
+		Today:      "2026-12-02",
+		Min:        "2026-11-01",
+		Max:        "2027-01-31",
+		Endpoint:   "/__site/datepicker/single-month",
+		Path:       "/components/datepicker",
+		Help:       "Click a day or type YYYY-MM-DD in the synced input.",
+		Ctx:        ctx,
+	}
+}
+
+func serveGuideSingleDateMonth(w http.ResponseWriter, r *http.Request) {
+	cfg := guideSingleDateConfig(r.Context(), r.URL.Query().Get("single_month"), r.URL.Query().Get("guide-appointment"))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, string(ui.DatePickerMonth(cfg)))
+}
+
+func exampleDatePickerSingle(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	val := q.Get("guide-appointment")
+	readout := "Not submitted yet"
+	if val != "" {
+		readout = val
+	}
+	cfg := guideSingleDateConfig(ctx, q.Get("single_month"), val)
+	cfg.Query = q
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-appointment-form",
+				Action:      "/components/datepicker",
+				Method:      "GET",
+				SubmitLabel: "Book day",
+			},
+				ui.DatePicker(cfg),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-dp-single-payload": ""}},
+				render.Text("Booked day: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
-func exampleDatePickerRangeAndRefused() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-stay-form",
-		Action:      "/components/datepicker",
-		Method:      "GET",
-		SubmitLabel: "Reserve range",
-	},
-		ui.DatePicker(ui.DatePickerConfig{
-			ID:    "guide-stay",
-			Label: "Workshop dates",
-			Range: &ui.DatePickerRange{
-				StartName:  "guide-start",
-				EndName:    "guide-end",
-				Start:      "2026-12-14",
-				End:        "2026-12-16",
-				StartLabel: "Arrival",
-				EndLabel:   "Departure",
+func exampleDatePickerRangeAndRefused(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	cfg := gallery.DatePickerDemoFor(ctx, q.Get("month"))
+	cfg.Path = "/components/datepicker"
+	cfg.Query = q
+	start, end := q.Get("check_in"), q.Get("check_out")
+	readout := "Not submitted yet"
+	if start != "" || end != "" {
+		cfg.Range.Start = start
+		cfg.Range.End = end
+		readout = fmt.Sprintf("%s → %s", start, end)
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-stay-form",
+				Action:      "/components/datepicker#range",
+				Method:      "GET",
+				SubmitLabel: "Reserve range",
 			},
-			Month:    "2026-12",
-			Today:    "2026-12-02",
-			Min:      "2026-12-01",
-			Max:      "2026-12-31",
-			Endpoint: gallery.DatePickerDemoEndpoint,
-			Path:     "/components/datepicker",
-			Days: map[string]ui.DatePickerDay{
-				"2026-12-11": {Disabled: true, Note: "Full"},
-				"2026-12-12": {Disabled: true, Note: "Full"},
-				"2026-12-18": {Note: "2 left"},
-			},
-			Help: "Disabled days remain reachable with arrow keys and announce as unavailable.",
-		}),
+				ui.DatePicker(cfg),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-dp-range-payload": ""}},
+				render.Text("Reserved range: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
-func exampleDateTimeWithTimezone() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-schedule-form",
-		Action:      "/components/datetimefield",
-		Method:      "GET",
-		SubmitLabel: "Inspect query",
-	},
-		ui.DateTimeField(ui.DateTimeFieldConfig{
-			ID:       "guide-publish-at",
-			Name:     "guide-publish-at",
-			Label:    "Publish at",
-			Value:    "2026-10-15T14:30",
-			Min:      "2026-10-01T00:00",
-			Max:      "2026-12-31T23:59",
-			Required: true,
-			Help:     "Submits YYYY-MM-DDTHH:MM without a timezone offset.",
-		}),
-		ui.Select(ui.SelectConfig{
-			ID:       "guide-publish-tz",
-			Name:     "guide-publish-tz",
-			Label:    "Interpret in timezone",
-			Selected: "America/New_York",
-			Options: []ui.SelectOption{
-				{Value: "UTC", Text: "UTC"},
-				{Value: "America/New_York", Text: "America/New_York"},
-				{Value: "Europe/Berlin", Text: "Europe/Berlin"},
-				{Value: "Asia/Tokyo", Text: "Asia/Tokyo"},
+func formatLocalToUTC(wall, tz string) string {
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return wall + " (" + tz + ")"
+	}
+	parsed, err := time.ParseInLocation("2006-01-02T15:04", wall, loc)
+	if err != nil {
+		return wall + " (" + tz + ")"
+	}
+	return fmt.Sprintf("%s in %s → %s", wall, tz, parsed.UTC().Format(time.RFC3339))
+}
+
+func exampleDateTimeWithTimezone(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	wall := q.Get("guide-publish-at")
+	tz := q.Get("guide-publish-tz")
+	submitted := wall != ""
+	if wall == "" {
+		wall = "2026-10-15T14:30"
+	}
+	if tz == "" {
+		tz = "America/New_York"
+	}
+	readout := "Not submitted yet"
+	if submitted {
+		readout = formatLocalToUTC(wall, tz)
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-schedule-form",
+				Action:      "/components/datetimefield",
+				Method:      "GET",
+				SubmitLabel: "Inspect query",
 			},
-		}),
+				ui.DateTimeField(ui.DateTimeFieldConfig{
+					ID:       "guide-publish-at",
+					Name:     "guide-publish-at",
+					Label:    "Publish at",
+					Value:    wall,
+					Min:      "2026-10-01T00:00",
+					Max:      "2026-12-31T23:59",
+					Required: true,
+					Help:     "Submits YYYY-MM-DDTHH:MM without a timezone offset.",
+				}),
+				ui.Select(ui.SelectConfig{
+					ID:       "guide-publish-tz",
+					Name:     "guide-publish-tz",
+					Label:    "Interpret in timezone",
+					Selected: tz,
+					Options: []ui.SelectOption{
+						{Value: "UTC", Text: "UTC"},
+						{Value: "America/New_York", Text: "America/New_York"},
+						{Value: "Europe/Berlin", Text: "Europe/Berlin"},
+						{Value: "Asia/Tokyo", Text: "Asia/Tokyo"},
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-datetime-payload": ""}},
+				render.Text("Interpreted by Go: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
@@ -1486,24 +1589,40 @@ func exampleDateTimeSecondsAndError() render.HTML {
 	})
 }
 
-func exampleTimePickerSubmit() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-time-form",
-		Action:      "/components/timepicker",
-		Method:      "GET",
-		SubmitLabel: "Inspect query",
-	},
-		ui.TimePicker(ui.TimePickerConfig{
-			ID:       "guide-standup",
-			Name:     "guide-standup",
-			Label:    "Daily stand-up",
-			Value:    "09:30",
-			Min:      "08:00",
-			Max:      "18:00",
-			Step:     900,
-			Required: true,
-			Help:     "Type digits or use ArrowUp/ArrowDown; submits 24-hour HH:MM.",
-		}),
+func exampleTimePickerSubmit(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	val := q.Get("guide-standup")
+	readout := "Not submitted yet"
+	if val != "" {
+		readout = val
+	} else {
+		val = "09:30"
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-time-form",
+				Action:      "/components/timepicker",
+				Method:      "GET",
+				SubmitLabel: "Inspect query",
+			},
+				ui.TimePicker(ui.TimePickerConfig{
+					ID:       "guide-standup",
+					Name:     "guide-standup",
+					Label:    "Daily stand-up",
+					Value:    val,
+					Min:      "08:00",
+					Max:      "18:00",
+					Step:     900,
+					Required: true,
+					Help:     "Type digits or use ArrowUp/ArrowDown; submits 24-hour HH:MM.",
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-time-payload": ""}},
+				render.Text("Submitted 24-hour time: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 

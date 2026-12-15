@@ -130,8 +130,15 @@ func timePickerCSS(_ style.Theme) string {
 @media (max-width: 767.98px) {
   [data-cui-comp="ui-time-picker"] .fui-time-picker__input { font-size: var(--text-base, 1rem); }
 }
-[data-cui-comp="ui-time-picker"].is-error .fui-time-picker__input {
+[data-cui-comp="ui-time-picker"].is-error .fui-time-picker__input,
+[data-cui-comp="ui-time-picker"] .fui-time-picker__input:is(:user-invalid, [aria-invalid="true"]) {
   border-color: var(--color-danger, #B91C1C);
+}
+[data-cui-comp="ui-time-picker"] .fui-time-picker__input:disabled {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text-muted, #52525B);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
 }
 [data-cui-comp="ui-time-picker"] .fui-time-picker__help {
   margin: 0;
