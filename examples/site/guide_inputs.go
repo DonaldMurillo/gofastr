@@ -112,19 +112,31 @@ var inputGuides = map[string]componentGuide{
 		},
 	},
 	"shortcuthint": {
-		Use:     "Use ShortcutHint to render keyboard chords as keycaps and optionally bind the chord to click a control on the page.",
-		Notes:   "Chord is required (for example \"Mod+K\", \"Alt+R\", \"Shift+/\", or \"Esc\"). Mod renders ⌘ on macOS and Ctrl elsewhere via html[data-cui-os], and hints hide on coarse-pointer touch devices. Setting BindTarget to a CSS selector wires headless-navigation to click that element on keydown; unmodified keys are ignored while focus is inside text fields, while chords with Mod or Alt still fire. For a single button, ButtonConfig.Shortcut with ID wires both the hint and aria-keyshortcuts automatically.",
+		Use:     "Use ShortcutHint to render keyboard chords as platform-aware keycaps and optionally bind the chord to click a control on the page.",
+		Notes:   "Chord is required (for example \"Mod+K\", \"Alt+R\", \"Esc\", \"Space\", \"Up\", or \"?\"). Mod renders ⌘ on macOS and Ctrl elsewhere, and Alt renders ⌥ on macOS and Alt elsewhere, purely in CSS via html[data-cui-os]. Hints hide on coarse-pointer touch-only devices unless AlwaysShow: true is set (used by ShortcutList and docs). Setting BindTarget to a CSS selector wires headless-navigation to click that element on keydown; unmodified keys are ignored inside text fields, while Mod and Alt chords still fire (including macOS Option-composed keys via e.code). For a single button, ButtonConfig.Shortcut with ID wires both the hint and aria-keyshortcuts automatically.",
 		Related: []string{"kbd", "button", "commandpalette", "globalsearch"},
+		Symbols: []string{"ShortcutHint", "ShortcutHintConfig", "ShortcutList", "ShortcutItem"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Bound shortcut firing a control",
-				Description: "Point BindTarget at a button selector so pressing Mod+Shift+P increments the counter; Mod adapts between ⌘ and Ctrl by OS.",
+				Description: "Point BindTarget at a button selector so pressing Mod+Shift+K increments the counter; Mod adapts between ⌘ and Ctrl by OS, and AlwaysShow keeps the hint visible on touch devices.",
 				Demo:        exampleShortcutHintBound,
+				Source:      []string{"exampleShortcutHintBound"},
 			},
 			{
+				ID:          "on-button",
 				Title:       "Inline shortcut on a Button",
-				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button with aria-keyshortcuts.",
+				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button (⌥ R on macOS, Alt R on Windows/Linux) with aria-keyshortcuts; touch-only devices hide inline button hints automatically.",
 				Demo:        exampleShortcutHintOnButton,
+				Source:      []string{"exampleShortcutHintOnButton"},
+			},
+			{
+				ID:          "chord-reference",
+				Title:       "Chord reference with ShortcutList",
+				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet; ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
+				Demo:        exampleShortcutHintChords,
+				Source:      []string{"exampleShortcutHintChords"},
 			},
 		},
 	},
@@ -729,9 +741,10 @@ func exampleShortcutHintBound() render.HTML {
 			}), "guide-shortcut-hits", 1),
 			ui.ShortcutHint(ui.ShortcutHintConfig{
 				ID:          "guide-shortcut-hint",
-				Chord:       "Mod+Shift+P",
+				Chord:       "Mod+Shift+K",
 				BindTarget:  "#guide-shortcut-ping",
-				SROnlyLabel: "Mod Shift P to ping counter",
+				SROnlyLabel: "Mod Shift K to ping counter",
+				AlwaysShow:  true,
 			}),
 		),
 		html.Paragraph(html.TextConfig{},
@@ -752,6 +765,7 @@ func exampleShortcutHintOnButton() render.HTML {
 				Variant:  ui.ButtonPrimary,
 			}), "guide-shortcut-status", "Refreshed via Alt+R"),
 			interactive.SetLocal(ui.Button(ui.ButtonConfig{
+				ID:      "guide-shortcut-reset",
 				Label:   "Reset",
 				Variant: ui.ButtonGhost,
 			}), "guide-shortcut-status", "Idle"),
@@ -760,6 +774,19 @@ func exampleShortcutHintOnButton() render.HTML {
 			render.Text("Status: "),
 			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Idle")), "guide-shortcut-status"),
 		),
+	)
+}
+
+func exampleShortcutHintChords() render.HTML {
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
+		ui.ShortcutList(context.Background(), []ui.ShortcutItem{
+			{Chord: "Mod+K", Label: "Open command search"},
+			{Chord: "Alt+R", Label: "Refresh current view"},
+			{Chord: "Mod+Shift+Enter", Label: "Publish and close"},
+			{Chord: "Esc", Label: "Dismiss active dialog"},
+			{Chord: "Up", Label: "Previous result"},
+			{Chord: "?", Label: "Open keyboard shortcuts"},
+		}),
 	)
 }
 
