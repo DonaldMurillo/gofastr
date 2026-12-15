@@ -62,32 +62,22 @@ func (c Client) Models(ctx context.Context, key string, plan bool) ([]ai.Model, 
 		return nil, err
 	}
 	defer res.Body.Close()
-	var catalog struct {
-		Data   []struct{ ID string }
-		Models []struct{ Slug, Visibility string }
-	}
+	var catalog listing
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 2<<20+1))
 	if err != nil || len(raw) > 2<<20 || json.Unmarshal(raw, &catalog) != nil {
 		return nil, ai.ErrUnavailable
 	}
-	var models []ai.Model
 	if plan {
-		if catalog.Models == nil {
-			return nil, ai.ErrUnavailable
-		}
-		for _, m := range catalog.Models {
-			if m.Visibility == "list" && m.Slug != "" && len(m.Slug) <= 200 {
-				models = append(models, ai.Model{ID: m.Slug})
-			}
-		}
-	} else {
-		if catalog.Data == nil {
-			return nil, ai.ErrUnavailable
-		}
-		for _, m := range catalog.Data {
-			if m.ID != "" && len(m.ID) <= 200 {
-				models = append(models, ai.Model{ID: m.ID})
-			}
+		return catalog.listed()
+	}
+	var models []ai.Model
+
+	if catalog.Data == nil {
+		return nil, ai.ErrUnavailable
+	}
+	for _, m := range catalog.Data {
+		if m.ID != "" && len(m.ID) <= 200 {
+			models = append(models, ai.Model{ID: m.ID})
 		}
 	}
 	return models, nil
@@ -144,34 +134,68 @@ func consume(ctx context.Context, r io.Reader, yield ai.Yield) error {
 			event = ""
 			continue
 		}
-		var msg struct {
-			Type, Delta string
-			Response    struct{ Status string }
+		done, err := dispatch(event, data.String(), yield)
+		if err != nil {
+			return err
 		}
-		if json.Unmarshal([]byte(data.String()), &msg) != nil || msg.Type == "" || event != "" && event != msg.Type {
-			return ai.ErrIncomplete
+		if done {
+			return ctx.Err()
 		}
 		data.Reset()
 		event = ""
-		switch msg.Type {
-		case "response.output_text.delta":
-			if err := yield(msg.Delta); err != nil {
-				return err
-			}
-		case "response.completed":
-			if msg.Response.Status != "completed" {
-				return ai.ErrIncomplete
-			}
-			return ctx.Err()
-		case "error", "response.error", "response.failed", "response.incomplete", "response.refusal.delta", "response.refusal.done":
-			return ai.ErrIncomplete
-		}
+
 	}
-	if scan.Err() != nil && ctx.Err() == nil {
-		return ai.ErrIncomplete
-	}
+	return streamFailure(ctx, scan.Err())
+}
+func streamFailure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if err != nil {
+		return ai.ErrUnavailable
+	}
 	return ai.ErrIncomplete
+}
+
+type listing struct {
+	Data   []struct{ ID string }
+	Models []struct{ Slug, Visibility string }
+}
+
+func (catalog listing) listed() ([]ai.Model, error) {
+	var models []ai.Model
+	if catalog.Models == nil {
+		return nil, ai.ErrUnavailable
+	}
+	for _, m := range catalog.Models {
+		if m.Visibility == "list" && m.Slug != "" && len(m.Slug) <= 200 {
+			models = append(models, ai.Model{ID: m.Slug})
+		}
+	}
+	return models, nil
+}
+
+func dispatch(event, data string, yield ai.Yield) (bool, error) {
+	var msg struct {
+		Type, Delta string
+		Response    struct{ Status string }
+	}
+	if json.Unmarshal([]byte(data), &msg) != nil || msg.Type == "" || event != "" && event != msg.Type {
+		return false, ai.ErrIncomplete
+	}
+
+	switch msg.Type {
+	case "response.output_text.delta":
+		if err := yield(msg.Delta); err != nil {
+			return false, err
+		}
+	case "response.completed":
+		if msg.Response.Status != "completed" {
+			return false, ai.ErrIncomplete
+		}
+		return true, nil
+	case "error", "response.error", "response.failed", "response.incomplete", "response.refusal.delta", "response.refusal.done":
+		return false, ai.ErrIncomplete
+	}
+	return false, nil
 }
