@@ -508,6 +508,8 @@ func setupServer() *framework.App {
 	fwApp.Router().Post("/__site/switch/mfa", http.HandlerFunc(handleSwitchMFADemo))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/select/region", http.HandlerFunc(handleSelectRegionDemo))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/form/project", http.HandlerFunc(handleFormProjectDemo))
 
 	// Sortable kanban demo (/components/sortablelist): a 3-column board held
 	// per visitor in demoState (see demo_state.go). The move endpoint accepts
@@ -1109,4 +1111,46 @@ func handleSelectRegionDemo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func handleFormProjectDemo(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	var body struct {
+		Slug  string `json:"project_slug"`
+		Seats string `json:"seat_limit"`
+	}
+	if err := handler.DecodeStrict(r.Body, &body); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	violations := map[string][]schema.Violation{}
+	if !isSlugToken(body.Slug) {
+		violations["project_slug"] = []schema.Violation{{Reason: schema.ReasonPattern, Params: map[string]any{"pattern": "lowercase letters, digits, hyphens (3+ chars)"}}}
+	}
+	seats, err := strconv.Atoi(strings.TrimSpace(body.Seats))
+	if err != nil || seats < 1 {
+		violations["seat_limit"] = []schema.Violation{{Reason: schema.ReasonMin, Params: map[string]any{"min": 1}}}
+	}
+	if len(violations) > 0 {
+		handler.WriteError(w, r, handler.ValidationError(violations))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func isSlugToken(s string) bool {
+	if len(s) < 3 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
 }

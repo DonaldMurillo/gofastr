@@ -514,6 +514,65 @@ func headlessDatePickerMonthExample(month string) render.HTML {
 	}, classes)
 }
 
+func headlessFormExample(summary, fields, actions render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-form",
+		headless.PartFormBody:    "my-form__body",
+		headless.PartFormActions: "my-form__actions",
+	}
+	return headless.Form(headless.FormProps{
+		ID:         "project-form",
+		Action:     "/projects",
+		Method:     "POST",
+		Errors:     summary,
+		Actions:    actions,
+		LeaveGuard: "Discard unsaved project changes?",
+		Request:    headless.Action{"data-cui-rpc": "/api/projects"},
+	}, classes, fields)
+}
+
+func headlessFieldsetExample(fields ...render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:       "my-fieldset",
+		headless.PartLegend:     "my-fieldset__legend",
+		headless.PartGroupDesc:  "my-fieldset__desc",
+		headless.PartGroupError: "my-fieldset__error",
+		headless.PartFields:     "my-fieldset__fields",
+	}
+	return headless.Fieldset(headless.FieldsetProps{
+		ID:          "workspace-section",
+		Legend:      "Workspace",
+		Description: "Shown in navigation and exported reports.",
+	}, classes, fields...)
+}
+
+func headlessValidationSummaryExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:      "my-summary",
+		headless.PartTitle:     "my-summary__title",
+		headless.PartErrorList: "my-summary__list",
+		headless.PartErrorItem: "my-summary__item",
+		headless.PartErrorLink: "my-summary__link",
+	}
+	return headless.ValidationSummary(headless.ValidationSummaryProps{
+		ID:    "project-errors",
+		Title: "Fix the highlighted fields",
+		Errors: []headless.FieldError{
+			{For: "project-slug", Message: "Project slug: use lowercase letters, numbers, and hyphens"},
+			{For: "seat-limit", Message: "Seat limit: must be at least 1"},
+		},
+	}, classes)
+}
+
+func headlessConditionalFieldExample(hostField render.HTML) render.HTML {
+	classes := headless.Classes{headless.PartRoot: "my-conditional"}
+	return headless.ConditionalField(headless.ConditionalFieldProps{
+		ID:     "self-hosted-fields",
+		When:   "deploy_target",
+		Values: []string{"self", "airgap"},
+	}, classes, hostField)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

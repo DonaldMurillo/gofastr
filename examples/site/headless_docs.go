@@ -153,6 +153,30 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessDatePickerMonthExample"},
 		Notes:       "DatePickerMonth shares DatePickerProps directly (no separate Props struct). Always pass the page's constant Path rather than r.URL.Path so no-script month anchors continue targeting the page.",
 	},
+	"Form": {
+		Summary:     "Renders a semantic <form> with an optional Errors summary slot (auto-focused on arrival), structured body/actions slots, LeaveGuard confirmation, and typed Island or Request RPC wiring.",
+		Description: "Action is required and checked against the URL anchor policy; Method defaults to \"post\". Pass a ValidationSummary in Errors to mark data-hui-form-errors so the runtime moves focus to the summary after a failed submit, and set LeaveGuard to warn before leaving dirty fields.",
+		Source:      []string{"headlessFormExample"},
+		Notes:       "Island and Request are mutually exclusive (both declare how the form submits over RPC). Pass Multipart: true for file uploads and NoValidate: true when delegating validation exclusively to the server.",
+	},
+	"Fieldset": {
+		Summary:     "Groups related fields under a <legend> inside a <fieldset> (or a plain <div> when Legend is empty) with automatic aria-describedby wiring for group description and error text.",
+		Description: "Pass Legend to emit a semantic <fieldset> and <legend>; Description and Error derive <id>-desc and <id>-error and wire into the root's aria-describedby without replacing individual field errors.",
+		Source:      []string{"headlessFieldsetExample"},
+		Notes:       "Setting Description or Error requires either ID or Legend so the group's description IDs are deterministic.",
+	},
+	"ValidationSummary": {
+		Summary:     "Renders a focusable role=\"alert\" (tabindex=\"-1\") summary at the top of a failed form whose links jump focus directly to each invalid input by ID.",
+		Description: "ID is required (its heading derives <ID>-title and wires aria-labelledby); when Errors is empty, ValidationSummary renders nothing. Each FieldError with a non-empty For emits an anchor href=\"#<For>\" sanitized by the anchor policy.",
+		Source:      []string{"headlessValidationSummaryExample"},
+		Notes:       "Pair with headless.Form's Errors prop so failed form submissions move focus straight to the summary for keyboard and screen-reader users.",
+	},
+	"ConditionalField": {
+		Summary:     "Conditionally shows and enables a dependent form region when another control in the same form matches Value or any entry in Values, driven by headless-when.",
+		Description: "When (the watched field's name) and exactly one of Value or Values are required. Regions render visible in SSR so no-script browsers stay usable; once headless-when loads, non-matching regions gain hidden and disable descendant controls with data-hui-when-off so hidden fields are omitted from submission and required checks.",
+		Source:      []string{"headlessConditionalFieldExample"},
+		Notes:       "Always validate dependent fields on the server based on the controlling field's value rather than trusting client-side visibility alone.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",

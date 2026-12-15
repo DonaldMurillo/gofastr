@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -39,38 +39,43 @@ func TestLiveGuides(t *testing.T) {
 		})
 	}
 	for slug, want := range map[string][]string{
-		"link":             {"headless.Button", `href="/headless/button"`, `target="_blank"`, `rel="noopener noreferrer"`, "ui.LinkButton"},
-		"copybutton":       {"headless.CopyButton", `href="/headless/copybutton"`, "/docs/ui-headless"},
-		"optimisticaction": {"headless.OptimisticAction", `href="/headless/optimisticaction"`, "/docs/ui-headless"},
-		"toggleaction":     {"headless.ToggleAction", `href="/headless/toggleaction"`, "/docs/ui-headless"},
-		"textfield":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
-		"textarea":         {"headless.Field", `href="/headless/field"`, "headless.Textarea", `href="/headless/textarea"`, "/docs/ui-headless"},
-		"searchinput":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
-		"passwordinput":    {"headless.Field", `href="/headless/field"`, "headless.Password", `href="/headless/password"`, "/docs/ui-headless"},
-		"onetimecode":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
-		"numberfield":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
-		"numberinput":      {"headless.NumberInput", `href="/headless/numberinput"`, "/docs/ui-headless"},
-		"inputgroup":       {"headless.InputGroup", `href="/headless/inputgroup"`, "/docs/ui-headless"},
-		"counter":          {"headless.Counter", `href="/headless/counter"`, "/docs/ui-headless"},
-		"checkbox":         {"headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
-		"checkboxgroup":    {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
-		"radio":            {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
-		"switch":           {"headless.Switch", `href="/headless/switch"`, "/docs/ui-headless"},
-		"select":           {"headless.Field", `href="/headless/field"`, "headless.Select", `href="/headless/select"`, "/docs/ui-headless"},
-		"multiselect":      {"headless.MultiSelect", `href="/headless/multiselect"`, "/docs/ui-headless"},
-		"taginput":         {"headless.TagInput", `href="/headless/taginput"`, "/docs/ui-headless"},
-		"slider":           {"headless.Slider", `href="/headless/slider"`, "/docs/ui-headless"},
-		"rangeslider":      {"headless.RangeSlider", `href="/headless/rangeslider"`, "/docs/ui-headless"},
-		"rating":           {"headless.Rating", `href="/headless/rating"`, "/docs/ui-headless"},
-		"colorfield":       {"headless.Field", `href="/headless/field"`, "headless.Color", `href="/headless/color"`, "/docs/ui-headless"},
-		"datefield":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
-		"datepicker":       {"headless.DatePicker", `href="/headless/datepicker"`, "headless.DatePickerMonth", `href="/headless/datepickermonth"`, "/docs/ui-headless"},
-		"datetimefield":    {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
-		"timepicker":       {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
-		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
-		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
-		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
-		"sortablelist":     {"headless.SortableList", `href="/headless/sortablelist"`, "headless.SortableItems", `href="/headless/sortableitems"`, "/docs/ui-headless"},
+		"link":              {"headless.Button", `href="/headless/button"`, `target="_blank"`, `rel="noopener noreferrer"`, "ui.LinkButton"},
+		"copybutton":        {"headless.CopyButton", `href="/headless/copybutton"`, "/docs/ui-headless"},
+		"optimisticaction":  {"headless.OptimisticAction", `href="/headless/optimisticaction"`, "/docs/ui-headless"},
+		"toggleaction":      {"headless.ToggleAction", `href="/headless/toggleaction"`, "/docs/ui-headless"},
+		"textfield":         {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"textarea":          {"headless.Field", `href="/headless/field"`, "headless.Textarea", `href="/headless/textarea"`, "/docs/ui-headless"},
+		"searchinput":       {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"passwordinput":     {"headless.Field", `href="/headless/field"`, "headless.Password", `href="/headless/password"`, "/docs/ui-headless"},
+		"onetimecode":       {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"numberfield":       {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"numberinput":       {"headless.NumberInput", `href="/headless/numberinput"`, "/docs/ui-headless"},
+		"inputgroup":        {"headless.InputGroup", `href="/headless/inputgroup"`, "/docs/ui-headless"},
+		"counter":           {"headless.Counter", `href="/headless/counter"`, "/docs/ui-headless"},
+		"checkbox":          {"headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
+		"checkboxgroup":     {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
+		"radio":             {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
+		"switch":            {"headless.Switch", `href="/headless/switch"`, "/docs/ui-headless"},
+		"select":            {"headless.Field", `href="/headless/field"`, "headless.Select", `href="/headless/select"`, "/docs/ui-headless"},
+		"multiselect":       {"headless.MultiSelect", `href="/headless/multiselect"`, "/docs/ui-headless"},
+		"taginput":          {"headless.TagInput", `href="/headless/taginput"`, "/docs/ui-headless"},
+		"slider":            {"headless.Slider", `href="/headless/slider"`, "/docs/ui-headless"},
+		"rangeslider":       {"headless.RangeSlider", `href="/headless/rangeslider"`, "/docs/ui-headless"},
+		"rating":            {"headless.Rating", `href="/headless/rating"`, "/docs/ui-headless"},
+		"colorfield":        {"headless.Field", `href="/headless/field"`, "headless.Color", `href="/headless/color"`, "/docs/ui-headless"},
+		"datefield":         {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"datepicker":        {"headless.DatePicker", `href="/headless/datepicker"`, "headless.DatePickerMonth", `href="/headless/datepickermonth"`, "/docs/ui-headless"},
+		"datetimefield":     {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"timepicker":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"form":              {"headless.Form", `href="/headless/form"`, "/docs/ui-headless"},
+		"formfield":         {"headless.Field", `href="/headless/field"`, "/docs/ui-headless"},
+		"formsection":       {"headless.Fieldset", `href="/headless/fieldset"`, "/docs/ui-headless"},
+		"validationsummary": {"headless.ValidationSummary", `href="/headless/validationsummary"`, "/docs/ui-headless"},
+		"conditionalfield":  {"headless.ConditionalField", `href="/headless/conditionalfield"`, "/docs/ui-headless"},
+		"selection":         {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
+		"globalsearch":      {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
+		"datatable":         {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
+		"sortablelist":      {"headless.SortableList", `href="/headless/sortablelist"`, "headless.SortableItems", `href="/headless/sortableitems"`, "/docs/ui-headless"},
 	} {
 		page := body(t, "/components/"+slug)
 		for _, fragment := range want {
@@ -939,5 +944,48 @@ func TestE2E_DateAndTimeGuides(t *testing.T) {
 		waitFor(`document.getElementById('guide-quiet-start')?.disabled === true && getComputedStyle(document.getElementById('guide-quiet-start')).cursor === 'not-allowed'`),
 	); err != nil {
 		t.Fatalf("date/time guides e2e: %v", err)
+	}
+}
+
+func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		// Form: server-rendered ValidationSummary + FormFieldFor recovery + zero-reload RPC formerrors.js validation.
+		chromedp.Navigate(base+"/components/form"), pageReady(),
+		waitFor(`document.querySelector('#guide-form-errors-errors a[href="#guide-form-slug"]') !== null`),
+		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('guide-form-slug').value = 'meridian-web'; document.getElementById('guide-form-seats').value = '5'; })()`),
+		chromedp.Click(chromedp.CSS(`#guide-form-errors button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-form-errors-errors') === null && document.querySelector('#example')?.textContent?.includes('Project saved')`),
+		// Zero-reload RPC form validation populates reserved [data-hui-field-error] slots, then clears on valid retry.
+		chromedp.Click(chromedp.CSS(`#guide-form-rpc button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-rpc-slug')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-rpc-seats')?.getAttribute('aria-invalid') === 'true'`),
+		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('guide-rpc-slug').value = 'meridian-web'; document.getElementById('guide-rpc-seats').value = '5'; })()`),
+		chromedp.Click(chromedp.CSS(`#guide-form-rpc button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-rpc-slug')?.getAttribute('aria-invalid') === null && document.getElementById('guide-rpc-seats')?.getAttribute('aria-invalid') === null`),
+		waitFor(`document.querySelector('#headless a[href="/headless/form"]') !== null`),
+		// ValidationSummary: error link jumps focus to #guide-vs-title; correcting fields removes summary.
+		chromedp.Navigate(base+"/components/validationsummary"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-vs-summary a[href="#guide-vs-title"]`)),
+		waitFor(`document.activeElement?.id === 'guide-vs-title'`),
+		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('guide-vs-title').value = 'Q4 Launch'; document.getElementById('guide-vs-budget').value = '500'; })()`),
+		chromedp.Click(chromedp.CSS(`#guide-vs-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-vs-summary') === null && document.querySelector('#example')?.textContent?.includes('All fields valid')`),
+		// ConditionalField: cloud disables/omits hidden fields; self enables & submits both.
+		chromedp.Navigate(base+"/components/conditionalfield"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-when']`),
+		waitFor(`document.getElementById('guide-cf-host')?.disabled === true && document.getElementById('guide-cf-bundle')?.disabled === true`),
+		chromedp.Click(chromedp.CSS(`#guide-cf-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-cf-payload]')?.textContent?.includes('target=cloud, host=(omitted), bundle=(omitted)')`),
+		chromedp.Click(chromedp.ID("guide-cf-target-1")),
+		waitFor(`document.getElementById('guide-cf-host')?.disabled === false && document.getElementById('guide-cf-bundle')?.disabled === false`),
+		chromedp.Click(chromedp.CSS(`#guide-cf-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-cf-payload]')?.textContent?.includes('target=self, host=registry.internal, bundle=LIC-2026')`),
+	); err != nil {
+		t.Fatalf("form validation/structure guides e2e: %v", err)
 	}
 }
