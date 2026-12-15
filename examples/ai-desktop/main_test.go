@@ -42,10 +42,10 @@ func TestConnection(t *testing.T) {
 	h := harness(t)
 	h.Answer(desktop.DecisionAllow)
 	h.Call("tickets", "connect", map[string]string{"provider": "demo"}).AssertOK(t)
-	if h.Call("tickets", "summarize", map[string]string{"provider": "demo", "model": "other"}).OK {
+	if h.Call("tickets", "summarize", selection{Provider: "demo", Model: "other", Tickets: []int{1}}).OK {
 		t.Fatal("unknown model")
 	}
-	input := map[string]string{"provider": "demo", "model": "demo"}
+	input := selection{Provider: "demo", Model: "demo", Tickets: []int{1, 2}}
 	var summary string
 	h.Call("tickets", "summarize", input).MustResult(t, &summary)
 	if !strings.Contains(summary, "duplicates") {
@@ -59,7 +59,7 @@ func TestConnection(t *testing.T) {
 
 func TestCancel(t *testing.T) {
 	first := make(chan struct{}, 1)
-	a := &assistant{emit: func(string) error {
+	a := &assistant{options: options{project: testProject(t)}, emit: func(string) error {
 		select {
 		case first <- struct{}{}:
 		default:
@@ -71,7 +71,7 @@ func TestCancel(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := a.call(t.Context(), "summarize", []byte(`{"provider":"demo","model":"demo"}`))
+		_, err := a.call(t.Context(), "summarize", []byte(`{"provider":"demo","model":"demo","tickets":[1]}`))
 		done <- err
 	}()
 	select {
@@ -104,6 +104,9 @@ func TestPanel(t *testing.T) {
 		chromedp.WaitEnabled("#run"),
 		chromedp.Click("#run"),
 		chromedp.Poll[chromedp.Void](`document.getElementById('answer').textContent.includes('duplicates')`),
+		chromedp.Click("#draft"),
+		chromedp.WaitEnabled("#confirm"),
+		chromedp.Poll[chromedp.Void](`document.getElementById('answer').textContent.includes('Test pin persistence')`),
 		chromedp.Click("#disconnect"),
 		chromedp.WaitEnabled("#connect"),
 	); err != nil {
