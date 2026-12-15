@@ -141,6 +141,18 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessColorExample"},
 		Notes:       "The swatch carries tabindex=\"-1\" so Tab lands once on the text input; Disabled disables both inputs together.",
 	},
+	"DatePicker": {
+		Summary:     "Renders a server-driven calendar grid beside synced native date input(s) for single dates or ranges, with refused days, per-day notes, and island month swaps via headless-datepicker.",
+		Description: "ID, Label, Island (Endpoint + Signal), and either Name or Range are required. Build both the page's DatePicker and the month endpoint's DatePickerMonth from one shared DatePickerProps builder so day availability and bounds always match.",
+		Source:      []string{"headlessDatePickerExample"},
+		Notes:       "Month changes are island GETs (never history entries) backed by real Path links so navigation works without JavaScript. Refused days carry aria-disabled=\"true\" and stay reachable by arrow keys so screen readers announce why a date cannot be picked.",
+	},
+	"DatePickerMonth": {
+		Summary:     "Renders just the swappable month grid fragment returned by a DatePicker's Island endpoint when moving between months.",
+		Description: "Call headless.DatePickerMonth with the same DatePickerProps and headless.Classes as the initial DatePicker, substituting the requested Month from the query string.",
+		Source:      []string{"headlessDatePickerMonthExample"},
+		Notes:       "DatePickerMonth shares DatePickerProps directly (no separate Props struct). Always pass the page's constant Path rather than r.URL.Path so no-script month anchors continue targeting the page.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",

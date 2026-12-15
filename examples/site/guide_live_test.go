@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -63,6 +63,10 @@ func TestLiveGuides(t *testing.T) {
 		"rangeslider":      {"headless.RangeSlider", `href="/headless/rangeslider"`, "/docs/ui-headless"},
 		"rating":           {"headless.Rating", `href="/headless/rating"`, "/docs/ui-headless"},
 		"colorfield":       {"headless.Field", `href="/headless/field"`, "headless.Color", `href="/headless/color"`, "/docs/ui-headless"},
+		"datefield":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"datepicker":       {"headless.DatePicker", `href="/headless/datepicker"`, "headless.DatePickerMonth", `href="/headless/datepickermonth"`, "/docs/ui-headless"},
+		"datetimefield":    {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"timepicker":       {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -897,5 +901,43 @@ func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/color"]') !== null`),
 	); err != nil {
 		t.Fatalf("remaining choice/slider guides e2e: %v", err)
+	}
+}
+
+func TestE2E_DateAndTimeGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		// DateField: native bounds + GET ISO readout.
+		chromedp.Navigate(base+"/components/datefield"), pageReady(),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-release-date'); el.value = '2026-09-22'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		chromedp.Click(chromedp.CSS(`#guide-datefield-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-datefield-payload]')?.textContent?.includes('2026-09-22')`),
+		// DatePicker: clicking a calendar day syncs input, Next month swaps month island, GET submits booked day.
+		chromedp.Navigate(base+"/components/datepicker"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-datepicker']`),
+		chromedp.Click(chromedp.CSS(`#guide-appointment-form button[data-hui-date="2026-12-18"]`)),
+		waitFor(`document.getElementById('guide-appointment')?.value === '2026-12-18'`),
+		chromedp.Click(chromedp.CSS(`#guide-appointment-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-dp-single-payload]')?.textContent?.includes('2026-12-18')`),
+		chromedp.Click(chromedp.CSS(`#guide-stay-form a[data-hui-datepicker-nav="next-month"]`)),
+		waitFor(`document.querySelector('#guide-stay-form .fui-datepicker__caption')?.textContent?.includes('December')`),
+		waitFor(`document.querySelector('#headless a[href="/headless/datepicker"]') !== null`),
+		// DateTimeField: wall-clock + IANA timezone converted to UTC by Go.
+		chromedp.Navigate(base+"/components/datetimefield"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-schedule-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-datetime-payload]')?.textContent?.includes('2026-10-15T18:30:00Z')`),
+		// TimePicker: 24-hour HH:MM GET readout + disabled cursor.
+		chromedp.Navigate(base+"/components/timepicker"), pageReady(),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-standup'); el.value = '14:45'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		chromedp.Click(chromedp.CSS(`#guide-time-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-time-payload]')?.textContent?.includes('14:45')`),
+		waitFor(`document.getElementById('guide-quiet-start')?.disabled === true && getComputedStyle(document.getElementById('guide-quiet-start')).cursor === 'not-allowed'`),
+	); err != nil {
+		t.Fatalf("date/time guides e2e: %v", err)
 	}
 }

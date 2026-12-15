@@ -455,6 +455,65 @@ func headlessColorExample() render.HTML {
 	})
 }
 
+func headlessDatePickerExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:               "my-dp",
+		headless.PartDatePickerInputs:   "my-dp__inputs",
+		headless.PartDatePickerInput:    "my-dp__input",
+		headless.PartDatePickerCalendar: "my-dp__cal",
+		headless.PartDatePickerMonth:    "my-dp__month",
+		headless.PartDatePickerHeader:   "my-dp__header",
+		headless.PartDatePickerNav:      "my-dp__nav",
+		headless.PartDatePickerCaption:  "my-dp__caption",
+		headless.PartDatePickerGrid:     "my-dp__grid",
+		headless.PartDatePickerWeekday:  "my-dp__weekday",
+		headless.PartDatePickerCell:     "my-dp__cell",
+		headless.PartDatePickerDay:      "my-dp__day",
+		headless.PartDatePickerNote:     "my-dp__note",
+		headless.PartDatePickerStatus:   "sr-only",
+		headless.PartVisuallyHidden:     "sr-only",
+	}
+	return headless.DatePicker(headless.DatePickerProps{
+		ID:     "booking",
+		Label:  "Your stay",
+		Range:  &headless.DateRange{StartName: "check_in", EndName: "check_out", Start: "2026-11-10", End: "2026-11-12"},
+		Month:  "2026-11",
+		Today:  "2026-11-02",
+		Min:    "2026-11-01",
+		Island: headless.Island{Endpoint: "/island/booking-month", Signal: "booking-calendar"},
+		Path:   "/bookings/new",
+		Days: map[string]headless.DateDay{
+			"2026-11-13": {Disabled: true, Note: "Full"},
+			"2026-11-19": {Note: "2 left"},
+		},
+	}, classes)
+}
+
+func headlessDatePickerMonthExample(month string) render.HTML {
+	classes := headless.Classes{
+		headless.PartDatePickerMonth:   "my-dp__month",
+		headless.PartDatePickerHeader:  "my-dp__header",
+		headless.PartDatePickerNav:     "my-dp__nav",
+		headless.PartDatePickerCaption: "my-dp__caption",
+		headless.PartDatePickerGrid:    "my-dp__grid",
+		headless.PartDatePickerWeekday: "my-dp__weekday",
+		headless.PartDatePickerCell:    "my-dp__cell",
+		headless.PartDatePickerDay:     "my-dp__day",
+		headless.PartDatePickerNote:    "my-dp__note",
+		headless.PartVisuallyHidden:    "sr-only",
+	}
+	return headless.DatePickerMonth(headless.DatePickerProps{
+		ID:     "booking",
+		Label:  "Your stay",
+		Range:  &headless.DateRange{StartName: "check_in", EndName: "check_out"},
+		Month:  month,
+		Today:  "2026-11-02",
+		Min:    "2026-11-01",
+		Island: headless.Island{Endpoint: "/island/booking-month", Signal: "booking-calendar"},
+		Path:   "/bookings/new",
+	}, classes)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

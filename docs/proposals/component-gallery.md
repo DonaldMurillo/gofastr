@@ -134,10 +134,10 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 
 ### Dates and time
 
-- `datefield` – Show native min/max constraints beside the calendar alternative.
-- `datepicker` E Start with one date; follow with a range, refused days and the month handler.
-- `datetimefield` – Show the local value received by Go and where timezone interpretation belongs.
-- `timepicker` – Show keyboard entry, selected time and the submitted format.
+- `datefield` – Published (needs user check). Wired `datefield` → `headless.Field`/`headless.Input` in `guide_headless.go`, added live GET ISO `YYYY-MM-DD` readout + validation error and `DatePicker` alternative link, published `/components/datefield`, and added E2E + axe-core checks.
+- `datepicker` – Published (needs user check). Added dedicated `GET /__site/datepicker/single-month` handler (`guideSingleDateConfig`/`serveGuideSingleDateMonth` shown in Setup) and wired the range example directly to `gallery.DatePickerDemoFor` + `/__site/datepicker/month` so island month navigation, refused `"Full"` days, and `"2 left"` notes work live on both examples, published `/components/datepicker`, `/headless/datepicker`, and `/headless/datepickermonth` (with compiled examples), and added E2E + axe-core checks.
+- `datetimefield` – Published (needs user check). Wired `datetimefield` → `headless.Field`/`headless.Input` in `guide_headless.go`, added live GET wall-clock + IANA timezone → Go `time.ParseInLocation` UTC conversion readout plus seconds precision (`Step: 1`) and error state, published `/components/datetimefield`, and added E2E + axe-core checks.
+- `timepicker` – Published (needs user check). Added missing `:is(:user-invalid, [aria-invalid="true"])` and `:disabled` CSS in `framework/ui/timepicker.go`, wired `timepicker` → `headless.Field`/`headless.Input` in `guide_headless.go`, added live GET 24-hour `HH:MM` readout + seconds precision/error/disabled states, published `/components/timepicker`, and added `TestTimePickerCSSInvalidAndDisabled`, `TestE2E_DateAndTimeGuides`, and axe-core checks.
 
 ### Forms and uploads
 

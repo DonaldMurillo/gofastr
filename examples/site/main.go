@@ -686,6 +686,7 @@ func setupServer() *framework.App {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, string(ui.DatePickerMonth(cfg)))
 	}))
+	fwApp.Router().Get("/__site/datepicker/single-month", http.HandlerFunc(serveGuideSingleDateMonth))
 
 	// Multi-step wizard round-trip demo (self-contained full-page form that
 	// POSTs to itself, no site chrome). GET renders step 0; POST advances.
