@@ -58,7 +58,7 @@ raw (enumerated in `framework/ui/extraattrs_contract_test.go`). See
 ### Primitives & semantic markup
 
 - **kbd**: `core-ui/html.Kbd`, semantic `<kbd>` for keyboard input
-- **shortcuthint**: `framework/ui.ShortcutHint`, OS-aware chord chips (⌘ on Mac / Ctrl elsewhere)
+- **shortcuthint**: `framework/ui.ShortcutHint`, OS-aware chord chips (⌘/⌥ on Mac, Ctrl/Alt elsewhere via `html[data-cui-os]`) with optional `BindTarget` click binding via `headless-navigation`. Hides on coarse-pointer touch devices by default; set `AlwaysShow: true` (also set by `ui.ShortcutList`) for shortcut sheets and docs
 - **avatar**: `framework/ui.Avatar`, circular avatar with image → initials fallback (sm/md/lg/xl); `Square` rounds it to the medium radius for a logo tile, and `--ui-avatar-bg` / `--ui-avatar-fg` recolour the initials surface
 - **avatargroup**: `framework/ui.AvatarGroup`, readable 10% overlap, compact corner presence dots, and an adaptive-surface overflow chip
 - **thumbnail**: `framework/ui.Thumbnail`, a square lazily loaded image preview (sm 2rem / md 4rem / lg 8rem, `object-fit: cover`); a `Src` the image URL policy refuses draws nothing, so the caller draws its own empty mark

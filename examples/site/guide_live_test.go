@@ -256,3 +256,32 @@ func TestE2E_ActionListGuide(t *testing.T) {
 		t.Fatalf("actionlist guide e2e: %v", err)
 	}
 }
+
+func TestE2E_ShortcutHintGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/shortcuthint"), pageReady(),
+		waitFor(`document.getElementById('guide-shortcut-hint')?.getAttribute('data-hui-shortcut-click') === 'Mod+Shift+K'`),
+		waitFor(`document.getElementById('guide-shortcut-refresh')?.getAttribute('aria-keyshortcuts') === 'Alt+R'`),
+		// Bound Mod+Shift+K increments the counter via BindTarget.
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'K',code:'KeyK',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}))`),
+		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-hits"]')?.textContent?.trim() === '1'`),
+		// macOS Option+R (e.key="®", e.code="KeyR") triggers the Button.Shortcut handler.
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'®',code:'KeyR',altKey:true,bubbles:true,cancelable:true}))`),
+		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-status"]')?.textContent?.trim() === 'Refreshed via Alt+R'`),
+		chromedp.Click(chromedp.ID(`guide-shortcut-reset`)),
+		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-status"]')?.textContent?.trim() === 'Idle'`),
+		// Platform CSS swaps both Mod (⌘/Ctrl) and Alt (⌥/Alt) via html[data-cui-os].
+		chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-cui-os','mac')`),
+		waitFor(`getComputedStyle(document.querySelector('#guide-shortcut-refresh .fui-shortcut-hint__mod-mac')).display !== 'none' && getComputedStyle(document.querySelector('#guide-shortcut-refresh .fui-shortcut-hint__mod-other')).display === 'none'`),
+		chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-cui-os','other')`),
+		waitFor(`getComputedStyle(document.querySelector('#guide-shortcut-refresh .fui-shortcut-hint__mod-other')).display !== 'none' && getComputedStyle(document.querySelector('#guide-shortcut-refresh .fui-shortcut-hint__mod-mac')).display === 'none'`),
+	); err != nil {
+		t.Fatalf("shortcuthint guide e2e: %v", err)
+	}
+}
