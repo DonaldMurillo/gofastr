@@ -12,7 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-//go:embed guide_inputs.go guide_choices.go guide_forms.go guide_layout.go guide_navigation.go guide_feedback.go guide_media.go guide_search.go guide_filters.go guide_lists.go guide_sortable.go headless_examples.go components.go component_index.go
+//go:embed guide_inputs.go guide_choices.go guide_forms.go guide_layout.go guide_navigation.go guide_feedback.go guide_media.go guide_recipes.go guide_search.go guide_filters.go guide_lists.go guide_sortable.go headless_examples.go components.go component_index.go
 var guideFiles embed.FS
 
 var guideSources = sync.OnceValue(func() map[string]string {

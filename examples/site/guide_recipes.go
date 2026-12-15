@@ -10,191 +10,250 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
+var guideWorkspaceSlice = store.New("guide").String("workspace", "Northwind")
+
+var guideSeatsSlice = store.New("guide").Int("seats", 3)
+
 var recipeGuides = map[string]componentGuide{
 	"rpc-signal": {
 		Use:     "Use Click to Update when a button click should run a server handler and push the returned value into one or more bound regions on the current page without a reload.",
 		Notes:   "interactive.Post (and Get, Put, Patch, Delete) panics if path does not start with \"/\" and forwards the CSRF token automatically. Chain .OnSuccess(interactive.SetSignal(name)) to parse JSON or plain text into every matching [data-cui-signal] consumer. Use interactive.BindText for HTML-escaped text, interactive.BindHTML only for trusted server-rendered HTML, and interactive.BindAttr for allowlisted attributes. Add data-cui-flash-on-update for a reduced-motion-safe highlight, .OnSuccess(interactive.AfterText(...), interactive.AfterDisable()) for one-shot buttons, and .OnErrorToast(title) to surface non-2xx JSON {\"error\":\"...\"} failures. Register the RPC route yourself with fwApp.Router().Post(path, h); raw RPC paths are not auto-registered, and the HTTP response (never SSE) confirms the caller's action.",
+		Symbols: []string{"interactive.Post", "interactive.OnClick", "interactive.SetSignal", "interactive.BindText", "interactive.AfterText", "interactive.AfterDisable"},
 		Related: []string{"rpc-form-signal", "rpc-open-widget", "rpc-navigate", "signal-store"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Server value into bound consumers",
 				Description: "Each click POSTs to /__site/interactive/counter and writes the JSON count into two BindText consumers with a flash highlight.",
 				Demo:        exampleRPCSignalFanout,
+				Source:      []string{"exampleRPCSignalFanout"},
 			},
 			{
+				ID:          "one-shot",
 				Title:       "One-shot commit and error toast",
 				Description: "Contrasts a one-shot button that updates its label and disables on 2xx with a failing POST that fires an error toast without overwriting the signal.",
 				Demo:        exampleRPCSignalOutcome,
+				Source:      []string{"exampleRPCSignalOutcome"},
 			},
 		},
 	},
 	"rpc-open-widget": {
 		Use:     "Use Click to Open Popup when a server handler must accept an action before revealing a confirmation modal, detail drawer, or bottom sheet.",
 		Notes:   "Mount the target overlay once at startup via widget.MountBuilder(r, preset.Modal(name).LabelledBy(headingID).Slot(\"body\", comp).Hidden()) (or preset.Drawer / preset.BottomSheet). The RPC handler only needs to return 2xx (204 No Content is enough). Chain .OnSuccess(interactive.OpenWidget(name)) to emit data-cui-rpc-open; the runtime loads the widgets module on demand and opens the dialog only on 2xx. On non-2xx the dialog stays closed—attach .OnErrorToast(title) so refusals are announced. While in flight, the trigger gets aria-busy=\"true\"; once open, the modal traps focus, closes on Escape or backdrop click, and returns focus to the trigger. When no server check is needed, use interactive.OpenOnClick instead.",
+		Symbols: []string{"interactive.Post", "interactive.OpenWidget", "interactive.OnClick", "preset.Modal"},
 		Related: []string{"modal", "drawer", "rpc-signal", "rpc-navigate"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Open on 2xx, stay closed on refusal",
 				Description: "Primary POSTs to /__site/interactive/open-drawer (204) and opens demo-result-modal; secondary POSTs to /__site/interactive/error (500) and shows an error toast without opening it.",
 				Demo:        exampleRPCOpenWidget,
+				Source:      []string{"exampleRPCOpenWidget"},
 			},
 			{
+				ID:          "confirm",
 				Title:       "Confirm before running and opening",
 				Description: "Chains WithConfirmDialog ahead of the RPC so Cancel aborts with no request and Publish runs the server check before opening the modal.",
 				Demo:        exampleRPCOpenWidgetConfirm,
+				Source:      []string{"exampleRPCOpenWidgetConfirm"},
 			},
 		},
 	},
 	"rpc-form-signal": {
 		Use:     "Use Submit Without Reload when an inline form should post fields asynchronously, keep scroll position and surrounding UI intact, and display either the server's confirmation or validation errors.",
 		Notes:   "Wrap a <form> with interactive.OnSubmit(form, interactive.Post(path).OnSuccess(interactive.SetSignal(name), interactive.ResetForm())). Non-multipart forms serialize to JSON keyed by each control's name attribute (not id). Guard handlers with http.MaxBytesReader and handler.DecodeStrict. On non-2xx (400, 422, 500), ResetForm is skipped so typed input stays in place, and the runtime demand-loads formerrors: a {\"error\":\"...\",\"fields\":{\"name\":[\"...\"]}} envelope marks matching fields aria-invalid=\"true\", renders inline error text, moves focus to the first invalid control, and announces via #cui-form-errors; plain errors without matching fields fall back to an error toast. Use BindText for user-echoed strings and BindHTML only for trusted server HTML.",
+		Symbols: []string{"interactive.OnSubmit", "interactive.Post", "interactive.SetSignal", "interactive.ResetForm", "interactive.BindText"},
 		Related: []string{"form", "rpc-signal", "validationsummary", "optimisticinlineedit"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Inline submit with text signal and reset",
 				Description: "Serializes the message field as JSON to /__site/interactive/submit, writes the reply into a BindText status node, and clears the input on 2xx.",
 				Demo:        exampleRPCFormSignal,
+				Source:      []string{"exampleRPCFormSignal"},
 			},
 			{
+				ID:          "invalid",
 				Title:       "Invalid response keeps input in place",
 				Description: "Submits to /__site/optimistic/edit/fail (422) so the runtime preserves the entered value, skips ResetForm, and surfaces the refusal without reloading.",
 				Demo:        exampleRPCFormSignalInvalid,
+				Source:      []string{"exampleRPCFormSignalInvalid"},
 			},
 		},
 	},
 	"rpc-navigate": {
 		Use:     "Use Redirect After Action when a server mutation must succeed before transitioning to another screen through the client router.",
 		Notes:   "Chain .OnSuccess(interactive.Navigate(path)) on interactive.Post(path) to emit data-cui-rpc-navigate. On 2xx, the runtime evicts the current route from the screen cache and calls the SPA navigator with cache bypass (never location.href) so Back fetches fresh state. Chain .OnSuccessToast(title) to fire a toast right before navigation; because the toast stack lives outside <main>, it survives the swap. On non-2xx, Navigate never runs and the reader stays on the page—pair .OnErrorToast(title) to show the refusal. Use server-side ui.InvalidateScreens(w, routes...) to evict other stale routes, or interactive.PushState(path) to update the URL without fetching.",
+		Symbols: []string{"interactive.Post", "interactive.Navigate", "interactive.PushState", "InvalidateScreens"},
 		Related: []string{"rpc-signal", "rpc-open-widget", "link", "toast"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Navigate on 2xx, stay put on error",
 				Description: "Primary POSTs to /__site/interactive/navigate (204), fires a toast that survives the swap, and transitions to /components/rpc-signal; secondary POSTs to /__site/interactive/error (500) and remains on this page.",
 				Demo:        exampleRPCNavigate,
+				Source:      []string{"exampleRPCNavigate"},
 			},
 			{
+				ID:          "confirm",
 				Title:       "Confirm before mutating and redirecting",
 				Description: "Gates an irreversible action behind WithConfirmDialog before posting and transitioning to /components/button on 2xx.",
 				Demo:        exampleRPCNavigateConfirm,
+				Source:      []string{"exampleRPCNavigateConfirm"},
 			},
 		},
 	},
 	"optimisticinlineedit": {
 		Use:     "Use Optimistic Inline Edit when a save action should acknowledge immediately on click while rolling back cleanly if the server rejects validation or authorization.",
 		Notes:   "ui.OptimisticAction requires Endpoint, IdleLabel, and SuccessLabel (Method defaults to POST). Clicking flips data-state to pending with aria-busy=\"true\" (never disabled, preserving keyboard focus) and ignores duplicate clicks. A 2xx response commits data-state=\"committed\"; a non-2xx response enters data-state=\"error\" (shake animation suppressed under prefers-reduced-motion: reduce), announces FailedText, and reverts to idle after ~600ms. OptimisticAction is fire-and-forget and does not serialize sibling inputs—to send edited field values, submit a form with interactive.OnSubmit. Always return 4xx (such as 422 or 403, never a redirect) on server refusal.",
+		Symbols: []string{"OptimisticAction", "OptimisticActionConfig", "interactive.OnSubmit"},
 		Related: []string{"optimisticaction", "toggleaction", "rpc-form-signal", "optimisticslow"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Commit vs. reject and restore label",
 				Description: "Commit edit succeeds against /__site/optimistic/edit/ok (204); Reject edit hits /__site/optimistic/edit/fail (422), shakes, announces FailedText, and restores the idle label.",
 				Demo:        exampleOptimisticInlineEditRollback,
+				Source:      []string{"exampleOptimisticInlineEditRollback"},
 			},
 			{
+				ID:          "form",
 				Title:       "Send edited field text through a form RPC",
 				Description: "Pairs a TextField with interactive.OnSubmit to POST the edited value to /__site/interactive/submit and update a bound summary alongside a local reset.",
 				Demo:        exampleOptimisticInlineEditForm,
+				Source:      []string{"exampleOptimisticInlineEditForm"},
 			},
 		},
 	},
 	"optimisticcreate": {
 		Use:     "Use Optimistic Create when adding a record should append on the server and reconcile the list region with authoritative server-rendered HTML carrying real IDs.",
 		Notes:   "Wire the add control with interactive.OnClick(btn, interactive.Post(path).OnSuccess(interactive.SetSignal(listSignal))) and wrap the list with interactive.BindHTML(container, listSignal). The server appends the row with a real ID and returns text/html for the updated list; on 2xx the runtime replaces innerHTML and evicts the page cache so Back/Reload stays consistent. On non-2xx, the runtime writes an error object to the signal and BindHTML ignores non-string values so existing rows stay intact; pair .OnErrorToast(title) to surface the failure. For pre-fetch placeholder rows, mint a non-interactive client temp:<id> in a registered behavior and replace it from the HTTP response rather than waiting on SSE.",
+		Symbols: []string{"interactive.OnClick", "interactive.Post", "interactive.SetSignal", "interactive.BindHTML"},
 		Related: []string{"optimisticdelete", "rpc-signal", "optimisticinlineedit", "sortablelist"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Append and reconcile authoritative list HTML",
 				Description: "POSTs to /__site/optimistic/create and swaps the server's authoritative list markup into a BindHTML region.",
 				Demo:        exampleOptimisticCreate,
+				Source:      []string{"exampleOptimisticCreate"},
 			},
 			{
+				ID:          "failure",
 				Title:       "Failed create preserves existing rows",
 				Description: "POSTs to /__site/optimistic/edit/fail (422): BindHTML ignores the error object so current rows stay intact while OnErrorToast announces the refusal.",
 				Demo:        exampleOptimisticCreateFailure,
+				Source:      []string{"exampleOptimisticCreateFailure"},
 			},
 		},
 	},
 	"optimisticdelete": {
 		Use:     "Use Optimistic Delete + Confirm when removing a record requires explicit confirmation, authoritative list replacement on 2xx, and safe recovery if the server refuses.",
 		Notes:   "Two confirmation patterns are available: interactive.Action.WithConfirmDialog uses the built-in <template data-cui-confirm-dialog> (role=\"alertdialog\", Cancel focused by default, Escape and backdrop abort without a request, focus returns to the trigger); ui.ConfirmAction returns a (trigger, *widget.Builder) pair mounted once at startup via widget.MountBuilder(r, modal) when a custom per-row modal is needed (SuccessSignal must match ^[A-Za-z0-9_-]+$). Point the signal at an interactive.BindHTML list region: 2xx swaps in the shorter server list, while 4xx/5xx leaves the list untouched because BindHTML ignores non-string error objects. For soft deletes with Undo, chain .OnSuccessToast(\"Deleted\").OnSuccessToastAction(\"Undo\", restoreAction).",
+		Symbols: []string{"ConfirmAction", "ConfirmActionConfig", "interactive.BindHTML"},
 		Related: []string{"confirmaction", "optimisticcreate", "modal", "toast"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Cancel, confirm, and reconcile on 2xx",
 				Description: "Gates /__site/optimistic/delete?id=n3 behind WithConfirmDialog so Cancel or Escape sends no request and Confirm swaps in the shorter server list.",
 				Demo:        exampleOptimisticDeleteConfirm,
+				Source:      []string{"exampleOptimisticDeleteConfirm"},
 			},
 			{
+				ID:          "failure",
 				Title:       "Refused delete recovers without dropping rows",
 				Description: "Confirming posts to /__site/optimistic/delete/fail?id=n1 (422): BindHTML skips the swap so the row stays intact and OnErrorToast announces the failure.",
 				Demo:        exampleOptimisticDeleteFailure,
+				Source:      []string{"exampleOptimisticDeleteFailure"},
 			},
 		},
 	},
 	"optimisticslow": {
 		Use:     "Use Optimistic Slow + Failure when mutations face network latency or transient errors and need clear pending feedback, rollback on failure, and a shell-level connectivity banner.",
 		Notes:   "While pending, ui.OptimisticAction sets data-state=\"pending\" and aria-busy=\"true\" without disabling the button (keeping keyboard focus intact) and ignores duplicate clicks. On 2xx it commits; on 4xx/5xx or network loss it enters data-state=\"error\" (shake suppressed under prefers-reduced-motion: reduce), announces FailedText, and returns to idle after ~600ms so the user can retry manually. Optimistic controls never auto-retry—use battery/queue plus an Idempotency-Key header for durable retries. Mount ui.NetworkRetryBanner once in the app shell with a required HealthEndpoint (returns 2xx when healthy); it stays hidden until offline and probes HealthEndpoint when the user clicks Retry.",
+		Symbols: []string{"OptimisticAction", "NetworkRetryBanner", "NetworkRetryBannerConfig"},
 		Related: []string{"optimisticaction", "networkretrybanner", "optimisticinlineedit", "spinner"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Delayed commit vs. failed save with retry",
 				Description: "Save (500ms) stays aria-busy until /__site/optimistic/slow answers 204; Save (422) shakes, announces FailedText, and reverts to idle so the user can retry.",
 				Demo:        exampleOptimisticSlowAndRetry,
+				Source:      []string{"exampleOptimisticSlowAndRetry"},
 			},
 			{
+				ID:          "offline-banner",
 				Title:       "Shell-level NetworkRetryBanner wiring",
 				Description: "Configures NetworkRetryBanner against /__site/livedash/health (204); the banner stays hidden until connectivity fails.",
 				Demo:        exampleOptimisticNetworkBanner,
+				Source:      []string{"exampleOptimisticNetworkBanner"},
 			},
 		},
 	},
 	"signal-store": {
 		Use:     "Use Signal Store when one server-seeded or client-mutated value needs to fan out across multiple consumers on a page—or across SPA navigations—without extra server requests.",
 		Notes:   "Declare slices with store.New(namespace).String/Int/Bool(name, default) or store.JSON[T](s, name, default). Re-declaring the same name with an identical default is idempotent; a different default panics. Names allow letters, digits, '.', '_', '-' (route.* and reserved prototype keys panic). Slices are page-scoped by default (seeded on referencing pages, reset on navigation, restored on Back/Forward); call .Global() to persist across SPA navigations. Seed per-request values in Load(ctx) with slice.Seed(ctx, v) and pass that ctx to Bind (escaped text), BindAttr (safe attribute sync), or BindHTML (trusted HTML only). Mutate via interactive.SetLocal/IncLocal/ToggleLocal or slice.Publish(action); derive values with store.Computed and reducers loaded via uihost.WithExtraScripts after runtime.js.",
+		Symbols: []string{"store.New", "store.Slice", "store.Computed", "interactive.SetLocal"},
 		Related: []string{"counter", "toggle", "rpc-signal", "signal-animate"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "One producer, two consumers, and a reset",
 				Description: "Declares guide.workspace, lets producer buttons switch or reset to Default(), and updates two independent Bind consumers client-side.",
-				Demo:        exampleSignalStoreFanout,
+				RenderCtx:   exampleSignalStoreFanout,
+				Source:      []string{"guideWorkspaceSlice", "exampleSignalStoreFanout"},
 			},
 			{
+				ID:          "counter",
 				Title:       "Numeric slice shared by Counter and a consumer",
 				Description: "Shares a typed Int slice (guide.seats) between ui.Counter, a bound summary readout, and a Reset button.",
-				Demo:        exampleSignalStoreCounter,
+				RenderCtx:   exampleSignalStoreCounter,
+				Source:      []string{"guideSeatsSlice", "exampleSignalStoreCounter"},
 			},
 		},
 	},
 	"signal-animate": {
 		Use:     "Use Signal Animate when a signal change should add or remove a CSS class on one or more target elements so your owned stylesheet drives transitions without hand-written JS.",
 		Notes:   "interactive.AnimateOnSignal(el, signalName, cssClass) emits data-cui-animate-signal and data-cui-animate-class (panicking on empty arguments or reserved prototype keys). The runtime demand-loads animate.js, applies initial state on mount, adds cssClass for truthy values (anything other than \"\", \"false\", \"0\", false, null, undefined), removes it for falsy values, and tears down listeners on SPA navigation or DOM detach. One signal can drive multiple targets plus a BindText readout. AnimateOnSignal only toggles the class—define transition rules in your app's owned stylesheet (style.Contribute) and disable transitions when the reader prefers reduced motion.",
+		Symbols: []string{"interactive.AnimateOnSignal", "interactive.ToggleLocal", "SignalToggle"},
 		Related: []string{"scroll-reveal", "signal-store", "toggle", "collapsible"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "One signal driving two targets and a readout",
 				Description: "ToggleLocal flips guide-panel-active, toggling classes on two AnimateOnSignal targets while BindText mirrors the signal state.",
 				Demo:        exampleSignalAnimateTargets,
+				Source:      []string{"exampleSignalAnimateTargets"},
 			},
 			{
+				ID:          "switch",
 				Title:       "Switch-driven animation with aria-checked",
 				Description: "Pairs ui.SignalToggle with AnimateOnSignal so the control exposes role=switch and aria-checked alongside the animated target.",
 				Demo:        exampleSignalAnimateSwitch,
+				Source:      []string{"exampleSignalAnimateSwitch"},
 			},
 		},
 	},
 	"scroll-reveal": {
 		Use:     "Use Scroll Reveal when below-the-fold sections or cards should animate into view once as the reader scrolls, while staying visible without JavaScript and still under reduced motion.",
 		Notes:   "interactive.Reveal(el, animationType) emits data-cui-reveal and attaches the built-in cui-reveal stylesheet; animationType defaults to \"fade-in\" and also supports \"fade-up\", \"slide-left\", and \"slide-right\". reveal.js loads on demand: elements already in the viewport on initial paint get .cui-revealed immediately with no blink, while below-the-fold elements get .cui-hidden and reveal once via IntersectionObserver (threshold 0.1). Readers who prefer reduced motion see the content immediately. Without JavaScript, .cui-hidden is never added so SSR content renders at full opacity.",
+		Symbols: []string{"interactive.Reveal"},
 		Related: []string{"signal-animate", "card", "box", "animatedcounter"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Built-in reveal variants",
 				Description: "Applies fade-up, fade-in, slide-left, and slide-right with interactive.Reveal; cards in view stay visible on first paint and cards below reveal once on scroll.",
 				Demo:        exampleScrollRevealVariants,
+				Source:      []string{"exampleScrollRevealVariants"},
 			},
 			{
+				ID:          "resilience",
 				Title:       "Reduced motion and no-script resilience",
 				Description: "Wraps a standard SSR Card with interactive.Reveal: without JS or under prefers-reduced-motion: reduce, the card renders immediately at full opacity.",
 				Demo:        exampleScrollRevealResilience,
+				Source:      []string{"exampleScrollRevealResilience"},
 			},
 		},
 	},
@@ -668,9 +727,8 @@ func exampleOptimisticNetworkBanner() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapMD}, banner, note)
 }
 
-func exampleSignalStoreFanout() render.HTML {
-	ctx := context.Background()
-	workspace := store.New("guide").String("workspace", "Northwind")
+func exampleSignalStoreFanout(ctx context.Context) render.HTML {
+	workspace := guideWorkspaceSlice
 	toContoso := interactive.SetLocal(
 		ui.Button(ui.ButtonConfig{
 			ID:      "guide-store-contoso",
@@ -704,20 +762,21 @@ func exampleSignalStoreFanout() render.HTML {
 	summaryConsumer := workspace.Bind(ctx, "span", map[string]string{
 		"id": "guide-store-consumer-summary",
 	})
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Cluster(ui.ClusterConfig{}, toContoso, toFabrikam, resetBtn),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-			ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-				html.Paragraph(html.TextConfig{}, render.Text("Header consumer: "), headerConsumer),
-				html.Paragraph(html.TextConfig{}, render.Text("Summary consumer: "), summaryConsumer),
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Cluster(ui.ClusterConfig{}, toContoso, toFabrikam, resetBtn),
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
+				ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+					html.Paragraph(html.TextConfig{}, render.Text("Header consumer: "), headerConsumer),
+					html.Paragraph(html.TextConfig{}, render.Text("Summary consumer: "), summaryConsumer),
+				),
 			),
 		),
 	)
 }
 
-func exampleSignalStoreCounter() render.HTML {
-	ctx := context.Background()
-	seats := store.New("guide").Int("seats", 3)
+func exampleSignalStoreCounter(ctx context.Context) render.HTML {
+	seats := guideSeatsSlice
 	counter := ui.Counter(ui.CounterConfig{
 		Slice: seats,
 		Ctx:   ctx,
@@ -734,9 +793,11 @@ func exampleSignalStoreCounter() render.HTML {
 	readout := seats.Bind(ctx, "strong", map[string]string{
 		"id": "guide-store-seats-readout",
 	})
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter}, counter, resetBtn),
-		html.Paragraph(html.TextConfig{}, render.Text("Bound seat count: "), readout),
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter}, counter, resetBtn),
+			html.Paragraph(html.TextConfig{}, render.Text("Bound seat count: "), readout),
+		),
 	)
 }
 

@@ -1619,3 +1619,132 @@ func headlessCarouselExample(first, second, third render.HTML) render.HTML {
 		},
 	}, classes)
 }
+
+func headlessFieldRowExample(firstName, lastName render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartFieldRow: "my-field-row",
+	}
+	return headless.FieldRow(classes, firstName, lastName)
+}
+
+func headlessComboboxExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:            "my-combobox",
+		headless.PartLabel:           "my-combobox__label",
+		headless.PartComboboxForm:    "my-combobox__form",
+		headless.PartComboboxInput:   "my-combobox__input",
+		headless.PartComboboxListbox: "my-combobox__listbox",
+		headless.PartComboboxOption:  "my-combobox__option",
+		headless.PartComboboxStatus:  "sr-only",
+		headless.PartText:            "my-combobox__text",
+		headless.PartComboboxMeta:    "my-combobox__meta",
+	}
+	return headless.Combobox(headless.ComboboxProps{
+		ID:             "site-search",
+		Name:           "q",
+		Label:          "Search docs",
+		Placeholder:    "Search components and guides",
+		Island:         &headless.Island{Endpoint: "/islands/search", Signal: "site_search"},
+		NoScriptAction: "/search",
+		DebounceMS:     200,
+	}, classes)
+}
+
+func headlessComboboxRowsExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartComboboxOption: "my-combobox__option",
+		headless.PartText:           "my-combobox__text",
+		headless.PartComboboxMeta:   "my-combobox__meta",
+	}
+	return headless.ComboboxRows("site-search-listbox", []headless.ComboboxOption{
+		{ID: "opt-forms", Value: "forms", Label: "Form validation", Meta: "/docs/forms", Href: "/docs/forms"},
+		{ID: "opt-table", Value: "table", Label: "DataTable", Meta: "/components/datatable", Href: "/components/datatable"},
+	}, classes)
+}
+
+func headlessTableExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-table-wrap",
+		headless.PartScroll:      "my-table-scroll",
+		headless.PartTable:       "my-table",
+		headless.PartCaption:     "sr-only",
+		headless.PartHead:        "my-table__head",
+		headless.PartRow:         "my-table__row",
+		headless.PartSort:        "my-table__sort",
+		headless.PartCell:        "my-table__cell",
+		headless.PartEmpty:       "my-table__empty",
+		headless.PartTableSelect: "my-table__select",
+		headless.PartStatus:      "sr-only",
+	}
+	return headless.Table(headless.TableProps{
+		ID:      "invoices-table",
+		Caption: "Recent invoices",
+		Path:    "/invoices",
+		SortBy:  "amount",
+		SortDir: headless.SortDesc,
+		Columns: []headless.Column{
+			{Key: "pick", SelectAll: "invoice_id"},
+			{Key: "number", Header: "Invoice", RowHeader: true, Sortable: true},
+			{Key: "amount", Header: "Amount", Sortable: true, Variant: "numeric"},
+		},
+		Rows: []headless.Row{
+			{ID: "inv-1042", Cells: map[string]render.HTML{
+				"pick":   render.HTML(`<input type="checkbox" name="invoice_id" value="1042" aria-label="Select INV-1042">`),
+				"number": render.Text("INV-1042"),
+				"amount": render.Text("$2,400.00"),
+			}},
+		},
+	}, classes)
+}
+
+func headlessPaginationExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-pagination",
+		headless.PartPagination:     "my-pagination__list",
+		headless.PartPaginationLink: "my-pagination__link",
+		headless.PartPaginationGap:  "my-pagination__gap",
+	}
+	return headless.Pagination(headless.PaginationProps{
+		ID:        "invoices-pages",
+		AriaLabel: "Invoice pages",
+		Path:      "/invoices",
+		Page:      3,
+		Pages:     12,
+		Window:    1,
+	}, classes)
+}
+
+func headlessSortableListExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:         "my-sortable",
+		headless.PartSortableItem: "my-sortable__item",
+		headless.PartSortableGrip: "my-sortable__grip",
+		headless.PartLabel:        "my-sortable__label",
+	}
+	return headless.SortableList(headless.SortableListProps{
+		ID:          "sprint-backlog",
+		Label:       "Sprint priorities",
+		RPCPath:     "/api/backlog/reorder",
+		Version:     "v14",
+		ConflictRPC: "/api/backlog/rows",
+		Items: []headless.SortableItem{
+			{Key: "task-1", Label: "Verify billing webhook"},
+			{Key: "task-2", Label: "Ship dark-mode tokens"},
+		},
+	}, classes)
+}
+
+func headlessSortableItemsExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartSortableItem: "my-sortable__item",
+		headless.PartSortableGrip: "my-sortable__grip",
+		headless.PartLabel:        "my-sortable__label",
+	}
+	return headless.SortableItems(headless.SortableListProps{
+		Label: "Sprint priorities",
+		Items: []headless.SortableItem{
+			{Key: "task-2", Label: "Ship dark-mode tokens"},
+			{Key: "task-1", Label: "Verify billing webhook"},
+		},
+	}, classes)
+}

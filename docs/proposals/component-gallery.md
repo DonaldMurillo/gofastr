@@ -284,14 +284,14 @@ All eleven now have working examples. See [DataTable](#datatable-add-a-sortable-
 
 ### Building interfaces → Interaction recipes
 
-- `rpc-signal` I Show the returned value and the signal consuming it.
-- `rpc-open-widget` I Show registration and the response that opens the dialog only on success.
-- `rpc-form-signal` I Keep the form in place and demonstrate an invalid response.
-- `rpc-navigate` I Contrast successful navigation with a failed action that stays on the page.
-- `optimisticinlineedit` I Reject an edit and restore the prior value.
-- `optimisticcreate` I Reconcile the pending row with the authoritative server list.
-- `optimisticdelete` I Show cancel, confirm and recovery when deletion fails.
-- `optimisticslow` I Contrast a delayed success and a failed save with retry.
-- `signal-store` E Trace one producer, two consumers and a reset.
-- `signal-animate` E Match the real signal and targets; include a reduced-motion path.
-- `scroll-reveal` E Compare first appearance with reduced motion and content without script.
+- `rpc-signal` – Published (needs user check). Published `/components/rpc-signal` (POST counter fanout into two `BindText` consumers + one-shot `AfterText`/`AfterDisable` vs 500 error toast), verified live fanout in `TestE2E_InteractionRecipeGuides` + axe-core checks.
+- `rpc-open-widget` – Published (needs user check). Published `/components/rpc-open-widget` (204 POST opens `demo-result-modal`, 500 POST stays closed + `WithConfirmDialog` gate), verified modal open/Escape in `TestE2E_InteractionRecipeGuides` + axe-core checks.
+- `rpc-form-signal` – Published (needs user check). Published `/components/rpc-form-signal` (inline JSON submit with `ResetForm` + 422 refusal preserving entered input) and axe-core checks.
+- `rpc-navigate` – Published (needs user check). Published `/components/rpc-navigate` (204 POST + surviving toast + SPA navigate vs 500 refusal staying put + confirm gate) and axe-core checks.
+- `optimisticinlineedit` – Published (needs user check). Published `/components/optimisticinlineedit` (204 commit vs 422 reject/rollback + form RPC companion) and axe-core checks.
+- `optimisticcreate` – Published (needs user check). Published `/components/optimisticcreate` (server-reconciled `BindHTML` list append + 422 failure preserving rows) and axe-core checks.
+- `optimisticdelete` – Published (needs user check). Published `/components/optimisticdelete` (`WithConfirmDialog` cancel/confirm/reconcile + 422 refusal recovery) and axe-core checks.
+- `optimisticslow` – Published (needs user check). Published `/components/optimisticslow` (500ms `aria-busy` commit vs 422 retry + `NetworkRetryBanner` shell wiring) and axe-core checks.
+- `signal-store` – Published (needs user check). Published `/components/signal-store` (package-level `guideWorkspaceSlice` and `guideSeatsSlice` with `RenderCtx`, producer/two consumers/reset + `Counter` binding), verified live fanout and reset in `TestE2E_InteractionRecipeGuides` + axe-core checks.
+- `signal-animate` – Published (needs user check). Published `/components/signal-animate` (one signal toggling classes on two `AnimateOnSignal` targets + `SignalToggle` switch), verified live class toggling and reset in `TestE2E_InteractionRecipeGuides` + axe-core checks.
+- `scroll-reveal` – Published (needs user check). Published `/components/scroll-reveal` (four built-in reveal variants + reduced-motion/no-script resilience card), verified immediate `.cui-revealed` in `TestE2E_InteractionRecipeGuides` + axe-core checks.

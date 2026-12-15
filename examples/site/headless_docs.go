@@ -495,6 +495,48 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessCarouselExample"},
 		Notes:       "The track scrolls cleanly with touch and keyboard even without script; hide script-only controls when JS has not enhanced the carousel.",
 	},
+	"FieldRow": {
+		Summary:     "Groups two or more headless.Field elements side by side inside a horizontal PartFieldRow container.",
+		Description: "Pass your headless.Classes map (mapping PartFieldRow to a responsive flex or grid row class) followed by the child Field nodes. FieldRow takes (Classes, fields...) directly without a separate Props struct.",
+		Source:      []string{"headlessFieldRowExample"},
+		Notes:       "Give PartFieldRow flex-wrap or a responsive minmax grid track so paired fields stack cleanly on narrow phones.",
+	},
+	"Combobox": {
+		Summary:     "Renders an ARIA 1.2 combobox input paired with a role=\"listbox\" popup, keyboard navigation, live status announcements, and either static client filtering, server Island search, or form-embedded Pick mode.",
+		Description: "ID, Name, Label, and either Options or Island (plus NoScriptAction outside Pick mode) are required. headless-combobox drives ArrowUp/ArrowDown active-descendant tracking, Enter activation, Escape dismissal, debounced Island fetches, and hidden Pick value syncing.",
+		Source:      []string{"headlessComboboxExample"},
+		Notes:       "Set Inline: true inside a command palette dialog so Escape bubbles out to close the enclosing modal rather than stopping at the listbox.",
+	},
+	"ComboboxRows": {
+		Summary:     "Renders just the role=\"option\" list items returned by an Island search endpoint to swap into a Combobox listbox.",
+		Description: "Pass the target listbox ID (<ComboboxID>-listbox), the matching ComboboxOption slice, and the same headless.Classes map used by headless.Combobox so option IDs, links, and labels stay in sync.",
+		Source:      []string{"headlessComboboxRowsExample"},
+		Notes:       "ComboboxRows takes (listboxID, options, Classes) directly without a separate Props struct.",
+	},
+	"Table": {
+		Summary:     "Renders a keyboard-scrollable semantic <table> inside a named region with server-driven sort links, RowHeader cells, SelectAll column wiring, Footer, and live status announcements.",
+		Description: "Columns (at least one, each with a unique Key) is required. Sortable columns emit real links preserving Query parameters (or Island RPC attributes when Island is set), while SelectAll emits a header checkbox wired by headless-table to toggle matching row checkboxes.",
+		Source:      []string{"headlessTableExample"},
+		Notes:       "PartScroll receives tabindex=\"0\" and role=\"region\" linked to the table's <caption> so wide tables remain keyboard-scrollable and accessible.",
+	},
+	"Pagination": {
+		Summary:     "Renders Previous, windowed page links, ellipsis gaps, and Next inside a <nav aria-label> landmark while preserving active query parameters.",
+		Description: "AriaLabel, Pages >= 1, and an in-range 1-based Page are required. Pass existing search or filter params via Query (never embedded in Path) so page turns preserve every active filter; set Island to upgrade page links to in-place GET swaps.",
+		Source:      []string{"headlessPaginationExample"},
+		Notes:       "The active page carries aria-current=\"page\", while boundary Previous/Next links omit href and carry aria-disabled=\"true\" with tabindex=\"-1\".",
+	},
+	"SortableList": {
+		Summary:     "Renders an ordered drag-and-drop and keyboard-reorderable list (role=\"listbox\") backed either by a form hidden-input draft (Name) or a server reorder endpoint (RPCPath) with optimistic concurrency (Version + ConflictRPC).",
+		Description: "Label is required; choose either Name (submits ordered hidden inputs inside a form) or RPCPath (POSTs the reordered key array on drop). Share Group across sibling lists for multi-column boards, and handle 409 conflicts by returning fresh rows from ConflictRPC with headless.RenewSortableVersion.",
+		Source:      []string{"headlessSortableListExample"},
+		Notes:       "Empty lists still render the <ol> container so empty kanban columns remain valid drop targets; keyboard users grab, move, and drop rows with Space/Enter and Arrow keys.",
+	},
+	"SortableItems": {
+		Summary:     "Renders just the <li> row fragment (without the outer <ol>) returned by a SortableList's ConflictRPC endpoint when reconciling a 409 version conflict.",
+		Description: "Pass the same SortableListProps (Label and updated Items) and headless.Classes map used by headless.SortableList, and call headless.RenewSortableVersion(w, newVersion) on the HTTP response.",
+		Source:      []string{"headlessSortableItemsExample"},
+		Notes:       "SortableItems shares headless.SortableListProps with SortableList rather than defining its own Props struct.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{
