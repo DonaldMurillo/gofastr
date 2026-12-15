@@ -103,6 +103,10 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(ni), `data-hui-number-input-decrement=""`) || !strings.Contains(string(ni), `data-hui-number-input-for="worker-replicas"`) {
 		t.Fatalf("compiled headlessNumberInputExample missing expected hooks:\n%s", ni)
 	}
+	ig := headlessInputGroupExample()
+	if !strings.Contains(string(ig), `class="my-input-group"`) || !strings.Contains(string(ig), `aria-hidden="true"`) {
+		t.Fatalf("compiled headlessInputGroupExample missing expected structure:\n%s", ig)
+	}
 	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
 		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
@@ -146,6 +150,7 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"Textarea":         {"headlessTextareaExample", `href="/components/textarea"`, "TextareaProps", "data-hui-json"},
 		"Password":         {"headlessPasswordExample", `href="/components/passwordinput"`, "PasswordProps", "data-hui-reveal"},
 		"NumberInput":      {"headlessNumberInputExample", `href="/components/numberinput"`, "NumberInputProps", "data-hui-number-input-decrement"},
+		"InputGroup":       {"headlessInputGroupExample", `href="/components/inputgroup"`, "InputGroupProps", "my-input-group"},
 		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
 		"ToggleAction":     {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
 		"Selection":        {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
@@ -193,7 +198,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64

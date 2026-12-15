@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -50,6 +50,7 @@ func TestLiveGuides(t *testing.T) {
 		"onetimecode":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"numberfield":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"numberinput":      {"headless.NumberInput", `href="/headless/numberinput"`, "/docs/ui-headless"},
+		"inputgroup":       {"headless.InputGroup", `href="/headless/inputgroup"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -638,5 +639,30 @@ func TestE2E_NumberInputGuide(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/numberinput"]') !== null`),
 	); err != nil {
 		t.Fatalf("numberinput guide e2e: %v", err)
+	}
+}
+
+func TestE2E_InputGroupGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/inputgroup"), pageReady(),
+		// Prepend/Append addons are decorative aria-hidden="true".
+		waitFor(`[...document.querySelectorAll('#guide-ig-amount-form .fui-input-group__prepend, #guide-ig-amount-form .fui-input-group__append')].every(el => el.getAttribute('aria-hidden') === 'true')`),
+		// Submitting posts only the raw number without $ or USD.
+		chromedp.Click(chromedp.CSS(`#guide-ig-amount-form button[type="submit"]`)),
+		waitFor(`(() => { const s = document.querySelector('[data-cui-signal="guide-ig-amount-result"]')?.textContent || ''; return s.includes('250.00') && !s.includes('$') && !s.includes('USD'); })()`),
+		// Submitting the domain form posts only the subdomain segment.
+		chromedp.Click(chromedp.CSS(`#guide-ig-domain-form button[type="submit"]`)),
+		waitFor(`(() => { const s = document.querySelector('[data-cui-signal="guide-ig-domain-result"]')?.textContent || ''; return s.includes('acme') && !s.includes('https://'); })()`),
+		// Disabled input inside InputGroup + headless.InputGroup cross-link.
+		waitFor(`document.getElementById('guide-ig-disabled')?.disabled === true && getComputedStyle(document.getElementById('guide-ig-disabled')).cursor === 'not-allowed'`),
+		waitFor(`document.querySelector('#headless a[href="/headless/inputgroup"]') !== null`),
+	); err != nil {
+		t.Fatalf("inputgroup guide e2e: %v", err)
 	}
 }

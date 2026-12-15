@@ -387,17 +387,22 @@ var inputGuides = map[string]componentGuide{
 	"inputgroup": {
 		Use:     "Use InputGroup inside a FormField to attach decorative prefixes or suffixes (currency symbols, units, URL hosts) inside the input border.",
 		Notes:   "Input is required; build it with ui.Control inside ui.FormField so label, hint, and error wiring stay intact. Prepend and Append render with aria-hidden=\"true\" and are never submitted — only the inner control's name=value reaches the server, so include the unit in the label or help text for screen-reader users.",
+		Symbols: []string{"InputGroup", "InputGroupConfig", "FormField", "Control"},
 		Related: []string{"formfield", "numberfield", "textfield", "form"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Labeled currency amount showing submitted payload",
 				Description: "Submit the amount to confirm only the raw number is posted while the $ prefix and USD suffix remain purely visual.",
 				Demo:        exampleInputGroupAmount,
+				Source:      []string{"exampleInputGroupAmount"},
 			},
 			{
-				Title:       "Fixed URL prefix and domain suffix",
-				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment.",
+				ID:          "domain",
+				Title:       "Fixed URL prefix, suffix, and disabled state",
+				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment, or disable the inner Control to mute the whole group.",
 				Demo:        exampleInputGroupDomain,
+				Source:      []string{"exampleInputGroupDomain"},
 			},
 		},
 	},
@@ -1620,6 +1625,24 @@ func exampleInputGroupDomain() render.HTML {
 							Name:         "message",
 							Value:        "acme",
 							NoSpellCheck: true,
+						}),
+						Append: render.Text(".gofastr.app"),
+					})
+				},
+			}),
+			ui.FormField(ui.FormFieldConfig{
+				Label: "Reserved webhook host",
+				For:   "guide-ig-disabled",
+				Help:  "Assigned automatically per workspace.",
+				Input: func(c headless.FieldControl) render.HTML {
+					return ui.InputGroup(ui.InputGroupConfig{
+						Prepend: render.Text("https://"),
+						Input: ui.Control(ui.ControlConfig{
+							Field:    c,
+							Type:     "text",
+							Name:     "webhook_host",
+							Value:    "hooks-us1",
+							Disabled: true,
 						}),
 						Append: render.Text(".gofastr.app"),
 					})
