@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/jcs"
-	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 var (
@@ -121,7 +120,7 @@ func Decode[T any](text string, validate func(T) error) (T, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	d.UseNumber()
-	if d.Decode(&out) != nil || jsonexact.Settle(&out) != nil || validate(out) != nil {
+	if d.Decode(&out) != nil || validate(out) != nil {
 		return zero, ErrInvalid
 	}
 	return out, nil
