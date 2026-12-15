@@ -3,16 +3,19 @@ package aivault
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sync"
 
@@ -26,9 +29,9 @@ var ErrVault = errors.New("protected local AI storage unavailable")
 
 // Vault holds an exclusive profile lock until Close.
 type Vault struct {
-	mu       sync.Mutex
-	lock     *os.File
-	path, id string
+	mu               sync.Mutex
+	lock             *os.File
+	path, id, hostID string
 }
 
 // Open binds a slot to the trusted app, owner and workspace identifiers.
@@ -37,6 +40,10 @@ func Open(appID, owner, workspace string) (*Vault, error) {
 		return nil, ErrVault
 	}
 	dir, err := desktop.DataDir(appID)
+	if err != nil {
+		return nil, ErrVault
+	}
+	hostID, err := installationID(dir)
 	if err != nil {
 		return nil, ErrVault
 	}
@@ -52,7 +59,7 @@ func Open(appID, owner, workspace string) (*Vault, error) {
 		lock.Close()
 		return nil, ErrVault
 	}
-	return &Vault{lock: lock, path: base + ".sealed", id: id}, nil
+	return &Vault{hostID: hostID, lock: lock, path: base + ".sealed", id: id}, nil
 }
 func (v *Vault) Close() error {
 	v.mu.Lock()
@@ -129,4 +136,32 @@ func launch(ctx context.Context, raw string) error {
 		return ErrVault
 	}
 	return nil
+}
+
+// HostID is an installation identifier independent of all account IDs.
+func (v *Vault) HostID() string { return v.hostID }
+
+var hostPattern = regexp.MustCompile("^urn:uuid:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
+
+func installationID(dir string) (string, error) {
+	path := filepath.Join(dir, "ai-host")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		var b [16]byte
+		rand.Read(b[:])
+		b[6] = b[6]&15 | 64
+		b[8] = b[8]&63 | 128
+		id := fmt.Sprintf("urn:uuid:%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+		if err = fileperm.PublishNewOwnerOnly(path, []byte(id)); err == nil {
+			return id, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", ErrVault
+		}
+		raw, err = os.ReadFile(path)
+	}
+	if err != nil || !hostPattern.Match(raw) {
+		return "", ErrVault
+	}
+	return string(raw), nil
 }

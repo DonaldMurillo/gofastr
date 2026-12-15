@@ -17,13 +17,14 @@ import (
 // Host owns a single exclusive OS-protected slot bound to an application,
 // principal and workspace. Read returns nil, nil only on first use.
 type Host interface {
+	HostID() string
 	Read() ([]byte, error)
 	Write([]byte) error
 	OpenBrowser(context.Context, string) error
 }
 type record struct {
 	HostID, Client, Subject, Email, Access, Refresh string
-	Expires                                         int64
+	Expires, RefreshAfter                           int64
 }
 
 // Status contains only fields safe for the current owner's settings view.
@@ -47,7 +48,7 @@ func (*Session) GoString() string { return "ChatGPT plan" }
 
 // New opens a trusted local host. Create exactly one session per slot.
 func New(name string, h Host) (*Session, error) {
-	if name == "" || h == nil {
+	if name == "" || h == nil || h.HostID() == "" {
 		return nil, ai.ErrInvalid
 	}
 	s := &Session{name: name, host: h, gate: make(chan struct{}, 1)}
@@ -56,10 +57,10 @@ func New(name string, h Host) (*Session, error) {
 		return nil, ai.ErrUnavailable
 	}
 	if raw == nil {
-		if err = s.save(record{HostID: random()}); err != nil {
+		if err = s.save(record{HostID: h.HostID()}); err != nil {
 			return nil, err
 		}
-	} else if json.Unmarshal(raw, &s.record) != nil || s.record.HostID == "" || s.record.Client != "" && !clientID.MatchString(s.record.Client) || s.record.Access != "" && (s.record.Subject == "" || s.record.Client == "" || s.record.Refresh == "") {
+	} else if json.Unmarshal(raw, &s.record) != nil || s.record.HostID != h.HostID() || s.record.Client != "" && !clientID.MatchString(s.record.Client) || s.record.Access != "" && (s.record.Subject == "" || s.record.Client == "" || s.record.Refresh == "") {
 		return nil, ai.ErrUnavailable
 	}
 	return s, nil
@@ -116,6 +117,13 @@ func (s *Session) Connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if s.record.Client == "" {
+		r := s.record
+		r.Client = form.Get("client_id")
+		if err := s.save(r); err != nil {
+			return err
+		}
+	}
 	nonce := form.Get("nonce")
 	form.Del("nonce")
 	return s.exchange(ctx, d, form, nonce)
@@ -146,6 +154,7 @@ func (s *Session) exchange(ctx context.Context, d discovery, form url.Values, no
 		return ctx.Err()
 	}
 	r.Access, r.Refresh, r.Expires = t.Access, t.Refresh, time.Now().Unix()+t.Life
+	r.RefreshAfter = int64(t.Earliest)
 	return s.save(r)
 }
 
@@ -184,24 +193,14 @@ func (s *Session) authorized(ctx context.Context, fn func(string) error) error {
 	if s.blocked || s.record.Access == "" {
 		return ai.ErrUnauthorized
 	}
-	if time.Now().Unix()+30 >= s.record.Expires {
-		d, err := s.discover(ctx)
-		if err != nil {
-			return err
-		}
-		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.record.Refresh}, "client_id": {s.record.Client}, "resource": {resource}}
-		// Retire the consumed grant before sending it. An uncertain rotation
-		// requires fresh consent, even across a process restart.
-		if err = s.clear(); err != nil {
-			return err
-		}
-		if err = s.exchange(ctx, d, form, ""); err != nil {
-			return err
-		}
+	if err := s.refresh(ctx); err != nil {
+		return err
 	}
 	err := fn(s.record.Access)
 	if err == ai.ErrUnauthorized {
-		if clearErr := s.clear(); clearErr != nil {
+		r := s.record
+		r.Access, r.Expires = "", 0
+		if clearErr := s.save(r); clearErr != nil {
 			return clearErr
 		}
 	}
@@ -222,15 +221,50 @@ func (s *Session) Stream(ctx context.Context, q ai.Request, y ai.Yield) error {
 	if q.Schema != nil || q.Model == "" || y == nil {
 		return ai.ErrUnsupported
 	}
-	return s.authorized(ctx, func(token string) error { return s.api.Stream(ctx, token, q, y) })
+	var consumerErr error
+	err := s.authorized(ctx, func(token string) error {
+		return s.api.Stream(ctx, token, q, func(text string) error {
+			if consumerErr = y(text); consumerErr != nil {
+				return ai.ErrIncomplete
+			}
+			return nil
+		})
+	})
+	if consumerErr != nil {
+		return consumerErr
+	}
+	return err
 }
 
 func (t tokens) validate(initial bool) error {
-	if t.Scope == nil && initial || t.Scope != nil && (!slices.Contains(strings.Fields(*t.Scope), "chatgpt.tokens.use.direct") || !slices.Contains(strings.Fields(*t.Scope), "resource.invoke")) {
+	if t.Scope == "" && initial || t.Scope != "" && (!slices.Contains(strings.Fields(t.Scope), "chatgpt.tokens.use.direct") || !slices.Contains(strings.Fields(t.Scope), "resource.invoke")) {
 		return ai.ErrUnauthorized
 	}
 	if !strings.EqualFold(t.Kind, "Bearer") || t.Access == "" || t.Refresh == "" || t.Life <= 0 || t.Life > 31536000 {
 		return ai.ErrUnauthorized
+	}
+	return nil
+}
+
+func (s *Session) refresh(ctx context.Context) error {
+	now := time.Now().Unix()
+	if now >= s.record.Expires && now < s.record.RefreshAfter {
+		return ai.ErrUnauthorized
+	}
+	if now+30 >= s.record.Expires && now >= s.record.RefreshAfter {
+		d, err := s.discover(ctx)
+		if err != nil {
+			return err
+		}
+		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.record.Refresh}, "client_id": {s.record.Client}, "resource": {resource}}
+		// Retire the consumed grant before sending it. An uncertain rotation
+		// requires fresh consent, even across a process restart.
+		if err = s.clear(); err != nil {
+			return err
+		}
+		if err = s.exchange(ctx, d, form, ""); err != nil {
+			return err
+		}
 	}
 	return nil
 }
