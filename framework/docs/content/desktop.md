@@ -129,7 +129,9 @@ Use `battery/desktop/desktoptest` (`desktoptest.Run(t, app, d)`) to test the rea
 
 Run `go run ./examples/ai-desktop` to exercise a simulated provider by default behind
 the Desktop permission gate. The example serves its script at `/panel.js`.
-The `tickets` capability requires `tickets:assist` and the installation owner.
+The `tickets` capability requires the installation owner. Inference requires
+`tickets:assist`. Owners can cancel and disconnect after denying inference.
+A `problem` value indicates catalog, reconnect or revocation trouble.
 Pass `provider` (demo, plan or api) to `connect` to obtain identity and
 models. Only demo is enabled by default. The example flags `-chatgpt`
 and `-api-model` opt into plan and API billing respectively. See the AI

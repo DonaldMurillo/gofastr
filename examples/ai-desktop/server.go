@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework/localapp"
 )
 
@@ -54,9 +55,8 @@ func projectHandler(p project, key string) http.Handler {
 			json.NewEncoder(w).Encode(items)
 		case "POST":
 			var t ticket
-			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
-			d.DisallowUnknownFields()
-			if d.Decode(&t) != nil || d.Decode(new(ticket)) != io.EOF || p.create(r.Context(), t) != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, 8192)
+			if !handler.IsJSONContentType(r.Header.Get("Content-Type")) || handler.Bind(r, &t) != nil || p.create(r.Context(), t) != nil {
 				w.WriteHeader(400)
 				return
 			}

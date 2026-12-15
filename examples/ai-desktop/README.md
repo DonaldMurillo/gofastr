@@ -12,8 +12,8 @@ The experimental `-chatgpt` flag offers a separate plan choice.
 Check eligibility before enabling it. The `-api-model MODEL` flag adds a
 separately billed API choice when TICKET_DESK_API_KEY is set. Disconnect
 before changing providers. Neither choice is a fallback. The application
-identity comes from Desktop. The permission gate and the local owner check
-apply to all operations. The WebView supplies selected ticket IDs and a model choice, never
+identity comes from Desktop. Native use permissions and the local owner check
+protect inference. Owner-only cancel and disconnect remain available after denial. The WebView supplies selected ticket IDs and a model choice, never
 instructions or a destination. Progress goes to the main window, and only
 the completed bridge call supplies the final answer.
 
@@ -74,7 +74,14 @@ go build -o dist/ticketdesk ./examples/ai-desktop
 export TICKET_DESK_SESSION="$(openssl rand -hex 32)"
 dist/ticketdesk -serve &
 service_pid=$!
-dist/ticketdesk -shared
+for attempt in {1..50}; do
+  kill -0 "$service_pid" 2>/dev/null || break
+  if curl -s -o /dev/null http://127.0.0.1:17861/field-guide/tickets; then
+    dist/ticketdesk -shared
+    break
+  fi
+  sleep 0.1
+done
 kill "$service_pid"
 unset TICKET_DESK_SESSION
 ```
@@ -132,9 +139,9 @@ dist/ticketdesk -chatgpt
 
 | Target | Evidence | Remaining manual checks |
 | --- | --- | --- |
-| Linux amd64 | Go tests, race checks and Chromium against desktoptest | WebKitGTK, unlocked Secret Service and secret-tool, live consent |
-| macOS | Cross-build only | WKWebView, Keychain, system browser and real plan |
-| Windows | Cross-build only | WebView2, user DPAPI and system browser |
+| Linux amd64 and arm64 | Both cross-built, amd64 Go tests, race checks and Chromium against desktoptest | WebKitGTK, unlocked Secret Service and secret-tool, live consent |
+| macOS amd64 and arm64 | Cross-build only | WKWebView, Keychain, system browser and real plan |
+| Windows amd64 | Cross-build only | WebView2, user DPAPI and system browser |
 
 Run `go test -race ./battery/ai/... ./battery/desktop/aivault ./examples/ai-desktop`.
 Tests use generated RSA keys, in-memory HTTP transports, an actual loopback
