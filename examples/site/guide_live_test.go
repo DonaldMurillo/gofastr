@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -77,6 +77,14 @@ func TestLiveGuides(t *testing.T) {
 		"fileupload":        {"headless.FileUpload", `href="/headless/fileupload"`, "/docs/ui-headless"},
 		"stepwizard":        {"headless.StepWizard", `href="/headless/stepwizard"`, "/docs/ui-headless"},
 		"progresssteps":     {"headless.Steps", `href="/headless/steps"`, "/docs/ui-headless"},
+		"container":         {"headless.Container", `href="/headless/container"`, "/docs/ui-headless"},
+		"stack":             {"headless.Stack", `href="/headless/stack"`, "/docs/ui-headless"},
+		"cluster":           {"headless.Cluster", `href="/headless/cluster"`, "headless.Spacer", `href="/headless/spacer"`, "/docs/ui-headless"},
+		"grid":              {"headless.Grid", `href="/headless/grid"`, "/docs/ui-headless"},
+		"divider":           {"headless.Divider", `href="/headless/divider"`, "/docs/ui-headless"},
+		"card":              {"headless.Card", `href="/headless/card"`, "/docs/ui-headless"},
+		"pageheader":        {"headless.PageHeader", `href="/headless/pageheader"`, "/docs/ui-headless"},
+		"panehost":          {"headless.PaneHost", `href="/headless/panehost"`, "/docs/ui-headless"},
 		"selection":         {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":      {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":         {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -1072,5 +1080,54 @@ func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
 		waitFor(`document.querySelectorAll('#guide-progress-horizontal a.fui-progress-steps__row').length === 2`),
 		chromedp.Click(chromedp.CSS(`#guide-progress-horizontal a[href*="guide-stage=plan"]`)),
 		waitFor(`document.querySelector('[data-guide-progress-stage]')?.textContent?.includes('Plan') && document.querySelectorAll('#guide-progress-horizontal a.fui-progress-steps__row').length === 0`),
+	)
+}
+
+func TestE2E_LayoutAndStructureGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	run := func(name string, w, h int64, actions ...chromedp.Action[chromedp.Void]) {
+		t.Run(name, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(w, h)}, actions...)
+			if err := chromedp.Do(ctx, all...); err != nil {
+				t.Fatalf("%s e2e: %v", name, err)
+			}
+		})
+	}
+	run("listdetail-desktop", 1280, 900,
+		chromedp.Navigate(base+"/components/listdetail"), pageReady(),
+		waitFor(`document.querySelector('[data-guide-ld-detail="layouts"]') !== null`),
+		chromedp.Click(chromedp.CSS(`#example a[href="/components/listdetail?guide-topic=reactivity"]`)),
+		waitFor(`document.querySelector('[data-guide-ld-detail="reactivity"]') !== null`),
+	)
+	run("listdetail-phone", 390, 844,
+		chromedp.Navigate(base+"/components/listdetail?guide-topic=panehost"), pageReady(),
+		waitFor(`document.querySelector('[data-guide-ld-detail="panehost"]') !== null && document.querySelector('#example a.fui-list-detail__back')?.offsetParent !== null`),
+	)
+	run("sticky-bounded", 1280, 900,
+		chromedp.Navigate(base+"/components/sticky"), pageReady(),
+		chromedp.Evaluate[chromedp.Void](`(() => { const b = document.querySelector('#example .fui-box--bounded'); b.scrollTop = 180; })()`),
+		waitFor(`(() => { const b = document.querySelector('#example .fui-box--bounded'); const s = b.querySelector('.fui-sticky'); return b.scrollTop > 100 && s.getBoundingClientRect().top >= b.getBoundingClientRect().top - 2 && s.getBoundingClientRect().top <= b.getBoundingClientRect().top + 40; })()`),
+	)
+	run("panehost-desktop", 1280, 900,
+		chromedp.Navigate(base+"/components/panehost"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-panehost']`),
+		chromedp.Click(chromedp.CSS(`#guide-pane-host button[data-hui-pane-open-control="secondary"]`)),
+		waitFor(`!document.querySelector('#guide-pane-host [data-hui-pane="secondary"]')?.hidden`),
+		chromedp.Click(chromedp.CSS(`#guide-pane-host [data-hui-pane="secondary"] button[data-hui-pane-swap="tertiary"]`)),
+		waitFor(`document.querySelector('#guide-pane-host [data-hui-pane="secondary"]')?.hidden && !document.querySelector('#guide-pane-host [data-hui-pane="tertiary"]')?.hidden`),
+		chromedp.Click(chromedp.CSS(`#guide-pane-host [data-hui-pane="tertiary"] button[data-hui-pane-close]`)),
+		waitFor(`document.querySelector('#guide-pane-host [data-hui-pane="tertiary"]')?.hidden`),
+	)
+	run("panehost-phone-focus-return", 390, 844,
+		chromedp.Navigate(base+"/components/panehost"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-panehost']`),
+		chromedp.Click(chromedp.CSS(`#guide-pane-host button[data-hui-pane-open-control="secondary"]`)),
+		waitFor(`!document.querySelector('#guide-pane-host [data-hui-pane="secondary"]')?.hidden`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`document.querySelector('#guide-pane-host [data-hui-pane="secondary"]')?.hidden && document.activeElement === document.querySelector('#guide-pane-host button[data-hui-pane-open-control="secondary"]')`),
 	)
 }

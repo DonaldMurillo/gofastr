@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -11,213 +13,273 @@ var layoutGuides = map[string]componentGuide{
 	"container": {
 		Use:     "Cap line length and align content to a consistent measure. Use ContainerNarrow for reading or forms, ContainerDefault or ContainerWide for denser layouts, and ContainerPage to align with site header and footer bands.",
 		Notes:   "Width defaults to ContainerDefault (~1080px); ContainerNarrow (~640px), ContainerPage (66rem content plus --size-page-gutter), ContainerWide (~1280px), and ContainerFull are the other valid tokens (unknown values panic). Pad adds vertical page spacing (ContainerPadPage or ContainerPadEnd) and drops its inline gutter inside a Sidebar app frame. Set Start: true when an outer shell already pads the gutter, and As to emit a semantic landmark such as \"section\" or \"main\".",
+		Symbols: []string{"Container", "ContainerConfig", "ContainerWidth", "ContainerPad"},
 		Related: []string{"box", "stack", "grid", "center"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Reading width vs application width",
 				Description: "Compare ContainerNarrow for focused prose against ContainerWide for dense application views.",
 				Demo:        exampleContainerWidths,
+				Source:      []string{"exampleContainerWidths"},
 			},
 			{
+				ID:          "start-aligned",
 				Title:       "Start-aligned semantic container",
 				Description: "Set Start: true inside a shell that already provides gutters, and As to choose the wrapper element.",
 				Demo:        exampleContainerStart,
+				Source:      []string{"exampleContainerStart"},
 			},
 		},
 	},
 	"stack": {
 		Use:     "Arrange children vertically with a spacing token instead of ad-hoc margins so vertical rhythm stays uniform across themes and densities.",
 		Notes:   "Gap defaults to ui.GapMD (--spacing-md); other tokens are GapNone, GapXS, GapSM, GapLG, GapXL, and Gap2XL. Set TrimMargins: true to zero direct children's block margins so Gap owns vertical spacing. Screen: true builds a 100dvh page column with the last child pinned to the bottom, and StickyHeader: true pins a direct <header> child while publishing --ui-sticky-top for Sticky regions below it.",
+		Symbols: []string{"Stack", "StackConfig", "Gap", "Align"},
 		Related: []string{"cluster", "grid", "box", "divider"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Compact vs roomy gap tokens",
 				Description: "The same three items stacked with GapSM for dense lists and GapXL for separated sections.",
 				Demo:        exampleStackSpacing,
+				Source:      []string{"exampleStackSpacing"},
 			},
 			{
+				ID:          "align-trim",
 				Title:       "Cross-axis alignment with trimmed margins",
 				Description: "AlignStart stops children from stretching full width while TrimMargins hands paragraph rhythm to Gap.",
 				Demo:        exampleStackAlign,
+				Source:      []string{"exampleStackAlign"},
 			},
 		},
 	},
 	"cluster": {
 		Use:     "Place inline actions, tags, or metadata in a horizontal row that wraps naturally on narrow screens. Use Grid instead when items should align in columns.",
 		Notes:   "Defaults to GapMD, horizontal flex wrapping, and center cross-axis alignment. Use Justify: ui.JustifyBetween or insert ui.Spacer() to separate leading and trailing items. Reserve NoWrap: true for chrome that always fits, and pair Shrink: true with NoWrap: true so the last child absorbs narrow widths.",
+		Symbols: []string{"Cluster", "ClusterConfig", "Spacer", "Justify"},
 		Related: []string{"stack", "grid", "toolbar", "pageheader"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Wrapping action row",
 				Description: "Multiple actions share a single line on wide viewports and wrap cleanly on narrow phones.",
 				Demo:        exampleClusterActions,
+				Source:      []string{"exampleClusterActions"},
 			},
 			{
+				ID:          "spacer",
 				Title:       "Split header row with Spacer",
 				Description: "Insert ui.Spacer() to push secondary metadata or links to the trailing edge.",
 				Demo:        exampleClusterSpacer,
+				Source:      []string{"exampleClusterSpacer"},
 			},
 		},
 	},
 	"grid": {
 		Use:     "Lay out equal-weight cards or panels in responsive columns without hand-written media queries. Use Cluster when children have uneven natural widths.",
 		Notes:   "Min defaults to \"16rem\" and caps each track with min(Min, 100%) so narrow viewports never overflow. Whole-rem values from 1rem through 64rem work across every browser under strict CSP via data-min rules. Set Fill: true to switch from auto-fit to auto-fill so a short last row keeps the same column width as a full row.",
+		Symbols: []string{"Grid", "GridConfig"},
 		Related: []string{"cluster", "stack", "card", "container"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Minimum track width changes column count",
 				Description: "Four identical tiles pack into more columns at Min 10rem than at Min 20rem in the same container.",
 				Demo:        exampleGridMinWidth,
+				Source:      []string{"exampleGridMinWidth"},
 			},
 			{
+				ID:          "auto-fill",
 				Title:       "Auto-fill preserves track width",
 				Description: "With Fill: true, two items keep their grid track width instead of stretching across the entire row.",
 				Demo:        exampleGridAutoFill,
+				Source:      []string{"exampleGridAutoFill"},
 			},
 		},
 	},
 	"center": {
 		Use:     "Center children on both axes inside a region that has explicit height, such as an empty canvas, media frame, or full-screen sign-in layout.",
 		Notes:   "MinHeight defaults to \"\" (fits its parent's height); the only non-empty values are \"viewport\" (100vh with 100dvh override) and \"screen\" (100dvh), and any other value panics. When MinHeight is empty, place Center inside a height-bearing parent such as AspectRatioComponent so vertical centering is visible.",
+		Symbols: []string{"Center", "CenterConfig"},
 		Related: []string{"aspectratio", "box", "container", "authcard"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Centered inside a height-bearing frame",
 				Description: "AspectRatioComponent gives the parent visible block height so vertical and horizontal centering are clear.",
 				Demo:        exampleCenterFramed,
+				Source:      []string{"exampleCenterFramed"},
 			},
 		},
 	},
 	"box": {
 		Use:     "Wrap arbitrary content with token-scaled padding, an optional surface background or border, or a bounded scroll region. Choose Card when you want heading, description, footer, or whole-card link slots.",
 		Notes:   "Pad defaults to BoxPadNone (\"\"); valid tokens are BoxPadSM, BoxPadMD, BoxPadLG, and BoxPadXL (unknown values panic). Surface and Outlined combine freely. Bounded: true caps block size at --ui-box-bounded-size (20rem), enables contained overflow scrolling, and resets --ui-sticky-top to 0px so Sticky children pin to the box top.",
+		Symbols: []string{"Box", "BoxConfig", "BoxPad"},
 		Related: []string{"card", "container", "stack", "sticky"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Padding and surface token combinations",
 				Description: "Compare Outlined with BoxPadSM, Surface with BoxPadMD, and Surface plus Outlined with BoxPadXL on identical copy.",
 				Demo:        exampleBoxTokens,
+				Source:      []string{"exampleBoxTokens"},
 			},
 			{
+				ID:          "bounded",
 				Title:       "Bounded scroll container",
 				Description: "Bounded caps the height at 20rem and keeps long content scrolling inside its own frame.",
 				Demo:        exampleBoxBounded,
+				Source:      []string{"exampleBoxBounded"},
 			},
 		},
 	},
 	"divider": {
 		Use:     "Separate sibling groups horizontally between sections or vertically inside an inline metadata bar. Omit dividers when Stack spacing already communicates the boundary.",
 		Notes:   "Orientation defaults to DividerHorizontal, rendering a semantic <hr>. Setting Label switches to a div with role=\"separator\" and flanking lines. DividerVertical renders an inline 1em rule with aria-orientation=\"vertical\" for horizontal Cluster rows; forced-colors mode keeps the rule visible with CanvasText.",
+		Symbols: []string{"Divider", "DividerConfig", "DividerOrientation"},
 		Related: []string{"stack", "cluster", "box", "toolbar"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Labelled horizontal separator",
 				Description: "Set Label to split alternative paths with a centered caption between flanking lines.",
 				Demo:        exampleDividerLabelled,
+				Source:      []string{"exampleDividerLabelled"},
 			},
 			{
+				ID:          "vertical",
 				Title:       "Vertical divider in inline metadata",
 				Description: "Place DividerVertical between short labels and links inside a Cluster.",
 				Demo:        exampleDividerVertical,
+				Source:      []string{"exampleDividerVertical"},
 			},
 		},
 	},
 	"aspectratio": {
 		Use:     "Reserve a fixed width-to-height frame for images, embeds, or preview canvases so surrounding layout never shifts as media loads.",
 		Notes:   "The constructor is ui.AspectRatioComponent and Ratio is required (empty or unknown values panic). Valid tokens are AspectRatio1_1, 4_3, 16_9, 21_9, 3_4, 3_2, 2_3, and AspectRatioAuto. Non-auto ratios position the single direct child at inset: 0 (100% width and height) and style a direct <iframe> with the theme border and radius.",
+		Symbols: []string{"AspectRatioComponent", "AspectRatioConfig", "AspectRatio"},
 		Related: []string{"image", "thumbnail", "center", "grid"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Widescreen vs square frames",
 				Description: "Compare AspectRatio16_9 and AspectRatio1_1 side by side with stable reserved space.",
 				Demo:        exampleAspectRatioComparison,
+				Source:      []string{"exampleAspectRatioComparison"},
 			},
 		},
 	},
 	"sticky": {
 		Use:     "Keep a section bar, status strip, or bottom action bar pinned while its scrolling ancestor moves past.",
 		Notes:   "Edge defaults to StickyTop, Offset to StickyOffsetNone (\"0\"), and ZIndexTier to \"sticky\" (dropdown, modal, popover, and toast are the other valid tiers; unknown values panic). Top offsets add to --ui-sticky-top, which Stack{StickyHeader: true} sets to the site header height and Box{Bounded: true} resets to 0px. Browsers supporting CSS scroll-state queries add a bottom hairline while a top bar is stuck.",
+		Symbols: []string{"Sticky", "StickyConfig", "StickyEdge", "StickyOffset"},
 		Related: []string{"box", "stack", "workbench", "anchoredrail"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Sticky bar with offset in a bounded region",
 				Description: "Scroll inside the bordered 20rem box to watch the header stay pinned at StickyOffsetSm.",
 				Demo:        exampleStickyBounded,
+				Source:      []string{"exampleStickyBounded"},
 			},
 		},
 	},
 	"card": {
 		Use:     "Group related summary text, metadata, and actions on a themed surface. Set Href when the whole card navigates to one destination, or HeadingHref when a clickable card also holds independent controls.",
 		Notes:   "Variant defaults to CardElevated; CardOutlined, CardFlat, and CardRow are built in (register more with ui.RegisterCardVariant; unknown names panic). HeadingLevel defaults to 3. Never nest interactive controls inside a Card with Href—use HeadingHref instead so Action and Footer remain independently focusable. Combining Href with Action, HeadingHref, or Article panics.",
+		Symbols: []string{"Card", "CardConfig", "CardVariant"},
 		Related: []string{"box", "grid", "link", "recordsummary"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Whole-card link vs independent actions",
 				Description: "Contrast Href for a single destination with HeadingHref plus separate footer links.",
 				Demo:        exampleCardLinkPatterns,
+				Source:      []string{"exampleCardLinkPatterns"},
 			},
 			{
+				ID:          "variants",
 				Title:       "Surface chrome variants",
 				Description: "Compare CardElevated, CardOutlined, CardFlat, and dense linked CardRow treatments.",
 				Demo:        exampleCardVariants,
+				Source:      []string{"exampleCardVariants"},
 			},
 		},
 	},
 	"pageheader": {
 		Use:     "Introduce a screen or embedded pane with an eyebrow, title, optional badge, subtitle, and trailing actions. Set HeadingLevel to 2 or 3 inside nested panes so the document keeps one <h1>.",
 		Notes:   "Title is required and HeadingLevel defaults to 1. Pass Compact: true to remove outer padding and the bottom divider in side panes or cards. Title balances lines and breaks long words with overflow-wrap: anywhere, and Actions wraps beneath the title on narrow viewports.",
+		Symbols: []string{"PageHeader", "PageHeaderConfig"},
 		Related: []string{"recordsummary", "breadcrumbs", "cluster", "container"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Compact title-only header",
 				Description: "Set HeadingLevel: 3 and Compact: true for a clean sub-section or pane title without an extra <h1>.",
 				Demo:        examplePageHeaderMinimal,
+				Source:      []string{"examplePageHeaderMinimal"},
 			},
 			{
+				ID:          "wrapping-actions",
 				Title:       "Long title with badge and wrapping actions",
 				Description: "Badge and Actions wrap gracefully under a long title on narrow screens without overflowing.",
 				Demo:        examplePageHeaderLongActions,
+				Source:      []string{"examplePageHeaderLongActions"},
 			},
 		},
 	},
 	"listdetail": {
 		Use:     "Pair a scrollable master list beside a routed detail slot. Mount ListDetail in a shared group layout so navigating to another record replaces only Detail while keeping list DOM and scroll position intact.",
 		Notes:   "ListLabel is required and names the scrollable <nav> landmark (tabindex=\"0\" for keyboard scrolling). Below 48rem (768px), panes stack by default; set MobileSinglePane: true to show only the list when Detail renders ui.ListDetailPlaceholder(...) and only the detail with a phone-only BackHref link when a record is selected. BackHref panics unless MobileSinglePane is true.",
+		Symbols: []string{"ListDetail", "ListDetailConfig", "ListDetailPlaceholder"},
 		Related: []string{"panehost", "workbench", "card", "sidebar"},
 		Examples: []componentExample{
 			{
-				Title:       "Mobile single-pane with back link",
-				Description: "Enable MobileSinglePane and BackHref so phones display the selected detail alone with a link back to the list.",
-				Demo:        exampleListDetailSelected,
+				ID:          "example",
+				Title:       "Interactive record selection with MobileSinglePane back link",
+				Description: "Click another topic in the list to route Detail via ?guide-topic=; below 48rem MobileSinglePane displays the selected detail alone with BackHref above it.",
+				RenderCtx:   exampleListDetailSelected,
+				Source:      []string{"exampleListDetailSelected"},
 			},
 			{
+				ID:          "placeholder",
 				Title:       "Index placeholder for narrow screens",
 				Description: "Wrap the unselected prompt in ui.ListDetailPlaceholder so phones show the list instead of an empty detail pane.",
 				Demo:        exampleListDetailPlaceholder,
+				Source:      []string{"exampleListDetailPlaceholder"},
 			},
 		},
 	},
 	"workbench": {
 		Use:     "Build a two-pane inspector or editor screen with a fixed-width scrolling rail beside a preview pane. Prefer ListDetail for routed record lists and PaneHost when side panes open on demand.",
 		Notes:   "RailWidth accepts WorkbenchRailNarrow (240px), WorkbenchRailDefault (320px), or WorkbenchRailWide (480px); unknown values panic. Workbench is a 100dvh viewport shell whose rail scrolls independently while a direct <iframe> in Pane fills edge to edge; below 720px the rail stacks above the pane. Wrap in Box{Bounded: true} when embedding inline previews.",
+		Symbols: []string{"Workbench", "WorkbenchConfig", "WorkbenchRailWidth"},
 		Related: []string{"listdetail", "panehost", "box", "sticky"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Overflowing inspector rail beside a preview pane",
 				Description: "Populate the narrow rail with enough controls to scroll while the preview pane stays anchored beside it.",
 				Demo:        exampleWorkbenchInspector,
+				Source:      []string{"exampleWorkbenchInspector"},
 			},
 		},
 	},
 	"panehost": {
 		Use:     "Compose a master-detail workspace where secondary and tertiary panes open beside the primary view on desktop and adapt into overlay drawers on phones.",
 		Notes:   "Primary is required (empty panics). Wire buttons with interactive.OpenPaneOnClick, interactive.SwapPaneOnClick, and interactive.ClosePaneOnClick (pass \"\" to close the topmost pane). At or below 768px, open side panes switch to fixed overlay drawers with a Tab focus trap, scroll lock, Escape and backdrop dismissal, and focus restoration to the opening trigger. Add DeepLinkParam with interactive.PaneKey and ui.PaneDeepLink on the server to sync open panes with the URL.",
+		Symbols: []string{"PaneHost", "PaneHostConfig", "PaneDeepLink"},
 		Related: []string{"listdetail", "workbench", "drawer", "modal"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Secondary and tertiary panes with swap and focus return",
 				Description: "Open either side pane, swap between them, and close with the button or Escape to return focus to the trigger.",
 				Demo:        examplePaneHostWorkspace,
+				Source:      []string{"examplePaneHostWorkspace"},
 			},
 		},
 	},
@@ -560,6 +622,10 @@ func exampleStickyBounded() render.HTML {
 			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true}, render.Text("Step 6 · Shift canary traffic")),
 			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true}, render.Text("Step 7 · Promote full traffic")),
 			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true}, render.Text("Step 8 · Archive previous build")),
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true}, render.Text("Step 9 · Verify webhook delivery")),
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true}, render.Text("Step 10 · Rotate staging tokens")),
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true}, render.Text("Step 11 · Snapshot search index")),
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true}, render.Text("Step 12 · Publish release notes")),
 		),
 	)
 }
@@ -640,22 +706,44 @@ func examplePageHeaderLongActions() render.HTML {
 	)
 }
 
-func exampleListDetailSelected() render.HTML {
+func exampleListDetailSelected(ctx context.Context) render.HTML {
+	type topic struct {
+		Slug, Title, Summary, DocHref, Detail string
+	}
+	topics := []topic{
+		{"layouts", "Screens and layouts", "Shared shells and kept navigation layers.", "/docs/layouts", "Kept group layout layers preserve this list's scroll offset while Detail swaps on navigation."},
+		{"reactivity", "Reactivity model", "Signals, RPC, polling, and SSE push.", "/docs/reactivity", "Server state stays in the database or query string; in-page updates hydrate islands without a full reload."},
+		{"panehost", "Pane host", "Openable side panes and mobile drawers.", "/docs/pane-host", "Desktop opens secondary and tertiary panes side by side while phones promote active panes to overlay drawers."},
+	}
+	selected := topics[0]
+	want := guideQuery(ctx).Get("guide-topic")
+	for _, t := range topics {
+		if t.Slug == want {
+			selected = t
+			break
+		}
+	}
+	cards := make([]render.HTML, len(topics))
+	for i, t := range topics {
+		cards[i] = ui.Card(ui.CardConfig{
+			Heading:     t.Title,
+			Description: t.Summary,
+			Href:        "/components/listdetail?guide-topic=" + t.Slug,
+			Variant:     ui.CardRow,
+		})
+	}
 	return ui.ListDetail(ui.ListDetailConfig{
 		ListLabel:        "Guide layout topics",
 		MobileSinglePane: true,
 		BackHref:         "/components/listdetail",
 		BackLabel:        "All topics",
-		List: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-			ui.Card(ui.CardConfig{Heading: "Screens and layouts", Description: "Shared shells and kept navigation layers.", Href: "/docs/layouts", Variant: ui.CardRow}),
-			ui.Card(ui.CardConfig{Heading: "Reactivity model", Description: "Signals, RPC, polling, and SSE push.", Href: "/docs/reactivity", Variant: ui.CardRow}),
-			ui.Card(ui.CardConfig{Heading: "Pane host", Description: "Openable side panes and mobile drawers.", Href: "/docs/pane-host", Variant: ui.CardRow}),
-		),
+		List:             ui.Stack(ui.StackConfig{Gap: ui.GapSM}, cards...),
 		Detail: ui.Card(ui.CardConfig{
-			Heading:     "Screens and layouts",
-			Description: "Kept group layout layers preserve this list's scroll offset while Detail swaps on navigation.",
+			Heading:     selected.Title,
+			Description: selected.Detail,
 			Variant:     ui.CardOutlined,
-			Footer:      ui.Link(ui.LinkConfig{Href: "/docs/layouts", Text: "Open full layouts guide"}),
+			ExtraAttrs:  html.Attrs{"data-guide-ld-detail": selected.Slug},
+			Footer:      ui.Link(ui.LinkConfig{Href: selected.DocHref, Text: "Open full guide"}),
 		}, html.Paragraph(html.TextConfig{}, render.Text("Narrow the viewport below 48rem to see Detail take the full width with the BackHref link above it."))),
 	})
 }

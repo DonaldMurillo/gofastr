@@ -125,6 +125,10 @@ func layoutCSS(_ style.Theme) string {
   overscroll-behavior: contain;
   --ui-sticky-top: 0px;
 }
+:where([data-cui-comp="ui-layout"]).fui-box--bounded:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
 [data-cui-comp="ui-layout"].fui-box--pad-sm { padding: var(--spacing-sm, 4px); }
 [data-cui-comp="ui-layout"].fui-box--pad-md { padding: var(--spacing-md, 8px); }
 [data-cui-comp="ui-layout"].fui-box--pad-lg { padding: var(--spacing-lg, 16px); }

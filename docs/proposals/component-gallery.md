@@ -156,20 +156,20 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 
 ### Layout and page structure
 
-- `container` – Compare reading width with an application-width container.
-- `stack` – Show the same children with two gap tokens.
-- `cluster` – Let several actions wrap on a narrow phone.
-- `grid` – Show when the minimum track width changes the column count.
-- `center` – Give the parent visible height so vertical alignment is evident.
-- `box` – Compare padding and surface tokens on identical content.
-- `divider` – Show horizontal and vertical placement in context.
-- `aspectratio` – Compare wide and square media with stable reserved space.
-- `sticky` – Scroll a bounded region and demonstrate the offset.
-- `card` – Contrast a linked card with a card containing independent actions.
-- `pageheader` – Show title alone and actions wrapping under a long title.
-- `listdetail` E Route to a second record while preserving list position; show the phone view.
-- `workbench` – Demonstrate independent scrolling with enough items to overflow.
-- `panehost` – Open a side pane and return focus after closing it on a phone.
+- `container` – Published (needs user check). Embedded `guide_layout.go` in `guide_code.go`, published `/components/container` (reading width vs wide + start-aligned semantic section) and `/headless/container` (with compiled `headlessContainerExample`), and added axe-core checks.
+- `stack` – Published (needs user check). Published `/components/stack` (`GapSM` vs `GapXL` + `AlignStart` with `TrimMargins`) and `/headless/stack` (with compiled `headlessStackExample`), and added axe-core checks.
+- `cluster` – Published (needs user check). Mapped `cluster` → `headless.Cluster` + `headless.Spacer` in `guide_headless.go`, published `/components/cluster` (wrapping actions + `Spacer` split row), `/headless/cluster`, and `/headless/spacer` (with compiled examples), and added axe-core checks.
+- `grid` – Published (needs user check). Published `/components/grid` (`Min: 10rem` vs `20rem` + `Fill: true` auto-fill) and `/headless/grid` (with compiled `headlessGridExample`), and added axe-core checks.
+- `center` – Published (needs user check). Published `/components/center` (framed inside `AspectRatioComponent` for visible vertical & horizontal centering) and axe-core checks.
+- `box` – Published (needs user check). Fixed a real WCAG `scrollable-region-focusable` defect in `framework/ui/layout.go` + `styles_primitives.go`: `Box{Bounded: true}` now emits `tabindex="0"` (unless overridden in `ExtraAttrs`) with a `:focus-visible` outline so keyboard users can scroll bounded boxes; published `/components/box` (padding/surface/outlined matrix + `Bounded: true` 20rem scroll container), `TestBoxBoundedIsKeyboardFocusable`, and axe-core checks.
+- `divider` – Published (needs user check). Published `/components/divider` (labelled horizontal separator + `DividerVertical` inside `Cluster`) and `/headless/divider` (with compiled `headlessDividerExample`), and added axe-core checks.
+- `aspectratio` – Published (needs user check). Fixed `Symbols` to reference `AspectRatioComponent`/`AspectRatioConfig`/`AspectRatio`, published `/components/aspectratio` (`16:9` vs `1:1`), and added axe-core checks.
+- `sticky` – Published (needs user check). Published `/components/sticky` (`StickyOffsetSm` inside a `Bounded` 20rem box) and verified scroll-pinning in `TestE2E_LayoutAndStructureGuides` + axe-core checks.
+- `card` – Published (needs user check). Published `/components/card` (whole-card `Href` vs stretched `HeadingHref` with independent footer links + all 4 variants) and `/headless/card` (with compiled `headlessCardExample`), and added axe-core checks.
+- `pageheader` – Published (needs user check). Published `/components/pageheader` (compact title-only `HeadingLevel: 3` + long wrapping title with badge and actions) and `/headless/pageheader` (with compiled `headlessPageHeaderExample`), and added axe-core checks.
+- `listdetail` – Published (needs user check). Made `exampleListDetailSelected` live interactive via `?guide-topic=` routing + `MobileSinglePane` back link on phone viewports alongside `ListDetailPlaceholder`, published `/components/listdetail`, and verified both desktop switching and 390px phone back link in `TestE2E_LayoutAndStructureGuides` + axe-core checks.
+- `workbench` – Published (needs user check). Published `/components/workbench` (overflowing narrow inspector rail with sticky header beside preview pane) and axe-core checks.
+- `panehost` – Published (needs user check). Published `/components/panehost` (secondary & tertiary panes with swap, Escape dismissal, and mobile overlay focus return) and `/headless/panehost` (plus `/headless/section`), and verified desktop open/swap/close + 390px phone Escape focus return in `TestE2E_LayoutAndStructureGuides` + axe-core checks.
 
 ### Navigation
 

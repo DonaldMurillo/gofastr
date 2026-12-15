@@ -93,6 +93,21 @@ func TestBoxBounded(t *testing.T) {
 	}
 }
 
+func TestBoxBoundedIsKeyboardFocusable(t *testing.T) {
+	bounded := string(Box(BoxConfig{Bounded: true}, render.Text("line")))
+	if !strings.Contains(bounded, `tabindex="0"`) {
+		t.Fatalf("Bounded Box must emit tabindex=\"0\" for keyboard scrolling:\n%s", bounded)
+	}
+	unbounded := string(Box(BoxConfig{}, render.Text("line")))
+	if strings.Contains(unbounded, `tabindex=`) {
+		t.Fatalf("unbounded Box should not emit tabindex:\n%s", unbounded)
+	}
+	css := layoutCSS(style.DefaultTheme())
+	if !strings.Contains(css, ".fui-box--bounded:focus-visible") {
+		t.Fatalf("layoutCSS missing .fui-box--bounded:focus-visible rule:\n%s", css)
+	}
+}
+
 func TestBoxNoPadEmitsNoPadClass(t *testing.T) {
 	h := Box(BoxConfig{}, render.Text("x"))
 	if strings.Contains(string(h), "fui-box--pad-") {
