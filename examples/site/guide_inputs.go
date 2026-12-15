@@ -298,13 +298,23 @@ var inputGuides = map[string]componentGuide{
 	},
 	"passwordinput": {
 		Use:     "Use PasswordInput inside a FormField for sign-in, sign-up, and password-change forms that need a show/hide reveal toggle.",
-		Notes:   "Name and either ID or Field.ID are required; pass Field from ui.FormField so labels, hints, required markers, and server errors stay wired. Always set Autocomplete to match the task: \"current-password\" for sign-in and \"new-password\" for registration or resets. Toggling reveal switches type between password and text, updates aria-pressed, and keeps focus in the input. CopyButton refuses to copy password inputs.",
+		Notes:   "Name and either ID or Field.ID are required; pass Field from ui.FormField so labels, hints, required markers, and server errors stay wired. Always set Autocomplete to match the task: \"current-password\" for sign-in and \"new-password\" for registration or resets. Toggling reveal switches type between password and text, updates aria-pressed, and keeps focus in the input while keeping spellcheck and autocapitalize disabled. Disabled disables both the input and its reveal button. CopyButton refuses to copy password inputs even while revealed.",
+		Symbols: []string{"PasswordInput", "PasswordInputConfig", "FormField"},
 		Related: []string{"onetimecode", "textfield", "formfield", "authcard"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Reveal toggle and autofill purpose",
-				Description: "Pair current-password for existing credentials with new-password and MinLength for password updates; click Show on either field.",
+				Description: "Pair current-password for existing credentials with new-password and MinLength for password updates; click Show on either field to toggle visibility without losing focus.",
 				Demo:        examplePasswordInputAutofill,
+				Source:      []string{"examplePasswordInputAutofill"},
+			},
+			{
+				ID:          "states",
+				Title:       "Server validation and disabled state",
+				Description: "FormField owns the error message and flows Invalid onto the PasswordInput shell. Enter at least 12 characters and click Verify passphrase to clear the server error, or submit a shorter value to re-trigger it.",
+				Demo:        examplePasswordInputStates,
+				Source:      []string{"examplePasswordInputStates"},
 			},
 		},
 	},
@@ -1312,6 +1322,45 @@ func examplePasswordInputAutofill() render.HTML {
 					Autocomplete: "new-password",
 					MinLength:    12,
 					EnterKeyHint: "done",
+				})
+			},
+		}),
+	)
+}
+
+func examplePasswordInputStates() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-pw-states-form",
+		Action:      "/__gallery/demo-form?demo=password-check",
+		SubmitLabel: "Verify passphrase",
+		ExtraAttrs: interactive.Post("/__site/password/check").
+			OnSuccessToast("Passphrase accepted").Attrs(),
+	},
+		ui.FormField(ui.FormFieldConfig{
+			Label:    "Vault passphrase",
+			For:      "guide-pw-vault",
+			Required: true,
+			Help:     "Use at least 12 characters.",
+			Error:    "Must be at least 12 characters.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.PasswordInput(ui.PasswordInputConfig{
+					Name:         "passphrase",
+					Field:        c,
+					Autocomplete: "new-password",
+					Placeholder:  "Enter at least 12 characters…",
+				})
+			},
+		}),
+		ui.FormField(ui.FormFieldConfig{
+			Label: "Recovery key (locked)",
+			For:   "guide-pw-disabled",
+			Help:  "Managed by your workspace hardware key policy.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.PasswordInput(ui.PasswordInputConfig{
+					Name:        "recovery_key",
+					Field:       c,
+					Placeholder: "Managed by SSO policy",
+					Disabled:    true,
 				})
 			},
 		}),
