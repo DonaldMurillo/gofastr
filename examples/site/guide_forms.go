@@ -1,9 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -26,8 +32,9 @@ var (
 
 var formGuides = map[string]componentGuide{
 	"form": {
-		Use:   "Use Form for server-validated submissions, CSRF-protected POST forms, or forms that render a top-of-form validation summary. Use Method \"GET\" for non-mutating filter forms that reflect state in the URL.",
-		Notes: "Action is required and panics if empty or unsafe; Method defaults to \"POST\" (\"GET\" or \"POST\" only). Pass Ctx on POST forms so Form emits the masked _csrf hidden input automatically. Setting Errors or Summary requires ID (the summary derives <ID>-errors) and pairs with ui.FormFieldFor per field. SubmitLabel defaults to \"Save\"; set HideSubmit for custom action rows, Wide to lift the readable-measure cap around FormFrame, Multipart for file uploads, and LeaveGuard to warn before discarding unsaved edits.",
+		Use:     "Use Form for server-validated submissions, CSRF-protected POST forms, or forms that render a top-of-form validation summary. Use Method \"GET\" for non-mutating filter forms that reflect state in the URL.",
+		Notes:   "Action is required and panics if empty or unsafe; Method defaults to \"POST\" (\"GET\" or \"POST\" only). Pass Ctx on POST forms so Form emits the masked _csrf hidden input automatically. Setting Errors or Summary requires ID (the summary derives <ID>-errors) and pairs with ui.FormFieldFor per field. For JSON RPC forms, return handler.ValidationError so formerrors.js populates [data-hui-field-error] inline without a page reload. SubmitLabel defaults to \"Save\"; set HideSubmit for custom action rows, Wide to lift the readable-measure cap around FormFrame, Multipart for file uploads, and LeaveGuard to warn before discarding unsaved edits.",
+		Symbols: []string{"Form", "FormConfig", "FormFieldFor", "FieldErrors"},
 		Related: []string{
 			"formfield",
 			"validationsummary",
@@ -36,25 +43,32 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
-				Title:       "GET form with default submit",
-				Description: "Submits non-sensitive parameters into the page query string so the browser URL shows the serialized field names and values.",
-				Demo:        exampleFormGet,
+				ID:          "example",
+				Title:       "Server-rendered validation summary and recovery",
+				Description: "Submit with invalid values to see ValidationSummary and FormFieldFor errors, click a summary link to jump straight to that field, then correct both inputs and submit to succeed.",
+				RenderCtx:   exampleFormValidation,
+				Source:      []string{"exampleFormValidation"},
 			},
 			{
-				Title:       "Server validation errors",
-				Description: "Setting Errors and ID renders a focusable ValidationSummary above the fields while FormFieldFor attaches each error to its input.",
-				Demo:        exampleFormValidation,
+				ID:          "rpc-validation",
+				Title:       "Zero-reload RPC validation with formerrors.js",
+				Description: "Post JSON with interactive.Post to a handler returning handler.ValidationError; formerrors.js maps each field violation into its reserved [data-hui-field-error] slot and clears every error on success.",
+				Demo:        exampleFormRPCValidation,
+				Source:      []string{"exampleFormRPCValidation"},
 			},
 			{
+				ID:          "leave-guard",
 				Title:       "Full-width submit and leave guard",
 				Description: "SubmitFullWidth stretches the primary submit button across narrow shells, and LeaveGuard prompts before navigating away from edited fields.",
 				Demo:        exampleFormLeaveGuard,
+				Source:      []string{"exampleFormLeaveGuard"},
 			},
 		},
 	},
 	"formfield": {
-		Use:   "Use FormField to wrap custom controls such as PasswordInput, InputGroup, or ui.Control with consistent label, help text, required state, and error wiring. For standard inputs, prefer TextField, NumberField, or DateField.",
-		Notes: "Label, For, and Input are required and panic when omitted. FormField passes a headless.FieldControl into Input carrying id, aria-describedby (error id before help id), aria-invalid, and required so the label and descriptions stay synchronized. Set ReserveError: true when an RPC form populates errors into the reserved [data-hui-field-error] slot without vertical layout shift.",
+		Use:     "Use FormField to wrap custom controls such as PasswordInput, InputGroup, or ui.Control with consistent label, help text, required state, and error wiring. For standard inputs, prefer TextField, NumberField, or DateField.",
+		Notes:   "Label, For, and Input are required and panic when omitted. FormField passes a headless.FieldControl into Input carrying id, aria-describedby (error id before help id), aria-invalid, and required so the label and descriptions stay synchronized. Set ReserveError: true when an RPC form populates errors into the reserved [data-hui-field-error] slot without vertical layout shift.",
+		Symbols: []string{"FormField", "FormFieldConfig", "FormFieldFor", "Control", "ControlConfig"},
 		Related: []string{
 			"form",
 			"textfield",
@@ -63,15 +77,18 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Help, required, error, and reserved error slot",
 				Description: "Compares a field wired with Help, Required, and Error against a field reserving an error slot for RPC validation.",
 				Demo:        exampleFormFieldStates,
+				Source:      []string{"exampleFormFieldStates"},
 			},
 		},
 	},
 	"formsection": {
-		Use:   "Use FormSection inside a single Form to group related fields under one heading and description without nesting <form> elements.",
-		Notes: "When Heading is set, FormSection renders a semantic <fieldset> and <legend> and links Description through aria-describedby (<ID>-desc, or derived from Heading when ID is empty). Without Heading, it renders a plain <div>.",
+		Use:     "Use FormSection inside a single Form to group related fields under one heading and description without nesting <form> elements.",
+		Notes:   "When Heading is set, FormSection renders a semantic <fieldset> and <legend> and links Description through aria-describedby (<ID>-desc, or derived from Heading when ID is empty). Without Heading, it renders a plain <div>.",
+		Symbols: []string{"FormSection", "FormSectionConfig"},
 		Related: []string{
 			"form",
 			"formframe",
@@ -80,15 +97,18 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Grouped sections in one outer form",
 				Description: "Two FormSection fieldsets share one outer GET form so Tab order, validation, and submission stay unified.",
-				Demo:        exampleFormSectionGrouped,
+				RenderCtx:   exampleFormSectionGrouped,
+				Source:      []string{"exampleFormSectionGrouped"},
 			},
 		},
 	},
 	"formframe": {
-		Use:   "Use FormFrame for record editors that pair primary fields in a wide main column with metadata or status controls in a narrower side rail. For short vertical forms, Form and FormSection are simpler.",
-		Notes: "When FormFrame has less than 48rem of space, Main stacks above Side, even in a drawer on a wide screen. Wrap it in ui.Form with Wide: true so the outer form does not cap width below 48rem. SideWidth accepts FormFrameSideDefault (16rem), FormFrameSideNarrow (12rem), or FormFrameSideWide (22rem); SidePanel: true draws the side rail as a sticky bordered surface in two-column mode.",
+		Use:     "Use FormFrame for record editors that pair primary fields in a wide main column with metadata or status controls in a narrower side rail. For short vertical forms, Form and FormSection are simpler.",
+		Notes:   "When FormFrame has less than 48rem of space, Main stacks above Side, even in a drawer on a wide screen. Wrap it in ui.Form with Wide: true so the outer form does not cap width below 48rem. SideWidth accepts FormFrameSideDefault (16rem), FormFrameSideNarrow (12rem), or FormFrameSideWide (22rem); SidePanel: true draws the side rail as a sticky bordered surface in two-column mode.",
+		Symbols: []string{"FormFrame", "FormFrameConfig", "FormFrameSideWidth"},
 		Related: []string{
 			"form",
 			"formsection",
@@ -97,20 +117,25 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Wide form with sticky side panel",
 				Description: "Wide: true on Form lets FormFrame split into two columns above 48rem while SidePanel frames the metadata rail.",
 				Demo:        exampleFormFrameWidePanel,
+				Source:      []string{"exampleFormFrameWidePanel"},
 			},
 			{
+				ID:          "narrow",
 				Title:       "Phone reading order in a narrow container",
 				Description: "Inside a narrow Container below 48rem, the same two-column structure stacks Main before Side in source order.",
 				Demo:        exampleFormFrameNarrow,
+				Source:      []string{"exampleFormFrameNarrow"},
 			},
 		},
 	},
 	"validationsummary": {
-		Use:   "Use ValidationSummary at the top of a failed form to list every error in one focusable alert whose links move focus straight to each affected input. Form and StepWizard render one automatically when Errors is non-empty.",
-		Notes: "ID is required and panics if empty because its heading id derives from <ID>-title. When Errors and General are both empty, ValidationSummary renders nothing. Links point to #<field> by default or #<FieldIDs[field]> when input ids differ from field names; FieldOrder sets link order (unlisted keys sort alphabetically). The root carries role=\"alert\", tabindex=\"-1\", and an <h2> title.",
+		Use:     "Use ValidationSummary at the top of a failed form to list every error in one focusable alert whose links move focus straight to each affected input. Form and StepWizard render one automatically when Errors is non-empty.",
+		Notes:   "ID is required and panics if empty because its heading id derives from <ID>-title. When Errors and General are both empty, ValidationSummary renders nothing. Links point to #<field> by default or #<FieldIDs[field]> when input ids differ from field names; FieldOrder sets link order (unlisted keys sort alphabetically). The root carries role=\"alert\", tabindex=\"-1\", and an <h2> title.",
+		Symbols: []string{"ValidationSummary", "ValidationSummaryConfig", "FieldErrors"},
 		Related: []string{
 			"form",
 			"formfield",
@@ -119,15 +144,18 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Summary links wired to form fields",
-				Description: "Activate any error link with click or Enter to move focus directly to the matching input via FieldIDs.",
-				Demo:        exampleValidationSummaryWired,
+				Description: "Activate any error link with click or Enter to move focus directly to the matching input via FieldIDs; fix both inputs and re-validate to clear the summary.",
+				RenderCtx:   exampleValidationSummaryWired,
+				Source:      []string{"exampleValidationSummaryWired"},
 			},
 		},
 	},
 	"conditionalfield": {
-		Use:   "Use ConditionalField to reveal dependent inputs only when another control in the same form matches one value (WhenValue) or any value in a list (WhenValues).",
-		Notes: "WhenName and exactly one of WhenValue or WhenValues are required; setting neither or both panics. Regions render visible on first paint so no-script clients can still complete them. After headless-when hydrates, non-matching regions gain hidden and their descendant controls are disabled (marked data-hui-when-off), omitting them from form submission and native required checks. Always validate the controlling field on the server as well.",
+		Use:     "Use ConditionalField to reveal dependent inputs only when another control in the same form matches one value (WhenValue) or any value in a list (WhenValues).",
+		Notes:   "WhenName and exactly one of WhenValue or WhenValues are required; setting neither or both panics. Regions render visible on first paint so no-script clients can still complete them. After headless-when hydrates, non-matching regions gain hidden and their descendant controls are disabled (marked data-hui-when-off), omitting them from form submission and native required checks. Always validate the controlling field on the server as well.",
+		Symbols: []string{"ConditionalField", "ConditionalFieldConfig"},
 		Related: []string{
 			"form",
 			"radio",
@@ -136,9 +164,11 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Single-value and multi-value rules with GET inspection",
-				Description: "Switch deployment targets and submit to see hidden controls disabled and omitted from the URL query string.",
-				Demo:        exampleConditionalFieldRules,
+				Description: "Switch deployment targets and submit to see hidden controls disabled and omitted from the submitted query payload.",
+				RenderCtx:   exampleConditionalFieldRules,
+				Source:      []string{"exampleConditionalFieldRules"},
 			},
 		},
 	},
@@ -397,47 +427,47 @@ var formGuides = map[string]componentGuide{
 	},
 }
 
-func exampleFormGet() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-form-get",
-		Action:      "/components/form",
-		Method:      "GET",
-		SubmitLabel: "Apply filter",
-	},
-		ui.TextField(ui.TextFieldConfig{
-			Name:     "guide-workspace",
-			ID:       "guide-form-workspace",
-			Label:    "Workspace",
-			Value:    "meridian",
-			Help:     "Submits as ?guide-workspace=… on GET.",
-			Required: true,
-		}),
-		ui.Select(ui.SelectConfig{
-			Name:     "guide-region",
-			ID:       "guide-form-region",
-			Label:    "Region",
-			Selected: "us-east",
-			Options: []ui.SelectOption{
-				{Value: "us-east", Text: "US East"},
-				{Value: "eu-west", Text: "EU West"},
-			},
-		}),
-	)
+func validateProjectForm(slug, seatsRaw string) ui.FieldErrors {
+	errs := ui.FieldErrors{}
+	if !isSlugToken(slug) {
+		errs["guide-slug"] = "use lowercase letters, numbers, and hyphens only (3+ chars)"
+	}
+	seats, err := strconv.Atoi(strings.TrimSpace(seatsRaw))
+	if err != nil || seats < 1 {
+		errs["guide-seat-limit"] = "must be at least 1"
+	}
+	return errs
 }
 
-func exampleFormValidation() render.HTML {
-	errs := ui.FieldErrors{
-		"guide-slug":       "use lowercase letters, numbers, and hyphens only",
-		"guide-seat-limit": "must be at least 1",
+func exampleFormValidation(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Get("guide-form-submitted") == "1"
+	slug := "My Project!"
+	seats := "0"
+	if submitted {
+		slug = q.Get("guide-slug")
+		seats = q.Get("guide-seat-limit")
 	}
-	return ui.Form(ui.FormConfig{
+	errs := validateProjectForm(slug, seats)
+	summary := ""
+	if len(errs) > 0 {
+		summary = "Fix the highlighted fields and submit again."
+	}
+	blocks := []render.HTML{}
+	if submitted && len(errs) == 0 {
+		blocks = append(blocks, ui.Callout(ui.CalloutConfig{
+			Variant: ui.StatusSuccess,
+			Title:   "Project saved",
+		}, render.Text(fmt.Sprintf("Validated %q with %s seats.", slug, seats))))
+	}
+	blocks = append(blocks, ui.Form(ui.FormConfig{
 		ID:          "guide-form-errors",
 		Action:      "/components/form",
 		Method:      "GET",
 		NoValidate:  true,
-		SubmitLabel: "Retry save",
+		SubmitLabel: "Save project",
 		Errors:      errs,
-		Summary:     "Fix the highlighted fields and submit again.",
+		Summary:     summary,
 		FieldLabels: map[string]string{
 			"guide-slug":       "Project slug",
 			"guide-seat-limit": "Seat limit",
@@ -448,17 +478,18 @@ func exampleFormValidation() render.HTML {
 		},
 		FieldOrder: []string{"guide-slug", "guide-seat-limit"},
 	},
+		render.VoidTag("input", map[string]string{"type": "hidden", "name": "guide-form-submitted", "value": "1"}),
 		ui.FormFieldFor(errs, "guide-slug", ui.FormFieldConfig{
 			Label:    "Project slug",
 			For:      "guide-form-slug",
 			Required: true,
-			Help:     "Used in workspace URLs.",
+			Help:     "Lowercase letters, digits, and hyphens (e.g. meridian-web).",
 			Input: func(c headless.FieldControl) render.HTML {
 				return ui.Control(ui.ControlConfig{
 					Field:        c,
 					Type:         "text",
 					Name:         "guide-slug",
-					Value:        "My Project!",
+					Value:        slug,
 					NoSpellCheck: true,
 				})
 			},
@@ -472,6 +503,53 @@ func exampleFormValidation() render.HTML {
 					Field: c,
 					Type:  "number",
 					Name:  "guide-seat-limit",
+					Value: seats,
+					Min:   "1",
+				})
+			},
+		}),
+	))
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD}, blocks...),
+	)
+}
+
+func exampleFormRPCValidation() render.HTML {
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-form-rpc",
+		Action:      "/__gallery/demo-form?demo=form-project",
+		NoValidate:  true,
+		SubmitLabel: "Validate over RPC",
+		ExtraAttrs: interactive.Post("/__site/form/project").
+			OnSuccessToast("Project validated over RPC").Attrs(),
+	},
+		ui.FormField(ui.FormFieldConfig{
+			Label:        "Project slug",
+			For:          "guide-rpc-slug",
+			Required:     true,
+			Help:         "Lowercase letters, digits, and hyphens (3+ chars).",
+			ReserveError: true,
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.Control(ui.ControlConfig{
+					Field:        c,
+					Type:         "text",
+					Name:         "project_slug",
+					Value:        "Bad Slug!",
+					NoSpellCheck: true,
+				})
+			},
+		}),
+		ui.FormField(ui.FormFieldConfig{
+			Label:        "Seat limit",
+			For:          "guide-rpc-seats",
+			Required:     true,
+			Help:         "At least 1 seat.",
+			ReserveError: true,
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.Control(ui.ControlConfig{
+					Field: c,
+					Type:  "number",
+					Name:  "seat_limit",
 					Value: "0",
 					Min:   "1",
 				})
@@ -532,52 +610,76 @@ func exampleFormFieldStates() render.HTML {
 	)
 }
 
-func exampleFormSectionGrouped() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-formsection-form",
-		Action:      "/components/formsection",
-		Method:      "GET",
-		SubmitLabel: "Save settings",
-	},
-		ui.FormSection(ui.FormSectionConfig{
-			ID:          "guide-section-general",
-			Heading:     "Workspace",
-			Description: "Shown in navigation and exported reports.",
-		},
-			ui.TextField(ui.TextFieldConfig{
-				Name:  "guide-ws-name",
-				ID:    "guide-fs-ws-name",
-				Label: "Workspace name",
-				Value: "Meridian",
-			}),
-			ui.Select(ui.SelectConfig{
-				Name:     "guide-ws-tz",
-				ID:       "guide-fs-ws-tz",
-				Label:    "Timezone",
-				Selected: "UTC",
-				Options: []ui.SelectOption{
-					{Value: "UTC", Text: "UTC"},
-					{Value: "America/New_York", Text: "America/New_York"},
-					{Value: "Europe/Berlin", Text: "Europe/Berlin"},
+func exampleFormSectionGrouped(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Get("guide-fs-submitted") == "1"
+	ws := "Meridian"
+	tz := "UTC"
+	deploys := true
+	digest := false
+	readout := "Not submitted yet"
+	if submitted {
+		ws = q.Get("guide-ws-name")
+		tz = q.Get("guide-ws-tz")
+		deploys = q.Has("guide-notify-deploys")
+		digest = q.Has("guide-notify-digest")
+		readout = fmt.Sprintf("workspace=%q, tz=%s, deploys=%v, digest=%v", ws, tz, deploys, digest)
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-formsection-form",
+				Action:      "/components/formsection",
+				Method:      "GET",
+				SubmitLabel: "Save settings",
+			},
+				render.VoidTag("input", map[string]string{"type": "hidden", "name": "guide-fs-submitted", "value": "1"}),
+				ui.FormSection(ui.FormSectionConfig{
+					ID:          "guide-section-general",
+					Heading:     "Workspace",
+					Description: "Shown in navigation and exported reports.",
 				},
-			}),
-		),
-		ui.FormSection(ui.FormSectionConfig{
-			ID:          "guide-section-alerts",
-			Heading:     "Notifications",
-			Description: "Choose which events trigger summaries.",
-		},
-			ui.Checkbox(ui.ToggleConfig{
-				Name:    "guide-notify-deploys",
-				ID:      "guide-fs-notify-deploys",
-				Label:   "Deployment failures",
-				Checked: true,
-			}),
-			ui.Checkbox(ui.ToggleConfig{
-				Name:  "guide-notify-digest",
-				ID:    "guide-fs-notify-digest",
-				Label: "Weekly usage digest",
-			}),
+					ui.TextField(ui.TextFieldConfig{
+						Name:  "guide-ws-name",
+						ID:    "guide-fs-ws-name",
+						Label: "Workspace name",
+						Value: ws,
+					}),
+					ui.Select(ui.SelectConfig{
+						Name:     "guide-ws-tz",
+						ID:       "guide-fs-ws-tz",
+						Label:    "Timezone",
+						Selected: tz,
+						Options: []ui.SelectOption{
+							{Value: "UTC", Text: "UTC"},
+							{Value: "America/New_York", Text: "America/New_York"},
+							{Value: "Europe/Berlin", Text: "Europe/Berlin"},
+						},
+					}),
+				),
+				ui.FormSection(ui.FormSectionConfig{
+					ID:          "guide-section-alerts",
+					Heading:     "Notifications",
+					Description: "Choose which events trigger summaries.",
+				},
+					ui.Checkbox(ui.ToggleConfig{
+						Name:    "guide-notify-deploys",
+						ID:      "guide-fs-notify-deploys",
+						Label:   "Deployment failures",
+						Checked: deploys,
+					}),
+					ui.Checkbox(ui.ToggleConfig{
+						Name:    "guide-notify-digest",
+						ID:      "guide-fs-notify-digest",
+						Label:   "Weekly usage digest",
+						Checked: digest,
+					}),
+				),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-fs-payload": ""}},
+				render.Text("Submitted settings: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
 		),
 	)
 }
@@ -660,17 +762,34 @@ func exampleFormFrameNarrow() render.HTML {
 	)
 }
 
-func exampleValidationSummaryWired() render.HTML {
-	errs := ui.FieldErrors{
-		"guide-title":  "must be at least 3 characters",
-		"guide-budget": "must be greater than zero",
+func validateCampaignForm(title, budgetRaw string) ui.FieldErrors {
+	errs := ui.FieldErrors{}
+	if utf8.RuneCountInString(strings.TrimSpace(title)) < 3 {
+		errs["guide-title"] = "must be at least 3 characters"
 	}
+	budget, err := strconv.ParseFloat(strings.TrimSpace(budgetRaw), 64)
+	if err != nil || math.IsNaN(budget) || math.IsInf(budget, 0) || budget <= 0 {
+		errs["guide-budget"] = "must be greater than zero"
+	}
+	return errs
+}
+
+func exampleValidationSummaryWired(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Get("guide-vs-submitted") == "1"
+	title, budget := "Q4", "0"
+	if submitted {
+		title = q.Get("guide-title")
+		budget = q.Get("guide-budget")
+	}
+	errs := validateCampaignForm(title, budget)
 	minBudget := 1.0
-	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-		ui.ValidationSummary(ui.ValidationSummaryConfig{
+	blocks := []render.HTML{}
+	if len(errs) > 0 {
+		blocks = append(blocks, ui.ValidationSummary(ui.ValidationSummaryConfig{
 			ID:      "guide-vs-summary",
 			Errors:  errs,
-			General: "Check the two fields below before publishing.",
+			General: "Check the highlighted fields below before publishing.",
 			FieldLabels: map[string]string{
 				"guide-title":  "Campaign title",
 				"guide-budget": "Monthly budget",
@@ -680,76 +799,111 @@ func exampleValidationSummaryWired() render.HTML {
 				"guide-budget": "guide-vs-budget",
 			},
 			FieldOrder: []string{"guide-title", "guide-budget"},
+		}))
+	} else {
+		blocks = append(blocks, ui.Callout(ui.CalloutConfig{
+			Variant: ui.StatusSuccess,
+			Title:   "All fields valid",
+		}, render.Text(fmt.Sprintf("Campaign %q with budget %s is ready to publish.", title, budget))))
+	}
+	blocks = append(blocks, ui.Form(ui.FormConfig{
+		ID:          "guide-vs-form",
+		Action:      "/components/validationsummary",
+		Method:      "GET",
+		NoValidate:  true,
+		SubmitLabel: "Re-validate",
+	},
+		render.VoidTag("input", map[string]string{"type": "hidden", "name": "guide-vs-submitted", "value": "1"}),
+		ui.TextField(ui.TextFieldConfig{
+			Name:  "guide-title",
+			ID:    "guide-vs-title",
+			Label: "Campaign title",
+			Value: title,
+			Error: errs["guide-title"],
 		}),
-		ui.Form(ui.FormConfig{
-			ID:          "guide-vs-form",
-			Action:      "/components/validationsummary",
-			Method:      "GET",
-			NoValidate:  true,
-			SubmitLabel: "Re-validate",
-		},
-			ui.TextField(ui.TextFieldConfig{
-				Name:  "guide-title",
-				ID:    "guide-vs-title",
-				Label: "Campaign title",
-				Value: "Q4",
-				Error: errs["guide-title"],
-			}),
-			ui.NumberField(ui.NumberFieldConfig{
-				Name:  "guide-budget",
-				ID:    "guide-vs-budget",
-				Label: "Monthly budget",
-				Value: "0",
-				Min:   &minBudget,
-				Error: errs["guide-budget"],
-			}),
-		),
+		ui.NumberField(ui.NumberFieldConfig{
+			Name:  "guide-budget",
+			ID:    "guide-vs-budget",
+			Label: "Monthly budget",
+			Value: budget,
+			Min:   &minBudget,
+			Error: errs["guide-budget"],
+		}),
+	))
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapLG}, blocks...),
 	)
 }
 
-func exampleConditionalFieldRules() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-cf-form",
-		Action:      "/components/conditionalfield",
-		Method:      "GET",
-		SubmitLabel: "Inspect query",
-	},
-		ui.RadioGroup(ui.RadioGroupConfig{
-			ID:     "guide-cf-target",
-			Legend: "Deployment target",
-			Name:   "guide-target",
-			Options: []ui.RadioGroupOption{
-				{Label: "Managed cloud", Value: "cloud", Checked: true},
-				{Label: "Self-hosted", Value: "self"},
-				{Label: "Air-gapped", Value: "airgap"},
+func exampleConditionalFieldRules(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	target := q.Get("guide-target")
+	submitted := target != ""
+	if target != "cloud" && target != "self" && target != "airgap" {
+		target = "cloud"
+	}
+	readout := "Not submitted yet"
+	if submitted {
+		host := "(omitted)"
+		if q.Has("guide-host") {
+			host = q.Get("guide-host")
+		}
+		bundle := "(omitted)"
+		if q.Has("guide-bundle-id") {
+			bundle = q.Get("guide-bundle-id")
+		}
+		readout = fmt.Sprintf("target=%s, host=%s, bundle=%s", target, host, bundle)
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-cf-form",
+				Action:      "/components/conditionalfield",
+				Method:      "GET",
+				SubmitLabel: "Inspect query",
 			},
-		}),
-		ui.ConditionalField(ui.ConditionalFieldConfig{
-			WhenName:  "guide-target",
-			WhenValue: "self",
-			Children: []render.HTML{
-				ui.TextField(ui.TextFieldConfig{
-					Name:  "guide-host",
-					ID:    "guide-cf-host",
-					Label: "Registry host",
-					Value: "registry.internal",
-					Help:  "Disabled and omitted from submission unless Self-hosted is selected.",
+				ui.RadioGroup(ui.RadioGroupConfig{
+					ID:     "guide-cf-target",
+					Legend: "Deployment target",
+					Name:   "guide-target",
+					Options: []ui.RadioGroupOption{
+						{Label: "Managed cloud", Value: "cloud", Checked: target == "cloud"},
+						{Label: "Self-hosted", Value: "self", Checked: target == "self"},
+						{Label: "Air-gapped", Value: "airgap", Checked: target == "airgap"},
+					},
 				}),
-			},
-		}),
-		ui.ConditionalField(ui.ConditionalFieldConfig{
-			WhenName:   "guide-target",
-			WhenValues: []string{"self", "airgap"},
-			Children: []render.HTML{
-				ui.TextField(ui.TextFieldConfig{
-					Name:  "guide-bundle-id",
-					ID:    "guide-cf-bundle",
-					Label: "License bundle ID",
-					Value: "LIC-2026",
-					Help:  "Shown and submitted for both Self-hosted and Air-gapped targets.",
+				ui.ConditionalField(ui.ConditionalFieldConfig{
+					WhenName:  "guide-target",
+					WhenValue: "self",
+					Children: []render.HTML{
+						ui.TextField(ui.TextFieldConfig{
+							Name:  "guide-host",
+							ID:    "guide-cf-host",
+							Label: "Registry host",
+							Value: "registry.internal",
+							Help:  "Disabled and omitted from submission unless Self-hosted is selected.",
+						}),
+					},
 				}),
-			},
-		}),
+				ui.ConditionalField(ui.ConditionalFieldConfig{
+					WhenName:   "guide-target",
+					WhenValues: []string{"self", "airgap"},
+					Children: []render.HTML{
+						ui.TextField(ui.TextFieldConfig{
+							Name:  "guide-bundle-id",
+							ID:    "guide-cf-bundle",
+							Label: "License bundle ID",
+							Value: "LIC-2026",
+							Help:  "Shown and submitted for both Self-hosted and Air-gapped targets.",
+						}),
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-cf-payload": ""}},
+				render.Text("Submitted query: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 

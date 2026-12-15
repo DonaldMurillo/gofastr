@@ -141,12 +141,12 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 
 ### Forms and uploads
 
-- `form` – Submit, show rejected input, correct it and show success.
-- `formfield` – Trace one label, hint and error to their input.
-- `formsection` – Group related controls under one heading without adding a nested form.
-- `formframe` – Show the same two-column form in phone reading order.
-- `validationsummary` – Make each error link focus the affected field.
-- `conditionalfield` – Toggle a dependent input and explain what posts when hidden.
+- `form` – Published (needs user check). Flagship general form validation showcase: live server-rendered `ValidationSummary` + `ui.FormFieldFor` recovery (clearing to a `CalloutSuccess` on valid submit), zero-reload JSON RPC validation (`POST /__site/form/project` returning `handler.ValidationError` mapped into reserved `[data-hui-field-error]` slots by `formerrors.js`), plus `SubmitFullWidth` and `LeaveGuard`; published `/components/form` and `/headless/form` (with compiled `headlessFormExample`), `TestFormProjectDemoValidation`, `TestE2E_FormValidationAndStructureGuides`, and axe-core checks.
+- `formfield` – Published (needs user check). Embedded `guide_forms.go` in `guide_code.go`, published `/components/formfield` (help/required/error vs `ReserveError: true` with `PasswordInput`, cross-linked to `/headless/field`) and axe-core checks.
+- `formsection` – Published (needs user check). Added live GET settings readout across two `FormSection` fieldsets inside one outer form, published `/components/formsection` and `/headless/fieldset` (with compiled `headlessFieldsetExample`), and added axe-core checks.
+- `formframe` – Published (needs user check). Published `/components/formframe` (wide two-column form with sticky `SidePanel` + narrow container stacking Main before Side in source order) and axe-core checks.
+- `validationsummary` – Published (needs user check). Added live `RenderCtx` validation round-trip where summary links jump focus straight to `#guide-vs-title`/`#guide-vs-budget` and correcting both clears the summary to a `CalloutSuccess`, published `/components/validationsummary` and `/headless/validationsummary` (with compiled `headlessValidationSummaryExample`), and added E2E + axe-core checks.
+- `conditionalfield` – Published (needs user check). Added live GET readout proving `headless-when` disables (`data-hui-when-off`) and omits hidden inputs on submit while revealing and submitting them when matching `WhenValue`/`WhenValues`, published `/components/conditionalfield` and `/headless/conditionalfield` (with compiled `headlessConditionalFieldExample`), and added E2E + axe-core checks.
 - `formrepeater` – Add and remove a row, then inspect names and submitted values.
 - `repeater` – Contrast generic repeated content with FormRepeater's field wiring.
 - `fileupload` – Show native selection, announced names and a rejected file.

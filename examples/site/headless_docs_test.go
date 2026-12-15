@@ -159,6 +159,14 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(dpm), `data-hui-datepicker-grid=""`) || !strings.Contains(string(dpm), `2026-12-01`) {
 		t.Fatalf("compiled headlessDatePickerMonthExample missing expected markup:\n%s", dpm)
 	}
+	frm := headlessFormExample(headlessValidationSummaryExample(), headlessFieldsetExample(`<input name="x">`), `<button type="submit">Save</button>`)
+	if !strings.Contains(string(frm), `data-hui-form-errors=""`) || !strings.Contains(string(frm), `data-hui-leave-guard=""`) || !strings.Contains(string(frm), `role="alert"`) {
+		t.Fatalf("compiled headlessForm/Fieldset/ValidationSummary examples missing expected hooks:\n%s", frm)
+	}
+	cf := headlessConditionalFieldExample(`<input name="host">`)
+	if !strings.Contains(string(cf), `data-hui-when="deploy_target"`) || !strings.Contains(string(cf), `data-hui-when-values="self,airgap"`) {
+		t.Fatalf("compiled headlessConditionalFieldExample missing expected hooks:\n%s", cf)
+	}
 	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
 		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
@@ -195,38 +203,42 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		t.Fatalf("starterClassesCode not gofmt-aligned:\n%s", starter)
 	}
 	for specName, want := range map[string][]string{
-		"Button":           {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
-		"CopyButton":       {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
-		"Field":            {"headlessFieldExample", `href="/components/textfield"`, "data-hui-field-error"},
-		"Input":            {"headlessInputExample", `href="/components/textfield"`, `href="/components/searchinput"`, `href="/components/onetimecode"`, `href="/components/numberfield"`, "InputProps", "workspace_slug"},
-		"Textarea":         {"headlessTextareaExample", `href="/components/textarea"`, "TextareaProps", "data-hui-json"},
-		"Password":         {"headlessPasswordExample", `href="/components/passwordinput"`, "PasswordProps", "data-hui-reveal"},
-		"NumberInput":      {"headlessNumberInputExample", `href="/components/numberinput"`, "NumberInputProps", "data-hui-number-input-decrement"},
-		"InputGroup":       {"headlessInputGroupExample", `href="/components/inputgroup"`, "InputGroupProps", "my-input-group"},
-		"Counter":          {"headlessCounterExample", `href="/components/counter"`, `href="/components/animatedcounter"`, "CounterProps", "data-hui-counter-value"},
-		"Choice":           {"headlessChoiceExample", `href="/components/checkbox"`, `href="/components/checkboxgroup"`, `href="/components/radio"`, "ChoiceProps", "data-hui-choice"},
-		"Group":            {"headlessGroupExample", `href="/components/checkboxgroup"`, `href="/components/radio"`, "GroupProps", "data-required"},
-		"Switch":           {"headlessSwitchExample", `href="/components/switch"`, "SwitchProps", "data-hui-choice"},
-		"Select":           {"headlessSelectExample", `href="/components/select"`, "SelectProps", "my-select"},
-		"MultiSelect":      {"headlessMultiSelectExample", `href="/components/multiselect"`, "MultiSelectProps", "data-hui-multiselect"},
-		"TagInput":         {"headlessTagInputExample", `href="/components/taginput"`, "TagInputProps", "data-hui-tag-input"},
-		"Slider":           {"headlessSliderExample", `href="/components/slider"`, "SliderProps", "data-hui-slider-output"},
-		"RangeSlider":      {"headlessRangeSliderExample", `href="/components/rangeslider"`, "RangeSliderProps", "data-hui-range-slider-low"},
-		"Rating":           {"headlessRatingExample", `href="/components/rating"`, "RatingProps", "my-rating__star"},
-		"Color":            {"headlessColorExample", `href="/components/colorfield"`, "ColorProps", "data-hui-color"},
-		"DatePicker":       {"headlessDatePickerExample", `href="/components/datepicker"`, "DatePickerProps", "data-hui-datepicker"},
-		"DatePickerMonth":  {"headlessDatePickerMonthExample", `href="/components/datepicker"`, "data-hui-datepicker-grid"},
-		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
-		"ToggleAction":     {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
-		"Selection":        {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
-		"SelectionItem":    {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
-		"Toolbar":          {"headlessToolbarExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
-		"ToolbarGroup":     {"headlessToolbarGroupExample", `href="/components/toolbar"`},
-		"ToolbarSpacer":    {"headlessToolbarSpacerExample", `href="/components/toolbar"`},
-		"ToolbarSearch":    {"headlessToolbarSearchExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
-		"Combobox":         {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
-		"Table":            {`href="/components/datatable"`, "data-hui-table-select-all"},
-		"SortableList":     {`href="/components/sortablelist"`},
+		"Button":            {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
+		"CopyButton":        {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
+		"Field":             {"headlessFieldExample", `href="/components/textfield"`, "data-hui-field-error"},
+		"Input":             {"headlessInputExample", `href="/components/textfield"`, `href="/components/searchinput"`, `href="/components/onetimecode"`, `href="/components/numberfield"`, "InputProps", "workspace_slug"},
+		"Textarea":          {"headlessTextareaExample", `href="/components/textarea"`, "TextareaProps", "data-hui-json"},
+		"Password":          {"headlessPasswordExample", `href="/components/passwordinput"`, "PasswordProps", "data-hui-reveal"},
+		"NumberInput":       {"headlessNumberInputExample", `href="/components/numberinput"`, "NumberInputProps", "data-hui-number-input-decrement"},
+		"InputGroup":        {"headlessInputGroupExample", `href="/components/inputgroup"`, "InputGroupProps", "my-input-group"},
+		"Counter":           {"headlessCounterExample", `href="/components/counter"`, `href="/components/animatedcounter"`, "CounterProps", "data-hui-counter-value"},
+		"Choice":            {"headlessChoiceExample", `href="/components/checkbox"`, `href="/components/checkboxgroup"`, `href="/components/radio"`, "ChoiceProps", "data-hui-choice"},
+		"Group":             {"headlessGroupExample", `href="/components/checkboxgroup"`, `href="/components/radio"`, "GroupProps", "data-required"},
+		"Switch":            {"headlessSwitchExample", `href="/components/switch"`, "SwitchProps", "data-hui-choice"},
+		"Select":            {"headlessSelectExample", `href="/components/select"`, "SelectProps", "my-select"},
+		"MultiSelect":       {"headlessMultiSelectExample", `href="/components/multiselect"`, "MultiSelectProps", "data-hui-multiselect"},
+		"TagInput":          {"headlessTagInputExample", `href="/components/taginput"`, "TagInputProps", "data-hui-tag-input"},
+		"Slider":            {"headlessSliderExample", `href="/components/slider"`, "SliderProps", "data-hui-slider-output"},
+		"RangeSlider":       {"headlessRangeSliderExample", `href="/components/rangeslider"`, "RangeSliderProps", "data-hui-range-slider-low"},
+		"Rating":            {"headlessRatingExample", `href="/components/rating"`, "RatingProps", "my-rating__star"},
+		"Color":             {"headlessColorExample", `href="/components/colorfield"`, "ColorProps", "data-hui-color"},
+		"DatePicker":        {"headlessDatePickerExample", `href="/components/datepicker"`, "DatePickerProps", "data-hui-datepicker"},
+		"DatePickerMonth":   {"headlessDatePickerMonthExample", `href="/components/datepicker"`, "data-hui-datepicker-grid"},
+		"Form":              {"headlessFormExample", `href="/components/form"`, "FormProps", "data-hui-leave-guard"},
+		"Fieldset":          {"headlessFieldsetExample", `href="/components/formsection"`, "FieldsetProps", "my-fieldset__legend"},
+		"ValidationSummary": {"headlessValidationSummaryExample", `href="/components/validationsummary"`, "ValidationSummaryProps", "my-summary__link"},
+		"ConditionalField":  {"headlessConditionalFieldExample", `href="/components/conditionalfield"`, "ConditionalFieldProps", "data-hui-when"},
+		"OptimisticAction":  {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
+		"ToggleAction":      {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
+		"Selection":         {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
+		"SelectionItem":     {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
+		"Toolbar":           {"headlessToolbarExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
+		"ToolbarGroup":      {"headlessToolbarGroupExample", `href="/components/toolbar"`},
+		"ToolbarSpacer":     {"headlessToolbarSpacerExample", `href="/components/toolbar"`},
+		"ToolbarSearch":     {"headlessToolbarSearchExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
+		"Combobox":          {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
+		"Table":             {`href="/components/datatable"`, "data-hui-table-select-all"},
+		"SortableList":      {`href="/components/sortablelist"`},
 	} {
 		path := headlessPath(specName)
 		page := body(t, path)
@@ -263,7 +275,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/slider", "/headless/rangeslider", "/headless/rating", "/headless/color", "/headless/datepicker", "/headless/datepickermonth", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput", "/components/segmented", "/components/slider", "/components/rangeslider", "/components/rating", "/components/colorpicker", "/components/colorfield", "/components/datefield", "/components/datepicker", "/components/datetimefield", "/components/timepicker"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/slider", "/headless/rangeslider", "/headless/rating", "/headless/color", "/headless/datepicker", "/headless/datepickermonth", "/headless/form", "/headless/fieldset", "/headless/validationsummary", "/headless/conditionalfield", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput", "/components/segmented", "/components/slider", "/components/rangeslider", "/components/rating", "/components/colorpicker", "/components/colorfield", "/components/datefield", "/components/datepicker", "/components/datetimefield", "/components/timepicker", "/components/form", "/components/formfield", "/components/formsection", "/components/formframe", "/components/validationsummary", "/components/conditionalfield"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64

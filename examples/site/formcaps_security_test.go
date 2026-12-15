@@ -228,3 +228,25 @@ func TestDatePickerSingleMonthDemo(t *testing.T) {
 		t.Fatalf("single-month demo = %d (%s), want 200 with January 2027", rec.Code, rec.Body.String())
 	}
 }
+
+func TestFormProjectDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/__site/form/project", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(`{"project_slug":"Bad Slug!","seat_limit":"0"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "project_slug") || !strings.Contains(rec.Body.String(), "seat_limit") {
+		t.Errorf("invalid project = %d (%s), want 400 with both field errors", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"project_slug":"meridian-web","seat_limit":"5"}`); rec.Code != http.StatusNoContent {
+		t.Errorf("valid project = %d (%s), want 204", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"project_slug":"` + strings.Repeat("a", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized project = %d, want 413", rec.Code)
+	}
+}
