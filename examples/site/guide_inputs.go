@@ -186,18 +186,30 @@ var inputGuides = map[string]componentGuide{
 	},
 	"toggleaction": {
 		Use:     "Use ToggleAction for server-backed toggles whose pressed state flips immediately and rolls back on failure. Use Switch or Checkbox inside forms, and SignalToggle for purely client-side toggles.",
-		Notes:   "Endpoint, IdleLabel, and CommittedLabel are required; keep IdleLabel's core word in CommittedLabel because IdleLabel stays the accessible name while aria-pressed conveys state. Set UntoggleEndpoint (or AllowUntoggle: true for a local revert) to make a committed button reversible. Set Group to create a client-side mutex where committing one sibling reverts the previously committed one. Pass Committed: true to match server-rendered state.",
+		Notes:   "Endpoint, IdleLabel, and CommittedLabel are required; keep IdleLabel's core word in CommittedLabel because IdleLabel stays the accessible name while aria-pressed conveys state (WCAG 2.5.3). Clicking sets aria-busy=\"true\" without disabling focus and locks button width via --cui-action-min-w until idle. Set UntoggleEndpoint (or AllowUntoggle: true for a local revert) to make a committed button reversible. Set Group to create a client-side mutex where committing one sibling reverts the previously committed one and restores it on server refusal. Pass Committed: true to match server-rendered state, or Disabled: true when locked.",
 		Related: []string{"optimisticaction", "toggle", "switch", "segmented"},
+		Symbols: []string{"ToggleAction", "ToggleActionConfig"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Reversible toggles",
 				Description: "UntoggleEndpoint allows toggling on and off repeatedly, sending a POST in both directions and updating aria-pressed.",
 				Demo:        exampleToggleActionReversible,
+				Source:      []string{"exampleToggleActionReversible"},
 			},
 			{
+				ID:          "mutex-group",
 				Title:       "Mutually exclusive group",
 				Description: "Sharing a Group name turns sibling ToggleActions into a mutex so committing one option automatically reverts the previous choice.",
 				Demo:        exampleToggleActionMutex,
+				Source:      []string{"exampleToggleActionMutex"},
+			},
+			{
+				ID:          "rollback-and-disabled",
+				Title:       "Rollback on server refusal and disabled state",
+				Description: "A 422 refusal shakes the button, announces FailedText in a visually-hidden live region, and reverts aria-pressed to false; pass Disabled: true for locked toggles.",
+				Demo:        exampleToggleActionRollbackAndDisabled,
+				Source:      []string{"exampleToggleActionRollbackAndDisabled"},
 			},
 		},
 	},
@@ -939,6 +951,7 @@ func exampleToggleActionReversible() render.HTML {
 			IdleLabel:        "Bookmark",
 			CommittedLabel:   "Bookmarked",
 			IdleIcon:         ui.Icon("bookmark", ui.IconConfig{Size: "16"}),
+			CommittedIcon:    ui.Icon("check", ui.IconConfig{Size: "16"}),
 			Variant:          ui.ButtonSecondary,
 		}),
 		ui.ToggleAction(ui.ToggleActionConfig{
@@ -948,6 +961,7 @@ func exampleToggleActionReversible() render.HTML {
 			IdleLabel:        "Star",
 			CommittedLabel:   "Starred",
 			IdleIcon:         ui.Icon("star", ui.IconConfig{Size: "16"}),
+			CommittedIcon:    ui.Icon("check", ui.IconConfig{Size: "16"}),
 			Committed:        true,
 			Variant:          ui.ButtonSecondary,
 		}),
@@ -980,6 +994,29 @@ func exampleToggleActionMutex() render.HTML {
 			CommittedLabel: "Paused (active)",
 			Group:          "guide-digest-freq",
 			Variant:        ui.ButtonSecondary,
+		}),
+	)
+}
+
+func exampleToggleActionRollbackAndDisabled() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{},
+		ui.ToggleAction(ui.ToggleActionConfig{
+			ID:             "guide-toggle-fail",
+			Endpoint:       "/__site/optimistic/fail",
+			IdleLabel:      "Watch (fails 422)",
+			CommittedLabel: "Watching",
+			IdleIcon:       ui.Icon("bell", ui.IconConfig{Size: "16"}),
+			CommittedIcon:  ui.Icon("check", ui.IconConfig{Size: "16"}),
+			FailedText:     "Could not update watch preference.",
+			Variant:        ui.ButtonSecondary,
+		}),
+		ui.ToggleAction(ui.ToggleActionConfig{
+			ID:             "guide-toggle-disabled",
+			Endpoint:       "/__site/toggle/noop",
+			IdleLabel:      "Pin (locked)",
+			CommittedLabel: "Pinned",
+			Variant:        ui.ButtonSecondary,
+			Disabled:       true,
 		}),
 	)
 }

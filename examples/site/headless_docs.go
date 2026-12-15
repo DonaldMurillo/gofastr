@@ -45,6 +45,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessOptimisticActionExample"},
 		Notes:       "Endpoint must be a same-origin path starting with \"/\". IdleLabel and SuccessLabel must differ so colour is never the sole state signal. Method defaults to POST (accepting PUT, PATCH, or DELETE), and the headless-controls behavior binds automatically via data-hui-action.",
 	},
+	"ToggleAction": {
+		Summary:     "Server-backed optimistic toggle button that mirrors state onto aria-pressed, supports reversible untoggling via UntoggleEndpoint or AllowUntoggle, and coordinates client-side mutex groups.",
+		Description: "IdleLabel stays the accessible name in both states (unless aria-label is overridden) while aria-pressed conveys on/off state. Map PartVisuallyHidden to your screen-reader-only class so failed toggle announcements stay off-screen, and read var(--cui-action-min-w, auto) on min-inline-size to keep widths stable during flips.",
+		Source:      []string{"headlessToggleActionExample"},
+		Notes:       "Keep IdleLabel's core word in CommittedLabel so voice-control labels still match the accessible name (WCAG 2.5.3). Setting Group turns siblings sharing that key into a mutex where committing one member revokes its committed sibling with no second request and restores it if the server refuses.",
+	},
 	"Selection": {
 		Summary:     "Tracks checked items in a form or list, drives an action bar, syncs an optional client signal, and dispatches bubbling selection:change events.",
 		Description: "Supply your own headless.Classes map to style the wrapper and action bar, or set Floating and CustomBar to render your own Bar while keeping the counter, SelectAll, signal sync, and Clear behavior.",

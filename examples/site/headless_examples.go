@@ -63,6 +63,35 @@ func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML
 	}, classes)
 }
 
+func headlessToggleActionExample(idleIcon, doneIcon render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-toggle",
+		"root--secondary":           "my-toggle--secondary",
+		headless.PartActionIdle:     "my-toggle__label",
+		headless.PartActionDone:     "my-toggle__label",
+		headless.PartIcon:           "my-toggle__icon",
+		headless.PartVisuallyHidden: "sr-only",
+	}
+	bookmark := headless.ToggleAction(headless.ToggleActionProps{
+		Endpoint:         "/api/items/42/bookmark",
+		UntoggleEndpoint: "/api/items/42/unbookmark",
+		IdleLabel:        "Bookmark",
+		CommittedLabel:   "Bookmarked",
+		IdleIcon:         idleIcon,
+		DoneIcon:         doneIcon,
+		Variant:          "secondary",
+	}, classes)
+	pro := headless.ToggleAction(headless.ToggleActionProps{
+		Endpoint:       "/api/plan/pro",
+		IdleLabel:      "Pro plan",
+		CommittedLabel: "Pro plan (active)",
+		Group:          "billing-plan",
+		Committed:      true,
+		Variant:        "secondary",
+	}, classes)
+	return render.Join(bookmark, pro)
+}
+
 func headlessSelectionExample(body, bar render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:          "my-selection",
