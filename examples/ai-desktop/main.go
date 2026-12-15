@@ -102,21 +102,25 @@ func (a *assistant) call(ctx context.Context, name string, in json.RawMessage) (
 		ctx, a.stop = context.WithTimeout(ctx, time.Minute)
 		a.mu.Unlock()
 		defer func() { a.mu.Lock(); a.stop(); a.stop = nil }()
-		var result string
-		for _, word := range []string{"Map pins ", "need two fixes. ", "Keep them after restart ", "and prevent duplicates ", "on repeated imports."} {
-			select {
-			case <-ctx.Done():
-				return nil, denied
-			case <-time.After(180 * time.Millisecond):
-			}
-			result += word
-			if a.emit(result) != nil {
-				return nil, denied
-			}
-		}
-		return result, nil
+		return a.simulate(ctx)
 	}
 	return nil, denied
+}
+
+func (a *assistant) simulate(ctx context.Context) (string, error) {
+	var result string
+	for _, word := range []string{"Map pins ", "need two fixes. ", "Keep them after restart ", "and prevent duplicates ", "on repeated imports."} {
+		select {
+		case <-ctx.Done():
+			return nil, denied
+		case <-time.After(180 * time.Millisecond):
+		}
+		result += word
+		if a.emit(result) != nil {
+			return nil, denied
+		}
+	}
+	return result, nil
 }
 
 func setup(d *desktop.Battery) *framework.App {
