@@ -372,6 +372,89 @@ func headlessTagInputExample() render.HTML {
 	}, classes)
 }
 
+func headlessSliderExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:         "my-slider",
+		headless.PartLabel:        "my-slider__label",
+		headless.PartControl:      "my-slider__input",
+		headless.PartSliderOutput: "my-slider__output",
+		headless.PartSliderEdges:  "my-slider__edges",
+		headless.PartSliderEdge:   "my-slider__edge",
+	}
+	return headless.Slider(headless.SliderProps{
+		Name:           "concurrency",
+		Label:          "Worker concurrency",
+		Min:            2,
+		Max:            32,
+		Step:           2,
+		Value:          8,
+		ShowValue:      true,
+		ShowEdgeLabels: true,
+	}, classes)
+}
+
+func headlessRangeSliderExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-range",
+		headless.PartLabel:       "my-range__label",
+		headless.PartRangeOutput: "my-range__output",
+		headless.PartRangeTrack:  "my-range__track",
+		headless.PartRangeLow:    "my-range__thumb",
+		headless.PartRangeHigh:   "my-range__thumb",
+	}
+	lo, hi := 85, 100
+	return headless.RangeSlider(headless.RangeSliderProps{
+		Name:      "latency",
+		Label:     "Target latency (ms)",
+		Min:       0,
+		Max:       200,
+		Step:      5,
+		ValueLow:  &lo,
+		ValueHigh: &hi,
+		ShowValue: true,
+	}, classes)
+}
+
+func headlessRatingExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:         "my-rating",
+		headless.PartControl:      "my-rating__radio",
+		headless.PartOptionChoice: "my-rating__choice",
+		headless.PartIcon:         "my-rating__star",
+	}
+	return headless.Rating(headless.RatingProps{
+		Name:  "score",
+		Label: "Support experience",
+		Max:   5,
+		Value: 4,
+	}, classes)
+}
+
+func headlessColorExample() render.HTML {
+	fieldClasses := headless.Classes{
+		headless.PartRoot:  "my-field",
+		headless.PartLabel: "my-field__label",
+	}
+	colorClasses := headless.Classes{
+		headless.PartRoot:        "my-color",
+		headless.PartAffixSwatch: "my-color__swatch",
+		headless.PartControl:     "my-color__hex",
+	}
+	return headless.Field(headless.FieldProps{
+		Label: "Primary color",
+		For:   "primary-color",
+	}, fieldClasses, func(c headless.FieldControl) render.HTML {
+		return headless.Color(headless.ColorProps{
+			ID:          c.ID,
+			Name:        "primary_color",
+			Value:       "#2563EB",
+			DescribedBy: c.DescribedBy,
+			Required:    c.Required,
+			Invalid:     c.Invalid,
+		}, colorClasses)
+	})
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

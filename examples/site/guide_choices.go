@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -199,102 +200,132 @@ var choiceGuides = map[string]componentGuide{
 	"segmented": {
 		Use:     "Use SegmentedControl for a single in-page choice (inside a form or wired to an RPC) rendered as a compact pill bar. When each segment navigates to a distinct URL or filter query, use SegmentedLinks instead.",
 		Notes:   "Name and at least two Options (each with non-empty Label and Value) are required; empty Selected checks the first option. Renders native radios inside a role=\"radiogroup\" with arrow-key navigation and a CSS anchor-positioned sliding indicator. Setting RPCPath POSTs the enclosing form on change (and optionally broadcasts to RPCSignal), so always place an RPCPath control inside a <form>.",
+		Symbols: []string{"SegmentedControl", "SegmentedControlConfig", "SegmentedOption", "SegmentedLinks"},
 		Related: []string{"segmentedlinks", "radio", "tabs"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Form choice and RPC change dispatch",
 				Description: "First control submits with its form and disables one segment; second control posts its enclosing form to /__site/toggle/noop on change.",
-				Demo:        exampleSegmentedFormAndRPC,
+				RenderCtx:   exampleSegmentedFormAndRPC,
+				Source:      []string{"exampleSegmentedFormAndRPC"},
 			},
 			{
+				ID:          "links",
 				Title:       "Compare with SegmentedLinks navigation",
 				Description: "Use SegmentedLinks when switching segments should change the URL and preserve browser history.",
 				Demo:        exampleSegmentedVsLinks,
+				Source:      []string{"exampleSegmentedVsLinks"},
 			},
 		},
 	},
 	"slider": {
 		Use:     "Use Slider for choosing one approximate numeric value within known bounds. When exact numeric typing matters more than visual proportion use NumberField or NumberInput; for a low/high band use RangeSlider.",
 		Notes:   "Name and Label are required. Min defaults to 0, Max to 100, Step to 1, and Value is clamped into Min..Max. ShowValue renders an <output> beside the label and keeps aria-valuetext synchronized as the thumb moves; ShowEdgeLabels displays Min and Max under the track. Native keyboard controls: ArrowLeft/ArrowDown step down, ArrowRight/ArrowUp step up, PageUp/PageDown jump by larger steps, and Home/End jump to Min and Max.",
+		Symbols: []string{"Slider", "SliderConfig"},
 		Related: []string{"rangeslider", "numberinput", "numberfield"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Bounds, step, live output, and edge labels",
-				Description: "Drag or use Arrow, PageUp/PageDown, and Home/End keys to step by 2 between 2 and 32, then submit.",
-				Demo:        exampleSliderSteps,
+				Description: "Drag or use Arrow, PageUp/PageDown, and Home/End keys to step by 2 between 2 and 32, then submit to inspect the received value.",
+				RenderCtx:   exampleSliderSteps,
+				Source:      []string{"exampleSliderSteps"},
 			},
 			{
+				ID:          "disabled",
 				Title:       "Disabled slider",
 				Description: "Disabled freezes the range input while keeping its current value and bounds readable.",
 				Demo:        exampleSliderDisabled,
+				Source:      []string{"exampleSliderDisabled"},
 			},
 		},
 	},
 	"rangeslider": {
 		Use:     "Use RangeSlider when the reader sets both a lower and an upper numeric bound on one scale, such as price or latency filters. For a single value use Slider.",
 		Notes:   "Name and Label are required; the two native range inputs submit as Name+\"-min\" and Name+\"-max\" and derive accessible thumb names from Label. Min defaults to 0, Max to 100, Step to 1; nil ValueLow or ValueHigh defaults to Min or Max, and set values are clamped and ordered. The headless-controls module prevents thumbs from crossing and mirrors the live \"low to high\" readout when ShowValue is true. Use Tab to reach either thumb cleanly when values sit close together.",
+		Symbols: []string{"RangeSlider", "RangeSliderConfig"},
 		Related: []string{"slider", "numberfield", "filtertoolbar"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Close bounds with stepped cross-clamping",
 				Description: "Both thumbs start near each other (85 and 100) to show cross-clamping and independent Tab/touch focus; submit to inspect -min and -max.",
-				Demo:        exampleRangeSliderCloseValues,
+				RenderCtx:   exampleRangeSliderCloseValues,
+				Source:      []string{"exampleRangeSliderCloseValues"},
 			},
 			{
+				ID:          "disabled",
 				Title:       "Disabled range",
 				Description: "Disabled locks both thumbs while preserving the visible range summary.",
 				Demo:        exampleRangeSliderDisabled,
+				Source:      []string{"exampleRangeSliderDisabled"},
 			},
 		},
 	},
 	"rating": {
 		Use:     "Use RatingInput to collect a discrete score from 1 to Max inside a form. To display a fixed score or average without form inputs, use the read-only Rating component.",
 		Notes:   "Name and Label are required; Max defaults to 5 and Value 0 leaves no radio checked. Renders a radio group submitting Name=<1..Max> with CSS-only fill and hover preview. Shape selects star (default), heart, thumb, fire, diamond, circle, or square (or supply a currentColor SVG via Icon). Size sets glyph size (16px small, 24px default, 32px large); Gap defaults to 44px touch targets per star while RatingGapTight relaxes inline width to at least 24px.",
+		Symbols: []string{"RatingInput", "RatingConfig", "RatingShape", "RatingSize", "RatingGap", "Rating"},
 		Related: []string{"rating-display", "radio", "slider"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Form submission with radio value",
 				Description: "Pick a star by pointer or arrow keys and submit the GET form to inspect guide-score=1..5.",
-				Demo:        exampleRatingFormSubmit,
+				RenderCtx:   exampleRatingFormSubmit,
+				Source:      []string{"exampleRatingFormSubmit"},
 			},
 			{
+				ID:          "variants",
 				Title:       "Shapes, disabled state, and read-only Rating",
 				Description: "Compare editable RatingInput shapes and disabled mode beside read-only ui.Rating.",
 				Demo:        exampleRatingVariants,
+				Source:      []string{"exampleRatingVariants"},
 			},
 		},
 	},
 	"colorpicker": {
 		Use:     "Use ColorPicker when the reader only needs the browser's native #rrggbb color swatch. When readers must also type hex codes or preserve CSS tokens such as var(--color-accent), use ColorField instead.",
 		Notes:   "Name and Label are required; ID defaults to Name and wraps in <ID>-wrap. Value must be a 7-character #rrggbb hex string (empty falls back to #000000 in the browser) and always submits lowercase #rrggbb. Native <input type=\"color\"> provides keyboard activation and OS color dialogs with zero JavaScript.",
+		Symbols: []string{"ColorPicker", "ColorPickerConfig"},
 		Related: []string{"colorfield", "textfield", "themepicker"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Native swatch in a form",
 				Description: "Choose a color in the OS swatch and submit the GET form to inspect the encoded #rrggbb value.",
-				Demo:        exampleColorPickerSubmit,
+				RenderCtx:   exampleColorPickerSubmit,
+				Source:      []string{"exampleColorPickerSubmit"},
 			},
 			{
+				ID:          "disabled",
 				Title:       "Disabled color picker",
 				Description: "Disabled keeps the current swatch visible without opening the color dialog.",
 				Demo:        exampleColorPickerDisabled,
+				Source:      []string{"exampleColorPickerDisabled"},
 			},
 		},
 	},
 	"colorfield": {
 		Use:     "Use ColorField when a color input needs both swatch picking and typed values, including shorthand hex or CSS custom properties. For a swatch-only #rrggbb input without text entry use ColorPicker.",
-		Notes:   "Name and SwatchLabel are required; the text input owns Name and is the submitted source of truth. Picking from the swatch writes uppercase #RRGGBB into the text input; typing #rgb or #rrggbb expands and updates the swatch. Any other non-empty text stays intact in the text input, leaves the swatch at its fallback, and sets data-invalid on the shell without erasing the value. Wrap in ui.FormField and pass Field: c for visible labels, help, and server errors.",
+		Notes:   "Name and SwatchLabel are required; the text input owns Name and is the submitted source of truth. Picking from the swatch writes uppercase #RRGGBB into the text input; typing #rgb or #rrggbb expands and updates the swatch. Any other non-empty text stays intact in the text input, leaves the swatch at its fallback, and sets data-invalid on the shell without erasing the value. Set Disabled: true to disable both inputs, and wrap in ui.FormField with Field: c for visible labels, help, and server errors.",
+		Symbols: []string{"ColorField", "ColorFieldConfig"},
 		Related: []string{"colorpicker", "formfield", "textfield"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Synchronized swatch and hex text in a form",
 				Description: "Edit either the swatch or text input to watch them synchronize, then submit to see the text value sent under Name.",
-				Demo:        exampleColorFieldInFormField,
+				RenderCtx:   exampleColorFieldInFormField,
+				Source:      []string{"exampleColorFieldInFormField"},
 			},
 			{
-				Title:       "Invalid text and shorthand #rgb",
-				Description: "Unparseable text marks the shell invalid without clearing what was typed; three-digit #rgb expands onto the swatch on input.",
+				ID:          "invalid",
+				Title:       "Invalid text, shorthand #rgb, and disabled state",
+				Description: "Unparseable text marks the shell invalid without clearing what was typed; three-digit #rgb expands onto the swatch on input; Disabled locks both inputs.",
 				Demo:        exampleColorFieldInvalidText,
+				Source:      []string{"exampleColorFieldInvalidText"},
 			},
 		},
 	},
@@ -948,42 +979,66 @@ func exampleTagInputDisabled() render.HTML {
 	})
 }
 
-func exampleSegmentedFormAndRPC() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Form(ui.FormConfig{
-			ID:          "guide-density-form",
-			Action:      "/components/segmented",
-			Method:      "GET",
-			SubmitLabel: "Apply density",
-		},
-			ui.SegmentedControl(ui.SegmentedControlConfig{
-				ID:       "guide-density",
-				Name:     "guide-density",
-				Label:    "Density",
-				Selected: "comfortable",
-				Options: []ui.SegmentedOption{
-					{Label: "Compact", Value: "compact"},
-					{Label: "Comfortable", Value: "comfortable"},
-					{Label: "Spacious", Value: "spacious", Disabled: true},
-				},
-			}),
-		),
-		ui.Form(ui.FormConfig{
-			ID:         "guide-billing-rpc",
-			Action:     "/__site/toggle/noop",
-			HideSubmit: true,
-		},
-			ui.SegmentedControl(ui.SegmentedControlConfig{
-				ID:       "guide-billing",
-				Name:     "guide-billing",
-				Label:    "Billing interval",
-				Selected: "monthly",
-				RPCPath:  "/__site/toggle/noop",
-				Options: []ui.SegmentedOption{
-					{Label: "Monthly", Value: "monthly"},
-					{Label: "Annual", Value: "annual"},
-				},
-			}),
+func queryInt(q url.Values, key string, fallback int) int {
+	if raw := q.Get(key); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil {
+			return v
+		}
+	}
+	return fallback
+}
+
+func exampleSegmentedFormAndRPC(ctx context.Context) render.HTML {
+	density := guideQuery(ctx).Get("guide-density")
+	submitted := density != ""
+	if density != "compact" && density != "comfortable" {
+		density = "comfortable"
+	}
+	readout := "Not submitted yet"
+	if submitted {
+		readout = density
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-density-form",
+				Action:      "/components/segmented",
+				Method:      "GET",
+				SubmitLabel: "Apply density",
+			},
+				ui.SegmentedControl(ui.SegmentedControlConfig{
+					ID:       "guide-density",
+					Name:     "guide-density",
+					Label:    "Density",
+					Selected: density,
+					Options: []ui.SegmentedOption{
+						{Label: "Compact", Value: "compact"},
+						{Label: "Comfortable", Value: "comfortable"},
+						{Label: "Spacious", Value: "spacious", Disabled: true},
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-segmented-payload": ""}},
+				render.Text("Submitted density: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+			ui.Form(ui.FormConfig{
+				ID:         "guide-billing-rpc",
+				Action:     "/__site/toggle/noop",
+				HideSubmit: true,
+			},
+				ui.SegmentedControl(ui.SegmentedControlConfig{
+					ID:       "guide-billing",
+					Name:     "guide-billing",
+					Label:    "Billing interval",
+					Selected: "monthly",
+					RPCPath:  "/__site/toggle/noop",
+					Options: []ui.SegmentedOption{
+						{Label: "Monthly", Value: "monthly"},
+						{Label: "Annual", Value: "annual"},
+					},
+				}),
+			),
 		),
 	)
 }
@@ -999,24 +1054,38 @@ func exampleSegmentedVsLinks() render.HTML {
 	})
 }
 
-func exampleSliderSteps() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-slider-form",
-		Action:      "/components/slider",
-		Method:      "GET",
-		SubmitLabel: "Submit value",
-	},
-		ui.Slider(ui.SliderConfig{
-			ID:             "guide-concurrency",
-			Name:           "guide-concurrency",
-			Label:          "Worker concurrency",
-			Min:            2,
-			Max:            32,
-			Step:           2,
-			Value:          8,
-			ShowValue:      true,
-			ShowEdgeLabels: true,
-		}),
+func exampleSliderSteps(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	val := queryInt(q, "guide-concurrency", 8)
+	readout := "Not submitted yet"
+	if q.Has("guide-concurrency") {
+		readout = strconv.Itoa(val)
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-slider-form",
+				Action:      "/components/slider",
+				Method:      "GET",
+				SubmitLabel: "Submit value",
+			},
+				ui.Slider(ui.SliderConfig{
+					ID:             "guide-concurrency",
+					Name:           "guide-concurrency",
+					Label:          "Worker concurrency",
+					Min:            2,
+					Max:            32,
+					Step:           2,
+					Value:          val,
+					ShowValue:      true,
+					ShowEdgeLabels: true,
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-slider-payload": ""}},
+				render.Text("Submitted concurrency: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
@@ -1035,24 +1104,39 @@ func exampleSliderDisabled() render.HTML {
 	})
 }
 
-func exampleRangeSliderCloseValues() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-range-form",
-		Action:      "/components/rangeslider",
-		Method:      "GET",
-		SubmitLabel: "Apply range",
-	},
-		ui.RangeSlider(ui.RangeSliderConfig{
-			ID:        "guide-latency",
-			Name:      "guide-latency",
-			Label:     "Target latency (ms)",
-			Min:       0,
-			Max:       200,
-			Step:      5,
-			ValueLow:  new(85),
-			ValueHigh: new(100),
-			ShowValue: true,
-		}),
+func exampleRangeSliderCloseValues(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	lo := queryInt(q, "guide-latency-min", 85)
+	hi := queryInt(q, "guide-latency-max", 100)
+	readout := "Not submitted yet"
+	if q.Has("guide-latency-min") || q.Has("guide-latency-max") {
+		readout = fmt.Sprintf("guide-latency-min=%d, guide-latency-max=%d", lo, hi)
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-range-form",
+				Action:      "/components/rangeslider",
+				Method:      "GET",
+				SubmitLabel: "Apply range",
+			},
+				ui.RangeSlider(ui.RangeSliderConfig{
+					ID:        "guide-latency",
+					Name:      "guide-latency",
+					Label:     "Target latency (ms)",
+					Min:       0,
+					Max:       200,
+					Step:      5,
+					ValueLow:  &lo,
+					ValueHigh: &hi,
+					ShowValue: true,
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-range-payload": ""}},
+				render.Text("Submitted bounds: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
@@ -1071,20 +1155,34 @@ func exampleRangeSliderDisabled() render.HTML {
 	})
 }
 
-func exampleRatingFormSubmit() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-rating-form",
-		Action:      "/components/rating",
-		Method:      "GET",
-		SubmitLabel: "Submit rating",
-	},
-		ui.RatingInput(ui.RatingConfig{
-			ID:    "guide-score",
-			Name:  "guide-score",
-			Label: "Support experience",
-			Max:   5,
-			Value: 3,
-		}),
+func exampleRatingFormSubmit(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	score := queryInt(q, "guide-score", 3)
+	readout := "Not submitted yet"
+	if q.Has("guide-score") {
+		readout = fmt.Sprintf("%d / 5", score)
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-rating-form",
+				Action:      "/components/rating",
+				Method:      "GET",
+				SubmitLabel: "Submit rating",
+			},
+				ui.RatingInput(ui.RatingConfig{
+					ID:    "guide-score",
+					Name:  "guide-score",
+					Label: "Support experience",
+					Max:   5,
+					Value: score,
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-rating-payload": ""}},
+				render.Text("Submitted score: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
@@ -1122,19 +1220,35 @@ func exampleRatingVariants() render.HTML {
 	)
 }
 
-func exampleColorPickerSubmit() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-color-form",
-		Action:      "/components/colorpicker",
-		Method:      "GET",
-		SubmitLabel: "Submit color",
-	},
-		ui.ColorPicker(ui.ColorPickerConfig{
-			ID:    "guide-brand-hex",
-			Name:  "guide-brand-hex",
-			Label: "Brand color",
-			Value: "#1d4ed8",
-		}),
+func exampleColorPickerSubmit(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	hex := q.Get("guide-brand-hex")
+	readout := "Not submitted yet"
+	if hex != "" {
+		readout = hex
+	} else {
+		hex = "#1d4ed8"
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-color-form",
+				Action:      "/components/colorpicker",
+				Method:      "GET",
+				SubmitLabel: "Submit color",
+			},
+				ui.ColorPicker(ui.ColorPickerConfig{
+					ID:    "guide-brand-hex",
+					Name:  "guide-brand-hex",
+					Label: "Brand color",
+					Value: hex,
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-colorpicker-payload": ""}},
+				render.Text("Submitted hex: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
@@ -1148,26 +1262,42 @@ func exampleColorPickerDisabled() render.HTML {
 	})
 }
 
-func exampleColorFieldInFormField() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-colorfield-form",
-		Action:      "/components/colorfield",
-		Method:      "GET",
-		SubmitLabel: "Inspect query",
-	},
-		ui.FormField(ui.FormFieldConfig{
-			Label: "Primary color",
-			For:   "guide-primary-color",
-			Help:  "Pick from the swatch or type #rgb / #rrggbb.",
-			Input: func(c headless.FieldControl) render.HTML {
-				return ui.ColorField(ui.ColorFieldConfig{
-					Name:        "guide-primary-color",
-					Value:       "#2563EB",
-					SwatchLabel: "Primary color",
-					Field:       c,
-				})
+func exampleColorFieldInFormField(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	val := q.Get("guide-primary-color")
+	readout := "Not submitted yet"
+	if val != "" {
+		readout = val
+	} else {
+		val = "#2563EB"
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-colorfield-form",
+				Action:      "/components/colorfield",
+				Method:      "GET",
+				SubmitLabel: "Inspect query",
 			},
-		}),
+				ui.FormField(ui.FormFieldConfig{
+					Label: "Primary color",
+					For:   "guide-primary-color",
+					Help:  "Pick from the swatch or type #rgb / #rrggbb.",
+					Input: func(c headless.FieldControl) render.HTML {
+						return ui.ColorField(ui.ColorFieldConfig{
+							Name:        "guide-primary-color",
+							Value:       val,
+							SwatchLabel: "Primary color",
+							Field:       c,
+						})
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-colorfield-payload": ""}},
+				render.Text("Submitted color text: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
@@ -1195,6 +1325,20 @@ func exampleColorFieldInvalidText() render.HTML {
 					Name:        "guide-short-color",
 					Value:       "#0af",
 					SwatchLabel: "Shorthand hex",
+					Field:       c,
+				})
+			},
+		}),
+		ui.FormField(ui.FormFieldConfig{
+			Label: "Locked token color",
+			For:   "guide-disabled-color",
+			Help:  "Disabled locks both the swatch and the hex text input.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.ColorField(ui.ColorFieldConfig{
+					Name:        "guide-disabled-color",
+					Value:       "#0F766E",
+					SwatchLabel: "Locked token color",
+					Disabled:    true,
 					Field:       c,
 				})
 			},

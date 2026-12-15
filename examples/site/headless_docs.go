@@ -117,6 +117,30 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessTagInputExample"},
 		Notes:       "Style chips via [data-hui-tag-input-remove] so both server-rendered and client-added chips match. Setting Disabled disables the draft field, add button, and chip remove buttons together and prevents click removal.",
 	},
+	"Slider": {
+		Summary:     "Renders a labelled native <input type=\"range\"> with optional live <output> (synchronized with aria-valuetext by headless-controls) and Min/Max edge labels.",
+		Description: "Name and Label are required; Min and Max default to 0 and 100, Step to 1, and Value clamps into Min..Max. Enable ShowValue to emit data-hui-slider-output so headless-controls keeps the readout and aria-valuetext live on input.",
+		Source:      []string{"headlessSliderExample"},
+		Notes:       "Without JavaScript the control stays a native range input with full keyboard navigation (Arrow keys, PageUp/PageDown, Home/End). Min >= Max or Step <= 0 panics at render.",
+	},
+	"RangeSlider": {
+		Summary:     "Renders a dual-thumb range pair (Name-min and Name-max) inside a labelled group with cross-clamping and localized live \"low to high\" output via headless-controls.",
+		Description: "Name and Label are required; ValueLow and ValueHigh default to Min and Max when nil and clamp/order automatically. Both thumbs are native range inputs so keyboard users can Tab cleanly between them even when values sit close together.",
+		Source:      []string{"headlessRangeSliderExample"},
+		Notes:       "Give the overlay inputs pointer-events: none and enable pointer-events: auto on the ::-webkit-slider-thumb and ::-moz-range-thumb pseudo-elements so either thumb can be dragged independently.",
+	},
+	"Rating": {
+		Summary:     "Renders a discrete 1..Max rating scale as a semantic radio group (role=\"radiogroup\") that submits cleanly with zero JavaScript.",
+		Description: "Name and Label are required; Max defaults to 5 and Value 0 leaves no radio checked. Each radio receives a localized \"n out of max\" aria-label while the visual glyph stays aria-hidden.",
+		Source:      []string{"headlessRatingExample"},
+		Notes:       "Rating loads no behavior module: style filled stars and hover previews purely in CSS with :has(input:checked) and sibling combinators.",
+	},
+	"Color": {
+		Summary:     "Renders an unnamed native color swatch beside a named hex text input inside a synchronized affix shell enhanced by the headless behavior module.",
+		Description: "Compose headless.Color inside headless.Field so FieldControl wires ID, DescribedBy, Required, and Invalid onto the text input. The text input owns Name and is the submitted source of truth: valid #rgb and #rrggbb values sync both directions while non-hex text (such as CSS tokens) stays intact and marks data-invalid on the shell.",
+		Source:      []string{"headlessColorExample"},
+		Notes:       "The swatch carries tabindex=\"-1\" so Tab lands once on the text input; Disabled disables both inputs together.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",

@@ -135,6 +135,22 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(ti), `data-hui-tag-input="keywords"`) || !strings.Contains(string(ti), `data-hui-tag-input-maxlength="24"`) {
 		t.Fatalf("compiled headlessTagInputExample missing expected hooks:\n%s", ti)
 	}
+	sld := headlessSliderExample()
+	if !strings.Contains(string(sld), `data-hui-slider=""`) || !strings.Contains(string(sld), `data-hui-slider-output=""`) {
+		t.Fatalf("compiled headlessSliderExample missing expected hooks:\n%s", sld)
+	}
+	rng := headlessRangeSliderExample()
+	if !strings.Contains(string(rng), `data-hui-range-slider=""`) || !strings.Contains(string(rng), `data-hui-range-slider-low=""`) {
+		t.Fatalf("compiled headlessRangeSliderExample missing expected hooks:\n%s", rng)
+	}
+	rt := headlessRatingExample()
+	if !strings.Contains(string(rt), `role="radiogroup"`) || !strings.Contains(string(rt), `name="score"`) {
+		t.Fatalf("compiled headlessRatingExample missing expected structure:\n%s", rt)
+	}
+	clr := headlessColorExample()
+	if !strings.Contains(string(clr), `data-hui-color=""`) || !strings.Contains(string(clr), `data-hui-affix-swatch=""`) {
+		t.Fatalf("compiled headlessColorExample missing expected hooks:\n%s", clr)
+	}
 	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
 		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
@@ -186,6 +202,10 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"Select":           {"headlessSelectExample", `href="/components/select"`, "SelectProps", "my-select"},
 		"MultiSelect":      {"headlessMultiSelectExample", `href="/components/multiselect"`, "MultiSelectProps", "data-hui-multiselect"},
 		"TagInput":         {"headlessTagInputExample", `href="/components/taginput"`, "TagInputProps", "data-hui-tag-input"},
+		"Slider":           {"headlessSliderExample", `href="/components/slider"`, "SliderProps", "data-hui-slider-output"},
+		"RangeSlider":      {"headlessRangeSliderExample", `href="/components/rangeslider"`, "RangeSliderProps", "data-hui-range-slider-low"},
+		"Rating":           {"headlessRatingExample", `href="/components/rating"`, "RatingProps", "my-rating__star"},
+		"Color":            {"headlessColorExample", `href="/components/colorfield"`, "ColorProps", "data-hui-color"},
 		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
 		"ToggleAction":     {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
 		"Selection":        {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
@@ -233,7 +253,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/slider", "/headless/rangeslider", "/headless/rating", "/headless/color", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput", "/components/segmented", "/components/slider", "/components/rangeslider", "/components/rating", "/components/colorpicker", "/components/colorfield"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64
