@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -97,5 +98,47 @@ func TestSharedData(t *testing.T) {
 	service.ServeHTTP(w, r)
 	if w.Code != 403 {
 		t.Fatal(w.Code)
+	}
+}
+
+type countingProject struct {
+	project
+	writes int
+}
+
+func (p *countingProject) create(context.Context, ticket) error { p.writes++; return nil }
+
+func TestConfirmationConsumedBeforeWrite(t *testing.T) {
+	p := &countingProject{}
+	a := assistant{options: options{project: p}, pending: &review{ID: "one", Draft: ticket{"Title", "Body"}}}
+	if err := a.confirm(t.Context(), "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.confirm(t.Context(), "one"); err == nil || p.writes != 1 {
+		t.Fatal("replayed confirmation reached project")
+	}
+}
+
+func TestDenyCreate(t *testing.T) {
+	h := harness(t)
+	h.Answer(desktop.DecisionAllow, desktop.DecisionDeny)
+	req := selection{Provider: "demo", Model: "demo", Tickets: []int{1}}
+	h.Call("tickets", "connect", req).AssertOK(t)
+	var draft review
+	h.Call("tickets", "draft", req).MustResult(t, &draft)
+	req.Review = draft.ID
+	h.Call("tickets", "confirm", req).AssertCode(t, "denied")
+}
+
+func TestRejectAmbiguousWrite(t *testing.T) {
+	p := &countingProject{}
+	key := strings.Repeat("x", 32)
+	r := httptest.NewRequest("POST", "http://"+address+projectPath, strings.NewReader(`{"title":"one","title":"two","body":"body"}`))
+	r.Header.Set("Authorization", "Bearer "+key)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	projectHandler(p, key).ServeHTTP(w, r)
+	if w.Code != 400 || p.writes != 0 {
+		t.Fatal("ambiguous write")
 	}
 }

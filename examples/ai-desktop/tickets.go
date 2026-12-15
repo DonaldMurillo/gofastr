@@ -59,13 +59,13 @@ func initProject(ctx context.Context, p localProject) error {
 	if err != nil {
 		return err
 	}
-	for _, t := range []ticket{{"Offline maps", "Pins disappear on restart."}, {"Importing maps", "Importing the same map twice duplicates its pins."}} {
-		if _, err = p.db.ExecContext(ctx, `INSERT INTO field_tickets(owner,title,body) VALUES(?,?,?) ON CONFLICT DO NOTHING`, p.owner, t.Title, t.Body); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err = p.db.ExecContext(ctx, `INSERT INTO field_tickets(owner,title,body)
+ VALUES(?, 'Offline maps', 'Pins disappear on restart.'),
+       (?, 'Importing maps', 'Importing the same map twice duplicates its pins.')
+ ON CONFLICT DO NOTHING`, p.owner, p.owner)
+	return err
 }
+
 func (p localProject) list(ctx context.Context) ([]issue, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT id,title,body FROM field_tickets WHERE owner=? ORDER BY id DESC LIMIT 20`, p.owner)
 	if err != nil {
