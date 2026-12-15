@@ -67,36 +67,15 @@ func (r Registry) Models(ctx context.Context, id string) ([]Model, error) {
 
 // Run returns no partial text on failure. A nil yield discards progress.
 func (r Registry) Run(ctx context.Context, id string, q Request, yield Yield) (string, error) {
-	if q.Input == "" || len(q.Input) > 1<<20 || len(q.Instructions) > 1<<16 || !utf8.ValidString(q.Input) || !utf8.ValidString(q.Instructions) {
-		return "", ErrInvalid
-	}
-	if s := q.Schema; s != nil {
-		if len(s.Name) == 0 || len(s.Name) > 64 || len(s.Definition) > 65536 || !strings.HasPrefix(strings.TrimSpace(string(s.Definition)), "{") {
-			return "", ErrInvalid
-		}
-		if _, err := jcs.CanonicalizeJSON(s.Definition); err != nil {
-			return "", ErrInvalid
-		}
-	}
-	models, err := r.Models(ctx, id)
-	if err != nil {
+	if err := q.validate(); err != nil {
 		return "", err
 	}
-	supported := false
-	for _, m := range models {
-		if m.ID != "" && m.ID == q.Model {
-			if supported || q.Schema != nil && !m.JSONSchema {
-				return "", ErrUnsupported
-			}
-			supported = true
-		}
-	}
-	if !supported {
-		return "", ErrUnsupported
+	if err := r.supports(ctx, id, q); err != nil {
+		return "", err
 	}
 	var b strings.Builder
 	var stopped error
-	err = r[id].Stream(ctx, q, func(delta string) error {
+	err := r[id].Stream(ctx, q, func(delta string) error {
 		if stopped != nil {
 			return stopped
 		}
@@ -169,4 +148,38 @@ func (f Fake) Stream(ctx context.Context, q Request, yield Yield) error {
 		}
 	}
 	return f.Failure
+}
+
+func (q Request) validate() error {
+	if q.Input == "" || len(q.Input) > 1<<20 || len(q.Instructions) > 1<<16 || !utf8.ValidString(q.Input) || !utf8.ValidString(q.Instructions) {
+		return ErrInvalid
+	}
+	if s := q.Schema; s != nil {
+		if len(s.Name) == 0 || len(s.Name) > 64 || len(s.Definition) > 65536 || !strings.HasPrefix(strings.TrimSpace(string(s.Definition)), "{") {
+			return ErrInvalid
+		}
+		if _, err := jcs.CanonicalizeJSON(s.Definition); err != nil {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+func (r Registry) supports(ctx context.Context, id string, q Request) error {
+	models, err := r.Models(ctx, id)
+	if err != nil {
+		return err
+	}
+	supported := false
+	for _, m := range models {
+		if m.ID != "" && m.ID == q.Model {
+			if supported || q.Schema != nil && !m.JSONSchema {
+				return ErrUnsupported
+			}
+			supported = true
+		}
+	}
+	if !supported {
+		return ErrUnsupported
+	}
+	return nil
 }
