@@ -225,6 +225,30 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessToolbarSearchExample"},
 		Notes:       "ToolbarSearch panics at render when Island.Endpoint or Island.Signal is empty so in-page filtering cannot accidentally fall back to a full page navigation.",
 	},
+	"Repeater": {
+		Summary:     "Renders a dynamic group of repeated field rows with named Add and Remove submit controls, floor/ceiling disable rules, and optional Island swaps.",
+		Description: "Name is required and drives default submit names (<Name>_add=1 and <Name>_remove=<0-based index>) so adding and removing rows works with plain server forms. Set Action and Island together to upgrade Add and Remove to in-place POST swaps (?op=add and ?op=remove&index=<i>) while headless-collections restores focus to the new row or Add button.",
+		Source:      []string{"headlessRepeaterExample"},
+		Notes:       "At MinItems every Remove button renders disabled rather than disappearing; at MaxItems (> 0) the Add button renders disabled. A hidden PartDefaultAction submit button precedes the rows so pressing Enter in a row submits the enclosing form instead of triggering Remove on row 0.",
+	},
+	"FileUpload": {
+		Summary:     "Renders a drag-and-drop file picker built around a real <input type=\"file\"> and a <label> drop zone, paired with a filename list and live status region.",
+		Description: "Name, ID, and Label are required. The root carries headless.DropHooks so the headless behavior module intercepts dragover/drop, mirrors dropped files onto the native input, populates PartDropList, and announces the chosen count in PartStatus using localized Strings.",
+		Source:      []string{"headlessFileUploadExample"},
+		Notes:       "Visually clip PartDropInput (never display: none) so keyboard users Tab directly to the file input and press Space or Enter to open the OS picker, and draw the focus ring on PartDropZone via :has(input:focus-visible). Custom drop surfaces like ui.FileDropzone can also reuse headless.DropHooks, DropListHooks, and DropStatusHooks directly.",
+	},
+	"StepWizard": {
+		Summary:     "Renders a multi-step server-driven form with a step rail, hidden default-next submit, Back/Continue buttons, HiddenFields carry-over, and optional Island swaps.",
+		Description: "Steps (at least one with Heading), Action, and an in-range 0-based Current index are required; Method defaults to \"POST\". Back and Continue/Submit submit wizard_action=back or next, while a hidden PartDefaultAction submit button ensures pressing Enter inside a field advances instead of going back. When Errors is set (requiring ID), data-hui-form-errors focuses the summary on failure; headless-wizard focuses the new step heading on Island transitions.",
+		Source:      []string{"headlessStepWizardExample"},
+		Notes:       "Pass prior steps' values in HiddenFields so going Back or failing validation never loses earlier answers. Style the rail states through [data-state=\"done\"], [data-state=\"current\"], and [data-state=\"todo\"].",
+	},
+	"Steps": {
+		Summary:     "Renders a semantic ordered progress list (<ol>) marking at most one step aria-current=\"step\" and turning linked steps into anchors.",
+		Description: "Pass Steps (at least one, each with Label) and either a 1-based Current index (0 for none started) or explicit per-step State values (\"done\", \"current\", \"todo\"). Steps emits data-state on each <li>, renders a checkmark or localized step number in PartMarker (aria-hidden), and turns any step carrying Href into an <a>.",
+		Source:      []string{"headlessStepsExample"},
+		Notes:       "Wrap headless.Steps in a labelled <nav aria-label=\"...\"> when presenting a navigation landmark (as ui.ProgressSteps does). Marking more than one step current or passing an unsafe Href panics at render.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{

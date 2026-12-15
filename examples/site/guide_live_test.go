@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -72,6 +72,11 @@ func TestLiveGuides(t *testing.T) {
 		"formsection":       {"headless.Fieldset", `href="/headless/fieldset"`, "/docs/ui-headless"},
 		"validationsummary": {"headless.ValidationSummary", `href="/headless/validationsummary"`, "/docs/ui-headless"},
 		"conditionalfield":  {"headless.ConditionalField", `href="/headless/conditionalfield"`, "/docs/ui-headless"},
+		"formrepeater":      {"headless.Repeater", `href="/headless/repeater"`, "/docs/ui-headless"},
+		"repeater":          {"headless.Repeater", `href="/headless/repeater"`, "/docs/ui-headless"},
+		"fileupload":        {"headless.FileUpload", `href="/headless/fileupload"`, "/docs/ui-headless"},
+		"stepwizard":        {"headless.StepWizard", `href="/headless/stepwizard"`, "/docs/ui-headless"},
+		"progresssteps":     {"headless.Steps", `href="/headless/steps"`, "/docs/ui-headless"},
 		"selection":         {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":      {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":         {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -988,4 +993,84 @@ func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
 	); err != nil {
 		t.Fatalf("form validation/structure guides e2e: %v", err)
 	}
+}
+
+func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	run := func(name string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Run(name, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(1280, 900)}, actions...)
+			if err := chromedp.Do(ctx, all...); err != nil {
+				t.Fatalf("%s e2e: %v", name, err)
+			}
+		})
+	}
+	run("formrepeater",
+		chromedp.Navigate(base+"/components/formrepeater"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-fr-headers button[data-hui-repeater-action="add"]`)),
+		waitFor(`document.querySelectorAll('#guide-fr-headers [data-hui-repeater-item]').length === 3 && document.querySelector('#guide-fr-headers button[data-hui-repeater-action="add"]')?.disabled === true`),
+		chromedp.Click(chromedp.CSS(`#guide-fr-headers button[data-hui-repeater-action="remove"][value="1"]`)),
+		waitFor(`document.querySelectorAll('#guide-fr-headers [data-hui-repeater-item]').length === 2 && document.querySelector('[data-guide-fr-payload]')?.textContent?.includes('guide-headers_remove=1')`),
+	)
+	run("repeater",
+		chromedp.Navigate(base+"/components/repeater"), pageReady(),
+		waitFor(`document.querySelectorAll('#guide-rep-reviewers [data-hui-repeater-item]').length === 2 && document.querySelector('#guide-rep-reviewers button[data-hui-repeater-action="remove"]')?.disabled === true`),
+		chromedp.Click(chromedp.CSS(`#guide-rep-reviewers button[data-hui-repeater-action="add"]`)),
+		waitFor(`document.querySelectorAll('#guide-rep-reviewers [data-hui-repeater-item]').length === 3 && document.querySelector('#guide-rep-reviewers button[data-hui-repeater-action="remove"]')?.disabled === false`),
+	)
+	run("fileupload",
+		chromedp.Navigate(base+"/components/fileupload"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless']`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const input = document.getElementById('guide-upload-multi');
+			const dt = new DataTransfer();
+			dt.items.add(new File(['ok'], 'build.log', { type: 'text/plain' }));
+			dt.items.add(new File(['{}'], 'meta.json', { type: 'application/json' }));
+			input.files = dt.files;
+			input.dispatchEvent(new Event('change', { bubbles: true }));
+		})()`),
+		waitFor(`document.querySelector('#example [data-hui-drop-list]')?.textContent?.includes('build.log') && document.querySelector('#example [data-hui-drop-status]')?.textContent?.includes('2')`),
+		waitFor(`document.getElementById('guide-upload-err')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-upload-disabled')?.disabled === true`),
+	)
+	run("dropzone",
+		chromedp.Navigate(base+"/components/dropzone"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless'] && !!window.__gofastr?.loadedModules?.['filedropzone']`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+			const input = document.getElementById('guide-dz-cover');
+			const dt = new DataTransfer();
+			dt.items.add(new File([png], 'cover.png', { type: 'image/png' }));
+			input.files = dt.files;
+			input.dispatchEvent(new Event('change', { bubbles: true }));
+		})()`),
+		waitFor(`document.querySelector('[data-fui-dropzone-preview-for="guide-dz-cover"] img.fui-drop__preview')?.src?.startsWith('data:image/png')`),
+		waitFor(`document.getElementById('guide-dz-err')?.getAttribute('aria-describedby') === 'guide-dz-err-error guide-dz-err-help'`),
+	)
+	run("stepwizard",
+		chromedp.Navigate(base+"/components/stepwizard"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-wiz-live input[name="guide-wiz-plan"][value="enterprise"]`)),
+		chromedp.Click(chromedp.CSS(`#guide-wiz-live button[data-hui-step-wizard-action="next"]:not([hidden])`)),
+		waitFor(`document.getElementById('guide-wiz-live')?.getAttribute('data-hui-step-wizard-current') === '1'`),
+		chromedp.Click(chromedp.CSS(`#guide-wiz-live button[data-hui-step-wizard-action="next"]:not([hidden])`)),
+		waitFor(`document.getElementById('guide-wiz-live-errors') !== null`),
+		chromedp.Click(chromedp.CSS(`#guide-wiz-live button[data-hui-step-wizard-action="back"]`)),
+		waitFor(`document.getElementById('guide-wiz-live')?.getAttribute('data-hui-step-wizard-current') === '0' && document.querySelector('#guide-wiz-live input[name="guide-wiz-plan"][value="enterprise"]')?.checked === true`),
+		chromedp.Click(chromedp.CSS(`#guide-wiz-live button[data-hui-step-wizard-action="next"]:not([hidden])`)),
+		waitFor(`document.getElementById('guide-wiz-live-slug') !== null`),
+		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('guide-wiz-live-slug').value = 'meridian-ops'; })()`),
+		chromedp.Click(chromedp.CSS(`#guide-wiz-live button[data-hui-step-wizard-action="next"]:not([hidden])`)),
+		waitFor(`document.getElementById('guide-wiz-live')?.getAttribute('data-hui-step-wizard-current') === '2' && document.getElementById('guide-wiz-live')?.textContent?.includes('enterprise') && document.getElementById('guide-wiz-live')?.textContent?.includes('meridian-ops')`),
+		chromedp.Click(chromedp.CSS(`#guide-wiz-live button[data-hui-step-wizard-action="next"]:not([hidden])`)),
+		waitFor(`document.querySelector('#example')?.textContent?.includes('Workspace ready')`),
+	)
+	run("progresssteps",
+		chromedp.Navigate(base+"/components/progresssteps"), pageReady(),
+		waitFor(`document.querySelectorAll('#guide-progress-horizontal a.fui-progress-steps__row').length === 2`),
+		chromedp.Click(chromedp.CSS(`#guide-progress-horizontal a[href*="guide-stage=plan"]`)),
+		waitFor(`document.querySelector('[data-guide-progress-stage]')?.textContent?.includes('Plan') && document.querySelectorAll('#guide-progress-horizontal a.fui-progress-steps__row').length === 0`),
+	)
 }
