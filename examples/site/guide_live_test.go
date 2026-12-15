@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -51,6 +51,7 @@ func TestLiveGuides(t *testing.T) {
 		"numberfield":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"numberinput":      {"headless.NumberInput", `href="/headless/numberinput"`, "/docs/ui-headless"},
 		"inputgroup":       {"headless.InputGroup", `href="/headless/inputgroup"`, "/docs/ui-headless"},
+		"counter":          {"headless.Counter", `href="/headless/counter"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -664,5 +665,34 @@ func TestE2E_InputGroupGuide(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/inputgroup"]') !== null`),
 	); err != nil {
 		t.Fatalf("inputgroup guide e2e: %v", err)
+	}
+}
+
+func TestE2E_CounterGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/counter"), pageReady(),
+		// Local signal counter steps 0 -> 1 -> 0 and mirrors to sibling BindText.
+		waitFor(`document.querySelector('#example [role="group"]')?.getAttribute('aria-label') === 'Local clicks'`),
+		chromedp.Click(chromedp.CSS(`#example .fui-counter__inc`)),
+		waitFor(`document.querySelector('#example .fui-counter__value')?.textContent?.trim() === '1' && document.querySelector('#example strong[data-cui-signal="guide-counter-local"]')?.textContent?.trim() === '1'`),
+		chromedp.Click(chromedp.CSS(`#example .fui-counter__dec`)),
+		waitFor(`document.querySelector('#example .fui-counter__value')?.textContent?.trim() === '0' && document.querySelector('#example strong[data-cui-signal="guide-counter-local"]')?.textContent?.trim() === '0'`),
+		// Seeded store.Slice[int] starts at 4 and steps by 2 (4 -> 6 -> 4), proving page seed works.
+		waitFor(`document.querySelector('#seeded-store [role="group"]')?.getAttribute('aria-label') === 'Seat count'`),
+		waitFor(`document.querySelector('#seeded-store .fui-counter__value')?.textContent?.trim() === '4' && document.querySelector('#seeded-store strong[data-cui-signal="guidecounter.seats"]')?.textContent?.trim() === '4'`),
+		chromedp.Click(chromedp.CSS(`#seeded-store .fui-counter__inc`)),
+		waitFor(`document.querySelector('#seeded-store .fui-counter__value')?.textContent?.trim() === '6' && document.querySelector('#seeded-store strong[data-cui-signal="guidecounter.seats"]')?.textContent?.trim() === '6'`),
+		chromedp.Click(chromedp.CSS(`#seeded-store .fui-counter__dec`)),
+		waitFor(`document.querySelector('#seeded-store .fui-counter__value')?.textContent?.trim() === '4' && document.querySelector('#seeded-store strong[data-cui-signal="guidecounter.seats"]')?.textContent?.trim() === '4'`),
+		// Cross-link to headless.Counter.
+		waitFor(`document.querySelector('#headless a[href="/headless/counter"]') !== null`),
+	); err != nil {
+		t.Fatalf("counter guide e2e: %v", err)
 	}
 }

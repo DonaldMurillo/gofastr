@@ -408,18 +408,22 @@ var inputGuides = map[string]componentGuide{
 	},
 	"counter": {
 		Use:     "Use Counter for client-side numeric adjustments stored in a signal with no server round-trip. Use NumberInput when the value must submit inside a form.",
-		Notes:   "Either SignalName or Slice (*store.Slice[int]) is required; Slice wins and supplies both the signal name and the SSR initial value. Step defaults to 1 and must be positive. Pressing − or + emits data-cui-signal-inc, updating the counter and any other element bound to the same signal via interactive.BindText or Slice.Bind.",
-		Related: []string{"numberinput", "animatedcounter", "signal-store", "toggle"},
+		Notes:   "Either SignalName or Slice (*store.Slice[int]) is required; Slice wins and supplies both the signal name and the SSR initial value (seeded by the page via store.SeedFor when the slice is declared at package scope). Step defaults to 1 and must be positive, and Label sets the group's accessible aria-label. Pressing − or + emits data-cui-signal-inc, updating the counter and any sibling bound with interactive.BindText or Slice.Bind.",
+		Related: []string{"numberinput", "animatedcounter", "toggle"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Named local signal with a live consumer",
 				Description: "Use SignalName for a lightweight local counter starting at 0; any sibling bound with interactive.BindText mirrors changes immediately.",
 				Demo:        exampleCounterLocalSignal,
+				Source:      []string{"exampleCounterLocalSignal"},
 			},
 			{
+				ID:          "seeded-store",
 				Title:       "Seeded store slice with custom step",
-				Description: "Pass a typed store.Slice[int] so SSR renders and seeds the starting count (4) and each click adjusts it by Step: 2.",
-				Demo:        exampleCounterSeededStore,
+				Description: "Declare a package-level store.Slice[int] and pass it with Ctx so SSR paints and seeds the starting count (4) and each press steps by Step: 2.",
+				RenderCtx:   exampleCounterSeededStore,
+				Source:      []string{"guideCounterSeats", "exampleCounterSeededStore"},
 			},
 		},
 	},
@@ -1658,7 +1662,10 @@ func exampleInputGroupDomain() render.HTML {
 
 func exampleCounterLocalSignal() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-		ui.Counter(ui.CounterConfig{SignalName: "guide-counter-local"}),
+		ui.Counter(ui.CounterConfig{
+			SignalName: "guide-counter-local",
+			Label:      "Local clicks",
+		}),
 		html.Paragraph(html.TextConfig{},
 			render.Text("Mirrored value: "),
 			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("0")), "guide-counter-local"),
@@ -1666,14 +1673,21 @@ func exampleCounterLocalSignal() render.HTML {
 	)
 }
 
-func exampleCounterSeededStore() render.HTML {
-	ctx := context.Background()
-	seats := store.New("guidecounter").Int("seats", 4)
-	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-		ui.Counter(ui.CounterConfig{Slice: seats, Step: 2, Ctx: ctx}),
-		html.Paragraph(html.TextConfig{},
-			render.Text("Seeded slice (guidecounter.seats): "),
-			seats.Bind(ctx, "strong", nil),
+var guideCounterSeats = store.New("guidecounter").Int("seats", 4)
+
+func exampleCounterSeededStore(ctx context.Context) render.HTML {
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Counter(ui.CounterConfig{
+				Slice: guideCounterSeats,
+				Step:  2,
+				Label: "Seat count",
+				Ctx:   ctx,
+			}),
+			html.Paragraph(html.TextConfig{},
+				render.Text("Seeded slice (guidecounter.seats): "),
+				guideCounterSeats.Bind(ctx, "strong", nil),
+			),
 		),
 	)
 }

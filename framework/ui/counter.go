@@ -43,6 +43,9 @@ type CounterConfig struct {
 	// Step is the change per press. Default 1.
 	Step int
 
+	// Label names the counter group (aria-label); blank falls back to the localized "Counter".
+	Label string
+
 	Class string
 	// Ctx sets the locale of the buttons' and group's labels; nil is English.
 	Ctx context.Context
@@ -77,6 +80,7 @@ func Counter(cfg CounterConfig) render.HTML {
 		Value:      initial,
 		Seeded:     true,
 		Step:       cfg.Step,
+		Label:      cfg.Label,
 		ID:         scopedID(cfg.Ctx, "counter"),
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label"),
 		Parts:      parts,
