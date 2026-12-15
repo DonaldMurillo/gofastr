@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -172,5 +173,14 @@ func TestTypedFieldsLabelHidden(t *testing.T) {
 	}
 	if strings.Contains(string(TextField(TextFieldConfig{Name: "a", Label: "A"})), "label-hidden") {
 		t.Error("a plain field carries the hidden-label modifier")
+	}
+}
+
+func TestFormFieldCSSStylesDisabledInput(t *testing.T) {
+	css := formFieldCSS(style.DefaultTheme())
+	for _, want := range []string{".fui-input:disabled", "cursor: not-allowed;", "var(--opacity-muted, 0.6)"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("formFieldCSS missing %q:\n%s", want, css)
+		}
 	}
 }

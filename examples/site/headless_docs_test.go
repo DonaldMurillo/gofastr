@@ -83,6 +83,14 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(cp), `data-hui-copy-target="install-cmd"`) || !strings.Contains(string(cp), `data-hui-copy-label=""`) {
 		t.Fatalf("compiled headlessCopyButtonExample missing expected hooks:\n%s", cp)
 	}
+	fld := headlessFieldExample()
+	if !strings.Contains(string(fld), `aria-describedby="custom-domain-error custom-domain-hint"`) || !strings.Contains(string(fld), `data-hui-field-error=""`) {
+		t.Fatalf("compiled headlessFieldExample missing expected wiring:\n%s", fld)
+	}
+	inp := headlessInputExample()
+	if !strings.Contains(string(inp), `name="workspace_slug"`) || !strings.Contains(string(inp), `min="1"`) {
+		t.Fatalf("compiled headlessInputExample missing expected attributes:\n%s", inp)
+	}
 	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
 		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
@@ -121,6 +129,8 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	for specName, want := range map[string][]string{
 		"Button":           {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
 		"CopyButton":       {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
+		"Field":            {"headlessFieldExample", `href="/components/textfield"`, "data-hui-field-error"},
+		"Input":            {"headlessInputExample", `href="/components/textfield"`, "InputProps", "workspace_slug"},
 		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
 		"ToggleAction":     {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
 		"Selection":        {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
@@ -168,7 +178,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64

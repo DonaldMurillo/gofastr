@@ -42,6 +42,52 @@ func headlessCopyButtonExample() render.HTML {
 	}, classes)
 }
 
+func headlessFieldExample() render.HTML {
+	fieldClasses := headless.Classes{
+		headless.PartRoot:  "my-field",
+		headless.PartLabel: "my-field__label",
+		headless.PartHint:  "my-field__hint",
+		headless.PartError: "my-field__error",
+	}
+	inputClasses := headless.Classes{headless.PartRoot: "my-input"}
+	return headless.Field(headless.FieldProps{
+		Label:    "Custom domain",
+		For:      "custom-domain",
+		Hint:     "Point a CNAME record before verifying.",
+		Error:    "Must be a valid hostname without spaces.",
+		Required: true,
+	}, fieldClasses, func(c headless.FieldControl) render.HTML {
+		return headless.Input(headless.InputProps{
+			ID:          c.ID,
+			Name:        "custom_domain",
+			Value:       "bad domain",
+			DescribedBy: c.DescribedBy,
+			Invalid:     c.Invalid,
+			Required:    c.Required,
+		}, inputClasses)
+	})
+}
+
+func headlessInputExample() render.HTML {
+	classes := headless.Classes{headless.PartRoot: "my-input"}
+	slug := headless.Input(headless.InputProps{
+		ID:          "workspace-slug",
+		Name:        "workspace_slug",
+		Placeholder: "acme-ops",
+		Required:    true,
+		Extra:       html.Attrs{"autocomplete": "off", "minlength": "3", "maxlength": "32"},
+	}, classes)
+	seats := headless.Input(headless.InputProps{
+		ID:        "seat-count",
+		Name:      "seats",
+		Type:      "number",
+		Value:     "5",
+		AriaLabel: "Seat count",
+		Owned:     html.Attrs{"min": "1", "max": "100", "step": "1"},
+	}, classes)
+	return render.Join(slug, seats)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

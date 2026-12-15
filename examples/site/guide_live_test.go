@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -43,6 +43,7 @@ func TestLiveGuides(t *testing.T) {
 		"copybutton":       {"headless.CopyButton", `href="/headless/copybutton"`, "/docs/ui-headless"},
 		"optimisticaction": {"headless.OptimisticAction", `href="/headless/optimisticaction"`, "/docs/ui-headless"},
 		"toggleaction":     {"headless.ToggleAction", `href="/headless/toggleaction"`, "/docs/ui-headless"},
+		"textfield":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -363,5 +364,32 @@ func TestE2E_ToggleActionGuide(t *testing.T) {
 		waitFor(`document.getElementById('guide-toggle-fail').getAttribute('data-state') === 'idle' && document.getElementById('guide-toggle-fail').getAttribute('aria-pressed') === 'false'`),
 	); err != nil {
 		t.Fatalf("toggleaction guide e2e: %v", err)
+	}
+}
+
+func TestE2E_TextFieldGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/textfield"), pageReady(),
+		// Error ID precedes help ID in aria-describedby on the invalid field.
+		waitFor(`document.getElementById('guide-tf-domain')?.getAttribute('aria-invalid') === 'true'`),
+		waitFor(`document.getElementById('guide-tf-domain')?.getAttribute('aria-describedby') === 'guide-tf-domain-error guide-tf-domain-hint'`),
+		// Disabled field shows not-allowed cursor and disabled state.
+		waitFor(`document.getElementById('guide-tf-region')?.disabled === true && getComputedStyle(document.getElementById('guide-tf-region')).cursor === 'not-allowed'`),
+		// LabelHidden keeps the label in the DOM at 1px for screen readers.
+		waitFor(`getComputedStyle(document.querySelector('label[for="guide-tf-note"]')).width === '1px'`),
+		// Cross-links to both headless.Field and headless.Input.
+		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
+		// Live submit echoes the note from Go.
+		chromedp.SendKeys(chromedp.ID(`guide-tf-note`), "Deployed v2"),
+		chromedp.Click(chromedp.CSS(`#guide-tf-quick-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-cui-signal="guide-tf-reply"]')?.textContent?.includes('Deployed v2')`),
+	); err != nil {
+		t.Fatalf("textfield guide e2e: %v", err)
 	}
 }

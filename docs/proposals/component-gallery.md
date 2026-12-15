@@ -104,7 +104,7 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 
 ### Text and number inputs
 
-- `textfield` – Show help, required and server-error states together.
+- `textfield` – Published. Added missing `.fui-input:disabled` styling in `framework/ui/styles_components.go` (`--color-surface-soft`, `--color-text-muted`, `--opacity-muted`, `cursor: not-allowed`) so disabled text inputs are visually distinct from enabled ones, published `/components/textfield` (help/required/error/disabled states + `LabelHidden` live RPC submit) and both `/headless/field` and `/headless/input` (with compiled `headlessFieldExample` and `headlessInputExample`), and added `TestE2E_TextFieldGuide` + axe-core checks.
 - `textarea` – Grow and shrink a multiline value; show the submitted text.
 - `searchinput` – Compare a standalone field with a GET form; verify clear and refocus.
 - `passwordinput` – Demonstrate reveal and the correct autofill purpose.

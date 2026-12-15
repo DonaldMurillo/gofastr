@@ -217,11 +217,21 @@ var inputGuides = map[string]componentGuide{
 		Use:     "Use TextField for single-line text entry with built-in label, help text, required marker, and server error wiring. For other input types like email or URL, compose ui.FormField with ui.Control.",
 		Notes:   "Name and Label are required. When ID is omitted, it derives from Name via Ctx's ID scope; set explicit IDs when two fields share a name on one page. Setting Error marks aria-invalid=\"true\" and lists the error ID before the help ID in aria-describedby so assistive tech announces the error first. Supports AutoComplete, MinLength, MaxLength, Disabled, and LabelHidden.",
 		Related: []string{"formfield", "textarea", "passwordinput", "form"},
+		Symbols: []string{"TextField", "TextFieldConfig", "FormField", "Control"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Help, required, server-error and disabled states",
-				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled read-only field in one form.",
+				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form.",
 				Demo:        exampleTextFieldStates,
+				Source:      []string{"exampleTextFieldStates"},
+			},
+			{
+				ID:          "label-hidden",
+				Title:       "Visually hidden label with live submit",
+				Description: "Set LabelHidden: true for compact inline inputs where the <label> stays available to screen readers while the field submits over RPC.",
+				Demo:        exampleTextFieldLabelHidden,
+				Source:      []string{"exampleTextFieldLabelHidden"},
 			},
 		},
 	},
@@ -1057,6 +1067,32 @@ func exampleTextFieldStates() render.HTML {
 			Help:     "Assigned when the workspace is created.",
 			Disabled: true,
 		}),
+	)
+}
+
+func exampleTextFieldLabelHidden() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Form(ui.FormConfig{
+			ID:          "guide-tf-quick-form",
+			Action:      "/__gallery/demo-form?demo=textfield-quick",
+			SubmitLabel: "Send note",
+			ExtraAttrs: interactive.Post("/__site/interactive/submit").
+				OnSuccess(interactive.SetSignal("guide-tf-reply")).Attrs(),
+		},
+			ui.TextField(ui.TextFieldConfig{
+				ID:          "guide-tf-note",
+				Name:        "message",
+				Label:       "Quick status note",
+				Placeholder: "Type a short status note...",
+				Required:    true,
+				MaxLength:   80,
+				LabelHidden: true,
+			}),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Server reply: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Waiting for submit")), "guide-tf-reply"),
+		),
 	)
 }
 
