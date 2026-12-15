@@ -198,6 +198,30 @@ func headlessInputGroupExample() render.HTML {
 	})
 }
 
+func headlessCounterExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:             "my-counter",
+		headless.PartCounterDecrement: "my-counter__btn",
+		headless.PartCounterValue:     "my-counter__value",
+		headless.PartCounterIncrement: "my-counter__btn",
+	}
+	stepper := headless.Counter(headless.CounterProps{
+		Signal: "seats",
+		Value:  4,
+		Step:   2,
+		Label:  "Seat count",
+	}, classes)
+	zero := 0
+	display := headless.Counter(headless.CounterProps{
+		Signal:      "signups",
+		Value:       12483,
+		AnimateFrom: &zero,
+		DurationMS:  600,
+		Display:     true,
+	}, classes)
+	return render.Join(stepper, display)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

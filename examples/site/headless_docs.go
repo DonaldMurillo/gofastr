@@ -75,6 +75,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessInputGroupExample"},
 		Notes:       "When Label is set, InputGroup emits role=\"group\" and aria-label; leave Label empty when an enclosing headless.Field already names the single control. Only the inner input submits its value — addons are never posted.",
 	},
+	"Counter": {
+		Summary:     "Renders a signal-backed numeric stepper (+/− buttons wired with data-cui-signal-inc) or a Display-only animated arrival figure.",
+		Description: "Pass Signal (required) and an optional Value, Step (default 1), and Label. Leave Seeded false to emit data-hui-counter-value so headless-controls seeds the signal on arrival, or set Seeded: true when your page seeds a store.Slice[int] directly. Set Display: true alongside AnimateFrom to render an arrival figure with no step buttons or group role.",
+		Source:      []string{"headlessCounterExample"},
+		Notes:       "Stepping uses the core kernel's data-cui-signal-inc contract so buttons work immediately without waiting for extra scripts. Set Name to emit a bound <input type=\"number\"> when the counter should submit inside a form; Display cannot be combined with Name.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",

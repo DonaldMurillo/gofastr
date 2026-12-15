@@ -94,3 +94,10 @@ func TestCounterExtraAttrsOnRoot(t *testing.T) {
 	})
 	wantRootHook(t, string(h), "root")
 }
+
+func TestCounterLabel(t *testing.T) {
+	s := string(Counter(CounterConfig{SignalName: "seats", Label: "Seat count"}))
+	if !strings.Contains(s, `aria-label="Seat count"`) {
+		t.Fatalf("expected custom aria-label on counter group: %s", s)
+	}
+}
