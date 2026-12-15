@@ -1,0 +1,15 @@
+primitive: ai
+summary: Opt-in outbound inference with per-principal provider selection, model capability checks and validation of completed structured output.
+code:
+  - battery/ai/
+docs:
+  - framework/docs/content/ai.md
+invariants:
+  - id: no-billing-fallback
+    rule: A request names a provider and supported model explicitly. An error or cancellation discards the result and never selects a different provider.
+    enforced_by:
+      - test: battery/ai.TestRun
+  - id: completion-required
+    rule: The Responses adapter treats deltas as provisional until the provider declares successful completion.
+    enforced_by:
+      - test: battery/ai/internal/responses.TestRequireCompletion
