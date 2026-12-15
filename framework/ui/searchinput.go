@@ -25,6 +25,10 @@ type SearchInputConfig struct {
 	Name string
 	// ID is the input's id. Required.
 	ID string
+	// Value prefills the search input's value, e.g. from the URL query.
+	Value string
+	// Label sets the input's accessible aria-label; empty uses the localized "Search".
+	Label string
 	// Placeholder defaults to "Search...".
 	Placeholder string
 	// Action, when set, wraps the field in a <form> inside a <search>
@@ -34,7 +38,7 @@ type SearchInputConfig struct {
 	Method string
 	// Class adds classes to the wrapper.
 	Class string
-	// ExtraAttrs land on the input; class, id, data-cui-*, type and name are dropped, value is kept.
+	// ExtraAttrs land on the input; class, id, data-cui-*, type and name are dropped (typed Value and Label win when set).
 	ExtraAttrs map[string]string
 	// Ctx resolves the default words. Nil uses English.
 	Ctx context.Context
@@ -70,13 +74,17 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 		cls += " " + cfg.Class
 	}
 
+	label := cfg.Label
+	if label == "" {
+		label = i18nui.SearchLabel.Text(ctx)
+	}
 	field := searchfield.Field{
 		Class:       "fui-search__input",
-		Label:       i18nui.SearchLabel.Text(ctx),
+		Label:       label,
 		Placeholder: placeholder,
 		Name:        cfg.Name,
 		ID:          cfg.ID,
-		SafeAttrs:   html.SafeExtraAttrs(cfg.ExtraAttrs, "type", "name"),
+		SafeAttrs:   searchInputAttrs(cfg),
 	}
 
 	inner := []render.HTML{
@@ -113,6 +121,24 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	}
 
 	return searchInputStyle.WrapHTML(innerWrapper)
+}
+
+func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
+	drop := []string{"type", "name"}
+	if cfg.Label != "" {
+		drop = append(drop, "aria-label")
+	}
+	if cfg.Value != "" {
+		drop = append(drop, "value")
+	}
+	safe := html.SafeExtraAttrs(cfg.ExtraAttrs, drop...)
+	if cfg.Value != "" {
+		if safe == nil {
+			safe = html.Attrs{}
+		}
+		safe["value"] = cfg.Value
+	}
+	return safe
 }
 
 var searchInputStyle = registry.RegisterStyle("ui-search-input", searchInputCSS)

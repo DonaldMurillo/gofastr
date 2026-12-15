@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
@@ -273,18 +276,23 @@ var inputGuides = map[string]componentGuide{
 	},
 	"searchinput": {
 		Use:     "Use SearchInput for search and filter fields that need a leading search icon, an inline clear button, and Escape-to-clear behavior. Pass Action to wrap it in a <search> landmark and GET form automatically.",
-		Notes:   "Name and ID are required; Placeholder defaults to \"Search...\" and Method defaults to \"GET\" (GET or POST). The searchinput module reveals the clear button whenever the field is non-empty, clears and refocuses the input on click, clears on Escape (outside IME composition), and re-submits a plain GET form when clearing a query already present in the URL.",
+		Notes:   "Name and ID are required; Value prefills the field (e.g. from the URL query), Label sets its accessible aria-label (defaulting to the localized \"Search\"), Placeholder defaults to \"Search...\", and Method defaults to \"GET\" (GET or POST). The searchinput module reveals the clear button whenever the field is non-empty, clears and refocuses the input on click, clears on Escape (outside IME composition), and re-submits a plain GET form when clearing a query already present in the URL.",
+		Symbols: []string{"SearchInput", "SearchInputConfig"},
 		Related: []string{"searchresults", "globalsearch", "filtertoolbar", "textfield"},
 		Examples: []componentExample{
 			{
-				Title:       "Standalone field with clear and refocus",
-				Description: "Omit Action to place SearchInput inside an existing layout; click the clear button or press Escape to clear the value and keep focus in the input.",
-				Demo:        exampleSearchInputStandalone,
+				ID:          "example",
+				Title:       "GET form inside a <search> landmark",
+				Description: "Setting Action wraps the field in <search><form method=\"GET\"> and restores Value from the URL query. Press Enter to filter on the server, then click Clear or press Escape to resubmit and reset.",
+				RenderCtx:   exampleSearchInputGETForm,
+				Source:      []string{"exampleSearchInputGETForm", "filterSearchGuideItems"},
 			},
 			{
-				Title:       "GET form inside a <search> landmark",
-				Description: "Setting Action wraps the field in <search><form method=\"GET\">; press Enter to update the URL query string, then clear to resubmit without it.",
-				Demo:        exampleSearchInputGETForm,
+				ID:          "standalone",
+				Title:       "Standalone field with clear and refocus",
+				Description: "Omit Action to place SearchInput inside an existing layout; click the clear button or press Escape to clear Value and keep focus in the input without navigating.",
+				Demo:        exampleSearchInputStandalone,
+				Source:      []string{"exampleSearchInputStandalone"},
 			},
 		},
 	},
@@ -1219,18 +1227,55 @@ func exampleSearchInputStandalone() render.HTML {
 	return ui.SearchInput(ui.SearchInputConfig{
 		ID:          "guide-search-standalone",
 		Name:        "filter",
+		Value:       "button",
+		Label:       "Quick filter",
 		Placeholder: "Filter items…",
-		ExtraAttrs:  map[string]string{"value": "button"},
 	})
 }
 
-func exampleSearchInputGETForm() render.HTML {
-	return ui.SearchInput(ui.SearchInputConfig{
-		ID:          "guide-search-get",
-		Name:        "q",
-		Action:      "/components/searchinput",
-		Placeholder: "Submit GET query…",
-	})
+func exampleSearchInputGETForm(ctx context.Context) render.HTML {
+	q := strings.TrimSpace(app.QueryFromContext(ctx).Get("q"))
+	matches := filterSearchGuideItems(q)
+	summary := fmt.Sprintf("Showing all %d inputs", len(matches))
+	if q != "" {
+		summary = fmt.Sprintf("Showing %d matches for %q", len(matches), q)
+	}
+	chips := make([]render.HTML, 0, len(matches))
+	for _, name := range matches {
+		chips = append(chips, ui.Tag(ui.TagConfig{Label: name}))
+	}
+	if len(chips) == 0 {
+		chips = append(chips, html.Span(html.TextConfig{}, render.Text("No matching inputs. Clear the search box to reset.")))
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.SearchInput(ui.SearchInputConfig{
+				ID:          "guide-search-get",
+				Name:        "q",
+				Value:       q,
+				Label:       "Search input components",
+				Action:      "/components/searchinput",
+				Placeholder: "Filter inputs (e.g. text, password, number)…",
+			}),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"id": "guide-search-summary"}}, render.Text(summary)),
+			ui.Cluster(ui.ClusterConfig{}, chips...),
+		),
+	)
+}
+
+func filterSearchGuideItems(query string) []string {
+	all := []string{"TextField", "Textarea", "SearchInput", "PasswordInput", "OneTimeCode", "NumberInput"}
+	if query == "" {
+		return all
+	}
+	needle := strings.ToLower(query)
+	var out []string
+	for _, name := range all {
+		if strings.Contains(strings.ToLower(name), needle) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func examplePasswordInputAutofill() render.HTML {
