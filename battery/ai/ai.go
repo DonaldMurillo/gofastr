@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"strings"
 	"unicode/utf8"
@@ -117,10 +118,7 @@ func Decode[T any](text string, validate func(T) error) (T, error) {
 	if _, err := jcs.CanonicalizeJSON(raw); err != nil {
 		return zero, ErrInvalid
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	d.UseNumber()
-	if d.Decode(&out) != nil || validate(out) != nil {
+	if jsonv2.Unmarshal(raw, &out, jsonv2.RejectUnknownMembers(true)) != nil || validate(out) != nil {
 		return zero, ErrInvalid
 	}
 	return out, nil
@@ -137,6 +135,9 @@ func (f Fake) Models(ctx context.Context) ([]Model, error) { return []Model{f.Mo
 func (f Fake) Stream(ctx context.Context, q Request, yield Yield) error {
 	if q.Model != f.Model.ID || q.Schema != nil && !f.Model.JSONSchema {
 		return ErrUnsupported
+	}
+	if yield == nil {
+		return ErrInvalid
 	}
 	for _, d := range f.Chunks {
 		if err := ctx.Err(); err != nil {
