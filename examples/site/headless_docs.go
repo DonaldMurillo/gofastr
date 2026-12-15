@@ -249,6 +249,66 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessStepsExample"},
 		Notes:       "Wrap headless.Steps in a labelled <nav aria-label=\"...\"> when presenting a navigation landmark (as ui.ProgressSteps does). Marking more than one step current or passing an unsafe Href panics at render.",
 	},
+	"Container": {
+		Summary:     "Renders a width-capped page measure element whose Size modifier maps onto your stylesheet's named width steps.",
+		Description: "Set Size (\"sm\", \"md\", \"lg\", \"full\", or empty for default reading measure) and an optional semantic Tag (defaults to \"div\"). Variant keys like \"root--size-sm\" in headless.Classes append your stylesheet's modifier class onto PartRoot.",
+		Source:      []string{"headlessContainerExample"},
+		Notes:       "Always preserve inline gutters even on \"full\" so text never touches the viewport edge on narrow phones.",
+	},
+	"Stack": {
+		Summary:     "Renders a vertical flow container whose Gap, Align, and Justify modifiers map onto named scale classes.",
+		Description: "Pass named scale steps (not raw pixel lengths) for Gap, Align, and Justify alongside an optional semantic Tag (defaults to \"div\"). Headless layout primitives keep spacing tokens in your stylesheet via variant keys like \"root--gap-lg\".",
+		Source:      []string{"headlessStackExample"},
+		Notes:       "A single-child Stack still emits the wrapper element so dynamically added siblings inherit the same gap without shifting layout.",
+	},
+	"Cluster": {
+		Summary:     "Renders a wrapping horizontal flow container for tags, metadata, or inline actions with named Gap, Align, and Justify modifiers.",
+		Description: "Cluster wraps by default so rows never overflow a narrow phone. Use Justify: \"between\" or insert headless.Spacer to push trailing metadata to the end, and reserve NoWrap: true (variant \"root--wrap-none\") for rows guaranteed to fit.",
+		Source:      []string{"headlessClusterExample"},
+		Notes:       "Cluster carries no ARIA role of its own; for toolbars with named groups or responsive overflow, use headless.Toolbar.",
+	},
+	"Grid": {
+		Summary:     "Renders an auto-fitting responsive grid container driven by named Min column-floor and Gap modifiers.",
+		Description: "Pass named scale keys for Min (e.g. \"sm\", \"md\", \"lg\") and Gap so your stylesheet's grid-template-columns repeat(auto-fit, minmax(min(var(--min), 100%), 1fr)) rules adapt without hand-written media queries.",
+		Source:      []string{"headlessGridExample"},
+		Notes:       "Capping each track with min(track, 100%) in CSS guarantees single-column stacking without horizontal overflow on narrow phones.",
+	},
+	"Section": {
+		Summary:     "Renders a titled <section> landmark linked by aria-labelledby to its heading, with optional aria-hidden Eyebrow, Description, and Actions.",
+		Description: "When Title is set, Section renders a heading (default <h2>, configurable via Level), derives or uses <ID>-title, and points <section aria-labelledby> at it. When Title is empty and Label is set, it emits <section aria-label>; with neither, it falls back to a plain <div>.",
+		Source:      []string{"headlessSectionExample"},
+		Notes:       "Pass Ctx when omitting ID so derived heading IDs pass through the render-scoped ID generator and never collide across repeated sections.",
+	},
+	"Divider": {
+		Summary:     "Renders a semantic <hr>, a labelled role=\"separator\" break with flanking lines, a vertical separator, or an aria-hidden decorative rule.",
+		Description: "Leave Label empty for a native <hr>; set Label to emit a role=\"separator\" container with PartDividerLine spans flanking PartText; set Vertical: true for inline clusters (adds aria-orientation=\"vertical\" and \"root--orient-vertical\"); or set Decorative: true for a purely visual aria-hidden flourish.",
+		Source:      []string{"headlessDividerExample"},
+		Notes:       "A labelled divider is never decorative; in forced-colors mode draw lines with border or CanvasText so separators stay visible.",
+	},
+	"Spacer": {
+		Summary:     "Renders an aria-hidden flexible <span> spacer carrying data-hui-grow (1..4) and optional min/max, dotted leader, or hairline rule modifiers.",
+		Description: "Place headless.Spacer inside a flex row such as Cluster to take remaining slack. Grow must be 1 through 4 (panics otherwise), and Leader and Rule are mutually exclusive (adding \"root--leader\" or \"root--rule\" variant classes).",
+		Source:      []string{"headlessSpacerExample"},
+		Notes:       "Spacer always sets aria-hidden=\"true\" so screen readers skip layout slack entirely.",
+	},
+	"Card": {
+		Summary:     "Renders a structured surface with header, body, and footer slots supporting either whole-card Href or stretched TitleHref with independent controls.",
+		Description: "Set Href when the entire card is one link with no nested interactive controls, or set TitleHref (with Article: true) to link only the heading while stretching it visually in CSS so Action and Footer links remain independently focusable.",
+		Source:      []string{"headlessCardExample"},
+		Notes:       "Combining Href with Action, TitleHref, or Article panics at render so nested interactive elements are structurally impossible. PartCardHeader is fillable through Parts.",
+	},
+	"PageHeader": {
+		Summary:     "Renders a plain <header> with a required Title heading, optional aria-hidden Eyebrow, Badge outside the heading's accessible name, Subtitle, and Actions.",
+		Description: "Level defaults to 1 for page-top headers; pass Level: 2 or 3 for nested panes so the document keeps one <h1>. Badge renders beside the heading in PartPageTitleRow so assistive technology reads only the title text as the heading name.",
+		Source:      []string{"headlessPageHeaderExample"},
+		Notes:       "Title is required and panics when empty. Eyebrow is aria-hidden=\"true\" so breadcrumb/section kickers are not read redundantly before the heading.",
+	},
+	"PaneHost": {
+		Summary:     "Renders a multi-pane master/detail workspace with Primary, optional Secondary/Tertiary region panes, SSR open state, and optional URL deep linking.",
+		Description: "Primary is required; Secondary and Tertiary render as named role=\"region\" panes marked hidden until opened via data-hui-pane-open or interactive.*PaneOnClick controls. Set DeepLinkParam to persist open pane state in a query parameter.",
+		Source:      []string{"headlessPaneHostExample"},
+		Notes:       "PaneHost pairs with the headless-panehost runtime module so mobile viewports promote open side panes into focus-trapped overlay drawers that return focus to the opening trigger on Escape or close.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{

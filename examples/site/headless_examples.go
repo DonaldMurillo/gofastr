@@ -809,3 +809,159 @@ func headlessStepsExample() render.HTML {
 		},
 	}, classes)
 }
+
+func headlessContainerExample(content render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot: "my-container",
+		"root--size-sm":   "my-container--sm",
+		"root--size-lg":   "my-container--lg",
+	}
+	return headless.Container(headless.ContainerProps{
+		Size: "sm",
+		Tag:  "section",
+	}, classes, content)
+}
+
+func headlessStackExample(a, b render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:   "my-stack",
+		"root--gap-lg":      "my-stack--gap-lg",
+		"root--align-start": "my-stack--align-start",
+	}
+	return headless.Stack(headless.StackProps{
+		Gap:   "lg",
+		Align: "start",
+	}, classes, a, b)
+}
+
+func headlessClusterExample(a, b, c render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:       "my-cluster",
+		"root--gap-sm":          "my-cluster--gap-sm",
+		"root--justify-between": "my-cluster--between",
+	}
+	return headless.Cluster(headless.ClusterProps{
+		Gap:     "sm",
+		Justify: "between",
+	}, classes, a, b, c)
+}
+
+func headlessGridExample(items ...render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot: "my-grid",
+		"root--min-md":    "my-grid--min-md",
+		"root--gap-lg":    "my-grid--gap-lg",
+	}
+	return headless.Grid(headless.GridProps{
+		Min: "md",
+		Gap: "lg",
+	}, classes, items...)
+}
+
+func headlessSectionExample(body, action render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-section",
+		headless.PartSectionHead: "my-section__head",
+		headless.PartHeader:      "my-section__heading-group",
+		headless.PartSectionBrow: "my-section__eyebrow",
+		headless.PartTitle:       "my-section__title",
+		headless.PartDesc:        "my-section__desc",
+		headless.PartFooter:      "my-section__actions",
+		headless.PartSectionBody: "my-section__body",
+	}
+	return headless.Section(headless.SectionProps{
+		ID:          "webhooks",
+		Eyebrow:     "Integrations",
+		Title:       "Outbound webhooks",
+		Description: "Deliver signed event payloads to your endpoint.",
+		Actions:     action,
+	}, classes, body)
+}
+
+func headlessDividerExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-divider",
+		headless.PartDividerLine: "my-divider__line",
+		headless.PartText:        "my-divider__label",
+		"root--orient-vertical":  "my-divider--vertical",
+	}
+	return render.Join(
+		headless.Divider(headless.DividerProps{Label: "Or"}, classes),
+		headless.Divider(headless.DividerProps{Vertical: true}, classes),
+	)
+}
+
+func headlessSpacerExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot: "my-spacer",
+		"root--leader":    "my-spacer--leader",
+		"root--min-sm":    "my-spacer--min-sm",
+	}
+	return headless.Spacer(headless.SpacerProps{
+		Grow:   1,
+		Min:    "sm",
+		Leader: true,
+	}, classes)
+}
+
+func headlessCardExample(badge, footer, body render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:          "my-card",
+		headless.PartCardHeader:    "my-card__header",
+		headless.PartTitle:         "my-card__title",
+		headless.PartCardTitleLink: "my-card__title-link",
+		headless.PartDesc:          "my-card__desc",
+		headless.PartCardAction:    "my-card__action",
+		headless.PartCardBody:      "my-card__body",
+		headless.PartFooter:        "my-card__footer",
+	}
+	return headless.Card(headless.CardProps{
+		ID:        "release-card",
+		Title:     "Release v2.4",
+		TitleHref: "/releases/2-4",
+		Desc:      "Stretched title link keeps footer actions independently focusable.",
+		Action:    badge,
+		Footer:    footer,
+		Article:   true,
+	}, classes, body)
+}
+
+func headlessPageHeaderExample(badge, actions render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:         "my-page-header",
+		headless.PartPageText:     "my-page-header__text",
+		headless.PartPageEyebrow:  "my-page-header__eyebrow",
+		headless.PartPageTitleRow: "my-page-header__title-row",
+		headless.PartTitle:        "my-page-header__title",
+		headless.PartPageSubtitle: "my-page-header__subtitle",
+		headless.PartPageActions:  "my-page-header__actions",
+	}
+	return headless.PageHeader(headless.PageHeaderProps{
+		Eyebrow:  "Workspaces",
+		Title:    "Backup policy",
+		Level:    2,
+		Subtitle: "Applies to every production cluster.",
+		Badge:    badge,
+		Actions:  actions,
+	}, classes)
+}
+
+func headlessPaneHostExample(primary, secondary, tertiary render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot: "my-panehost",
+		headless.PartPane: "my-panehost__pane",
+		"pane--primary":   "my-panehost__pane--primary",
+		"pane--secondary": "my-panehost__pane--secondary",
+		"pane--tertiary":  "my-panehost__pane--tertiary",
+	}
+	return headless.PaneHost(headless.PaneHostProps{
+		ID:             "workspace-panes",
+		Primary:        primary,
+		Secondary:      secondary,
+		Tertiary:       tertiary,
+		SecondaryOpen:  true,
+		SecondaryLabel: "Inspector",
+		TertiaryLabel:  "Activity",
+		DeepLinkParam:  "pane",
+	}, classes)
+}

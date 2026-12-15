@@ -34,6 +34,7 @@ var headlessSlugSpecs = map[string][]string{
 	"callout":         {"Alert"},
 	"checkbox":        {"Choice"},
 	"checkboxgroup":   {"Group", "Choice"},
+	"cluster":         {"Cluster", "Spacer"},
 	"collapsible":     {"Disclosure"},
 	"colorfield":      {"Field", "Color"},
 	"combobox":        {"Combobox", "ComboboxRows"},
