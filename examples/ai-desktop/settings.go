@@ -47,6 +47,7 @@ type selection struct {
 }
 
 type connection struct {
+	Problem  string   `json:"problem,omitempty"`
 	Models   []string `json:"models"`
 	Identity string   `json:"identity"`
 }
@@ -54,7 +55,11 @@ type connection struct {
 func (a *assistant) capability() desktop.Capability {
 	cap := desktop.Capability{Name: "tickets", Version: 2, Description: "Use the selected provider for Field guide tickets"}
 	for _, name := range []string{"connect", "disconnect", "summarize", "cancel", "usage"} {
-		cap.Methods = append(cap.Methods, desktop.Method{Name: name, Permission: "tickets:assist", Handler: func(ctx context.Context, in json.RawMessage) (any, error) {
+		permission := "tickets:assist"
+		if name == "cancel" || name == "disconnect" {
+			permission = ""
+		}
+		cap.Methods = append(cap.Methods, desktop.Method{Name: name, Permission: permission, Handler: func(ctx context.Context, in json.RawMessage) (any, error) {
 			user, _ := handler.GetUser(ctx)
 			u, ok := user.(*localapp.User)
 			if !ok || u == nil || u.GetID() == "" || u.GetID() != a.owner() {
@@ -102,14 +107,13 @@ func (a *assistant) call(ctx context.Context, name string, in json.RawMessage) (
 	}
 	switch name {
 	case "disconnect":
-		a.selected = ""
-		a.provider = nil
-		if req.Provider == "plan" {
-			return nil, a.planSession.Disconnect(ctx)
-		}
-		return nil, nil
+		return a.disconnect(ctx)
 	case "summarize":
-		return a.summarize(ctx, req)
+		text, err := a.summarize(ctx, req)
+		if err == ai.ErrUnauthorized {
+			return connection{Problem: "reconnect"}, nil
+		}
+		return text, err
 	}
 	return nil, denied
 }
@@ -174,7 +178,15 @@ func (a *assistant) connect(ctx context.Context, id string) (connection, error) 
 	}
 	a.selected, a.provider = id, p
 	models, err := p.Models(ctx)
-	if err != nil && id != "plan" {
+	if err != nil && id == "plan" {
+		c.Identity = ""
+		c.Problem = "catalog"
+		if err == ai.ErrUnauthorized {
+			c.Problem = "reconnect"
+		}
+		return c, nil
+	}
+	if err != nil {
 		a.selected = ""
 		a.provider = nil
 		return connection{}, err
@@ -223,4 +235,20 @@ func (a *assistant) finish() {
 		a.vault.Close()
 	}
 	a.mu.Unlock()
+}
+
+func (a *assistant) disconnect(ctx context.Context) (connection, error) {
+	var result connection
+	if a.selected == "plan" {
+		if err := a.planSession.Disconnect(ctx); err != nil {
+			status, statusErr := a.planSession.Status(ctx)
+			if statusErr != nil || status.Connected {
+				return result, denied
+			}
+			result.Problem = "revocation"
+		}
+	}
+	a.selected = ""
+	a.provider = nil
+	return result, nil
 }

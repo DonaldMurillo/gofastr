@@ -29,28 +29,40 @@ window.addEventListener('load', async () => {
     });
     async function perform(action) {
       controls(true);
+      byID('cancel').disabled = action === 'disconnect';
       streaming = action === 'summarize';
       answer.textContent = '';
       status.textContent = 'Working…';
       try {
         const result = await bridge.call('tickets', action, { provider: provider.value, model: model.value });
-        if (action === 'connect') {
+        if (result?.problem === 'reconnect' || result?.problem === 'catalog') {
+          linked = true;
+          model.replaceChildren();
+          byID('identity').textContent = '';
+          status.textContent = result.problem === 'catalog'
+            ? 'Models unavailable. Disconnect and check your plan access.'
+            : 'Authorization expired. Disconnect and connect again.';
+        } else if (action === 'connect') {
           linked = true;
           model.replaceChildren(...(result.models || []).map(id => new Option(id, id)));
           byID('identity').textContent = result.identity;
           status.textContent = model.value ? 'Choose a model to continue.' : 'No available models. Disconnect and check plan access.';
         } else if (action === 'disconnect') {
           reset();
-          status.textContent = 'Disconnected';
+          status.textContent = result?.problem === 'revocation'
+            ? 'Disconnected locally. Check remote access in ChatGPT settings.' : 'Disconnected';
         } else {
           answer.textContent = result;
           status.textContent = 'Summary ready';
         }
       } catch {
         answer.textContent = '';
-        if (action === 'disconnect') reset();
+        if (action === 'disconnect') {
+          byID('identity').textContent = '';
+          model.replaceChildren();
+        }
         status.textContent = action === 'disconnect'
-          ? 'Disconnect could not be confirmed. Check your protected storage and ChatGPT usage settings.'
+          ? 'Disconnect could not be confirmed. Check protected storage and retry Disconnect.'
           : 'Stopped. Check permissions, account access and local secure storage, then reconnect.';
       } finally {
         streaming = false;
