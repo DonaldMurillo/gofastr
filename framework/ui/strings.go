@@ -59,6 +59,7 @@ var stringsKeys = map[string]i18n.Phrase{
 	"CounterDecrement": i18nui.CounterDecrement,
 	"CounterIncrement": i18nui.CounterIncrement,
 	"BackToTop":        i18nui.HuiBackToTop,
+	"ToolbarMore":      i18nui.ToolbarMore,
 	"NumberDecrement":  i18nui.HuiNumberDecrement,
 	"NumberIncrement":  i18nui.HuiNumberIncrement,
 	"RangeLow":         i18nui.HuiRangeLow,

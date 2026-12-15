@@ -141,13 +141,6 @@ func buttonCSS(t style.Theme) string {
   border-color: var(--color-border);
   box-shadow: var(--fui-button-state-shadow, var(--ui-button-shadow, var(--shadow-xs)));
 }
-.fui-button--secondary:hover { background: var(--color-surface-soft); }
-.fui-button--secondary[aria-pressed="true"],
-.fui-button--ghost[aria-pressed="true"] {
-  background: var(--color-primary);
-  color: var(--color-primary-fg);
-  border-color: var(--color-primary);
-}
 /* QuietUntilDirty: the leave guard sets data-hui-dirty on the form
    and on a control naming it by form=; until then the button reads
    as idle, in body text so its label and chips keep their contrast. */
@@ -161,7 +154,20 @@ func buttonCSS(t style.Theme) string {
   color: var(--color-text);
   border-color: transparent;
 }
-.fui-button--ghost:hover { background: var(--color-surface-soft); }
+.fui-button--secondary:hover:not([aria-pressed="true"]),
+.fui-button--ghost:hover:not([aria-pressed="true"]) {
+  background: var(--color-surface-soft);
+}
+.fui-button--secondary[aria-pressed="true"],
+.fui-button--ghost[aria-pressed="true"] {
+  background: var(--color-primary);
+  color: var(--color-primary-fg);
+  border-color: var(--color-primary);
+}
+.fui-button--secondary[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]),
+.fui-button--ghost[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]) {
+  background-image: linear-gradient(color-mix(in oklab, currentColor 12%, transparent), color-mix(in oklab, currentColor 12%, transparent));
+}
 
 /* The icon part: sized by the glyph it carries, never squeezed by the
    label's own line box. */

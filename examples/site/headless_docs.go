@@ -51,6 +51,30 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessSelectionItemExample"},
 		Notes:       "Hide the PartControl class visually (keep it accessible to screen readers and keyboard focus) and style checked and focus-visible rings on PartRoot with :has(input:checked) and :has(input:focus-visible).",
 	},
+	"Toolbar": {
+		Summary:     "Renders a horizontal strip container for ToolbarGroup, ToolbarSpacer, and ToolbarSearch, with optional responsive overflow via headless-toolbar.",
+		Description: "Compose headless.Toolbar with ToolbarGroup, ToolbarSpacer, and ToolbarSearch in one shared headless.Classes map. Set Overflow: true to emit a hidden disclosure populated by headless-toolbar on narrow widths (keeping children marked with headless.ToolbarPinHooks() on the bar), and pass role=\"group\" and aria-label through ExtraAttrs when you want a labelled group in normal Tab order.",
+		Source:      []string{"headlessToolbarExample"},
+		Notes:       "By design, headless.Toolbar claims no role by itself so it never promises roving arrow-key navigation it does not implement. Without script, Overflow keeps the disclosure hidden so all children wrap and remain usable.",
+	},
+	"ToolbarGroup": {
+		Summary:     "Clusters related toolbar controls under an optional visible label span.",
+		Description: "Pass a non-empty label to emit a PartToolbarLabel span before the group's children, or an empty string to omit the label span while keeping the PartToolbarGroup wrapper.",
+		Source:      []string{"headlessToolbarGroupExample"},
+		Notes:       "ToolbarGroup takes (Classes, label, children...) directly without a Props struct. When styling separators between sibling groups in CSS, use :not(:last-child)::after so separators never enter the Tab order.",
+	},
+	"ToolbarSpacer": {
+		Summary:     "Renders an empty flex spacer element that pushes trailing toolbar controls to the far end of the row.",
+		Description: "Place headless.ToolbarSpacer between leading and trailing toolbar items and give PartToolbarSpacer flex: 1 in your stylesheet.",
+		Source:      []string{"headlessToolbarSpacerExample"},
+		Notes:       "ToolbarSpacer takes only headless.Classes and renders an empty div with no ARIA attributes.",
+	},
+	"ToolbarSearch": {
+		Summary:     "Wraps a search control in a GET form wired to an in-page Island so toolbar filtering updates results without a full route change.",
+		Description: "ToolbarSearch requires an Island (Endpoint and Signal) and emits method=\"get\" alongside data-cui-rpc, data-cui-rpc-method=\"GET\", and data-cui-rpc-signal.",
+		Source:      []string{"headlessToolbarSearchExample"},
+		Notes:       "ToolbarSearch panics at render when Island.Endpoint or Island.Signal is empty so in-page filtering cannot accidentally fall back to a full page navigation.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{

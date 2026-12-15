@@ -77,3 +77,53 @@ func headlessSelectionItemExample(avatar render.HTML) render.HTML {
 		Content: avatar,
 	}, classes)
 }
+
+func headlessToolbarExample(searchInput, sortBtn, createBtn render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:                   "my-toolbar",
+		headless.PartToolbarGroup:           "my-toolbar__group",
+		headless.PartToolbarLabel:           "my-toolbar__label",
+		headless.PartToolbarSpacer:          "my-toolbar__spacer",
+		headless.PartToolbarSearch:          "my-toolbar__search",
+		headless.PartToolbarOverflow:        "my-toolbar__overflow",
+		headless.PartToolbarOverflowTrigger: "my-toolbar__overflow-trigger",
+		headless.PartToolbarOverflowPanel:   "my-toolbar__overflow-panel",
+	}
+	return headless.Toolbar(headless.ToolbarProps{
+		ID:         "records-toolbar",
+		Overflow:   true,
+		ExtraAttrs: html.Attrs{"role": "group", "aria-label": "Record actions"},
+	}, classes,
+		headless.ToolbarSearch(headless.ToolbarSearchProps{
+			Island: headless.Island{Endpoint: "/island/records", Signal: "records"},
+		}, classes, searchInput),
+		headless.ToolbarGroup(classes, "Sort", sortBtn),
+		headless.ToolbarSpacer(classes),
+		render.Tag("div", headless.ToolbarPinHooks(), createBtn),
+	)
+}
+
+func headlessToolbarGroupExample(nameBtn, dateBtn render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartToolbarGroup: "my-toolbar__group",
+		headless.PartToolbarLabel: "my-toolbar__label",
+	}
+	return headless.ToolbarGroup(classes, "Sort", nameBtn, dateBtn)
+}
+
+func headlessToolbarSpacerExample(left, right render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:          "my-toolbar",
+		headless.PartToolbarSpacer: "my-toolbar__spacer",
+	}
+	return headless.Toolbar(headless.ToolbarProps{}, classes, left, headless.ToolbarSpacer(classes), right)
+}
+
+func headlessToolbarSearchExample(input render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartToolbarSearch: "my-toolbar__search",
+	}
+	return headless.ToolbarSearch(headless.ToolbarSearchProps{
+		Island: headless.Island{Endpoint: "/island/records", Signal: "records"},
+	}, classes, input)
+}

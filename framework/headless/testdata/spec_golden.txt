@@ -914,6 +914,10 @@ a committed button that can be clicked again publishes the untoggle endpoint and
 no role=toolbar: that role promises arrow-key roving with a single tab stop, and a promise a script-free component cannot keep is worse than saying nothing
 <div><button type="button">New app</button><button type="button">Refresh</button></div>
 
+=== Toolbar / collapsible overflow ===
+opt-in overflow renders a single DOM with a hidden disclosure populated by headless-toolbar on narrow viewports while pinned children stay on the bar
+<div data-hui-toolbar-overflow=""><div data-hui-toolbar-pin=""><button type="button">Bold</button></div><button type="button">Export</button><details data-cui-internal="" data-hui-disclosure="" data-hui-disclosure-dismiss="" data-hui-toolbar-overflow-menu="" hidden=""><summary aria-label="More actions" data-cui-internal=""><span aria-hidden="true">⋯</span></summary><div data-cui-internal="" data-hui-toolbar-overflow-panel=""></div></details></div>
+
 === ToolbarGroup / labelled group ===
 the label names what the group of controls acts on, so the controls inside can stay short without becoming ambiguous
 <div><span data-cui-internal="">Sort</span><button type="button">Name</button></div>
@@ -924,7 +928,7 @@ the search field is the one control in a toolbar that should grow, so its wrappe
 
 === ToolbarSpacer / gap ===
 an empty element that pushes what follows to the far end — it renders nothing, says nothing, and is in the markup only because the layout needs a thing to grow
-<div></div>
+<div data-hui-toolbar-spacer=""></div>
 
 === Tooltip / a tooltip on a button ===
 the pop is a description, not a name: the trigger keeps its own label and points at the pop with aria-describedby, so a screen reader says both and a sighted reader sees the pop on hover or focus
