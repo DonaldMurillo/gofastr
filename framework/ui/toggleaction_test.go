@@ -178,3 +178,24 @@ func TestToggleActionExtraAttrsOnRoot(t *testing.T) {
 		t.Errorf("owned type/data-state must win:\n%s", root)
 	}
 }
+
+func TestToggleActionVisuallyHiddenStatusIconsAndDisabled(t *testing.T) {
+	got := string(ToggleAction(ToggleActionConfig{
+		Endpoint:       "/api/bookmark",
+		IdleLabel:      "Bookmark",
+		CommittedLabel: "Bookmarked",
+		IdleIcon:       Icon("bookmark", IconConfig{Size: "16"}),
+		CommittedIcon:  Icon("check", IconConfig{Size: "16"}),
+		Disabled:       true,
+	}))
+	for _, want := range []string{
+		`disabled=""`,
+		`class="fui-toggle-action__label"`,
+		`class="fui-toggle-action__icon"`,
+		`class="fui-visually-hidden" data-cui-internal="" data-hui-action-status="" role="status"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ToggleAction missing %q:\n%s", want, got)
+		}
+	}
+}

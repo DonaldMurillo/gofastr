@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -42,6 +42,7 @@ func TestLiveGuides(t *testing.T) {
 		"link":             {"headless.Button", `href="/headless/button"`, `target="_blank"`, `rel="noopener noreferrer"`, "ui.LinkButton"},
 		"copybutton":       {"headless.CopyButton", `href="/headless/copybutton"`, "/docs/ui-headless"},
 		"optimisticaction": {"headless.OptimisticAction", `href="/headless/optimisticaction"`, "/docs/ui-headless"},
+		"toggleaction":     {"headless.ToggleAction", `href="/headless/toggleaction"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -333,5 +334,34 @@ func TestE2E_OptimisticActionGuide(t *testing.T) {
 		waitFor(`document.getElementById('guide-opt-fail').getAttribute('data-state') === 'idle'`),
 	); err != nil {
 		t.Fatalf("optimisticaction guide e2e: %v", err)
+	}
+}
+
+func TestE2E_ToggleActionGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/toggleaction"), pageReady(),
+		waitFor(`document.getElementById('guide-toggle-disabled')?.disabled === true`),
+		waitFor(`document.querySelector('#headless a[href="/headless/toggleaction"]') !== null`),
+		// Reversible toggle flips aria-pressed false -> true -> false.
+		chromedp.Click(chromedp.ID(`guide-toggle-bookmark`)),
+		waitFor(`document.getElementById('guide-toggle-bookmark').getAttribute('aria-pressed') === 'true'`),
+		chromedp.Click(chromedp.ID(`guide-toggle-bookmark`)),
+		waitFor(`document.getElementById('guide-toggle-bookmark').getAttribute('aria-pressed') === 'false'`),
+		// Mutex group: committing Weekly revokes Daily.
+		chromedp.Click(chromedp.ID(`guide-toggle-digest-weekly`)),
+		waitFor(`document.getElementById('guide-toggle-digest-weekly').getAttribute('aria-pressed') === 'true' && document.getElementById('guide-toggle-digest-daily').getAttribute('aria-pressed') === 'false'`),
+		// 422 rollback announces FailedText in a visually-hidden 1px status span and reverts to idle.
+		chromedp.Click(chromedp.ID(`guide-toggle-fail`)),
+		waitFor(`document.querySelector('#guide-toggle-fail [data-hui-action-status]')?.textContent === 'Could not update watch preference.'`),
+		waitFor(`getComputedStyle(document.querySelector('#guide-toggle-fail [data-hui-action-status]')).width === '1px'`),
+		waitFor(`document.getElementById('guide-toggle-fail').getAttribute('data-state') === 'idle' && document.getElementById('guide-toggle-fail').getAttribute('aria-pressed') === 'false'`),
+	); err != nil {
+		t.Fatalf("toggleaction guide e2e: %v", err)
 	}
 }

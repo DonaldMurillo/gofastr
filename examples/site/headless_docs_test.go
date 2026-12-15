@@ -87,6 +87,10 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
 		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
 	}
+	ta := headlessToggleActionExample(`<svg></svg>`, `<svg></svg>`)
+	if !strings.Contains(string(ta), `data-hui-action-untoggle="/api/items/42/unbookmark"`) || !strings.Contains(string(ta), `data-hui-action-group="billing-plan"`) || !strings.Contains(string(ta), `class="sr-only"`) {
+		t.Fatalf("compiled headlessToggleActionExample missing expected hooks/classes:\n%s", ta)
+	}
 	sel := headlessSelectionExample(headlessSelectionItemExample("<span>AL</span>"), "<button>Invite</button>")
 	if !strings.Contains(string(sel), `data-hui-selection-signal="selected-reviewers"`) || !strings.Contains(string(sel), `class="avatar-pick"`) {
 		t.Fatalf("compiled headless examples did not render expected hooks/classes")
@@ -118,6 +122,7 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"Button":           {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
 		"CopyButton":       {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
 		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
+		"ToggleAction":     {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
 		"Selection":        {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
 		"SelectionItem":    {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
 		"Toolbar":          {"headlessToolbarExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
@@ -163,7 +168,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/optimisticaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64
