@@ -28,6 +28,19 @@ func TestOneTimeCodeIsAFillableCodeField(t *testing.T) {
 	}
 }
 
+func TestOneTimeCodePlaceholderAndDisabled(t *testing.T) {
+	out := string(OneTimeCode(OneTimeCodeConfig{
+		Field:       headless.FieldControl{ID: "otp-d"},
+		Placeholder: "000000",
+		Disabled:    true,
+	}))
+	for _, want := range []string{`placeholder="000000"`, "disabled"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("OneTimeCode missing %q:\n%s", want, out)
+		}
+	}
+}
+
 // A revealed password is a text input: spell check and capitalisation
 // stay off on it, and the sign-in hints reach the input that submits.
 func TestPasswordInputSignInHints(t *testing.T) {

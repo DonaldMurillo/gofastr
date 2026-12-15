@@ -108,3 +108,25 @@ func TestPasswordCheckDemoValidation(t *testing.T) {
 		t.Errorf("oversized passphrase = %d, want 413", rec.Code)
 	}
 }
+
+func TestOneTimeCodeDemoVerify(t *testing.T) {
+	app := newTestApp(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/__site/onetimecode/verify", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(`{"code":"042819"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "042819") {
+		t.Errorf("leading-zero code = %d (%s), want 200 preserving 042819", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"code":"12ab56"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "code") {
+		t.Errorf("non-digit code = %d (%s), want 400 with code field error", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"code":"` + strings.Repeat("0", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized code = %d, want 413", rec.Code)
+	}
+}

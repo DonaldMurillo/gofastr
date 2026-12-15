@@ -320,18 +320,23 @@ var inputGuides = map[string]componentGuide{
 	},
 	"onetimecode": {
 		Use:     "Use OneTimeCode inside a FormField for authenticator TOTP codes or SMS/email verification codes instead of a numeric input.",
-		Notes:   "Field from ui.FormField is required. Defaults: Name \"code\", Digits 6, EnterKeyHint \"done\". Renders type=\"text\" (never type=\"number\") so leading zeros like 042819 are preserved and no spinner appears, while setting autocomplete=\"one-time-code\" for OS autofill, inputmode=\"numeric\" for the digit keyboard, pattern=\"[0-9]{N}\", matching minlength/maxlength, and spellcheck=\"false\".",
+		Notes:   "Field from ui.FormField is required. Defaults: Name \"code\", Digits 6, EnterKeyHint \"done\". Renders type=\"text\" (never type=\"number\") so leading zeros like 042819 are preserved and no spinner appears, while setting autocomplete=\"one-time-code\" for OS autofill, inputmode=\"numeric\" for the digit keyboard, pattern=\"[0-9]{N}\", matching minlength/maxlength, and spellcheck=\"false\". Supports Placeholder and Disabled.",
+		Symbols: []string{"OneTimeCode", "OneTimeCodeConfig", "FormField", "Control"},
 		Related: []string{"passwordinput", "textfield", "formfield", "authcard"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "6-digit code preserving leading zeros",
-				Description: "Paste or type a code starting with zero such as 042819 and submit; type=\"text\" keeps leading zeros while pattern enforces six digits.",
+				Description: "Paste or type a code starting with zero such as 042819 and submit; type=\"text\" preserves leading zeros verbatim while pattern=\"[0-9]{6}\" blocks non-digits.",
 				Demo:        exampleOneTimeCodeVerify,
+				Source:      []string{"exampleOneTimeCodeVerify"},
 			},
 			{
-				Title:       "8-digit verification code",
-				Description: "Override Digits and Name for longer email or recovery verification codes.",
+				ID:          "eight-digits",
+				Title:       "8-digit recovery code and disabled state",
+				Description: "Override Digits and Name for longer email or recovery codes, pass Placeholder to hint the length, or set Disabled when verification is locked.",
 				Demo:        exampleOneTimeCodeEightDigits,
+				Source:      []string{"exampleOneTimeCodeEightDigits"},
 			},
 		},
 	},
@@ -1368,27 +1373,33 @@ func examplePasswordInputStates() render.HTML {
 }
 
 func exampleOneTimeCodeVerify() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-otp-form",
-		Action:      "/__gallery/demo-form?demo=onetimecode",
-		SubmitLabel: "Verify code",
-		ExtraAttrs: interactive.Post("/__site/toggle/noop").
-			OnSuccessToast("6-digit code accepted").Attrs(),
-	},
-		ui.FormField(ui.FormFieldConfig{
-			Label:    "Verification code",
-			For:      "guide-otp-code",
-			Required: true,
-			Help:     "Try pasting 042819 — leading zeros stay intact and non-digits fail validation.",
-			Input: func(c headless.FieldControl) render.HTML {
-				return ui.OneTimeCode(ui.OneTimeCodeConfig{
-					Field:        c,
-					Name:         "totp_code",
-					Digits:       6,
-					EnterKeyHint: "done",
-				})
-			},
-		}),
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Form(ui.FormConfig{
+			ID:          "guide-otp-form",
+			Action:      "/__gallery/demo-form?demo=onetimecode",
+			SubmitLabel: "Verify code",
+			ExtraAttrs: interactive.Post("/__site/onetimecode/verify").
+				OnSuccess(interactive.SetSignal("guide-otp-result")).Attrs(),
+		},
+			ui.FormField(ui.FormFieldConfig{
+				Label:    "Verification code",
+				For:      "guide-otp-code",
+				Required: true,
+				Help:     "Try pasting 042819 — leading zeros stay intact and non-digits fail validation.",
+				Input: func(c headless.FieldControl) render.HTML {
+					return ui.OneTimeCode(ui.OneTimeCodeConfig{
+						Field:        c,
+						Digits:       6,
+						Placeholder:  "042819",
+						EnterKeyHint: "done",
+					})
+				},
+			}),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Server received: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Not submitted yet")), "guide-otp-result"),
+		),
 	)
 }
 
@@ -1407,9 +1418,24 @@ func exampleOneTimeCodeEightDigits() render.HTML {
 			Help:     "Expects exactly 8 digits, such as 00814290.",
 			Input: func(c headless.FieldControl) render.HTML {
 				return ui.OneTimeCode(ui.OneTimeCodeConfig{
-					Field:  c,
-					Name:   "email_code",
-					Digits: 8,
+					Field:       c,
+					Name:        "email_code",
+					Digits:      8,
+					Placeholder: "00814290",
+				})
+			},
+		}),
+		ui.FormField(ui.FormFieldConfig{
+			Label: "Hardware backup code (locked)",
+			For:   "guide-otp-disabled",
+			Help:  "Available after too many failed SMS attempts.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.OneTimeCode(ui.OneTimeCodeConfig{
+					Field:       c,
+					Name:        "backup_code",
+					Digits:      6,
+					Placeholder: "Locked",
+					Disabled:    true,
 				})
 			},
 		}),

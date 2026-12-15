@@ -23,6 +23,10 @@ type OneTimeCodeConfig struct {
 	// EnterKeyHint labels the on-screen keyboard's enter key.
 	// Default "done".
 	EnterKeyHint string
+	// Placeholder hints the expected digit format, e.g. "000000".
+	Placeholder string
+	// Disabled renders the code input disabled.
+	Disabled bool
 	// ExtraAttrs forwards additional attributes (data-* test hooks) to
 	// the input, under Control's rules; the code attributes above are
 	// the component's own and win.
@@ -67,6 +71,8 @@ func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
 		Field:        cfg.Field,
 		Type:         "text",
 		Name:         name,
+		Placeholder:  cfg.Placeholder,
+		Disabled:     cfg.Disabled,
 		AutoComplete: "one-time-code",
 		InputMode:    "numeric",
 		EnterKeyHint: enter,
