@@ -111,6 +111,14 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if !strings.Contains(string(ctr), `data-hui-counter-value="4"`) || !strings.Contains(string(ctr), `data-hui-counter-animate=""`) {
 		t.Fatalf("compiled headlessCounterExample missing expected hooks:\n%s", ctr)
 	}
+	ch := headlessChoiceExample()
+	if !strings.Contains(string(ch), `data-hui-choice=""`) || !strings.Contains(string(ch), `name="weekly_digest"`) || !strings.Contains(string(ch), `type="radio"`) {
+		t.Fatalf("compiled headlessChoiceExample missing expected hooks:\n%s", ch)
+	}
+	grp := headlessGroupExample()
+	if !strings.Contains(string(grp), `<fieldset`) || !strings.Contains(string(grp), `data-required=""`) {
+		t.Fatalf("compiled headlessGroupExample missing expected structure:\n%s", grp)
+	}
 	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
 		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
@@ -156,6 +164,8 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"NumberInput":      {"headlessNumberInputExample", `href="/components/numberinput"`, "NumberInputProps", "data-hui-number-input-decrement"},
 		"InputGroup":       {"headlessInputGroupExample", `href="/components/inputgroup"`, "InputGroupProps", "my-input-group"},
 		"Counter":          {"headlessCounterExample", `href="/components/counter"`, `href="/components/animatedcounter"`, "CounterProps", "data-hui-counter-value"},
+		"Choice":           {"headlessChoiceExample", `href="/components/checkbox"`, `href="/components/checkboxgroup"`, `href="/components/radio"`, "ChoiceProps", "data-hui-choice"},
+		"Group":            {"headlessGroupExample", `href="/components/checkboxgroup"`, `href="/components/radio"`, "GroupProps", "data-required"},
 		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
 		"ToggleAction":     {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
 		"Selection":        {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
@@ -203,7 +213,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64

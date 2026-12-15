@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -52,6 +52,9 @@ func TestLiveGuides(t *testing.T) {
 		"numberinput":      {"headless.NumberInput", `href="/headless/numberinput"`, "/docs/ui-headless"},
 		"inputgroup":       {"headless.InputGroup", `href="/headless/inputgroup"`, "/docs/ui-headless"},
 		"counter":          {"headless.Counter", `href="/headless/counter"`, "/docs/ui-headless"},
+		"checkbox":         {"headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
+		"checkboxgroup":    {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
+		"radio":            {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -694,5 +697,49 @@ func TestE2E_CounterGuide(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/counter"]') !== null`),
 	); err != nil {
 		t.Fatalf("counter guide e2e: %v", err)
+	}
+}
+
+func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		// Checkbox: GET payload readout (hidden false fallback vs omitted) + live RPC terms validation.
+		chromedp.Navigate(base+"/components/checkbox"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-digest")),
+		chromedp.Click(chromedp.CSS(`#guide-checkbox-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-checkbox-payload]')?.textContent?.includes('guide-digest=[false]') && document.querySelector('[data-guide-checkbox-payload]')?.textContent?.includes('guide-marketing=(omitted)')`),
+		waitFor(`document.getElementById('guide-terms')?.getAttribute('aria-invalid') === 'true'`),
+		chromedp.Click(chromedp.ID("guide-terms")),
+		chromedp.Click(chromedp.CSS(`#guide-checkbox-terms-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-terms')?.getAttribute('aria-invalid') === null && (document.getElementById('guide-terms-error')?.textContent || '').trim() === ''`),
+		chromedp.Click(chromedp.ID("guide-terms")),
+		chromedp.Click(chromedp.CSS(`#guide-checkbox-terms-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-terms')?.getAttribute('aria-invalid') === 'true' && (document.getElementById('guide-terms-error')?.textContent || '').trim().length > 0`),
+		waitFor(`document.getElementById('guide-audit')?.disabled === true && document.querySelector('#headless a[href="/headless/choice"]') !== null`),
+		// CheckboxGroup: repeated GET values + fieldset error clearing.
+		chromedp.Navigate(base+"/components/checkboxgroup"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-channels-2")),
+		chromedp.Click(chromedp.CSS(`#guide-channels-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-channels-payload]')?.textContent?.includes('email, slack, webhook')`),
+		waitFor(`document.getElementById('guide-regions-error')?.textContent?.includes('Select at least one region')`),
+		chromedp.Click(chromedp.ID("guide-regions-0")),
+		chromedp.Click(chromedp.CSS(`#guide-regions-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-regions-error') === null && document.querySelector('[data-guide-regions-status]')?.textContent?.includes('us-east')`),
+		waitFor(`document.querySelector('#headless a[href="/headless/group"]') !== null && document.querySelector('#headless a[href="/headless/choice"]') !== null`),
+		// Radio: arrow-key selection skipping disabled + GET submit readout + standalone radios.
+		chromedp.Navigate(base+"/components/radio"), pageReady(),
+		chromedp.Focus(chromedp.ID("guide-plan-0")),
+		chromedp.KeyEvent(kb.ArrowDown),
+		waitFor(`document.getElementById('guide-plan-1')?.checked === true`),
+		chromedp.Click(chromedp.CSS(`#guide-plan-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-radio-payload]')?.textContent?.includes('annual')`),
+		waitFor(`document.getElementById('guide-deploy-canary')?.getAttribute('aria-invalid') === 'true' && document.querySelector('#headless a[href="/headless/group"]') !== null`),
+	); err != nil {
+		t.Fatalf("checkbox/radio guides e2e: %v", err)
 	}
 }

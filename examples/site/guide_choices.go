@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
@@ -16,51 +21,66 @@ var choiceGuides = map[string]componentGuide{
 	"checkbox": {
 		Use:     "Use Checkbox for a single opt-in or boolean form field submitted with its enclosing form. For several choices under one field name use CheckboxGroup; for an immediate client-only toggle outside a form use SignalToggle.",
 		Notes:   "Name and Label are required. An unchecked HTML checkbox omits its key from form data; a checked box submits Value or \"on\" when Value is empty. Place a hidden false input before the checkbox when a POST JSON form or Go decoder expects an explicit false scalar. Error replaces Help outside the label and sets aria-invalid; LabelHidden keeps the accessible name for compact table rows.",
+		Symbols: []string{"Checkbox", "ToggleConfig"},
 		Related: []string{"checkboxgroup", "switch", "toggle"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Checked and unchecked payloads",
 				Description: "Submit the GET form to compare a checkbox backed by a hidden false fallback against a standalone checkbox omitted when unchecked.",
-				Demo:        exampleCheckboxPayloads,
+				RenderCtx:   exampleCheckboxPayloads,
+				Source:      []string{"exampleCheckboxPayloads"},
 			},
 			{
-				Title:       "Required, error, and disabled",
-				Description: "Error replaces Help outside the label and sets aria-invalid; Disabled keeps the current value read-only.",
+				ID:          "states",
+				Title:       "Server validation error and disabled state",
+				Description: "Check the box and submit to clear the server validation error via formerrors.js, or uncheck and re-submit to trigger it again; Disabled keeps the current value read-only.",
 				Demo:        exampleCheckboxStates,
+				Source:      []string{"exampleCheckboxStates"},
 			},
 		},
 	},
 	"checkboxgroup": {
 		Use:     "Use CheckboxGroup when a reader selects zero, one, or many options under one shared field name inside a fieldset. For a single exclusive choice use RadioGroup; for a collapsible list with removable chips use MultiSelect.",
 		Notes:   "Name and Legend are required; leaf inputs receive IDs <group-id>-0, <group-id>-1, and so on. Each checked box submits as a repeated key under Name (read with r.Form[\"name\"] in Go). Help and Error render at the end of the fieldset and bind to its aria-describedby, with Error replacing Help. Required marks both the legend and every leaf checkbox.",
+		Symbols: []string{"CheckboxGroup", "CheckboxGroupConfig", "CheckboxGroupOption"},
 		Related: []string{"checkbox", "multiselect", "radio"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Several submitted values under one name",
 				Description: "Submit the GET form to see each checked option repeated under guide-channels, while the disabled option stays excluded.",
-				Demo:        exampleCheckboxGroupSubmit,
+				RenderCtx:   exampleCheckboxGroupSubmit,
+				Source:      []string{"exampleCheckboxGroupSubmit"},
 			},
 			{
+				ID:          "error",
 				Title:       "Group validation error",
-				Description: "Errors attach to the fieldset and its aria-describedby rather than repeating on each checkbox.",
-				Demo:        exampleCheckboxGroupError,
+				Description: "Errors attach to the fieldset and its aria-describedby rather than repeating on each checkbox. Pick one or more regions and save to clear the error.",
+				RenderCtx:   exampleCheckboxGroupError,
+				Source:      []string{"exampleCheckboxGroupError"},
 			},
 		},
 	},
 	"radio": {
 		Use:     "Use RadioGroup (or standalone Radio controls sharing a Name) when the reader picks exactly one visible option from a short set. For longer lists use Select; for a compact horizontal bar use SegmentedControl.",
 		Notes:   "RadioGroup requires Name and Legend; standalone Radio requires Name, Label, and a non-empty Value (deriving ID Name-slug(Value)). Tab focuses the checked radio (or first option), and ArrowUp/ArrowDown or ArrowLeft/ArrowRight move and check the next enabled option natively. Required marks the legend and every radio leaf; Error replaces Help.",
+		Symbols: []string{"RadioGroup", "RadioGroupConfig", "RadioGroupOption", "Radio", "ToggleConfig"},
 		Related: []string{"segmented", "select", "checkboxgroup"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Labeled group with default and arrow-key navigation",
-				Description: "Focus the checked option and press Arrow keys to move selection while skipping disabled items.",
-				Demo:        exampleRadioGroupDefault,
+				Description: "Focus the checked option and press Arrow keys to move selection while skipping disabled items, then submit to inspect the chosen value.",
+				RenderCtx:   exampleRadioGroupDefault,
+				Source:      []string{"exampleRadioGroupDefault"},
 			},
 			{
+				ID:          "standalone",
 				Title:       "Standalone Radio options with per-option help and error",
 				Description: "Compose individual ui.Radio calls with a shared Name when each choice needs its own hint or error message.",
 				Demo:        exampleRadioStandalone,
+				Source:      []string{"exampleRadioStandalone"},
 			},
 		},
 	},
@@ -338,45 +358,78 @@ func pickComponent() render.HTML {
 	})
 }
 
-func exampleCheckboxPayloads() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-checkbox-form",
-		Action:      "/components/checkbox",
-		Method:      "GET",
-		SubmitLabel: "Inspect query",
-	},
-		render.VoidTag("input", map[string]string{
-			"type":  "hidden",
-			"name":  "guide-digest",
-			"value": "false",
-		}),
-		ui.Checkbox(ui.ToggleConfig{
-			ID:      "guide-digest",
-			Name:    "guide-digest",
-			Value:   "true",
-			Label:   "Weekly digest",
-			Checked: true,
-			Help:    "Preceded by a hidden false input so unchecked submits false.",
-		}),
-		ui.Checkbox(ui.ToggleConfig{
-			ID:    "guide-marketing",
-			Name:  "guide-marketing",
-			Value: "yes",
-			Label: "Product announcements",
-			Help:  "Omitted from the query string when unchecked.",
-		}),
+func guideQuery(ctx context.Context) url.Values {
+	if req := app.RequestFromContext(ctx); req != nil {
+		return req.URL.Query()
+	}
+	return url.Values{}
+}
+
+func exampleCheckboxPayloads(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Has("guide-digest")
+	digestChecked := !submitted || slices.Contains(q["guide-digest"], "true")
+	marketingChecked := q.Has("guide-marketing")
+	readout := "Not submitted yet"
+	if submitted {
+		marketing := "(omitted)"
+		if marketingChecked {
+			marketing = fmt.Sprintf("%v", q["guide-marketing"])
+		}
+		readout = fmt.Sprintf("guide-digest=%v, guide-marketing=%s", q["guide-digest"], marketing)
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-checkbox-form",
+				Action:      "/components/checkbox",
+				Method:      "GET",
+				SubmitLabel: "Inspect query",
+			},
+				render.VoidTag("input", map[string]string{
+					"type":  "hidden",
+					"name":  "guide-digest",
+					"value": "false",
+				}),
+				ui.Checkbox(ui.ToggleConfig{
+					ID:      "guide-digest",
+					Name:    "guide-digest",
+					Value:   "true",
+					Label:   "Weekly digest",
+					Checked: digestChecked,
+					Help:    "Preceded by a hidden false input so unchecked submits false.",
+				}),
+				ui.Checkbox(ui.ToggleConfig{
+					ID:      "guide-marketing",
+					Name:    "guide-marketing",
+					Value:   "yes",
+					Label:   "Product announcements",
+					Checked: marketingChecked,
+					Help:    "Omitted from the query string when unchecked.",
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-checkbox-payload": ""}},
+				render.Text("Query received by Go: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
 func exampleCheckboxStates() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-checkbox-terms-form",
+		Action:      "/__gallery/demo-form?demo=checkbox-terms",
+		SubmitLabel: "Continue",
+		ExtraAttrs: interactive.Post("/__site/checkbox/terms").
+			OnSuccessToast("Terms accepted").Attrs(),
+	},
 		ui.Checkbox(ui.ToggleConfig{
-			ID:       "guide-terms",
-			Name:     "guide-terms",
-			Value:    "accepted",
-			Label:    "Accept terms of service",
-			Required: true,
-			Error:    "Accept the terms before continuing.",
+			ID:    "guide-terms",
+			Name:  "terms",
+			Value: "accepted",
+			Label: "Accept terms of service",
+			Error: "Accept the terms before continuing.",
 		}),
 		ui.Checkbox(ui.ToggleConfig{
 			ID:       "guide-audit",
@@ -389,61 +442,136 @@ func exampleCheckboxStates() render.HTML {
 	)
 }
 
-func exampleCheckboxGroupSubmit() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-channels-form",
-		Action:      "/components/checkboxgroup",
-		Method:      "GET",
-		SubmitLabel: "Inspect query",
-	},
-		ui.CheckboxGroup(ui.CheckboxGroupConfig{
-			ID:     "guide-channels",
-			Name:   "guide-channels",
-			Legend: "Alert channels",
-			Help:   "Each checked option appends guide-channels=<value>.",
-			Options: []ui.CheckboxGroupOption{
-				{Label: "Email", Value: "email", Checked: true},
-				{Label: "Slack", Value: "slack", Checked: true},
-				{Label: "Webhook", Value: "webhook"},
-				{Label: "SMS (upgrade required)", Value: "sms", Disabled: true},
+func exampleCheckboxGroupSubmit(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Get("guide-channels-submitted") == "1"
+	selected := []string{"email", "slack"}
+	if submitted {
+		selected = q["guide-channels"]
+	}
+	readout := "Not submitted yet"
+	if submitted {
+		readout = "(none)"
+		if len(selected) > 0 {
+			readout = strings.Join(selected, ", ")
+		}
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-channels-form",
+				Action:      "/components/checkboxgroup",
+				Method:      "GET",
+				SubmitLabel: "Inspect query",
 			},
-		}),
+				render.VoidTag("input", map[string]string{
+					"type":  "hidden",
+					"name":  "guide-channels-submitted",
+					"value": "1",
+				}),
+				ui.CheckboxGroup(ui.CheckboxGroupConfig{
+					ID:     "guide-channels",
+					Name:   "guide-channels",
+					Legend: "Alert channels",
+					Help:   "Each checked option appends guide-channels=<value>.",
+					Options: []ui.CheckboxGroupOption{
+						{Label: "Email", Value: "email", Checked: slices.Contains(selected, "email")},
+						{Label: "Slack", Value: "slack", Checked: slices.Contains(selected, "slack")},
+						{Label: "Webhook", Value: "webhook", Checked: slices.Contains(selected, "webhook")},
+						{Label: "SMS (upgrade required)", Value: "sms", Disabled: true},
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-channels-payload": ""}},
+				render.Text("Received values (guide-channels): "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
-func exampleCheckboxGroupError() render.HTML {
-	return ui.CheckboxGroup(ui.CheckboxGroupConfig{
-		ID:     "guide-regions",
-		Name:   "guide-regions",
-		Legend: "Deployment regions",
-		Error:  "Select at least one region.",
-		Options: []ui.CheckboxGroupOption{
-			{Label: "US East", Value: "us-east"},
-			{Label: "EU West", Value: "eu-west"},
-			{Label: "AP South", Value: "ap-south"},
+func exampleCheckboxGroupError(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	selected := q["guide-regions"]
+	errText := "Select at least one region."
+	status := ""
+	if len(selected) > 0 {
+		errText = ""
+		status = "Saved regions: " + strings.Join(selected, ", ")
+	}
+	items := []render.HTML{
+		ui.Form(ui.FormConfig{
+			ID:          "guide-regions-form",
+			Action:      "/components/checkboxgroup#error",
+			Method:      "GET",
+			SubmitLabel: "Save regions",
 		},
-	})
+			render.VoidTag("input", map[string]string{
+				"type":  "hidden",
+				"name":  "guide-regions-check",
+				"value": "1",
+			}),
+			ui.CheckboxGroup(ui.CheckboxGroupConfig{
+				ID:     "guide-regions",
+				Name:   "guide-regions",
+				Legend: "Deployment regions",
+				Help:   "Choose at least one active region.",
+				Error:  errText,
+				Options: []ui.CheckboxGroupOption{
+					{Label: "US East", Value: "us-east", Checked: slices.Contains(selected, "us-east")},
+					{Label: "EU West", Value: "eu-west", Checked: slices.Contains(selected, "eu-west")},
+					{Label: "AP South", Value: "ap-south", Checked: slices.Contains(selected, "ap-south")},
+				},
+			}),
+		),
+	}
+	if status != "" {
+		items = append(items, html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-regions-status": ""}},
+			html.Strong(html.TextConfig{}, render.Text(status)),
+		))
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM}, items...),
+	)
 }
 
-func exampleRadioGroupDefault() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-plan-form",
-		Action:      "/components/radio",
-		Method:      "GET",
-		SubmitLabel: "Submit choice",
-	},
-		ui.RadioGroup(ui.RadioGroupConfig{
-			ID:       "guide-plan",
-			Name:     "guide-plan",
-			Legend:   "Billing cycle",
-			Help:     "Use Arrow keys to move selection inside the group.",
-			Required: true,
-			Options: []ui.RadioGroupOption{
-				{Label: "Monthly", Value: "monthly", Checked: true},
-				{Label: "Annual (save 20%)", Value: "annual"},
-				{Label: "Invoice (enterprise only)", Value: "invoice", Disabled: true},
+func exampleRadioGroupDefault(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	plan := q.Get("guide-plan")
+	submitted := plan != ""
+	if plan != "monthly" && plan != "annual" {
+		plan = "monthly"
+	}
+	readout := "Not submitted yet"
+	if submitted {
+		readout = plan
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-plan-form",
+				Action:      "/components/radio",
+				Method:      "GET",
+				SubmitLabel: "Submit choice",
 			},
-		}),
+				ui.RadioGroup(ui.RadioGroupConfig{
+					ID:       "guide-plan",
+					Name:     "guide-plan",
+					Legend:   "Billing cycle",
+					Help:     "Use Arrow keys to move selection inside the group.",
+					Required: true,
+					Options: []ui.RadioGroupOption{
+						{Label: "Monthly", Value: "monthly", Checked: plan == "monthly"},
+						{Label: "Annual (save 20%)", Value: "annual", Checked: plan == "annual"},
+						{Label: "Invoice (enterprise only)", Value: "invoice", Disabled: true},
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-radio-payload": ""}},
+				render.Text("Submitted billing cycle: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 

@@ -222,6 +222,65 @@ func headlessCounterExample() render.HTML {
 	return render.Join(stepper, display)
 }
 
+func headlessChoiceExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:    "my-choice",
+		headless.PartControl: "my-choice__input",
+		headless.PartText:    "my-choice__text",
+		headless.PartHint:    "my-choice__hint",
+	}
+	checkbox := headless.Choice(headless.ChoiceProps{
+		Type:    "checkbox",
+		Name:    "weekly_digest",
+		Value:   "1",
+		Label:   "Weekly digest",
+		Hint:    "Sent every Monday morning.",
+		Checked: true,
+		ID:      "weekly-digest",
+	}, classes)
+	radio := headless.Choice(headless.ChoiceProps{
+		Type:  "radio",
+		Name:  "restart_policy",
+		Value: "always",
+		Label: "Always restart",
+		ID:    "restart-always",
+	}, classes)
+	return render.Join(checkbox, radio)
+}
+
+func headlessGroupExample() render.HTML {
+	groupClasses := headless.Classes{
+		headless.PartRoot:  "my-group",
+		headless.PartLabel: "my-group__legend",
+	}
+	choiceClasses := headless.Classes{
+		headless.PartRoot:    "my-choice",
+		headless.PartControl: "my-choice__input",
+		headless.PartText:    "my-choice__text",
+	}
+	return headless.Group(headless.GroupProps{
+		Legend:   "Billing cycle",
+		Required: true,
+		ID:       "billing-cycle",
+	}, groupClasses,
+		headless.Choice(headless.ChoiceProps{
+			Type:    "radio",
+			Name:    "billing_cycle",
+			Value:   "monthly",
+			Label:   "Monthly",
+			Checked: true,
+			Extra:   html.Attrs{"required": ""},
+		}, choiceClasses),
+		headless.Choice(headless.ChoiceProps{
+			Type:  "radio",
+			Name:  "billing_cycle",
+			Value: "annual",
+			Label: "Annual",
+			Extra: html.Attrs{"required": ""},
+		}, choiceClasses),
+	)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",
