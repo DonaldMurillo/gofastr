@@ -71,3 +71,18 @@ func TestRedirectAndProviderError(t *testing.T) {
 		}
 	}
 }
+
+func TestMalformedAfterDelta(t *testing.T) {
+	for _, data := range []string{
+		`{"type":"response.output_text.delta","delta":null}`,
+		`{"type":"response.output_text.delta"}`,
+		`{"type":"error","type":"response.completed","response":{"status":"completed"}}`,
+		`{"type":"response.completed","response":{"status":"completed","error":{"code":"failed"}}}`,
+		`{"type":"response.completed","response":{"status":"completed","incomplete_details":{}}}`,
+	} {
+		err := consume(t.Context(), strings.NewReader(delta+"data: "+data+"\n\n"+completed), func(string) error { return nil })
+		if err != ai.ErrIncomplete {
+			t.Fatal(data, err)
+		}
+	}
+}
