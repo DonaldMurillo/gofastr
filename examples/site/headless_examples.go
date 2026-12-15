@@ -965,3 +965,181 @@ func headlessPaneHostExample(primary, secondary, tertiary render.HTML) render.HT
 		DeepLinkParam:  "pane",
 	}, classes)
 }
+
+func headlessBreadcrumbsExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:                "my-crumbs",
+		headless.PartBreadcrumbList:      "my-crumbs__list",
+		headless.PartBreadcrumbItem:      "my-crumbs__item",
+		headless.PartBreadcrumbLink:      "my-crumbs__link",
+		headless.PartBreadcrumbSeparator: "my-crumbs__sep",
+	}
+	return headless.Breadcrumbs(headless.BreadcrumbsProps{
+		Label: "Invoice location",
+		Items: []headless.Breadcrumb{
+			{Text: "Home", Href: "/"},
+			{Text: "Invoices", Href: "/invoices"},
+			{Text: "INV-2026-041", Current: true},
+		},
+	}, classes)
+}
+
+func headlessTabsExample(overview, limits render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:      "my-tabs",
+		headless.PartTabsNav:   "my-tabs__nav",
+		headless.PartTab:       "my-tabs__tab",
+		headless.PartTabsPanel: "my-tabs__panels",
+		headless.PartTabPanel:  "my-tabs__panel",
+	}
+	return headless.Tabs(headless.TabsProps{
+		ID:           "service-tabs",
+		Name:         "service_tab",
+		Active:       0,
+		StateAttrs:   true,
+		VacateHidden: true,
+		Tabs: []headless.Tab{
+			{Label: "Overview", Panel: overview},
+			{Label: "Limits", Panel: limits},
+		},
+	}, classes)
+}
+
+func headlessTreeExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:       "my-tree",
+		headless.PartTreeItem:   "my-tree__item",
+		headless.PartTreeRow:    "my-tree__row",
+		headless.PartTreeToggle: "my-tree__toggle",
+		headless.PartTreeGroup:  "my-tree__group",
+	}
+	return headless.Tree(headless.TreeProps{
+		ID:    "repo-tree",
+		Label: "Project files",
+		Nodes: []headless.TreeNode{
+			{
+				ID:       "src",
+				Label:    "src",
+				Expanded: true,
+				Children: []headless.TreeNode{
+					{ID: "main-go", Label: "main.go", Href: "/files/main.go", Selected: true},
+					{ID: "routes-go", Label: "routes.go", Href: "/files/routes.go"},
+				},
+			},
+			{ID: "readme", Label: "README.md", Href: "/files/README.md"},
+		},
+	}, classes)
+}
+
+func headlessRailExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-rail",
+		headless.PartRailList:    "my-rail__list",
+		headless.PartRailItem:    "my-rail__item",
+		headless.PartRailLink:    "my-rail__link",
+		headless.PartRailEyebrow: "my-rail__eyebrow",
+		headless.PartRailCount:   "my-rail__count",
+	}
+	return headless.Rail(headless.RailProps{
+		ID:              "release-rail",
+		Label:           "Release checklist",
+		ObserveSelector: "#release-sections",
+		TargetSelector:  "section[id]",
+		Items: []headless.RailItem{
+			{Eyebrow: "01", Text: "Schema", Anchor: "schema", Count: "3"},
+			{Eyebrow: "02", Text: "Deploy", Anchor: "deploy", Count: "2"},
+		},
+	}, classes)
+}
+
+func headlessTableOfContentsExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:    "my-toc",
+		headless.PartTOCList: "my-toc__list",
+		headless.PartTOCItem: "my-toc__item",
+		"toc-item--h3":       "my-toc__item--nested",
+		headless.PartTOCLink: "my-toc__link",
+	}
+	return headless.TableOfContents(headless.TableOfContentsProps{
+		ID:             "article-toc",
+		Label:          "On this page",
+		TargetSelector: "article",
+		Items: []headless.TOCItem{
+			{ID: "overview", Label: "Overview", Level: 2},
+			{ID: "config", Label: "Configuration", Level: 3},
+		},
+	}, classes)
+}
+
+func headlessSidebarExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:               "my-sidebar",
+		headless.PartSidebarDrawer:      "my-sidebar__drawer-btn",
+		headless.PartSidebarInline:      "my-sidebar__inline",
+		headless.PartSidebarNav:         "my-sidebar__nav",
+		headless.PartSidebarItem:        "my-sidebar__item",
+		headless.PartSidebarGroup:       "my-sidebar__group",
+		headless.PartSidebarGroupToggle: "my-sidebar__group-toggle",
+		headless.PartSidebarGroupList:   "my-sidebar__group-list",
+		headless.PartSidebarToggle:      "my-sidebar__collapse",
+	}
+	return headless.Sidebar(headless.SidebarProps{
+		ID:                 "app-sidebar",
+		NavLabel:           "Workspace navigation",
+		Variant:            "collapsible",
+		Collapse:           "auto",
+		CollapseStorageKey: "app.sidebar.collapsed",
+		DrawerName:         "app-nav-drawer",
+		Items: []headless.SidebarItem{
+			{Label: "Overview", Href: "/", Active: true},
+			{
+				Label: "Operations",
+				Open:  true,
+				Children: []headless.SidebarItem{
+					{Label: "Deploys", Href: "/deploys", MatchPrefix: "/deploys"},
+					{Label: "Logs", Href: "/logs"},
+				},
+			},
+		},
+	}, classes)
+}
+
+func headlessSidebarRegionExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:        "my-sidebar-region",
+		headless.PartSidebarNav:  "my-sidebar__nav",
+		headless.PartSidebarItem: "my-sidebar__item",
+	}
+	return headless.SidebarRegion(headless.SidebarProps{
+		NavLabel: "Drawer navigation",
+		Items: []headless.SidebarItem{
+			{Label: "Overview", Href: "/", Active: true},
+			{Label: "Settings", Href: "/settings"},
+		},
+	}, classes)
+}
+
+func headlessSidebarDrawerTriggerExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot: "my-sidebar-trigger",
+	}
+	return headless.SidebarDrawerTrigger(headless.SidebarProps{
+		DrawerName:  "app-nav-drawer",
+		DrawerLabel: "Open workspace navigation",
+	}, classes)
+}
+
+func headlessBackToTopExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:  "my-back-to-top",
+		headless.PartIcon:  "my-back-to-top__icon",
+		headless.PartLabel: "sr-only",
+	}
+	return headless.BackToTop(headless.BackToTopProps{
+		Href:      "#main-content",
+		Target:    "main-content",
+		Label:     "Back to top",
+		Threshold: 360,
+		Smooth:    true,
+	}, classes)
+}

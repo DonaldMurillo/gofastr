@@ -309,6 +309,60 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessPaneHostExample"},
 		Notes:       "PaneHost pairs with the headless-panehost runtime module so mobile viewports promote open side panes into focus-trapped overlay drawers that return focus to the opening trigger on Escape or close.",
 	},
+	"Breadcrumbs": {
+		Summary:     "Renders a semantic <nav aria-label> breadcrumb trail with an ordered list, aria-current=\"page\" on the final step, and optional CSS-drawn separators.",
+		Description: "Items is required and must be non-empty. Mark the active step Current: true (or leave the final item's Href empty) so it renders as text with aria-current=\"page\". Set SeparatorsInCSS: true to omit PartBreadcrumbSeparator elements when your stylesheet draws separators via ::before.",
+		Source:      []string{"headlessBreadcrumbsExample"},
+		Notes:       "Any non-current item whose Href fails the anchor URL policy degrades safely to plain text rather than emitting an unsafe link.",
+	},
+	"Tabs": {
+		Summary:     "Renders a WAI-ARIA tablist and tabpanel group wired to a client signal, with roving arrow-key navigation, fragment fallback, and optional VacateHidden JSON stashing.",
+		Description: "Name (the signal name) and at least one Tab (up to 24) are required. headless-tabs handles ArrowLeft/ArrowRight/Home/End roving focus and syncs aria-selected and panel visibility; set StateAttrs: true to mirror data-state=\"active\"/\"inactive\" and VacateHidden: true to defer inactive panel DOM until first selected.",
+		Source:      []string{"headlessTabsExample"},
+		Notes:       "Use headless.Tabs for local in-page switching on one URL; for peer routes that belong in browser history, render a <nav> with aria-current=\"page\" links (such as ui.TabNav).",
+	},
+	"Tree": {
+		Summary:     "Renders a WAI-ARIA role=\"tree\" hierarchy with roving tabindex, ArrowLeft/ArrowRight branch expand/collapse, type-ahead search, and optional lazy-loaded branches.",
+		Description: "ID, Label, and at least one TreeNode (each with a unique fragment-safe ID and Label) are required. Static branches expand and collapse in place via headless-tree; set LazyPath on a node together with LazySignalPrefix on TreeProps to fetch descendants on first expand.",
+		Source:      []string{"headlessTreeExample"},
+		Notes:       "Leaf nodes with safe Href URLs render navigable links that work without JavaScript; Selected emits aria-selected=\"true\".",
+	},
+	"Rail": {
+		Summary:     "Renders an in-page landmark navigation rail with optional Eyebrow and Count chips and scroll-spy active tracking via headless-rail.",
+		Description: "Label and at least one RailItem (Anchor without '#', plus Text) are required. Set ObserveSelector (and optional TargetSelector) to emit data-hui-rail so headless-rail tracks visible sections and mirrors aria-current=\"true\" and .is-active onto the active link.",
+		Source:      []string{"headlessRailExample"},
+		Notes:       "Omit ObserveSelector for a static anchor list with zero client script; duplicate Anchor IDs panic at render.",
+	},
+	"TableOfContents": {
+		Summary:     "Renders an in-page heading outline (<nav>) with level-based variant classes and scroll-spy tracking via headless-toc.",
+		Description: "Items (each with fragment ID and Label, plus Level 1..6 defaulting to 2) is required. TableOfContents applies \"toc-item--h<level>\" variants onto PartTOCItem for indentation and sets data-hui-toc-target when TargetSelector is provided so headless-toc marks the active heading aria-current=\"true\".",
+		Source:      []string{"headlessTableOfContentsExample"},
+		Notes:       "Pass the headings your server rendered in document order so the outline works on first paint and without JavaScript.",
+	},
+	"Sidebar": {
+		Summary:     "Renders an application navigation sidebar shell with collapsible rail toggle, drawer trigger, active-link matching, and nested groups.",
+		Description: "NavLabel and non-empty Items are required. Variant accepts \"persistent\" (default), \"collapsible\", \"off-canvas\", or \"auto-hide\". In collapsible mode, choose either server-owned ServerCollapsed or client-persisted Collapse: \"auto\" with CollapseStorageKey (never both), and set HideDrawerTrigger: true when placing headless.SidebarDrawerTrigger in a separate top bar.",
+		Source:      []string{"headlessSidebarExample"},
+		Notes:       "Groups support native <details> (default) or button disclosure markup via GroupMarkup, and MatchPrefix delegates active-link highlighting on client navigations to the runtime active-link module.",
+	},
+	"SidebarRegion": {
+		Summary:     "Renders a sidebar's navigation landmark and item tree without outer shell chrome or collapse toggles, ready to mount inside a mobile drawer widget.",
+		Description: "Pass the same SidebarProps (NavLabel, Items, GroupMarkup, GroupIDPrefix) you pass to headless.Sidebar so the drawer body stays identical to the inline rail.",
+		Source:      []string{"headlessSidebarRegionExample"},
+		Notes:       "SidebarRegion shares headless.SidebarProps with Sidebar and carries no extra wrapper props.",
+	},
+	"SidebarDrawerTrigger": {
+		Summary:     "Renders the standalone drawer-open button (data-cui-open) for relocating a sidebar trigger into a top header bar.",
+		Description: "Pass the same SidebarProps carrying DrawerName and optional DrawerLabel while setting HideDrawerTrigger: true on headless.Sidebar so only one trigger opens the drawer.",
+		Source:      []string{"headlessSidebarDrawerTriggerExample"},
+		Notes:       "SidebarDrawerTrigger accepts headless.SidebarProps directly and returns empty HTML when DrawerName is empty.",
+	},
+	"BackToTop": {
+		Summary:     "Renders a semantic jump-to-top anchor (<a>) revealed by headless-navigation once the page scrolls past Threshold, with focus return to Target.",
+		Description: "Href is required so the anchor works without script. Pass Target (an element ID without '#') to scroll to and focus a specific landmark, Threshold in CSS pixels, and Smooth: true (automatically downgraded under prefers-reduced-motion).",
+		Source:      []string{"headlessBackToTopExample"},
+		Notes:       "Keep PartLabel visually hidden when styling an icon-only floating button while preserving an accessible name through aria-label.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{

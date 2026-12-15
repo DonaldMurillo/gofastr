@@ -12,214 +12,273 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
 )
 
+var guideTabsSlice = store.New("guide-tabs").Int("active", 1)
+
 var navigationGuides = map[string]componentGuide{
 	"breadcrumbs": {
 		Use:     "Show the current page's place in a route hierarchy and let readers step back up to ancestor sections. Keep the final crumb unlinked or marked Current.",
 		Notes:   "Pass steps via BreadcrumbsConfig.Items, variadic Crumb arguments, or both (variadic crumbs append after Items). Separators are CSS generated content with empty alt text so screen readers never speak slashes. Set CompactMobile to collapse deep trails to the parent and current step below 48rem with ellipsis; inside a toolbar, place it in a NoWrap + Shrink Cluster. Label defaults to the localized 'Breadcrumb' landmark name.",
+		Symbols: []string{"Breadcrumbs", "BreadcrumbsConfig", "Crumb"},
 		Related: []string{"tabnav", "sidebar", "pageheader"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Compact mobile trail",
 				Description: "CompactMobile hides ancestor steps beyond the parent below 48rem and ellipsizes long labels onto one line.",
 				Demo:        exampleBreadcrumbsCompactMobile,
+				Source:      []string{"exampleBreadcrumbsCompactMobile"},
 			},
 			{
+				ID:          "items-slice",
 				Title:       "Items slice with explicit Current",
 				Description: "Pass a dynamic Items slice and mark Current even when the final crumb keeps an Href.",
 				Demo:        exampleBreadcrumbsItemsSlice,
+				Source:      []string{"exampleBreadcrumbsItemsSlice"},
 			},
 		},
 	},
 	"tabs": {
 		Use:     "Switch between pre-rendered views on the same URL using a client signal. Use TabNav when each tab should own a shareable URL and browser history entry.",
 		Notes:   "Requires SignalName or a typed store.Slice[int] (Slice sets both the signal name and initial active index; supports up to 24 tabs). ArrowLeft/ArrowRight, Home, and End move across tabs with roving tabindex; fragment hrefs work without script. Set VacateHidden to ship inactive panels in a JSON stash restored on first open, and StateAttrs to mirror data-state=\"active\"/\"inactive\" onto each tab.",
+		Symbols: []string{"Tabs", "TabsConfig", "TabItem"},
 		Related: []string{"tabnav", "segmented", "segmentedlinks", "codetabs"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Three panels with local signal",
 				Description: "Each tab maps 1:1 to a pre-rendered panel with StateAttrs enabled.",
 				Demo:        exampleTabsThreePanels,
+				Source:      []string{"exampleTabsThreePanels"},
 			},
 			{
+				ID:          "slice-vacate",
 				Title:       "Initial tab from store.Slice with VacateHidden",
-				Description: "Seed the starting index from a typed store slice and defer inactive panel markup until opened.",
-				Demo:        exampleTabsSliceVacate,
+				Description: "Seed the starting index from a package-level store.Slice[int] and defer inactive panel markup until opened.",
+				RenderCtx:   exampleTabsSliceVacate,
+				Source:      []string{"guideTabsSlice", "exampleTabsSliceVacate"},
 			},
 		},
 	},
 	"tabnav": {
 		Use:     "Navigate between peer routes or query-backed views where the server settles the active tab on every request and browser Back restores it. Use Tabs for local in-page panels.",
 		Notes:   "Label and at least one TabNavItem with Text and Href are required; marking more than one item Current panics so only one link claims aria-current=\"page\". Badge renders as an aria-hidden tabular count inside the link, and End places a trailing control on the same baseline rule.",
+		Symbols: []string{"TabNav", "TabNavConfig", "TabNavItem"},
 		Related: []string{"tabs", "segmentedlinks", "breadcrumbs"},
 		Examples: []componentExample{
 			{
-				Title:       "Route tabs with counts and trailing action",
-				Description: "Real sibling component routes with tabular badges and an End action button.",
-				Demo:        exampleTabNavWithEndAction,
+				ID:          "example",
+				Title:       "URL-backed tabs with counts and trailing action",
+				Description: "Click any tab to navigate via ?guide-tab= so the server sets aria-current=\"page\" and browser Back restores the prior tab.",
+				RenderCtx:   exampleTabNavWithEndAction,
+				Source:      []string{"exampleTabNavWithEndAction"},
 			},
 		},
 	},
 	"segmentedlinks": {
 		Use:     "Switch between URL-backed filters or display modes in a compact segmented strip. Use SegmentedControl when the choice belongs to a form input or local signal rather than navigation.",
 		Notes:   "Requires Label and non-empty Items, each with Text and Href. Current sets aria-current=\"true\" on the active link; unsafe URLs degrade to aria-disabled spans. Set IconOnly with registered Icon names to render compact icon switches where Text becomes aria-label and title.",
+		Symbols: []string{"SegmentedLinks", "SegmentedLinksConfig", "SegmentLink"},
 		Related: []string{"segmented", "tabnav", "filtertoolbar"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Query-backed filter strip with counts",
-				Description: "Each segment updates the page's query string while showing its item count.",
-				Demo:        exampleSegmentedLinksFilter,
+				Description: "Each segment updates ?guide-status= while showing its item count and server-selected aria-current=\"true\" state.",
+				RenderCtx:   exampleSegmentedLinksFilter,
+				Source:      []string{"exampleSegmentedLinksFilter"},
 			},
 			{
+				ID:          "icon-only",
 				Title:       "Icon-only view switcher",
-				Description: "IconOnly hides visible text while keeping Text as aria-label and title.",
-				Demo:        exampleSegmentedLinksIconOnly,
+				Description: "IconOnly hides visible text while keeping Text as aria-label and title and updating ?guide-view=.",
+				RenderCtx:   exampleSegmentedLinksIconOnly,
+				Source:      []string{"exampleSegmentedLinksIconOnly"},
 			},
 		},
 	},
 	"sidebar": {
 		Use:     "Provide primary multi-section navigation for an app or documentation shell, adapting into a slide-over drawer below md (or lg with DrawerBreakpoint).",
 		Notes:   "Sidebar returns a component.Component (call .Render() or mount in a layout slot); pass the same SidebarConfig to MountSidebar so the drawer matches the inline rail. Variant defaults to SidebarPersistent; SidebarCollapsible persists state in localStorage under CollapseStorageKey unless Collapse is SidebarCollapseExpanded or SidebarCollapseCollapsed. Set CurrentPath, Active, or MatchPath for active-link highlighting, Open on parent items to expand groups initially, and SuppressDrawerTrigger when relocating the hamburger with SidebarDrawerTrigger.",
+		Symbols: []string{"Sidebar", "SidebarConfig", "SidebarItem", "SidebarVariant", "SidebarCollapse"},
 		Related: []string{"sidebardrawertrigger", "sidebarbrand", "section-menu"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Persistent rail with brand, open group, active link, and counts",
 				Description: "SectionLabels, RaisedCurrent, Prepend brand, an initially open group, and a muted footer.",
 				Demo:        exampleSidebarActiveAndOpenGroup,
+				Source:      []string{"exampleSidebarActiveAndOpenGroup"},
 			},
 			{
+				ID:          "compact-docs",
 				Title:       "Compact documentation rail",
 				Description: "Compact tightens link rows and switches to a thin current-page marker.",
 				Demo:        exampleSidebarCompactDocs,
+				Source:      []string{"exampleSidebarCompactDocs"},
 			},
 		},
 	},
 	"sidebardrawertrigger": {
 		Use:     "Place a sidebar's drawer toggle in a separate top header bar while setting SuppressDrawerTrigger: true on the Sidebar itself.",
 		Notes:   "Pass the same SidebarConfig (especially DrawerName, Variant, Compact, and DrawerBreakpoint) to Sidebar, SidebarDrawerTrigger, and MountSidebar. The trigger hides at or above md (48rem), or lg (64rem) when DrawerBreakpoint is StackBelowLG; Variant SidebarOffCanvas keeps it visible at all widths. Set Compact to show a labelled pill using NavLabel instead of an icon-only hamburger.",
+		Symbols: []string{"SidebarDrawerTrigger", "SidebarConfig", "SidebarVariant"},
 		Related: []string{"sidebar", "sidebarbrand", "drawer"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Always-visible off-canvas trigger paired with a brand",
 				Description: "SidebarOffCanvas keeps the trigger visible on desktop and opens the mounted ui-sidebar-drawer widget.",
 				Demo:        exampleSidebarDrawerTriggerOffCanvas,
+				Source:      []string{"exampleSidebarDrawerTriggerOffCanvas"},
 			},
 		},
 	},
 	"sidebarbrand": {
 		Use:     "Display the product or workspace mark at the top of a Sidebar via SidebarConfig.Prepend.",
 		Notes:   "Name is required and panics if empty; Sub adds a muted subtitle line. Leave Logo empty to draw the name's initial in a square Avatar tile, or pass an image URL in Logo. Inside a collapsed SidebarCollapsible rail (data-collapsed=\"true\"), SidebarBrand centers the tile and visually clips the text while keeping it accessible to screen readers.",
+		Symbols: []string{"SidebarBrand", "SidebarBrandConfig"},
 		Related: []string{"sidebar", "sidebardrawertrigger", "avatar"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Initial tile vs. custom logo image",
 				Description: "Compare the default initial fallback with an explicit square Logo image.",
 				Demo:        exampleSidebarBrandLogoAndInitial,
+				Source:      []string{"exampleSidebarBrandLogoAndInitial"},
 			},
 			{
+				ID:          "collapsed-rail",
 				Title:       "Brand inside a server-collapsed sidebar rail",
 				Description: "With SidebarCollapseCollapsed, the tile centers automatically while keeping the brand name for assistive tech.",
 				Demo:        exampleSidebarBrandCollapsedRail,
+				Source:      []string{"exampleSidebarBrandCollapsedRail"},
 			},
 		},
 	},
 	"section-menu": {
 		Use:     "Render grouped section navigation as a sticky filterable rail on wide viewports and a current-page trigger pill plus bottom sheet below SwapAt (900px by default).",
 		Notes:   "Lives in core-ui/interactive. Mount the matching sheet once at startup with widget.MountBuilder(r, interactive.SectionMenuDrawer(cfg)) (or SectionMenuDrawerFunc for per-request items) using the same DrawerName. Set Filter for client-side substring filtering with highlighted matches and an empty status announcement, Active on the current SectionItem to mark aria-current=\"page\" and label the mobile pill, and Collapsed on SectionGroup to start groups closed in the sheet unless they contain the active link. Groups with Href link directly while keeping an independent disclosure toggle in the sheet.",
+		Symbols: []string{"interactive.SectionMenu", "interactive.SectionMenuConfig", "interactive.SectionGroup", "interactive.SectionItem"},
 		Related: []string{"sidebar", "anchoredrail", "bottomsheet"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Filtered rail with linked group headers and custom empty text",
 				Description: "Reuses the site's mounted demo-section-menu sheet so the inline trigger works alongside the desktop filter.",
 				Demo:        exampleSectionMenuFilteredRail,
+				Source:      []string{"exampleSectionMenuFilteredRail"},
 			},
 		},
 	},
 	"toc": {
 		Use:     "List in-page headings as fragment links and highlight whichever heading is currently in view as the reader scrolls.",
 		Notes:   "Each TOCItem requires ID (without '#') and Label; Level (1–6, default 2) controls nesting indentation. Set Target to the CSS selector of the region whose headings headless-toc observes to toggle aria-current=\"true\"; omit Target for a static anchor list. Label defaults to 'On this page'. Set PhoneSheet (with optional PhoneSheetTop and Breakpoint) to fold long outlines into a popover sheet on narrow viewports; plain fragment links work with zero JS.",
+		Symbols: []string{"TableOfContents", "TOCConfig", "TOCItem"},
 		Related: []string{"anchoredrail", "steprail", "backtotop"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Nested heading levels targeting a scrollable region",
 				Description: "Level 2, 3, and 4 entries wired to matching headings inside a bounded Box.",
 				Demo:        exampleTOCBoundedScroll,
+				Source:      []string{"exampleTOCBoundedScroll"},
 			},
 		},
 	},
 	"anchoredrail": {
 		Use:     "Provide a sticky in-page rail with optional ordinal eyebrows and item counts that tracks major sections. Use TableOfContents for nested prose headings.",
 		Notes:   "Label and Items (each with Anchor without '#' and Text) are required; Eyebrow and non-zero Count render as chips. Set ObserveSelector to enable headless-rail scroll-spy against TargetSelector (defaults to .fui-section[id]). Set PhoneSheet (with SwapAt and optional PhoneSheetTop) to collapse the rail into a pill-triggered bottom sheet on narrow viewports.",
+		Symbols: []string{"AnchoredRail", "AnchoredRailConfig", "RailItem"},
 		Related: []string{"toc", "steprail", "section-menu"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Observed sections with eyebrows and counts",
 				Description: "ObserveSelector tracks the three ui.Section blocks (.fui-section[id]) inside the bounded container.",
 				Demo:        exampleAnchoredRailObserved,
+				Source:      []string{"exampleAnchoredRailObserved"},
 			},
 		},
 	},
 	"steprail": {
 		Use:     "Show an ordered, numbered jump list for a multi-step guide or onboarding flow with one active step and an optional footer link.",
 		Notes:   "Requires at least one StepRailItem; ActiveIndex selects the current step (0-based, or -1 for none) and panics if out of range. Each Anchor becomes href=\"#<Anchor>\". Meta and MetaHref append a supplemental text or link line below the list. Renders as a sticky complementary aside that drops stickiness automatically inside containers <= 720px.",
+		Symbols: []string{"StepRail", "StepRailConfig", "StepRailItem"},
 		Related: []string{"anchoredrail", "toc", "progresssteps", "stepwizard"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Numbered steps linked to real sections with MetaHref",
 				Description: "Each numbered entry jumps to a matching section ID, with step 2 marked active and a docs link in Meta.",
 				Demo:        exampleStepRailLinked,
+				Source:      []string{"exampleStepRailLinked"},
 			},
 		},
 	},
 	"backtotop": {
 		Use:     "Offer a floating return-to-top anchor on long pages that stays hidden until the reader scrolls past ThresholdPx.",
 		Notes:   "Renders a semantic <a> with href=\"#top\" so it degrades without script. Defaults: Position BackToTopBottomRight, ThresholdPx 400, Smooth BackToTopSmooth, Size BackToTopMD, Variant BackToTopPrimary, and localized 'Back to top' aria-label. Set ScrollTarget to an element ID (with or without '#') to scroll to and focus a specific landmark instead of the top of the document, or Smooth: BackToTopInstant to disable smooth scrolling.",
+		Symbols: []string{"BackToTop", "BackToTopConfig", "BackToTopPosition", "BackToTopVariant"},
 		Related: []string{"skiplink", "toc", "anchoredrail"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Targeted bottom-left secondary variant",
 				Description: "Anchors to BackToTopBottomLeft with a lower threshold and returns focus to a specific heading.",
 				Demo:        exampleBackToTopConfigured,
+				Source:      []string{"exampleBackToTopConfigured"},
 			},
 		},
 	},
 	"skiplink": {
 		Use:     "Let keyboard and screen-reader users jump past repeated header and navigation chrome on the first Tab press (WCAG 2.4.1). Place it as the first focusable element inside <body>.",
 		Notes:   "Target defaults to \"main-content\" and renders href=\"#<Target>\"; give the target landmark a matching id (and tabindex=\"-1\" if it is a non-focusable container). Text defaults to the localized 'Skip to main content' using Ctx. The link stays visually off-screen until keyboard focus lands on it.",
+		Symbols: []string{"SkipLink", "SkipLinkConfig"},
 		Related: []string{"backtotop", "breadcrumbs", "sidebar"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Custom target landmark for keyboard focus",
 				Description: "Tab from the button into the hidden SkipLink, then press Enter to move focus directly to the target box.",
 				Demo:        exampleSkipLinkWithTarget,
+				Source:      []string{"exampleSkipLinkWithTarget"},
 			},
 		},
 	},
 	"tree": {
 		Use:     "Present hierarchical collections such as file trees or nested categories with WAI-ARIA treeview keyboard navigation.",
 		Notes:   "ID, Label, and at least one TreeItem are required; every TreeItem needs a unique fragment-safe ID and Label. ArrowUp/ArrowDown move across visible nodes, ArrowRight expands a closed branch or moves into its first child, ArrowLeft collapses an open branch or moves to its parent, Home/End jump to ends, and character keys perform type-ahead. Set LazyPath together with LazySignalPrefix to fetch children on first expand; static branches and leaf Href links work without script.",
+		Symbols: []string{"Tree", "TreeConfig", "TreeItem"},
 		Related: []string{"collapsible", "sidebar", "section-menu"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Multi-level hierarchy with selected node and links",
 				Description: "Three levels deep with roving tabindex, keyboard expansion, type-ahead, and working leaf links.",
 				Demo:        exampleTreeNestedSelection,
+				Source:      []string{"exampleTreeNestedSelection"},
 			},
 		},
 	},
 	"languagemenu": {
 		Use:     "Render a globe-triggered language switcher that links the current page and query string in every locale registered with framework.WithLocalePrefixes.",
 		Notes:   "Pass the request context in Ctx; without path locales configured, LanguageMenu returns empty HTML so layouts can render it unconditionally. Each item emits rel=\"alternate\", hreflang, and lang, displays each language's autonym by default (override per tag with Names), and marks the active locale with aria-checked=\"true\". Position anchors the panel (use MenuBottomEnd in top-right headers). This docs site has no locale-prefixed routes, so the interactive preview demonstrates the same radio-menu selection pattern without dead /es/ links.",
+		Symbols: []string{"LanguageMenu", "LanguageMenuConfig"},
 		Related: []string{"menu", "dropdown", "themetoggle"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Interactive radio menu with right-aligned panel",
 				Description: "Demonstrates MenuBottomEnd alignment, globe trigger icon, and keyboard-selectable radio items.",
 				Demo:        exampleLanguageMenuInteractivePreview,
+				Source:      []string{"exampleLanguageMenuInteractivePreview"},
 			},
 			{
+				ID:          "no-locale-fallback",
 				Title:       "Safe empty render without locale prefixes",
 				Description: "Calling LanguageMenu with a context that has no PathLocales returns empty HTML so callers need no guard.",
 				Demo:        exampleLanguageMenuNoLocaleFallback,
+				Source:      []string{"exampleLanguageMenuNoLocaleFallback"},
 			},
 		},
 	},
@@ -422,12 +481,12 @@ func exampleTabsThreePanels() render.HTML {
 	})
 }
 
-func exampleTabsSliceVacate() render.HTML {
-	tabSlice := store.New("guide-tabs").Int("active", 1)
+func exampleTabsSliceVacate(ctx context.Context) render.HTML {
 	return ui.Tabs(ui.TabsConfig{
 		ID:           "guide-tabs-slice",
-		Slice:        tabSlice,
+		Slice:        guideTabsSlice,
 		VacateHidden: true,
+		Ctx:          ctx,
 		Tabs: []ui.TabItem{
 			{
 				Label:   "Draft",
@@ -445,45 +504,79 @@ func exampleTabsSliceVacate() render.HTML {
 	})
 }
 
-func exampleTabNavWithEndAction() render.HTML {
-	return ui.TabNav(ui.TabNavConfig{
-		ID:    "guide-tabnav-components",
-		Label: "Navigation component pages",
-		Items: []ui.TabNavItem{
-			{Text: "TabNav", Href: "/components/tabnav", Current: true, Badge: "URL"},
-			{Text: "Tabs", Href: "/components/tabs", Badge: "Signal"},
-			{Text: "SegmentedLinks", Href: "/components/segmentedlinks", Badge: "Filter"},
-		},
-		End: ui.LinkButton(ui.LinkButtonConfig{
-			Label:   "All components",
-			Href:    "/components/",
-			Variant: ui.ButtonGhost,
-			Size:    ui.ButtonSizeSmall,
+func exampleTabNavWithEndAction(ctx context.Context) render.HTML {
+	active := guideQuery(ctx).Get("guide-tab")
+	if active != "deployments" && active != "audit" {
+		active = "overview"
+	}
+	copy := map[string]string{
+		"overview":    "Overview: 3 healthy services across eu-west-1.",
+		"deployments": "Deployments: v2.4.1 promoted 14 minutes ago.",
+		"audit":       "Audit log: 12 signed admin actions in the last 24 hours.",
+	}[active]
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.TabNav(ui.TabNavConfig{
+			ID:    "guide-tabnav-components",
+			Label: "Service views",
+			Items: []ui.TabNavItem{
+				{Text: "Overview", Href: "/components/tabnav?guide-tab=overview", Current: active == "overview", Badge: "3"},
+				{Text: "Deployments", Href: "/components/tabnav?guide-tab=deployments", Current: active == "deployments", Badge: "14"},
+				{Text: "Audit log", Href: "/components/tabnav?guide-tab=audit", Current: active == "audit", Badge: "12"},
+			},
+			End: ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "All components",
+				Href:    "/components/",
+				Variant: ui.ButtonGhost,
+				Size:    ui.ButtonSizeSmall,
+			}),
 		}),
-	})
+		ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true, ExtraAttrs: html.Attrs{"data-guide-tabnav-view": active}},
+			html.Paragraph(html.TextConfig{}, render.Text(copy)),
+		),
+	)
 }
 
-func exampleSegmentedLinksFilter() render.HTML {
-	return ui.SegmentedLinks(ui.SegmentedLinksConfig{
-		Label: "Guide issue status",
-		Items: []ui.SegmentLink{
-			{Text: "All", Href: "?status=all", Count: "24", Current: true},
-			{Text: "Open", Href: "?status=open", Count: "9"},
-			{Text: "Closed", Href: "?status=closed", Count: "15"},
-		},
-	})
+func exampleSegmentedLinksFilter(ctx context.Context) render.HTML {
+	status := guideQuery(ctx).Get("guide-status")
+	if status != "open" && status != "closed" {
+		status = "all"
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.SegmentedLinks(ui.SegmentedLinksConfig{
+			Label: "Guide issue status",
+			Items: []ui.SegmentLink{
+				{Text: "All", Href: "/components/segmentedlinks?guide-status=all", Count: "24", Current: status == "all"},
+				{Text: "Open", Href: "/components/segmentedlinks?guide-status=open", Count: "9", Current: status == "open"},
+				{Text: "Closed", Href: "/components/segmentedlinks?guide-status=closed", Count: "15", Current: status == "closed"},
+			},
+		}),
+		html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-seglinks-status": status}},
+			render.Text("Active filter: "),
+			html.Strong(html.TextConfig{}, render.Text(status)),
+		),
+	)
 }
 
-func exampleSegmentedLinksIconOnly() render.HTML {
-	return ui.SegmentedLinks(ui.SegmentedLinksConfig{
-		Label:    "Guide layout mode",
-		IconOnly: true,
-		Items: []ui.SegmentLink{
-			{Text: "List view", Href: "?view=list", Icon: icons.List, Current: true},
-			{Text: "Grid view", Href: "?view=grid", Icon: icons.Grid},
-			{Text: "Table view", Href: "?view=table", Icon: icons.Table},
-		},
-	})
+func exampleSegmentedLinksIconOnly(ctx context.Context) render.HTML {
+	view := guideQuery(ctx).Get("guide-view")
+	if view != "grid" && view != "table" {
+		view = "list"
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.SegmentedLinks(ui.SegmentedLinksConfig{
+			Label:    "Guide layout mode",
+			IconOnly: true,
+			Items: []ui.SegmentLink{
+				{Text: "List view", Href: "/components/segmentedlinks?guide-view=list", Icon: icons.List, Current: view == "list"},
+				{Text: "Grid view", Href: "/components/segmentedlinks?guide-view=grid", Icon: icons.Grid, Current: view == "grid"},
+				{Text: "Table view", Href: "/components/segmentedlinks?guide-view=table", Icon: icons.Table, Current: view == "table"},
+			},
+		}),
+		html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-seglinks-view": view}},
+			render.Text("Active layout: "),
+			html.Strong(html.TextConfig{}, render.Text(view)),
+		),
+	)
 }
 
 func exampleSidebarActiveAndOpenGroup() render.HTML {

@@ -173,21 +173,21 @@ Each slug is the current `/components/{slug}` URL, grouped below by proposed des
 
 ### Navigation
 
-- `breadcrumbs` – Show current location and long trails at narrow widths.
-- `tabs` E Match all three panels in source; distinguish local switching from TabNav.
-- `tabnav` – Navigate between URLs and show server-selected state on Back.
-- `segmentedlinks` – Use real filter URLs and counts; compare SegmentedControl.
-- `sidebar` – Move between destinations with an active item and an open group.
-- `sidebardrawertrigger` – Pair the relocated trigger with its actual drawer and close path.
-- `sidebarbrand` – Compare a logo and an initial in expanded and compact sidebars.
-- `section-menu` E Show the rail, drawer registration, filtering and active-link restoration.
-- `toc` – Jump to headings and show the current section changing as the reader scrolls.
-- `anchoredrail` – Contrast persistent section tracking with a simple table of contents.
-- `steprail` – Link numbered steps to real anchors; show the current step.
-- `backtotop` – Provide a long section and check keyboard focus after the jump.
-- `skiplink` – Invite the reader to Tab and confirm focus moves to the intended landmark.
-- `tree` E Show expansion, arrow keys and type-ahead on a nested branch.
-- `languagemenu` – Switch to a translated destination while retaining the current path.
+- `breadcrumbs` – Published (needs user check). Embedded `guide_navigation.go` in `guide_code.go`, published `/components/breadcrumbs` (`CompactMobile` narrow trail + `Items` slice with explicit `Current`) and `/headless/breadcrumbs` (with compiled `headlessBreadcrumbsExample`), and added axe-core checks.
+- `tabs` – Published (needs user check). Fixed `exampleTabsSliceVacate` to declare `guideTabsSlice` at package scope with request `ctx` so SSR seeds index 1 (`Published`), published `/components/tabs` (three-panel signal + `VacateHidden` store slice) and `/headless/tabs` (with compiled `headlessTabsExample`), and verified switching, ArrowRight roving, and JSON stash restore in `TestE2E_NavigationGuides` + axe-core checks.
+- `tabnav` – Published (needs user check). Upgraded `exampleTabNavWithEndAction` to live `?guide-tab=` query routing so clicking tabs updates server-selected `aria-current="page"` and browser `Back` restores the previous tab, published `/components/tabnav`, and added E2E + axe-core checks.
+- `segmentedlinks` – Published (needs user check). Upgraded both filter-count and `IconOnly` examples to live `?guide-status=` and `?guide-view=` query routing with live readouts, published `/components/segmentedlinks`, and added E2E + axe-core checks.
+- `sidebar` – Published (needs user check). Mapped `sidebar` → `headless.Sidebar` + `headless.SidebarRegion` in `guide_headless.go` (and added `SidebarRegion`/`SidebarDrawerTrigger` to `headlessNoPropsStruct`), published `/components/sidebar` (persistent rail with brand/open group/counts + compact docs rail), `/headless/sidebar`, and `/headless/sidebarregion`, and added axe-core checks.
+- `sidebardrawertrigger` – Published (needs user check). Published `/components/sidebardrawertrigger` (off-canvas trigger wired to mounted `ui-sidebar-drawer`) and `/headless/sidebardrawertrigger`, and added axe-core checks.
+- `sidebarbrand` – Published (needs user check). Published `/components/sidebarbrand` (initial fallback vs custom logo image + collapsed sidebar rail) and axe-core checks.
+- `section-menu` – Published (needs user check). Published `/components/section-menu` (filtered rail + linked group headers + inline trigger for mounted `demo-section-menu` sheet), verified live substring filter & empty state in `TestE2E_NavigationGuides`, and added axe-core checks.
+- `toc` – Published (needs user check). Published `/components/toc` (nested heading levels targeting a bounded scroll box) and `/headless/tableofcontents`, and added axe-core checks.
+- `anchoredrail` – Published (needs user check). Published `/components/anchoredrail` (observed `ui.Section` blocks with eyebrows and counts) and `/headless/rail`, and added axe-core checks.
+- `steprail` – Published (needs user check). Fixed a WCAG AA `color-contrast` defect in `framework/ui/step_rail.go`: `.fui-step-rail__num` sat on `--color-surface-soft` using `--color-text-subtle` (4.39:1 in light mode) and now uses `--color-text-muted` matching `.fui-step-rail__link`, guarded by `TestStepRailNumUsesMutedContrast`; published `/components/steprail` (numbered jump steps linked to real sections with `MetaHref`, cross-linked to `/headless/rail`) and axe-core checks.
+- `backtotop` – Published (needs user check). Published `/components/backtotop` (bottom-left secondary variant targeting `#guide-btt-anchor` past 300px) and `/headless/backtotop`, verified scroll reveal in `TestE2E_NavigationGuides`, and added axe-core checks.
+- `skiplink` – Published (needs user check). Published `/components/skiplink` (Tab from button → hidden skip link → Enter jumps to `#guide-skip-target`), verified keyboard flow in `TestE2E_NavigationGuides`, and added axe-core checks.
+- `tree` – Published (needs user check). Published `/components/tree` (3-level hierarchy with roving tabindex, type-ahead, branch expansion, and leaf links) and `/headless/tree`, verified type-ahead + `ArrowRight` expand in `TestE2E_NavigationGuides`, and added axe-core checks.
+- `languagemenu` – Published (needs user check). Published `/components/languagemenu` (interactive radio-menu preview + safe empty render fallback when no path locales are configured) and axe-core checks.
 
 ### Search, filters and tables
 

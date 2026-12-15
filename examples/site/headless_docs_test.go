@@ -214,6 +214,33 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 	if s := string(headlessPaneHostExample(`<p>main</p>`, `<p>sec</p>`, `<p>ter</p>`)); !strings.Contains(s, `data-hui-panehost=""`) || !strings.Contains(s, `data-hui-pane-deeplink="pane"`) {
 		t.Fatalf("compiled headlessPaneHostExample missing expected markup:\n%s", s)
 	}
+	if s := string(headlessBreadcrumbsExample()); !strings.Contains(s, `aria-current="page"`) || !strings.Contains(s, `my-crumbs__sep`) {
+		t.Fatalf("compiled headlessBreadcrumbsExample missing expected markup:\n%s", s)
+	}
+	if s := string(headlessTabsExample(`<p>a</p>`, `<p>b</p>`)); !strings.Contains(s, `role="tablist"`) || !strings.Contains(s, `data-state="active"`) {
+		t.Fatalf("compiled headlessTabsExample missing expected markup:\n%s", s)
+	}
+	if s := string(headlessTreeExample()); !strings.Contains(s, `role="tree"`) || !strings.Contains(s, `data-hui-tree=""`) {
+		t.Fatalf("compiled headlessTreeExample missing expected markup:\n%s", s)
+	}
+	if s := string(headlessRailExample()); !strings.Contains(s, `data-hui-rail=""`) || !strings.Contains(s, `data-hui-rail-observe="#release-sections"`) {
+		t.Fatalf("compiled headlessRailExample missing expected markup:\n%s", s)
+	}
+	if s := string(headlessTableOfContentsExample()); !strings.Contains(s, `data-hui-toc=""`) || !strings.Contains(s, `my-toc__item--nested`) {
+		t.Fatalf("compiled headlessTableOfContentsExample missing expected markup:\n%s", s)
+	}
+	if s := string(headlessSidebarExample()); !strings.Contains(s, `data-hui-sidebar=""`) || !strings.Contains(s, `data-hui-sidebar-storage="app.sidebar.collapsed"`) {
+		t.Fatalf("compiled headlessSidebarExample missing expected markup:\n%s", s)
+	}
+	if s := string(headlessSidebarRegionExample()); !strings.Contains(s, `my-sidebar-region`) || !strings.Contains(s, `aria-current="page"`) {
+		t.Fatalf("compiled headlessSidebarRegionExample missing expected markup:\n%s", s)
+	}
+	if s := string(headlessSidebarDrawerTriggerExample()); !strings.Contains(s, `data-cui-open="app-nav-drawer"`) {
+		t.Fatalf("compiled headlessSidebarDrawerTriggerExample missing expected markup:\n%s", s)
+	}
+	if s := string(headlessBackToTopExample()); !strings.Contains(s, `data-hui-back-to-top=""`) || !strings.Contains(s, `data-hui-back-to-top-target="main-content"`) {
+		t.Fatalf("compiled headlessBackToTopExample missing expected markup:\n%s", s)
+	}
 	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
 	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
 		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
@@ -250,56 +277,65 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		t.Fatalf("starterClassesCode not gofmt-aligned:\n%s", starter)
 	}
 	for specName, want := range map[string][]string{
-		"Button":            {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
-		"CopyButton":        {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
-		"Field":             {"headlessFieldExample", `href="/components/textfield"`, "data-hui-field-error"},
-		"Input":             {"headlessInputExample", `href="/components/textfield"`, `href="/components/searchinput"`, `href="/components/onetimecode"`, `href="/components/numberfield"`, "InputProps", "workspace_slug"},
-		"Textarea":          {"headlessTextareaExample", `href="/components/textarea"`, "TextareaProps", "data-hui-json"},
-		"Password":          {"headlessPasswordExample", `href="/components/passwordinput"`, "PasswordProps", "data-hui-reveal"},
-		"NumberInput":       {"headlessNumberInputExample", `href="/components/numberinput"`, "NumberInputProps", "data-hui-number-input-decrement"},
-		"InputGroup":        {"headlessInputGroupExample", `href="/components/inputgroup"`, "InputGroupProps", "my-input-group"},
-		"Counter":           {"headlessCounterExample", `href="/components/counter"`, `href="/components/animatedcounter"`, "CounterProps", "data-hui-counter-value"},
-		"Choice":            {"headlessChoiceExample", `href="/components/checkbox"`, `href="/components/checkboxgroup"`, `href="/components/radio"`, "ChoiceProps", "data-hui-choice"},
-		"Group":             {"headlessGroupExample", `href="/components/checkboxgroup"`, `href="/components/radio"`, "GroupProps", "data-required"},
-		"Switch":            {"headlessSwitchExample", `href="/components/switch"`, "SwitchProps", "data-hui-choice"},
-		"Select":            {"headlessSelectExample", `href="/components/select"`, "SelectProps", "my-select"},
-		"MultiSelect":       {"headlessMultiSelectExample", `href="/components/multiselect"`, "MultiSelectProps", "data-hui-multiselect"},
-		"TagInput":          {"headlessTagInputExample", `href="/components/taginput"`, "TagInputProps", "data-hui-tag-input"},
-		"Slider":            {"headlessSliderExample", `href="/components/slider"`, "SliderProps", "data-hui-slider-output"},
-		"RangeSlider":       {"headlessRangeSliderExample", `href="/components/rangeslider"`, "RangeSliderProps", "data-hui-range-slider-low"},
-		"Rating":            {"headlessRatingExample", `href="/components/rating"`, "RatingProps", "my-rating__star"},
-		"Color":             {"headlessColorExample", `href="/components/colorfield"`, "ColorProps", "data-hui-color"},
-		"DatePicker":        {"headlessDatePickerExample", `href="/components/datepicker"`, "DatePickerProps", "data-hui-datepicker"},
-		"DatePickerMonth":   {"headlessDatePickerMonthExample", `href="/components/datepicker"`, "data-hui-datepicker-grid"},
-		"Form":              {"headlessFormExample", `href="/components/form"`, "FormProps", "data-hui-form-errors"},
-		"Fieldset":          {"headlessFieldsetExample", `href="/components/formsection"`, "FieldsetProps", "my-fieldset__legend"},
-		"ValidationSummary": {"headlessValidationSummaryExample", `href="/components/validationsummary"`, "ValidationSummaryProps", "my-summary__link"},
-		"ConditionalField":  {"headlessConditionalFieldExample", `href="/components/conditionalfield"`, "ConditionalFieldProps", "data-hui-when"},
-		"Repeater":          {"headlessRepeaterExample", `href="/components/formrepeater"`, `href="/components/repeater"`, "RepeaterProps", "data-hui-repeater"},
-		"FileUpload":        {"headlessFileUploadExample", `href="/components/fileupload"`, "FileUploadProps", "data-hui-drop-input"},
-		"StepWizard":        {"headlessStepWizardExample", `href="/components/stepwizard"`, "StepWizardProps", "data-hui-step-wizard"},
-		"Steps":             {"headlessStepsExample", `href="/components/progresssteps"`, "StepsProps", "my-steps__marker"},
-		"Container":         {"headlessContainerExample", `href="/components/container"`, "ContainerProps", "my-container--sm"},
-		"Stack":             {"headlessStackExample", `href="/components/stack"`, "StackProps", "my-stack--gap-lg"},
-		"Cluster":           {"headlessClusterExample", `href="/components/cluster"`, "ClusterProps", "my-cluster--between"},
-		"Grid":              {"headlessGridExample", `href="/components/grid"`, "GridProps", "my-grid--min-md"},
-		"Section":           {"headlessSectionExample", "SectionProps", "my-section__body"},
-		"Divider":           {"headlessDividerExample", `href="/components/divider"`, "DividerProps", "my-divider__line"},
-		"Spacer":            {"headlessSpacerExample", `href="/components/cluster"`, "SpacerProps", "data-hui-grow"},
-		"Card":              {"headlessCardExample", `href="/components/card"`, "CardProps", "my-card__title-link"},
-		"PageHeader":        {"headlessPageHeaderExample", `href="/components/pageheader"`, "PageHeaderProps", "my-page-header__actions"},
-		"PaneHost":          {"headlessPaneHostExample", `href="/components/panehost"`, "PaneHostProps", "data-hui-panehost"},
-		"OptimisticAction":  {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
-		"ToggleAction":      {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
-		"Selection":         {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
-		"SelectionItem":     {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
-		"Toolbar":           {"headlessToolbarExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
-		"ToolbarGroup":      {"headlessToolbarGroupExample", `href="/components/toolbar"`},
-		"ToolbarSpacer":     {"headlessToolbarSpacerExample", `href="/components/toolbar"`},
-		"ToolbarSearch":     {"headlessToolbarSearchExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
-		"Combobox":          {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
-		"Table":             {`href="/components/datatable"`, "data-hui-table-select-all"},
-		"SortableList":      {`href="/components/sortablelist"`},
+		"Button":               {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
+		"CopyButton":           {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
+		"Field":                {"headlessFieldExample", `href="/components/textfield"`, "data-hui-field-error"},
+		"Input":                {"headlessInputExample", `href="/components/textfield"`, `href="/components/searchinput"`, `href="/components/onetimecode"`, `href="/components/numberfield"`, "InputProps", "workspace_slug"},
+		"Textarea":             {"headlessTextareaExample", `href="/components/textarea"`, "TextareaProps", "data-hui-json"},
+		"Password":             {"headlessPasswordExample", `href="/components/passwordinput"`, "PasswordProps", "data-hui-reveal"},
+		"NumberInput":          {"headlessNumberInputExample", `href="/components/numberinput"`, "NumberInputProps", "data-hui-number-input-decrement"},
+		"InputGroup":           {"headlessInputGroupExample", `href="/components/inputgroup"`, "InputGroupProps", "my-input-group"},
+		"Counter":              {"headlessCounterExample", `href="/components/counter"`, `href="/components/animatedcounter"`, "CounterProps", "data-hui-counter-value"},
+		"Choice":               {"headlessChoiceExample", `href="/components/checkbox"`, `href="/components/checkboxgroup"`, `href="/components/radio"`, "ChoiceProps", "data-hui-choice"},
+		"Group":                {"headlessGroupExample", `href="/components/checkboxgroup"`, `href="/components/radio"`, "GroupProps", "data-required"},
+		"Switch":               {"headlessSwitchExample", `href="/components/switch"`, "SwitchProps", "data-hui-choice"},
+		"Select":               {"headlessSelectExample", `href="/components/select"`, "SelectProps", "my-select"},
+		"MultiSelect":          {"headlessMultiSelectExample", `href="/components/multiselect"`, "MultiSelectProps", "data-hui-multiselect"},
+		"TagInput":             {"headlessTagInputExample", `href="/components/taginput"`, "TagInputProps", "data-hui-tag-input"},
+		"Slider":               {"headlessSliderExample", `href="/components/slider"`, "SliderProps", "data-hui-slider-output"},
+		"RangeSlider":          {"headlessRangeSliderExample", `href="/components/rangeslider"`, "RangeSliderProps", "data-hui-range-slider-low"},
+		"Rating":               {"headlessRatingExample", `href="/components/rating"`, "RatingProps", "my-rating__star"},
+		"Color":                {"headlessColorExample", `href="/components/colorfield"`, "ColorProps", "data-hui-color"},
+		"DatePicker":           {"headlessDatePickerExample", `href="/components/datepicker"`, "DatePickerProps", "data-hui-datepicker"},
+		"DatePickerMonth":      {"headlessDatePickerMonthExample", `href="/components/datepicker"`, "data-hui-datepicker-grid"},
+		"Form":                 {"headlessFormExample", `href="/components/form"`, "FormProps", "data-hui-form-errors"},
+		"Fieldset":             {"headlessFieldsetExample", `href="/components/formsection"`, "FieldsetProps", "my-fieldset__legend"},
+		"ValidationSummary":    {"headlessValidationSummaryExample", `href="/components/validationsummary"`, "ValidationSummaryProps", "my-summary__link"},
+		"ConditionalField":     {"headlessConditionalFieldExample", `href="/components/conditionalfield"`, "ConditionalFieldProps", "data-hui-when"},
+		"Repeater":             {"headlessRepeaterExample", `href="/components/formrepeater"`, `href="/components/repeater"`, "RepeaterProps", "data-hui-repeater"},
+		"FileUpload":           {"headlessFileUploadExample", `href="/components/fileupload"`, "FileUploadProps", "data-hui-drop-input"},
+		"StepWizard":           {"headlessStepWizardExample", `href="/components/stepwizard"`, "StepWizardProps", "data-hui-step-wizard"},
+		"Steps":                {"headlessStepsExample", `href="/components/progresssteps"`, "StepsProps", "my-steps__marker"},
+		"Container":            {"headlessContainerExample", `href="/components/container"`, "ContainerProps", "my-container--sm"},
+		"Stack":                {"headlessStackExample", `href="/components/stack"`, "StackProps", "my-stack--gap-lg"},
+		"Cluster":              {"headlessClusterExample", `href="/components/cluster"`, "ClusterProps", "my-cluster--between"},
+		"Grid":                 {"headlessGridExample", `href="/components/grid"`, "GridProps", "my-grid--min-md"},
+		"Section":              {"headlessSectionExample", "SectionProps", "my-section__body"},
+		"Divider":              {"headlessDividerExample", `href="/components/divider"`, "DividerProps", "my-divider__line"},
+		"Spacer":               {"headlessSpacerExample", `href="/components/cluster"`, "SpacerProps", "data-hui-grow"},
+		"Card":                 {"headlessCardExample", `href="/components/card"`, "CardProps", "my-card__title-link"},
+		"PageHeader":           {"headlessPageHeaderExample", `href="/components/pageheader"`, "PageHeaderProps", "my-page-header__actions"},
+		"PaneHost":             {"headlessPaneHostExample", `href="/components/panehost"`, "PaneHostProps", "data-hui-panehost"},
+		"Breadcrumbs":          {"headlessBreadcrumbsExample", `href="/components/breadcrumbs"`, "BreadcrumbsProps", "my-crumbs__sep"},
+		"Tabs":                 {"headlessTabsExample", `href="/components/tabs"`, "TabsProps", "my-tabs__panel"},
+		"Tree":                 {"headlessTreeExample", `href="/components/tree"`, "TreeProps", "data-hui-tree"},
+		"Rail":                 {"headlessRailExample", `href="/components/anchoredrail"`, `href="/components/steprail"`, "RailProps", "data-hui-rail"},
+		"TableOfContents":      {"headlessTableOfContentsExample", `href="/components/toc"`, "TableOfContentsProps", "data-hui-toc"},
+		"Sidebar":              {"headlessSidebarExample", `href="/components/sidebar"`, "SidebarProps", "data-hui-sidebar"},
+		"SidebarRegion":        {"headlessSidebarRegionExample", `href="/components/sidebar"`, "my-sidebar-region"},
+		"SidebarDrawerTrigger": {"headlessSidebarDrawerTriggerExample", `href="/components/sidebardrawertrigger"`, "my-sidebar-trigger"},
+		"BackToTop":            {"headlessBackToTopExample", `href="/components/backtotop"`, "BackToTopProps", "data-hui-back-to-top"},
+		"OptimisticAction":     {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
+		"ToggleAction":         {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
+		"Selection":            {"headlessSelectionExample", "data-hui-selection-signal", `href="/components/selection"`, "CustomBar", "Rendered HTML"},
+		"SelectionItem":        {"headlessSelectionItemExample", `href="/components/selection"`, "SelectionItemProps", "Rendered HTML"},
+		"Toolbar":              {"headlessToolbarExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
+		"ToolbarGroup":         {"headlessToolbarGroupExample", `href="/components/toolbar"`},
+		"ToolbarSpacer":        {"headlessToolbarSpacerExample", `href="/components/toolbar"`},
+		"ToolbarSearch":        {"headlessToolbarSearchExample", `href="/components/toolbar"`, `href="/components/filtertoolbar"`},
+		"Combobox":             {`href="/components/combobox"`, `href="/components/globalsearch"`, `href="/components/commandpalette"`},
+		"Table":                {`href="/components/datatable"`, "data-hui-table-select-all"},
+		"SortableList":         {`href="/components/sortablelist"`},
 	} {
 		path := headlessPath(specName)
 		page := body(t, path)
@@ -320,6 +356,8 @@ func assertNoDeadHeadlessProps(t *testing.T) {
 	}{
 		{"/headless/toolbargroup", "ToolbarGroupProps"},
 		{"/headless/toolbarspacer", "ToolbarSpacerProps"},
+		{"/headless/sidebarregion", "SidebarRegionProps"},
+		{"/headless/sidebardrawertrigger", "SidebarDrawerTriggerProps"},
 	} {
 		if strings.Contains(body(t, bad.path), bad.absent) {
 			t.Errorf("%s: unexpected dead props symbol %q", bad.path, bad.absent)
@@ -336,7 +374,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/slider", "/headless/rangeslider", "/headless/rating", "/headless/color", "/headless/datepicker", "/headless/datepickermonth", "/headless/form", "/headless/fieldset", "/headless/validationsummary", "/headless/conditionalfield", "/headless/repeater", "/headless/fileupload", "/headless/stepwizard", "/headless/steps", "/headless/container", "/headless/stack", "/headless/cluster", "/headless/grid", "/headless/section", "/headless/divider", "/headless/spacer", "/headless/card", "/headless/pageheader", "/headless/panehost", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput", "/components/segmented", "/components/slider", "/components/rangeslider", "/components/rating", "/components/colorpicker", "/components/colorfield", "/components/datefield", "/components/datepicker", "/components/datetimefield", "/components/timepicker", "/components/form", "/components/formfield", "/components/formsection", "/components/formframe", "/components/validationsummary", "/components/conditionalfield", "/components/formrepeater", "/components/repeater", "/components/fileupload", "/components/dropzone", "/components/stepwizard", "/components/progresssteps", "/components/container", "/components/stack", "/components/cluster", "/components/grid", "/components/center", "/components/box", "/components/divider", "/components/aspectratio", "/components/sticky", "/components/card", "/components/pageheader", "/components/listdetail", "/components/workbench", "/components/panehost"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/password", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/slider", "/headless/rangeslider", "/headless/rating", "/headless/color", "/headless/datepicker", "/headless/datepickermonth", "/headless/form", "/headless/fieldset", "/headless/validationsummary", "/headless/conditionalfield", "/headless/repeater", "/headless/fileupload", "/headless/stepwizard", "/headless/steps", "/headless/container", "/headless/stack", "/headless/cluster", "/headless/grid", "/headless/section", "/headless/divider", "/headless/spacer", "/headless/card", "/headless/pageheader", "/headless/panehost", "/headless/breadcrumbs", "/headless/tabs", "/headless/tree", "/headless/rail", "/headless/tableofcontents", "/headless/sidebar", "/headless/sidebarregion", "/headless/sidebardrawertrigger", "/headless/backtotop", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput", "/components/segmented", "/components/slider", "/components/rangeslider", "/components/rating", "/components/colorpicker", "/components/colorfield", "/components/datefield", "/components/datepicker", "/components/datetimefield", "/components/timepicker", "/components/form", "/components/formfield", "/components/formsection", "/components/formframe", "/components/validationsummary", "/components/conditionalfield", "/components/formrepeater", "/components/repeater", "/components/fileupload", "/components/dropzone", "/components/stepwizard", "/components/progresssteps", "/components/container", "/components/stack", "/components/cluster", "/components/grid", "/components/center", "/components/box", "/components/divider", "/components/aspectratio", "/components/sticky", "/components/card", "/components/pageheader", "/components/listdetail", "/components/workbench", "/components/panehost", "/components/breadcrumbs", "/components/tabs", "/components/tabnav", "/components/segmentedlinks", "/components/sidebar", "/components/sidebardrawertrigger", "/components/sidebarbrand", "/components/section-menu", "/components/toc", "/components/anchoredrail", "/components/steprail", "/components/backtotop", "/components/skiplink", "/components/tree", "/components/languagemenu"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64
