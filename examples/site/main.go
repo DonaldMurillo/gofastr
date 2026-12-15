@@ -504,6 +504,8 @@ func setupServer() *framework.App {
 	fwApp.Router().Post("/__site/numberfield/seats", http.HandlerFunc(handleNumberFieldSeatsDemo))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/checkbox/terms", http.HandlerFunc(handleCheckboxTermsDemo))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/switch/mfa", http.HandlerFunc(handleSwitchMFADemo))
 
 	// Sortable kanban demo (/components/sortablelist): a 3-column board held
 	// per visitor in demoState (see demo_state.go). The move endpoint accepts
@@ -1055,6 +1057,28 @@ func handleCheckboxTermsDemo(w http.ResponseWriter, r *http.Request) {
 	if body.Terms != "accepted" {
 		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
 			"terms": {{Reason: schema.ReasonRequired}},
+		}))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func handleSwitchMFADemo(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	var body struct {
+		EnforceMFA string `json:"enforce_mfa"`
+	}
+	if err := handler.DecodeStrict(r.Body, &body); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if body.EnforceMFA != "true" {
+		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
+			"enforce_mfa": {{Reason: schema.ReasonRequired}},
 		}))
 		return
 	}

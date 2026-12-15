@@ -330,3 +330,10 @@ func TestCheckboxCheckUsesCornerGradients(t *testing.T) {
 		t.Errorf("checked rule still draws with an angle gradient:\n%s", rule)
 	}
 }
+
+func TestSwitchStylesLiveFieldError(t *testing.T) {
+	css := toggleCSS(style.Theme{})
+	if !strings.Contains(css, ".fui-switch + [data-hui-field-error]") {
+		t.Errorf("toggleCSS missing .fui-switch + [data-hui-field-error] for live RPC form errors:\n%s", css)
+	}
+}

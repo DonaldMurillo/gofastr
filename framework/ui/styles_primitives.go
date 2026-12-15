@@ -560,14 +560,16 @@ func toggleCSS(_ style.Theme) string {
 }
 .fui-choice-field__error,
 .fui-choice-field__hint,
-.fui-choice + [data-hui-field-error] {
+.fui-choice + [data-hui-field-error],
+.fui-switch + [data-hui-field-error] {
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
 }
 /* The hook alias dresses the paragraph the runtime's form-errors module
-   places after a bare choice (see the field sheet's twin). */
+   places after a bare choice or switch (see the field sheet's twin). */
 .fui-choice-field__error,
-.fui-choice + [data-hui-field-error] { color: var(--color-danger, #B91C1C); }
+.fui-choice + [data-hui-field-error],
+.fui-switch + [data-hui-field-error] { color: var(--color-danger, #B91C1C); }
 .fui-choice-field__hint { color: var(--color-text-muted, #52525B); }
 
 /* ─── Choice groups: a real fieldset, laid out as a stack of rows. ─── */

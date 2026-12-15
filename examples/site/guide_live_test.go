@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -55,6 +55,7 @@ func TestLiveGuides(t *testing.T) {
 		"checkbox":         {"headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
 		"checkboxgroup":    {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
 		"radio":            {"headless.Group", `href="/headless/group"`, "headless.Choice", `href="/headless/choice"`, "/docs/ui-headless"},
+		"switch":           {"headless.Switch", `href="/headless/switch"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -741,5 +742,44 @@ func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
 		waitFor(`document.getElementById('guide-deploy-canary')?.getAttribute('aria-invalid') === 'true' && document.querySelector('#headless a[href="/headless/group"]') !== null`),
 	); err != nil {
 		t.Fatalf("checkbox/radio guides e2e: %v", err)
+	}
+}
+
+func TestE2E_SwitchAndToggleGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		// Switch: GET form payload readout + live RPC MFA validation + disabled state + headless.Switch link.
+		chromedp.Navigate(base+"/components/switch"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-maintenance")),
+		chromedp.Click(chromedp.CSS(`#guide-switch-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-switch-payload]')?.textContent?.includes('guide-auto-deploy=true, guide-maintenance=true')`),
+		waitFor(`document.getElementById('guide-enforce-mfa')?.getAttribute('aria-invalid') === 'true'`),
+		chromedp.Click(chromedp.ID("guide-enforce-mfa")),
+		chromedp.Click(chromedp.CSS(`#guide-switch-mfa-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-enforce-mfa')?.getAttribute('aria-invalid') === null && (document.getElementById('guide-enforce-mfa-error')?.textContent || '').trim() === ''`),
+		chromedp.Click(chromedp.ID("guide-enforce-mfa")),
+		chromedp.Click(chromedp.CSS(`#guide-switch-mfa-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-enforce-mfa')?.getAttribute('aria-invalid') === 'true' && (document.getElementById('guide-enforce-mfa-error')?.textContent || '').trim().length > 0`),
+		waitFor(`document.getElementById('guide-sso')?.disabled === true && document.querySelector('#headless a[href="/headless/switch"]') !== null`),
+		// Toggle (SignalToggle): local signal hides panel + seeded store.Slice[bool] starts true and flips true -> false -> true.
+		chromedp.Navigate(base+"/components/toggle"), pageReady(),
+		waitFor(`document.querySelector('[data-guide-toggle-panel]')?.hidden === false`),
+		chromedp.Click(chromedp.CSS(`#example button[role="switch"]`)),
+		waitFor(`document.querySelector('#example button[role="switch"]')?.getAttribute('aria-checked') === 'true' && document.querySelector('[data-guide-toggle-panel]')?.hidden === true`),
+		waitFor(`document.querySelector('#slice button[role="switch"]')?.getAttribute('aria-checked') === 'true' && document.querySelector('#slice strong[data-cui-signal="guide.compact"]')?.textContent?.trim() === 'true'`),
+		chromedp.Click(chromedp.CSS(`#slice button[role="switch"]`)),
+		waitFor(`document.querySelector('#slice button[role="switch"]')?.getAttribute('aria-checked') === 'false' && document.querySelector('#slice strong[data-cui-signal="guide.compact"]')?.textContent?.trim() === 'false'`),
+		chromedp.Click(chromedp.CSS(`#slice button[role="switch"]`)),
+		waitFor(`document.querySelector('#slice button[role="switch"]')?.getAttribute('aria-checked') === 'true'`),
+		// Verify SignalToggle is discoverable via /search.
+		chromedp.Navigate(base+"/search?q=SignalToggle"), pageReady(),
+		waitFor(`document.querySelector('a[href="/components/toggle"]') !== null`),
+	); err != nil {
+		t.Fatalf("switch/toggle guides e2e: %v", err)
 	}
 }

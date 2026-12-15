@@ -281,6 +281,21 @@ func headlessGroupExample() render.HTML {
 	)
 }
 
+func headlessSwitchExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:    "my-switch",
+		headless.PartControl: "my-switch__input",
+		headless.PartText:    "my-switch__text",
+	}
+	return headless.Switch(headless.SwitchProps{
+		Name:    "auto_deploy",
+		Value:   "true",
+		Label:   "Deploy on merge to main",
+		Checked: true,
+		ID:      "auto-deploy",
+	}, classes)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

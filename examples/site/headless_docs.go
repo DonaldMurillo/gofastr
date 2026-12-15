@@ -93,6 +93,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessGroupExample"},
 		Notes:       "Attach shared help or error messages at the end of the fieldset and point the fieldset's Extra[\"aria-describedby\"] at the message ID rather than repeating the same error text on every leaf.",
 	},
+	"Switch": {
+		Summary:     "Renders a semantic <input type=\"checkbox\" role=\"switch\"> wrapped in its <label> with data-hui-choice for native form submission and on/off announcements.",
+		Description: "Name and Label are required; Value defaults to \"on\" when omitted. Wrapping the checkbox inside the label expands the click target across the track and text, and role=\"switch\" tells assistive technology to announce on/off rather than checked/unchecked.",
+		Source:      []string{"headlessSwitchExample"},
+		Notes:       "Like a checkbox, an off switch omits its key from form data unless preceded by a hidden false input. Because the root carries data-hui-choice, formerrors.js can attach live server validation messages directly after a bare switch.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",
