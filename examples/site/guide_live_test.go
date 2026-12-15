@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -59,6 +59,10 @@ func TestLiveGuides(t *testing.T) {
 		"select":           {"headless.Field", `href="/headless/field"`, "headless.Select", `href="/headless/select"`, "/docs/ui-headless"},
 		"multiselect":      {"headless.MultiSelect", `href="/headless/multiselect"`, "/docs/ui-headless"},
 		"taginput":         {"headless.TagInput", `href="/headless/taginput"`, "/docs/ui-headless"},
+		"slider":           {"headless.Slider", `href="/headless/slider"`, "/docs/ui-headless"},
+		"rangeslider":      {"headless.RangeSlider", `href="/headless/rangeslider"`, "/docs/ui-headless"},
+		"rating":           {"headless.Rating", `href="/headless/rating"`, "/docs/ui-headless"},
+		"colorfield":       {"headless.Field", `href="/headless/field"`, "headless.Color", `href="/headless/color"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -835,5 +839,63 @@ func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/taginput"]') !== null`),
 	); err != nil {
 		t.Fatalf("select/multiselect/taginput guides e2e: %v", err)
+	}
+}
+
+func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		// SegmentedControl: pick Compact and submit GET readout; disabled Spacious stays disabled.
+		chromedp.Navigate(base+"/components/segmented"), pageReady(),
+		chromedp.Click(chromedp.CSS(`label[for="guide-density--0"]`)),
+		chromedp.Click(chromedp.CSS(`#guide-density-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-segmented-payload]')?.textContent?.includes('compact')`),
+		waitFor(`document.getElementById('guide-density--2')?.disabled === true`),
+		// Slider: keyboard ArrowRight steps by 2 (8 -> 10) and updates live <output> + submits.
+		chromedp.Navigate(base+"/components/slider"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-controls']`),
+		chromedp.Focus(chromedp.ID("guide-concurrency")),
+		chromedp.KeyEvent(kb.ArrowRight),
+		waitFor(`document.querySelector('#guide-slider-form output')?.textContent?.trim() === '10'`),
+		chromedp.Click(chromedp.CSS(`#guide-slider-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-slider-payload]')?.textContent?.includes('10')`),
+		waitFor(`document.querySelector('#headless a[href="/headless/slider"]') !== null`),
+		// RangeSlider: close thumbs (85..100) cross-clamp when low tries to exceed high, and GET submits -min/-max.
+		chromedp.Navigate(base+"/components/rangeslider"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-controls']`),
+		chromedp.Evaluate[chromedp.Void](`(() => { const lo = document.getElementById('guide-latency-min'); lo.value = '120'; lo.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		waitFor(`document.getElementById('guide-latency-min')?.value === '100' && document.querySelector('#guide-range-form output')?.textContent?.includes('100')`),
+		chromedp.Click(chromedp.CSS(`#guide-range-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-range-payload]')?.textContent?.includes('guide-latency-min=100, guide-latency-max=100')`),
+		waitFor(`document.querySelector('#headless a[href="/headless/rangeslider"]') !== null`),
+		// Rating: pick 5th star and submit GET readout + cross-link to headless.Rating.
+		chromedp.Navigate(base+"/components/rating"), pageReady(),
+		chromedp.Click(chromedp.CSS(`label[for="guide-score-5"]`)),
+		chromedp.Click(chromedp.CSS(`#guide-rating-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-rating-payload]')?.textContent?.includes('5 / 5')`),
+		waitFor(`document.querySelector('#headless a[href="/headless/rating"]') !== null`),
+		// ColorPicker: native swatch submits lowercase #rrggbb; disabled stays disabled.
+		chromedp.Navigate(base+"/components/colorpicker"), pageReady(),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-brand-hex'); el.value = '#10b981'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		chromedp.Click(chromedp.CSS(`#guide-color-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-colorpicker-payload]')?.textContent?.includes('#10b981')`),
+		waitFor(`document.getElementById('guide-locked-hex')?.disabled === true`),
+		// ColorField: swatch syncs uppercase #RRGGBB to text, invalid text marks shell data-invalid, disabled locks both inputs.
+		chromedp.Navigate(base+"/components/colorfield"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless']`),
+		chromedp.Evaluate[chromedp.Void](`(() => { const sw = document.getElementById('guide-primary-color-picker'); sw.value = '#10b981'; sw.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		waitFor(`document.getElementById('guide-primary-color')?.value.toUpperCase() === '#10B981'`),
+		chromedp.Click(chromedp.CSS(`#guide-colorfield-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-colorfield-payload]')?.textContent?.toUpperCase().includes('#10B981')`),
+		waitFor(`document.getElementById('guide-bad-color')?.closest('[data-hui-color]')?.hasAttribute('data-invalid') === true`),
+		waitFor(`document.getElementById('guide-disabled-color')?.disabled === true && document.getElementById('guide-disabled-color-picker')?.disabled === true`),
+		waitFor(`document.querySelector('#headless a[href="/headless/color"]') !== null`),
+	); err != nil {
+		t.Fatalf("remaining choice/slider guides e2e: %v", err)
 	}
 }
