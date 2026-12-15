@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestTagInputRequiresName(t *testing.T) {
@@ -73,4 +75,17 @@ func TestTagInputExtraAttrsOnRoot(t *testing.T) {
 		Name: "tags", Label: "Tags", ExtraAttrs: map[string]string{"data-test": "hook"},
 	})
 	wantRootHook(t, string(h), "wrapper div")
+}
+
+func TestTagInputDisabledCSS(t *testing.T) {
+	css := tagInputCSS(style.Theme{})
+	for _, want := range []string{
+		`[data-cui-comp="ui-tag-input"].is-disabled .fui-tag-input__zone`,
+		`background: var(--color-surface-soft`,
+		`[data-hui-tag-input-remove] > button:disabled`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("tagInputCSS missing %q:\n%s", want, css)
+		}
+	}
 }

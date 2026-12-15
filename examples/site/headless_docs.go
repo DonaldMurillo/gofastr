@@ -99,6 +99,24 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessSwitchExample"},
 		Notes:       "Like a checkbox, an off switch omits its key from form data unless preceded by a hidden false input. Because the root carries data-hui-choice, formerrors.js can attach live server validation messages directly after a bare switch.",
 	},
+	"Select": {
+		Summary:     "Renders a native <select> dropdown with optional disabled Placeholder option, Selected preservation (even for unlisted values), and FieldControl ARIA wiring.",
+		Description: "Compose headless.Select inside headless.Field to inherit ID, DescribedBy, Required, and Invalid. When Placeholder is non-empty, Select prepends a disabled <option value=\"\"> so native required validation refuses empty submission until a real option is picked.",
+		Source:      []string{"headlessSelectExample"},
+		Notes:       "Name is required so the control submits a value. If Selected holds a value not present in Options, Select emits an option for it rather than silently dropping the server's value.",
+	},
+	"MultiSelect": {
+		Summary:     "Renders a native checkbox group inside a Disclosure paired with a live chips strip rebuilt by headless-multiselect.",
+		Description: "Name, Label, and at least one Option are required. Because every choice is a real checkbox sharing Name, form submission works with zero JavaScript; when headless-multiselect loads, it mirrors checked options into removable chips above the disclosure and manages Escape and outside-click dismissal.",
+		Source:      []string{"headlessMultiSelectExample"},
+		Notes:       "Style module-generated chips through [data-hui-multiselect-chip] and [data-hui-multiselect-remove], and read attr(data-hui-multiselect-placeholder) on :empty::before so the placeholder stays localized via Strings.",
+	},
+	"TagInput": {
+		Summary:     "Renders a free-form tag field where each committed tag is a real list item holding its remove button and hidden form input, enhanced by headless-collections.",
+		Description: "Name and Label are required. Users commit tags with Enter, comma, blur, or the Add button; duplicates are ignored, MaxLength truncates both server-rendered and typed tags in Unicode runes, and Backspace on an empty input removes the last chip.",
+		Source:      []string{"headlessTagInputExample"},
+		Notes:       "Style chips via [data-hui-tag-input-remove] so both server-rendered and client-added chips match. Setting Disabled disables the draft field, add button, and chip remove buttons together and prevents click removal.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",

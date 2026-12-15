@@ -131,17 +131,22 @@ var choiceGuides = map[string]componentGuide{
 	"select": {
 		Use:     "Use Select for choosing one option from a known list using the browser's native <select> control. For fewer than five always-visible choices use RadioGroup; for type-ahead filtering or remote options use Combobox.",
 		Notes:   "Name and Label are required. Placeholder adds a disabled first <option value=\"\"> so Required blocks submission until a real option is picked. Selected overrides per-option Selected flags; if neither is set and Placeholder is empty, an option with an empty Value defaults to the first option. Help and Error wire through FormField; Action places a companion control on the same row.",
+		Symbols: []string{"Select", "SelectConfig", "SelectOption"},
 		Related: []string{"combobox", "radio", "multiselect"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Placeholder and required selection",
-				Description: "Submit without choosing to see native required validation hold on the disabled empty placeholder option.",
-				Demo:        exampleSelectPlaceholder,
+				Description: "Submit without choosing to see native required validation hold on the disabled empty placeholder option, then choose a role and apply.",
+				RenderCtx:   exampleSelectPlaceholder,
+				Source:      []string{"exampleSelectPlaceholder"},
 			},
 			{
-				Title:       "Preselected, error, and disabled",
-				Description: "Selected picks the initial value by key; Error sets aria-invalid while keeping Help visible.",
+				ID:          "states",
+				Title:       "Preselected, server validation error, and disabled",
+				Description: "Selected picks the initial value by key; pick a primary region and save to clear the server validation error via formerrors.js.",
 				Demo:        exampleSelectStates,
+				Source:      []string{"exampleSelectStates"},
 			},
 		},
 	},
@@ -157,29 +162,37 @@ var choiceGuides = map[string]componentGuide{
 	"multiselect": {
 		Use:     "Use MultiSelect when a reader picks multiple items from a fixed list and wants removable summary chips above a collapsible checkbox panel. For free-text user-entered items use TagInput; for a flat always-open list use CheckboxGroup.",
 		Notes:   "Name, Label, and Options are required; Placeholder defaults to localized \"Choose…\" when nothing is checked. Every option renders a native checkbox sharing Name, so submission works without JavaScript and sends each checked Value while chips display the human-readable Label. Set Open: true to start expanded. Removing a chip unchecks its checkbox and moves focus to the next chip or the disclosure summary; Escape or an outside click closes the panel.",
+		Symbols: []string{"MultiSelect", "MultiSelectConfig", "MultiSelectOption"},
 		Related: []string{"checkboxgroup", "taginput", "combobox"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Human labels with machine submit values",
-				Description: "Check regions to build removable label chips, remove one with its button, and submit the GET form to inspect the machine values.",
-				Demo:        exampleMultiSelectDistinctValues,
+				Description: "Check or remove region chips and submit the GET form to compare the human chip labels against the machine values received by Go.",
+				RenderCtx:   exampleMultiSelectDistinctValues,
+				Source:      []string{"exampleMultiSelectDistinctValues"},
 			},
 		},
 	},
 	"taginput": {
 		Use:     "Use TagInput when readers enter arbitrary free-form tags rather than selecting from a predefined list. When valid choices are known ahead of time, use MultiSelect instead.",
 		Notes:   "Name and Label are required. Each committed tag renders a chip with a remove button and a hidden <input name=Name value=...> so all tags submit together. Enter, comma, blur, or the Add button commits the trimmed draft; duplicates are cleared without adding a second chip; MaxLength truncates in Unicode runes before duplicate checks (0 means uncapped). Backspace on an empty input removes the last chip, removing a chip returns focus to the field, and Enter commits without triggering implicit form submission.",
+		Symbols: []string{"TagInput", "TagInputConfig"},
 		Related: []string{"multiselect", "tag", "combobox"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Free-form entry, duplicates, and removal",
 				Description: "Type a new tag and press Enter or comma, try typing \"go\" to see duplicate suppression, press Backspace on empty to remove the last chip, then submit.",
-				Demo:        exampleTagInputForm,
+				RenderCtx:   exampleTagInputForm,
+				Source:      []string{"exampleTagInputForm"},
 			},
 			{
+				ID:          "disabled",
 				Title:       "Disabled tag list",
-				Description: "Disabled locks existing chips and suppresses adding or removing values.",
+				Description: "Disabled locks the draft field, add control, and chip remove buttons so existing tags stay read-only.",
 				Demo:        exampleTagInputDisabled,
+				Source:      []string{"exampleTagInputDisabled"},
 			},
 		},
 	},
@@ -731,31 +744,51 @@ func exampleSignalToggleSlice(ctx context.Context) render.HTML {
 	)
 }
 
-func exampleSelectPlaceholder() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-role-form",
-		Action:      "/components/select",
-		Method:      "GET",
-		SubmitLabel: "Apply role",
-	},
-		ui.Select(ui.SelectConfig{
-			ID:          "guide-role",
-			Name:        "guide-role",
-			Label:       "Team role",
-			Placeholder: "Choose a role…",
-			Required:    true,
-			Help:        "Required native select stays invalid until a non-empty option is chosen.",
-			Options: []ui.SelectOption{
-				{Value: "viewer", Text: "Viewer"},
-				{Value: "editor", Text: "Editor"},
-				{Value: "admin", Text: "Administrator"},
+func exampleSelectPlaceholder(ctx context.Context) render.HTML {
+	role := guideQuery(ctx).Get("guide-role")
+	readout := "Not submitted yet"
+	if role != "" {
+		readout = role
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-role-form",
+				Action:      "/components/select",
+				Method:      "GET",
+				SubmitLabel: "Apply role",
 			},
-		}),
+				ui.Select(ui.SelectConfig{
+					ID:          "guide-role",
+					Name:        "guide-role",
+					Label:       "Team role",
+					Placeholder: "Choose a role…",
+					Selected:    role,
+					Required:    true,
+					Help:        "Required native select stays invalid until a non-empty option is chosen.",
+					Options: []ui.SelectOption{
+						{Value: "viewer", Text: "Viewer"},
+						{Value: "editor", Text: "Editor"},
+						{Value: "admin", Text: "Administrator"},
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-select-payload": ""}},
+				render.Text("Applied role: "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
 func exampleSelectStates() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-select-states-form",
+		Action:      "/__gallery/demo-form?demo=select-region",
+		SubmitLabel: "Save workspace",
+		ExtraAttrs: interactive.Post("/__site/select/region").
+			OnSuccessToast("Workspace region saved").Attrs(),
+	},
 		ui.Select(ui.SelectConfig{
 			ID:       "guide-tz",
 			Name:     "guide-tz",
@@ -770,9 +803,10 @@ func exampleSelectStates() render.HTML {
 		}),
 		ui.Select(ui.SelectConfig{
 			ID:          "guide-region",
-			Name:        "guide-region",
+			Name:        "region",
 			Label:       "Primary region",
 			Placeholder: "Select a region…",
+			Help:        "Choose where customer data is stored.",
 			Error:       "Choose a region before provisioning.",
 			Options: []ui.SelectOption{
 				{Value: "us", Text: "United States"},
@@ -809,45 +843,97 @@ func exampleComboboxStaticRich() render.HTML {
 	})
 }
 
-func exampleMultiSelectDistinctValues() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-regions-form",
-		Action:      "/components/multiselect",
-		Method:      "GET",
-		SubmitLabel: "Inspect query",
-	},
-		ui.MultiSelect(ui.MultiSelectConfig{
-			ID:          "guide-regions",
-			Name:        "guide-regions",
-			Label:       "Target regions",
-			Placeholder: "No regions chosen",
-			Open:        true,
-			Options: []ui.MultiSelectOption{
-				{Value: "us-east-1", Label: "US East (Virginia)"},
-				{Value: "eu-central-1", Label: "EU Central (Frankfurt)"},
-				{Value: "ap-northeast-1", Label: "Asia Pacific (Tokyo)"},
-				{Value: "sa-east-1", Label: "South America (São Paulo)"},
+func exampleMultiSelectDistinctValues(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Get("guide-regions-submitted") == "1"
+	selected := []string{"us-east-1"}
+	if submitted {
+		selected = q["guide-regions"]
+	}
+	readout := "Not submitted yet"
+	if submitted {
+		readout = "(none)"
+		if len(selected) > 0 {
+			readout = strings.Join(selected, ", ")
+		}
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-regions-form",
+				Action:      "/components/multiselect",
+				Method:      "GET",
+				SubmitLabel: "Inspect query",
 			},
-		}),
+				render.VoidTag("input", map[string]string{
+					"type":  "hidden",
+					"name":  "guide-regions-submitted",
+					"value": "1",
+				}),
+				ui.MultiSelect(ui.MultiSelectConfig{
+					ID:          "guide-regions",
+					Name:        "guide-regions",
+					Label:       "Target regions",
+					Placeholder: "No regions chosen",
+					Open:        true,
+					Options: []ui.MultiSelectOption{
+						{Value: "us-east-1", Label: "US East (Virginia)", Selected: slices.Contains(selected, "us-east-1")},
+						{Value: "eu-central-1", Label: "EU Central (Frankfurt)", Selected: slices.Contains(selected, "eu-central-1")},
+						{Value: "ap-northeast-1", Label: "Asia Pacific (Tokyo)", Selected: slices.Contains(selected, "ap-northeast-1")},
+						{Value: "sa-east-1", Label: "South America (São Paulo)", Selected: slices.Contains(selected, "sa-east-1")},
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-ms-payload": ""}},
+				render.Text("Submitted machine values (guide-regions): "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 
-func exampleTagInputForm() render.HTML {
-	return ui.Form(ui.FormConfig{
-		ID:          "guide-keywords-form",
-		Action:      "/components/taginput",
-		Method:      "GET",
-		SubmitLabel: "Inspect query",
-	},
-		ui.TagInput(ui.TagInputConfig{
-			ID:          "guide-keywords",
-			Name:        "guide-keywords",
-			Label:       "Release keywords",
-			Values:      []string{"ssr", "go"},
-			Placeholder: "Type a keyword and press Enter or comma…",
-			MaxLength:   24,
-			Help:        "Duplicates are ignored; Backspace on an empty input removes the last chip.",
-		}),
+func exampleTagInputForm(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	submitted := q.Get("guide-keywords-submitted") == "1"
+	values := []string{"ssr", "go"}
+	if submitted {
+		values = q["guide-keywords"]
+	}
+	readout := "Not submitted yet"
+	if submitted {
+		readout = "(none)"
+		if len(values) > 0 {
+			readout = strings.Join(values, ", ")
+		}
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-keywords-form",
+				Action:      "/components/taginput",
+				Method:      "GET",
+				SubmitLabel: "Inspect query",
+			},
+				render.VoidTag("input", map[string]string{
+					"type":  "hidden",
+					"name":  "guide-keywords-submitted",
+					"value": "1",
+				}),
+				ui.TagInput(ui.TagInputConfig{
+					ID:          "guide-keywords",
+					Name:        "guide-keywords",
+					Label:       "Release keywords",
+					Values:      values,
+					Placeholder: "Type a keyword and press Enter or comma…",
+					MaxLength:   24,
+					Help:        "Duplicates are ignored; Backspace on an empty input removes the last chip.",
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-tags-payload": ""}},
+				render.Text("Submitted tags (guide-keywords): "),
+				html.Strong(html.TextConfig{}, render.Text(readout)),
+			),
+		),
 	)
 }
 

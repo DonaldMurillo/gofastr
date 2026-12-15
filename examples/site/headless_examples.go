@@ -296,6 +296,82 @@ func headlessSwitchExample() render.HTML {
 	}, classes)
 }
 
+func headlessSelectExample() render.HTML {
+	fieldClasses := headless.Classes{
+		headless.PartRoot:  "my-field",
+		headless.PartLabel: "my-field__label",
+	}
+	selectClasses := headless.Classes{
+		headless.PartRoot:   "my-select",
+		headless.PartOption: "my-select__option",
+	}
+	return headless.Field(headless.FieldProps{
+		Label:    "Team role",
+		For:      "team-role",
+		Required: true,
+	}, fieldClasses, func(c headless.FieldControl) render.HTML {
+		return headless.Select(headless.SelectProps{
+			ID:          c.ID,
+			Name:        "role",
+			DescribedBy: c.DescribedBy,
+			Placeholder: "Choose a role…",
+			Required:    c.Required,
+			Invalid:     c.Invalid,
+			Options: []headless.Option{
+				{Value: "viewer", Label: "Viewer"},
+				{Value: "editor", Label: "Editor"},
+				{Value: "admin", Label: "Administrator"},
+			},
+		}, selectClasses)
+	})
+}
+
+func headlessMultiSelectExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:             "my-ms",
+		headless.PartMultiSelectChips: "my-ms__chips",
+		headless.PartSummary:          "my-ms__summary",
+		headless.PartPanel:            "my-ms__panel",
+		headless.PartMultiSelectGroup: "my-ms__group",
+		headless.PartMultiSelectRow:   "my-ms__row",
+		headless.PartControl:          "my-ms__check",
+		headless.PartLabel:            "my-ms__label",
+	}
+	return headless.MultiSelect(headless.MultiSelectProps{
+		Name:        "regions",
+		Label:       "Target regions",
+		Placeholder: "No regions chosen",
+		Open:        true,
+		Options: []headless.MultiSelectOption{
+			{Value: "us-east-1", Label: "US East (Virginia)", Selected: true},
+			{Value: "eu-central-1", Label: "EU Central (Frankfurt)"},
+		},
+	}, classes)
+}
+
+func headlessTagInputExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:          "my-tags",
+		headless.PartLabel:         "my-tags__label",
+		headless.PartTagInputZone:  "my-tags__zone",
+		headless.PartTagInputList:  "my-tags__list",
+		headless.PartTagInputTag:   "my-tags__chip",
+		headless.PartDismiss:       "my-tags__remove",
+		headless.PartTagInputField: "my-tags__field",
+		headless.PartTagInputAdd:   "my-tags__add",
+		headless.PartHint:          "my-tags__hint",
+		headless.PartStatus:        "sr-only",
+	}
+	return headless.TagInput(headless.TagInputProps{
+		Name:        "keywords",
+		Label:       "Release keywords",
+		Values:      []string{"ssr", "go"},
+		Placeholder: "Add keyword…",
+		MaxLength:   24,
+		Help:        "Press Enter or comma to add; duplicates are ignored.",
+	}, classes)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

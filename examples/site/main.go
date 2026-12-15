@@ -506,6 +506,8 @@ func setupServer() *framework.App {
 	fwApp.Router().Post("/__site/checkbox/terms", http.HandlerFunc(handleCheckboxTermsDemo))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/switch/mfa", http.HandlerFunc(handleSwitchMFADemo))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/select/region", http.HandlerFunc(handleSelectRegionDemo))
 
 	// Sortable kanban demo (/components/sortablelist): a 3-column board held
 	// per visitor in demoState (see demo_state.go). The move endpoint accepts
@@ -1079,6 +1081,29 @@ func handleSwitchMFADemo(w http.ResponseWriter, r *http.Request) {
 	if body.EnforceMFA != "true" {
 		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
 			"enforce_mfa": {{Reason: schema.ReasonRequired}},
+		}))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func handleSelectRegionDemo(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	var body struct {
+		Timezone string `json:"guide-tz"`
+		Region   string `json:"region"`
+	}
+	if err := handler.DecodeStrict(r.Body, &body); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if body.Region != "us" && body.Region != "eu" {
+		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
+			"region": {{Reason: schema.ReasonRequired}},
 		}))
 		return
 	}

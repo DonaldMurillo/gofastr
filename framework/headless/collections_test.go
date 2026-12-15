@@ -122,3 +122,10 @@ func TestTagInputValueRidesInsideItsChip(t *testing.T) {
 		t.Errorf("the first hidden input is not inside the first chip:\n%s", got)
 	}
 }
+
+func TestTagInputDisabledDisablesRemoveButtons(t *testing.T) {
+	got := TagInput(TagInputProps{
+		Name: "tags", Label: "Tags", Values: []string{"go"}, Disabled: true,
+	}, nil)
+	has(t, got, `aria-label="Remove go" disabled="" type="button"`, "a disabled TagInput left its chip remove button enabled")
+}

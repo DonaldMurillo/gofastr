@@ -196,3 +196,25 @@ func TestSwitchMFADemoValidation(t *testing.T) {
 		t.Errorf("oversized enforce_mfa = %d, want 413", rec.Code)
 	}
 }
+
+func TestSelectRegionDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/__site/select/region", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(`{"guide-tz":"UTC","region":""}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "region") {
+		t.Errorf("empty region = %d (%s), want 400 with region error", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"guide-tz":"UTC","region":"eu"}`); rec.Code != http.StatusNoContent {
+		t.Errorf("valid region = %d (%s), want 204", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"region":"` + strings.Repeat("u", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized region = %d, want 413", rec.Code)
+	}
+}
