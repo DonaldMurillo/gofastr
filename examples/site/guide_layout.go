@@ -286,97 +286,125 @@ var layoutGuides = map[string]componentGuide{
 	"codeblock": {
 		Use:     "Render copyable source code, configuration files, or inline diffs with optional syntax highlighting, line numbers, and line or word emphasis. Use TerminalBlock for CLI transcripts and DiffViewer for multi-hunk patches.",
 		Notes:   "Code alone produces a bare scrollable <pre>; setting Filename, ShowCopy, LineNumbers, Scroll, or Lines switches to the framed header layout. Pass ui.HighlightLines(src, lang) to Lines for server-side syntax highlighting (Lines wins over Code). HighlightLines accepts 1-based inclusive ui.LineRange values (To: 0 highlights From alone), Diff: true styles leading + and - lines, and Wrap: true soft-wraps long lines.",
+		Symbols: []string{"CodeBlock", "CodeBlockConfig", "HighlightLines", "LineRange"},
 		Related: []string{"codetabs", "diffviewer", "terminalblock", "copybutton"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Framed block with highlighting and line emphasis",
 				Description: "Highlight Go source on the server with ui.HighlightLines, show line numbers, and band key lines.",
 				Demo:        exampleCodeBlockFramed,
+				Source:      []string{"exampleCodeBlockFramed"},
 			},
 			{
+				ID:          "diff",
 				Title:       "Wrapped inline diff block",
 				Description: "Combine Diff: true and Wrap: true for concise before-and-after configuration snippets.",
 				Demo:        exampleCodeBlockDiff,
+				Source:      []string{"exampleCodeBlockDiff"},
 			},
 		},
 	},
 	"codetabs": {
 		Use:     "Show the same operation across multiple languages, SDKs, or shell commands behind one tab strip. Use CodeBlock when there is only one sample.",
 		Notes:   "Name is required and must be unique on the page so switching one group never affects another; missing Name, zero samples, or a sample without Label or Code panics. Each tab automatically runs ui.HighlightLines and enables ShowCopy. The tab strip supports ArrowLeft, ArrowRight, Home, and End keyboard navigation and takes an accessible tablist name via Label.",
+		Symbols: []string{"CodeTabs", "CodeTabsConfig", "CodeSample"},
 		Related: []string{"codeblock", "tabs", "terminalblock", "copybutton"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Multi-language tabs with filenames and line numbers",
 				Description: "Define Name, Label, LineNumbers, and per-sample Filename values so every tab renders a framed, copyable CodeBlock.",
 				Demo:        exampleCodeTabsMulti,
+				Source:      []string{"exampleCodeTabsMulti"},
 			},
 		},
 	},
 	"diffviewer": {
 		Use:     "Display a unified patch with file headers, hunk bars, and added or removed lines in either a single-column or side-by-side layout. Use CodeBlock with Diff: true for short inline snippets without patch headers.",
 		Notes:   "Patch is required and Mode defaults to DiffUnified (\"\"); Mode: ui.DiffSplit renders two columns headed by LeftLabel (\"Old\") and RightLabel (\"New\"), and unknown modes panic. Lines starting with --- or +++ outside a hunk render as file headers, and each code line has tabindex=\"0\" for horizontal keyboard scrolling.",
+		Symbols: []string{"DiffViewer", "DiffViewerConfig", "DiffMode"},
 		Related: []string{"codeblock", "changelist", "codetabs"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Unified patch layout",
 				Description: "Default DiffUnified renders file headers, hunk coordinates, and +/− gutters in one column.",
 				Demo:        exampleDiffViewerUnified,
+				Source:      []string{"exampleDiffViewerUnified"},
 			},
 			{
+				ID:          "split",
 				Title:       "Split mode with custom labels",
 				Description: "Render the same patch side by side with Mode: ui.DiffSplit, LeftLabel, and RightLabel.",
 				Demo:        exampleDiffViewerSplit,
+				Source:      []string{"exampleDiffViewerSplit"},
 			},
 		},
 	},
 	"jsonviewer": {
 		Use:     "Inspect structured Go maps, slices, structs, or decoded JSON payloads in a collapsible tree with deterministically sorted keys.",
 		Notes:   "Built on native <details> and <summary>, so expanding and collapsing nodes works with zero JavaScript via click, Enter, or Space. OpenDepth sets initial expansion (0 opens only the root, 1 opens one level, -1 expands everything). Use MaxStringLen to truncate bytes on the server, or EllipsizeStrings: true to clip long strings visually with CSS while keeping the full text searchable and copyable.",
+		Symbols: []string{"JSONViewer", "JSONViewerConfig"},
 		Related: []string{"codeblock", "detaillist", "collapsible"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Nested payload with OpenDepth",
-				Description: "OpenDepth: 2 expands the outer object and its first-level sections while keeping deeper children collapsed.",
+				Description: "OpenDepth: 1 expands the outer object and its first-level sections while keeping deeper children collapsed.",
 				Demo:        exampleJSONViewerNested,
+				Source:      []string{"exampleJSONViewerNested"},
 			},
 			{
+				ID:          "ellipsis",
 				Title:       "Single-line ellipsized strings",
 				Description: "EllipsizeStrings: true keeps long URLs or tokens on one line without discarding the underlying DOM text.",
 				Demo:        exampleJSONViewerEllipsis,
+				Source:      []string{"exampleJSONViewerEllipsis"},
 			},
 		},
 	},
 	"markdown": {
 		Use:     "Render Markdown prose with theme typography, lists, links, horizontally scrolling tables, and automatically highlighted fenced code blocks.",
 		Notes:   "Source is required (empty panics). Start embedded snippets at ## or ### so the page keeps a single <h1>. Measure: true caps line length at 72ch (--ui-markdown-measure), and Compact: true tightens spacing for cards or panes. Fenced blocks automatically upgrade to framed ui.CodeBlock instances with copy buttons and support fence metadata such as title=\"file.go\", showLineNumbers, and {2-3}.",
+		Symbols: []string{"Markdown", "MarkdownConfig"},
 		Related: []string{"codeblock", "container", "callout"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Markdown source paired with rendered prose",
 				Description: "Display headings, links, lists, and a fenced code block rendered with Measure: true alongside its source.",
 				Demo:        exampleMarkdownProse,
+				Source:      []string{"exampleMarkdownProse"},
 			},
 			{
+				ID:          "compact",
 				Title:       "Compact preview rhythm",
 				Description: "Compact: true tightens margins and heading sizes for notes embedded inside cards or panels.",
 				Demo:        exampleMarkdownCompact,
+				Source:      []string{"exampleMarkdownCompact"},
 			},
 		},
 	},
 	"terminalblock": {
 		Use:     "Show a CLI session transcript with a labelled header and toned output lines (TerminalOut, TerminalOK, TerminalErr). Pair with ui.CopyButton targeting only the command text so readers never copy prompts or output.",
 		Notes:   "Label is required (empty panics) and renders the header chrome. TerminalBlock preserves spaces and wraps long lines; mix plain render.Text or an ID-tagged html.Span for the command with ui.TerminalOut (dim), ui.TerminalOK (success), and ui.TerminalErr (danger) lines.",
+		Symbols: []string{"TerminalBlock", "TerminalBlockConfig", "TerminalOut", "TerminalOK", "TerminalErr"},
 		Related: []string{"codeblock", "codetabs", "copybutton"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Copyable command separated from output",
 				Description: "Give the command span its own ID and target it with ui.CopyButton so copying excludes the prompt and transcript output.",
 				Demo:        exampleTerminalBlockCopyable,
+				Source:      []string{"exampleTerminalBlockCopyable"},
 			},
 			{
+				ID:          "error",
 				Title:       "Failure transcript with TerminalErr",
 				Description: "Combine TerminalOut and TerminalErr to highlight non-zero command diagnostics.",
 				Demo:        exampleTerminalBlockError,
+				Source:      []string{"exampleTerminalBlockError"},
 			},
 		},
 	},
@@ -960,7 +988,7 @@ func exampleJSONViewerNested() render.HTML {
 	return ui.JSONViewer(ui.JSONViewerConfig{
 		ID:        "guide-json-nested",
 		Value:     payload,
-		OpenDepth: 2,
+		OpenDepth: 1,
 	})
 }
 

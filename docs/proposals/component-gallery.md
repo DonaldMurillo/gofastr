@@ -224,18 +224,18 @@ All eleven now have working examples. See [DataTable](#datatable-add-a-sortable-
 
 ### Records and activity
 
-- `recordsummary` E Show the same record with and without optional metadata.
-- `detaillist` – Show short, long and missing values in a labeled record.
-- `factbox` – Compare secondary facts beside and below the main content.
-- `entrylist` – Show ranked links, optional metadata and a wrapping title.
-- `timeline` – Use dated events and an event with a long description.
-- `commentthread` – Show nested replies and narrow-screen indentation.
-- `changelist` – Show added, removed and changed values without relying on color.
-- `shortid` – Display an abbreviated ID and demonstrate copying the complete value.
-- `tag` – Compare a label with a dismissible tag; include the dismiss handler.
-- `statusbadge` – Pair each color with its text and compare StatusPill.
-- `statuspill` – Show the same status with and without the dot.
-- `rating-display` – Compare a read-only average with the editable RatingInput.
+- `recordsummary` – Published (needs user check). Fixed a real CSS bug in `framework/ui/record_summary.go`: `.fui-record-summary__aside` lacked `inline-size: 100%` inside `justify-items: start` support grid, causing `contain: inline-size` children like `ui.DetailList{Spread: true}` to collapse to 0px and overlap `<dt>`/`<dd>` text; fixed with `TestRecordSummaryAsideFillsSupportColumn`, published `/components/recordsummary` (minimal vs full metadata), and verified non-overlapping aside geometry in `TestE2E_RecordsAndCodeGuides` + axe-core checks.
+- `detaillist` – Published (needs user check). Published `/components/detaillist` (short, status-badge, wrapping-URL, and missing `EmptyValue` rows + `Spread` and `Stacked` layouts) and `/headless/detaillist` (with compiled `headlessDetailListExample`), verified axe-core checks.
+- `factbox` – Published (needs user check). Published `/components/factbox` (side fact tiles + `FullWidth` note beside main card + `FactStyleValueFirst` KPI strip below) and axe-core checks.
+- `entrylist` – Published (needs user check). Published `/components/entrylist` (ranked list starting at 11 with optional `Source`/`Meta` and wrapping long title) and axe-core checks.
+- `timeline` – Published (needs user check). Published `/components/timeline` (RFC 3339 `<time datetime>`, icons, rich `Lead` markup, and multi-sentence note) and `/headless/timeline` (with compiled `headlessTimelineExample`), verified axe-core checks.
+- `commentthread` – Published (needs user check). Published `/components/commentthread` (multi-level nested replies with container-query narrow-screen indentation) and axe-core checks.
+- `changelist` – Published (needs user check). Published `/components/changelist` (added, removed, and modified fields using `<del>`, `<ins>`, and `EmptyValue` without relying on color) and axe-core checks.
+- `shortid` – Published (needs user check). Published `/components/shortid` (8-char default, 12-char digest, and short value without ellipsis, verified full copy value in `TestE2E_RecordsAndCodeGuides` + axe-core checks).
+- `tag` – Published (needs user check). Published `/components/tag` (static, linked, and server-backed dismissible tag with `guideServeTagDismiss` Setup) and `/headless/tag` (with compiled `headlessTagExample`), verified live POST dismissal in `TestE2E_RecordsAndCodeGuides` + axe-core checks.
+- `statusbadge` – Published (needs user check). Published `/components/statusbadge` (all 5 semantic tones with dots alongside `StatusPill` comparison) and `/headless/badge` (with compiled `headlessBadgeExample`), verified axe-core checks.
+- `statuspill` – Published (needs user check). Published `/components/statuspill` (neutral and accent pills with and without leading dot) and axe-core checks.
+- `rating-display` – Published (needs user check). Published `/components/rating-display` (read-only `role="img"` average and shape/size variants contrasted with editable `RatingInput`) and axe-core checks.
 
 ### Metrics and charts
 
@@ -266,12 +266,12 @@ All eleven now have working examples. See [DataTable](#datatable-add-a-sortable-
 
 ### Code and documents
 
-- `codeblock` D Separate the sample being displayed from the Go that renders it.
-- `codetabs` D Show the Go defining the tabs, not just the samples in each panel.
-- `diffviewer` D Render one diff in unified and split modes with its constructor.
-- `jsonviewer` – Expand a nested object and show the input data and constructor.
-- `markdown` – Pair markdown source with rendered headings, links and lists.
-- `terminalblock` – Distinguish copyable commands from their output.
+- `codeblock` – Published (needs user check). Published `/components/codeblock` (framed highlighted Go block with line numbers and emphasis + wrapped inline diff block, cleanly separating displayed sample from rendering Go) and axe-core checks.
+- `codetabs` – Published (needs user check). Published `/components/codetabs` (Go/SQL/Shell multi-language tabs showing defining Go constructor, verified live tab switching in `TestE2E_RecordsAndCodeGuides` + axe-core checks).
+- `diffviewer` – Published (needs user check). Published `/components/diffviewer` (unified and split modes on the same patch with constructor source) and axe-core checks.
+- `jsonviewer` – Published (needs user check). Published `/components/jsonviewer` (nested payload with `OpenDepth: 1` keeping `retry` collapsed + `EllipsizeStrings` mode) and `/headless/jsontree` (with compiled `headlessJSONTreeExample`), verified native `<details>` expansion in `TestE2E_RecordsAndCodeGuides` + axe-core checks.
+- `markdown` – Published (needs user check). Published `/components/markdown` (Markdown source paired with `Measure: true` rendered headings, links, lists, and fenced code + `Compact: true` mode) and axe-core checks.
+- `terminalblock` – Published (needs user check). Published `/components/terminalblock` (copyable command separated from prompt/output via `CopyButton` + `TerminalErr` failure transcript, verified target separation in `TestE2E_RecordsAndCodeGuides` + axe-core checks).
 
 ### Page patterns and themes
 

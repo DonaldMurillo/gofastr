@@ -441,6 +441,36 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessEmptyStateExample"},
 		Notes:       "Pair first-run emptiness with a primary creation action and filtered zero-match states with a reset link so the user is never stranded at a dead end.",
 	},
+	"DetailList": {
+		Summary:     "Renders a semantic <dl> description list grouping each DetailRow's <dt> term and <dd> value inside a PartDetailRow wrapper.",
+		Description: "At least one DetailRow is required, and every row requires both Label and Value so missing data renders an explicit placeholder (such as \"—\") rather than an empty <dd>.",
+		Source:      []string{"headlessDetailListExample"},
+		Notes:       "Because the term/value relationship lives in <dl>/<dt>/<dd>, switching between two-column, spread, and stacked CSS layouts never breaks screen-reader associations.",
+	},
+	"Badge": {
+		Summary:     "Renders an inline non-interactive status chip with a required visible Label and optional decorative aria-hidden Icon.",
+		Description: "Label is both the visible text and the accessible name so status meaning never depends solely on color. Pass tone modifier classes through headless.Classes.",
+		Source:      []string{"headlessBadgeExample"},
+		Notes:       "Use Badge for read-only state chips; switch to headless.Tag when a chip needs an anchor Href or Island-backed dismissal.",
+	},
+	"Tag": {
+		Summary:     "Renders a compact label, linked filter chip (Href), or removable chip (DismissHref + Island) with localized \"Remove <Label>\" aria-label defaults.",
+		Description: "Label is required. Setting DismissHref emits a real anchor × control backed by Island (Endpoint and Signal) so dismissal works over RPC with script and via link navigation without script; DismissMethod accepts GET (default), POST, PUT, PATCH, or DELETE.",
+		Source:      []string{"headlessTagExample"},
+		Notes:       "DismissBody requires a non-GET DismissMethod and valid JSON. Always pass safe relative or http(s) URLs to Href and DismissHref.",
+	},
+	"Timeline": {
+		Summary:     "Renders an ordered vertical event history (<ol>) with toned rail markers, optional icons, attribution metadata, and <time datetime> timestamps.",
+		Description: "Events is required (at least one Event with Title or Lead). Machine timestamps must be valid RFC 3339 strings so <time datetime> stays machine-readable; Tone colors PartTimelineMark while keeping event text self-explanatory.",
+		Source:      []string{"headlessTimelineExample"},
+		Notes:       "Using an ordered list lets screen readers announce item counts and positions (for example \"2 of 4\") without needing the visual rail line.",
+	},
+	"JSONTree": {
+		Summary:     "Renders any JSON-marshalable Go value as a zero-JS collapsible tree built from native <details>/<summary> elements with deterministically sorted object keys.",
+		Description: "Value must marshal to JSON (unmarshalable values panic). OpenDepth controls initial expansion (0 opens only the root, -1 expands all levels), and MaxStringLen truncates long strings by rune count using localized Strings.",
+		Source:      []string{"headlessJSONTreeExample"},
+		Notes:       "Every JSON scalar type (string, number, boolean, null, empty collection) has its own part constant so stylesheets can syntax-highlight each kind independently.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{
