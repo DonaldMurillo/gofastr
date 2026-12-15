@@ -112,12 +112,12 @@ func (a *assistant) simulate(ctx context.Context) (string, error) {
 	for _, word := range []string{"Map pins ", "need two fixes. ", "Keep them after restart ", "and prevent duplicates ", "on repeated imports."} {
 		select {
 		case <-ctx.Done():
-			return nil, denied
+			return "", denied
 		case <-time.After(180 * time.Millisecond):
 		}
 		result += word
 		if a.emit(result) != nil {
-			return nil, denied
+			return "", denied
 		}
 	}
 	return result, nil
