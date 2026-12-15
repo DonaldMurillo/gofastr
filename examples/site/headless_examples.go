@@ -148,6 +148,30 @@ func headlessPasswordExample() render.HTML {
 	})
 }
 
+func headlessNumberInputExample() render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:            "my-stepper",
+		headless.PartLabel:           "my-stepper__label",
+		headless.PartFieldRow:        "my-stepper__row",
+		headless.PartControl:         "my-stepper__input",
+		headless.PartNumberDecrement: "my-stepper__btn",
+		headless.PartNumberIncrement: "my-stepper__btn",
+		headless.PartHint:            "my-stepper__hint",
+		headless.PartError:           "my-stepper__error",
+	}
+	min, max := 1, 10
+	return headless.NumberInput(headless.NumberInputProps{
+		ID:    "worker-replicas",
+		Name:  "replicas",
+		Label: "Worker replicas",
+		Value: "3",
+		Min:   &min,
+		Max:   &max,
+		Step:  1,
+		Help:  "Clamped between 1 and 10.",
+	}, classes)
+}
+
 func headlessOptimisticActionExample(idleIcon, doneIcon render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:           "my-action",

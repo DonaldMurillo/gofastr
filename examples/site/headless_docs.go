@@ -63,6 +63,12 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessPasswordExample"},
 		Notes:       "The reveal toggle keeps one accessible name (Show password) and visible label (Show) while conveying visibility through aria-pressed, preventing confusing \"Hide password, pressed\" announcements. Setting Disabled disables both the input and the reveal button, and headless-copy refuses to copy inputs carrying data-hui-password even while revealed.",
 	},
+	"NumberInput": {
+		Summary:     "Renders a labelled <input type=\"number\"> flanked by accessible − and + stepper buttons bound by headless-controls via native stepUp()/stepDown().",
+		Description: "Pass Min and Max pointers (nil for unbounded) and a positive Step (default 1). Clicking − or + invokes native stepUp()/stepDown() on the sibling input inside the same row, keeping values clamped to Min/Max, aligned to Step, and dispatching real input and change events.",
+		Source:      []string{"headlessNumberInputExample"},
+		Notes:       "Name and Label are required (the button aria-labels derive from Label through Strings). Min above Max or a non-positive Step panics at render. Disabled disables the input and both stepper buttons together, and the control stays a plain named number input without JavaScript.",
+	},
 	"OptimisticAction": {
 		Summary:     "One-shot optimistic button that paints SuccessLabel on click, sets aria-busy=\"true\" without dropping focus, commits on 2xx, or rolls back and announces FailedText on failure.",
 		Description: "Both IdleLabel and SuccessLabel ship in SSR (with data-hui-action-done hidden initially) so the optimistic flip needs zero round-trip. Map PartVisuallyHidden to your screen-reader-only class so data-hui-action-status announces failures without shifting button layout.",

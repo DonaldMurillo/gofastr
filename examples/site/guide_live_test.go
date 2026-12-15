@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -49,6 +49,7 @@ func TestLiveGuides(t *testing.T) {
 		"passwordinput":    {"headless.Field", `href="/headless/field"`, "headless.Password", `href="/headless/password"`, "/docs/ui-headless"},
 		"onetimecode":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"numberfield":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
+		"numberinput":      {"headless.NumberInput", `href="/headless/numberinput"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -608,5 +609,34 @@ func TestE2E_NumberFieldGuide(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
 	); err != nil {
 		t.Fatalf("numberfield guide e2e: %v", err)
+	}
+}
+
+func TestE2E_NumberInputGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/numberinput"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-controls']`),
+		// Decrement at Min=1 clamps at 1; increment steps up and clamps at Max=5.
+		chromedp.Click(chromedp.CSS(`[data-hui-number-input-for="guide-ni-retries"][data-hui-number-input-decrement]`)),
+		waitFor(`document.getElementById('guide-ni-retries')?.value === '1'`),
+		chromedp.Click(chromedp.CSS(`[data-hui-number-input-for="guide-ni-retries"][data-hui-number-input-increment]`)),
+		waitFor(`document.getElementById('guide-ni-retries')?.value === '2'`),
+		// Step=5 advances 10 -> 15 -> 10.
+		chromedp.Click(chromedp.CSS(`[data-hui-number-input-for="guide-ni-timeout"][data-hui-number-input-increment]`)),
+		waitFor(`document.getElementById('guide-ni-timeout')?.value === '15'`),
+		chromedp.Click(chromedp.CSS(`[data-hui-number-input-for="guide-ni-timeout"][data-hui-number-input-decrement]`)),
+		waitFor(`document.getElementById('guide-ni-timeout')?.value === '10'`),
+		// Error and disabled states + headless.NumberInput cross-link.
+		waitFor(`document.getElementById('guide-ni-error')?.getAttribute('aria-invalid') === 'true'`),
+		waitFor(`document.getElementById('guide-ni-disabled')?.disabled === true && document.querySelector('[data-hui-number-input-for="guide-ni-disabled"][data-hui-number-input-increment]')?.disabled === true`),
+		waitFor(`document.querySelector('#headless a[href="/headless/numberinput"]') !== null`),
+	); err != nil {
+		t.Fatalf("numberinput guide e2e: %v", err)
 	}
 }
