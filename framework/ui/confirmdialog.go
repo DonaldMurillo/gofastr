@@ -91,7 +91,7 @@ func confirmDialogCSS(_ style.Theme) string {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--spacing-sm, 4px);
+  gap: var(--ui-confirm-dialog-actions-gap, var(--spacing-md, 8px));
 }
 `
 }
