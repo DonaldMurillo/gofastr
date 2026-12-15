@@ -41,7 +41,9 @@ never follow redirects. A canceled context, usage limit, permission failure
 or interrupted stream yields no final text. Show an explicit API billing
 choice before sending data. Never put the key in a renderer or app database.
 
-**Common mistake** — treating schema enforcement as permission to write.
+## Common mistakes
+
+Schema enforcement does not authorize a write.
 Use `ai.Decode[T](text, validate)` on successful output with a concrete
 struct and a required validator for field lengths, required values and
 business rules. Review the draft, recheck ownership and authorize the write
