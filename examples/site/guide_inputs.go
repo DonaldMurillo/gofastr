@@ -365,17 +365,22 @@ var inputGuides = map[string]componentGuide{
 	"numberinput": {
 		Use:     "Use NumberInput for small integer quantities adjusted with − and + buttons. Use NumberField for decimals or wide ranges, and Counter when the value lives only in a client signal rather than a form input.",
 		Notes:   "Name and Label are required; Step defaults to 1. Both Min and Max are ints: leaving both 0 makes the field unbounded, otherwise Min applies even at 0 and Max applies when non-zero. The headless-controls module invokes native stepUp()/stepDown() so values clamp at both limits, stay aligned to Step, and emit real input and change events. Each stepper button keeps a 44px touch target.",
+		Symbols: []string{"NumberInput", "NumberInputConfig"},
 		Related: []string{"numberfield", "counter", "slider", "form"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Stepper behavior at both limits",
 				Description: "Click − at 1 or step up to 5 and click + to verify both bounds clamp cleanly without producing an invalid value.",
 				Demo:        exampleNumberInputBounds,
+				Source:      []string{"exampleNumberInputBounds"},
 			},
 			{
-				Title:       "Custom step size and error state",
-				Description: "Set Step: 5 to move in five-second increments from Min, and pass Error to highlight the whole stepper control.",
+				ID:          "step-and-states",
+				Title:       "Custom step size, error state, and disabled stepper",
+				Description: "Set Step: 5 to move in five-second increments from Min, pass Error to highlight the whole stepper control, or set Disabled to lock the input and both buttons.",
 				Demo:        exampleNumberInputStepAndError,
+				Source:      []string{"exampleNumberInputStepAndError"},
 			},
 		},
 	},
@@ -1520,17 +1525,38 @@ func exampleNumberInputBounds() render.HTML {
 }
 
 func exampleNumberInputStepAndError() render.HTML {
-	return ui.NumberInput(ui.NumberInputConfig{
-		ID:    "guide-ni-timeout",
-		Name:  "timeout_sec",
-		Label: "Timeout (seconds)",
-		Min:   5,
-		Max:   30,
-		Step:  5,
-		Value: 10,
-		Help:  "Steps by 5 between 5 and 30.",
-		Error: "Choose 20 seconds or less for synchronous webhooks.",
-	})
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.NumberInput(ui.NumberInputConfig{
+			ID:    "guide-ni-timeout",
+			Name:  "timeout_sec",
+			Label: "Timeout (seconds)",
+			Min:   5,
+			Max:   30,
+			Step:  5,
+			Value: 10,
+			Help:  "Steps by 5 between 5 and 30.",
+		}),
+		ui.NumberInput(ui.NumberInputConfig{
+			ID:    "guide-ni-error",
+			Name:  "batch_size",
+			Label: "Webhook batch size",
+			Min:   1,
+			Max:   20,
+			Step:  1,
+			Value: 25,
+			Error: "Choose 20 events or fewer per synchronous webhook.",
+		}),
+		ui.NumberInput(ui.NumberInputConfig{
+			ID:       "guide-ni-disabled",
+			Name:     "worker_pool",
+			Label:    "Worker pool (locked)",
+			Min:      1,
+			Max:      16,
+			Value:    4,
+			Help:     "Managed by autoscaling policy.",
+			Disabled: true,
+		}),
+	)
 }
 
 func exampleInputGroupAmount() render.HTML {
