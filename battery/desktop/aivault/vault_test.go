@@ -43,3 +43,20 @@ func TestExclusive(t *testing.T) {
 		}
 	}
 }
+
+func TestHostIdentity(t *testing.T) {
+	t.Setenv(desktop.DataDirEnv, t.TempDir())
+	a, err := Open("dev.example.ai", "a", "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := Open("dev.example.ai", "b", "two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if a.HostID() != b.HostID() || a.id == b.id || !hostPattern.MatchString(a.HostID()) {
+		t.Fatal("installation and profile scopes")
+	}
+}
