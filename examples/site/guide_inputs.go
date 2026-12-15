@@ -342,18 +342,23 @@ var inputGuides = map[string]componentGuide{
 	},
 	"numberfield": {
 		Use:     "Use NumberField for typed numeric inputs that accept decimals, wide ranges, or direct keyboard entry with native constraint validation. Use NumberInput when touch-friendly steppers matter more than free-form decimals.",
-		Notes:   "Name and Label are required. Min, Max, and Step are *float64 pointers so a zero bound (0.0) is emitted while nil omits the attribute. Native form submission blocks out-of-range or off-step values; pass Error to display server-side rejections with aria-invalid and aria-describedby.",
+		Notes:   "Name and Label are required; ID derives from Name via Ctx's ID scope. Min, Max, and Step are *float64 pointers so a zero bound (0.0) is emitted while nil omits the attribute. Native form submission blocks out-of-range or off-step values; pass Error to display server-side rejections with aria-invalid and aria-describedby. Supports Disabled and LabelHidden.",
+		Symbols: []string{"NumberField", "NumberFieldConfig", "FormField", "Control"},
 		Related: []string{"numberinput", "slider", "inputgroup", "form"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Native bounds and out-of-range submission",
 				Description: "Enter a number above 100 or off the 0.5 step and submit to see native constraint validation block the request.",
 				Demo:        exampleNumberFieldBounds,
+				Source:      []string{"exampleNumberFieldBounds"},
 			},
 			{
-				Title:       "Server-rejected range error",
-				Description: "Pass Error after server validation rejects an out-of-range value to mark the field invalid and link the error message.",
+				ID:          "states",
+				Title:       "Server range validation and disabled state",
+				Description: "Starts with a server-side range error. Enter a number between 1 and 50 and click Save seat limit to clear the error, or submit an out-of-range value to re-trigger it.",
 				Demo:        exampleNumberFieldError,
+				Source:      []string{"exampleNumberFieldError"},
 			},
 		},
 	},
@@ -1466,18 +1471,31 @@ func exampleNumberFieldBounds() render.HTML {
 }
 
 func exampleNumberFieldError() render.HTML {
-	min, max := 1.0, 50.0
-	return ui.NumberField(ui.NumberFieldConfig{
-		ID:       "guide-nf-seats",
-		Name:     "max_seats",
-		Label:    "Seat limit",
-		Value:    "75",
-		Min:      &min,
-		Max:      &max,
-		Required: true,
-		Help:     "Your current plan allows up to 50 seats.",
-		Error:    "Seat limit must be between 1 and 50.",
-	})
+	return ui.Form(ui.FormConfig{
+		ID:          "guide-nf-seats-form",
+		Action:      "/__gallery/demo-form?demo=numberfield-seats",
+		SubmitLabel: "Save seat limit",
+		ExtraAttrs: interactive.Post("/__site/numberfield/seats").
+			OnSuccessToast("Seat limit updated").Attrs(),
+	},
+		ui.NumberField(ui.NumberFieldConfig{
+			ID:       "guide-nf-seats",
+			Name:     "max_seats",
+			Label:    "Seat limit",
+			Value:    "75",
+			Required: true,
+			Help:     "Your current plan allows between 1 and 50 seats.",
+			Error:    "Must be at most 50.",
+		}),
+		ui.NumberField(ui.NumberFieldConfig{
+			ID:       "guide-nf-included",
+			Name:     "included_seats",
+			Label:    "Included seats",
+			Value:    "5",
+			Help:     "Base seats included with your plan tier.",
+			Disabled: true,
+		}),
+	)
 }
 
 func exampleNumberInputBounds() render.HTML {
