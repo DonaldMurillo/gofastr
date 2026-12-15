@@ -471,6 +471,30 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessJSONTreeExample"},
 		Notes:       "Every JSON scalar type (string, number, boolean, null, empty collection) has its own part constant so stylesheets can syntax-highlight each kind independently.",
 	},
+	"StatCard": {
+		Summary:     "Renders a labelled metric tile in label → value → trend reading order, with an optional linked label (Href), decorative Icon, independent header Action, and trend direction variant.",
+		Description: "Label and Value are required. Direction accepts \"up\", \"down\", or \"flat\" and maps onto PartStatTrend's variant class (\"stat-trend--up\") plus data-direction while keeping the movement written in Trend words.",
+		Source:      []string{"headlessStatCardExample"},
+		Notes:       "Action sits in PartHeader outside the label's PartStatLink anchor so interactive buttons never nest inside links.",
+	},
+	"Gallery": {
+		Summary:     "Renders a labelled list of linked images (<ul>/<li>/<figure>) where every item keeps a real full-image href for no-script browsing and optionally opens a mounted Lightbox.",
+		Description: "Label and at least one GalleryItem (each with Src and Alt) are required. Set Lightbox (Name and optional Group) to emit data-cui-open, data-cui-deeplink, and group stepping metadata without losing the plain href fallback.",
+		Source:      []string{"headlessGalleryExample"},
+		Notes:       "Thumb defaults to Src and Width/Height default to 200x150; unsafe image or link URLs degrade safely rather than shipping broken or executable attributes.",
+	},
+	"LightboxViewer": {
+		Summary:     "Renders the signal-bound figure, image, caption, and navigation/download toolbar mounted inside a modal Lightbox widget.",
+		Description: "Name is required and builds the viewer's visually-hidden <Name>-title label bound to the alt signal while PartImage binds src and PartCaption binds caption. Enable Nav and Download for prev/next buttons and a download anchor.",
+		Source:      []string{"headlessLightboxViewerExample"},
+		Notes:       "Leave Wiring unset to emit data-hui-lightbox* hooks for a custom script, or set Wiring to bind the framework lightbox module's zoomable scroll viewport and keyboard stepping.",
+	},
+	"Carousel": {
+		Summary:     "Renders a natively scrollable slide track paired with Previous/Next buttons, pagination dots, live slide status, and an optional AutoRotateMS pause toggle wired by headless-carousel.",
+		Description: "Label and at least one CarouselSlide with Content are required. Without Loop, Previous starts aria-disabled=\"true\" at the first slide; AutoRotateMS > 0 renders a pause/play button (aria-pressed) that pauses on hover, focus, hidden tabs, and prefers-reduced-motion: reduce.",
+		Source:      []string{"headlessCarouselExample"},
+		Notes:       "The track scrolls cleanly with touch and keyboard even without script; hide script-only controls when JS has not enhanced the carousel.",
+	},
 }
 
 var sharedPartSymbols = map[headless.Part]string{

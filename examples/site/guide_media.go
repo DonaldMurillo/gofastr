@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"strconv"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/gallery"
 	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
@@ -15,297 +20,387 @@ var mediaGuides = map[string]componentGuide{
 	"statcard": {
 		Use:     "Highlight a single key metric with a label, formatted value, and optional trend comparison. For two to six headline numbers in one shared hairline frame, use StatStrip; for dense key-value readings without card chrome, use MetricBand.",
 		Notes:   "Label and Value are required and panic when empty. Direction defaults to TrendFlat and colors Trend with TrendUp, TrendDown, or TrendFlat tokens; omit Trend when there is no comparison period. Set Href to link the label, Icon for a registered icon (with Tile for a tinted badge), Action for a header control outside the link, and Plain when embedding inside StatStrip.",
+		Symbols: []string{"StatCard", "StatCardConfig", "TrendDirection"},
 		Related: []string{"statstrip", "metricband", "sparkline", "animatedcounter"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Increase, decrease, and baseline figure",
 				Description: "Pair TrendUp and TrendDown with explicit period text, and omit Trend when a figure has no comparison.",
 				Demo:        exampleStatCardTrends,
+				Source:      []string{"exampleStatCardTrends"},
 			},
 			{
+				ID:          "linked",
 				Title:       "Linked card with icon tile and action",
 				Description: "Link the label with Href while keeping a Tile icon and an independent header Action outside the anchor.",
 				Demo:        exampleStatCardLinkedAction,
+				Source:      []string{"exampleStatCardLinkedAction"},
 			},
 		},
 	},
 	"statstrip": {
 		Use:     "Group one to six headline numbers in one hairline-divided frame across the top of a dashboard. Use standalone StatCards when each metric needs its own card boundary, or MetricBand for a flat description-list band.",
 		Notes:   "Requires 1 to 6 Cells (fewer or more panics). Uses a CSS container query (<= 45rem) to fold multi-cell strips into two columns with an odd final cell spanning the full row. Pass Plain: true on child StatCards to avoid doubled borders, and set Label to name the role=\"group\" container.",
+		Symbols: []string{"StatStrip", "StatStripConfig"},
 		Related: []string{"statcard", "metricband", "grid"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Four-figure strip",
 				Description: "Four plain StatCards share one frame and wrap into two columns at narrow widths.",
 				Demo:        exampleStatStripFour,
+				Source:      []string{"exampleStatStripFour"},
 			},
 			{
+				ID:          "single",
 				Title:       "Single-figure strip",
 				Description: "A single-cell strip renders one full-width reading in the same frame grammar.",
 				Demo:        exampleStatStripSingle,
+				Source:      []string{"exampleStatStripSingle"},
 			},
 		},
 	},
 	"metricband": {
 		Use:     "Render one to six compact, related measurements as a flat <dl> band with top and bottom hairlines, such as inside RecordSummary. Use StatStrip when figures need card weight, trend pills, icons, or actions.",
 		Notes:   "Requires 1 to 6 Items and each item requires Label and Value (empty panics). Emits semantic <dl>/<dt>/<dd> markup with tabular numerals and optional Hint text; below 720px multi-item bands wrap to two columns with an odd last item spanning the full row.",
+		Symbols: []string{"MetricBand", "MetricBandConfig", "MetricBandItem"},
 		Related: []string{"statstrip", "statcard", "recordsummary", "detaillist"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Same measurements in MetricBand and StatStrip",
 				Description: "Contrast a flat description-list band against framed StatStrip cells carrying the same three readings.",
 				Demo:        exampleMetricBandVsStatStrip,
+				Source:      []string{"exampleMetricBandVsStatStrip"},
 			},
 		},
 	},
 	"animatedcounter": {
 		Use:     "Emphasize a headline number that eases up to its final value on first appearance while still delivering the settled figure in SSR HTML. Use StatCard or plain text for dense tables and frequently changing values.",
 		Notes:   "To is rendered immediately in server HTML so no-script visitors and prefers-reduced-motion: reduce see the settled value without motion. From defaults to 0 and DurationMs defaults to 1200; Prefix and Suffix stay static outside the animated digits. Pass Ctx for locale-formatted numerals. The internal signal name derives from To, so distinct live counters on one page should use distinct values or Counter with an explicit signal.",
+		Symbols: []string{"AnimatedCounter", "AnimatedCounterConfig"},
 		Related: []string{"counter", "statcard", "signal-animate"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Formatted counters with starting offset",
 				Description: "Start near the target with From, tune DurationMs, and add static Prefix or Suffix text.",
 				Demo:        exampleAnimatedCounterFormatted,
+				Source:      []string{"exampleAnimatedCounterFormatted"},
 			},
 			{
+				ID:          "settled",
 				Title:       "Settled value without motion",
 				Description: "Matching From and To (or enabling prefers-reduced-motion) keeps the server-rendered value still on load.",
 				Demo:        exampleAnimatedCounterSettled,
+				Source:      []string{"exampleAnimatedCounterSettled"},
 			},
 		},
 	},
 	"gauge": {
 		Use:     "Show a single bounded reading against a known range, such as saturation or latency budget, as an ARIA meter semicircle. Use Progress for task completion or StatCard when there is no fixed ceiling.",
 		Notes:   "Label is required (empty panics). Min and Max default to 0–100 when both are zero and must be finite with Min < Max. Bands choose the tone whose highest From <= Value (default GaugePrimary); include threshold status in ValueText so color and aria-valuetext convey the same state. Non-finite Value (NaN/Inf) renders the chart empty state; Size defaults to 160px.",
+		Symbols: []string{"Gauge", "GaugeConfig", "GaugeBand", "GaugeTone"},
 		Related: []string{"progress", "statcard", "sparkline"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Thresholds mapped to text and tone",
 				Description: "State the threshold level in ValueText alongside GaugeSuccess, GaugeWarning, and GaugeDanger bands.",
 				Demo:        exampleGaugeThresholds,
+				Source:      []string{"exampleGaugeThresholds"},
 			},
 			{
+				ID:          "custom-range",
 				Title:       "Custom numeric bounds",
 				Description: "Set Min and Max for non-percentage readings such as millisecond latency budgets.",
 				Demo:        exampleGaugeCustomRange,
+				Source:      []string{"exampleGaugeCustomRange"},
 			},
 		},
 	},
 	"barchart": {
 		Use:     "Compare discrete categories on a zero-based vertical scale. Use LineChart for continuous trends over time or Waterfall for sequential timed spans.",
 		Notes:   "Set LabelledBy to a visible heading ID so the SVG gets role=\"img\" and an accessible name; without it the SVG is aria-hidden. Defaults to 320x200 with values above bars unless HideValues is true. ShowAxis draws gridlines, ShowLabels wraps category labels up to two lines, Max pins the scale ceiling, FitHeight sizes height to a 96px tallest bar, and empty Bars render the built-in empty state. Negative Bar.Value panics.",
+		Symbols: []string{"BarChart", "BarChartConfig", "BarChartBar"},
 		Related: []string{"linechart", "piechart", "waterfall", "sparkline"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Small dataset including zero",
 				Description: "Keep a zero-value category visible on the axis, fix the top scale with Max, and size vertically with FitHeight.",
 				Demo:        exampleBarChartZero,
+				Source:      []string{"exampleBarChartZero"},
 			},
 			{
+				ID:          "empty",
 				Title:       "Empty dataset fallback",
 				Description: "An empty Bars slice renders the standard chart empty placeholder without panicking.",
 				Demo:        exampleBarChartEmpty,
+				Source:      []string{"exampleBarChartEmpty"},
 			},
 		},
 	},
 	"linechart": {
 		Use:     "Plot one or more continuous series over shared x positions. Use Sparkline for compact inline trends without axes, or ScatterChart when both axes are numeric measurements.",
 		Notes:   "Every LineSeries requires Name (empty panics) and at least two finite Values; fewer than two renders the empty placeholder. Set Area: true per series to fill under the line, Labels for x-axis ticks, ShowLegend to display series names below the plot, and LabelledBy for role=\"img\". Defaults to 360x200 and cycles palette tokens (primary, info, success, warning, danger) when Color is omitted.",
+		Symbols: []string{"LineChart", "LineChartConfig", "LineSeries"},
 		Related: []string{"sparkline", "barchart", "scatterchart"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Line vs area on the same series",
 				Description: "Render identical multi-series data with Area off and Area on, paired with x-axis Labels and ShowLegend.",
 				Demo:        exampleLineChartLineVsArea,
+				Source:      []string{"exampleLineChartLineVsArea"},
 			},
 		},
 	},
 	"piechart": {
 		Use:     "Show part-to-whole shares for two to five categories. Pair the graphic with a readable breakdown such as DetailList because SVG <title> tooltips are not visible at rest; prefer BarChart when precise bar comparisons matter.",
 		Notes:   "Size defaults to 160px. Set InnerRadius (0 to 0.95) for a donut hole with optional CenterLabel and CenterSubtext. Zero-value slices are skipped, negative values panic, and empty Slices or a zero total render the empty placeholder. Set LabelledBy to expose the SVG as role=\"img\".",
+		Symbols: []string{"PieChart", "PieChartConfig", "PieSlice"},
 		Related: []string{"barchart", "detaillist", "gauge"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Pie and donut with readable slice values",
 				Description: "Compare solid pie and donut treatments on the same slices alongside a DetailList of exact values.",
 				Demo:        examplePieChartComparison,
+				Source:      []string{"examplePieChartComparison"},
 			},
 		},
 	},
 	"scatterchart": {
 		Use:     "Plot paired numeric measurements to expose correlation, clusters, or outliers across series. Use LineChart for ordered time-series sequences.",
 		Notes:   "Both numeric axes are always drawn and auto-ticked. Every ScatterSeries requires Name (empty panics) and prefixes each point's <title>; set Point.Label so every datum is named in text as well as color. Set XLabel, YLabel, ShowLegend, and LabelledBy. Defaults to 360x220; NaN/Inf points are skipped, and no finite points render the empty placeholder.",
+		Symbols: []string{"ScatterChart", "ScatterChartConfig", "ScatterSeries", "ScatterPoint"},
 		Related: []string{"linechart", "heatmap", "barchart"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Labeled axes and non-color series identification",
 				Description: "Label both axes, enable ShowLegend, name individual points, and pair a text summary of each series.",
 				Demo:        exampleScatterChartLabeled,
+				Source:      []string{"exampleScatterChartLabeled"},
 			},
 		},
 	},
 	"heatmap": {
 		Use:     "Show intensity across two categorical dimensions, such as region by time window. Use BarChart or DataTable when readers need every exact number visible at once.",
 		Notes:   "len(Values) must match len(Rows) and every row must match len(Cols) (mismatch panics). Supply Format for cell <title> units, ShowLegend for the Less…More scale, Color for a palette token (primary, info, success, warning, danger), and LabelledBy for role=\"img\". Row labels past 17 runes truncate visually while keeping the full label in cell <title> tooltips; NaN/Inf cells draw blank. Width defaults to 360px.",
+		Symbols: []string{"Heatmap", "HeatmapConfig"},
 		Related: []string{"scatterchart", "barchart", "datatable"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Scale legend paired with readable cell values",
 				Description: "Format cell tooltips with percentages, show the Less…More scale, and list key cell readings below.",
 				Demo:        exampleHeatmapFormatted,
+				Source:      []string{"exampleHeatmapFormatted"},
 			},
 		},
 	},
 	"sparkline": {
 		Use:     "Place a compact inline trend directly beside a numeric summary or table cell. Use LineChart when axes, legends, or multiple series are required.",
 		Notes:   "Defaults to 120x32, SparklineLine, and SparklinePrimary. Shape accepts SparklineLine or SparklineArea; Color accepts SparklinePrimary, SparklineSuccess, SparklineWarning, SparklineDanger, or SparklineInfo (unknown values panic). FullWidth stretches horizontally with non-scaling-stroke. Fewer than two finite values render an em-dash with a localized no-data aria-label. Omit LabelledBy when adjacent text already names the metric.",
+		Symbols: []string{"Sparkline", "SparklineConfig", "SparklineShape", "SparklineColor"},
 		Related: []string{"linechart", "statcard", "metricband"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Inline trends beside numeric summaries",
 				Description: "Pair area, line, and single-point no-data sparklines with their corresponding numbers.",
 				Demo:        exampleSparklineWithSummary,
+				Source:      []string{"exampleSparklineWithSummary"},
 			},
 		},
 	},
 	"waterfall": {
 		Use:     "Inspect the start offset, duration, nesting depth, and concurrent overlap of steps inside one request or job. Use Timeline for dated milestones without a shared time axis.",
 		Notes:   "Label is required (renders as the visually hidden <table> caption) and every WaterfallStep requires Label (empty panics). Total defaults to the latest Start + Dur across steps; Depth indents nested rows from 0 to 6. Pair Tone (WaterfallNeutral, WaterfallWarning, WaterfallDanger) with Note so slow or failed spans read clearly without relying on color. Empty Steps render the chart empty state; DurationText formats timings per Ctx locale.",
+		Symbols: []string{"Waterfall", "WaterfallConfig", "WaterfallStep", "WaterfallTone"},
 		Related: []string{"timeline", "barchart", "progress"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Overlapping request spans with budget and notes",
 				Description: "Show parallel sub-calls sharing the same Start offset, a fixed Total axis, and text Notes on slow or failed steps.",
 				Demo:        exampleWaterfallOverlap,
+				Source:      []string{"exampleWaterfallOverlap"},
 			},
 		},
 	},
 	"icon": {
 		Use:     "Render crisp 24x24 inline SVG icons from Feather and Lucide using typed constants in framework/ui/icons. Leave AriaLabel empty beside visible text; set AriaLabel when the icon stands alone and carries meaning.",
 		Notes:   "Import framework/ui/icons for compile-checked names (for example icons.CheckCircle, icons.Bell). Size defaults to \"20\" (any CSS length) and stroke inherits currentColor. Without AriaLabel the icon emits aria-hidden=\"true\"; with AriaLabel it emits role=\"img\" and aria-label. Unknown names render empty markup; call ui.RegisterIcon to register custom trusted SVG bodies.",
+		Symbols: []string{"Icon", "IconConfig", "IconRegistered", "RegisterIcon"},
 		Related: []string{"button", "copybutton", "image"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Decorative vs accessible named icons",
 				Description: "Omit AriaLabel when visible text already names the status; supply AriaLabel on standalone status icons across sizes.",
 				Demo:        exampleIconNaming,
+				Source:      []string{"exampleIconNaming"},
+			},
+			{
+				ID:          "catalog",
+				Title:       "Searchable icon catalog",
+				Description: "Filter the built-in Feather and Lucide catalog by keyword or category and click any icon tile to copy its name.",
+				RenderCtx:   exampleIconCatalog,
+				Source:      []string{"exampleIconCatalog"},
 			},
 		},
 	},
 	"image": {
 		Use:     "Render known-dimension content images with CLS-preventing width and height attributes, lazy loading, and responsive srcset candidates. Use PipelineImage for multi-format <picture> variants, Thumbnail for square previews, or Avatar for people.",
 		Notes:   "Src, Width > 0, Height > 0, and Alt are required (missing any panics unless Class includes fui-image--decorative for intentional alt=\"\"). Defaults to loading=\"lazy\", decoding=\"async\", ImageFitCover, and Sizes=\"100vw\". Set Eager or HighPriority (implies eager) for above-the-fold media, LowPriority for deferred slides, and Fit, Aspect, or Rounded for framing.",
+		Symbols: []string{"OptimizedImage", "OptimizedImageConfig", "ImageSource", "ImageFit"},
 		Related: []string{"pipelineimage", "thumbnail", "aspectratio", "gallery"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Responsive srcset with intrinsic dimensions",
 				Description: "Provide Width, Height, Sources, and Sizes so the browser picks the closest local raster without layout shift.",
 				Demo:        exampleImageResponsive,
+				Source:      []string{"exampleImageResponsive"},
 			},
 			{
+				ID:          "wide",
 				Title:       "Wide artwork with eager loading",
 				Description: "Reserve a 1200x200 aspect box with ImageFitContain and Eager loading for prominent artwork.",
 				Demo:        exampleImageWide,
+				Source:      []string{"exampleImageWide"},
 			},
 		},
 	},
 	"pipelineimage": {
 		Use:     "Render multi-format <picture> images from framework/image with typed MIME <source> elements and an optional server-decoded BlurHash placeholder. Use OptimizedImage for a single-format asset with guaranteed dimensions.",
 		Notes:   "Fallback and Alt are required (unless Class includes fui-image--decorative); zero Width or Height omits those attributes instead of panicking so legacy rows degrade safely. Sources group by MIME Type in order of first appearance; adapt framework/image.VariantHeader slices with ui.PipelineSourcesFromHeaders. Placeholder only accepts an inline raster data: URI produced by fwimage.BlurHashDataURL.",
+		Symbols: []string{"PipelineImage", "PipelineImageConfig", "PipelineSource", "PipelineSourcesFromHeaders"},
 		Related: []string{"image", "thumbnail", "gallery"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Source, BlurHash placeholder, and PipelineImage result",
 				Description: "Compare the source asset, its server-decoded BlurHash placeholder, and PipelineImage combining typed Sources with the placeholder.",
 				Demo:        examplePipelineImageComparison,
+				Source:      []string{"examplePipelineImageComparison"},
 			},
 		},
 	},
 	"thumbnail": {
 		Use:     "Display a compact square preview inside a table row, search hit, or record header. Use Avatar for people and OptimizedImage when preserving original image proportions.",
 		Notes:   "Sizes are ThumbnailSM (2rem), ThumbnailMD (default, 4rem), and ThumbnailLG (8rem), cropped with object-fit: cover and lazy-loaded. When Src is empty or refused by urlsafe.ImageSource, Thumbnail returns empty render.HTML(\"\") so callers can render an explicit missing-image state instead of a broken <img>.",
+		Symbols: []string{"Thumbnail", "ThumbnailConfig", "ThumbnailSize"},
 		Related: []string{"image", "avatar", "recordsummary", "detaillist"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Record preview with missing-image state",
 				Description: "Render Thumbnail when Src is present and fall back to a labeled Icon box when Thumbnail returns empty HTML.",
 				Demo:        exampleThumbnailRecordFallback,
+				Source:      []string{"exampleThumbnailRecordFallback"},
 			},
 		},
 	},
 	"avatar": {
 		Use:     "Identify a person or workspace with a photo or derived initials and an optional presence dot. Use AvatarGroup for stacked rosters and Thumbnail for non-person media.",
 		Notes:   "Name is required (empty panics) and provides the image alt text or visually hidden label behind initials. Sizes are AvatarSm (24px), AvatarMd (default, 40px), AvatarLg (48px), and AvatarXl (64px). Set Square: true for logos or workspaces, and Status (AvatarOnline, AvatarAway, AvatarBusy, AvatarOffline) with optional StatusLabel for presence.",
+		Symbols: []string{"Avatar", "AvatarConfig", "AvatarSize", "AvatarStatus"},
 		Related: []string{"avatargroup", "thumbnail", "statuspill"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Photo, initials fallback, square tile, and presence",
 				Description: "Combine photo avatars, initials fallback, a Square workspace tile, and explicit presence dots across sizes.",
 				Demo:        exampleAvatarVariants,
+				Source:      []string{"exampleAvatarVariants"},
 			},
 		},
 	},
 	"avatargroup": {
 		Use:     "Show an overlapping stack of collaborators or active viewers in compact chrome. Use Avatar directly for a single person.",
 		Notes:   "Requires at least one AvatarConfig (empty panics). Max defaults to 5; extra entries collapse into a \"+N\" pill with role=\"img\" and a localized aria-label (\"N more\"). Set ShowNames to wrap each visible avatar in a Tooltip, and provide a nearby disclosure or list so readers can identify people beyond Max. Size cascades to children with unset Size.",
+		Symbols: []string{"AvatarGroup", "AvatarGroupConfig"},
 		Related: []string{"avatar", "tooltip", "collapsible"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Named tooltips and overflow disclosure",
 				Description: "Cap visible avatars with Max, enable ShowNames tooltips, and list overflow members in a Collapsible.",
 				Demo:        exampleAvatarGroupOverflow,
+				Source:      []string{"exampleAvatarGroupOverflow"},
 			},
 		},
 	},
 	"gallery": {
 		Use:     "Arrange a set of images as a responsive grid, horizontal scroll-snap strip, or CSS masonry layout, optionally opening each item in a paired Lightbox. Use Carousel for slide decks of arbitrary cards or OptimizedImage for one image.",
-		Notes:   "Requires at least one GalleryItem, and every item requires Src and Alt (empty panics). Variant defaults to GalleryGrid (also GalleryStrip, GalleryMasonry); Columns caps tracks (1–12, default 3); CaptionMode supports GalleryCaptionBelow (default), GalleryCaptionOverlay, and GalleryCaptionOff. Set Lightbox to the Name of a mounted ui.Lightbox widget (for example widget.MountBuilder(r, ui.Lightbox(ui.LightboxConfig{Name: \"guide-lightbox\", NavArrows: true, ShowCaption: true, AllowDownload: true}))) while keeping each anchor's full-image href for no-script navigation.",
+		Notes:   "Requires at least one GalleryItem, and every item requires Src and Alt (empty panics). Variant defaults to GalleryGrid (also GalleryStrip, GalleryMasonry); Columns caps tracks (1–12, default 3); CaptionMode supports GalleryCaptionBelow (default), GalleryCaptionOverlay, and GalleryCaptionOff. Set Lightbox to the Name of a mounted ui.Lightbox widget while keeping each anchor's full-image href for no-script navigation.",
+		Symbols: []string{"Gallery", "GalleryConfig", "GalleryItem", "GalleryVariant", "GalleryCaptionMode"},
 		Related: []string{"lightbox", "carousel", "image", "thumbnail"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Grid gallery wired to a Lightbox",
 				Description: "Render local assets in a responsive grid where each item opens the named Lightbox and falls back to its direct URL without script.",
 				Demo:        exampleGalleryLightbox,
+				Source:      []string{"exampleGalleryLightbox"},
+				Setup:       []string{"registerGuideLightbox"},
 			},
 			{
+				ID:          "strip",
 				Title:       "Scroll-snap strip with overlay captions",
 				Description: "Switch to GalleryStrip and GalleryCaptionOverlay for horizontal media strips.",
 				Demo:        exampleGalleryStripOverlay,
+				Source:      []string{"exampleGalleryStripOverlay"},
 			},
 		},
 	},
 	"lightbox": {
 		Use:     "Inspect full-resolution images in an accessible modal overlay with next/previous stepping, captions, download links, and zoomable panning. Pair with Gallery for thumbnail sets or open directly from a button or link trigger.",
-		Notes:   "Mount once at app startup: widget.MountBuilder(r, ui.Lightbox(ui.LightboxConfig{Name: \"guide-lightbox\", Label: \"Asset viewer\", NavArrows: true, ShowCaption: true, AllowDownload: true, Pages: []string{\"/components/gallery\", \"/components/lightbox\"}})). Name is required (empty panics). Triggers pass data-cui-open=\"<Name>\", data-cui-deeplink=\"src=...&alt=...&caption=...&group=...\" (percent-encode spaces as %20), and data-fui-lightbox-group=\"<group>\" for group navigation. Keyboard and gestures: ArrowLeft/ArrowRight step through the group (RTL-aware, ignoring modified arrows), Enter on the focused scroll viewport toggles zoom, arrow keys or native touch/drag pan while zoomed, and Escape or backdrop click closes and returns focus to the trigger.",
+		Notes:   "Mount once at app startup with widget.MountBuilder(r, ui.Lightbox(cfg)). Name is required (empty panics). Triggers pass data-cui-open=\"<Name>\", data-cui-deeplink=\"src=...&alt=...&caption=...&group=...\" (percent-encode spaces as %20), and data-fui-lightbox-group=\"<group>\" for group navigation. Keyboard and gestures: ArrowLeft/ArrowRight step through the group (RTL-aware, ignoring modified arrows), Enter on the focused scroll viewport toggles zoom, arrow keys or native touch/drag pan while zoomed, and Escape or backdrop click closes and returns focus to the trigger.",
+		Symbols: []string{"Lightbox", "LightboxConfig"},
 		Related: []string{"gallery", "modal", "image", "carousel"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Grouped thumbnails opening one viewer",
 				Description: "Use Gallery with Lightbox set to mount a navigable group with Prev/Next arrows, captions, zoom, and download.",
 				Demo:        exampleLightboxGroup,
+				Source:      []string{"exampleLightboxGroup"},
+				Setup:       []string{"registerGuideLightbox"},
 			},
 			{
+				ID:          "single-trigger",
 				Title:       "Standalone button trigger",
 				Description: "Open a mounted Lightbox for a single asset from any ui.Button with data-cui-open and data-cui-deeplink.",
 				Demo:        exampleLightboxSingleTrigger,
+				Source:      []string{"exampleLightboxSingleTrigger"},
 			},
 		},
 	},
 	"carousel": {
 		Use:     "Present a horizontal sequence of cards or media slides with native scroll-snap, labeled arrows, pagination dots, and optional auto-rotation. Use Gallery when readers should scan a multi-row grid at once.",
 		Notes:   "Label and at least one CarouselSlide with non-empty Content are required (empty panics). VisiblePerView (1–8, default 1) narrows to at most 2 below 40rem and 1 below 26rem; below 26rem with dots enabled, arrows hide so touch swipe and dots keep full width. Without Loop, Previous at the start and Next at the end remain focusable with aria-disabled=\"true\". Focus the track to step with ArrowLeft/ArrowRight (RTL-aware). AutoRotateMs > 0 adds a pause/play button that pauses on hover, focus, hidden tabs, and prefers-reduced-motion: reduce. Without script, the track still scrolls natively and script-only controls hide.",
+		Symbols: []string{"Carousel", "CarouselConfig", "CarouselSlide"},
 		Related: []string{"gallery", "image", "card"},
 		Examples: []componentExample{
 			{
+				ID:          "example",
 				Title:       "Bounded multi-slide media carousel",
 				Description: "Show two slides per view with explicit slide labels, touch scroll-snap, and disabled first/last arrows when Loop is off.",
 				Demo:        exampleCarouselBounded,
+				Source:      []string{"exampleCarouselBounded"},
 			},
 			{
+				ID:          "loop",
 				Title:       "Looping carousel with auto-rotation pause control",
 				Description: "Enable Loop for wrap-around stepping and AutoRotateMs to provide a reduced-motion-safe pause toggle.",
 				Demo:        exampleCarouselLoop,
+				Source:      []string{"exampleCarouselLoop"},
 			},
 		},
 	},
@@ -738,6 +833,26 @@ func exampleIconNaming() render.HTML {
 			ui.Icon(icons.Cloud, ui.IconConfig{ID: "guide-icon-cloud", Size: "32", AriaLabel: "Cloud sync active"}),
 		),
 	)
+}
+
+func exampleIconCatalog(ctx context.Context) render.HTML {
+	query := app.QueryFromContext(ctx)
+	return gallery.RenderIconCatalog(gallery.IconCatalogConfig{
+		Action:   "/components/icon",
+		Search:   query.Get("q"),
+		Category: query.Get("category"),
+	})
+}
+
+func registerGuideLightbox(fwApp *framework.App) {
+	widget.MountBuilder(fwApp.Router(), ui.Lightbox(ui.LightboxConfig{
+		Name:          "guide-lightbox",
+		Label:         "Asset viewer",
+		NavArrows:     true,
+		ShowCaption:   true,
+		AllowDownload: true,
+		Pages:         []string{"/components/gallery", "/components/lightbox"},
+	}))
 }
 
 func exampleImageResponsive() render.HTML {

@@ -297,6 +297,7 @@ func setupServer() *framework.App {
 	registerGuideSuggestions(fwApp)
 	registerGuidePalette(fwApp)
 	registerGuideFilters(fwApp)
+	registerGuideLightbox(fwApp)
 
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(docsSectionMenuConfig()))
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(demoSectionMenuConfig()))
