@@ -134,7 +134,7 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"Button":           {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
 		"CopyButton":       {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
 		"Field":            {"headlessFieldExample", `href="/components/textfield"`, "data-hui-field-error"},
-		"Input":            {"headlessInputExample", `href="/components/textfield"`, "InputProps", "workspace_slug"},
+		"Input":            {"headlessInputExample", `href="/components/textfield"`, `href="/components/searchinput"`, "InputProps", "workspace_slug"},
 		"Textarea":         {"headlessTextareaExample", `href="/components/textarea"`, "TextareaProps", "data-hui-json"},
 		"OptimisticAction": {"headlessOptimisticActionExample", `href="/components/optimisticaction"`, "data-hui-action-endpoint", "headless.PartActionIdle"},
 		"ToggleAction":     {"headlessToggleActionExample", `href="/components/toggleaction"`, "data-hui-action-untoggle", "data-hui-action-group"},
@@ -183,7 +183,7 @@ func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea"} {
+	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/input", "/headless/textarea", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/table", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput"} {
 		for _, vp := range []struct {
 			name string
 			w, h int64

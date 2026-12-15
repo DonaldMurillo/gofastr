@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -45,6 +45,7 @@ func TestLiveGuides(t *testing.T) {
 		"toggleaction":     {"headless.ToggleAction", `href="/headless/toggleaction"`, "/docs/ui-headless"},
 		"textfield":        {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"textarea":         {"headless.Field", `href="/headless/field"`, "headless.Textarea", `href="/headless/textarea"`, "/docs/ui-headless"},
+		"searchinput":      {"headless.Field", `href="/headless/field"`, "headless.Input", `href="/headless/input"`, "/docs/ui-headless"},
 		"selection":        {"headless.Selection", `href="/headless/selection"`, "headless.SelectionItem", `href="/headless/selectionitem"`, "/docs/ui-headless"},
 		"globalsearch":     {"headless.Combobox", `href="/headless/combobox"`, "headless.ComboboxRows", `href="/headless/comboboxrows"`, "/docs/ui-headless"},
 		"datatable":        {"headless.Table", `href="/headless/table"`, "/docs/ui-headless"},
@@ -461,5 +462,45 @@ func TestE2E_TextAreaGuide(t *testing.T) {
 		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/textarea"]') !== null`),
 	); err != nil {
 		t.Fatalf("textarea guide e2e: %v", err)
+	}
+}
+
+func TestE2E_SearchInputGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 900),
+		chromedp.Navigate(base+"/components/searchinput"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.searchinput`),
+		// Standalone prefilled input exposes the clear button, clears on click, and refocuses.
+		waitFor(`document.getElementById('guide-search-standalone')?.value === 'button'`),
+		waitFor(`!document.querySelector('label[for="guide-search-standalone"] .fui-search__clear')?.hasAttribute('hidden')`),
+		chromedp.Click(chromedp.CSS(`label[for="guide-search-standalone"] .fui-search__clear`)),
+		waitFor(`document.getElementById('guide-search-standalone')?.value === '' && document.activeElement?.id === 'guide-search-standalone'`),
+		waitFor(`document.querySelector('label[for="guide-search-standalone"] .fui-search__clear')?.hasAttribute('hidden')`),
+		// Typing and pressing Escape clears the standalone input without navigating.
+		chromedp.SendKeys(chromedp.ID(`guide-search-standalone`), "modal"),
+		waitFor(`document.getElementById('guide-search-standalone')?.value === 'modal'`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`document.getElementById('guide-search-standalone')?.value === '' && location.search === ''`),
+		// GET form inside <search> landmark filters on the server and restores Value from URL.
+		waitFor(`document.getElementById('guide-search-get')?.closest('search') !== null`),
+		chromedp.Click(chromedp.ID(`guide-search-get`)),
+		chromedp.SendKeys(chromedp.ID(`guide-search-get`), "text"),
+		chromedp.KeyEvent(kb.Enter),
+		waitFor(`new URLSearchParams(location.search).get('q') === 'text'`),
+		waitFor(`document.getElementById('guide-search-get')?.value === 'text' && document.getElementById('guide-search-summary')?.textContent?.includes('2 matches')`),
+		waitFor(`!document.querySelector('label[for="guide-search-get"] .fui-search__clear')?.hasAttribute('hidden')`),
+		// Clearing the GET search box resubmits and resets the URL and results.
+		chromedp.Click(chromedp.CSS(`label[for="guide-search-get"] .fui-search__clear`)),
+		waitFor(`(new URLSearchParams(location.search).get('q') || '') === ''`),
+		waitFor(`document.getElementById('guide-search-summary')?.textContent?.includes('Showing all 6')`),
+		// Cross-links to headless.Field and headless.Input.
+		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
+	); err != nil {
+		t.Fatalf("searchinput guide e2e: %v", err)
 	}
 }
