@@ -23,31 +23,8 @@ import (
 // marks "All" on /orders?page=2, and the sweep clears that mark, since a
 // tab strip's "All" is current only at its exact URL.
 func TestSectionMenuHydratesOneCurrentLink(t *testing.T) {
-	activeLink, ok := uiruntime.Module("activelink")
-	if !ok {
-		t.Fatal("activelink module not embedded")
-	}
-	css := kitCSS(sectionMenuStyle)
 	tabs := []SectionGroup{{Label: "Orders", Items: []SectionItem{{Label: "All", Href: "/orders"}, {Label: "Open", Href: "/orders?status=open"}}}}
-	// One server per menu: the page URL is the menu's current page, so it
-	// carries no fixture parameter.
-	serve := func(menu func(r *http.Request) SectionMenuConfig) string {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/__menu-runtime.js" {
-				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, uiruntime.MustRuntimeJS())
-				return
-			}
-			cfg := menu(r)
-			cfg.AriaLabel = "Orders"
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><style>%s</style><div style="width:240px">%s</div>
-<script>window.__ssr = [...document.querySelectorAll('.cui-section-menu__rail a[aria-current="page"]')].map((a) => a.textContent.trim())</script>
-<script src="/__menu-runtime.js"></script><script>%s</script><script>%s</script>`, css, SectionMenu(cfg), activeLink, sectionMenuJS)
-		}))
-		t.Cleanup(srv.Close)
-		return srv.URL
-	}
+	serve := func(menu func(r *http.Request) SectionMenuConfig) string { return serveSectionMenu(t, menu) }
 	heading := serve(func(r *http.Request) SectionMenuConfig {
 		return SectionMenuConfig{CurrentPath: r.URL.RequestURI(), Groups: []SectionGroup{
 			{Label: "Open orders", Href: "/orders/?status=open", Items: []SectionItem{{Label: "Open", Href: "/orders?status=open"}}},
@@ -59,17 +36,103 @@ func TestSectionMenuHydratesOneCurrentLink(t *testing.T) {
 	pathOnly := serve(func(r *http.Request) SectionMenuConfig {
 		return SectionMenuConfig{CurrentPath: r.URL.Path, Groups: tabs}
 	})
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
-	const marked = `[...document.querySelectorAll('.cui-section-menu__rail a[aria-current="page"]')].map((a) => a.textContent.trim())`
-	for _, tc := range []struct {
-		name, url string
-		ssr, want []string
-	}{
+	// An item set Active by hand after an earlier link to the same page:
+	// the server marks only it, and hydration picked the earlier link and
+	// left both lit.
+	handSet := serve(func(r *http.Request) SectionMenuConfig {
+		return SectionMenuConfig{CurrentPath: r.URL.RequestURI(), Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
+			{Label: "Index", Href: "/orders/"}, {Label: "Orders", Href: "/orders", Active: true},
+		}}}}
+	})
+	// A tab strip and, in the same nav, a link to another screen the host
+	// marked: the load-time sweep cleared it on /orders?page=2 as if it
+	// were the strip's "All" tab.
+	otherScreen := serve(func(r *http.Request) SectionMenuConfig {
+		return SectionMenuConfig{CurrentPath: r.URL.RequestURI(), Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
+			{Label: "All", Href: "/orders"}, {Label: "Open", Href: "/orders?status=open"}, {Label: "Reports", Href: "/reports", Active: true},
+		}}}}
+	})
+	runSectionMenuCases(t, []sectionMenuCase{
 		{"heading and item", heading + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"request query, filter tab", fromRequest + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"request query, paged view", fromRequest + "/orders?page=2", nil, nil},
 		{"path-only menu, paged view", pathOnly + "/orders?page=2", []string{"All"}, nil},
-	} {
+		{"hand-set item after an earlier match", handSet + "/orders", []string{"Orders"}, []string{"Orders"}},
+		{"another screen's mark beside a tab strip", otherScreen + "/orders?page=2", []string{"Reports"}, []string{"Reports"}},
+	})
+}
+
+// The server and the browser key a link the same way: the URL as the
+// browser sent it (an escaped ? or / is no query or separator), Unicode
+// raw or escaped as one path, and no fragment. The server read the
+// decoded path, so on /orders%3Fstatus=open it marked the Open tab and
+// hydration marked the escaped link beside it; a link carrying
+// #details was never current.
+func TestSectionMenuServerAndBrowserKeyAlike(t *testing.T) {
+	menu := serveSectionMenu(t, func(r *http.Request) SectionMenuConfig {
+		// What app.WithRequest attaches.
+		ctx := render.WithRequestPath(r.Context(), r.URL.Path)
+		ctx = render.WithRequestEscapedPath(ctx, r.URL.EscapedPath())
+		ctx = render.WithRequestQuery(ctx, r.URL.RawQuery)
+		return SectionMenuConfig{Ctx: ctx, Groups: []SectionGroup{{Label: "Pages", Items: []SectionItem{
+			{Label: "All", Href: "/orders"},
+			{Label: "Open", Href: "/orders?status=open#details"},
+			{Label: "Escaped", Href: "/orders%3Fstatus=open"},
+			{Label: "Slash", Href: "/docs/a/b"},
+			{Label: "Encoded slash", Href: "/docs/a%2Fb"},
+			{Label: "Café", Href: "/café"},
+			{Label: "Thé", Href: "/th%C3%A9"},
+		}}}}
+	})
+	runSectionMenuCases(t, []sectionMenuCase{
+		{"escaped ?", menu + "/orders%3Fstatus=open", []string{"Escaped"}, []string{"Escaped"}},
+		{"escaped /", menu + "/docs/a%2Fb", []string{"Encoded slash"}, []string{"Encoded slash"}},
+		{"plain /", menu + "/docs/a/b", []string{"Slash"}, []string{"Slash"}},
+		{"raw Unicode href", menu + "/caf%C3%A9", []string{"Café"}, []string{"Café"}},
+		{"escaped Unicode href", menu + "/thé", []string{"Thé"}, []string{"Thé"}},
+		{"fragment on the href and the URL", menu + "/orders?status=open#details", []string{"Open"}, []string{"Open"}},
+	})
+}
+
+// serveSectionMenu serves one menu, built per request, with the runtime,
+// activelink and the section menu's script. The page URL is the menu's
+// current page, so it carries no fixture parameter.
+func serveSectionMenu(t *testing.T, menu func(r *http.Request) SectionMenuConfig) string {
+	t.Helper()
+	activeLink, ok := uiruntime.Module("activelink")
+	if !ok {
+		t.Fatal("activelink module not embedded")
+	}
+	css := kitCSS(sectionMenuStyle)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__menu-runtime.js" {
+			w.Header().Set("Content-Type", "application/javascript")
+			fmt.Fprint(w, uiruntime.MustRuntimeJS())
+			return
+		}
+		cfg := menu(r)
+		cfg.AriaLabel = "Orders"
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><style>%s</style><div style="width:240px">%s</div>
+<script>window.__ssr = [...document.querySelectorAll('.cui-section-menu__rail a[aria-current="page"]')].map((a) => a.textContent.trim())</script>
+<script src="/__menu-runtime.js"></script><script>%s</script><script>%s</script>`, css, SectionMenu(cfg), activeLink, sectionMenuJS)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+type sectionMenuCase struct {
+	name, url string
+	ssr, want []string
+}
+
+// runSectionMenuCases loads each case's URL and compares the rail's
+// current links as served and after activelink's load-time sweep.
+func runSectionMenuCases(t *testing.T, cases []sectionMenuCase) {
+	t.Helper()
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	const marked = `[...document.querySelectorAll('.cui-section-menu__rail a[aria-current="page"]')].map((a) => a.textContent.trim())`
+	for _, tc := range cases {
 		var ssr, swept []string
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate(tc.url),

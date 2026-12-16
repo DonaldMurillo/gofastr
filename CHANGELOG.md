@@ -28,7 +28,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Added
 
 - **`gofastr new component [slug] [--dry-run]`** scaffolds starter components wired to GoFastr's headless/UI conventions.
-- **New headless & UI capabilities:** `headless.CopyButton`, segmented `headless.OneTimeCode` / `ui.OneTimeCode` (`headless-otp`), collapsible `ui.Toolbar` (`Collapsible: true`, `headless-toolbar`), fractional `ui.Rating` displays, `ui.SortableList` local/form modes and `SortableItem.Preview`, `ui.HeroConfig.Centered` / `HeadingLevel`, `headless.SelectionItem` and `ui.SelectionConfig` helpers (`CustomBar`, `Name`, `SignalName`, `SelectAll`, `Checkbox`, `RowCheckbox`, `Item`), `ui.LinkConfig.External`, `ui.GlobalSearchRows`, and reload/history scroll, disclosure, and TOC state preservation.
+- **New headless & UI capabilities:** `headless.CopyButton`, segmented `headless.OneTimeCode` / `ui.OneTimeCode` (`headless-otp`), collapsible `ui.Toolbar` (`Collapsible: true`, `headless-toolbar`), fractional `ui.Rating` displays, `ui.SortableList` local/form modes and `SortableItem.Preview`, `ui.HeroConfig.Centered` / `HeadingLevel`, `headless.SelectionItem` and `ui.SelectionConfig` helpers (`CustomBar`, `Name`, `SignalName`, `SelectAll`, `Checkbox`, `RowCheckbox`, `Item`), `ui.LinkConfig.External`, `ui.GlobalSearchRows`, `interactive.SectionMenu` subgroups/group links/SSR current-path matching (`SectionItem.Subgroup`, `SectionGroup.Href`, `SectionMenuConfig.CurrentPath`, `NoPersist`), `core/render` request-context helpers (`WithRequestPath`, `RequestPath`, `WithRequestQuery`, `RequestQuery`, `WithRequestEscapedPath`, `RequestURI`), and reload/history scroll, disclosure, and TOC state preservation.
 
 ### Changed
 

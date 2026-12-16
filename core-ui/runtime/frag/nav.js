@@ -667,7 +667,12 @@
   // back/forward can never leak its position into a later click's
   // finishNav.
   const finishNav = (path, prevPath, cached, root, ps, skipCSRF) => {
-    window.__gofastr._navShown = true;
+    // _navShown counts the swaps this document committed (false before
+    // the first): the page generation. It moves when a swap commits,
+    // never when a navigation starts, so a form refusal that answers
+    // while the old page still shows, or after the navigation failed, is
+    // still its page's (src/formerrors.js report).
+    window.__gofastr._navShown++;
     applyDocShell(root, cached || skipCSRF);
     if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) scrollToHash();
     // A Back/Forward puts the entry's keyed containers back before the
@@ -1280,8 +1285,12 @@
       // the position the entry recorded. A fresh fragment entry (the
       // browser's own jump fires popstate too) has none: the browser
       // scrolls it. The entry's keyed containers (a rail) go back too.
-      const p = _scrollStore[_entryId];
-      if (p) _settleScroll(() => { _restoreKeyed(p[2]); window.scrollTo(p[0], p[1]); });
+      // The keyed containers go back at once, so a second Back or
+      // Forward before late sheets land records this entry's rail, not
+      // the one it left; the settle pass runs only while the entry is
+      // still the one shown.
+      const p = _scrollStore[_entryId], id = _entryId;
+      if (p) _restoreKeyed(p[2]), _settleScroll(() => { if (id === _entryId) { _restoreKeyed(p[2]); window.scrollTo(p[0], p[1]); } });
     } else if (currentPath !== '') {
       if (_onlyStatefulDiff(currentPath, path)) {
         currentPath = path;

@@ -229,6 +229,8 @@
   };
   const _settleScroll = (fn) => NS._settleScroll(fn);
   const finishNav = (path, prevPath, cached, root, ps, skipCSRF) => {
+    // As in core's finishNav: the page generation moves on commit.
+    NS._navShown++;
     NS._applyDocShell(root, cached || skipCSRF);
     // Core's fragment scroll, one copy (frag/nav.js scrollToHash).
     if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) NS._scrollToHash();

@@ -36,6 +36,25 @@ func TestWithRequestStoresAndRetrieves(t *testing.T) {
 	}
 }
 
+// The render context keeps the path as the browser sent it: decoded,
+// /orders%3Fstatus=open read as /orders?status=open and a menu marked
+// the query tab the browser's URL never names.
+func TestWithRequestKeepsEscapedPath(t *testing.T) {
+	for _, tc := range []struct{ target, path, uri string }{
+		{"/orders%3Fstatus=open", "/orders?status=open", "/orders%3Fstatus=open"},
+		{"/docs/a%2Fb?x=1", "/docs/a/b", "/docs/a%2Fb?x=1"},
+		{"/caf%C3%A9", "/café", "/caf%C3%A9"},
+	} {
+		ctx := WithRequest(context.Background(), httptest.NewRequest("GET", tc.target, nil))
+		if got := render.RequestPath(ctx); got != tc.path {
+			t.Errorf("%s: render.RequestPath = %q, want %q", tc.target, got, tc.path)
+		}
+		if got := render.RequestURI(ctx); got != tc.uri {
+			t.Errorf("%s: render.RequestURI = %q, want %q", tc.target, got, tc.uri)
+		}
+	}
+}
+
 func TestQueryFromContextReadsValues(t *testing.T) {
 	req := httptest.NewRequest("GET", "/x?sort=email&dir=desc&p=3", nil)
 	ctx := WithRequest(context.Background(), req)

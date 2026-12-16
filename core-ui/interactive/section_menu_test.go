@@ -2,6 +2,7 @@ package interactive
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -382,6 +383,57 @@ func TestSectionMenuActivePathEdgeCases(t *testing.T) {
 	slot := sectionMenuDrawerSlot{cfg: SectionMenuConfig{Groups: []SectionGroup{{Items: []SectionItem{{Label: "A", Href: "/a"}}}}}}
 	if h := string(slot.RenderCtx(render.WithRequestPath(context.Background(), "/a"))); !strings.Contains(h, `aria-current="page"`) {
 		t.Errorf("drawer RenderCtx should resolve active item from ctx:\n%s", h)
+	}
+}
+
+// The server keys a link as the activelink module does: the fragment is
+// no part of it, Unicode is one path written raw or escaped, and an
+// escaped / or ? stays apart from the separator.
+func TestSectionMenuKeysLinksLikeTheBrowser(t *testing.T) {
+	menu := func(ctx context.Context, current string) SectionMenuConfig {
+		return SectionMenuConfig{Ctx: ctx, CurrentPath: current, Groups: []SectionGroup{{Label: "G", Items: []SectionItem{
+			{Label: "All", Href: "/orders"},
+			{Label: "Open", Href: "/orders?status=open#details"},
+			{Label: "Escaped", Href: "/orders%3Fstatus=open"},
+			{Label: "Slash", Href: "/docs/a/b"},
+			{Label: "Encoded slash", Href: "/docs/a%2Fb"},
+			{Label: "Café", Href: "/café"},
+		}}}}
+	}
+	// What app.WithRequest attaches for a request to target.
+	req := func(target string) context.Context {
+		u := httptest.NewRequest("GET", target, nil).URL
+		ctx := render.WithRequestPath(context.Background(), u.Path)
+		ctx = render.WithRequestEscapedPath(ctx, u.EscapedPath())
+		return render.WithRequestQuery(ctx, u.RawQuery)
+	}
+	for _, tc := range []struct {
+		name string
+		cfg  SectionMenuConfig
+		want string
+	}{
+		{"fragment on the href", menu(nil, "/orders?status=open"), "Open"},
+		{"fragment on both", menu(nil, "/orders?status=open#details"), "Open"},
+		{"escaped ? from the request", menu(req("/orders%3Fstatus=open"), ""), "Escaped"},
+		{"escaped / from the request", menu(req("/docs/a%2Fb"), ""), "Encoded slash"},
+		{"plain / from the request", menu(req("/docs/a/b"), ""), "Slash"},
+		{"escaped Unicode from the request", menu(req("/caf%C3%A9"), ""), "Café"},
+		{"raw Unicode current path", menu(nil, "/café"), "Café"},
+	} {
+		resolved, _ := resolveSectionMenuActive(tc.cfg)
+		if got, _, _ := activeItem(resolved); got.Label != tc.want {
+			t.Errorf("%s: current link = %q, want %q", tc.name, got.Label, tc.want)
+		}
+		if n := strings.Count(string(SectionMenu(tc.cfg)), `aria-current="page"`); n != 1 {
+			t.Errorf("%s: %d current marks, want 1", tc.name, n)
+		}
+	}
+	for in, want := range map[string]string{
+		"/café/": "/caf%C3%A9", "/caf%C3%A9": "/caf%C3%A9", "/a b": "/a%20b", "/a%2Fb": "/a%2Fb", `/q"<>`: "/q%22%3C%3E",
+	} {
+		if got := sectionMenuBarePath(in); got != want {
+			t.Errorf("sectionMenuBarePath(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

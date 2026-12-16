@@ -47,7 +47,9 @@
       return url.origin === location.origin ? bare(url.pathname) : p;
     } catch (_) { return bare(p); }
   };
-  const key = (u) => { const i = u.indexOf('?'); return i < 0 ? pathKey(u) : pathKey(u.slice(0, i)) + u.slice(i); };
+  // The fragment is no part of a link's page: /orders?status=open#details
+  // is current on /orders?status=open.
+  const key = (u) => { u = u.split('#')[0]; const i = u.indexOf('?'); return i < 0 ? pathKey(u) : pathKey(u.slice(0, i)) + u.slice(i); };
   // The path without its locale prefix, and the site root a static
   // export's base puts in front of every page.
   const unloc = (p) => (G._unlocalize ? G._unlocalize(p) : p);
@@ -91,6 +93,8 @@
       }
       return tabsIn.get(box);
     };
+    // The strip's query-less link to this screen: its "All" tab.
+    const screenLink = (link) => { const h = link.getAttribute('href').split('#')[0]; return !h.includes('?') && pathKey(h) === pathKey(pathOnly); };
     // First pass: which links match. A tab strip's nav (or the document)
     // that holds a match is the second pass's to settle: its other
     // server-marked tabs are cleared there even in freshly swapped
@@ -114,18 +118,22 @@
     // A section menu marks one current link, as its server render does:
     // an exact lead or item first, then any lead or item, then the first
     // group heading. A heading linking /orders/?status=open over an item
-    // linking /orders?status=open lit both.
-    const menus = new Map();
+    // linking /orders?status=open lit both. The server's own mark on a
+    // matching link wins while it is this URL's (no navigation yet, or
+    // markup the navigation just swapped in): an item set Active by hand
+    // after an earlier link to the same page stayed lit beside it. Every
+    // other link in a menu that has a winner is cleared, whoever marked it.
+    const SM = '[data-cui-comp="cui-section-menu"]', menus = new Map();
     for (const [link, active] of matched) {
-      const m = active && link.closest('[data-cui-comp="cui-section-menu"]');
+      const m = active && link.closest(SM);
       if (m) (menus.get(m) || menus.set(m, []).get(m)).push(link);
     }
-    const rank = (a) => (a.classList.contains('cui-section-menu__group-label') ? 2 : key(a.getAttribute('href')) === key(path || '') ? 0 : 1);
-    for (const hits of menus.values()) {
-      const win = hits.sort((a, b) => rank(a) - rank(b))[0];
-      for (const a of hits) if (a !== win) matched.set(a, false);
-    }
-    for (const [link, active] of matched) {
+    const ssr = (a) => (!navigated || freshRoot?.contains(a)) && a.getAttribute('aria-current') === 'page';
+    const rank = (a) => (a.classList.contains('cui-section-menu__group-label') ? 2 : key(a.getAttribute('href')) === key(path || '') ? 0 : 1) + (ssr(a) ? 0 : 3);
+    for (const [m, hits] of menus) menus.set(m, hits.sort((a, b) => rank(a) - rank(b))[0]);
+    for (let [link, active] of matched) {
+      const win = menus.get(link.closest(SM));
+      if (win) active = win === link;
       if (active) {
         link.setAttribute('aria-current', 'page');
         link.classList.add('active');
@@ -157,7 +165,7 @@
             }
           }
         }
-      } else if (link.classList.contains('active') || (link.hasAttribute('data-cui-activelink') && ((navigated && !(freshRoot && freshRoot.contains(link))) || (inTabStrip(link) && (stripHit.has(link.closest('nav') || document) || !link.getAttribute('href').includes('?'))))) || link.hasAttribute('data-cui-match-prefix')) {
+      } else if (win || link.classList.contains('active') || (link.hasAttribute('data-cui-activelink') && ((navigated && !(freshRoot && freshRoot.contains(link))) || (inTabStrip(link) && (stripHit.has(link.closest('nav') || document) || screenLink(link))))) || link.hasAttribute('data-cui-match-prefix')) {
         // Clear what this module stamped (the class is our marker) and
         // what was HANDED to it: a data-cui-activelink link (the
         // sidebar marks every leaf so its first-paint aria-current is
@@ -172,8 +180,10 @@
         // must not strip them. The data-cui-activelink handover only
         // covers navigations: with none, the server's mark stays, except
         // in a tab strip, where another tab matched the URL exactly or
-        // the mark sits on the query-less "All" tab, current only at its
-        // exact URL (/orders, dark on /orders?page=2).
+        // the mark sits on the strip's query-less "All" tab for this
+        // screen, current only at its exact URL (/orders, dark on
+        // /orders?page=2). A query-less link to another screen in the
+        // same nav keeps the server's mark.
         link.removeAttribute('aria-current');
         link.classList.remove('active', 'is-active');
       }

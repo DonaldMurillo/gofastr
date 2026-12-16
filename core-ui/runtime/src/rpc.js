@@ -159,7 +159,11 @@
     // A POST creates, on this bridge as on a data-cui-rpc form: the
     // same hold drops a re-submit of the payload in flight and queues a
     // changed one behind it. Three quick submits sent three POSTs here.
-    const postOnce = method === 'POST', tok = { e: NS._navEpoch };
+    // tok.e is the page generation (NS._navShown, bumped when a
+    // navigation commits its swap), so a refusal that answers after
+    // another page took over is dropped, and one that answers while a
+    // navigation is still loading, or after it failed, is reported.
+    const postOnce = method === 'POST', tok = { e: NS._navShown };
     if (postOnce) {
       const sig = action + _formSig(form, opts);
       if (_formHold(form, sig, opts)) return;
@@ -171,6 +175,7 @@
     // The same supersede rule as a data-cui-rpc form: only the newest
     // submit's answer, and its deferred formerrors work, touches the form.
     _rpcLatest.set(form, tok);
+    const stale = () => _rpcLatest.get(form) !== tok;
     let body, headers;
     if (wantsJSON) {
       body = _formJSON(fd, form);
@@ -196,6 +201,9 @@
         redirect: 'follow',
         credentials: 'same-origin',
       });
+      // A newer submit owns the form: an older answer, a success
+      // included, must not clear its refusal or report the form clean.
+      if (stale()) return;
       // Reported before the redirect below: a committed form must be
       // clean by the time the page unloads.
       formResult(form, resp.ok);
@@ -209,20 +217,21 @@
       if (!resp.ok) {
         // A refusal is never silent: the server's field errors go in place,
         // or a toast names the status, as on a data-cui-rpc form.
-        // tok.e, the navigation epoch at submit, lets formerrors drop a
+        // tok.e, the page generation at submit, lets formerrors drop a
         // refusal that answers after the reader moved to another page.
         const txt = await resp.text();
-        NS.loadModule('formerrors').then(() => _rpcLatest.get(form) === tok && NS._formErrors.report(form, resp.status, txt, opts, tok.e)).catch(() => {});
+        NS.loadModule('formerrors').then(() => stale() || NS._formErrors.report(form, resp.status, txt, opts, tok.e)).catch(() => {});
         return;
       }
       if (NS._formErrors) NS._formErrors.clear(form);
       else if (form.querySelector('[aria-invalid="true"]')) {
-        NS.loadModule('formerrors').then(() => _rpcLatest.get(form) === tok && NS._formErrors.clear(form)).catch(() => {});
+        NS.loadModule('formerrors').then(() => stale() || NS._formErrors.clear(form)).catch(() => {});
       }
       NS._inval?.(resp);
       const toastHeader = resp.headers.get('X-Gofastr-Toast');
       if (toastHeader) NS._dispatchToastHeader(toastHeader);
     } catch (err) {
+      if (stale()) return;
       // The write may have committed. Surface the failure so the user does not
       // press submit again and duplicate it.
       formResult(form, false);
@@ -291,7 +300,7 @@
     // URL. Selectors carry no locale prefix (the kernel's _unlocalize).
     // nav is absent from the embed composition: no cache, nothing to name.
     const ranOn = NS.invalidate && NS._unlocalize(location.pathname) + location.search;
-    const tok = { e: NS._navEpoch };
+    const tok = { e: NS._navShown };
     _rpcLatest.set(node, tok);
     if (formSource) _rpcLatest.set(formSource, tok);
     const stale = () => _rpcLatest.get(formSource || node) !== tok;
