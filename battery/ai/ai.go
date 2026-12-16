@@ -67,7 +67,7 @@ func (r Registry) Models(ctx context.Context, id string) ([]Model, error) {
 
 // Run returns no partial text on failure. A nil yield discards progress.
 func (r Registry) Run(ctx context.Context, id string, q Request, yield Yield) (string, error) {
-	if err := q.validate(); err != nil {
+	if err := q.Validate(); err != nil {
 		return "", err
 	}
 	if err := r.supports(ctx, id, q); err != nil {
@@ -147,10 +147,16 @@ func (f Fake) Stream(ctx context.Context, q Request, yield Yield) error {
 			return err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return f.Failure
 }
 
-func (q Request) validate() error {
+// Validate answers ErrInvalid for input, instructions or a schema that
+// Run would refuse. Run and the OpenAI and ChatGPT adapters check it
+// before any network call.
+func (q Request) Validate() error {
 	if q.Input == "" || len(q.Input) > 1<<20 || len(q.Instructions) > 1<<16 || !utf8.ValidString(q.Input) || !utf8.ValidString(q.Instructions) {
 		return ErrInvalid
 	}

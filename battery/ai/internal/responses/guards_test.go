@@ -118,3 +118,26 @@ func TestConsumeReportsAnOverlongLineAsUnavailable(t *testing.T) {
 		t.Fatalf("%v, want ErrUnavailable", err)
 	}
 }
+
+func TestStreamValidatesRequestBeforeSending(t *testing.T) {
+	calls := 0
+	c := Client{Transport: mock(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("unexpected request")
+	})}
+	for name, q := range map[string]ai.Request{
+		"empty input":       {Model: "m"},
+		"invalid UTF-8":     {Model: "m", Input: "\xff"},
+		"bad instructions":  {Model: "m", Input: "q", Instructions: "\xff"},
+		"oversized input":   {Model: "m", Input: strings.Repeat("a", 1<<20+1)},
+		"unnamed schema":    {Model: "m", Input: "q", Schema: &ai.Schema{Definition: []byte(`{}`)}},
+		"non-object schema": {Model: "m", Input: "q", Schema: &ai.Schema{Name: "s", Definition: []byte(`[]`)}},
+	} {
+		if err := c.Stream(t.Context(), "k", q, func(string) error { return nil }); err != ai.ErrInvalid {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("%d requests sent", calls)
+	}
+}

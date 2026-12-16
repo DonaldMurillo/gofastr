@@ -57,3 +57,19 @@ func TestStreamRefusesSchemaOnPlainModel(t *testing.T) {
 		t.Fatalf("%v after %d calls", err, calls)
 	}
 }
+
+func TestStreamRefusesInvalidRequestWithoutNetwork(t *testing.T) {
+	p, err := New("k", ai.Model{ID: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	p.(*provider).client.Transport = mockAPI(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, http.ErrHandlerTimeout
+	})
+	q := ai.Request{Model: "m", Input: "\xff"}
+	if err := p.Stream(t.Context(), q, func(string) error { return nil }); err != ai.ErrInvalid || calls != 0 {
+		t.Fatalf("%v after %d calls", err, calls)
+	}
+}

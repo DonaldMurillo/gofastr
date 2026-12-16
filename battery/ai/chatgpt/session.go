@@ -217,6 +217,9 @@ func (s *Session) Models(ctx context.Context) ([]ai.Model, error) {
 }
 
 func (s *Session) Stream(ctx context.Context, q ai.Request, y ai.Yield) error {
+	if err := q.Validate(); err != nil {
+		return err
+	}
 	if q.Schema != nil || q.Model == "" || y == nil {
 		return ai.ErrUnsupported
 	}
