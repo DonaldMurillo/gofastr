@@ -167,7 +167,7 @@ func assertHeaderAbsent(t *testing.T, rr *httptest.ResponseRecorder, name, categ
 var securityOwnerExtractorOnce sync.Once
 
 // installSecurityOwnerExtractor wires the owner extractor for security tests.
-func installSecurityOwnerExtractor(t *testing.T) {
+func installSecurityOwnerExtractor(t testing.TB) {
 	t.Helper()
 	securityOwnerExtractorOnce.Do(func() {
 		owner.SetExtractor(func(ctx context.Context) (any, bool) {
