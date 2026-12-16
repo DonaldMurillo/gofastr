@@ -262,7 +262,11 @@ func openClient(t *testing.T, ctx context.Context, root string, user int, kind s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if project > 0 {
+	switch {
+	case project > 0 && kind == "issue":
+		c.project, c.issue = project, fixture.ContendedIssue(project)
+		c.screen = "/i/" + strconv.Itoa(c.issue)
+	case project > 0:
 		c.project, c.screen = project, "/p/"+strconv.Itoa(project)
 	}
 	if err := c.login(ctx); err != nil {

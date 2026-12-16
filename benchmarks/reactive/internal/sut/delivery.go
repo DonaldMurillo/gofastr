@@ -45,6 +45,12 @@ type Screens interface {
 	DocScreen(ctx context.Context, doc int) render.HTML
 }
 
+// IssueScreens is implemented by a delivery that can show one issue with
+// optimistic write controls (/i/{id}). Without it the screen is denied.
+type IssueScreens interface {
+	IssueScreen(ctx context.Context, issue int) render.HTML
+}
+
 // ErrDenied is a permission refusal.
 var ErrDenied = errors.New("denied")
 

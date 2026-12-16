@@ -101,6 +101,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	ui := app.NewApp("Reactive bench")
 	ui.Register("/p/{id}", &projectScreen{s: s}, nil)
 	ui.Register("/d/{id}", &docScreen{s: s}, nil)
+	ui.Register("/i/{id}", &issueScreen{s: s}, nil)
 	s.Host = uihost.New(ui)
 	fw.Mount(s.Host)
 

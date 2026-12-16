@@ -40,6 +40,7 @@ type native struct {
 	project *live.Region
 	doc     *live.Region
 	cursors *baseline
+	writes  *contention
 	events  atomic.Uint64
 }
 
@@ -56,6 +57,7 @@ func newNative(env *Env) (Delivery, error) {
 	actor := live.OnActor(depMemberships, depMember)
 	n.project = n.lv.Region("project", n.renderProject, live.On("issues", "project"), actor)
 	n.doc = n.lv.Region("doc", n.renderDoc, live.On("documents", "id"), actor)
+	n.writes = newContention(env, n.lv)
 	return n, nil
 }
 
@@ -66,6 +68,11 @@ func (n *native) ProjectScreen(ctx context.Context, project int) render.HTML {
 
 func (n *native) DocScreen(ctx context.Context, doc int) render.HTML {
 	return n.doc.Render(ctx, live.Params{"id": itoa(doc)})
+}
+
+// IssueScreen is the optimistic-contention workload's screen.
+func (n *native) IssueScreen(ctx context.Context, issue int) render.HTML {
+	return n.writes.screen(ctx, issue)
 }
 
 // lostAccess is the region's answer when the viewer may not read its

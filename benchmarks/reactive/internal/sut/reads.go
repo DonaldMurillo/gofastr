@@ -205,6 +205,23 @@ func (p *projectScreen) PresenceTopics(ctx context.Context) []string {
 	return []string{ProjectTopic(project, u)}
 }
 
+// issueScreen shows one issue with optimistic write controls, on a
+// delivery that has them.
+type issueScreen struct {
+	s *Server
+	screenParam
+}
+
+func (i *issueScreen) Render() render.HTML { return i.RenderCtx(context.Background()) }
+
+func (i *issueScreen) RenderCtx(ctx context.Context) render.HTML {
+	i.s.http.pages.Add(1)
+	if sc, ok := i.s.Delivery.(IssueScreens); ok && i.id > 0 {
+		return sc.IssueScreen(ctx, i.id)
+	}
+	return RenderScreenState("i:"+itoa(i.id), wire.ScreenDenied, 0)
+}
+
 // docScreen shows one document's current revision.
 type docScreen struct {
 	s *Server

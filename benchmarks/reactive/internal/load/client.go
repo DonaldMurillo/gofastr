@@ -49,10 +49,11 @@ type receipt struct {
 
 type client struct {
 	user    int
-	kind    string // "list" or "doc"
+	kind    string // "list", "doc", or "issue" (one issue's live fields)
 	screen  string
 	project int
 	doc     int
+	issue   int // the issue an "issue" client shows
 	root    string
 	http    *http.Client
 	session string
@@ -106,9 +107,13 @@ func newClient(root string, transport http.RoundTripper, user int, kind string) 
 		http: &http.Client{Transport: transport, Jar: jar, Timeout: 0}}
 	c.project = fixture.ViewProject(user)
 	c.doc = fixture.DocOfProject(c.project)
-	if kind == "doc" {
+	switch kind {
+	case "doc":
 		c.screen = "/d/" + strconv.Itoa(c.doc)
-	} else {
+	case "issue":
+		c.issue = fixture.ContendedIssue(c.project)
+		c.screen = "/i/" + strconv.Itoa(c.issue)
+	default:
 		c.screen = "/p/" + strconv.Itoa(c.project)
 	}
 	return c, nil
@@ -442,4 +447,7 @@ func (t *throttled) Read(p []byte) (int, error) {
 	return t.r.Read(p)
 }
 
-var errStopped = errors.New("stopped")
+var (
+	errStopped   = errors.New("stopped")
+	errNoTrigger = errors.New("the page has no write trigger for that value")
+)
