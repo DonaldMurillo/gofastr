@@ -183,14 +183,14 @@ func priorityBadge(priority string) render.HTML {
 // offers its other values in a dropdown. Each value is a Field.Option
 // button: an optimistic write with script, a plain form post without.
 func propertyControl(ctx context.Context, it issue, field string) render.HTML {
-	f, values, labelOf, name := priorityLive, issuePriorities, priorityLabel, "Priority"
+	f, m, values, labelOf, name := priorityLive, priorityMutation, issuePriorities, priorityLabel, "Priority"
 	if field == "status" {
-		f, values, labelOf, name = statusLive, issueStatuses, statusLabel, "Status"
+		f, m, values, labelOf, name = statusLive, statusMutation, issueStatuses, statusLabel, "Status"
 	}
 	buttons := make([]render.HTML, 0, len(values))
 	action := ""
 	for _, v := range values {
-		attrs := f.Option(ctx, it.Row, issueFieldMutation, v)
+		attrs := f.Option(ctx, it.Row, m, v)
 		action = attrs["formaction"]
 		delete(attrs, "type")
 		buttons = append(buttons, ui.Button(ui.ButtonConfig{

@@ -23,18 +23,19 @@ func viewerDeps(extra ...live.Dep) []live.Dep {
 	}, extra...)
 }
 
-// The App's live fields, mutation and regions. registerLive sets them
+// The App's live fields, mutations and regions. registerLive sets them
 // on the one running App (theApp).
 var (
 	statusLive, priorityLive *live.Field
 
-	// issueFieldMutation sets an issue's priority or status.
-	issueFieldMutation *live.Mutation
+	// statusMutation and priorityMutation set an issue's status and
+	// priority; each writes only its own field.
+	statusMutation, priorityMutation *live.Mutation
 
 	progressLive, issueListLive, boardLive, issueDetailLive *live.Region
 )
 
-// registerLive registers the fields, the mutation and the regions on
+// registerLive registers the fields, the mutations and the regions on
 // app. Every region below is rendered with a param for each By column
 // it declares: project_id, or id for the detail.
 func registerLive(app *framework.App) {
@@ -45,7 +46,8 @@ func registerLive(app *framework.App) {
 	priorityLive = lv.Field("issues", "priority", func(_ context.Context, row map[string]any) render.HTML {
 		return priorityBadge(str(row["priority"]))
 	})
-	issueFieldMutation = lv.Mutation("issue-field", setIssueField)
+	statusMutation = statusLive.Mutation("issue-status", setIssueField)
+	priorityMutation = priorityLive.Mutation("issue-priority", setIssueField)
 
 	byProject := viewerDeps(live.On("issues", "project_id"))
 	progressLive = lv.Region("progress", progressRegion, byProject...)

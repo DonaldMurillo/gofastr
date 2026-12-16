@@ -81,7 +81,7 @@ func wireBoard(app *framework.App) {
 		return out, nil
 	}, live.On("issues", "project_id"), live.On("issue_blocks"))
 
-	setStatus := lv.Mutation("set-status", func(ctx context.Context, c live.Change) error {
+	setStatus := status.Mutation("set-status", func(ctx context.Context, c live.Change) error {
 		issues, err := app.Reader(ctx, "issues")
 		if err != nil {
 			return err
@@ -167,9 +167,9 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates, so a viewer who kept an old page can sync it again. Render must check, on every call, that the viewer may read what the params name. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
 | `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id` and `data-cui-live-version`. |
-| `(*Field).Option(ctx, row, m, value)` | Attributes for a `<button>` that sets the field to `value` through `m`; see below. |
-| `(*Live).Mutation(name, fn)` | Registers a mutation at `POST /__gofastr/live/m/<name>`. `fn` runs in `App.InTx` as the caller. No `Access.Update` gate runs before it: `fn` checks the write itself. |
-| `live.Change` | What a mutation receives: `ID`, `Field`, `Value`, `Version` (what the client saw) and `Key` (the client's idempotency key). |
+| `(*Field).Option(ctx, row, m, value)` | Attributes for a `<button>` that sets the field to `value` through `m`; see below. `m` must be one of this field's mutations: a nil one, or another field's, panics. |
+| `(*Field).Mutation(name, fn)` | Registers a mutation of this field at `POST /__gofastr/live/m/<name>`. A request naming another entity or column answers 400 before `fn` runs. `fn` runs in `App.InTx` as the caller. No `Access.Update` gate runs before it: `fn` checks the write itself. |
+| `live.Change` | What a mutation receives. `Entity` and `Field` are the mutation's own field. `ID`, `Value` and `Version` (the version the page showed) are client input: check that the caller may write record `ID` and that `Value` is one the field allows. |
 | `(*Live).Version(entity, row)` | The version `Field.Render` stamps on a row of `entity`. A mutation compares it with `Change.Version`. |
 | `(*Live).VersionColumn(entity, column)` | Versions `entity`'s records by its integer `column` instead of `updated_at`. Every write to the entity must raise it; see Versions. A second, different column for one entity panics. |
 | `live.ErrConflict` | Returned from a mutation, it answers 409 with the record as the caller reads it now. |
@@ -188,7 +188,7 @@ topic (`issues`), the record topic (`issues#42`), and `issues:col=v` for
 each value listed. A `By` column left out counts as unknown and dirties
 every region that depends on that column, which is correct and costs more
 syncs. The replica that marks the streams decides which columns are
-unknown from its own registry, so a worker that registers nothing still
+unknown from its own registry, so a worker whose registry differs still
 marks the right regions on the replicas serving pages. The CRUD seam fills
 `values` from the row it already reads before an update or delete, so it
 never runs an extra query.
@@ -292,7 +292,7 @@ POST /__gofastr/live
 ```
 POST /__gofastr/live/m/set-status
 X-Gofastr-Live: k3f9
-{"e":"issues","id":"42","field":"status","value":"done","v":"v17","k":"<idempotency key>","fs":["status","completed_at"]}
+{"e":"issues","id":"42","field":"status","value":"done","v":"v17","fs":["status","completed_at"]}
 -> 200 {"v":"v18","cur":{"v":"v19","f":{"status":"<html>","completed_at":"<html>"}}}
 -> 409 {"v":"v19","f":{"status":"<html>","completed_at":"<html>"},"error":"Updated elsewhere"}
 -> 4xx {"error":"..."}
@@ -317,11 +317,11 @@ record the caller cannot read, 403 for `crud.ErrForbidden`, 400 for a
 CRUD validation error and 422 for a refused state transition, as the CRUD
 routes do; anything else is a 500 and is logged.
 
-`e` in the body, or the `e` query parameter, names the entity. The
-browser module sends it from `data-cui-live-set`, and `Option` puts it in
-the button's `formaction` for the form post. Without it the field
-resolves by column alone, which works only when one entity registers a
-live field on that column. The connection id
+`e` and `field`, in the body or the query, name the field the mutation
+writes. Either may be left out; one that names another entity or column
+answers 400 before the mutation runs. The browser module sends both from
+`data-cui-live-set`, and `Option` puts them in the button's `formaction`
+for the form post. The connection id
 in `X-Gofastr-Live` keeps that connection from getting a stale mark for
 the record the response already carries; its regions are still marked.
 
@@ -405,8 +405,12 @@ value it writes.
 
 With `framework.WithFanout`, a committed change goes to the other replicas
 as topic sets (entity, record id, By column values, never other row data)
-and each replica serving pages marks its own connections. A replica that
-registers nothing, such as a worker, still sends its writes. A
+and each replica serving pages marks its own connections. Sync claims and
+marks forwarded to the replica holding a stream also carry that stream's
+id and its signed-in user id, so treat the fanout as internal traffic. Only an App
+that registered a region or field sends: a worker must run the same live
+registration as the replicas serving pages, or its writes reach no page.
+An App with no live data sends nothing on the lane. A
 transaction that wrote more than 64 entities past the per-transaction
 bound sends one resync instead, and every replica resyncs the streams it
 holds.

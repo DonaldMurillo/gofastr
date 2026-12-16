@@ -102,26 +102,36 @@ func (f *Field) Render(ctx context.Context, row map[string]any) render.HTML {
 
 // Option returns the attributes of a submit button that sets the field of
 // row to value through m. With script it is an optimistic write; without,
-// a form post that lands back on the page.
+// a form post that lands back on the page. m must be one of this field's
+// mutations; a nil m or another field's panics.
 func (f *Field) Option(ctx context.Context, row map[string]any, m *Mutation, value string) map[string]string {
+	if m == nil {
+		panic("live: Field.Option on " + f.spec.Entity + "." + f.spec.Column + " needs a mutation; register one with Field.Mutation")
+	}
+	if m.spec.Field != f.spec {
+		panic("live: mutation " + m.spec.Name + " writes " + m.spec.Field.Entity + "." + m.spec.Field.Column + ", not " + f.spec.Entity + "." + f.spec.Column)
+	}
 	return f.h.OptionAttrs(ctx, f.spec, row, m.spec, value)
 }
 
-// Change is one write a mutation receives: the record, the field, the new
-// value, the version the client saw and its idempotency key.
-type Change struct{ ID, Field, Value, Version, Key string }
+// Change is one write a mutation receives. Entity and Field are the
+// mutation's own field. ID, Value and Version are what the client sent:
+// check that the caller may write record ID and that Value is one the
+// field allows.
+type Change struct{ Entity, ID, Field, Value, Version string }
 
-// Mutation is a named write the page can post.
+// Mutation is a named write of one field the page can post.
 type Mutation struct{ spec *livehub.MutationSpec }
 
-// Mutation registers mutation name. fn runs in a transaction as the
-// caller; it returns ErrConflict when c.Version is stale. A second
-// mutation of the same name on this App panics.
-func (l *Live) Mutation(name string, fn func(ctx context.Context, c Change) error) *Mutation {
-	spec := &livehub.MutationSpec{Name: name, Fn: func(ctx context.Context, c livehub.Change) error {
+// Mutation registers mutation name, which writes this field: a request
+// naming another entity or column answers 400 before fn runs. fn runs in
+// a transaction as the caller; it returns ErrConflict when c.Version is
+// stale. A second mutation of the same name on this App panics.
+func (f *Field) Mutation(name string, fn func(ctx context.Context, c Change) error) *Mutation {
+	spec := &livehub.MutationSpec{Name: name, Field: f.spec, Fn: func(ctx context.Context, c livehub.Change) error {
 		return fn(ctx, Change(c))
 	}}
-	l.h.RegisterMutation(spec)
+	f.h.RegisterMutation(spec)
 	return &Mutation{spec: spec}
 }
 

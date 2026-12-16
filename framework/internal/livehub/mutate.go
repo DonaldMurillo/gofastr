@@ -27,7 +27,6 @@ type mutationRequest struct {
 	Field   string   `json:"field"`
 	Value   string   `json:"value"`
 	Version string   `json:"v"`
-	Key     string   `json:"k"`
 	Held    []string `json:"fs"` // the record's other fields the page shows
 }
 
@@ -76,16 +75,16 @@ func (h *Hub) ServeMutation(w http.ResponseWriter, r *http.Request, name string)
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			status = http.StatusRequestEntityTooLarge
 		}
-		errorJSON(w, r, status)
+		h.answer(w, r, isForm, status, nil)
 		return
 	}
-	f := h.resolveField(req.Entity, req.Field)
-	if f == nil || req.ID == "" {
+	f := m.Field
+	if !m.writes(req.Entity, req.Field) || req.ID == "" {
 		h.answer(w, r, isForm, http.StatusBadRequest, nil)
 		return
 	}
 	ctx := withOrigin(r.Context(), r.Header.Get(ConnHeader), f.Entity, req.ID)
-	c := Change{ID: req.ID, Field: f.Column, Value: req.Value, Version: req.Version, Key: req.Key}
+	c := Change{Entity: f.Entity, ID: req.ID, Field: f.Column, Value: req.Value, Version: req.Version}
 	committed, err := h.run(ctx, m, f, c)
 	switch {
 	case errors.Is(err, ErrConflict):
@@ -244,6 +243,7 @@ func formError(w http.ResponseWriter, r *http.Request, status int) {
 	hd := w.Header()
 	hd.Set("Content-Type", "text/html; charset=utf-8")
 	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_, _ = io.WriteString(w, "<!doctype html>\n<title>"+html.EscapeString(msg)+"</title>\n"+string(body))
 }
@@ -288,7 +288,7 @@ func readMutation(r *http.Request) (mutationRequest, bool, error) {
 		if body.Version != "" {
 			req.Version = body.Version
 		}
-		req.Value, req.Key, req.Held = body.Value, body.Key, body.Held
+		req.Value, req.Held = body.Value, body.Held
 		return req, false, nil
 	}
 	if ct == "multipart/form-data" {
@@ -301,22 +301,14 @@ func readMutation(r *http.Request) (mutationRequest, bool, error) {
 		return req, true, err
 	}
 	req.Value = r.PostForm.Get("value")
-	req.Key = r.PostForm.Get("k")
 	return req, true, nil
 }
 
-// resolveField finds the field a mutation writes: entity.column when the
-// request names the entity (the control's formaction always does), else
-// the one field registered for column.
-func (h *Hub) resolveField(entity, column string) *FieldSpec {
+// writes reports whether a request naming entity and column (either may
+// be empty, and column may be entity.column) names m's own field.
+func (m *MutationSpec) writes(entity, column string) bool {
 	if e, c, ok := strings.Cut(column, "."); ok && entity == "" {
 		entity, column = e, c
 	}
-	if entity != "" {
-		return h.field(entity, column)
-	}
-	if all := h.fieldsByColumn(column); len(all) == 1 {
-		return all[0]
-	}
-	return nil
+	return (entity == "" || entity == m.Field.Entity) && (column == "" || column == m.Field.Column)
 }

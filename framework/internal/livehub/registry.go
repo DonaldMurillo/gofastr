@@ -40,13 +40,16 @@ type FieldSpec struct {
 	Render         func(ctx context.Context, row map[string]any) render.HTML
 }
 
-// Change is one mutation request.
-type Change struct{ ID, Field, Value, Version, Key string }
+// Change is one mutation request: the field's entity and column, and the
+// record, value and version the client sent.
+type Change struct{ Entity, ID, Field, Value, Version string }
 
-// MutationSpec is a registered mutation.
+// MutationSpec is a registered mutation: it writes Field and nothing
+// else.
 type MutationSpec struct {
-	Name string
-	Fn   func(ctx context.Context, c Change) error
+	Name  string
+	Field *FieldSpec
+	Fn    func(ctx context.Context, c Change) error
 }
 
 type registry struct {
@@ -126,6 +129,9 @@ func (h *Hub) RegisterField(f *FieldSpec) {
 // RegisterMutation adds m; a second mutation of the same name panics.
 func (h *Hub) RegisterMutation(m *MutationSpec) {
 	CheckName("mutation", m.Name)
+	if m.Field == nil || h.field(m.Field.Entity, m.Field.Column) != m.Field {
+		panic("live: mutation " + m.Name + " needs a field this App registered")
+	}
 	reg := h.reg
 	reg.mu.Lock()
 	if _, dup := reg.mutations[m.Name]; dup {
@@ -176,19 +182,6 @@ func (h *Hub) field(entity, column string) *FieldSpec {
 	h.reg.mu.RLock()
 	defer h.reg.mu.RUnlock()
 	return h.reg.fields[entity+"."+column]
-}
-
-// fieldsByColumn returns the fields of every entity with column.
-func (h *Hub) fieldsByColumn(column string) []*FieldSpec {
-	h.reg.mu.RLock()
-	defer h.reg.mu.RUnlock()
-	var out []*FieldSpec
-	for _, f := range h.reg.fields {
-		if f.Column == column {
-			out = append(out, f)
-		}
-	}
-	return out
 }
 
 func (h *Hub) mutation(name string) *MutationSpec {
