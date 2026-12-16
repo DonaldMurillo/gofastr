@@ -1,5 +1,6 @@
 // headless-sortablelist: the behaviour module for this package's
-// sortable lists: the keyboard model (Space grabs, Arrow Up/Down
+// sortable lists: the keyboard model, on the row or, in a list with
+// interactive items, on the row's grip button (Space grabs, Arrow Up/Down
 // moves within the column, Arrow Left/Right crosses to an adjacent
 // column of the same group, the one on screen to that side in RTL,
 // Space drops, Escape or focus leaving the row cancels, a new grab
@@ -297,7 +298,8 @@
   }
 
   // ── Keyboard ───────────────────────────────────────────────────────
-  let kbGrab = null, kbPrev = null, kbSrcList = null; // kbPrev: the source list's rows at grab
+  // kbKey: the focused control, the row or an interactive list's grip button.
+  let kbGrab = null, kbKey = null, kbPrev = null, kbSrcList = null; // kbPrev: the source list's rows at grab
 
   // kbEnd ends the grab: commit keeps the move, else it reverts.
   function kbEnd(commitIt) {
@@ -305,26 +307,28 @@
     t.classList.remove('is-grabbed');
     if (commitIt) settle(t, kbSrcList, kbPrev);
     else putBack(kbSrcList, kbPrev);
-    kbGrab = kbPrev = kbSrcList = null;
+    kbGrab = kbKey = kbPrev = kbSrcList = null;
     if (!commitIt) announce(listOf(t), 'data-hui-sortable-s-cancelled');
-    return t;
   }
 
-  // A grabbed row that loses focus (Tab away, a click elsewhere) is
-  // cancelled the way Escape cancels it. The check waits a microtask:
-  // an arrow move re-inserts the row, which can blur it, and the
-  // handler focuses it again straight after.
+  // A grabbed row whose control loses focus (Tab away, a click
+  // elsewhere) is cancelled the way Escape cancels it. The check waits
+  // a microtask: an arrow move re-inserts the row, which can blur its
+  // control, and the handler focuses it again straight after.
   document.addEventListener('focusout', (ev) => {
-    if (!kbGrab || ev.target !== kbGrab) return;
+    if (ev.target !== kbKey) return;
     queueMicrotask(() => {
-      if (kbGrab && document.activeElement !== kbGrab) kbEnd(false);
+      if (kbGrab && document.activeElement !== kbKey) kbEnd(false);
     });
   });
 
   document.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return;
-    const t = ev.target;
-    if (!t?.matches?.('[data-hui-sortable-item]')) return;
+    // The control is the row itself, or in an interactive list the
+    // row's grip button (only that grip can take focus); keys on
+    // anything else in the row are that element's own.
+    const k = ev.target, t = k?.closest?.('[data-hui-sortable-item]');
+    if (!t || (k !== t && !k.matches('[data-hui-sortable-grip]'))) return;
 
     if (ev.key === ' ' || ev.key === 'Spacebar') {
       ev.preventDefault();
@@ -336,16 +340,18 @@
       // next drop commits only its own move.
       if (kbGrab) kbEnd(false);
       kbGrab = t;
+      kbKey = k;
       kbSrcList = listOf(t);
       kbPrev = rowsOf(kbSrcList);
       t.classList.add('is-grabbed');
-      announce(kbSrcList, 'data-hui-sortable-s-grabbed', { label: attr(t, 'aria-label') });
+      announce(kbSrcList, 'data-hui-sortable-s-grabbed', { label: attr(k, 'aria-label') });
       return;
     }
 
     if (ev.key === 'Escape' && kbGrab === t) {
       ev.preventDefault();
-      kbEnd(false).focus();
+      kbEnd(false);
+      k.focus();
       return;
     }
 
@@ -356,7 +362,7 @@
       const sib = ev.key === 'ArrowUp' ? t.previousElementSibling : t.nextElementSibling;
       if (!sib || !sib.hasAttribute('data-hui-sortable-item')) return;
       sib.parentNode.insertBefore(t, ev.key === 'ArrowUp' ? sib : sib.nextSibling);
-      t.focus();
+      k.focus();
       announce(listOf(t), 'data-hui-sortable-s-position', { position: posOf(t), list: attr(listOf(t), 'aria-label') });
       return;
     }
@@ -373,7 +379,7 @@
       const target = cols[idx + ((ev.key === 'ArrowRight') === (getComputedStyle(list).direction !== 'rtl') ? 1 : -1)];
       if (!target) return;
       target.appendChild(t);
-      t.focus();
+      k.focus();
       announce(target, 'data-hui-sortable-s-moved', { list: attr(target, 'aria-label'), position: posOf(t) });
       return;
     }
