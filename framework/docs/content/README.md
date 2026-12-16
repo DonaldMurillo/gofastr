@@ -43,6 +43,7 @@ If you are new to GoFastr, start with the [Overview](overview.md), then jump to 
 - [Entity declarations](entity-declarations.md): declare tables, REST CRUD, validation, OpenAPI, and MCP tools.
 - [Migrations](migrations.md): versioned SQL migrations, schema diffing, and dialect support.
 - [Hooks & transactions](hooks-and-transactions.md): lifecycle hooks, `App.InTx`, and shared transactions.
+- [Statement cache](statement-cache.md): prepared statement reuse for CRUD, on by default for SQLite.
 - [Custom endpoints](endpoints.md): adding hand-written routes alongside entities.
 - [Query DSL](query-dsl.md), [Includes](includes.md), and [Cursor pagination](cursor-pagination.md): filtering, eager loading, and keyset paging.
 - [States](states.md): state machines enforced across REST, MCP, and Go writes.

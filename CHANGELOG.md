@@ -34,6 +34,7 @@ few lines, and link the PR or the docs page for the rest.
   entity's CRUD routes are mounted. `CountRelated` counts a page's related
   rows in one grouped query and never counts a row the caller cannot read.
   See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
+- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off. See [Statement cache](framework/docs/content/statement-cache.md).
 
 ### Changed
 

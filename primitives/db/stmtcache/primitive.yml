@@ -1,0 +1,138 @@
+primitive: db.stmtcache
+summary: The bounded LRU of prepared statements attached to one *sql.DB, keyed by SQL text, that CRUD, typed queries and relation loads run through, with the App option, its /metrics counters and the compile counter its benchmarks use.
+code:
+  - framework/db/stmtcache.go
+  - framework/stmtcache.go
+  - framework/internal/sqlcount/
+docs:
+  - framework/docs/content/statement-cache.md
+on_change:
+  - "A change to the cache's hot path reruns `go test ./framework -run '^$' -bench StmtCache -benchmem -count 10` and updates the numbers in statement-cache.md."
+invariants:
+  - id: key-is-sql-text-only
+    rule: The cache keys a statement by its SQL text alone and holds no arguments, rows or authorization, so every call binds its own arguments and reads fresh rows.
+    enforced_by:
+      - test: framework/db.TestStmtCacheReusesOneCompileAcrossArguments
+  - id: bounded-least-recently-used
+    rule: A cache never holds more statements than its size and evicts the least recently used one to make room.
+    enforced_by:
+      - test: framework/db.TestStmtCacheEvictsLeastRecentlyUsedAtTheBound
+      - test: framework/db.TestStmtCacheConcurrentUseWithEviction
+      - test: framework.TestWithStatementCacheSetsTheBound
+  - id: statement-closes-after-its-last-caller
+    rule: An evicted or reset statement closes only once no call holds it, and rows a caller already opened keep reading to the end.
+    enforced_by:
+      - test: framework/db.TestStmtCacheEvictedStatementLeavesOpenRowsReadable
+      - test: framework/db.TestStmtCacheConcurrentUseWithEviction
+  - id: transaction-never-waits-on-the-pool
+    rule: Inside a transaction a cached statement runs on the transaction's connection through Tx.StmtContext, and a miss runs directly on the transaction and is prepared on the pool only after the framework's commit queue drains, so a pool of one connection never deadlocks.
+    enforced_by:
+      - test: framework/db.TestStmtCacheRunsOnTheTransaction
+      - test: framework/db.TestStmtCacheMissInTransactionOnPoolOfOne
+      - test: framework.TestStatementCacheServesWritesInsideAppTransactions
+  - id: stale-plan-retried-once-outside-a-transaction
+    rule: A "cached plan must not change result type" error evicts the statement; outside a transaction the call runs once more on a fresh prepare, and inside one the error is returned with no retry.
+    enforced_by:
+      - test: framework/db.TestStmtCacheStalePlanIsEvictedAndRetriedOnceOutsideATransaction
+      - test: framework/db.TestStmtCacheStalePlanInATransactionIsEvictedNotRetried
+  - id: refused-text-runs-direct
+    rule: SQL text the driver refuses to prepare is remembered and runs directly, so it is not prepared on every call.
+    enforced_by:
+      - test: framework/db.TestStmtCacheUnpreparableTextRunsDirect
+  - id: migrations-reset-the-cache
+    rule: migrate.AutoMigrate and AutoMigrateContext, framework.AutoMigratePlanContext, the App's boot auto-migrate, MigrateEntity, ApplySchemaDiffWithOptions, RepairStaleOwnerForeignKeys, an App's versioned migrations and a module's migrations reset the pool's cache when they finish.
+    enforced_by:
+      - test: framework.TestAutoMigrateResetsTheStatementCache
+      - test: framework/db.TestStmtCacheResetDropsEveryStatement
+    applies:
+      - framework/migrate/migrate.go
+      - framework/migrate/schema_diff.go
+      - framework/migrate/sqlite_ownerfk.go
+      - framework/main.go
+      - framework/processmodule_migrate.go
+      - framework/reexports_migrate.go
+      - framework/app.go
+  - id: ddl-paths-reset
+    rule: Framework code that applies DDL to a pool resets that pool's statement cache afterwards.
+    judge: Does this change add a framework path that runs CREATE, ALTER or DROP on a *sql.DB without calling Reset on db.StmtCacheFor of that pool when it finishes?
+    applies:
+      - framework/migrate/*.go
+      - framework/*.go
+  - id: sqlite-on-by-default-postgres-off
+    rule: NewApp attaches a 128-statement cache to a SQLite DB unless WithStatementCache says otherwise, attaches none to any other DB unless WithStatementCache asks for one, and WithStatementCache(0) attaches none.
+    enforced_by:
+      - test: framework.TestStatementCacheIsOnByDefaultForSQLite
+      - test: framework.TestStatementCacheIsOffByDefaultForPostgres
+      - test: framework.TestWithStatementCacheZeroTurnsItOff
+  - id: crud-runs-through-the-pool-cache
+    rule: CrudHandler.conn, which CRUD, typed queries and include loads use, routes the pool or the context's transaction through the cache attached to the handler's pool.
+    enforced_by:
+      - test: framework.TestStatementCacheIsOnByDefaultForSQLite
+    applies:
+      - framework/crud/tx.go
+  - id: close-detaches
+    rule: Close and App Shutdown detach the cache from its pool and later calls run directly; a cache nothing references detaches itself and leaves no registry entry.
+    enforced_by:
+      - test: framework/db.TestStmtCacheCloseDetachesAndRunsDirect
+      - test: framework.TestStatementCacheDetachesOnShutdown
+      - test: framework/db.TestStmtCacheUnreachableCacheDetaches
+      - test: framework/db.TestStmtCacheAttachingAgainReplacesAndClosesThePrevious
+  - id: nil-cache-is-off
+    rule: A nil *StmtCache is a disabled cache whose On returns its argument and whose other methods do nothing, and On leaves any executor other than its pool or a *sql.Tx unchanged.
+    enforced_by:
+      - test: framework/db.TestStmtCacheNilAndForeignExecutorsPassThrough
+  - id: counters-on-metrics
+    rule: With WithMetrics, /metrics carries the cache's hits, misses, prepares and evictions as counters and its entry count as a gauge.
+    enforced_by:
+      - test: framework.TestMetricsCarryStatementCacheCounters
+    applies:
+      - framework/metrics.go
+decisions:
+  - id: executor-seam-not-connector
+    date: 2026-12-16
+    status: accepted
+    decision: The cache holds *sql.Stmt values at the Executor seam, one cache per *sql.DB, and database/sql prepares each on the pool connections that run it.
+    rejected:
+      - option: Wrap the driver.Connector with a per-connection cache of driver statements.
+        why: WithDB takes a *sql.DB the app opened, and its connector cannot be recovered from it, so the framework would have to own opening the database.
+    revisit_if: The framework opens every App database itself.
+    upholds: [crud-runs-through-the-pool-cache]
+  - id: attached-to-the-pool
+    date: 2026-12-16
+    status: accepted
+    decision: A cache attaches to its *sql.DB through a registry with weak keys and values, and callers find it with StmtCacheFor(pool).
+    rejected:
+      - option: A field on CrudHandler set by the App.
+        why: Every handler constructor would need it and migrate sees only a *sql.DB, so migrations could not reset it.
+    upholds: [migrations-reset-the-cache, close-detaches]
+  - id: prepare-after-commit
+    date: 2026-12-16
+    status: accepted
+    decision: A miss inside a transaction runs directly on it and queues the prepare on the transaction's commit queue, skipped when the pool has no free connection.
+    rejected:
+      - option: Prepare on the pool during the transaction.
+        why: With one connection, as SQLite apps and the framework's test databases use, the prepare waits forever on the connection the transaction holds.
+      - option: Never cache a statement first seen in a transaction.
+        why: Every CRUD write runs in a transaction, so writes would never be cached.
+    upholds: [transaction-never-waits-on-the-pool]
+  - id: sqlite-default-measured
+    date: 2026-12-16
+    status: accepted
+    decision: SQLite gets the cache by default because BenchmarkStmtCacheCRUD measured median cuts of 62% for a read by key, 59% for an update and 23 to 26% for list pages; Postgres gets it only on request.
+    rejected:
+      - option: On by default for Postgres too.
+        why: PgBouncer in transaction pooling mode does not keep named prepared statements across transactions, so a deployment behind it would fail.
+      - option: Off by default everywhere.
+        why: The SQLite gain cleared the 10% bar the design set for turning it on.
+    revisit_if: A rerun of the benchmarks shows the SQLite warm gain under 10%, or Postgres numbers show a gain worth detecting PgBouncer for.
+    upholds: [sqlite-on-by-default-postgres-off]
+  - id: retry-only-a-stale-plan
+    date: 2026-12-16
+    status: accepted
+    decision: The only retried error is a stale plan, once, outside a transaction.
+    rejected:
+      - option: Retry any error from a cached statement.
+        why: A write that failed for another reason may have run, and retrying it could apply it twice; Postgres raises the stale plan error before it runs the statement.
+      - option: Retry inside the transaction.
+        why: Postgres has already aborted the transaction, so the retry can only fail.
+    upholds: [stale-plan-retried-once-outside-a-transaction]
