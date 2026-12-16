@@ -28,28 +28,37 @@ few lines, and link the PR or the docs page for the rest.
 ### Added
 
 - **Live data.** `framework/live` regions and fields re-render as the viewer
-  after a committed write. The SSE bus sends only stale subscription numbers;
-  the page reads fresh HTML through `POST /__gofastr/live`, and
-  `live.NewMutation` posts to `/__gofastr/live/m/<name>` with a 409 answer for
-  `live.ErrConflict`. CRUD writes stage their change themselves; app SQL calls
-  `live.Changed`. See [Live data](framework/docs/content/live-data.md).
+  after a committed write. Register them on `App.Live()`; each App has its
+  own registry. The SSE bus sends only stale subscription numbers; the page
+  reads fresh HTML through `POST /__gofastr/live`, and a mutation posts to
+  `/__gofastr/live/m/<name>`, answering 200 with the committed and current
+  versions or 409 for `live.ErrConflict`. CRUD writes stage their change
+  themselves; app SQL calls `App.Live().Changed`. A sync may land on any
+  replica. `framework.WithLiveWindow` sets the stale-frame window.
+  `App.Live().VersionColumn` versions an entity by an integer column, and
+  `App.Live().Version(entity, row)` reads a version. Pages served behind
+  `middleware.CSRF` carry a masked `csrf-token` meta. See
+  [Live data](framework/docs/content/live-data.md).
 - **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
   `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
-  `Count`, `Exists`, `CountRelated`, `ExistsRelated` and `ProjectEvent`
+  `Count`, `Exists`, `CountRelated` and `ProjectEvent`
   run every gate a GET runs for the caller on `ctx`, whether or not the
   entity's CRUD routes are mounted. `CountRelated` counts a page's related
   rows in one grouped query and never counts a row the caller cannot read.
   See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
-- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off. See [Statement cache](framework/docs/content/statement-cache.md).
-- `SortableListConfig.InteractiveItems` (and `headless.SortableListProps.InteractiveItems`) for rows that hold links, buttons or fields. The list keeps plain `<ol>`/`<li>` semantics and each row's grip is a named button, the only control that grabs or drags the row, so a card's own controls keep their tab stops and keys. Set it on the `SortableListItems` your `ConflictRPC` returns too. See [interactive patterns](framework/docs/content/interactive-patterns.md#rows-that-hold-links-buttons-or-fields).
+- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off; `App.StatementCache()` reads its counters and resets it after your own DDL. Each App owns its cache. `db.CommitQueue.AddOnce` queues after-commit work once per key. See [Statement cache](framework/docs/content/statement-cache.md).
+- `SortableListConfig.InteractiveItems` (and `headless.SortableListProps.InteractiveItems`) for rows that hold links, buttons or fields. The list keeps plain `<ol>`/`<li>` semantics and each row's grip is a named button, the only control that grabs or drags the row (Space or Enter, with `aria-pressed` true while it holds the row), so a card's own controls keep their tab stops and keys. Set it on the `SortableListItems` your `ConflictRPC` returns too. See [interactive patterns](framework/docs/content/interactive-patterns.md#rows-that-hold-links-buttons-or-fields).
 
 ### Changed
 
 - **Island updates keep the newest HTML per island.** Each SSE stream now has
   a mailbox instead of a buffered channel: a slow tab gets the latest HTML of
   each island rather than losing the newest push, and `DroppedUpdates` counts
-  only a distinct island past 64 pending. Every frame on `/__gofastr/sse`
-  carries an SSE `id:`.
+  only a distinct island past 64 pending. Island updates still go out at
+  once; only live data's stale frames wait out a window. The channels
+  `Subscribe` and `ConnectSession` return coalesce the same way: a reader
+  that keeps up sees every update, one that falls behind gets the newest
+  HTML per island. Every frame on `/__gofastr/sse` carries an SSE `id:`.
 
 - **BREAKING: OAuth replay protection requires durable storage in production.**
   `EntityUserStore` supplies SQL replay storage automatically; custom user stores

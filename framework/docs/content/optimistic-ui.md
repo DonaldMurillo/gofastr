@@ -112,7 +112,7 @@ Optimistic primitives never auto-retry—they roll back and let the user retry (
 | Binary toggle or mutually-exclusive group | `ui.ToggleAction` |
 | Drag/keyboard reorder with concurrency | Versioned `ui.SortableList` |
 | Form payload submission | `interactive.OnSubmit` (+ signal swap or `AfterText`) |
-| One field of a record, kept current for every viewer | `live.Field.Option` + `live.NewMutation` |
+| One field of a record, kept current for every viewer | `live.Field.Option` + `App.Live().Mutation` |
 
 All button primitives emit `action:start`, `action:committed`, `action:rolled-back`, and `action:untoggle` events if you want to hook custom `aria-live` announcements (`SortableList` announces automatically via `aria-live="polite"`, and `framework/headless` action buttons include a failure status span). Note that a failed `ToggleAction` untoggle stays `committed` silently (nothing to roll back to).
 

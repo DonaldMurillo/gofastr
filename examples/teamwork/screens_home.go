@@ -16,10 +16,7 @@ import (
 // progress.
 type HomeScreen struct {
 	component.ContextOnly
-	csrfHead
 }
-
-func (s *HomeScreen) Load(ctx context.Context) error { s.setCSRF(ctx); return nil }
 
 func (s *HomeScreen) ScreenTitle(context.Context) string { return "Projects" }
 
@@ -60,10 +57,7 @@ func (s *HomeScreen) RenderCtx(ctx context.Context) render.HTML {
 // can add a person they can see, or remove a member.
 type TeamsScreen struct {
 	component.ContextOnly
-	csrfHead
 }
-
-func (s *TeamsScreen) Load(ctx context.Context) error { s.setCSRF(ctx); return nil }
 
 func (s *TeamsScreen) ScreenTitle(context.Context) string { return "Teams" }
 

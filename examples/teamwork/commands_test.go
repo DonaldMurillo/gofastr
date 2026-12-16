@@ -31,7 +31,7 @@ func (b *booted) row(t *testing.T, who, issueKey string) map[string]any {
 func TestIssueField_WritesAtTheVersionSeen(t *testing.T) {
 	b := boot(t)
 	row := b.row(t, "ana", "API-3")
-	seen := live.Version(row)
+	seen := theApp.Live().Version("issues", row)
 	if err := setIssueField(b.as("ana"), live.Change{ID: str(row["id"]), Field: "priority", Value: "urgent", Version: seen}); err != nil {
 		t.Fatalf("first write: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestIssueField_WritesAtTheVersionSeen(t *testing.T) {
 func TestIssueField_RefusesBadInput(t *testing.T) {
 	b := boot(t)
 	row := b.row(t, "ana", "API-3")
-	v := live.Version(row)
+	v := theApp.Live().Version("issues", row)
 	for _, c := range []live.Change{
 		{ID: str(row["id"]), Field: "title", Value: "x", Version: v},
 		{ID: str(row["id"]), Field: "priority", Value: "someday", Version: v},
@@ -68,7 +68,7 @@ func TestIssueField_StatusChangeMovesTheBoardToken(t *testing.T) {
 	api := b.projectByKey(t, "API")
 	before, _ := readsFor(b.as("ana")).project(api)
 	row := b.row(t, "ana", "API-1")
-	if err := setIssueField(b.as("ana"), live.Change{ID: str(row["id"]), Field: "status", Value: "done", Version: live.Version(row)}); err != nil {
+	if err := setIssueField(b.as("ana"), live.Change{ID: str(row["id"]), Field: "status", Value: "done", Version: theApp.Live().Version("issues", row)}); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := readsFor(b.as("ana")).project(api)
@@ -126,7 +126,7 @@ func TestIssueField_OverHTTP(t *testing.T) {
 	b := boot(t)
 	ana, ben := b.client(t, "ana"), b.client(t, "ben")
 	row := b.row(t, "ana", "API-3")
-	id, seen := str(row["id"]), live.Version(row)
+	id, seen := str(row["id"]), theApp.Live().Version("issues", row)
 	body := func(value, v string) string {
 		return `{"e":"issues","id":"` + id + `","field":"priority","value":"` + value + `","v":"` + v + `"}`
 	}
@@ -145,7 +145,7 @@ func TestIssueField_OverHTTP(t *testing.T) {
 		t.Fatalf("stale write: %d %s, want 409 carrying Urgent", code, out)
 	}
 	// Without script the option is a form post; it lands back on the page.
-	fresh := live.Version(b.row(t, "ana", "API-3"))
+	fresh := theApp.Live().Version("issues", b.row(t, "ana", "API-3"))
 	q := url.Values{"e": {"issues"}, "id": {id}, "field": {"priority"}, "v": {fresh}}
 	form := url.Values{"_csrf": {anaTok["X-CSRF-Token"]}, "value": {"medium"}}
 	code, _, h := b.post(t, ana, "/__gofastr/live/m/issue-field?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(),

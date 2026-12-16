@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	stdhtml "html"
 	"strings"
 	"time"
 
@@ -179,17 +178,3 @@ func (s *SignInScreen) RenderCtx(ctx context.Context) render.HTML {
 func projectPath(id string) string     { return "/projects/" + id }
 func boardPath(id string) string       { return "/projects/" + id + "/board" }
 func issuePath(pid, iid string) string { return "/projects/" + pid + "/issues/" + iid }
-
-// csrfHead puts the request's CSRF token in a <meta name="csrf-token">,
-// which the runtime forwards as X-CSRF-Token on its own POSTs (the board's
-// sortable commit). Each screen sets it in Load.
-type csrfHead struct{ token string }
-
-func (c *csrfHead) setCSRF(ctx context.Context) { c.token = auth.CSRFTokenFromCtx(ctx) }
-
-func (c *csrfHead) HeadHTML() string {
-	if c.token == "" {
-		return ""
-	}
-	return `<meta name="csrf-token" content="` + stdhtml.EscapeString(c.token) + `">`
-}

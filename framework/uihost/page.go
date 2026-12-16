@@ -642,6 +642,11 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 		headClose.WriteString(sseURL)
 		headClose.WriteString("\">\n")
 	}
+	if tok := middleware.MaskCSRFToken(middleware.TokenFromContext(ctx)); tok != "" {
+		headClose.WriteString(`<meta name="csrf-token" content="`)
+		headClose.WriteString(stdhtml.EscapeString(tok))
+		headClose.WriteString("\">\n")
+	}
 
 	var headParts []string
 	if screenHead := ds.screenHeadHTML(ctx, pagePath, comp); screenHead != "" {

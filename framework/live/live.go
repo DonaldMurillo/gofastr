@@ -2,12 +2,13 @@
 // marks topics stale on the SSE bus; the page reads the fresh HTML back
 // through one authorized sync as the viewer. No row data rides the bus.
 //
+// Each App has its own registry: get it with App.Live.
+//
 // Guide: framework/docs/content/live-data.md.
 package live
 
 import (
 	"context"
-	"time"
 
 	// The browser modules that read what this package renders.
 	_ "github.com/DonaldMurillo/gofastr/core-ui/live"
@@ -15,9 +16,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 )
 
+func init() {
+	livehub.NewLive = func(h *livehub.Hub) any { return &Live{h: h} }
+}
+
 // ErrConflict, returned from a mutation, answers 409 with the record as
 // the caller now reads it.
 var ErrConflict = livehub.ErrConflict
+
+// Live is one App's live data: the regions, fields and mutations it
+// registered and the changes it publishes. App.Live returns it.
+type Live struct{ h *livehub.Hub }
 
 // Params are a region's render parameters. They travel signed in the
 // page, so a client cannot change them.
@@ -28,8 +37,8 @@ type Params map[string]string
 type Dep struct{ d livehub.DepSpec }
 
 // On depends on entity. Each By column narrows the dependency to rows
-// whose column equals the Params value of the same name; a column absent
-// from Params falls back to the whole entity.
+// whose column equals the Params value of the same name. Rendering the
+// region with Params that lack a By column panics, naming both.
 func On(entity string, by ...string) Dep {
 	return Dep{livehub.DepSpec{Entity: entity, By: append([]string(nil), by...)}}
 }
@@ -42,12 +51,15 @@ func OnActor(entity, column string) Dep {
 
 // Region is a named piece of a page that re-renders when what it depends
 // on changes.
-type Region struct{ spec *livehub.RegionSpec }
+type Region struct {
+	h    *livehub.Hub
+	spec *livehub.RegionSpec
+}
 
-// NewRegion registers region name. fn runs as the viewer, on the first
-// page load and on every sync after a dependency changes. A second region
-// of the same name panics.
-func NewRegion(name string, fn func(ctx context.Context, p Params) (render.HTML, error), deps ...Dep) *Region {
+// Region registers region name. fn runs as the viewer, on the first page
+// load and on every sync after a dependency changes. A second region of
+// the same name on this App panics.
+func (l *Live) Region(name string, fn func(ctx context.Context, p Params) (render.HTML, error), deps ...Dep) *Region {
 	spec := &livehub.RegionSpec{
 		Name:   name,
 		Render: func(ctx context.Context, p map[string]string) (render.HTML, error) { return fn(ctx, p) },
@@ -55,38 +67,41 @@ func NewRegion(name string, fn func(ctx context.Context, p Params) (render.HTML,
 	for _, d := range deps {
 		spec.Deps = append(spec.Deps, d.d)
 	}
-	livehub.RegisterRegion(spec)
-	return &Region{spec: spec}
+	l.h.RegisterRegion(spec)
+	return &Region{h: l.h, spec: spec}
 }
 
 // Render renders the region with p as the caller on ctx, wrapped in the
 // element the client syncs.
 func (r *Region) Render(ctx context.Context, p Params) render.HTML {
-	return livehub.RenderRegion(ctx, r.spec, p)
+	return r.h.RenderRegion(ctx, r.spec, p)
 }
 
 // Field is one column of an entity rendered the same way everywhere it
 // appears, so a sync can replace every copy of it.
-type Field struct{ spec *livehub.FieldSpec }
+type Field struct {
+	h    *livehub.Hub
+	spec *livehub.FieldSpec
+}
 
-// NewField registers the rendering of entity's column. A second field for
-// the same column panics.
-func NewField(entity, column string, fn func(ctx context.Context, row map[string]any) render.HTML) *Field {
+// Field registers the rendering of entity's column. A second field for
+// the same column on this App panics.
+func (l *Live) Field(entity, column string, fn func(ctx context.Context, row map[string]any) render.HTML) *Field {
 	spec := &livehub.FieldSpec{Entity: entity, Column: column, Render: fn}
-	livehub.RegisterField(spec)
-	return &Field{spec: spec}
+	l.h.RegisterField(spec)
+	return &Field{h: l.h, spec: spec}
 }
 
 // Render renders column of row bound to the record and its version.
 func (f *Field) Render(ctx context.Context, row map[string]any) render.HTML {
-	return livehub.RenderField(ctx, f.spec, row)
+	return f.h.RenderField(ctx, f.spec, row)
 }
 
 // Option returns the attributes of a submit button that sets the field of
 // row to value through m. With script it is an optimistic write; without,
 // a form post that lands back on the page.
 func (f *Field) Option(ctx context.Context, row map[string]any, m *Mutation, value string) map[string]string {
-	return livehub.OptionAttrs(ctx, f.spec, row, m.spec, value)
+	return f.h.OptionAttrs(ctx, f.spec, row, m.spec, value)
 }
 
 // Change is one write a mutation receives: the record, the field, the new
@@ -96,41 +111,42 @@ type Change struct{ ID, Field, Value, Version, Key string }
 // Mutation is a named write the page can post.
 type Mutation struct{ spec *livehub.MutationSpec }
 
-// NewMutation registers mutation name. fn runs in a transaction as the
+// Mutation registers mutation name. fn runs in a transaction as the
 // caller; it returns ErrConflict when c.Version is stale. A second
-// mutation of the same name panics.
-func NewMutation(name string, fn func(ctx context.Context, c Change) error) *Mutation {
+// mutation of the same name on this App panics.
+func (l *Live) Mutation(name string, fn func(ctx context.Context, c Change) error) *Mutation {
 	spec := &livehub.MutationSpec{Name: name, Fn: func(ctx context.Context, c livehub.Change) error {
 		return fn(ctx, Change(c))
 	}}
-	livehub.RegisterMutation(spec)
+	l.h.RegisterMutation(spec)
 	return &Mutation{spec: spec}
 }
 
-// Changed stages a write to entity's record id on ctx's transaction. It
-// goes out after the outer commit and is dropped on rollback, savepoint
-// rollback included; outside a transaction it goes out at once. values
-// holds each By column the write touched, mapped to its value or to a
-// slice of its old and new values. A By column missing from values
-// refreshes every region that depends on that column.
-func Changed(ctx context.Context, entity, id string, values map[string]any) {
-	livehub.Changed(ctx, entity, id, values)
+// Changed tells this App's live data about a write to entity's record id
+// that did not go through the CRUD routes. Inside a transaction it waits
+// for the outer commit and is dropped on rollback, savepoint rollback
+// included; outside one it goes out at once. values holds each By column
+// the write touched, mapped to its value or to a slice of its old and new
+// values. A By column missing from values refreshes every region that
+// depends on that column.
+func (l *Live) Changed(ctx context.Context, entity, id string, values map[string]any) {
+	l.h.Changed(ctx, entity, id, values)
 }
 
-// Version is the version Field.Render stamps on row; a mutation compares
-// it with Change.Version to detect a stale write.
-func Version(row map[string]any) string { return livehub.Version(row) }
+// VersionColumn versions entity's records by its integer column instead
+// of updated_at, which a fast pair of writes can tie. Every write to the
+// entity must raise the column, the CRUD routes' included, or its fields
+// stop moving: the page takes only a newer version. A second, different
+// column for one entity panics.
+func (l *Live) VersionColumn(entity, column string) {
+	l.h.RegisterVersionColumn(entity, column)
+}
 
-// Flush sends the changes ctx's transaction staged without waiting out
-// the flush window, or, outside a transaction, every waiting frame.
-func Flush(ctx context.Context) { livehub.Flush(ctx) }
-
-// Option configures live data on an App; see framework.WithLive.
-type Option func(*livehub.Hub)
-
-// Window bounds the adaptive flush window: frames go out at once after a
-// quiet spell, then batch over a window that grows from min to max under
-// load. The defaults are 100 ms and 400 ms.
-func Window(min, max time.Duration) Option {
-	return func(h *livehub.Hub) { h.SetWindow(min, max) }
+// Version is the version Field.Render stamps on a row of entity; a
+// mutation compares it with Change.Version to detect a stale write. It is
+// "w" and the VersionColumn's value when one is declared and holds a
+// non-negative integer, else "v" and updated_at in Unix microseconds,
+// else "h" and a hash of the row.
+func (l *Live) Version(entity string, row map[string]any) string {
+	return l.h.Version(entity, row)
 }

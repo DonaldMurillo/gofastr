@@ -25,7 +25,7 @@ import (
 // viewer cannot read is not found), claims the row's version with a
 // compare-and-set UPDATE (a stale version is a conflict), then writes.
 // CRUD writes report themselves to framework/live; the plain SQL ones
-// call live.Changed.
+// call App.Live().Changed.
 
 // statusErr is a refusal with the HTTP status it answers. live mutations
 // read the status through StatusCode.
@@ -61,7 +61,7 @@ func setIssueField(ctx context.Context, c live.Change) error {
 		if err != nil {
 			return notFoundOr(err)
 		}
-		if live.Version(row) != c.Version {
+		if theApp.Live().Version("issues", row) != c.Version {
 			return errConflict
 		}
 		it := toIssue(row)
@@ -99,7 +99,7 @@ func touchBlocked(ctx context.Context, id string) error {
 		if err != nil {
 			continue
 		}
-		live.Changed(ctx, "issues", str(blocked["id"]), map[string]any{"project_id": str(blocked["projectId"])})
+		theApp.Live().Changed(ctx, "issues", str(blocked["id"]), map[string]any{"project_id": str(blocked["projectId"])})
 	}
 	return nil
 }
@@ -406,7 +406,7 @@ func rerank(ctx context.Context, tx *sql.Tx, projectID string, order []string, b
 		return err
 	}
 	for _, id := range moved {
-		live.Changed(ctx, "issues", id, map[string]any{"project_id": projectID})
+		theApp.Live().Changed(ctx, "issues", id, map[string]any{"project_id": projectID})
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 	ui "github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -22,22 +23,36 @@ func viewerDeps(extra ...live.Dep) []live.Dep {
 	}, extra...)
 }
 
+// The App's live fields, mutation and regions. registerLive sets them
+// on the one running App (theApp).
 var (
-	statusLive = live.NewField("issues", "status", func(_ context.Context, row map[string]any) render.HTML {
-		return statusBadge(str(row["status"]))
-	})
-	priorityLive = live.NewField("issues", "priority", func(_ context.Context, row map[string]any) render.HTML {
-		return priorityBadge(str(row["priority"]))
-	})
+	statusLive, priorityLive *live.Field
 
 	// issueFieldMutation sets an issue's priority or status.
-	issueFieldMutation = live.NewMutation("issue-field", setIssueField)
+	issueFieldMutation *live.Mutation
 
-	progressLive    = live.NewRegion("progress", progressRegion, viewerDeps(live.On("issues", "project_id"))...)
-	issueListLive   = live.NewRegion("issue-list", issueListRegion, viewerDeps(live.On("issues", "project_id"))...)
-	boardLive       = live.NewRegion("board", boardRegion, viewerDeps(live.On("issues", "project_id"))...)
-	issueDetailLive = live.NewRegion("issue-detail", issueDetailRegion, viewerDeps(live.On("issues", "id"))...)
+	progressLive, issueListLive, boardLive, issueDetailLive *live.Region
 )
+
+// registerLive registers the fields, the mutation and the regions on
+// app. Every region below is rendered with a param for each By column
+// it declares: project_id, or id for the detail.
+func registerLive(app *framework.App) {
+	lv := app.Live()
+	statusLive = lv.Field("issues", "status", func(_ context.Context, row map[string]any) render.HTML {
+		return statusBadge(str(row["status"]))
+	})
+	priorityLive = lv.Field("issues", "priority", func(_ context.Context, row map[string]any) render.HTML {
+		return priorityBadge(str(row["priority"]))
+	})
+	issueFieldMutation = lv.Mutation("issue-field", setIssueField)
+
+	byProject := viewerDeps(live.On("issues", "project_id"))
+	progressLive = lv.Region("progress", progressRegion, byProject...)
+	issueListLive = lv.Region("issue-list", issueListRegion, byProject...)
+	boardLive = lv.Region("board", boardRegion, byProject...)
+	issueDetailLive = lv.Region("issue-detail", issueDetailRegion, viewerDeps(live.On("issues", "id"))...)
+}
 
 // lostAccess is what a project region shows once its viewer can no
 // longer read the project, such as after leaving the team.

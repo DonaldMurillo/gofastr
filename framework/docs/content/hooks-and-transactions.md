@@ -79,11 +79,12 @@ blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
 - `Get` answers the same not-found error for a missing row and for one the
   caller may not read (`crud.IsNotFound` reports true for both), so a
   caller cannot probe ids.
-- `List`, `Count`, `Exists`, `CountRelated` and `ExistsRelated` refuse a
+- `List`, `Count`, `Exists` and `CountRelated` refuse a
   caller the list route refuses with an error wrapping `crud.ErrForbidden`,
   on an empty page too.
-- `Count` and `Exists` count what `List` returns. `AfterList` may not add
-  or drop rows, so the count never includes a row the list hides.
+- `Count` counts the rows `List` returns, and `Exists` reports whether
+  there is one, stopping at the first. `AfterList` may not add or drop
+  rows, so neither sees a row the list hides.
 - `CountRelated(relation, ids, opts)` counts, for each id, the related rows
   the caller may read: the target's own gates, scopes and `BeforeList`
   apply (and `BeforeGet` for a to-one relation, as `?include=` runs it).
@@ -91,8 +92,6 @@ blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
   hooks. A parent the caller may not read counts zero, and every id comes
   back in the map. `opts` filters the target rows with `Filters`, `Where`
   and `Search`. The ids run in one grouped query per 400.
-- `ExistsRelated` is `CountRelated` answering whether each count is above
-  zero.
 - `Get` and `List` includes, and `NestedFilters`, check that the caller may
   read the target, and reach a target with CRUD off.
 - `ProjectEvent(ev)` shows a lifecycle event of this entity as `Get` would
@@ -145,7 +144,8 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 - **Options:** Pass `framework.TxIsolation(sql.LevelSerializable)` or `framework.TxReadOnly()` on the outermost `App.InTx` (passing options on a nested `InTx` returns `framework.ErrTxOptionsNested`).
 - On SQLite, `App.InTx` releases the read-only connection before running after-commit callbacks. A callback can use the database even when the pool has a single connection.
 - **Events on commit:** Lifecycle events emitted inside `App.InTx` are queued and published only after the outer transaction commits. If you manage a `*sql.Tx` manually instead of `App.InTx`, attach a commit queue with `ctx, q := db.WithTxQueue(ctx, tx)` and call `q.RunAfterCommit()` after `tx.Commit()`.
-- **Prepared statements:** CRUD inside a transaction reuses the pool's [statement cache](statement-cache.md) through `Tx.StmtContext`. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` never warms the cache.
+- **Prepared statements:** CRUD inside a transaction reuses the App's [statement cache](statement-cache.md) through `Tx.StmtContext`. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` never warms the cache.
+- **Deduplicated after-commit work:** `q.AddOnce(key, max, fn)` queues `fn` unless the queue already holds `key` or already holds `max` keys. The keys live on the queue, so a rollback discards them with the work.
 - **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`.
 - **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
 
