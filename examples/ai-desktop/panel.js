@@ -5,6 +5,7 @@ window.addEventListener('load', async () => {
   const provider = document.querySelector('select[name=provider]');
   const status = byID('status');
   const answer = byID('answer');
+  let operation = '';
   let linked = false, streaming = false, review = '';
   function controls(active) {
     provider.disabled = linked || active;
@@ -17,15 +18,15 @@ window.addEventListener('load', async () => {
   try {
     await window.__gofastr.loadModule('desktop');
     const bridge = window.__gofastr.desktop;
-    bridge.on('ticket_delta', text => {
-      if (streaming) answer.append(document.createTextNode(text));
+    bridge.on('ticket_delta', ({ operation: source, text }) => {
+      if (streaming && source === operation) answer.append(document.createTextNode(text));
     });
     provider.onchange = () => { byID('usage').hidden = provider.value !== 'plan'; };
     provider.onchange();
     byID('usage').onclick = () => bridge.call('tickets', 'usage', { provider: provider.value }).catch(() => {
       status.textContent = 'Visit https://chatgpt.com/settings/usage in your system browser.';
     });
-    byID('cancel').onclick = () => bridge.call('tickets', 'cancel').catch(() => {
+    byID('cancel').onclick = () => bridge.call('tickets', 'cancel', { operation }).catch(() => {
       status.textContent = 'Unable to cancel. Try again.';
     });
     async function perform(action) {
@@ -34,7 +35,8 @@ window.addEventListener('load', async () => {
         status.textContent = 'Select at least one ticket.';
         return;
       }
-      const request = { provider: provider.value, model: model.value, tickets, review };
+      operation = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      const request = { operation, provider: provider.value, model: model.value, tickets, review };
       review = '';
       controls(true);
       byID('cancel').disabled = ['confirm', 'disconnect'].includes(action);
@@ -73,7 +75,12 @@ window.addEventListener('load', async () => {
           answer.textContent = result;
           status.textContent = 'Summary ready';
         }
-      } catch {
+      } catch (error) {
+        if (error?.code === 'cancelled' && action !== 'confirm' && action !== 'disconnect') {
+          answer.textContent = '';
+          status.textContent = 'Cancelled';
+          return;
+        }
         if (action !== 'confirm') answer.textContent = '';
         if (action === 'disconnect') {
           byID('identity').textContent = '';
@@ -87,6 +94,7 @@ window.addEventListener('load', async () => {
           ? 'Disconnect could not be confirmed. Check protected storage and retry Disconnect.'
           : 'Stopped. Check permissions, account access and local secure storage, then reconnect.';
       } finally {
+        operation = '';
         streaming = false;
         controls(false);
       }
