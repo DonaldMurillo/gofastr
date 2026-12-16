@@ -207,7 +207,8 @@
         NS.loadModule('formerrors').then(() => NS._formErrors.report(form, resp.status, txt, opts)).catch(() => {});
         return;
       }
-      if (form.querySelector('[aria-invalid="true"]')) {
+      if (NS._formErrors) NS._formErrors.clear(form);
+      else if (form.querySelector('[aria-invalid="true"]')) {
         NS.loadModule('formerrors').then(() => NS._formErrors.clear(form)).catch(() => {});
       }
       NS._inval?.(resp);
@@ -288,9 +289,6 @@
     _rpcLatest.set(node, tok);
     if (formSource) _rpcLatest.set(formSource, tok);
     const stale = () => _rpcLatest.get(formSource || node) !== tok;
-    // A retry starts clean (the formerrors module placed the previous
-    // attempt's messages; nothing to clear until it has loaded).
-    if (formSource && NS._formErrors) NS._formErrors.clear(formSource);
     // A non-form carrier can still own form controls: the combobox
     // renders a <div> carrier so an embedding host <form> survives HTML
     // parsing. Serialize its named, enabled controls exactly like a
@@ -413,10 +411,13 @@
         return;
       }
       formResult(formSource, true);
-      // A form the server rendered with errors (aria-invalid) clears
-      // them on success too, loading the module if no refusal has yet.
-      if (formSource && formSource.querySelector('[aria-invalid="true"]')) {
-        NS.loadModule('formerrors').then(() => NS._formErrors.clear(formSource)).catch(() => {});
+      // Clear prior errors only after the server accepts the form (not before
+      // fetch, which flashes borders and collapses error slots mid-flight).
+      if (formSource) {
+        if (NS._formErrors) NS._formErrors.clear(formSource);
+        else if (formSource.querySelector('[aria-invalid="true"]')) {
+          NS.loadModule('formerrors').then(() => { if (!stale()) NS._formErrors.clear(formSource); }).catch(() => {});
+        }
       }
 
       // nav is absent from the embed composition, so invalidation is optional.

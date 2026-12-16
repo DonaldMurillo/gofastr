@@ -260,3 +260,93 @@ func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
 		t.Errorf("reload scrollY = %v, want ≈900 from the write when the page went hidden", y)
 	}
 }
+
+// TestReloadRestoresDisclosuresAndElementScrollBeforePaint proves that
+// persistent disclosures, keyed scroll containers, and window scroll all
+// restore synchronously before DOMContentLoaded / first paint on reload,
+// and that a subgroup containing the active page stays open even when
+// sessionStorage recorded it closed.
+func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(js))
+	})
+	mux.HandleFunc("/docs", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html><head><title>docs</title>`+
+			`<script type="application/json" id="gofastr-routes">[{"path":"/docs"}]</script>`+
+			`<script>window.__dcl = null; document.addEventListener('DOMContentLoaded', () => {`+
+			`const sb = document.getElementById('sb');`+
+			`window.__dcl = {`+
+			`  g1: document.getElementById('g1').open,`+
+			`  gActive: document.getElementById('g-active').open,`+
+			`  sbTop: sb.scrollTop,`+
+			`  sbFlag: !!sb._cuiScrollRestored,`+
+			`  winY: window.scrollY,`+
+			`  tocHref: document.querySelector('[data-hui-toc] a.is-active[aria-current="true"]')?.getAttribute('href') || ''`+
+			`};});</script>`+
+			`<script defer src="/__gofastr/runtime.js"></script>`+
+			`</head><body><main role="main">`+
+			`<div id="sb" data-cui-scroll-persist="docs-rail" style="height:160px;overflow-y:auto">`+
+			`<details id="g1" data-hui-disclosure-persist="docs:g1"><summary>Group 1</summary><div style="height:400px">G1</div></details>`+
+			`<details id="g-active" data-hui-disclosure-persist="docs:active"><summary>Active</summary><a href="/docs" aria-current="page">Current</a><div style="height:400px">G2</div></details>`+
+			`</div>`+
+			`<nav data-hui-toc><a id="t1" href="#intro">Intro</a><a id="t2" href="#details">Details</a></nav>`+
+			`<div style="height:3000px"></div>`+
+			`</main></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var dcl struct {
+		G1      bool    `json:"g1"`
+		GActive bool    `json:"gActive"`
+		SbTop   float64 `json:"sbTop"`
+		SbFlag  bool    `json:"sbFlag"`
+		WinY    float64 `json:"winY"`
+		TocHref string  `json:"tocHref"`
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/docs"),
+		chromedp.WaitVisible(chromedp.ID(`sb`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			document.getElementById('g1').open = true;
+			sessionStorage.setItem('gofastr.disclosure.' + encodeURIComponent('docs:g1'), '1');
+			sessionStorage.setItem('gofastr.disclosure.' + encodeURIComponent('docs:active'), '0');
+			document.getElementById('t2').classList.add('is-active');
+			document.getElementById('sb').scrollTop = 240;
+			window.scrollTo(0, 650);
+		})()`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedp.Reload(),
+		chromedp.WaitVisible(chromedp.ID(`sb`)),
+		chromedptest.EvalInto(`window.__dcl`, &dcl),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !dcl.G1 {
+		t.Error("persisted disclosure g1 was not open before DOMContentLoaded")
+	}
+	if !dcl.GActive {
+		t.Error("disclosure holding aria-current=page was not forced open before DOMContentLoaded")
+	}
+	if dcl.SbTop < 220 || dcl.SbTop > 260 {
+		t.Errorf("sidebar scrollTop at DOMContentLoaded = %v, want ≈240", dcl.SbTop)
+	}
+	if !dcl.SbFlag {
+		t.Error("restored sidebar missing _cuiScrollRestored marker")
+	}
+	if dcl.WinY < 550 || dcl.WinY > 750 {
+		t.Errorf("window scrollY at DOMContentLoaded = %v, want ≈650", dcl.WinY)
+	}
+	if dcl.TocHref != "#details" {
+		t.Errorf("TOC active href at DOMContentLoaded = %q, want #details", dcl.TocHref)
+	}
+}

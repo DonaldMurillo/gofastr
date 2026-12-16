@@ -1130,7 +1130,7 @@ func handleFormProjectDemo(w http.ResponseWriter, r *http.Request) {
 	}
 	violations := map[string][]schema.Violation{}
 	if !isSlugToken(body.Slug) {
-		violations["project_slug"] = []schema.Violation{{Reason: schema.ReasonPattern, Params: map[string]any{"pattern": "lowercase letters, digits, hyphens (3+ chars)"}}}
+		violations["project_slug"] = []schema.Violation{{Reason: schema.ReasonPattern, Params: map[string]any{"pattern": "^[a-z0-9-]{3,}$"}}}
 	}
 	seats, err := strconv.Atoi(strings.TrimSpace(body.Seats))
 	if err != nil || seats < 1 {

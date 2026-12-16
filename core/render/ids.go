@@ -13,6 +13,27 @@ import (
 
 type idScopeKey struct{}
 
+type requestPathKey struct{}
+
+// WithRequestPath returns ctx carrying path, the current request's URL path,
+// so navigation components can mark the active link and open its ancestor
+// groups during SSR without each call site threading CurrentPath by hand.
+func WithRequestPath(ctx context.Context, path string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestPathKey{}, path)
+}
+
+// RequestPath returns the request path attached to ctx by WithRequestPath, or "".
+func RequestPath(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	p, _ := ctx.Value(requestPathKey{}).(string)
+	return p
+}
+
 type idScope struct {
 	mu      sync.Mutex
 	taken   map[string]bool

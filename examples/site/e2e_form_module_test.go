@@ -90,10 +90,10 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 		t.Errorf("reveal button has no visible word: %q", result.BtnText)
 	}
 
-	// Click the reveal button: the headless module retypes the input
-	// and flips aria-pressed. It is a toggle button (the APG pattern):
-	// the accessible name and the visible word stay as rendered.
-	var afterLabel, afterText, afterPressed string
+	// Click the reveal button: the headless module retypes the input and
+	// swaps both visible text and aria-label to Hide / Hide password (no aria-pressed).
+	var afterLabel, afterText string
+	var hasPressed bool
 	err = chromedp.Do(ctx,
 		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-hui-reveal]');
@@ -111,8 +111,8 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 		})()`, &afterText),
 		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-hui-reveal]');
-			return btn ? btn.getAttribute('aria-pressed') : '';
-		})()`, &afterPressed),
+			return !!(btn && btn.hasAttribute('aria-pressed'));
+		})()`, &hasPressed),
 	)
 	if err != nil {
 		t.Fatalf("chromedp reveal click: %v", err)
@@ -120,14 +120,14 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 	if result.Type != "text" {
 		t.Errorf("expected type=text after reveal, got %q", result.Type)
 	}
-	if afterPressed != "true" {
-		t.Errorf("expected aria-pressed=true after reveal, got %q", afterPressed)
+	if hasPressed {
+		t.Errorf("expected no aria-pressed on Show/Hide action button")
 	}
-	if afterLabel != result.Label {
-		t.Errorf("expected the accessible name to stay %q (aria-pressed carries the state), got %q", result.Label, afterLabel)
+	if !strings.Contains(strings.ToLower(afterLabel), "hide") {
+		t.Errorf("expected aria-label containing 'hide' after reveal, got %q", afterLabel)
 	}
-	if strings.TrimSpace(afterText) != strings.TrimSpace(result.BtnText) {
-		t.Errorf("expected the visible word to stay %q, got %q", result.BtnText, afterText)
+	if strings.TrimSpace(afterText) != "Hide" {
+		t.Errorf("expected visible word Hide after reveal, got %q", afterText)
 	}
 }
 

@@ -17,7 +17,7 @@
 (function () {
   'use strict';
   const NAME = 'headless';
-  const NS = window.__gofastr = window.__gofastr || {};
+  const NS = window.__gofastr ||= {};
   // The kernel fetches a module once per page, but anything that
   // evaluates this file a second time must bind nothing twice.
   if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, NAME)) return;
@@ -30,8 +30,7 @@
   // document, or owned by a WeakMap, so running past this point twice
   // binds nothing twice — but only the flag first keeps a half-failed
   // file from being retried into a double install.
-  NS.loadedModules = NS.loadedModules || {};
-  NS.loadedModules[NAME] = true;
+  (NS.loadedModules ||= {})[NAME] = true;
 
   const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
   const DKEY = 'hui.system.dismissed';
@@ -42,36 +41,31 @@
   const say = (el, t) => { el.textContent = ''; requestAnimationFrame(() => { el.textContent = t; }); };
   const doc = document;
 
-  function within(root, sel) {
-    const out = [];
-    if (root.matches?.(sel)) out.push(root);
-    if (root.querySelectorAll) out.push(...qa(root, sel));
-    return out;
-  }
-
+  const within = (r, s) => [...(r.matches?.(s) ? [r] : []), ...(r.querySelectorAll ? qa(r, s) : [])];
   const armed = new WeakMap();
-  function once(el, kind) {
-    let k = armed.get(el);
-    if (!k) armed.set(el, k = new Set());
-    if (k.has(kind)) return false;
-    k.add(kind);
-    return true;
-  }
+  const once = (el, k) => {
+    let s = armed.get(el);
+    if (!s) armed.set(el, s = new Set());
+    return !s.has(k) && !!s.add(k);
+  };
 
   // ─── reveal (Password) ──────────────────────────────────────────
 
   // reveal retypes the input and swaps both the button's visible text
   // and its accessible name, so both say what the button will do NEXT.
-  // All four strings came from the component's words as data-*, which
-  // is why none is said here. The caret is kept where the reader left
-  // it: a reveal that costs the typing position fights the person
+  // The alternate hide strings come from data-hui-reveal-hide* on the
+  // button, and the initial show strings are cached on first click so
+  // no English words live in script. The caret is kept where the reader
+  // left it: a reveal that costs the typing position fights the person
   // using it.
   function reveal(btn) {
     const shell = btn.closest('[data-hui-affix]'), input = shell && q(shell, '[data-hui-affix-input]');
     if (!input) return;
-    const shown = input.type === 'text';
-    input.type = shown ? 'password' : 'text';
-    btn.setAttribute('aria-pressed', String(!shown));
+    const show = input.type !== 'text', s = btn._rs || (btn._rs = [btn.textContent, ga(btn, 'aria-label')]);
+    input.type = show ? 'text' : 'password';
+    btn.textContent = (show && btn.dataset.huiRevealHide) || s[0];
+    const lbl = (show && btn.dataset.huiRevealHideLabel) || s[1];
+    if (lbl) btn.setAttribute('aria-label', lbl);
     const at = input.value.length;
     input.focus();
     try { input.setSelectionRange(at, at); } catch {}
@@ -91,7 +85,7 @@
     if (HEX.test(v)) {
       swatch.value = v.length === 4 ? '#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3] : v;
       shell.removeAttribute('data-invalid');
-    } else if (v !== '') {
+    } else if (v) {
       shell.setAttribute('data-invalid', '');
     }
   }
@@ -104,22 +98,20 @@
   // NEW form element with the same errors is focused, because a reader
   // who submitted again and failed again has to be told.
   function armErrors(root) {
-    let done = false;
+    let done;
     for (const f of within(root, '[data-hui-form-errors]')) {
       const s = q(f, '[role="alert"][tabindex="-1"]');
-      if (!s || !once(f, 'errors')) continue;
-      if (!done) { s.focus(); done = true; }
+      if (s && once(f, 'errors') && !done) { s.focus(); done = 1; }
     }
   }
 
   function armActions(root) {
     for (const btn of within(root, '[data-hui-action]')) {
-      const idle = q(btn, '[data-hui-action-idle]'), done = q(btn, '[data-hui-action-done]'), endpoint = ga(btn, 'data-hui-action-endpoint');
+      const idle = q(btn, '[data-hui-action-idle]'), done = q(btn, '[data-hui-action-done]'), endpoint = btn.dataset.huiActionEndpoint;
       if (!idle || !done || !endpoint) continue;
-      const spec = { endpoint, method: ga(btn, 'data-hui-action-method') || 'POST', idle, done, pressed: ga(btn, 'aria-pressed') !== null };
-      const group = ga(btn, 'data-hui-action-group');
-      if (group) spec.group = group;
-      if (btn.hasAttribute('data-hui-action-untoggle')) spec.untoggle = ga(btn, 'data-hui-action-untoggle') || '';
+      const spec = { endpoint, method: btn.dataset.huiActionMethod || 'POST', idle, done, pressed: btn.hasAttribute('aria-pressed') };
+      if (btn.dataset.huiActionGroup) spec.group = btn.dataset.huiActionGroup;
+      if (btn.hasAttribute('data-hui-action-untoggle')) spec.untoggle = btn.dataset.huiActionUntoggle || '';
       NS.action.bind(btn, spec);
     }
   }
@@ -130,9 +122,7 @@
     list.textContent = '';
     const files = input.files || [], names = [];
     for (const f of files) {
-      const li = doc.createElement('li');
-      li.textContent = f.name;
-      list.appendChild(li);
+      list.appendChild(doc.createElement('li')).textContent = f.name;
       names.push(f.name);
     }
     if (!status) return;
@@ -146,12 +136,12 @@
 
   function armDrop(root) {
     if (!once(root, 'drop')) return;
-    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); }, clr = () => { delete root.dataset.huiDropOver; };
     for (const ev of ['dragenter', 'dragover']) on(root, ev, (e) => { stop(e); root.dataset.huiDropOver = ''; });
-    on(root, 'dragleave', () => { delete root.dataset.huiDropOver; });
+    on(root, 'dragleave', clr);
     on(root, 'drop', (e) => {
       stop(e);
-      delete root.dataset.huiDropOver;
+      clr();
       const input = doc.getElementById(root.dataset.huiDropInput);
       if (!input || input.disabled || !e.dataTransfer) return;
       let dropped = e.dataTransfer.files;
@@ -166,8 +156,8 @@
     });
   }
 
-  const dismissed = new Set();
-  try { for (const s of JSON.parse(sessionStorage.getItem(DKEY) || '[]')) dismissed.add(s); } catch {}
+  let dismissed;
+  try { dismissed = new Set(JSON.parse(sessionStorage.getItem(DKEY) || '[]')); } catch { dismissed = new Set(); }
 
   function dismissID(id) {
     dismissed.add(id);
@@ -227,8 +217,7 @@
       for (const a of qa(x, '[' + CSS.escape(p[0]) + ']')) {
         if (ga(a, p[0]) === p[1]) { el = a; break; }
       }
-      if (!el && p[0] === 'data-hui-page') el = q(x, '[aria-current="page"]');
-      if (!el) el = q(x, '[data-hui-table-scroll]');
+      if (!el) el = (p[0] === 'data-hui-page' && q(x, '[aria-current="page"]')) || q(x, '[data-hui-table-scroll]');
       el.focus({ preventScroll: !0 });
       const status = q(x, '[data-hui-table-status]');
       if (status) say(status, ga(x, 'data-hui-table-announcement') || '');
@@ -244,9 +233,9 @@
     return x ? [...qa(x, 'input[type="checkbox"]')].filter((b) => b !== all && b.name === name && !b.disabled) : [];
   }
   function syncSelectAll(all) {
-    const boxes = selectGroup(all), on = boxes.filter((b) => b.checked).length;
-    all.checked = boxes.length > 0 && on === boxes.length;
-    all.indeterminate = on > 0 && on < boxes.length;
+    const boxes = selectGroup(all), n = boxes.length, on = boxes.filter((b) => b.checked).length;
+    all.checked = !!n && on === n;
+    all.indeterminate = !!on && on < n;
   }
   function armSelectAll(root, emit) {
     for (const all of within(root, '[data-hui-table-select-all]')) syncSelectAll(all);
@@ -283,10 +272,8 @@
     NS._huiTableSwap = table && [attr, ga(c, attr), table.parentNode, Date.now()];
     const btn = t.closest('[data-hui-reveal]');
     if (btn) { e.preventDefault(); reveal(btn); return; }
-    const dismiss = t.closest('[data-hui-system-dismiss]');
-    if (dismiss) {
-      const el = dismiss.closest('[data-hui-system]');
-      if (!el) return;
+    const dismiss = t.closest('[data-hui-system-dismiss]'), el = dismiss?.closest('[data-hui-system]');
+    if (el) {
       e.preventDefault();
       el.hidden = true;
       if (el.dataset.huiSystemId) dismissID(el.dataset.huiSystemId);
@@ -313,16 +300,17 @@
       syncSelectAll(t);
       return;
     }
-    const sel = t.type === 'checkbox' && t.closest('[data-hui-selection]');
+    if (t.type !== 'checkbox') return;
+    const sel = t.closest('[data-hui-selection]');
     if (sel) countSelection(sel, true);
-    const x = t.type === 'checkbox' && t.name && t.closest('[data-hui-table]');
+    const x = t.name && t.closest('[data-hui-table]');
     if (!x) return;
     for (const all of qa(x, '[data-hui-table-select-all]')) {
       if (ga(all, 'data-hui-table-select-all') === t.name) syncSelectAll(all);
     }
   });
 
-  on(doc, 'reset', () => { setTimeout(() => armSelectAll(doc, true), 0); });
+  on(doc, 'reset', () => setTimeout(() => armSelectAll(doc, true), 0));
   on(doc, 'action:rolled-back', (e) => {
     const btn = e.target?.closest?.('[data-hui-action]'), s = btn && q(btn, '[data-hui-action-status]');
     if (s) say(s, btn.dataset.huiActionFailed || '');
@@ -341,6 +329,5 @@
   }
 
   scan(doc);
-  NS._moduleScanners = NS._moduleScanners || {};
-  NS._moduleScanners[NAME] = scan;
+  (NS._moduleScanners ||= {})[NAME] = scan;
 })();

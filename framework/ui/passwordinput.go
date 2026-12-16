@@ -127,7 +127,7 @@ func passwordInputCSS(_ style.Theme) string {
   align-self: center;
   margin-inline-end: var(--spacing-sm, 4px);
   min-block-size: calc(var(--fui-density-control-h) - 2 * var(--spacing-sm, 4px));
-  min-inline-size: var(--spacing-touch-target, 44px);
+  min-inline-size: max(var(--spacing-touch-target, 44px), var(--ui-password-reveal-min-width, 3.75rem));
   padding-inline: var(--spacing-md, 8px);
   background: transparent;
   border: 0;
@@ -139,8 +139,7 @@ func passwordInputCSS(_ style.Theme) string {
   cursor: pointer;
   user-select: none;
 }
-.fui-password__reveal:hover,
-.fui-password__reveal[aria-pressed="true"] {
+.fui-password__reveal:hover {
   background: var(--color-surface-soft, #F4F4F5);
   color: var(--color-text, #09090B);
 }

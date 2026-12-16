@@ -201,3 +201,33 @@ func TestFormFieldCSSStylesDisabledInput(t *testing.T) {
 		}
 	}
 }
+
+func TestTemporalInputsResetAppearanceAndBoundWidth(t *testing.T) {
+	fieldCSS := formFieldCSS(style.DefaultTheme())
+	for _, want := range []string{
+		"max-width: 100%;",
+		"min-width: 0;",
+		"-webkit-appearance: none;",
+		"appearance: none;",
+		"::-webkit-date-and-time-value",
+	} {
+		if !strings.Contains(fieldCSS, want) {
+			t.Errorf("formFieldCSS missing iOS temporal overflow guard %q:\n%s", want, fieldCSS)
+		}
+	}
+	tpCSS := timePickerCSS(style.DefaultTheme())
+	for _, want := range []string{
+		"grid-template-columns: minmax(0, 1fr);",
+		"width: 100%;",
+		"max-width: 100%;",
+		"min-width: 0;",
+		"box-sizing: border-box;",
+		"-webkit-appearance: none;",
+		"appearance: none;",
+		"::-webkit-date-and-time-value",
+	} {
+		if !strings.Contains(tpCSS, want) {
+			t.Errorf("timePickerCSS missing iOS temporal overflow guard %q:\n%s", want, tpCSS)
+		}
+	}
+}

@@ -349,8 +349,8 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "error",
 				Title:       "Validation error and calendar alternative",
-				Description: "Show a server-rendered error message alongside a link to DatePicker when ranges or blocked days are needed.",
-				Demo:        exampleDateFieldErrorAndAlternative,
+				Description: "Starts with a 2025 date that fails server validation. Pick a 2026 date and submit to clear the error in place, or open DatePicker for ranges and blocked days.",
+				RenderCtx:   exampleDateFieldErrorAndAlternative,
 				Source:      []string{"exampleDateFieldErrorAndAlternative"},
 			},
 		},
@@ -364,7 +364,7 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Single date selection with month navigation",
-				Description: "Click a day on the calendar or type YYYY-MM-DD in the synced input, step between November and January via the month island, and submit.",
+				Description: "Pick a day on the calendar or enter a date in the synced input, step between November and January via the month island, and submit to inspect the ISO YYYY-MM-DD value.",
 				RenderCtx:   exampleDatePickerSingle,
 				Source:      []string{"exampleDatePickerSingle"},
 				Setup:       []string{"guideSingleDateConfig", "serveGuideSingleDateMonth"},
@@ -394,8 +394,8 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "seconds",
 				Title:       "Seconds precision and validation error",
-				Description: "Setting Step: 1 exposes seconds in the native control; Error displays server validation feedback.",
-				Demo:        exampleDateTimeSecondsAndError,
+				Description: "Step: 1 exposes seconds in the native control. Starts before the 02:30:00 window start — pick a later cutoff and submit to clear the error in place.",
+				RenderCtx:   exampleDateTimeSecondsAndError,
 				Source:      []string{"exampleDateTimeSecondsAndError"},
 			},
 		},
@@ -416,8 +416,8 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "states",
 				Title:       "Seconds precision, error with help, and disabled",
-				Description: "Step: 1 reveals seconds; Error renders beneath Help without hiding the rule; Disabled mutes the control.",
-				Demo:        exampleTimePickerStates,
+				Description: "Step: 1 reveals seconds; Same-day cutoff starts at 19:00 and clears its server error in place when you submit 17:00 or earlier; Disabled mutes the locked control.",
+				RenderCtx:   exampleTimePickerStates,
 				Source:      []string{"exampleTimePickerStates"},
 			},
 		},
@@ -1481,16 +1481,45 @@ func exampleDateFieldBounds(ctx context.Context) render.HTML {
 	)
 }
 
-func exampleDateFieldErrorAndAlternative() render.HTML {
+func exampleDateFieldErrorAndAlternative(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	val := q.Get("guide-expiry-date")
+	if val == "" {
+		val = "2025-12-31"
+	}
+	var errMsg, status string
+	if parsed, err := time.Parse(time.DateOnly, val); err != nil {
+		errMsg = "Enter a valid YYYY-MM-DD date."
+	} else if parsed.Year() < 2026 {
+		errMsg = "Renewal date must be in 2026 or later."
+	} else {
+		status = "Renewal scheduled for " + val + "."
+	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.DateField(ui.DateFieldConfig{
-			ID:    "guide-expiry-date",
-			Name:  "guide-expiry-date",
-			Label: "Certificate renewal",
-			Value: "2025-12-31",
-			Min:   "2026-01-01",
-			Error: "Renewal date must be in 2026 or later.",
-		}),
+		ui.Form(ui.FormConfig{
+			ID:          "guide-datefield-renewal-form",
+			Action:      "/components/datefield",
+			Method:      "GET",
+			NoValidate:  true,
+			SubmitLabel: "Save renewal",
+		},
+			ui.DateField(ui.DateFieldConfig{
+				ID:    "guide-expiry-date",
+				Name:  "guide-expiry-date",
+				Label: "Certificate renewal",
+				Value: val,
+				Min:   "2026-01-01",
+				Error: errMsg,
+			}),
+		),
+		func() render.HTML {
+			if status == "" {
+				return ""
+			}
+			return html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-datefield-renewal": ""}},
+				html.Strong(html.TextConfig{}, render.Text(status)),
+			)
+		}(),
 		ui.Cluster(ui.ClusterConfig{},
 			ui.LinkButton(ui.LinkButtonConfig{
 				Label:   "Need ranges or blocked days? See DatePicker",
@@ -1520,7 +1549,7 @@ func guideSingleDateConfig(ctx context.Context, month, val string) ui.DatePicker
 		Max:        "2027-01-31",
 		Endpoint:   "/__site/datepicker/single-month",
 		Path:       "/components/datepicker",
-		Help:       "Click a day or type YYYY-MM-DD in the synced input.",
+		Help:       "Pick a day on the calendar or enter a date in the input (submits ISO YYYY-MM-DD).",
 		Ctx:        ctx,
 	}
 }
@@ -1654,15 +1683,45 @@ func exampleDateTimeWithTimezone(ctx context.Context) render.HTML {
 	)
 }
 
-func exampleDateTimeSecondsAndError() render.HTML {
-	return ui.DateTimeField(ui.DateTimeFieldConfig{
-		ID:    "guide-window-end",
-		Name:  "guide-window-end",
-		Label: "Maintenance cutoff",
-		Value: "2026-10-15T02:00:00",
-		Step:  1,
-		Error: "Cutoff must be after the start window.",
-	})
+func exampleDateTimeSecondsAndError(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	val := q.Get("guide-window-end")
+	if val == "" {
+		val = "2026-10-15T02:00:00"
+	}
+	var errMsg, status string
+	if val <= "2026-10-15T02:30:00" {
+		errMsg = "Cutoff must be after the 02:30:00 start window."
+	} else {
+		status = "Maintenance cutoff saved: " + val
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Form(ui.FormConfig{
+			ID:          "guide-datetime-cutoff-form",
+			Action:      "/components/datetimefield",
+			Method:      "GET",
+			NoValidate:  true,
+			SubmitLabel: "Save cutoff",
+		},
+			ui.DateTimeField(ui.DateTimeFieldConfig{
+				ID:    "guide-window-end",
+				Name:  "guide-window-end",
+				Label: "Maintenance cutoff",
+				Value: val,
+				Step:  1,
+				Help:  "Start window is 2026-10-15 02:30:00.",
+				Error: errMsg,
+			}),
+		),
+		func() render.HTML {
+			if status == "" {
+				return ""
+			}
+			return html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-datetime-cutoff": ""}},
+				html.Strong(html.TextConfig{}, render.Text(status)),
+			)
+		}(),
+	)
 }
 
 func exampleTimePickerSubmit(ctx context.Context) render.HTML {
@@ -1702,7 +1761,18 @@ func exampleTimePickerSubmit(ctx context.Context) render.HTML {
 	)
 }
 
-func exampleTimePickerStates() render.HTML {
+func exampleTimePickerStates(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	cutoff := q.Get("guide-cutoff")
+	if cutoff == "" {
+		cutoff = "19:00"
+	}
+	var cutoffErr, cutoffStatus string
+	if cutoff > "17:00" {
+		cutoffErr = "Choose 17:00 or earlier."
+	} else {
+		cutoffStatus = "Same-day cutoff saved: " + cutoff
+	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 		ui.TimePicker(ui.TimePickerConfig{
 			ID:    "guide-sync-time",
@@ -1712,15 +1782,31 @@ func exampleTimePickerStates() render.HTML {
 			Step:  1,
 			Help:  "Step: 1 exposes the seconds segment.",
 		}),
-		ui.TimePicker(ui.TimePickerConfig{
-			ID:    "guide-cutoff",
-			Name:  "guide-cutoff",
-			Label: "Same-day cutoff",
-			Value: "19:00",
-			Max:   "17:00",
-			Help:  "Orders after 17:00 ship the next business day.",
-			Error: "Choose 17:00 or earlier.",
-		}),
+		ui.Form(ui.FormConfig{
+			ID:          "guide-time-cutoff-form",
+			Action:      "/components/timepicker",
+			Method:      "GET",
+			NoValidate:  true,
+			SubmitLabel: "Save cutoff",
+		},
+			ui.TimePicker(ui.TimePickerConfig{
+				ID:    "guide-cutoff",
+				Name:  "guide-cutoff",
+				Label: "Same-day cutoff",
+				Value: cutoff,
+				Max:   "17:00",
+				Help:  "Orders after 17:00 ship the next business day.",
+				Error: cutoffErr,
+			}),
+		),
+		func() render.HTML {
+			if cutoffStatus == "" {
+				return ""
+			}
+			return html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-time-cutoff": ""}},
+				html.Strong(html.TextConfig{}, render.Text(cutoffStatus)),
+			)
+		}(),
 		ui.TimePicker(ui.TimePickerConfig{
 			ID:       "guide-quiet-start",
 			Name:     "guide-quiet-start",

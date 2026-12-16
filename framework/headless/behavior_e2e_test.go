@@ -237,11 +237,11 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 
 	chromedptest.MustDof(t, ctx, "clicking reveal", chromedp.Click(chromedp.CSS(`[data-hui-reveal]`)))
 	probe()
-	if state.Type != "text" || state.Pressed != "true" {
-		t.Fatalf("after the first click: type=%q aria-pressed=%q, want text and true", state.Type, state.Pressed)
+	if state.Type != "text" || state.Pressed != "" {
+		t.Fatalf("after the first click: type=%q aria-pressed=%q, want text and empty", state.Type, state.Pressed)
 	}
-	if state.Label != "Show password" || state.Text != "Show" {
-		t.Fatalf("after the first click: aria-label=%q text=%q, want the name and word unchanged (aria-pressed is the state)", state.Label, state.Text)
+	if state.Label != "Hide password" || state.Text != "Hide" {
+		t.Fatalf("after the first click: aria-label=%q text=%q, want Hide password and Hide", state.Label, state.Text)
 	}
 	if !state.Focused || state.At != state.Len || state.Len != 7 {
 		t.Fatalf("after the first click: focused=%v caret=%d len=%d, want focus at the end of 7 characters", state.Focused, state.At, state.Len)
@@ -249,11 +249,11 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 
 	chromedptest.MustDof(t, ctx, "clicking reveal again", chromedp.Click(chromedp.CSS(`[data-hui-reveal]`)))
 	probe()
-	if state.Type != "password" || state.Pressed != "false" {
-		t.Fatalf("after the second click: type=%q aria-pressed=%q, want password and false", state.Type, state.Pressed)
+	if state.Type != "password" || state.Pressed != "" {
+		t.Fatalf("after the second click: type=%q aria-pressed=%q, want password and empty", state.Type, state.Pressed)
 	}
 	if state.Label != "Show password" || state.Text != "Show" {
-		t.Fatalf("after the second click: aria-label=%q text=%q, want the name and word unchanged", state.Label, state.Text)
+		t.Fatalf("after the second click: aria-label=%q text=%q, want Show password and Show", state.Label, state.Text)
 	}
 }
 

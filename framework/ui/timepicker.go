@@ -104,6 +104,7 @@ var timePickerStyle = registry.RegisterStyle("ui-time-picker", timePickerCSS)
 func timePickerCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-time-picker"] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-xs, 2px);
 }
 [data-cui-comp="ui-time-picker"] .fui-time-picker__label {
@@ -112,8 +113,16 @@ func timePickerCSS(_ style.Theme) string {
   color: var(--color-text, #09090B);
 }
 [data-cui-comp="ui-time-picker"] .fui-time-picker__input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: start;
   min-block-size: var(--spacing-touch-target, 44px);
-  padding: 0 calc(var(--spacing-sm, 4px) * 3);
+  padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
   border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
   border-radius: var(--radii-md, 8px);
   background: var(--color-surface, #FFFFFF);
@@ -121,6 +130,10 @@ func timePickerCSS(_ style.Theme) string {
   font: inherit;
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text, #09090B);
+}
+[data-cui-comp="ui-time-picker"] .fui-time-picker__input::-webkit-date-and-time-value {
+  text-align: start;
+  min-height: 1.5em;
 }
 [data-cui-comp="ui-time-picker"] .fui-time-picker__input:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);

@@ -587,12 +587,15 @@ func TestToggleButtonsKeepOneName(t *testing.T) {
 	hasNot(t, OptimisticAction(OptimisticActionProps{
 		Endpoint: "/follow", IdleLabel: "Follow", SuccessLabel: "Following"}, nil),
 		"aria-label", "a one-shot action pinned a name its flip should change")
-	// The reveal button: one name, one word, and nothing for a script
-	// to swap them to.
+	// The reveal button is an action button without aria-pressed: it
+	// carries the initial Show word and name plus the Hide alternates
+	// for the script to swap in place.
 	pw := Password(PasswordProps{Name: "pw"}, nil)
-	has(t, pw, `aria-label="Show password" aria-pressed="false"`, "the reveal button lost its one name")
-	has(t, pw, `type="button">Show</button>`, "the reveal button lost its one word")
-	hasNot(t, pw, "data-hui-hide-", "the reveal button still ships a second name to swap to")
+	has(t, pw, `aria-label="Show password"`, "the reveal button lost its initial name")
+	has(t, pw, `data-hui-reveal-hide="Hide"`, "the reveal button lost its hide word")
+	has(t, pw, `data-hui-reveal-hide-label="Hide password"`, "the reveal button lost its hide name")
+	has(t, pw, `type="button">Show</button>`, "the reveal button lost its initial word")
+	hasNot(t, pw, "aria-pressed", "the reveal button must not combine aria-pressed with swapping Show/Hide labels")
 }
 
 // The framework's runtime shakes the button on failure and announces

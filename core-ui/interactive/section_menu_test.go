@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 func sampleMenu() SectionMenuConfig {
@@ -299,5 +300,44 @@ func TestSectionMenuInlineTriggerMarksPill(t *testing.T) {
 	cfg.InlineTrigger = true
 	if h := string(SectionMenu(cfg)); !strings.Contains(h, "cui-sheet-pill--inline") {
 		t.Errorf("InlineTrigger should mark the pill:\n%s", h)
+	}
+}
+
+func TestSectionMenuResolvesActiveFromContextAndOpensSubgroup(t *testing.T) {
+	cfg := SectionMenuConfig{
+		AriaLabel: "Components",
+		Ctx:       render.WithRequestPath(context.Background(), "/components/slider/"),
+		Groups: []SectionGroup{
+			{Label: "Components", Href: "/components/", Items: []SectionItem{
+				{Subgroup: "Inputs", Label: "TextField", Href: "/components/textfield"},
+				{Subgroup: "Choices", Label: "Slider", Href: "/components/slider"},
+			}},
+		},
+	}
+	h := string(SectionMenu(cfg))
+	if !strings.Contains(h, `aria-current="page"`) || !strings.Contains(h, `data-cui-activelink=""`) {
+		t.Errorf("expected SSR active link with data-cui-activelink:\n%s", h)
+	}
+	choicesAt := strings.Index(h, `<summary>Choices</summary>`)
+	if choicesAt < 0 {
+		t.Fatalf("missing Choices subgroup:\n%s", h)
+	}
+	beforeChoices := h[max(0, choicesAt-220):choicesAt]
+	if !strings.Contains(beforeChoices, `open=""`) {
+		t.Errorf("active subgroup should render open at SSR:\n%s", beforeChoices)
+	}
+	if !strings.Contains(beforeChoices, `data-hui-disclosure-persist="sm:Components:Components:Choices"`) {
+		t.Errorf("rail subgroup should emit data-hui-disclosure-persist:\n%s", beforeChoices)
+	}
+	if !strings.Contains(h, `data-cui-scroll-persist="sm:Components"`) {
+		t.Errorf("rail body should emit data-cui-scroll-persist:\n%s", h)
+	}
+	if cfg.Groups[0].Items[1].Active {
+		t.Error("SectionMenu must not mutate caller's SectionItem slice")
+	}
+	cfg.NoPersist = true
+	hNoPersist := string(SectionMenu(cfg))
+	if strings.Contains(hNoPersist, "data-hui-disclosure-persist") || strings.Contains(hNoPersist, "data-cui-scroll-persist") {
+		t.Errorf("NoPersist should omit persistence attributes:\n%s", hNoPersist)
 	}
 }

@@ -600,12 +600,12 @@ func TestE2E_PasswordInputGuide(t *testing.T) {
 		// Autofill attributes and spellcheck/autocapitalize guards on both inputs.
 		waitFor(`document.getElementById('guide-pw-current')?.getAttribute('autocomplete') === 'current-password' && document.getElementById('guide-pw-current')?.getAttribute('spellcheck') === 'false'`),
 		waitFor(`document.getElementById('guide-pw-new')?.getAttribute('autocomplete') === 'new-password'`),
-		// Reveal toggle flips type password <-> text, updates aria-pressed, and keeps focus on the input.
+		// Reveal button flips type password <-> text, swaps Show/Hide text & aria-label, and keeps focus on the input.
 		chromedp.SendKeys(chromedp.ID(`guide-pw-current`), "hunter2secret"),
 		chromedp.Click(chromedp.CSS(`#guide-pw-form [data-hui-reveal]`)),
-		waitFor(`document.getElementById('guide-pw-current')?.type === 'text' && document.querySelector('#guide-pw-form [data-hui-reveal]')?.getAttribute('aria-pressed') === 'true' && document.activeElement?.id === 'guide-pw-current'`),
+		waitFor(`document.getElementById('guide-pw-current')?.type === 'text' && document.querySelector('#guide-pw-form [data-hui-reveal]')?.textContent === 'Hide' && document.querySelector('#guide-pw-form [data-hui-reveal]')?.getAttribute('aria-label') === 'Hide password' && document.activeElement?.id === 'guide-pw-current'`),
 		chromedp.Click(chromedp.CSS(`#guide-pw-form [data-hui-reveal]`)),
-		waitFor(`document.getElementById('guide-pw-current')?.type === 'password' && document.querySelector('#guide-pw-form [data-hui-reveal]')?.getAttribute('aria-pressed') === 'false'`),
+		waitFor(`document.getElementById('guide-pw-current')?.type === 'password' && document.querySelector('#guide-pw-form [data-hui-reveal]')?.textContent === 'Show' && document.querySelector('#guide-pw-form [data-hui-reveal]')?.getAttribute('aria-label') === 'Show password'`),
 		// Server validation clears on valid >=12-char passphrase and re-triggers on short submit.
 		waitFor(`document.getElementById('guide-pw-vault')?.getAttribute('aria-invalid') === 'true'`),
 		chromedp.SendKeys(chromedp.ID(`guide-pw-vault`), "correct-horse-battery"),
@@ -981,11 +981,14 @@ func TestE2E_DateAndTimeGuides(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 900),
-		// DateField: native bounds + GET ISO readout.
+		// DateField: native bounds + GET ISO readout + live validation recovery.
 		chromedp.Navigate(base+"/components/datefield"), pageReady(),
 		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-release-date'); el.value = '2026-09-22'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
 		chromedp.Click(chromedp.CSS(`#guide-datefield-form button[type="submit"]`)),
 		waitFor(`document.querySelector('[data-guide-datefield-payload]')?.textContent?.includes('2026-09-22')`),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-expiry-date'); el.value = '2026-01-15'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		chromedp.Click(chromedp.CSS(`#guide-datefield-renewal-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-datefield-renewal]')?.textContent?.includes('2026-01-15') && !document.querySelector('#guide-datefield-renewal-form .fui-field__error')`),
 		// DatePicker: clicking a calendar day syncs input, Next month swaps month island, GET submits booked day.
 		chromedp.Navigate(base+"/components/datepicker"), pageReady(),
 		waitModule(`!!window.__gofastr?.loadedModules?.['headless-datepicker']`),
@@ -996,15 +999,21 @@ func TestE2E_DateAndTimeGuides(t *testing.T) {
 		chromedp.Click(chromedp.CSS(`#guide-stay-form a[data-hui-datepicker-nav="next-month"]`)),
 		waitFor(`document.querySelector('#guide-stay-form .fui-datepicker__caption')?.textContent?.includes('December')`),
 		waitFor(`document.querySelector('#headless a[href="/headless/datepicker"]') !== null`),
-		// DateTimeField: wall-clock + IANA timezone converted to UTC by Go.
+		// DateTimeField: wall-clock + IANA timezone converted to UTC by Go + live cutoff validation.
 		chromedp.Navigate(base+"/components/datetimefield"), pageReady(),
 		chromedp.Click(chromedp.CSS(`#guide-schedule-form button[type="submit"]`)),
 		waitFor(`document.querySelector('[data-guide-datetime-payload]')?.textContent?.includes('2026-10-15T18:30:00Z')`),
-		// TimePicker: 24-hour HH:MM GET readout + disabled cursor.
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-window-end'); el.value = '2026-10-15T03:00:15'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		chromedp.Click(chromedp.CSS(`#guide-datetime-cutoff-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-datetime-cutoff]')?.textContent?.includes('2026-10-15T03:00:15')`),
+		// TimePicker: 24-hour HH:MM GET readout + live cutoff validation + disabled cursor.
 		chromedp.Navigate(base+"/components/timepicker"), pageReady(),
 		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-standup'); el.value = '14:45'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
 		chromedp.Click(chromedp.CSS(`#guide-time-form button[type="submit"]`)),
 		waitFor(`document.querySelector('[data-guide-time-payload]')?.textContent?.includes('14:45')`),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('guide-cutoff'); el.value = '16:30'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		chromedp.Click(chromedp.CSS(`#guide-time-cutoff-form button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-time-cutoff]')?.textContent?.includes('16:30')`),
 		waitFor(`document.getElementById('guide-quiet-start')?.disabled === true && getComputedStyle(document.getElementById('guide-quiet-start')).cursor === 'not-allowed'`),
 	); err != nil {
 		t.Fatalf("date/time guides e2e: %v", err)
@@ -1032,6 +1041,13 @@ func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
 		chromedp.Click(chromedp.CSS(`#guide-form-rpc button[type="submit"]`)),
 		waitFor(`document.getElementById('guide-rpc-slug')?.getAttribute('aria-invalid') === null && document.getElementById('guide-rpc-seats')?.getAttribute('aria-invalid') === null`),
 		waitFor(`document.querySelector('#headless a[href="/headless/form"]') !== null`),
+		// FormField: FormFieldFor starts errored for "meridian", clears in place over SPA GET when given a valid handle.
+		chromedp.Navigate(base+"/components/formfield"), pageReady(),
+		waitFor(`document.getElementById('guide-ff-handle')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-ff-handle-error')?.textContent?.includes('Handle is already taken.')`),
+		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('guide-ff-handle').value = 'acme-ops'; })()`),
+		chromedp.Click(chromedp.CSS(`#guide-ff-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-ff-handle')?.getAttribute('aria-invalid') === null && document.querySelector('[data-guide-ff-status]')?.textContent?.includes('Available: acme-ops')`),
+		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null`),
 		// ValidationSummary: error link jumps focus to #guide-vs-title; correcting fields removes summary.
 		chromedp.Navigate(base+"/components/validationsummary"), pageReady(),
 		chromedp.Click(chromedp.CSS(`#guide-vs-summary a[href="#guide-vs-title"]`)),
