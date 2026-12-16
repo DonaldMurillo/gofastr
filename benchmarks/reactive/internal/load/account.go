@@ -111,6 +111,11 @@ type PushResult struct {
 	Dropped         int64   `json:"dropped"`
 	AudienceQueries uint64  `json:"audience_queries"`
 	PushesPerWrite  float64 `json:"pushes_per_write"`
+	// Syncs are live data syncs (POST /__gofastr/live) and the bytes they
+	// answered; zero on a path that pushes rows instead.
+	Syncs         uint64  `json:"live_syncs"`
+	SyncBytes     uint64  `json:"live_sync_bytes"`
+	SyncsPerWrite float64 `json:"live_syncs_per_write"`
 }
 
 type Wire struct {

@@ -37,6 +37,14 @@ type Delivery interface {
 	Stats() wire.PushStats
 }
 
+// Screens is implemented by a delivery that renders the screens itself,
+// as live regions do. The screen still counts the page and resolves the
+// route; the delivery renders its content as the viewer on ctx.
+type Screens interface {
+	ProjectScreen(ctx context.Context, project int) render.HTML
+	DocScreen(ctx context.Context, doc int) render.HTML
+}
+
 // ErrDenied is a permission refusal.
 var ErrDenied = errors.New("denied")
 

@@ -54,6 +54,7 @@ type ScenarioDigest struct {
 	TTVP99         float64 `json:"ttv_p99_ms"`
 	StmtsPerWrite  float64 `json:"statements_per_write"`
 	PushesPerWrite float64 `json:"pushes_per_write"`
+	SyncsPerWrite  float64 `json:"live_syncs_per_write"`
 	DownKiBPerS    float64 `json:"down_kib_per_s"`
 	Expected       int     `json:"deliveries_expected"`
 	Missed         int     `json:"deliveries_missed"`
@@ -73,7 +74,7 @@ func digest(r *Result) ScenarioDigest {
 		CPUCores: r.Server.CPUCoresAvg, PeakRSSMiB: float64(r.Server.PeakRSS) / (1 << 20),
 		AllocMiBPerS: r.Server.AllocBytesPerS / (1 << 20), GCCount: r.Server.GCCount,
 		MutationP50: m.P50, MutationP95: m.P95, MutationP99: m.P99, TTVP50: t.P50, TTVP95: t.P95, TTVP99: t.P99,
-		StmtsPerWrite: r.DB.StatementsPerWrite, PushesPerWrite: r.Push.PushesPerWrite,
+		StmtsPerWrite: r.DB.StatementsPerWrite, PushesPerWrite: r.Push.PushesPerWrite, SyncsPerWrite: r.Push.SyncsPerWrite,
 		DownKiBPerS: r.Wire.DownPerSecond / 1024, Expected: r.Deliveries.Expected,
 		Missed: r.Deliveries.Missed, Dropped: r.Push.Dropped, Unauthorized: r.Deliveries.Unauthorized + r.Queries.Leaks,
 		FailedMut: r.Mutations.Failed, Converged: fmt.Sprintf("%d/%d", r.Convergence.Converged, r.Convergence.Clients),

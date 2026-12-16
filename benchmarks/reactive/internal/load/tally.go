@@ -200,11 +200,13 @@ func (t *tally) counters(s0, s1, s2 wire.Stats) {
 		Events: diff(s0.Push.Events, s2.Push.Events), Pushes: diff(s0.Push.Pushes, s2.Push.Pushes),
 		PushBytes: diff(s0.Push.PushBytes, s2.Push.PushBytes), Dropped: s2.Push.Dropped - s0.Push.Dropped,
 		AudienceQueries: diff(s0.Push.AudienceQueries, s2.Push.AudienceQueries),
+		Syncs:           diff(s0.HTTP.LiveSyncs, s2.HTTP.LiveSyncs), SyncBytes: diff(s0.HTTP.LiveSyncBytes, s2.HTTP.LiveSyncBytes),
 	}
 	if t.okWrites > 0 {
 		db.StatementsPerWrite = float64(db.Queries+db.Execs) / float64(t.okWrites)
 		db.PreparesPerWrite = float64(db.Prepares) / float64(t.okWrites)
 		push.PushesPerWrite = float64(push.Pushes) / float64(t.okWrites)
+		push.SyncsPerWrite = float64(push.Syncs) / float64(t.okWrites)
 	}
 	t.res.DB, t.res.Push = db, push
 }
@@ -220,6 +222,9 @@ func (t *tally) client(c *client) {
 	if c.kind == "doc" {
 		t.docDeliveries(c, got)
 		t.cursorDeliveries(c, got)
+	}
+	if c.live.on && t.churned[c.user] {
+		t.res.Deliveries.Unauthorized += t.shownWhileRevoked(c)
 	}
 	for _, s := range c.docReads {
 		if t.in(s.start) {
@@ -248,9 +253,12 @@ func (t *tally) receipts(c *client) map[receiptKey][]time.Time {
 	dl := &t.res.Deliveries
 	got := map[receiptKey][]time.Time{}
 	for _, rc := range c.receipts {
+		t.classify(c, rc)
+		if rc.dependent {
+			continue
+		}
 		k := receiptKey{rc.island, rc.causeID, rc.causeV}
 		got[k] = append(got[k], rc.at)
-		t.classify(c, rc)
 	}
 	for k, ts := range got {
 		if len(ts) > 1 && k.island != wire.ScreenIsland {
@@ -268,7 +276,7 @@ func (t *tally) classify(c *client, rc receipt) {
 		if c.kind != "list" || fixture.ProjectOfIssue(issue) != c.project {
 			dl.Misrouted++
 		}
-		if rc.causeID != issue {
+		if rc.causeID != issue || rc.dependent {
 			dl.DependentRows++
 		}
 		dl.Unauthorized += t.unauthorized(c, rc)
@@ -307,6 +315,9 @@ func (t *tally) issueDeliveries(c *client, got map[receiptKey][]time.Time) {
 		}
 		dl.Expected++
 		ts := got[receiptKey{wire.IssueIsland + itoa(wr.issue), wr.issue, wr.version}]
+		if c.live.on {
+			ts = c.firstAtLeast(wire.IssueIsland+itoa(wr.issue), wr.version)
+		}
 		switch {
 		case len(ts) > 0:
 			dl.Delivered++
@@ -331,6 +342,35 @@ func (t *tally) visible(c *client, wr *write, at time.Time) {
 	}
 }
 
+// firstAtLeast is when a live client first showed island at version v or
+// later. A live sync reads the newest row, so a reader that was marked
+// stale by two quick writes shows the second and never the first: the
+// first counts as delivered when the second arrived.
+func (c *client) firstAtLeast(island string, v int) []time.Time {
+	for _, rc := range c.receipts {
+		if !rc.dependent && rc.island == island && rc.causeV >= v {
+			return []time.Time{rc.at}
+		}
+	}
+	return nil
+}
+
+// shownWhileRevoked counts the rows a live client was shown by a sync that
+// started after its membership was revoked and answered before the grant
+// was sent. Such a sync read after the revoke committed, so it must show
+// none.
+func (t *tally) shownWhileRevoked(c *client) int {
+	n := 0
+	for _, s := range c.live.shows {
+		for _, rv := range t.churn[c.user] {
+			if s.rows > 0 && s.sent.After(rv.ack) && s.at.Before(rv.grantStart) {
+				n += s.rows
+			}
+		}
+	}
+	return n
+}
+
 // inGap reports whether a push at at fell while c had no stream. A push
 // queued just before the drop dies with the stream.
 func (c *client) inGap(at time.Time) bool {
@@ -350,6 +390,9 @@ func (t *tally) docDeliveries(c *client, got map[receiptKey][]time.Time) {
 		}
 		dl.DocExpected++
 		ts := got[receiptKey{wire.DocIsland + itoa(d.doc), d.doc, d.revision}]
+		if c.live.on {
+			ts = c.firstAtLeast(wire.DocIsland+itoa(d.doc), d.revision)
+		}
 		if len(ts) > 0 {
 			dl.DocDelivered++
 		}

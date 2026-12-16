@@ -176,6 +176,9 @@ func (p *projectScreen) RenderCtx(ctx context.Context) render.HTML {
 	project := p.id
 	seq := p.s.seq.Load()
 	screen := "p:" + itoa(project)
+	if sc, ok := p.s.Delivery.(Screens); ok && project > 0 {
+		return sc.ProjectScreen(ctx, project)
+	}
 	if _, ok := userOf(ctx); !ok || project == 0 || !p.s.visibleProject(ctx, project) {
 		return RenderScreenState(screen, wire.ScreenDenied, seq)
 	}
@@ -196,7 +199,7 @@ func (p *projectScreen) RenderCtx(ctx context.Context) render.HTML {
 func (p *projectScreen) PresenceTopics(ctx context.Context) []string {
 	u, ok := userOf(ctx)
 	project := p.id
-	if !ok || project == 0 {
+	if _, live := p.s.Delivery.(Screens); live || !ok || project == 0 {
 		return nil
 	}
 	return []string{ProjectTopic(project, u)}
@@ -215,6 +218,9 @@ func (d *docScreen) RenderCtx(ctx context.Context) render.HTML {
 	doc := d.id
 	seq := d.s.seq.Load()
 	screen := "d:" + itoa(doc)
+	if sc, ok := d.s.Delivery.(Screens); ok && doc > 0 {
+		return sc.DocScreen(ctx, doc)
+	}
 	m, err := d.s.docs.GetOne(scoped(ctx), itoa(doc), nil)
 	if doc == 0 || err != nil {
 		return RenderScreenState(screen, wire.ScreenDenied, seq)

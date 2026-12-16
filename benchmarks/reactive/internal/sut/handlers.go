@@ -401,6 +401,7 @@ func (s *Server) Stats() wire.Stats {
 			Mutations: h.mutations.Load(), MutationErrors: h.mutationErrors.Load(), Conflicts: h.conflicts.Load(),
 			Lists: h.lists.Load(), DocReads: h.docReads.Load(), CursorPosts: h.cursorPosts.Load(),
 			Pages: h.pages.Load(), MembershipEdits: h.membership.Load(),
+			LiveSyncs: h.liveSyncs.Load(), LiveSyncBytes: h.liveSyncBytes.Load(), LiveMutations: h.liveMutations.Load(),
 		},
 	}
 }
