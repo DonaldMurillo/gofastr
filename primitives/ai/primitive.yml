@@ -9,7 +9,34 @@ invariants:
     rule: A request names a provider and supported model explicitly. An error or cancellation discards the result and never selects a different provider.
     enforced_by:
       - test: battery/ai.TestRun
+      - test: battery/ai.TestRunDiscardsResultWhenProviderMisbehaves
   - id: completion-required
     rule: The Responses adapter treats deltas as provisional until the provider declares successful completion.
     enforced_by:
       - test: battery/ai/internal/responses.TestRequireCompletion
+      - test: battery/ai/internal/responses.TestFailureEventsBeforeCompletion
+      - test: battery/ai/internal/responses.TestStreamRequiresEventStream
+      - test: battery/ai/internal/responses.TestConsumeStopsOnCancellation
+  - id: request-checked-before-provider
+    rule: Run answers ErrInvalid for an invalid request and ErrUnsupported for a model the provider does not list exactly once, or that lacks JSONSchema for a schema request, before the provider streams.
+    enforced_by:
+      - test: battery/ai.TestRunRefusesInvalidRequestsBeforeTheProvider
+      - test: battery/ai.TestRunChecksModelSupportBeforeTheProvider
+  - id: output-bounded
+    rule: Run returns at most 1 MiB of valid UTF-8 and answers ErrIncomplete when the provider completes without text.
+    enforced_by:
+      - test: battery/ai.TestRunBoundsOutput
+  - id: status-maps-to-sentinel
+    rule: The Responses client turns each status other than 200 into one Err sentinel and a transport failure into ErrUnavailable, or the context's error once it is cancelled, never into text from the response.
+    enforced_by:
+      - test: battery/ai/internal/responses.TestStatusMapsToSentinel
+      - test: battery/ai/internal/responses.TestTransportFailures
+      - test: battery/ai/internal/responses.TestRedirectAndProviderError
+      - test: battery/ai/internal/responses.TestAPIKeyCatalogDropsMalformedListings
+      - test: battery/ai/internal/responses.TestConsumeReportsAnOverlongLineAsUnavailable
+  - id: api-key-adapter-allowlist
+    rule: The OpenAI API adapter refuses a key that is empty or contains a space, tab, CR or LF, offers only allowed models that the account catalog lists, and refuses a schema request for a model not marked JSONSchema without a network call.
+    enforced_by:
+      - test: battery/ai/openai.TestNewRefusesBadKeysAndModels
+      - test: battery/ai/openai.TestModelsIntersectAccountCatalog
+      - test: battery/ai/openai.TestStreamRefusesSchemaOnPlainModel
