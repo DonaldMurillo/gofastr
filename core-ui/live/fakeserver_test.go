@@ -47,9 +47,55 @@ type fakeLive struct {
 	// syncHook runs after a sync computed its answer and before it is
 	// written: a gate the handler waits on (nil: none).
 	syncHook func(i int) chan struct{}
+	// bodyHook runs after a sync wrote its status and headers and
+	// before its body: a gate the handler waits on (nil: none).
+	bodyHook func(i int) chan struct{}
+	// mutAfter runs after a mutation is applied and before it answers,
+	// under the lock: another session's write lands in between.
+	mutAfter func(i int)
+	// maxSubs answers 413 to a sync naming more regions (0: no bound).
+	maxSubs int
+	// refuse answers 413 to a sync it returns true for.
+	refuse func(req syncReq) bool
+	// hash makes versions unordered, the way a row without updated_at
+	// gets them: each later version sorts lower as a string.
+	hash bool
+	// ackHook runs after a mutation is applied and its stale frames
+	// sent, before it answers: a gate the handler waits on (nil: none).
+	ackHook func(i int) chan struct{}
+	// bare answers a committed write without cur, as framework/live
+	// does when its read after the commit fails.
+	bare bool
+	// keep applies a write without moving the record's version, as a
+	// write that leaves updated_at alone does.
+	keep bool
+	// aborted holds the idempotency keys of writes answered with a
+	// dropped connection; a browser retry of one is dropped too.
+	aborted map[string]bool
 	// quit releases every held handler when the test ends, so a test
 	// that fails while a request is held never hangs the server's Close.
 	quit chan struct{}
+}
+
+// ver is the version string of revision n.
+func (f *fakeLive) ver(n int) string {
+	if f.hash {
+		return fmt.Sprintf("h%04x", 0xffff-n)
+	}
+	return "v" + strconv.Itoa(n)
+}
+
+// num is the revision a version string names, 0 when it names none.
+func (f *fakeLive) num(v string) int {
+	if f.hash {
+		n, err := strconv.ParseInt(strings.TrimPrefix(v, "h"), 16, 32)
+		if err != nil || !strings.HasPrefix(v, "h") {
+			return 0
+		}
+		return 0xffff - int(n)
+	}
+	n, _ := strconv.Atoi(strings.TrimPrefix(v, "v"))
+	return n
 }
 
 type fakeRec struct {
@@ -163,15 +209,15 @@ func newFake(t *testing.T, body func(f *fakeLive) string) *fakeLive {
 // field renders one record field the way Field.Render will.
 func (f *fakeLive) field(id, col string) string {
 	r := f.recs[id]
-	return fmt.Sprintf(`<span class="fld" data-cui-live-field="issues.%s" data-cui-live-id="%s" data-cui-live-version="v%d">%s</span>`,
-		col, id, r.v, html.EscapeString(r.f[col]))
+	return fmt.Sprintf(`<span class="fld" data-cui-live-field="issues.%s" data-cui-live-id="%s" data-cui-live-version="%s">%s</span>`,
+		col, id, f.ver(r.v), html.EscapeString(r.f[col]))
 }
 
 // option renders a write trigger the way Field.Option will.
 func (f *fakeLive) option(id, col, value string) string {
 	r := f.recs[id]
-	return fmt.Sprintf(`<button type="button" id="%s-%s-%s" data-cui-live-m="set-%s" data-cui-live-set="issues.%s" data-cui-live-id="%s" data-cui-live-value="%s" data-cui-live-html="%s" data-cui-live-version="v%d">%s</button>`,
-		col, id, value, col, col, id, value, html.EscapeString(value), r.v, value)
+	return fmt.Sprintf(`<button type="button" id="%s-%s-%s" data-cui-live-m="set-%s" data-cui-live-set="issues.%s" data-cui-live-id="%s" data-cui-live-value="%s" data-cui-live-html="%s" data-cui-live-version="%s">%s</button>`,
+		col, id, value, col, col, id, value, html.EscapeString(value), f.ver(r.v), value)
 }
 
 // regionHTML renders a region's content by descriptor. "list" is every
@@ -179,30 +225,43 @@ func (f *fakeLive) option(id, col, value string) string {
 func (f *fakeLive) regionHTML(d string) (string, bool) {
 	switch {
 	case d == "list":
-		var b strings.Builder
-		urgent := 0
-		for _, id := range f.order {
-			r, ok := f.recs[id]
-			if !ok {
-				continue
-			}
-			if r.f["priority"] == "urgent" {
-				urgent++
-			}
-			fmt.Fprintf(&b, `<li id="row-%s">%s %s`, id, f.field(id, "priority"), f.field(id, "status"))
-			for _, v := range []string{"low", "medium", "high", "urgent"} {
-				b.WriteString(f.option(id, "priority", v))
-			}
-			b.WriteString(`</li>`)
-		}
-		return fmt.Sprintf(`<p id="sum">urgent: %d</p><ul>%s</ul>`+
-			`<input id="note" type="text" value=""><button type="button" id="focusme">Focus</button>`+
-			`<details id="more"><summary>More</summary>more</details>`+
-			`<div id="scroller"><div class="tall">tall</div></div>`, urgent, b.String()), true
+		return f.listHTML(), true
+	case d == "sum":
+		// Content without versions, so a change back renders the same tag.
+		return fmt.Sprintf(`<p id="sum">urgent: %d</p><input id="note" type="text" value="">`, f.urgent()), true
 	case strings.HasPrefix(d, "count-"):
 		return fmt.Sprintf(`<span class="count">%d</span>`, len(f.recs)), true
 	}
 	return "", false
+}
+
+func (f *fakeLive) listHTML() string {
+	var b strings.Builder
+	for _, id := range f.order {
+		if _, ok := f.recs[id]; !ok {
+			continue
+		}
+		fmt.Fprintf(&b, `<li id="row-%s">%s %s`, id, f.field(id, "priority"), f.field(id, "status"))
+		for _, v := range []string{"low", "medium", "high", "urgent"} {
+			b.WriteString(f.option(id, "priority", v))
+		}
+		b.WriteString(`</li>`)
+	}
+	return fmt.Sprintf(`<p id="sum">urgent: %d</p><ul>%s</ul>`+
+		`<input id="note" type="text" value=""><button type="button" id="focusme">Focus</button>`+
+		`<details id="more"><summary>More</summary>more</details>`+
+		`<div id="scroller"><div class="tall">tall</div></div>`, f.urgent(), b.String())
+}
+
+// urgent counts the records whose priority is urgent.
+func (f *fakeLive) urgent() int {
+	n := 0
+	for _, r := range f.recs {
+		if r.f["priority"] == "urgent" {
+			n++
+		}
+	}
+	return n
 }
 
 func tagOf(s string) string {
@@ -257,21 +316,22 @@ func (c *fakeConn) send(event, data string, skip int) {
 	c.frames <- fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", c.next, event, data)
 }
 
-// notify sends a stale frame to every connection but origin: every
-// subscription it holds, or 0 when it holds none (its records still
-// ride along on the sync that follows).
+// notify sends a stale frame to every connection: every subscription
+// it holds, and 0 for its held records. Origin, the connection that
+// wrote, gets its regions only: its write's answer carries the record,
+// as framework/live does.
 func (f *fakeLive) notify(origin string) {
 	for id, c := range f.conns {
-		if id == origin {
-			continue
-		}
 		nums := []int{}
 		for n := range c.subs {
 			nums = append(nums, n)
 		}
 		sort.Ints(nums)
+		if id != origin {
+			nums = append([]int{0}, nums...)
+		}
 		if len(nums) == 0 {
-			nums = []int{0}
+			continue
 		}
 		b, _ := json.Marshal(map[string]any{"s": nums})
 		c.send("live", string(b), 0)
@@ -291,16 +351,48 @@ func (f *fakeLive) sync(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	i := len(f.syncs)
 	f.syncs = append(f.syncs, req)
+	out, code := f.syncAnswer(req)
+	hook, body := f.syncHook, f.bodyHook
+	f.mu.Unlock()
+	if code != 0 {
+		http.Error(w, out["error"].(string), code)
+		return
+	}
+	if hook != nil {
+		if gate := hook(i); gate != nil {
+			f.hold(gate)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if gate := callGate(body, i); gate != nil {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		f.hold(gate)
+	}
+	json.NewEncoder(w).Encode(out)
+}
+
+func callGate(hook func(int) chan struct{}, i int) chan struct{} {
+	if hook == nil {
+		return nil
+	}
+	return hook(i)
+}
+
+// syncAnswer applies req to its connection and builds the answer, or
+// an error body and status. Callers hold f.mu.
+func (f *fakeLive) syncAnswer(req syncReq) (map[string]any, int) {
+	if f.maxSubs > 0 && len(req.Subs) > f.maxSubs || f.refuse != nil && f.refuse(req) {
+		return map[string]any{"error": `{"error":"too many regions"}`}, http.StatusRequestEntityTooLarge
+	}
 	c := f.conns[req.C]
 	if c == nil {
-		f.mu.Unlock()
-		http.Error(w, `{"error":"unknown connection"}`, 400)
-		return
+		return map[string]any{"error": `{"error":"unknown connection"}`}, 400
 	}
 	for _, n := range req.Drop {
 		delete(c.subs, n)
 	}
-	out := map[string]any{"subs": f.readRegions(c, req), "recs": map[string]any{}}
+	out := map[string]any{"subs": f.readRegions(c, req)}
 	recs, lost := f.readRecords(req)
 	out["recs"] = recs
 	if len(lost) > 0 {
@@ -309,15 +401,7 @@ func (f *fakeLive) sync(w http.ResponseWriter, r *http.Request) {
 	if gone := goneOf(c, req); len(gone) > 0 {
 		out["gone"] = gone
 	}
-	hook := f.syncHook
-	f.mu.Unlock()
-	if hook != nil {
-		if gate := hook(i); gate != nil {
-			f.hold(gate)
-		}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(out)
+	return out, 0
 }
 
 // readRegions registers each region the sync names on c, then answers
@@ -360,8 +444,8 @@ func (f *fakeLive) readRecords(req syncReq) (map[string]any, map[string][]string
 			rec, ok := f.recs[id]
 			if !ok || e != "issues" {
 				lost[e] = append(lost[e], id)
-			} else if v != "v"+strconv.Itoa(rec.v) {
-				got[id] = map[string]any{"v": "v" + strconv.Itoa(rec.v), "f": f.fieldsOf(rec, req.Fields[e])}
+			} else if v != f.ver(rec.v) {
+				got[id] = map[string]any{"v": f.ver(rec.v), "f": f.fieldsOf(rec, req.Fields[e])}
 			}
 		}
 		if len(got) > 0 {
@@ -410,25 +494,71 @@ func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		json.NewEncoder(w).Encode(v)
 	}
-	if status != 0 {
-		answer(status, map[string]string{"error": "refused"})
+	if code, body := f.refuseMut(i, m, status); code != 0 {
+		answer(code, body)
 		return
+	}
+	rec := f.recs[m.ID]
+	own := f.commit(i, m, rec, status)
+	// v is the version this write committed; cur the record as the
+	// caller reads it now, which another session may have moved since.
+	if f.bare {
+		answer(200, map[string]any{"v": f.ver(own)})
+		return
+	}
+	answer(200, map[string]any{"v": f.ver(own), "cur": map[string]any{"v": f.ver(rec.v), "f": map[string]string{m.Field: html.EscapeString(rec.f[m.Field])}}})
+}
+
+// refuseMut answers a write that commits nothing: a retry of one whose
+// answer was dropped, a refusal from mutHook, a missing record or a
+// stale base. Callers hold f.mu.
+func (f *fakeLive) refuseMut(i int, m mutReq, status int) (int, any) {
+	if f.aborted[m.K] {
+		f.muts[i].Status = statusAbort
+		panic(http.ErrAbortHandler)
+	}
+	if status > 0 {
+		return status, map[string]any{"success": false, "error": "refused", "code": "refused"}
 	}
 	rec, ok := f.recs[m.ID]
 	if !ok {
-		answer(404, map[string]string{"error": "not found"})
-		return
+		return 404, map[string]any{"success": false, "error": "not found", "code": "not_found"}
 	}
-	base, _ := strconv.Atoi(strings.TrimPrefix(m.V, "v"))
-	if rec.changed[m.Field] > base {
-		answer(409, map[string]any{"v": "v" + strconv.Itoa(rec.v), "f": map[string]string{m.Field: html.EscapeString(rec.f[m.Field])}, "error": "Updated elsewhere"})
-		return
+	if rec.changed[m.Field] > f.num(m.V) {
+		return 409, map[string]any{"v": f.ver(rec.v), "f": map[string]string{m.Field: html.EscapeString(rec.f[m.Field])}, "error": "Updated elsewhere"}
 	}
+	return 0, nil
+}
+
+// commit applies the write and tells the other connections, then runs
+// the hooks that drop or hold its answer. It returns the version the
+// write committed. Callers hold f.mu.
+func (f *fakeLive) commit(i int, m mutReq, rec *fakeRec, status int) int {
 	rec.f[m.Field] = m.Value
-	rec.v++
-	rec.changed[m.Field] = rec.v
+	if !f.keep {
+		rec.v++
+		rec.changed[m.Field] = rec.v
+	}
+	own := rec.v
 	f.notify(m.Conn)
-	answer(200, map[string]any{"v": "v" + strconv.Itoa(rec.v), "f": map[string]string{m.Field: html.EscapeString(m.Value)}})
+	if f.mutAfter != nil {
+		f.mutAfter(i)
+	}
+	if status == statusAbort {
+		// Committed, but the answer never arrives.
+		f.muts[i].Status = statusAbort
+		if f.aborted == nil {
+			f.aborted = map[string]bool{}
+		}
+		f.aborted[m.K] = true
+		panic(http.ErrAbortHandler)
+	}
+	if gate := callGate(f.ackHook, i); gate != nil {
+		f.mu.Unlock()
+		f.hold(gate)
+		f.mu.Lock()
+	}
+	return own
 }
 
 func (f *fakeLive) hold(gate chan struct{}) {
@@ -438,11 +568,20 @@ func (f *fakeLive) hold(gate chan struct{}) {
 	}
 }
 
+// statusAbort, from mutHook, applies the write and then drops the
+// connection without an answer.
+const statusAbort = -1
+
 // set changes a record as another session would, and tells every
 // connection when notify is true.
 func (f *fakeLive) set(id, col, value string, notify bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.setLocked(id, col, value, notify)
+}
+
+// setLocked is set for a caller that holds f.mu.
+func (f *fakeLive) setLocked(id, col, value string, notify bool) {
 	rec := f.recs[id]
 	rec.f[col] = value
 	rec.v++

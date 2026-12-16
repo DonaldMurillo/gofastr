@@ -122,9 +122,12 @@ does not order. Compare `live.Version(row)` with `Change.Version` for
 equality in a mutation, as the example does.
 
 Give a live entity an `updated_at` column. The browser module moves a
-field only to a newer version, and it orders two `h` versions as strings,
-so a field on a row without `updated_at` can miss an update whose hash
-sorts lower.
+field only to a newer `v` version, so an answer that lands late never
+undoes a newer one. Two `h` versions have no order: the module applies
+any `h` version the server sends that differs from what it shows, and
+the sync every write starts corrects an older answer that landed after a
+newer one. A field on a row without `updated_at` can therefore show an
+older value for one sync.
 
 ## How a page stays current
 
@@ -170,7 +173,9 @@ POST /__gofastr/live
   replaces the connection's held-record topics with it. Leave it out to
   keep them.
 - A region whose descriptor fails to verify, or whose render answers
-  not-found, 401 or 403, goes in `gone` and is unsubscribed.
+  not-found, 401 or 403, goes in `gone` and is unsubscribed. The page
+  empties that region and keeps its element, so a viewer who lost access
+  stops seeing its rows.
 - A held record the viewer cannot read, or that no longer exists, goes in
   `lost`.
 - The descriptor binds the viewer's user id. A descriptor rendered for one
@@ -225,11 +230,26 @@ your user.
 |---|---|---|
 | Topics per connection | 512 | The entity with the most topics collapses to its entity-wide topic. |
 | Region subscriptions per connection | 256 | The sync answers 413. |
+| Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync. |
 | Changes staged per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. |
 | Sync and mutation body | 64 KiB, 256 held records per entity | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
 
 Closing a stream removes every topic it held.
+
+The browser module sends a sync answered 413 again with half as many
+regions. A region the server refuses on its own stays as rendered until
+the page reconnects.
+
+## In the browser
+
+A write that fails sets `data-state="error"` on the field and its trigger
+and reads the failure out in a polite live region (`#cui-live-status`):
+the answer's `error` text, else "Could not save that change." A write
+whose answer never arrives, answers 5xx, or acks without `cur` may have
+committed unseen, so the page syncs its records again. Translate the
+fallback words with the `live.write_failed` and `live.write_conflict`
+phrase keys.
 
 ## Multiple replicas
 
