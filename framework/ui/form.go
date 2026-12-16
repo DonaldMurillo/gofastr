@@ -166,6 +166,9 @@ func formRootClass(cfg FormConfig) string {
 }
 
 func formShouldSPA(method string, cfg FormConfig, request html.Attrs) bool {
+	if _, hasSPA := request["data-cui-spa"]; hasSPA && cfg.NativeSubmit {
+		panic("ui: Form cannot set both data-cui-spa and NativeSubmit")
+	}
 	if _, hasRPC := request["data-cui-rpc"]; hasRPC {
 		return false
 	}

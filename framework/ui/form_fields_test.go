@@ -231,3 +231,15 @@ func TestTemporalInputsResetAppearanceAndBoundWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestNumberFieldFractionalMinimum(t *testing.T) {
+	minimum, step := 0.25, 1.0
+	cfg := NumberFieldConfig{Name: "qty", Label: "Quantity", Min: &minimum, Step: &step}
+	if h := string(NumberField(cfg)); !strings.Contains(h, `inputmode="decimal"`) {
+		t.Errorf("fractional step base needs decimal keyboard: %s", h)
+	}
+	cfg.ExtraAttrs = html.Attrs{"inputmode": "text"}
+	if h := string(NumberField(cfg)); !strings.Contains(h, `inputmode="text"`) {
+		t.Errorf("explicit keyboard overridden: %s", h)
+	}
+}

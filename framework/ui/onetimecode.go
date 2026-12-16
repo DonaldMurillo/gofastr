@@ -64,6 +64,9 @@ type OneTimeCodeConfig struct {
 // The type stays text, not number: a code keeps its leading zeros and
 // gets no spinner.
 func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
+	if cfg.Field.ID == "" {
+		panic("ui: OneTimeCode requires Field.ID")
+	}
 	name := cfg.Name
 	if name == "" {
 		name = "code"
@@ -137,26 +140,6 @@ func oneTimeCodeCSS(_ style.Theme) string {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-sm, 4px);
-}
-@media (scripting: enabled) {
-  .fui-otp__cells {
-    display: inline-flex;
-  }
-  .fui-otp__input {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    inline-size: 1px;
-    block-size: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
-    opacity: 0;
-    pointer-events: none;
-  }
 }
 .fui-otp[data-hui-otp-ready] .fui-otp__cells {
   display: inline-flex;

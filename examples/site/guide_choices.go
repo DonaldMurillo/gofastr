@@ -498,7 +498,7 @@ func exampleCheckboxPayloads(ctx context.Context) render.HTML {
 func exampleCheckboxStates() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-checkbox-terms-form",
-		Action:      "/__gallery/demo-form?demo=checkbox-terms",
+		Action:      "/__gallery/demo-form?demo=checkbox",
 		SubmitLabel: "Continue",
 		ExtraAttrs: interactive.Post("/__site/checkbox/terms").
 			OnSuccessToast("Terms accepted").Attrs(),
@@ -737,7 +737,7 @@ func exampleSwitchFormSetting(ctx context.Context) render.HTML {
 func exampleSwitchErrorAndDisabled() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-switch-mfa-form",
-		Action:      "/__gallery/demo-form?demo=switch-mfa",
+		Action:      "/__gallery/demo-form?demo=switch",
 		SubmitLabel: "Save policy",
 		ExtraAttrs: interactive.Post("/__site/switch/mfa").
 			OnSuccessToast("MFA policy saved").Attrs(),
@@ -840,7 +840,7 @@ func exampleSelectPlaceholder(ctx context.Context) render.HTML {
 func exampleSelectStates() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-select-states-form",
-		Action:      "/__gallery/demo-form?demo=select-region",
+		Action:      "/__gallery/demo-form?demo=select",
 		SubmitLabel: "Save workspace",
 		ExtraAttrs: interactive.Post("/__site/select/region").
 			OnSuccessToast("Workspace region saved").Attrs(),
@@ -1091,9 +1091,9 @@ func exampleSegmentedFormAndRPC(ctx context.Context) render.HTML {
 				html.Strong(html.TextConfig{}, render.Text(readout)),
 			),
 			ui.Form(ui.FormConfig{
-				ID:         "guide-billing-rpc",
-				Action:     "/__site/toggle/noop",
-				HideSubmit: true,
+				ID:          "guide-billing-rpc",
+				Action:      "/__site/toggle/noop",
+				SubmitLabel: "Save interval",
 			},
 				ui.Stack(ui.StackConfig{Gap: ui.GapXS},
 					html.Paragraph(html.TextConfig{},

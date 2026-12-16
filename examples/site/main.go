@@ -317,10 +317,7 @@ func setupServer() *framework.App {
 	}))
 	// Tag demo: the dismiss button posts here and swaps in the re-rendered demo.
 	//gofastr:allow(GOFASTR1902) stateless gallery dismissal returns only demo HTML and changes no user data
-	fwApp.Router().Post("/components/tag", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(gallery.TagDemo(r.URL.Query().Get("dismissed") == "beta")))
-	}))
+	fwApp.Router().Post("/components/tag", http.HandlerFunc(guideServeTagDismiss))
 	// ToggleAction demo, same deal: the toggle runtime keeps the
 	// committed (or reverted) state only on a real 2xx, so the demo
 	// buttons round-trip through this no-op. The GET twin answers the
@@ -525,6 +522,10 @@ func setupServer() *framework.App {
 		// the persisted board. Handle the parse error rather than swallow it.
 		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 		if err := r.ParseForm(); err != nil {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}

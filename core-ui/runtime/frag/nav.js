@@ -436,23 +436,27 @@
     }
   };
   _adopt();
-  const EL_SCROLL_KEY = 'gofastr:el-scroll';
-  let _elScroll = new Map();
-  try {
-    const o = _json(sessionStorage.getItem(EL_SCROLL_KEY));
-    if (o && typeof o === 'object') _elScroll = new Map(Object.entries(o));
-  } catch (_) {}
-  const _saveElScroll = () => {
-    let dirty = false;
+  // What the entry held when this document began: the boot restore may
+  // wait for DOMContentLoaded, and by then this document's own writes (a
+  // rail revealing its current link, then scrollend) are in the store.
+  const _bootEntry = _scrollStore[_entryId] || [];
+  // An entry's place: the window offset, then each keyed scroll
+  // container's offset ([data-cui-scroll-persist], by key) and the
+  // TOC or rail anchor marked active. Like the window offset it belongs
+  // to the entry, so only a reload or a Back/Forward into the entry
+  // restores it. A fresh load (a link, a typed URL, location.assign)
+  // starts an entry with nothing stored: a rail reveals its current
+  // link, and no heading stays marked at the top of the page.
+  const _pos = (o = {}) => {
     for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
       const k = el.getAttribute('data-cui-scroll-persist');
-      if (k) { _elScroll.set(k, el.scrollTop | 0); dirty = true; }
+      if (!k || isReservedSignalKey(k)) continue;
+      o[k] = el.scrollTop | 0;
     }
-    const toc = document.querySelector('[data-hui-toc] a.is-active, [data-hui-rail] a.is-active');
-    if (toc) { _elScroll.set('toc:' + location.pathname, toc.getAttribute('href') || ''); dirty = true; }
-    if (dirty) try { sessionStorage.setItem(EL_SCROLL_KEY, JSON.stringify(Object.fromEntries(_elScroll))); } catch (_) {}
+    return [scrollX | 0, scrollY | 0, o, document.querySelector('[data-hui-toc] a.is-active, [data-hui-rail] a.is-active')?.getAttribute('href')];
   };
   const _persistScroll = () => {
+    _scrollStore[_entryId] = _pos();
     const ids = Object.keys(_scrollStore);
     // Cap the persisted map; the oldest ids are the least likely to be
     // reachable via Back.
@@ -461,7 +465,6 @@
       for (const id of ids.slice(0, ids.length - 50)) delete _scrollStore[id];
     }
     try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify(_scrollStore)); } catch (_) {}
-    _saveElScroll();
   };
   // Persisted once per gesture on scrollend, and whenever the page is
   // hidden or leaves: a reload or leave, and a background tab the browser
@@ -471,37 +474,42 @@
   }, { passive: true });
   addEventListener('scrollend', _persistScroll);
   document.addEventListener('scrollend', (e) => {
-    if (e.target?.hasAttribute?.('data-cui-scroll-persist')) _saveElScroll();
+    if (e.target?.hasAttribute?.('data-cui-scroll-persist')) _persistScroll();
   }, { capture: true, passive: true });
   addEventListener('visibilitychange', () => document.hidden && _persistScroll());
   addEventListener('pagehide', _persistScroll);
-  // Pre-paint reload restore: restore persistent disclosures and keyed
-  // scroll containers synchronously before first paint (disclosures first
-  // so scroll containers measure their real height), then restore the
-  // window scroll offset. A URL fragment wins for window scroll; a single
-  // guarded rAF settles if late sheets shift layout height.
-  const _restoreReloadState = () => {
-    for (const d of document.querySelectorAll('details[data-hui-disclosure-persist]')) {
-      const k = d.getAttribute('data-hui-disclosure-persist');
-      if (!k) continue;
-      if (d.querySelector('a[aria-current="page"]')) { d.setAttribute('open', ''); continue; }
-      try {
-        const s = sessionStorage.getItem('gofastr.disclosure.' + encodeURIComponent(k));
-        if (s === '1') d.setAttribute('open', '');
-        else if (s === '0') d.removeAttribute('open');
-      } catch (_) {}
+  // A persistent disclosure's arrival state, one rule for the boot pass
+  // below and headless-disclosure (NS._restoreDisclosure): open while it
+  // holds the current page's link (the data-cui-activelink mark the
+  // activelink module owns), else as the session stored it.
+  const _restoreDisclosure = (d) => {
+    const k = d.getAttribute('data-hui-disclosure-persist');
+    if (!k) return;
+    let s = '1';
+    if (!d.querySelector('a[data-cui-activelink][aria-current="page"]')) {
+      try { s = sessionStorage.getItem('gofastr.disclosure.' + encodeURIComponent(k)); } catch (_) { return; }
     }
-    const restored = [];
+    if (s === '1') d.setAttribute('open', '');
+    else if (s === '0') d.removeAttribute('open');
+  };
+  // Restores the entry's place at runtime boot (usually before first
+  // paint): persistent disclosures first, so scroll containers measure
+  // their real height, then keyed scroll containers, the active TOC
+  // anchor and the window offset. A URL fragment wins for the window and
+  // names the TOC anchor; a single guarded rAF settles if late sheets
+  // shift layout height.
+  const _restoreReloadState = () => {
+    for (const d of document.querySelectorAll('details[data-hui-disclosure-persist]')) _restoreDisclosure(d);
+    const e = _bootEntry, restored = [];
     for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
-      const k = el.getAttribute('data-cui-scroll-persist');
-      const y = k && _elScroll.get(k);
+      const y = e[2]?.[el.getAttribute('data-cui-scroll-persist')];
       if (typeof y === 'number') {
         el.scrollTop = y;
         el._cuiScrollRestored = true;
         restored.push([el, y]);
       }
     }
-    const tocHref = location.hash || _elScroll.get('toc:' + location.pathname);
+    const tocHref = location.hash || e[3];
     if (typeof tocHref === 'string' && tocHref) {
       for (const nav of document.querySelectorAll('[data-hui-toc], [data-hui-rail]')) {
         for (const a of nav.querySelectorAll('a[href^="#"]')) {
@@ -513,7 +521,7 @@
         }
       }
     }
-    const p0 = !location.hash && _scrollStore[_entryId];
+    const p0 = !location.hash && e.length && e;
     if (p0) window.scrollTo(p0[0], p0[1]);
     if (p0 || restored.length) {
       requestAnimationFrame(() => {
@@ -542,7 +550,7 @@
     // Capture the outgoing entry's position synchronously, the scroll
     // listener is event-driven and can lag the traversal on slow
     // renderers; this is the last moment the old id is current.
-    if (!replace) _scrollStore[_entryId] = [scrollX | 0, scrollY | 0];
+    if (!replace) _scrollStore[_entryId] = _pos();
     const t = _entryTag(+!replace);
     // 1: the browser refused the write (Safari's rate limit), nothing
     // changed.
@@ -1235,7 +1243,7 @@
     // page's position when popstate fires, record it under the old id
     // before switching, so the entry we just left can always restore
     // even if its event-driven capture lagged.
-    _scrollStore[_entryId] = [scrollX | 0, scrollY | 0];
+    _scrollStore[_entryId] = _pos();
     _adopt();
     const path = location.pathname + location.search;
     if (path === currentPath) {
@@ -1325,6 +1333,7 @@
     // deep links, intercept). Writing history around it leaves
     // currentPath stale and breaks scroll restoration.
     _pushURL,
+    _restoreDisclosure,
     // The tag for an entry a module writes around the choke point (the
     // intercept stack's raw entries, keeping currentPath on the page
     // under it): _entryTag(1) for a push, (0) for a replace keeping the

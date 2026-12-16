@@ -20,7 +20,8 @@
   const NS = window.__gofastr ||= {};
   // The kernel fetches a module once per page, but anything that
   // evaluates this file a second time must bind nothing twice.
-  if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, NAME)) return;
+  NS.loadedModules = NS.loadedModules || {};
+  if (Object.hasOwn(NS.loadedModules, NAME)) return;
 
   // The loaded flag is set before anything installs, the contract
   // every registered module keeps: a script that failed halfway has
@@ -30,7 +31,7 @@
   // document, or owned by a WeakMap, so running past this point twice
   // binds nothing twice — but only the flag first keeps a half-failed
   // file from being retried into a double install.
-  (NS.loadedModules ||= {})[NAME] = true;
+  NS.loadedModules[NAME] = true;
 
   const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
   const DKEY = 'hui.system.dismissed';
@@ -41,7 +42,7 @@
   const say = (el, t) => { el.textContent = ''; requestAnimationFrame(() => { el.textContent = t; }); };
   const doc = document;
 
-  const within = (r, s) => [...(r.matches?.(s) ? [r] : []), ...(r.querySelectorAll ? qa(r, s) : [])];
+  const within = (r, s) => [...(r.matches?.(s) ? [r] : []), ...qa(r, s)];
   const armed = new WeakMap();
   const once = (el, k) => {
     let s = armed.get(el);
@@ -120,7 +121,7 @@
     const input = doc.getElementById(root.dataset.huiDropInput), list = q(root, '[data-hui-drop-list]'), status = q(root, '[data-hui-drop-status]');
     if (!input || !list) return;
     list.textContent = '';
-    const files = input.files || [], names = [];
+    const files = input.files, names = [];
     for (const f of files) {
       list.appendChild(doc.createElement('li')).textContent = f.name;
       names.push(f.name);
@@ -151,7 +152,6 @@
         dropped = one.files;
       }
       input.files = dropped;
-      showFiles(root);
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
   }
@@ -329,5 +329,6 @@
   }
 
   scan(doc);
-  (NS._moduleScanners ||= {})[NAME] = scan;
+  NS._moduleScanners = NS._moduleScanners || {};
+  NS._moduleScanners[NAME] = scan;
 })();

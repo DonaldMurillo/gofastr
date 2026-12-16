@@ -517,12 +517,26 @@ type DataTableRowWriter struct {
 	colEmpty []string
 	colClose []string
 	cards    bool
+
+	rowID                  string
+	rowStart, nextCol      int
+	rowContent, hasContent bool
+	leadingEmpty           []Row
 }
 
 // Start opens a <tr> element.
 func (rw *DataTableRowWriter) Start(id string) {
+	rw.rowStart, rw.rowID = rw.w.Len(), id
+	rw.nextCol, rw.rowContent = 0, false
+	rw.openRow(false)
+}
+
+func (rw *DataTableRowWriter) openRow(internal bool) {
 	rw.w.WriteString("<tr")
-	if id != "" {
+	if internal {
+		rw.w.WriteString(` data-cui-internal=""`)
+	}
+	if id := rw.rowID; id != "" {
 		rw.w.WriteAttr("id", id)
 	}
 	rw.w.WriteString(` role="row">`)
@@ -530,7 +544,10 @@ func (rw *DataTableRowWriter) Start(id string) {
 
 // Cell streams cell colIdx inside its precomputed <td>/<th> wrapper.
 func (rw *DataTableRowWriter) Cell(colIdx int, fn func(w *render.Buf)) {
+	rw.fillUntil(colIdx)
+	start := rw.w.Len()
 	rw.w.WriteString(rw.colOpen[colIdx])
+	content := rw.w.Len()
 	if rw.cards {
 		rw.w.WriteString(`<span class="fui-data-table__value">`)
 	}
@@ -538,11 +555,34 @@ func (rw *DataTableRowWriter) Cell(colIdx int, fn func(w *render.Buf)) {
 	if rw.cards {
 		rw.w.WriteString(`</span>`)
 	}
+	if rw.w.Len() == content {
+		rw.w.Truncate(start)
+		return
+	}
+	rw.rowContent, rw.hasContent = true, true
+	rw.nextCol = colIdx + 1
 	rw.w.WriteString(rw.colClose[colIdx])
+}
+
+func (rw *DataTableRowWriter) fillUntil(end int) {
+	for rw.nextCol < end {
+		rw.w.WriteString(rw.colEmpty[rw.nextCol])
+		rw.w.WriteString(rw.colClose[rw.nextCol])
+		rw.nextCol++
+	}
 }
 
 // End closes the <tr> element.
 func (rw *DataTableRowWriter) End() {
+	if !rw.rowContent {
+		if !rw.hasContent {
+			rw.leadingEmpty = append(rw.leadingEmpty, Row{ID: rw.rowID})
+		}
+		rw.w.Truncate(rw.rowStart)
+		rw.openRow(true)
+		rw.nextCol = 0
+	}
+	rw.fillUntil(len(rw.colOpen))
 	rw.w.WriteString("</tr>")
 }
 
@@ -592,6 +632,7 @@ func (n dataTableNode) RenderTo(w *render.Buf) {
 	headless.TableProps{Columns: hCols, Path: cfg.Path}.ValidateStructure()
 	colOpen, colEmpty, colClose := buildDataTableCellTemplates(hCols)
 
+	start := w.Len()
 	writeDataTableOpen(w, ctx, cfg, hCols)
 	writeDataTableCaptionAndHead(w, ctx, cfg, hCols)
 
@@ -606,6 +647,13 @@ func (n dataTableNode) RenderTo(w *render.Buf) {
 		}
 	}
 
+	// Only an entirely empty table gives ownership to the scroll region.
+	// Replay its row IDs through Table without evaluating any cell twice.
+	if !rw.hasContent {
+		w.Truncate(start)
+		w.WriteHTML(DataTableRows(baseCfg, cfg.Columns, rw.leadingEmpty))
+		return
+	}
 	w.WriteString(`</tbody></table></div>`)
 	if footer := dataTableFooter(ctx, baseCfg); footer != "" {
 		w.WriteHTML(footer)
@@ -794,20 +842,10 @@ func writeDataTableNodeRow(rw *DataTableRowWriter, r NodeRow) {
 		panic("ui: DataTableNode row has more cells than declared columns")
 	}
 	rw.Start(r.ID)
-	for j := range rw.colOpen {
-		if j < len(r.Cells) && r.Cells[j] != nil {
-			rw.w.WriteString(rw.colOpen[j])
-			if rw.cards {
-				rw.w.WriteString(`<span class="fui-data-table__value">`)
-				r.Cells[j].RenderTo(rw.w)
-				rw.w.WriteString(`</span>`)
-			} else {
-				r.Cells[j].RenderTo(rw.w)
-			}
-		} else {
-			rw.w.WriteString(rw.colEmpty[j])
+	for j, cell := range r.Cells {
+		if cell != nil {
+			rw.Cell(j, cell.RenderTo)
 		}
-		rw.w.WriteString(rw.colClose[j])
 	}
 	rw.End()
 }

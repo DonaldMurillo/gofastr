@@ -1135,7 +1135,7 @@ func exampleTextFieldLabelHidden() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 		ui.Form(ui.FormConfig{
 			ID:          "guide-tf-quick-form",
-			Action:      "/__gallery/demo-form?demo=textfield-quick",
+			Action:      "/__gallery/demo-form?demo=textfield",
 			SubmitLabel: "Send note",
 			ExtraAttrs: interactive.Post("/__site/interactive/submit").
 				OnSuccess(interactive.SetSignal("guide-tf-reply")).Attrs(),
@@ -1230,7 +1230,7 @@ func exampleTextAreaJSON() render.HTML {
 func exampleTextAreaErrorAndDisabled() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-ta-states-form",
-		Action:      "/__gallery/demo-form?demo=textarea-summary",
+		Action:      "/__gallery/demo-form?demo=textarea",
 		SubmitLabel: "Save summary",
 		ExtraAttrs: interactive.Post("/__site/textarea/summary").
 			OnSuccessToast("Incident summary saved").Attrs(),
@@ -1355,7 +1355,7 @@ func examplePasswordInputAutofill() render.HTML {
 func examplePasswordInputStates() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-pw-states-form",
-		Action:      "/__gallery/demo-form?demo=password-check",
+		Action:      "/__gallery/demo-form?demo=passwordinput",
 		SubmitLabel: "Verify passphrase",
 		ExtraAttrs: interactive.Post("/__site/password/check").
 			OnSuccessToast("Passphrase accepted").Attrs(),
@@ -1503,7 +1503,7 @@ func exampleNumberFieldBounds() render.HTML {
 func exampleNumberFieldError() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-nf-seats-form",
-		Action:      "/__gallery/demo-form?demo=numberfield-seats",
+		Action:      "/__gallery/demo-form?demo=numberfield",
 		SubmitLabel: "Save seat limit",
 		ExtraAttrs: interactive.Post("/__site/numberfield/seats").
 			OnSuccessToast("Seat limit updated").Attrs(),

@@ -392,9 +392,9 @@ var feedbackGuides = map[string]componentGuide{
 				ID:          "example",
 				Title:       "Static, linked, and dismissible tags",
 				Description: "Compare plain labels and filter links with a server-backed dismissible tag bound to its own island signal.",
-				Demo:        exampleTagStaticLinkedAndDismissible,
+				RenderCtx:   exampleTagStaticLinkedAndDismissible,
 				Source:      []string{"exampleTagStaticLinkedAndDismissible"},
-				Setup:       []string{"guideServeTagDismiss"},
+				Setup:       []string{"exampleTagDismissibleRegion", "guideServeTagDismiss"},
 			},
 		},
 	},
@@ -1009,13 +1009,6 @@ func exampleNetworkRetryBannerRecovery() render.HTML {
 }
 
 func exampleRecordSummaryMinimalVsFull() render.HTML {
-	minimal := ui.RecordSummary(ui.RecordSummaryConfig{
-		ID:           "guide-record-minimal",
-		HeadingLevel: 3,
-		Title:        "Release v2.14.0 (minimal)",
-		Description:  "Adds idempotency keys to webhook retries and lowers p95 checkout latency.",
-		Status:       ui.StatusBadge(ui.StatusBadgeConfig{Label: "Deployed", Variant: ui.StatusSuccess, Dot: true}),
-	})
 	full := ui.RecordSummary(ui.RecordSummaryConfig{
 		ID:           "guide-record-full",
 		HeadingLevel: 3,
@@ -1024,29 +1017,59 @@ func exampleRecordSummaryMinimalVsFull() render.HTML {
 		Description:  "Adds idempotency keys to webhook retries and lowers p95 checkout latency.",
 		Tone:         ui.RecordSummaryToneSuccess,
 		Status:       ui.StatusBadge(ui.StatusBadgeConfig{Label: "Deployed", Variant: ui.StatusSuccess, Dot: true}),
+		Highlight: ui.Callout(ui.CalloutConfig{
+			Title:   "Next check · 14:30 UTC",
+			Variant: ui.StatusInfo,
+		}, render.Text("Auto-rollback triggers if p95 latency stays above 250 ms.")),
 		Metrics: ui.MetricBand(ui.MetricBandConfig{
 			Label: "Release metrics",
 			Items: []ui.MetricBandItem{
 				{Label: "Error rate", Value: "0.01%", Hint: "24h window"},
 				{Label: "Latency p95", Value: "118 ms", Hint: "down 24 ms"},
 				{Label: "Regions", Value: "4 / 4", Hint: "all healthy"},
+				{Label: "Throughput", Value: "18.2k", Hint: "req / min"},
+				{Label: "Canary", Value: "100%", Hint: "promoted"},
 			},
 		}),
-		Aside: ui.DetailList(ui.DetailListConfig{
-			Spread: true,
-			Items: []ui.DetailItem{
-				{Label: "Owner", Value: render.Text("Mina Chen")},
-				{Label: "Window", Value: render.Text("14:10 UTC")},
-			},
-		}),
-		Actions: ui.LinkButton(ui.LinkButtonConfig{
-			Label:   "View docs",
-			Href:    "/docs/",
-			Variant: ui.ButtonSecondary,
-		}),
+		Aside: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.AvatarGroup(ui.AvatarGroupConfig{
+				Avatars: []ui.AvatarConfig{
+					{Name: "Mina Chen", Status: ui.AvatarOnline},
+					{Name: "Devon Park", Status: ui.AvatarOnline},
+					{Name: "Aiko Tan", Status: ui.AvatarAway},
+					{Name: "Luis Ortega", Status: ui.AvatarOnline},
+				},
+				Max: 3, Label: "Release responders", ShowNames: true,
+			}),
+			ui.DetailList(ui.DetailListConfig{
+				Spread: true,
+				Items: []ui.DetailItem{
+					{Label: "Owner", Value: render.Text("Mina Chen")},
+					{Label: "Window", Value: render.Text("14:10 UTC")},
+				},
+			}),
+		),
+		Actions: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+			ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "View docs",
+				Href:    "/docs/",
+				Variant: ui.ButtonPrimary,
+			}),
+			ui.Button(ui.ButtonConfig{
+				Label:   "Acknowledge",
+				Variant: ui.ButtonSecondary,
+			}),
+		),
 		Footer: ui.Muted(render.Text("Verified by automated canary · Zero rollbacks")),
 	})
-	return ui.Stack(ui.StackConfig{Gap: ui.GapLG}, minimal, full)
+	minimal := ui.RecordSummary(ui.RecordSummaryConfig{
+		ID:           "guide-record-minimal",
+		HeadingLevel: 3,
+		Title:        "Release v2.14.0 (minimal)",
+		Description:  "Adds idempotency keys to webhook retries and lowers p95 checkout latency.",
+		Status:       ui.StatusBadge(ui.StatusBadgeConfig{Label: "Deployed", Variant: ui.StatusSuccess, Dot: true}),
+	})
+	return ui.Stack(ui.StackConfig{Gap: ui.GapLG}, full, minimal)
 }
 
 func exampleDetailListValues() render.HTML {
@@ -1281,28 +1304,38 @@ func exampleShortIDLengths() render.HTML {
 	})
 }
 
-func exampleTagStaticLinkedAndDismissible() render.HTML {
+func exampleTagDismissibleRegion(dismissed bool) render.HTML {
+	if dismissed {
+		return ui.Muted(render.Text("Removed beta tag."))
+	}
+	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+		ui.Tag(ui.TagConfig{
+			ID:            "guide-tag-dismiss-beta",
+			Label:         "beta",
+			Variant:       ui.StatusInfo,
+			Dismiss:       "/components/tag?dismissed=beta",
+			DismissLabel:  "Remove beta tag",
+			DismissMethod: "POST",
+			Island:        headless.Island{Endpoint: "/components/tag", Signal: "guide-tag-dismiss"},
+		}),
+	)
+}
+
+func exampleTagStaticLinkedAndDismissible(ctx context.Context) render.HTML {
+	dismissed := guideQuery(ctx).Get("dismissed") == "beta"
 	dismissible := interactive.BindHTML(
-		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-			ui.Tag(ui.TagConfig{
-				ID:            "guide-tag-dismiss-beta",
-				Label:         "beta",
-				Variant:       ui.StatusInfo,
-				Dismiss:       "/components/tag?dismissed=beta",
-				DismissLabel:  "Remove beta tag",
-				DismissMethod: "POST",
-				Island:        headless.Island{Endpoint: "/components/tag", Signal: "guide-tag-dismiss"},
-			}),
-		),
+		ui.Box(ui.BoxConfig{}, exampleTagDismissibleRegion(dismissed)),
 		"guide-tag-dismiss",
 	)
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-			ui.Tag(ui.TagConfig{ID: "guide-tag-plain", Label: "go", Icon: ui.Icon("tag", ui.IconConfig{Size: "14"})}),
-			ui.Tag(ui.TagConfig{ID: "guide-tag-link", Label: "filter: ssr", Variant: ui.StatusInfo, Href: "/components/tag?filter=ssr"}),
-			ui.Tag(ui.TagConfig{ID: "guide-tag-warn", Label: "deprecated", Variant: ui.StatusWarning}),
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+				ui.Tag(ui.TagConfig{ID: "guide-tag-plain", Label: "go", Icon: ui.Icon("tag", ui.IconConfig{Size: "14"})}),
+				ui.Tag(ui.TagConfig{ID: "guide-tag-link", Label: "filter: ssr", Variant: ui.StatusInfo, Href: "/components/tag?filter=ssr"}),
+				ui.Tag(ui.TagConfig{ID: "guide-tag-warn", Label: "deprecated", Variant: ui.StatusWarning}),
+			),
+			dismissible,
 		),
-		dismissible,
 	)
 }
 
@@ -1396,9 +1429,5 @@ func guideServeToastPush(w http.ResponseWriter, _ *http.Request) {
 
 func guideServeTagDismiss(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if r.URL.Query().Get("dismissed") == "beta" {
-		_, _ = w.Write([]byte(ui.Muted(render.Text("Removed beta tag."))))
-		return
-	}
-	_, _ = w.Write([]byte(exampleTagStaticLinkedAndDismissible()))
+	_, _ = w.Write([]byte(exampleTagDismissibleRegion(r.URL.Query().Get("dismissed") == "beta")))
 }

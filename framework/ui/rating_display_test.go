@@ -111,3 +111,10 @@ func TestRatingSheetHasNoTapTargets(t *testing.T) {
 		t.Errorf("display sheet does not read the shared --ui-rating-color knob:\n%s", css)
 	}
 }
+
+func TestRatingRTLMirrorsOnlyBuiltInGlyphs(t *testing.T) {
+	css := ratingDisplayStyle.Entry().CSSFor(theme.Default())
+	if !strings.Contains(css, `:dir(rtl) .fui-rating-display__glyph.is-partial:not(.is-custom) > svg`) {
+		t.Error("RTL partial fill must leave asymmetric custom glyphs facing their original direction")
+	}
+}

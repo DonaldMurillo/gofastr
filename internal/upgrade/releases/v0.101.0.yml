@@ -95,3 +95,41 @@ notes:
     breaking: true
     guidance: "An MCP client or agent prompt that sent such an argument now gets an error and no page. Send only the arguments the tool's inputSchema lists; fields and cursor are not among them."
     nodetect: "the arguments are sent by MCP clients and agents outside the app's Go source"
+  - change: "BREAKING - ui.ActionListItem.Do was renamed to Action"
+    breaking: true
+    hits: edit
+    guidance: "Rename Do to Action in ui.ActionListItem struct literals."
+    find:
+      uses:
+        - gofastr/framework/ui.ActionListItem.Do
+  - change: "BREAKING - ui.RatingDisplayConfig.Value changed from int to float64"
+    breaking: true
+    hits: review
+    guidance: "Untyped integer literals still compile, but callers passing a typed int variable to ui.RatingDisplayConfig.Value must convert it with float64(...)."
+    find:
+      uses:
+        - gofastr/framework/ui.RatingDisplayConfig
+  - change: "BREAKING - ui.Form GET forms default to client-side SPA submission (data-cui-spa) unless NativeSubmit is set"
+    breaking: true
+    hits: review
+    guidance: "GET forms without data-cui-rpc now emit data-cui-spa automatically. Set NativeSubmit: true on GET forms that must trigger a full document reload (such as file downloads or cross-shell navigations), and do not combine NativeSubmit: true with SPA: true or data-cui-spa."
+    find:
+      uses:
+        - gofastr/framework/ui.Form
+        - gofastr/framework/ui.FormConfig
+  - change: "BREAKING - PasswordInput / headless.Password reveal removed aria-pressed and four new ui.* i18n keys were added"
+    breaking: true
+    hits: review
+    guidance: "Update any CSS or test selectors that matched [aria-pressed] on the password reveal button (it now swaps Show/Hide text and aria-label as an action button). Translated apps checking catalogs with i18n.CheckCatalog(..., i18n.Require(\"ui.\")) must add translations for ui.passwordInput.hide, ui.passwordInput.revealHide, ui.oneTimeCode.digit, and ui.toolbar.more."
+    find:
+      uses:
+        - gofastr/framework/ui.PasswordInput
+        - gofastr/framework/headless.Password
+        - gofastr/core/i18n.CheckCatalog
+  - change: "BREAKING - ui.OneTimeCode now renders segmented headless.OneTimeCode digit cells backed by a canonical [data-hui-otp-input]"
+    breaking: true
+    hits: review
+    guidance: "Update any DOM selectors or tests that expected ui.OneTimeCode to render a bare single ui.Control input; the canonical input keeps the field name/ID/validation attributes while enhanced browsers display per-digit cells inside [data-hui-otp]."
+    find:
+      uses:
+        - gofastr/framework/ui.OneTimeCode

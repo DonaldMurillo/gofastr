@@ -2,7 +2,7 @@
 
 You can watch GoFastr load a component’s JavaScript as you move between pages in these docs.
 
-Open the [Date picker](/components/datepicker), select two days in the displayed month, then use **Back** to return to this article. Open the picker again and try another range.
+Open the [Date picker range example](/components/datepicker#range), select two days in the displayed month, then use **Back** to return to this article. Open the picker again and try another range.
 
 <!-- browser-inspector -->
 
@@ -54,7 +54,7 @@ Response
 X-Gofastr-Swap: g:/:docs
 ```
 
-The response contains `data-cui-fill` templates. The primary slot gets the gallery article and the breadcrumbs get a new path. The picker has no page outline or pager, so those fills are empty and clear the old content. The sidebar isn’t in the response. **Back** restores the guide’s article, breadcrumbs, outline and pager.
+The response contains `data-cui-fill` templates. The primary slot gets the gallery article, the breadcrumbs get a new path, and the outline gets the picker’s page sections. The picker has no pager, so that fill is empty and clears the guide’s pager. The sidebar isn’t in the response. **Back** restores the guide’s article, breadcrumbs, outline and pager.
 
 <!-- browser-example -->
 

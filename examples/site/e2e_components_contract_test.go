@@ -186,8 +186,8 @@ func TestE2E_Toast_ServerHeaderFiresToast(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toast"),
 		pageReady(),
-		// The server-toast button on site is labelled "Server: header".
-		chromedp.Evaluate[chromedp.Void](`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Server: header')).click()`),
+		// The server-toast button on site is #guide-toast-server-header ("Server X-Gofastr-Toast").
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('guide-toast-server-header').click()`),
 		waitFor(`Array.from(document.querySelectorAll('.fui-notification__title')).some(n => n.textContent.includes('Saved'))`),
 		chromedptest.EvalInto(`Array.from(document.querySelectorAll('.fui-notification__title')).map(n => n.textContent).join(',')`, &titles),
 	); err != nil {
@@ -265,11 +265,11 @@ func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'End', bubbles:true, cancelable:true}));
             return document.activeElement?.textContent.trim();
         })()`, &afterEnd),
-		// Type-ahead 's' from first item should jump to Settings.
+		// Type-ahead 'a' from first item should jump to Archive draft.
 		chromedptest.EvalInto(`(() => {
             const items = document.querySelectorAll('[role="menuitem"]');
             items[0].focus();
-            items[0].dispatchEvent(new KeyboardEvent('keydown', {key:'s', bubbles:true, cancelable:true}));
+            items[0].dispatchEvent(new KeyboardEvent('keydown', {key:'a', bubbles:true, cancelable:true}));
             return document.activeElement?.textContent.trim();
         })()`, &afterTypeS),
 	); err != nil {
@@ -281,14 +281,14 @@ func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
 	if panelRole != "menu" {
 		t.Errorf("panel role = %q", panelRole)
 	}
-	if afterArrowDown != "Settings" {
-		t.Errorf("ArrowDown from Profile should reach Settings, got %q", afterArrowDown)
+	if afterArrowDown != "Copy invoice ID" {
+		t.Errorf("ArrowDown from Browse components should reach Copy invoice ID, got %q", afterArrowDown)
 	}
-	if afterEnd != "Sign out" {
-		t.Errorf("End should jump to last item Sign out, got %q", afterEnd)
+	if afterEnd != "Archive draft" {
+		t.Errorf("End should jump to last item Archive draft, got %q", afterEnd)
 	}
-	if afterTypeS != "Settings" {
-		t.Errorf("Type-ahead 's' should jump to Settings, got %q", afterTypeS)
+	if afterTypeS != "Archive draft" {
+		t.Errorf("Type-ahead 'a' should jump to Archive draft, got %q", afterTypeS)
 	}
 }
 

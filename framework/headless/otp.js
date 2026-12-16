@@ -36,9 +36,16 @@
     const cells = cellsBox ? [...cellsBox.querySelectorAll('[data-hui-otp-cell]')] : [];
     if (!input || cells.length === 0) return;
 
-    root.setAttribute('data-hui-otp-ready', '');
-    input.tabIndex = -1;
-    input.setAttribute('aria-hidden', 'true');
+    const label = input.labels?.[0];
+    if (label) {
+      if (!label.id) {
+        let id = input.id + '-label';
+        while (document.getElementById(id)) id += '-label';
+        label.id = id;
+      }
+      cellsBox.setAttribute('aria-labelledby', label.id);
+      cellsBox.removeAttribute('aria-label');
+    }
 
     function mirrorState() {
       const invalid = input.getAttribute('aria-invalid') === 'true';
@@ -63,13 +70,18 @@
       }
     }
 
-    function syncToInput(notify) {
+    let notifying = false;
+    function syncToInput() {
       const next = cells.map((c) => digitsOnly(c.value).slice(0, 1)).join('');
       const changed = input.value !== next;
       input.value = next;
-      if (notify && changed) {
+      if (!changed) return;
+      notifying = true;
+      try {
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.dispatchEvent(new Event('change', { bubbles: true }));
+      } finally {
+        notifying = false;
       }
     }
 
@@ -81,11 +93,10 @@
       input.value = digits;
     }
 
-    function sync() {
-      mirrorState();
-      const fromCells = cells.map((c) => digitsOnly(c.value).slice(0, 1)).join('');
-      if (fromCells) syncToInput(false);
-      else syncFromInput();
+    for (const type of ['input', 'change']) {
+      input.addEventListener(type, () => {
+        if (!notifying) syncFromInput();
+      });
     }
 
     function fillFrom(startIdx, raw) {
@@ -101,7 +112,7 @@
         lastWritten = pos;
         pos++;
       }
-      syncToInput(true);
+      syncToInput();
       const nextEmpty = cells.find((c, i) => i > lastWritten && !c.disabled && !c.value);
       focusCell(nextEmpty || cells[Math.min(lastWritten + 1, cells.length - 1)]);
       return true;
@@ -147,12 +158,12 @@
           e.preventDefault();
           if (cell.value) {
             cell.value = '';
-            syncToInput(true);
+            syncToInput();
           } else if (idx > 0) {
             const prev = cells[idx - 1];
             if (!prev.disabled) {
               prev.value = '';
-              syncToInput(true);
+              syncToInput();
               focusCell(prev);
             }
           }
@@ -162,7 +173,7 @@
           e.preventDefault();
           if (cell.value) {
             cell.value = '';
-            syncToInput(true);
+            syncToInput();
           }
           return;
         }
@@ -203,12 +214,12 @@
         const d = digitsOnly(cell.value);
         if (!d) {
           cell.value = '';
-          syncToInput(true);
+          syncToInput();
           return;
         }
         if (d.length === 1) {
           cell.value = d;
-          syncToInput(true);
+          syncToInput();
           if (idx + 1 < cells.length) focusCell(cells[idx + 1]);
           return;
         }
@@ -223,8 +234,13 @@
       });
     });
 
-    wired.set(root, { sync });
-    sync();
+    mirrorState();
+    syncFromInput();
+    wired.set(root, { sync: mirrorState });
+    root.setAttribute('data-hui-otp-ready', '');
+    input.tabIndex = -1;
+    input.setAttribute('aria-hidden', 'true');
+    if (document.activeElement === input) focusCell(firstTargetCell());
   }
 
   function scan(root) {

@@ -54,7 +54,8 @@ type OneTimeCodeProps struct {
 // text input carrying name, pattern, minlength, maxlength, and
 // autocomplete="one-time-code". With JavaScript enabled, headless-otp wires
 // the separate tabbable, pasteable digit cells to the canonical input; without
-// JavaScript, the canonical input submits the code directly.
+// JavaScript, the canonical input submits the code directly. The bound digit
+// group takes its name from that input's label, falling back to OneTimeCodeGroup.
 func OneTimeCode(p OneTimeCodeProps, s Classes) render.HTML {
 	digits, enter := validateOTPProps(p)
 	w := p.Strings.Resolve()

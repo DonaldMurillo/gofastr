@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -263,9 +264,9 @@ func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
 
 // TestReloadRestoresDisclosuresAndElementScrollBeforePaint proves that
 // persistent disclosures, keyed scroll containers, and window scroll all
-// restore synchronously before DOMContentLoaded / first paint on reload,
-// and that a subgroup containing the active page stays open even when
-// sessionStorage recorded it closed.
+// restore synchronously at runtime boot, before DOMContentLoaded, on
+// reload, and that a subgroup containing the active page stays open even
+// when sessionStorage recorded it closed.
 func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
 	js, err := RuntimeJS()
 	if err != nil {
@@ -295,7 +296,7 @@ func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
 			`</head><body><main role="main">`+
 			`<div id="sb" data-cui-scroll-persist="docs-rail" style="height:160px;overflow-y:auto">`+
 			`<details id="g1" data-hui-disclosure-persist="docs:g1"><summary>Group 1</summary><div style="height:400px">G1</div></details>`+
-			`<details id="g-active" data-hui-disclosure-persist="docs:active"><summary>Active</summary><a href="/docs" aria-current="page">Current</a><div style="height:400px">G2</div></details>`+
+			`<details id="g-active" data-hui-disclosure-persist="docs:active"><summary>Active</summary><a href="/docs" data-cui-activelink aria-current="page">Current</a><div style="height:400px">G2</div></details>`+
 			`</div>`+
 			`<nav data-hui-toc><a id="t1" href="#intro">Intro</a><a id="t2" href="#details">Details</a></nav>`+
 			`<div style="height:3000px"></div>`+
@@ -348,5 +349,198 @@ func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
 	}
 	if dcl.TocHref != "#details" {
 		t.Errorf("TOC active href at DOMContentLoaded = %q, want #details", dcl.TocHref)
+	}
+}
+
+// restoreSite serves /docs (any query) as a page with a keyed scroll
+// container, a persistent disclosure, a TOC and a tall body, and
+// records at DOMContentLoaded what the runtime's boot pass restored
+// into window.__dcl. /blank is a page on the same origin without the
+// runtime. no-store keeps a Back off the back/forward cache, so it
+// loads the document again and the boot pass runs.
+func restoreSite(t *testing.T) *httptest.Server {
+	t.Helper()
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(js))
+	})
+	mux.HandleFunc("/blank", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><title>blank</title><p id="blank">blank</p>`)
+	})
+	mux.HandleFunc("/docs", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Cache-Control", "no-store")
+		fmt.Fprint(w, `<!doctype html><html><head><title>docs</title>`+
+			`<script type="application/json" id="gofastr-routes">[{"path":"/docs"}]</script>`+
+			`<script>window.__dcl = null; document.addEventListener('DOMContentLoaded', () => {`+
+			`const sb = document.getElementById('sb');`+
+			`window.__dcl = {`+
+			`  sbTop: sb.scrollTop,`+
+			`  sbFlag: !!sb._cuiScrollRestored,`+
+			`  winY: window.scrollY,`+
+			`  tocHref: document.querySelector('[data-hui-toc] a.is-active[aria-current="true"]')?.getAttribute('href') || ''`+
+			`};});</script>`+
+			`<script defer src="/__gofastr/runtime.js"></script>`+
+			`</head><body><main role="main">`+
+			`<div id="sb" data-cui-scroll-persist="docs-rail" style="height:160px;overflow-y:auto">`+
+			`<div style="height:1200px">rail</div>`+
+			`</div>`+
+			`<nav data-hui-toc><a id="t1" href="#intro">Intro</a><a id="t2" href="#details">Details</a></nav>`+
+			`<div style="height:3000px"></div>`+
+			`</main></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+type bootRestore struct {
+	SbTop   float64 `json:"sbTop"`
+	SbFlag  bool    `json:"sbFlag"`
+	WinY    float64 `json:"winY"`
+	TocHref string  `json:"tocHref"`
+}
+
+// leaveDocsScrolled scrolls the docs page's rail and window and marks
+// a deep TOC anchor, then waits for the store to persist.
+func leaveDocsScrolled(ctx context.Context, t *chromedp.Target) (chromedp.Void, error) {
+	return chromedp.Void{}, chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.ID(`sb`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			document.getElementById('t2').classList.add('is-active');
+			document.getElementById('sb').scrollTop = 240;
+			window.scrollTo(0, 650);
+		})()`),
+		chromedp.Sleep(300*time.Millisecond),
+	)
+}
+
+// A fresh load of a page (a link, a typed URL, location.assign) starts
+// a new history entry: it restores none of the last visit's rail
+// offset, TOC mark or window offset, even on the same pathname, while
+// Back into the entry that left them still restores them all, which
+// also proves the state the fresh load skipped was stored.
+func TestFreshLoadRestoresNoStaleRailOrTOC(t *testing.T) {
+	srv := restoreSite(t)
+	// Without the back/forward cache, Back loads the document again and
+	// the boot pass is what restores it.
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second),
+		chromedptest.AllocatorOptions(chromedp.Flag("disable-back-forward-cache", true)))
+
+	var fresh, back bootRestore
+	var navType string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/docs"),
+		leaveDocsScrolled,
+		// A typed URL on the same pathname: a new entry.
+		chromedp.Navigate(srv.URL+"/docs?fresh=1"),
+		chromedp.WaitVisible(chromedp.ID(`sb`)),
+		chromedptest.EvalInto(`window.__dcl`, &fresh),
+		chromedp.Evaluate[chromedp.Void](`setTimeout(() => history.back(), 0)`),
+		chromedp.Sleep(800*time.Millisecond),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if err := chromedptest.Poll(ctx, `location.search === '' && window.__dcl !== null`, 10*time.Second); err != nil {
+		t.Fatalf("Back never landed on /docs: %v", err)
+	}
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`window.__dcl`, &back),
+		chromedptest.EvalInto(`performance.getEntriesByType('navigation')[0].type`, &navType),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if navType != "back_forward" {
+		t.Fatalf("Back was a %q load, want back_forward: the boot pass did not run for it", navType)
+	}
+	if fresh.SbTop != 0 || fresh.SbFlag {
+		t.Errorf("fresh load restored the rail: scrollTop %v, restored flag %v; want 0 and unset", fresh.SbTop, fresh.SbFlag)
+	}
+	if fresh.TocHref != "" {
+		t.Errorf("fresh load at the top marked TOC anchor %q; want none", fresh.TocHref)
+	}
+	if fresh.WinY != 0 {
+		t.Errorf("fresh load scrollY = %v, want 0", fresh.WinY)
+	}
+	if back.SbTop < 220 || back.SbTop > 260 || !back.SbFlag {
+		t.Errorf("Back restored rail scrollTop %v (flag %v), want ≈240 and set", back.SbTop, back.SbFlag)
+	}
+	if back.TocHref != "#details" {
+		t.Errorf("Back marked TOC anchor %q, want #details", back.TocHref)
+	}
+	if back.WinY < 550 || back.WinY > 750 {
+		t.Errorf("Back scrollY = %v, want ≈650", back.WinY)
+	}
+}
+
+// A URL fragment names the TOC anchor on any load, a fresh one too.
+func TestFreshLoadMarksTheFragmentAnchor(t *testing.T) {
+	srv := restoreSite(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+
+	var got bootRestore
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/docs#intro"),
+		chromedp.Poll[chromedp.Void](`window.__dcl !== null`, chromedp.WithPollingInterval(50*time.Millisecond)),
+		chromedptest.EvalInto(`window.__dcl`, &got),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if got.TocHref != "#intro" {
+		t.Errorf("fresh load of /docs#intro marked %q, want #intro", got.TocHref)
+	}
+}
+
+// The rail state rides the scroll store, so it shares its cap: past 50
+// entries the oldest go, and no separate, unbounded map is written.
+func TestScrollStoreCapsRailStateAt50(t *testing.T) {
+	srv := restoreSite(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+
+	var got struct {
+		Count   int     `json:"count"`
+		Oldest  int     `json:"oldest"`
+		Current []any   `json:"current"`
+		Rail    float64 `json:"rail"`
+		Legacy  bool    `json:"legacy"`
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/blank"),
+		chromedp.WaitVisible(chromedp.ID(`blank`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const st = {};
+			for (let i = 1; i <= 60; i++) st[i] = [0, 10 * i, {'docs-rail': i}, '#intro'];
+			sessionStorage.setItem('gofastr:scroll', JSON.stringify(st));
+		})()`),
+		chromedp.Navigate(srv.URL+"/docs"),
+		leaveDocsScrolled,
+		chromedptest.EvalInto(`(() => {
+			const st = JSON.parse(sessionStorage.getItem('gofastr:scroll')) || {};
+			const ids = Object.keys(st).map(Number).sort((a, b) => a - b);
+			const cur = st[history.state.__fui] || [];
+			return {count: ids.length, oldest: ids[0], current: cur, rail: (cur[2] || {})['docs-rail'] || 0,
+				legacy: sessionStorage.getItem('gofastr:el-scroll') !== null};
+		})()`, &got),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if got.Count != 50 {
+		t.Errorf("the scroll store holds %d entries, want the cap of 50", got.Count)
+	}
+	if got.Oldest != 12 {
+		t.Errorf("oldest kept entry = %d, want 12 (ids 1-11 dropped for 61 entries)", got.Oldest)
+	}
+	if got.Rail != 240 {
+		t.Errorf("the current entry stored rail offset %v, want 240 (entry %v)", got.Rail, got.Current)
+	}
+	if got.Legacy {
+		t.Error("a separate gofastr:el-scroll map was written")
 	}
 }

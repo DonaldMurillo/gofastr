@@ -457,8 +457,9 @@ func TestSelectorInterpolationEscaped(t *testing.T) {
 		{"runtime.js", `link[data-cui-style="`, "component name → style-link dedup lookup (composed from frag/kernel.js)"},
 		{"runtime.js", `[data-widget="${`, "closest data-component/data-widget value → hydrate lookup (composed from frag/boot.js)"},
 		// Control group: these sites escape today and must keep doing so.
+		// (sortablelist.js previously sat here; it now queries static
+		// [data-hui-sortable-group] and compares getAttribute directly.)
 		{"src/sse.js", `'[data-cui-push][data-island="'`, "push island name lookup (pinned by TestSseIslandSelectorEscaped)"},
-		{"../../framework/headless/sortablelist.js", `data-hui-sortable-group="`, "sortable group lookup"},
 		{"src/widgets.js", `'[data-cui-widget="'`, "widget name → mounted-widget lookup"},
 		{"src/widgets.js", `'[data-cui-backdrop="'`, "widget name → backdrop lookup"},
 		{"runtime.js", `'[data-cui-signal="'`, "signal name → consumer fanout lookup"},

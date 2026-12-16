@@ -116,3 +116,30 @@ func assertOTPPasteAutofillAndReset(t *testing.T, ctx context.Context) {
 		t.Fatal("form reset did not clear segmented cells")
 	}
 }
+
+func TestE2E_OneTimeCodeCanonicalAutofill(t *testing.T) {
+	field := Field(FieldProps{Label: "Recovery code", For: "otp"}, nil, func(c FieldControl) render.HTML {
+		return OneTimeCode(OneTimeCodeProps{ID: c.ID, Name: "code"}, nil)
+	})
+	ctx := behaviorPage(t, startBehaviorServer(t, string(field)))
+	if !pollTrue(ctx, `!!document.querySelector('[data-hui-otp-ready]')`) {
+		t.Fatal("OTP not bound")
+	}
+	if got := axNameOf(t, ctx, "[data-hui-otp-cells]"); got != "Recovery code" {
+		t.Errorf("group named %q", got)
+	}
+	got := evalString(t, ctx, `(() => {
+		const input=document.getElementById('otp'), cells=[...document.querySelectorAll('[data-hui-otp-cell]')];
+		function fill(type,value) {
+			input.value=value;
+			input.dispatchEvent(new Event(type,{bubbles:true}));
+			return cells.map(c=>c.value).join('');
+		}
+		const before=fill('input','012-345'), after=fill('change','789012');
+		cells[2].dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true}));
+		return [before,after,cells.map(c=>c.value||'_').join(''),input.value].join('/');
+	})()`)
+	if got != "012345/789012/78_012/78012" {
+		t.Fatalf("canonical input/change and cell deletion: %q", got)
+	}
+}

@@ -155,8 +155,10 @@
       if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark, keepRestored));
       return;
     }
-    // Reload restored the reader's exact rail scroll position synchronously;
-    // keep it instead of jumping the rail back to the active item.
+    // A reload or a Back/Forward into this entry restored the reader's
+    // own rail offset at runtime boot (the runtime marks the box); keep
+    // it instead of jumping the rail back to the active item. A fresh
+    // load restores nothing, so the current page is brought into view.
     if (keepRestored && box._cuiScrollRestored) return;
     const b = box.getBoundingClientRect();
     const bar = box.querySelector('.cui-section-menu__sheet-top');

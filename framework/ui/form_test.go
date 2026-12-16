@@ -652,3 +652,11 @@ func TestFormCarriesRPCSuccessToast(t *testing.T) {
 		}
 	}
 }
+
+func TestFormNativeSubmitRejectsSPAAttribute(t *testing.T) {
+	for _, attr := range []string{"data-cui-spa", "Data-CuI-SpA"} {
+		assertPanics(t, attr, func() {
+			Form(FormConfig{Action: "/x", Method: "GET", NativeSubmit: true, ExtraAttrs: html.Attrs{attr: ""}})
+		})
+	}
+}

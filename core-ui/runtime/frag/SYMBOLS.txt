@@ -227,6 +227,7 @@ nav	2	MAX_CACHE_SIZE
 nav	2	SCROLL_KEY
 nav	2	_adopt
 nav	2	_announceTimer
+nav	2	_bootEntry
 nav	2	_docRedirect
 nav	2	_entryId
 nav	2	_entrySeq
@@ -239,8 +240,11 @@ nav	2	_onlyStatefulDiff
 nav	2	_pendingNav
 nav	2	_persistScroll
 nav	2	_plainLoadPage
+nav	2	_pos
 nav	2	_pushPub
 nav	2	_pushURL
+nav	2	_restoreDisclosure
+nav	2	_restoreReloadState
 nav	2	_routeMatch
 nav	2	_routeSeg
 nav	2	_scrollStore
@@ -302,6 +306,7 @@ nav	4	data
 nav	4	dest
 nav	4	doc
 nav	4	dom
+nav	4	e
 nav	4	el
 nav	4	el
 nav	4	epoch
@@ -312,6 +317,7 @@ nav	4	glob
 nav	4	href
 nav	4	id
 nav	4	ids
+nav	4	k
 nav	4	keys
 nav	4	lang
 nav	4	link
@@ -335,6 +341,7 @@ nav	4	r
 nav	4	re
 nav	4	s
 nav	4	s
+nav	4	s
 nav	4	set
 nav	4	skip
 nav	4	skip
@@ -346,6 +353,7 @@ nav	4	store
 nav	4	t
 nav	4	t
 nav	4	to
+nav	4	tocHref
 nav	4	u0
 nav	4	v
 nav	4	x
@@ -360,6 +368,7 @@ nav	6	followed
 nav	6	fromPath
 nav	6	hdrs
 nav	6	html
+nav	6	k
 nav	6	layouts
 nav	6	name
 nav	6	notOk
@@ -383,6 +392,7 @@ nav	6	u
 nav	6	v
 nav	6	v
 nav	6	value
+nav	6	y
 nav	8	a
 nav	8	dest
 nav	8	el

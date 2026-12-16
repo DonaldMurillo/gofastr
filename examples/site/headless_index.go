@@ -81,7 +81,11 @@ func headlessBranch() interactive.SectionGroup {
 // that must fit the RFC 6928 first TCP round trip (14.6 KB): one link per
 // family while keeping the group header and mobile drawer intact.
 func headlessFamilyBranch() interactive.SectionGroup {
-	branch := interactive.SectionGroup{Label: "Headless", Href: "/headless/", Collapsed: true}
+	branch := interactive.SectionGroup{
+		Label:     "Headless",
+		Collapsed: true,
+		Items:     []interactive.SectionItem{{Label: "All primitives", Href: "/headless/"}},
+	}
 	for _, group := range headlessGroups {
 		branch.Items = append(branch.Items, interactive.SectionItem{
 			Label: group.Name,

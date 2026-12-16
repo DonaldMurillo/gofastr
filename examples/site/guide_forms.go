@@ -588,7 +588,7 @@ func exampleFormValidation(ctx context.Context) render.HTML {
 func exampleFormRPCValidation() render.HTML {
 	return ui.Form(ui.FormConfig{
 		ID:          "guide-form-rpc",
-		Action:      "/__gallery/demo-form?demo=form-project",
+		Action:      "/__gallery/demo-form?demo=form",
 		NoValidate:  true,
 		SubmitLabel: "Validate over RPC",
 		ExtraAttrs: interactive.Post("/__site/form/project").
