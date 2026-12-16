@@ -96,7 +96,8 @@ func TestMutationAnswersCommittedAndCurrentVersions(t *testing.T) {
 // Review 2, finding 6: the stream does not mark the writer's own record,
 // so its answer renders every field the page holds, not only the one it
 // wrote. A write to title that moves grp too comes back with both; a
-// held column no field renders, or one named twice, adds nothing.
+// held column no field renders, or one named twice, adds nothing. A 409
+// carries the same fields, or the page's other fields stay behind.
 func TestMutationAnswerRendersEveryHeldField(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, sqlDB)
@@ -115,8 +116,15 @@ func TestMutationAnswerRendersEveryHeldField(t *testing.T) {
 		if rec.Code != http.StatusOK || out.Cur == nil {
 			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
 		}
-		if want := map[string]string{"title": "moved", "grp": "grp=b"}; !maps.Equal(out.Cur.F, want) {
+		want := map[string]string{"title": "moved", "grp": "grp=b"}
+		if !maps.Equal(out.Cur.F, want) {
 			t.Fatalf("cur.f = %v, want %v", out.Cur.F, want)
+		}
+		rec, out = f.mutate(livehub.MutationPath(f.ent+"conflict"), map[string]any{
+			"e": f.ent, "id": n1, "field": "title", "value": "late", "fs": []string{"title", "grp"},
+		}, nil)
+		if rec.Code != http.StatusConflict || !maps.Equal(out.F, want) {
+			t.Fatalf("conflict: %d %s, want f %v", rec.Code, rec.Body, want)
 		}
 	})
 }
