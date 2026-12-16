@@ -115,3 +115,43 @@ func TestActiveLinkIgnoresTrailingSlash(t *testing.T) {
 		}
 	}
 }
+
+// The server marked the query-less "All" tab current on a paged view
+// (/orders?page=2: a host that resolved its menu from the path alone).
+// In a tab strip "All" is current only at its exact URL, so the sweep
+// clears that mark even though no other tab names the URL: at load, and
+// in markup a navigation just swapped in. Before the fix the mark stayed,
+// since the sweep cleared a tab only when another tab matched.
+const activelinkPagedPage = `<!doctype html><html><head><title>activelink paged</title>
+  <main id="main"><nav aria-label="Orders">
+    <a id="all" href="/orders" data-cui-activelink aria-current="page" class="is-active">all</a>
+    <a id="open" href="/orders?status=open" data-cui-activelink>open</a>
+  </nav></main>
+  <script src="/__gofastr/runtime.js"></script>
+</body></html>`
+
+func TestActiveLinkClearsAllTabOnPagedView(t *testing.T) {
+	srv := activelinkServer(t, activelinkPagedPage)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var atLoad, afterSwap string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/orders?page=2"),
+		chromedp.WaitVisible(chromedp.ID(`main`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.activelink`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.getElementById('all').getAttribute('aria-current') || '-'`, &atLoad),
+		chromedptest.EvalInto(`(() => {
+			const all = document.getElementById('all');
+			all.setAttribute('aria-current', 'page');
+			window.__gofastr._updateActiveLink('/orders?page=2', true, null, document.getElementById('main'));
+			return all.getAttribute('aria-current') || '-';
+		})()`, &afterSwap),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if atLoad != "-" {
+		t.Errorf("load sweep on /orders?page=2 left the All tab marked %q, want none", atLoad)
+	}
+	if afterSwap != "-" {
+		t.Errorf("a navigation's fresh markup kept the All tab marked %q on /orders?page=2, want none", afterSwap)
+	}
+}

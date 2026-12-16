@@ -75,6 +75,7 @@ func WithRequest(ctx context.Context, r *http.Request) context.Context {
 	ctx = render.WithIDScope(ctx)
 	if r.URL != nil && r.URL.Path != "" {
 		ctx = render.WithRequestPath(ctx, r.URL.Path)
+		ctx = render.WithRequestQuery(ctx, r.URL.RawQuery)
 	}
 	return context.WithValue(ctx, requestContextKey{}, r)
 }

@@ -675,7 +675,7 @@ func exampleOptimisticDeleteFailure() render.HTML {
 	failBtn := interactive.OnClick(
 		ui.Button(ui.ButtonConfig{
 			ID:      "guide-opt-delete-fail-btn",
-			Label:   "Delete n1 (422 failure)",
+			Label:   `Delete "Ship the optimistic-ui cookbook" (422 failure)`,
 			Variant: ui.ButtonSecondary,
 		}),
 		interactive.Post("/__site/optimistic/delete/fail?id=n1").

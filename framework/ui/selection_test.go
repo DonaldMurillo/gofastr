@@ -214,10 +214,19 @@ func TestSelectionItemBindsCustomContent(t *testing.T) {
 func TestSelectionIDsWithoutScope(t *testing.T) {
 	sel := SelectionConfig{Form: "bulk", Name: "rows"}
 	other := SelectionConfig{Form: "bulk", Name: "groups"}
+	team := SelectionConfig{Form: "bulk", Name: "rows-team"}
+	itemName := SelectionConfig{Form: "bulk", Name: "rows-item"}
 	items := []render.HTML{
-		sel.Checkbox("Sales/A", "First"), sel.RowCheckbox("sales-a", "Second"),
+		sel.Checkbox("Sales/A", "First"),
+		sel.RowCheckbox("sales-a", "Second"),
 		sel.Item("sales a", "Third", render.Text("Tile")),
-		sel.Checkbox("42", "Fourth"), sel.Item("42", "Fifth", render.Text("Tile")),
+		sel.Checkbox("42", "Fourth"),
+		sel.RowCheckbox("42", "Fourth row"),
+		sel.Item("42", "Fifth", render.Text("Tile")),
+		sel.Checkbox("item-42", "Item-42 checkbox"),
+		itemName.Checkbox("42", "Rows-item checkbox"),
+		sel.RowCheckbox("team-a", "Rows team-a"),
+		team.RowCheckbox("a", "Rows-team a"),
 		other.RowCheckbox("42", "Sixth"),
 	}
 	seen := map[string]bool{}

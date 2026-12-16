@@ -34,6 +34,37 @@ func RequestPath(ctx context.Context) string {
 	return p
 }
 
+type requestQueryKey struct{}
+
+// WithRequestQuery returns ctx carrying query, the current request's raw URL query (no leading
+// "?"), so a navigation component resolving its current link from RequestPath can tell
+// /orders?status=open from /orders.
+func WithRequestQuery(ctx context.Context, query string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestQueryKey{}, query)
+}
+
+// RequestQuery returns the raw query attached to ctx by WithRequestQuery, or "".
+func RequestQuery(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	q, _ := ctx.Value(requestQueryKey{}).(string)
+	return q
+}
+
+// RequestURI returns RequestPath, then "?" and RequestQuery when the query is non-empty: the page
+// URL a navigation component marks current. "" when ctx carries no path.
+func RequestURI(ctx context.Context) string {
+	p := RequestPath(ctx)
+	if q := RequestQuery(ctx); p != "" && q != "" {
+		return p + "?" + q
+	}
+	return p
+}
+
 type idScope struct {
 	mu      sync.Mutex
 	taken   map[string]bool

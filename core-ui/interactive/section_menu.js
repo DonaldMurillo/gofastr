@@ -238,7 +238,8 @@
   // query change (SPA GET form submit, filter, tab) stays on the same
   // page, so leave the reader's rail scroll position alone. A swapped-in
   // rail that a Back or Forward put back at the entry's offset (the
-  // runtime marks it restored) keeps that offset.
+  // runtime marks it restored) keeps that offset, and so does a rail that
+  // stayed on screen when the move restored an entry (detail.restored).
   window.addEventListener('gofastr:navigate', (e) => {
     const d = e.detail || {};
     const root = d.root;
@@ -246,7 +247,7 @@
     for (const menu of document.querySelectorAll(ROOT)) {
       const fresh = !!(root && root.contains && root.contains(menu));
       sync(menu, fresh);
-      if (!sameRoute || fresh) reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, fresh, fresh);
+      if (!sameRoute || fresh) reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, fresh, fresh || !!d.restored);
     }
   });
   // The sheet mounts when it opens: wire its filter and bring the

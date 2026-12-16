@@ -29,6 +29,11 @@ func TestWithRequestStoresAndRetrieves(t *testing.T) {
 	if got := render.RequestPath(ctx); got != "/x" {
 		t.Errorf("render.RequestPath(ctx) = %q, want /x", got)
 	}
+	// The query rides along, so a navigation component resolving its
+	// current link from the context tells /x?sort=email from /x.
+	if got := render.RequestURI(ctx); got != "/x?sort=email&dir=desc" {
+		t.Errorf("render.RequestURI(ctx) = %q, want /x?sort=email&dir=desc", got)
+	}
 }
 
 func TestQueryFromContextReadsValues(t *testing.T) {

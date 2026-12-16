@@ -29,19 +29,25 @@
   const formControls = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
 
   // say writes text into the one polite region, emptied first and
-  // filled a beat later so the same words twice are read twice. sayFor
-  // is the form whose refusal the region holds or is about to read: only
-  // that form's clear() empties it, so another form's success landing in
-  // the beat cannot cancel the announcement.
-  let sayTimer = 0;
-  let sayFor = null;
-  let seq = 0;
+  // filled a beat later so the same words twice are read twice. Each
+  // form's words wait in queue for the beat, which reads every queued
+  // refusal together: a second form refusing inside it restarts the beat
+  // and keeps the first's words. shown holds the forms whose words the
+  // region reads. say('', form) drops only that form's words, so another
+  // form's success cannot cancel a refusal; say('') (a navigation) drops
+  // them all.
+  const queue = new Map();
+  let shown = new Set(), sayTimer = 0, seq = 0;
   function say(text, form) {
-    clearTimeout(sayTimer);
-    sayFor = (text && form) || null;
     let r = document.getElementById('cui-form-errors');
+    if (!text) {
+      form ? queue.delete(form) : queue.clear();
+      if (!queue.size) clearTimeout(sayTimer);
+      if (r && (!form || shown.has(form))) r.textContent = '', shown.clear();
+      return;
+    }
+    queue.set(form, text);
     if (!r) {
-      if (!text) return;
       r = document.createElement('div');
       r.id = 'cui-form-errors';
       r.setAttribute('role', 'status');
@@ -49,8 +55,10 @@
       r.className = 'cui-visually-hidden';
       document.body.appendChild(r);
     }
+    clearTimeout(sayTimer);
     r.textContent = '';
-    if (text) sayTimer = setTimeout(() => { r.textContent = text; }, 50);
+    shown.clear();
+    sayTimer = setTimeout(() => { r.textContent = [...queue.values()].join('. '); shown = new Set(queue.keys()); queue.clear(); }, 50);
   }
 
   // describe adds id to a control's aria-describedby tokens (on) or
@@ -69,7 +77,7 @@
   // back to reserved.
   function clear(form) {
     if (!form) return;
-    if (sayFor === form) say('');
+    say('', form);
     // The form's own error nodes and described controls, plus those of
     // every control associated from outside it (form="id"), which
     // report() marks like any other: its field's, or the node right after
@@ -84,7 +92,7 @@
       if (f) {
         errs.push(...f.querySelectorAll(ERR));
         ctrls.push(...f.querySelectorAll('[aria-describedby]'));
-      } else if (c && c.nextElementSibling && c.nextElementSibling.matches(ERR)) {
+      } else if (c?.nextElementSibling?.matches(ERR)) {
         errs.push(c.nextElementSibling);
       }
     }
@@ -109,14 +117,14 @@
   function renderedNode(field, choice) {
     if (field) return field.querySelector(':scope > ' + ERR);
     const next = choice.nextElementSibling;
-    return next && next.matches(ERR) ? next : null;
+    return next?.matches(ERR) ? next : null;
   }
 
   // reveal opens every closed <details> around a refused control, so the
   // error is on screen. Setting open fires the element's toggle event,
   // which a disclosure controller mirrors into aria-expanded.
   function reveal(el) {
-    for (let d = el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) {
+    for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) {
       if (!d.open) d.open = true;
     }
   }
@@ -128,18 +136,21 @@
   // only a submit moves focus: never a click on a control or an
   // as-you-type dispatch, and only while focus is still in the form or
   // nowhere, so a late answer never pulls the reader out of what they
-  // moved on to.
-  function report(form, status, txt, opts) {
-    if (!form) return;
+  // moved on to. ep is the router's navigation epoch (NS._navEpoch) when
+  // the submit went out: a refusal that answers after the form left the
+  // document, or after a client navigation began, is the page the reader
+  // left's and is not reported.
+  function report(form, status, txt, opts, ep) {
+    if (!form?.isConnected || (ep !== undefined && ep !== NS._navEpoch)) return;
     // The first refusal in a document loads this module after the
     // request, so rpc.js could not clear the server's own messages.
     clear(form);
     let d = null;
-    try { d = JSON.parse(txt); } catch (_) { d = null; }
+    try { d = JSON.parse(txt); } catch (_) {}
     // Every route refuses in one envelope ({error: "...", code, reason,
     // fields}): the CRUD routes and core/handler.WriteError, which every
     // typed handler answers through, alike.
-    const fields = d && d.fields && typeof d.fields === 'object' ? d.fields : {};
+    const fields = d?.fields && typeof d.fields === 'object' ? d.fields : {};
     let placed = 0;
     const said = [];
     for (const name of Object.keys(fields)) {
@@ -147,8 +158,8 @@
       // A repeated name (the hidden+checkbox pair) answers a list; the
       // last control is the visible one.
       if (el && !el.tagName && el.length) el = el[el.length - 1];
-      const field = el && el.closest && el.closest(FIELD);
-      const choice = !field && el && el.closest && el.closest(CHOICE);
+      const field = el?.closest?.(FIELD);
+      const choice = !field && el?.closest?.(CHOICE);
       if (!field && !choice) continue;
       el.setAttribute('aria-invalid', 'true');
       reveal(el);
@@ -167,7 +178,7 @@
       p.textContent = [].concat(fields[name]).join(', ');
       // A radio is named by its group's legend, never one option.
       const g = el.type === 'radio' && el.closest('fieldset');
-      const l = (g && g.querySelector(':scope > legend')) || (el.labels && el.labels[0]);
+      const l = (g && g.querySelector(':scope > legend')) || el.labels?.[0];
       said.push(((l && l.textContent.trim()) || el.getAttribute('aria-label') || name) + ': ' + p.textContent);
       placed++;
     }
@@ -185,7 +196,7 @@
       const groups = new Set([...formControls.call(form)].filter((r) => r.type === 'radio' && r.getAttribute('aria-invalid') === 'true').map((r) => r.name));
       const enabled = [...formControls.call(form)].filter((e) => e.type !== 'hidden' && !e.matches(':disabled'));
       let first = enabled.find((e) => (e.type === 'radio' ? groups.has(e.name) : e.getAttribute('aria-invalid') === 'true'));
-      if (first && first.type === 'radio') first = enabled.find((r) => r.type === 'radio' && r.name === first.name && r.checked) || first;
+      if (first?.type === 'radio') first = enabled.find((r) => r.type === 'radio' && r.name === first.name && r.checked) || first;
       if (first && (!a || a === document.body || form.contains(a) || a.form === form)) first.focus();
     }
     if (!placed && typeof NS._toastOrFallback === 'function') {

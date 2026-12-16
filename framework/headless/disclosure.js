@@ -56,8 +56,15 @@
   // (NS._restoreDisclosure, core-ui/runtime/frag/kernel.js, in every
   // composition, the embed frame's included) and the two passes never
   // disagree: a group never paints open and then shuts. Loaded with no
-  // runtime at all, the module restores nothing rather than throw.
-  const restore = (d) => NS._restoreDisclosure?.(d);
+  // runtime at all, the module restores nothing rather than throw. A
+  // restore is the store's state put back, not a new choice: the flip it
+  // makes carries the transient mark, so a later open in the same batch
+  // (the active-link sweep opening the current page's group) is the
+  // only one the observer weighs.
+  const restore = (d, was = d.open) => {
+    NS._restoreDisclosure?.(d);
+    if (d.open !== was) d._huiTransientOpen = d.open;
+  };
   // An open state another module set for its own passing reason (a
   // section menu's filter opening the groups that match) carries the
   // state it set in _huiTransientOpen and is not the reader's choice,
@@ -78,14 +85,11 @@
   // declares this one as a requirement, but a trigger menu that was
   // never opened cannot be open, so the fallback is unreachable).
   function controllerOf(d) {
-    const s = d.querySelector(':scope > summary');
-    if (s) return s;
-    return NS._huiMenuTriggerOf ? NS._huiMenuTriggerOf(d) : null;
+    return d.querySelector(':scope > summary') || NS._huiMenuTriggerOf?.(d) || null;
   }
 
   function mirror(d) {
-    const t = controllerOf(d);
-    if (t) t.setAttribute('aria-expanded', d.open ? 'true' : 'false');
+    controllerOf(d)?.setAttribute('aria-expanded', String(d.open));
   }
 
   // ─── the trap posture ────────────────────────────────────────────
@@ -363,9 +367,11 @@
   // The open attribute is heard in the microtask after it changes. The
   // toggle event comes a task later, and a panel placed only then was
   // drawn in its flow in between, so a click aimed at it there landed
-  // where it no longer was.
+  // where it no longer was. Each disclosure is weighed once per batch:
+  // two flips in one task (a restore shut, then a sweep's open) are one
+  // net change, and its transient mark covers it.
   new MutationObserver((records) => {
-    for (const { target: d } of records) {
+    for (const d of new Set(records.map((r) => r.target))) {
       if (!d.matches(HOOK)) continue;
       mirror(d);
       record(d);
@@ -384,9 +390,7 @@
     if (!t || !t.closest) return;
     const interactive = t.closest('button, a, input, select, textarea, [role="button"]');
     if (!interactive) return;
-    const summary = interactive.closest('summary');
-    if (!summary) return;
-    const d = summary.closest(HOOK);
+    const d = interactive.closest('summary')?.closest(HOOK);
     if (!d) return;
     e.preventDefault();
     d.toggleAttribute('open');
@@ -413,8 +417,7 @@
     if (deepest) {
       e.preventDefault();
       deepest.removeAttribute('open');
-      const c = controllerOf(deepest);
-      if (c) c.focus({ preventScroll: true });
+      controllerOf(deepest)?.focus({ preventScroll: true });
       return;
     }
     for (const d of open) {
@@ -474,10 +477,7 @@
   const dismissOutside = (e) => {
     const t = e.target;
     for (const d of document.querySelectorAll(HOOK + '[data-hui-disclosure-dismiss][open]')) {
-      if (d.contains(t)) continue;
-      const c = controllerOf(d);
-      if (c && c.contains(t)) continue;
-      d.removeAttribute('open');
+      if (!d.contains(t) && !controllerOf(d)?.contains(t)) d.removeAttribute('open');
     }
   };
   document.addEventListener('click', dismissOutside, true);
@@ -527,13 +527,18 @@
   // the document they belonged to is going away — and restore the
   // persistent ones from the store. The kernel hands the
   // post-navigation document to scan() below as well; this listener is
-  // the belt to that braces for markup that arrives re-parented.
-  window.addEventListener('gofastr:navigate', () => {
+  // the belt to that braces for markup that arrives re-parented. A
+  // navigation group (a non-popup disclosure inside a <nav>) holding the
+  // new page's current link stays open, as the active-link sweep opened
+  // it. The pass waits for the microtask after every navigate listener,
+  // so the sweep has marked the new page whichever listener registered
+  // first. A popup closes whatever it holds.
+  window.addEventListener('gofastr:navigate', () => queueMicrotask(() => {
     for (const d of document.querySelectorAll(HOOK)) {
       if (d.hasAttribute('data-hui-disclosure-persist')) restore(d);
-      else if (d.open) d.removeAttribute('open');
+      else if (d.open && (d.matches(CLOSES) || !d.matches('nav *') || !d.querySelector('a[data-cui-activelink][aria-current="page"]'))) d.removeAttribute('open');
     }
-  });
+  }));
 
   // ─── the arrival pass ────────────────────────────────────────────
 

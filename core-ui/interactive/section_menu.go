@@ -66,7 +66,7 @@ type SectionMenuConfig struct {
 	SwapAt SwapWidth
 	// CurrentPath marks the matching link active and opens its ancestor groups
 	// during SSR. When empty and no item sets Active, SectionMenu falls back to
-	// render.RequestPath(Ctx).
+	// render.RequestURI(Ctx), the request's path and query.
 	CurrentPath string
 	// NoPersist disables sessionStorage persistence of the desktop rail's
 	// subgroup disclosure state and scroll offset across reloads.
@@ -296,7 +296,7 @@ func sectionMenuEachHref(cfg SectionMenuConfig, visit func(string)) {
 func resolveSectionMenuActive(cfg SectionMenuConfig) (SectionMenuConfig, string) {
 	path := cfg.CurrentPath
 	if path == "" {
-		path = render.RequestPath(cfg.Ctx)
+		path = render.RequestURI(cfg.Ctx)
 	}
 	if _, _, hasActive := activeItem(cfg); hasActive || path == "" {
 		return cfg, path
@@ -361,8 +361,12 @@ func sectionMenuBody(cfg SectionMenuConfig, rail bool, resolvedPath string) rend
 		scope = sectionMenuScope(cfg)
 	}
 	match := sectionMenuMatcher(cfg, resolvedPath)
+	// One current link per menu: a lead or item mark wins over every group heading, and among
+	// the headings the first that matches wins, the rule the activelink module keeps after
+	// hydration.
+	_, _, claimed := activeItem(cfg)
 	for _, g := range cfg.Groups {
-		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail, scope, match))
+		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail, scope, match, &claimed))
 	}
 	if cfg.Filter {
 		empty := cfg.FilterEmpty
@@ -414,7 +418,7 @@ func sectionMenuItems(g SectionGroup, scope string) (render.HTML, bool) {
 	return html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...), hasActive
 }
 
-func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope string, match func(string) (bool, bool)) render.HTML {
+func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope string, match func(string) (bool, bool), claimed *bool) render.HTML {
 	list, hasActive := sectionMenuItems(g, scope)
 	labelChildren := []render.HTML{}
 	if g.Eyebrow != "" {
@@ -424,7 +428,8 @@ func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope stri
 	label := html.Span(html.TextConfig{Class: "cui-section-menu__group-label"}, render.Text(g.Label))
 	if g.Href != "" {
 		current, _ := match(g.Href)
-		groupActive := !hasActive && current
+		groupActive := !*claimed && current
+		*claimed = *claimed || groupActive
 		label = sectionMenuLink(SectionItem{Label: g.Label, Href: g.Href, Active: groupActive}, "cui-section-menu__group-label")
 	}
 	labelChildren = append(labelChildren, label,
