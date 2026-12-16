@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/island"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/internal/txqueue"
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
@@ -19,6 +20,7 @@ const (
 	MaxTopicsPerConn  = 512      // past it, the entity whose collapse frees the most collapses to its entity-wide topic
 	MaxSubsPerConn    = 256      // region subscriptions one connection holds; a sync past it answers 413
 	MaxStagedPerTx    = 256      // changes one transaction sends, savepoints included; past it they collapse to entity-wide
+	MaxWideEntities   = 64       // entities one transaction sends entity-wide; past it every stream resyncs
 	MaxSyncBody       = 64 << 10 // bytes of one sync or mutation body
 	MaxRecsPerSync    = 1024     // held records of one sync, across entities; core-ui/live sends at most this many
 	MaxShadows        = 4096     // subscriptions this replica keeps for streams other replicas hold
@@ -69,8 +71,7 @@ type Hub struct {
 	prefixConns map[string]map[*connState]struct{}
 	entityConns map[string]map[*connState]struct{}
 
-	pending    sync.Map // weak.Pointer[db.CommitQueue] → *batch
-	txs        sync.Map // weak.Pointer[sql.Tx] → *txState
+	owner      txqueue.Owner // names this hub's batches on a commit queue
 	fan        fanoutLane
 	refuseOnce sync.Once
 	now        func() time.Time
@@ -608,20 +609,27 @@ func (h *Hub) unknownColumns(c change) []string {
 // resyncAll asks every stream this replica tracks, held or shadowed, to
 // resync: a change may have been lost on the way.
 func (h *Hub) resyncAll() {
+	h.resyncLocal()
 	h.mu.Lock()
-	local := make([]Conn, 0, len(h.conns))
-	for _, cs := range h.conns {
-		local = append(local, cs.conn)
-	}
 	forwards := make([]wireForward, 0, len(h.shadows))
 	for _, cs := range h.shadows {
 		forwards = append(forwards, wireForward{Conn: cs.remote.id, User: cs.remote.uid, Resync: true})
 	}
 	h.mu.Unlock()
+	h.fan.publishForward(forwards)
+}
+
+// resyncLocal asks every stream this replica holds to resync.
+func (h *Hub) resyncLocal() {
+	h.mu.Lock()
+	local := make([]Conn, 0, len(h.conns))
+	for _, cs := range h.conns {
+		local = append(local, cs.conn)
+	}
+	h.mu.Unlock()
 	for _, c := range local {
 		c.Resync()
 	}
-	h.fan.publishForward(forwards)
 }
 
 // applyForward delivers marks another replica made for a stream this

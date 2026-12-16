@@ -2,14 +2,15 @@ package livehub
 
 import (
 	"context"
-	"database/sql"
 	"errors"
+	"maps"
+	"math"
 	"reflect"
-	"runtime"
+	"slices"
 	"sync"
-	"weak"
 
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/internal/txqueue"
 )
 
 type originKey struct{}
@@ -81,103 +82,112 @@ func valueStrings(v any) []string {
 	return []string{valueString(v)}
 }
 
-// txState is what one transaction has sent across all its savepoints. A
-// savepoint's changes are admitted when its queue runs after the outer
-// commit, so a rolled-back savepoint uses none of the bound.
-type txState struct {
-	mu       sync.Mutex
-	count    int
-	wide     map[string]bool // entities past the bound
-	sentWide map[string]bool // entities whose wide change already went out
-}
-
-// admit counts one committed change of entity and reports whether it
-// stays specific; false means its entity is collapsed.
-func (t *txState) admit(entity string) bool {
-	if t.wide[entity] {
-		return false
-	}
-	if t.count >= MaxStagedPerTx {
-		if t.wide == nil {
-			t.wide = map[string]bool{}
-		}
-		t.wide[entity] = true
-		return false
-	}
-	t.count++
-	return true
-}
-
-// claimWide reports whether entity's wide change still has to go out.
-func (t *txState) claimWide(entity string) bool {
-	if t.sentWide[entity] {
-		return false
-	}
-	if t.sentWide == nil {
-		t.sentWide = map[string]bool{}
-	}
-	t.sentWide[entity] = true
-	return true
-}
-
 // batch is the changes one commit queue staged: at most MaxStagedPerTx
-// specific ones, past which the entity goes wide in this batch.
+// specific ones, past which their entity goes wide, and at most
+// MaxWideEntities wide entities, past which the batch resyncs every
+// stream. A savepoint's batch merges into its parent's when the
+// savepoint is released, under the same bounds, and is dropped with its
+// queue on a rollback; the outermost batch goes out after the commit.
 type batch struct {
 	mu      sync.Mutex
-	tx      *txState
 	changes []change
 	wide    map[string]bool
-	done    bool
+	all     bool
+	done    bool   // the batch went out; later changes go at once
+	into    *batch // the parent batch a released savepoint merged into
+	hook    sync.Once
 }
 
-// add stages c, reporting false when the batch was already published.
+// add stages c, reporting false when the batch already went out.
 func (b *batch) add(c change) bool {
 	b.mu.Lock()
+	if p := b.into; p != nil {
+		b.mu.Unlock()
+		return p.add(c)
+	}
 	defer b.mu.Unlock()
 	if b.done {
 		return false
 	}
+	b.addLocked(c)
+	return true
+}
+
+func (b *batch) addLocked(c change) {
 	switch {
-	case b.wide[c.entity]:
+	case b.all, b.wide[c.entity]:
 	case len(b.changes) >= MaxStagedPerTx:
+		b.widenLocked(c.entity)
+	default:
+		b.changes = append(b.changes, c)
+	}
+}
+
+func (b *batch) widenLocked(entity string) {
+	switch {
+	case b.all, b.wide[entity]:
+	case len(b.wide) >= MaxWideEntities:
+		b.all, b.changes, b.wide = true, nil, nil
+	default:
 		if b.wide == nil {
 			b.wide = map[string]bool{}
 		}
-		b.wide[c.entity] = true
-	default:
-		b.changes = append(b.changes, c)
+		b.wide[entity] = true
+	}
+}
+
+// drain empties the batch; into, when set, receives every later change.
+func (b *batch) drain(into *batch) (changes []change, wide map[string]bool, all bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	changes, wide, all = b.changes, b.wide, b.all
+	b.changes, b.wide, b.all = nil, nil, false
+	if into != nil {
+		b.into = into
+	} else {
+		b.done = true
+	}
+	return changes, wide, all
+}
+
+// absorb takes a released savepoint's changes, reporting false when the
+// batch already went out.
+func (b *batch) absorb(changes []change, wide map[string]bool, all bool) bool {
+	b.mu.Lock()
+	if p := b.into; p != nil {
+		b.mu.Unlock()
+		return p.absorb(changes, wide, all)
+	}
+	defer b.mu.Unlock()
+	if b.done {
+		return false
+	}
+	if all {
+		b.all, b.changes, b.wide = true, nil, nil
+	}
+	for _, e := range slices.Sorted(maps.Keys(wide)) {
+		b.widenLocked(e)
+	}
+	for _, c := range changes {
+		b.addLocked(c)
 	}
 	return true
 }
 
-// take closes the batch and admits its changes against the transaction.
-func (b *batch) take() []change {
-	b.mu.Lock()
-	b.done = true
-	changes, wide := b.changes, b.wide
-	b.changes, b.wide = nil, nil
-	b.mu.Unlock()
-	t := b.tx
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// outgoing is what a drained batch sends: one resync of every stream, or
+// its specific changes and one change per wide entity.
+func outgoing(changes []change, wide map[string]bool, all bool) []change {
+	if all {
+		return []change{{all: true}}
+	}
 	out := make([]change, 0, len(changes)+len(wide))
 	for _, c := range changes {
-		if wide[c.entity] {
-			continue
-		}
-		if t.admit(c.entity) {
+		if !wide[c.entity] {
 			out = append(out, c)
-			continue
 		}
-		if wide == nil {
-			wide = map[string]bool{}
-		}
-		wide[c.entity] = true
 	}
-	for e := range wide {
-		if t.claimWide(e) {
-			out = append(out, change{entity: e, wide: true})
-		}
+	for _, e := range slices.Sorted(maps.Keys(wide)) {
+		out = append(out, change{entity: e, wide: true})
 	}
 	return out
 }
@@ -191,47 +201,42 @@ func (h *Hub) stage(ctx context.Context, c change) error {
 		h.send([]change{c})
 		return nil
 	}
-	key := weak.Make(q)
-	if v, ok := h.pending.Load(key); ok && v.(*batch).add(c) {
-		return nil
+	tq, _ := txqueue.Of(q)
+	if !h.batchOn(tq).add(c) {
+		h.send([]change{c}) // the queue already ran
 	}
-	b := &batch{tx: h.txState(ctx)}
-	b.add(c)
-	if v, loaded := h.pending.LoadOrStore(key, b); loaded {
-		if !v.(*batch).add(c) {
-			h.send([]change{c})
-		}
-		return nil
-	}
-	runtime.AddCleanup(q, func(k weak.Pointer[db.CommitQueue]) { h.pending.Delete(k) }, key)
-	q.Add(func() {
-		h.pending.Delete(key)
-		h.send(b.take())
-	})
 	return nil
 }
 
-// txState returns the state of ctx's transaction, shared by its
-// savepoints.
-func (h *Hub) txState(ctx context.Context) *txState {
-	tx, ok := db.TxFromContext(ctx)
-	if !ok {
-		return &txState{}
-	}
-	key := weak.Make(tx)
-	if v, ok := h.txs.Load(key); ok {
-		return v.(*txState)
-	}
-	v, loaded := h.txs.LoadOrStore(key, &txState{})
-	if !loaded {
-		runtime.AddCleanup(tx, func(k weak.Pointer[sql.Tx]) { h.txs.Delete(k) }, key)
-	}
-	return v.(*txState)
+// batchOn returns the hub's batch on q: a savepoint's merges into its
+// parent's on release, the outermost one is sent after the commit. The
+// queue holds its lock while it makes a slot, so the hooks go on after.
+func (h *Hub) batchOn(q txqueue.Queue) *batch {
+	b := q.Slot(&h.owner, func() any { return &batch{} }).(*batch)
+	b.hook.Do(func() {
+		if q.OnRelease(func(parent txqueue.Queue) {
+			p := h.batchOn(parent)
+			changes, wide, all := b.drain(p)
+			if !p.absorb(changes, wide, all) {
+				h.send(outgoing(changes, wide, all))
+			}
+		}) {
+			return
+		}
+		q.AddOnce(txqueue.Key{Owner: &h.owner}, math.MaxInt, func() { h.send(outgoing(b.drain(nil))) })
+	})
+	return b
 }
 
-// send publishes committed changes here and to the other replicas.
+// send publishes committed changes here and to the other replicas; a
+// batch past every bound resyncs every stream on every replica instead.
 func (h *Hub) send(changes []change) {
 	if len(changes) == 0 {
+		return
+	}
+	if changes[0].all {
+		h.resyncLocal()
+		h.fan.publishResync()
 		return
 	}
 	h.deliver(changes)
