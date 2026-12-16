@@ -3,6 +3,7 @@ package crud
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -197,8 +198,8 @@ func TestReaderEmptyEntity(t *testing.T) {
 		t.Errorf("Exists = %v, %v", ok, err)
 	}
 	m, err := r.CountRelated("blocks", []string{"i1", "i1", ""}, ListOptions{})
-	if err != nil || len(m) != 1 || m["i1"] != 0 {
-		t.Errorf("CountRelated = %v, %v, want map[i1:0]", m, err)
+	if err != nil || !maps.Equal(m, map[string]int{"i1": 0, "": 0}) {
+		t.Errorf("CountRelated = %v, %v, want map[:0 i1:0]", m, err)
 	}
 	if m, err := r.CountRelated("blocks", nil, ListOptions{}); err != nil || len(m) != 0 {
 		t.Errorf("CountRelated(nil) = %v, %v", m, err)
@@ -318,6 +319,16 @@ func TestReaderIncludesAndNestedFiltersCheckTheTarget(t *testing.T) {
 	}
 	if _, err := denied.List(nested); err == nil {
 		t.Error("a nested filter over an unreadable target was served")
+	}
+	incl := ListOptions{Includes: []string{"outgoing"}}
+	if _, err := denied.List(incl); err == nil {
+		t.Error("List with an include of an unreadable target was served")
+	}
+	if _, err := denied.Count(incl); err == nil {
+		t.Error("Count with an include of an unreadable target was served")
+	}
+	if _, err := denied.Exists(incl); err == nil {
+		t.Error("Exists with an include of an unreadable target was served")
 	}
 	if _, err := denied.CountRelated("outgoing", []string{"i1"}, ListOptions{}); !errors.Is(err, ErrForbidden) {
 		t.Errorf("CountRelated over an unreadable target: %v, want ErrForbidden", err)

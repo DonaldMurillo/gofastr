@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -41,8 +42,14 @@ func openCountedSQLite(t *testing.T, conns int) (*sql.DB, *sqlcount.Counter) {
 
 func nameOf(t *testing.T, ex db.Executor, id int) string {
 	t.Helper()
+	return nameIn(t, context.Background(), ex, id)
+}
+
+// nameIn is nameOf with ctx, which carries a transaction's commit queue.
+func nameIn(t *testing.T, ctx context.Context, ex db.Executor, id int) string {
+	t.Helper()
 	var name string
-	if err := ex.QueryRowContext(context.Background(), "SELECT name FROM t WHERE id = ?", id).Scan(&name); err != nil {
+	if err := ex.QueryRowContext(ctx, "SELECT name FROM t WHERE id = ?", id).Scan(&name); err != nil {
 		t.Fatalf("select %d: %v", id, err)
 	}
 	return name
@@ -151,11 +158,12 @@ func TestStmtCacheRunsOnTheTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.On(tx).ExecContext(ctx, "UPDATE t SET name = ? WHERE id = ?", "inside", 1); err != nil {
+	txCtx, _ := db.WithTxQueue(ctx, tx)
+	if _, err := c.On(tx).ExecContext(txCtx, "UPDATE t SET name = ? WHERE id = ?", "inside", 1); err != nil {
 		t.Fatal(err)
 	}
 	hits := c.Stats().Hits
-	if got := nameOf(t, c.On(tx), 1); got != "inside" {
+	if got := nameIn(t, txCtx, c.On(tx), 1); got != "inside" {
 		t.Fatalf("tx read %q, want its own write", got)
 	}
 	if c.Stats().Hits != hits+1 {
@@ -265,18 +273,6 @@ func warmThenRollBackSavepoint(t *testing.T, ctx context.Context, c *Cache, pool
 			return errors.New("undo")
 		})
 	})
-}
-
-func TestStmtCacheWarmUpsPerTransactionAreDedupedAndBounded(t *testing.T) {
-	q := &db.CommitQueue{}
-	ran := 0
-	for _, key := range []string{"a", "a", "b", "c"} {
-		q.AddOnce(key, 2, func() { ran++ })
-	}
-	q.RunAfterCommit()
-	if ran != 2 {
-		t.Fatalf("ran %d warm-ups, want 2: one per distinct key, at most the bound", ran)
-	}
 }
 
 // inTx runs fn in a committed transaction and drains its queue.
@@ -461,7 +457,8 @@ func TestStmtCacheForeignTransactionRunsDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if got := nameOf(t, c.On(tx), 1); got != "B" {
+	txCtx, _ := db.WithTxQueue(context.Background(), tx)
+	if got := nameIn(t, txCtx, c.On(tx), 1); got != "B" {
 		t.Fatalf("got %q from the foreign transaction, want B", got)
 	}
 }
@@ -555,7 +552,8 @@ func TestStmtCacheStalePlanInATransactionIsEvictedNotRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.On(tx).ExecContext(context.Background(), q, 2)
+	txCtx, _ := db.WithTxQueue(context.Background(), tx)
+	_, err = c.On(tx).ExecContext(txCtx, q, 2)
 	if err == nil || err.Error() != stalePlanMsg {
 		t.Fatalf("err = %v, want the stale plan error unretried", err)
 	}
@@ -614,4 +612,83 @@ func stressCache(c *Cache, pool *sql.DB, g int) error {
 		}
 	}
 	return nil
+}
+
+// A transaction reuses one bound statement per cached statement, however
+// often it runs it, and once it holds the cache's size it runs further hits
+// directly; database/sql keeps every bound statement until the transaction
+// ends. A second connection churns the cache meanwhile, so each pass meets
+// a freshly prepared statement.
+func TestStmtCacheTransactionBindsAtMostTheCacheSize(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 2)
+	c := New(pool, 2)
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	texts := []string{"SELECT name FROM t WHERE id = ?", "SELECT id FROM t WHERE id = ?", "SELECT name || '' FROM t WHERE id = ?"}
+	tx, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	txCtx, _ := db.WithTxQueue(ctx, tx)
+	for i := range 1000 {
+		q := texts[i%len(texts)]
+		warm(t, c, pool, q) // the pool's other connection; size 2 evicts as it cycles
+		var v any
+		if err := c.On(tx).QueryRowContext(txCtx, q, 1).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := boundStatements(tx); n > 2 {
+		t.Fatalf("the transaction holds %d bound statements after 1000 calls, want at most the cache's size of 2", n)
+	}
+	if c.Stats().Hits < 1000 {
+		t.Fatalf("stats = %+v, want every call in the transaction to hit", c.Stats())
+	}
+}
+
+func warm(t *testing.T, c *Cache, pool *sql.DB, q string) {
+	t.Helper()
+	var v any
+	if err := c.On(pool).QueryRowContext(context.Background(), q, 1).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// boundStatements counts the statements database/sql keeps for tx until it
+// ends.
+func boundStatements(tx *sql.Tx) int {
+	v := reflect.ValueOf(tx).Elem().FieldByName("stmts").FieldByName("v")
+	if !v.IsValid() {
+		panic("database/sql.Tx has no stmts.v; update boundStatements for this Go version")
+	}
+	return v.Len()
+}
+
+// One warm text run a thousand times in one transaction binds once and
+// compiles nothing more.
+func TestStmtCacheTransactionReusesItsBoundStatement(t *testing.T) {
+	pool, counter := openCountedSQLite(t, 1)
+	c := New(pool, 8)
+	defer c.Close()
+	const q = "SELECT name FROM t WHERE id = ?"
+	warm(t, c, pool, q)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tx, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	txCtx, _ := db.WithTxQueue(ctx, tx)
+	start := counter.Compiles()
+	for range 1000 {
+		if got := nameIn(t, txCtx, c.On(tx), 2); got != "b" {
+			t.Fatalf("got %q", got)
+		}
+	}
+	if n, compiles := boundStatements(tx), counter.Compiles()-start; n != 1 || compiles != 0 {
+		t.Fatalf("%d bound statements and %d compiles after 1000 calls, want 1 and 0", n, compiles)
+	}
 }

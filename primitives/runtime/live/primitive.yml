@@ -15,9 +15,10 @@ invariants:
       - test: core-ui/live.TestLiveWriteTriggerAloneLoadsWithoutAStream
       - test: core-ui/runtime.TestLiveMarkersArePushTargets
   - id: frames-reach-the-module
-    rule: sse.js hands every frame to __gofastr._live once it is set, island frames included so their ids count, and until then keeps the connection's first live frame and the last three live frames after it in __gofastr._liveq.
+    rule: sse.js hands every frame to __gofastr._live once it is set, island frames included so their ids count, and until then keeps the connection's first live frame and the last three live frames after it in __gofastr._liveq; the live module replays them only while the stream that queued them is still open, so it never syncs or writes on a closed connection.
     enforced_by:
       - test: core-ui/runtime.TestLiveChunkGetsFramesAndIDs
+      - test: core-ui/live.TestLiveClosedStreamsFramesAreNotReplayed
   - id: one-sync-in-flight
     rule: At most one POST /__gofastr/live is in flight per page; frames that arrive during it lead to exactly one more sync after it settles.
     enforced_by:
@@ -27,28 +28,31 @@ invariants:
     enforced_by:
       - test: core-ui/live.TestLiveReconnectResyncsWithFreshNumbers
   - id: lost-frames-resync-everything
-    rule: A frame id that skips, a {"r":1} frame or a new connection's first frame sends every region in the next sync; a new connection numbers its regions from 1.
+    rule: A frame id that skips, a {"r":1} frame or a new connection's first frame sends every region in the next sync; a new connection numbers its regions from 1 and syncs at once, whatever the old connection's failed syncs backed off to.
     enforced_by:
       - test: core-ui/live.TestLiveIDGapAndResyncFrameResyncEverything
       - test: core-ui/live.TestLiveReconnectResyncsWithFreshNumbers
+      - test: core-ui/live.TestLiveReconnectSyncsWithoutTheOldBackoff
   - id: answers-stay-on-their-connection
     rule: A sync answer is applied only while the connection it was sent on is still the page's, and its region content only to the same region object it was sent for, checked after every wait (the response body, the stylesheet wait).
     enforced_by:
       - test: core-ui/live.TestLiveLateAnswerAfterReconnectIsDropped
   - id: syncs-are-bounded
-    rule: A sync carries at most 256 regions, 256 records per entity and 1024 records in all; a region that left the page is named once in drop and never sent again, regions that left are dropped before new ones are counted, and a region the server called gone is never sent again on that connection.
+    rule: A sync carries at most 256 regions, 256 drops, 256 records per entity and 1024 records in all, in a body under 60 KiB of which records take at most 45 KiB; records past a bound are left out of that sync, an entity with none in it has no key, regions that do not fit wait for the next sync, and drops past 256 go in the next one. A region that left the page is named once in drop and never sent again, regions that left are dropped before new ones are counted, and a region the server called gone is never sent again on that connection.
     enforced_by:
       - test: core-ui/live.TestLiveBoundsRegionsAndRecordsPerSync
       - test: core-ui/live.TestLiveRecordsPerSyncAreBoundedAcrossEntities
       - test: core-ui/live.TestLiveRegionsThatLeaveAreDropped
       - test: core-ui/live.TestLiveNewRegionAfterAFullSetLeavesSyncs
       - test: core-ui/live.TestLiveLostRecordsLeaveAndGoneRegionsStop
+      - test: core-ui/live.TestLiveDropsPastTheBoundWaitForTheNextSync
+      - test: core-ui/live.TestLiveRecordBytesStayUnderTheBodyBound
   - id: gone-regions-are-emptied
     rule: A region the server answers as gone loses its content at once, whatever edit it holds, and keeps its element, so a viewer whose access was revoked stops seeing what it showed.
     enforced_by:
       - test: core-ui/live.TestLiveLostRecordsLeaveAndGoneRegionsStop
   - id: refused-syncs-shrink
-    rule: A sync answered 413 is sent again with half as many regions, and its drop list with it; only a region the server refuses on its own stays as rendered.
+    rule: A sync answered 413 is sent again with half as many regions, and its drop list with it, or, carrying no region, with records in half the bytes. No region is given up because of a 413; one the server refuses on its own stays as rendered, keeps its number and syncs again the next time it goes stale.
     enforced_by:
       - test: core-ui/live.TestLiveTooManyRegionsSyncInSmallerBatches
       - test: core-ui/live.TestLiveRefusedSyncKeepsItsDrops
@@ -72,29 +76,33 @@ invariants:
       - test: core-ui/live.TestLiveTriggerStatesFollowTheirOwnWrites
       - test: core-ui/live.TestLiveSuccessClearsASiblingTriggersError
   - id: own-version-is-not-remote
-    rule: An ack's v is the write's own version and counts as this page's progress; a cur, or a version a sync brought while the write was in flight, counts as another session's change only when it is past the write's own, so a waiting write is based on another session's change only after the reader could have seen it.
+    rule: An ack's v is the write's own version and counts as this page's progress; a cur, or a version a sync brought while the write was in flight, counts as another session's change only when it is past the write's own, so a waiting write is based on another session's change only after the reader could have seen it. A write clicked while another is in flight is based on the version the page showed before any change that write's prediction hid.
     enforced_by:
       - test: core-ui/live.TestLiveOwnWriteSeenBySyncFirstIsNotRemote
       - test: core-ui/live.TestLiveAckKeepsAnotherSessionsChangeApart
+      - test: core-ui/live.TestLiveWriteClickedDuringAFlightKeepsTheShownBase
   - id: writer-rereads-when-unsure
-    rule: The server marks the writing connection's regions as it marks every other connection's and leaves out only its held record, whose value the answer carries; a write with no answer, a 5xx, or an ack without cur therefore syncs the held records again.
+    rule: The server marks the writing connection's regions as it marks every other connection's and leaves out only its held record, whose value the answer carries; a write with no answer, a 5xx, or an ack without cur or without its own v therefore syncs the held records again, and so does an ack at an unordered version while a sync was in flight, whose older answer could land after it. A cur that comes without v still shows at once.
     enforced_by:
       - test: core-ui/live.TestLiveTwoSessionsConverge
       - test: core-ui/live.TestLiveWriteWithoutAnAnswerRereads
       - test: core-ui/live.TestLiveAckWithoutTheRecordRereads
+      - test: core-ui/live.TestLiveUnorderedAckRereadsAfterASyncBesideIt
+      - test: core-ui/live.TestLiveAckWithCurAndNoOwnVersionShowsCur
   - id: failed-writes-are-announced
-    rule: A failed write is read out once in the polite, visually hidden region whose id is cui-live-status, emptied first so the same words twice are read twice; the words are the server's error text, else the live.write_failed or live.write_conflict phrase.
+    rule: A failed write shows as an error toast through the kernel's _toastOrFallback, which screen readers announce; on a page without it the failure is read out once in the polite, visually hidden region whose id is cui-live-status, emptied first so the same words twice are read twice. Never both. The words are the server's error text, else the live.write_failed or live.write_conflict phrase.
     enforced_by:
-      - test: core-ui/live.TestLiveFailedWriteIsAnnounced
+      - test: core-ui/live.TestLiveFailedWriteIsShownAndAnnounced
       - test: core-ui/live.TestLiveWriteWithoutAnAnswerRereads
   - id: edits-hold-region-swaps
-    rule: A region holding the focused text control, changed text the reader has not sent, a dirty form, an open menu, or a sortable list (an empty one included) while a drag is under way keeps its content until the edit ends, which a focus change, a key release, a pointer drag ending or losing its capture, a closed menu or a form result signals; while it waits its syncs name the waiting content's tag, so a change back to what it shows still answers; a swap keeps focus, open details and scroll offsets.
+    rule: A region holding the focused text control, changed text the reader has not sent, a dirty form, an open menu, or a sortable list (an empty one included) while a drag is under way keeps its content until the edit ends, which a focus change, a key release, a pointer drag ending or losing its capture, a closed menu or a form result signals; while it waits its syncs name the waiting content's tag, so a change back to what it shows still answers; a swap keeps open details, scroll offsets and focus, found again by id, by aria-controls, by a sortable row's data-hui-sort-key (its grip when the grip had focus), or for a write trigger by its mutation, field, record and value.
     enforced_by:
       - test: core-ui/live.TestLiveDefersARegionWhileEditing
       - test: core-ui/live.TestLiveDefersARegionDuringADragAndAnOpenMenu
       - test: core-ui/live.TestLiveSortableDropsLetAWaitingRegionIn
       - test: core-ui/live.TestLiveDeferredRegionSettlesOnTheRevertedContent
       - test: core-ui/live.TestLiveSwapKeepsFocusDetailsAndScroll
+      - test: core-ui/live.TestLiveRegionSwapKeepsFocusOnGripsAndTriggers
   - id: agrees-with-the-real-server
     rule: In a browser against framework/live itself, with two people signed in through battery/auth on a uihost page, a mutation from one session reaches the other's region and field without a reload, an optimistic write shows at once and commits, a write against a version changed elsewhere answers 409 and shows the value that won, and a stream that drops and comes back resyncs the page.
     enforced_by:
@@ -114,6 +122,16 @@ decisions:
     rejected:
       - option: One module with a budget override.
         why: It measured 3976 bytes gzipped, over the 3 KB goal, and a page of live fields with no write triggers would download the write code.
+  - id: regions-sync-through-live-region
+    date: 2026-12-16
+    status: accepted
+    decision: live-region describes each region in a sync and takes the regions' part of the answer (gone regions, new content, the stylesheet wait), and live sends regions only once live-region has loaded; a page with regions holds its first sync until then.
+    rejected:
+      - option: Keep the region half of the sync in live and raise its gzip budget.
+        why: The byte budget, the drop bound and the 413 handling took live past 3072 bytes, and the size gate forbids an override to silence growth.
+      - option: Sync regions before live-region loads and keep their answers waiting.
+        why: A record-only sync before the regions' one costs every region page an extra request at load.
+    upholds: [syncs-are-bounded, answers-stay-on-their-connection]
   - id: waiting-write-keeps-its-base
     date: 2026-12-16
     status: accepted

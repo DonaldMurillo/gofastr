@@ -70,7 +70,7 @@ if err != nil {
 }
 ids := make([]string, len(page))
 for i, row := range page {
-    ids[i] = row["id"].(string)
+    ids[i] = fmt.Sprint(row["id"]) // integer keys too
 }
 // One query for the whole page. Only blockers the caller may read count.
 blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
@@ -92,11 +92,15 @@ blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
   hooks. A parent the caller may not read counts zero, and every id comes
   back in the map. `opts` filters the target rows with `Filters`, `Where`
   and `Search`. The ids run in one grouped query per 400.
+- `Count` and `Exists` refuse an include the caller may not read, as `List`
+  does.
 - `Get` and `List` includes, and `NestedFilters`, check that the caller may
   read the target, and reach a target with CRUD off.
 - `ProjectEvent(ev)` shows a lifecycle event of this entity as `Get` would
   show its record, mounted or not. It refuses an event of another entity
-  or version. `App.ProjectEvent` keeps refusing entities without routes.
+  or version, and answers `false` for any other event, custom events
+  included: a Reader speaks only for its entity. `App.ProjectEvent` passes
+  custom events through and keeps refusing entities without routes.
 - A Reader made from a context inside `App.InTx` reads through that
   transaction, so it sees the transaction's own writes.
 
@@ -144,8 +148,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 - **Options:** Pass `framework.TxIsolation(sql.LevelSerializable)` or `framework.TxReadOnly()` on the outermost `App.InTx` (passing options on a nested `InTx` returns `framework.ErrTxOptionsNested`).
 - On SQLite, `App.InTx` releases the read-only connection before running after-commit callbacks. A callback can use the database even when the pool has a single connection.
 - **Events on commit:** Lifecycle events emitted inside `App.InTx` are queued and published only after the outer transaction commits. If you manage a `*sql.Tx` manually instead of `App.InTx`, attach a commit queue with `ctx, q := db.WithTxQueue(ctx, tx)` and call `q.RunAfterCommit()` after `tx.Commit()`.
-- **Prepared statements:** CRUD inside a transaction reuses the App's [statement cache](statement-cache.md) through `Tx.StmtContext`. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` never warms the cache.
-- **Deduplicated after-commit work:** `q.AddOnce(key, max, fn)` queues `fn` unless the queue already holds `key` or already holds `max` keys. The keys live on the queue, so a rollback discards them with the work.
+- **Prepared statements:** CRUD inside a transaction reuses the App's [statement cache](statement-cache.md) through `Tx.StmtContext`, binding each statement once per transaction. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` runs every statement uncached and never warms the cache.
 - **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`.
 - **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
 

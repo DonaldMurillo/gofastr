@@ -11,12 +11,14 @@
   const NS = window.__gofastr ||= {};
   if (NS.loadedModules?.['live-write']) return;
   (NS.loadedModules ||= {})['live-write'] = true;
-  const { recs, rec, slot, paint, learn, raise, newer, ord, post, state, split, reread } = NS._liveW;
+  const { recs, rec, slot, paint, learn, raise, newer, ord, post, state, split, reread, runs } = NS._liveW;
 
-  // say reads a failed write out in the page's polite live region,
+  // say shows a failed write as an error toast, which is announced, or
+  // with no toast runtime reads it out in the page's polite live region,
   // emptied first so the same words twice are read twice.
   let tm = 0;
   function say(text) {
+    if (NS._toastOrFallback) return NS._toastOrFallback({ variant: 'error', title: text, ttl: 6000 });
     let n = document.getElementById('cui-live-status');
     if (!n) {
       n = document.createElement('div');
@@ -41,7 +43,9 @@
     // A trigger's unordered version may be older than what a sync
     // brought since; it counts only for a record this page knows nothing of.
     if (!r.v || ord(v) && ord(r.v)) raise(r, v, false);
-    const w = { m, col, val: a('data-cui-live-value') ?? '', h: a('data-cui-live-html'), k: crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2), b: r.v, n: r.n, t };
+    // The base is the version the page shows: one that arrived behind
+    // a write's prediction (r.u) has not been seen.
+    const w = { m, col, val: a('data-cui-live-value') ?? '', h: a('data-cui-live-html'), k: crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2), b: r.u ? r.p : r.v, n: r.n, t };
     const i = r.q.findIndex((x) => x.col == col);
     if (i < 0) r.q.push(w);
     else { state(r.q[i].t, ''); r.q[i] = w; }
@@ -57,12 +61,13 @@
     if (r.fly || !r.q.length) return;
     const w = r.fly = r.q.shift();
     let res, d = {};
+    const g = runs();
     try {
       res = await post('/__gofastr/live/m/' + encodeURIComponent(w.m), { e: r.e, id: r.id, field: w.col, value: w.val, v: r.n == w.n ? r.v : w.b, k: w.k, fs: [...r.s.keys()] }, { 'Idempotency-Key': w.k });
       d = await res.json();
     } catch {}
     r.fly = null;
-    const ok = res?.ok && !res.redirected, conflict = res?.status == 409, own = ok && d.v, c = own && d.cur;
+    const ok = res?.ok && !res.redirected, conflict = res?.status == 409, own = ok && d.v, c = ok && d.cur;
     // An ack's v is the version this write committed; cur is the record
     // as it reads after. A version a sync brought while the write was in
     // flight, or a cur, past the write's own is another session's
@@ -71,9 +76,11 @@
     if (r.u && (!own || newer(r.v, own))) r.n++;
     r.u = 0;
     if (c || conflict) learn(r, c || d, conflict || newer(c.v, own), 1, w.col);
-    // No answer, a server failure or an ack without the record: the
-    // write may have committed unseen, so the records sync again.
-    if (!res || res.status >= 500 || ok && !c) reread();
+    // No answer, a server failure, or an ack without the record or its
+    // own version: the write may have committed unseen, so the records
+    // sync again. So does an ack at an unordered version while a sync
+    // ran: that sync's older answer may land after it and look newer.
+    if (!res || res.status >= 500 || ok && !(c && own) || own && !ord(own) && (g & 1 || runs() != g)) reread();
     slot(r, w.col).err = !ok;
     // A trigger clicked again keeps its pending state; a success clears
     // the error a sibling trigger for the same field shows.

@@ -43,10 +43,11 @@ func TestCountRelatedCountsOnlyReadableRows(t *testing.T) {
 	f.hideClosed()
 	r := f.handler(f.issues).Reader(aliceT1())
 
-	got, err := r.CountRelated("blocks", []string{"i1", "i2", "i4", "nope"}, ListOptions{})
+	got, err := r.CountRelated("blocks", []string{"i1", "i2", "i4", "nope", ""}, ListOptions{})
 	// i1 blocks i2..i7; only i2 is readable. i2's link to i8 is deleted.
 	// i4 is bob's: hidden, so its visible link to i2 counts nothing.
-	wantCounts(t, "blocks", got, err, map[string]int{"i1": 1, "i2": 1, "i4": 0, "nope": 0})
+	// An empty id still comes back, at zero.
+	wantCounts(t, "blocks", got, err, map[string]int{"i1": 1, "i2": 1, "i4": 0, "nope": 0, "": 0})
 
 	got, err = r.CountRelated("blocked_by", []string{"i1", "i2", "i8"}, ListOptions{})
 	// i2 is blocked by i1 and by bob's i4, which is hidden.

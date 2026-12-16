@@ -75,25 +75,38 @@ func TestLiveOlderHashElementIsPaintedOver(t *testing.T) {
 	waitFor(t, "the sync the unordered element asked for", func() bool { return f.syncCount() > n })
 }
 
-func TestLiveFailedWriteIsAnnounced(t *testing.T) {
+// toasted reports whether a visible toast says text.
+func toasted(text string) string {
+	return `[...document.querySelectorAll('[data-cui-toast-fallback],[data-cui-toast-stack]')].some((n) => n.textContent.includes(` + js(text) + `) && n.checkVisibility())`
+}
+
+// A failed write shows as an error toast, which is announced; a page
+// with no toast runtime reads it out in a hidden polite status region.
+func TestLiveFailedWriteIsShownAndAnnounced(t *testing.T) {
 	f := newFake(t, listPage)
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
-		if i == 0 {
+		if i == 0 || i == 2 {
 			return nil, 422
 		}
 		return nil, 0
 	}
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-low")))
-	// The server's words are read out when it sends some.
-	until(t, a, `document.getElementById('cui-live-status')?.textContent === 'refused'`)
-	if got := eval[string](t, a, `(() => { const n = document.getElementById('cui-live-status'); return [n.getAttribute('role'), n.getAttribute('aria-live'), n.className].join() })()`); got != "status,polite,cui-visually-hidden" {
-		t.Errorf("status region = %s, want a hidden polite status", got)
+	// The server's words are shown when it sends some.
+	until(t, a, toasted("refused"))
+	if eval[bool](t, a, `!!document.getElementById('cui-live-status')`) {
+		t.Error("a toasted failure was read out a second time in the status region")
 	}
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`delete window.__gofastr._toastOrFallback`))
 	// Another session moved the field: the 409 says so.
 	f.set("42", "priority", "medium", false)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
-	until(t, a, `document.getElementById('cui-live-status').textContent === 'Updated elsewhere'`)
+	until(t, a, `document.getElementById('cui-live-status')?.textContent === 'Updated elsewhere'`)
+	if got := eval[string](t, a, `(() => { const n = document.getElementById('cui-live-status'); return [n.getAttribute('role'), n.getAttribute('aria-live'), n.className].join() })()`); got != "status,polite,cui-visually-hidden" {
+		t.Errorf("status region = %s, want a hidden polite status", got)
+	}
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-high")))
+	until(t, a, `document.getElementById('cui-live-status').textContent === 'refused'`)
 	if n := eval[int](t, a, `document.querySelectorAll('#cui-live-status').length`); n != 1 {
 		t.Errorf("%d status regions, want one reused", n)
 	}
@@ -206,7 +219,7 @@ func TestLiveWriteWithoutAnAnswerRereads(t *testing.T) {
 	a := openFields(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
 	waitFor(t, "the write", func() bool { m := f.mutations(); return len(m) > 0 && m[0].Status == statusAbort })
-	until(t, a, `document.getElementById('cui-live-status')?.textContent === 'Could not save that change.'`)
+	until(t, a, toasted("Could not save that change."))
 	// It committed; no answer and no stale mark came, so only a reread shows it.
 	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === null`)
 }
@@ -360,28 +373,38 @@ func TestLiveRefusedSyncKeepsItsDrops(t *testing.T) {
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('a').remove()`))
 	n := f.syncCount()
 	f.set("42", "priority", "urgent", true)
+	refused := -1
 	waitFor(t, "the refused sync", func() bool {
-		for i := n; i < f.syncCount(); i++ {
-			if len(f.syncAt(i).Drop) > 0 {
-				return true
-			}
-		}
-		return false
+		refused = syncWhere(f, n, func(s syncReq) bool { return len(s.Drop) > 0 && len(s.Subs) > 0 })
+		return refused >= 0
 	})
-	until(t, a, `!window.__gofastr._liveW.subs.size`)
+	// The drop goes again; the region refused alone stays, as rendered.
+	waitFor(t, "the drop resent", func() bool {
+		return syncWhere(f, refused+1, func(s syncReq) bool { return len(s.Drop) == 1 && s.Drop[0] == 1 }) >= 0
+	})
+	if n := eval[int](t, a, `window.__gofastr._liveW.subs.size`); n != 1 {
+		t.Fatalf("%d regions after the refusal, want the one left kept", n)
+	}
+	// The kept region syncs again when it goes stale.
 	f.mu.Lock()
 	f.refuse = nil
 	f.mu.Unlock()
 	n = f.syncCount()
 	f.set("42", "priority", "low", true)
-	waitFor(t, "the drop resent", func() bool {
-		for i := n; i < f.syncCount(); i++ {
-			if s := f.syncAt(i); len(s.Drop) == 1 && s.Drop[0] == 1 {
-				return true
-			}
-		}
-		return false
+	waitFor(t, "the kept region synced", func() bool {
+		return syncWhere(f, n, func(s syncReq) bool { return len(s.Subs) == 1 && s.Subs[0].I == 2 }) >= 0
 	})
+}
+
+// syncWhere is the index of the first sync from index from on that ok
+// accepts, or -1.
+func syncWhere(f *fakeLive, from int, ok func(syncReq) bool) int {
+	for i := from; i < f.syncCount(); i++ {
+		if ok(f.syncAt(i)) {
+			return i
+		}
+	}
+	return -1
 }
 
 func TestLiveRecordsPerSyncAreBoundedAcrossEntities(t *testing.T) {
@@ -436,5 +459,104 @@ func TestLiveSuccessClearsASiblingTriggersError(t *testing.T) {
 	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-state")+` === null`)
 	if got := eval[bool](t, a, `[...document.querySelectorAll('[data-cui-live-m]')].some(b => b.getAttribute('data-state') === 'error')`); got {
 		t.Fatal("a trigger kept its error after a newer write to the same field succeeded")
+	}
+}
+
+// A write clicked while another is in flight, after a sync brought
+// another session's change the page still hides behind the first
+// write's prediction, keeps the version the page showed: it conflicts
+// rather than overwrite a change nobody saw.
+func TestLiveWriteClickedDuringAFlightKeepsTheShownBase(t *testing.T) {
+	f := newFake(t, fieldPage)
+	gate := make(chan struct{})
+	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
+		if i == 0 {
+			return gate, 0
+		}
+		return nil, 0
+	}
+	a := openFields(t, f)
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
+	waitFor(t, "the held write", func() bool { return len(f.mutations()) == 1 })
+	f.set("42", "priority", "medium", true)
+	until(t, a, `window.__gofastr._liveW.recs.get('issues#42').v === 'v4' && `+texts("42", "priority")+` === 'urgent'`)
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-low")))
+	close(gate)
+	waitFor(t, "the second write", func() bool { m := f.mutations(); return len(m) == 2 && m[1].Status != 0 })
+	if m := f.mutations()[1]; m.V != "v3" || m.Status != 409 {
+		t.Fatalf("second write = %+v, want the shown base v3 and a 409", m)
+	}
+	until(t, a, texts("42", "priority")+` === 'medium'`)
+}
+
+// An ack at an unordered version, while a sync that read the record
+// before the write was in flight, rereads: that sync's answer lands
+// after the ack and, unordered, looks newer.
+func TestLiveUnorderedAckRereadsAfterASyncBesideIt(t *testing.T) {
+	f := hashFake(t, fieldPage)
+	a := openFields(t, f)
+	gate := make(chan struct{})
+	f.mu.Lock()
+	n := len(f.syncs)
+	f.syncHook = func(i int) chan struct{} {
+		if i >= n {
+			return gate
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	// Another session changes the record; a sync that reads it after the
+	// change is held until the write below has its answer.
+	f.set("42", "status", "done", true)
+	m := f.syncCount()
+	waitFor(t, "a sync after the change", func() bool { return f.syncCount() > m })
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
+	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-state")+` === null`)
+	close(gate)
+	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === '`+f.ver(5)+`' && window.__gofastr._liveW.recs.get('issues#42').s.get('priority').v === '`+f.ver(5)+`'`)
+}
+
+// An ack with the record as it reads now but no version of its own
+// shows that record at once; the reread it starts only confirms it.
+func TestLiveAckWithCurAndNoOwnVersionShowsCur(t *testing.T) {
+	f := newFake(t, fieldPage)
+	f.noOwn = true
+	a := openFields(t, f)
+	gate := make(chan struct{})
+	f.mu.Lock()
+	n := len(f.syncs)
+	f.syncHook = func(i int) chan struct{} {
+		if i >= n {
+			return gate
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
+	waitFor(t, "the write", func() bool { m := f.mutations(); return len(m) == 1 && m[0].Status == 200 })
+	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === null`)
+	waitFor(t, "the reread", func() bool { return f.syncCount() > n })
+	close(gate)
+}
+
+// A region swap gives focus back to a sortable row's grip, found by the
+// row's key, and to a write trigger, found by what it writes; neither
+// has an id.
+func TestLiveRegionSwapKeepsFocusOnGripsAndTriggers(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string { return f.region("s", "sort") })
+	a := open(t, f)
+	grip := `document.querySelector('#s [data-hui-sort-key="43"] [data-hui-sortable-grip]')`
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](grip+`.focus()`))
+	f.set("42", "priority", "urgent", true)
+	until(t, a, `document.querySelector('#s li').textContent.includes('urgent')`)
+	if !eval[bool](t, a, `document.activeElement === `+grip) {
+		t.Fatalf("focus after the swap is on %s, want row 43's grip", eval[string](t, a, `document.activeElement.outerHTML.slice(0, 80)`))
+	}
+	trigger := `document.querySelector('#s [data-cui-live-m][data-cui-live-value="urgent"]')`
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](trigger+`.focus()`))
+	f.set("42", "priority", "low", true)
+	until(t, a, `document.querySelector('#s li').textContent.includes('low')`)
+	if !eval[bool](t, a, `document.activeElement === `+trigger) {
+		t.Fatalf("focus after the swap is on %s, want the urgent trigger", eval[string](t, a, `document.activeElement.outerHTML.slice(0, 80)`))
 	}
 }
