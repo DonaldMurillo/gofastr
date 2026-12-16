@@ -20,16 +20,23 @@ invariants:
       - test: framework/db.TestStmtCacheConcurrentUseWithEviction
       - test: framework.TestWithStatementCacheSetsTheBound
   - id: statement-closes-after-its-last-caller
-    rule: An evicted or reset statement closes only once no call holds it, and rows a caller already opened keep reading to the end.
+    rule: A statement evicted by the bound, by Reset or by a stale plan closes once no call holds it, and rows a caller already opened keep reading to the end.
     enforced_by:
       - test: framework/db.TestStmtCacheEvictedStatementLeavesOpenRowsReadable
       - test: framework/db.TestStmtCacheConcurrentUseWithEviction
+      - test: framework/db.TestStmtCacheStalePlanIsEvictedAndRetriedOnceOutsideATransaction
+      - test: framework/db.TestStmtCacheStalePlanInATransactionIsEvictedNotRetried
   - id: transaction-never-waits-on-the-pool
     rule: Inside a transaction a cached statement runs on the transaction's connection through Tx.StmtContext, and a miss runs directly on the transaction and is prepared on the pool only after the framework's commit queue drains, so a pool of one connection never deadlocks.
     enforced_by:
       - test: framework/db.TestStmtCacheRunsOnTheTransaction
       - test: framework/db.TestStmtCacheMissInTransactionOnPoolOfOne
       - test: framework.TestStatementCacheServesWritesInsideAppTransactions
+  - id: warm-ups-live-on-the-transaction
+    rule: A transaction queues at most one warm-up per SQL text and at most the cache's size in all, on its own commit queue, so a rollback or a rolled-back savepoint drops its warm-ups and later transactions still warm the text.
+    enforced_by:
+      - test: framework/db.TestStmtCacheRolledBackWarmUpFreesItsSlot
+      - test: framework/db.TestStmtCacheWarmUpsPerTransactionAreDedupedAndBounded
   - id: stale-plan-retried-once-outside-a-transaction
     rule: A "cached plan must not change result type" error evicts the statement; outside a transaction the call runs once more on a fresh prepare, and inside one the error is returned with no retry.
     enforced_by:
