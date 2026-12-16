@@ -22,7 +22,8 @@
   const subs = new Map(), dirty = new Set(), drop = new Set(), recs = new Map();
   const seen = new WeakSet(), gone = new WeakSet();
   const L = NS._liveW = {};
-  let num = new WeakMap(), conn = '', last = 0, seq = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX;
+  // gen numbers this page's syncs, so every replica orders them.
+  let num = new WeakMap(), conn = '', last = 0, seq = 0, gen = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX;
 
   // newer: is version a newer than b? "v" or "w" and digits (an
   // updated_at, a version column) order as numbers against the same
@@ -180,7 +181,7 @@
     }
     // A region holding content it has not swapped in yet names that
     // content's tag, so a change back to what it shows still answers.
-    const body = { c, subs: sent.map((i) => { const s = subs.get(i); return { i, d: s.el.getAttribute('data-cui-live'), tag: s.later ? s.later.tag : s.el.getAttribute('data-cui-live-tag') || '' }; }), recs: held, fields };
+    const body = { c, g: ++gen, subs: sent.map((i) => { const s = subs.get(i); return { i, d: s.el.getAttribute('data-cui-live'), tag: s.later ? s.later.tag : s.el.getAttribute('data-cui-live-tag') || '' }; }), recs: held, fields };
     if (left.length) body.drop = left;
     try {
       const res = await post('/__gofastr/live', body);

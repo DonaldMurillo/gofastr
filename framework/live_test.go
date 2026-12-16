@@ -84,6 +84,7 @@ type liveFixture struct {
 	title    *live.Field
 	set      *live.Mutation
 	conflict *live.Mutation
+	gen      atomic.Uint64
 }
 
 func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
@@ -202,6 +203,8 @@ type liveSyncOut struct {
 
 func (f *liveFixture) sync(uid string, body map[string]any) (liveSyncOut, string) {
 	f.t.Helper()
+	// The page numbers its syncs; so does the fixture.
+	body["g"] = f.gen.Add(1)
 	rec := f.postJSON(uid, livehub.SyncPath, body, nil)
 	if rec.Code != http.StatusOK {
 		f.t.Fatalf("sync: %d %s", rec.Code, rec.Body)
