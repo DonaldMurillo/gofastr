@@ -187,7 +187,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `App.Live()` | The App's live registry, a `*live.Live`. Each App has its own, so two Apps in one process can register the same names. The live endpoints and stream hooks attach on its first registration. |
 | `(*Live).Region(name, fn, deps...)` | Registers a region. `fn` renders it as the viewer on `ctx`, on the first page load and on every sync after a dependency changed. |
 | `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor) and `data-cui-live-tag` (a hash of the content). |
-| `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
+| `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. A `by` column that is the entity's key (`live.On("users", "id")`) listens to that one record, so any write of it re-renders the region. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
 | `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. A region listing the viewer's projects declares `live.OnActor("team_memberships", "user_id")`, so a membership added or removed for that viewer re-renders it and no one else's. For an anonymous viewer it depends on the whole entity. |
 | `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates, so a viewer who kept an old page can sync it again. Render must check, on every call, that the viewer may read what the params name. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
@@ -217,6 +217,80 @@ unknown from its own registry, so a worker whose registry differs still
 marks the right regions on the replicas serving pages. The CRUD seam fills
 `values` from the row it already reads before an update or delete, so it
 never runs an extra query.
+
+The entity's key column is the exception. A region on it listens to the
+record topic, which `id` already names, so `values` never needs the key.
+Pass `id` as `""` with no key in `values` and the change marks every
+region on the entity.
+
+### Lists
+
+A region re-renders whole: a list in one region renders every row again
+when any of them changes. Give each row a region of its own on its key,
+and put a list region around the rows that depends on what decides which
+rows show:
+
+<!-- gofastr:compile
+stmt: wireMembers(nil)
+-->
+```go
+import (
+	"context"
+	"fmt"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/live"
+)
+
+func wireMembers(app *framework.App) {
+	lv := app.Live()
+	member := lv.Region("member", func(ctx context.Context, p live.Params) (render.HTML, error) {
+		users, err := app.Reader(ctx, "users")
+		if err != nil {
+			return "", err
+		}
+		u, err := users.Get(p["id"])
+		if err != nil {
+			return "", err
+		}
+		return render.Tag("li", nil, render.Text(fmt.Sprint(u["name"]))), nil
+	}, live.On("users", "id"))
+
+	lv.Region("members", func(ctx context.Context, p live.Params) (render.HTML, error) {
+		members, err := app.Reader(ctx, "project_members")
+		if err != nil {
+			return "", err
+		}
+		rows, err := members.List(crud.ListOptions{
+			Where: &filter.Predicate{Field: "project_id", Op: filter.OpEq, Value: p["project_id"]},
+			Limit: 200,
+		})
+		if err != nil {
+			return "", err
+		}
+		var out render.HTML
+		for _, m := range rows {
+			out += member.Render(ctx, live.Params{"id": fmt.Sprint(m["user_id"])})
+		}
+		return out, nil
+	}, live.On("project_members", "project_id"))
+}
+```
+
+A user who renames themselves re-renders one `member` region on every
+page that shows them; adding someone to the project re-renders
+`members`. Membership in its own entity is what makes the split pay. If
+the list depended on `live.On("users", "project_id")` instead, every write
+to a user would name that `project_id` and re-render the whole list too.
+
+Each row region is one subscription, and a connection holds at most 256.
+Regions past the 256th on a page render once and never sync, so page a
+list well before that. Each row region also holds one topic: past 512
+topics a connection collapses the entity to its entity-wide topic, and
+from then on any write to the entity marks every row.
 
 ### Versions
 
@@ -503,7 +577,10 @@ pages resync from scratch.
   `Params` and `Changed` take `project_id`.
 - **Leaving `By` columns out of `Changed`.** It is correct, but every
   region on that column re-syncs. Pass the old and new values when you
-  have them.
+  have them. The key is the exception: `id` covers it.
+- **Rendering a long list as one region.** Every write to any row
+  renders all of them again. Give each row a region on its key, as in
+  Lists.
 - **Calling `Changed` on `context.Background()` inside a transaction.**
   Use the transaction's `ctx`: on `context.Background()` the change goes
   out at once, before the commit, and survives a rollback.

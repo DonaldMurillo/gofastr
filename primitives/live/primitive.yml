@@ -44,6 +44,11 @@ invariants:
     rule: A change marks the entity, the record and each By column's old and new value topics, and a By column whose value is unknown marks every topic of that column.
     enforced_by:
       - test: framework/internal/livehub.TestByColumnChangesMarkOldAndNewValues
+  - id: key-regions-ride-the-record
+    rule: A region whose By column is its entity's single key column listens to that record's topic, not a column topic, so a write of the record marks only that row's regions whether or not its values name the key; a change that names neither an id nor the key's values marks every topic of the entity.
+    enforced_by:
+      - test: framework/internal/livehub.TestKeyRegionsListenToTheirRecord
+      - test: framework.TestLiveKeyRegionMarksOnlyItsRow
   - id: crud-writes-tell-the-hub
     rule: Every CRUD write tells the change sink inside its transaction, a cascade child's and a registered pivot's included, with the By columns' old values from the write's own pre-image of the same record and their new values from the written row; on Postgres the pre-image read locks the row, so a writer that waited on another reads the old value that writer committed.
     enforced_by:
@@ -116,7 +121,7 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestEndpointsRefuseOtherMediaTypes
   - id: topics-cross-replicas
-    rule: Committed changes go to the other replicas as topic sets on the fanout, never row values, and only from an App that registered a region or field, so an App with no live data costs its writes no publish; the replica that marks streams treats a By column of its own registry that a change does not carry as unknown; a replica subscribes once a UI host is attached or a sync lands for a stream another replica holds, and a stopped lane receives nothing.
+    rule: Committed changes go to the other replicas as topic sets on the fanout, never row values, and only from an App that registered a region or field, so an App with no live data costs its writes no publish; the replica that marks streams treats a By column of its own registry that a change does not carry as unknown, except the entity's key, which the change's id covers; a replica subscribes once a UI host is attached or a sync lands for a stream another replica holds, and a stopped lane receives nothing.
     enforced_by:
       - test: framework/internal/livehub.TestFanoutCarriesTopicsToOtherReplicas
       - test: framework/internal/livehub.TestOnlyAnAppWithLiveDataPublishes
@@ -161,6 +166,10 @@ invariants:
     rule: The conflict check live-data.md shows claims the row with an update conditional on a version column before it writes, so of two writers that read the same version exactly one wins and the other answers 409.
     enforced_by:
       - test: framework.TestConditionalUpdateLetsOneWriterWin
+  - id: content-tag-copies-nothing
+    rule: A region's content tag is the first 8 bytes of its HTML's SHA-256, hashed through a fixed stack buffer, so computing it allocates the same for any length of HTML; every render of every region computes one, and a benchmark profile put the []byte copy at 6% of allocations.
+    enforced_by:
+      - test: framework/internal/livehub.TestContentTagHashesWithoutCopying
 decisions:
   - id: bus-says-stale
     date: 2026-12-16

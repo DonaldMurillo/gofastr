@@ -33,7 +33,8 @@ few lines, and link the PR or the docs page for the rest.
   reads fresh HTML through `POST /__gofastr/live`, and a mutation, which
   `Field.Mutation` binds to one field, posts to
   `/__gofastr/live/m/<name>`, answering 200 with the committed and current
-  versions or 409 for `live.ErrConflict`. CRUD writes stage their change
+  versions or 409 for `live.ErrConflict`. `live.On(entity, key)` on the
+  entity's key column re-renders only that record's regions. CRUD writes stage their change
   themselves; app SQL calls `App.Live().Changed`. A sync may land on any
   replica: with `WithFanout`, an App that registered a region or field
   publishes each committed write's topics (entity, id, `By` values) on the
