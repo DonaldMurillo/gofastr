@@ -33,7 +33,7 @@ func safeSprint(v any) (out string) {
 		}
 	}()
 	w := &walk{budget: maxRecoveredNodes}
-	if !w.isSafeLayer(v) {
+	if !w.isSafeLayer(v, 0) {
 		return fmt.Sprintf("<%T>", v)
 	}
 	switch m := v.(type) {
@@ -46,30 +46,45 @@ func safeSprint(v any) (out string) {
 }
 
 type walk struct {
-	budget, layers int
-	skip           map[uintptr]bool
+	budget int
+	skip   map[ref]bool
+}
+
+// ref names a value by address, type and, for a slice, length, so a struct
+// and its first field, or a slice and its prefix, are different values.
+type ref struct {
+	ptr uintptr
+	typ reflect.Type
+	n   int
 }
 
 // isSafeLayer walks v's own fields maxRecoveredDepth levels deep and then
 // each error v unwraps to as a layer of its own, so no walk reads a map more
-// than 8 levels below an error; an Unwrap cycle runs out of layers.
-func (w *walk) isSafeLayer(v any) bool {
-	if w.layers++; w.layers > maxRecoveredLayers {
+// than 8 levels below an error; an Unwrap chain longer than
+// maxRecoveredLayers, a cycle included, fails, and every layer and every
+// error it unwraps to is charged to the node budget.
+func (w *walk) isSafeLayer(v any, layer int) bool {
+	if layer >= maxRecoveredLayers {
 		return false
 	}
-	rv := reflect.ValueOf(v)
 	children := unwrapped(v)
-	w.skip = map[uintptr]bool{}
+	w.skip = map[ref]bool{}
 	for _, c := range children {
-		if p, ok := identity(reflect.ValueOf(c)); ok {
-			w.skip[p] = true
+		if c == nil {
+			continue
+		}
+		if w.budget--; w.budget < 0 {
+			return false
+		}
+		if r, ok := refOf(reflect.ValueOf(c)); ok {
+			w.skip[r] = true
 		}
 	}
-	if !w.isSafeToFormat(rv, 0, nil) {
+	if !w.isSafeToFormat(reflect.ValueOf(v), 0, nil) {
 		return false
 	}
 	for _, c := range children {
-		if !w.isSafeLayer(c) {
+		if c != nil && !w.isSafeLayer(c, layer+1) {
 			return false
 		}
 	}
@@ -79,29 +94,25 @@ func (w *walk) isSafeLayer(v any) bool {
 func unwrapped(v any) []error {
 	switch u := v.(type) {
 	case interface{ Unwrap() error }:
-		if e := u.Unwrap(); e != nil {
-			return []error{e}
-		}
+		return []error{u.Unwrap()}
 	case interface{ Unwrap() []error }:
-		var out []error
-		for _, e := range u.Unwrap() {
-			if e != nil {
-				out = append(out, e)
-			}
-		}
-		return out
+		return u.Unwrap()
 	}
 	return nil
 }
 
-func identity(rv reflect.Value) (uintptr, bool) {
+func refOf(rv reflect.Value) (ref, bool) {
 	switch rv.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Slice:
+	case reflect.Pointer, reflect.Map:
 		if !rv.IsNil() {
-			return rv.Pointer(), true
+			return ref{ptr: rv.Pointer(), typ: rv.Type()}, true
+		}
+	case reflect.Slice:
+		if !rv.IsNil() {
+			return ref{ptr: rv.Pointer(), typ: rv.Type(), n: rv.Len()}, true
 		}
 	}
-	return 0, false
+	return ref{}, false
 }
 
 // holdsRefs reports whether a value of type t can reach other values, so
@@ -157,7 +168,7 @@ func (w *walk) isSafeContainer(rv reflect.Value, depth int, seen map[uintptr]boo
 	if seen[ptr] {
 		return false
 	}
-	if depth > 0 && w.skip[ptr] {
+	if r, _ := refOf(rv); w.skip[r] {
 		return true
 	}
 	if seen == nil {
