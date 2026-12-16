@@ -173,7 +173,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Live).Version(entity, row)` | The version `Field.Render` stamps on a row of `entity`. A mutation compares it with `Change.Version`. |
 | `(*Live).VersionColumn(entity, column)` | Versions `entity`'s records by its integer `column` instead of `updated_at`. Every write to the entity must raise it; see Versions. A second, different column for one entity panics. |
 | `live.ErrConflict` | Returned from a mutation, it answers 409 with the record as the caller reads it now. |
-| `(*Live).Changed(ctx, entity, id, values)` | Stages a write made outside the CRUD routes on `ctx`'s transaction. It goes out after the outer commit and is dropped on rollback or savepoint rollback. Outside a transaction it goes out at once. |
+| `(*Live).Changed(ctx, entity, id, values)` | Stages a write made outside the CRUD routes on `ctx`'s transaction. It goes out after the outer commit and is dropped on rollback or savepoint rollback. Outside a transaction it goes out at once. In a transaction with no commit queue (`db.WithTx` alone) it stages nothing and returns `live.ErrNoCommitQueue`. |
 | `framework.WithLiveWindow(min, max)` | Bounds the window live stale frames batch over. Defaults: 100 ms and 400 ms. Island updates never wait on it. |
 
 Every name passed to `Region`, `Field` and `Mutation` must be non-empty
@@ -397,8 +397,13 @@ pages resync from scratch.
   region on that column re-syncs. Pass the old and new values when you
   have them.
 - **Calling `Changed` on `context.Background()` inside a transaction.**
-  Use the transaction's `ctx`; a change staged without the commit queue
-  goes out before the commit and survives a rollback.
+  Use the transaction's `ctx`: on `context.Background()` the change goes
+  out at once, before the commit, and survives a rollback.
+- **Carrying your own transaction with `db.WithTx` alone.** Nothing holds
+  a change until the commit, so `Changed` returns `live.ErrNoCommitQueue`
+  and a CRUD write in that transaction logs once and reaches no page. Use
+  `db.WithTxQueue` and call the queue's `RunAfterCommit` after `Commit`,
+  or `App.InTx`, which does both.
 - **Expecting the bus to confirm the user's own write.** The mutation's
   HTTP response is the answer. The bus tells other pages and tabs.
 - **Rendering a field outside any region and expecting it to vanish when

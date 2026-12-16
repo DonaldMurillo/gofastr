@@ -69,11 +69,11 @@ type Hub struct {
 	prefixConns map[string]map[*connState]struct{}
 	entityConns map[string]map[*connState]struct{}
 
-	pending  sync.Map // weak.Pointer[db.CommitQueue] → *batch
-	txs      sync.Map // weak.Pointer[sql.Tx] → *txState
-	fan      fanoutLane
-	warnOnce sync.Once
-	now      func() time.Time
+	pending    sync.Map // weak.Pointer[db.CommitQueue] → *batch
+	txs        sync.Map // weak.Pointer[sql.Tx] → *txState
+	fan        fanoutLane
+	refuseOnce sync.Once
+	now        func() time.Time
 
 	minWindow, maxWindow time.Duration
 

@@ -24,6 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
+	gdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
@@ -305,6 +306,40 @@ func TestLiveRollbackAndSavepointDropChanges(t *testing.T) {
 		f.writeAroundSavepoint(t, c, n1, n2)
 		if got := c.take(); !slices.Equal(got, []int{2}) {
 			t.Fatalf("commit with a rolled-back savepoint marked %v, want [2]", got)
+		}
+	})
+}
+
+// A transaction carried by db.WithTx alone has no queue to hold a change
+// until the commit. Changed refuses it rather than sending it before the
+// commit, where a rollback would leave the pages told of a write that
+// never landed.
+func TestLiveChangedRefusesATransactionWithNoQueue(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, conn *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, conn)
+		n1 := f.create("u1", "a", "one")
+		c := f.open("c1", "u1")
+		da, ta := f.desc("u1", "a")
+		f.sync("u1", map[string]any{"c": "c1", "subs": []map[string]any{{"i": 1, "d": da, "tag": ta}}})
+
+		tx, err := conn.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		boom := errors.New("boom")
+		var staged error
+		err = gdb.InSavepoint(gdb.WithTx(context.Background(), tx), tx, func(ctx context.Context, _ *sql.Tx) error {
+			staged = f.app.Live().Changed(ctx, f.ent, n1, map[string]any{"grp": "a"})
+			return boom
+		})
+		if !errors.Is(err, boom) || !errors.Is(staged, live.ErrNoCommitQueue) {
+			t.Fatalf("savepoint = %v, Changed = %v; want boom and ErrNoCommitQueue", err, staged)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.take(); len(got) != 0 {
+			t.Fatalf("a change in a rolled-back transaction with no queue marked %v", got)
 		}
 	})
 }
