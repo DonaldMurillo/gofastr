@@ -174,7 +174,7 @@
     runs++;
     prune();
     // At most MAX drops go; the rest wait for the next sync.
-    const c = conn, was = all, want = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), left = [...drop].slice(0, MAX);
+    const c = conn, g = ++gen, was = all, want = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), left = [...drop].slice(0, MAX);
     all = false;
     dirty.clear();
     for (const n of left) drop.delete(n);
@@ -195,7 +195,6 @@
       }
     };
     // live-region describes each region it sends (L.desc).
-    const g = ++gen;
     const mk = () => body = { c, g, subs: sent.map((i) => L.desc(i)), recs: held, fields, ...(left.length && { drop: left }) };
     // Records take at most rb bytes (the ones past it go unheld), then
     // regions fill the body up to BUD; those that do not fit wait for
