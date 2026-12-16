@@ -526,6 +526,9 @@
     }
     return restored;
   };
+  // _putScroll puts an entry's recorded position back: its keyed
+  // containers, then the window.
+  const _putScroll = (p) => { _restoreKeyed(p[2]); window.scrollTo(p[0], p[1]); };
   const _restoreReloadState = () => {
     for (const d of document.querySelectorAll('details[data-hui-disclosure-persist]')) _restoreDisclosure(d);
     const e = _bootEntry, restored = _restoreKeyed(e[2]);
@@ -689,7 +692,7 @@
       // restored position. Same guarded settle pass as scrollToHash, so
       // a newer navigation's write always wins; the containers again,
       // once the incoming sheets have given them their height.
-      _settleScroll(() => { _restoreKeyed(ps[2]); window.scrollTo(ps[0], ps[1]); });
+      _settleScroll(() => _putScroll(ps));
     }
   };
 
@@ -1285,12 +1288,12 @@
       // the position the entry recorded. A fresh fragment entry (the
       // browser's own jump fires popstate too) has none: the browser
       // scrolls it. The entry's keyed containers (a rail) go back too.
-      // The keyed containers go back at once, so a second Back or
-      // Forward before late sheets land records this entry's rail, not
-      // the one it left; the settle pass runs only while the entry is
-      // still the one shown.
+      // The keyed containers and the window go back at once, so a
+      // second Back or Forward before late sheets land records this
+      // entry's rail and scroll, not the one it left; the settle pass
+      // runs only while the entry is still the one shown.
       const p = _scrollStore[_entryId], id = _entryId;
-      if (p) _restoreKeyed(p[2]), _settleScroll(() => { if (id === _entryId) { _restoreKeyed(p[2]); window.scrollTo(p[0], p[1]); } });
+      if (p) _putScroll(p), _settleScroll(() => id === _entryId && _putScroll(p));
     } else if (currentPath !== '') {
       if (_onlyStatefulDiff(currentPath, path)) {
         currentPath = path;

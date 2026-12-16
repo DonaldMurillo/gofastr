@@ -58,7 +58,10 @@
   // query-less href outside a tab strip), or its data-cui-match-prefix
   // section.
   const matches = (link, href, path, pathOnly, inTabStrip) => {
-    if (key(href) === key(path || '') || (!href.includes('?') && pathKey(href) === pathKey(pathOnly) && !inTabStrip(link))) return true;
+    // The screen test reads the href without its fragment: a ? inside
+    // #details?spec is no query.
+    const k = key(href);
+    if (k === key(path || '') || (!k.includes('?') && pathKey(k) === pathKey(pathOnly) && !inTabStrip(link))) return true;
     if (!link.hasAttribute('data-cui-match-prefix')) return false;
     // The attribute's VALUE is the prefix when non-empty — the
     // sidebar emits its MatchPath there, and the owned section can
@@ -210,8 +213,12 @@
   };
 
   G._updateActiveLink = update;
+  let swept = false; // a navigation's own sweep ran after this loaded
+  let commitEpoch = -1; // epoch of the last committed navigation this listener saw
   window.addEventListener('gofastr:navigate', (e) => {
     const d = e.detail || {};
+    swept = true;
+    commitEpoch = G._navEpoch;
     G._navRoot = null; // boot's copy for a late load; this listener has the root
     update(d.path || location.pathname + location.search, true, null, d.root);
     alternates();
@@ -220,10 +227,14 @@
   // served without the page's current path, and no navigation follows
   // its mount: sweep the announced root so its nav marks the page the
   // drawer opened over. Scoped to the root, so the page is not swept.
+  // While a navigation is in flight before commit, location already
+  // holds the speculative destination while G._navBase names the page
+  // still shown.
   document.addEventListener('fui:widget-open', (e) => {
     const root = e.detail && e.detail.root;
-    if (root && root.querySelectorAll) update(location.pathname + location.search, true, root);
-    alternates();
+    const pending = G._navBase != null && commitEpoch !== G._navEpoch;
+    if (root && root.querySelectorAll) update(pending ? G._navBase : location.pathname + location.search, true, root);
+    if (!pending) alternates();
   });
   // Correct the highlight for wherever the page is NOW, SSR covered the
   // initial URL, but a navigation may have happened before idle load.
@@ -233,10 +244,28 @@
   // the marks its server wrote inside are the new page's and stay,
   // while a stale mark outside it is cleared. Taken once and dropped,
   // so no detached root outlives the load.
-  const navRoot = G._navRoot;
-  G._navRoot = null;
-  update(location.pathname + location.search, !!G._navigated, null, navRoot);
-  alternates();
+  const first = () => {
+    const navRoot = G._navRoot;
+    G._navRoot = null;
+    update(location.pathname + location.search, !!G._navigated, null, navRoot);
+    alternates();
+  };
+  // A navigation still loading has already pushed its URL, so location
+  // names a page that may never render: a failed fetch, or a leave
+  // guard that keeps the page, rolls the URL back, and nothing sweeps
+  // again. Both navigators (and the leave guard's rollback) clear
+  // G._navBase and then the root's aria-busy when the live one settles:
+  // the first sweep waits for that. A navigation that commits meanwhile
+  // is swept by the listener above, so the wait then has nothing to do.
+  if (G._navBase == null) first();
+  else {
+    const mo = new MutationObserver(() => {
+      if (G._navBase != null) return;
+      mo.disconnect();
+      if (!swept) first();
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['aria-busy'] });
+  }
 
   (G.loadedModules ||= {}).activelink = true;
 })();

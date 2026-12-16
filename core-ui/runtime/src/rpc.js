@@ -98,18 +98,15 @@
   async function _dispatchKiln(node) {
     if (!_kilnOK(node)) return;
     let body = node.getAttribute('data-kiln-args') || '';
-    if (node.tagName === 'FORM') {
+    // A form sends its fields. A form control that belongs to a form
+    // (radio/select/input/textarea with node.form set) carries its value
+    // by serializing the enclosing form, the same class as the
+    // data-cui-rpc fix below. Explicit data-kiln-args wins on a control;
+    // a control with no form keeps the legacy '' body rather than erroring.
+    const f = node.tagName === 'FORM' ? node : !body && node.form;
+    if (f) {
       const obj = {};
-      new FormData(node).forEach((v, k) => { obj[k] = v; });
-      body = JSON.stringify(obj);
-    } else if (!body && node.form) {
-      // A form control that belongs to a form (radio/select/input/textarea
-      // with node.form set) carries its value by serializing the enclosing
-      // form, the same class as the data-cui-rpc fix below. Explicit
-      // data-kiln-args wins (read above); a control with no form keeps the
-      // legacy '' body rather than erroring.
-      const obj = {};
-      new FormData(node.form).forEach((v, k) => { obj[k] = v; });
+      new FormData(f).forEach((v, k) => { obj[k] = v; });
       body = JSON.stringify(obj);
     }
     await _kilnPost(node, body);
@@ -120,7 +117,26 @@
   // data-hui-leave-guard hook) whether a form submit committed: ok on a
   // 2xx, ok:false on a refusal, so a refused save puts the dirt back.
   const formResult = (form, ok) => {
-    if (form) { try { form.dispatchEvent(new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok } })); } catch (_) {} }
+    try { form?.dispatchEvent(new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok } })); } catch (_) {}
+  };
+
+  // _els is a form's controls read through the prototype, so a control
+  // named elements cannot shadow the collection. It holds the controls
+  // associated from outside the form (form="id") too.
+  const _els = (form) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form);
+  // hasFormErrors reports whether form shows a field error, inside it or
+  // on a control associated from outside it. A field the server renders
+  // with an error marks its control aria-invalid (headless.Field), as
+  // formerrors' report does, so the mark finds both.
+  const INVALID = '[aria-invalid="true"]';
+  const hasFormErrors = (form) => form.querySelector(INVALID) || [..._els(form)].some((e) => e.matches(INVALID));
+  // clearErrors empties form's field errors once the server accepts it:
+  // at once with formerrors loaded, else after loading it, which only a
+  // form showing an error (the server's own, on a cold module) pays for.
+  // stale reports a newer dispatch owning the form by then.
+  const clearErrors = (form, stale) => {
+    if (NS._formErrors) NS._formErrors.clear(form);
+    else if (hasFormErrors(form)) NS.loadModule('formerrors').then(() => stale() || NS._formErrors.clear(form)).catch(() => {});
   };
 
   async function _dispatchPlainForm(form, opts) {
@@ -132,8 +148,7 @@
     if (!NS._sameOrigin(new URL(action, document.baseURI))) return;
     const enctype = (attr('enctype') || '').toLowerCase();
     const wantsJSON = enctype === 'application/json';
-    const explicitSPA = form.hasAttribute('data-cui-spa');
-    if (!wantsJSON && !explicitSPA) return;
+    if (!wantsJSON && !form.hasAttribute('data-cui-spa')) return;
 
     const fd = new FormData(form, submitter);
     const params = new URLSearchParams();
@@ -176,22 +191,13 @@
     // submit's answer, and its deferred formerrors work, touches the form.
     _rpcLatest.set(form, tok);
     const stale = () => _rpcLatest.get(form) !== tok;
-    let body, headers;
-    if (wantsJSON) {
-      body = _formJSON(fd, form);
-      headers = { 'Content-Type': 'application/json' };
-    } else if (enctype === 'multipart/form-data') {
-      body = fd;
-      headers = {};
-    } else {
-      // data-cui-spa with no enctype defaults to urlencoded so r.ParseForm()
-      // sees the same shape as a native form submit.
-      body = params;
-      headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    }
-    // The page's token rides the header, as on data-cui-rpc: a JSON body
-    // has no field middleware.CSRF reads, and a page may carry only the meta.
-    _csrf(headers);
+    // data-cui-spa with no enctype defaults to urlencoded so r.ParseForm()
+    // sees the same shape as a native form submit; fetch owns multipart
+    // boundaries. The page's token rides the header, as on data-cui-rpc:
+    // a JSON body has no field middleware.CSRF reads, and a page may
+    // carry only the meta.
+    const body = wantsJSON ? _formJSON(fd, form) : enctype === 'multipart/form-data' ? fd : params;
+    const headers = _csrf(body === fd ? {} : { 'Content-Type': wantsJSON ? 'application/json' : 'application/x-www-form-urlencoded' });
 
     try {
       const resp = await NS.fetch(NS._lp?.(action) ?? action, {
@@ -223,10 +229,7 @@
         NS.loadModule('formerrors').then(() => stale() || NS._formErrors.report(form, resp.status, txt, opts, tok.e)).catch(() => {});
         return;
       }
-      if (NS._formErrors) NS._formErrors.clear(form);
-      else if (form.querySelector('[aria-invalid="true"]')) {
-        NS.loadModule('formerrors').then(() => stale() || NS._formErrors.clear(form)).catch(() => {});
-      }
+      clearErrors(form, stale);
       NS._inval?.(resp);
       const toastHeader = resp.headers.get('X-Gofastr-Toast');
       if (toastHeader) NS._dispatchToastHeader(toastHeader);
@@ -262,12 +265,12 @@
     // request or leave an unused controller in the per-signal map.
     // opts.confirmed === true means the caller (a submit bridge) already ran
     // the gate on this submit; skip so the user is not prompted twice.
-    const postOnce = node.tagName === 'FORM' && method === 'POST' && !(opts && opts.input);
+    const postOnce = node.tagName === 'FORM' && method === 'POST' && !opts?.input;
     const sig = postOnce ? _formSig(node, opts) : '';
     // A double click drops before the confirm asks; a changed save asks
     // first, so the queued one goes out confirmed.
     if (postOnce && _formPosting.get(node)?.sig === sig) return void _formHold(node, sig, opts);
-    if (node.getAttribute('data-cui-confirm') && !(opts && opts.confirmed === true)) {
+    if (node.getAttribute('data-cui-confirm') && opts?.confirmed !== true) {
       await NS.loadModule('confirm');
       if (!(await NS.ask(node))) return;
     }
@@ -286,10 +289,8 @@
       !node.querySelector('input[name],select[name],textarea[name]');
     if (guardBusy && _rpcBusy.has(node)) return;
 
-    if (responseSignal) {
-      const prev = _rpcInFlight.get(responseSignal);
-      if (prev) prev.abort();
-    }
+    // No signal is never a key here, so its lookup aborts nothing.
+    _rpcInFlight.get(responseSignal)?.abort();
     const ctl = new AbortController();
     if (responseSignal) _rpcInFlight.set(responseSignal, ctl);
 
@@ -398,7 +399,11 @@
       }
       if (!r.ok) {
         const txt = await r.text();
-        if (stale()) return;
+        // A refused form whose page is gone (the form left the document,
+        // or a client navigation committed another page) is the left
+        // page's: its refusal must not land in the next page's signal,
+        // nor its errors in a layout form that outlived the swap.
+        if (stale() || (formSource && (!formSource.isConnected || tok.e !== NS._navShown))) return;
         if (responseSignal) NS.setSignal(responseSignal, { ok: false, status: r.status, text: txt });
         // A refused form submission is never silent: the formerrors
         // module renders the server's validation envelope into the
@@ -413,9 +418,8 @@
           // JSON "error" (textContent in the toast, never markup) the body.
           let msg = '';
           try {
-            const d = JSON.parse(txt);
             // The one error envelope every route answers: {error: "..."}.
-            const m = d?.error;
+            const m = JSON.parse(txt)?.error;
             if (typeof m === 'string') msg = m.slice(0, 300);
           } catch (_) {}
           NS._toastOrFallback?.({ variant: 'error', title: errToast || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status: r.status }), body: msg, ttl: 6000 });
@@ -425,12 +429,7 @@
       formResult(formSource, true);
       // Clear prior errors only after the server accepts the form (not before
       // fetch, which flashes borders and collapses error slots mid-flight).
-      if (formSource) {
-        if (NS._formErrors) NS._formErrors.clear(formSource);
-        else if (formSource.querySelector('[aria-invalid="true"]')) {
-          NS.loadModule('formerrors').then(() => { if (!stale()) NS._formErrors.clear(formSource); }).catch(() => {});
-        }
-      }
+      if (formSource) clearErrors(formSource, stale);
 
       // nav is absent from the embed composition, so invalidation is optional.
       NS._inval?.(r);
@@ -463,7 +462,7 @@
       // dispatch may have started during either, and a signal listener
       // may have started one itself.
       if (stale()) return;
-      if (closeOnSuccess && wentry && wentry.dismiss) wentry.dismiss();
+      if (closeOnSuccess) wentry?.dismiss?.();
       if (resetOnSuccess) node.reset();
 
       // data-cui-rpc-after-done is written through dataset so repeated clicks
@@ -494,8 +493,7 @@
       }
 
       const refreshName = node.getAttribute('data-cui-rpc-refresh') || widgetName;
-      const rentry = NS._widgets && Object.hasOwn(NS._widgets, refreshName) && NS._widgets[refreshName];
-      rentry?.pollNow?.();
+      (NS._widgets && Object.hasOwn(NS._widgets, refreshName) && NS._widgets[refreshName])?.pollNow?.();
 
       const openWidgetName = node.getAttribute('data-cui-rpc-open');
       if (openWidgetName) {
@@ -521,7 +519,7 @@
         catch (_) {}
       }
     } catch (err) {
-      if ((err && err.name === 'AbortError') || stale()) return;
+      if (err?.name === 'AbortError' || stale()) return;
       // A form fetch that never answered (offline) toasts, opted in or
       // not, and the leave guard keeps the edits unsaved.
       const lost = formSource && !answered;
@@ -532,9 +530,7 @@
       }
       if (responseSignal) NS.setSignal(responseSignal, { ok: false, status: 0, text });
     } finally {
-      if (responseSignal && _rpcInFlight.get(responseSignal) === ctl) {
-        _rpcInFlight.delete(responseSignal);
-      }
+      if (_rpcInFlight.get(responseSignal) === ctl) _rpcInFlight.delete(responseSignal);
       if (guardBusy) _rpcBusy.delete(node);
       // A superseded dispatch leaves the busy state to the newer one.
       if (_rpcLatest.get(node) === tok) {
@@ -570,9 +566,8 @@
   // exactly one hidden input followed by one checkbox: the pair a bool
   // field renders so an unchecked box still submits its value.
   function _hiddenCheckboxPair(form, name) {
-    const els = form ? Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form).namedItem(name) : null;
-    if (!els || els.length !== 2) return false;
-    return els[0].type === 'hidden' && els[1].type === 'checkbox';
+    const els = form && _els(form).namedItem(name);
+    return els?.length === 2 && els[0].type === 'hidden' && els[1].type === 'checkbox';
   }
 
   async function dispatchRPC(node, source, opts) {
@@ -582,7 +577,7 @@
     // now, so the timer would only POST the same form a second time.
     clearTimeout(_idt.get(node));
     if (source === 'input') {
-      const ms = parseInt(node.getAttribute('data-cui-rpc-debounce-ms') || '250', 10) || 250;
+      const ms = parseInt(node.getAttribute('data-cui-rpc-debounce-ms'), 10) || 250;
       _idt.set(node, setTimeout(() => {
         // A form that left the page (a navigation, a swap) is gone
         // with what the reader typed: its stale value must not land
@@ -592,8 +587,7 @@
       return;
     }
     if (node.hasAttribute('data-kiln-tool')) return _dispatchKiln(node);
-    if (!node.hasAttribute('data-cui-rpc')) return _dispatchPlainForm(node, opts);
-    return _dispatchRPC(node, opts);
+    return (node.hasAttribute('data-cui-rpc') ? _dispatchRPC : _dispatchPlainForm)(node, opts);
   }
 
   Object.assign(NS, {

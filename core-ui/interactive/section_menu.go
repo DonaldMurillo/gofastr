@@ -245,14 +245,14 @@ func sectionMenuBarePath(p string) string {
 	return p
 }
 
-// sectionMenuPathEscape percent-encodes what URL.pathname encodes in a path (controls, space, the
-// bytes "<>`{} and every non-ASCII byte) and leaves an escape already written as it is, so /café
-// and /caf%C3%A9 are one path while %2F and %3F stay apart from / and ?.
+// sectionMenuPathEscape percent-encodes what Chromium's URL.pathname encodes in a path
+// (controls, space, the bytes "<>`{}|^ and every non-ASCII byte) and leaves an escape already
+// written as it is, so /café and /caf%C3%A9 are one path while %2F and %3F stay apart from / and ?.
 func sectionMenuPathEscape(p string) string {
 	var b strings.Builder
 	for i := 0; i < len(p); i++ {
 		c := p[i]
-		if c > ' ' && c < 0x7f && !strings.ContainsRune("\"<>`{}", rune(c)) {
+		if c > ' ' && c < 0x7f && !strings.ContainsRune("\"<>`{}|^", rune(c)) {
 			b.WriteByte(c)
 			continue
 		}

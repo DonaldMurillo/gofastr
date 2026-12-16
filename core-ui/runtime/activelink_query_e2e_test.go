@@ -182,3 +182,31 @@ func TestActiveLinkIgnoresFragment(t *testing.T) {
 		}
 	}
 }
+
+// A ? inside the fragment is no query: /orders#details?spec names the
+// /orders screen, so it is current on /orders?page=2 like /orders.
+// Before the fix the screen test read the whole href and its ? kept the
+// link dark on every paged view.
+const activelinkFragmentQueryPage = `<!doctype html><html><head><title>activelink fragment query</title>
+  <nav aria-label="Sections">
+    <a id="details" href="/orders#details?spec">details</a>
+    <a id="ask" href="/ask">ask</a>
+  </nav>
+  <main id="main">ready</main>
+  <script src="/__gofastr/runtime.js"></script>
+</body></html>`
+
+func TestActiveLinkFragmentQuestionIsNoQuery(t *testing.T) {
+	got := activelinkMarks(t, activelinkFragmentQueryPage, []string{"details", "ask"},
+		[]string{"/orders?page=2", "/orders", "/ask"})
+	want := map[string]string{
+		"/orders?page=2": "page -",
+		"/orders":        "page -",
+		"/ask":           "- page",
+	}
+	for p, w := range want {
+		if got[p] != w {
+			t.Errorf("at %s: details/ask marks = %q, want %q", p, got[p], w)
+		}
+	}
+}
