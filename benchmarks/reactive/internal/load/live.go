@@ -38,6 +38,7 @@ const (
 	liveWindow   = 100 * time.Millisecond // WIN in live.js
 	liveMaxSubs  = 256                    // MAX in live.js and the server's bound
 	liveRetryMax = 10 * time.Second
+	flightGap    = 20 * time.Millisecond
 )
 
 var (
@@ -81,6 +82,12 @@ type liveState struct {
 	// visible into its parts.
 	marks []time.Time
 	gap   time.Duration // the wait after a sync; 0 is liveWindow
+	// rule replaces the fixed gap: "adaptive" waits as long as the last
+	// sync took, at most liveWindow; "flight" waits flightGap, or
+	// liveWindow when a mark arrived while the last sync was in flight.
+	rule             string
+	took             time.Duration
+	flight, inFlight bool
 	// shows records each sync answer that showed rows: when it was sent
 	// and when it arrived, for the revocation check.
 	shows []show
@@ -201,9 +208,9 @@ func (c *client) liveFrame(ctx context.Context, data string, id uint64) {
 		}
 	case m.R != 0:
 		l.all, l.need = true, true
-		l.marks = append(l.marks, c.lastEvent)
+		l.noteMark(c.lastEvent)
 	default:
-		l.marks = append(l.marks, c.lastEvent)
+		l.noteMark(c.lastEvent)
 		for _, n := range m.S {
 			if c.region(n) != nil {
 				l.dirty[n] = true
@@ -249,9 +256,25 @@ func (c *client) kickLocked() {
 	}
 }
 
+// noteMark records a stale mark's arrival, and whether it came while a
+// sync was in flight.
+func (l *liveState) noteMark(at time.Time) {
+	l.marks = append(l.marks, at)
+	l.inFlight = l.inFlight || l.busy
+}
+
 // syncGap is the wait after a sync: the browser's, unless a what-if run
 // set another.
 func (l *liveState) syncGap() time.Duration {
+	switch l.rule {
+	case "adaptive":
+		return min(l.took, liveWindow)
+	case "flight":
+		if l.flight {
+			return liveWindow
+		}
+		return flightGap
+	}
 	if l.gap > 0 {
 		return l.gap
 	}
@@ -370,7 +393,8 @@ func (c *client) sync(ctx context.Context) {
 
 	c.mu.Lock()
 	l := &c.live
-	l.busy, l.end, c.lastEvent = false, at, at
+	l.busy, l.end, l.took, c.lastEvent = false, at, at.Sub(start), at
+	l.flight, l.inFlight = l.inFlight, false
 	// An answer for a connection that is gone is never applied.
 	if p.conn == l.conn && (err == nil || ctx.Err() == nil) && c.syncAnswered(p, status, err) {
 		l.retry = 0
