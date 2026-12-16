@@ -29,15 +29,21 @@ invariants:
     enforced_by:
       - test: framework/crud.TestCountRelatedCountsOnlyReadableRows
       - test: framework/crud.TestCountRelatedRunsTargetAndPivotHooks
+      - test: framework/crud.TestCountRelatedReachesTheOuterRowOnASelfRelation
       - test: framework/crud.TestPGReaderHidesScopedRowsAndCounts
+  - id: relation-counts-probe-targets-by-key
+    rule: A many_to_one or many_to_many count reaches its target through a correlated EXISTS on the target's key, so on SQLite its plan never scans the target table.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedProbesTargetsByKey
   - id: relation-counts-batch
     rule: A relation count runs one grouped query per relationBatchSize distinct ids, never one per id.
     enforced_by:
       - test: framework/crud.TestCountRelatedRunsOneQueryPerChunk
   - id: relation-counts-refuse-page-options
-    rule: A relation count refuses Fields, Sorts, Limit, Offset, Includes, NestedFilters, Deleted, an unknown filter field, and an unknown or Hidden relation.
+    rule: A relation count refuses Fields, Sorts, Limit, Offset, Includes, NestedFilters, Deleted, an unknown filter field, an unknown or Hidden relation, and a many_to_many whose join table is its target table.
     enforced_by:
       - test: framework/crud.TestCountRelatedRefusesBadOptions
+      - test: framework/crud.TestCountRelatedReachesTheOuterRowOnASelfRelation
   - id: reader-checks-every-related-target
     rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and reach one whose CRUD routes are off.
     enforced_by:
@@ -74,14 +80,27 @@ decisions:
     upholds: [reader-runs-the-route-gates]
   - id: relation-gates-as-key-subqueries
     date: 2026-12-16
-    status: accepted
+    status: superseded
+    superseded_by: relation-target-as-correlated-exists
     decision: A relation count builds each table's rows from that entity's own scopedSelect and ANDs them in as "key IN (SELECT key ...)", then groups the result by the parent key.
     rejected:
       - option: Count through the ?include= loader.
         why: It loads every related row, against a 20000-row budget, to count them.
       - option: Join the parent, pivot and target and splice each one's clauses into the join.
         why: Gate and hook clauses use bare column names, which become ambiguous or bind to the other table (the same reason as crud.read-hooks/hook-clauses-as-key-subquery).
-    upholds: [relation-counts-count-readable-rows, relation-counts-batch]
+  - id: relation-target-as-correlated-exists
+    date: 2026-12-16
+    status: accepted
+    decision: A relation count builds each table's rows from that entity's own scopedSelect, ANDs the parents in as "key IN (SELECT key ... AND key IN ids)" and the target as "EXISTS (SELECT key FROM target WHERE <gates> AND target.key = outer.fk)", then groups the result by the parent key.
+    rejected:
+      - option: The target as "fk IN (SELECT key FROM target WHERE <gates>)".
+        why: SQLite seeks the link index once per page id and readable target, about 13 ms for a 100-id many_to_many page in BenchmarkCountRelated against about 1.2 ms for the EXISTS.
+      - option: Count through the ?include= loader.
+        why: It loads every related row, against a 20000-row budget, to count them.
+      - option: Join the parent, pivot and target and splice each one's clauses into the join.
+        why: Gate and hook clauses use bare column names, which become ambiguous or bind to the other table (the same reason as crud.read-hooks/hook-clauses-as-key-subquery); inside the EXISTS they bind to the target, the innermost table.
+    revisit_if: A Postgres plan, or a later SQLite, runs the EXISTS slower than the IN form on a real page.
+    upholds: [relation-counts-count-readable-rows, relation-counts-probe-targets-by-key, relation-counts-batch]
   - id: reader-reaches-crud-off-relations
     date: 2026-12-16
     status: accepted
