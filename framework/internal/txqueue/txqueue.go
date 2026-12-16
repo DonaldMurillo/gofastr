@@ -14,7 +14,11 @@ type Key struct {
 	Text  string
 }
 
-// Queue is what a commit queue offers through the bridge.
+// Queue is what a commit queue offers through the bridge. A savepoint's
+// queue that has been released acts as its parent from then on: work, keys,
+// hooks and Slot go to the parent, so nothing staged late is dropped. A
+// rolled-back savepoint's queue keeps whatever is staged on it and never
+// runs it.
 type Queue interface {
 	// AddOnce queues fn unless the queue holds key or max keys already,
 	// and reports whether fn was queued, or run at once on a drained
