@@ -15,7 +15,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 	"github.com/DonaldMurillo/gofastr/internal/scrubtest"
 )
@@ -371,15 +370,15 @@ func TestTimeoutLatePanicLogsCyclicValue(t *testing.T) {
 }
 
 // TestPanicWrappersRenderCyclicValues: Timeout and Compress re-raise a panic
-// inside an error wrapper, and textsafe.Recovered renders an error through
-// Error(). A wrapper that formatted its value with fmt.Sprint overflowed the
-// stack at any outer recover site that logged it.
+// inside an error wrapper, and whatever recovers it, net/http's %v included,
+// calls Error(). A wrapper that formatted its value with fmt.Sprint
+// overflowed the stack there.
 func TestPanicWrappersRenderCyclicValues(t *testing.T) {
 	m := map[string]any{}
 	m["self"] = m
 	for _, err := range []error{handlerPanic{v: m}, abortedStream{v: m}} {
-		if got := textsafe.Recovered(err); got != "<map[string]interface {}>" {
-			t.Fatalf("Recovered(%T) = %q, want the inner value's type fallback", err, got)
+		if got := err.Error(); got != "<map[string]interface {}>" {
+			t.Fatalf("%T.Error() = %q, want the inner value's type fallback", err, got)
 		}
 	}
 }

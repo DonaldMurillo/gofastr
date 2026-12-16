@@ -81,9 +81,10 @@ invariants:
       - test: core/textsafe.TestLogPanicWithoutPanicIsSilent
       - analyzer: recoverlog
   - id: recovered-renders-errors-by-their-method
-    rule: Recovered renders an error or fmt.Stringer by calling its Error or String method, without walking its fields, and any other value with fmt unless it is cyclic or nested more than 8 levels deep; a cyclic or too-deep value, and a method that panics, render as the Go type in angle brackets.
+    rule: Recovered renders an error or fmt.Stringer by calling its Error or String method when its fields hold no cycle within 64 levels, and any other value with fmt when it holds no cycle and nests at most 8 levels; any other value, and a method that panics, renders as the Go type in angle brackets.
     enforced_by:
       - test: core/textsafe.TestRecoveredKeepsMessageOfDeepErrors
+      - test: core/textsafe.TestRecoveredDoesNotCallErrorOnCyclicData
       - test: core/textsafe.TestRecoveredHandlesCyclicAndDeepValues
       - test: core/textsafe.TestRecoveredRendersErrors
   - id: truncate-shape
@@ -161,15 +162,19 @@ decisions:
       - option: Keep Recovered's marker.
         why: Two markers for one cut made a log search for truncated lines miss half of them.
     upholds: [truncate-shape]
-  - id: errors-skip-the-depth-walk
+  - id: errors-walk-deeper-for-cycles
     date: 2026-12-16
     status: accepted
-    decision: Recovered calls an error's Error or a Stringer's String inside its recover guard and keeps the cycle and depth walk for values fmt formats field by field, because fmt never walks the fields of a value that has one of those methods.
+    decision: Recovered walks an error or Stringer up to 64 levels for cycles before calling its Error or String inside its recover guard, and keeps the 8-level walk for values fmt formats field by field.
     rejected:
-      - option: Walk every value, errors and Stringers included, before formatting it.
-        why: A chain of four fmt.Errorf wraps or the *url.Error of a failed http.Client.Get is deeper than 8 levels, so the operator log showed only the Go type and lost the panic message.
-      - option: Walk errors and Stringers for cycles only, with no depth cap.
-        why: Error values hold live state such as contexts, whose parent and children point at each other, and walking a map another goroutine writes is a fatal error of its own.
+      - option: Walk every value 8 levels deep, errors and Stringers included.
+        why: A chain of three fmt.Errorf wraps or the *url.Error of a failed http.Client.Get is deeper than 8 levels, so the operator log showed only the Go type and lost the panic message.
+      - option: Call Error or String without walking the value's fields.
+        why: An Error that formats a map holding itself overflowed the stack and killed the process, where the walk had rendered the Go type.
+      - option: Walk 8 levels and call Error or String when the walk stops on depth rather than on a cycle.
+        why: A cycle below the eighth level of an error chain went unseen and Error overflowed the stack.
+      - option: Walk errors and Stringers for cycles with no depth cap.
+        why: A long linked structure costs a walk as deep as the structure on every panic, and 64 levels covers about twenty fmt.Errorf wraps.
     revisit_if: Go recovers a goroutine stack overflow, so a method that recurses without end could be contained too.
     upholds: [recovered-renders-errors-by-their-method]
   - id: ansi-strip-lives-in-textsafe
