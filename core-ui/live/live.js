@@ -16,27 +16,27 @@
 
   const F = 'data-cui-live-field', ID = 'data-cui-live-id', V = 'data-cui-live-version';
   // WIN: the least time between two syncs. MAX: subscriptions and
-  // records per entity one connection holds (the server's bounds).
-  const WIN = 100, MAX = 256;
+  // records per entity one connection holds (the server's bounds). ALL:
+  // records one sync holds across entities.
+  const WIN = 100, MAX = 256, ALL = 1024;
   const subs = new Map(), dirty = new Set(), drop = new Set(), recs = new Map();
   const seen = new WeakSet(), gone = new WeakSet();
   const L = NS._liveW = {};
-  let num = new WeakMap(), conn = '', last = 0, seq = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0;
+  let num = new WeakMap(), conn = '', last = 0, seq = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX;
 
-  // newer: is version a newer than b? A version is an integer with an
-  // optional prefix ("v17"); any other pair orders as strings.
-  const int = (x) => /^(\D*?)0*(\d+)$/.exec(x);
-  const newer = (a, b) => {
-    if (!a || !b) return !!a && !b;
-    const x = int(a), y = int(b);
-    return x && y && x[1] == y[1] ? x[2].length - y[2].length > 0 || x[2].length == y[2].length && x[2] > y[2] : a > b;
-  };
+  // newer: is version a newer than b? "v" and digits (an updated_at)
+  // orders as a number. Any other version, a content hash, has no
+  // order: one that differs from b is newer.
+  const ord = (x) => /^v\d+$/.test(x);
+  const newer = (a, b) => !b ? !!a : !!a && a != b && (!ord(a) || !ord(b) || a.length > b.length || a.length == b.length && a > b);
   const key = (e, id) => e + '#' + id;
   const split = (s) => { const i = s.lastIndexOf('.'); return [s.slice(0, i), s.slice(i + 1)]; };
   const nodes = (r, col) => document.querySelectorAll('[data-cui-live-field="' + CSS.escape(r.e + '.' + col) + '"][data-cui-live-id="' + CSS.escape(r.id) + '"]');
   // A record: v is the newest version known, n counts the times a
-  // version arrived from elsewhere, fly is the write in flight, q the
-  // unsent writes, s each field's confirmed {c: html, v: version}.
+  // version arrived from elsewhere, u marks one that arrived while a
+  // write was in flight (it may be that write's own), fly is the write
+  // in flight, q the unsent writes, s each field's confirmed
+  // {c: html, v: version}.
   const rec = (e, id) => {
     const k = key(e, id);
     if (!recs.has(k)) recs.set(k, { e, id, v: '', n: 0, fly: null, q: [], s: new Map() });
@@ -70,34 +70,44 @@
       state(el, w ? 'pending' : s.err ? 'error' : '');
     }
   }
-  const raise = (r, v, remote) => { if (newer(v, r.v)) { r.v = v; if (remote) r.n++; } };
+  const raise = (r, v, remote) => { if (newer(v, r.v)) { r.v = v; if (remote) r.fly ? r.u = 1 : r.n++; } };
 
   // adopt reads a field element the page rendered. Newer than what
   // this module confirmed, it becomes the confirmed value; older, or
-  // with a write pending, the element is painted over.
+  // with a write pending, the element is painted over. A different
+  // unordered version cannot say which is newer, so the element is
+  // painted over and the next sync asks the server.
   function adopt(el) {
     const [e, col] = split(el.getAttribute(F) || ''), id = el.getAttribute(ID);
     if (!e || !col || !id) return;
     sig(el);
     const known = recs.has(key(e, id)), r = rec(e, id), s = slot(r, col), v = el.getAttribute(V) || '';
-    const fresh = s.c == null || newer(v, s.v);
+    const fresh = s.c == null || ord(v) && newer(v, s.v), old = !fresh && v != s.v;
     if (fresh) { s.c = el.innerHTML; s.v = v; raise(r, v, known); }
-    if (!fresh && v != s.v || s.err || pending(r, col).length || fresh && nodes(r, col).length > 1) paint(r, col);
-    if (!known) need = true;
+    if (old || s.err || pending(r, col).length || fresh && nodes(r, col).length > 1) paint(r, col);
+    if (!known || old && !ord(v)) need = true;
   }
 
-  // learn takes {v, f} from a sync, an ack or a conflict: a field moves
-  // only to a newer version.
-  function learn(r, x, remote) {
+  // learn takes {v, f} from a sync or a write's answer: a field moves
+  // only to a newer version, or with eq (a write's answer) to the same
+  // one. The caller paints column skip itself.
+  function learn(r, x, remote, eq, skip) {
     if (!x?.v) return;
     for (const [col, html] of Object.entries(x.f || {})) {
       const s = slot(r, col);
-      if (typeof html == 'string' && (s.c == null || newer(x.v, s.v))) { s.c = html; s.v = x.v; s.err = false; paint(r, col); }
+      if (typeof html == 'string' && (s.c == null || newer(x.v, s.v) || eq && !newer(s.v, x.v))) {
+        s.c = html;
+        s.v = x.v;
+        s.err = false;
+        if (col != skip) paint(r, col);
+      }
     }
     raise(r, x.v, remote);
   }
 
   function scan(root) {
+    // Regions that left go first, so their slots free for the new ones.
+    unsub();
     const at = root?.querySelectorAll ? root : document;
     const q = (sel) => [...(at.matches?.(sel) ? [at] : []), ...at.querySelectorAll(sel)];
     for (const el of q('[data-cui-live]')) {
@@ -111,10 +121,16 @@
     kick();
   }
 
-  // prune forgets regions that left the page (the next sync tells the
-  // server) and idle records no element shows.
-  function prune() {
+  // unsub forgets regions that left the page; the next sync tells the
+  // server.
+  function unsub() {
     for (const [n, s] of subs) if (!s.el.isConnected) { subs.delete(n); dirty.delete(n); if (drop.size < MAX) drop.add(n); }
+    if (drop.size) need = true;
+  }
+
+  // prune forgets regions that left and idle records no element shows.
+  function prune() {
+    unsub();
     const here = new Set([...document.querySelectorAll('[data-cui-live-field]')].map((el) => key(split(el.getAttribute(F))[0], el.getAttribute(ID))));
     for (const [k, r] of recs) {
       if (here.has(k) || r.fly || r.q.length) continue;
@@ -144,32 +160,44 @@
     need = false;
     busy = true;
     prune();
-    const c = conn, was = all, sent = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), left = [...drop];
+    // lim: regions per sync, halved after a 413.
+    const c = conn, was = all, want = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), sent = want.slice(0, lim), left = [...drop];
     all = false;
     dirty.clear();
     drop.clear();
+    for (const n of want.slice(lim)) { dirty.add(n); need = true; }
     const held = {}, fields = {};
+    let t = 0;
     for (const r of recs.values()) {
       const h = held[r.e] ||= {}, f = fields[r.e] ||= [];
-      if (Object.keys(h).length >= MAX) continue;
-      // The oldest field version: a field behind the others is refreshed.
-      let v;
-      for (const s of r.s.values()) if (s.v && (!v || newer(v, s.v))) v = s.v;
-      h[r.id] = v || r.v;
+      if (Object.keys(h).length >= MAX || t++ >= ALL) continue;
+      // A field behind the record (the oldest such version) is refreshed.
+      let v = r.v;
+      for (const s of r.s.values()) if (s.v && s.v != r.v && newer(v, s.v)) v = s.v;
+      h[r.id] = v;
       for (const col of r.s.keys()) if (!f.includes(col)) f.push(col);
     }
-    const body = { c, subs: sent.map((i) => ({ i, d: subs.get(i).el.getAttribute('data-cui-live'), tag: subs.get(i).el.getAttribute('data-cui-live-tag') || '' })), recs: held, fields };
+    // A region holding content it has not swapped in yet names that
+    // content's tag, so a change back to what it shows still answers.
+    const body = { c, subs: sent.map((i) => { const s = subs.get(i); return { i, d: s.el.getAttribute('data-cui-live'), tag: s.later ? s.later.tag : s.el.getAttribute('data-cui-live-tag') || '' }; }), recs: held, fields };
     if (left.length) body.drop = left;
     try {
       const res = await post('/__gofastr/live', body);
       if (c != conn) return;
-      // Over the server's bounds: those regions stay as rendered.
-      if (res.status == 413) { for (const n of sent) subs.delete(n); return; }
+      // Over the server's bounds: sync half as many regions at a time.
+      // A region too big to sync alone stays as rendered.
+      if (res.status == 413) {
+        if (sent.length > 1) { lim = sent.length >> 1; throw 0; }
+        for (const n of sent) subs.delete(n);
+        for (const n of left) drop.add(n);
+        return;
+      }
       if (!res.ok || res.redirected) {
         if (res.status >= 500 || res.status == 429) throw 0;
         return;
       }
-      await take(await res.json());
+      const d = await res.json();
+      if (c == conn) await take(d, c);
       retry = 0;
     } catch {
       if (c == conn) {
@@ -186,7 +214,10 @@
     }
   }
 
-  async function take(d) {
+  // take applies a sync's answer for connection c. Region numbers start
+  // again on a new connection, so an answer that outlived its
+  // connection, or a region swapped out meanwhile, is never applied.
+  async function take(d, c) {
     for (const [e, ids] of Object.entries(d.recs || {})) {
       for (const [id, x] of Object.entries(ids || {})) if (recs.has(key(e, id))) learn(recs.get(key(e, id)), x, true);
     }
@@ -195,10 +226,12 @@
         for (const el of document.querySelectorAll('[data-cui-live-id="' + CSS.escape(id) + '"][data-cui-live-field]')) if (split(el.getAttribute(F))[0] == e) el.remove();
       }
     }
-    for (const n of d.gone || []) { const s = subs.get(+n); if (s) { gone.add(s.el); subs.delete(+n); } }
-    const parts = Object.entries(d.subs || {}).filter(([n, p]) => subs.has(+n) && typeof p?.html == 'string');
-    if (parts.length) await NS._cssReady?.(parts.map(([, p]) => p.html).join(''));
-    for (const [n, p] of parts) if (subs.has(+n)) subs.get(+n).later = p;
+    // A gone region keeps its element but loses what it showed: the viewer
+    // may no longer read it.
+    for (const n of d.gone || []) { const s = subs.get(+n); if (s) { gone.add(s.el); subs.delete(+n); s.el.replaceChildren(); } }
+    const parts = Object.entries(d.subs || {}).map(([n, p]) => [+n, subs.get(+n), p]).filter(([, s, p]) => s && typeof p?.html == 'string');
+    if (parts.length) await NS._cssReady?.(parts.map((x) => x[2].html).join(''));
+    for (const [n, s, p] of parts) if (c == conn && subs.get(n) == s) s.later = p;
     // live-region swaps them in; until it loads they wait.
     L.flush?.();
   }
@@ -219,6 +252,7 @@
       drop.clear();
       num = new WeakMap();
       seq = 0;
+      lim = MAX;
       all = false;
       need = true;
       scan(document);
@@ -233,10 +267,10 @@
 
   // What live-region (liveregion.js) swaps through and the record
   // store live-write (livewrite.js) writes through.
-  // stale: the server sends no stale frame to the connection that wrote
-  // (the answer came back on the request), so after its own write the
-  // page checks every region once.
-  Object.assign(L, { subs, scan, recs, rec, slot, paint, learn, raise, post, state, split, stale: () => { all = need = true; kick(); } });
+  // reread: the server marks no held record stale for the connection
+  // that wrote it (the answer carries it), so a write whose answer did
+  // not carry the record syncs the records again.
+  Object.assign(L, { subs, scan, recs, rec, slot, paint, learn, raise, newer, ord, post, state, split, reread: () => { need = true; kick(); } });
   (NS._moduleScanners ||= {}).live = scan;
   scan(document);
   NS._live = frame;

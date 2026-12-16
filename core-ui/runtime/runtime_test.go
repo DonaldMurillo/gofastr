@@ -244,9 +244,11 @@ func TestRuntimeModule_SSE(t *testing.T) {
 	// 2603 minified bytes plus 2 bytes of clearance. The pushed fragment is
 	// written through the Trusted Types policy: 2621 plus 2. Live regions
 	// and fields are push targets and every frame reaches core-ui/live
-	// (TestLiveChunkGetsFramesAndIDs): 2746 plus 2.
-	if size := ModuleSize("sse"); size > 2748 {
-		t.Errorf("sse module is %d bytes — budget is 2748", size)
+	// (TestLiveChunkGetsFramesAndIDs): 2746 plus 2. Until core-ui/live
+	// loads, the connection's first frame stays queued ahead of the
+	// last three live frames (TestLiveChunkGetsFramesAndIDs): 2786 plus 2.
+	if size := ModuleSize("sse"); size > 2788 {
+		t.Errorf("sse module is %d bytes — budget is 2788", size)
 	}
 }
 

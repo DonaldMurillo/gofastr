@@ -3,24 +3,44 @@
 // file as the `live-write` behaviour; it requires `live`, whose record
 // store (window.__gofastr._liveW) holds what each field confirmed and
 // what is pending. The element shows the newest pending prediction,
-// HTML the server rendered into the trigger; an ack or a 409 moves the
-// confirmed value only to a newer version, so a rejected write never
-// reverts a newer one that succeeded.
+// HTML the server rendered into the trigger; a write's answer moves the
+// confirmed value to its version when that is newer or the same, never
+// older, so a rejected write never reverts a newer one that succeeded.
 (() => {
   'use strict';
   const NS = window.__gofastr ||= {};
   if (NS.loadedModules?.['live-write']) return;
   (NS.loadedModules ||= {})['live-write'] = true;
-  const { recs, rec, slot, paint, learn, raise, post, state, split, stale } = NS._liveW;
+  const { recs, rec, slot, paint, learn, raise, newer, ord, post, state, split, reread } = NS._liveW;
+
+  // say reads a failed write out in the page's polite live region,
+  // emptied first so the same words twice are read twice.
+  let tm = 0;
+  function say(text) {
+    let n = document.getElementById('cui-live-status');
+    if (!n) {
+      n = document.createElement('div');
+      n.id = 'cui-live-status';
+      n.setAttribute('role', 'status');
+      n.setAttribute('aria-live', 'polite');
+      n.className = 'cui-visually-hidden';
+      document.body.append(n);
+    }
+    n.textContent = '';
+    clearTimeout(tm);
+    tm = setTimeout(() => { n.textContent = text; }, 50);
+  }
 
   // A click writes one field. Per field, one write is in flight and one
   // waits; a newer click replaces the waiting one. Per record, one
   // request is in flight.
   function write(t) {
-    const a = (n) => t.getAttribute(n), [e, col] = split(a('data-cui-live-set') || ''), id = a('data-cui-live-id'), m = a('data-cui-live-m');
+    const a = (n) => t.getAttribute(n), [e, col] = split(a('data-cui-live-set') || ''), id = a('data-cui-live-id'), m = a('data-cui-live-m'), v = a('data-cui-live-version') || '';
     if (!e || !col || !id || !m) return;
     const r = rec(e, id);
-    raise(r, a('data-cui-live-version') || '', false);
+    // A trigger's unordered version may be older than what a sync
+    // brought since; it counts only for a record this page knows nothing of.
+    if (!r.v || ord(v) && ord(r.v)) raise(r, v, false);
     const w = { m, col, val: a('data-cui-live-value') ?? '', h: a('data-cui-live-html'), k: crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2), b: r.v, n: r.n, t };
     const i = r.q.findIndex((x) => x.col == col);
     if (i < 0) r.q.push(w);
@@ -42,10 +62,24 @@
       d = await res.json();
     } catch {}
     r.fly = null;
-    const ok = res?.ok && !res.redirected, conflict = res?.status == 409;
-    if (ok || conflict) { learn(r, d, conflict); stale(); }
+    const ok = res?.ok && !res.redirected, conflict = res?.status == 409, own = ok && d.v, c = own && d.cur;
+    // An ack's v is the version this write committed; cur is the record
+    // as it reads after. A version a sync brought while the write was in
+    // flight, or a cur, past the write's own is another session's
+    // change, so a waiting write keeps its own base.
+    if (own) raise(r, own, false);
+    if (r.u && (!own || newer(r.v, own))) r.n++;
+    r.u = 0;
+    if (c || conflict) learn(r, c || d, conflict || newer(c.v, own), 1, w.col);
+    // No answer, a server failure or an ack without the record: the
+    // write may have committed unseen, so the records sync again.
+    if (!res || res.status >= 500 || ok && !c) reread();
     slot(r, w.col).err = !ok;
-    state(w.t, ok ? '' : 'error');
+    // A trigger clicked again keeps its pending state; a success clears
+    // the error a sibling trigger for the same field shows.
+    if (!r.q.some((x) => x.t == w.t)) state(w.t, ok ? '' : 'error');
+    if (ok) for (const b of document.querySelectorAll('[data-cui-live-set="' + CSS.escape(r.e + '.' + w.col) + '"][data-cui-live-id="' + CSS.escape(r.id) + '"][data-state=error]')) state(b, '');
+    if (!ok) say(d.error || (conflict ? NS.say('live.write_conflict', 'Not saved: someone else changed this first.') : NS.say('live.write_failed', 'Could not save that change.')));
     paint(r, w.col);
     pump(r);
   }
