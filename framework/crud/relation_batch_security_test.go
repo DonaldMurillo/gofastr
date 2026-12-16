@@ -52,10 +52,9 @@ func TestCountRelatedCountsOnlyReadableRows(t *testing.T) {
 	// i2 is blocked by i1 and by bob's i4, which is hidden.
 	wantCounts(t, "blocked_by", got, err, map[string]int{"i1": 1, "i2": 1, "i8": 0})
 
-	exists, err := r.ExistsRelated("blocks", []string{"i1", "i8"}, ListOptions{})
-	if err != nil || !maps.Equal(exists, map[string]bool{"i1": true, "i8": false}) {
-		t.Errorf("ExistsRelated = %v, %v", exists, err)
-	}
+	// i8 blocks nothing: its only link is deleted.
+	got, err = r.CountRelated("blocks", []string{"i1", "i8"}, ListOptions{})
+	wantCounts(t, "blocks of i1 and i8", got, err, map[string]int{"i1": 1, "i8": 0})
 
 	open := ListOptions{Filters: []filter.ParsedFilter{{Field: "status", Op: filter.OpEq, Value: "open"}}}
 	got, err = r.CountRelated("blocks", []string{"i1"}, open)
