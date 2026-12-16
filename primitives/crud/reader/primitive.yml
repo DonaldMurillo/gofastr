@@ -53,6 +53,10 @@ invariants:
     enforced_by:
       - test: framework/crud.TestReaderProjectEventRefusesOtherEvents
       - test: framework.TestAppReaderReadsAHeadlessEntity
+  - id: app-reader-wires-one-handler-per-entity
+    rule: App.Reader reads each registered entity through one handler it wires on first use and keeps, and a hook registered after that still runs on the next read.
+    enforced_by:
+      - test: framework.TestAppReaderWiresOneHandlerPerEntity
   - id: reader-reads-through-the-transaction
     rule: A Reader made from a context carrying a transaction reads every query, relation counts included, through that transaction.
     enforced_by:
