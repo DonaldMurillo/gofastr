@@ -37,8 +37,8 @@ type Params map[string]string
 type Dep struct{ d livehub.DepSpec }
 
 // On depends on entity. Each By column narrows the dependency to rows
-// whose column equals the Params value of the same name; a column absent
-// from Params falls back to the whole entity.
+// whose column equals the Params value of the same name. Rendering the
+// region with Params that lack a By column panics, naming both.
 func On(entity string, by ...string) Dep {
 	return Dep{livehub.DepSpec{Entity: entity, By: append([]string(nil), by...)}}
 }
@@ -133,6 +133,20 @@ func (l *Live) Changed(ctx context.Context, entity, id string, values map[string
 	l.h.Changed(ctx, entity, id, values)
 }
 
-// Version is the version Field.Render stamps on row; a mutation compares
-// it with Change.Version to detect a stale write.
-func Version(row map[string]any) string { return livehub.Version(row) }
+// VersionColumn versions entity's records by its integer column instead
+// of updated_at, which a fast pair of writes can tie. Every write to the
+// entity must raise the column, the CRUD routes' included, or its fields
+// stop moving: the page takes only a newer version. A second, different
+// column for one entity panics.
+func (l *Live) VersionColumn(entity, column string) {
+	l.h.RegisterVersionColumn(entity, column)
+}
+
+// Version is the version Field.Render stamps on a row of entity; a
+// mutation compares it with Change.Version to detect a stale write. It is
+// "w" and the VersionColumn's value when one is declared and holds a
+// non-negative integer, else "v" and updated_at in Unix microseconds,
+// else "h" and a hash of the row.
+func (l *Live) Version(entity string, row map[string]any) string {
+	return l.h.Version(entity, row)
+}

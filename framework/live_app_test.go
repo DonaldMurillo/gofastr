@@ -200,7 +200,7 @@ func guardedWrite(f *liveFixture, dialect Dialect, wait func()) func(context.Con
 		if err != nil {
 			return err
 		}
-		if live.Version(row) != c.Version {
+		if f.app.Live().Version(f.ent, row) != c.Version {
 			return live.ErrConflict
 		}
 		wait()

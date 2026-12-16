@@ -34,7 +34,10 @@ few lines, and link the PR or the docs page for the rest.
   `/__gofastr/live/m/<name>`, answering 200 with the committed and current
   versions or 409 for `live.ErrConflict`. CRUD writes stage their change
   themselves; app SQL calls `App.Live().Changed`. A sync may land on any
-  replica. `framework.WithLiveWindow` sets the stale-frame window. See
+  replica. `framework.WithLiveWindow` sets the stale-frame window.
+  `App.Live().VersionColumn` versions an entity by an integer column, and
+  `App.Live().Version(entity, row)` reads a version. Pages served behind
+  `middleware.CSRF` carry a masked `csrf-token` meta. See
   [Live data](framework/docs/content/live-data.md).
 - **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
   `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,

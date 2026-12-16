@@ -140,7 +140,7 @@ func (m *model) newClient(uid string, n int) *modelClient {
 	for _, id := range c.listed() {
 		row, err := memReader{m.s, m.items, uid}.Get(id)
 		if err == nil {
-			c.held[id] = modelRecord{v: Version(row), val: render.HTML(fmt.Sprint(row["val"]))}
+			c.held[id] = modelRecord{v: m.h.Version(m.items, row), val: render.HTML(fmt.Sprint(row["val"]))}
 		}
 	}
 	m.connect(c)
@@ -340,8 +340,8 @@ func (m *model) check(seed uint64) {
 			if err != nil {
 				m.t.Fatalf("seed %d client %d (%s) holds item %s it cannot read", seed, i, c.uid, id)
 			}
-			if r.v != Version(row) || string(r.val) != fmt.Sprint(row["val"]) {
-				m.t.Fatalf("seed %d client %d (%s) item %s shows %s@%s, a fresh read shows %v@%s", seed, i, c.uid, id, r.val, r.v, row["val"], Version(row))
+			if r.v != m.h.Version(m.items, row) || string(r.val) != fmt.Sprint(row["val"]) {
+				m.t.Fatalf("seed %d client %d (%s) item %s shows %s@%s, a fresh read shows %v@%s", seed, i, c.uid, id, r.val, r.v, row["val"], m.h.Version(m.items, row))
 			}
 		}
 	}

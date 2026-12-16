@@ -94,7 +94,7 @@ func wireBoard(app *framework.App) {
 		if fmt.Sprint(row["assigneeId"]) != viewerID(ctx) {
 			return crud.ErrForbidden
 		}
-		if live.Version(row) != c.Version {
+		if lv.Version("issues", row) != c.Version {
 			return live.ErrConflict
 		}
 		// Claim the row. Of two writers that read the same version, one
@@ -162,7 +162,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `App.Live()` | The App's live registry, a `*live.Live`. Each App has its own, so two Apps in one process can register the same names. The live endpoints and stream hooks attach on its first registration. |
 | `(*Live).Region(name, fn, deps...)` | Registers a region. `fn` renders it as the viewer on `ctx`, on the first page load and on every sync after a dependency changed. |
 | `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor) and `data-cui-live-tag` (a hash of the content). |
-| `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. A `by` column missing from the params falls back to the whole entity. |
+| `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
 | `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. |
 | `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
@@ -170,7 +170,8 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Field).Option(ctx, row, m, value)` | Attributes for a `<button>` that sets the field to `value` through `m`; see below. |
 | `(*Live).Mutation(name, fn)` | Registers a mutation at `POST /__gofastr/live/m/<name>`. `fn` runs in `App.InTx` as the caller. No `Access.Update` gate runs before it: `fn` checks the write itself. |
 | `live.Change` | What a mutation receives: `ID`, `Field`, `Value`, `Version` (what the client saw) and `Key` (the client's idempotency key). |
-| `live.Version(row)` | The version `Field.Render` stamps on `row`. A mutation compares it with `Change.Version`. |
+| `(*Live).Version(entity, row)` | The version `Field.Render` stamps on a row of `entity`. A mutation compares it with `Change.Version`. |
+| `(*Live).VersionColumn(entity, column)` | Versions `entity`'s records by its integer `column` instead of `updated_at`. Every write to the entity must raise it; see Versions. A second, different column for one entity panics. |
 | `live.ErrConflict` | Returned from a mutation, it answers 409 with the record as the caller reads it now. |
 | `(*Live).Changed(ctx, entity, id, values)` | Stages a write made outside the CRUD routes on `ctx`'s transaction. It goes out after the outer commit and is dropped on rollback or savepoint rollback. Outside a transaction it goes out at once. |
 | `framework.WithLiveWindow(min, max)` | Bounds the window live stale frames batch over. Defaults: 100 ms and 400 ms. Island updates never wait on it. |
@@ -197,9 +198,19 @@ never runs an extra query.
 A record's version is `v` followed by its `updated_at` in Unix
 microseconds, so a later write has a larger number. A row without
 `updated_at` gets `h` and a content hash, which changes with the row but
-does not order. Compare `live.Version(row)` with `Change.Version` for
-equality in a mutation, as the example does, and claim the row with a
+does not order. Compare `lv.Version(entity, row)` with `Change.Version`
+for equality in a mutation, as the example does, and claim the row with a
 conditional update before writing.
+
+`lv.VersionColumn("issues", "version")` versions the entity by its
+integer column instead: `w` and the column's value. Two writes in the
+same microsecond tie on `updated_at` but not on a counter. Declare it
+only when every write to the entity raises the column, the CRUD routes
+included, for example through a before-update hook. The page moves a
+field only to a newer version, so a write that leaves the counter alone
+never reaches it. A row whose column is NULL falls back to `updated_at`.
+The prefixes sort `h`, `v`, `w`, so a version from a stronger source is
+never taken as older than one from a weaker source.
 
 Give a live entity an `updated_at` column. The browser module moves a
 field only to a newer version, and it orders two `h` versions as strings,
@@ -252,7 +263,9 @@ POST /__gofastr/live
   must be non-empty, at most 256 bytes and free of control characters, or
   the sync answers 400 and registers nothing.
 - A region whose descriptor fails to verify, or whose render answers
-  not-found, 401 or 403, goes in `gone` and is unsubscribed.
+  not-found, 401 or 403, goes in `gone` with no html and is unsubscribed.
+  The page empties that region's element when it reads `gone`, so rows
+  the viewer can no longer read leave the screen.
 - A held record the viewer cannot read, or that no longer exists, goes in
   `lost`, and the connection stops listening to it.
 - The descriptor binds the viewer's user id. A descriptor rendered for one
@@ -294,7 +307,10 @@ the record the response already carries; its regions are still marked.
 `formmethod="post"` and a `formaction` holding the record, field and
 version, so the button works as a plain form post with scripting off. The
 server answers that post 303 to the same-origin page in `Referer`, else
-`/`. It also returns `data-cui-live-m` (the mutation),
+`/`, once the write commits. A refused post answers its error status with
+a short HTML page that names the reason, `Updated elsewhere` for a 409,
+and links back to that page, so a page without script never shows a
+refused write as done. `Option` also returns `data-cui-live-m` (the mutation),
 `data-cui-live-set`, `data-cui-live-id`, `data-cui-live-value`,
 `data-cui-live-version` and `data-cui-live-html` (the field rendered with
 the new value), which the `live-write` browser module reads to post the
@@ -316,7 +332,7 @@ your user.
 | Region subscriptions per connection | 256 | The sync answers 413. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A rolled-back savepoint counts for nothing. |
 | Changes one savepoint holds until the commit | 256 | That savepoint's entity goes wide. |
-| Sync and mutation body | 64 KiB, 256 held records across entities | 413 |
+| Sync and mutation body | 64 KiB, 1024 held records across entities | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
 | Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 15 minutes after the last sync | The oldest goes and its stream resyncs. |
 
@@ -355,7 +371,7 @@ pages resync from scratch.
   caller, but nothing runs `Access.Update` for it. Read the record through
   the caller's Reader and check the write yourself, as the example does.
 - **Checking the version without claiming the row.** Comparing
-  `live.Version(row)` with `c.Version` and then writing lets two writers
+  `lv.Version(entity, row)` with `c.Version` and then writing lets two writers
   that read the same version both win. Use the conditional update.
 - **Mixing JSON names and column names.** Rows carry `projectId`; `live.On`,
   `Params` and `Changed` take `project_id`.

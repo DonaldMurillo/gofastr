@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"path"
 	"strconv"
 	"strings"
 
@@ -254,51 +255,217 @@ func Entities(p *contracts.Pass) []EntityInfo {
 
 func collectEntities(p *contracts.Pass) []EntityInfo {
 	var out []EntityInfo
+	funcs := packageFuncs(p)
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
 		if !ok || !importsAny(file, "framework", "framework/entity") {
 			continue
 		}
 		aliases := importAliases(file)
-		ast.Inspect(file, func(n ast.Node) bool {
-			_, method, call, isCall := selectorCall(n)
-			if !isCall {
-				return true
-			}
-			var nameArg, configArg ast.Expr
-			switch method {
-			case "Entity":
-				if len(call.Args) != 2 {
-					return true
+		for _, decl := range file.Decls {
+			sc := scope{funcs: funcs[path.Dir(f.Rel)]}
+			sc.fn, _ = decl.(*ast.FuncDecl)
+			ast.Inspect(decl, func(n ast.Node) bool {
+				if info, ok := entityCall(p, n, f.Rel, sc, aliases); ok {
+					out = append(out, info)
 				}
-				nameArg, configArg = call.Args[0], call.Args[1]
-			case "GroupEntity":
-				if len(call.Args) != 3 {
-					return true
-				}
-				nameArg, configArg = call.Args[1], call.Args[2]
-			default:
 				return true
-			}
-			name, litOK := stringLit(nameArg)
-			if !litOK {
-				return true
-			}
-			lit, isLit := configArg.(*ast.CompositeLit)
-			if !isLit {
-				return true
-			}
-			pos := p.Position(call.Pos())
-			info := EntityInfo{Name: name, File: f.Rel, Line: pos.Line, Pos: call.Pos()}
-			readEntityConfig(lit, &info, aliases)
-			out = append(out, info)
-			return true
-		})
+			})
+		}
 	}
 	return out
 }
 
-func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, aliases map[string]string) {
+// entityCall reads n when it is an Entity or GroupEntity call with a
+// literal name and a literal config.
+func entityCall(p *contracts.Pass, n ast.Node, rel string, sc scope, aliases map[string]string) (EntityInfo, bool) {
+	_, method, call, isCall := selectorCall(n)
+	if !isCall {
+		return EntityInfo{}, false
+	}
+	var nameArg, configArg ast.Expr
+	switch {
+	case method == "Entity" && len(call.Args) == 2:
+		nameArg, configArg = call.Args[0], call.Args[1]
+	case method == "GroupEntity" && len(call.Args) == 3:
+		nameArg, configArg = call.Args[1], call.Args[2]
+	default:
+		return EntityInfo{}, false
+	}
+	name, litOK := stringLit(nameArg)
+	lit, isLit := configArg.(*ast.CompositeLit)
+	if !litOK || !isLit {
+		return EntityInfo{}, false
+	}
+	pos := p.Position(call.Pos())
+	info := EntityInfo{Name: name, File: rel, Line: pos.Line, Pos: call.Pos()}
+	readEntityConfig(lit, &info, sc, aliases)
+	return info, true
+}
+
+// packageFuncs indexes the top-level functions of each app package
+// directory by name, for scope to resolve a helper call.
+func packageFuncs(p *contracts.Pass) map[string]map[string]*ast.FuncDecl {
+	out := map[string]map[string]*ast.FuncDecl{}
+	for _, f := range p.AppFiles() {
+		file, ok := p.AST(f.Rel)
+		if !ok {
+			continue
+		}
+		dir := path.Dir(f.Rel)
+		for _, decl := range file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv != nil || fd.Body == nil {
+				continue
+			}
+			if out[dir] == nil {
+				out[dir] = map[string]*ast.FuncDecl{}
+			}
+			out[dir][fd.Name.Name] = fd
+		}
+	}
+	return out
+}
+
+// scope resolves the two indirections an exposure config commonly takes:
+// a call to a zero-argument helper of the same package that returns a
+// literal, and a local bool assigned false once. Anything else stays
+// unresolved, so the rules keep treating the entity as exposed.
+type scope struct {
+	fn    *ast.FuncDecl
+	funcs map[string]*ast.FuncDecl
+}
+
+// composite is compositeOf, also following one helper call; the scope it
+// returns is the helper's, for the locals the literal names.
+func (s scope) composite(e ast.Expr) (*ast.CompositeLit, scope) {
+	if lit := compositeOf(e); lit != nil {
+		return lit, s
+	}
+	call, ok := unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return nil, s
+	}
+	id, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return nil, s
+	}
+	fd := s.funcs[id.Name]
+	if fd == nil {
+		return nil, s
+	}
+	ret := soleReturn(fd.Body)
+	if ret == nil || len(ret.Results) != 1 {
+		return nil, s
+	}
+	return compositeOf(ret.Results[0]), scope{fn: fd, funcs: s.funcs}
+}
+
+// soleReturn is body's return statement when it has exactly one,
+// outside any function literal.
+func soleReturn(body *ast.BlockStmt) *ast.ReturnStmt {
+	var found *ast.ReturnStmt
+	count := 0
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			found = v
+			count++
+		}
+		return true
+	})
+	if count != 1 {
+		return nil
+	}
+	return found
+}
+
+// falseLocal reports whether name is a local of s.fn assigned false
+// where it is declared and never written or addressed again, other than
+// the one &name a config takes.
+func (s scope) falseLocal(name string) bool {
+	if s.fn == nil || s.fn.Body == nil {
+		return false
+	}
+	t := localTally{name: name}
+	ast.Inspect(s.fn.Body, func(n ast.Node) bool {
+		t.count(n)
+		return true
+	})
+	return t.decls == 1 && t.writes == 0 && t.addrs == 1
+}
+
+// localTally counts how a function binds, writes and addresses one name.
+type localTally struct {
+	name                 string
+	decls, writes, addrs int
+}
+
+func (t *localTally) count(n ast.Node) {
+	switch v := n.(type) {
+	case *ast.AssignStmt:
+		t.assign(v)
+	case *ast.ValueSpec:
+		for i, id := range v.Names {
+			if id.Name == t.name {
+				t.bind(len(v.Values) == len(v.Names) && isFalse(v.Values[i]))
+			}
+		}
+	case *ast.IncDecStmt:
+		t.writes += mentions(v.X, t.name)
+	case *ast.RangeStmt:
+		t.writes += mentions(v.Key, t.name) + mentions(v.Value, t.name)
+	case *ast.UnaryExpr:
+		if v.Op == token.AND && isIdent(v.X, t.name) {
+			t.addrs++
+		}
+	}
+}
+
+func (t *localTally) assign(v *ast.AssignStmt) {
+	for i, lhs := range v.Lhs {
+		if isIdent(lhs, t.name) {
+			t.bind(v.Tok == token.DEFINE && len(v.Lhs) == len(v.Rhs) && isFalse(v.Rhs[i]))
+		}
+	}
+}
+
+// bind counts a binding of the name: a declaration to false, or a write.
+func (t *localTally) bind(toFalse bool) {
+	if toFalse {
+		t.decls++
+	} else {
+		t.writes++
+	}
+}
+
+func isIdent(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
+}
+
+func mentions(n ast.Expr, name string) int {
+	count := 0
+	if n == nil {
+		return 0
+	}
+	ast.Inspect(n, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == name {
+			count++
+		}
+		return true
+	})
+	return count
+}
+
+func isFalse(e ast.Expr) bool {
+	id, ok := unparen(e).(*ast.Ident)
+	return ok && id.Name == "false"
+}
+
+func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, sc scope, aliases map[string]string) {
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
@@ -314,7 +481,7 @@ func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, aliases map[strin
 		case "Scope":
 			readScope(kv.Value, info)
 		case "Exposure":
-			readExposure(kv.Value, info, aliases)
+			readExposure(kv.Value, info, sc, aliases)
 		}
 	}
 }
@@ -344,8 +511,8 @@ func readScope(e ast.Expr, info *EntityInfo) {
 	}
 }
 
-func readExposure(e ast.Expr, info *EntityInfo, aliases map[string]string) {
-	lit := compositeOf(e)
+func readExposure(e ast.Expr, info *EntityInfo, sc scope, aliases map[string]string) {
+	lit, sc := sc.composite(e)
 	if lit == nil {
 		return
 	}
@@ -364,7 +531,7 @@ func readExposure(e ast.Expr, info *EntityInfo, aliases map[string]string) {
 		case "Public":
 			info.Public = isTrue(kv.Value)
 		case "CRUD":
-			info.CRUDDisabled = pointsToFalse(kv.Value)
+			info.CRUDDisabled = sc.pointsToFalse(kv.Value)
 		case "Access":
 			info.AccessPermissions, info.readGated = readAccess(kv.Value, aliases)
 		}
@@ -424,20 +591,20 @@ func isTrue(e ast.Expr) bool {
 	return ok && id.Name == "true"
 }
 
-func pointsToFalse(e ast.Expr) bool {
+func (s scope) pointsToFalse(e ast.Expr) bool {
 	switch v := e.(type) {
 	case *ast.UnaryExpr:
 		if v.Op == token.AND {
-			return pointsToFalse(v.X)
+			return s.pointsToFalse(v.X)
 		}
 	case *ast.Ident:
-		return v.Name == "false"
+		return v.Name == "false" || s.falseLocal(v.Name)
 	case *ast.CallExpr:
 		if len(v.Args) == 1 {
-			return pointsToFalse(v.Args[0])
+			return s.pointsToFalse(v.Args[0])
 		}
 	case *ast.ParenExpr:
-		return pointsToFalse(v.X)
+		return s.pointsToFalse(v.X)
 	}
 	return false
 }

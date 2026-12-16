@@ -1954,3 +1954,56 @@ var Manager = auth.New(auth.AuthConfig{})
 	})
 	assertNot(t, ds, contracts.RuleAuthNotWired, "the importing main mounts the reader")
 }
+
+// F8: an entity that turns CRUD off through a helper, or through a local
+// false, is not exposed; one that only looks alike still is.
+func TestCRUDOffThroughAHelperIsNotExposed(t *testing.T) {
+	headless := entityImports + `
+func headless() *entity.ExposureConfig { off := false; return &entity.ExposureConfig{CRUD: &off} }
+
+func wire(app *framework.App) {
+	app.Entity("users", entity.EntityConfig{
+		Fields:   []schema.Field{{Name: "email", Type: schema.String}},
+		Exposure: headless(),
+	})
+}
+`
+	local := entityImports + `
+func wire(app *framework.App) {
+	off := false
+	app.Entity("users", entity.EntityConfig{
+		Fields:   []schema.Field{{Name: "email", Type: schema.String}},
+		Exposure: &entity.ExposureConfig{CRUD: &off},
+	})
+}
+`
+	for name, src := range map[string]string{"helper": headless, "local": local} {
+		ds := fixture(t, map[string]string{"e.go": src})
+		assertNot(t, ds, contracts.RuleUnscopedPII, name+": CRUD is off, so nothing is exposed")
+	}
+
+	flipped := entityImports + `
+func wire(app *framework.App) {
+	off := false
+	off = true
+	app.Entity("users", entity.EntityConfig{
+		Fields:   []schema.Field{{Name: "email", Type: schema.String}},
+		Exposure: &entity.ExposureConfig{CRUD: &off},
+	})
+}
+`
+	withArg := entityImports + `
+func exposure(on bool) *entity.ExposureConfig { return &entity.ExposureConfig{CRUD: &on} }
+
+func wire(app *framework.App) {
+	app.Entity("users", entity.EntityConfig{
+		Fields:   []schema.Field{{Name: "email", Type: schema.String}},
+		Exposure: exposure(false),
+	})
+}
+`
+	for name, src := range map[string]string{"reassigned": flipped, "helper with an argument": withArg} {
+		ds := fixture(t, map[string]string{"e.go": src})
+		t.Run(name, func(t *testing.T) { assertHas(t, ds, contracts.RuleUnscopedPII) })
+	}
+}

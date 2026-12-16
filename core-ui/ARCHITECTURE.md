@@ -2222,6 +2222,9 @@ toasts the status when no field matches. A 2xx answer delivers its
 `X-Gofastr-Toast` and `X-Gofastr-Invalidate` headers. Every intercepted
 submit carries the page's `<meta name="csrf-token">` as `X-CSRF-Token`,
 since a JSON body has no form field for `middleware.CSRF` to read.
+The host writes that meta on every page served behind `middleware.CSRF`,
+masked afresh per page, so an app emits nothing for it; a page with no
+CSRF middleware carries none.
 
 ```go
 http.Redirect(w, r, "/dashboard", http.StatusSeeOther)

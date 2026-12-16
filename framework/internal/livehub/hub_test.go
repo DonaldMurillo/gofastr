@@ -6,14 +6,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"weak"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
@@ -84,11 +90,18 @@ func TestSyncBodyBounds(t *testing.T) {
 	if w := serveSync(h, "u1", big); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("body over %d bytes: status %d, want 413", MaxSyncBody, w.Code)
 	}
+	valField(h, "items")
+	h.Open(newFakeConn("c1", "u1"))
 	recs := map[string]string{}
-	for i := range MaxRecsPerSync + 1 {
+	for i := range MaxRecsPerSync {
 		recs[itoa(i)] = "v1"
 	}
-	body, _ := json.Marshal(syncRequest{Recs: map[string]map[string]string{"items": recs}})
+	body, _ := json.Marshal(syncRequest{C: "c1", Recs: map[string]map[string]string{"items": recs}})
+	if w := serveSync(h, "u1", body); w.Code != http.StatusOK {
+		t.Fatalf("%d records, the cap: status %d, want 200", MaxRecsPerSync, w.Code)
+	}
+	recs[itoa(MaxRecsPerSync)] = "v1"
+	body, _ = json.Marshal(syncRequest{C: "c1", Recs: map[string]map[string]string{"items": recs}})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("%d records of one entity: status %d, want 413", MaxRecsPerSync+1, w.Code)
 	}
@@ -424,4 +437,96 @@ func mustQueue(t *testing.T, ctx context.Context) *db.CommitQueue {
 		t.Fatal("no commit queue on ctx")
 	}
 	return q
+}
+
+// F3: a region the viewer loses access to answers gone, with no html,
+// and stops listening; the page empties it on gone (core-ui/live).
+func TestRevokedRegionIsGoneAndStopsListening(t *testing.T) {
+	s := newMemStore()
+	h := newTestHub(s)
+	e := uniq("ent")
+	spec := listRegion(h, e, "grp")
+	allowed := spec.Render
+	var revoked atomic.Bool
+	spec.Render = func(ctx context.Context, p map[string]string) (render.HTML, error) {
+		if revoked.Load() {
+			return "", crud.ErrForbidden
+		}
+		return allowed(ctx, p)
+	}
+	s.put(e, map[string]any{"id": "1", "grp": "a", "val": "secret"})
+	c := newFakeConn("c", "u1")
+	h.Open(c)
+	d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
+	first, _ := syncAs(h, "u1", syncRequest{C: "c", Subs: []syncSub{{I: 1, D: d}}})
+	if !strings.Contains(string(first.Subs["1"].HTML), "secret") {
+		t.Fatalf("first sync did not render the region: %v", first.Subs)
+	}
+
+	revoked.Store(true)
+	h.Changed(context.Background(), e, "1", map[string]any{"grp": "a"})
+	if got := c.take(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("change marked %v, want [1]", got)
+	}
+	resp, status := syncAs(h, "u1", syncRequest{C: "c", Subs: []syncSub{{I: 1, D: d, Tag: first.Subs["1"].Tag}}})
+	if status != http.StatusOK || !slices.Equal(resp.Gone, []int{1}) {
+		t.Fatalf("revoked region: status %d gone %v, want 200 [1]", status, resp.Gone)
+	}
+	if out, ok := resp.Subs["1"]; ok && strings.Contains(string(out.HTML), "secret") {
+		t.Fatal("a gone region still answers its rows")
+	}
+	h.Changed(context.Background(), e, "1", map[string]any{"grp": "a"})
+	if got := c.take(); len(got) != 0 {
+		t.Fatalf("a gone region still listens: marked %v", got)
+	}
+}
+
+// F4: a declared integer version column wins over updated_at, which wins
+// over a hash; the prefixes w, v, h sort in that order for the page.
+func TestVersionPrefersTheDeclaredColumn(t *testing.T) {
+	h := newTestHub(newMemStore())
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC)
+	row := map[string]any{"id": "1", "rev": int64(7), "updated_at": at}
+	want := "v" + strconv.FormatInt(at.UnixMicro(), 10)
+	if got := h.Version("docs", row); got != want {
+		t.Fatalf("undeclared: %q, want %q", got, want)
+	}
+	h.RegisterVersionColumn("docs", "rev")
+	for _, tc := range []struct {
+		rev  any
+		want string
+	}{
+		{int64(7), "w7"}, {7, "w7"}, {float64(7), "w7"}, {[]byte("7"), "w7"}, {"7", "w7"},
+		{nil, want}, {int64(-1), want}, {7.5, want}, {"seven", want},
+	} {
+		row["rev"] = tc.rev
+		if got := h.Version("docs", row); got != tc.want {
+			t.Errorf("rev %#v: %q, want %q", tc.rev, got, tc.want)
+		}
+	}
+	if got := h.Version("other", map[string]any{"rev": int64(7)}); got[0] != 'h' {
+		t.Fatalf("another entity took docs' column: %q", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a second, different version column did not panic")
+		}
+	}()
+	h.RegisterVersionColumn("docs", "rev")
+	h.RegisterVersionColumn("docs", "other")
+}
+
+// F6: a region rendered without a param for one of its By columns panics
+// with both names, instead of listening to the whole entity unnoticed.
+func TestRegionWithoutItsByParamPanics(t *testing.T) {
+	h := newTestHub(newMemStore())
+	spec := namedRegion(h, "board", "issues", "project_id")
+	h.RenderRegion(asUser("u1"), spec, map[string]string{"project_id": "7"})
+	defer func() {
+		msg := fmt.Sprint(recover())
+		if !strings.Contains(msg, `"board"`) || !strings.Contains(msg, `"project_id"`) || !strings.Contains(msg, "issues") {
+			t.Fatalf("panic %q does not name the region, the entity and the column", msg)
+		}
+	}()
+	h.RenderRegion(asUser("u1"), spec, map[string]string{"projectId": "7"})
 }

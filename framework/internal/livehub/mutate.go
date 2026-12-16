@@ -3,14 +3,18 @@ package livehub
 import (
 	"context"
 	"errors"
+	"html"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
 // ConnHeader carries the caller's live id on a mutation, so its own
@@ -175,7 +179,7 @@ func (h *Hub) readVersion(ctx context.Context, entity, id string) string {
 	if err != nil || row == nil {
 		return ""
 	}
-	return Version(row)
+	return h.Version(entity, row)
 }
 
 // readField reads record id as the caller and renders f's column of it.
@@ -188,14 +192,18 @@ func (h *Hub) readField(ctx context.Context, f *FieldSpec, id string) (recordOut
 	if err != nil || row == nil {
 		return recordOut{}, false
 	}
-	return recordOut{V: Version(row), F: map[string]render.HTML{f.Column: f.Render(ctx, row)}}, true
+	return recordOut{V: h.Version(f.Entity, row), F: map[string]render.HTML{f.Column: f.Render(ctx, row)}}, true
 }
 
 // answer writes out with status, a 303 for a form post, or the shared
 // error body when out is nil.
 func (h *Hub) answer(w http.ResponseWriter, r *http.Request, isForm bool, status int, out any) {
-	if isForm {
+	if isForm && status < 300 {
 		http.Redirect(w, r, sameOriginReferer(r), http.StatusSeeOther)
+		return
+	}
+	if isForm {
+		formError(w, r, status)
 		return
 	}
 	if out == nil {
@@ -203,6 +211,27 @@ func (h *Hub) answer(w http.ResponseWriter, r *http.Request, isForm bool, status
 		return
 	}
 	writeJSON(w, status, out)
+}
+
+// formError answers a form post that failed with its status and a page
+// saying why, linking back to where it came from: a 303 would land a page
+// with no script on the old value with no sign the write was refused.
+func formError(w http.ResponseWriter, r *http.Request, status int) {
+	ctx := r.Context()
+	msg := i18n.StatusPhrase(status).Text(ctx)
+	if status == http.StatusConflict {
+		msg = reasonUpdatedElsewhere.Text(ctx)
+	}
+	if msg == "" {
+		msg = http.StatusText(status)
+	}
+	body := ui.Callout(ui.CalloutConfig{Title: msg, Variant: ui.StatusDanger},
+		ui.Link(ui.LinkConfig{Href: sameOriginReferer(r), Text: reasonBackToPage.Text(ctx)}))
+	hd := w.Header()
+	hd.Set("Content-Type", "text/html; charset=utf-8")
+	hd.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, "<!doctype html>\n<title>"+html.EscapeString(msg)+"</title>\n"+string(body))
 }
 
 // sameOriginReferer is the path of the page a form came from, or "/" when

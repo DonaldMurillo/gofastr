@@ -20,7 +20,7 @@ const (
 	MaxSubsPerConn    = 256      // region subscriptions one connection holds; a sync past it answers 413
 	MaxStagedPerTx    = 256      // changes one transaction sends, savepoints included; past it they collapse to entity-wide
 	MaxSyncBody       = 64 << 10 // bytes of one sync or mutation body
-	MaxRecsPerSync    = 256      // held records of one sync, across entities
+	MaxRecsPerSync    = 1024     // held records of one sync, across entities; core-ui/live sends at most this many
 	MaxShadows        = 4096     // subscriptions this replica keeps for streams other replicas hold
 	MaxShadowsPerUser = 32       // of those, per signed-in user id
 	ShadowTTL         = 15 * time.Minute

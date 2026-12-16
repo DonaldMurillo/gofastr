@@ -78,6 +78,9 @@ func crossSite(r *http.Request) bool {
 // reasonUpdatedElsewhere is the error a 409 mutation answer carries.
 var reasonUpdatedElsewhere = i18n.Define("live.updated_elsewhere", "Updated elsewhere")
 
+// reasonBackToPage links a failed form post back to its page.
+var reasonBackToPage = i18n.Define("live.back_to_page", "Back to the page")
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -331,7 +334,7 @@ func (s *syncRun) readEntity(entity string, held map[string]string) error {
 			s.resp.Lost[entity] = append(s.resp.Lost[entity], id)
 			continue
 		}
-		if v := Version(row); v != held[id] {
+		if v := s.h.Version(entity, row); v != held[id] {
 			s.putRecord(entity, id, v, row)
 		}
 	}
