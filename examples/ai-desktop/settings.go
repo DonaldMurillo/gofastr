@@ -165,6 +165,18 @@ func (a *assistant) openPlan(ctx context.Context) (string, error) {
 	return "ChatGPT plan authorized · " + status.Email, nil
 }
 
+// A failed vault write blocks Status until Disconnect clears the slot.
+// Select the plan for cleanup only, without authorizing inference.
+func (a *assistant) planFailure(ctx context.Context, cause error) (connection, error) {
+	if a.planSession != nil {
+		if _, err := a.planSession.Status(context.WithoutCancel(ctx)); err == ai.ErrUnavailable {
+			a.selected, a.provider = "plan", nil
+			return connection{Problem: "storage"}, nil
+		}
+	}
+	return connection{}, cause
+}
+
 func (a *assistant) connect(ctx context.Context, id string) (connection, error) {
 	var c connection
 	if a.selected != "" && a.selected != id {
@@ -181,7 +193,7 @@ func (a *assistant) connect(ctx context.Context, id string) (connection, error) 
 	case "plan":
 		label, err := a.openPlan(ctx)
 		if err != nil {
-			return c, err
+			return a.planFailure(ctx, err)
 		}
 		p = a.planSession
 		c.Identity = label
