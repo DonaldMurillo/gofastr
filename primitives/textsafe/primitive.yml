@@ -81,10 +81,11 @@ invariants:
       - test: core/textsafe.TestLogPanicWithoutPanicIsSilent
       - analyzer: recoverlog
   - id: recovered-renders-errors-by-their-method
-    rule: Recovered renders an error or fmt.Stringer by calling its Error or String method when its fields hold no cycle within 64 levels, and any other value with fmt when it holds no cycle and nests at most 8 levels; any other value, and a method that panics, renders as the Go type in angle brackets.
+    rule: Recovered renders an error or fmt.Stringer by calling its Error or String method when its fields hold no cycle within 64 levels, and any other value with fmt when it holds no cycle and nests at most 8 levels, each walk visiting at most 65536 pointers, maps, slices, arrays, interfaces and structs; any other value, and a method that panics, renders as the Go type in angle brackets.
     enforced_by:
       - test: core/textsafe.TestRecoveredKeepsMessageOfDeepErrors
       - test: core/textsafe.TestRecoveredDoesNotCallErrorOnCyclicData
+      - test: core/textsafe.TestRecoveredBoundsWorkOnSharedSubtrees
       - test: core/textsafe.TestRecoveredHandlesCyclicAndDeepValues
       - test: core/textsafe.TestRecoveredRendersErrors
   - id: truncate-shape
@@ -175,6 +176,8 @@ decisions:
         why: A cycle below the eighth level of an error chain went unseen and Error overflowed the stack.
       - option: Walk errors and Stringers for cycles with no depth cap.
         why: A long linked structure costs a walk as deep as the structure on every panic, and 64 levels covers about twenty fmt.Errorf wraps.
+      - option: Bound the walk by depth alone.
+        why: The walk forgets a node once its branch returns, so two fields reaching one shared node double the work on every level, and 28 such levels inside the 64-level cap took 13 seconds before Recovery could answer.
     revisit_if: Go recovers a goroutine stack overflow, so a method that recurses without end could be contained too.
     upholds: [recovered-renders-errors-by-their-method]
   - id: ansi-strip-lives-in-textsafe

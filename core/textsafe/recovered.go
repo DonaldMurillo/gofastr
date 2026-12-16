@@ -9,6 +9,7 @@ const (
 	maxRecoveredLen         = 4 << 10
 	maxRecoveredDepth       = 8
 	maxRecoveredMethodDepth = 64
+	maxRecoveredNodes       = 1 << 16
 )
 
 // Recovered renders a recover() value for a log: an error or Stringer through
@@ -36,7 +37,7 @@ func safeSprint(v any) (out string) {
 	case error, fmt.Stringer:
 		limit = maxRecoveredMethodDepth
 	}
-	if !(walk{limit: limit}).isSafeToFormat(reflect.ValueOf(v), 0, nil) {
+	if !(&walk{limit: limit, budget: maxRecoveredNodes}).isSafeToFormat(reflect.ValueOf(v), 0, nil) {
 		return fmt.Sprintf("<%T>", v)
 	}
 	switch m := v.(type) {
@@ -48,14 +49,20 @@ func safeSprint(v any) (out string) {
 	return fmt.Sprint(v)
 }
 
-type walk struct{ limit int }
+type walk struct{ limit, budget int }
 
-func (w walk) isSafeToFormat(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
+func (w *walk) isSafeToFormat(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
 	if !rv.IsValid() {
 		return true
 	}
 	if depth > w.limit {
 		return false
+	}
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface, reflect.Array, reflect.Struct:
+		if w.budget--; w.budget < 0 {
+			return false
+		}
 	}
 	switch rv.Kind() {
 	case reflect.Pointer, reflect.Map, reflect.Slice:
@@ -71,7 +78,7 @@ func (w walk) isSafeToFormat(rv reflect.Value, depth int, seen map[uintptr]bool)
 	}
 }
 
-func (w walk) isSafeContainer(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
+func (w *walk) isSafeContainer(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
 	if rv.IsNil() {
 		return true
 	}
@@ -94,7 +101,7 @@ func (w walk) isSafeContainer(rv reflect.Value, depth int, seen map[uintptr]bool
 	}
 }
 
-func (w walk) isSafeMap(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
+func (w *walk) isSafeMap(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
 	iter := rv.MapRange()
 	for iter.Next() {
 		if !w.isSafeToFormat(iter.Key(), depth+1, seen) || !w.isSafeToFormat(iter.Value(), depth+1, seen) {
@@ -104,7 +111,7 @@ func (w walk) isSafeMap(rv reflect.Value, depth int, seen map[uintptr]bool) bool
 	return true
 }
 
-func (w walk) isSafeSequence(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
+func (w *walk) isSafeSequence(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
 	for i := range rv.Len() {
 		if !w.isSafeToFormat(rv.Index(i), depth+1, seen) {
 			return false
@@ -113,7 +120,7 @@ func (w walk) isSafeSequence(rv reflect.Value, depth int, seen map[uintptr]bool)
 	return true
 }
 
-func (w walk) isSafeStruct(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
+func (w *walk) isSafeStruct(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
 	for i := range rv.NumField() {
 		if !w.isSafeToFormat(rv.Field(i), depth+1, seen) {
 			return false

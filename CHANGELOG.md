@@ -338,7 +338,8 @@ few lines, and link the PR or the docs page for the rest.
   `fmt.Errorf` wraps, or the `*url.Error` from a failed `http.Client.Get`,
   logged only the Go type. It now walks an error or `fmt.Stringer` up to 64
   levels and calls `Error()` or `String()` when the walk finds no cycle.
-  An error that holds cyclic data still logs as its Go type. An `Error()` or
+  An error that holds cyclic data, or more than 65,536 pointers, maps,
+  slices and structs, still logs as its Go type. An `Error()` or
   `String()` that calls itself without end, with no cycle in its data,
   still crashes, as it does under `fmt`.
 - **`battery/mdns` no longer misses a name conflict when the OS is slow to list interfaces.**
