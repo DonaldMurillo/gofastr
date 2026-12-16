@@ -133,6 +133,10 @@ invariants:
     rule: Dense sets the compact control height, gap and touch target on the document root under a fine pointer only.
     enforced_by:
       - test: framework/ui.TestContentRowDenseOnFinePointer
+  - id: dense-outranks-the-theme-tokens
+    rule: The Dense root declarations are important, so they take effect over the theme's unlayered root tokens while the ContentRow sheet is served in the kit cascade layer.
+    enforced_by:
+      - test: framework/ui.TestContentRowDenseOnFinePointer
   - id: content-row-claims-no-viewport-height
     rule: Only the Viewport and Sticky modes size any part of a ContentRow to the viewport; the default row grows as a flex item of its page column.
     enforced_by:

@@ -341,6 +341,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
+- An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.
+
 - **`battery/mdns` no longer misses a name conflict when the OS is slow to list interfaces.**
   The responder read every interface's addresses on each incoming packet, and on Windows that took longer than the probe window. It reads them once before probing and then at most every 5 seconds.
 - **A peer that moves to another replica always displaces its old seat.**
