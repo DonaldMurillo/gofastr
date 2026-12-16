@@ -649,7 +649,7 @@ func (c *client) showRow(a map[string]string, fresh bool, sent, at time.Time) in
 	if fresh || had && next == cur {
 		return id
 	}
-	c.receipts = append(c.receipts, receipt{at: at, sent: sent, island: wire.IssueIsland + itoa(id), causeID: id, causeV: next.Version,
+	c.receipts = append(c.receipts, receipt{at: at, sent: sent, island: wire.IssueIsland + itoa(id), causeID: id, causeV: next.Version, version: next.Version,
 		attrs: a, dependent: had && next.Version == cur.Version})
 	return id
 }
@@ -661,6 +661,6 @@ func (c *client) showDoc(d map[string]string, at time.Time) {
 		return
 	}
 	c.live.docNoticed = rev
-	c.receipts = append(c.receipts, receipt{at: at, island: wire.DocIsland + itoa(c.doc), causeID: c.doc, causeV: rev, attrs: d})
+	c.receipts = append(c.receipts, receipt{at: at, island: wire.DocIsland + itoa(c.doc), causeID: c.doc, causeV: rev, version: rev, attrs: d})
 	c.live.docDue = true
 }

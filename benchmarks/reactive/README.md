@@ -38,6 +38,20 @@ A full run takes about ten minutes. Useful flags:
 | `-live-window-min`, `-live-window-max` | framework default | the SUT's `framework.WithLiveWindow` |
 | `-client-gap` | `100ms` | a what-if: the live clients' wait between syncs instead of the browser's, a duration, `adaptive` (as long as the last sync took, at most 100 ms) or `flight` (20 ms, or 100 ms when a mark arrived while the last sync was in flight). The report notes it |
 
+### Before and after
+
+`compare.sh` runs the comparison the PR reports: the `baseline` delivery on the framework from before the live data work (`e89d80d8e`), then `native` on this checkout, back to back, with this checkout's load generator and the same flags. The benchmark landed after `e89d80d8e`, so the script builds the "before" SUT in a temporary worktree of `e89d80d8e` with `benchmarks/reactive` taken from `04ac051d45`, the benchmark's first commit, and refuses to run if that commit changed anything outside `benchmarks/`. Run it on a quiet host, from the repository root:
+
+```bash
+WORK=D:/reactive-compare benchmarks/reactive/compare.sh
+```
+
+It writes `results/baseline-before/` and `results/native/`, each with a `sut-source.txt` naming the code its SUT was built from, and `results/COMPARE.md`, one table per scenario with both runs and the second's ratio to the first. `STEADY` (default `30s`), `SCENARIOS` (default `all`), `OUT`, `LABEL_BEFORE` and `LABEL_AFTER` override the defaults, and extra arguments go to both `reactive-load` runs. `WORK` holds the worktree, the binaries and the databases; set it, or the script uses `mktemp -d`. To compare any other runs:
+
+```bash
+go run ./benchmarks/reactive/cmd/reactive-compare -o results/COMPARE.md results/<label> results/<label>
+```
+
 `go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in process per delivery path, a few clients, a few seconds. On every path it checks that a write reaches a reader of the project, never an outsider (on its own screen, or on the writer's project opened by URL), and never a user whose membership was revoked. On both live paths it also checks that a grant brings the rows back without a page read. On `native` it syncs a row region the screen dropped at the revocation, as a client that kept it would, and checks that the server answers it with no row. On `native` it drives the contention mutation. A write from the version the page shows commits and reaches a reader. A write from an older version gets a 409, and the page then shows the value written first. An outsider's issue screen has no write buttons, and a hand-built post gets a 404. The timed runs never start from `go test`.
 
 ## The app
@@ -110,13 +124,15 @@ The generator samples its own CPU and its schedule lag and reports them apart fr
 
 A scenario fails if any of these happen: a reader at full speed misses a row, a row reaches a user after the revocation, a fragment arrives twice or on the wrong screen, a mutation fails or conflicts, a list returns a row outside the caller's scope, or a client at full speed does not match the database after the drain. Slow clients that fall behind, rows missed during a reconnect, and lost cursor positions are warnings, and each one is counted in the report.
 
-A live sync reads the newest row, so two quick writes to one issue can reach a reader as the second version only. On `native`, a write counts as delivered when its version or a newer one reaches the reader, timed at that arrival. A row re-sent at the same version because its open-blocker count moved counts as a dependent row. A churned user's screen also fails the scenario if any sync that started after the revoke and answered before the grant showed it rows.
+Every path coalesces. The baseline's mailbox keeps the newest frame per island, and a live sync reads the newest row, so two quick writes to one issue can reach a reader as the second version only. On every path, a write counts as delivered when its version or a newer one of the same row reaches the reader, whatever write caused the push, timed at that arrival. The report counts the writes delivered that way, never seen at their own version ("by a later version"), apart from the rest. Document revisions and cursor moves follow the same rule. A row re-sent at the same version because its open-blocker count moved counts as a dependent row. A churned user's screen also fails the scenario if any sync that started after the revoke and answered before the grant showed it rows.
 
 ## Layout
 
 ```
 cmd/reactive-sut     the SUT binary
 cmd/reactive-load    the load generator
+cmd/reactive-compare runs side by side, as markdown
+compare.sh           the before and after comparison
 internal/fixture     the deterministic data set
 internal/sut         app, schema, handlers, delivery seam, counting SQL driver
 internal/load        clients, scenarios, accounting, convergence check, report
