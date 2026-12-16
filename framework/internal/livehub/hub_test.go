@@ -339,6 +339,41 @@ func TestByColumnChangesMarkOldAndNewValues(t *testing.T) {
 	}
 }
 
+// A region on the entity's key listens to that record's topic: a write
+// of record 1 marks only row 1's regions, whether or not its values name
+// the key, and only a change naming no record marks them all.
+func TestKeyRegionsListenToTheirRecord(t *testing.T) {
+	h := newTestHub(newMemStore())
+	e := uniq("ent")
+	spec := listRegion(h, e, "id")
+	conns := map[string]*fakeConn{}
+	for _, id := range []string{"1", "2"} {
+		c := newFakeConn("c"+id, "u1")
+		conns[id] = c
+		h.Open(c)
+		d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"id": id}})
+		syncAs(h, "u1", syncRequest{C: c.id, Subs: []syncSub{{I: 1, D: d}}})
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		id     string
+		values map[string]any
+		want   map[string]bool
+	}{
+		{"id only", "1", nil, map[string]bool{"1": true, "2": false}},
+		{"key in values", "", map[string]any{"id": "2"}, map[string]bool{"1": false, "2": true}},
+		{"no record", "", nil, map[string]bool{"1": true, "2": true}},
+	} {
+		h.Changed(ctx, e, tc.id, tc.values)
+		for id, want := range tc.want {
+			if got := len(conns[id].take()) > 0; got != want {
+				t.Errorf("%s: row %s marked %v, want %v", tc.name, id, got, want)
+			}
+		}
+	}
+}
+
 func TestOriginConnSkipsOnlyItsOwnRecord(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)

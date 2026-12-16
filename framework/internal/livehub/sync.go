@@ -287,7 +287,7 @@ func (s *syncRun) forget(num int) {
 func (s *syncRun) register() error {
 	updates := make(map[int][]string, len(s.planned)+1)
 	for _, p := range s.planned {
-		updates[p.num] = regionTopics(p.spec, p.params, s.uid)
+		updates[p.num] = s.h.regionTopics(p.spec, p.params, s.uid)
 	}
 	// recs, when present, is every record the page holds.
 	if s.req.Recs != nil {
@@ -467,15 +467,24 @@ func (h *Hub) readRecords(ctx context.Context, entity string, held map[string]st
 }
 
 // regionTopics is what a region subscription listens to for viewer uid.
-func regionTopics(spec *RegionSpec, params map[string]string, uid string) []string {
+// A By column that is the entity's key listens to that record's topic,
+// which every write of the record marks, with or without values.
+func (h *Hub) regionTopics(spec *RegionSpec, params map[string]string, uid string) []string {
 	var out []string
 	for _, d := range spec.Deps {
 		specific := false
+		key := h.recordKey(d.Entity)
 		for _, col := range d.By {
-			if v, ok := params[col]; ok {
+			v, ok := params[col]
+			switch {
+			case !ok:
+				continue
+			case col == key:
+				out = append(out, recordTopic(d.Entity, v))
+			default:
 				out = append(out, columnTopic(d.Entity, col, v))
-				specific = true
 			}
+			specific = true
 		}
 		if d.Actor != "" && uid != "" {
 			out = append(out, columnTopic(d.Entity, d.Actor, uid))

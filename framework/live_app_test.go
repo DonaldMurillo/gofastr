@@ -303,3 +303,34 @@ func assertLivePanic(t *testing.T, name string, fn func()) {
 	}()
 	fn()
 }
+
+// A region on the entity's key listens to its record: a CRUD write of
+// one row marks that row's region and not another's, through the App's
+// own key column lookup.
+func TestLiveKeyRegionMarksOnlyItsRow(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		row := f.app.Live().Region(f.ent+"row", func(context.Context, live.Params) (render.HTML, error) {
+			return "row", nil
+		}, live.On(f.ent, "id"))
+		ids := []string{f.create("u1", "a", "one"), f.create("u1", "a", "two")}
+		conns := make([]*liveConn, len(ids))
+		for i, id := range ids {
+			conns[i] = f.open("tab"+id, "u1")
+			m := liveDescRe.FindStringSubmatch(string(row.Render(liveAs("u1"), live.Params{"id": id})))
+			if m == nil {
+				t.Fatal("row region carries no descriptor")
+			}
+			f.sync("u1", map[string]any{"c": "tab" + id, "subs": []map[string]any{{"i": 1, "d": m[1], "tag": m[2]}}})
+		}
+		if _, err := f.ch.UpdateOne(liveAs("u1"), ids[0], map[string]any{"title": "moved"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := conns[0].take(); !slices.Equal(got, []int{1}) {
+			t.Fatalf("written row's region marked %v, want [1]", got)
+		}
+		if got := conns[1].take(); len(got) != 0 {
+			t.Fatalf("other row's region marked %v, want none", got)
+		}
+	})
+}

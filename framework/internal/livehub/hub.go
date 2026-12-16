@@ -580,7 +580,7 @@ func equal(a, b []string) bool {
 // their streams.
 func (h *Hub) publish(changes []change) {
 	for i := range changes {
-		changes[i].unknown = h.unknownColumns(changes[i])
+		h.settle(&changes[i])
 	}
 	marks := staleMarks{}
 	h.mu.Lock()
@@ -604,19 +604,26 @@ func (h *Hub) publish(changes []change) {
 	h.fan.publishForward(forwards)
 }
 
-// unknownColumns are the By columns of c's entity in this hub's registry
-// whose values c does not carry.
-func (h *Hub) unknownColumns(c change) []string {
+// settle reads c against this hub's registry. A By column c carries no
+// values for is unknown, except the entity's key: regions on it listen
+// to the record topic, which c's id names. A change with neither the id
+// nor the key's values marks the whole entity.
+func (h *Hub) settle(c *change) {
 	if c.wide {
-		return nil
+		return
 	}
-	var out []string
+	c.key = h.recordKey(c.entity)
 	for _, col := range h.ByColumns(c.entity) {
-		if _, ok := c.values[col]; !ok {
-			out = append(out, col)
+		if _, ok := c.values[col]; ok {
+			continue
+		}
+		if col != c.key {
+			c.unknown = append(c.unknown, col)
+		} else if c.id == "" {
+			c.wide, c.unknown = true, nil
+			return
 		}
 	}
-	return out
 }
 
 // resyncAll asks every stream this replica tracks, held or shadowed, to
