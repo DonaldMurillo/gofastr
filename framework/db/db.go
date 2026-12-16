@@ -47,6 +47,7 @@ type CommitQueue struct {
 	mu      sync.Mutex
 	fns     []func()
 	drained bool
+	once    map[any]struct{}
 }
 
 // Add queues fn, or runs it at once when the queue has already drained; safe for concurrent use.
@@ -59,6 +60,23 @@ func (q *CommitQueue) Add(fn func()) {
 	}
 	q.fns = append(q.fns, fn)
 	q.mu.Unlock()
+}
+
+// AddOnce queues fn unless this queue already holds key, or already holds max keys; it reports
+// whether fn was queued. Keys live on the queue, so work a rollback discards frees its keys too.
+func (q *CommitQueue) AddOnce(key any, max int, fn func()) bool {
+	q.mu.Lock()
+	if _, dup := q.once[key]; dup || len(q.once) >= max {
+		q.mu.Unlock()
+		return false
+	}
+	if q.once == nil {
+		q.once = map[any]struct{}{}
+	}
+	q.once[key] = struct{}{}
+	q.mu.Unlock()
+	q.Add(fn)
+	return true
 }
 
 // RunAfterCommit runs the queued work once, in Add order. Call it only after Commit succeeds.

@@ -18,7 +18,6 @@ import (
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
-	fwdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
@@ -160,7 +159,6 @@ func AutoMigrate(db *sql.DB, registry entity.Registry) error {
 // lock and is one transaction, so a failure leaves no partial schema.
 // db == nil is a no-op.
 func AutoMigrateContext(ctx context.Context, db *sql.DB, registry entity.Registry) error {
-	defer fwdb.StmtCacheFor(db).Reset() // statements prepared against the old schema
 	return AutoMigratePlanContext(ctx, db, Plan{Registry: registry})
 }
 
@@ -369,13 +367,11 @@ func MigrateEntity(db *sql.DB, ent *entity.Entity) error {
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	defer fwdb.StmtCacheFor(db).Reset() // statements prepared against the old schema
 	return migrateEntity(context.Background(), db, ent, nil, dialect, nil, nil, nil)
 }
 
 // MigrateEntityDialect is MigrateEntity for a known dialect.
 func MigrateEntityDialect(db *sql.DB, ent *entity.Entity, dialect Dialect) error {
-	defer fwdb.StmtCacheFor(db).Reset() // statements prepared against the old schema
 	return migrateEntity(context.Background(), db, ent, nil, dialect, nil, nil, nil)
 }
 
