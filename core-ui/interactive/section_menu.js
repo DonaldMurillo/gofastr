@@ -45,12 +45,24 @@
     a.replaceChildren(label.slice(0, at), mark, label.slice(at + q.length));
   }
 
+  // The filter's open state is the filter's, not the reader's: the mark
+  // (_huiTransientOpen) tells headless-disclosure not to store it as the
+  // reader's choice for a persistent group.
+  function setOpen(disclosure, open) {
+    if (disclosure.open === open) return;
+    disclosure._huiTransientOpen = open;
+    disclosure.open = open;
+  }
+
+  // Clearing the filter puts each group back as it was, except one that
+  // now holds the current page (the reader followed a match): it stays
+  // open.
   function filterDisclosure(disclosure, query, shown) {
     if (query) {
       if (!opened.has(disclosure)) opened.set(disclosure, disclosure.open);
-      if (shown) disclosure.open = true;
+      if (shown) setOpen(disclosure, true);
     } else if (opened.has(disclosure)) {
-      disclosure.open = opened.get(disclosure);
+      setOpen(disclosure, opened.get(disclosure) || !!disclosure.querySelector('a[aria-current="page"]'));
       opened.delete(disclosure);
     }
   }
@@ -224,7 +236,9 @@
   // A menu the navigation swapped in carries the server's mark for the
   // new page; one that stayed may still carry the old page's. A same-route
   // query change (SPA GET form submit, filter, tab) stays on the same
-  // page, so leave the reader's rail scroll position alone.
+  // page, so leave the reader's rail scroll position alone. A swapped-in
+  // rail that a Back or Forward put back at the entry's offset (the
+  // runtime marks it restored) keeps that offset.
   window.addEventListener('gofastr:navigate', (e) => {
     const d = e.detail || {};
     const root = d.root;
@@ -232,7 +246,7 @@
     for (const menu of document.querySelectorAll(ROOT)) {
       const fresh = !!(root && root.contains && root.contains(menu));
       sync(menu, fresh);
-      if (!sameRoute || fresh) reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, fresh);
+      if (!sameRoute || fresh) reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, fresh, fresh);
     }
   });
   // The sheet mounts when it opens: wire its filter and bring the

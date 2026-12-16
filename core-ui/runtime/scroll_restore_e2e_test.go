@@ -544,3 +544,100 @@ func TestScrollStoreCapsRailStateAt50(t *testing.T) {
 		t.Error("a separate gofastr:el-scroll map was written")
 	}
 }
+
+// railSite serves two same-chain pages whose swapped content carries a
+// keyed scroll container, so a plain SPA Back/Forward replaces it.
+func railSite(t *testing.T) *httptest.Server {
+	t.Helper()
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := func(id, other string) string {
+		items := ""
+		for i := range 60 {
+			items += fmt.Sprintf(`<p style="margin:0;height:30px">%s item %d</p>`, id, i)
+		}
+		return `<h1 id="` + id + `">` + id + `</h1>` +
+			`<a id="to-other" style="position:fixed;top:4px;right:4px" href="` + other + `">other</a>` +
+			`<div id="rail" data-cui-scroll-persist="rail" style="height:200px;overflow:auto">` + items + `</div>`
+	}
+	mux := http.NewServeMux()
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(js))
+	})
+	serve := func(id, other string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Gofastr-Navigate") == "1" {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("X-Gofastr-Partial", "true")
+				w.Header().Set("X-Gofastr-Title", id)
+				w.Header().Set("X-Gofastr-Swap", "l:site")
+				fmt.Fprint(w, content(id, other))
+				return
+			}
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html><html><head><title>t</title>`+
+				`<script type="application/json" id="gofastr-routes">`+
+				`[{"path":"/rail-a","layouts":["l:site"]},{"path":"/rail-b","layouts":["l:site"]}]</script>`+
+				`</head><body><div data-cui-layout="site" data-cui-layout-key="l:site">`+
+				`<main role="main" tabindex="-1" data-cui-layout-slot="l:site">`+content(id, other)+
+				`</main></div><script src="/__gofastr/runtime.js"></script></body></html>`)
+		}
+	}
+	mux.HandleFunc("/rail-a", serve("rail-a", "/rail-b"))
+	mux.HandleFunc("/rail-b", serve("rail-b", "/rail-a"))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestBackForwardRestoresKeyedRail: a plain SPA Back or Forward that
+// swaps in a fresh keyed container puts it back at the offset the entry
+// recorded, 0 included, over a navigate listener that moved it (the way
+// a rail reveals its current link). Before the fix only the window
+// offset came back: the rail kept whatever the swap or listener left.
+func TestBackForwardRestoresKeyedRail(t *testing.T) {
+	srv := railSite(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+
+	var backTop, forwardTop float64
+	var restoredMark bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/rail-a"),
+		chromedp.WaitVisible(chromedp.ID(`rail-a`)),
+		// Stand-in for a rail module: every navigation moves the fresh
+		// rail to its own idea of where to be, and notes whether the
+		// runtime had already marked it restored when it looked.
+		chromedp.Evaluate[chromedp.Void](`addEventListener('gofastr:navigate', () => {`+
+			`const r = document.getElementById('rail'); window.__marked = !!r._cuiScrollRestored; r.scrollTop = 500; })`),
+		chromedp.Sleep(150*time.Millisecond),
+		chromedp.Click(chromedp.ID(`to-other`)),
+		chromedp.WaitVisible(chromedp.ID(`rail-b`)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('rail').scrollTop = 250`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.ID(`rail-a`)),
+		chromedp.Sleep(400*time.Millisecond), // stylesheet wait + double-rAF settle
+		chromedptest.EvalInto(`document.getElementById('rail').scrollTop`, &backTop),
+		chromedptest.EvalInto(`window.__marked`, &restoredMark),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
+		chromedp.WaitVisible(chromedp.ID(`rail-b`)),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('rail').scrollTop`, &forwardTop),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if backTop != 0 {
+		t.Errorf("Back: rail scrollTop = %v, want the 0 the entry recorded", backTop)
+	}
+	if !restoredMark {
+		t.Error("Back: the fresh rail was not marked restored before the navigate listeners ran")
+	}
+	if forwardTop < 240 || forwardTop > 260 {
+		t.Errorf("Forward: rail scrollTop = %v, want ≈250 (the entry's own offset)", forwardTop)
+	}
+}

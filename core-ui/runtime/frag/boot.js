@@ -566,12 +566,15 @@
   //     toast stacks on the new page get their TTL timers armed,
   //     without it, `_initToasts` would have run only once at module
   //     load before that DOM existed.
-  window.addEventListener('gofastr:navigate', () => {
+  window.addEventListener('gofastr:navigate', (e) => {
     const G = window.__gofastr;
-    // The idle-loaded activelink module reads this at load: only a
+    // The idle-loaded activelink module reads these at load: only a
     // document that already navigated client-side has a server mark
-    // for it to clear (src/activelink.js).
-    if (G) G._navigated = true;
+    // for it to clear (src/activelink.js), and the latest swapped root
+    // holds the marks that navigation's server just wrote, which stay.
+    // The module drops the root as it takes it, at load and on each
+    // later navigation, so no detached root is kept.
+    if (G) G._navigated = true, G._navRoot = e.detail?.root;
     _scanForModules(document);
     // Task A: re-inject aria-live onto any new signal nodes from the swapped page.
     _injectSignalAria();

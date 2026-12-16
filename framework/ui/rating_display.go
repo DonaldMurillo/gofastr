@@ -68,11 +68,15 @@ func validateRatingDisplay(cfg RatingDisplayConfig) int {
 
 func ratingPartialIcon(shape RatingShape, frac float64) render.HTML {
 	body := ratingIconBody(shape)
-	w := strconv.FormatFloat(math.Round(frac*2400)/100, 'f', -1, 64)
+	wf := math.Round(frac*2400) / 100
+	xf := math.Round((24-wf)*100) / 100
+	w := strconv.FormatFloat(wf, 'f', -1, 64)
+	x := strconv.FormatFloat(xf, 'f', -1, 64)
 	return render.Raw(
 		`<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">` +
 			`<g fill="currentColor">` + body + `</g>` +
-			`<svg x="0" y="0" width="` + w + `" height="24" viewBox="0 0 ` + w + ` 24" class="fui-rating-display__fill"><g fill="currentColor">` + body + `</g></svg>` +
+			`<svg x="0" y="0" width="` + w + `" height="24" viewBox="0 0 ` + w + ` 24" class="fui-rating-display__fill fui-rating-display__fill--ltr"><g fill="currentColor">` + body + `</g></svg>` +
+			`<svg x="` + x + `" y="0" width="` + w + `" height="24" viewBox="` + x + ` 0 ` + w + ` 24" class="fui-rating-display__fill fui-rating-display__fill--rtl"><g fill="currentColor">` + body + `</g></svg>` +
 			`</svg>`,
 	)
 }
@@ -186,8 +190,12 @@ func ratingDisplayCSS(_ style.Theme) string {
   block-size: var(--_rating-display-glyph);
   flex: none;
 }
-[data-cui-comp="ui-rating-display"]:dir(rtl) .fui-rating-display__glyph.is-partial:not(.is-custom) > svg {
-  transform: scaleX(-1);
+[data-cui-comp="ui-rating-display"] .fui-rating-display__fill--rtl,
+[data-cui-comp="ui-rating-display"]:dir(rtl) .fui-rating-display__fill--ltr {
+  display: none;
+}
+[data-cui-comp="ui-rating-display"]:dir(rtl) .fui-rating-display__fill--rtl {
+  display: inline;
 }
 [data-cui-comp="ui-rating-display"] .fui-rating-display__glyph.is-custom {
   position: relative;

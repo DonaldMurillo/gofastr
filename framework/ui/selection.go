@@ -141,17 +141,25 @@ func (cfg SelectionConfig) Item(value, label string, content render.HTML) render
 	}, selectionItemClasses))
 }
 
-func (cfg SelectionConfig) controlID(value, fallback string) string {
+func (cfg SelectionConfig) controlID(value, kind string) string {
+	nameSlug := idslug.Make(cfg.Name)
+	if !render.HasIDScope(cfg.Ctx) && nameSlug != cfg.Name {
+		nameSlug += "--" + hex.EncodeToString([]byte(cfg.Name))
+	}
 	slug := idslug.Make(value)
 	if slug == "" {
-		slug = fallback
+		slug = kind
 	}
 	// A scope counts collisions. Without one, encode lossy values in a
 	// separate namespace (idslug never produces a double hyphen).
 	if !render.HasIDScope(cfg.Ctx) && slug != value {
 		slug += "--" + hex.EncodeToString([]byte(value))
 	}
-	return scopedControlID(cfg.Ctx, "", cfg.Form+"-"+slug, "-hint", "-error")
+	base := cfg.Form + "-" + nameSlug
+	if kind == "item" {
+		base += "-item"
+	}
+	return scopedControlID(cfg.Ctx, "", base+"-"+slug, "-hint", "-error")
 }
 
 func (cfg SelectionConfig) checkbox(value, label string, hidden bool) render.HTML {

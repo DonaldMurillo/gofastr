@@ -112,29 +112,8 @@
   // -----------------------------------------------------------------------
   const state = {};
 
-  // -----------------------------------------------------------------------
-  // Router: known routes from screen registration
-  // -----------------------------------------------------------------------
-  const routes = new Map(); // path → { preload, layouts, redirect, docScripts }
+  // The path the router shows (nav.js owns the route table itself).
   let currentPath = location.pathname + location.search;
-
-  const registerRoutes = (routeList) => {
-    if (!Array.isArray(routeList)) return;
-    for (const r of routeList) {
-      routes.set(r.path ?? r.Path, {
-        // Prefetch mode: '' (never) | 'hover' | 'visible' | 'eager'.
-        preload: r.preload ?? r.Preload ?? '',
-        // Layout chain as layer keys, outermost → innermost.
-        layouts: r.layouts ?? r.Layouts ?? [],
-        redirect: r.redirect ?? r.Redirect ?? '',
-        // Document-lifetime scripts in scope for this route (src
-        // values). Nav compares the destination's set against the live
-        // document's data-cui-doc scripts; a difference is a document
-        // boundary, never a partial swap.
-        docScripts: r.docScripts ?? r.DocScripts ?? [],
-      });
-    }
-  };
 
   // Hydrate routes + catalog from inline <script type="application/json">
   // blocks the SSR emits. The browser treats them as inert data (not
@@ -188,11 +167,6 @@
   if (!window.__gofastr_signals_seed) {
     const sg = _readInlineJSON('gofastr-signals');
     if (sg) window.__gofastr_signals_seed = sg;
-  }
-
-  // Bootstrap routes from injected data
-  if (Array.isArray(window.__gofastr_routes)) {
-    registerRoutes(window.__gofastr_routes);
   }
 
   // -----------------------------------------------------------------------
@@ -257,6 +231,21 @@
     return typeof t === 'function' ? t(input, init) : fetch(input, init);
   };
 
+  // A persistent disclosure's arrival state, one rule for nav's boot
+  // pass and headless-disclosure (NS._restoreDisclosure), in the kernel
+  // so the embed composition, which has no nav, carries it too: open
+  // while it holds the current page's link (the data-cui-activelink mark
+  // the activelink module owns), else as the session stored it. A
+  // disclosure already in that state is left untouched, so restoring
+  // writes no open attribute the module would record as the reader's
+  // choice.
+  const _restoreDisclosure = (d) => {
+    const k = d.getAttribute('data-hui-disclosure-persist');
+    let s = null;
+    try { s = d.querySelector('a[data-cui-activelink][aria-current="page"]') ? '1' : sessionStorage.getItem('gofastr.disclosure.' + encodeURIComponent(k)); } catch (_) {}
+    if (k && (s === '1' || s === '0')) d.toggleAttribute('open', s === '1');
+  };
+
   // Trusted Types: the one policy (core/middleware.TrustedTypesPolicy) for every
   // HTML write and script URL; see the runtime primitive's registry entry.
   let _tp;
@@ -282,6 +271,7 @@
     _markup: '2',
     _html,
     _scriptURL,
+    _restoreDisclosure,
 
     /** fetch through the host transport when a host installed one.
         Same-origin requests from modules, batteries and app scripts go
@@ -373,9 +363,6 @@
 
     handlers,
 
-
-    /** Register routes dynamically */
-    registerRoutes,
 
     /** Get current path */
     get currentPath() { return currentPath; },

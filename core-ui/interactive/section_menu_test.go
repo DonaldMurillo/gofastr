@@ -349,8 +349,15 @@ func TestSectionMenuActivePathEdgeCases(t *testing.T) {
 	if got := sectionMenuBarePath("/docs/form#frag"); got != "/docs/form" {
 		t.Errorf("sectionMenuBarePath frag = %q, want /docs/form", got)
 	}
-	if sectionMenuPathsMatch("", "/docs") || !sectionMenuPathsMatch("/docs/", "/docs?x=1") {
-		t.Error("sectionMenuPathsMatch mismatch")
+	match := sectionMenuMatcher(SectionMenuConfig{}, "/docs/")
+	if ok, _ := match("/docs"); !ok {
+		t.Error("a query-less link should match its screen across the trailing slash")
+	}
+	if ok, _ := match("/docs?x=1"); ok {
+		t.Error("a link with its own query should match only its exact URL")
+	}
+	if ok, _ := sectionMenuMatcher(SectionMenuConfig{}, "")("/docs"); ok {
+		t.Error("an empty current path should match nothing")
 	}
 	if m := mapWith(nil, "a", "1"); m["a"] != "1" {
 		t.Errorf("mapWith(nil) = %v", m)
@@ -375,5 +382,49 @@ func TestSectionMenuActivePathEdgeCases(t *testing.T) {
 	slot := sectionMenuDrawerSlot{cfg: SectionMenuConfig{Groups: []SectionGroup{{Items: []SectionItem{{Label: "A", Href: "/a"}}}}}}
 	if h := string(slot.RenderCtx(render.WithRequestPath(context.Background(), "/a"))); !strings.Contains(h, `aria-current="page"`) {
 		t.Errorf("drawer RenderCtx should resolve active item from ctx:\n%s", h)
+	}
+}
+
+// A menu that links one screen with and without a query is a tab strip
+// over its query states: the server marks only the exact URL, the
+// activelink module's rule, so hydration never finds two current pages.
+func TestSectionMenuMarksOnlyTheExactQueryTab(t *testing.T) {
+	tabs := func(current string) SectionMenuConfig {
+		return SectionMenuConfig{CurrentPath: current, Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
+			{Label: "All", Href: "/orders"},
+			{Label: "Open", Href: "/orders?status=open"},
+			{Label: "Customers", Href: "/customers"},
+		}}}}
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"/orders?status=open", "Open"},
+		{"/orders", "All"},
+		{"/orders/", "All"},
+		{"/orders?page=2", ""}, // a query state no tab names: no tab is current
+		{"/customers?page=2", "Customers"},
+	} {
+		h := string(SectionMenu(tabs(tc.path)))
+		if n := strings.Count(h, `aria-current="page"`); n > 1 {
+			t.Errorf("%s: %d links marked current, want at most one:\n%s", tc.path, n, h)
+		}
+		resolved, _ := resolveSectionMenuActive(tabs(tc.path))
+		got, _, _ := activeItem(resolved)
+		if got.Label != tc.want {
+			t.Errorf("%s: current link = %q, want %q", tc.path, got.Label, tc.want)
+		}
+	}
+	// With no query sibling the screen link stays current on its query
+	// states (sort, page), as before.
+	plain := SectionMenuConfig{CurrentPath: "/ask?page=2", Groups: []SectionGroup{{Items: []SectionItem{{Label: "Ask", Href: "/ask"}}}}}
+	if resolved, _ := resolveSectionMenuActive(plain); !resolved.Groups[0].Items[0].Active {
+		t.Error("a query-less link should stay current on its screen's query states")
+	}
+	// A group label linking the screen follows the same rule.
+	grouped := SectionMenuConfig{CurrentPath: "/orders?status=open", Groups: []SectionGroup{
+		{Label: "All orders", Href: "/orders", Items: []SectionItem{{Label: "Help", Href: "/help"}}},
+		{Label: "Filters", Items: []SectionItem{{Label: "Open", Href: "/orders?status=open"}}},
+	}}
+	if h := string(SectionMenu(grouped)); strings.Count(h, `aria-current="page"`) != 1 {
+		t.Errorf("group label and query tab both marked current:\n%s", h)
 	}
 }

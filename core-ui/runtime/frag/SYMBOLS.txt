@@ -155,6 +155,7 @@ kernel	2	_localeOf
 kernel	2	_locks
 kernel	2	_lp
 kernel	2	_readInlineJSON
+kernel	2	_restoreDisclosure
 kernel	2	_says
 kernel	2	_scriptURL
 kernel	2	_single
@@ -169,17 +170,17 @@ kernel	2	docEl
 kernel	2	formatNumber
 kernel	2	handlers
 kernel	2	own
-kernel	2	registerRoutes
-kernel	2	routes
 kernel	2	say
 kernel	2	state
 kernel	4	L
 kernel	4	c
+kernel	4	k
 kernel	4	l
 kernel	4	m
 kernel	4	node
 kernel	4	params
 kernel	4	r
+kernel	4	s
 kernel	4	s
 kernel	4	sg
 kernel	4	t
@@ -243,7 +244,7 @@ nav	2	_plainLoadPage
 nav	2	_pos
 nav	2	_pushPub
 nav	2	_pushURL
-nav	2	_restoreDisclosure
+nav	2	_restoreKeyed
 nav	2	_restoreReloadState
 nav	2	_routeMatch
 nav	2	_routeSeg
@@ -275,9 +276,11 @@ nav	2	mainSlotKey
 nav	2	mergeSeedFromDOM
 nav	2	paintGlobals
 nav	2	parseDoc
+nav	2	registerRoutes
 nav	2	resolvePath
 nav	2	routeEntry
 nav	2	routeLayouts
+nav	2	routes
 nav	2	screenCache
 nav	2	scrollToHash
 nav	2	sharedDepth
@@ -317,7 +320,6 @@ nav	4	glob
 nav	4	href
 nav	4	id
 nav	4	ids
-nav	4	k
 nav	4	keys
 nav	4	lang
 nav	4	link
@@ -339,7 +341,6 @@ nav	4	ps
 nav	4	r
 nav	4	r
 nav	4	re
-nav	4	s
 nav	4	s
 nav	4	s
 nav	4	set

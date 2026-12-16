@@ -53,12 +53,20 @@
   // current page's link opens, else it takes the state the session
   // stored. The runtime's boot pass applies the same rule before this
   // module loads, so the rule is the runtime's one copy
-  // (NS._restoreDisclosure, core-ui/runtime/frag/nav.js) and the two
-  // passes never disagree: a group never paints open and then shuts.
-  const restore = (d) => NS._restoreDisclosure(d);
+  // (NS._restoreDisclosure, core-ui/runtime/frag/kernel.js, in every
+  // composition, the embed frame's included) and the two passes never
+  // disagree: a group never paints open and then shuts. Loaded with no
+  // runtime at all, the module restores nothing rather than throw.
+  const restore = (d) => NS._restoreDisclosure?.(d);
+  // An open state another module set for its own passing reason (a
+  // section menu's filter opening the groups that match) carries the
+  // state it set in _huiTransientOpen and is not the reader's choice,
+  // so it is not stored.
   function record(d) {
     const key = d.getAttribute('data-hui-disclosure-persist');
-    if (!key) return;
+    const passing = d._huiTransientOpen;
+    delete d._huiTransientOpen;
+    if (!key || passing === d.open) return;
     try { sessionStorage.setItem(persistKey(key), d.open ? '1' : '0'); } catch (_) {}
   }
 

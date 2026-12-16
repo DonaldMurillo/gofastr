@@ -29,11 +29,16 @@
   const formControls = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
 
   // say writes text into the one polite region, emptied first and
-  // filled a beat later so the same words twice are read twice.
+  // filled a beat later so the same words twice are read twice. sayFor
+  // is the form whose refusal the region holds or is about to read: only
+  // that form's clear() empties it, so another form's success landing in
+  // the beat cannot cancel the announcement.
   let sayTimer = 0;
+  let sayFor = null;
   let seq = 0;
-  function say(text) {
+  function say(text, form) {
     clearTimeout(sayTimer);
+    sayFor = (text && form) || null;
     let r = document.getElementById('cui-form-errors');
     if (!r) {
       if (!text) return;
@@ -64,7 +69,7 @@
   // back to reserved.
   function clear(form) {
     if (!form) return;
-    say('');
+    if (sayFor === form) say('');
     // The form's own error nodes and described controls, plus those of
     // every control associated from outside it (form="id"), which
     // report() marks like any other: its field's, or the node right after
@@ -166,7 +171,7 @@
       said.push(((l && l.textContent.trim()) || el.getAttribute('aria-label') || name) + ': ' + p.textContent);
       placed++;
     }
-    if (placed) say(said.join('. '));
+    if (placed) say(said.join('. '), form);
     if (placed && opts && 'submitter' in opts) {
       const a = document.activeElement;
       // form.elements, not a descendant query: it is in tree order and

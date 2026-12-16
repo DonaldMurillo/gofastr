@@ -110,7 +110,7 @@ var navigationGuides = map[string]componentGuide{
 				Title:       "Persistent rail with brand, open group, active link, and counts",
 				Description: "SectionLabels, RaisedCurrent, Prepend brand, an initially open group, and a muted footer.",
 				Demo:        exampleSidebarActiveAndOpenGroup,
-				Source:      []string{"exampleSidebarActiveAndOpenGroup"},
+				Source:      []string{"guideSidebarConfig", "exampleSidebarActiveAndOpenGroup"},
 			},
 			{
 				ID:          "compact-docs",
@@ -623,39 +623,43 @@ func exampleSegmentedLinksIconOnly(ctx context.Context) render.HTML {
 	)
 }
 
-func exampleSidebarActiveAndOpenGroup() render.HTML {
-	return ui.Box(ui.BoxConfig{Outlined: true},
-		ui.Sidebar(ui.SidebarConfig{
-			NavLabel:      "Guide workspace navigation",
-			Variant:       ui.SidebarCollapsible,
-			DrawerName:    "ui-sidebar-drawer",
-			SectionLabels: true,
-			RaisedCurrent: true,
-			CurrentPath:   "/components/sidebar",
-			Prepend: app.NewStaticComponent(ui.SidebarBrand(ui.SidebarBrandConfig{
-				Name: "Acme",
-				Sub:  "Workspace",
-			})),
-			Items: []ui.SidebarItem{
-				{
-					Label: "Navigation",
-					Open:  true,
-					Children: []ui.SidebarItem{
-						{Label: "Sidebar", Href: "/components/sidebar", Icon: ui.Icon(icons.Layers, ui.IconConfig{Size: "16"}), Count: render.Text("15")},
-						{Label: "Tabs", Href: "/components/tabs", Icon: ui.Icon(icons.Columns, ui.IconConfig{Size: "16"})},
-						{Label: "Breadcrumbs", Href: "/components/breadcrumbs", Icon: ui.Icon(icons.Bookmark, ui.IconConfig{Size: "16"})},
-					},
-				},
-				{
-					Label: "Reference",
-					Children: []ui.SidebarItem{
-						{Label: "All docs", Href: "/docs/", Icon: ui.Icon(icons.BookOpen, ui.IconConfig{Size: "16"})},
-						{Label: "All components", Href: "/components/", Icon: ui.Icon(icons.Grid, ui.IconConfig{Size: "16"})},
-					},
+func guideSidebarConfig() ui.SidebarConfig {
+	return ui.SidebarConfig{
+		NavLabel:      "Guide workspace navigation",
+		Variant:       ui.SidebarCollapsible,
+		DrawerName:    "guide-sidebar-drawer",
+		SectionLabels: true,
+		RaisedCurrent: true,
+		CurrentPath:   "/components/sidebar",
+		Prepend: app.NewStaticComponent(ui.SidebarBrand(ui.SidebarBrandConfig{
+			Name: "Acme",
+			Sub:  "Workspace",
+		})),
+		Items: []ui.SidebarItem{
+			{
+				Label: "Navigation",
+				Open:  true,
+				Children: []ui.SidebarItem{
+					{Label: "Sidebar", Href: "/components/sidebar", Icon: ui.Icon(icons.Layers, ui.IconConfig{Size: "16"}), Count: render.Text("15")},
+					{Label: "Tabs", Href: "/components/tabs", Icon: ui.Icon(icons.Columns, ui.IconConfig{Size: "16"})},
+					{Label: "Breadcrumbs", Href: "/components/breadcrumbs", Icon: ui.Icon(icons.Bookmark, ui.IconConfig{Size: "16"})},
 				},
 			},
-			Footer: ui.Muted(render.Text("v2 workspace")),
-		}).Render(),
+			{
+				Label: "Reference",
+				Children: []ui.SidebarItem{
+					{Label: "All docs", Href: "/docs/", Icon: ui.Icon(icons.BookOpen, ui.IconConfig{Size: "16"})},
+					{Label: "All components", Href: "/components/", Icon: ui.Icon(icons.Grid, ui.IconConfig{Size: "16"})},
+				},
+			},
+		},
+		Footer: ui.Muted(render.Text("v2 workspace")),
+	}
+}
+
+func exampleSidebarActiveAndOpenGroup() render.HTML {
+	return ui.Box(ui.BoxConfig{Outlined: true},
+		ui.Sidebar(guideSidebarConfig()).Render(),
 	)
 }
 
