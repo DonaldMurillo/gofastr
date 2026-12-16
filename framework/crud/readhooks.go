@@ -52,9 +52,14 @@ func readHooksEnabled(ctx context.Context) bool {
 	return v
 }
 
-// hookCtx is ctx without the read-hook opt-in, for a hook to run under.
+// hookCtx is ctx without the read-hook opt-in or a Reader's mark, for a
+// hook to run under.
 func hookCtx(ctx context.Context) context.Context {
-	return context.WithValue(ctx, readHooksKey{}, false)
+	ctx = context.WithValue(ctx, readHooksKey{}, false)
+	if inScopedReader(ctx) {
+		ctx = context.WithValue(ctx, scopedReaderKey{}, false)
+	}
+	return ctx
 }
 
 // ReadHooksRestrict reports whether the caller's BeforeList or BeforeGet

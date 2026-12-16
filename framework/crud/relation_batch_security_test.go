@@ -1,0 +1,220 @@
+package crud
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"sync/atomic"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
+)
+
+// softDeletedLinks is issue_links with soft delete on, so a deleted link is
+// a hidden pivot row.
+func softDeletedLinks() entity.EntityConfig {
+	cfg := readerLinksConfig()
+	cfg.Scope = &entity.ScopeConfig{SoftDelete: true}
+	return cfg
+}
+
+func wantCounts(t *testing.T, what string, got map[string]int, err error, want map[string]int) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("%s = %v, want %v", what, got, want)
+	}
+}
+
+// TestCountRelatedCountsOnlyReadableRows: a related issue hidden by the
+// owner, tenant, soft-delete, ReadScope or Before-hook gate is never
+// counted, a deleted pivot row links nothing, and a parent the caller may
+// not read counts zero even when its related rows are visible.
+func TestCountRelatedCountsOnlyReadableRows(t *testing.T) {
+	f := newReaderFixture(t, scopedIssuesConfig(), softDeletedLinks())
+	f.seedTracker(t)
+	f.hideClosed()
+	r := f.handler(f.issues).Reader(aliceT1())
+
+	got, err := r.CountRelated("blocks", []string{"i1", "i2", "i4", "nope"}, ListOptions{})
+	// i1 blocks i2..i7; only i2 is readable. i2's link to i8 is deleted.
+	// i4 is bob's: hidden, so its visible link to i2 counts nothing.
+	wantCounts(t, "blocks", got, err, map[string]int{"i1": 1, "i2": 1, "i4": 0, "nope": 0})
+
+	got, err = r.CountRelated("blocked_by", []string{"i1", "i2", "i8"}, ListOptions{})
+	// i2 is blocked by i1 and by bob's i4, which is hidden.
+	wantCounts(t, "blocked_by", got, err, map[string]int{"i1": 1, "i2": 1, "i8": 0})
+
+	exists, err := r.ExistsRelated("blocks", []string{"i1", "i8"}, ListOptions{})
+	if err != nil || !maps.Equal(exists, map[string]bool{"i1": true, "i8": false}) {
+		t.Errorf("ExistsRelated = %v, %v", exists, err)
+	}
+
+	open := ListOptions{Filters: []filter.ParsedFilter{{Field: "status", Op: filter.OpEq, Value: "open"}}}
+	got, err = r.CountRelated("blocks", []string{"i1"}, open)
+	wantCounts(t, "blocks with status=open", got, err, map[string]int{"i1": 1})
+	draft := ListOptions{Filters: []filter.ParsedFilter{{Field: "status", Op: filter.OpEq, Value: "draft"}}}
+	got, err = r.CountRelated("blocks", []string{"i1"}, draft)
+	wantCounts(t, "blocks with status=draft", got, err, map[string]int{"i1": 0})
+
+	// has_many onto the links: the deleted link l28 is not counted, and
+	// bob's hidden i4 counts none of its readable links.
+	got, err = r.CountRelated("outgoing", []string{"i1", "i2", "i4"}, ListOptions{})
+	wantCounts(t, "outgoing", got, err, map[string]int{"i1": 6, "i2": 1, "i4": 0})
+
+	// many_to_one from a link to its blocked issue.
+	links := f.handler(f.links).Reader(aliceT1())
+	got, err = links.CountRelated("blocked", []string{"l12", "l13", "l14", "l15", "l16", "l17"}, ListOptions{})
+	wantCounts(t, "blocked", got, err, map[string]int{"l12": 1, "l13": 0, "l14": 0, "l15": 0, "l16": 0, "l17": 0})
+}
+
+// TestCountRelatedRunsTargetAndPivotHooks: the target's own BeforeList
+// narrows a has_many count, and the pivot's narrows a many_to_many count.
+func TestCountRelatedRunsTargetAndPivotHooks(t *testing.T) {
+	f := newReaderFixture(t, readerIssuesConfig(), readerLinksConfig())
+	f.seedTracker(t)
+	f.hooks["issue_links"].RegisterHook(hook.BeforeList, func(_ context.Context, data any) error {
+		p := data.(*hook.ListPayload)
+		p.Where = append(p.Where, hook.WhereClause{SQL: "blocked_id <> $1", Args: []any{"i2"}})
+		return nil
+	})
+	r := f.handler(f.issues).Reader(ctxWithUser("alice"))
+	got, err := r.CountRelated("outgoing", []string{"i1"}, ListOptions{})
+	wantCounts(t, "outgoing", got, err, map[string]int{"i1": 5})
+	got, err = r.CountRelated("blocks", []string{"i1"}, ListOptions{})
+	wantCounts(t, "blocks", got, err, map[string]int{"i1": 5})
+}
+
+// TestCountRelatedRefusesBadOptions: options that do not apply to a count,
+// an unknown relation and a hidden relation are refused.
+func TestCountRelatedRefusesBadOptions(t *testing.T) {
+	cfg := readerIssuesConfig()
+	cfg.Relations = append(cfg.Relations, entity.Relation{
+		Type: entity.RelHasMany, Name: "secret_links", Entity: "issue_links", ForeignKey: []string{"blocked_id"}, Hidden: true,
+	})
+	f := newReaderFixture(t, cfg, readerLinksConfig())
+	r := f.handler(f.issues).Reader(ctxWithUser("alice"))
+	for name, opts := range map[string]ListOptions{
+		"limit":   {Limit: 1},
+		"offset":  {Offset: 1},
+		"sorts":   {Sorts: []filter.ParsedSort{{Field: "id"}}},
+		"fields":  {Fields: []string{"id"}},
+		"include": {Includes: []string{"blocks"}},
+		"nested":  {NestedFilters: []NestedFilter{{Relation: "blocks", Field: "id", Value: "x"}}},
+		"deleted": {Deleted: true},
+		"hidden":  {Filters: []filter.ParsedFilter{{Field: "nope", Op: filter.OpEq, Value: "x"}}},
+	} {
+		if _, err := r.CountRelated("blocks", []string{"i1"}, opts); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for _, rel := range []string{"nope", "secret_links"} {
+		if _, err := r.CountRelated(rel, []string{"i1"}, ListOptions{}); err == nil {
+			t.Errorf("relation %s: accepted", rel)
+		}
+	}
+}
+
+// countingExec counts the queries run through it.
+type countingExec struct {
+	DBExecutor
+	queries atomic.Int32
+}
+
+func (c *countingExec) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	c.queries.Add(1)
+	return c.DBExecutor.QueryContext(ctx, q, args...)
+}
+
+func (c *countingExec) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	c.queries.Add(1)
+	return c.DBExecutor.QueryRowContext(ctx, q, args...)
+}
+
+// TestCountRelatedRunsOneQueryPerChunk: a page of ids costs one query, and
+// ids past relationBatchSize split into chunks whose counts all come back.
+func TestCountRelatedRunsOneQueryPerChunk(t *testing.T) {
+	f := newReaderFixture(t, scopedIssuesConfig(), softDeletedLinks())
+	f.seedTracker(t)
+	f.hideClosed()
+	exec := &countingExec{DBExecutor: f.db}
+	r := f.handlerOn(f.issues, exec).Reader(aliceT1())
+	if _, err := r.CountRelated("blocks", []string{"i1"}, ListOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	exec.queries.Store(0)
+	got, err := r.CountRelated("blocks", []string{"i1", "i2", "i8"}, ListOptions{})
+	wantCounts(t, "blocks", got, err, map[string]int{"i1": 1, "i2": 1, "i8": 0})
+	if n := exec.queries.Load(); n != 1 {
+		t.Errorf("a three-id page ran %d queries, want 1", n)
+	}
+
+	ids := make([]string, 2*relationBatchSize+10)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("x%d", i)
+	}
+	ids[0], ids[len(ids)-1] = "i1", "i2"
+	exec.queries.Store(0)
+	got, err = r.CountRelated("blocks", ids, ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["i1"] != 1 || got["i2"] != 1 || len(got) != len(ids) {
+		t.Errorf("chunked counts: i1=%d i2=%d over %d ids, want 1, 1 over %d", got["i1"], got["i2"], len(got), len(ids))
+	}
+	if n := exec.queries.Load(); n != 3 {
+		t.Errorf("%d ids ran %d queries, want 3", len(ids), n)
+	}
+}
+
+// TestReaderReadsThroughTheTransaction: a Reader made from a context that
+// carries a transaction sees that transaction's uncommitted rows.
+func TestReaderReadsThroughTheTransaction(t *testing.T) {
+	f := newReaderFixture(t, scopedIssuesConfig(), softDeletedLinks())
+	f.seedTracker(t)
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		`INSERT INTO issues (id, owner, tenant_id, status) VALUES ('i9', 'alice', 't1', 'open')`,
+		`INSERT INTO issue_links (id, blocker_id, blocked_id, owner, tenant_id) VALUES ('l19', 'i1', 'i9', 'alice', 't1')`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := f.handler(f.issues).Reader(db.WithTx(aliceT1(), tx))
+	if _, err := r.Get("i9"); err != nil {
+		t.Errorf("Get of a row written in the transaction: %v", err)
+	}
+	got, err := r.CountRelated("blocks", []string{"i1"}, ListOptions{})
+	// i2 and the closed i3 (no Before hook here), plus i9 from the transaction.
+	wantCounts(t, "blocks in the transaction", got, err, map[string]int{"i1": 3})
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	after := f.handler(f.issues).Reader(aliceT1())
+	if _, err := after.Get("i9"); !IsNotFound(err) {
+		t.Errorf("Get after rollback: %v, want not found", err)
+	}
+}
+
+// TestCountRelatedRefusalWrapsForbidden: a refusal names ErrForbidden so a
+// caller can tell it from a query failure.
+func TestCountRelatedRefusalWrapsForbidden(t *testing.T) {
+	f := newReaderFixture(t, readerIssuesConfig(), readerLinksConfig())
+	_, err := f.handler(f.issues).Reader(context.Background()).CountRelated("blocks", nil, ListOptions{})
+	if !errors.Is(err, ErrForbidden) {
+		t.Errorf("anonymous CountRelated: %v", err)
+	}
+}
