@@ -521,7 +521,7 @@ func TestE2E_Screenshots(t *testing.T) {
 			for _, scheme := range axetest.Schemes {
 				s.go_(s.tb)
 				var png []byte
-				chromedptest.MustDo(t, s.tb.ctx, axetest.Prepare(scheme), chromedptest.Into(&png, chromedp.FullScreenshot(90)))
+				chromedptest.MustDo(t, s.tb.ctx, axetest.Prepare(scheme), chromedptest.Into(&png, chromedp.FullScreenshot(100)))
 				path := filepath.Join(dir, fmt.Sprintf("%s-%s-%s.png", s.name, name, scheme))
 				if err := os.WriteFile(path, png, 0o644); err != nil {
 					t.Fatal(err)
