@@ -64,7 +64,7 @@ func trackerBrowser(t *testing.T, width, height int) context.Context {
 		chromedp.Flag("no-sandbox", true),
 		// Transition tests need motion even when the host disables animations.
 		chromedp.Flag("force-prefers-no-reduced-motion", true),
-		chromedp.WSURLReadTimeout(90*time.Second),
+		chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 		chromedp.WindowSize(width, height),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)

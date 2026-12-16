@@ -41,6 +41,15 @@
         method: t.method,
         credentials: 'same-origin',
         signal: signal,
+        // Refuse to follow a redirect, the embed composition's rule for
+        // a credentialed fetch. Same-origin is decided from t.path; a
+        // redirect changes the origin after that, and the browser strips
+        // only Authorization across an origin change, so X-CSRF-Token
+        // rides along to whoever an open redirect names. A followed
+        // redirect is never the tool's answer either: a gate that
+        // refuses the call sends it to the sign-in page, whose 200 would
+        // otherwise reach the agent as a successful result.
+        redirect: 'error',
         headers: { 'Accept': 'application/json', 'X-Gofastr-WebMCP': '1' }
       };
       if (t.method === 'GET') {
@@ -75,7 +84,8 @@
         if (dbg) dbg.lastStatus = 'aborted';
         throw err;
       }
-      // Fetch and body-read failures use the bridge's structured result.
+      // Fetch and body-read failures, and a redirect the call refused
+      // to follow, use the bridge's structured result.
       if (dbg) dbg.lastStatus = 'network_error';
       return { content: [{ type: 'text', text: 'request failed: ' + err }], isError: true };
     });

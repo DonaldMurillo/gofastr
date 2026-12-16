@@ -124,3 +124,13 @@ Use `battery/desktop/desktoptest` (`desktoptest.Run(t, app, d)`) to test the rea
 - **Widening `fs` access instead of using `dialogs`:** the session allow-list is the core sandbox boundary between the webview and the user's disk.
 - **Declaring a custom Quit menu handler instead of `Role: "quit"`:** let the shell own quit so menus and shutdown hooks run once cleanly.
 - **Linking `battery/desktop/native` into a static Alpine/scratch server image:** pass `-tags gofastr_nodesktop` for headless Linux server builds.
+
+### Local ticket assistant example
+
+Run `go run ./examples/ai-desktop` to exercise a simulated provider behind
+the Desktop permission gate. The example serves its script at `/panel.js`.
+The `tickets` capability requires `tickets:assist` and the installation owner.
+`connect` lists simulated models, `summarize` takes a model and returns text,
+`cancel` stops the active operation and `disconnect` ends the simulation.
+The main window receives provisional text on `ticket_delta`. These methods
+exist only in the example. No AI authorization is granted by app sign-in.

@@ -19,6 +19,10 @@ twins:
       - path: core-ui/runtime/src/rpc.js
         note: _csrf, for runtime RPCs.
 invariants:
+  - id: bridge-refuses-redirected-call
+    rule: The bridge's tool fetch does not follow a redirect, so X-CSRF-Token never rides to another origin and a gate's sign-in page never reaches the agent as the tool's result.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestBridgeRefusesRedirectedCall
   - id: tool-name-grammar
     rule: Register and Handle refuse a tool name outside [A-Za-z0-9_.-]{1,128}, the WebMCP grammar the browser enforces in registerTool.
     enforced_by:

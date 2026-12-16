@@ -409,6 +409,9 @@ func sectionMenuLink(it SectionItem, cls string) render.HTML {
 
 func mapWith(m map[string]string, k, v string) map[string]string {
 	if v != "" {
+		if m == nil {
+			m = map[string]string{}
+		}
 		m[k] = v
 	}
 	return m

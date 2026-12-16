@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	gotoken "go/token"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1504,5 +1505,35 @@ func TestFrameFriendlyWriterReachesDeadline(t *testing.T) {
 	base := &deadlineBase{ResponseRecorder: httptest.NewRecorder()}
 	if err := http.NewResponseController(&frameFriendlyWriter{rw: base}).SetWriteDeadline(time.Now().Add(time.Second)); err != nil || !base.set {
 		t.Fatalf("SetWriteDeadline through the wrapper: %v (reached %v)", err, base.set)
+	}
+}
+
+type previewFlushWriter struct{ *httptest.ResponseRecorder }
+
+func (w previewFlushWriter) FlushError() error {
+	w.Flush()
+	return io.ErrClosedPipe
+}
+
+func TestFrameFriendlyWriterForwardsFlushError(t *testing.T) {
+	base := previewFlushWriter{httptest.NewRecorder()}
+	w := &frameFriendlyWriter{rw: base}
+	w.Header().Set("X-Frame-Options", "DENY")
+	if err := http.NewResponseController(w).Flush(); err != io.ErrClosedPipe {
+		t.Errorf("preview Flush = %v, want %v", err, io.ErrClosedPipe)
+	}
+	if !base.Flushed || base.Result().Header.Get("X-Frame-Options") != "" {
+		t.Error("preview headers were not adjusted before flushing")
+	}
+}
+
+func TestFrameFriendlyWriterHeadersAfterUnsupportedFlush(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := &frameFriendlyWriter{rw: struct{ http.ResponseWriter }{rec}}
+	w.Flush()
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.WriteHeader(http.StatusOK)
+	if got := rec.Result().Header.Get("X-Frame-Options"); got != "" {
+		t.Fatalf("header after unsupported flush = %q, want it stripped on write", got)
 	}
 }

@@ -1,0 +1,10 @@
+# Third-party and generated benchmark artifacts
+apps/htmx/static/htmx.min.js
+apps/nextjs/node_modules/
+apps/nextjs/.next/
+apps/nextjs/next-env.d.ts
+harness/browser/node_modules/
+dist/
+*.exe
+# go build output of the gofastr benchmark apps
+**/apps/gofastr/gofastr

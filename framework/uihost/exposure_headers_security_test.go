@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 func TestUIHost_PageLLMIndexDisabledByDefault(t *testing.T) {
@@ -244,17 +245,7 @@ func TestDiscoveryURLsIgnoreForwardedProto(t *testing.T) {
 	}
 }
 
-// TestLinkAlternatePathControlBytes pins the C0 sanitation property on
-// the one Link-header value built from the request PATH: markdownAlternate
-// concatenates the percent-DECODED r.URL.Path into the rel="alternate"
-// URL. A path segment of %0d%0a / %00 arrives decoded, so raw CR, LF and
-// NUL land in the header value. net/http collapses CR/LF at write time,
-// but NUL is not among the bytes it rewrites, and the raw value is what
-// every other consumer of w.Header() (test recorders, middleware that
-// copies headers, proxies that re-emit them) sees.
-//
-// Surface: the Link header on a rendered dynamic-route page with
-// WithPublicLLMMD (the only emitter that concatenates the request path).
+// Exercise header encoding after routing, even for paths the HTTP boundary refuses.
 func TestLinkAlternatePathControlBytes(t *testing.T) {
 	application := app.NewApp("LinkPathSec")
 	application.SetDefaultLayout(bareLayout("main"))
@@ -263,34 +254,37 @@ func TestLinkAlternatePathControlBytes(t *testing.T) {
 		WithPublicLLMMD(),
 		WithAgentReady(AgentReadyConfig{AgentCard: &AgentCardConfig{Name: "X", MCPEndpoint: "/mcp"}}))
 
-	for _, tc := range []struct{ name, raw, bad string }{
-		{"crlf", "/notes/a%0d%0aX-Injected:%20yes", "\r"},
-		{"nul", "/notes/a%00b", "\x00"},
+	checkAlternateControls(t, host)
+	checkAlternateDelimiters(t, host)
+}
+
+func checkAlternateControls(t *testing.T, host *UIHost) {
+	t.Helper()
+	for _, tc := range []struct{ name, raw string }{
+		{"crlf", "/notes/a%0d%0aX-Injected:%20yes"},
+		{"nul", "/notes/a%00b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tc.raw, nil)
 			req.Host = "real.example"
 			rec := httptest.NewRecorder()
-			host.ServeHTTP(rec, req)
+			host.dispatchPage(rec, req)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("setup: page must render for the Link header to be written, got %d", rec.Code)
 			}
 			link := rec.Header().Get("Link")
-			if i := strings.Index(link, tc.bad); i >= 0 {
-				t.Fatalf("SECURITY: [uihost-link] decoded request path carried raw %q into the Link header "+
-					"at offset %d: %q. Attack: control bytes from %s in the URL reach an outbound header "+
-					"value unsanitized (markdownAlternate concatenates r.URL.Path with no C0 strip).",
-					tc.bad, i, link, tc.raw)
+			if !strings.Contains(link, `rel="alternate"`) {
+				t.Fatalf("missing markdown alternate in %q", link)
 			}
-			// No other C0 byte either (tab is legal in field values).
-			for i := range len(link) {
-				if link[i] < 0x20 && link[i] != '\t' {
-					t.Fatalf("SECURITY: [uihost-link] control byte 0x%02x in Link=%q", link[i], link)
-				}
+			if textsafe.HasControlBytes(link) {
+				t.Fatalf("control byte in Link header for %s: %q", tc.raw, link)
 			}
 		})
 	}
+}
 
+func checkAlternateDelimiters(t *testing.T, host *UIHost) {
+	t.Helper()
 	// A decoded > , ; or " closes the URI reference and opens a link of
 	// the attacker's choosing: a second rel="service" naming their MCP.
 	inj := httptest.NewRequest(http.MethodGet, "/notes/"+url.PathEscape(`x>, <https://evil.test/mcp>; rel="service", </tail`), nil)

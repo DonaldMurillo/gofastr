@@ -4,9 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
@@ -240,5 +242,52 @@ func TestRelationLabelSkipsRefusedRow(t *testing.T) {
 	}
 	if body := string(rec.RenderCtx(ctx)); !strings.Contains(body, "Acme") {
 		t.Errorf("an allowed reader lost the customer's name:\n%s", body)
+	}
+}
+
+// A relation whose target the caller cannot read is muted in cells and must
+// also reject facet, DSL filter, filter-row and sort probing of its raw FK.
+func TestRefusedRelationBlocksQueryOracles(t *testing.T) {
+	posts := entity.EntityConfig{
+		Fields: fields(
+			schema.Field{Name: "title", Type: schema.String},
+			schema.Field{Name: "author_id", Type: schema.Relation, To: "users"},
+		),
+		Relations: []entity.Relation{entity.BelongsTo("author", "users", "author_id")},
+		Exposure:  &entity.ExposureConfig{Public: true},
+		Display:   &entity.DisplayConfig{Facets: []string{"author_id"}},
+	}.WithTimestamps(false)
+	users := entity.EntityConfig{
+		Fields: fields(schema.Field{Name: "name", Type: schema.String}),
+	}.WithTimestamps(false)
+	x := newTestUI(t,
+		map[string]entity.EntityConfig{"users": users, "posts": posts},
+		map[string][]map[string]any{
+			"users": {{"id": "usr-a", "name": "Alice"}, {"id": "usr-z", "name": "Zed"}},
+			"posts": {
+				{"id": "p1", "title": "FirstPost", "author_id": "usr-a"},
+				{"id": "p2", "title": "SecondPost", "author_id": "usr-z"},
+			},
+		},
+	)
+
+	for name, q := range map[string]string{
+		"facet":      "?f_author_id=usr-a",
+		"dsl_filter": "?filter=" + url.QueryEscape(`author_id < "usr-m"`),
+		"filter_row": "?rf=author_id&ro=%3D&rv=usr-a",
+	} {
+		html := listHTML(t, x.ui.List("posts").QueryBox(), x.ctx("/posts", q))
+		if !strings.Contains(html, "SecondPost") {
+			t.Errorf("%s: anonymous caller narrowed rows via refused relation author_id (%s)", name, q)
+		}
+	}
+	sorted := listHTML(t, x.ui.List("posts"), x.ctx("/posts", "?sort=author_id&dir=desc"))
+	if i1, i2 := strings.Index(sorted, "FirstPost"), strings.Index(sorted, "SecondPost"); i1 < 0 || i2 < 0 || i1 > i2 {
+		t.Errorf("sort: anonymous caller sorted rows by refused relation author_id (first=%d second=%d)", i1, i2)
+	}
+
+	okHTML := listHTML(t, x.ui.List("posts").QueryBox(), x.userCtx("/posts", "?f_author_id=usr-a", "u1"))
+	if !strings.Contains(okHTML, "FirstPost") || strings.Contains(okHTML, "SecondPost") {
+		t.Errorf("allowed reader lost author_id facet filtering")
 	}
 }

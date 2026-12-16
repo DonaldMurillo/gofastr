@@ -439,6 +439,7 @@ The root package `framework/` itself contains:
 - **Process modules**: `processmodule*.go` (supervisor, runner, broker,
   proxy, store, sandbox backends, P1–P7 probes, migration/tool wiring)
 - **MCP surfaces**: `mcp_introspection.go` (`WithMCPIntrospection`),
+  `mcp_live_introspection.go` (`WithLiveAdminIntrospection`),
   `mcp_control.go` (`WithMCPControl` / `WithMCPGate`), `mcp_app.go`
   (`WithMCPApp`), `mcp_manifest.go` (`/.well-known/mcp.json`),
   `mcp_contracts.go` + `mcp_contracts_dev.go` (contract tools),
@@ -575,7 +576,7 @@ either require an API redesign or create an unbreakable import cycle.
 | `mcp_manifest.go` | `/.well-known/mcp.json` (is-agentic mcp-server check): one document carrying both the flat endpoint/transport shape and the nested `mcpServers` map. Mounted with the server card under the same `WithMCP` gate; reuses wellknown.go's base/Vary/JSON helpers, so it needs nothing but App state. |
 | `api_miss.go` | RFC 9457 `application/problem+json` for `/api/*`-prefixed misses: wraps the router's NotFound fall-through (`router.WrapNotFound`, installed by the lifecycle engine's route finalization after every mount) so an unmatched API path never lands on the UI host's HTML 404. The guarded prefix resolves from `AppConfig.APIPrefix` (default `/api`), which is App state. |
 | `mcp_contracts.go` (+ `mcp_contracts_dev.go`) | Contract-catalog MCP tools (`contracts_list` / `_explain` / `_capabilities`) registered alongside `WithMCPIntrospection`; the dev file adds the verify/fix tools that read the source tree and exist only in the dev loop. Registration hangs off the App's `/mcp` server. |
-| `mcp_control.go` | `WithMCPControl`: the mutating tool set (`app_module_enable` / `app_module_disable`), deliberately separate from read-only introspection, plus `WithMCPGate` for caller gating. Outside the dev loop the tools require an authenticated caller and refuse embed-grant credentials; dev-implied tools are ungated but loopback-bound. Same App-bound registration shape as introspection. |
+| `mcp_control.go` | `WithMCPControl`: the mutating tools (`app_module_enable` / `app_module_disable`), separate from read-only introspection, plus `WithMCPGate` for caller gating. Outside dev they require `admin` (or `WithMCPControlGate`) and refuse embed grants; dev-implied control tools are ungated, loopback-bound, and marked `mcp.WithDevImplied` for withdrawal as one set; module-store persistence errors stay plain errors so `core/mcp` redacts them to `"internal tool error"`. |
 | `semanticcoverage.go` | `RecordSemanticCoverage(t, app)` wires the app's router serve hook and the access/hook/event observers into the `semcov` recorder; `TestHarness` calls it automatically, and `GOFASTR_SEMANTIC_COVERAGE=1` enables it in a serving process. Needs `app.router`, so it stays with App. |
 
 ---

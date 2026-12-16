@@ -36,16 +36,19 @@ func PublishQueueReporting(f Fanout, topic string, depth int) (send func(payload
 		closed   bool
 		inflight sync.WaitGroup
 	)
-	sendItem, stopQueue := dropOldestQueue(func(it item) {
+	publish := func(payload []byte) error {
 		mu.Lock()
 		if closed {
 			mu.Unlock()
-			return
+			return nil
 		}
 		inflight.Add(1)
 		mu.Unlock()
 		defer inflight.Done()
-		if err := publishSafely(f, topic, it.payload); err != nil {
+		return publishSafely(f, topic, payload)
+	}
+	sendItem, stopQueue := dropOldestQueue(func(it item) {
+		if err := publish(it.payload); err != nil {
 			slog.Default().Debug("fanout: publish failed; message dropped (lossy lane)",
 				"topic", topic, "err", err)
 			reportFailed(it.failed, err)

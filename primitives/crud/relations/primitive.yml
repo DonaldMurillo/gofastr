@@ -112,6 +112,11 @@ invariants:
       - test: framework/crud.TestRelationsSweepUnsafeIdentifiersMatchNoRow
     applies:
       - framework/crud/readhooks.go
+  - id: many-to-many-pivot-key
+    rule: Many-to-many preloading accepts byte-valued parent keys and preserves a target column named __parent_id.
+    enforced_by:
+      - test: framework/crud.TestEagerLoadManyToManyByteParentKey
+      - test: framework/crud.TestEagerLoadJoinsOnDeclaredKeys
 decisions:
   - id: include-uses-the-eager-builder
     date: 2026-11-14
@@ -220,3 +225,11 @@ decisions:
       - option: Key it by the name the driver reports.
         why: Postgres reports a declared Sku as sku, and the row then missed the Date, JSON and Decimal decoding and the wire names, which all look up declared names.
     upholds: [eager-load-scrubs]
+  - id: scan-pivot-key-by-position
+    date: 2026-12-12
+    status: accepted
+    decision: Scan the final pivot column into a string separately from the target columns.
+    rejected:
+      - option: Use the pivot alias to find and format the key in a generic row.
+        why: The alias can hide a real column, and formatting a byte slice produces a list of byte values.
+    upholds: [many-to-many-pivot-key]

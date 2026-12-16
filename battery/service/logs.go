@@ -74,6 +74,9 @@ func printTail(w io.Writer, path string, n int) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	if n == 0 {
+		return fi, nil
+	}
 	start := max(fi.Size()-tailBytes, 0)
 	buf := make([]byte, fi.Size()-start)
 	nr, err := f.ReadAt(buf, start)

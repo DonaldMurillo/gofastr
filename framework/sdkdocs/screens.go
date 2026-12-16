@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -151,11 +152,15 @@ func (sc *indexScreen) Render() render.HTML {
 		heading(2, "Install"),
 		s.installTabs(m),
 	)
-	if ents := s.includedEntities(); len(ents) > 0 && (m == nil || m.Source != sdk.SourceOpenAPI) {
+	for _, e := range s.includedEntities() {
+		if !s.hasEntityMethods(e) {
+			continue
+		}
 		body = append(body,
 			heading(2, "Quickstart"),
-			s.quickstartTabs(ents[0]),
+			s.quickstartTabs(e),
 		)
+		break
 	}
 	return s.page("overview", "", body...)
 }
@@ -217,6 +222,27 @@ func humanBytes(n int64) string {
 	}
 }
 
+// With no manifest, the reference illustrates both generated clients.
+func (s *site) hasArtifact(key string) bool {
+	m, _, _ := s.resolved()
+	if m == nil {
+		return true
+	}
+	_, ok := m.Artifacts[key]
+	return ok
+}
+
+func (s *site) clientTabs(cfg ui.CodeTabsConfig, goSample, jsSample, curl ui.CodeSample) render.HTML {
+	var samples []ui.CodeSample
+	if s.hasArtifact("go") {
+		samples = append(samples, goSample)
+	}
+	if s.hasArtifact("js") {
+		samples = append(samples, jsSample)
+	}
+	return ui.CodeTabs(cfg, append(samples, curl)...)
+}
+
 func (s *site) installTabs(m *sdk.Manifest) render.HTML {
 	docsBase := sdk.ExampleHost(s.cfg.BaseURL) + s.cfg.BasePath
 	goInstall := "# Generate the Go SDK with: gofastr generate sdk --target=go"
@@ -229,17 +255,18 @@ go mod edit -replace %s=./%s
 go mod tidy`, docsBase, module, a.Directory)
 		}
 	}
-	jsInstall := fmt.Sprintf(`# Two plain files: download them, or import straight from this app:
-curl -LO %s/sdk/client.js
-curl -LO %s/sdk/client.d.ts
+	jsInstall := "curl -LO " + docsBase + "/sdk/client.js"
+	if s.hasArtifact("js-types") {
+		jsInstall += "\ncurl -LO " + docsBase + "/sdk/client.d.ts"
+	}
+	jsInstall += fmt.Sprintf(`
 
 # or, in the browser / Deno, with no download at all:
-# import { Client } from "%s/sdk/client.js";`,
-		docsBase, docsBase, docsBase)
+# import { Client } from "%s/sdk/client.js";`, docsBase)
 	curl := fmt.Sprintf(`# No SDK required: it's a plain HTTP API.
 curl -H "%s" %s/<entity>`, s.tokenHeaderLine("$API_TOKEN"), s.exampleOrigin())
 
-	return ui.CodeTabs(ui.CodeTabsConfig{Name: "sdk-install", Label: "Install"},
+	return s.clientTabs(ui.CodeTabsConfig{Name: "sdk-install", Label: "Install"},
 		ui.CodeSample{Label: "Go", Language: "shell", Code: goInstall},
 		ui.CodeSample{Label: "JS / TS", Language: "shell", Code: jsInstall},
 		ui.CodeSample{Label: "curl", Language: "shell", Code: curl},
@@ -269,7 +296,7 @@ console.log(page.total);`, origin, prop)
 	curlCode := fmt.Sprintf(`curl -H "%s" \
   "%s/%s?limit=25"`, s.tokenHeaderLine("$API_TOKEN"), origin, e.Config.Table)
 
-	return ui.CodeTabs(ui.CodeTabsConfig{Name: "sdk-quickstart", Label: "Quickstart"},
+	return s.clientTabs(ui.CodeTabsConfig{Name: "sdk-quickstart", Label: "Quickstart"},
 		ui.CodeSample{Label: "Go", Language: "go", Code: goCode},
 		ui.CodeSample{Label: "TypeScript", Language: "ts", Code: tsCode},
 		ui.CodeSample{Label: "curl", Language: "shell", Code: curlCode},
@@ -309,7 +336,7 @@ func (sc *authScreen) Render() render.HTML {
 	}
 	body = append(body,
 		heading(2, "Use the token"),
-		ui.CodeTabs(ui.CodeTabsConfig{Name: "sdk-auth-use"},
+		s.clientTabs(ui.CodeTabsConfig{Name: "sdk-auth-use"},
 			ui.CodeSample{Label: "Go", Language: "go", Code: `c := client.NewClient(baseURL, nil)
 c.Token = os.Getenv("API_TOKEN")`},
 			ui.CodeSample{Label: "TypeScript", Language: "ts", Code: `const api = new Client({ baseURL, token: process.env.API_TOKEN });`},
@@ -558,16 +585,7 @@ func (sc *entityScreen) customEndpointOps(e *entity.Entity) []endpointOp {
 			continue
 		}
 		path := openapi.EntityEndpointRoutePath(e, ep.Path, sc.site.cfg.APIPrefix)
-		desc := ep.Description
-		if desc == "" {
-			desc = "Custom endpoint" + map[bool]string{true: " (" + ep.Name + ")", false: ""}[ep.Name != ""]
-		}
-		if ep.SDK && ep.Name != "" {
-			desc += ": Go c." + upperFirst(casing.ToCamel(ep.Name)) + ", TypeScript api." + casing.ToCamel(cfg.Table) + "." + casing.ToCamel(ep.Name)
-		} else {
-			desc += ": use the SDK's Do escape hatch"
-		}
-		ops = append(ops, endpointOp{method, path, desc})
+		ops = append(ops, endpointOp{method, path, sc.site.endpointDescription(e, ep)})
 	}
 	return ops
 }
@@ -615,6 +633,34 @@ func (sc *entityScreen) endpointsTable(e *entity.Entity, id string) render.HTML 
 		{Key: "path", Header: "Path"},
 		{Key: "desc", Header: "Description"},
 	}, rows)
+}
+
+func (s *site) endpointDescription(e *entity.Entity, ep entity.Endpoint) string {
+	desc := ep.Description
+	if desc == "" {
+		desc = "Custom endpoint"
+		if ep.Name != "" {
+			desc += " (" + ep.Name + ")"
+		}
+	}
+	hasGo, hasJS := s.hasArtifact("go"), s.hasArtifact("js")
+	if !hasGo && !hasJS {
+		return desc
+	}
+	if !ep.SDK || ep.Name == "" || !s.hasEntityMethods(e) {
+		if hasGo {
+			return desc + ": use the SDK's Do escape hatch"
+		}
+		return desc + ": use api.do"
+	}
+	var calls []string
+	if hasGo {
+		calls = append(calls, "Go c."+upperFirst(casing.ToCamel(ep.Name)))
+	}
+	if hasJS {
+		calls = append(calls, "TypeScript api."+casing.ToCamel(e.Config.Table)+"."+casing.ToCamel(ep.Name))
+	}
+	return desc + ": " + strings.Join(calls, ", ")
 }
 
 func methodVariant(method string) ui.StatusVariant {
@@ -697,14 +743,12 @@ func (sc *entityScreen) exampleTabs(e *entity.Entity) render.HTML {
 	curlCode := fmt.Sprintf(`curl -H "%s" \
   "%s/%s%s"`, s.tokenHeaderLine("$API_TOKEN"), origin, cfg.Table, query)
 
-	if s.openAPIManifest() {
-		// The downloads are the OpenAPI document's SDKs, which have no
-		// entity methods: plain HTTP is the example that holds.
+	if !s.hasEntityMethods(e) {
 		return ui.CodeTabs(ui.CodeTabsConfig{Name: tabsName},
 			ui.CodeSample{Label: "curl", Language: "shell", Code: curlCode},
 		)
 	}
-	return ui.CodeTabs(ui.CodeTabsConfig{Name: tabsName},
+	return s.clientTabs(ui.CodeTabsConfig{Name: tabsName},
 		ui.CodeSample{Label: "Go", Language: "go", Code: goCode},
 		ui.CodeSample{Label: "TypeScript", Language: "ts", Code: tsCode},
 		ui.CodeSample{Label: "curl", Language: "shell", Code: curlCode},
@@ -796,10 +840,11 @@ func upperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// openAPIManifest reports downloads generated from an OpenAPI document.
-func (s *site) openAPIManifest() bool {
+// Without downloads, show examples for the full API. OpenAPI manifests
+// list no entities, and --only can limit an entity SDK to a subset.
+func (s *site) hasEntityMethods(e *entity.Entity) bool {
 	m, _, _ := s.resolved()
-	return m != nil && m.Source == sdk.SourceOpenAPI
+	return m == nil || slices.Contains(m.Entities, e.Config.Name)
 }
 
 // tokenHeaderLine is the header the SDKs send token in: the scheme an

@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/teststorage"
 )
 
 // A panicking extension tab fails that tab alone: the active tab's
@@ -202,5 +206,44 @@ func TestRecordChromeComesFromTranslator(t *testing.T) {
 	}()
 	if !strings.Contains(missingRec, "NICHT GEFUNDEN") {
 		t.Fatalf("not-found resolves through the translator:\n%s", missingRec)
+	}
+}
+
+// URL ?prefill_ never populates Image or File fields on a create screen, so
+// an untrusted link cannot inject external preview images/download links or
+// drop the required attribute from a required upload input.
+func TestCreatePrefillSkipsMediaFields(t *testing.T) {
+	t.Run("with-store", func(t *testing.T) { checkCreatePrefillSkipsMedia(t, true) })
+	t.Run("no-store", func(t *testing.T) { checkCreatePrefillSkipsMedia(t, false) })
+}
+
+func checkCreatePrefillSkipsMedia(t *testing.T, withStore bool) {
+	t.Helper()
+	opts := []testUIOption{withAPI(map[string]string{"products": "/api/products"})}
+	if withStore {
+		opts = append(opts, withStorage(teststorage.New(t, t.TempDir())))
+	}
+	x := newTestUIExt(t,
+		map[string]entity.EntityConfig{"products": {Fields: fields(
+			schema.Field{Name: "name", Type: schema.String, Required: true},
+			schema.Field{Name: "photo", Type: schema.Image, Required: true},
+			schema.Field{Name: "manual", Type: schema.File, Required: true},
+		), Exposure: &entity.ExposureConfig{Public: true}}},
+		nil, Extensions{FilesURL: "/uploads/"}, opts...)
+	q := "?prefill_name=Wrench&prefill_manual=https://evil.example/payload.exe&prefill_photo=https://evil.example/pixel.png"
+	body := string(x.ui.Create("products").Base("/products").RenderCtx(x.ctx("/products/create", q)))
+	if !strings.Contains(body, `value="Wrench"`) {
+		t.Fatalf("happy path prefill_name lost:\n%s", body)
+	}
+	if strings.Contains(body, "evil.example") {
+		t.Fatalf("create form reflected attacker media prefill URL:\n%s", body)
+	}
+	if !withStore {
+		return
+	}
+	for _, tag := range regexp.MustCompile(`<input[^>]*type="file"[^>]*>`).FindAllString(body, -1) {
+		if !strings.Contains(tag, "required") {
+			t.Fatalf("prefill stripped required from upload input: %s", tag)
+		}
 	}
 }

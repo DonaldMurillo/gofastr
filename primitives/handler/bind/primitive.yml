@@ -10,13 +10,17 @@ docs:
   - framework/docs/content/core-packages.md
 invariants:
   - id: source-priority
-    rule: Bind applies header, query, path, then the JSON body, a present later value replacing an earlier one and an absent body property keeping it, with tags on untagged embedded structs promoted and nil embedded pointers allocated only when a value arrives.
+    rule: Bind applies header, query, path, then the JSON body, a present later value replacing an earlier one and an absent body property keeping it, with tags on untagged embedded structs promoted and nil embedded pointers allocated only when a value arrives, and the body and an MCP tool param never write a field that only a header, query or path tag names, at any depth and inside an embedded struct, the key that names one being an unknown key while a json-tagged field that shadows it stays writable.
     enforced_by:
       - test: core/handler.TestBindSourcePriority
       - test: core/handler.TestBodyPriorityOverQuery
       - test: core/handler.TestBind_EmptyBodyKeepsQueryValues
       - test: core/handler.TestBindFillsEmbeddedTags
       - test: core/handler.TestBindLeavesUnusedEmbedNil
+      - test: core/handler.TestBodyCannotWriteSourceOwnedField
+      - test: core/handler.TestBodyCannotWriteNestedSourceOwnedField
+      - test: core/handler.TestBodyWritesJsonFieldOverPromotedSourceField
+      - test: core/handler.TestToolParamsCannotWriteSourceOwnedField
   - id: body-only-for-json
     rule: The body is decoded only under a Content-Type whose parsed media type is application/json or ends in +json, for struct and non-struct destinations alike, and capped at 1 MiB with a larger body a 413 that keeps the *http.MaxBytesError.
     enforced_by:

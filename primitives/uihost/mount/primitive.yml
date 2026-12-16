@@ -4,6 +4,14 @@ code:
   - framework/uihost/mount.go
   - framework/uihost/routematch.go
 invariants:
+  - id: unclean-path-never-reaches-a-screen
+    rule: A request whose wire spelling carries a dot segment, a backslash or an empty segment is answered as a URL no route matches, so it never reaches a screen, its guards or its params.
+    enforced_by:
+      - test: framework/uihost.TestUncleanPathNeverReachesGate
+  - id: method-page-path-strips-invisibles
+    rule: The 405 page echoes the request path with its invisible characters stripped.
+    enforced_by:
+      - test: framework/uihost.TestMethodPagePathStripsInvisibles
   - id: serve-and-predicate-agree
     rule: resolvesStaticOrScreen reports true for exactly the paths serveOrRender answers with something other than 404, because both find a static file through staticRootFile and staticFSFile and a dynamic llm.md through dynamicLLMMD.
     enforced_by:
@@ -138,11 +146,12 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestSweepCoreStaticNotFoundPageNeedsRootLayout
   - id: route-match-on-context
-    rule: RouteMatchMiddleware puts the screen match on the context of a request whose path resolves, and nothing on one whose path does not.
+    rule: RouteMatchMiddleware puts the screen match on the context of a request whose path resolves, judged on the wire spelling as the page handler judges it, and nothing on one whose path does not.
     enforced_by:
       - test: framework/uihost.TestRouteMatchMiddlewarePopulatesContext
       - test: framework/uihost.TestRouteMatchMiddlewarePicksSubroute
       - test: framework/uihost.TestRouteMatchMiddlewareUnknownStill404
+      - test: framework/uihost.TestRouteMatchJudgesTheWireSpelling
   - id: from-header-in-routing-form
     rule: fromPath turns X-Gofastr-From's path into routing form and passes its query and fragment through as sent.
     enforced_by:

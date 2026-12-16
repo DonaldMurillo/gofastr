@@ -90,6 +90,8 @@
       method: 'POST',
       headers: _csrf({ 'Content-Type': 'application/json' }),
       body,
+      credentials: 'same-origin',
+      redirect: 'error',
     }).catch(() => {});
   };
 
@@ -195,6 +197,7 @@
       // clean by the time the page unloads.
       formResult(form, resp.ok);
       if (resp.redirected && resp.url) {
+        if (!NS._originOK(resp.url)) throw new Error('cross-origin redirect');
         // A hard navigation preserves the original form contract: the target
         // may not be in the SPA route table, and rebuilding also resets SSE.
         window.location.assign(resp.url);
@@ -336,8 +339,8 @@
       && Object.prototype.hasOwnProperty.call(NS._widgets, widgetName)
       && NS._widgets[widgetName];
     // Bodyless writes also need JSON content type; fetch owns multipart boundaries.
-    const headers = _csrf(body instanceof FormData || method === 'GET' || method === 'HEAD'
-      ? {} : { 'Content-Type': 'application/json' });
+    const headers = method === 'GET' || method === 'HEAD'
+      ? {} : _csrf(body instanceof FormData ? {} : { 'Content-Type': 'application/json' });
     if (widgetName) headers['X-FUI-Widget'] = widgetName;
 
     // Signal-targeted requests stay clickable because their abort controller

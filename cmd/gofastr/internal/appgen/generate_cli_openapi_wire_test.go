@@ -97,7 +97,8 @@ func buildOAPets(t *testing.T, dir, doc string, args ...string) string {
 // oaCLIEnv is an environment with an empty config directory.
 func oaCLIEnv(t *testing.T, extra ...string) []string {
 	home := t.TempDir()
-	return append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config")}, extra...)
+	cfgDir := filepath.Join(home, ".config")
+	return append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "XDG_CONFIG_HOME=" + cfgDir, "APPDATA=" + cfgDir}, extra...)
 }
 
 // The --from-openapi CLI sends its token on every request, so its client

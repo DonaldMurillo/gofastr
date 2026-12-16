@@ -24,3 +24,28 @@ func TestEnumNeedsValues(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclarationConfigOwnsEnumValues(t *testing.T) {
+	decl := EntityDeclaration{
+		Name: "articles",
+		Fields: []FieldDeclaration{{
+			Name: "stage", Type: "enum", Values: []string{"draft", "published"}, Default: "draft",
+		}},
+	}
+	first, err := decl.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := decl.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Fields[0].Values[0] = "pending"
+	second.Fields[0].Default = "pending"
+	if err := Define("reviews", second).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Define("articles", first).Validate(); err != nil {
+		t.Fatalf("customizing reviews changed the allowed article stages: %v", err)
+	}
+}

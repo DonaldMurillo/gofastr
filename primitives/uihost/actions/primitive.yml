@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/interactive-patterns.md
 invariants:
+  - id: action-page-judged-canonical
+    rule: A server action is judged by the screen policy on the canonical path of the page it names, its dot segments removed, its empty segments folded and its query and fragment left out, as a navigation to that page would be routed.
+    enforced_by:
+      - test: framework/uihost.TestActionPageJudgedCanonical
   - id: compile-actions-first-wins
     rule: CompileActions under an id already compiled returns the first registry's JS and keeps the first registry.
     enforced_by:

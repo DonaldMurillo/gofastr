@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -158,6 +159,29 @@ func cognitUnparsableAndInit(g *gateRepo) {
 	g.mustPass("two listed init funcs")
 	g.write("scripts/gocognit-baseline.txt", "36 a/a.go init\n36 a/a.go init\n")
 	g.mustFail("an init that outgrew its pair", "45 a/a.go init (listed: 36)")
+}
+
+//gofastr:test-reads /scripts/gocognit.sh
+func TestCognitGateRefusesMissingTrackedFile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds gocognit through go install")
+	}
+	g := newGateRepo(t, "gocognit.sh")
+	g.write("a/a.go", cognitSource("A", cognitBody))
+	g.write("b/b.go", "package b\n\nfunc B() int { return 1 }\n")
+	g.mustPass("the first --rebaseline", "--rebaseline")
+	// The deletion stays unstaged, as a split commit leaves it: the index
+	// still lists b/b.go and the working tree does not hold it.
+	if err := os.Remove(filepath.Join(g.dir, "b", "b.go")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(g.bash, "scripts/"+g.script)
+	cmd.Dir = g.dir
+	cmd.Env = g.env
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "b.go") {
+		t.Fatalf("expected the gate to report missing tracked b.go, got %v:\n%s", err, out)
+	}
 }
 
 //gofastr:test-reads /scripts/gocognit.sh
@@ -428,11 +452,8 @@ func hookStopsAtGateWithin(t *testing.T, hook string, timeout time.Duration) err
 func hookVars(hook string) []string {
 	named := map[string]bool{}
 	for _, m := range regexp.MustCompile(`\$\{?#?([A-Za-z_][A-Za-z0-9_]*)`).FindAllStringSubmatch(hook, -1) {
-		switch name := m[1]; {
-		case name == "PATH", name == "HOME", name == "TMPDIR", name == "PWD", name == "IFS",
-			name == "GOFASTR_AFFECTED_BASE", strings.HasPrefix(name, "GIT_"):
-		default:
-			named[name] = true
+		if !isReservedHookVar(m[1]) {
+			named[m[1]] = true
 		}
 	}
 	names := make([]string, 0, len(named))
@@ -443,11 +464,33 @@ func hookVars(hook string) []string {
 	return names
 }
 
+func isReservedHookVar(name string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(name, "PATH") || strings.EqualFold(name, "HOME") ||
+			strings.EqualFold(name, "TMPDIR") || strings.EqualFold(name, "PWD") ||
+			strings.EqualFold(name, "IFS") || strings.EqualFold(name, "GOFASTR_AFFECTED_BASE") ||
+			strings.HasPrefix(strings.ToUpper(name), "GIT_")
+	}
+	switch name {
+	case "PATH", "HOME", "TMPDIR", "PWD", "IFS", "GOFASTR_AFFECTED_BASE":
+		return true
+	}
+	return strings.HasPrefix(name, "GIT_")
+}
+
+func hookEnvKey(name string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(name)
+	}
+	return name
+}
+
 // hookRunStopsAtGate runs hook in a scratch checkout where go and gofmt do
-// nothing and scripts/gocognit.sh records its arguments and the base it
-// reads from the environment and exits 1. It returns nil only when the
-// hook ran the gate with no arguments and no base, exited non-zero within
-// timeout, and ran go no more after it.
+// nothing, the real scripts/run-chunked.sh feeds gofmt no path, and
+// scripts/gocognit.sh records its arguments and the base it reads from the
+// environment and exits 1. It returns nil only when the hook ran the gate
+// with no arguments and no base, exited non-zero within timeout, and ran go
+// no more after it.
 func hookRunStopsAtGate(t *testing.T, hook string, set func(string) bool, timeout time.Duration) error {
 	t.Helper()
 	dir := t.TempDir()
@@ -455,10 +498,15 @@ func hookRunStopsAtGate(t *testing.T, hook string, set func(string) bool, timeou
 	if err != nil {
 		t.Fatal(err)
 	}
+	chunked, err := os.ReadFile("../../scripts/run-chunked.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Join(dir, "goroot")
 	files := map[string]string{
 		".githooks/pre-commit":               hook,
 		"internal/hookenv/strip-git-path.sh": string(strip),
+		"scripts/run-chunked.sh":             string(chunked),
 		"scripts/gocognit.sh":                "#!/bin/sh\necho \"$# ${GOFASTR_AFFECTED_BASE-unset}\" >\"$(dirname \"$0\")/../gate.ran\"\nexit 1\n",
 		"bin/go": "#!/bin/sh\n[ ! -f " + shQuote(filepath.Join(dir, "gate.ran")) + " ] || echo \"$*\" >>" +
 			shQuote(filepath.Join(dir, "after.log")) + "\n[ \"$1 $2\" != \"env GOROOT\" ] || echo " + shQuote(root) + "\n",
@@ -481,7 +529,7 @@ func hookRunStopsAtGate(t *testing.T, hook string, set func(string) bool, timeou
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", ".githooks/pre-commit")
+	cmd := exec.CommandContext(ctx, shBinary(t), ".githooks/pre-commit")
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, time.Second
 	out, _ := cmd.CombinedOutput()
 	ran, err := os.ReadFile(filepath.Join(dir, "gate.ran"))
@@ -505,18 +553,20 @@ func hookRunStopsAtGate(t *testing.T, hook string, set func(string) bool, timeou
 // first on PATH, no inherited GIT_ or GOFASTR_ variable, and each variable
 // hookVars lists set to 1 when set says so and left out otherwise.
 func hookEnv(dir, hook string, set func(string) bool) []string {
+	vars := hookVars(hook)
 	named := map[string]bool{}
-	for _, name := range hookVars(hook) {
-		named[name] = true
+	for _, name := range vars {
+		named[hookEnvKey(name)] = true
 	}
 	env := []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if name != "PATH" && !named[name] && !strings.HasPrefix(name, "GIT_") && !strings.HasPrefix(name, "GOFASTR_") {
+		key := hookEnvKey(name)
+		if key != hookEnvKey("PATH") && !named[key] && !strings.HasPrefix(key, "GIT_") && !strings.HasPrefix(key, "GOFASTR_") {
 			env = append(env, kv)
 		}
 	}
-	for name := range named {
+	for _, name := range vars {
 		if set(name) {
 			env = append(env, name+"=1")
 		}

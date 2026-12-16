@@ -10,15 +10,17 @@ invariants:
     enforced_by:
       - test: battery/log.TestMCPMutationGated
   - id: host-gate-holds-in-dev
-    rule: A host that enabled MCP itself and set MCPGate keeps that gate on the read tools in dev; when dev is what turned MCP on, the read tools follow the set_level gate, which dev leaves open unless the host allowed mutation itself.
+    rule: A host that enabled MCP itself keeps its gate (MCPGate or the default admin gate) on the read tools (log_recent, log_filter, log_metrics) in dev even when dev enabled mutation; when dev is what turned MCP on, all three read tools stay open in dev and are marked dev-implied so UnregisterDevImpliedTools withdraws them together with log_set_level.
     enforced_by:
       - test: battery/log.TestLogMCPGateHoldsInDev
       - test: battery/log.TestLogMCPGateOverridesRole
+      - test: battery/log.TestExplicitReadToolsStayGatedInDev
   - id: tools-require-admin
-    rule: Without MCPGate, every tool refuses an anonymous or non-admin caller.
+    rule: Without MCPGate, every tool refuses an anonymous, non-admin, or tenant-scoped caller.
     enforced_by:
       - test: battery/log.TestLogToolsRequireAdmin
       - test: battery/log.TestLogReadToolsRefuseAnonCaller
+      - test: battery/log.TestLogMCPToolsRefuseTenantAdmin
   - id: tools-carry-listing-hints
     rule: Every log tool lists as idempotent, closed-world and not destructive, and every one but log_set_level as read-only.
     enforced_by:

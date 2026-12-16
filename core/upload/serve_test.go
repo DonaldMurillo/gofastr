@@ -3,12 +3,14 @@ package upload
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // mountServe mounts ServeHandler on a stdlib ServeMux at
@@ -26,6 +28,40 @@ func saveKey(t *testing.T, storage Storage, key, content string) {
 	if err := storage.Save(context.Background(), key, strings.NewReader(content)); err != nil {
 		t.Fatalf("Save(%q): %v", key, err)
 	}
+}
+
+type truncatedStorage struct {
+	nopStorage
+	data string
+}
+
+func (s truncatedStorage) Get(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(io.MultiReader(strings.NewReader(s.data), iotest.ErrReader(io.ErrUnexpectedEOF))), nil
+}
+
+func TestServeHandlerTruncatedStream(t *testing.T) {
+	t.Run("during sniff", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		h := mountServe(t, truncatedStorage{data: "partial"})
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/uploads/file", nil))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500 for a truncated object", rec.Code)
+		}
+	})
+	t.Run("after headers", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		data := strings.Repeat("a", 1024)
+		h := mountServe(t, truncatedStorage{data: data})
+		defer func() {
+			if v := recover(); v != http.ErrAbortHandler {
+				t.Fatalf("recover = %v, want http.ErrAbortHandler after %d bytes", v, rec.Body.Len())
+			}
+			if rec.Body.String() != data {
+				t.Fatalf("sent %d bytes before abort, want %d", rec.Body.Len(), len(data))
+			}
+		}()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/uploads/file", nil))
+	})
 }
 
 // TestServeHandlerBlocksTraversal proves path-traversal defense in the

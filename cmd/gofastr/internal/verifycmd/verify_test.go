@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1044,7 +1045,7 @@ func TestParseVerifyArgsRejectsAWordAfterTheRoot(t *testing.T) {
 			t.Errorf("parseVerifyArgs(%q) accepted the last word", args)
 			continue
 		}
-		if last := args[len(args)-1]; !strings.Contains(err.Error(), last) {
+		if last := args[len(args)-1]; !strings.Contains(err.Error(), last) && !strings.Contains(err.Error(), strconv.Quote(last)) {
 			t.Errorf("parseVerifyArgs(%q): error does not name %q: %v", args, last, err)
 		}
 	}

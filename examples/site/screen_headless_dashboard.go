@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -665,7 +666,7 @@ func serveHeadlessSettings(w http.ResponseWriter, r *http.Request) {
 		island = true
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 		if err := r.ParseMultipartForm(8 << 10); err != nil {
-			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			if bodylimit.TooLarge(err) {
 				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 				return
 			}

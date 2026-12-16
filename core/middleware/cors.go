@@ -127,11 +127,11 @@ func (s stripCredsWriter) ReadFrom(src io.Reader) (int64, error) {
 	return io.Copy(s.ResponseWriter, src)
 }
 
-func (s stripCredsWriter) Flush() {
+func (s stripCredsWriter) Flush() { _ = s.FlushError() }
+
+func (s stripCredsWriter) FlushError() error {
 	s.stripCredentialsForWildcard()
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(s.ResponseWriter).Flush()
 }
 
 func (s stripCredsWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {

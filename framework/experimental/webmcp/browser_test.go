@@ -182,7 +182,7 @@ func webmcpBrowserCtx(t *testing.T, native bool) context.Context {
 		chromedp.Flag("headless", true),
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
-		chromedp.WSURLReadTimeout(90*time.Second),
+		chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 	)
 	feature := "enable-blink-features"
 	if !native {

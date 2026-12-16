@@ -7,24 +7,28 @@ docs:
   - framework/docs/content/web-bot-auth.md
 invariants:
   - id: agent-url-shape
-    rule: A Signature-Agent URL must be https with a host and no userinfo; a directory-type one must be a bare origin and resolves to its well-known directory, and a jwks_uri one is fetched as sent with only its fragment dropped.
+    rule: A Signature-Agent URL must be https with a non-empty hostname (a port-only host is refused) and no userinfo; a directory-type one must be a bare origin and resolves to its well-known directory, and a jwks_uri one is fetched as sent with only its fragment dropped.
     enforced_by:
       - test: core/webbotauth.TestParseAgentRef_SchemeAndShapeRules
+      - test: core/webbotauth.TestAgentRefRefusesEmptyAndAltHosts
   - id: fetch-never-reaches-internal
-    rule: Discovery refuses an internal name or literal, any internal DNS answer within a 2s lookup run under at most 8 concurrent lookups (busy beyond that), and any internal address at dial time, through no proxy.
+    rule: Discovery runs netguard.CheckHostLiteral before the lookup budget (refusing internal names, ambiguous leading-zero IPv4 spellings and internal literals in every spelling, and skipping DNS only for canonical public IP literals), refuses any internal DNS answer within a 2s lookup run under at most 8 concurrent lookups (busy beyond that), and refuses any internal address at dial time, through no proxy.
     enforced_by:
       - test: core/webbotauth.TestCheckHostPublic_RefusesInternal
       - test: core/webbotauth.TestCheckHostPublic_LookupsAreBounded
       - test: core/webbotauth.TestCheckHostPublic_LiteralIPSkipsTheLookupBudget
+      - test: core/webbotauth.TestAgentRefRefusesEmptyAndAltHosts
+      - test: core/webbotauth.TestLegacyPublicHostStillResolves
       - test: core/webbotauth.TestDialGuard_RefusesInternalDial
   - id: fetch-bounded
-    rule: A fetch follows no redirect, accepts only 200 with a directory or JSON content type, reads at most 256 KiB, runs under a 5s deadline detached from the caller's cancellation, and holds one of 8 global and 2 per-registrable-domain slots, waiting at most 2s for one before ErrResolverBusy.
+    rule: A fetch follows no redirect, accepts only 200 with a directory or JSON content type, reads at most 256 KiB, runs under a 5s deadline detached from the caller's cancellation, and holds one of 8 global and 2 per-registrable-domain slots (with trailing dots stripped and IP literals canonicalized), waiting at most 2s for one before ErrResolverBusy.
     enforced_by:
       - test: core/webbotauth.TestFetch_DoesNotFollowRedirects
       - test: core/webbotauth.TestFetch_Non200AndContentType
       - test: core/webbotauth.TestFetch_SizeCap
       - test: core/webbotauth.TestFetch_WallClockTimeout
       - test: core/webbotauth.TestSlowOriginLeavesSlotsForOthers
+      - test: core/webbotauth.TestSlowTrailingDotCannotStarveSlots
       - test: core/webbotauth.TestFetchSlotWaitIsBounded
       - test: core/webbotauth.TestBusyKeyFetchIsRetryable
   - id: cache-evidence-rules

@@ -59,41 +59,84 @@ func RenderAppSpecCode(bp appspec.AppSpec) ([]GeneratedFile, error) {
 func renderAppSpec(bp appspec.AppSpec, entityOrderOffset, screenOrderOffset int, fonts bool) ([]GeneratedFile, error) {
 	bp = appspec.AppSpecSynthesizeCRUDScreens(bp)
 	bp = ExpandAppSpecSeed(bp)
-	var files []GeneratedFile
-	if bp.App.Module != "" {
-		files = append(files, GeneratedFile{Name: "main.go", Content: RenderAppSpecMain(bp)})
-		files = append(files, GeneratedFile{Name: "i18n.go", Content: appSpecI18nGo})
-		files = append(files, GeneratedFile{Name: "i18n_test.go", Content: appSpecI18nTestGo})
-		files = append(files, GeneratedFile{Name: "locales/README.md", Content: strings.Replace(appSpecLocalesReadme, "{{pick}}", appSpecLocalesPick(bp), 1)})
+	files := renderAppSpecModuleFiles(bp)
+	entityFiles, err := renderAppSpecEntityFiles(bp, entityOrderOffset)
+	if err != nil {
+		return nil, err
 	}
-	if len(bp.Entities) > 0 {
-		decls := make([]framework.EntityDeclaration, len(bp.Entities))
-		copy(decls, bp.Entities)
-		for i := range decls {
-			decls[i].Endpoints = nil
-		}
-		entityFiles, err := renderGeneratedProjectWithOrder(decls, entityOrderOffset)
-		if err != nil {
-			return nil, err
-		}
-		endpointFiles, client, err := renderAppSpecEndpoints(bp, decls, entityFiles)
-		if err != nil {
-			return nil, err
-		}
-		for _, file := range entityFiles {
-			if client != "" && filepath.ToSlash(file.Name) == "client/client.go" {
-				file.Content = client
-			}
-			files = append(files, GeneratedFile{Name: filepath.Join("entities", file.Name), Content: file.Content})
-		}
-		files = append(files, endpointFiles...)
-	} else if len(bp.Endpoints) > 0 {
-		return nil, fmt.Errorf("app spec: endpoints hang under entities, and the app spec declares none")
-	} else if bp.App.Module != "" {
-		files = append(files, GeneratedFile{Name: filepath.Join("entities", "register.go"), Content: RenderRegisterSeam()})
+	files = append(files, entityFiles...)
+	coreFiles, err := renderAppSpecCoreFiles(bp, screenOrderOffset)
+	if err != nil {
+		return nil, err
 	}
-	emitsApp := bp.App.Name != "" || bp.App.Module != "" || bp.App.DBDriver != "" || bp.App.DBURL != "" || bp.App.StaticDir != "" || bp.App.OutputDir != "" || appspec.AppSpecHasTheme(bp.App) || len(bp.Screens) > 0 || len(bp.Middleware) > 0 || len(bp.Plugins) > 0
-	files = append(files, appSpecScreenFiles(bp, screenOrderOffset)...)
+	files = append(files, coreFiles...)
+	viewFiles, err := renderAppSpecViewStubs(bp)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, viewFiles...)
+	files = append(files, renderAppSpecSupportFiles(bp, fonts)...)
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	if err := assertAppSpecGoParses(files); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+func renderAppSpecModuleFiles(bp appspec.AppSpec) []GeneratedFile {
+	if bp.App.Module == "" {
+		return nil
+	}
+	return []GeneratedFile{
+		{Name: "main.go", Content: RenderAppSpecMain(bp)},
+		{Name: "i18n.go", Content: appSpecI18nGo},
+		{Name: "i18n_test.go", Content: appSpecI18nTestGo},
+		{Name: "locales/README.md", Content: strings.Replace(appSpecLocalesReadme, "{{pick}}", appSpecLocalesPick(bp), 1)},
+	}
+}
+
+func renderAppSpecEntityFiles(bp appspec.AppSpec, entityOrderOffset int) ([]GeneratedFile, error) {
+	if len(bp.Entities) == 0 {
+		if len(bp.Endpoints) > 0 {
+			return nil, fmt.Errorf("app spec: endpoints hang under entities, and the app spec declares none")
+		}
+		if bp.App.Module != "" {
+			return []GeneratedFile{{Name: "entities/register.go", Content: RenderRegisterSeam()}}, nil
+		}
+		return nil, nil
+	}
+	decls := make([]framework.EntityDeclaration, len(bp.Entities))
+	copy(decls, bp.Entities)
+	for i := range decls {
+		decls[i].Endpoints = nil
+	}
+	entityFiles, err := renderGeneratedProjectWithOrder(decls, entityOrderOffset)
+	if err != nil {
+		return nil, err
+	}
+	endpointFiles, client, err := renderAppSpecEndpoints(bp, decls, entityFiles)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]GeneratedFile, 0, len(entityFiles)+len(endpointFiles))
+	for _, file := range entityFiles {
+		if client != "" && filepath.ToSlash(file.Name) == "client/client.go" {
+			file.Content = client
+		}
+		files = append(files, GeneratedFile{Name: path.Join("entities", filepath.ToSlash(file.Name)), Content: file.Content})
+	}
+	return append(files, endpointFiles...), nil
+}
+
+func appSpecEmitsApp(bp appspec.AppSpec) bool {
+	return bp.App.Name != "" || bp.App.Module != "" || bp.App.DBDriver != "" || bp.App.DBURL != "" ||
+		bp.App.StaticDir != "" || bp.App.OutputDir != "" || appspec.AppSpecHasTheme(bp.App) ||
+		len(bp.Screens) > 0 || len(bp.Middleware) > 0 || len(bp.Plugins) > 0
+}
+
+func renderAppSpecCoreFiles(bp appspec.AppSpec, screenOrderOffset int) ([]GeneratedFile, error) {
+	emitsApp := appSpecEmitsApp(bp)
+	files := appSpecScreenFiles(bp, screenOrderOffset)
 	if len(bp.Screens) == 0 && emitsApp {
 		files = append(files, GeneratedFile{Name: "screens_register.go", Content: appSpecScreensRegisterGo})
 	}
@@ -106,39 +149,47 @@ func renderAppSpec(bp appspec.AppSpec, entityOrderOffset, screenOrderOffset int,
 	if emitsApp {
 		files = append(files, GeneratedFile{Name: "app.go", Content: RenderAppSpecApp(bp)})
 	}
-	if appSpecHasMarketing(bp) {
-		if bp.App.Module == "" {
-			return nil, fmt.Errorf("marketing screens need a Go module (set app.module, or generate inside a go.mod): the generated header/footer live in subpackages the app imports by module path")
-		}
-		chromeImport := appSpecImportBase(bp)
-		for _, pkg := range []string{"siteheader", "sitefooter"} {
-			chrome, _, _, cerr := copyCanonicalPackage(pkg, chromeImport+"/"+pkg)
-			if cerr != nil {
-				return nil, cerr
-			}
-			for _, f := range chrome {
-				files = append(files, GeneratedFile{Name: pkg + "/" + f.Name, Content: f.Content})
-			}
-		}
+	chromeFiles, err := renderAppSpecMarketingChrome(bp)
+	if err != nil {
+		return nil, err
 	}
+	files = append(files, chromeFiles...)
 	if emitsApp {
 		files = append(files, GeneratedFile{Name: "extensions.go", Content: appSpecExtensionsGo})
 	}
+	return files, nil
+}
+
+func renderAppSpecMarketingChrome(bp appspec.AppSpec) ([]GeneratedFile, error) {
+	if !appSpecHasMarketing(bp) {
+		return nil, nil
+	}
+	if bp.App.Module == "" {
+		return nil, fmt.Errorf("marketing screens need a Go module (set app.module, or generate inside a go.mod): the generated header/footer live in subpackages the app imports by module path")
+	}
+	var files []GeneratedFile
+	chromeImport := appSpecImportBase(bp)
+	for _, pkg := range []string{"siteheader", "sitefooter"} {
+		chrome, _, _, cerr := copyCanonicalPackage(pkg, chromeImport+"/"+pkg)
+		if cerr != nil {
+			return nil, cerr
+		}
+		for _, f := range chrome {
+			files = append(files, GeneratedFile{Name: pkg + "/" + f.Name, Content: f.Content})
+		}
+	}
+	return files, nil
+}
+
+func renderAppSpecViewStubs(bp appspec.AppSpec) ([]GeneratedFile, error) {
 	stub, err := renderViewStubs()
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, stub)
+	files := []GeneratedFile{stub}
 	views := appSpecFuncViews(bp)
 	for _, decl := range bp.Entities {
-		hasViews := false
-		for _, view := range views {
-			if view[0] == decl.Name {
-				hasViews = true
-				break
-			}
-		}
-		if !hasViews {
+		if !entityHasFuncViews(decl.Name, views) {
 			continue
 		}
 		registration, err := renderEntityViewStubs(decl.Name, views)
@@ -147,7 +198,20 @@ func renderAppSpec(bp appspec.AppSpec, entityOrderOffset, screenOrderOffset int,
 		}
 		files = append(files, registration)
 	}
+	return files, nil
+}
 
+func entityHasFuncViews(entity string, views [][2]string) bool {
+	for _, view := range views {
+		if view[0] == entity {
+			return true
+		}
+	}
+	return false
+}
+
+func renderAppSpecSupportFiles(bp appspec.AppSpec, fonts bool) []GeneratedFile {
+	var files []GeneratedFile
 	if appSpecNeedsAuthHooks(bp) {
 		files = append(files, GeneratedFile{Name: "auth_hooks.go", Content: appSpecAuthHooksGo(bp)})
 	}
@@ -163,12 +227,7 @@ func renderAppSpec(bp appspec.AppSpec, entityOrderOffset, screenOrderOffset int,
 		fontFiles, _ := appSpecFontAssets(bp)
 		files = append(files, fontFiles...)
 	}
-	files = append(files, appSpecPWAIconAssets(bp)...)
-	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
-	if err := assertAppSpecGoParses(files); err != nil {
-		return nil, err
-	}
-	return files, nil
+	return append(files, appSpecPWAIconAssets(bp)...)
 }
 
 func assertAppSpecGoParses(files []GeneratedFile) error {

@@ -443,3 +443,73 @@ func TestDeleteFileField_RemovesVariants(t *testing.T) {
 		t.Errorf("SECURITY: [CHAIN8-R3] rendition %q still exists in storage after DeleteFileField", variant)
 	}
 }
+
+// Property: FileField.Validate and ImageDerivatives.Validate allow-list URL
+// schemes (http, https, relative) across FileField.URL, FileField.StorageRef,
+// and DerivedVariant.StorageRef, refusing file:, blob:, protocol-relative //,
+// and javascript: on every surface.
+func TestFileFieldURLSchemeAllowList(t *testing.T) {
+	t.Parallel()
+
+	badSchemes := []struct {
+		name string
+		val  string
+	}{
+		{"file scheme", "file:///etc/passwd"},
+		{"blob scheme", "blob:https://evil.example/id"},
+		{"protocol relative", "//evil.example/x.png"},
+		{"javascript scheme", "javascript:alert(1)"},
+	}
+	surfaces := []struct {
+		name string
+		make func(string) *file.FileField
+	}{
+		{"FileField.URL", func(v string) *file.FileField { return &file.FileField{URL: v} }},
+		{"FileField.StorageRef", func(v string) *file.FileField { return &file.FileField{StorageRef: v} }},
+		{"Variant.StorageRef", func(v string) *file.FileField {
+			return &file.FileField{Image: &file.ImageDerivatives{Variants: []file.DerivedVariant{{StorageRef: v}}}}
+		}},
+	}
+	for _, s := range surfaces {
+		for _, bc := range badSchemes {
+			t.Run(s.name+"/"+bc.name, func(t *testing.T) {
+				if err := s.make(bc.val).Validate(); !errors.Is(err, file.ErrFileFieldURLScheme) {
+					t.Errorf("%s(%q): err = %v, want ErrFileFieldURLScheme", s.name, bc.val, err)
+				}
+			})
+		}
+	}
+
+	ok := &file.FileField{
+		URL:        "https://cdn.example.com/photo.png",
+		StorageRef: "uploads/posts/cover/photo_1_ab.png",
+		MimeType:   "image/png",
+		Image:      &file.ImageDerivatives{BlurHash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj"},
+	}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("valid FileField rejected: %v", err)
+	}
+}
+
+// Property: ImageDerivatives.BlurHash rejects C0/DEL control bytes and
+// C1/invisible/bidi runes like every other persisted FileField string.
+func TestBlurHashRejectsControlRunes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		bh   string
+	}{
+		{"crlf", "LEHV6n\r\nX-Injected: 1"},
+		{"nul", "LEHV6n\x00bad"},
+		{"bidi rlo", "LEHV6n\u202Ebad"},
+		{"c1 control", "LEHV6n\u009Bbad"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &file.ImageDerivatives{BlurHash: tc.bh}
+			if err := d.Validate(); !errors.Is(err, file.ErrFileFieldControlBytes) {
+				t.Errorf("BlurHash(%q): err = %v, want ErrFileFieldControlBytes", tc.bh, err)
+			}
+		})
+	}
+}

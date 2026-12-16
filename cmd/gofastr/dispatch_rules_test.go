@@ -29,7 +29,7 @@ func TestHelpFlagNeverRunsACommandWithoutItsOwnHelp(t *testing.T) {
 }
 
 func TestUnknownCommandSuggestsPluginsUnlessTheyAreOff(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 	bin := buildMockPluginBinary(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
 	if _, errOut, code := runDispatch(t, "plugin", "add", "native", bin); code != 0 {
@@ -47,7 +47,7 @@ func TestUnknownCommandSuggestsPluginsUnlessTheyAreOff(t *testing.T) {
 }
 
 func TestJSONHelpSkipsPluginHooks(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 	bin := buildMockPluginBinary(t, `package main
 import (

@@ -5,6 +5,7 @@ package owner
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 )
 
@@ -57,5 +58,12 @@ func Get(ctx context.Context) (any, bool) {
 	if p == nil {
 		return nil, false
 	}
-	return (*p)(ctx)
+	id, ok := (*p)(ctx)
+	if !ok || id == nil {
+		return nil, false
+	}
+	if s, isStr := id.(string); isStr && strings.TrimSpace(s) == "" {
+		return nil, false
+	}
+	return id, true
 }

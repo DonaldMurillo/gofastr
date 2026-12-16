@@ -36,6 +36,84 @@
 - **Live phone preview** — Plain HTTP on a LAN or tailnet IP drops the Secure session cookie: HTML renders but `/__gofastr/widgets` returns 401. Run `env -u GOFASTR_DEV PORT=127.0.0.1:20886 go run ./examples/site` without exporting. Worktree isolation can remap the port. Check `tailscale serve status` for existing routes, then use `tailscale serve --bg --https=443 http://127.0.0.1:<actual-port>` with the logged listener. Test menu and search taps on the private HTTPS URL and confirm `X-Gofastr-Partial: true` on the tour swap. Remove this proxy with `tailscale serve --https=443 off` when retiring the preview.
 - **Next time** — Scope link checks to the article or the menu: both can contain the same URL. Run `TestE2E_SectionLayers` for live outlet swaps and export separately with `--export-base /gofastr` to check static links.
 
+## 2026-12-13 - Check the database result at the write boundary
+
+- Scope: auth, SQL replay storage.
+- Trigger: a database clock predicate evaluated before a write can be stale by the time the database resolves a conflict.
+- Approach: check the database time again in `RETURNING`, preserve the local completion check, and reject typed-nil stores during initialization.
+- Evidence: `TestOAuthStateExpiryUsesAuthoritativeDBClock` covers a false database result while local time is live; `TestOAuthStatePostgresExpiryAtInsert` moves the row to expiry at write time and `TestOAuthStatePostgresConcurrentBootstrap` exercises concurrent startup on real PostgreSQL with `TEST_POSTGRES_DSN` set.
+- Next time: run the PostgreSQL test with `-v` and verify it ran rather than skipped before claiming coverage.
+- Startup: planning the insert checks its conflict target but misses extra required columns. Check column metadata too (including SQLite `DEFAULT NULL` and PostgreSQL deferrable nonce keys), and rederive automatic storage on retry after a database swap (`TestOAuthStateRejectsMissingColumnDefaults`, `TestOAuthRetryFollowsReplacementUserStore`).
+
+## 2026-12-13 - Check subscriptions on retained nodes
+
+- An RPC can change a marker without inserting a node. Keep the observer filtered to the two subscription attributes and use the SSE scanner directly once loaded. `TestSSEFollowsMarkerChangesInPlace` exercises cold load, close, and reopen in Chrome.
+- Start observing the body after seeding the SSR bundle. A synchronous head script sees parser insertions before that point and can fetch sheets twice. `TestInlineBundleLoadsNoLink` covers both script placements.
+- Check both runtime gzip budgets and refresh `frag/SYMBOLS.txt` after changing shared boot helpers.
+
+## 2026-12-12 - Recheck OAuth expiry after waits and SSE demand at delivery
+
+- Scope: post-merge review of OAuth, push delivery, desktop and site fixtures, and staged registry checks.
+- OAuth: use `testing/synctest` to cross the signed expiry during SQL, custom consumption or a link lookup. Recheck before accepting the result. Before plugin init, account for automatic storage without hiding other plugins' memory stores; once initialized, inspect the replay store's own SQLite schema, including attached files, independently of the app database.
+- SSE: a connection for one live slot must not make its RPC-only neighbors push targets. Send the ignored frame first and wait for the live slot to update before checking the neighbor. Give desktop and idle-loading fixtures explicit push markers where they expect a stream.
+- When changing a runtime selector, run `TestSelectorInterpolationEscaped` as well as the feature tests. Its source anchors deliberately catch drift; the SSE anchor must include both the push marker and the island ID.
+- Git: simulate wrapped Windows error 1314 when exporting a staged symlink; only that missing privilege falls back to Git's plain-text representation. Create all staged directories before exporting links, since Windows chooses file vs directory at link creation time. Use a fixture whose target sorts after the link. Cross-compilation alone cannot exercise either behavior.
+- Evidence: auth race tests, Chrome and macOS WKWebView checks, primitives tests and a Windows cross-build passed. In an isolated copy, tests caught all 28 targeted mutations across 14 guards after adding controls for sibling plugins, attached schemas and exact expiry.
+- Follow-up: `sameSiteHop` returning false continues the callback. On a failed replay lookup, write the refusal and return true. `TestOAuthLinkLookupFailureStopsCallback` saw one consume and one exchange before the fix; four overlay mutations of the two split guards were caught. For Unix test portability use `ps` for both group lookups (Solaris and AIX lack `syscall.Getpgid`). Upgrade scans must include `island.Island` itself because positional literals break even without push.
+
+## 2026-12-12 - Preserve intent-to-add files across a main integration
+
+- Scope: Git integration with uncommitted architecture fixes and new test files.
+- Approach: save a binary working-tree patch and index backup, clear only intent-to-add entries from the index, stash with untracked files, fast-forward main, apply the saved stash, then restore the intent-to-add entries.
+- Pitfall: Git stash rejects intent-to-add entries; removing those entries from the index must leave their working files intact. Keep the stash until restoration is verified.
+- Evidence: main advanced from `c16710882` to `e037ba9e8`; all local files were verified against the saved stash. The auto-merged preloader retains explicit `data-cui-push` demand, and the complexity baseline retains both sides' reductions.
+- Next time: verify restored files byte-for-byte, inspect every overlapping file, and rerun combined-tree checks rather than treating old-base results as merge validation.
+- Validation: 232 affected non-runtime packages passed across the sweep and isolated hosttest rerun; incoming rendering packages, SSE/preloader and live-dashboard browser tests, all 48 Meridian visual captures, analyzers, complexity and registry checks passed. One combobox click timed out during the sweep, then passed three isolated repetitions and the full hosttest suite.
+- Status: main integrated and local changes preserved uncommitted.
+
+## 2026-12-12 - Preserve authority when fixing contradictory contracts
+
+- Scope: primitives enforcement, OAuth replay protection, SSE demand, process cleanup and app generation.
+- Evidence: the callback-after-eviction regression first returned 302 instead of 400; SQL replay records now reject it across cache eviction, database reopen and concurrent replicas. Cache saturation cannot revoke replay protection; the development memory fallback fails closed at its cap.
+- Compatibility: custom production auth user stores configure `OAuth2Config.StateStore`; `EntityUserStore` supplies SQL storage automatically. Old push consumers opt into `.WithPush()` or `data-cui-push`. Both migrations are in the pending release guidance.
+- Pitfall: keep dry-run update prediction separate from actual endpoint/client refresh when splitting the generator; `TestAddFragmentOrderContinuity`, `TestAddEndpointIntoExistingHandlerFile` and `TestAddRebuildsClient` catch skipped publication.
+- Evidence: targeted regressions, the full short auth/appgen suites, browser SSE/presence/live-feed checks, platform race/cross-compilation checks, lint, duplication and complexity gates passed during implementation; the affected run passed all 232 non-runtime packages, and the runtime suite passed in two groups after repairing a pre-existing stale-popover fixture. Meridian E2E and all 48 desktop/mobile light/dark captures passed, with marketing/auth/app/admin captures visually inspected. Full `go run ./cmd/primitives prove` caught all 200 mutations across 10 files, with zero survivors or broken mutants; source restoration was verified.
+- Pitfall: PostgreSQL `CREATE TABLE IF NOT EXISTS` can race across replicas. Initialize replay tables through `core/migrate.WithAdvisoryLock` and execute DDL on its pinned connection; `TestOAuthStateSchemaUsesPostgresLock` also checks a one-connection pool. Ten live PostgreSQL concurrent-bootstrap/consume runs passed under `-race` using a fresh local cluster; `TEST_POSTGRES_DSN` enables that regression.
+- Next time: compare both normative scopes before editing a rule, and run guard mutation proofs without concurrent source edits or background package builds.
+- Status: complete for audited findings; affected tests, runtime/browser canaries, live PostgreSQL race tests, lint/analyzers, duplication/complexity, registry checks and full guard proofs pass. The separately noted Linux dev-app Pdeathsig policy question remains outside the confirmed-finding fixes.
+
+## 2026-12-12 - Compare live architecture contracts, not only code
+
+- Scope: primitives architecture; second parallel audit after the first pass mostly found enforcement gaps.
+- Approach: require two live normative statements, overlapping scope and a concrete witness; distinguish incompatible prescriptions from missing qualifications and implementation-only violations.
+- Confirmed incompatible contracts:
+
+| Contract | Conflicting sources | Witness |
+| --- | --- | --- |
+| Unsupported locks fail closed versus succeed without locking (P1) | `primitives/northstars/platform.yml:51`; `primitives/filelock/primitive.yml:21` | Persistent settings writes on Solaris use a successful no-op lock. |
+| OAuth state is single-use versus eviction of unexpired replay records (P2) | `primitives/auth/oauth/primitive.yml:24,32` | Fill the nonce cap before a consumed token expires, evict its record, resend the token and original browser-binding cookie. This concerns state acceptance, not proof of account takeover. |
+| RPC-only pages avoid SSE versus every island demands SSE (P2) | `core-ui/ARCHITECTURE.md:25,1711`; `primitives/northstars/frontend.yml:42` | An RPC-only cart and a collaboration route share one SSE-enabled host; the cart's `data-island` also opens the stream. |
+| Integer IDs are TypeScript number versus number-or-string (P2) | `primitives/appgen/entities/primitive.yml:53`; `primitives/appgen/sdk/primitive.yml:36` | The same generated integer ID property has incompatible declared types; `TestClientTypesIntID` expects `number | string`. |
+| Ambiguous MCP JSON is -32602 versus -32600 (P2) | `framework/docs/content/harness-architecture.md:1199`; `primitives/harness/control/mcpserver/primitive.yml:49` | An authenticated tools/call body with nested duplicate argument keys falls under both prescriptions. |
+
+- Missing qualifications in live guarantees (P2): operation-scoped roots versus pinned storage roots (`platform.yml:27` / `upload/local/primitive.yml:36`); owner-only log opening versus configured/shared logs (`platform.yml:35` / `log/file/primitive.yml:24`, `fileperm/primitive.yml:71`); rename-only secret writes versus exclusive hard-link publication (`platform.yml:27` / `fileperm/primitive.yml:87`); artifact swaps never execute versus the accepted non-Linux hash/exec race (`app/processmodule/sandbox/primitive.yml:35,120`). Paths in this bullet are relative to `primitives/`, with `platform.yml` under `northstars/`.
+- Further qualifications (P2): ordinary JSON's 1 MiB cap with only narrower exceptions versus harness commands' 4 MiB cap (`primitives/northstars/http.yml:47` / `primitives/harness/control/gate/primitive.yml:40`); repo-test-only decision hygiene versus mandatory north-star lint checks (`primitives/tools/primitives/registry/primitive.yml:100,11` / `primitives/README.md:235`); init never panics versus declaration-time LocalDB panic (`primitives/northstars/operations.yml:69` / `primitives/localdb/primitive.yml:57`).
+- Separate safety concern, excluded from the strict contradiction count: the PGID-holder policy rejects the current holder-less post-Run sweep in kiln (`primitives/northstars/platform.yml:43`, `primitives/kiln/cli/turns/primitive.yml:114`, `cmd/kiln/agent_watcher.go:261`). A child-led group does not logically forbid an additional holder, so the two normative clauses alone do not prove mutually exclusive requirements.
+- Rejected as reconciled: login versus transport sessions, custom bidirectional protocols versus page SSE, trusted TypedQuery ownership exceptions, owned scaffolds versus derived SDKs, historical overlay twins, and the explicit unmountable-battery partition.
+- Next time: audit both required behaviors before patching; retain explicit compatibility boundaries and obtain owner authorization before editing an existing invariant or accepted decision.
+- Status: audit findings addressed by the implementation entry above; this section preserves the original conflicting contracts. Targeted tests can pass while mutually inconsistent contracts remain.
+
+## 2026-12-12 - Audit primitives beyond a clean baseline
+
+- Scope: tooling, primitives registry and commit enforcement.
+- Trigger: three parallel architecture reviews found six distinct issues (five P2, one P3); registry lint, generated-file checks and existing targeted tests passed despite reproducible gaps.
+- Evidence: `internal/primitives/diff.go` misses changed nonempty `revisit_if` and rejected-option reasons; `lint.go` accepts enforcing tests in `_`/`.`-prefixed files Go ignores.
+- Evidence: pre-commit and `check --staged` validate generated files on disk, allowing an unstaged generated import test to mask its absence from the commit.
+- Evidence: `primitives for core-ui/localdb/localdb.go core-ui/app/app.go` prints an import ban on its declaring owner instead of its `from` package; `primitives lint --definitely-not-a-real-flag` exits 0.
+- Evidence: legacy-layout errors in `cmd/gofastr/internal/appgen/generate.go` recommend `pack` then regeneration with `--force`, contradicting `architecture/scaffold-and-own-not-canonical-yaml` and risking loss of owned custom Go.
+- Next time: reproduce these cases in temporary fixtures, compare the index with the working tree, and preserve documented historical-overlay compatibility when fixing enforcement.
+- Status: findings addressed by the implementation entry above; this section preserves the original audit evidence.
+
 ## 2026-12-07 - Ground Codex review rules in past findings
 
 - **Scope** — GoFastr GitHub pull request reviews.

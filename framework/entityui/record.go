@@ -81,16 +81,27 @@ func (m *meta) readableRow(ctx context.Context, id string) (map[string]any, erro
 // error hides that record only. With no get hooks the listed row is the
 // record, so a lookup costs no read per row.
 func (m *meta) lookupRecord(ctx context.Context, id string, listed map[string]any) map[string]any {
-	if m.ch.Hooks == nil || len(m.ch.Hooks.HooksFor(hook.BeforeGet))+len(m.ch.Hooks.HooksFor(hook.AfterGet)) == 0 {
-		if id == "" || !canReadRecord(ctx, m.ch, id) {
-			return nil
-		}
+	if id == "" || !canReadRecord(ctx, m.ch, id) {
+		return nil
+	}
+	if m.ch.Hooks == nil {
+		return listed
+	}
+	hasBefore := len(m.ch.Hooks.HooksFor(hook.BeforeGet)) > 0
+	hasAfter := len(m.ch.Hooks.HooksFor(hook.AfterGet)) > 0
+	if !hasBefore && !hasAfter {
 		return listed
 	}
 	row, err := m.readableRow(ctx, id)
 	if err != nil {
 		slog.WarnContext(ctx, "entityui: lookup record hidden", "entity", m.name, "error", err)
 		return nil
+	}
+	if row == nil {
+		return nil
+	}
+	if !hasAfter {
+		return listed
 	}
 	return row
 }
@@ -101,30 +112,61 @@ func (m *meta) lookupRecord(ctx context.Context, id string, listed map[string]an
 // entity with no Before hooks, and an unknown entity, hide nothing.
 func (u *UI) RecordHidden(ctx context.Context, entityName, id string) bool {
 	m, err := u.meta(entityName)
-	if err != nil || m.ch.Hooks == nil ||
-		len(m.ch.Hooks.HooksFor(hook.BeforeGet))+len(m.ch.Hooks.HooksFor(hook.BeforeList)) == 0 {
+	if err != nil || m.ch.Hooks == nil {
 		return false
 	}
-	row, err := m.getRowUnhooked(ctx, id)
-	switch {
-	case err == nil && row != nil:
-		hooked, err := m.getRow(ctx, id)
-		return err != nil || hooked == nil
-	case err != nil && !crud.IsNotFound(err):
-		return true
+	hasGet := len(m.ch.Hooks.HooksFor(hook.BeforeGet)) > 0
+	hasList := len(m.ch.Hooks.HooksFor(hook.BeforeList)) > 0
+	if !hasGet && !hasList {
+		return false
 	}
-	if m.e.Config.Scope != nil && m.e.Config.Scope.SoftDelete {
-		opts := crud.ListOptions{Fields: m.keys, Deleted: true}
-		raw, err := m.listByIDsUnhooked(ctx, []string{id}, opts)
-		if err != nil {
-			return true
-		}
-		if len(raw) > 0 {
-			hooked, err := m.listByIDs(ctx, []string{id}, opts)
-			return err != nil || len(hooked) == 0
-		}
+	if hidden, decided := m.liveRecordHidden(ctx, id, hasList); decided {
+		return hidden
+	}
+	if hidden, decided := m.trashedRecordHidden(ctx, id, hasGet); decided {
+		return hidden
 	}
 	return m.ch.ReadHooksRestrict(ctx, id)
+}
+
+func (m *meta) liveRecordHidden(ctx context.Context, id string, hasList bool) (hidden, decided bool) {
+	row, err := m.getRowUnhooked(ctx, id)
+	if err != nil {
+		return !crud.IsNotFound(err), !crud.IsNotFound(err)
+	}
+	if row == nil {
+		return false, false
+	}
+	if hooked, err := m.getRow(ctx, id); err != nil || hooked == nil {
+		return true, true
+	}
+	if hasList {
+		listed, err := m.listByIDs(ctx, []string{id}, crud.ListOptions{Fields: m.keys})
+		return err != nil || len(listed) == 0, true
+	}
+	return false, true
+}
+
+func (m *meta) trashedRecordHidden(ctx context.Context, id string, hasGet bool) (hidden, decided bool) {
+	if m.e.Config.Scope == nil || !m.e.Config.Scope.SoftDelete {
+		return false, false
+	}
+	opts := crud.ListOptions{Fields: m.keys, Deleted: true}
+	raw, err := m.listByIDsUnhooked(ctx, []string{id}, opts)
+	if err != nil {
+		return true, true
+	}
+	if len(raw) == 0 {
+		return false, false
+	}
+	hooked, err := m.listByIDs(ctx, []string{id}, opts)
+	if err != nil || len(hooked) == 0 {
+		return true, true
+	}
+	if hasGet {
+		return m.ch.ReadHooksRestrict(ctx, id), true
+	}
+	return false, true
 }
 
 // SnapshotTitle names a record from a stored copy of its values (an

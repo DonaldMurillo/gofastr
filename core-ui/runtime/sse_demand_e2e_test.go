@@ -107,7 +107,7 @@ func sseDemandServer(t *testing.T) *httptest.Server {
 	page := func(body string) string {
 		return `<!doctype html><html><head>` +
 			`<meta name="gofastr-sse" content="/__gofastr/sse?session=sess-1">` +
-			`<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/plain"}]</script>` +
+			`<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/plain"},{"path":"/rpc"},{"path":"/presence"},{"path":"/banner"},{"path":"/subscriber"}]</script>` +
 			`</head><body><main role="main" tabindex="-1">` + body + `</main>` +
 			`<script src="/__gofastr/runtime.js"></script></body></html>`
 	}
@@ -118,11 +118,41 @@ func sseDemandServer(t *testing.T) *httptest.Server {
 			// the CURRENT session so a fresh fetch also rolls the meta.
 			w.Header().Set("X-Gofastr-Partial", "true")
 			w.Header().Set("X-Gofastr-Session", "sess-2")
-			fmt.Fprint(w, `<div data-island="live"><span id="home">Home</span></div><a id="to-plain" href="/plain">plain</a>`)
+			fmt.Fprint(w, `<div data-island="live" data-cui-push><span id="home">Home</span></div><a id="to-plain" href="/plain">plain</a><a id="to-rpc" href="/rpc">RPC</a>`)
 			return
 		}
-		fmt.Fprint(w, page(`<div data-island="live"><span id="home">Home</span></div><a id="to-plain" href="/plain">plain</a>`))
+		fmt.Fprint(w, page(`<div data-island="live" data-cui-push><span id="home">Home</span></div><a id="to-plain" href="/plain">plain</a><a id="to-rpc" href="/rpc">RPC</a>`))
 	})
+	mux.HandleFunc("/rpc-action", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/rpc", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		body := `<div data-island="rpc-only"><button id="rpc" data-cui-rpc="/rpc-action" data-cui-rpc-after-text="Done">Run</button></div><a id="to-home" href="/">home</a>`
+		if r.Header.Get("X-Gofastr-Navigate") == "1" {
+			w.Header().Set("X-Gofastr-Partial", "true")
+			fmt.Fprint(w, body)
+			return
+		}
+		fmt.Fprint(w, page(body))
+	})
+	for route, subscriber := range map[string]string{
+		"/presence":   `<div data-island="presence-roster" data-cui-push>Roster</div>`,
+		"/banner":     `<div data-hui-system-offline hidden>Offline</div>`,
+		"/subscriber": `<span data-cui-push>Subscriber</span>`,
+	} {
+		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			body := subscriber + `<span id="subscriber">Ready</span><a id="to-plain" href="/plain">plain</a>`
+			if r.Header.Get("X-Gofastr-Navigate") == "1" {
+				w.Header().Set("X-Gofastr-Partial", "true")
+				w.Header().Set("X-Gofastr-Session", "sess-2")
+				fmt.Fprint(w, body)
+				return
+			}
+			fmt.Fprint(w, page(body))
+		})
+	}
 	mux.HandleFunc("/plain", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.Header.Get("X-Gofastr-Navigate") == "1" {
@@ -289,5 +319,83 @@ func TestSSEClosesWhenLastIslandRemoved(t *testing.T) {
 	}
 	if got := log.finishedCount(); got != 1 || log.count() != 1 {
 		t.Fatalf("opened %d, finished %d /__gofastr/sse request(s), want 1 and 1", log.count(), got)
+	}
+}
+
+func TestRPCOnlyIslandNeverDemandsSSE(t *testing.T) {
+	srv := sseDemandServer(t)
+	ctx := chromedptest.Context(t)
+	log := newSSENetLog()
+	log.listen(ctx)
+	chromedptest.MustDo(t, ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
+		chromedp.Navigate(srv.URL+"/rpc"),
+		chromedp.Click(chromedp.ID("rpc")),
+		chromedp.Poll[chromedp.Void](`document.getElementById('rpc').textContent === 'Done'`),
+		chromedp.Sleep(1500*time.Millisecond),
+	)
+	if got := log.count(); got != 0 {
+		t.Fatalf("RPC-only island opened %d SSE requests", got)
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Click(chromedp.ID("to-home")),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus?.connected === true`),
+		chromedp.Click(chromedp.ID("to-rpc")),
+		chromedp.WaitVisible(chromedp.ID("rpc")),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus.connected === false`),
+		chromedp.Click(chromedp.ID("rpc")),
+		chromedp.Poll[chromedp.Void](`document.getElementById('rpc').textContent === 'Done'`),
+		chromedp.Sleep(1500*time.Millisecond),
+	)
+	if got := log.count(); got != 1 {
+		t.Fatalf("RPC-only navigation reopened SSE: got %d requests", got)
+	}
+}
+
+func TestSSEFollowsMarkerChangesInPlace(t *testing.T) {
+	srv := sseDemandServer(t)
+	ctx := chromedptest.Context(t)
+	log := newSSENetLog()
+	log.listen(ctx)
+	chromedptest.MustDo(t, ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
+		chromedp.Navigate(srv.URL+"/rpc"),
+		chromedp.WaitVisible(chromedp.ID("rpc")),
+	)
+	for _, marker := range []string{"data-cui-push", "data-hui-system-offline"} {
+		chromedptest.MustDo(t, ctx,
+			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr.setAttr('[data-island]', %q, ''); true`, marker)),
+			chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus?.connected === true`, chromedp.WithPollingTimeout(5*time.Second)),
+			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.querySelector('[data-island]').removeAttribute(%q); true`, marker)),
+			chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus.connected === false`, chromedp.WithPollingTimeout(5*time.Second)),
+		)
+	}
+	if got := log.count(); got != 2 {
+		t.Fatalf("marker toggles opened %d streams, want 2", got)
+	}
+}
+
+func TestPushSubscribersReconnectAcrossNavigation(t *testing.T) {
+	for _, route := range []string{"/presence", "/banner", "/subscriber"} {
+		t.Run(route, func(t *testing.T) {
+			srv := sseDemandServer(t)
+			ctx := chromedptest.Context(t)
+			log := newSSENetLog()
+			log.listen(ctx)
+			chromedptest.MustDo(t, ctx,
+				chromedptest.Send(network.Enable, network.EnableParams{}),
+				chromedp.Navigate(srv.URL+route),
+				chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus?.connected === true`),
+				chromedp.Click(chromedp.ID("to-plain")),
+				chromedp.WaitVisible(chromedp.ID("plain")),
+				chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus.connected === false`),
+				chromedp.Evaluate[chromedp.Void](`history.back()`),
+				chromedp.WaitVisible(chromedp.ID("subscriber")),
+				chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus.connected === true`),
+			)
+			if log.count() != 2 || !strings.Contains(log.opened[1], "session=sess-2") {
+				t.Fatalf("subscriber must reopen with current session: %v", log.opened)
+			}
+		})
 	}
 }

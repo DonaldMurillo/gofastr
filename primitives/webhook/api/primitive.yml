@@ -47,9 +47,10 @@ invariants:
       - test: battery/webhook/webhookapi.TestDeliveriesHideARefusedAddress
       - test: battery/webhook/webhookapi.TestRouteAnswersHoldTheirLimits
   - id: requests-are-same-site-json
-    rule: Every route sits behind handler.RefuseCrossSite, so a cross-site form post is 403 before any route runs, and a route that reads a body takes only JSON (415 otherwise) of at most 64 KiB (413 past it).
+    rule: Every route sits behind a strict cross-site guard (handler.IsForgeableRequest and handler.IsCrossSiteRequestStrict) outside Config.Middleware, so a cross-site form post or a forgeable write with an opaque null Origin and no Fetch Metadata is 403 before any middleware or route runs, and a route that reads a body takes only JSON (415 otherwise) of at most 64 KiB (413 past it).
     enforced_by:
       - test: battery/webhook/webhookapi.TestCrossSiteFormPostsAreRefused
+      - test: battery/webhook/webhookapi.TestOpaqueOriginCrossSiteRefused
       - test: battery/webhook/webhookapi.TestBodyGuards
   - id: answers-are-no-store
     rule: Every answer of every route, refusals included, carries Cache-Control no-store.

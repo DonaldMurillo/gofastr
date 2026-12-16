@@ -2,6 +2,7 @@ package webbotauth
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -67,5 +68,69 @@ func TestCheckHostPublic_LiteralIPSkipsTheLookupBudget(t *testing.T) {
 	}
 	if err := checkHostPublic(ctx, "93.184.216.34"); err != nil {
 		t.Errorf("public literal refused: %v", err)
+	}
+}
+
+// Property: parseAgentRef rejects port-only empty hosts and refuses every
+// alternate spelling of an internal name or IP literal without consuming
+// the DNS lookup budget.
+func TestAgentRefRefusesEmptyAndAltHosts(t *testing.T) {
+	for range maxConcurrentLookups {
+		dnsSem <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range maxConcurrentLookups {
+			<-dnsSem
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"port-only empty host", "https://:443"},
+		{"trailing-dot internal name", "https://metadata.google.internal."},
+		{"decimal loopback", "https://2130706433"},
+		{"octal loopback", "https://0177.0.0.1"},
+		{"ambiguous leading-zero 010", "https://010.0.0.1"},
+		{"ambiguous leading-zero 0127", "https://0127.0.0.1"},
+		{"IPv6 zone link-local", "https://[fe80::1%25eth0]"},
+		{"unicode fullwidth localhost", "https://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54"},
+	} {
+		_, err := parseAgentRef(ctx, tc.raw, discoveryDirectory)
+		if err == nil {
+			t.Errorf("parseAgentRef(%s=%q) = nil, want refusal", tc.name, tc.raw)
+			continue
+		}
+		if strings.Contains(err.Error(), "resolver busy") {
+			t.Errorf("parseAgentRef(%s=%q) fell through to DNS lookup budget: %v", tc.name, tc.raw, err)
+		}
+	}
+}
+
+// Property: only canonical public IP literals skip the DNS lookup in
+// checkHostPublic; a non-canonical spelling like 0xdeadbeef still enters
+// the guarded lookup instead of short-circuiting as a public IP.
+func TestLegacyPublicHostStillResolves(t *testing.T) {
+	for range maxConcurrentLookups {
+		dnsSem <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range maxConcurrentLookups {
+			<-dnsSem
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	if err := checkHostPublic(ctx, "0xdeadbeef"); !errors.Is(err, ErrResolverBusy) {
+		t.Errorf("checkHostPublic(0xdeadbeef) = %v, want ErrResolverBusy (must not skip DNS)", err)
+	}
+	if err := checkHostPublic(ctx, "93.184.216.34"); err != nil {
+		t.Errorf("checkHostPublic(canonical public IP) = %v, want nil", err)
 	}
 }

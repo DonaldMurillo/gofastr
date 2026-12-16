@@ -198,6 +198,7 @@ func TestYearZeroFilterRefused(t *testing.T) {
 	}{
 		{schema.Date, "0000-01-01"},
 		{schema.Timestamp, "0000-06-01T00:00:00Z"},
+		{schema.Timestamp, "9999-12-31T23:00:00-01:00"},
 		{schema.Timestamp, "0000-06-01"},
 		{schema.Timestamp, "0001-01-01T00:30:00+01:00"},
 	} {

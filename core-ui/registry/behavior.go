@@ -30,6 +30,7 @@ type BehaviorEntry struct {
 	OnRequest bool
 
 	sourceHash string
+	markerSubs []string
 }
 
 // Interaction is one click or keydown the bridge retains and replays; the JSON
@@ -43,6 +44,9 @@ type Interaction struct {
 
 // SourceHash is the SHA-256 of the registered source, eight bytes as hex.
 func (e *BehaviorEntry) SourceHash() string { return e.sourceHash }
+
+// MarkerSubstrings returns the precomputed HTML substrings matching e.Markers.
+func (e *BehaviorEntry) MarkerSubstrings() []string { return e.markerSubs }
 
 // BehaviorOption configures a BehaviorEntry at registration time.
 type BehaviorOption func(*BehaviorEntry)
@@ -126,11 +130,23 @@ func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
 	for _, o := range opts {
 		o(e)
 	}
+	validateBehaviorMarkers(name, e)
+	validateBehaviorInteractions(name, e.Interactions)
+	e.Requires = dedupeBehaviorRequires(name, e.Requires)
+	sum := sha256.Sum256([]byte(e.Source))
+	e.sourceHash = hex.EncodeToString(sum[:8])
+	e.markerSubs = precomputeMarkerSubs(e.Markers)
+	return storeBehaviorEntry(name, e)
+}
+
+func validateBehaviorMarkers(name string, e *BehaviorEntry) {
 	if e.OnRequest {
 		if len(e.Markers) > 0 || e.Idle || len(e.Interactions) > 0 || len(e.Requires) > 0 {
 			panic("registry.RegisterBehavior(" + name + "): OnRequest takes no Markers, LoadIdle, Interactions or Requires — an on-request module loads only when page code asks for it")
 		}
-	} else if len(e.Markers) == 0 {
+		return
+	}
+	if len(e.Markers) == 0 {
 		panic("registry.RegisterBehavior(" + name + "): no Markers — the kernel loads a behaviour when a marker appears, and this one would never load (an API module loaded by page code is OnRequest)")
 	}
 	for _, m := range e.Markers {
@@ -138,46 +154,60 @@ func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
 			panic(fmt.Sprintf("registry.RegisterBehavior(%s): marker %q must be an attribute selector on a data- attribute, [data-x] or [data-x=\"v\"]", name, m))
 		}
 	}
-	for i, ia := range e.Interactions {
+}
+
+func validateBehaviorInteractions(name string, interactions []Interaction) {
+	for i, ia := range interactions {
 		where := fmt.Sprintf("registry.RegisterBehavior(%s): interaction %d", name, i)
 		switch ia.Event {
 		case "click":
-			if ia.Keys != nil {
-				panic(where + " (click): Keys is set — the click resolution never reads keys; declare them on a keydown spec")
-			}
-			if ia.Scope != "" {
-				panic(where + " (click): Scope is set — the click resolution matches the node by Selector, not by a scope")
-			}
-			if ia.Selector == "" {
-				panic(where + " (click): Selector is empty — the bridge would resolve no node and retain nothing")
-			}
-			if !iaSelector.MatchString(ia.Selector) {
-				panic(fmt.Sprintf("%s (click): Selector %q must be a selector list of attribute selectors ([attr], [attr=\"v\"]), :not([attr]) and combinators — the grammar querySelector accepts, wider than a marker's", where, ia.Selector))
-			}
+			validateClickInteraction(where, ia)
 		case "keydown":
-			if ia.Selector != "" {
-				panic(where + " (keydown): Selector is set — the keydown resolution matches by Keys and Scope, not by a node selector")
-			}
-			if len(ia.Keys) == 0 {
-				panic(where + " (keydown): Keys is empty — the bridge retains no key, so the spec would install a listener that ignores every keypress")
-			}
-			for _, k := range ia.Keys {
-				if k == "" {
-					panic(where + " (keydown): Keys contains an empty key — e.key is never the empty string, the entry matches nothing")
-				}
-			}
-			if ia.Scope == "" {
-				panic(where + " (keydown): Scope is empty — the kernel resolves querySelector(scope) on every keydown and querySelector('') throws, so the listener would die on its first event")
-			}
-			if !iaSelector.MatchString(ia.Scope) {
-				panic(fmt.Sprintf("%s (keydown): Scope %q must be a selector list of attribute selectors ([attr], [attr=\"v\"]), :not([attr]) and combinators — the grammar querySelector accepts, wider than a marker's", where, ia.Scope))
-			}
+			validateKeydownInteraction(where, ia)
 		default:
 			panic(fmt.Sprintf("%s: Event %q is not one the bridge retains — its node resolution branches on exactly click and keydown", where, ia.Event))
 		}
 	}
-	deduped := e.Requires[:0]
-	for _, r := range e.Requires {
+}
+
+func validateClickInteraction(where string, ia Interaction) {
+	if ia.Keys != nil {
+		panic(where + " (click): Keys is set — the click resolution never reads keys; declare them on a keydown spec")
+	}
+	if ia.Scope != "" {
+		panic(where + " (click): Scope is set — the click resolution matches the node by Selector, not by a scope")
+	}
+	if ia.Selector == "" {
+		panic(where + " (click): Selector is empty — the bridge would resolve no node and retain nothing")
+	}
+	if !iaSelector.MatchString(ia.Selector) {
+		panic(fmt.Sprintf("%s (click): Selector %q must be a selector list of attribute selectors ([attr], [attr=\"v\"]), :not([attr]) and combinators — the grammar querySelector accepts, wider than a marker's", where, ia.Selector))
+	}
+}
+
+func validateKeydownInteraction(where string, ia Interaction) {
+	if ia.Selector != "" {
+		panic(where + " (keydown): Selector is set — the keydown resolution matches by Keys and Scope, not by a node selector")
+	}
+	if len(ia.Keys) == 0 {
+		panic(where + " (keydown): Keys is empty — the bridge retains no key, so the spec would install a listener that ignores every keypress")
+	}
+	for _, k := range ia.Keys {
+		if k == "" {
+			panic(where + " (keydown): Keys contains an empty key — e.key is never the empty string, the entry matches nothing")
+		}
+	}
+	if ia.Scope == "" {
+		panic(where + " (keydown): Scope is empty — the kernel resolves querySelector(scope) on every keydown and querySelector('') throws, so the listener would die on its first event")
+	}
+	if !iaSelector.MatchString(ia.Scope) {
+		panic(fmt.Sprintf("%s (keydown): Scope %q must be a selector list of attribute selectors ([attr], [attr=\"v\"]), :not([attr]) and combinators — the grammar querySelector accepts, wider than a marker's", where, ia.Scope))
+	}
+}
+
+func dedupeBehaviorRequires(name string, requires []string) []string {
+	deduped := requires[:0]
+	for _, r := range requires {
 		if r == name {
 			panic("registry.RegisterBehavior(" + name + "): a behaviour cannot require itself — the loader would wait on its own registration")
 		}
@@ -188,10 +218,23 @@ func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
 			deduped = append(deduped, r)
 		}
 	}
-	e.Requires = deduped
-	sum := sha256.Sum256([]byte(e.Source))
-	e.sourceHash = hex.EncodeToString(sum[:8])
+	return deduped
+}
 
+func precomputeMarkerSubs(markers []string) []string {
+	if len(markers) == 0 {
+		return nil
+	}
+	subs := make([]string, 0, len(markers))
+	for _, m := range markers {
+		if sub := MarkerSubstring(m); sub != "" {
+			subs = append(subs, sub)
+		}
+	}
+	return subs
+}
+
+func storeBehaviorEntry(name string, e *BehaviorEntry) *Behavior {
 	mu.Lock()
 	defer mu.Unlock()
 	if reservedBehaviorNames[name] {
@@ -210,6 +253,8 @@ func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
 		panic("registry.RegisterBehavior(" + name + "): registered after the host built its manifest; register behaviours at package init")
 	}
 	behaviors[name] = e
+	behaviorsCache = nil
+	markerIndexCache = nil
 	for _, m := range e.Markers {
 		behaviorMarkerAttrs[behaviorMarker.FindStringSubmatch(m)[1]] = true
 	}
@@ -218,26 +263,72 @@ func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
 
 // IsMarkerAttr reports whether name is the attribute of a registered marker.
 func IsMarkerAttr(name string) bool {
-	mu.Lock()
-	defer mu.Unlock()
-	return behaviorMarkerAttrs[name]
+	mu.RLock()
+	ok := behaviorMarkerAttrs[name]
+	mu.RUnlock()
+	return ok
 }
 
 // LookupBehavior returns the behaviour registered under name.
 func LookupBehavior(name string) (*BehaviorEntry, bool) {
-	mu.Lock()
-	defer mu.Unlock()
+	mu.RLock()
 	e, ok := behaviors[name]
+	mu.RUnlock()
 	return e, ok
 }
 
 // Behaviors returns every registered behaviour, sorted by name.
 func Behaviors() []*BehaviorEntry {
+	mu.RLock()
+	if behaviorsCache != nil {
+		out := slices.Clone(behaviorsCache)
+		mu.RUnlock()
+		return out
+	}
+	mu.RUnlock()
+
 	mu.Lock()
-	defer mu.Unlock()
-	return slices.SortedFunc(maps.Values(behaviors), func(a, b *BehaviorEntry) int {
-		return strings.Compare(a.Name, b.Name)
-	})
+	if behaviorsCache == nil {
+		behaviorsCache = slices.SortedFunc(maps.Values(behaviors), func(a, b *BehaviorEntry) int {
+			return strings.Compare(a.Name, b.Name)
+		})
+	}
+	out := slices.Clone(behaviorsCache)
+	mu.Unlock()
+	return out
+}
+
+// BehaviorMarkerMatch maps one precomputed HTML marker substring to its behavior name.
+type BehaviorMarkerMatch struct {
+	Sub  string
+	Name string
+}
+
+// BehaviorMarkerIndex returns a read-only map from data-* attribute name to matching behaviors.
+// Callers must not mutate the returned map or its slices.
+func BehaviorMarkerIndex() map[string][]BehaviorMarkerMatch {
+	mu.RLock()
+	if markerIndexCache != nil {
+		idx := markerIndexCache
+		mu.RUnlock()
+		return idx
+	}
+	mu.RUnlock()
+
+	mu.Lock()
+	if markerIndexCache == nil {
+		idx := make(map[string][]BehaviorMarkerMatch, len(behaviors))
+		for _, e := range behaviors {
+			for _, sub := range e.markerSubs {
+				attr, _, _ := strings.Cut(sub, "=")
+				idx[attr] = append(idx[attr], BehaviorMarkerMatch{Sub: sub, Name: e.Name})
+			}
+		}
+		markerIndexCache = idx
+	}
+	idx := markerIndexCache
+	mu.Unlock()
+	return idx
 }
 
 // MarkerSubstring returns a marker selector as it appears in rendered HTML.

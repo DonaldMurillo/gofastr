@@ -119,6 +119,7 @@ func richResult(r ToolResult) (toolsCallResult, error) {
 		if err != nil {
 			return toolsCallResult{}, err
 		}
+		r.Structured = json.RawMessage(b)
 		if len(content) == 0 {
 			content = []Content{TextContent(string(b))}
 		}

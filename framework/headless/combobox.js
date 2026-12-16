@@ -62,7 +62,7 @@
     // no-results word travels on the status region it is said in.
     const fmt = lb.getAttribute('data-hui-combobox-count');
     if (!fmt) return;
-    const n = lb.querySelectorAll('[role="option"]:not([hidden])').length;
+    const n = options(lb).length;
     if (n === 0) {
       const status = partOf(lb, '[data-hui-combobox-status]');
       say(lb, (status && status.getAttribute('data-hui-combobox-no-results')) || '');
@@ -166,7 +166,7 @@
   // closed, Escape travels on as usual. An inline listbox (a command
   // palette's results) is the dialog's own content, so its Escape
   // goes on to close the dialog.
-  document.addEventListener('keydown', function (e) {
+  document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
     const input = closest(e.target, '[data-hui-combobox-input]');
     if (!input || input.hasAttribute('data-hui-combobox-inline') || input.getAttribute('aria-expanded') !== 'true') return;
@@ -177,14 +177,14 @@
     setPanel(input, lb, 0);
   }, true);
 
-  document.addEventListener('keydown', function (e) {
+  document.addEventListener('keydown', (e) => {
     const input = closest(e.target, '[data-hui-combobox-input]');
     if (!input || e.isComposing || e.keyCode === 229) return;
     const lb = lbOf(input);
     if (!lb) return;
     const opts = options(lb);
     const activeId = input.getAttribute('aria-activedescendant');
-    const activeIdx = opts.findIndex(function (o) { return o.id === activeId; });
+    const activeIdx = opts.findIndex((o) => o.id === activeId);
     const isOpen = input.getAttribute('aria-expanded') === 'true';
 
     switch (e.key) {
@@ -238,7 +238,7 @@
     }
   });
 
-  document.addEventListener('mousedown', function (e) {
+  document.addEventListener('mousedown', (e) => {
     const opt = closest(e.target, '[role="option"]');
     if ((opt && opt.closest('[data-hui-combobox-listbox]')) || closest(e.target, '[data-hui-combobox-empty]')) {
       e.preventDefault();
@@ -246,7 +246,7 @@
   });
 
   // Click-to-pick, delegated so island-swapped options are covered.
-  document.addEventListener('click', function (e) {
+  document.addEventListener('click', (e) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const opt = closest(e.target, '[role="option"]');
     if (!opt || opt.getAttribute('aria-disabled') === 'true') return;
@@ -259,7 +259,7 @@
 
   // Focus auto-open: a refocused input whose listbox already holds
   // options reopens so the reader can continue.
-  document.addEventListener('focusin', function (e) {
+  document.addEventListener('focusin', (e) => {
     const input = closest(e.target, '[data-hui-combobox-input]');
     if (!input) return;
     // A picker selects its label on focus: typing searches afresh
@@ -268,13 +268,13 @@
     const lb = lbOf(input);
     if (!lb) return;
     if (lb.hasAttribute('data-hui-combobox-static')) syncPanel(input, lb);
-    else if (lb.querySelector('[role="option"]')) setPanel(input, lb, 1);
+    else if (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild)) setPanel(input, lb, 1);
   });
 
   // A picker's input leaving focus keeps the value it shows: typed
   // text that was never picked goes back to the committed label, and
   // an emptied input clears the value.
-  document.addEventListener('focusout', function (e) {
+  document.addEventListener('focusout', (e) => {
     const input = closest(e.target, '[data-hui-combobox-input]');
     const hidden = input && pickValueOf(input);
     if (!hidden) return;
@@ -283,7 +283,7 @@
   });
 
   // Outside-click closes any open combobox.
-  document.addEventListener('click', function (e) {
+  document.addEventListener('click', (e) => {
     for (const input of document.querySelectorAll('[data-hui-combobox-input][aria-expanded="true"]')) {
       const lb = lbOf(input);
       const empty = partOf(lb, '[data-hui-combobox-empty]');
@@ -296,7 +296,7 @@
   // (the kernel owns the debounce and the swap); the status region
   // says the word until the swap lands and the arrival pass announces
   // the count. The word rides the loader carrier's hook.
-  document.addEventListener('input', function (e) {
+  document.addEventListener('input', (e) => {
     const loader = closest(e.target, '[data-hui-combobox-loader]');
     if (loader) {
       const root = loader.closest('[data-hui-combobox]');
@@ -309,7 +309,7 @@
   // Static-option filtering: hide non-matches, show all when the query
   // clears, highlight the first match, and announce through the count
   // sentence.
-  document.addEventListener('input', function (e) {
+  document.addEventListener('input', (e) => {
     const input = closest(e.target, '[data-hui-combobox-input]');
     const lb = lbOf(input);
     if (!lb || !lb.hasAttribute('data-hui-combobox-static')) return;
@@ -335,10 +335,11 @@
   function watchIsland(lb) {
     if (watched.has(lb) || typeof MutationObserver !== 'function') return;
     watched.add(lb);
-    new MutationObserver(function () {
+    new MutationObserver(() => {
+      const input = inputOf(lb);
+      if (input) input.setAttribute('aria-activedescendant', '');
       announce(lb);
       if (lb.hasAttribute('data-search')) return;
-      const input = inputOf(lb);
       if (input && document.activeElement === input) syncPanel(input, lb);
     }).observe(lb, { childList: true });
   }
@@ -353,11 +354,10 @@
     const list = scope.matches && scope.matches('[data-hui-combobox-listbox]')
       ? [scope] : scope.querySelectorAll('[data-hui-combobox-listbox]');
     for (const lb of list) {
-      if (lb.hasAttribute('data-hui-combobox-static')) {
-        announce(lb);
-        const input = inputOf(lb);
-        if (input && document.activeElement === input && lb.querySelector('[role="option"]')) setPanel(input, lb, 1);
-      } else watchIsland(lb);
+      if (lb.hasAttribute('data-hui-combobox-static')) announce(lb);
+      else { watchIsland(lb); if (options(lb).length) announce(lb); }
+      const input = inputOf(lb);
+      if (input && document.activeElement === input && (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) setPanel(input, lb, 1);
     }
   }
 

@@ -60,27 +60,14 @@ func Params(r *http.Request) map[string]string {
 
 // SanitizePathParam truncates s at the first CR, LF, NUL, ".." segment, or "/" (catch-all: an empty segment) a routed path cannot carry.
 func SanitizePathParam(s string, catchAll bool) string {
-	for i := 0; i < len(s); i++ {
+	s = routepattern.CutUnroutable(s)
+	for i := range len(s) {
 		switch c := s[i]; {
-		case c == '\n' || c == '\r' || c == 0:
-			return s[:i]
 		case c == '/' && !catchAll:
 			return s[:i]
 		case c == '/' && (i == 0 || s[i-1] == '/'):
 			return s[:i]
-		case c == '.' && isDotDotSegment(s, i):
-			return s[:i]
 		}
 	}
 	return s
-}
-
-func isDotDotSegment(s string, i int) bool {
-	if i+2 > len(s) || s[i+1] != '.' {
-		return false
-	}
-	if i > 0 && s[i-1] != '/' {
-		return false
-	}
-	return i+2 == len(s) || s[i+2] == '/'
 }

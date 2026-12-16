@@ -169,6 +169,9 @@ func claimAdapterDir(dir string) error {
 	if err := f.Chmod(0o700); err != nil {
 		return fmt.Errorf("not owned by this user (chmod 0700: %w)", err)
 	}
+	if err := fileperm.TightenOpenFile(f); err != nil {
+		return fmt.Errorf("restrict agent working directory handle: %w", err)
+	}
 	if now, err := os.Lstat(dir); err != nil || !os.SameFile(held, now) {
 		return errors.New("the name was replaced while it was being claimed")
 	}
@@ -222,6 +225,19 @@ func safeBuildArgs(logger *log.Logger, adapter Adapter, text string) (argv []str
 	return adapter.BuildArgs(text)
 }
 
+func agentTurnDir(dir string) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) { //gofastr:allow(fixedtmp) the fixed parent is the adapter registry's documented contract; it is claimed through an owner-only handle below, and the child runs in a unique MkdirTemp directory
+		return "", err
+	}
+	if err := claimAdapterDir(dir); err != nil {
+		return "", fmt.Errorf("%w; refusing to run in it", err)
+	}
+	return os.MkdirTemp(dir, "turn-")
+}
+
 func runOneAgentTurn(ctx context.Context, logger *log.Logger, tools *protocol.Tools, adapter Adapter, kilnURL, text string) {
 	enriched := enrichPrompt(text)
 	argv := safeBuildArgs(logger, adapter, enriched)
@@ -232,36 +248,28 @@ func runOneAgentTurn(ctx context.Context, logger *log.Logger, tools *protocol.To
 	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	c.Env = append(os.Environ(), "KILN_URL="+kilnURL)
 	c.Stderr = os.Stderr
-	c.SysProcAttr = childProcessGroup()
-	c.Cancel = func() error { return killGroup(c.Process) }
 	c.WaitDelay = agentTurnWaitDelay
 	stdout := &cappedbuf.Buffer{Limit: maxAgentStdout}
 	c.Stdout = stdout
-	if adapter.Dir != "" {
-		if err := os.Mkdir(adapter.Dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) { //gofastr:allow(fixedtmp) the fixed parent is the adapter registry's documented contract (a converted test pins /tmp/kiln-omp exists at 0700); it is created owner-only, a dir we cannot chmod 0700 (i.e. do not own) is refused below, and the agent's actual cwd is the per-turn MkdirTemp child
-			logger.Printf("agent: adapter %q work dir %s: %v", adapter.Name, adapter.Dir, err)
-			return
-		}
-		if err := claimAdapterDir(adapter.Dir); err != nil {
-			logger.Printf("agent: adapter %q work dir %s: %v; refusing to run in it", adapter.Name, adapter.Dir, err)
-			return
-		}
-		if err := fileperm.Restrict(adapter.Dir, true); err != nil {
-			logger.Printf("restrict agent working directory: %v", err)
-			return
-		}
-		turnDir, err := os.MkdirTemp(adapter.Dir, "turn-")
-		if err != nil {
-			logger.Printf("agent: adapter %q work dir %s: %v", adapter.Name, adapter.Dir, err)
-			return
-		}
-		c.Dir = turnDir
-		defer os.RemoveAll(turnDir)
+	turnDir, err := agentTurnDir(adapter.Dir)
+	if err != nil {
+		logger.Printf("agent: adapter %q work dir %s: %v", adapter.Name, adapter.Dir, err)
+		return
 	}
-	err := c.Run()
-	if c.Process != nil {
-		_ = killGroup(c.Process)
+	c.Dir = turnDir
+	defer os.RemoveAll(turnDir)
+	releaseGroup, err := prepareAgentGroup(c)
+	if err != nil {
+		logger.Printf("agent: process group: %v", err)
+		_ = tools.Chat(ctx, protocol.ChatArgs{
+			Role: "assistant",
+			Text: fmt.Sprintf("(agent error: process group: %v)", err),
+		})
+		return
 	}
+	defer releaseGroup()
+	err = c.Run()
+	releaseGroup()
 	resp := strings.TrimSpace(string(stdout.Bytes()))
 
 	if ctx.Err() != nil {

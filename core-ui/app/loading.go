@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -42,7 +43,25 @@ func loadingTemplate(ctx context.Context, addr string, ld *Loading) render.HTML 
 	if ld == nil || ld.Show == nil {
 		return ""
 	}
-	content, renderErr := component.SafeRenderCtx(ctx, ld.Show)
+	ns := idNamespace(addr)
+	if ns == "" {
+		ns = "primary"
+	}
+	var content render.HTML
+	var renderErr error
+	if render.HasIDScope(ctx) {
+		lb := render.NewRegionBatch(render.WithIDNamespaceKind(ctx, 'q', ns), 1)
+		content, renderErr = component.SafeRenderCtx(lb.Context(0), ld.Show)
+		if renderErr == nil && strings.ContainsAny(string(content), "iI") {
+			lb.ReserveRendered(0, content)
+		}
+		settle := lb.Settle(0)
+		if renderErr == nil {
+			content = settle(content)
+		}
+	} else {
+		content, renderErr = component.SafeRenderCtx(ctx, ld.Show)
+	}
 	if renderErr != nil {
 		content = ""
 	}

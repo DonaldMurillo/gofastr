@@ -23,8 +23,9 @@ type ComboboxConfig struct {
 	LabelHidden bool
 	Placeholder string
 
-	// Options is a static list the module filters client-side. It
-	// takes precedence over Island.
+	// Options is the initial list rendered in the listbox. Without Island
+	// it is filtered client-side; with Island it renders at first paint
+	// until the endpoint swaps in results.
 	Options []ComboboxOption
 
 	// Island is the endpoint that re-renders the listbox and its signal.

@@ -214,7 +214,7 @@ func plainSiteClicksStartNoTransition(t *testing.T, ctx context.Context, base st
 // addition to frag/*.js, ships bytes to every plain page and
 // crosses the line here first.
 func plainSiteCoreFitsItsLine(t *testing.T, base string) {
-	const coreLineGZ = 17670
+	const coreLineGZ = 17694
 	resp, err := http.Get(base + "/__gofastr/runtime.js")
 	if err != nil {
 		t.Fatalf("fetch runtime.js: %v", err)

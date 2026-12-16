@@ -227,20 +227,182 @@ func fragmentIsClean(s string) bool {
 }
 
 func sanitizeColumn(s string) string {
-	out := sanitizeFragment(s)
-	if !strings.ContainsAny(out, " \t") {
-		return out
+	if fragmentIsClean(s) && !strings.ContainsAny(s, " \t") {
+		return s
 	}
 	var b strings.Builder
-	b.Grow(len(out))
-	for i := 0; i < len(out); i++ {
-		c := out[i]
-		if c == ' ' || c == '\t' {
+	b.Grow(len(s))
+	for i := range len(s) {
+		c := s[i]
+		if c <= 0x20 || c == 0x7f || c == '(' || c == ')' || c == ';' {
 			continue
 		}
 		b.WriteByte(c)
 	}
+	return stripCommentMarkers(b.String())
+}
+
+func stripCommentMarkers(out string) string {
+	for {
+		next := stripCommentPass(out)
+		if next == out {
+			return out
+		}
+		out = next
+	}
+}
+
+func stripCommentPass(s string) string {
+	var b strings.Builder
+	i, last := 0, 0
+	for i < len(s) {
+		if end, ok := quotedSpanEnd(s, i); ok {
+			i = end
+			continue
+		}
+		if isCommentMarkerAt(s, i) {
+			b.WriteString(s[last:i])
+			i += 2
+			last = i
+			continue
+		}
+		i++
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
 	return b.String()
+}
+
+func quotedSpanEnd(s string, i int) (int, bool) {
+	if s[i] != '"' {
+		return 0, false
+	}
+	return scanQuotedIdent(s, i)
+}
+
+func isCommentMarkerAt(s string, i int) bool {
+	if i+1 >= len(s) {
+		return false
+	}
+	c, next := s[i], s[i+1]
+	return (c == '-' && next == '-') || (c == '/' && next == '*') || (c == '*' && next == '/')
+}
+
+func sanitizeOrderIdent(s string) string {
+	if parsed, ok := parseOrderIdent(s, false); ok {
+		return parsed
+	}
+	return scrubOrderIdent(s)
+}
+
+func parseOrderIdent(s string, quoteAll bool) (string, bool) {
+	if s == "" {
+		return "", false
+	}
+	var out strings.Builder
+	i, last := 0, 0
+	for {
+		part, end, changed, ok := parseOrderPart(s, i, quoteAll)
+		if !ok {
+			return "", false
+		}
+		if changed {
+			out.WriteString(s[last:i])
+			out.WriteString(part)
+			last = end
+		}
+		if end == len(s) {
+			return finishOrderIdent(s, &out, last), true
+		}
+		if s[end] != '.' {
+			return "", false
+		}
+		i = end + 1
+	}
+}
+
+func finishOrderIdent(s string, out *strings.Builder, last int) string {
+	if last == 0 {
+		return s
+	}
+	out.WriteString(s[last:])
+	return out.String()
+}
+
+func parseOrderPart(s string, start int, quoteAll bool) (part string, end int, changed, ok bool) {
+	if start >= len(s) {
+		return "", 0, false, false
+	}
+	if s[start] == '"' {
+		end, ok = scanQuotedIdent(s, start)
+		if !ok {
+			return "", 0, false, false
+		}
+		return s[start:end], end, false, true
+	}
+	end, ok = scanBareIdent(s, start)
+	if !ok {
+		return "", 0, false, false
+	}
+	raw := s[start:end]
+	if quoteAll || IsKeyword(raw) {
+		return QuoteFolded(raw), end, true, true
+	}
+	return raw, end, false, true
+}
+
+func scanQuotedIdent(s string, start int) (int, bool) {
+	i := start + 1
+	hasChar := false
+	for i < len(s) {
+		c := s[i]
+		if c < 0x20 || c == 0x7f {
+			return 0, false
+		}
+		if c == '"' {
+			if i+1 < len(s) && s[i+1] == '"' {
+				hasChar = true
+				i += 2
+				continue
+			}
+			return i + 1, hasChar
+		}
+		hasChar = true
+		i++
+	}
+	return 0, false
+}
+
+func scanBareIdent(s string, start int) (int, bool) {
+	if start >= len(s) || !isIdentStart(s[start]) {
+		return 0, false
+	}
+	i := start + 1
+	for i < len(s) && isIdentByte(s[i]) {
+		i++
+	}
+	return i, true
+}
+
+func isIdentStart(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func scrubOrderIdent(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := range len(s) {
+		if c := s[i]; isIdentByte(c) {
+			b.WriteByte(c)
+		}
+	}
+	out := b.String()
+	if out == "" || isASCIIDigit(out[0]) {
+		return ""
+	}
+	return QuoteKeyword(out)
 }
 
 func sanitizeDirection(s string) string {

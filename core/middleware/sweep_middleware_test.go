@@ -9,11 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 func TestSweepCSRFCookieIsScriptReadableAndLax(t *testing.T) {
@@ -41,13 +42,7 @@ func TestSweepDevCSRFKeyDirIsPrivate(t *testing.T) {
 	if _, err := DevCSRFKeyFromFile(filepath.Join(dir, "csrf.key")); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o700 {
-		t.Fatalf("key dir mode = %o, want 700", perm)
-	}
+	filepermtest.AssertOwnerOnly(t, dir, 0o700)
 }
 
 func TestSweepMemoryFinishSkipsAnotherOwnersClaim(t *testing.T) {

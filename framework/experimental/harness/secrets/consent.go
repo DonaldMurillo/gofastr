@@ -41,22 +41,18 @@ var ErrRefused = errors.New("secrets: repository-supplied provider keys not appr
 // LoadWithConsent sets the keys .harness-secrets/env above dir would supply only when an approval in approvalsPath covers them,
 // allow is true, or ask approves (and is remembered); otherwise it returns ErrRefused.
 func LoadWithConsent(dir, approvalsPath string, allow bool, ask Ask) (Result, error) {
-	path, ok := findSecretsFile(dir)
+	repoDir, path, ok := findSecretsFile(dir)
 	if !ok {
 		return Result{}, nil
 	}
-	pending, err := pendingFromFile(path)
+	pending, err := pendingFromRoot(repoDir, path)
 	if err != nil {
 		return Result{}, err
 	}
 	if len(pending) == 0 {
 		return Result{}, nil
 	}
-	repo := filepath.Dir(filepath.Dir(path))
-	if abs, err := filepath.Abs(repo); err == nil {
-		repo = abs
-	}
-	req := Request{Path: path, Dir: repo}
+	req := Request{Path: path, Dir: canonicalRepoDir(repoDir)}
 	for _, p := range pending {
 		req.Keys = append(req.Keys, p.key)
 	}
@@ -91,6 +87,16 @@ func LoadWithConsent(dir, approvalsPath string, allow bool, ask Ask) (Result, er
 	}
 	res.Applied = true
 	return res, nil
+}
+
+func canonicalRepoDir(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	return dir
 }
 
 type approval struct {

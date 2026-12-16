@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"strings"
 	"sync"
@@ -240,6 +241,27 @@ func TestNotifier_RejectsMalformedPreRenderedPayload(t *testing.T) {
 }
 
 // ----- LoggerChannel --------------------------------------------------------
+
+func TestNotifier_ReportsLoggerWriteFailure(t *testing.T) {
+	reader, writer := io.Pipe()
+	reader.Close()
+	defer writer.Close()
+
+	var observed error
+	n := New(
+		WithChannel(NewLoggerChannel(log.New(writer, "", 0))),
+		WithTemplater(fallbackTemplater{}),
+		WithErrorCallback(func(channel string, _ Notification, err error) {
+			if channel == "log" {
+				observed = err
+			}
+		}),
+	)
+	err := n.Send(t.Context(), Notification{Type: "welcome"})
+	if !errors.Is(err, io.ErrClosedPipe) || !errors.Is(observed, io.ErrClosedPipe) {
+		t.Fatalf("Send returned %v, log callback received %v, want io.ErrClosedPipe for both", err, observed)
+	}
+}
 
 func TestLoggerChannel_WritesToProvidedLogger(t *testing.T) {
 	var buf bytes.Buffer

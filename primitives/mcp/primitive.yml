@@ -219,6 +219,14 @@ invariants:
     rule: initialize carries instructions exactly when SetInstructions set non-empty text, and the text as set.
     enforced_by:
       - test: core/mcp.TestInitializeServesInstructions
+  - id: gated-app-protects-resource-and-listing
+    rule: "RegisterApp propagates the gates of a Gated or Decorate(Gated) handler to its ui:// resource gate and its tool listing and notification gate, while running the handler's gates once on tools/call."
+    enforced_by:
+      - test: core/mcp.TestGatedAppProtectsResourceAndList
+  - id: listing-check-distinguished-from-call
+    rule: "IsListingCheck reports true inside server-wide (SetGate) and per-item explicit listing gates (tools/list, ListToolsFor, resources/list, resources/templates/list, prompts/list), IsNotificationCheck reports true inside SSE notification visibility checks (list_changed fanout), and both report false inside direct invocations (tools/call, CallToolFor, prompts/get, resources/read) even when a caller supplies a listing-marked context."
+    enforced_by:
+      - test: core/mcp.TestIsListingCheckDistinguishesListFromCall
 decisions:
   - id: duplicate-key-refusal-lives-in-handler
     date: 2026-11-30

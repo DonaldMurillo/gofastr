@@ -189,17 +189,16 @@ func (r *Relay) newProxy(rt *routeRuntime) *reverseProxy {
 		Transport: r.transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			in, out := pr.In, pr.Out
-			out.URL = &url.URL{
-				Scheme:   rt.upstream.Scheme,
-				Host:     rt.upstream.Host,
-				Path:     joinUpstreamPath(rt.upstream.Path, in.PathValue("rest")),
-				RawQuery: in.URL.RawQuery,
-			}
+			rawQuery := out.URL.RawQuery
+			out.URL = joinUpstreamPath(*rt.upstream, in.PathValue("rest"))
+			out.URL.RawQuery = rawQuery
 			out.Host = rt.upstream.Host
+			out.Trailer = nil
 
 			stripInbound(out.Header)
 			out.Header.Del("Connection")
 			out.Header.Del("Upgrade")
+			out.Header.Del("Te")
 			if ref := refererOrigin(in.Header.Get("Referer")); ref != "" {
 				out.Header.Set("Referer", ref)
 			} else {
@@ -271,18 +270,11 @@ func isTimeoutError(err error) bool {
 }
 
 func (r *Relay) modifyResponse(rt *routeRuntime, resp *http.Response) {
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") != "" {
+	if redirectLocation(resp) != "" {
 		r.logger.Warn("relay: refused upstream redirect",
 			"status", resp.StatusCode,
 			"upstream", rt.upstream.Host)
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		_ = resp.Body.Close()
-		body := "upstream redirect refused\n"
-		resp.StatusCode = http.StatusBadGateway
-		resp.Status = http.StatusText(http.StatusBadGateway)
-		resp.Body = io.NopCloser(strings.NewReader(body))
-		resp.ContentLength = int64(len(body))
-		resp.Header = http.Header{"Content-Type": {"text/plain; charset=utf-8"}}
+		replaceWith502(resp, "upstream redirect refused\n")
 	}
 	r.restrictContentType(rt, resp)
 
@@ -295,27 +287,47 @@ func (r *Relay) modifyResponse(rt *routeRuntime, resp *http.Response) {
 		}
 	}
 	stripAbsoluteLinkTargets(resp.Header)
+	resp.Trailer = nil
 	resp.Header.Set("X-Content-Type-Options", "nosniff")
 	if !rt.cacheOK {
 		resp.Header.Set("Cache-Control", "no-store")
 	}
 
-	resp.Body = &cappedBody{ReadCloser: resp.Body, remaining: rt.maxBody}
+	resp.Body = &cappedBody{ReadCloser: resp.Body, remaining: rt.maxBody, resp: resp}
+}
+
+func redirectLocation(resp *http.Response) string {
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return ""
+	}
+	for _, v := range resp.Header.Values("Location") {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func replaceWith502(resp *http.Response, body string) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	_ = resp.Body.Close()
+	resp.StatusCode = http.StatusBadGateway
+	resp.Status = http.StatusText(http.StatusBadGateway)
+	resp.Body = io.NopCloser(strings.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header = http.Header{"Content-Type": {"text/plain; charset=utf-8"}}
+	resp.Trailer = nil
 }
 
 func (r *Relay) restrictContentType(rt *routeRuntime, resp *http.Response) {
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
+	cts := resp.Header.Values("Content-Type")
+	if len(cts) == 0 || (len(cts) == 1 && cts[0] == "") {
 		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified && resp.ContentLength != 0 {
 			resp.Header.Set("Content-Type", "application/octet-stream")
 		}
 		return
 	}
-	mt, _, err := mime.ParseMediaType(ct)
-	if err == nil && relayableType(rt, mt) {
-		if mt == svgType && !rt.extraCT[svgType] {
-			resp.Header.Add("Content-Security-Policy", "sandbox")
-		}
+	if len(cts) == 1 && r.allowContentType(rt, resp, cts[0]) {
 		return
 	}
 	if bodiless(resp) {
@@ -323,16 +335,20 @@ func (r *Relay) restrictContentType(rt *routeRuntime, resp *http.Response) {
 	}
 	r.logger.Warn("relay: refused upstream content type",
 		"status", resp.StatusCode,
-		"content_type", url.PathEscape(ct),
+		"content_type", url.PathEscape(strings.Join(cts, ", ")),
 		"upstream", rt.upstream.Host)
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-	_ = resp.Body.Close()
-	body := "upstream content type refused\n"
-	resp.StatusCode = http.StatusBadGateway
-	resp.Status = http.StatusText(http.StatusBadGateway)
-	resp.Body = io.NopCloser(strings.NewReader(body))
-	resp.ContentLength = int64(len(body))
-	resp.Header = http.Header{"Content-Type": {"text/plain; charset=utf-8"}}
+	replaceWith502(resp, "upstream content type refused\n")
+}
+
+func (r *Relay) allowContentType(rt *routeRuntime, resp *http.Response, ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	if err != nil || !relayableType(rt, mt) {
+		return false
+	}
+	if mt == svgType && !rt.extraCT[svgType] {
+		resp.Header.Add("Content-Security-Policy", "sandbox")
+	}
+	return true
 }
 
 func bodiless(resp *http.Response) bool {
@@ -390,19 +406,54 @@ func stripAbsoluteLinkTargets(h http.Header) {
 
 func linkValueSameOrigin(v string) bool {
 	for {
-		i := strings.IndexByte(v, '<')
-		if i < 0 {
+		v = strings.TrimLeft(v, " \t")
+		if v == "" {
 			return true
 		}
-		j := strings.IndexByte(v[i+1:], '>')
-		if j < 0 {
+		if v[0] == ',' {
+			v = v[1:]
+			continue
+		}
+		if v[0] != '<' {
 			return false
 		}
-		if !linkTargetSameOrigin(v[i+1 : i+1+j]) {
+		end := strings.IndexByte(v[1:], '>')
+		if end < 0 || !linkTargetSameOrigin(v[1:1+end]) {
 			return false
 		}
-		v = v[i+1+j+1:]
+		rest, ok := skipLinkParams(v[1+end+1:])
+		if !ok {
+			return false
+		}
+		v = rest
 	}
+}
+
+func skipLinkParams(s string) (string, bool) {
+	inQuote, escaped := false, false
+	for i := range len(s) {
+		c := s[i]
+		if inQuote {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inQuote = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inQuote = true
+		case ',':
+			return s[i+1:], true
+		case '<':
+			return "", false
+		}
+	}
+	return "", !inQuote
 }
 
 func linkTargetSameOrigin(target string) bool {
@@ -430,6 +481,15 @@ var errUpstreamTooLarge = errors.New("relay: upstream response exceeds MaxBodyBy
 type cappedBody struct {
 	io.ReadCloser
 	remaining int64
+	resp      *http.Response
+}
+
+func (c *cappedBody) Close() error {
+	err := c.ReadCloser.Close()
+	if c.resp != nil {
+		c.resp.Trailer = nil
+	}
+	return err
 }
 
 func (c *cappedBody) Read(p []byte) (int, error) {

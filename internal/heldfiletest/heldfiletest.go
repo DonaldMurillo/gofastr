@@ -4,14 +4,17 @@ package heldfiletest
 
 import (
 	"io"
-	"os"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 )
 
-// Held opens path and returns a reader of what that handle sees.
+// Held opens path and returns a reader of what that handle sees. The handle
+// is opened through atomicfile.Open, so a later rename-over write replaces
+// the directory entry on Windows too, and the handle keeps the old content.
 func Held(t *testing.T, path string) func() string {
 	t.Helper()
-	f, err := os.Open(path)
+	f, err := atomicfile.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

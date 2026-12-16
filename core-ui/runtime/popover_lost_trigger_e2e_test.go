@@ -72,7 +72,16 @@ func TestPopoverIgnoresStalePlacement(t *testing.T) {
 				chromedp.Poll[chromedp.Void](`typeof window.__gofastr._anchorPopover === 'function'`),
 				chromedp.Evaluate[chromedp.Void](`window.__oldTrigger = document.getElementById('a'); window.__gofastr._anchorPopover('row', window.__oldTrigger, 'bottom')`, chromedp.EvalAsValue),
 				chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.row.anchorTrigger`),
-				chromedp.Evaluate[chromedp.Void](`window.__raf = window.requestAnimationFrame; window.requestAnimationFrame = callback => { window.__place = callback; return 1 }; window.__oldTrigger.remove(); window.dispatchEvent(new Event('scroll')); window.requestAnimationFrame = window.__raf`),
+				chromedp.Evaluate[chromedp.Void](`window.__capturePlacement = () => {
+  const raf = window.requestAnimationFrame;
+  let queued;
+  window.requestAnimationFrame = callback => { queued = callback; return 1 };
+  window.__gofastr._widgets.row.anchorPlace();
+  window.requestAnimationFrame = raf;
+  if (queued) window.__place = queued;
+  return !!queued;
+}`),
+				chromedp.Poll[chromedp.Void](`window.__capturePlacement()`),
 			)
 			if action == "reopen" {
 				chromedptest.MustDo(t, ctx,
@@ -85,7 +94,7 @@ func TestPopoverIgnoresStalePlacement(t *testing.T) {
 			chromedptest.MustDo(t, ctx,
 				chromedp.Evaluate[chromedp.Void](`window.__gofastr._anchorPopover('row', document.getElementById('b'), 'bottom')`, chromedp.EvalAsValue),
 				chromedp.Poll[chromedp.Void](`window.__gofastr._widgets?.row?.anchorTrigger?.id === 'b'`),
-				chromedptest.EvalInto(`window.__place(); !!window.__gofastr._widgets.row`, &open),
+				chromedptest.EvalInto(`window.__oldTrigger.remove(); window.__place(); !!window.__gofastr._widgets.row`, &open),
 			)
 			if !open {
 				t.Fatal("stale placement closed the current popover")

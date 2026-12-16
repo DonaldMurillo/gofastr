@@ -82,71 +82,21 @@
     }
   };
 
-  // MutationObserver for auto-hydration
-  const setupMutationObserver = () => {
-    if (typeof MutationObserver === 'undefined') return;
-    if (!document.body) return;
-
-    const setupHydration = (el) => {
-      const id = el.getAttribute('data-component') ?? el.getAttribute('data-widget');
-      if (!id) return;
-      el.addEventListener('focus', () => hydrate(id), { once: true });
-      el.addEventListener('mouseenter', () => hydrate(id), { once: true });
-    };
-
-    const observeNode = (node) => {
-      if (node.nodeType !== 1) return;
-      if (node.getAttribute?.('data-component') || node.getAttribute?.('data-widget')) {
-        setupHydration(node);
+  function _runScanners(root) {
+    const G = window.__gofastr;
+    for (const name in G?._moduleScanners) {
+      if (_isModuleLoaded(name)) {
+        try { G._moduleScanners[name](root); } catch (_) {}
       }
-      for (const child of node.querySelectorAll?.('[data-component], [data-widget]') ?? []) {
-        setupHydration(child);
-      }
-      // Demand-load split runtime modules whose marker attributes show
-      // up in injected subtrees (RPC innerHTML replacement, signal
-      // swaps, island updates). Without this, dynamically-inserted
-      // popover triggers / toast stacks would never load their
-      // module and behave as dead DOM.
-      _scanForModules(node);
-      // And re-run scanners of modules that ARE loaded so they wire
-      // any newly-inserted elements (toast TTL, drop zones).
-      const G = window.__gofastr;
-      // Component sheets for every insertion path, not only the swaps
-      // that scan for themselves: compiled actions (updateHTML,
-      // fetchPage) and module-written markup left theirs unloaded.
-      if (G?.scanAndLoadCSS) {
-        G.scanAndLoadCSS(node);
-        G.loadComponentCSS(node.dataset.cuiComp);
-        G.loadComponentCSS(node.dataset.cuiScope);
-      }
-      if (G && G._moduleScanners) {
-        for (const name in G._moduleScanners) {
-          if (G.loadedModules && G.loadedModules[name]) {
-            try { G._moduleScanners[name](node); } catch (_) {}
-          }
-        }
-      }
-    };
-
-    new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        for (const node of m.addedNodes) observeNode(node);
-      }
-    }).observe(document.body, { childList: true, subtree: true });
-  };
-
-  if (document.body) {
-    setupMutationObserver();
-  } else {
-    document.addEventListener('DOMContentLoaded', setupMutationObserver);
+    }
   }
 
   // SSE Island Support ships in core-ui/runtime/src/sse.js, loaded on
-  // demand when the page holds a push target (any [data-island] region
-  // or the offline banner). The module self-installs an EventSource and
-  // reflects "island" events into matching [data-island] regions, and
-  // re-evaluates the document's targets after every apply so leaving
-  // the last one closes the stream. Reconnect lives in the module too.
+  // demand for an explicit [data-cui-push] subscriber or the offline
+  // banner. The module opens an EventSource and delivers "island"
+  // events only to matching [data-cui-push][data-island] regions.
+  // It rechecks targets after every apply so leaving the last one
+  // closes the stream. Reconnect lives in the module too.
 
   // === MODULE LOADER ===================================================
   // loadModule(name) returns a cached Promise covering the module AND
@@ -187,9 +137,12 @@
   // "__proto__" re-parents through the setter while "constructor" reads
   // as a truthy inherited entry. Map keys are plain strings.
   const _modulePromises = new Map();
-  function loadModule(name) {
+  function _isModuleLoaded(name) {
     const lm = window.__gofastr.loadedModules;
-    if (lm && own(lm, name) && lm[name]) {
+    return lm && own(lm, name) && lm[name];
+  }
+  function loadModule(name) {
+    if (_isModuleLoaded(name)) {
       return Promise.resolve();
     }
     const cached = _modulePromises.get(name);
@@ -211,14 +164,17 @@
       // here rather than at scan time so every load path (marker scan,
       // idle queue, hover prefetch, the interaction bridge) honors
       // them without each knowing about the block.
-      const reqs = (_registered.find((m) => m.name === name) || {}).requires || [];
+      const reqs = _registered.find((m) => m.name === name)?.requires || [];
+      const failed = () => {
+        _modulePromises.delete(name);
+        reject(new Error('module failed'));
+      };
       Promise.all(reqs.map(loadModule)).then(() => {
         const s = document.createElement('script');
         s.src = _scriptURL(url);
         s.async = false;
         s.onload = () => {
-          const lm2 = window.__gofastr.loadedModules;
-          if (!(lm2 && own(lm2, name) && lm2[name])) {
+          if (!_isModuleLoaded(name)) {
             // The script ran and never registered: not loaded. Drop
             // the cached promise so a retry fetches again.
             _modulePromises.delete(name);
@@ -227,16 +183,9 @@
           }
           resolve();
         };
-        s.onerror = () => {
-          // Drop the cached promise so a retry fires a fresh request.
-          _modulePromises.delete(name);
-          reject(new Error('module failed'));
-        };
+        s.onerror = failed;
         document.head.appendChild(s);
-      }, () => {
-        _modulePromises.delete(name);
-        reject(new Error('module failed'));
-      });
+      }, failed);
     });
     // One promise per name covers the requirements and the module, so
     // every caller of this load shares the single fetch above.
@@ -313,7 +262,7 @@
       // element carrying each attribute.
       if (e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
       const node = e.target.closest('[data-cui-rpc],[data-kiln-tool]');
-      if (!node || node.tagName === 'FORM') return;
+      if (!node || node.tagName === 'FORM' || node.matches('[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
       e.preventDefault();
       try {
         await loadModule('rpc');
@@ -333,7 +282,7 @@
       // submit again (marked form._ok); a module that cannot load fails
       // closed.
       const sub = e.submitter;
-      const msg = (sub && sub.getAttribute('data-cui-confirm')) || form.getAttribute('data-cui-confirm');
+      const msg = sub?.getAttribute('data-cui-confirm') || form.getAttribute('data-cui-confirm');
       if (msg && !form._ok) {
         e.preventDefault();
         loadModule('confirm').then(() => window.__gofastr.confirm(form, sub));
@@ -346,7 +295,7 @@
         // Preserve native browsing contexts, dialog submits, image coordinates
         // and plain-text POSTs before any asynchronous module loading.
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
-            (sub && sub.type === 'image') || (method !== 'get' && enctype === 'text/plain')) return;
+            sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
         const action = _formAttr(form, sub, 'action') || location.href;
         if (!window.__gofastr._sameOrigin(new URL(action, document.baseURI))) return;
         if (enctype !== 'application/json' && !form.hasAttribute('data-cui-spa')) return;
@@ -362,7 +311,7 @@
       // Open a focused combobox immediately. The network request remains
       // debounced in the RPC module, but the listbox should react to typing
       // before the response arrives.
-      const combo = e.target && e.target.closest && e.target.closest('[role="combobox"]');
+      const combo = e.target?.closest?.('[role="combobox"]');
       if (combo) {
         const lbId = combo.getAttribute('aria-controls');
         const lb = lbId ? document.getElementById(lbId) : null;
@@ -387,7 +336,7 @@
   // failed fetch is retried on the next hover/focus.
   const _prefetchAttempted = new WeakSet();
   function _prefetch(e) {
-    const node = e.target && e.target.closest && e.target.closest('[data-cui-prefetch]');
+    const node = e.target?.closest?.('[data-cui-prefetch]');
     if (!node || _prefetchAttempted.has(node)) return;
     // Mark attempted only on success: a failed fetch (network blip,
     // a host not serving the module) must not pin the element, or the
@@ -426,16 +375,15 @@
     { name: 'compute',    selector: '[data-cui-compute]' },
     { name: 'popover',    selector: '[data-cui-popover-anchor]' },
     // SSE: background event stream, opened only for a page that takes
-    // pushes. The markers are the PUSH TARGETS (any island — the
-    // server can PushUpdate any island id — plus the offline banner
-    // that reads the stream's mirrored state), not the availability
+    // pushes. The markers are explicit push subscribers and the offline
+    // banner that reads the stream's mirrored state, not the availability
     // meta: <meta name="gofastr-sse"> stays on every session-bearing
     // page and now means "SSE exists", while the module (and with it
     // the EventSource, one of the tab's ~6 HTTP/1.1 connections) loads
     // only when a target is on the page. Idle-loaded, never blocks
     // first interaction; the channel only carries push updates, not
     // user actions. See ROADMAP §8 Phase 5.
-    { name: 'sse',        selector: '[data-island],[data-hui-system-offline]', idle: true },
+    { name: 'sse',        selector: '[data-cui-push],[data-hui-system-offline]', idle: true },
     // Widgets: any SSR-inlined widget element or any data-cui-open
     // trigger button anywhere on the page. The catalog auto-mount
     // path explicitly awaits loadModule('widgets') too, so this
@@ -544,37 +492,26 @@
       if (spec.event === 'keydown') {
         // A modified key is a browser or OS shortcut, never the module's.
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
-            !spec.keys || !spec.keys.includes(e.key) ||
+            !spec.keys?.includes(e.key) ||
             !document.querySelector(spec.scope || '')) return null;
-        return e.target && e.target.dispatchEvent ? e.target : document.body;
+        return e.target?.dispatchEvent ? e.target : document.body;
       }
-      return e.target && e.target.closest && e.target.closest(spec.selector);
+      return e.target?.closest?.(spec.selector);
     } catch (_) { return null; }
   };
-  const _replayInteraction = (e, node) => {
+  const _replayInteraction = (evt, node) => {
     const init = { bubbles: true, cancelable: true, composed: true };
-    if (e.type === 'click') {
+    if (evt.type === 'click') {
       init.view = window;
-      init.detail = e.detail;
-      init.button = e.button;
-      init.buttons = e.buttons;
-      init.clientX = e.clientX;
-      init.clientY = e.clientY;
-    } else if (e.type === 'keydown') {
-      init.key = e.key;
-      init.code = e.code;
-      init.location = e.location;
-      init.repeat = e.repeat;
-      init.ctrlKey = e.ctrlKey;
-      init.altKey = e.altKey;
-      init.shiftKey = e.shiftKey;
-      init.metaKey = e.metaKey;
+      for (const k of ['detail', 'button', 'buttons', 'clientX', 'clientY']) init[k] = evt[k];
+    } else if (evt.type === 'keydown') {
+      for (const k of ['key', 'code', 'location', 'repeat', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey']) init[k] = evt[k];
     }
     let replay;
     try {
-      replay = new e.constructor(e.type, init);
+      replay = new evt.constructor(evt.type, init);
     } catch (_) {
-      replay = new Event(e.type, init);
+      replay = new Event(evt.type, init);
     }
     node.dispatchEvent(replay);
   };
@@ -583,7 +520,7 @@
       document.addEventListener(spec.event, async (e) => {
         const node = _interactionNode(e, spec);
         if (!node || _interactionReplay.has(node) ||
-            window.__gofastr.loadedModules?.[marker.name]) return;
+            _isModuleLoaded(marker.name)) return;
         e.preventDefault();
         try {
           await loadModule(marker.name);
@@ -605,8 +542,7 @@
       if (name === 'rpc' && document.__fuiStaticDispatch) continue;
       // Skip if the module is already loaded, its own internal scanner
       // takes care of newly inserted DOM via the MutationObserver.
-      const lm = window.__gofastr.loadedModules;
-      if (lm && own(lm, name) && lm[name]) continue;
+      if (_isModuleLoaded(name)) continue;
       // Test the scope node ITSELF as well as its descendants: a
       // lazily-mounted widget root appended to <body> carries root
       // markers (data-cui-drag-dismiss) on the node handed to us.
@@ -639,13 +575,7 @@
     _scanForModules(document);
     // Task A: re-inject aria-live onto any new signal nodes from the swapped page.
     _injectSignalAria();
-    if (G && G._moduleScanners) {
-      for (const name in G._moduleScanners) {
-        if (G.loadedModules && G.loadedModules[name]) {
-          try { G._moduleScanners[name](document); } catch (_) {}
-        }
-      }
-    }
+    _runScanners(document);
   });
 
   // Closing open modals on SPA navigation is the widgets module's own
@@ -746,21 +676,61 @@
 
   const _initialPass = () => {
     _bootstrapComponentCSS();
+    // Observe only after seeding the SSR bundle, even when loaded in <head>.
+    if (window.MutationObserver) {
+      const setupHydration = (el) => {
+        const id = el.getAttribute('data-component') ?? el.getAttribute('data-widget');
+        if (!id) return;
+        el.addEventListener('focus', () => hydrate(id), { once: true });
+        el.addEventListener('mouseenter', () => hydrate(id), { once: true });
+      };
+
+      const observeNode = (node) => {
+        if (node.nodeType !== 1) return;
+        setupHydration(node);
+        for (const child of node.querySelectorAll('[data-component], [data-widget]')) setupHydration(child);
+        // Demand-load split runtime modules whose marker attributes show
+        // up in injected subtrees (RPC innerHTML replacement, signal
+        // swaps, island updates). Without this, dynamically-inserted
+        // popover triggers / toast stacks would never load their
+        // module and behave as dead DOM.
+        _scanForModules(node);
+        // And re-run scanners of modules that ARE loaded so they wire
+        // any newly-inserted elements (toast TTL, drop zones).
+        const G = window.__gofastr;
+        // Component sheets for every insertion path, not only the swaps
+        // that scan for themselves: compiled actions (updateHTML,
+        // fetchPage) and module-written markup left theirs unloaded.
+        if (G?.scanAndLoadCSS) {
+          G.scanAndLoadCSS(node);
+          G.loadComponentCSS(node.dataset.cuiComp);
+          G.loadComponentCSS(node.dataset.cuiScope);
+        }
+        _runScanners(node);
+      };
+
+      new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          // An existing element can subscribe or unsubscribe without a DOM swap.
+          if (m.attributeName) (window.__gofastr._moduleScanners?.sse || _scanForModules)(m.target);
+          for (const node of m.addedNodes) observeNode(node);
+        }
+      }).observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-cui-push', 'data-hui-system-offline'] });
+    }
+
     _scanForModules(document);
+    const routes = Array.isArray(window.__gofastr_routes) ? window.__gofastr_routes : [];
     // Intercepting routes are rare, so their module is demand-loaded off
     // the manifest: no intercepting route, no bytes, no listeners.
-    if (Array.isArray(window.__gofastr_routes) &&
-        window.__gofastr_routes.some((r) => r.intercept)) loadModule('intercept');
+    if (routes.some((r) => r.intercept)) loadModule('intercept');
     // Same pattern for route preload: any route declaring a preload mode
     // loads the prefetch machinery; a manifest without one costs nothing.
-    if (Array.isArray(window.__gofastr_routes) &&
-        window.__gofastr_routes.some((r) => r.preload)) loadModule('preload');
+    if (routes.some((r) => r.preload)) loadModule('preload');
     // Deferred outlets: any route in the manifest carrying a
     // `deferred` list loads the parallel-parts machinery. The address
     // walk that decides whether the ENVELOPE module boot-loads too
     // lives in src/parts.js (module-side: a plain page never runs it).
-    if (Array.isArray(window.__gofastr_routes) &&
-        window.__gofastr_routes.some((r) => r.deferred && r.deferred.length)) loadModule('parts');
+    if (routes.some((r) => r.deferred && r.deferred.length)) loadModule('parts');
     // Compiled server actions: the manifest names each screen's action
     // hash; the loader module fetches per-screen scripts on navigation.
     // Pages without actions load nothing.

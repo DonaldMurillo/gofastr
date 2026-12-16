@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
@@ -20,14 +23,19 @@ var ErrNoResolver = errors.New("app: no such resolver")
 
 type resolverFn func(ctx context.Context) (any, error)
 
-type resolverID struct{ name string }
+var resolverKeySeq atomic.Uint64
+
+type resolverID struct {
+	name string
+	seq  uint64
+}
 
 // Key names a route resolver and the type it resolves to.
 type Key[T any] struct{ id *resolverID }
 
 // NewKey returns a new resolver key for values of type T.
 func NewKey[T any](name string) *Key[T] {
-	return &Key[T]{id: &resolverID{name: name}}
+	return &Key[T]{id: &resolverID{name: name, seq: resolverKeySeq.Add(1)}}
 }
 
 // Name returns the name the key was created with.
@@ -211,8 +219,24 @@ func runEagerResolvers(ctx context.Context, screen *Screen) {
 		if cell.done != nil {
 			continue // a guard read it before the eager pass
 		}
-		cell.resolve(ctx, d.fn, st.phase)
+		cell.resolve(resolverRunCtx(ctx, d.id), d.fn, st.phase)
 	}
+}
+
+func resolverRunCtx(ctx context.Context, id *resolverID) context.Context {
+	scopeCtx := ctx
+	if pageCtx, ok := ctx.Value(pageIDCtxKey{}).(context.Context); ok {
+		scopeCtx = pageCtx
+	}
+	base := render.WithIDScopeFrom(ctx, scopeCtx)
+	if !render.HasIDScope(base) {
+		return base
+	}
+	return render.WithIDNamespaceKind(base, 'v', resolverNamespace(id))
+}
+
+func resolverNamespace(id *resolverID) string {
+	return id.name + "#" + strconv.FormatUint(id.seq, 10)
 }
 
 // ResolverError is the error Key.Get returns (and a failing fill or Load propagates): the resolver
@@ -318,7 +342,7 @@ func (k *Key[T]) Get(ctx context.Context) (T, error) {
 		return zero, fmt.Errorf("%w: %q", ErrNoResolver, k.id.name)
 	}
 	cell := st.store.cellFor(k.id)
-	val, err := cell.resolve(ctx, decl.fn, st.phase)
+	val, err := cell.resolve(resolverRunCtx(ctx, k.id), decl.fn, st.phase)
 	if err != nil {
 		return zero, &ResolverError{Name: k.id.name, Phase: cell.phase, Err: err}
 	}

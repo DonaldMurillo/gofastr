@@ -49,14 +49,74 @@ func TestIsCrossSiteRequest(t *testing.T) {
 	}
 }
 
+// A browser sends one lowercase Sec-Fetch-Site. A request with several
+// lines, a comma list or another case is read strictly: the strictest value
+// decides, and IsCrossOriginFetchMetadata holds same-site to be another
+// origin with no Origin comparison at all.
+func TestIsCrossSiteRequestReadsEveryFetchSiteLine(t *testing.T) {
+	req := func(lines ...string) *http.Request {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Host = "app.example"
+		for _, line := range lines {
+			r.Header.Add("Sec-Fetch-Site", line)
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		name   string
+		lines  []string
+		origin string
+		want   bool
+	}{
+		{"same-origin on one line, cross-site on the next", []string{"same-origin", "Cross-Site"}, "https://app.example", true},
+		{"cross-site in a comma list", []string{"same-origin, cross-site"}, "https://app.example", true},
+		{"mixed-case cross-site", []string{"Cross-Site"}, "https://app.example", true},
+		{"mixed-case same-site falls through to Origin", []string{"SAME-SITE"}, "https://evil.app.example", true},
+		{"same-site beats same-origin on another line", []string{"Same-Origin", "same-site"}, "null", true},
+		{"mixed-case same-origin", []string{"Same-Origin"}, "https://evil.example", false},
+		{"none", []string{"none"}, "https://evil.example", false},
+		{"an unknown value still falls through to Origin", []string{"same-origin, weird"}, "https://evil.example", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := req(tc.lines...)
+			if tc.origin != "" {
+				r.Header.Set("Origin", tc.origin)
+			}
+			if got := IsCrossSiteRequest(r); got != tc.want {
+				t.Errorf("SECURITY: IsCrossSiteRequest(%v, Origin %q) = %v, want %v", tc.lines, tc.origin, got, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		lines []string
+		want  bool
+	}{
+		{[]string{"cross-site"}, true},
+		{[]string{"same-origin", "Cross-Site"}, true},
+		{[]string{"SAME-SITE"}, true},
+		{[]string{"same-origin"}, false},
+		{[]string{"none"}, false},
+		{nil, false},
+	} {
+		if got := IsCrossOriginFetchMetadata(req(tc.lines...)); got != tc.want {
+			t.Errorf("IsCrossOriginFetchMetadata(%v) = %v, want %v", tc.lines, got, tc.want)
+		}
+	}
+}
+
 func TestIsForgeableRequest(t *testing.T) {
 	cases := map[string]bool{
 		"":                                  true,
 		"application/x-www-form-urlencoded": true,
 		"multipart/form-data; boundary=x":   true,
 		"Text/Plain; charset=utf-8":         true,
+		"text/ping":                         true,
+		"Application/CSP-Report":            true,
+		"application/reports+json":          true,
 		"application/json":                  false,
 		"application/xml":                   false,
+		"text/ping-other":                   false,
+		"application/csp-report2":           false,
 	}
 	for ct, want := range cases {
 		r := httptest.NewRequest("POST", "/", nil)

@@ -55,13 +55,16 @@ func TestHandlerBodyLimit_TwoFAEndpoints(t *testing.T) {
 			r := router.New()
 			mgr.RegisterRoutes(r)
 
-			// Need a valid session so we get past the auth check before
-			// hitting the decoder.
-			sess, err := mgr.SessionStore().Create(context.Background(), "user-1", time.Hour)
+			// Need a live user and valid session so we get past the auth check
+			// before hitting the decoder.
+			user, err := mgr.UserStore().CreateUser(context.Background(), "u1@example.com", "hash", []string{"user"})
+			if err != nil {
+				t.Fatalf("create user: %v", err)
+			}
+			sess, err := mgr.SessionStore().Create(context.Background(), user.GetID(), time.Hour)
 			if err != nil {
 				t.Fatalf("create session: %v", err)
 			}
-
 			body := makeOversizedBody("code")
 			req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")

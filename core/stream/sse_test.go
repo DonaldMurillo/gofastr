@@ -1,6 +1,8 @@
 package stream
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -41,6 +43,13 @@ func TestWriteEvent(t *testing.T) {
 	}
 	if rec.flushed == 0 {
 		t.Error("expected Flush to be called")
+	}
+}
+
+func TestSSEWriterReportsFlushFailure(t *testing.T) {
+	rec := &chunkResponse{ResponseRecorder: httptest.NewRecorder(), flushErr: io.ErrClosedPipe}
+	if err := NewSSEWriter(rec).WriteComment("heartbeat"); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("heartbeat returned %v, want the flush error", err)
 	}
 }
 

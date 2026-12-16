@@ -33,7 +33,7 @@ You can combine `MultiTenant: true` with `Scope.OwnerField` (per-user rows insid
 - **Create:** stamps `tenant_id` from the request context, ignoring any client-supplied value.
 - **Read / List / Update / Delete / Batch / Transitions:** appends `WHERE tenant_id = <active_tenant>` so cross-tenant IDs return `404`.
 - **Includes & relation filters:** `?include=` and `?rel.field=` enforce the target entity's tenant scope too.
-- **Fail-closed:** a request without a resolved tenant in context is rejected (`401`/`403`) rather than falling back to an unscoped query.
+- **Fail-closed:** a request with no resolved tenant (or a whitespace-only tenant, which `SetTenantID` and `GetTenantID` normalize to empty) fails closed (`401`/`403` on routes, `tenant_id IS NULL AND 1=0` in `ApplyTenantFilter`, and stripped by `InjectTenantID`) rather than falling back to an unscoped query.
 - **EntityUI & Admin forms:** tenant columns are server-owned and never rendered as editable form inputs.
 
 ## Background jobs and cross-tenant admin tasks

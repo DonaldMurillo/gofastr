@@ -65,13 +65,18 @@ func auditDeps(root string) ([]AuditFinding, error) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		pkgPath := contracts.ImportPathFor(modulePath, root, filepath.Dir(path))
-		findings = append(findings, scanFile(parsed, pkgPath, rel)...)
+		findings = append(findings, scanFile(parsed, pkgPath, filepath.ToSlash(rel))...)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
+	sortAuditFindings(findings)
+	return findings, nil
+}
+
+func sortAuditFindings(findings []AuditFinding) {
 	sort.Slice(findings, func(i, j int) bool {
 		if findings[i].Pkg != findings[j].Pkg {
 			return findings[i].Pkg < findings[j].Pkg
@@ -84,7 +89,6 @@ func auditDeps(root string) ([]AuditFinding, error) {
 		}
 		return findings[i].Line < findings[j].Line
 	})
-	return findings, nil
 }
 
 type parsedFile struct {

@@ -39,3 +39,20 @@ func TestAccessLogWriterUnwrapsForResponseController(t *testing.T) {
 		t.Fatal("deadline never reached the underlying writer")
 	}
 }
+
+type failingFlushWriter struct{ http.ResponseWriter }
+
+func (failingFlushWriter) FlushError() error { return io.ErrClosedPipe }
+
+func TestLogMiddlewareForwardsFlushError(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	var flushErr error
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		flushErr = http.NewResponseController(w).Flush()
+	})
+	h := accessMiddleware(logger, false)(recoveryMiddleware(nil)(handler))
+	h.ServeHTTP(failingFlushWriter{httptest.NewRecorder()}, httptest.NewRequest(http.MethodGet, "/", nil))
+	if flushErr != io.ErrClosedPipe {
+		t.Fatalf("Flush through log middleware = %v, want %v", flushErr, io.ErrClosedPipe)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,7 +103,7 @@ func paletteChromeCtx(t *testing.T, w, h int64) context.Context {
 			// surfaces as "websocket url timeout reached" and looks like a test
 			// failure rather than a slow launch. The cmd/gofastr chromedp tests
 			// already raise it to 90s; these did not.
-			chromedp.WSURLReadTimeout(90*time.Second),
+			chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	t.Cleanup(cancelAlloc)
 	ctx, cancel := chromedp.NewContext(allocCtx)
@@ -716,5 +717,85 @@ func TestPaletteEscapeClosesInOnePress(t *testing.T) {
 	}
 	if !closed {
 		t.Error("one Escape with the result list shown left the palette open")
+	}
+}
+
+func paletteRPCTestServer(t *testing.T, hits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	_, pal := CommandPalette(CommandPaletteConfig{
+		Commands:     []PaletteCommand{{Label: "Recent invoice", Href: "/invoices/1", Meta: "Recent"}},
+		RPCPath:      "/palette/search",
+		DebounceMs:   20,
+		FallbackHref: "/search",
+	})
+	r := router.New()
+	widget.MountBuilder(r, pal)
+	widget.MountRuntime(r)
+	th := theme.Default()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/palette/search", func(w http.ResponseWriter, req *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, PaletteResults(req.Context(), "command-palette", []PaletteCommand{
+			{Label: "Invoice #99", Href: "/invoices/99", Meta: "Match"},
+		}, ""))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case strings.HasPrefix(req.URL.Path, "/__gofastr/comp/"):
+			name := strings.TrimSuffix(path.Base(req.URL.Path), ".css")
+			e, ok := registry.Lookup(name)
+			if !ok {
+				http.NotFound(w, req)
+				return
+			}
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			_, _ = fmt.Fprint(w, e.CSSFor(th))
+		case req.URL.Path == "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = fmt.Fprint(w, `<!doctype html><meta charset=utf-8><style>`+th.CSSCustomProperties()+`</style>
+<script type="application/json" id="gofastr-catalog">
+{"ui-cmd-palette":{"stylePath":"/__gofastr/comp/ui-cmd-palette.css","version":"test","loadMode":"auto"}}
+</script>
+<button id="open" type="button" data-cui-open="command-palette">Open palette</button>
+`+widget.RuntimeTag())
+		default:
+			r.ServeHTTP(w, req)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A palette with Commands and RPCPath shows the SSR commands on open
+// with zero RPC calls (even when clicking the input inside the modal
+// widget) and swaps in PaletteResults once the reader types.
+func TestPaletteCommandsSeedRPCOpenAndSearch(t *testing.T) {
+	var hits atomic.Int32
+	srv := paletteRPCTestServer(t, &hits)
+	ctx := paletteChromeCtx(t, 1280, 800)
+	openPalette(t, ctx, srv.URL, 1280, 800)
+	var seeded bool
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('#command-palette-input-listbox [data-value="Recent invoice"]') !== null`, &seeded),
+		chromedp.Click(chromedp.ID(`command-palette-input`)),
+		chromedp.Sleep(150*time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !seeded {
+		t.Fatal("SSR initial command was not rendered on open")
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("RPC endpoint received %d calls before typing, want 0", n)
+	}
+	var swapped bool
+	if err := chromedp.Do(ctx,
+		chromedp.SendKeys(chromedp.ID(`command-palette-input`), "99"),
+		chromedptest.PollInto(`document.querySelector('#command-palette-input-listbox [data-value="Invoice #99"]') !== null && document.querySelector('#command-palette-input-listbox [data-value="Recent invoice"]') === null`, &swapped,
+			chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
+		t.Fatalf("typing did not swap in RPC results: %v", err)
 	}
 }

@@ -50,10 +50,10 @@ decisions:
   - id: integer-id-is-int
     date: 2026-11-28
     status: accepted
-    decision: An entity keyed on a declared integer id types it int in the generated Go code, and number in TypeScript.
+    decision: An entity keyed on a declared integer id types it int in the generated Go code, and number | string in TypeScript, preserving integers outside the JavaScript safe range as decimal strings.
     rejected:
-      - option: string, as for a generated id.
-        why: The server answers the id as a JSON number, so an id read off a row would need converting everywhere it passes back.
+      - option: Always string, as for a generated id.
+        why: Safe integer IDs remain JSON numbers, while the SDK preserves unsafe integers as strings; either representation can pass back unchanged.
       - option: int64.
         why: The other int fields and framework.IntColumn are int.
     upholds: [model-types-follow-the-wire]

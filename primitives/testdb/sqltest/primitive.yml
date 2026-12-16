@@ -15,3 +15,18 @@ invariants:
     rule: "OpenMemory returns an in-memory SQLite database capped at one open connection, since each :memory: connection is its own database, and closes it at the test's cleanup."
     enforced_by:
       - test: internal/sqltest.TestOpenMemoryIsOneConnection
+  - id: positional-binds-by-first-appearance
+    rule: OpenPositional binds numbered parameters by order of first appearance in fixture statements, including repeated references to a parameter.
+    enforced_by:
+      - test: internal/sqltest.TestPositionalUsesFirstAppearance
+      - test: framework/outbox.TestReplayPositionalBindings
+      - test: framework/softdelete.TestHelpersWriteOnlyTheNamedRow
+decisions:
+  - id: positional-test-driver
+    date: 2026-12-12
+    status: accepted
+    decision: Run affected statements against SQLite while remapping numbered parameters according to their first occurrence.
+    rejected:
+      - option: undefined
+        why: undefined
+    upholds: [positional-binds-by-first-appearance]

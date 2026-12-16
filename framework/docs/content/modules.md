@@ -6,6 +6,8 @@ A **Module** is a `Battery` with a manifest and a **live enable/disable gate**. 
 - **Battery:** dependency-ordered `Init` + `OnStart`/`OnStop` lifecycle.
 - **Module:** a Battery that also supports runtime enable/disable.
 
+Disabling a module also skips its router middleware, 404 and 405 handlers, and fallback wrappers registered during `Init`. Re-enabling it restores them on subsequent requests. Register application-wide security middleware outside toggleable modules so it stays active on shared routes.
+
 ## Registration
 
 ```go

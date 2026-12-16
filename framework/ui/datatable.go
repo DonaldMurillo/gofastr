@@ -297,7 +297,7 @@ func DataTableRows(cfg DataTableConfig, columns []Column, rows []Row) render.HTM
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      dataTableParts(cfg, empty),
-		Strings:    StringsFor(ctx),
+		Strings:    stringsForReadOnly(ctx),
 	}, dataTableClasses))
 }
 

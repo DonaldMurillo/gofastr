@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -296,5 +297,50 @@ func TestEndpointSchemaHelpersExcludeHidden(t *testing.T) {
 		} else {
 			t.Fatalf("%s required list missing or not []string: %#v", name, sch["required"])
 		}
+	}
+}
+
+// Property: a Hidden field in a custom endpoint's InputSchema never appears
+// as a query parameter on SDK GET/DELETE endpoints or leaks its schema into
+// path parameters.
+func TestHiddenInputAbsentFromSDKEndpoints(t *testing.T) {
+	inputs := []schema.Field{
+		{Name: "q", Type: schema.String},
+		{Name: "internal_note", Type: schema.String, Hidden: true, Required: true},
+		{Name: "secret_token", Type: schema.Enum, Values: []string{"prod-secret"}, Hidden: true, Required: true},
+	}
+	ent := entity.Define("reports", entity.EntityConfig{
+		Table:    "reports",
+		Exposure: &entity.ExposureConfig{Public: true},
+		Fields:   []schema.Field{{Name: "title", Type: schema.String}},
+		Endpoints: []entity.Endpoint{
+			{Method: "GET", Path: "search", SDK: true, InputSchema: inputs},
+			{Method: "DELETE", Path: "purge", SDK: true, InputSchema: inputs},
+			{Method: "GET", Path: "{secret_token}/info", SDK: true, InputSchema: inputs},
+		},
+	}.WithTimestamps(false))
+
+	doc := EntityOpenAPI(reg(ent), "Test", "1.0.0", nil).Build()
+	paths := getMap(t, doc, "paths")
+
+	for _, tc := range []struct{ path, method string }{
+		{"/reports/search", "get"},
+		{"/reports/purge", "delete"},
+	} {
+		op := getMap(t, getMap(t, paths, tc.path), tc.method)
+		if findParam(op["parameters"], "q") == nil {
+			t.Fatalf("%s %s missing visible query param q", tc.method, tc.path)
+		}
+		for _, hidden := range []string{"internal_note", "secret_token"} {
+			if findParam(op["parameters"], hidden) != nil {
+				t.Errorf("SECURITY: [openapi-hidden] %s %s published hidden input %q as query parameter", strings.ToUpper(tc.method), tc.path, hidden)
+			}
+		}
+	}
+
+	infoOp := getMap(t, getMap(t, paths, "/reports/{secret_token}/info"), "get")
+	raw, _ := json.Marshal(infoOp)
+	if strings.Contains(string(raw), "prod-secret") {
+		t.Errorf("SECURITY: [openapi-hidden] path parameter leaked hidden field enum values: %s", raw)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -21,19 +22,14 @@ func TestChangedFilesPreservesGitPaths(t *testing.T) {
 	git("init", "-q")
 	git("config", "user.email", "test@example.com")
 	git("config", "user.name", "Test")
-	paths := []string{"café.go", " leading.go", "trailing.go ", "line\nbreak.go", "tab\tname.go"}
-	for _, name := range paths {
-		if err := os.WriteFile(filepath.Join(root, name), []byte("package app\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	paths := []string{"café.go", " leading.go"}
+	if runtime.GOOS != "windows" {
+		paths = append(paths, "trailing.go ", "line\nbreak.go", "tab\tname.go")
 	}
+	writeContractFixtures(t, root, paths, "package app\n")
 	git("add", "-A")
 	git("commit", "-qm", "base")
-	for _, name := range paths {
-		if err := os.WriteFile(filepath.Join(root, name), []byte("package changed\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeContractFixtures(t, root, paths, "package changed\n")
 	for _, ref := range []string{"", "HEAD"} {
 		files, err := ChangedFiles(root, ref)
 		if err != nil {
@@ -43,6 +39,15 @@ func TestChangedFilesPreservesGitPaths(t *testing.T) {
 			if !files[name] {
 				t.Errorf("ref=%q missing exact path %q in %v", ref, name, files)
 			}
+		}
+	}
+}
+
+func writeContractFixtures(t *testing.T, root string, paths []string, body string) {
+	t.Helper()
+	for _, name := range paths {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

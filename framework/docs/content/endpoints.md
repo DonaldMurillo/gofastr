@@ -54,7 +54,7 @@ Clients that ignore extensions do not see them.
 
 ## Auth and `MCPGate`
 
-Both the HTTP route and its MCP tool require a signed-in caller by default unless `Public: true` is set. The catch is that arbitrary HTTP route middleware (such as custom role or rate-limit wrappers) does **not** run on the MCP path—set `Endpoint.MCPGate` (or check permissions inside `MCPHandler`) whenever an endpoint needs authorization beyond being signed in.
+Both the HTTP route and its MCP tool require a signed-in caller by default unless `Public: true` is set. The catch is that arbitrary HTTP route middleware (such as custom role or rate-limit wrappers) does **not** run on the MCP path—set `Endpoint.MCPGate` (or check permissions inside `MCPHandler`) whenever an endpoint needs authorization beyond being signed in. In OpenAPI, `Hidden: true` fields in `InputSchema` are omitted from path, query, and body parameters, and `RequestView` omits non-public custom endpoints for anonymous callers and non-GET/HEAD/OPTIONS custom endpoints when a scoped token lacks `<table>:write`.
 
 ## MCP tool hints
 

@@ -56,7 +56,17 @@ func (s *Spec) viewFor(r *http.Request) *Spec {
 	if v := s.RequestView(r); v != nil {
 		return v.withInheritedInfo(s)
 	}
-	return s
+	return s.emptyView()
+}
+
+func (s *Spec) emptyView() *Spec {
+	return &Spec{
+		info:       maps.Clone(s.info),
+		paths:      make(map[string]map[string]any),
+		pathGroups: make(map[string]*pathGroup),
+		schemas:    make(map[string]map[string]any),
+		schemes:    make(map[string]map[string]any),
+	}
 }
 
 func (s *Spec) withInheritedInfo(base *Spec) *Spec {
@@ -220,8 +230,13 @@ func (s *Spec) AddSchema(name string, schema map[string]any) {
 	s.schemas[name] = schema
 }
 
-// AddTag registers a tag with a description.
+// AddTag registers a tag once, keeping the first declaration for each name.
 func (s *Spec) AddTag(name, description string) {
+	for _, existing := range s.tags {
+		if existing["name"] == name {
+			return
+		}
+	}
 	tag := map[string]any{"name": name}
 	if description != "" {
 		tag["description"] = description

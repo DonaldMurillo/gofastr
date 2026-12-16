@@ -29,6 +29,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -69,19 +70,30 @@ func repoRoot() (string, error) {
 }
 
 func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	c, findings, err := primitives.Load(root)
+	cmd := "list"
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	if (cmd == "lint" || cmd == "hook" || cmd == "stop") && len(args) != 0 {
+		fmt.Fprintf(stderr, "usage: primitives %s\n", cmd)
+		return 2
+	}
+	tree, cleanup, err := commandTree(root, cmd, args)
 	if err != nil {
 		fmt.Fprintf(stderr, "primitives: %v\n", err)
-		if len(args) > 0 && args[0] == "stop" {
+		return 2
+	}
+	defer cleanup()
+	c, findings, err := primitives.Load(tree)
+	if err != nil {
+		fmt.Fprintf(stderr, "primitives: %v\n", err)
+		if cmd == "stop" {
 			return stopUnreadable(err, stdin, stdout)
 		}
 		return 2
 	}
 	defer c.Close()
-	cmd := "list"
-	if len(args) > 0 {
-		cmd, args = args[0], args[1:]
-	}
+	c.Root = root
 	if cmd != "lint" && cmd != "stop" && len(findings) > 0 {
 		for _, f := range findings {
 			fmt.Fprintln(stderr, f)
@@ -263,7 +275,8 @@ func printFor(c *primitives.Registry, w io.Writer, file string) {
 	chain := c.Chain(file)
 	twins := c.TwinsOf(file)
 	applied := c.AppliedTo(file)
-	if len(chain) == 0 && len(twins) == 0 && len(applied) == 0 {
+	bans := sourceImportBans(c, file)
+	if len(chain) == 0 && len(twins) == 0 && len(applied) == 0 && len(bans) == 0 {
 		fmt.Fprintf(w, "%s: no primitive owns this path yet\n", file)
 		return
 	}
@@ -272,11 +285,55 @@ func printFor(c *primitives.Registry, w io.Writer, file string) {
 	for _, p := range chain {
 		printPrimitive(c, w, p, false)
 	}
+	if len(bans) > 0 {
+		fmt.Fprintln(w, "\nImport bans for this source package:")
+		for _, ban := range bans {
+			fmt.Fprintf(w, "  %s: ", ban.owner)
+			printImportBan(w, ban.from, ban.rule)
+		}
+	}
 	printApplied(w, applied)
 	printNorthStarRefs(c, w, file)
 	if len(chain) > 0 {
 		fmt.Fprintf(w, "Next: primitives show %s (rejected options and revisit conditions)\n", chain[len(chain)-1].ID)
 	}
+}
+
+type scopedImportBan struct {
+	owner, from string
+	rule        primitives.ImportRule
+}
+
+func sourceImportBans(c *primitives.Registry, file string) []scopedImportBan {
+	dir := importSourceDirectory(c.Root, file)
+	var bans []scopedImportBan
+	for _, p := range c.Primitives {
+		for _, rule := range p.Imports {
+			for _, from := range rule.From {
+				if path.Clean(from.Value) == dir {
+					bans = append(bans, scopedImportBan{p.ID, from.Value, rule})
+				}
+			}
+		}
+	}
+	return bans
+}
+
+func importSourceDirectory(root, file string) string {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return path.Dir(file)
+	}
+	defer dir.Close()
+	info, err := dir.Stat(filepath.FromSlash(file))
+	if err == nil && info.IsDir() {
+		return path.Clean(file)
+	}
+	return path.Dir(file)
+}
+
+func printImportBan(w io.Writer, from string, rule primitives.ImportRule) {
+	fmt.Fprintf(w, "from %s must not link %s. %s Instead: %s\n", from, rule.Deny, rule.Why, rule.Instead)
 }
 
 func printApplied(w io.Writer, applied []primitives.Applied) {
@@ -302,18 +359,10 @@ func printEnforcers(w io.Writer, inv primitives.Invariant) {
 func printPrimitive(c *primitives.Registry, w io.Writer, p *primitives.Primitive, full bool) {
 	fmt.Fprintf(w, "\n%s: %s\n", p.ID, p.Summary)
 	if full {
-		for _, ref := range p.Code {
-			fmt.Fprintf(w, "  code: %s\n", ref.Value)
-		}
-		for _, ref := range p.Docs {
-			fmt.Fprintf(w, "  docs: %s\n", ref.Value)
-		}
+		printPrimitiveRefs(w, p)
 	}
 	for _, ref := range p.OnChange {
 		fmt.Fprintf(w, "  on change: %s\n", ref.Value)
-	}
-	for _, rule := range p.Imports {
-		fmt.Fprintf(w, "  must not link %s. %s Instead: %s\n", rule.Deny, rule.Why, rule.Instead)
 	}
 	for _, inv := range p.Invariants {
 		fmt.Fprintf(w, "  invariant %s: %s\n", inv.ID, inv.Rule)
@@ -325,37 +374,60 @@ func printPrimitive(c *primitives.Registry, w io.Writer, p *primitives.Primitive
 		}
 	}
 	if full {
-		for _, twin := range p.Twins {
-			kind := "left to merge"
-			if twin.Apart() {
-				kind = "kept apart"
-			}
-			fmt.Fprintf(w, "  twin %s: %s\n", kind, twin.Job)
-			for _, ref := range twin.Parity {
-				fmt.Fprintf(w, "    parity %s\n", ref.Value)
-			}
-		}
+		printPrimitiveTwins(w, p.Twins)
 	}
 	for _, d := range p.Decisions {
-		status := ""
-		if d.Status == primitives.StatusSuperseded {
-			status = " (superseded by " + d.SupersededBy + ")"
-		}
-		fmt.Fprintf(w, "  decision %s%s: %s\n", d.ID, status, d.Decision)
-		if !full {
-			continue
-		}
-		for _, r := range d.Rejected {
-			fmt.Fprintf(w, "    rejected %s: %s\n", strings.TrimSuffix(r.Option, "."), r.Why)
-		}
-		if d.RevisitIf != "" {
-			fmt.Fprintf(w, "    revisit if: %s\n", d.RevisitIf)
-		}
+		printPrimitiveDecision(w, d, full)
 	}
 	if full {
 		for _, child := range c.Children(p.ID) {
 			fmt.Fprintf(w, "  child %s: %s\n", child.ID, child.Summary)
 		}
+	}
+}
+
+func printPrimitiveRefs(w io.Writer, p *primitives.Primitive) {
+	for _, ref := range p.Code {
+		fmt.Fprintf(w, "  code: %s\n", ref.Value)
+	}
+	for _, ref := range p.Docs {
+		fmt.Fprintf(w, "  docs: %s\n", ref.Value)
+	}
+	for _, rule := range p.Imports {
+		for _, from := range rule.From {
+			fmt.Fprint(w, "  ")
+			printImportBan(w, from.Value, rule)
+		}
+	}
+}
+
+func printPrimitiveTwins(w io.Writer, twins []primitives.Twin) {
+	for _, twin := range twins {
+		kind := "left to merge"
+		if twin.Apart() {
+			kind = "kept apart"
+		}
+		fmt.Fprintf(w, "  twin %s: %s\n", kind, twin.Job)
+		for _, ref := range twin.Parity {
+			fmt.Fprintf(w, "    parity %s\n", ref.Value)
+		}
+	}
+}
+
+func printPrimitiveDecision(w io.Writer, d primitives.Decision, full bool) {
+	status := ""
+	if d.Status == primitives.StatusSuperseded {
+		status = " (superseded by " + d.SupersededBy + ")"
+	}
+	fmt.Fprintf(w, "  decision %s%s: %s\n", d.ID, status, d.Decision)
+	if !full {
+		return
+	}
+	for _, r := range d.Rejected {
+		fmt.Fprintf(w, "    rejected %s: %s\n", strings.TrimSuffix(r.Option, "."), r.Why)
+	}
+	if d.RevisitIf != "" {
+		fmt.Fprintf(w, "    revisit if: %s\n", d.RevisitIf)
 	}
 }
 

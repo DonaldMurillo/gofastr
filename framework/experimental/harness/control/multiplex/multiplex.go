@@ -212,37 +212,40 @@ func (m *Mux) handleAnswer(ctx context.Context, c control.Client, cmd control.An
 	}
 }
 
-// Subscribe implements engine.AnswerRouter: it returns the channel a permission answer for callID arrives on.
-func (m *Mux) Subscribe(session ids.SessionID, callID ids.CallID) <-chan engine.PermissionAnswer {
+// Subscribe implements engine.AnswerRouter: it returns the channel a permission
+// answer for callID arrives on and an unsubscribe func bound to that entry.
+// A colliding CallID returns a closed channel and a no-op unsubscribe.
+func (m *Mux) Subscribe(session ids.SessionID, callID ids.CallID) (<-chan engine.PermissionAnswer, func()) {
+	noop := func() {}
 	m.mu.RLock()
 	st, ok := m.engines[session]
 	m.mu.RUnlock()
 	if !ok {
 		ch := make(chan engine.PermissionAnswer)
 		close(ch)
-		return ch
+		return ch, noop
+	}
+	st.pendingMu.Lock()
+	if _, exists := st.pendingPerms[callID]; exists {
+		st.pendingMu.Unlock()
+		ch := make(chan engine.PermissionAnswer)
+		close(ch)
+		return ch, noop
 	}
 	ch := make(chan engine.PermissionAnswer, 1)
-	st.pendingMu.Lock()
-	st.pendingPerms[callID] = &pendingPermission{
+	pend := &pendingPermission{
 		principal: st.owner().principal,
 		answerCh:  ch,
 	}
+	st.pendingPerms[callID] = pend
 	st.pendingMu.Unlock()
-	return ch
-}
-
-// Unsubscribe implements engine.AnswerRouter: it drops the pending prompt for callID.
-func (m *Mux) Unsubscribe(session ids.SessionID, callID ids.CallID) {
-	m.mu.RLock()
-	st, ok := m.engines[session]
-	m.mu.RUnlock()
-	if !ok {
-		return
+	return ch, func() {
+		st.pendingMu.Lock()
+		if st.pendingPerms[callID] == pend {
+			delete(st.pendingPerms, callID)
+		}
+		st.pendingMu.Unlock()
 	}
-	st.pendingMu.Lock()
-	delete(st.pendingPerms, callID)
-	st.pendingMu.Unlock()
 }
 
 // The Mux's refusals.

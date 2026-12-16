@@ -92,6 +92,28 @@ func TestRetryDeadlineKeepsBusyCause(t *testing.T) {
 	}
 }
 
+func TestRetryDeadlineDuringOperationKeepsLastBusyCause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		calls := 0
+		err := Retry(ctx, func(ctx context.Context) error {
+			calls++
+			switch calls {
+			case 1:
+				return codedError(5)
+			case 2:
+				return codedError(6)
+			}
+			<-ctx.Done()
+			return fmt.Errorf("execute: %w", ctx.Err())
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, codedError(6)) || !Is(err) {
+			t.Fatalf("Retry = %v, want the deadline and the last busy error", err)
+		}
+	})
+}
+
 func TestRetryPreservesFirstOperationBudget(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

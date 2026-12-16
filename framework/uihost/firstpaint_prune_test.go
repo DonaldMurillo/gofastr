@@ -75,6 +75,38 @@ func TestDroppableClassesReadsEverySelector(t *testing.T) {
 	}
 }
 
+func TestCSSPrunePlanMatchesPruneCSSWithoutReparsing(t *testing.T) {
+	css := `@layer base{}@layer ui{.fui-a{color:red}.fui-a.fui-b,.fui-c{color:blue}.plain,.fui-d{color:green}@media (min-width:40rem){.fui-b{display:flex}.fui-e{display:none}}}`
+	plan := compileCSSPrunePlan(css)
+	if plan == nil {
+		t.Fatalf("compileCSSPrunePlan returned nil")
+	}
+	idx, _ := buildDroppableIndex(plan.droppable, nil)
+	for _, tc := range []struct {
+		active []string
+		want   string
+	}{
+		{nil, `@layer base{}@layer ui{.plain,.fui-d{color:green}}`},
+		{[]string{"fui-a"}, `@layer base{}@layer ui{.fui-a{color:red}.plain,.fui-d{color:green}}`},
+		{[]string{"fui-a", "fui-b"}, `@layer base{}@layer ui{.fui-a{color:red}.fui-a.fui-b,.fui-c{color:blue}.plain,.fui-d{color:green}@media (min-width:40rem){.fui-b{display:flex}}}`},
+		{[]string{"fui-c"}, `@layer base{}@layer ui{.fui-a.fui-b,.fui-c{color:blue}.plain,.fui-d{color:green}}`},
+		{[]string{"fui-b", "fui-e"}, `@layer base{}@layer ui{.plain,.fui-d{color:green}@media (min-width:40rem){.fui-b{display:flex}.fui-e{display:none}}}`},
+	} {
+		present := make([]byte, len(plan.droppable))
+		for i := range present {
+			present[i] = '0'
+		}
+		for _, c := range tc.active {
+			if pos, ok := idx[c]; ok {
+				present[pos] = '1'
+			}
+		}
+		if got := plan.prune(present); got != tc.want {
+			t.Errorf("active=%v mismatch:\ngot:  %s\nwant: %s", tc.active, got, tc.want)
+		}
+	}
+}
+
 func TestClassTokens(t *testing.T) {
 	got := classTokens(`<p class="fui-a fui-a--x"><template><i class="fui-t"></i></template><b data-k="{fui-j}">`, nil)
 	for _, want := range []string{"fui-a", "fui-a--x", "fui-t", "fui-j"} {

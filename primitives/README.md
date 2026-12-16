@@ -26,10 +26,28 @@ go run ./cmd/primitives prove            # break the guards your change touched 
 
 ## Enforcement across harnesses
 
-`.githooks/pre-commit` enforces `primitives lint` and `primitives gen --check`
-on every commit and feeds `primitives check --staged` into the 3-way pre-commit
-model review (`.claude/skills/review-gate/review3.py`), so every harness and
-human hits the same gate at commit time.
+`.githooks/pre-commit` enforces lint and generated-file freshness through
+`primitives check --staged` on every commit and feeds its packet into the
+3-way pre-commit model review (`.claude/skills/review-gate/review3.py`), so
+every harness and human hits the same gate at commit time.
+
+`check --staged` reads the registry, referenced source and documentation, and
+generated tests from the index, including a temporary `GIT_INDEX_FILE` supplied
+by `git commit <paths>`. An unstaged generated test cannot satisfy this gate;
+stage the generated file along with its registry change. Unstaged repairs do
+not hide staged findings, and unstaged damage does not invalidate a clean
+index. On Windows, if the process lacks symlink privileges, staged links
+use the raw target text just as in a `core.symlinks=false` checkout.
+Other check modes and `lint` / `gen --check` read the working tree.
+
+`lint`, `hook`, and `stop` accept no arguments or flags. Unsupported arguments
+exit 2 with usage, before reading a hook event or checking the registry.
+
+`for <path>` lists import bans declared anywhere whose `from` names the path's
+Go package directory, including a new file in that package. Each line names
+the declaring primitive and source package. A ban does not extend to nested
+packages or apply merely because its declaring primitive owns the file;
+`show <id>` lists all declared bans with their explicit `from` scope.
 
 For earlier in-session twin notices (`primitives hook`) and end-of-turn checks
 (`primitives stop`), the repo ships thin hook configs for all four supported
@@ -198,6 +216,9 @@ in `.claude/settings.json`).
   `judge` question. If the session edited, removed, or superseded an
   existing invariant or accepted decision, it also reminds the agent once
   per session to escalate unless the user explicitly approved the change.
+  Changing an existing nonempty `revisit_if` or a rejected alternative's `why`
+  counts as a decision edit. Adding an alternative or a first revisit
+  condition remains additive and does not trigger that notice.
 - **Deny rules** cover what cannot be taken back: a forced push, a push
   to `main`, discarding the whole working tree (`git reset --hard`,
   `git clean`, `git checkout .`, `git restore .`), and reading `.env`
@@ -227,8 +248,11 @@ in `.claude/settings.json`).
   question.
 - An `enforced_by` or `parity` test that does not exist or whose package
   directory is not a plain path (a glob, or one that `path.Clean` would
-  change), an analyzer that is not
-  registered, a contract rule that is not in the catalog.
+  change). Test files starting with a dot or underscore do not count, because
+  Go always ignores them. OS-specific and build-tagged test files still count
+  so lint can validate references for other platforms and opt-in test runs.
+- An analyzer that is not registered or a contract rule that is not in
+  the catalog.
 - An invariant with neither `enforced_by` nor `judge`.
 - A decision that upholds an invariant that does not exist, or a
   superseded decision that names no successor.

@@ -46,6 +46,7 @@ func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
 		}
 		// Push an island frame whose HTML introduces a brand-new
 		// [data-cui-comp] the page did not carry at boot.
+		fmt.Fprint(w, "event: island\ndata: {\"island\":\"rpc\",\"html\":\"unwanted\"}\n\n")
 		fmt.Fprint(w, "event: island\ndata: {\"island\":\"live\",\"html\":\"<span data-cui-comp=\\\"sse-probe\\\">arrived</span>\"}\n\n")
 		if fl != nil {
 			fl.Flush()
@@ -63,7 +64,8 @@ func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
 			`<meta name="gofastr-sse" content="/__gofastr/sse">`+
 			`<script>window.__gofastr_catalog={"sse-probe":{stylePath:"/css/sse-probe.css"}};</script>`+
 			`</head><body>`+
-			`<div id="live" data-island="live"><span id="before">before</span></div>`+
+			`<div id="rpc" data-island="rpc">original</div>`+
+			`<div id="live" data-island="live" data-cui-push><span id="before">before</span></div>`+
 			`<span id="ready">ready</span>`+
 			`<script src="/__gofastr/runtime.js"></script></body></html>`)
 	})
@@ -72,6 +74,7 @@ func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var hasLink, swapped bool
+	var rpcText string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -79,11 +82,15 @@ func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`document.querySelector('#live') && document.querySelector('#live').textContent.indexOf('arrived') >= 0`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(150*time.Millisecond)),
 		chromedptest.EvalInto(`!!document.querySelector('link[data-cui-style="sse-probe"]')`, &hasLink),
 		chromedptest.EvalInto(`document.querySelector('#live').textContent.indexOf('arrived') >= 0`, &swapped),
+		chromedptest.EvalInto(`document.querySelector('#rpc').textContent`, &rpcText),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if !swapped {
 		t.Fatal("island swap never landed — test is vacuous")
+	}
+	if rpcText != "original" {
+		t.Errorf("SSE changed an RPC-only island on a mixed page: %q", rpcText)
 	}
 	if !hasLink {
 		t.Error("SSE island swap did not load component CSS: no <link data-cui-style=\"sse-probe\"> after a swap that introduced [data-cui-comp=\"sse-probe\"] — scanAndLoadCSS is missing from the SSE swap path")

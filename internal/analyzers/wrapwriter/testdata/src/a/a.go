@@ -14,7 +14,7 @@ import (
 
 // P1, reduced: core/middleware timeoutWriter. Flush and Hijack are
 // forwarded, but SetWriteDeadline through ResponseController is not.
-type timeoutWriter struct { // want `wrapwriter: timeoutWriter wraps http.ResponseWriter and intercepts Write/WriteHeader with no Unwrap`
+type timeoutWriter struct { // want `wrapwriter: timeoutWriter wraps http.ResponseWriter and intercepts Write/WriteHeader with no Unwrap` `wrapwriter: timeoutWriter exposes Flush`
 	w    http.ResponseWriter
 	h    http.Header
 	code int
@@ -216,6 +216,7 @@ func (f flushWriter) Write(b []byte) (int, error) { return f.tracingWriter.Write
 // A concrete buffer field: there is no connection behind it to reach.
 type recWrap struct{ rec *httptest.ResponseRecorder }
 
+func (w *recWrap) Flush()                      { w.rec.Flush() }
 func (w *recWrap) Header() http.Header         { return w.rec.Header() }
 func (w *recWrap) WriteHeader(code int)        { w.rec.WriteHeader(code) }
 func (w *recWrap) Write(b []byte) (int, error) { return w.rec.Write(b) }
@@ -223,6 +224,7 @@ func (w *recWrap) Write(b []byte) (int, error) { return w.rec.Write(b) }
 // Dispatched only from a _test.go file: no production chain holds it.
 type onlyTested struct{ http.ResponseWriter }
 
+func (o *onlyTested) Flush()                      {}
 func (o *onlyTested) Write(b []byte) (int, error) { return o.ResponseWriter.Write(b) }
 
 // Embeds and intercepts nothing.
@@ -256,6 +258,7 @@ func Quiet(next http.Handler) http.Handler {
 		next.ServeHTTP(flushWriter{&tracingWriter{ResponseWriter: w}}, r)
 		next.ServeHTTP(&carrier{ResponseWriter: w}, r)
 		next.ServeHTTP(&recWrap{rec: httptest.NewRecorder()}, r)
+		next.ServeHTTP(httptest.NewRecorder(), r)
 	})
 }
 

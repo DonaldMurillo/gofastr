@@ -162,18 +162,33 @@ func tlsFromConfig(c *tls.Config) (*tls.Config, error) {
 	if len(cfg.Certificates) == 0 && cfg.GetCertificate == nil && cfg.GetConfigForClient == nil {
 		return nil, errors.New("framework: TLS Config has no certificate")
 	}
+	minVer, ciphers := cfg.MinVersion, slices.Clone(cfg.CipherSuites)
 	if get := cfg.GetConfigForClient; get != nil {
 		cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-			c, err := get(hello)
-			if err != nil || c == nil || c.MinVersion >= tls.VersionTLS12 {
-				return c, err
+			cc, err := get(hello)
+			if err != nil || cc == nil {
+				return cc, err
 			}
-			c = c.Clone()
-			c.MinVersion = tls.VersionTLS12
-			return c, nil
+			return enforceClientTLSConfig(cc, minVer, ciphers), nil
 		}
 	}
 	return cfg, nil
+}
+
+func enforceClientTLSConfig(c *tls.Config, minVer uint16, ciphers []uint16) *tls.Config {
+	needMin := c.MinVersion < minVer
+	needCiphers := len(ciphers) > 0 && len(c.CipherSuites) == 0
+	if !needMin && !needCiphers {
+		return c
+	}
+	c = c.Clone()
+	if needMin {
+		c.MinVersion = minVer
+	}
+	if needCiphers {
+		c.CipherSuites = slices.Clone(ciphers)
+	}
+	return c
 }
 
 // LocalCACertPath serves the local certificate authority's certificate, for

@@ -18,54 +18,19 @@ func (b *Builder) writeLLMMD(locale exportLocale, res *Result, docs map[string]b
 	}
 	exported := map[string][]string{}
 	for _, route := range b.Host.App.Routes() {
-		if b.routeExcluded(route.Path) {
-			continue
-		}
-		if route.RedirectTo != "" {
+		if b.routeExcluded(route.Path) || route.RedirectTo != "" {
 			continue
 		}
 		screen, ok := b.Host.App.Router.ScreenByPattern(route.Path)
-		if !ok {
+		if !ok || screen.NoLLMMD {
 			continue
 		}
-		if screen.NoLLMMD {
-			continue
+		written, err := b.writeRouteLLMMD(ctx, locale, route.Path, screen, res, docs)
+		if err != nil {
+			return err
 		}
-		for _, p := range locale.paths[route.Path] {
-			if _, redirected := b.Host.App.ResolveRedirect(p); redirected {
-				continue
-			}
-			var md string
-			sctx, recorded := coreapp.TrackStatus(withPageRequest(ctx, p))
-			if doc, ok := coreapp.ScreenLLMMDForPath(sctx, b.Host.App, p); doc.Err != nil {
-				slog.Warn("static: skipped llm.md after a screen failure", "path", p)
-				continue
-			} else if ok {
-				if st := uihost.DocStatus(doc.Component, recorded()); st != 0 {
-					slog.Warn("static: skipped llm.md for a page that answers a status other than 200",
-						"path", p, "status", st)
-					continue
-				}
-				md = b.Host.LLMMDWithSEO(sctx, p, screen, doc)
-			} else {
-				if _, _, resolves := b.Host.App.Router.Resolve(p); resolves {
-					slog.Warn("static: skipped llm.md for a page that answers a status other than 200",
-						"path", p, "status", http.StatusNotFound)
-					continue
-				}
-				md = coreapp.ScreenLLMMDWithheld(screen)
-				slog.Warn("static: expanded llm.md path does not resolve: writing withheld doc; check StaticPaths values against the route's constraints",
-					"route", route.Path, "path", p)
-			}
-			file := pathToLLMFile(locale.path(p))
-			dst := filepath.Join(b.OutDir, file)
-			if err := b.writeGenerated(dst, []byte(md)); err != nil {
-				return err
-			}
-			res.Assets = append(res.Assets, "/"+filepath.ToSlash(file))
-			docs[filepath.ToSlash(file)] = true
-			exported[route.Path] = append(exported[route.Path], p)
-			b.log("wrote llm.md for %s -> %s", p, dst)
+		if len(written) > 0 {
+			exported[route.Path] = written
 		}
 	}
 	indexMD := coreapp.AppLLMMDCtx(coreapp.WithExportedDocs(ctx, exported), b.Host.App)
@@ -77,6 +42,58 @@ func (b *Builder) writeLLMMD(locale exportLocale, res *Result, docs map[string]b
 	docs[strings.TrimPrefix(index, "/")] = true
 	b.log("wrote %s index", index)
 	return nil
+}
+
+func (b *Builder) writeRouteLLMMD(ctx context.Context, locale exportLocale, routePath string, screen *coreapp.Screen, res *Result, docs map[string]bool) ([]string, error) {
+	var written []string
+	for _, p := range locale.paths[routePath] {
+		if _, redirected := b.Host.App.ResolveRedirect(p); redirected {
+			continue
+		}
+		md, ok := b.renderLLMMDPath(ctx, routePath, screen, p)
+		if !ok {
+			continue
+		}
+		file := pathToLLMFile(locale.path(p))
+		dst := filepath.Join(b.OutDir, file)
+		if err := b.writeGenerated(dst, []byte(md)); err != nil {
+			return nil, err
+		}
+		res.Assets = append(res.Assets, "/"+filepath.ToSlash(file))
+		docs[filepath.ToSlash(file)] = true
+		written = append(written, p)
+		b.log("wrote llm.md for %s -> %s", p, dst)
+	}
+	return written, nil
+}
+
+func (b *Builder) renderLLMMDPath(ctx context.Context, routePath string, screen *coreapp.Screen, p string) (string, bool) {
+	sctx, recorded := coreapp.TrackStatus(withPageRequest(ctx, p))
+	doc, ok := coreapp.ScreenLLMMDForPath(sctx, b.Host.App, p)
+	if doc.Err != nil {
+		slog.Warn("static: skipped llm.md after a screen failure", "path", p)
+		return "", false
+	}
+	if !ok {
+		if _, _, resolves := b.Host.App.Router.Resolve(p); resolves {
+			slog.Warn("static: skipped llm.md for a page that answers a status other than 200",
+				"path", p, "status", http.StatusNotFound)
+			return "", false
+		}
+		slog.Warn("static: expanded llm.md path does not resolve: writing withheld doc; check StaticPaths values against the route's constraints",
+			"route", routePath, "path", p)
+		return coreapp.ScreenLLMMDWithheld(screen), true
+	}
+	if !doc.Allowed && doc.Decision.Kind != coreapp.DecisionRenderAlt {
+		slog.Warn("static: skipped llm.md for gated screen", "path", p)
+		return "", false
+	}
+	if st := uihost.DocStatus(doc.Component, recorded()); st != 0 {
+		slog.Warn("static: skipped llm.md for a page that answers a status other than 200",
+			"path", p, "status", st)
+		return "", false
+	}
+	return b.Host.LLMMDWithSEO(sctx, p, screen, doc), true
 }
 
 func withPageRequest(ctx context.Context, p string) context.Context {

@@ -48,12 +48,15 @@ func planAppClient(dir string) (plan appClientPlan, ok bool, err error) {
 	if rerr != nil {
 		return plan, true, nil
 	}
-	plan.unchanged = string(existing) == plan.content
-	if m, _, marked := codegen.ReadMarker(appClientPath, string(existing)); marked && m.Generator == "client" {
-		return plan, true, nil
+	return classifyAppClient(string(existing), plan.content), true, nil
+}
+
+func classifyAppClient(existing, content string) appClientPlan {
+	plan := appClientPlan{content: content, unchanged: existing == content}
+	if m, _, marked := codegen.ReadMarker(appClientPath, existing); !marked || m.Generator != "client" {
+		plan.owned = fileEdited(appClientPath, existing, content)
 	}
-	plan.owned = fileEdited(appClientPath, string(existing), plan.content)
-	return plan, true, nil
+	return plan
 }
 
 func writeAppClient(dir string, plan appClientPlan) error {

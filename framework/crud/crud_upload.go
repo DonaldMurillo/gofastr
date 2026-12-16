@@ -172,18 +172,72 @@ func (ch *CrudHandler) readRequestBody(r *http.Request) (map[string]any, []strin
 // still returns the keys saved so far.
 func (ch *CrudHandler) parseMultipartBody(r *http.Request) (map[string]any, []string, error) {
 	if err := r.ParseMultipartForm(MaxMultipartMemory); err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) || strings.Contains(err.Error(), "request body too large") {
+		if bodylimit.TooLarge(err) || strings.Contains(err.Error(), "request body too large") {
 			return nil, nil, errBodyTooLarge
 		}
 		return nil, nil, &i18n.Error{Reason: reasonBadMultipart, Err: err}
 	}
-
 	body := make(map[string]any)
+	if r.MultipartForm == nil {
+		return body, nil, nil
+	}
+	if err := ch.readFormValues(r.MultipartForm, body); err != nil {
+		return nil, nil, err
+	}
+	saved, err := ch.saveFormFiles(r, body)
+	if err != nil {
+		return nil, saved, err
+	}
+	return body, saved, nil
+}
 
+func (ch *CrudHandler) checkFormKeys(form *multipart.Form) error {
+	keys := make(map[string]any, len(form.Value)+len(form.File))
+	for key := range form.Value {
+		keys[key] = nil
+	}
+	for key := range form.File {
+		keys[key] = nil
+	}
+	return ch.itemKeyFoldsUnambiguous(keys)
+}
+
+func (ch *CrudHandler) readFormValues(form *multipart.Form, body map[string]any) error {
+	if err := ch.checkFormKeys(form); err != nil {
+		return err
+	}
+	for _, key := range slices.Sorted(maps.Keys(form.Value)) {
+		vals := form.Value[key]
+		column := ch.wireKeyColumn(key)
+		if len(vals) == 0 {
+			continue
+		}
+		if len(vals) == 2 && vals[0] == "false" && ch.isBoolColumn(column) {
+			body[column] = coerceFormValue(ch.Entity, column, vals[1])
+			continue
+		}
+		if len(vals) == 1 {
+			body[column] = coerceFormValue(ch.Entity, column, vals[0])
+			continue
+		}
+		if ch.isJSONColumn(column) {
+			list := make([]any, len(vals))
+			for i, v := range vals {
+				list[i] = v
+			}
+			body[column] = list
+			continue
+		}
+		return i18n.NewError(reasonDupFormKey, map[string]any{"key": strconv.Quote(key)})
+	}
+
+	return nil
+}
+
+func (ch *CrudHandler) writableFileFields(ctx context.Context) map[string]schema.FieldType {
 	fileFieldNames := make(map[string]schema.FieldType, len(ch.snapshotFields()))
 	for _, f := range ch.snapshotFields() {
-		if (f.ReadOnly || f.Hidden) && !serverWrites(r.Context()) {
+		if (f.ReadOnly || f.Hidden) && !serverWrites(ctx) {
 			continue
 		}
 		switch f.Type {
@@ -193,69 +247,36 @@ func (ch *CrudHandler) parseMultipartBody(r *http.Request) (map[string]any, []st
 		}
 	}
 
-	var rec *savedKeyLedger
-	if r.MultipartForm != nil {
-		keys := make(map[string]any, len(r.MultipartForm.Value)+len(r.MultipartForm.File))
-		for key := range r.MultipartForm.Value {
-			keys[key] = nil
-		}
-		for key := range r.MultipartForm.File {
-			keys[key] = nil
-		}
-		if err := ch.itemKeyFoldsUnambiguous(keys); err != nil {
-			return nil, nil, err
-		}
-		for _, key := range slices.Sorted(maps.Keys(r.MultipartForm.Value)) {
-			vals := r.MultipartForm.Value[key]
-			column := ch.wireKeyColumn(key)
-			if len(vals) == 0 {
-				continue
-			}
-			if len(vals) == 2 && vals[0] == "false" && ch.isBoolColumn(column) {
-				body[column] = coerceFormValue(ch.Entity, column, vals[1])
-				continue
-			}
-			if len(vals) == 1 {
-				body[column] = coerceFormValue(ch.Entity, column, vals[0])
-				continue
-			}
-			if ch.isJSONColumn(column) {
-				list := make([]any, len(vals))
-				for i, v := range vals {
-					list[i] = v
-				}
-				body[column] = list
-				continue
-			}
-			return nil, rec.saved(), i18n.NewError(reasonDupFormKey, map[string]any{"key": strconv.Quote(key)})
-		}
+	return fileFieldNames
+}
 
-		for _, key := range slices.Sorted(maps.Keys(r.MultipartForm.File)) {
-			headers := r.MultipartForm.File[key]
-			column := ch.wireKeyColumn(key)
-			if _, isFileField := fileFieldNames[column]; !isFileField {
-				continue
-			}
-			if len(headers) == 0 {
-				continue
-			}
-			if len(headers) > 1 {
-				return nil, rec.saved(), i18n.NewError(reasonDupFilePart, map[string]any{"key": strconv.Quote(key)})
-			}
-			if ch.Storage == nil {
-				return nil, rec.saved(), errStorageNotConfigured
-			}
-			if rec == nil {
-				rec = &savedKeyLedger{Storage: ch.Storage}
-			}
-			fh := headers[0]
-			if err := saveFilePart(r.Context(), ch, rec, column, fileFieldNames[column], fh, body); err != nil {
-				return nil, rec.saved(), err
-			}
+func (ch *CrudHandler) saveFormFiles(r *http.Request, body map[string]any) ([]string, error) {
+	fileFieldNames := ch.writableFileFields(r.Context())
+	var rec *savedKeyLedger
+	for _, key := range slices.Sorted(maps.Keys(r.MultipartForm.File)) {
+		headers := r.MultipartForm.File[key]
+		column := ch.wireKeyColumn(key)
+		if _, isFileField := fileFieldNames[column]; !isFileField {
+			continue
+		}
+		if len(headers) == 0 {
+			continue
+		}
+		if len(headers) > 1 {
+			return rec.saved(), i18n.NewError(reasonDupFilePart, map[string]any{"key": strconv.Quote(key)})
+		}
+		if ch.Storage == nil {
+			return rec.saved(), errStorageNotConfigured
+		}
+		if rec == nil {
+			rec = &savedKeyLedger{Storage: ch.Storage}
+		}
+		fh := headers[0]
+		if err := saveFilePart(r.Context(), ch, rec, column, fileFieldNames[column], fh, body); err != nil {
+			return rec.saved(), err
 		}
 	}
-
-	return body, rec.saved(), nil
+	return rec.saved(), nil
 }
 
 func (ch *CrudHandler) isBoolColumn(name string) bool {

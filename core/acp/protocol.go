@@ -269,96 +269,47 @@ type Update struct {
 
 type patchFields struct{ title, content, rawInput, rawOutput bool }
 
-// MarshalJSON emits the sessionUpdate discriminator first, then the fields in
-// schema order, omitting everything the constructor left unset.
+// MarshalJSON writes fields in schema order, keeping required fields and
+// explicit patch values even when empty.
 func (u Update) MarshalJSON() ([]byte, error) {
-	var buf []byte
-	appendKV := func(key string, val any) error {
-		if len(buf) > 0 {
-			buf = append(buf, ',')
-		}
-		k, err := json.Marshal(key)
-		if err != nil {
-			return err
-		}
-		buf = append(buf, k...)
-		buf = append(buf, ':')
-		v, err := json.Marshal(val)
-		if err != nil {
-			return err
-		}
-		buf = append(buf, v...)
-		return nil
+	frame := struct {
+		SessionUpdate string          `json:"sessionUpdate"`
+		MessageID     string          `json:"messageId,omitempty"`
+		ToolCallID    string          `json:"toolCallId,omitempty"`
+		Title         *string         `json:"title,omitempty"`
+		Kind          string          `json:"kind,omitempty"`
+		Status        string          `json:"status,omitempty"`
+		Content       any             `json:"content,omitempty"`
+		Entries       *[]PlanEntry    `json:"entries,omitempty"`
+		RawInput      *map[string]any `json:"rawInput,omitempty"`
+		RawOutput     *map[string]any `json:"rawOutput,omitempty"`
+	}{
+		SessionUpdate: u.SessionUpdate,
+		MessageID:     u.MessageID,
+		ToolCallID:    u.ToolCallID,
+		Kind:          u.Kind,
+		Status:        u.Status,
+		Content:       u.Content,
 	}
-	if err := appendKV("sessionUpdate", u.SessionUpdate); err != nil {
-		return nil, err
+	if u.SessionUpdate == UpdateToolCall || u.Title != "" || u.set.title {
+		frame.Title = &u.Title
 	}
-	if u.MessageID != "" {
-		if err := appendKV("messageId", u.MessageID); err != nil {
-			return nil, err
-		}
+	if c, ok := u.Content.([]ToolCallContent); ok && len(c) == 0 && !u.set.content {
+		frame.Content = nil
 	}
-	if u.ToolCallID != "" {
-		if err := appendKV("toolCallId", u.ToolCallID); err != nil {
-			return nil, err
+	if u.SessionUpdate == UpdatePlan || len(u.Entries) > 0 {
+		if u.Entries == nil {
+			u.Entries = []PlanEntry{}
 		}
-	}
-	if u.Title != "" || u.set.title {
-		if err := appendKV("title", u.Title); err != nil {
-			return nil, err
-		}
-	}
-	if u.Kind != "" {
-		if err := appendKV("kind", u.Kind); err != nil {
-			return nil, err
-		}
-	}
-	if u.Status != "" {
-		if err := appendKV("status", u.Status); err != nil {
-			return nil, err
-		}
-	}
-	switch c := u.Content.(type) {
-	case nil:
-	case []ToolCallContent:
-		if len(c) > 0 || u.set.content {
-			if err := appendKV("content", c); err != nil {
-				return nil, err
-			}
-		}
-	case ContentBlock:
-		if err := appendKV("content", c); err != nil {
-			return nil, err
-		}
-	default:
-		if err := appendKV("content", c); err != nil {
-			return nil, err
-		}
-	}
-	if u.SessionUpdate == UpdatePlan {
-		entries := u.Entries
-		if entries == nil {
-			entries = []PlanEntry{}
-		}
-		if err := appendKV("entries", entries); err != nil {
-			return nil, err
-		}
-	} else if len(u.Entries) > 0 {
-		if err := appendKV("entries", u.Entries); err != nil {
-			return nil, err
-		}
+		frame.Entries = &u.Entries
 	}
 	if len(u.RawInput) > 0 || u.set.rawInput {
-		if err := appendKV("rawInput", u.RawInput); err != nil {
-			return nil, err
-		}
+		frame.RawInput = &u.RawInput
 	}
 	if len(u.RawOutput) > 0 || u.set.rawOutput {
-		if err := appendKV("rawOutput", u.RawOutput); err != nil {
-			return nil, err
-		}
+		frame.RawOutput = &u.RawOutput
 	}
-	return append(append([]byte{'{'}, buf...), '}'), nil
+	return json.Marshal(frame)
 }
 
 // Session update discriminators.

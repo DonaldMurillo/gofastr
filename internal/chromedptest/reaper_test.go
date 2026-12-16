@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -11,9 +12,9 @@ import (
 
 // The reaper kills its process and deletes the profile once its stdin closes, as when the test binary exits.
 func TestReaperKillsAndCleansWhenStdinCloses(t *testing.T) {
-	sh := reaperShell("linux")
+	sh := reaperShell(runtime.GOOS)
 	if sh == "" {
-		t.Skip("no sh")
+		t.Skip("no POSIX reaper shell on " + runtime.GOOS)
 	}
 	victim := exec.Command("sleep", "60")
 	if err := victim.Start(); err != nil {
@@ -56,9 +57,9 @@ func TestReaperKillsAndCleansWhenStdinCloses(t *testing.T) {
 // close stops the reaper before it cancels Chrome, so the reaper never
 // fires on a process ID the system has handed to another process.
 func TestCloseDisarmsTheReaperBeforeCancellingChrome(t *testing.T) {
-	sh := reaperShell("linux")
+	sh := reaperShell(runtime.GOOS)
 	if sh == "" {
-		t.Skip("no sh")
+		t.Skip("no POSIX reaper shell on " + runtime.GOOS)
 	}
 	reaper := exec.Command(sh, "-c", "sleep 60")
 	if err := reaper.Start(); err != nil {

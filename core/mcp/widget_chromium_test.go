@@ -393,7 +393,7 @@ func widgetE2EChrome(t *testing.T) (context.Context, *widgetE2EConsole) {
 	}
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.WSURLReadTimeout(90*time.Second),
+			chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 			chromedp.NoSandbox,
 			chromedp.ExecPath(path),
 		)...)

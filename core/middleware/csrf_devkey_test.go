@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 // TestDevCSRFKeyFromFile_GeneratesAndPersists pins V3 #5: first call
@@ -24,15 +25,7 @@ func TestDevCSRFKeyFromFile_GeneratesAndPersists(t *testing.T) {
 		t.Fatalf("want 32 bytes, got %d", len(first))
 	}
 	// File mode should be 0600; the key is a signing secret.
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if runtime.GOOS != "windows" {
-		if mode := info.Mode().Perm(); mode != 0o600 {
-			t.Errorf("key file perm = %o, want 600", mode)
-		}
-	}
+	filepermtest.AssertOwnerOnly(t, path, 0o600)
 
 	second, err := DevCSRFKeyFromFile(path)
 	if err != nil {

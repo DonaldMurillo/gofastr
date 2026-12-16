@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 // DevCSRFKeyFromFile returns a 32-byte CSRFConfig.SecretKey kept at path, generating it (file 0600, directory 0700) on first use; for development only, and an error for a file of the wrong length.
@@ -23,7 +25,7 @@ func DevCSRFKeyFromFile(path string) ([]byte, error) {
 	}
 
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		if err := fileperm.MkdirPrivate(dir); err != nil {
 			return nil, fmt.Errorf("middleware: creating dir for dev CSRF key: %w", err)
 		}
 	}
@@ -31,16 +33,11 @@ func DevCSRFKeyFromFile(path string) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, fmt.Errorf("middleware: generating dev CSRF key: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	if err := fileperm.WriteNewOwnerOnly(path, key); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return DevCSRFKeyFromFile(path)
 		}
 		return nil, fmt.Errorf("middleware: creating dev CSRF key %q: %w", path, err)
-	}
-	defer f.Close()
-	if _, err := f.Write(key); err != nil {
-		return nil, fmt.Errorf("middleware: writing dev CSRF key: %w", err)
 	}
 	return key, nil
 }

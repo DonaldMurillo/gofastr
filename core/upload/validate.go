@@ -98,7 +98,11 @@ func boundFilenameInput(name string) string {
 	if len(name) <= SanitizeFilenameInputBound {
 		return name
 	}
-	return truncateRunes(name, SanitizeFilenameInputBound)
+	start := len(name) - SanitizeFilenameInputBound
+	for start < len(name) && !utf8.RuneStart(name[start]) {
+		start++
+	}
+	return name[start:]
 }
 
 // SanitizeFilename returns a safe base name for name: controls and
@@ -140,7 +144,7 @@ func SanitizeFilename(name string) string {
 	)
 	name = replacer.Replace(name)
 
-	name = strings.TrimSpace(name)
+	name = stripLeadingSpaceAndDots(name)
 
 	name = neutraliseInteriorExecExts(name)
 
@@ -148,16 +152,32 @@ func SanitizeFilename(name string) string {
 		return "upload"
 	}
 
-	if len(name) > MaxFilenameBytes {
-		ext := filepath.Ext(name)
-		if len(ext) >= MaxFilenameBytes {
-			name = truncateRunes(name, MaxFilenameBytes)
-		} else {
-			name = truncateRunes(name, MaxFilenameBytes-len(ext)) + ext
-		}
-	}
+	return capFilenameBytes(name)
+}
 
-	return name
+func stripLeadingSpaceAndDots(name string) string {
+	for {
+		next := strings.TrimLeft(strings.TrimSpace(name), ".")
+		if next == name {
+			return name
+		}
+		name = next
+	}
+}
+
+func capFilenameBytes(name string) string {
+	if len(name) <= MaxFilenameBytes {
+		return name
+	}
+	ext := filepath.Ext(name)
+	if len(ext) >= MaxFilenameBytes {
+		return truncateRunes(name, MaxFilenameBytes)
+	}
+	stem := strings.TrimRight(truncateRunes(name, MaxFilenameBytes-len(ext)), ".")
+	if stem == "" {
+		stem = truncateRunes("upload", MaxFilenameBytes-len(ext))
+	}
+	return stem + ext
 }
 
 func truncateRunes(s string, maxBytes int) string {

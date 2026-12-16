@@ -156,7 +156,7 @@ framework.WithTLS(framework.TLSConfig{AutoCert: &framework.AutoCertConfig{
 
 For an app on a home or office network, `framework.TLSConfig{LocalCA: &framework.LocalCAConfig{Dir: "/var/lib/myapp/ca"}}` issues the certificate from a private certificate authority that each device installs once; see [Local network](local-network.md#https-on-the-network-tlsconfiglocalca).
 
-You can also pass a custom `*tls.Config` via `TLSConfig.Config` (TLS 1.2 minimum enforced). `AutoCert` refuses handshakes for unlisted hostnames; set `DirectoryURL` to Let's Encrypt staging while testing. Plain HTTP on the TLS port returns 400—run a separate `:80` listener or proxy if you need HTTP→HTTPS redirects.
+You can also pass a custom `*tls.Config` via `TLSConfig.Config` (TLS 1.2 minimum enforced; a `GetConfigForClient` callback cannot lower the outer `Config.MinVersion` or drop its configured `CipherSuites`). `AutoCert` refuses handshakes for unlisted hostnames; set `DirectoryURL` to Let's Encrypt staging while testing. Plain HTTP on the TLS port returns 400—run a separate `:80` listener or proxy if you need HTTP→HTTPS redirects.
 
 ### HTTP versions
 
@@ -219,6 +219,8 @@ app.Router().SetRouteTimeout("POST", "/exports", router.NoTimeout)
 ```
 
 Note that `WriteTimeout` still caps the whole response, so a route budget above 60s also needs `WithHTTPServerTimeouts` raised. `AppConfig.DisableRequestTimeout` removes the timeout middleware (including per-route budgets) and zeroes unset `ReadTimeout`/`WriteTimeout`.
+
+`app.Router().LongestBudget()` reports the longest budget a registered route is enforced under, and whether a route is exempt. With `WithIdempotency`, `Start` refuses a store whose in-flight TTL does not outlive that deadline (see [Idempotency](idempotency.md)), so raise the store's in-flight TTL (`middleware.WithMemoryIdempotencyInFlightTTL` / `WithSQLIdempotencyInFlightTTL`) together with a route budget.
 
 ### SSE and streaming
 
@@ -329,6 +331,9 @@ An in-memory SQLite database on a host that scales to zero is warned: an app tha
 | `battery/auth` with any in-memory store (sessions, 2FA, passkeys, link and code tokens), `AllowInMemoryStores` or not, outside `GOFASTR_ROLE=worker` | replicas | refused: users are signed out, lose 2FA or get invalid links on another replica |
 | `battery/auth` with any in-memory store | scales to zero | warning: the stores are emptied at each stop |
 | `battery/auth` rate limiters without a `Store` | replicas or scales to zero | warning, naming each limiter: a guesser gets as many tries per replica |
+| OAuth replay in memory or SQLite, including a separate replay database | replicas | refused: each replica would have independent replay records. Use shared PostgreSQL or a shared custom store. |
+| OAuth replay in a SQLite file | ephemeral disk | refused: redeploy loses replay records |
+| OAuth replay in memory, including in-memory SQLite | scales to zero | warning: stopping loses replay records |
 | `auth.OAuth2Plugin` with no `StateSecret` | replicas | refused: a sign-in started on one replica fails its callback on another |
 | `auth.OAuth2Plugin` with no `StateSecret` | scales to zero | warning: a sign-in under way at a stop fails its callback |
 | `webhook.NewMemoryStore` or `webhook.NewMemoryInboundStore` | replicas or scales to zero | refused: subscribers, retries and envelopes stay in one process |

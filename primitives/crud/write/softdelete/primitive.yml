@@ -8,6 +8,8 @@ invariants:
   - id: with-soft-delete-sets-the-flag
     rule: WithSoftDelete sets Scope.SoftDelete, creating the scope when the entity has none.
     enforced_by:
+      - test: framework/softdelete.TestWithSoftDeleteMigratesDeletedAt
+      - test: framework/softdelete.TestWithSoftDeletePreservesDeclaredColumn
       - test: framework/softdelete.TestWithSoftDeleteOnAnEntityWithoutScope
       - test: framework/softdelete.TestTrashedFlagAndFilter
   - id: helpers-touch-one-row

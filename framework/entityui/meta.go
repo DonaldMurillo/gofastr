@@ -276,7 +276,7 @@ func (m *meta) titleFields() []string {
 		return m.d.TitleFields
 	}
 	for _, n := range []string{"name", "title"} {
-		if _, ok := m.byName[n]; ok {
+		if f, ok := m.byName[n]; ok && !f.NoQuery && !m.omitted(n) {
 			return []string{n}
 		}
 	}

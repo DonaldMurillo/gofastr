@@ -10,15 +10,21 @@ docs:
   - framework/docs/content/auth.md
 invariants:
   - id: soft-deleted-users-hidden
-    rule: When the users table has CRUD's deleted_at column, every lookup skips a soft-deleted row.
+    rule: When the users table has CRUD's deleted_at column, every lookup, password or verification read and write, and role or display-name mutation skips a soft-deleted row, on a process whose EnsureSchema ran before the app's Start added the column too, where an absent column is read for again within a second and a read that misses it never switches the filter off once another read found it.
     enforced_by:
       - test: battery/auth.TestSoftDeletedUserCannotSignIn
+      - test: battery/auth.TestSoftDeleteSeenAfterLateMigrate
+      - test: battery/auth.TestSoftDeletedAndBadIDStoreRefused
+      - test: battery/auth.TestSoftDeletedUserFailsSessionRoutes
+      - test: battery/auth.TestSoftDeleteFilterNeverTurnsOff
   - id: errors-are-typed
-    rule: CreateUser answers ErrEmailTaken on a unique violation, and the password setters and role update answer ErrUserNotFound for no row or an unstorable id.
+    rule: CreateUser answers ErrEmailTaken on a unique violation, and the password setters and checks, verification checks and writes, role update and display-name read and write answer ErrUserNotFound for no row or an unstorable id (SwapPassword returning false, nil on no live row and false, ErrUserNotFound on an unstorable id).
     enforced_by:
       - test: battery/auth.TestEntityUserStore_DuplicateEmail_ReturnsErrEmailTaken
       - test: battery/auth.TestPasswordSettersUnknownUserFailClosed
       - test: battery/auth.TestRoleIDsRefuseUnstorableText
+      - test: battery/auth.TestSoftDeletedAndBadIDStoreRefused
+      - test: battery/auth.TestSoftDeletedUserFailsSessionRoutes
   - id: password-writes
     rule: SwapPassword writes only while the old hash is stored, ClearPassword writes a fresh unusable hash, and MarkEmailVerified sets the column true.
     enforced_by:

@@ -284,6 +284,15 @@ An added screen renders against the project it joins: the project's API prefix, 
 
 If `--add` reports that the project declares no `invalidateScreensOnWrite`, generate the full app in a scratch directory. Copy that helper and its imports into your existing `screens_register.go`, then retry `--add`.
 
+Older apps with aggregated `entities/register.go` or `screens.go` layouts
+cannot be extended by `--add`. Add the entity or screen and its registration
+directly in the owned Go source, or generate the additions into a scratch
+directory and copy only the declarations and registration calls you need.
+The same approach applies when an existing owned screen file needs a new
+screen declaration; edit an existing screen and registration directly to
+resolve a route collision. `gofastr pack` is a lossy snapshot and must not
+be used as an edit/regenerate sync loop over an owned app.
+
 ## Quick scaffolds (`generate entity`/`screen`)
 
 For small additions without writing YAML at all, scaffold a single entity or screen directly from the CLI (supported flags: `--out`, `--dry-run`, `--json`, and `--from-a11y=<file>` on `screen`):

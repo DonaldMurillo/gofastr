@@ -54,6 +54,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/reflectset"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/reqparamlimit"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/resolvedial"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/retainwrite"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/rootread"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/rootwrite"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/secretcompare"
@@ -142,6 +143,7 @@ var repoAnalyzers = []*analysis.Analyzer{
 
 	allow.Guard(keytrim.Analyzer),
 	allow.Guard(resolvedial.Analyzer),
+	allow.Guard(retainwrite.Analyzer),
 	allow.Guard(settlectx.Analyzer),
 	allow.Guard(tightenshared.Analyzer),
 	allow.Guard(wrapwriter.Analyzer),

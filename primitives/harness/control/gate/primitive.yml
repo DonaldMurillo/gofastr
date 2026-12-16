@@ -6,10 +6,11 @@ docs:
   - framework/docs/content/harness-architecture.md
 invariants:
   - id: transports-gate-alike
-    rule: rest, ws and the MCP HTTP handler admit or refuse a request through CheckHostOrigin and Verify, so one Host, Origin and token gives the same 403 or 401 on each, or the transport's own admission (200 on rest and MCP, a real 101 upgrade on ws), and every answer but a 101, refusals included, carries Cache-Control no-store.
+    rule: rest, ws and the MCP HTTP handler admit or refuse a request through CheckHostOrigin and Verify, so one Host, Origin and token gives the same 403 or 401 on each, or the transport's own admission (200 on rest and MCP, a real 101 upgrade on ws), multiple or explicit-empty Origin headers are refused 403 on each, and every answer but a 101, refusals included, carries Cache-Control no-store.
     enforced_by:
       - test: framework/experimental/harness/control/gate.TestTransportsGateRequestsAlike
       - test: framework/experimental/harness/control/gate.TestCheckHostOrigin
+      - test: framework/experimental/harness/control/gate.TestMultiOriginRefusedAcrossTransports
   - id: one-token-reader
     rule: Token reads the capability token from X-Harness-Token, then an Authorization Bearer, then the token query parameter, and every transport reads it only through Token and Verify, the stream rechecks included.
     enforced_by:

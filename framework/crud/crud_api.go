@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -460,6 +461,9 @@ func (ch *CrudHandler) BatchDeleteMany(ctx context.Context, ids []string) ([]str
 	}
 	if err := ch.requireTenantContext(ctx); err != nil {
 		return nil, err
+	}
+	if slices.Contains(ids, "") {
+		return nil, i18n.NewError(reasonMissingID)
 	}
 	req := syntheticRequest(ctx, "DELETE", "/")
 	txErr := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {

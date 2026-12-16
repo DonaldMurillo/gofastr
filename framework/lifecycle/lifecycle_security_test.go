@@ -13,7 +13,7 @@ import (
 )
 
 // TestTimeoutRaceShutdownVsSetter asserts that reading lc.timeout during
-// Shutdown is synchronised against a concurrent SetShutdownTimeout. Run
+// Shutdown is synchronised against both ways of setting the timeout. Run
 // under `go test -race` to surface the unsynchronised read/write.
 func TestTimeoutRaceShutdownVsSetter(t *testing.T) {
 	var wg sync.WaitGroup
@@ -34,10 +34,14 @@ func TestTimeoutRaceShutdownVsSetter(t *testing.T) {
 			t.Fatalf("RegisterDrainer: %v", err)
 		}
 
-		wg.Add(2)
+		wg.Add(3)
 		go func() {
 			defer wg.Done()
 			lc.SetShutdownTimeout(10 * time.Millisecond)
+		}()
+		go func() {
+			defer wg.Done()
+			lifecycle.WithTimeout(20 * time.Millisecond)(lc)
 		}()
 		go func() {
 			defer wg.Done()

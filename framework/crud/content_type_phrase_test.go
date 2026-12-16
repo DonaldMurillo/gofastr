@@ -18,7 +18,7 @@ func TestContentTypeRefusalsNameTheSharedReasons(t *testing.T) {
 	plain.Header.Set("Content-Type", "text/plain")
 	rec := httptest.NewRecorder()
 	ch.Create()(rec, plain)
-	assertRefusalBody(t, rec, http.StatusUnsupportedMediaType, "json_media_type", "unsupported media type: expected application/json")
+	assertRefusalBody(t, rec, http.StatusUnsupportedMediaType, "json_media_type", "unsupported media type: expected application/json or a +json type")
 
 	rec = httptest.NewRecorder()
 	ch.Create()(rec, multipartCreate(t, "forged", map[string]string{"Sec-Fetch-Site": "cross-site"}))

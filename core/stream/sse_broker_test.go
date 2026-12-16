@@ -3,6 +3,7 @@ package stream
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -11,6 +12,21 @@ import (
 	"testing/synctest"
 	"time"
 )
+
+func TestBrokerReleasesSubscriberOnOpeningFlushFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := NewSSEBroker(SSEBrokerConfig{HeartbeatInterval: -1})
+		defer b.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		rec := &chunkResponse{ResponseRecorder: httptest.NewRecorder(), flushErr: io.ErrClosedPipe}
+		go b.Subscribe(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil))
+		synctest.Wait()
+		if n := b.SubscriberCount(); n != 0 {
+			t.Fatalf("%d subscriptions remained after the opening flush failed", n)
+		}
+	})
+}
 
 func TestSSEBrokerDefaultBuffer(t *testing.T) {
 	broker := NewSSEBroker(SSEBrokerConfig{Topic: "test"})

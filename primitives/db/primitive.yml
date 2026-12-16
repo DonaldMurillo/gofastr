@@ -42,6 +42,10 @@ invariants:
     rule: Work staged inside a released savepoint joins the outer queue and runs only when it drains, and work staged inside a rolled-back one never runs.
     enforced_by:
       - test: framework/db.TestInSavepointStagesWorkOnTheOuterQueue
+  - id: drain-despite-callback-panic
+    rule: A panic in an after-commit callback leaves later callbacks in registration order and propagates the first panic after they run.
+    enforced_by:
+      - test: framework/db.TestCommitQueuePanicDoesNotDropCommittedWork
 decisions:
   - id: commit-queue-not-a-probe
     date: 2026-11-17
@@ -84,3 +88,11 @@ decisions:
       - option: ROLLBACK TO alone.
         why: Postgres and SQLite both keep the savepoint after ROLLBACK TO, so it stays on the transaction's stack.
     upholds: [savepoint-undoes-only-its-writes]
+  - id: drain-during-unwind
+    date: 2026-12-12
+    status: accepted
+    decision: Finish the remaining callbacks during the first panic’s unwind.
+    rejected:
+      - option: Stop dispatch at the first panic.
+        why: The transaction has already committed, so this would lose later notifications.
+    upholds: [drain-despite-callback-panic]

@@ -6,6 +6,7 @@ invariants:
   - id: body-refusal-mapping-is-one
     rule: Bodylimit supplies the standard status and phrase for a refused request body (413 with the status phrase for overflow, 400 body_unreadable for a failed read, 400 invalid_json_body for a failed decode, and 400 invalid_form for a failed form parse), with an exception for the admin ops envelope, which answers overflow with a 303 redirect and result=body-too-large for a plain form post or a 413 with the localized admin body-too-large message for a form RPC.
     enforced_by:
+      - test: core/bodylimit.TestFormRefusalMultipartOverflow
       - test: battery/auth.TestBodyRefusalsMatchBodylimit
       - test: battery/webhook.TestIngestReadRefusalMatchesBodylimit
       - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal

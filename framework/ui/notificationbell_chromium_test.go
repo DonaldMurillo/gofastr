@@ -36,7 +36,7 @@ func TestBellBadgeCoversAtMostAQuarterOfTheGlyph(t *testing.T) {
 
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.WSURLReadTimeout(90*time.Second),
+			chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
 	ctx, cancel := chromedp.NewContext(allocCtx)
@@ -129,7 +129,7 @@ func TestBellOpenUnderPointerKeepsGlyphContrast(t *testing.T) {
 
 		allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 			append(chromedp.DefaultExecAllocatorOptions[:],
-				chromedp.WSURLReadTimeout(90*time.Second),
+				chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second),
 				chromedp.NoSandbox)...)
 		ctx, cancel := chromedp.NewContext(allocCtx)
 		ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)

@@ -124,30 +124,27 @@ func (w *injectWriter) Write(p []byte) (int, error) {
 	return w.rw.Write(p)
 }
 
-func (w *injectWriter) Flush() {
+func (w *injectWriter) Flush() { _ = w.FlushError() }
+
+func (w *injectWriter) FlushError() error {
 	if w.hijacked {
-		return
+		return http.ErrHijacked
 	}
 	w.final = true
-	w.decide()
-	if w.buffering {
-		w.buffering = false
-		if !w.sentHeader {
-			w.rw.WriteHeader(w.status)
-			w.sentHeader = true
-		}
-		if w.buf.Len() > 0 {
-			_, _ = w.rw.Write(w.buf.Bytes())
-			w.buf.Reset()
+	w.decided = true
+	w.buffering = false
+	if !w.sentHeader {
+		w.rw.WriteHeader(w.status)
+		w.sentHeader = true
+	}
+	if w.buf.Len() > 0 {
+		_, err := w.rw.Write(w.buf.Bytes())
+		w.buf.Reset()
+		if err != nil {
+			return err
 		}
 	}
-	if f, ok := w.rw.(http.Flusher); ok {
-		if !w.sentHeader {
-			w.rw.WriteHeader(w.status)
-			w.sentHeader = true
-		}
-		f.Flush()
-	}
+	return http.NewResponseController(w.rw).Flush()
 }
 
 func (w *injectWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {

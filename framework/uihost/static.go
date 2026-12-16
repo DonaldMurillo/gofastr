@@ -67,6 +67,9 @@ func staticServable(fsys fs.FS, rel string) bool {
 
 func (ds *UIHost) resolvesStaticOrScreen(r *http.Request) bool {
 	path := r.URL.Path
+	if hasTruncatingControl(path) {
+		return false
+	}
 	if path == "/favicon.ico" {
 		return true
 	}
@@ -80,21 +83,20 @@ func (ds *UIHost) resolvesStaticOrScreen(r *http.Request) bool {
 	if ds.faviconURL != "" && path == ds.faviconURL {
 		return true
 	}
-	if ds.App != nil {
-		path := routePath(r)
-		if _, _, ok := ds.App.Router.Resolve(path); ok {
-			return true
-		}
-		if path != "/" && !strings.HasSuffix(path, "/") {
-			if _, _, ok := ds.App.Router.Resolve(path + "/"); ok {
-				return true
-			}
-		}
-		if _, _, ok := ds.dynamicLLMMD(path); ok {
+	return ds.App != nil && ds.resolvesPage(routePath(r))
+}
+
+func (ds *UIHost) resolvesPage(path string) bool {
+	if _, _, ok := ds.App.Router.Resolve(path); ok {
+		return true
+	}
+	if path != "/" && !strings.HasSuffix(path, "/") {
+		if _, _, ok := ds.App.Router.Resolve(path + "/"); ok {
 			return true
 		}
 	}
-	return false
+	_, _, ok := ds.dynamicLLMMD(path)
+	return ok
 }
 
 // staticRootFile is the regular file under StaticDir that path names.
