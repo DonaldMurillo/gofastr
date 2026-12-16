@@ -218,6 +218,7 @@ var docIntents = []docIntent{
 		Path: []string{"Desktop host", "OS service host", "Kiln overview"},
 		Docs: []docEntry{
 			{"desktop", "Desktop host", "Experimental: run your app in the OS WebView with CGO_ENABLED=0."},
+			{"ai", "AI providers", "Select a local inference adapter and validate streaming results."},
 			{"service", "OS service host", "Experimental: install your binary as a per-user launchd/systemd/Windows service."},
 			{"telemetry", "Logs and traces on disk", "Experimental: zero-infra local log and trace files with CLI inspection."},
 			{"kiln", "Kiln overview", "Experimental: live agent-driven app builder that freezes to plain Go."},
