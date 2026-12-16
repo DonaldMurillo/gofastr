@@ -343,18 +343,17 @@ func assertSpanRequestValuesBounded(t *testing.T, got spanRequestValues) {
 }
 
 // TestRecovery_EncodeBeforeTruncate pins the order: the panic value is
-// control-byte-encoded FIRST and only then length-bounded. The reverse
-// (truncate-then-encode) lets the encoded form blow past the cap: N bytes
+// scrubbed FIRST and only then length-bounded. The reverse
+// (truncate-then-scrub) lets an expanding scrub blow past the cap: N bytes
 // of \r truncate to N bytes, then each encodes to %0d (3 bytes), yielding
-// 3N bytes in the log, and can also split a %xx encoding at the cut. The
-// property: the logged "error" attribute never exceeds maxRecoveryPanicLen,
-// even when every byte expands on encoding.
+// 3N bytes in the log. The property: the logged "error" attribute holds no
+// control byte and never exceeds maxRecoveryPanicLen.
 func TestRecovery_EncodeBeforeTruncate(t *testing.T) {
 	cap := &scrubtest.Sink{}
 	scrubtest.InstallDefault(t, cap)
 
 	h := Recovery()(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		panic(strings.Repeat("\r", maxRecoveryPanicLen))
+		panic(strings.Repeat("\ra", 2*maxRecoveryPanicLen))
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)
@@ -366,23 +365,22 @@ func TestRecovery_EncodeBeforeTruncate(t *testing.T) {
 	if len(got) > maxRecoveryPanicLen {
 		t.Errorf("encoded error exceeded cap: got %d bytes, max %d (encode-then-truncate violated)", len(got), maxRecoveryPanicLen)
 	}
+	if strings.ContainsRune(got, '\r') {
+		t.Errorf("logged error kept a raw control byte")
+	}
 }
 
 // TestTimeout_EncodeBeforeTruncate is the timeout-sink twin of
-// TestRecovery_EncodeBeforeTruncate. PR #199 fixed recovery.go to
-// control-byte-encode FIRST and only then length-bound, but the sibling
-// slog.Error in timeout.go's late-panic watcher kept the reverse order
-// (truncate-then-encode): N bytes of \r truncate to N bytes, then each
-// encodes to %0d (3 bytes), yielding 3N bytes in the log, blowing past
-// maxRecoveryPanicLen. The property: the logged "error" attribute never
-// exceeds maxRecoveryPanicLen, even when every byte expands on encoding.
+// TestRecovery_EncodeBeforeTruncate: the late-panic watcher scrubs before it
+// bounds too. The property: the logged "error" attribute holds no control
+// byte and never exceeds maxRecoveryPanicLen.
 func TestTimeout_EncodeBeforeTruncate(t *testing.T) {
 	cap := &scrubtest.Sink{}
 	scrubtest.InstallDefault(t, cap)
 
 	h := Timeout(50 * time.Millisecond)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done() // wait for the deadline, then panic late
-		panic(strings.Repeat("\r", maxRecoveryPanicLen))
+		panic(strings.Repeat("\ra", 2*maxRecoveryPanicLen))
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)
@@ -399,5 +397,8 @@ func TestTimeout_EncodeBeforeTruncate(t *testing.T) {
 	}
 	if len(got) > maxRecoveryPanicLen {
 		t.Errorf("encoded error exceeded cap: got %d bytes, max %d (timeout encodes AFTER truncating)", len(got), maxRecoveryPanicLen)
+	}
+	if strings.ContainsRune(got, '\r') {
+		t.Errorf("logged error kept a raw control byte")
 	}
 }
