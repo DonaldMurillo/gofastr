@@ -370,7 +370,8 @@ func TestPrivilegedAttrsStillRead(t *testing.T) {
 // parity gates deliberately skip (TestRuntimeAttrsAreDocumented asserts only
 // runtime→doc, and only for attributes the runtime references). A data-cui-*
 // attribute documented in ARCHITECTURE.md must be backed by SOMETHING real:
-// either the runtime JS reads it, or Go source emits it as an HTML attribute.
+// either the runtime JS (a registered behaviour included) reads it, or Go
+// source emits it as an HTML attribute.
 // An attribute that is documented but neither read nor emitted is stale doc,
 // the InlineEdit marker (documented for years, no component, no runtime
 // handler) fell through exactly this hole.
@@ -396,6 +397,12 @@ func TestDocumentedAttrsHaveAnOwner(t *testing.T) {
 	doc := documentedAttrs(t)
 	haveRuntime := map[string]struct{}{}
 	for _, a := range runtimeJSAttrs(t) {
+		haveRuntime[a] = struct{}{}
+	}
+	// A registered behaviour is a runtime module from the host down, so
+	// an attribute one reads is owned (core-ui/live reads the attributes
+	// framework/live emits).
+	for _, a := range registeredBehaviorAttrs(t) {
 		haveRuntime[a] = struct{}{}
 	}
 	haveGo := map[string]struct{}{}

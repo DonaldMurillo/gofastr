@@ -72,6 +72,11 @@
       .catch(() => {});
   }
 
+  // The live-data module (core-ui/live) gets every frame, for its id,
+  // and reads the live ones. Until it loads, the last few live frames
+  // wait for it (it needs the connection's first frame, its live id).
+  const live = (e) => NS._live ? NS._live(e) : e.type == 'live' && (NS._liveq = [...(NS._liveq || []).slice(-3), e]);
+
   function connect() {
     // One stream at a time: a connect while one is open (a rescan
     // racing the retry timer) must not orphan the open one.
@@ -94,6 +99,7 @@
     source.addEventListener('island', (event) => {
       // Refresh on every frame; no event dispatch (too chatty).
       status.lastEventAt = Date.now();
+      live(event);
       try {
         const { island, html } = JSON.parse(event.data);
         if (island === undefined || html === undefined) return;
@@ -116,6 +122,7 @@
         setTimeout(() => el.classList.remove('island-updated'), 1000);
       } catch { /* ignore malformed SSE frames */ }
     });
+    source.addEventListener('live', (e) => { status.lastEventAt = Date.now(); live(e); });
 
     source.onerror = () => {
       // The error belongs to THIS stream: close it, and only forget
@@ -143,8 +150,9 @@
   // explicit subscribers plus the offline banner that reads sseStatus.
   // A new stream-status reader is a new push target and belongs here AND
   // there — a target the selector misses is a page whose stream never
-  // opens.
-  const PUSH_TARGETS = '[data-cui-push],[data-hui-system-offline]';
+  // opens. The live-data markers are the exception: core-ui/live
+  // requires this module, so loading it loads this one.
+  const PUSH_TARGETS = '[data-cui-push],[data-hui-system-offline],[data-cui-live],[data-cui-live-field]';
 
   // demand is the open/close decision: the stream exists only while
   // the live document holds a push target. Called at module load,

@@ -1,0 +1,80 @@
+primitive: runtime.live
+summary: The browser half of live data - the live, live-region and live-write behaviours core-ui/live registers, which read stale frames off the one SSE bus, sync regions and record fields with POST /__gofastr/live, swap region HTML without losing the reader's place, and run optimistic field writes.
+code:
+  - core-ui/live/
+docs:
+  - core-ui/ARCHITECTURE.md
+on_change:
+  - The sync and mutation bodies, the frame shapes and the X-Gofastr-Live header are shared with framework/live; change both sides in one commit.
+  - A new data-cui-live-* attribute gets its row in the core-ui/ARCHITECTURE.md attribute table and a browser test here.
+invariants:
+  - id: loads-only-where-marked
+    rule: The live behaviours and the sse module load only on a page carrying data-cui-live, data-cui-live-field or data-cui-live-m; a page with only a write trigger opens no SSE stream.
+    enforced_by:
+      - test: core-ui/live.TestLiveModulesStayOffPagesWithoutMarkers
+      - test: core-ui/live.TestLiveWriteTriggerAloneLoadsWithoutAStream
+      - test: core-ui/runtime.TestLiveMarkersArePushTargets
+  - id: frames-reach-the-module
+    rule: sse.js hands every frame to __gofastr._live once it is set, island frames included so their ids count, and until then keeps only the last four live frames in __gofastr._liveq.
+    enforced_by:
+      - test: core-ui/runtime.TestLiveChunkGetsFramesAndIDs
+  - id: one-sync-in-flight
+    rule: At most one POST /__gofastr/live is in flight per page; frames that arrive during it lead to exactly one more sync after it settles.
+    enforced_by:
+      - test: core-ui/live.TestLiveCoalescesFramesIntoOneSyncInFlight
+  - id: lost-frames-resync-everything
+    rule: A frame id that skips, a {"r":1} frame or a new connection's first frame sends every region in the next sync; a new connection numbers its regions from 1.
+    enforced_by:
+      - test: core-ui/live.TestLiveIDGapAndResyncFrameResyncEverything
+      - test: core-ui/live.TestLiveReconnectResyncsWithFreshNumbers
+  - id: syncs-are-bounded
+    rule: A sync carries at most 256 regions and 256 records per entity, and a region that left the page is named once in drop and never sent again; a region the server called gone is never sent again on that connection.
+    enforced_by:
+      - test: core-ui/live.TestLiveBoundsRegionsAndRecordsPerSync
+      - test: core-ui/live.TestLiveRegionsThatLeaveAreDropped
+      - test: core-ui/live.TestLiveLostRecordsLeaveAndGoneRegionsStop
+  - id: fields-only-move-forward
+    rule: A field's confirmed value changes only to a newer version, whether it comes from a sync, a region swap, an ack or a 409, so an older answer that lands late never reverts a newer write; while a write to it is pending the field shows the newest prediction.
+    enforced_by:
+      - test: core-ui/live.TestLiveStaleSyncNeverRevertsAnAck
+      - test: core-ui/live.TestLiveRemoteChangeDuringAPendingWrite
+      - test: core-ui/live.TestLiveConflictAppliesTheAuthoritativeValue
+      - test: core-ui/live.TestLiveRejectShowsTheNextPendingWriteAndNeverRevertsANewerSuccess
+  - id: writes-serialize-per-record
+    rule: One write request is in flight per record and one more waits per field, a newer click replacing the waiting one; a rejection drops only its own write; a client navigation drops the waiting writes and marks their triggers data-state=error while the one in flight settles.
+    enforced_by:
+      - test: core-ui/live.TestLiveSerializesWritesAndReplacesTheWaitingOne
+      - test: core-ui/live.TestLiveNavigationDropsUnsentWrites
+      - test: core-ui/live.TestLiveWaitingWriteIsNotRebasedOverAnotherSessionsChange
+  - id: writer-sees-its-own-regions
+    rule: After its own write is acked or conflicts, the page sends every region in its next sync, since the server sends the writing connection no stale frame.
+    enforced_by:
+      - test: core-ui/live.TestLiveTwoSessionsConverge
+  - id: edits-hold-region-swaps
+    rule: A region holding the focused text control, changed text the reader has not sent, a dirty form, an open menu, or a sortable item while a drag is under way keeps its content until the edit ends; a swap keeps focus, open details and scroll offsets.
+    enforced_by:
+      - test: core-ui/live.TestLiveDefersARegionWhileEditing
+      - test: core-ui/live.TestLiveDefersARegionDuringADragAndAnOpenMenu
+      - test: core-ui/live.TestLiveSwapKeepsFocusDetailsAndScroll
+decisions:
+  - id: behaviours-beside-their-package
+    date: 2026-12-16
+    status: accepted
+    decision: The client ships as registered behaviours in core-ui/live, which a program imports for the registrations, and sse.js keeps one hook that hands frames to it.
+    rejected:
+      - option: A src/live.js module in core-ui/runtime.
+        why: A src module is loaded through a row in the kernel's marker table, which grows the core runtime every page downloads.
+  - id: three-modules
+    date: 2026-12-16
+    status: accepted
+    decision: Syncing and fields (live), region swaps (live-region) and writes (live-write) are three behaviours, each within the per-module gzip goal.
+    rejected:
+      - option: One module with a budget override.
+        why: It measured 3976 bytes gzipped, over the 3 KB goal, and a page of live fields with no write triggers would download the write code.
+  - id: waiting-write-keeps-its-base
+    date: 2026-12-16
+    status: accepted
+    decision: A waiting write is sent on the newest version only when every version raise since its click came from this page's own acks; once another session's change has arrived it is sent on the version it was clicked against, so the server answers 409.
+    rejected:
+      - option: Always send the newest known version.
+        why: The reader clicked before seeing the other session's change, and rebasing would overwrite it without the reader ever having seen it. Tally (orbit/internal/web/updates.js) learned the same rule in production.
