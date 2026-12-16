@@ -65,7 +65,7 @@ func assertJSONMediaType415(t *testing.T, rec *httptest.ResponseRecorder, surfac
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("%s: decode: %v (%s)", surface, err, rec.Body.String())
 	}
-	if body.Reason != "json_media_type" || body.Error != "unsupported media type: expected application/json" {
+	if body.Reason != "json_media_type" || body.Error != "unsupported media type: expected application/json or a +json type" {
 		t.Errorf("%s: error %q reason %q, want the shared json_media_type phrase", surface, body.Error, body.Reason)
 	}
 }
