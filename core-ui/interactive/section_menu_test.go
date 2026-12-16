@@ -445,6 +445,41 @@ func TestSectionMenuKeysLinksLikeTheBrowser(t *testing.T) {
 	}
 }
 
+// A link resolves against the page it sits on, as the browser follows it:
+// a query-only href names this page with that query, a dot segment
+// collapses, and a raw query character is escaped as URL.search escapes
+// it. The server kept each href as written and marked none of them.
+func TestSectionMenuResolvesHrefsLikeTheBrowser(t *testing.T) {
+	cfg := func(current string) SectionMenuConfig {
+		return SectionMenuConfig{CurrentPath: current, Groups: []SectionGroup{{Label: "G", Items: []SectionItem{
+			{Label: "All", Href: "/orders"},
+			{Label: "Open", Href: "?status=open"},
+			{Label: "Café", Href: "/search?q=café"},
+			{Label: "Tea", Href: "/search?q=tea"},
+			{Label: "Here", Href: "/docs/../here"},
+		}}}}
+	}
+	for current, want := range map[string]string{
+		"/orders?status=open": "Open",
+		"/search?q=caf%C3%A9": "Café",
+		"/here":               "Here",
+	} {
+		resolved, _ := resolveSectionMenuActive(cfg(current))
+		if got, _, _ := activeItem(resolved); got.Label != want {
+			t.Errorf("on %s: current link = %q, want %q", current, got.Label, want)
+		}
+	}
+	for href, want := range map[string]string{
+		"?status=open": "/orders/list?status=open", "x/./y": "/orders/x/y", "../z": "/z", "/a/%2e%2E/b": "/b",
+		"/a/b/..": "/a", "/a\\b": "/a/b", `?q=a b"<>'{}|^`: "/orders/list?q=a%20b%22%3C%3E%27{}|^", "/x?": "/x",
+		"/q?a=%26&b=é": "/q?a=%26&b=%C3%A9", "https://other.test/y": "https://other.test/y",
+	} {
+		if got := sectionMenuURLKey("/orders/list?status=open", href); got != want {
+			t.Errorf("sectionMenuURLKey(%q) = %q, want %q", href, got, want)
+		}
+	}
+}
+
 // A ? inside a link's fragment is no query: /orders#details?spec names
 // the /orders screen and is current on /orders?page=2, as the activelink
 // module marks it.

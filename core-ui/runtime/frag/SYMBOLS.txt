@@ -323,14 +323,13 @@ nav	4	id
 nav	4	ids
 nav	4	keys
 nav	4	lang
+nav	4	left
 nav	4	link
-nav	4	m
 nav	4	m
 nav	4	myEpoch
 nav	4	names
 nav	4	navHash
 nav	4	nodes
-nav	4	out
 nav	4	out
 nav	4	p
 nav	4	p0
@@ -359,7 +358,6 @@ nav	4	tocHref
 nav	4	u0
 nav	4	v
 nav	4	x
-nav	6	G
 nav	6	av
 nav	6	base
 nav	6	cached

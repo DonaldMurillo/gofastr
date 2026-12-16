@@ -41,15 +41,25 @@
   // The browser encodes Unicode in pathname while SSR may keep it in href.
   // URL.pathname gives both the same spelling without decoding %2F or %3F
   // into separators, or treating another origin's link as a local route.
+  // A link resolves against the page being matched (at), the way the
+  // browser follows it from there: ?status=open on /orders?page=2 is
+  // /orders?status=open, and /docs/../here is /here.
+  let at = '/';
+  const url = (p) => new URL(p, new URL(at, location.origin));
   const pathKey = (p) => {
     try {
-      const url = new URL(p, location.origin);
-      return url.origin === location.origin ? bare(url.pathname) : p;
+      const u = url(p);
+      return u.origin === location.origin ? bare(u.pathname) : p;
     } catch (_) { return bare(p); }
   };
   // The fragment is no part of a link's page: /orders?status=open#details
-  // is current on /orders?status=open.
-  const key = (u) => { u = u.split('#')[0]; const i = u.indexOf('?'); return i < 0 ? pathKey(u) : pathKey(u.slice(0, i)) + u.slice(i); };
+  // is current on /orders?status=open. The query is spelled as
+  // URL.search spells it, so /search?q=café is /search?q=caf%C3%A9.
+  const key = (u) => {
+    u = u.split('#')[0];
+    try { const v = url(u); if (v.origin === location.origin) return bare(v.pathname) + v.search; } catch (_) {}
+    return u;
+  };
   // The path without its locale prefix, and the site root a static
   // export's base puts in front of every page.
   const unloc = (p) => (G._unlocalize ? G._unlocalize(p) : p);
@@ -84,6 +94,7 @@
     return currentBase === hrefBase || (!atRoot && currentBase.startsWith(hrefBase + '/'));
   };
   const update = (path, navigated, scope, freshRoot) => {
+    at = path || '/';
     const pathOnly = (path || '').split('?')[0].split('#')[0];
     // Whether the link's nav (or the document, outside one) also holds
     // a link to this path WITH a query: a tab strip, whose current tab
@@ -92,12 +103,12 @@
     const inTabStrip = (link) => {
       const box = link.closest('nav') || document;
       if (!tabsIn.has(box)) {
-        tabsIn.set(box, [...box.querySelectorAll('a[href]')].some((a) => { const h = a.getAttribute('href'); return h.includes('?') && key(h).startsWith(pathKey(pathOnly) + '?'); }));
+        tabsIn.set(box, [...box.querySelectorAll('a[href]')].some((a) => { const h = a.getAttribute('href'); return h[0] && h[0] !== '#' && key(h).startsWith(pathKey(pathOnly) + '?'); }));
       }
       return tabsIn.get(box);
     };
     // The strip's query-less link to this screen: its "All" tab.
-    const screenLink = (link) => { const h = link.getAttribute('href').split('#')[0]; return !h.includes('?') && pathKey(h) === pathKey(pathOnly); };
+    const screenLink = (link) => { const k = key(link.getAttribute('href')); return !k.includes('?') && pathKey(k) === pathKey(pathOnly); };
     // First pass: which links match. A tab strip's nav (or the document)
     // that holds a match is the second pass's to settle: its other
     // server-marked tabs are cleared there even in freshly swapped

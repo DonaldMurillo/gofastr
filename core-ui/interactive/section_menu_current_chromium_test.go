@@ -112,6 +112,28 @@ func TestSectionMenuServerAndBrowserKeyAlike(t *testing.T) {
 	})
 }
 
+// Both sides resolve a link against the page it sits on, as the browser
+// follows it: a query-only href keeps the page's path, a dot segment
+// collapses, and the query is spelled as URL.search spells it. On each
+// page the server marked nothing (or the wrong tab) and the sweep agreed
+// with neither the server nor the browser.
+func TestSectionMenuHydrationResolvesHrefs(t *testing.T) {
+	menu := serveSectionMenu(t, func(r *http.Request) SectionMenuConfig {
+		return SectionMenuConfig{CurrentPath: r.URL.RequestURI(), Groups: []SectionGroup{{Label: "Pages", Items: []SectionItem{
+			{Label: "All", Href: "/orders"},
+			{Label: "Open", Href: "?status=open"},
+			{Label: "Café", Href: "/search?q=café"},
+			{Label: "Tea", Href: "/search?q=tea"},
+			{Label: "Here", Href: "/docs/../here"},
+		}}}}
+	})
+	runSectionMenuCases(t, []sectionMenuCase{
+		{"query-only href", menu + "/orders?status=open", []string{"Open"}, []string{"Open"}},
+		{"raw Unicode query", menu + "/search?q=caf%C3%A9", []string{"Café"}, []string{"Café"}},
+		{"dot segments", menu + "/here", []string{"Here"}, []string{"Here"}},
+	})
+}
+
 // serveSectionMenu serves one menu, built per request, with the runtime,
 // activelink and the section menu's script. The page URL is the menu's
 // current page, so it carries no fixture parameter.

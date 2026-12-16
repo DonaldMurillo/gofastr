@@ -1,5 +1,5 @@
 version: v0.101.0
-title: Decoupled uihost app icons from framework/image and architecture north-star cleanups
+title: Typed DataTable, SPA GET forms, segmented OneTimeCode, component starters, and runtime reload persistence
 notes:
   - change: "BREAKING - OAuth state replay protection uses durable storage and fails closed when unavailable"
     breaking: true

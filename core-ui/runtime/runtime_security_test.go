@@ -530,8 +530,7 @@ func TestRegistryLookupsAreOwnProps(t *testing.T) {
 	}{
 		{"src/widgets.js", `NS._widgetCatalog[name]`},
 		{"src/widgets.js", `NS._widgets[name]`},
-		{"src/rpc.js", `NS._widgets[widgetName]`},
-		{"src/rpc.js", `NS._widgets[refreshName]`},
+		{"src/rpc.js", `NS._widgets[n]`},
 		{"src/popover.js", `NS._widgets[name]`},
 		{"src/widgetfocus.js", `G._widgets[name]`},
 	}

@@ -2133,7 +2133,7 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// elements or enctype cannot shadow them (2026-11-26, the
 		// formclobber lint in core-ui/check).
 		// 4349 measured (+35) after _kilnPost refuses redirects, safe
-		// GET/HEAD RPCs omit X-CSRF-Token, and _dispatchPlainForm refuses
+		// GET/HEAD RPCs omit X-CSRF-Token, and _plainForm refuses
 		// cross-origin location.assign (TestCredentialedFetchRefusesRedirects,
 		// TestSafeRPCOmitsCSRFHeader, TestPlainFormRefusesCrossOriginAssign),
 		// plus 2 clearance.

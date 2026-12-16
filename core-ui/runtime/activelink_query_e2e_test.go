@@ -210,3 +210,35 @@ func TestActiveLinkFragmentQuestionIsNoQuery(t *testing.T) {
 		}
 	}
 }
+
+// A link resolves against the page being matched, as the browser follows
+// it: a query-only href keeps the page's path, a dot segment collapses,
+// and the query is spelled as URL.search spells it. ?status=open was
+// resolved against the origin root and /search?q=café kept its raw é,
+// so neither was ever current.
+const activelinkResolvePage = `<!doctype html><html><head><meta charset="utf-8"><title>activelink resolve</title>
+  <nav aria-label="Sections">
+    <a id="open" href="?status=open">open</a>
+    <a id="all" href="/orders">all</a>
+    <a id="cafe" href="/search?q=café">café</a>
+    <a id="here" href="/docs/../here">here</a>
+  </nav>
+  <main id="main">ready</main>
+  <script src="/__gofastr/runtime.js"></script>
+</body></html>`
+
+func TestActiveLinkResolvesHrefsLikeTheBrowser(t *testing.T) {
+	got := activelinkMarks(t, activelinkResolvePage, []string{"open", "all", "cafe", "here"},
+		[]string{"/orders?status=open", "/orders", "/search?q=caf%C3%A9", "/here"})
+	want := map[string]string{
+		"/orders?status=open": "page - - -",
+		"/orders":             "- page - -",
+		"/search?q=caf%C3%A9": "- - page -",
+		"/here":               "- - - page",
+	}
+	for p, w := range want {
+		if got[p] != w {
+			t.Errorf("at %s: open/all/cafe/here marks = %q, want %q", p, got[p], w)
+		}
+	}
+}
