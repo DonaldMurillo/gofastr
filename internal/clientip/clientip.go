@@ -219,7 +219,7 @@ func hintIgnoredHTTPS(r *http.Request) {
 	if ignoredHTTPSHint.logged.Load() {
 		return
 	}
-	if p, single := forwardedProto(r, asciicase.EqualFold); !single || !asciicase.EqualFold(p, "https") {
+	if p, _ := forwardedProto(r, asciicase.EqualFold); !asciicase.EqualFold(p, "https") {
 		return
 	}
 	peer := "unknown"
