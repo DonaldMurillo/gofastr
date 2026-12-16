@@ -79,8 +79,8 @@ func WithPeerStreamCap(n int) ManagerOption {
 // stream's client address is read from.
 func WithTrustedProxies(entries ...string) ManagerOption {
 	return func(m *Manager) {
-		m.proxies = clientip.ParseProxies(entries)
-		m.proxiesSet = len(entries) > 0
+		m.proxies = clientip.MustParseProxies("island: WithTrustedProxies", entries)
+		m.proxiesSet = !m.proxies.Empty()
 	}
 }
 
@@ -114,7 +114,7 @@ type Manager struct {
 	peerSubs   map[string]int
 	proxies    clientip.Proxies
 	proxiesSet bool
-	proxyHint  sync.Once // hintUntrustedProxy logs once per manager
+	proxyHint  clientip.ProxyHint // hintUntrustedProxy logs once per manager
 
 	sseHeartbeat   time.Duration
 	sseStreamBound time.Duration

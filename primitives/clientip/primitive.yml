@@ -1,7 +1,8 @@
 primitive: clientip
-summary: The client address read from X-Forwarded-For from the right past the trusted proxy tiers, the trusted-proxy list a request carries, and the per-client rate-limit key, shared by core/middleware, framework/ratelimit, battery/log and core/webbotauth, in internal/clientip.
+summary: The client address read from X-Forwarded-For from the right past the trusted proxy tiers, the request scheme from X-Forwarded-Proto, the trusted-proxy list a request carries and the warning for an unlisted proxy, and the per-client rate-limit key, shared by core/middleware, framework/ratelimit, battery/log and core/webbotauth, in internal/clientip.
 code:
   - internal/clientip/
+  - core/handler/https.go
 on_change:
   - Forwarded only reads the header; whether the immediate peer may speak for it at all is the caller's check.
 invariants:
@@ -30,6 +31,16 @@ invariants:
     enforced_by:
       - test: internal/clientip.TestParseProxiesDropsTypos
       - test: internal/clientip.TestProxiesZeroValueTrustsNothing
+  - id: configured-typo-panics
+    rule: Every setting that lists trusted proxies (AppConfig, uihost and island WithTrustedProxies, the SecurityHeaders, CSRF and RateLimit middleware configs, ratelimit.Config) parses it with MustParseProxies, which panics naming the setting and the entry on one that is neither blank nor an IP or CIDR.
+    enforced_by:
+      - test: internal/clientip.TestMustParseProxiesRefusesTypos
+      - test: framework.TestTrustedProxiesTypoPanicsAtConstruction
+  - id: empty-list-falls-back
+    rule: A configured trusted-proxy list that parses empty (no entries, or only blank ones) lists nothing, so the middleware, uihost and the island manager all fall back to the list on the request context.
+    enforced_by:
+      - test: framework/uihost.TestBlankTrustedProxiesFallBackToTheAppList
+      - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
   - id: ipv6-keyed-by-slash-64
     rule: RateKey keys an IPv4 address, an IPv4-mapped one included, by itself and an IPv6 address by its /64 prefix.
     enforced_by:
@@ -40,8 +51,13 @@ invariants:
     enforced_by:
       - test: internal/clientip.TestIsHTTPSRequiresTrustedPeer
       - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
+      - test: core/handler.TestIsHTTPSReadsTrustedProxiesFromContext
       - test: framework/uihost.TestSessionCookieIgnoresUntrustedForwardedProto
       - test: framework.TestAppProxiesReachUIHost
+  - id: ignored-https-warns-once
+    rule: The first plaintext request whose X-Forwarded-Proto is one https value from a peer the trusted list does not hold logs one slog warning per process, naming the peer, AppConfig.TrustedProxies and uihost.WithTrustedProxies; a trusted peer, direct TLS and plain HTTP log nothing.
+    enforced_by:
+      - test: internal/clientip.TestIgnoredForwardedHTTPSIsLoggedOnce
 decisions:
   - id: rightmost-untrusted-hop
     date: 2026-11-29
@@ -62,8 +78,24 @@ decisions:
   - id: proxies-ride-the-request
     date: 2026-11-29
     status: accepted
-    decision: framework.App stamps its parsed TrustedProxies on every request with WithTrusted before DefaultMiddleware runs, and middleware and mounted hosts read them with TrustedFrom.
+    decision: framework.App stamps its parsed TrustedProxies on every request with WithTrusted before DefaultMiddleware runs, and on the setup wizard's requests, which are served outside the router, and middleware, mounted hosts and the setup cookie read them with TrustedFrom.
     rejected:
       - option: Hand each package its own copy of the list.
         why: A package such as framework/pluginhost's framed assets holds no App, and a second list could disagree with the first.
     upholds: [is-https-requires-trusted-peer]
+  - id: warn-on-an-ignored-https-header
+    date: 2026-12-16
+    status: accepted
+    decision: Scheme and IsHTTPS log a one-time warning through the shared ProxyHint (the island stream cap's hint uses it too) when they ignore X-Forwarded-Proto https from an unlisted peer, since HSTS, Secure and __Host- cookies and https URLs turn off behind an unlisted proxy with no error.
+    rejected:
+      - option: Stay silent, or warn on every request.
+        why: Silence hides a security downgrade until someone inspects cookies; a warning per request lets any client fill the log with a spoofed header.
+    upholds: [ignored-https-warns-once]
+  - id: reject-typos-at-construction
+    date: 2026-12-16
+    status: accepted
+    decision: A configured trusted-proxy entry that is no IP or CIDR panics when its setting is built, and a list that parses empty falls back to the request's list in uihost and island as it does in the middleware.
+    rejected:
+      - option: Keep dropping the entry.
+        why: Each surface handled the emptied list its own way (middleware fell back to the App's list, uihost trusted nothing, ratelimit.Config with TrustForwardedFor trusted every peer), so one typo meant three different trust decisions, none of them reported.
+    upholds: [configured-typo-panics, empty-list-falls-back]

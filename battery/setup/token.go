@@ -5,7 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
-	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/handler"
 )
 
 const (
@@ -26,8 +27,7 @@ func tokenEqual(a, b string) bool {
 }
 
 func setSetupCookie(w http.ResponseWriter, r *http.Request, cookieValue string) {
-	secure := r.TLS != nil ||
-		strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := handler.IsHTTPS(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     setupCookieName,
 		Value:    cookieValue,

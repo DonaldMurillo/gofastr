@@ -117,8 +117,8 @@ func New(application *app.App, opts ...Option) *UIHost {
 	for _, opt := range opts {
 		opt(ds)
 	}
+	ds.proxies = clientip.MustParseProxies("uihost: WithTrustedProxies", ds.trustedProxies)
 	ds.Islands = island.NewManager(island.WithTrustedProxies(ds.trustedProxies...))
-	ds.proxies = clientip.ParseProxies(ds.trustedProxies)
 	if ds.App != nil && ds.App.NotFound == nil {
 		ds.App.NotFound = ds.notFoundBodyComponent("")
 	}

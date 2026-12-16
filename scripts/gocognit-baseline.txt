@@ -1432,7 +1432,6 @@
 17 core/middleware/logging_readfrom_test.go TestLoggingReadFromMiddlewareChainWire
 34 core/middleware/logging_security_test.go TestLogSinksScrubAndBound
 24 core/middleware/metrics.go MetricsHandler
-19 core/middleware/ratelimit.go RateLimit
 18 core/middleware/ratelimit_full_clock_test.go TestRateLimitFullBucketRestartsClock
 20 core/middleware/ratelimit_security_test.go TestStripPort_PreservesBareIPv6
 16 core/middleware/statuswriter.go copyResponse
