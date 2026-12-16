@@ -145,7 +145,8 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 - **Options:** Pass `framework.TxIsolation(sql.LevelSerializable)` or `framework.TxReadOnly()` on the outermost `App.InTx` (passing options on a nested `InTx` returns `framework.ErrTxOptionsNested`).
 - On SQLite, `App.InTx` releases the read-only connection before running after-commit callbacks. A callback can use the database even when the pool has a single connection.
 - **Events on commit:** Lifecycle events emitted inside `App.InTx` are queued and published only after the outer transaction commits. If you manage a `*sql.Tx` manually instead of `App.InTx`, attach a commit queue with `ctx, q := db.WithTxQueue(ctx, tx)` and call `q.RunAfterCommit()` after `tx.Commit()`.
-- **Prepared statements:** CRUD inside a transaction reuses the pool's [statement cache](statement-cache.md) through `Tx.StmtContext`. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` never warms the cache.
+- **Prepared statements:** CRUD inside a transaction reuses the App's [statement cache](statement-cache.md) through `Tx.StmtContext`. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` never warms the cache.
+- **Deduplicated after-commit work:** `q.AddOnce(key, max, fn)` queues `fn` unless the queue already holds `key` or already holds `max` keys. The keys live on the queue, so a rollback discards them with the work.
 - **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`.
 - **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
 

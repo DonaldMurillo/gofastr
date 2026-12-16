@@ -83,6 +83,9 @@ type MigrationCoordinator struct {
 	dialect  migrate.Dialect
 	adminDSN string
 	now      func() time.Time
+	// afterApply runs once a module's migrations finish; the App resets
+	// its statement cache there.
+	afterApply func()
 }
 
 // CoordinatorOption configures a [MigrationCoordinator].
@@ -229,7 +232,9 @@ func (c *MigrationCoordinator) applyPostgres(ctx context.Context, desc ProcessMo
 
 func (c *MigrationCoordinator) applyWithMigrator(ctx context.Context, db *sql.DB, dialect migrate.Dialect, group string, plan *CoordinatorPlan, _ string) error {
 	m := coremig.New(db, coremig.WithDialect(dialect), coremig.WithTableName("_migrations"))
-	defer resetStmtCache(db)
+	if c.afterApply != nil {
+		defer c.afterApply()
+	}
 	for _, step := range plan.Steps {
 		if err := m.Register(coremig.Migration{
 			Version: step.Version,

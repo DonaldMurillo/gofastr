@@ -1576,7 +1576,7 @@ func (a *App) CrudHandler(name string) (*crud.CrudHandler, error) {
 // Callers set BasePath for their own mount.
 func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 	name := ent.GetName()
-	ch := crud.NewCrudHandler(ent, a.DB).WithJSONCase(a.JSONCasing())
+	ch := crud.NewCrudHandler(ent, a.DB).WithJSONCase(a.JSONCasing()).WithStatementCache(a.stmtCache.cache)
 	ch.Hooks = a.HookRegistry(name)
 	ch.ChildHooks = a.lookupHookRegistry
 	ch.Storage = a.Storage
@@ -2392,7 +2392,7 @@ func (a *App) migrateAndSeed() error {
 	if a.DB == nil {
 		return nil
 	}
-	defer resetStmtCache(a.DB)
+	defer a.StatementCache().Reset()
 	if !a.noAutoMigrate {
 		if err := migrate.AutoMigratePlanContext(a.appCtx, a.DB, a.MigrationPlan()); err != nil {
 			return fmt.Errorf("auto-migrate: %w", err)

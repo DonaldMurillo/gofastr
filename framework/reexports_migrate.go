@@ -38,7 +38,6 @@ func AutoMigrateContext(ctx context.Context, db *sql.DB, registry entity.Registr
 }
 
 func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan migrate.Plan) error {
-	defer resetStmtCache(db)
 	return migrate.AutoMigratePlanContext(ctx, db, plan)
 }
 

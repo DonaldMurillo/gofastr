@@ -105,7 +105,12 @@ func (a *App) NewModuleMigrationCoordinator(opts ...CoordinatorOption) (*Migrati
 	if a.DB == nil {
 		return nil, fmt.Errorf("framework: migration coordinator requires WithDB")
 	}
-	return NewMigrationCoordinator(a.processModules.store, a.DB, opts...)
+	c, err := NewMigrationCoordinator(a.processModules.store, a.DB, opts...)
+	if err != nil {
+		return nil, err
+	}
+	c.afterApply = a.StatementCache().Reset
+	return c, nil
 }
 
 type processCoordinatorAdapter struct{ sup *ProcessModuleSupervisor }
