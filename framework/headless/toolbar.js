@@ -31,6 +31,37 @@
     return null;
   }
 
+  function restoreLive(bar, menu, items) {
+    let ref = menu;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (!bar.contains(item)) continue;
+      if (item.parentNode !== bar || item.nextElementSibling !== ref) bar.insertBefore(item, ref);
+      ref = item;
+    }
+  }
+
+  function disarm(bar, menu) {
+    states.delete(bar);
+    if (menu) {
+      menu.hidden = true;
+      menu.open = false;
+    }
+    bar.removeAttribute('data-hui-toolbar-ready');
+    bar.removeAttribute('data-hui-toolbar-collapsed');
+    if (ro) ro.unobserve(bar);
+    observed.delete(bar);
+  }
+
+  function itemsMatch(bar, st) {
+    if (!st.items.every((el) => el.parentElement === bar || el.parentElement === st.panel)) return false;
+    let count = st.panel.children.length;
+    for (let el = bar.firstElementChild; el; el = el.nextElementSibling) {
+      if (el !== st.menu) count++;
+    }
+    return count === st.items.length;
+  }
+
   function layout(bar, force) {
     const st = states.get(bar);
     if (!st) return;
@@ -38,6 +69,15 @@
       if (ro) ro.unobserve(bar);
       observed.delete(bar);
       return;
+    }
+    if (!itemsMatch(bar, st)) {
+      const next = collectItems(bar, st.menu, st.panel, st.items);
+      if (next.length === 0) {
+        disarm(bar, st.menu);
+        return;
+      }
+      st.items = next;
+      st.lastWidth = -1;
     }
     const width = Math.round(bar.clientWidth);
     if (width <= 0) return;
@@ -59,12 +99,7 @@
 
     // Put every tracked item back onto the bar in its original DOM order
     // so scrollWidth reflects the uncollapsed single-row width.
-    let ref = menu;
-    for (let i = st.items.length - 1; i >= 0; i--) {
-      const item = st.items[i];
-      if (item.parentNode !== bar || item.nextElementSibling !== ref) bar.insertBefore(item, ref);
-      ref = item;
-    }
+    restoreLive(bar, menu, st.items);
     menu.hidden = true;
     bar.removeAttribute('data-hui-toolbar-collapsed');
 
@@ -132,15 +167,17 @@
       })
     : null;
 
-  function collectItems(bar, menu, panel) {
+  function collectItems(bar, menu, panel, prevItems) {
+    if (prevItems) restoreLive(bar, menu, prevItems);
     const items = [];
     for (let el = bar.firstElementChild; el; el = el.nextElementSibling) {
       if (el !== menu) items.push(el);
     }
     for (let el = panel.firstElementChild; el; el = el.nextElementSibling) {
+      bar.insertBefore(el, menu);
       items.push(el);
     }
-    const indexed = items.every((el) => el.hasAttribute('data-hui-toolbar-idx'));
+    const indexed = !prevItems && items.every((el) => el.hasAttribute('data-hui-toolbar-idx'));
     if (indexed) {
       items.sort((a, b) => Number(a.getAttribute('data-hui-toolbar-idx')) - Number(b.getAttribute('data-hui-toolbar-idx')));
     } else {
@@ -154,25 +191,18 @@
   function wire(bar) {
     const menu = directChild(bar, '[data-hui-toolbar-overflow-menu]');
     const panel = menu && menu.querySelector('[data-hui-toolbar-overflow-panel]');
-    if (!menu || !panel) return;
-    const prev = states.get(bar);
-    if (prev) {
-      const live = prev.menu === menu && prev.panel === panel &&
-        prev.items.every((el) => el.parentElement === bar || el.parentElement === panel);
-      if (live) {
-        let count = panel.children.length;
-        for (let el = bar.firstElementChild; el; el = el.nextElementSibling) {
-          if (el !== menu) count++;
-        }
-        if (count === prev.items.length) {
-          schedule(bar, true);
-          return;
-        }
-      }
+    if (!menu || !panel) {
+      if (states.has(bar)) disarm(bar, menu);
+      return;
     }
-    const items = collectItems(bar, menu, panel);
+    const prev = states.get(bar);
+    if (prev && prev.menu === menu && prev.panel === panel && itemsMatch(bar, prev)) {
+      schedule(bar, true);
+      return;
+    }
+    const items = collectItems(bar, menu, panel, prev && prev.menu === menu && prev.panel === panel ? prev.items : null);
     if (items.length === 0) {
-      states.delete(bar);
+      disarm(bar, menu);
       return;
     }
 

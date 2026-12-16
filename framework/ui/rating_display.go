@@ -65,7 +65,26 @@ func validateRatingDisplay(cfg RatingDisplayConfig) int {
 		panic("ui: Rating unknown Size " + string(cfg.Size) +
 			`. Pick one of: "" (default), small, large`)
 	}
+	if ratingIconHasID(cfg.Icon) {
+		panic("ui: Rating Icon must not contain id attributes (the icon repeats per slot)")
+	}
 	return maxVal
+}
+
+func ratingIconHasID(icon render.HTML) bool {
+	s := strings.ToLower(string(icon))
+	for i := 0; i < len(s)-2; i++ {
+		if s[i] == 'i' && s[i+1] == 'd' && (i == 0 || s[i-1] <= ' ' || s[i-1] == '/') {
+			j := i + 2
+			for j < len(s) && s[j] <= ' ' {
+				j++
+			}
+			if j < len(s) && s[j] == '=' {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func ratingPartialIcon(shape RatingShape, frac float64) render.HTML {

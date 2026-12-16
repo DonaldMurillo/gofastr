@@ -204,10 +204,19 @@
       // checked radio, or its first, among those that can take focus.
       const all = [...els(form)];
       const groups = new Set(all.filter((r) => r.type === 'radio' && bad(r)).map((r) => r.name));
+      // A control the page does not render (in a display:none, hidden or
+      // inert container) refuses focus without a word, so each refused
+      // control is tried in turn until one takes it: the first one left
+      // focus on the Save button when it sat in a hidden section.
       const ok = all.filter((e) => e.type !== 'hidden' && !e.matches(':disabled'));
-      let first = ok.find((e) => (e.type === 'radio' ? groups.has(e.name) : bad(e)));
-      if (first?.type === 'radio') first = ok.find((r) => r.type === 'radio' && r.name === first.name && r.checked) || first;
-      if (first && (!a || a === document.body || has(form, a) || a.form === form)) first.focus();
+      if (!a || a === document.body || has(form, a) || a.form === form) {
+        for (const e of ok) {
+          if (e.type === 'radio' ? !groups.has(e.name) : !bad(e)) continue;
+          for (const t of [e.type === 'radio' && ok.find((r) => r.type === 'radio' && r.name === e.name && r.checked), e]) {
+            if (t) { t.focus(); if (document.activeElement === t) return; }
+          }
+        }
+      }
     }
     if (!n) NS._toastOrFallback?.({ variant: 'error', title: (typeof d?.error === 'string' && d.error) || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status }), ttl: 6000 });
   }

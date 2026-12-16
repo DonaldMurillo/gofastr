@@ -181,8 +181,9 @@ func TestRuntimeModule_Widgets(t *testing.T) {
 		"widgethelpers",
 		"widgetfocus",
 		"widgetlinks",
-		// Toast response handling lives in the shared RPC demand module.
-		"NS.loadModule('rpc')",
+		// Toast response handling lives in the shared RPC demand module,
+		// reached through the kernel's page-checked _rpc bridge.
+		"NS._rpc(",
 		// #409: lifecycle events + post-swap reattach.
 		"fui:widget-open",
 		"fui:widget-close",

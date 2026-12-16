@@ -122,7 +122,9 @@ func queuedSaveDropped(t *testing.T, kind string) {
 // module before data-cui-rpc-open) must not run it after the reader
 // moved to /b meanwhile. Before the fix the check was the form's newer
 // dispatch only, so the module's arrival navigated away from /b or
-// opened /a's widget over it.
+// opened /a's widget over it. A standalone button (no form) is held to
+// the same page: before its fix the page check needed a form, so the
+// button's late success navigated or opened on /b.
 func TestSuccessEffectsStayOnTheirPage(t *testing.T) {
 	for _, tc := range []struct{ name, attrs, module, spy, read string }{
 		{"navigate after the toast", `data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/a"`, "headless-feedback",
@@ -130,13 +132,18 @@ func TestSuccessEffectsStayOnTheirPage(t *testing.T) {
 		{"open a widget", `data-cui-rpc-open="details"`, "widgets",
 			`window.__did = []; window.__gofastr.openWidget = (n) => { window.__did.push(n); }`, `JSON.stringify(window.__did)`},
 	} {
-		t.Run(tc.name, func(t *testing.T) { successEffectStays(t, tc.attrs, tc.module, tc.spy, tc.read) })
+		for _, carrier := range []string{"form", "button"} {
+			t.Run(tc.name+" "+carrier, func(t *testing.T) { successEffectStays(t, carrier, tc.attrs, tc.module, tc.spy, tc.read) })
+		}
 	}
 }
 
-func successEffectStays(t *testing.T, attrs, module, spy, read string) {
-	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`, `data-cui-rpc-method="POST" `+attrs, 1)
-	srv := commitSite(t, form, true, false)
+func successEffectStays(t *testing.T, carrier, attrs, module, spy, read string) {
+	markup := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`, `data-cui-rpc-method="POST" `+attrs, 1)
+	if carrier == "button" {
+		markup = `<button type="button" id="save" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" ` + attrs + `>Save</button>`
+	}
+	srv := commitSite(t, markup, true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var did, path string
 	if err := chromedp.Do(ctx,
