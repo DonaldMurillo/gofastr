@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
@@ -69,14 +71,16 @@ func TestCountRelatedCountsOnlyReadableRows(t *testing.T) {
 	got, err = r.CountRelated("outgoing", []string{"i1", "i2", "i4"}, ListOptions{})
 	wantCounts(t, "outgoing", got, err, map[string]int{"i1": 6, "i2": 1, "i4": 0})
 
-	// many_to_one from a link to its blocked issue.
+	// many_to_one from a link to its blocked issue. The deleted link l28
+	// points at the readable i8 but is itself hidden.
 	links := f.handler(f.links).Reader(aliceT1())
-	got, err = links.CountRelated("blocked", []string{"l12", "l13", "l14", "l15", "l16", "l17"}, ListOptions{})
-	wantCounts(t, "blocked", got, err, map[string]int{"l12": 1, "l13": 0, "l14": 0, "l15": 0, "l16": 0, "l17": 0})
+	got, err = links.CountRelated("blocked", []string{"l12", "l13", "l14", "l15", "l16", "l17", "l28"}, ListOptions{})
+	wantCounts(t, "blocked", got, err, map[string]int{"l12": 1, "l13": 0, "l14": 0, "l15": 0, "l16": 0, "l17": 0, "l28": 0})
 }
 
 // TestCountRelatedRunsTargetAndPivotHooks: the target's own BeforeList
-// narrows a has_many count, and the pivot's narrows a many_to_many count.
+// narrows a has_many count, the pivot's narrows a many_to_many count, and
+// the target's BeforeGet narrows a many_to_one count as ?include= runs it.
 func TestCountRelatedRunsTargetAndPivotHooks(t *testing.T) {
 	f := newReaderFixture(t, readerIssuesConfig(), readerLinksConfig())
 	f.seedTracker(t)
@@ -85,11 +89,19 @@ func TestCountRelatedRunsTargetAndPivotHooks(t *testing.T) {
 		p.Where = append(p.Where, hook.WhereClause{SQL: "blocked_id <> $1", Args: []any{"i2"}})
 		return nil
 	})
+	f.hooks["issues"].RegisterHook(hook.BeforeGet, func(_ context.Context, data any) error {
+		p := data.(*hook.GetPayload)
+		p.Where = append(p.Where, hook.WhereClause{SQL: "id <> $1", Args: []any{"i3"}})
+		return nil
+	})
 	r := f.handler(f.issues).Reader(ctxWithUser("alice"))
 	got, err := r.CountRelated("outgoing", []string{"i1"}, ListOptions{})
 	wantCounts(t, "outgoing", got, err, map[string]int{"i1": 5})
 	got, err = r.CountRelated("blocks", []string{"i1"}, ListOptions{})
 	wantCounts(t, "blocks", got, err, map[string]int{"i1": 5})
+	links := f.handler(f.links).Reader(ctxWithUser("alice"))
+	got, err = links.CountRelated("blocked", []string{"l13", "l14"}, ListOptions{})
+	wantCounts(t, "blocked", got, err, map[string]int{"l13": 0, "l14": 1})
 }
 
 // TestCountRelatedRefusesBadOptions: options that do not apply to a count,
@@ -216,5 +228,36 @@ func TestCountRelatedRefusalWrapsForbidden(t *testing.T) {
 	_, err := f.handler(f.issues).Reader(context.Background()).CountRelated("blocks", nil, ListOptions{})
 	if !errors.Is(err, ErrForbidden) {
 		t.Errorf("anonymous CountRelated: %v", err)
+	}
+}
+
+// selfIssuesConfig is scopedIssuesConfig with a parent issue and a
+// many_to_many that joins issues through the issues table itself.
+func selfIssuesConfig() entity.EntityConfig {
+	cfg := scopedIssuesConfig()
+	cfg.Fields = append(cfg.Fields, schema.Field{Name: "parent_id", Type: schema.String})
+	cfg.Relations = append(cfg.Relations,
+		entity.BelongsTo("parent", "issues", "parent_id"),
+		entity.ManyToMany("twins", "issues", "issues", "id", "parent_id"))
+	return cfg
+}
+
+// TestCountRelatedReachesTheOuterRowOnASelfRelation: a many_to_one onto its
+// own table counts a readable parent issue and skips hidden ones, so the
+// target's check binds to the outer row and not to itself.
+func TestCountRelatedReachesTheOuterRowOnASelfRelation(t *testing.T) {
+	f := newReaderFixture(t, selfIssuesConfig(), readerLinksConfig())
+	f.exec(t, `ALTER TABLE issues ADD COLUMN parent_id TEXT`)
+	f.seedTracker(t)
+	f.hideClosed()
+	// i1's parent i2 is readable, i2's parent i3 is closed, i8's is bob's i4.
+	f.exec(t, `UPDATE issues SET parent_id = CASE id WHEN 'i1' THEN 'i2' WHEN 'i2' THEN 'i3' WHEN 'i8' THEN 'i4' END`)
+	r := f.handler(f.issues).Reader(aliceT1())
+	got, err := r.CountRelated("parent", []string{"i1", "i2", "i8"}, ListOptions{})
+	wantCounts(t, "parent", got, err, map[string]int{"i1": 1, "i2": 0, "i8": 0})
+
+	// A join table that is the target table leaves no outer row to name.
+	if _, err := r.CountRelated("twins", []string{"i1"}, ListOptions{}); err == nil || !strings.Contains(err.Error(), "its own target table") {
+		t.Errorf("twins through issues: %v", err)
 	}
 }
