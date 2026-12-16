@@ -199,7 +199,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Live).VersionColumn(entity, column)` | Versions `entity`'s records by its integer `column` instead of `updated_at`. Every write to the entity must raise it; see Versions. A second, different column for one entity panics. |
 | `live.ErrConflict` | Returned from a mutation, it answers 409 with the record as the caller reads it now. |
 | `(*Live).Changed(ctx, entity, id, values)` | Stages a write made outside the CRUD routes on `ctx`'s transaction. It goes out after the outer commit and is dropped on rollback or savepoint rollback. Outside a transaction it goes out at once. In a transaction with no commit queue (`db.WithTx` alone) it stages nothing and returns `live.ErrNoCommitQueue`. |
-| `framework.WithLiveWindow(min, max)` | Bounds the window live stale frames batch over. Defaults: 100 ms and 400 ms. Island updates never wait on it. |
+| `framework.WithLiveWindow(min, max)` | Bounds the window live stale frames batch over. Defaults: 25 ms and 200 ms. Island updates never wait on it. |
 
 Every name passed to `Region`, `Field` and `Mutation` must be non-empty
 and hold none of `# : = . / ? &` or spaces. A second registration of the
@@ -465,6 +465,7 @@ your user.
 | Entities one transaction sends entity-wide | 64 | The transaction sends one resync instead: every open page on every replica syncs everything it holds. |
 | Sync and mutation body | 64 KiB | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
+| Stale-mark window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while marks keep coming | A mark waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
 | Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 256 for all anonymous streams together, 15 minutes after the last sync | The oldest of that user's (or of the anonymous ones) goes and its stream resyncs. Anonymous syncs can name any stream id, so they never evict a signed-in user's. |
 
 Closing a stream removes every topic it held.

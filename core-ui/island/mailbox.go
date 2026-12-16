@@ -16,8 +16,8 @@ const (
 	maxPendingBytes  = 1 << 20 // island payload bytes pending
 	liveEvent        = "live"
 	islandEvent      = "island"
-	defaultFlushMin  = 100 * time.Millisecond
-	defaultFlushMax  = 400 * time.Millisecond
+	defaultFlushMin  = 25 * time.Millisecond // live/live-window-is-25-to-200ms
+	defaultFlushMax  = 200 * time.Millisecond
 	flushGrowPerSubs = 32 // each 32 stale numbers flushed adds flushGrowStep to the next window
 	flushGrowStep    = 25 * time.Millisecond
 )

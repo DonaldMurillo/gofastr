@@ -171,6 +171,15 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestContentTagHashesWithoutCopying
 decisions:
+  - id: live-window-is-25-to-200ms
+    date: 2026-12-16
+    status: accepted
+    decision: The live stale-mark window defaults to 25 ms, growing to 200 ms under steady writes (framework.WithLiveWindow).
+    rejected:
+      - option: 100 ms growing to 400 ms.
+        why: In the reactive benchmark it drifted to its ceiling under steady writes, so at 50 writers the p50 was about 205 ms and every page waited the window out.
+      - option: 10 ms growing to 200 ms.
+        why: It cost more CPU than 25 ms for no latency gain; 25 to 200 held the 50-writer p95 to 30 to 56 ms at half a core.
   - id: bus-says-stale
     date: 2026-12-16
     status: accepted
