@@ -291,3 +291,30 @@ func TestOriginConnSkipsOnlyItsOwnRecord(t *testing.T) {
 		t.Fatalf("other conn marked %v, want [0 3]", got)
 	}
 }
+
+// A region the page dropped stops listening: a later change marks only
+// the regions still on the page, and the dropped number frees its slot.
+func TestDropUnsubscribesARegion(t *testing.T) {
+	s := newMemStore()
+	h := newTestHub(s)
+	e := uniq("ent")
+	spec := listRegion(e, "grp")
+	s.put(e, map[string]any{"id": "1", "grp": "a", "val": "x"})
+	c := newFakeConn("c", "u1")
+	h.Open(c)
+	d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
+	syncAs(h, "u1", syncRequest{C: "c", Subs: []syncSub{{I: 1, D: d}, {I: 2, D: d}}})
+	if _, status := syncAs(h, "u1", syncRequest{C: "c", Drop: []int{2}}); status != http.StatusOK {
+		t.Fatalf("drop answered %d", status)
+	}
+	h.Changed(WithHub(context.Background(), h), e, "1", map[string]any{"grp": "a"})
+	if got := c.take(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("change marked %v after dropping 2, want [1]", got)
+	}
+	h.mu.Lock()
+	_, held := h.conns["c"].subs[2]
+	h.mu.Unlock()
+	if held {
+		t.Fatal("the dropped region still holds its slot")
+	}
+}

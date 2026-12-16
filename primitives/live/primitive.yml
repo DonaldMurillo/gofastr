@@ -9,7 +9,7 @@ docs:
   - framework/docs/content/live-data.md
   - framework/docs/content/reactivity.md
 on_change:
-  - The sync and mutation wire format is read by core-ui/runtime/src/live.js; a change to a field name or a frame shape changes it there in the same commit.
+  - The sync and mutation wire format and the trigger attributes are read by core-ui/live (live.js, liveregion.js, livewrite.js) and its fake server test; a change to a field name, an attribute or a frame shape changes them there in the same commit.
 invariants:
   - id: register-before-read
     rule: A sync registers a subscription's topics on the caller's connection before it reads, so a write that commits after the read began marks the subscription stale and every client converges on a fresh read as its viewer.
@@ -50,6 +50,10 @@ invariants:
       - test: framework/internal/livehub.TestStagedBoundCollapsesAcrossSavepoints
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework/internal/livehub.TestCloseDropsEveryIndexEntry
+  - id: drop-unsubscribes
+    rule: A sync's drop list unregisters those region subscriptions from the caller's connection before it registers the rest, so a region that left the page stops being marked and frees its slot.
+    enforced_by:
+      - test: framework/internal/livehub.TestDropUnsubscribesARegion
   - id: origin-gets-its-answer-by-http
     rule: A mutation's own connection gets no stale mark for the record it wrote, since the response carries it, while its regions and every other connection are still marked.
     enforced_by:
@@ -59,6 +63,7 @@ invariants:
     rule: A mutation runs in a transaction as the caller and answers 200 with the field as the caller now reads it, 409 with the authoritative value for ErrConflict, 404 for a record the caller cannot read, the CRUD routes' status for a CRUD refusal, and 303 to a same-origin Referer, else /, for a form post.
     enforced_by:
       - test: framework.TestLiveMutation
+      - test: framework.TestLiveFormPost
       - test: framework/internal/livehub.TestMutationStatusFollowsTheCrudRoutes
       - test: framework/internal/livehub.TestFormPostReturnsOnlyToItsOwnOrigin
   - id: cross-site-is-refused

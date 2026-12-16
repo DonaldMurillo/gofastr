@@ -242,9 +242,11 @@ func TestRuntimeModule_SSE(t *testing.T) {
 	}
 	// TestSSERetriesBackOffWithJitter pins retry policy, ownership and restore:
 	// 2603 minified bytes plus 2 bytes of clearance. The pushed fragment is
-	// written through the Trusted Types policy: 2621 plus 2.
-	if size := ModuleSize("sse"); size > 2623 {
-		t.Errorf("sse module is %d bytes — budget is 2623", size)
+	// written through the Trusted Types policy: 2621 plus 2. Live regions
+	// and fields are push targets and every frame reaches core-ui/live
+	// (TestLiveChunkGetsFramesAndIDs): 2746 plus 2.
+	if size := ModuleSize("sse"); size > 2748 {
+		t.Errorf("sse module is %d bytes — budget is 2748", size)
 	}
 }
 

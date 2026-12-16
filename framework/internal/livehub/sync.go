@@ -27,6 +27,7 @@ type syncRequest struct {
 	Subs   []syncSub                    `json:"subs"`
 	Recs   map[string]map[string]string `json:"recs"`
 	Fields map[string][]string          `json:"fields"`
+	Drop   []int                        `json:"drop"`
 }
 
 type regionOut struct {
@@ -53,9 +54,9 @@ var errGone = errors.New("live: gone")
 type statusError interface{ StatusCode() int }
 
 // gone reports whether err means the caller cannot read what it asked
-// for: not found, 401 or 403.
+// for: not found, refused, 401 or 403.
 func gone(err error) bool {
-	if errors.Is(err, errGone) || errors.Is(err, sql.ErrNoRows) || crud.IsNotFound(err) {
+	if errors.Is(err, errGone) || errors.Is(err, sql.ErrNoRows) || errors.Is(err, crud.ErrForbidden) || crud.IsNotFound(err) {
 		return true
 	}
 	var se statusError
@@ -125,7 +126,7 @@ func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, r, http.StatusBadRequest)
 		return
 	}
-	if len(req.Subs) > MaxSubsPerConn {
+	if len(req.Subs) > MaxSubsPerConn || len(req.Drop) > MaxSubsPerConn {
 		errorJSON(w, r, http.StatusRequestEntityTooLarge)
 		return
 	}
@@ -168,6 +169,13 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 	run := &syncRun{h: h, ctx: ctx, uid: uid, req: req,
 		resp: syncResponse{Subs: map[string]regionOut{}, Gone: []int{}, Recs: map[string]map[string]recordOut{}, Lost: map[string][]string{}}}
 	run.cs, run.tracked = h.conn(req.C, uid)
+	if run.tracked {
+		for _, num := range req.Drop {
+			if num != recordsSub {
+				h.unregister(run.cs, num)
+			}
+		}
+	}
 	run.plan()
 	// Register before read: a write that commits after this point marks
 	// the subscription stale, so a read that missed it is read again.

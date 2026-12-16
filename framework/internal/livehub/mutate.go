@@ -111,10 +111,10 @@ func mutationStatus(err error) int {
 	switch {
 	case errors.As(err, &se) && se.StatusCode() >= 400 && se.StatusCode() < 600:
 		return se.StatusCode()
-	case gone(err):
-		return http.StatusNotFound
 	case errors.Is(err, crud.ErrForbidden):
 		return http.StatusForbidden
+	case gone(err):
+		return http.StatusNotFound
 	}
 	if _, ok := errors.AsType[*crud.ValidationError](err); ok {
 		return http.StatusBadRequest

@@ -87,7 +87,7 @@ func contentTag(html render.HTML) string {
 }
 
 // RenderRegion renders region name with params as the caller on ctx and
-// wraps it in the element the client chunk syncs. Without a hub on ctx
+// wraps it in the element core-ui/live syncs. Without a hub on ctx
 // it renders the content in a plain wrapper.
 func RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
 	if p == nil {
@@ -123,7 +123,7 @@ func RenderField(ctx context.Context, spec *FieldSpec, row map[string]any) rende
 }
 
 // OptionAttrs is the markup of a control that sets column of row to value
-// through mutation: a submit button the client chunk turns into an
+// through mutation: a submit button core-ui/live turns into an
 // optimistic write, and a plain form post without script.
 func OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]any, m *MutationSpec, value string) map[string]string {
 	h := FromContext(ctx)
@@ -137,16 +137,17 @@ func OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]any, m *Mu
 	predicted[casing.ToCamel(spec.Column)] = value
 	q := url.Values{"e": {spec.Entity}, "id": {id}, "field": {spec.Column}, "v": {version}}
 	return map[string]string{
-		"type":                   "submit",
-		"name":                   "value",
-		"value":                  value,
-		"formmethod":             "post",
-		"formaction":             MutationPath(m.Name) + "?" + q.Encode(),
-		"data-cui-live-set":      spec.Entity + "." + spec.Column,
-		"data-cui-live-id":       id,
-		"data-cui-live-value":    value,
-		"data-cui-live-mutation": m.Name,
-		"data-cui-live-predict":  string(spec.Render(ctx, predicted)),
+		"type":                  "submit",
+		"name":                  "value",
+		"value":                 value,
+		"formmethod":            "post",
+		"formaction":            MutationPath(m.Name) + "?" + q.Encode(),
+		"data-cui-live-set":     spec.Entity + "." + spec.Column,
+		"data-cui-live-id":      id,
+		"data-cui-live-value":   value,
+		"data-cui-live-version": version,
+		"data-cui-live-m":       m.Name,
+		"data-cui-live-html":    string(spec.Render(ctx, predicted)),
 	}
 }
 

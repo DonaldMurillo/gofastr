@@ -11,7 +11,7 @@ import (
 )
 
 // Metrics returns the app's metrics store, or nil without WithMetrics. It
-// attaches the DB pool and outbox collectors; batteries add their own
+// attaches the DB pool, statement cache and outbox collectors; batteries add their own
 // with RegisterCollector.
 func (a *App) Metrics() *middleware.Metrics {
 	m := a.metrics
@@ -23,6 +23,11 @@ func (a *App) Metrics() *middleware.Metrics {
 		m.RegisterCollector("db_pool", func(w io.Writer) {
 			writeDBPoolMetrics(w, db.Stats())
 		})
+		if c := a.stmtCache.cache; c != nil {
+			m.RegisterCollector("db_stmt_cache", func(w io.Writer) {
+				writeStmtCacheMetrics(w, c.Stats())
+			})
+		}
 	}
 	if a.outbox != nil {
 		m.RegisterCollector("outbox", a.outbox.MetricsCollector())

@@ -1,0 +1,102 @@
+primitive: crud.reader
+summary: The scoped Reader, App.Reader and CrudHandler.Reader, which reads an entity, its relation counts and its events as a GET by the caller would, mounted or not.
+code:
+  - framework/crud/reader.go
+  - framework/crud/relation_batch.go
+  - framework/reader.go
+docs:
+  - framework/docs/content/hooks-and-transactions.md
+invariants:
+  - id: reader-runs-the-route-gates
+    rule: Every Reader method runs scopeGate before its query, the list route's or for Get the record's; a refused Get answers the same not-found error as a missing row, and every other method an error wrapping ErrForbidden, on an empty page or id list too.
+    enforced_by:
+      - test: framework/crud.TestReaderRefusesWhatTheRouteRefuses
+      - test: framework/crud.TestCountRelatedRefusalWrapsForbidden
+      - test: framework.TestAppReaderReadsAHeadlessEntity
+  - id: reader-reads-through-every-row-scope
+    rule: Reader reads run under WithReadHooks, so owner, tenant, ReadScope, soft delete and the Before hooks hide a row from Get, List, Count, Exists and ProjectEvent alike, and Get, List and ProjectEvent mask and run the After hooks.
+    enforced_by:
+      - test: framework/crud.TestReaderHidesEveryScopedRow
+      - test: framework/crud.TestReaderRunsMasksAndAfterHooks
+      - test: framework/crud.TestReaderEmptyEntity
+      - test: framework/crud.TestPGReaderHidesScopedRowsAndCounts
+  - id: hooks-never-see-the-reader-mark
+    rule: hookCtx clears the Reader's mark along with the read-hook opt-in, so a hook or Mask never runs as a Reader read.
+    enforced_by:
+      - test: framework/crud.TestReaderRunsMasksAndAfterHooks
+  - id: relation-counts-count-readable-rows
+    rule: CountRelated and ExistsRelated count only target rows passing the target's list gates, scopes and BeforeList (and BeforeGet on a to-one relation), link rows passing a registered pivot's scopes and hooks, and parents the caller may read; every requested id comes back, zero when nothing counts.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedCountsOnlyReadableRows
+      - test: framework/crud.TestCountRelatedRunsTargetAndPivotHooks
+      - test: framework/crud.TestPGReaderHidesScopedRowsAndCounts
+  - id: relation-counts-batch
+    rule: A relation count runs one grouped query per relationBatchSize distinct ids, never one per id.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedRunsOneQueryPerChunk
+  - id: relation-counts-refuse-page-options
+    rule: A relation count refuses Fields, Sorts, Limit, Offset, Includes, NestedFilters, Deleted, an unknown filter field, and an unknown or Hidden relation.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedRefusesBadOptions
+  - id: reader-checks-every-related-target
+    rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and reach one whose CRUD routes are off.
+    enforced_by:
+      - test: framework/crud.TestReaderIncludesAndNestedFiltersCheckTheTarget
+  - id: reader-projects-only-its-entity
+    rule: Reader.ProjectEvent projects through viewEvent only a lifecycle event naming the Reader's entity and version, mounted or not, and refuses every other event; App.ProjectEvent is unchanged.
+    enforced_by:
+      - test: framework/crud.TestReaderProjectEventRefusesOtherEvents
+      - test: framework.TestAppReaderReadsAHeadlessEntity
+  - id: reader-reads-through-the-transaction
+    rule: A Reader made from a context carrying a transaction reads every query, relation counts included, through that transaction.
+    enforced_by:
+      - test: framework/crud.TestReaderReadsThroughTheTransaction
+      - test: framework.TestAppReaderReadsAHeadlessEntity
+decisions:
+  - id: asking-for-a-reader-is-the-opt-in
+    date: 2026-12-16
+    status: accepted
+    decision: A Reader works on any registered entity, mounted or not, with no per-entity flag, because it runs every gate a GET runs and so is never less safe than the CrudHandler the app already holds.
+    rejected:
+      - option: An Exposure.Headless or Exposure.Events flag an entity sets before it can be read headless.
+        why: It is permanent config on a stable API that guards nothing the Reader's gates do not already guard.
+      - option: Let App.ProjectEvent project unmounted entities.
+        why: Its refusal is the accepted rule crud.events/projected-event-is-the-stream-view, which webhooks rely on; Reader.ProjectEvent is the explicit headless path instead.
+    revisit_if: An app needs to forbid in-process reads of an entity even through the route gates.
+    upholds: [reader-runs-the-route-gates, reader-projects-only-its-entity]
+  - id: refused-get-is-not-found
+    date: 2026-12-16
+    status: accepted
+    decision: Reader.Get answers every gate refusal with the missing-row error.
+    rejected:
+      - option: Answer ErrForbidden when a collection-level gate refuses.
+        why: A per-record Access decider runs in the same gate, so its refusal would tell a hidden row from a missing one.
+    upholds: [reader-runs-the-route-gates]
+  - id: relation-gates-as-key-subqueries
+    date: 2026-12-16
+    status: accepted
+    decision: A relation count builds each table's rows from that entity's own scopedSelect and ANDs them in as "key IN (SELECT key ...)", then groups the result by the parent key.
+    rejected:
+      - option: Count through the ?include= loader.
+        why: It loads every related row, against a 20000-row budget, to count them.
+      - option: Join the parent, pivot and target and splice each one's clauses into the join.
+        why: Gate and hook clauses use bare column names, which become ambiguous or bind to the other table (the same reason as crud.read-hooks/hook-clauses-as-key-subquery).
+    upholds: [relation-counts-count-readable-rows, relation-counts-batch]
+  - id: reader-reaches-crud-off-relations
+    date: 2026-12-16
+    status: accepted
+    decision: Under a Reader, relationReachable skips the CRUD-off refusal for reads and keeps the token-scope check; HTTP and plain in-process reads keep refusing CRUD-off targets.
+    rejected:
+      - option: Keep refusing CRUD-off targets under a Reader.
+        why: A headless app turns every entity's routes off, so no include, nested filter or relation count would ever be served.
+    upholds: [reader-checks-every-related-target]
+  - id: no-relation-count-sort
+    date: 2026-12-16
+    status: accepted
+    decision: A Reader cannot sort or filter by a relation count before pagination; filtering on whether a matching related row exists stays with NestedFilters, which the Reader scopes.
+    rejected:
+      - option: A ListOptions field naming a relation count to sort or filter on, rendered as a correlated subquery.
+        why: It adds a stable exported field beyond the agreed contract, and no screen in the reference app needs more than the existence filter NestedFilters already gives.
+      - option: Free-form SQL computed fields.
+        why: An unscoped subquery leaks the existence of rows the caller may not read.
+    revisit_if: A screen needs rows ordered by how many readable related rows they have.

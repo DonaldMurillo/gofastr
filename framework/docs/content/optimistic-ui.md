@@ -98,7 +98,7 @@ ui.SortableList(ui.SortableListConfig{
 
 ### 7. Live field options (`live.Field.Option`)
 
-A button built from `field.Option(ctx, row, mutation, value)` posts `{id, field, value, v}` to `/__gofastr/live/m/<name>` and paints `data-cui-live-predict` at once. A 200 carries the field as the server rendered it, which replaces the prediction; a 409 (the mutation returned `live.ErrConflict`) carries the authoritative value and version with `"error":"Updated elsewhere"`; a 4xx rolls the field back. Other tabs and other users get a stale mark on the SSE bus and sync; the originating tab gets none for that record, because its answer came in the response. With scripting off the same button is a form post that lands back on the page. See [Live data](live-data.md).
+A button built from `field.Option(ctx, row, mutation, value)` posts `{e, id, field, value, v, k}` to `/__gofastr/live/m/<name>` and paints `data-cui-live-html` at once. A 200 carries the field as the server rendered it, which replaces the prediction; a 409 (the mutation returned `live.ErrConflict`) carries the authoritative value and version with `"error":"Updated elsewhere"`; a 4xx rolls the field back. Other tabs and other users get a stale mark on the SSE bus and sync; the originating tab gets none for that record, because its answer came in the response. With scripting off the same button is a form post that lands back on the page. See [Live data](live-data.md).
 
 ### 8. Slow networks & offline state (`ui.NetworkRetryBanner`)
 

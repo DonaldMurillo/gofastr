@@ -159,13 +159,16 @@ func contentRowCSS(_ style.Theme) string {
    token too: every control sized from it (search fields, checkboxes,
    menus, icon buttons) tightens with the density-sized ones. The
    control padding knob drops to the small step so a button's 10px
-   default inset cannot push it past the control height. */
+   default inset cannot push it past the control height. The values are
+   important because this sheet is served in the kit layer and the
+   theme declares the same properties on the root unlayered, which
+   outranks any normal layered declaration. */
 @media (pointer: fine) {
   :root:has(.fui-content-row--dense) {
-    --spacing-touch-target: ` + compactControlHeight + `;
-    --fui-density-control-h: ` + compactControlHeight + `;
-    --fui-density-gap: ` + compactGap + `;
-    --ui-control-padding-y: var(--spacing-sm, 4px);
+    --spacing-touch-target: ` + compactControlHeight + ` !important;
+    --fui-density-control-h: ` + compactControlHeight + ` !important;
+    --fui-density-gap: ` + compactGap + ` !important;
+    --ui-control-padding-y: var(--spacing-sm, 4px) !important;
   }
 }
 /* Sticky: the toolbar row stays at the top of the window at every

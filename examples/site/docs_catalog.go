@@ -143,6 +143,7 @@ var docIntents = []docIntent{
 			{"entity-declarations", "Entity declarations", "Opt-in declarations that wire tables, REST CRUD, validation, OpenAPI, and MCP."},
 			{"migrations", "Migrations", "Versioned, checksum-guarded SQL migrations plus dev auto-migrate."},
 			{"hooks-and-transactions", "Hooks & transactions", "Before/After lifecycle hooks, TxFromContext, and App.InTx."},
+			{"statement-cache", "Statement cache", "Prepared statement reuse for CRUD, typed queries and includes; on by default for SQLite."},
 			{"query-dsl", "Filter DSL", "?status=published&views_gte=10&sort=-created_at parses to a typed Where."},
 			{"includes", "Eager loading", "Nested ?include= preloading without N+1 queries."},
 			{"cursor-pagination", "Cursor pagination", "Opt-in keyset pagination with composite cursors."},

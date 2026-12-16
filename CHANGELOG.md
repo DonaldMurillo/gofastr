@@ -33,6 +33,15 @@ few lines, and link the PR or the docs page for the rest.
   `live.NewMutation` posts to `/__gofastr/live/m/<name>` with a 409 answer for
   `live.ErrConflict`. CRUD writes stage their change themselves; app SQL calls
   `live.Changed`. See [Live data](framework/docs/content/live-data.md).
+- **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
+  `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
+  `Count`, `Exists`, `CountRelated`, `ExistsRelated` and `ProjectEvent`
+  run every gate a GET runs for the caller on `ctx`, whether or not the
+  entity's CRUD routes are mounted. `CountRelated` counts a page's related
+  rows in one grouped query and never counts a row the caller cannot read.
+  See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
+- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off. See [Statement cache](framework/docs/content/statement-cache.md).
+- `SortableListConfig.InteractiveItems` (and `headless.SortableListProps.InteractiveItems`) for rows that hold links, buttons or fields. The list keeps plain `<ol>`/`<li>` semantics and each row's grip is a named button, the only control that grabs or drags the row, so a card's own controls keep their tab stops and keys. Set it on the `SortableListItems` your `ConflictRPC` returns too. See [interactive patterns](framework/docs/content/interactive-patterns.md#rows-that-hold-links-buttons-or-fields).
 
 ### Changed
 
@@ -351,6 +360,9 @@ few lines, and link the PR or the docs page for the rest.
   `go 1.27.5`.
 
 ### Fixed
+
+- `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
+- An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.
 
 - **`battery/mdns` no longer misses a name conflict when the OS is slow to list interfaces.**
   The responder read every interface's addresses on each incoming packet, and on Windows that took longer than the probe window. It reads them once before probing and then at most every 5 seconds.

@@ -1608,7 +1608,9 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 1126 measured plus 2 clearance: TestSSERetriesBackOffWithJitter
 		// pins capped jittered retries, scan ownership and bfcache restoration.
 		// 1138 measured + 2 (2026-11-21): the pushed fragment is written through the Trusted Types policy (TestRuntimeSwapsUnderTrustedTypes).
-		"sse": 1140,
+		// 1202 measured + 2 (2026-12-16): live regions and fields are push targets, and every
+		// frame's id and each live frame go to core-ui/live (TestLiveChunkGetsFramesAndIDs).
+		"sse": 1204,
 		// envelope 7696 measured (7694 + 2 clearance; that measure
 		// already carries the seen-path tracking, the stable pane
 		// keys and the hash-carrying pending slot);

@@ -121,10 +121,17 @@ microseconds, so a later write has a larger number. A row without
 does not order. Compare `live.Version(row)` with `Change.Version` for
 equality in a mutation, as the example does.
 
+Give a live entity an `updated_at` column. The browser module moves a
+field only to a newer version, and it orders two `h` versions as strings,
+so a field on a row without `updated_at` can miss an update whose hash
+sorts lower.
+
 ## How a page stays current
 
 1. The page renders regions and fields as usual. Each carries what the
-   client needs to sync it.
+   client needs to sync it. `framework/live` imports `core-ui/live`,
+   which registers the `live`, `live-region` and `live-write` browser
+   modules, so a page that renders a region, field or option loads them.
 2. The `/__gofastr/sse` stream opens. Its first frame names the
    connection: `event: live` with `{"c":"<id>"}`. Every frame on the
    stream has an SSE `id:` one above the last.
@@ -145,7 +152,8 @@ POST /__gofastr/live
 {"c":"k3f9",
  "subs":[{"i":3,"d":"<descriptor>","tag":"9f2c"}],
  "recs":{"issues":{"42":"v17","43":"v4"}},
- "fields":{"issues":["status"]}}
+ "fields":{"issues":["status"]},
+ "drop":[5]}
 ->
 {"subs":{"3":{"tag":"a1","html":"..."}},
  "gone":[7],
@@ -156,6 +164,8 @@ POST /__gofastr/live
 - A subscription whose tag did not change comes back empty.
 - A subscription number already held is replaced, so a client re-sends
   only what went stale.
+- `drop` lists the regions that left the page. They are unsubscribed
+  before the rest register, and free their slots.
 - `recs`, when present, is every record the page holds; the server
   replaces the connection's held-record topics with it. Leave it out to
   keep them.
@@ -170,9 +180,9 @@ POST /__gofastr/live
 ### Mutations
 
 ```
-POST /__gofastr/live/m/set-status?e=issues
+POST /__gofastr/live/m/set-status
 X-Gofastr-Live: k3f9
-{"id":"42","field":"status","value":"done","v":"v17","k":"<idempotency key>"}
+{"e":"issues","id":"42","field":"status","value":"done","v":"v17","k":"<idempotency key>"}
 -> 200 {"v":"v18","f":{"status":"<html>"}}
 -> 409 {"v":"v19","f":{"status":"<html>"},"error":"Updated elsewhere"}
 -> 4xx {"error":"..."}
@@ -183,9 +193,11 @@ record the caller cannot read, 403 for `crud.ErrForbidden`, 400 for a
 CRUD validation error and 422 for a refused state transition, as the CRUD
 routes do; anything else is a 500 and is logged.
 
-The `e` query parameter names the entity; `Option` puts it in the
-button's `formaction`. Without it the field resolves by column alone,
-which works only when one entity registers that column. The connection id
+`e` in the body, or the `e` query parameter, names the entity. The
+browser module sends it from `data-cui-live-set`, and `Option` puts it in
+the button's `formaction` for the form post. Without it the field
+resolves by column alone, which works only when one entity registers a
+live field on that column. The connection id
 in `X-Gofastr-Live` keeps that connection from getting a stale mark for
 the record the response already carries; its regions are still marked.
 
@@ -193,10 +205,11 @@ the record the response already carries; its regions are still marked.
 `formmethod="post"` and a `formaction` holding the record, field and
 version, so the button works as a plain form post with scripting off. The
 server answers that post 303 to the same-origin page in `Referer`, else
-`/`. It also returns `data-cui-live-set`, `data-cui-live-id`,
-`data-cui-live-value`, `data-cui-live-mutation` and
-`data-cui-live-predict` (the field rendered with the new value) for the
-client's optimistic paint.
+`/`. It also returns `data-cui-live-m` (the mutation),
+`data-cui-live-set`, `data-cui-live-id`, `data-cui-live-value`,
+`data-cui-live-version` and `data-cui-live-html` (the field rendered with
+the new value), which the `live-write` browser module reads to post the
+write and paint the prediction at once.
 
 An error answer is the framework's JSON error body: `error`, `code` and
 `success: false`. The sync endpoint takes only JSON and the mutation
