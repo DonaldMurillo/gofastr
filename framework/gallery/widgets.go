@@ -49,7 +49,9 @@ func MountDemoWidgets(routes *router.Router, pages DemoWidgetPages) {
 				)
 			})).Hidden().Pages(demo.pages...))
 	}
-	widget.MountBuilder(routes, preset.Drawer(SidebarShowcaseConfig.DrawerName).
-		Slot("body", app.NewStaticComponent(ui.SidebarBody(SidebarShowcaseConfig))).
-		Hidden().Pages(pages.Sidebar...))
+	ui.MountSidebar(routerWidgetMounter{routes}, SidebarShowcaseConfig, pages.Sidebar...)
 }
+
+type routerWidgetMounter struct{ r *router.Router }
+
+func (m routerWidgetMounter) MountWidget(def *widget.Definition) { widget.Mount(m.r, def) }

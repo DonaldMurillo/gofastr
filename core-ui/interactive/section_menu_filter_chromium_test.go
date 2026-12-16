@@ -21,9 +21,29 @@ import (
 // layout whose rail SectionMenu (with a filter and a persistent
 // "Inputs" subgroup) stays on screen across client navigations, with
 // the runtime, activelink, headless-disclosure and sectionmenu inlined.
-// headless-disclosure is read from its source file: core-ui cannot
-// import framework/headless.
 func filterMenuSite(t *testing.T) string {
+	return menuSite(t, menuSiteOpts{})
+}
+
+// menuSiteOpts shapes a menuSite. The zero value is filterMenuSite's.
+type menuSiteOpts struct {
+	// menu builds the rail's config for a page; nil is the filter
+	// fixture's docs menu.
+	menu func(path string) SectionMenuConfig
+	// paths lists the routes, the first page's link target (#go) second.
+	paths []string
+	// column styles the rail's column.
+	column string
+	// disclosureFirst inlines headless-disclosure before activelink, so
+	// its gofastr:navigate listener runs first.
+	disclosureFirst bool
+}
+
+// menuSite serves opts.paths inside one layout whose rail SectionMenu
+// stays on screen across client navigations; each page's main holds a
+// link (#go) to the second path. headless-disclosure is read from its
+// source file: core-ui cannot import framework/headless.
+func menuSite(t *testing.T, opts menuSiteOpts) string {
 	t.Helper()
 	activeLink, ok := uiruntime.Module("activelink")
 	if !ok {
@@ -34,20 +54,34 @@ func filterMenuSite(t *testing.T) string {
 		t.Fatal(err)
 	}
 	css := kitCSS(sectionMenuStyle)
-	menu := func(path string) string {
-		return string(SectionMenu(SectionMenuConfig{
-			AriaLabel: "Docs", Filter: true, CurrentPath: path,
-			Groups: []SectionGroup{
-				{Label: "Guides", Items: []SectionItem{{Label: "Auth", Href: "/docs/auth"}}},
-				{Label: "Components", Items: []SectionItem{
-					{Subgroup: "Inputs", Label: "Button", Href: "/components/button"},
-					{Subgroup: "Inputs", Label: "Checkbox", Href: "/components/checkbox"},
-				}},
-			},
-		}))
+	if opts.menu == nil {
+		opts.menu = func(path string) SectionMenuConfig {
+			return SectionMenuConfig{
+				AriaLabel: "Docs", Filter: true, CurrentPath: path,
+				Groups: []SectionGroup{
+					{Label: "Guides", Items: []SectionItem{{Label: "Auth", Href: "/docs/auth"}}},
+					{Label: "Components", Items: []SectionItem{
+						{Subgroup: "Inputs", Label: "Button", Href: "/components/button"},
+						{Subgroup: "Inputs", Label: "Checkbox", Href: "/components/checkbox"},
+					}},
+				},
+			}
+		}
+		opts.paths = []string{"/docs/auth", "/components/button", "/components/checkbox"}
+	}
+	if opts.column == "" {
+		opts.column = "width:240px"
+	}
+	var routes []string
+	for _, p := range opts.paths {
+		routes = append(routes, fmt.Sprintf(`{"path":%q,"layouts":["l:docs"]}`, p))
 	}
 	content := func(path string) string {
-		return `<h1 id="page">` + path + `</h1>`
+		return `<h1 id="page">` + path + `</h1><a id="go" href="` + opts.paths[1] + `">go</a>`
+	}
+	scripts := []string{string(activeLink), string(disclosure)}
+	if opts.disclosureFirst {
+		scripts[0], scripts[1] = scripts[1], scripts[0]
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/__menu-runtime.js" {
@@ -64,12 +98,12 @@ func filterMenuSite(t *testing.T) string {
 			return
 		}
 		fmt.Fprintf(w, `<!doctype html><html><head><meta charset=utf-8><title>menu</title>
-<script type="application/json" id="gofastr-routes">[{"path":"/docs/auth","layouts":["l:docs"]},{"path":"/components/button","layouts":["l:docs"]},{"path":"/components/checkbox","layouts":["l:docs"]}]</script>
+<script type="application/json" id="gofastr-routes">[%s]</script>
 <style>body{margin:0;font-family:sans-serif}</style><style>%s</style></head><body>
-<div data-cui-layout="docs" data-cui-layout-key="l:docs"><div style="width:240px">%s</div>
+<div data-cui-layout="docs" data-cui-layout-key="l:docs"><div style="%s">%s</div>
 <main role="main" tabindex="-1" data-cui-layout-slot="l:docs">%s</main></div>
 <script src="/__menu-runtime.js"></script><script>%s</script><script>%s</script><script>%s</script></body></html>`,
-			css, menu(r.URL.Path), content(r.URL.Path), activeLink, disclosure, sectionMenuJS)
+			strings.Join(routes, ","), css, opts.column, SectionMenu(opts.menu(r.URL.Path)), content(r.URL.Path), scripts[0], scripts[1], sectionMenuJS)
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL

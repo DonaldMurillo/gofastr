@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/gallery"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
 )
@@ -682,12 +683,9 @@ func exampleSidebarCompactDocs() render.HTML {
 }
 
 func exampleSidebarDrawerTriggerOffCanvas() render.HTML {
-	cfg := ui.SidebarConfig{
-		NavLabel:   "Browse docs",
-		Variant:    ui.SidebarOffCanvas,
-		Compact:    true,
-		DrawerName: "ui-sidebar-drawer",
-	}
+	cfg := gallery.SidebarShowcaseConfig
+	cfg.Variant = ui.SidebarOffCanvas
+	cfg.Compact = true
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Justify: ui.JustifyBetween, Gap: ui.GapMD},
 			ui.SidebarBrand(ui.SidebarBrandConfig{Name: "Docs", Sub: "Off-canvas shell"}),

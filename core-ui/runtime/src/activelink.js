@@ -111,6 +111,20 @@
       matched.set(link, active);
       if (active && inTabStrip(link)) stripHit.add(link.closest('nav') || document);
     }
+    // A section menu marks one current link, as its server render does:
+    // an exact lead or item first, then any lead or item, then the first
+    // group heading. A heading linking /orders/?status=open over an item
+    // linking /orders?status=open lit both.
+    const menus = new Map();
+    for (const [link, active] of matched) {
+      const m = active && link.closest('[data-cui-comp="cui-section-menu"]');
+      if (m) (menus.get(m) || menus.set(m, []).get(m)).push(link);
+    }
+    const rank = (a) => (a.classList.contains('cui-section-menu__group-label') ? 2 : key(a.getAttribute('href')) === key(path || '') ? 0 : 1);
+    for (const hits of menus.values()) {
+      const win = hits.sort((a, b) => rank(a) - rank(b))[0];
+      for (const a of hits) if (a !== win) matched.set(a, false);
+    }
     for (const [link, active] of matched) {
       if (active) {
         link.setAttribute('aria-current', 'page');
@@ -128,7 +142,9 @@
         // persistent disclosure would store as the reader's choice.
         const nav = link.closest('nav');
         for (let group = link.parentElement; nav && group && group !== nav; group = group.parentElement) {
-          if (group.tagName === 'DETAILS') { if (!group.open) group.open = true; }
+          // The open is this sweep's, not the reader's: the mark keeps
+          // a persistent disclosure from storing it.
+          if (group.tagName === 'DETAILS') { if (!group.open) { group._huiTransientOpen = true; group.open = true; } }
           else if (group.hasAttribute('data-hui-sidebar-group')) group.setAttribute('open', '');
           // The button dialect uses a sibling panel, not <details>. Open
           // every controlling ancestor, keeping its ARIA and hidden in sync.
@@ -141,7 +157,7 @@
             }
           }
         }
-      } else if (link.classList.contains('active') || (link.hasAttribute('data-cui-activelink') && ((navigated && !(freshRoot && freshRoot.contains(link))) || (stripHit.has(link.closest('nav') || document) && inTabStrip(link)))) || link.hasAttribute('data-cui-match-prefix')) {
+      } else if (link.classList.contains('active') || (link.hasAttribute('data-cui-activelink') && ((navigated && !(freshRoot && freshRoot.contains(link))) || (inTabStrip(link) && (stripHit.has(link.closest('nav') || document) || !link.getAttribute('href').includes('?'))))) || link.hasAttribute('data-cui-match-prefix')) {
         // Clear what this module stamped (the class is our marker) and
         // what was HANDED to it: a data-cui-activelink link (the
         // sidebar marks every leaf so its first-paint aria-current is
@@ -155,7 +171,9 @@
         // breadcrumbs) keep owning their attributes; a runtime sweep
         // must not strip them. The data-cui-activelink handover only
         // covers navigations: with none, the server's mark stays, except
-        // in a tab strip where another tab matched the URL exactly.
+        // in a tab strip, where another tab matched the URL exactly or
+        // the mark sits on the query-less "All" tab, current only at its
+        // exact URL (/orders, dark on /orders?page=2).
         link.removeAttribute('aria-current');
         link.classList.remove('active', 'is-active');
       }

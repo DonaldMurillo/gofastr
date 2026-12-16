@@ -383,6 +383,27 @@ func TestRequestPathContext(t *testing.T) {
 	}
 }
 
+func TestRequestURIJoinsPathAndQuery(t *testing.T) {
+	var nilCtx context.Context
+	if got := RequestURI(nilCtx); got != "" {
+		t.Errorf("RequestURI(nil) = %q, want empty", got)
+	}
+	ctx := WithRequestPath(nilCtx, "/orders")
+	if got := RequestURI(ctx); got != "/orders" {
+		t.Errorf("RequestURI with no query = %q, want /orders", got)
+	}
+	ctx = WithRequestQuery(ctx, "status=open")
+	if got := RequestQuery(ctx); got != "status=open" {
+		t.Errorf("RequestQuery = %q, want status=open", got)
+	}
+	if got := RequestURI(ctx); got != "/orders?status=open" {
+		t.Errorf("RequestURI = %q, want /orders?status=open", got)
+	}
+	if got := RequestURI(WithRequestQuery(context.Background(), "page=2")); got != "" {
+		t.Errorf("RequestURI with a query and no path = %q, want empty", got)
+	}
+}
+
 func TestNamespacedRegionIsIsolatedFromOuterExplicitID(t *testing.T) {
 	ctx := WithIDScope(context.Background())
 	ReserveID(ctx, "_l-shell-aside--features")

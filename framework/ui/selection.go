@@ -25,10 +25,10 @@ type SelectionConfig struct {
 	// without the built-in count, copy or clear chrome.
 	CustomBar bool
 	// Form is the row checkboxes' form id; with Floating the bar can
-	// reset it. Required by Checkbox and RowCheckbox.
+	// reset it. Required by Checkbox, RowCheckbox and Item.
 	Form string
-	// Name is the checkbox form field name shared by SelectAll, Checkbox
-	// and RowCheckbox.
+	// Name is the checkbox form field name shared by SelectAll, Checkbox,
+	// RowCheckbox and Item.
 	Name string
 	// SignalName mirrors the checked-row count to a client signal and
 	// enables selection:change events even when Floating is false.
@@ -141,19 +141,25 @@ func (cfg SelectionConfig) Item(value, label string, content render.HTML) render
 	}, selectionItemClasses))
 }
 
-func (cfg SelectionConfig) controlID(value, kind string) string {
-	nameSlug := idslug.Make(cfg.Name)
-	if !render.HasIDScope(cfg.Ctx) && nameSlug != cfg.Name {
-		nameSlug += "--" + hex.EncodeToString([]byte(cfg.Name))
+func unscopedSelectionIDPart(s string) string {
+	slug := idslug.Make(s)
+	if slug != "" && slug == s {
+		return slug
 	}
+	return slug + "_" + hex.EncodeToString([]byte(s))
+}
+
+func (cfg SelectionConfig) controlID(value, kind string) string {
+	if !render.HasIDScope(cfg.Ctx) {
+		return unscopedSelectionIDPart(cfg.Form) + "--" +
+			unscopedSelectionIDPart(cfg.Name) + "--" +
+			kind + "--" +
+			unscopedSelectionIDPart(value)
+	}
+	nameSlug := idslug.Make(cfg.Name)
 	slug := idslug.Make(value)
 	if slug == "" {
 		slug = kind
-	}
-	// A scope counts collisions. Without one, encode lossy values in a
-	// separate namespace (idslug never produces a double hyphen).
-	if !render.HasIDScope(cfg.Ctx) && slug != value {
-		slug += "--" + hex.EncodeToString([]byte(value))
 	}
 	base := cfg.Form + "-" + nameSlug
 	if kind == "item" {
@@ -175,7 +181,11 @@ func (cfg SelectionConfig) checkbox(value, label string, hidden bool) render.HTM
 	if label == "" {
 		panic("ui: SelectionConfig checkbox requires label")
 	}
-	id := cfg.controlID(value, "row")
+	kind := "cb"
+	if hidden {
+		kind = "row"
+	}
+	id := cfg.controlID(value, kind)
 	return Checkbox(ToggleConfig{
 		Ctx:         cfg.Ctx,
 		ID:          id,

@@ -428,3 +428,60 @@ func TestSectionMenuMarksOnlyTheExactQueryTab(t *testing.T) {
 		t.Errorf("group label and query tab both marked current:\n%s", h)
 	}
 }
+
+// With no CurrentPath the menu resolves its current link from the
+// request in Ctx, query included: on /orders?status=open the "Open" tab
+// is current, not "All", and on /orders?page=2 no tab is.
+func TestSectionMenuReadsTheRequestQuery(t *testing.T) {
+	for _, tc := range []struct{ path, query, want string }{
+		{"/orders", "status=open", "Open"},
+		{"/orders", "page=2", ""},
+		{"/orders", "", "All"},
+	} {
+		ctx := render.WithRequestQuery(render.WithRequestPath(context.Background(), tc.path), tc.query)
+		cfg := SectionMenuConfig{Ctx: ctx, Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
+			{Label: "All", Href: "/orders"},
+			{Label: "Open", Href: "/orders?status=open"},
+		}}}}
+		resolved, _ := resolveSectionMenuActive(cfg)
+		if got, _, _ := activeItem(resolved); got.Label != tc.want {
+			t.Errorf("%s?%s: current link = %q, want %q", tc.path, tc.query, got.Label, tc.want)
+		}
+		if h := string(SectionMenu(cfg)); strings.Count(h, `aria-current="page"`) > 1 {
+			t.Errorf("%s?%s: more than one link marked current:\n%s", tc.path, tc.query, h)
+		}
+	}
+}
+
+// A menu marks one current link: an item wins over a group heading
+// linking the same URL in any group, and of two matching headings the
+// first wins.
+func TestSectionMenuHeadingYieldsToAnyItem(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  SectionMenuConfig
+		want string
+	}{
+		{"heading and item, one group", SectionMenuConfig{CurrentPath: "/orders?status=open", Groups: []SectionGroup{
+			{Label: "Open orders", Href: "/orders/?status=open", Items: []SectionItem{{Label: "Open", Href: "/orders?status=open"}}},
+		}}, `>Open</a>`},
+		{"heading before an item in a later group", SectionMenuConfig{CurrentPath: "/orders?status=open", Groups: []SectionGroup{
+			{Label: "Open orders", Href: "/orders/?status=open", Items: []SectionItem{{Label: "Help", Href: "/help"}}},
+			{Label: "Filters", Items: []SectionItem{{Label: "Open", Href: "/orders?status=open"}}},
+		}}, `>Open</a>`},
+		{"two headings", SectionMenuConfig{CurrentPath: "/orders", Groups: []SectionGroup{
+			{Label: "First", Href: "/orders", Items: []SectionItem{{Label: "Help", Href: "/help"}}},
+			{Label: "Second", Href: "/orders/", Items: []SectionItem{{Label: "Docs", Href: "/docs"}}},
+		}}, `>First</a>`},
+	} {
+		h := string(SectionMenu(tc.cfg))
+		if n := strings.Count(h, `aria-current="page"`); n != 1 {
+			t.Errorf("%s: %d links marked current, want 1:\n%s", tc.name, n, h)
+			continue
+		}
+		at := strings.Index(h, `aria-current="page"`)
+		if end := strings.Index(h[at:], "</a>"); end < 0 || !strings.Contains(h[at:at+end+4], tc.want) {
+			t.Errorf("%s: the current link is not %s:\n%s", tc.name, tc.want, h)
+		}
+	}
+}

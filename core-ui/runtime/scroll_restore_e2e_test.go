@@ -546,8 +546,10 @@ func TestScrollStoreCapsRailStateAt50(t *testing.T) {
 }
 
 // railSite serves two same-chain pages whose swapped content carries a
-// keyed scroll container, so a plain SPA Back/Forward replaces it.
-func railSite(t *testing.T) *httptest.Server {
+// keyed scroll container, so a plain SPA Back/Forward replaces it. With
+// envelope set the layout holds an outlet, so the envelope module's
+// navigator runs them. Each page also links #frag, an in-page anchor.
+func railSite(t *testing.T, envelope bool) *httptest.Server {
 	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
@@ -560,7 +562,13 @@ func railSite(t *testing.T) *httptest.Server {
 		}
 		return `<h1 id="` + id + `">` + id + `</h1>` +
 			`<a id="to-other" style="position:fixed;top:4px;right:4px" href="` + other + `">other</a>` +
-			`<div id="rail" data-cui-scroll-persist="rail" style="height:200px;overflow:auto">` + items + `</div>`
+			`<a id="to-frag" style="position:fixed;top:24px;right:4px" href="#frag">frag</a>` +
+			`<div id="rail" data-cui-scroll-persist="rail" style="height:200px;overflow:auto">` + items + `</div>` +
+			`<p id="frag">frag</p>`
+	}
+	outlet := ""
+	if envelope {
+		outlet = `<div data-cui-outlet="l:site#side" id="side">SIDE</div>`
 	}
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -575,6 +583,12 @@ func railSite(t *testing.T) *httptest.Server {
 				w.Header().Set("X-Gofastr-Partial", "true")
 				w.Header().Set("X-Gofastr-Title", id)
 				w.Header().Set("X-Gofastr-Swap", "l:site")
+				if envelope {
+					w.Header().Set("X-Gofastr-Envelope", "2")
+					fmt.Fprint(w, `<template data-cui-fill="l:site">`+content(id, other)+`</template>`+
+						`<template data-cui-fill="l:site#side">SIDE</template>`)
+					return
+				}
 				fmt.Fprint(w, content(id, other))
 				return
 			}
@@ -582,7 +596,7 @@ func railSite(t *testing.T) *httptest.Server {
 			fmt.Fprint(w, `<!doctype html><html><head><title>t</title>`+
 				`<script type="application/json" id="gofastr-routes">`+
 				`[{"path":"/rail-a","layouts":["l:site"]},{"path":"/rail-b","layouts":["l:site"]}]</script>`+
-				`</head><body><div data-cui-layout="site" data-cui-layout-key="l:site">`+
+				`</head><body><div data-cui-layout="site" data-cui-layout-key="l:site">`+outlet+
 				`<main role="main" tabindex="-1" data-cui-layout-slot="l:site">`+content(id, other)+
 				`</main></div><script src="/__gofastr/runtime.js"></script></body></html>`)
 		}
@@ -600,11 +614,24 @@ func railSite(t *testing.T) *httptest.Server {
 // a rail reveals its current link). Before the fix only the window
 // offset came back: the rail kept whatever the swap or listener left.
 func TestBackForwardRestoresKeyedRail(t *testing.T) {
-	srv := railSite(t)
+	for _, envelope := range []bool{false, true} {
+		name := "plain navigator"
+		if envelope {
+			// The envelope navigator's per-path pane record holds no rail
+			// left at 0, so before the fix the rail kept what the listener
+			// left on Back.
+			name = "envelope navigator"
+		}
+		t.Run(name, func(t *testing.T) { backForwardRestoresKeyedRail(t, envelope) })
+	}
+}
+
+func backForwardRestoresKeyedRail(t *testing.T, envelope bool) {
+	srv := railSite(t, envelope)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var backTop, forwardTop float64
-	var restoredMark bool
+	var restoredMark, envelopeRan bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/rail-a"),
 		chromedp.WaitVisible(chromedp.ID(`rail-a`)),
@@ -628,8 +655,12 @@ func TestBackForwardRestoresKeyedRail(t *testing.T) {
 		chromedp.WaitVisible(chromedp.ID(`rail-b`)),
 		chromedp.Sleep(400*time.Millisecond),
 		chromedptest.EvalInto(`document.getElementById('rail').scrollTop`, &forwardTop),
+		chromedptest.EvalInto(`!!window.__gofastr._navHooks.envelope`, &envelopeRan),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
+	}
+	if envelopeRan != envelope {
+		t.Fatalf("envelope navigator loaded = %v, want %v", envelopeRan, envelope)
 	}
 	if backTop != 0 {
 		t.Errorf("Back: rail scrollTop = %v, want the 0 the entry recorded", backTop)
@@ -639,5 +670,47 @@ func TestBackForwardRestoresKeyedRail(t *testing.T) {
 	}
 	if forwardTop < 240 || forwardTop > 260 {
 		t.Errorf("Forward: rail scrollTop = %v, want ≈250 (the entry's own offset)", forwardTop)
+	}
+}
+
+// TestFragmentBackRestoresKeyedRail: Back across an in-page #anchor jump
+// stays on the page, and puts the keyed rail back at the offset the
+// earlier entry recorded along with the window. Before the fix only the
+// window offset came back: the rail kept the 250 the later entry left.
+func TestFragmentBackRestoresKeyedRail(t *testing.T) {
+	srv := railSite(t, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var backTop, forwardTop float64
+	var soft bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/rail-a"),
+		chromedp.WaitVisible(chromedp.ID(`rail-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.__soft = 1; document.getElementById('rail').scrollTop = 50`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedp.Click(chromedp.ID(`to-frag`)),
+		chromedp.Poll[chromedp.Void](`location.hash === '#frag'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(150*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('rail').scrollTop = 250`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.Poll[chromedp.Void](`location.hash === ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('rail').scrollTop`, &backTop),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
+		chromedp.Poll[chromedp.Void](`location.hash === '#frag'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('rail').scrollTop`, &forwardTop),
+		chromedptest.EvalInto(`window.__soft === 1`, &soft),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !soft {
+		t.Fatal("the fragment moves reloaded the document")
+	}
+	if backTop < 45 || backTop > 55 {
+		t.Errorf("Back: rail scrollTop = %v, want ≈50 (the earlier entry's offset)", backTop)
+	}
+	if forwardTop < 240 || forwardTop > 260 {
+		t.Errorf("Forward: rail scrollTop = %v, want ≈250 (the fragment entry's offset)", forwardTop)
 	}
 }

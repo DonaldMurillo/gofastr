@@ -675,7 +675,9 @@
     // restored when its module looks (sectionmenu keeps it rather than
     // revealing the current link).
     if (ps) _restoreKeyed(ps[2]);
-    window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root } }));
+    // restored tells a listener this move put an entry back, so a rail
+    // that stayed on screen keeps the offset just restored too.
+    window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root, restored: !!ps } }));
     if (ps) {
       // Restore AFTER the navigate listeners ran: overlay scroll-lock
       // releases (panes, modals) fire on that event and would clamp the
@@ -1277,9 +1279,9 @@
       // manual restoration left the viewport where it was, so put back
       // the position the entry recorded. A fresh fragment entry (the
       // browser's own jump fires popstate too) has none: the browser
-      // scrolls it.
+      // scrolls it. The entry's keyed containers (a rail) go back too.
       const p = _scrollStore[_entryId];
-      if (p) _settleScroll(() => window.scrollTo(p[0], p[1]));
+      if (p) _settleScroll(() => { _restoreKeyed(p[2]); window.scrollTo(p[0], p[1]); });
     } else if (currentPath !== '') {
       if (_onlyStatefulDiff(currentPath, path)) {
         currentPath = path;
@@ -1314,6 +1316,10 @@
     _routeSeg,
     _routeMatch,
     _settleScroll,
+    // The fragment scroll and the keyed-container restore, shared with
+    // the envelope navigator.
+    _scrollToHash: scrollToHash,
+    _restoreKeyed,
     // --- Router API ---
 
     // The supersede rule, one decision, shared with the demand

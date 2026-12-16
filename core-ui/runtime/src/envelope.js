@@ -228,27 +228,20 @@
     return el;
   };
   const _settleScroll = (fn) => NS._settleScroll(fn);
-  // The fragment as written in location.hash, then decoded (the
-  // browser's own order): #caf%C3%A9 names id="café". A fragment that
-  // does not decode (#100%) stays raw. Same as core's scrollToHash.
-  const scrollToHash = () => {
-    const id = (location.hash || '').replace(/^#/, '');
-    _settleScroll(() => {
-      if (id) {
-        let el = document.getElementById(id);
-        if (!el) try { el = document.getElementById(decodeURIComponent(id)); } catch (_) {}
-        if (el) { el.scrollIntoView({ block: 'start' }); return; }
-      }
-      window.scrollTo(0, 0);
-    });
-  };
   const finishNav = (path, prevPath, cached, root, ps, skipCSRF) => {
     NS._applyDocShell(root, cached || skipCSRF);
-    if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) scrollToHash();
-    window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root } }));
+    // Core's fragment scroll, one copy (frag/nav.js scrollToHash).
+    if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) NS._scrollToHash();
+    // As in core's finishNav: a Back/Forward puts the entry's keyed
+    // containers back before the navigate listeners look, and again
+    // after the pane anchors, so the entry's own offset (0 included) wins
+    // over the path's generic pane record.
+    if (ps) NS._restoreKeyed(ps[2]);
+    window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root, restored: !!ps } }));
     if (ps) {
       _settleScroll(() => {
         if (!restoreScroll(path, ps)) window.scrollTo(ps[0], ps[1]);
+        NS._restoreKeyed(ps[2]);
       });
     }
   };

@@ -159,7 +159,7 @@
     // A POST creates, on this bridge as on a data-cui-rpc form: the
     // same hold drops a re-submit of the payload in flight and queues a
     // changed one behind it. Three quick submits sent three POSTs here.
-    const postOnce = method === 'POST', tok = {};
+    const postOnce = method === 'POST', tok = { e: NS._navEpoch };
     if (postOnce) {
       const sig = action + _formSig(form, opts);
       if (_formHold(form, sig, opts)) return;
@@ -168,6 +168,9 @@
       _formPosting.set(form, f);
       form.setAttribute('aria-busy', 'true');
     }
+    // The same supersede rule as a data-cui-rpc form: only the newest
+    // submit's answer, and its deferred formerrors work, touches the form.
+    _rpcLatest.set(form, tok);
     let body, headers;
     if (wantsJSON) {
       body = _formJSON(fd, form);
@@ -206,13 +209,15 @@
       if (!resp.ok) {
         // A refusal is never silent: the server's field errors go in place,
         // or a toast names the status, as on a data-cui-rpc form.
+        // tok.e, the navigation epoch at submit, lets formerrors drop a
+        // refusal that answers after the reader moved to another page.
         const txt = await resp.text();
-        NS.loadModule('formerrors').then(() => NS._formErrors.report(form, resp.status, txt, opts)).catch(() => {});
+        NS.loadModule('formerrors').then(() => _rpcLatest.get(form) === tok && NS._formErrors.report(form, resp.status, txt, opts, tok.e)).catch(() => {});
         return;
       }
       if (NS._formErrors) NS._formErrors.clear(form);
       else if (form.querySelector('[aria-invalid="true"]')) {
-        NS.loadModule('formerrors').then(() => NS._formErrors.clear(form)).catch(() => {});
+        NS.loadModule('formerrors').then(() => _rpcLatest.get(form) === tok && NS._formErrors.clear(form)).catch(() => {});
       }
       NS._inval?.(resp);
       const toastHeader = resp.headers.get('X-Gofastr-Toast');
@@ -222,9 +227,7 @@
       // press submit again and duplicate it.
       formResult(form, false);
       console.error('[gofastr] form submit could not complete', err);
-      if (typeof NS.toast === 'function') {
-        NS.toast({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'), ttl: 6000 });
-      }
+      NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'), ttl: 6000 });
     } finally {
       if (postOnce) {
         // A dispatch the 30s release let go must not clear the busy
@@ -288,7 +291,7 @@
     // URL. Selectors carry no locale prefix (the kernel's _unlocalize).
     // nav is absent from the embed composition: no cache, nothing to name.
     const ranOn = NS.invalidate && NS._unlocalize(location.pathname) + location.search;
-    const tok = {};
+    const tok = { e: NS._navEpoch };
     _rpcLatest.set(node, tok);
     if (formSource) _rpcLatest.set(formSource, tok);
     const stale = () => _rpcLatest.get(formSource || node) !== tok;
@@ -333,11 +336,8 @@
       }
     }
 
-    const widgetEl = node.closest('[data-cui-widget]');
-    const widgetName = (widgetEl && widgetEl.getAttribute('data-cui-widget')) || '';
-    const wentry = widgetName && NS._widgets
-      && Object.prototype.hasOwnProperty.call(NS._widgets, widgetName)
-      && NS._widgets[widgetName];
+    const widgetName = node.closest('[data-cui-widget]')?.getAttribute('data-cui-widget') || '';
+    const wentry = widgetName && NS._widgets && Object.hasOwn(NS._widgets, widgetName) && NS._widgets[widgetName];
     // Bodyless writes also need JSON content type; fetch owns multipart boundaries.
     const headers = method === 'GET' || method === 'HEAD'
       ? {} : _csrf(body instanceof FormData ? {} : { 'Content-Type': 'application/json' });
@@ -397,7 +397,7 @@
         if (formSource) {
           formResult(formSource, false);
           NS.loadModule('formerrors')
-            .then(() => { if (!stale()) NS._formErrors.report(formSource, r.status, txt, opts); })
+            .then(() => { if (!stale()) NS._formErrors.report(formSource, r.status, txt, opts, tok.e); })
             .catch(() => {});
         } else if (errToast !== null) {
           // An opted-in button: the attribute is the title, the server's
@@ -485,10 +485,8 @@
       }
 
       const refreshName = node.getAttribute('data-cui-rpc-refresh') || widgetName;
-      const rentry = NS._widgets
-        && Object.prototype.hasOwnProperty.call(NS._widgets, refreshName)
-        && NS._widgets[refreshName];
-      if (rentry && rentry.pollNow) rentry.pollNow();
+      const rentry = NS._widgets && Object.hasOwn(NS._widgets, refreshName) && NS._widgets[refreshName];
+      rentry?.pollNow?.();
 
       const openWidgetName = node.getAttribute('data-cui-rpc-open');
       if (openWidgetName) {
@@ -519,16 +517,11 @@
       // not, and the leave guard keeps the edits unsaved.
       const lost = formSource && !answered;
       if (lost) formResult(formSource, false);
+      const text = NS.say('runtime.network_error', 'Network error: please try again');
       if (lost || errToast !== null) {
-        NS._toastOrFallback?.({ variant: 'error', title: errToast || NS.say('runtime.request_failed', 'Request failed'), body: NS.say('runtime.network_error', 'Network error: please try again'), ttl: 6000 });
+        NS._toastOrFallback?.({ variant: 'error', title: errToast || NS.say('runtime.request_failed', 'Request failed'), body: text, ttl: 6000 });
       }
-      if (responseSignal) {
-        NS.setSignal(responseSignal, {
-          ok: false,
-          status: 0,
-          text: NS.say('runtime.network_error', 'Network error: please try again'),
-        });
-      }
+      if (responseSignal) NS.setSignal(responseSignal, { ok: false, status: 0, text });
     } finally {
       if (responseSignal && _rpcInFlight.get(responseSignal) === ctl) {
         _rpcInFlight.delete(responseSignal);
