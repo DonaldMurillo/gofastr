@@ -243,6 +243,17 @@ invariants:
       - test: framework/headless.TestSortableListRendersTheRowsAndContract
       - test: framework/headless.TestSweepContentSortableRowIsTheOnlyControl
       - test: framework/headless.TestNoEnumeratedAttributeRendersEmpty
+  - id: sortable-interactive-items-are-a-plain-list
+    rule: With InteractiveItems the list and its ConflictRPC fragment carry no role, tabindex or aria-roledescription, ExtraAttrs cannot give the list a role in either mode, and each row's grip is a <button type="button"> named by SortableDragLabel that alone starts a keyboard grab or a pointer drag; keys on any other element in a row are that element's own, focus stays on the grip through moves and Escape, and the commit, announcements and versioned 409 refresh run as they do for the default list.
+    enforced_by:
+      - test: framework/headless.TestSortableListInteractiveItemsRenderAPlainList
+      - test: framework/headless.TestSortableListExtraAttrsCannotSetTheRole
+      - test: framework/headless.TestSortableListDefaultStaysAListbox
+      - test: framework/headless.TestE2E_SortableInteractiveGripReordersByKeyboard
+      - test: framework/headless.TestE2E_SortableInteractiveChildrenKeepTheirKeys
+      - test: framework/headless.TestE2E_SortableInteractiveEscapeKeepsTheGripFocused
+      - test: framework/headless.TestE2E_SortableInteractivePointerDragFromGrip
+      - test: framework/headless.TestE2E_SortableInteractive409RefreshesTheRows
   - id: sortable-drag-moves-on-release
     rule: A pointer drag starts only on a row's grip, moves no row while the pointer moves, marks the landing place with is-drop-before or is-drop-after on a row or is-drop-target on a list with no other row, moves the row once on release and commits it as a keyboard drop commits, lands a pointer in the gap between rows before the first row whose middle is below it (after the last when none is), and moves and commits nothing on a release off every list, over the dragged row or beside its own place, on Escape, when the pointer capture is lost, or when the page re-rendered the dragged row away; a landing row must be a row of the list under the pointer, and no keyboard grab starts while a pointer drag is held.
     enforced_by:
@@ -542,6 +553,20 @@ decisions:
       - option: A grip button inside the row.
         why: A focusable <li> holding a <button> fails axe's nested-interactive rule.
     upholds: [sortable-row-is-the-control]
+  - id: sortable-interactive-items-grip-is-the-control
+    date: 2026-12-16
+    status: accepted
+    decision: A list with InteractiveItems is a native <ol> of <li> rows whose grip is a named <button>, the one keyboard and pointer handle, reusing the default list's keyboard path with the grip as the focused control; the listbox stays the default.
+    rejected:
+      - option: Keep the listbox and let rows hold links and buttons.
+        why: A focusable option holding controls fails axe's nested-interactive rule, and a screen reader in a listbox does not reach the row's controls.
+      - option: An APG grid with a roving tabindex over the cards.
+        why: It takes every card's controls out of the tab order and needs a cell model the cards do not have, for a list whose only extra job is moving rows.
+      - option: Make every list interactive.
+        why: It changes the markup and keyboard model of every shipped list, and a row of plain text is one tab stop as an option.
+      - option: A separate keyboard module for interactive lists.
+        why: The grip button is one more control the existing handler accepts, so a second module would repeat the grab, move and cancel logic.
+    upholds: [sortable-interactive-items-are-a-plain-list, sortable-row-is-the-control]
   - id: sortable-drag-is-pointer-events
     date: 2026-11-23
     status: accepted

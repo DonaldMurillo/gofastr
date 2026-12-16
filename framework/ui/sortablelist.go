@@ -30,8 +30,13 @@ type SortableListConfig struct {
 	Version string
 	// ConflictRPC answers fresh rows (SortableListItems) on a 409.
 	ConflictRPC string
-	ID          string
-	Class       string
+	// InteractiveItems is for rows that hold links, buttons or fields:
+	// the list keeps plain list semantics and each row's grip is a named
+	// button that alone moves the row. Set it on the ConflictRPC's
+	// SortableListItems too, so the refreshed rows match.
+	InteractiveItems bool
+	ID               string
+	Class            string
 	// ExtraAttrs land on the wrapper, minus class, id and aria-label.
 	ExtraAttrs html.Attrs
 	Ctx        context.Context
@@ -46,17 +51,21 @@ func sortableListParts(cfg SortableListConfig) (headless.SortableListProps, head
 		headless.PartSortableGrip: "fui-sortablelist__grip",
 		headless.PartLabel:        "fui-sortablelist__label",
 	}
+	if cfg.InteractiveItems {
+		classes[headless.PartRoot] += " fui-sortablelist--interactive"
+	}
 	return headless.SortableListProps{
-		Items:       cfg.Items,
-		Label:       cfg.Label,
-		RPCPath:     cfg.RPCPath,
-		Group:       cfg.Group,
-		Container:   cfg.Container,
-		Version:     cfg.Version,
-		ConflictRPC: cfg.ConflictRPC,
-		ID:          cfg.ID,
-		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-label"),
-		Strings:     StringsFor(cfg.Ctx),
+		InteractiveItems: cfg.InteractiveItems,
+		Items:            cfg.Items,
+		Label:            cfg.Label,
+		RPCPath:          cfg.RPCPath,
+		Group:            cfg.Group,
+		Container:        cfg.Container,
+		Version:          cfg.Version,
+		ConflictRPC:      cfg.ConflictRPC,
+		ID:               cfg.ID,
+		ExtraAttrs:       headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-label"),
+		Strings:          StringsFor(cfg.Ctx),
 	}, classes
 }
 
@@ -160,6 +169,27 @@ func sortablelistCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-sortablelist"] .fui-sortablelist__item:active .fui-sortablelist__grip {
   cursor: grabbing;
+}
+/* Interactive rows: the row's text stays selectable for the links and
+   fields in it, and the grip is a button as tall as the touch floor,
+   with a hover fill and a focus ring. */
+[data-cui-comp="ui-sortablelist"].fui-sortablelist--interactive .fui-sortablelist__item {
+  user-select: auto;
+}
+[data-cui-comp="ui-sortablelist"] button.fui-sortablelist__grip {
+  flex: none;
+  min-block-size: var(--spacing-touch-target, 44px);
+  min-inline-size: var(--ui-sortablelist-grip-size, 28px);
+  border-radius: var(--radii-sm, 6px);
+  font: inherit;
+}
+[data-cui-comp="ui-sortablelist"] button.fui-sortablelist__grip:hover {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text, #09090B);
+}
+[data-cui-comp="ui-sortablelist"] button.fui-sortablelist__grip:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
 }
 [data-cui-comp="ui-sortablelist"] .fui-sortablelist__label {
   font-weight: var(--font-weight-medium);

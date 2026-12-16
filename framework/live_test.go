@@ -331,10 +331,11 @@ func TestLiveMutation(t *testing.T) {
 		for _, id := range []string{"tab1", "tab2"} {
 			f.sync("u1", map[string]any{"c": id, "subs": []map[string]any{{"i": 1, "d": d, "tag": tag}}, "recs": map[string]map[string]string{f.ent: {n1: ""}}})
 		}
-		path := livehub.MutationPath(f.ent+"set") + "?e=" + f.ent
+		// The body and headers core-ui/live's live-write module sends.
+		path := livehub.MutationPath(f.ent + "set")
 		v := f.version("u1", n1)
 
-		rec, out := f.mutate(path, map[string]any{"id": n1, "field": "title", "value": "fresh", "v": v}, map[string]string{livehub.ConnHeader: "tab1"})
+		rec, out := f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "fresh", "v": v, "k": "key-1"}, map[string]string{livehub.ConnHeader: "tab1", "Idempotency-Key": "key-1"})
 		if rec.Code != http.StatusOK || out.F["title"] != "fresh" || out.V == v || out.V == "" {
 			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
 		}
@@ -345,7 +346,7 @@ func TestLiveMutation(t *testing.T) {
 			t.Fatalf("other tab marked %v, want [0 1]", got)
 		}
 
-		rec, out = f.mutate(path, map[string]any{"id": n1, "field": "title", "value": "late", "v": v}, nil)
+		rec, out = f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "late", "v": v, "k": "key-2"}, nil)
 		if rec.Code != http.StatusConflict || out.F["title"] != "fresh" || out.Error != "Updated elsewhere" || out.V != f.version("u1", n1) {
 			t.Fatalf("stale write: %d %s", rec.Code, rec.Body)
 		}
@@ -358,7 +359,7 @@ func TestLiveFormPost(t *testing.T) {
 		n1 := f.create("u1", "a", "one")
 		row, _ := f.ch.GetOne(liveAs("u1"), n1, nil)
 		attrs := f.title.Option(livehub.WithHub(liveAs("u1"), f.app.live.hub), row, f.set, "by form")
-		if attrs["formmethod"] != "post" || attrs["data-cui-live-predict"] != "by form" {
+		if attrs["formmethod"] != "post" || attrs["data-cui-live-html"] != "by form" || attrs["data-cui-live-m"] != f.ent+"set" {
 			t.Fatalf("option attrs: %v", attrs)
 		}
 		post := func(referer string) *httptest.ResponseRecorder {

@@ -9,6 +9,8 @@ import (
 	"context"
 	"time"
 
+	// The browser modules that read what this package renders.
+	_ "github.com/DonaldMurillo/gofastr/core-ui/live"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 )

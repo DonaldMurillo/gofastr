@@ -1,0 +1,97 @@
+package framework
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/event"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
+)
+
+// App.Reader reads an entity with CRUD off under the gates its routes
+// would run, reads through an App.InTx transaction, and projects the
+// entity's events, while App.ProjectEvent keeps refusing that entity.
+func TestAppReaderReadsAHeadlessEntity(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	off := false
+	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
+	app.Entity("ledger", entity.EntityConfig{Table: "ledger",
+		Fields:   []schema.Field{{Name: "title", Type: schema.String}},
+		Exposure: &entity.ExposureConfig{CRUD: &off}})
+	if err := AutoMigrate(db, app.Registry); err != nil {
+		t.Fatal(err)
+	}
+	user := handler.SetUser(context.Background(), &a2aTestUser{id: "u-alice"})
+
+	anon, err := app.Reader(context.Background(), "ledger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := anon.List(crud.ListOptions{}); !errors.Is(err, crud.ErrForbidden) {
+		t.Errorf("anonymous List of a sign-in entity: %v, want ErrForbidden", err)
+	}
+
+	id := createAndRollBack(t, app, user)
+	r, err := app.Reader(user, "ledger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Get(id); !crud.IsNotFound(err) {
+		t.Errorf("Get after rollback: %v, want not found", err)
+	}
+
+	ev := event.Event{Type: event.EntityCreated, Data: map[string]any{
+		event.DataKeyEntity: "ledger", "record": map[string]any{"id": "1", "title": "t"}}}
+	if _, ok := app.ProjectEvent(user, ev); ok {
+		t.Error("App.ProjectEvent projected an entity with CRUD off")
+	}
+	if _, ok := r.ProjectEvent(ev); !ok {
+		t.Error("Reader.ProjectEvent refused its own headless entity's event")
+	}
+	if _, ok := anon.ProjectEvent(ev); ok {
+		t.Error("Reader.ProjectEvent projected for an anonymous caller")
+	}
+
+	if _, err := app.Reader(user, "nope"); err == nil {
+		t.Error("App.Reader of an unregistered entity succeeded")
+	}
+	if _, err := NewApp(WithoutDefaultMiddleware()).Reader(user, "ledger"); err == nil {
+		t.Error("App.Reader without a database succeeded")
+	}
+}
+
+// createAndRollBack creates a ledger row inside App.InTx, checks a Reader
+// made in the transaction sees it, rolls back and returns its id.
+func createAndRollBack(t *testing.T, app *App, user context.Context) string {
+	t.Helper()
+	var id string
+	errRollback := errors.New("roll back")
+	err := app.InTx(user, func(ctx context.Context, _ *sql.Tx) error {
+		row, err := app.MustCrudHandler("ledger").CreateOne(ctx, map[string]any{"title": "pending"})
+		if err != nil {
+			return err
+		}
+		id, _ = row["id"].(string)
+		r, err := app.Reader(ctx, "ledger")
+		if err != nil {
+			return err
+		}
+		if _, err := r.Get(id); err != nil {
+			t.Errorf("Get inside the transaction: %v", err)
+		}
+		if n, err := r.Count(crud.ListOptions{}); err != nil || n != 1 {
+			t.Errorf("Count inside the transaction = %d, %v", n, err)
+		}
+		return errRollback
+	})
+	if !errors.Is(err, errRollback) {
+		t.Fatalf("InTx: %v", err)
+	}
+	return id
+}
