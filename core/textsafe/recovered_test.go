@@ -66,6 +66,12 @@ func TestRecoveredHandlesCyclicAndDeepValues(t *testing.T) {
 	if got := Recovered(deep); got != "<*textsafe.node>" {
 		t.Fatalf("Recovered(deep acyclic ptr) = %q, want type fallback", got)
 	}
+	// Cyclic fmt.Stringer falls back without calling String().
+	cs := &cyclicStringer{}
+	cs.self = cs
+	if got := Recovered(cs); got != "<*textsafe.cyclicStringer>" {
+		t.Fatalf("Recovered(cyclic Stringer) = %q, want type fallback", got)
+	}
 	// Panicking fmt.Stringer (including nested panic) never escapes Recovered.
 	if got := Recovered(nestedPanicStringer{}); got == "" {
 		t.Fatalf("Recovered(panicking Stringer) returned empty string")
@@ -82,13 +88,22 @@ func TestRecoveredHandlesCyclicAndDeepValues(t *testing.T) {
 	}
 }
 
-// cyclicNode holds a cycle in its fields but formats only its name.
-type cyclicNode struct {
-	name string
-	self *cyclicNode
-}
+type cyclicStringer struct{ self *cyclicStringer }
 
-func (c *cyclicNode) String() string { return c.name }
+func (c *cyclicStringer) String() string { return fmt.Sprint(c.self) }
+
+// cyclicStateErr formats a map that holds itself, so calling Error()
+// overflows the stack.
+type cyclicStateErr struct{ m map[string]any }
+
+func (e *cyclicStateErr) Error() string { return "bad state: " + fmt.Sprint(e.m) }
+
+// layerErr wraps without formatting at construction, unlike fmt.Errorf.
+type layerErr struct{ err error }
+
+func (e *layerErr) Error() string { return "layer: " + e.err.Error() }
+
+func (e *layerErr) Unwrap() error { return e.err }
 
 type nestedPanicStringer struct{}
 
@@ -124,10 +139,22 @@ func TestRecoveredKeepsMessageOfDeepErrors(t *testing.T) {
 	if got := Recovered(getErr); got != getErr.Error() {
 		t.Fatalf("Recovered(*url.Error) = %q, want %q", got, getErr.Error())
 	}
+}
 
-	n := &cyclicNode{name: "node-a"}
-	n.self = n
-	if got := Recovered(n); got != "node-a" {
-		t.Fatalf("Recovered(Stringer with cyclic fields) = %q, want node-a", got)
+// An error whose Error() formats cyclic data falls back without calling
+// Error(), at the top of the chain and below the depth plain values stop at.
+func TestRecoveredDoesNotCallErrorOnCyclicData(t *testing.T) {
+	m := map[string]any{}
+	m["self"] = m
+	e := &cyclicStateErr{m: m}
+	if got := Recovered(e); got != "<*textsafe.cyclicStateErr>" {
+		t.Fatalf("Recovered(error over cyclic data) = %q, want type fallback", got)
+	}
+	var wrapped error = e
+	for range 5 {
+		wrapped = &layerErr{err: wrapped}
+	}
+	if got := Recovered(wrapped); got != "<*textsafe.layerErr>" {
+		t.Fatalf("Recovered(wrapped error over cyclic data) = %q, want type fallback", got)
 	}
 }
