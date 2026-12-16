@@ -49,7 +49,7 @@ invariants:
       - test: core-ui/live.TestLiveTooManyRegionsSyncInSmallerBatches
       - test: core-ui/live.TestLiveRefusedSyncKeepsItsDrops
   - id: fields-only-move-forward
-    rule: A field's confirmed value changes only to a newer version, whether it comes from a sync, a region swap, an ack or a 409, so an older answer that lands late never reverts a newer write; a write's own answer also applies at the same version. "v" and digits order as numbers; any other version has no order, so one the server sends that differs is applied, an element rendered with one that differs is painted over while the next sync asks the server, and a write trigger's is used only for a record the page knows nothing of. While a write to a field is pending the field shows the newest prediction.
+    rule: A field's confirmed value changes only to a newer version, whether it comes from a sync, a region swap, an ack or a 409, so an older answer that lands late never reverts a newer write; a write's own answer also applies at the same version. "v" or "w" and digits order as numbers against the same prefix; any other pair, a hash or two prefixes, has no order, so one the server sends that differs is applied, an element rendered with one that differs is painted over while the next sync asks the server, and a write trigger's is used only for a record the page knows nothing of. While a write to a field is pending the field shows the newest prediction.
     enforced_by:
       - test: core-ui/live.TestLiveStaleSyncNeverRevertsAnAck
       - test: core-ui/live.TestLiveRemoteChangeDuringAPendingWrite
