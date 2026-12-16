@@ -319,8 +319,19 @@ func TestStreamRefusesInvalidRequestBeforeRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.record.Expires = 0
-	before := f.refresh
-	if err := s.Stream(t.Context(), ai.Request{Model: "demo", Input: "\xff"}, func(string) error { return nil }); err != ai.ErrInvalid || f.refresh != before {
-		t.Fatalf("%v after %d refreshes", err, f.refresh-before)
+	calls := 0
+	s.api.Transport = countingTransport{f, &calls}
+	if err := s.Stream(t.Context(), ai.Request{Model: "demo", Input: "\xff"}, func(string) error { return nil }); err != ai.ErrInvalid || calls != 0 {
+		t.Fatalf("%v after %d requests", err, calls)
 	}
+}
+
+type countingTransport struct {
+	next  http.RoundTripper
+	calls *int
+}
+
+func (c countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	*c.calls++
+	return c.next.RoundTrip(r)
 }
