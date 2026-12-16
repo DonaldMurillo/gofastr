@@ -66,12 +66,16 @@ When upgrading Go code, replace positional `island.Island{id, component}` litera
 
 All server-pushed page updates share one `/__gofastr/sse` connection per page. Use SSE only when the connection itself is part of the product (presence rosters, collaboration) or updates must arrive faster than a poll interval:
 
-- **Push-only & best-effort:** never deliver the answer to a user's own click over SSE (that belongs in the RPC response). Slow consumers drop stale frames; durable side effects belong in `battery/queue` or the transactional outbox.
+- **Push-only & best-effort:** never deliver the answer to a user's own click over SSE (that belongs in the RPC response). A slow consumer gets the newest frame per island or key, not every one; durable side effects belong in `battery/queue` or the transactional outbox.
 - **Multi-replica:** enable `framework.WithFanout` so pushes on one replica reach sockets on another.
 - **Long-lived & bounded:** streams outlive the request timeout once flushed, send keepalive heartbeats (default `15s`, `island.WithSSEHeartbeat`), and reclaim stranded streams after a bounded lifetime (default `5m`, `island.WithSSEStreamBound`).
 - **Connection caps:** default caps are 16/session, 256/client, and 4096/replica (`island.WithStreamCaps`, `island.WithPeerStreamCap`), rejecting excess connects with `429` + `Retry-After`. Behind a reverse proxy, set `AppConfig.TrustedProxies` (or `uihost.WithTrustedProxies`) so clients aren't grouped under the proxy IP.
 
-See [Events and SSE](events.md), [Presence](presence.md), and [Live dashboards](live-dashboards.md).
+Live data regions and fields (`framework/live`) use this same stream without sending data on it. A committed write marks the subscriptions it touches, the frame says only which numbers went stale, and the page reads fresh HTML back through one sync rendered as the viewer. Every frame on the stream carries an SSE `id:`; a client that sees a gap resyncs. See [Live data](live-data.md).
+
+Each stream has one mailbox. It keeps the newest HTML per island id, merges stale marks into one set, keeps presence and cursor frames for 5 seconds with the newest per key, and sends a resync frame rather than dropping an ordered frame. It flushes at once after a quiet spell and batches over a window that grows from 100 ms to 400 ms under load (`framework.WithLive(live.Window(min, max))`).
+
+See [Events and SSE](events.md), [Presence](presence.md), [Live dashboards](live-dashboards.md), and [Live data](live-data.md).
 
 ## WebSockets (custom bidirectional protocols)
 
@@ -95,7 +99,8 @@ Durable state lives in your database; UI projections live in the browser signal 
 1. **Purely visual / local toggle?** → Client signal.
 2. **User clicked or submitted something?** → Island RPC.
 3. **Passive freshness (dashboard, status, counter)?** → Polling.
-4. **Live presence or sub-second push to other users?** → SSE push.
+4. **Other people's writes should show within a second?** → Live data regions and fields, on the SSE bus.
+5. **Live presence or other sub-second push?** → SSE push.
 
 ## Common mistakes
 

@@ -27,6 +27,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Live data.** `framework/live` regions and fields re-render as the viewer
+  after a committed write. The SSE bus sends only stale subscription numbers;
+  the page reads fresh HTML through `POST /__gofastr/live`, and
+  `live.NewMutation` posts to `/__gofastr/live/m/<name>` with a 409 answer for
+  `live.ErrConflict`. CRUD writes stage their change themselves; app SQL calls
+  `live.Changed`. See [Live data](framework/docs/content/live-data.md).
 - **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
   `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
   `Count`, `Exists`, `CountRelated`, `ExistsRelated` and `ProjectEvent`
@@ -38,6 +44,12 @@ few lines, and link the PR or the docs page for the rest.
 - `SortableListConfig.InteractiveItems` (and `headless.SortableListProps.InteractiveItems`) for rows that hold links, buttons or fields. The list keeps plain `<ol>`/`<li>` semantics and each row's grip is a named button, the only control that grabs or drags the row, so a card's own controls keep their tab stops and keys. Set it on the `SortableListItems` your `ConflictRPC` returns too. See [interactive patterns](framework/docs/content/interactive-patterns.md#rows-that-hold-links-buttons-or-fields).
 
 ### Changed
+
+- **Island updates keep the newest HTML per island.** Each SSE stream now has
+  a mailbox instead of a buffered channel: a slow tab gets the latest HTML of
+  each island rather than losing the newest push, and `DroppedUpdates` counts
+  only a distinct island past 64 pending. Every frame on `/__gofastr/sse`
+  carries an SSE `id:`.
 
 - **BREAKING: OAuth replay protection requires durable storage in production.**
   `EntityUserStore` supplies SQL replay storage automatically; custom user stores

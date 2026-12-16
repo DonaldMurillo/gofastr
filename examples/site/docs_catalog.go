@@ -85,6 +85,7 @@ var docIntents = []docIntent{
 			{"optimistic-ui", "Optimistic UI", "Immediate client projection, rollback, and conflict reconciliation."},
 			{"signal-store", "Signal store", "Typed, namespaced client state shared across components with SSR seeding."},
 			{"live-dashboards", "Live dashboards", "Keeping dashboards fresh with polling, signals, and SSE push."},
+			{"live-data", "Live data", "Regions and fields that re-render as the viewer after other people's writes."},
 			{"pane-host", "Pane host", "Master-detail split-pane workspace that adapts to mobile drawers."},
 			{"presence", "Presence", "Live 'who's here' rosters over SSE, with cross-replica aggregation via WithFanout."},
 			{"localdb", "Browser-local databases", "IndexedDB stores declared in Go, kept in the visitor's browser."},

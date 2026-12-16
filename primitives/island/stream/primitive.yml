@@ -36,6 +36,11 @@ invariants:
     rule: ClientKey is the signed-in user when there is one, else the caller's address read through trusted proxies only, an IPv6 address masked to its /64.
     enforced_by:
       - test: core-ui/island.TestClientKey
+  - id: frames-are-numbered
+    rule: Every frame a stream writes carries an SSE id one above the last, and with connection hooks set the first frame is the live hello naming the connection and the close hook runs with the same Conn when the stream ends.
+    enforced_by:
+      - test: core-ui/island.TestStreamNumbersFramesAndSaysHello
+      - test: core-ui/island.TestStreamWithoutHooksSendsNoLiveFrame
   - id: unlisted-proxy-hint
     rule: When the per-client cap refuses a stream from a private or loopback peer while no proxy is trusted, the manager logs one warning naming the trusted-proxy settings.
     enforced_by:

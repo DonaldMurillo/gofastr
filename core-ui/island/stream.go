@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -43,18 +44,16 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 
 	topics := m.admitTopics(r.Context(), pt)
 
-	ch, cancel, err := m.ConnectSession(sessionID, m.ClientKey(r, identity))
+	mb, cancel, err := m.connect(sessionID, m.ClientKey(r, identity))
 	if err != nil {
-		w.Header().Set("Retry-After", "1")
-		i18n.HTTPErrorFor(w, r, http.StatusTooManyRequests, err)
-		if err == ErrPeerStreamLimit {
-			m.hintUntrustedProxy(r)
-		}
+		m.refuseStream(w, r, err)
 		return
 	}
 	defer cancel()
 	handle := m.PresenceJoin(sessionID, identity, topics)
 	defer handle.Leave()
+	conn, closeConn := m.openConn(identity, mb)
+	defer closeConn()
 
 	if err := sse.WriteComment("connected"); err != nil {
 		return
@@ -70,57 +69,138 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 		}
 	}()
 
-	held := func() bool {
-		fresh, ok := handler.RecheckPrincipal(reqCtx)
-		if !ok {
-			return false
-		}
-		return len(m.filterAuthorizedTopics(fresh, topics)) == len(topics)
+	s := &sseStream{m: m, sse: sse, mb: mb, reqCtx: reqCtx, topics: topics}
+	if conn != nil && !s.hello(conn.id) {
+		return
 	}
+	s.run(streamCtx)
+}
 
-	heartbeat := time.NewTicker(m.sseHeartbeat)
+func (m *Manager) refuseStream(w http.ResponseWriter, r *http.Request, err error) {
+	w.Header().Set("Retry-After", "1")
+	i18n.HTTPErrorFor(w, r, http.StatusTooManyRequests, err)
+	if err == ErrPeerStreamLimit {
+		m.hintUntrustedProxy(r)
+	}
+}
+
+// openConn tells the connection hooks, when installed, that a stream
+// opened, and returns the func that tells them it closed.
+func (m *Manager) openConn(identity PresenceIdentity, mb *mailbox) (*Conn, func()) {
+	hooks := m.connHooks.Load()
+	if hooks == nil {
+		return nil, func() {}
+	}
+	conn := &Conn{id: newConnID(), userID: identity.UserID, mb: mb}
+	hooks.open(conn)
+	if hooks.close == nil {
+		return conn, func() {}
+	}
+	return conn, func() { hooks.close(conn) }
+}
+
+// sseStream writes one connection's mailbox to its SSE response.
+type sseStream struct {
+	m      *Manager
+	sse    *stream.SSEWriter
+	mb     *mailbox
+	reqCtx context.Context
+	topics []string
+	seq    uint64
+	pace   *time.Timer
+	paced  bool
+}
+
+func (s *sseStream) run(ctx context.Context) {
+	heartbeat := time.NewTicker(s.m.sseHeartbeat)
 	defer heartbeat.Stop()
-	bound := time.NewTimer(m.sseStreamBound)
+	bound := time.NewTimer(s.m.sseStreamBound)
 	defer bound.Stop()
+	s.pace = time.NewTimer(time.Hour)
+	s.pace.Stop()
+	defer s.pace.Stop()
 
-	for {
+	for ok := true; ok; {
 		select {
-		case <-streamCtx.Done():
+		case <-ctx.Done():
 			return
 		case <-bound.C:
 			return
-		case update := <-ch:
-			if !held() {
-				return
-			}
-			payload := ssePayload{
-				Island: update.IslandID,
-				HTML:   update.HTML,
-			}
-			data, err := json.Marshal(payload)
-			if err != nil {
-				sse.WriteError("json marshal error")
-				continue
-			}
-			if err := sse.WriteEvent("island", string(data)); err != nil {
-				return
-			}
+		case <-s.mb.wake:
+			ok = s.woken()
+		case <-s.pace.C:
+			s.paced = false
+			ok = s.flush()
 		case <-heartbeat.C:
-			if !held() {
-				return
-			}
-			if err := sse.WriteComment("ping"); err != nil {
-				return
-			}
+			ok = s.ping()
 		}
 	}
+}
+
+// woken flushes now, or holds the frames for the mailbox's flush window.
+func (s *sseStream) woken() bool {
+	if s.paced {
+		return true
+	}
+	if d := s.mb.delay(); d > 0 {
+		s.pace.Reset(d)
+		s.paced = true
+		return true
+	}
+	return s.flush()
+}
+
+// held reports whether the viewer still holds every topic it joined.
+func (s *sseStream) held() bool {
+	fresh, ok := handler.RecheckPrincipal(s.reqCtx)
+	if !ok {
+		return false
+	}
+	m := s.m
+	return len(m.filterAuthorizedTopics(fresh, s.topics)) == len(s.topics)
+}
+
+func (s *sseStream) write(f eventFrame) bool {
+	s.seq++
+	s.sse.SetID(strconv.FormatUint(s.seq, 10))
+	return s.sse.WriteEvent(f.event, f.data) == nil
+}
+
+func (s *sseStream) hello(connID string) bool {
+	hello, _ := json.Marshal(map[string]string{"c": connID})
+	return s.write(eventFrame{liveEvent, string(hello)})
+}
+
+func (s *sseStream) flush() bool {
+	frames := s.mb.drain()
+	if len(frames) == 0 {
+		return true
+	}
+	if !s.held() {
+		return false
+	}
+	for _, f := range frames {
+		if !s.write(f) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *sseStream) ping() bool {
+	return s.held() && s.sse.WriteComment("ping") == nil
+}
+
+func islandJSON(id, html string) string {
+	data, _ := json.Marshal(ssePayload{Island: id, HTML: html})
+	return string(data)
 }
 
 // ConnectSession establishes one SSE subscriber on the session's stream for the client peer (its
 // ClientKey), returning this connection's private update channel, its cancel, and an error when the
 // concurrent-stream caps refuse the connect (see WithStreamCaps and WithPeerStreamCap).
 func (m *Manager) ConnectSession(sessionID, peer string) (<-chan IslandUpdate, func(), error) {
-	return m.subscribeImpl(sessionID, peer)
+	return m.subscribeChan(sessionID, peer)
 }
 
 func (m *Manager) hintUntrustedProxy(r *http.Request) {

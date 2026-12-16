@@ -123,9 +123,10 @@ func (ch *CrudHandler) withoutCascadeChildren(record any) any {
 }
 
 // StageEvent writes an entity lifecycle event to the outbox through ch.DB,
-// so it must be called inside the write's transaction. It is a no-op
-// without an outbox and returns the outbox's error.
+// so it must be called inside the write's transaction, and tells the
+// change sink, when there is one. It returns the outbox's error.
 func (ch *CrudHandler) StageEvent(ctx context.Context, eventType string, record any) error {
+	ch.stageChange(ctx, eventType, record)
 	if ch.Outbox == nil {
 		return nil
 	}

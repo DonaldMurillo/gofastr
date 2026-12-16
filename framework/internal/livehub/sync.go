@@ -1,0 +1,378 @@
+package livehub
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
+)
+
+type syncSub struct {
+	I   int    `json:"i"`
+	D   string `json:"d"`
+	Tag string `json:"tag"`
+}
+
+type syncRequest struct {
+	C      string                       `json:"c"`
+	Subs   []syncSub                    `json:"subs"`
+	Recs   map[string]map[string]string `json:"recs"`
+	Fields map[string][]string          `json:"fields"`
+	Drop   []int                        `json:"drop"`
+}
+
+type regionOut struct {
+	Tag  string      `json:"tag"`
+	HTML render.HTML `json:"html"`
+}
+
+type recordOut struct {
+	V string                 `json:"v"`
+	F map[string]render.HTML `json:"f,omitempty"`
+}
+
+type syncResponse struct {
+	Subs map[string]regionOut            `json:"subs"`
+	Gone []int                           `json:"gone"`
+	Recs map[string]map[string]recordOut `json:"recs"`
+	Lost map[string][]string             `json:"lost"`
+}
+
+// errGone marks a region or record the caller may no longer read.
+var errGone = errors.New("live: gone")
+
+// statusError is an error carrying the HTTP status a handler answers.
+type statusError interface{ StatusCode() int }
+
+// gone reports whether err means the caller cannot read what it asked
+// for: not found, refused, 401 or 403.
+func gone(err error) bool {
+	if errors.Is(err, errGone) || errors.Is(err, sql.ErrNoRows) || errors.Is(err, crud.ErrForbidden) || crud.IsNotFound(err) {
+		return true
+	}
+	var se statusError
+	if errors.As(err, &se) {
+		switch se.StatusCode() {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+			return true
+		}
+	}
+	return false
+}
+
+// crossSite reports a request another origin made. The live endpoints
+// answer it 403, so a forged form post cannot write as its victim.
+func crossSite(r *http.Request) bool {
+	return !netguard.OriginAllowed(r, nil) || handler.IsCrossSiteRequest(r)
+}
+
+// reasonUpdatedElsewhere is the error a 409 mutation answer carries.
+var reasonUpdatedElsewhere = i18n.Define("live.updated_elsewhere", "Updated elsewhere")
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		status = http.StatusInternalServerError
+		body = []byte(`{"error":"internal server error"}`)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(body, '\n'))
+}
+
+// errorJSON answers status with the shared error body, in the request's
+// locale.
+func errorJSON(w http.ResponseWriter, r *http.Request, status int) {
+	msg := i18n.StatusPhrase(status).Text(r.Context())
+	if msg == "" {
+		msg = http.StatusText(status)
+	}
+	writeJSON(w, handler.ErrorStatus(status), handler.ErrorBody(status, msg, ""))
+}
+
+// ServeSync answers POST /__gofastr/live: it registers the listed
+// subscriptions' topics on the caller's connection, then renders each one
+// as the caller and returns only what changed.
+func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		errorJSON(w, r, http.StatusMethodNotAllowed)
+		return
+	}
+	if crossSite(r) {
+		errorJSON(w, r, http.StatusForbidden)
+		return
+	}
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		errorJSON(w, r, http.StatusUnsupportedMediaType)
+		return
+	}
+	var req syncRequest
+	if err := handler.DecodeStrict(http.MaxBytesReader(w, r.Body, MaxSyncBody), &req); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			errorJSON(w, r, http.StatusRequestEntityTooLarge)
+			return
+		}
+		errorJSON(w, r, http.StatusBadRequest)
+		return
+	}
+	if len(req.Subs) > MaxSubsPerConn || len(req.Drop) > MaxSubsPerConn {
+		errorJSON(w, r, http.StatusRequestEntityTooLarge)
+		return
+	}
+	for _, ids := range req.Recs {
+		if len(ids) > MaxRecsPerEntity {
+			errorJSON(w, r, http.StatusRequestEntityTooLarge)
+			return
+		}
+	}
+	ctx := WithHub(r.Context(), h)
+	resp, status := h.sync(ctx, req)
+	if status != http.StatusOK {
+		errorJSON(w, r, status)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+type plannedSub struct {
+	num    int
+	tag    string
+	spec   *RegionSpec
+	params map[string]string
+}
+
+// syncRun is one sync request as it is answered.
+type syncRun struct {
+	h       *Hub
+	ctx     context.Context
+	uid     string
+	req     syncRequest
+	resp    syncResponse
+	cs      *connState
+	tracked bool
+	planned []plannedSub
+}
+
+func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
+	uid := viewer(ctx)
+	run := &syncRun{h: h, ctx: ctx, uid: uid, req: req,
+		resp: syncResponse{Subs: map[string]regionOut{}, Gone: []int{}, Recs: map[string]map[string]recordOut{}, Lost: map[string][]string{}}}
+	run.cs, run.tracked = h.conn(req.C, uid)
+	if run.tracked {
+		for _, num := range req.Drop {
+			if num != recordsSub {
+				h.unregister(run.cs, num)
+			}
+		}
+	}
+	run.plan()
+	// Register before read: a write that commits after this point marks
+	// the subscription stale, so a read that missed it is read again.
+	if run.tracked && !run.register() {
+		return run.resp, http.StatusRequestEntityTooLarge
+	}
+	if h.afterRegister != nil {
+		h.afterRegister()
+	}
+	if status := run.renderRegions(); status != http.StatusOK {
+		return run.resp, status
+	}
+	sort.Ints(run.resp.Gone)
+	return run.resp, run.readAllRecords()
+}
+
+// plan verifies each listed region; one that fails is gone.
+func (s *syncRun) plan() {
+	for _, sub := range s.req.Subs {
+		if sub.I == recordsSub {
+			continue
+		}
+		d, ok := s.h.verify(s.uid, sub.D)
+		spec := region(d.Name)
+		if !ok || spec == nil {
+			s.markGone(sub.I)
+			continue
+		}
+		s.planned = append(s.planned, plannedSub{num: sub.I, tag: sub.Tag, spec: spec, params: d.Params})
+	}
+}
+
+func (s *syncRun) markGone(num int) {
+	s.resp.Gone = append(s.resp.Gone, num)
+	if s.tracked {
+		s.h.unregister(s.cs, num)
+	}
+}
+
+// register puts every planned region's topics, and the held records'
+// topics, on the connection. It reports false past the subscription cap.
+func (s *syncRun) register() bool {
+	nums := make([]int, len(s.planned))
+	for i, p := range s.planned {
+		nums[i] = p.num
+	}
+	if !s.h.fits(s.cs, nums) {
+		return false
+	}
+	for _, p := range s.planned {
+		if !s.h.register(s.cs, p.num, regionTopics(p.spec, p.params, s.uid)) {
+			return false
+		}
+	}
+	// recs, when present, is every record the page holds.
+	if s.req.Recs != nil {
+		var recTopics []string
+		for entity, ids := range s.req.Recs {
+			for id := range ids {
+				recTopics = append(recTopics, recordTopic(entity, id))
+			}
+		}
+		s.h.register(s.cs, recordsSub, recTopics)
+	}
+	return true
+}
+
+// renderRegions renders each planned region as the caller and keeps
+// the ones whose content tag changed.
+func (s *syncRun) renderRegions() int {
+	for _, p := range s.planned {
+		html, err := p.spec.Render(s.ctx, p.params)
+		if err != nil {
+			if !gone(err) {
+				s.h.env.Logger.Error("live: region render failed", "region", p.spec.Name, "err", err)
+				return http.StatusInternalServerError
+			}
+			s.markGone(p.num)
+			continue
+		}
+		if tag := contentTag(html); tag != p.tag {
+			s.resp.Subs[itoa(p.num)] = regionOut{Tag: tag, HTML: html}
+		}
+	}
+	return http.StatusOK
+}
+
+func (s *syncRun) readAllRecords() int {
+	for _, entity := range sortedKeys(s.req.Recs) {
+		held := s.req.Recs[entity]
+		if len(held) == 0 {
+			continue
+		}
+		if err := s.readEntity(entity, held); err != nil {
+			s.h.env.Logger.Error("live: record read failed", "entity", entity, "err", err)
+			return http.StatusInternalServerError
+		}
+	}
+	return http.StatusOK
+}
+
+// readEntity answers the held records of entity: a new version with its
+// fields, or lost when the caller can no longer read the record.
+func (s *syncRun) readEntity(entity string, held map[string]string) error {
+	rows, err := s.h.readRecords(s.ctx, entity, held)
+	if gone(err) {
+		s.resp.Lost[entity] = sortedKeys(held)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, id := range sortedKeys(held) {
+		row, ok := rows[id]
+		if !ok {
+			s.resp.Lost[entity] = append(s.resp.Lost[entity], id)
+			continue
+		}
+		if v := Version(row); v != held[id] {
+			s.putRecord(entity, id, v, row)
+		}
+	}
+	return nil
+}
+
+func (s *syncRun) putRecord(entity, id, v string, row map[string]any) {
+	out := recordOut{V: v, F: map[string]render.HTML{}}
+	for _, col := range s.req.Fields[entity] {
+		if f := field(entity, col); f != nil {
+			out.F[col] = f.Render(s.ctx, row)
+		}
+	}
+	if s.resp.Recs[entity] == nil {
+		s.resp.Recs[entity] = map[string]recordOut{}
+	}
+	s.resp.Recs[entity][id] = out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// readRecords loads the held records of entity in one scoped list read.
+func (h *Hub) readRecords(ctx context.Context, entity string, held map[string]string) (map[string]map[string]any, error) {
+	rd, err := h.env.Reader(ctx, entity)
+	if err != nil {
+		return nil, err
+	}
+	key := h.keyColumn(entity)
+	ids := sortedKeys(held)
+	rows, err := rd.List(crud.ListOptions{Where: &filter.Predicate{Field: key, Op: filter.OpIn, Values: ids}, Limit: len(ids)})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]any, len(rows))
+	for _, row := range rows {
+		if id, ok := rowKey(row, key); ok {
+			out[id] = row
+		}
+	}
+	return out, nil
+}
+
+// regionTopics is what a region subscription listens to for viewer uid.
+func regionTopics(spec *RegionSpec, params map[string]string, uid string) []string {
+	var out []string
+	for _, d := range spec.Deps {
+		specific := false
+		for _, col := range d.By {
+			if v, ok := params[col]; ok {
+				out = append(out, columnTopic(d.Entity, col, v))
+				specific = true
+			}
+		}
+		if d.Actor != "" && uid != "" {
+			out = append(out, columnTopic(d.Entity, d.Actor, uid))
+			specific = true
+		}
+		if !specific {
+			out = append(out, entityTopic(d.Entity))
+		}
+	}
+	return out
+}
+
+func (h *Hub) unregister(cs *connState, num int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dropSubLocked(cs, num)
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
