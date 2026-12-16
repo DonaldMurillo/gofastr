@@ -274,3 +274,132 @@ func TestRecoveredWalksEachErrorLayer(t *testing.T) {
 		t.Fatalf("Recovered(Join with a cyclic error) = %q, want type fallback", got)
 	}
 }
+
+// innerErr is the first field of outer, so a pointer to it has outer's
+// address.
+type innerErr struct{ msg string }
+
+func (e *innerErr) Error() string { return e.msg }
+
+type outer struct {
+	inner innerErr
+	m     map[string]any
+}
+
+// aliasErr unwraps to the first field of the struct it points to and
+// formats the struct's map.
+type aliasErr struct{ o *outer }
+
+func (e *aliasErr) Error() string { return fmt.Sprint(e.o.m) }
+
+func (e *aliasErr) Unwrap() error { return &e.o.inner }
+
+// sliceErr unwraps to a prefix of its own slice, which starts at the same
+// address.
+type sliceErr struct{ all multiErr }
+
+type multiErr []error
+
+func (m multiErr) Error() string { return fmt.Sprint([]error(m)) }
+
+func (e *sliceErr) Error() string { return e.all.Error() }
+
+func (e *sliceErr) Unwrap() []error { return []error{e.all[:1]} }
+
+// cycRowsErr formats rows whose struct or array elements hold a map.
+type cycRowsErr struct {
+	rows []struct{ m map[string]any }
+	grid [][1]map[string]any
+}
+
+func (e *cycRowsErr) Error() string { return fmt.Sprint(e.rows, e.grid) }
+
+// The walk skips the errors a layer unwraps to by address and type, so a
+// parent whose first field is the error it unwraps to, or a slice prefix,
+// is still walked; struct and array elements that hold maps are walked.
+func TestRecoveredSkipsOnlyTheUnwrappedError(t *testing.T) {
+	m := map[string]any{}
+	m["self"] = m
+	a := &aliasErr{o: &outer{inner: innerErr{msg: "inner"}, m: m}}
+	if got := Recovered(a); got != "<*textsafe.aliasErr>" {
+		t.Fatalf("Recovered(error unwrapping to its first field) = %q, want type fallback", got)
+	}
+	s := &sliceErr{all: multiErr{errors.New("a"), errors.New("b"), &cyclicStateErr{m: m}}}
+	if got := Recovered(s); got != "<*textsafe.sliceErr>" {
+		t.Fatalf("Recovered(error unwrapping to a slice prefix) = %q, want type fallback", got)
+	}
+	r := &cycRowsErr{rows: []struct{ m map[string]any }{{m: m}}}
+	if got := Recovered(r); got != "<*textsafe.cycRowsErr>" {
+		t.Fatalf("Recovered(cyclic map in a struct slice element) = %q, want type fallback", got)
+	}
+	r = &cycRowsErr{grid: [][1]map[string]any{{m}}}
+	if got := Recovered(r); got != "<*textsafe.cycRowsErr>" {
+		t.Fatalf("Recovered(cyclic map in an array slice element) = %q, want type fallback", got)
+	}
+}
+
+// The 64-layer cap is on the length of an Unwrap chain; a wide Join is
+// bounded by the node budget instead, and each joined error is a layer.
+func TestRecoveredJoinsAreBoundedByBudgetNotLayers(t *testing.T) {
+	errs := make([]error, 1000)
+	for i := range errs {
+		errs[i] = errors.New("e")
+	}
+	if got := Recovered(errors.Join(errs...)); got != strings.Repeat("e", 1000) {
+		t.Fatalf("Recovered(Join of 1000) = %.40q, want every message", got)
+	}
+	w := fmt.Errorf("a: %w", fmt.Errorf("b: %w", fmt.Errorf("c: %w", errors.New("root"))))
+	if got := Recovered(errors.Join(w, w)); got != "a: b: c: roota: b: c: root" {
+		t.Fatalf("Recovered(Join of 3-wrap errors) = %q, want both messages", got)
+	}
+	wide := make([]error, 2*maxRecoveredNodes)
+	for i := range wide {
+		wide[i] = errors.New("e")
+	}
+	start := time.Now()
+	if got := Recovered(errors.Join(wide...)); got != "<*errors.joinError>" {
+		t.Fatalf("Recovered(Join past the budget) = %.40q, want type fallback", got)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Recovered(Join past the budget) took %v", elapsed)
+	}
+}
+
+// A map whose keys and values hold no references is not iterated.
+func TestRecoveredSkipsReferenceFreeMaps(t *testing.T) {
+	big := make(map[int]int, 1<<16)
+	for i := range 1 << 16 {
+		big[i] = i
+	}
+	maps := make([]map[int]int, 1024)
+	for i := range maps {
+		maps[i] = big
+	}
+	start := time.Now()
+	if got := Recovered(&mapsErr{maps: maps}); got != "ok" {
+		t.Fatalf("Recovered(error holding shared int maps) = %q, want ok", got)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Recovered(error holding shared int maps) took %v", elapsed)
+	}
+}
+
+type mapsErr struct{ maps []map[int]int }
+
+func (*mapsErr) Error() string { return "ok" }
+
+// Every error a layer unwraps to is charged to the budget before it is put
+// in the skip set, so a Join wider than the budget stops building it there.
+func TestRecoveredChargesUnwrappedErrorsToTheBudget(t *testing.T) {
+	wide := make([]error, 2*maxRecoveredNodes)
+	for i := range wide {
+		wide[i] = errors.New("e")
+	}
+	w := &walk{budget: maxRecoveredNodes}
+	if w.isSafeLayer(errors.Join(wide...), 0) {
+		t.Fatal("isSafeLayer(Join past the budget) = true, want false")
+	}
+	if len(w.skip) > maxRecoveredNodes {
+		t.Fatalf("skip set grew to %d entries, past the %d-node budget", len(w.skip), maxRecoveredNodes)
+	}
+}
