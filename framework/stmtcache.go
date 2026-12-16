@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/internal/stmtcache"
 )
 
 // defaultSQLiteStmtCache is the statement cache size a SQLite DB gets when
@@ -17,13 +17,13 @@ const defaultSQLiteStmtCache = 128
 type stmtCacheSetting struct {
 	size  int
 	set   bool
-	cache *db.StmtCache
+	cache *stmtcache.Cache
 }
 
 // WithStatementCache keeps up to n prepared statements for the App's DB,
 // reused by CRUD reads and writes, typed queries and relation loads. Zero
 // turns the cache off. Without this option a SQLite DB caches 128 and any
-// other DB caches none. db.StmtCacheFor(app.DB).Stats() reads its counters.
+// other DB caches none. App.StatementCache reads its counters.
 func WithStatementCache(n int) AppOption {
 	return func(a *App) {
 		a.stmtCache.size = max(n, 0)
@@ -31,10 +31,33 @@ func WithStatementCache(n int) AppOption {
 	}
 }
 
-// resetStmtCache drops pool's cached statements after a migration run.
-func resetStmtCache(pool *sql.DB) { db.StmtCacheFor(pool).Reset() }
+// StatementCache is a handle on an App's prepared statement cache. The
+// zero value is a cache that is off: Stats reports zeros and Reset does
+// nothing.
+type StatementCache struct{ c *stmtcache.Cache }
 
-// attachStmtCache attaches the configured cache to a.DB and closes it on
+// StatementCacheStats is a snapshot of the cache's counters. Prepares
+// counts the prepares the cache asked for; database/sql also prepares a
+// cached statement once on each pool connection that first runs it.
+type StatementCacheStats struct {
+	Hits, Misses, Prepares, Evictions uint64
+	Len                               int
+}
+
+// StatementCache returns a handle on the App's prepared statement cache.
+func (a *App) StatementCache() StatementCache { return StatementCache{a.stmtCache.cache} }
+
+// Stats returns the cache's counters.
+func (s StatementCache) Stats() StatementCacheStats {
+	st := s.c.Stats()
+	return StatementCacheStats{Hits: st.Hits, Misses: st.Misses, Prepares: st.Prepares, Evictions: st.Evictions, Len: st.Len}
+}
+
+// Reset drops every cached statement. Call it after DDL the App did not
+// run itself, such as a direct migrate call.
+func (s StatementCache) Reset() { s.c.Reset() }
+
+// attachStmtCache builds the configured cache for a.DB and closes it on
 // Shutdown.
 func (a *App) attachStmtCache() {
 	if a.DB == nil {
@@ -43,10 +66,10 @@ func (a *App) attachStmtCache() {
 	if !a.stmtCache.set && isSQLiteDriver(a.DB) {
 		a.stmtCache.size = defaultSQLiteStmtCache
 	}
-	if a.stmtCache.size == 0 {
+	c := stmtcache.New(a.DB, a.stmtCache.size)
+	if c == nil {
 		return
 	}
-	c := db.NewStmtCache(a.DB, a.stmtCache.size)
 	a.stmtCache.cache = c
 	a.OnStop(c.Close)
 }
@@ -61,7 +84,7 @@ func isSQLiteDriver(pool *sql.DB) bool {
 	return t != nil && strings.Contains(t.PkgPath(), "sqlite")
 }
 
-func writeStmtCacheMetrics(w io.Writer, s db.StmtCacheStats) {
+func writeStmtCacheMetrics(w io.Writer, s StatementCacheStats) {
 	for _, m := range []struct {
 		name, help, kind string
 		v                uint64

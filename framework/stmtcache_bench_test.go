@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/crud"
-	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/dsl"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/internal/sqlcount"
 )
 
@@ -90,7 +90,7 @@ func BenchmarkStmtCacheSQL(b *testing.B) {
 	pool, counter := openStmtBenchDB(b, "", 1)
 	app := setupBlogDomain(b, pool, 1000, 0)
 	// Record each statement as run directly, with its arguments.
-	db.StmtCacheFor(app.DB).Close()
+	app.stmtCache.cache.Close()
 	ch := stmtBenchHandler(b, app)
 	ctx := benchContexts(b).authed
 	for _, op := range stmtBenchOps(b, ch) {
@@ -235,18 +235,52 @@ type stmtCacheBenchMode struct {
 	enable func(b *testing.B, app *App)
 }
 
-// off closes the cache NewApp attaches to SQLite by default; on keeps it.
+// off closes the cache NewApp builds for SQLite by default; on keeps it.
 var stmtCacheBenchModes = []stmtCacheBenchMode{
 	{"off", func(b *testing.B, app *App) {
-		c := db.StmtCacheFor(app.DB)
+		c := app.stmtCache.cache
 		if c == nil {
 			b.Fatal("no default statement cache on SQLite")
 		}
 		c.Close()
 	}},
 	{"on", func(b *testing.B, app *App) {
-		if db.StmtCacheFor(app.DB) == nil {
+		if app.stmtCache.cache == nil {
 			b.Fatal("no default statement cache on SQLite")
 		}
 	}},
+}
+
+// BenchmarkStmtCacheVaryingIn runs reads whose IN list length changes each
+// call: list pages of 1 to 64 rows with their authors included, and an
+// "in" filter of 1 to 256 ids, as the live sync's held-record read sends.
+// The in filter's 256 texts churn a 128-statement cache.
+func BenchmarkStmtCacheVaryingIn(b *testing.B) {
+	ids := make([]string, 256)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("p%d", i*3)
+	}
+	ops := []stmtBenchOp{
+		{"include-pages", func(ctx context.Context, ch *crud.CrudHandler, i int) error {
+			_, err := ch.ListAll(ctx, crud.ListOptions{Limit: 1 + i%64, Includes: []string{"author"}})
+			return err
+		}},
+		{"in-filter", func(ctx context.Context, ch *crud.CrudHandler, i int) error {
+			held := ids[:1+i%len(ids)]
+			_, err := ch.ListAll(ctx, crud.ListOptions{Where: &filter.Predicate{Field: "id", Op: filter.OpIn, Values: held}, Limit: len(held)})
+			return err
+		}},
+	}
+	for _, mode := range stmtCacheBenchModes {
+		b.Run(mode.name, func(b *testing.B) {
+			pool, counter := openStmtBenchDB(b, "", 1)
+			app := setupBlogDomain(b, pool, 1000, 0)
+			mode.enable(b, app)
+			ch := stmtBenchHandler(b, app)
+			ctx := benchContexts(b).authed
+			for _, op := range ops {
+				b.Run(op.name, func(b *testing.B) { benchOp(b, ctx, ch, counter, op) })
+			}
+		})
+	}
 }
