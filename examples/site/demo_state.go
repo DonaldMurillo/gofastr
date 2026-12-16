@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 )
 
 const (
@@ -176,12 +177,13 @@ func isValidDemoID(s string) bool {
 	return true
 }
 
-// setDemoCookie writes the site-demo cookie. Secure is set on TLS (direct or
-// behind an https-terminating proxy) so it survives there, and left off on a
-// plaintext loopback dev origin where a Secure cookie would be dropped. Not an
-// auth cookie, so no __Host- prefix, just Lax + HttpOnly + a bounded MaxAge.
+// setDemoCookie writes the site-demo cookie. Secure is set on TLS (direct, or
+// behind a proxy listed in AppConfig.TrustedProxies) so it survives there, and
+// left off on a plaintext loopback dev origin where a Secure cookie would be
+// dropped. Not an auth cookie, so no __Host- prefix, just Lax + HttpOnly + a
+// bounded MaxAge.
 func setDemoCookie(w http.ResponseWriter, r *http.Request, id string) {
-	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	secure := handler.IsHTTPS(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     demoCookieName,
 		Value:    id,
