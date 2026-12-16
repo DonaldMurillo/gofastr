@@ -62,7 +62,6 @@ boot	6	failed
 boot	6	form
 boot	6	form
 boot	6	load
-boot	6	mode
 boot	6	msg
 boot	6	name
 boot	6	name
@@ -77,6 +76,7 @@ boot	6	sub
 boot	6	target
 boot	6	url
 boot	6	v
+boot	8	G
 boot	8	G
 boot	8	action
 boot	8	enctype

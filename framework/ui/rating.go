@@ -58,7 +58,8 @@ type RatingConfig struct {
 	// Shape is ignored when Icon is set.
 	Shape RatingShape
 	// Icon replaces the bundled glyph in every star; draw it in
-	// currentColor so the selected fill shows.
+	// currentColor so the selected fill shows. Because Icon repeats once
+	// per star, custom SVGs must not contain id attributes.
 	Icon render.HTML
 	// Size is 24px by default, 16px small and 32px large.
 	Size RatingSize
@@ -108,6 +109,9 @@ func RatingInput(cfg RatingConfig) render.HTML {
 	default:
 		panic("ui: RatingInput unknown Gap " + string(cfg.Gap) +
 			`. Pick one of: "" (default), tight, loose, wide`)
+	}
+	if ratingIconHasID(cfg.Icon) {
+		panic("ui: RatingInput Icon must not contain id attributes (the icon repeats per star)")
 	}
 
 	var mods []string

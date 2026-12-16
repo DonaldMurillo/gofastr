@@ -119,10 +119,9 @@
   // reads it once; if a name is missing from the manifest, we fall
   // back to an un-versioned URL (works in dev, may pollute caches in
   // prod, the manifest is the source of truth).
-  const _moduleManifest = (() => {
-    // Live pages assign the global via /__gofastr/manifest.js (loaded
-    // before runtime.js); export mode keeps the inline JSON block.
-    if (window.__gofastr_runtime_modules) return window.__gofastr_runtime_modules;
+  // Live pages assign the global via /__gofastr/manifest.js (loaded
+  // before runtime.js); export mode keeps the inline JSON block.
+  const _moduleManifest = window.__gofastr_runtime_modules || (() => {
     try {
       return JSON.parse(document.getElementById('gofastr-runtime-modules')?.textContent || '{}');
     } catch (_) { return {}; }
@@ -196,9 +195,7 @@
   // the user's click or submit in silence. When RPC was compiled into
   // core that could not happen; carving it out reintroduced the risk, so
   // failure has to be loud, and a form has to still go somewhere.
-  const _rpcUnavailable = () => {
-    console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
-  };
+  const _rpcUnavailable = () => console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
   // A submit button can override the form's action, encoding and browsing
   // context. Resolve those before deciding whether the browser should own it.
   const _formAttr = (form, submitter, name) => submitter && submitter.hasAttribute('form' + name)
@@ -216,7 +213,7 @@
     // to a raw error and everything they typed is gone, strictly worse
     // than staying put. An application/json enctype is unsendable natively
     // for the same reason. In those cases the warning is the whole remedy.
-    if (form.hasAttribute('data-cui-rpc') || form.hasAttribute('data-kiln-tool')) return;
+    if (form.matches('[data-cui-rpc],[data-kiln-tool]')) return;
     // The bridge POSTs a form with no method and fetches PUT/PATCH as given;
     // the browser would send either as a GET with the fields in the URL.
     // A GET carries no body, so its enctype never blocks the replay.
@@ -243,14 +240,16 @@
   // _rpc hands an interaction to the RPC module once it is in. One that
   // a navigation committed past meanwhile (_navShown moved) is dropped:
   // the dispatch reads its form when it goes out, and a layout form that
-  // outlived the swap posted the next page's unsaved edits. The widgets
+  // outlived the swap posted the next page's unsaved edits. A module
+  // that failed to load is dropped the same way, so the caller's native
+  // fallback never submits the next page's edits either. The widgets
   // module's scoped listeners call it too.
   const _rpc = window.__gofastr._rpc = (n, s, o, G = window.__gofastr, e = G._navShown) =>
-    loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o));
+    loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o), (x) => { if (e === G._navShown) throw x; });
 
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
     document.__fuiGlobalDispatch = true;
-    document.addEventListener('click', async (e) => {
+    document.addEventListener('click', (e) => {
       // A MOUNTED widget root (its own listener wired: __fuiW, set and
       // cleared by the widgets module) owns its RPC clicks. SSR-inlined
       // chrome the catalog has not mounted yet has no listener, so the
@@ -264,10 +263,10 @@
       const node = e.target.closest('[data-cui-rpc],[data-kiln-tool]');
       if (!node || node.tagName === 'FORM' || node.matches('[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
       e.preventDefault();
-      try { await _rpc(node); } catch (_) { _rpcUnavailable(); }
+      _rpc(node).catch(_rpcUnavailable);
     });
 
-    document.addEventListener('submit', async (e) => {
+    document.addEventListener('submit', (e) => {
       const form = e.target.closest('form');
       if (!form || e.defaultPrevented || form._cuiNativeSubmit === true) return;
       // Confirm gate runs BEFORE every branch below, so a plain native
@@ -282,10 +281,14 @@
       const msg = sub?.getAttribute('data-cui-confirm') || form.getAttribute('data-cui-confirm');
       if (msg && !form._ok) {
         e.preventDefault();
-        loadModule('confirm').then(() => window.__gofastr.confirm(form, sub));
+        // The page generation rides to the confirm module, taken before
+        // it loads: a navigation that commits during the load or while
+        // the dialog is open drops the question and the replay.
+        const G = window.__gofastr, g = G._navShown;
+        loadModule('confirm').then(() => G.confirm(form, sub, g));
         return;
       }
-      if (!form.hasAttribute('data-cui-rpc') && !form.hasAttribute('data-kiln-tool')) {
+      if (!form.matches('[data-cui-rpc],[data-kiln-tool]')) {
         const target = _formAttr(form, sub, 'target') ?? document.querySelector('base[target]')?.getAttribute('target');
         const method = (_formAttr(form, sub, 'method') || '').toLowerCase();
         const enctype = (_formAttr(form, sub, 'enctype') || '').toLowerCase();
@@ -298,7 +301,7 @@
         if (enctype !== 'application/json' && !form.hasAttribute('data-cui-spa')) return;
       }
       e.preventDefault();
-      try { await _rpc(form, null, { confirmed: true, submitter: sub }); } catch (_) { _rpcFormFallback(form, sub); }
+      _rpc(form, null, { confirmed: true, submitter: sub }).catch(() => _rpcFormFallback(form, sub));
     });
 
     document.addEventListener('input', (e) => {
@@ -338,7 +341,7 @@
     // while a fetch is in flight cost nothing: loadModule dedups.
     const names = node.getAttribute('data-cui-prefetch').split(/\s+/).filter(Boolean);
     for (const n of names) {
-      loadModule(n).then(() => { _prefetchAttempted.add(node); }, () => {});
+      loadModule(n).then(() => _prefetchAttempted.add(node), () => {});
     }
   }
   document.addEventListener('pointerover', _prefetch, { capture: true, passive: true });
@@ -467,9 +470,7 @@
   // always-loaded runtime, and the loop body below is the same for
   // both tables: what it does with a descriptor is already right.
   const _interactionReplay = new WeakSet();
-  const _warnModuleUnavailable = (name) => {
-    console.warn('[gofastr] ' + name + ' module unavailable — retrying may help');
-  };
+  const _warnModuleUnavailable = (name) => console.warn('[gofastr] ' + name + ' module unavailable — retrying may help');
   // The selector is guarded, not trusted. The Go registry validates
   // every descriptor it builds, but the behaviours block is JSON the
   // host hands the page, and a hand-written or corrupted one can carry
@@ -623,13 +624,12 @@
   // Runs at boot and after SPA navigation.
   const _injectSignalAria = () => {
     document.querySelectorAll('[data-cui-signal]').forEach((node) => {
-      const mode = node.getAttribute('data-cui-signal-mode') || 'text';
-      if (mode !== 'text') return;
+      if ((node.getAttribute('data-cui-signal-mode') || 'text') !== 'text') return;
       // role is a token list (padding, fallbacks): any alert or status
       // token already carries live semantics, so polite would downgrade it.
       const role = node.getAttribute('role');
       if (!role) node.setAttribute('role', 'status');
-      if (role && !/(^|\s)(alert|status)(\s|$)/i.test(role) && !node.getAttribute('aria-live')) node.setAttribute('aria-live', 'polite');
+      else if (!/(^|\s)(alert|status)(\s|$)/i.test(role) && !node.getAttribute('aria-live')) node.setAttribute('aria-live', 'polite');
       if (!node.getAttribute('aria-atomic')) node.setAttribute('aria-atomic', 'true');
     });
   };
@@ -723,7 +723,7 @@
     // `deferred` list loads the parallel-parts machinery. The address
     // walk that decides whether the ENVELOPE module boot-loads too
     // lives in src/parts.js (module-side: a plain page never runs it).
-    if (routes.some((r) => r.deferred && r.deferred.length)) loadModule('parts');
+    if (routes.some((r) => r.deferred?.length)) loadModule('parts');
     // Compiled server actions: the manifest names each screen's action
     // hash; the loader module fetches per-screen scripts on navigation.
     // Pages without actions load nothing.

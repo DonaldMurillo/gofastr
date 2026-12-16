@@ -62,7 +62,7 @@
     return count === st.items.length;
   }
 
-  function layout(bar, force) {
+  function layout(bar, force, savedActive, savedOpen) {
     const st = states.get(bar);
     if (!st) return;
     if (!bar.isConnected) {
@@ -70,6 +70,12 @@
       observed.delete(bar);
       return;
     }
+    if (st.menu.parentElement !== bar || !st.menu.contains(st.panel)) {
+      wire(bar);
+      return;
+    }
+    const active = savedActive || document.activeElement;
+    const wasOpen = savedOpen !== undefined ? savedOpen : st.menu.open;
     if (!itemsMatch(bar, st)) {
       const next = collectItems(bar, st.menu, st.panel, st.items);
       if (next.length === 0) {
@@ -86,8 +92,6 @@
 
     const menu = st.menu;
     const panel = st.panel;
-    const wasOpen = menu.open;
-    const active = document.activeElement;
     const trigger = directChild(menu, 'summary');
     const restored = panel.querySelector('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex]');
     function restoreFocus() {
@@ -167,15 +171,44 @@
       })
     : null;
 
+  function placeUntrackedPanelKids(bar, menu, panelKids, prevItems) {
+    const prevSet = new Set(prevItems);
+    let missingIdx = prevItems.findIndex((el) => !bar.contains(el));
+    const missingAnchor = () => {
+      if (missingIdx < 0) return menu;
+      for (let i = missingIdx + 1; i < prevItems.length; i++) {
+        if (bar.contains(prevItems[i])) return prevItems[i];
+      }
+      return menu;
+    };
+    const anchors = panelKids.map((el, i) => {
+      if (prevSet.has(el)) return null;
+      for (let j = i + 1; j < panelKids.length; j++) {
+        if (prevSet.has(panelKids[j])) return { el, before: panelKids[j] };
+      }
+      for (let j = i - 1; j >= 0; j--) {
+        if (prevSet.has(panelKids[j])) return { el, after: panelKids[j] };
+      }
+      return { el, before: missingAnchor() };
+    });
+    restoreLive(bar, menu, prevItems);
+    for (const a of anchors) {
+      if (!a) continue;
+      if (a.after && a.after.parentNode === bar) bar.insertBefore(a.el, a.after.nextSibling);
+      else bar.insertBefore(a.el, a.before && a.before.parentNode === bar ? a.before : menu);
+    }
+  }
+
   function collectItems(bar, menu, panel, prevItems) {
-    if (prevItems) restoreLive(bar, menu, prevItems);
+    if (prevItems) {
+      placeUntrackedPanelKids(bar, menu, Array.from(panel.children), prevItems);
+    }
+    while (panel.firstElementChild) {
+      bar.insertBefore(panel.firstElementChild, menu);
+    }
     const items = [];
     for (let el = bar.firstElementChild; el; el = el.nextElementSibling) {
       if (el !== menu) items.push(el);
-    }
-    for (let el = panel.firstElementChild; el; el = el.nextElementSibling) {
-      bar.insertBefore(el, menu);
-      items.push(el);
     }
     const indexed = !prevItems && items.every((el) => el.hasAttribute('data-hui-toolbar-idx'));
     if (indexed) {
@@ -200,13 +233,15 @@
       schedule(bar, true);
       return;
     }
+    const active = document.activeElement;
+    const wasOpen = prev ? menu.open : false;
     const items = collectItems(bar, menu, panel, prev && prev.menu === menu && prev.panel === panel ? prev.items : null);
     if (items.length === 0) {
       disarm(bar, menu);
       return;
     }
 
-    menu.open = false;
+    menu.open = wasOpen;
     panel.removeAttribute('popover');
     states.set(bar, { menu, panel, items, lastWidth: -1 });
     bar.setAttribute('data-hui-toolbar-ready', '');
@@ -214,7 +249,7 @@
       observed.add(bar);
       if (ro) ro.observe(bar);
     }
-    layout(bar, true);
+    layout(bar, true, active, wasOpen);
   }
 
   function scan(root) {

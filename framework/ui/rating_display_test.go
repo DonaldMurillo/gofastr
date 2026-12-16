@@ -104,12 +104,20 @@ func TestRatingCustomIconPartialFill(t *testing.T) {
 func TestRatingCustomIconRejectsIDs(t *testing.T) {
 	for _, bad := range []render.HTML{
 		`<svg viewBox="0 0 24 24"><defs><linearGradient id="g"/></defs></svg>`,
+		`<svg viewBox="0 0 24 24"><defs><linearGradient x1="0"id="g"/></defs></svg>`,
 		`<svg viewBox="0 0 24 24"><title ID = 't'>star</title></svg>`,
 	} {
-		assertPanics(t, string(bad), func() { Rating(RatingDisplayConfig{Value: 3.5, Icon: bad}) })
+		assertPanics(t, "Rating "+string(bad), func() { Rating(RatingDisplayConfig{Value: 3.5, Icon: bad}) })
+		assertPanics(t, "RatingInput "+string(bad), func() { RatingInput(RatingConfig{Name: "r", Label: "Rate", Icon: bad}) })
 	}
-	// data-id and width must not false-positive.
-	_ = Rating(RatingDisplayConfig{Value: 3.5, Icon: `<svg width="24" data-id="x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`})
+	// data-id, width, attribute values, and text nodes must not false-positive.
+	for _, ok := range []render.HTML{
+		`<svg width="24" data-id="x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`,
+		`<svg aria-label="Grid id=4" viewBox="0 0 24 24"><desc>user id = 3</desc><circle cx="12" cy="12" r="10"/></svg>`,
+	} {
+		_ = Rating(RatingDisplayConfig{Value: 3.5, Icon: ok})
+		_ = RatingInput(RatingConfig{Name: "r", Label: "Rate", Icon: ok})
+	}
 }
 
 // The display sizes to its glyphs: nothing in its sheet reaches for the

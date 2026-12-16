@@ -32,13 +32,20 @@
     return null;
   }
 
-  function ask(el) {
+  // ask asks el's question on page generation e (NS._navShown when the
+  // caller took it, before this module loaded). A navigation that
+  // committed since makes it the left page's question: it is not asked,
+  // and an accept given after one commits counts as a decline, since
+  // what it would send is a layout form holding the next page's edits.
+  function ask(el, e = NS._navShown) {
+    const live = () => e === NS._navShown;
+    if (!live()) return Promise.resolve(false);
     return askWords({
       message: el.getAttribute(A) || '',
       title: el.getAttribute(A + '-title'),
       accept: el.getAttribute(A + '-accept'),
       danger: el.getAttribute(A + '-tone') === 'danger',
-    });
+    }).then((ok) => ok && live());
   }
 
   // One question at a time. A second ask while one waits on its sheets
@@ -138,10 +145,12 @@
   // confirmSubmit finishes a submit the boot gate cancelled. The
   // submitter's data-cui-confirm wins over the form's; on an accept the
   // form submits again, marked for the one synchronous re-dispatch
-  // requestSubmit makes so the gate lets it through.
-  function confirmSubmit(form, sub) {
+  // requestSubmit makes so the gate lets it through. e is the page
+  // generation the submit was made on (see ask): nothing is asked or
+  // submitted once a navigation has committed past it.
+  function confirmSubmit(form, sub, e) {
     const el = sub && sub.getAttribute(A) ? sub : form;
-    return ask(el).then((ok) => {
+    return ask(el, e).then((ok) => {
       if (!ok) return;
       form._ok = true;
       try {

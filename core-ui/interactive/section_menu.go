@@ -140,11 +140,13 @@ func activeItem(cfg SectionMenuConfig) (SectionItem, string, bool) {
 	return SectionItem{}, "", false
 }
 
-// marked reports whether it renders as the current page: Active, unless its href is one the link
-// renders without (urlsafe refuses /a\b). Marked there, the href-less link stood beside the one
-// the matcher, which skips it, would have chosen, and hydration lit that one too.
+// marked reports whether it renders as the current page: Active, unless its href names no page
+// the matcher would mark (sectionMenuLinksAPage): one the link renders without (urlsafe refuses
+// /a\b), a fragment once its ends are trimmed (" #sec") or blank ("   "). Marked there, the link
+// stood beside the one the matcher, which skips it, would have chosen, and hydration lit that one
+// too: two current pages.
 func (it SectionItem) marked() bool {
-	return it.Active && (it.Href == "" || urlsafe.OK(it.Href, urlsafe.Anchor))
+	return it.Active && (it.Href == "" || sectionMenuLinksAPage(it.Href))
 }
 
 func sectionMenuFilter(cfg SectionMenuConfig) render.HTML {
@@ -278,6 +280,16 @@ func sectionMenuEscape(s, set string) string {
 	return b.String()
 }
 
+// sectionMenuLinksAPage reports whether href names a page. An empty or fragment-only href names
+// no other page: it is never current and never makes a tab strip. Nor does one the link renders
+// without (urlsafe refuses it: a backslash, a scheme it does not allow): the browser's sweep
+// skips an href-less link, and a server mark on it sat beside the one hydration added to the
+// next match (/a\b before /a/b).
+func sectionMenuLinksAPage(href string) bool {
+	t := sectionMenuTrim(href)
+	return t != "" && t[0] != '#' && urlsafe.OK(href, urlsafe.Anchor)
+}
+
 // sectionMenuTrim drops what the browser's URL parser strips from either end of an href: ASCII
 // spaces and controls. " /orders" links /orders and " #sec" is a fragment, in the browser's sweep
 // and so here.
@@ -393,22 +405,14 @@ func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href str
 	}
 	cur := sectionMenuURLKey(currentPath, currentPath)
 	bare, _, _ := strings.Cut(cur, "?")
-	// An empty or fragment-only href names no other page: it is never current and never makes a
-	// tab strip. Nor does one the link renders without (urlsafe refuses it: a backslash, a
-	// scheme it does not allow): the browser's sweep skips an href-less link, and a server mark
-	// on it sat beside the one hydration added to the next match (/a\b before /a/b).
-	linksAPage := func(href string) bool {
-		t := sectionMenuTrim(href)
-		return t != "" && t[0] != '#' && urlsafe.OK(href, urlsafe.Anchor)
-	}
 	strip := false
 	sectionMenuEachHref(cfg, func(href string) {
-		if p, _, ok := strings.Cut(sectionMenuURLKey(currentPath, href), "?"); ok && p == bare && linksAPage(href) {
+		if p, _, ok := strings.Cut(sectionMenuURLKey(currentPath, href), "?"); ok && p == bare && sectionMenuLinksAPage(href) {
 			strip = true
 		}
 	})
 	return func(href string) (bool, bool) {
-		if currentPath == "" || !linksAPage(href) {
+		if currentPath == "" || !sectionMenuLinksAPage(href) {
 			return false, false
 		}
 		k := sectionMenuURLKey(currentPath, href)
