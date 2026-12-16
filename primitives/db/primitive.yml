@@ -53,6 +53,10 @@ invariants:
     rule: A savepoint queue's release hooks run with the parent queue when the savepoint is released and never when it rolls back, and an outermost queue refuses them.
     enforced_by:
       - test: framework/db.TestOnReleaseRunsOnlyWhenASavepointIsReleased
+  - id: released-queue-acts-as-its-parent
+    rule: Once a savepoint is released, its queue forwards Add, once-keyed work, release hooks and Slot to the parent, so work staged on it late still runs at the outer commit, while a rolled-back savepoint's queue never runs anything staged on it.
+    enforced_by:
+      - test: framework/db.TestReleasedSavepointQueueActsAsItsParent
   - id: tx-slot-spans-savepoints
     rule: A transaction slot is one value for the outermost queue and every savepoint queue under it, and a queue's own slot is not shared with its parent.
     enforced_by:
