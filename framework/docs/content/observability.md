@@ -32,7 +32,7 @@ Passing `ctx` through GoFastr's primitives creates child spans under the active 
 ## Health, metrics, and runtime stats
 
 - **Probes:** `/healthz` (liveness) and `/readyz` (parallel dependency checks with 5s deadline; see [Health checks](health-checks.md)).
-- **Prometheus metrics:** enable app HTTP RED metrics with `framework.WithMetrics()` (and expose `battery/log` drop/delivery counters via `logp.MetricsHandler()`) on an internal ops route. (`battery/telemetry` writes local log/trace files on disk and does not mount Prometheus or OTLP exporters.)
+- **Prometheus metrics:** enable app HTTP RED metrics with `framework.WithMetrics()`, which also serves the DB pool and the [statement cache](statement-cache.md) counters (and expose `battery/log` drop/delivery counters via `logp.MetricsHandler()`) on an internal ops route. (`battery/telemetry` writes local log/trace files on disk and does not mount Prometheus or OTLP exporters.)
 - **Dev & admin introspection:** `AppConfig.DebugEndpoints` mounts `/.debug/stats` and `/.debug/goroutineleak` (admin-gated), `framework.WithMCPIntrospection()` lets connected dev agents inspect routes, readiness, and routines via `/mcp`, and `framework.WithLiveAdminIntrospection(cfg)` provides a separate, explicit production opt-in for authenticated system administrators with redacted read-only diagnostics (`/.admin/introspect` and `admin_introspect` MCP tool) and audit logging (see [Agent-readiness](agent-ready.md)).
 
 ## Common mistakes

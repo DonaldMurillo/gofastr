@@ -9,12 +9,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
-// conn is the transaction ctx carries, else ch.DB.
+// conn is the transaction ctx carries, else ch.DB, through the pool's
+// statement cache when one is attached.
 func (ch *CrudHandler) conn(ctx context.Context) DBExecutor {
+	ex := ch.DB
 	if tx, ok := db.TxFromContext(ctx); ok {
-		return tx
+		ex = tx
 	}
-	return ch.DB
+	return db.StmtCacheFor(ch.dialectHandle()).On(ex)
 }
 
 // inTx runs fn in a transaction, or in a savepoint of the one ctx or
