@@ -70,7 +70,7 @@ if err != nil {
 }
 ids := make([]string, len(page))
 for i, row := range page {
-    ids[i] = row["id"].(string)
+    ids[i] = fmt.Sprint(row["id"]) // integer keys too
 }
 // One query for the whole page. Only blockers the caller may read count.
 blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
@@ -92,11 +92,15 @@ blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
   hooks. A parent the caller may not read counts zero, and every id comes
   back in the map. `opts` filters the target rows with `Filters`, `Where`
   and `Search`. The ids run in one grouped query per 400.
+- `Count` and `Exists` refuse an include the caller may not read, as `List`
+  does.
 - `Get` and `List` includes, and `NestedFilters`, check that the caller may
   read the target, and reach a target with CRUD off.
 - `ProjectEvent(ev)` shows a lifecycle event of this entity as `Get` would
   show its record, mounted or not. It refuses an event of another entity
-  or version. `App.ProjectEvent` keeps refusing entities without routes.
+  or version, and answers `false` for any other event, custom events
+  included: a Reader speaks only for its entity. `App.ProjectEvent` passes
+  custom events through and keeps refusing entities without routes.
 - A Reader made from a context inside `App.InTx` reads through that
   transaction, so it sees the transaction's own writes.
 
