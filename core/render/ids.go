@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,10 +56,30 @@ func RequestQuery(ctx context.Context) string {
 	return q
 }
 
-// RequestURI returns RequestPath, then "?" and RequestQuery when the query is non-empty: the page
-// URL a navigation component marks current. "" when ctx carries no path.
+type requestEscapedPathKey struct{}
+
+// WithRequestEscapedPath returns ctx carrying path, the current request's URL path as the browser
+// sent it (url.URL.EscapedPath), so RequestURI keeps an escaped %3F or %2F apart from the ? and /
+// that RequestPath's decoded form turns them into.
+func WithRequestEscapedPath(ctx context.Context, path string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestEscapedPathKey{}, path)
+}
+
+// RequestURI returns the request path, then "?" and RequestQuery when the query is non-empty: the
+// page URL a navigation component marks current, spelled as the browser's location spells it. The
+// path is the one WithRequestEscapedPath attached while it still decodes to RequestPath, else
+// RequestPath. "" when ctx carries no path.
 func RequestURI(ctx context.Context) string {
 	p := RequestPath(ctx)
+	if ctx != nil {
+		e, _ := ctx.Value(requestEscapedPathKey{}).(string)
+		if d, err := url.PathUnescape(e); err == nil && e != "" && d == p {
+			p = e
+		}
+	}
 	if q := RequestQuery(ctx); p != "" && q != "" {
 		return p + "?" + q
 	}

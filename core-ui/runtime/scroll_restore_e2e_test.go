@@ -549,6 +549,8 @@ func TestScrollStoreCapsRailStateAt50(t *testing.T) {
 // keyed scroll container, so a plain SPA Back/Forward replaces it. With
 // envelope set the layout holds an outlet, so the envelope module's
 // navigator runs them. Each page also links #frag, an in-page anchor.
+// The catalog names a "slow" component whose sheet answers after 1.5s;
+// no page renders it until a test inserts its marker.
 func railSite(t *testing.T, envelope bool) *httptest.Server {
 	t.Helper()
 	js, err := RuntimeJS()
@@ -596,11 +598,21 @@ func railSite(t *testing.T, envelope bool) *httptest.Server {
 			fmt.Fprint(w, `<!doctype html><html><head><title>t</title>`+
 				`<script type="application/json" id="gofastr-routes">`+
 				`[{"path":"/rail-a","layouts":["l:site"]},{"path":"/rail-b","layouts":["l:site"]}]</script>`+
+				`<script>window.__gofastr_catalog={"slow":{stylePath:"/css/slow.css"}};</script>`+
 				`</head><body><div data-cui-layout="site" data-cui-layout-key="l:site">`+outlet+
 				`<main role="main" tabindex="-1" data-cui-layout-slot="l:site">`+content(id, other)+
 				`</main></div><script src="/__gofastr/runtime.js"></script></body></html>`)
 		}
 	}
+	mux.HandleFunc("/css/slow.css", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(1500 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "text/css")
+		fmt.Fprint(w, `[data-cui-comp="slow"]{display:block}`)
+	})
 	mux.HandleFunc("/rail-a", serve("rail-a", "/rail-b"))
 	mux.HandleFunc("/rail-b", serve("rail-b", "/rail-a"))
 	srv := httptest.NewServer(mux)
@@ -712,5 +724,59 @@ func TestFragmentBackRestoresKeyedRail(t *testing.T) {
 	}
 	if forwardTop < 240 || forwardTop > 260 {
 		t.Errorf("Forward: rail scrollTop = %v, want ≈250 (the fragment entry's offset)", forwardTop)
+	}
+}
+
+// TestRapidFragmentBackForwardKeepsRail: Back and then Forward across an
+// in-page #anchor jump while a component sheet is still loading leave
+// each entry's rail offset as it was. Each move puts the rail back at
+// once, so the next move records the entry it leaves correctly, and a
+// settle pass queued behind the sheet runs only while its entry is the
+// one shown. Before the fix the restore waited for the sheet, so Forward
+// recorded the fragment entry's 250 under the earlier entry, and the
+// next Back restored 250 instead of 50.
+func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
+	srv := railSite(t, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	const top = `document.getElementById('rail').scrollTop`
+	var forwardTop, backTop float64
+	var soft, pending bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/rail-a"),
+		chromedp.WaitVisible(chromedp.ID(`rail-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.__soft = 1; document.getElementById('rail').scrollTop = 50`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedp.Click(chromedp.ID(`to-frag`)),
+		chromedp.Poll[chromedp.Void](`location.hash === '#frag'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(150*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('rail').scrollTop = 250`),
+		chromedp.Sleep(250*time.Millisecond),
+		// The page now renders a component whose sheet takes 1.5s, so
+		// each traversal's settle pass waits for it.
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('main').insertAdjacentHTML('beforeend', '<span data-cui-comp="slow"></span>')`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.Poll[chromedp.Void](`location.hash === ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
+		chromedp.Poll[chromedp.Void](`location.hash === '#frag'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`!document.querySelector('link[data-cui-style="slow"]')?.sheet`, &pending),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('link[data-cui-style="slow"]')?.sheet`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(300*time.Millisecond), // the settle pass and its double-rAF
+		chromedptest.EvalInto(top, &forwardTop),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.Poll[chromedp.Void](`location.hash === ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedptest.EvalInto(top, &backTop),
+		chromedptest.EvalInto(`window.__soft === 1`, &soft),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !soft || !pending {
+		t.Fatalf("fixture: client document kept %v, sheet still loading after the two moves %v; want both", soft, pending)
+	}
+	if forwardTop < 240 || forwardTop > 260 {
+		t.Errorf("Forward: rail scrollTop = %v after the sheet loaded, want ≈250 (the fragment entry's offset)", forwardTop)
+	}
+	if backTop < 45 || backTop > 55 {
+		t.Errorf("Back again: rail scrollTop = %v, want ≈50 (the earlier entry's offset)", backTop)
 	}
 }

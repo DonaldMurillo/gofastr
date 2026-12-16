@@ -404,6 +404,33 @@ func TestRequestURIJoinsPathAndQuery(t *testing.T) {
 	}
 }
 
+// RequestURI spells the path as the browser sent it, so an escaped ?
+// or / in a path stays apart from the query and the separator.
+func TestRequestURIKeepsEscapedPath(t *testing.T) {
+	for _, tc := range []struct{ decoded, escaped, query, want string }{
+		{"/orders?status=open", "/orders%3Fstatus=open", "", "/orders%3Fstatus=open"},
+		{"/docs/a/b", "/docs/a%2Fb", "", "/docs/a%2Fb"},
+		{"/café", "/caf%C3%A9", "x=1", "/caf%C3%A9?x=1"},
+		// A path set after the escaped one wins: the escaped one is
+		// another path's.
+		{"/other", "/orders%3Fstatus=open", "", "/other"},
+		{"/orders", "", "page=2", "/orders?page=2"},
+	} {
+		ctx := WithRequestEscapedPath(context.Background(), tc.escaped)
+		ctx = WithRequestQuery(WithRequestPath(ctx, tc.decoded), tc.query)
+		if got := RequestURI(ctx); got != tc.want {
+			t.Errorf("RequestURI(%q, %q) = %q, want %q", tc.decoded, tc.escaped, got, tc.want)
+		}
+		if got := RequestPath(ctx); got != tc.decoded {
+			t.Errorf("RequestPath = %q, want the decoded %q", got, tc.decoded)
+		}
+	}
+	var nilCtx context.Context
+	if got := RequestURI(WithRequestEscapedPath(nilCtx, "/a%2Fb")); got != "" {
+		t.Errorf("RequestURI with only an escaped path = %q, want empty", got)
+	}
+}
+
 func TestNamespacedRegionIsIsolatedFromOuterExplicitID(t *testing.T) {
 	ctx := WithIDScope(context.Background())
 	ReserveID(ctx, "_l-shell-aside--features")

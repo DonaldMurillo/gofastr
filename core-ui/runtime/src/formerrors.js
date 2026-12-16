@@ -32,18 +32,18 @@
   // filled a beat later so the same words twice are read twice. Each
   // form's words wait in queue for the beat, which reads every queued
   // refusal together: a second form refusing inside it restarts the beat
-  // and keeps the first's words. shown holds the forms whose words the
-  // region reads. say('', form) drops only that form's words, so another
-  // form's success cannot cancel a refusal; say('') (a navigation) drops
-  // them all.
+  // and keeps the first's words. shown maps each form whose words the
+  // region reads to them. say('', form) drops only that form's words and
+  // leaves the others' in the region, so another form's success cannot
+  // cancel a refusal; say('') (a navigation) drops them all.
   const queue = new Map();
-  let shown = new Set(), sayTimer = 0, seq = 0;
+  let shown = new Map(), sayTimer = 0, seq = 0;
   function say(text, form) {
     let r = document.getElementById('cui-form-errors');
     if (!text) {
-      form ? queue.delete(form) : queue.clear();
+      form ? queue.delete(form) : (queue.clear(), shown.clear());
       if (!queue.size) clearTimeout(sayTimer);
-      if (r && (!form || shown.has(form))) r.textContent = '', shown.clear();
+      if (r && (!form || shown.delete(form))) r.textContent = [...shown.values()].join('. ');
       return;
     }
     queue.set(form, text);
@@ -58,7 +58,7 @@
     clearTimeout(sayTimer);
     r.textContent = '';
     shown.clear();
-    sayTimer = setTimeout(() => { r.textContent = [...queue.values()].join('. '); shown = new Set(queue.keys()); queue.clear(); }, 50);
+    sayTimer = setTimeout(() => { r.textContent = [...queue.values()].join('. '); shown = new Map(queue); queue.clear(); }, 50);
   }
 
   // describe adds id to a control's aria-describedby tokens (on) or
@@ -136,12 +136,12 @@
   // only a submit moves focus: never a click on a control or an
   // as-you-type dispatch, and only while focus is still in the form or
   // nowhere, so a late answer never pulls the reader out of what they
-  // moved on to. ep is the router's navigation epoch (NS._navEpoch) when
+  // moved on to. ep is the router's page generation (NS._navShown) when
   // the submit went out: a refusal that answers after the form left the
-  // document, or after a client navigation began, is the page the reader
-  // left's and is not reported.
+  // document, or after a client navigation committed another page, is
+  // the page the reader left's and is not reported.
   function report(form, status, txt, opts, ep) {
-    if (!form?.isConnected || (ep !== undefined && ep !== NS._navEpoch)) return;
+    if (!form?.isConnected || (ep !== undefined && ep !== NS._navShown)) return;
     // The first refusal in a document loads this module after the
     // request, so rpc.js could not clear the server's own messages.
     clear(form);

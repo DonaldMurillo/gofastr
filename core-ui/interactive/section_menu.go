@@ -232,19 +232,41 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 
 var _ component.Component = sectionMenuDrawerSlot{}
 
+// sectionMenuBarePath is a path as the activelink module's pathKey spells it: cut at the query or
+// fragment, spelled as the browser's URL.pathname spells it, and without a trailing slash.
 func sectionMenuBarePath(p string) string {
 	if i := strings.IndexAny(p, "?#"); i >= 0 {
 		p = p[:i]
 	}
+	p = sectionMenuPathEscape(p)
 	if len(p) > 1 {
 		p = strings.TrimSuffix(p, "/")
 	}
 	return p
 }
 
-// sectionMenuURLKey is a link's identity as the activelink module keys it: the bare path, then the
-// query as written.
+// sectionMenuPathEscape percent-encodes what URL.pathname encodes in a path (controls, space, the
+// bytes "<>`{} and every non-ASCII byte) and leaves an escape already written as it is, so /café
+// and /caf%C3%A9 are one path while %2F and %3F stay apart from / and ?.
+func sectionMenuPathEscape(p string) string {
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if c > ' ' && c < 0x7f && !strings.ContainsRune("\"<>`{}", rune(c)) {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte("0123456789ABCDEF"[c>>4])
+		b.WriteByte("0123456789ABCDEF"[c&15])
+	}
+	return b.String()
+}
+
+// sectionMenuURLKey is a link's identity as the activelink module keys it: no fragment, the bare
+// path, then the query as written.
 func sectionMenuURLKey(u string) string {
+	u, _, _ = strings.Cut(u, "#")
 	if i := strings.IndexByte(u, '?'); i >= 0 {
 		return sectionMenuBarePath(u[:i]) + u[i:]
 	}
@@ -276,7 +298,7 @@ func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href str
 		if sectionMenuURLKey(href) == cur {
 			return true, true
 		}
-		return !strings.Contains(href, "?") && !strip && sectionMenuBarePath(href) == bare, false
+		return !strings.Contains(sectionMenuURLKey(href), "?") && !strip && sectionMenuBarePath(href) == bare, false
 	}
 }
 

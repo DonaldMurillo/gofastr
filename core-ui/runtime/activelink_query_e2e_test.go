@@ -155,3 +155,30 @@ func TestActiveLinkClearsAllTabOnPagedView(t *testing.T) {
 		t.Errorf("a navigation's fresh markup kept the All tab marked %q on /orders?page=2, want none", afterSwap)
 	}
 }
+
+// The fragment is no part of a link's page: a tab linking
+// /orders?status=open#details is current on /orders?status=open. Before
+// the fix its key kept #details and no tab was ever current.
+const activelinkFragmentPage = `<!doctype html><html><head><title>activelink fragment</title>
+  <nav aria-label="Orders">
+    <a id="all" href="/orders#list">all</a>
+    <a id="open" href="/orders?status=open#details">open</a>
+  </nav>
+  <main id="main">ready</main>
+  <script src="/__gofastr/runtime.js"></script>
+</body></html>`
+
+func TestActiveLinkIgnoresFragment(t *testing.T) {
+	got := activelinkMarks(t, activelinkFragmentPage, []string{"all", "open"},
+		[]string{"/orders", "/orders?status=open", "/orders?page=2"})
+	want := map[string]string{
+		"/orders":             "page -",
+		"/orders?status=open": "- page",
+		"/orders?page=2":      "- -",
+	}
+	for p, w := range want {
+		if got[p] != w {
+			t.Errorf("at %s: all/open marks = %q, want %q", p, got[p], w)
+		}
+	}
+}

@@ -685,7 +685,6 @@ func exampleSidebarCompactDocs() render.HTML {
 func exampleSidebarDrawerTriggerOffCanvas() render.HTML {
 	cfg := gallery.SidebarShowcaseConfig
 	cfg.Variant = ui.SidebarOffCanvas
-	cfg.Compact = true
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Justify: ui.JustifyBetween, Gap: ui.GapMD},
 			ui.SidebarBrand(ui.SidebarBrandConfig{Name: "Docs", Sub: "Off-canvas shell"}),
