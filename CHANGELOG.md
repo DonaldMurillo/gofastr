@@ -336,12 +336,12 @@ few lines, and link the PR or the docs page for the rest.
 - **`textsafe.Recovered` keeps the message of a wrapped error.** It walked
   every value 8 levels deep before formatting it, so three or more
   `fmt.Errorf` wraps, or the `*url.Error` from a failed `http.Client.Get`,
-  logged only the Go type. It now walks an error or `fmt.Stringer` up to 64
-  levels and calls `Error()` or `String()` when the walk finds no cycle.
-  An error that holds cyclic data, or more than 65,536 pointers, maps,
-  slices and structs, still logs as its Go type. An `Error()` or
-  `String()` that calls itself without end, with no cycle in its data,
-  still crashes, as it does under `fmt`.
+  logged only the Go type. It now walks each error in the `Unwrap` chain
+  8 levels deep as a layer of its own, up to 64 layers, and calls `Error()`
+  or `String()` when no layer holds a cycle. An error that holds cyclic
+  data, or more than 65,536 pointers, maps, slices and structs, still logs
+  as its Go type. An `Error()` or `String()` that calls itself without end,
+  with no cycle in its data, still crashes, as it does under `fmt`.
 - **`battery/mdns` no longer misses a name conflict when the OS is slow to list interfaces.**
   The responder read every interface's addresses on each incoming packet, and on Windows that took longer than the probe window. It reads them once before probing and then at most every 5 seconds.
 - **A peer that moves to another replica always displaces its old seat.**
