@@ -358,6 +358,11 @@ a 413.
 
 ## In the browser
 
+The page has one sync in flight at a time. Stale frames that arrive
+during it lead to one more sync, which waits as long after the last one
+as that one took, and never more than 100 ms. A slow server spaces the
+syncs out; one slow answer does not stall the page.
+
 A write that fails sets `data-state="error"` on the field and its trigger
 and shows the failure as an error toast, which screen readers announce:
 the answer's `error` text, else "Could not save that change." On a page
