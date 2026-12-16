@@ -1,9 +1,10 @@
 // headless-sortablelist: the behaviour module for this package's
 // sortable lists: the keyboard model, on the row or, in a list with
-// interactive items, on the row's grip button (Space grabs, Arrow Up/Down
+// interactive items, on the row's grip button (Space grabs, as Enter
+// does on the grip, which says aria-pressed while it holds the row; Arrow Up/Down
 // moves within the column, Arrow Left/Right crosses to an adjacent
 // column of the same group, the one on screen to that side in RTL,
-// Space drops, Escape or focus leaving the row cancels, a new grab
+// Space drops, Enter too on the grip, Escape or focus leaving the row cancels, a new grab
 // cancels the old) and the server round trip every move ends in, the
 // pointer drag's too (headless-sortabledrag), with the server
 // authoritative: non-2xx reverts the DOM to the last order the server
@@ -47,7 +48,7 @@
 
   const listOf = (item) => item?.closest?.('[data-hui-sortable]');
 
-  const rowsOf = (list) => Array.from(list.querySelectorAll(':scope > [data-hui-sortable-item]'));
+  const rowsOf = (list) => [...list.querySelectorAll(':scope > [data-hui-sortable-item]')];
 
   const attr = (el, name) => el?.getAttribute?.(name) || '';
 
@@ -57,7 +58,7 @@
   function peers(list, item) {
     const group = attr(list, 'data-hui-sortable-group');
     if (!group) return [list];
-    const lists = Array.from(document.querySelectorAll('[data-hui-sortable-group="' + CSS.escape(group) + '"]'));
+    const lists = [...document.querySelectorAll('[data-hui-sortable-group="' + CSS.escape(group) + '"]')];
     return item ? lists.filter((peer) => !item.contains(peer)) : lists;
   }
 
@@ -70,20 +71,11 @@
   // fill substitutes the announcement's tokens: {{label}} the row's
   // name, {{list}} the list's own name, {{position}} the 1-based place.
   function fill(tpl, map) {
-    return tpl.replace(/\{\{(label|list|position)\}\}/g, (_, k) => String(map[k] ?? ''));
+    return tpl.replace(/\{\{(label|list|position)\}\}/g, (_, k) => String(map?.[k] ?? ''));
   }
 
   function canCross(overList, srcList, item) {
     return !!overList && overList !== srcList && peers(srcList, item).includes(overList);
-  }
-
-  // CSRF: forward meta[name="csrf-token"] via X-CSRF-Token so the
-  // auth.CSRF middleware accepts this state-changing POST.
-  function csrfHeaders() {
-    const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    const tok = attr(document.querySelector('meta[name="csrf-token"]'), 'content');
-    if (tok) headers['X-CSRF-Token'] = tok;
-    return headers;
   }
 
   // post sends the list's order, plus version=<token> when versioned
@@ -92,16 +84,18 @@
   // one, so the server can route the write without inferring the
   // column from the keys; a crossing (moved set) adds moved=<key> and
   // ALWAYS carries container= (empty when the list has no configured
-  // id).
+  // id). The body is form-encoded, and the page's csrf-token meta goes
+  // out as X-CSRF-Token so the auth.CSRF middleware accepts the POST.
   function post(list, moved, version) {
     const rpc = attr(list, 'data-hui-sortable-rpc');
     if (!rpc || !NS._originOK?.(rpc)) return Promise.resolve();
     const c = attr(list, 'data-hui-sortable-container');
-    let body = 'order=' + encodeURIComponent(rowsOf(list).map((r) => attr(r, 'data-hui-sort-key')).join(','));
-    if (version) body += '&version=' + encodeURIComponent(version);
-    if (moved) body += '&moved=' + encodeURIComponent(attr(moved, 'data-hui-sort-key'));
-    if (c || moved) body += '&container=' + encodeURIComponent(c);
-    return NS.fetch(rpc, { method: 'POST', credentials: 'same-origin', headers: csrfHeaders(), body: body });
+    const body = new URLSearchParams({ order: rowsOf(list).map((r) => attr(r, 'data-hui-sort-key')).join(',') });
+    if (version) body.set('version', version);
+    if (moved) body.set('moved', attr(moved, 'data-hui-sort-key'));
+    if (c || moved) body.set('container', c);
+    const tok = attr(document.querySelector('meta[name="csrf-token"]'), 'content');
+    return NS.fetch(rpc, { method: 'POST', credentials: 'same-origin', headers: tok ? { 'X-CSRF-Token': tok } : {}, body });
   }
 
   // ── aria-live announcements ────────────────────────────────────────
@@ -117,7 +111,7 @@
       live.setAttribute('data-hui-sortable-live', '');
       document.body.appendChild(live);
     }
-    const msg = raw || fill(attr(list, key), map || {});
+    const msg = raw || fill(attr(list, key), map);
     live.textContent = '';
     setTimeout(() => { if (!seq || seq === list.__huiSeq) live.textContent = msg; }, 30);
   }
@@ -301,10 +295,17 @@
   // kbKey: the focused control, the row or an interactive list's grip button.
   let kbGrab = null, kbKey = null, kbPrev = null, kbSrcList = null; // kbPrev: the source list's rows at grab
 
+  // hold marks the grabbed row, and on an interactive list's grip says
+  // with aria-pressed whether it holds its row.
+  const hold = (on) => {
+    kbGrab.classList.toggle('is-grabbed', on);
+    if (kbKey !== kbGrab) kbKey.ariaPressed = on;
+  };
+
   // kbEnd ends the grab: commit keeps the move, else it reverts.
   function kbEnd(commitIt) {
     const t = kbGrab;
-    t.classList.remove('is-grabbed');
+    hold(false);
     if (commitIt) settle(t, kbSrcList, kbPrev);
     else putBack(kbSrcList, kbPrev);
     kbGrab = kbKey = kbPrev = kbSrcList = null;
@@ -327,10 +328,11 @@
     // The control is the row itself, or in an interactive list the
     // row's grip button (only that grip can take focus); keys on
     // anything else in the row are that element's own.
-    const k = ev.target, t = k?.closest?.('[data-hui-sortable-item]');
+    const k = ev.target, t = k?.closest?.('[data-hui-sortable-item]'), key = ev.key;
     if (!t || (k !== t && !k.matches('[data-hui-sortable-grip]'))) return;
 
-    if (ev.key === ' ' || ev.key === 'Spacebar') {
+    // Enter is the grip button's key too; on a listbox row it is not.
+    if (key === ' ' || (key === 'Enter' && k !== t)) {
       ev.preventDefault();
       // No grab starts under a held pointer drag: it would outlive the
       // drop and its Escape would revert the committed move.
@@ -343,12 +345,12 @@
       kbKey = k;
       kbSrcList = listOf(t);
       kbPrev = rowsOf(kbSrcList);
-      t.classList.add('is-grabbed');
+      hold(true);
       announce(kbSrcList, 'data-hui-sortable-s-grabbed', { label: attr(k, 'aria-label') });
       return;
     }
 
-    if (ev.key === 'Escape' && kbGrab === t) {
+    if (key === 'Escape' && kbGrab === t) {
       ev.preventDefault();
       kbEnd(false);
       k.focus();
@@ -357,17 +359,18 @@
 
     if (kbGrab !== t) return;
 
-    if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
       ev.preventDefault();
-      const sib = ev.key === 'ArrowUp' ? t.previousElementSibling : t.nextElementSibling;
-      if (!sib || !sib.hasAttribute('data-hui-sortable-item')) return;
-      sib.parentNode.insertBefore(t, ev.key === 'ArrowUp' ? sib : sib.nextSibling);
+      const sib = key === 'ArrowUp' ? t.previousElementSibling : t.nextElementSibling;
+      if (!sib?.hasAttribute('data-hui-sortable-item')) return;
+      sib.parentNode.insertBefore(t, key === 'ArrowUp' ? sib : sib.nextSibling);
       k.focus();
-      announce(listOf(t), 'data-hui-sortable-s-position', { position: posOf(t), list: attr(listOf(t), 'aria-label') });
+      const list = listOf(t);
+      announce(list, 'data-hui-sortable-s-position', { position: posOf(t), list: attr(list, 'aria-label') });
       return;
     }
 
-    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
       ev.preventDefault();
       const list = listOf(t);
       const cols = peers(list, t);
@@ -376,7 +379,7 @@
       // The columns run in document order along the inline axis: in a
       // right-to-left board the next column sits on the left, so the
       // arrows follow the screen, as the tabs and the carousel do.
-      const target = cols[idx + ((ev.key === 'ArrowRight') === (getComputedStyle(list).direction !== 'rtl') ? 1 : -1)];
+      const target = cols[idx + ((key === 'ArrowRight') === (getComputedStyle(list).direction !== 'rtl') ? 1 : -1)];
       if (!target) return;
       target.appendChild(t);
       k.focus();
