@@ -236,7 +236,7 @@ func (h *httpHost) handler(s *Session) http.Handler {
 			})
 		}
 		liveness, readiness := a.healthHandlers()
-		a.handlerCell.Store(&servingHandler{h: a.stampTrustedProxies(a.setup.Handler(swap, liveness, readiness))})
+		a.handlerCell.Store(&servingHandler{h: a.setup.Handler(swap, liveness, readiness)})
 		serveHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if cell := a.handlerCell.Load(); cell != nil {
 				cell.h.ServeHTTP(w, r)
@@ -255,9 +255,9 @@ func (h *httpHost) handler(s *Session) http.Handler {
 	serveHandler = a.serveLocale(serveHandler)
 	serveHandler = a.endStreamsOnShutdown(serveHandler)
 	if tcpNetwork(h.network) && bindIsLoopback(h.addr) {
-		return devpreview.Origin(serveHandler, setupPending.Load)
+		serveHandler = devpreview.Origin(serveHandler, setupPending.Load)
 	}
-	return serveHandler
+	return a.stampTrustedProxies(serveHandler)
 }
 
 func (h *httpHost) Stop(ctx context.Context) error {

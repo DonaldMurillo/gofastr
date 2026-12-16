@@ -491,3 +491,37 @@ func doSemanticReq(h http.Handler, method, path, remote, xff, bearer string) *ht
 	h.ServeHTTP(rec, req)
 	return rec
 }
+
+// Behind a proxy the App lists in TrustedProxies, requireAuth keys failures
+// on the client X-Forwarded-For names, so one client guessing locks out only
+// itself and not every caller sharing the proxy.
+func TestBearerAuthFailuresKeyOnClientBehindListedProxy(t *testing.T) {
+	idx, err := Open(Options{Embedder: NewStubEmbedder(16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	app := framework.NewApp(
+		framework.WithoutDefaultMiddleware(),
+		framework.WithConfig(framework.AppConfig{TrustedProxies: []string{"10.0.0.1"}}),
+	)
+	app.RegisterPlugin(NewPlugin(idx).WithAuthToken("s3cr3t"))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	h := app.Router()
+	const proxy = "10.0.0.1:40000"
+	locked := false
+	for range 25 {
+		if rec := doSemanticReq(h, http.MethodGet, "/semantic/stats", proxy, "203.0.113.10", "wrong-guess"); rec.Code == http.StatusTooManyRequests {
+			locked = true
+			break
+		}
+	}
+	if !locked {
+		t.Fatal("25 failed guesses from one client behind the listed proxy never returned 429")
+	}
+	if rec := doSemanticReq(h, http.MethodGet, "/semantic/stats", proxy, "198.51.100.77", "s3cr3t"); rec.Code != http.StatusOK {
+		t.Fatalf("another client behind the same listed proxy = %d, want 200: one client locked out the proxy", rec.Code)
+	}
+}

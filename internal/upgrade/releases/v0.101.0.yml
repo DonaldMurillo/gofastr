@@ -70,7 +70,7 @@ notes:
   - change: "BREAKING - a TrustedProxies entry that is neither an IP address nor a CIDR panics at construction instead of being dropped"
     breaking: true
     hits: review
-    guidance: "Fix or remove any entry in AppConfig.TrustedProxies, uihost.WithTrustedProxies, island.WithTrustedProxies, SecurityHeadersConfig.TrustedProxies, CSRFConfig.TrustedProxies, RateLimitConfig.TrustedProxies or ratelimit.Config.TrustedProxies that is not an IP address or CIDR (a hostname, a port, brackets or a zone). The panic names the setting and the entry. Blank entries are still skipped. Before, a typo silently trusted nothing in uihost, fell back to AppConfig.TrustedProxies in the middleware, and in ratelimit.Config with TrustForwardedFor trusted every peer's X-Forwarded-For."
+    guidance: "Fix or remove any entry in AppConfig.TrustedProxies, uihost.WithTrustedProxies, island.WithTrustedProxies, SecurityHeadersConfig.TrustedProxies, CSRFConfig.TrustedProxies, RateLimitConfig.TrustedProxies or ratelimit.Config.TrustedProxies that is not an IP address or CIDR (a hostname, a port, brackets or a zone). The panic names the setting and the entry. Blank entries are still skipped. Before, a typo silently trusted nothing in uihost, fell back to AppConfig.TrustedProxies in the middleware, and in ratelimit.Config with TrustForwardedFor trusted every peer's X-Forwarded-For. SecurityHeadersConfig.TrustedProxies and CSRFConfig.TrustedProxies are new in this release, so find has nothing to flag for them."
     find:
       uses:
         - gofastr/framework.AppConfig.TrustedProxies

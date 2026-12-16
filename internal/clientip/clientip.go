@@ -199,8 +199,9 @@ func IsHTTPS(r *http.Request, trusted Proxies) bool {
 	return single && asciicase.EqualFold(p, "https")
 }
 
-// ProxyHint logs, at most once, that a reverse proxy is missing from the
-// trusted list, and names the settings that list it. The zero value is ready.
+// ProxyHint logs, at most once, that a peer may be a reverse proxy missing
+// from the trusted list, and names the settings that list it. The zero value
+// is ready.
 type ProxyHint struct{ logged atomic.Bool }
 
 // Warn logs what went wrong, followed by the fix, the first time it is
@@ -209,7 +210,7 @@ func (h *ProxyHint) Warn(what string, args ...any) {
 	if h.logged.Load() || !h.logged.CompareAndSwap(false, true) {
 		return
 	}
-	slog.Default().Warn(what+"; behind a reverse proxy, list it in AppConfig.TrustedProxies or uihost.WithTrustedProxies", args...)
+	slog.Default().Warn(what+"; if peer is your reverse proxy, list it in AppConfig.TrustedProxies or uihost.WithTrustedProxies", args...)
 }
 
 var ignoredHTTPSHint ProxyHint
@@ -225,7 +226,7 @@ func hintIgnoredHTTPS(r *http.Request) {
 	if ip := ParseHop(r.RemoteAddr); ip != nil {
 		peer = ip.String()
 	}
-	ignoredHTTPSHint.Warn("gofastr: ignored X-Forwarded-Proto: https from a peer that is not a trusted proxy, so its requests get no HSTS, no Secure or __Host- CSRF and session cookies, and http:// URLs",
+	ignoredHTTPSHint.Warn("gofastr: ignored X-Forwarded-Proto: https from peer, which is not a trusted proxy; requests through an unlisted proxy get no HSTS, no Secure or __Host- CSRF and session cookies, and http:// URLs",
 		"peer", peer)
 }
 

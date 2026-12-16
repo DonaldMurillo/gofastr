@@ -37,7 +37,7 @@ invariants:
       - test: internal/clientip.TestMustParseProxiesRefusesTypos
       - test: framework.TestTrustedProxiesTypoPanicsAtConstruction
   - id: empty-list-falls-back
-    rule: A configured trusted-proxy list that parses empty (no entries, or only blank ones) lists nothing, so the middleware, uihost and the island manager all fall back to the list on the request context.
+    rule: A configured trusted-proxy list that parses empty (no entries, or only blank ones) lists nothing, so SecurityHeaders, CSRF, uihost and the island manager all fall back to the list on the request context.
     enforced_by:
       - test: framework/uihost.TestBlankTrustedProxiesFallBackToTheAppList
       - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
@@ -54,8 +54,13 @@ invariants:
       - test: core/handler.TestIsHTTPSReadsTrustedProxiesFromContext
       - test: framework/uihost.TestSessionCookieIgnoresUntrustedForwardedProto
       - test: framework.TestAppProxiesReachUIHost
+  - id: app-list-reaches-everything-served
+    rule: Every request a started App serves, the setup wizard and WrapServer wrappers included, carries the App's TrustedProxies on its context, so handler.IsHTTPS and ratelimit.ClientIP read the same list wherever they run.
+    enforced_by:
+      - test: framework.TestServerWrappersSeeAppTrustedProxies
+      - test: framework.TestSetupWizardSeesAppTrustedProxies
   - id: ignored-https-warns-once
-    rule: The first plaintext request whose X-Forwarded-Proto is one https value from a peer the trusted list does not hold logs one slog warning per process, naming the peer, AppConfig.TrustedProxies and uihost.WithTrustedProxies; a trusted peer, direct TLS and plain HTTP log nothing.
+    rule: The first plaintext request whose X-Forwarded-Proto is one https value from a peer the trusted list does not hold logs one slog warning per process from whichever of Scheme and IsHTTPS sees it first, naming the peer and telling the reader to list it in AppConfig.TrustedProxies or uihost.WithTrustedProxies if it is their reverse proxy; a trusted peer, direct TLS, plain HTTP and a header that is not one https value log nothing.
     enforced_by:
       - test: internal/clientip.TestIgnoredForwardedHTTPSIsLoggedOnce
 decisions:
@@ -78,11 +83,11 @@ decisions:
   - id: proxies-ride-the-request
     date: 2026-11-29
     status: accepted
-    decision: framework.App stamps its parsed TrustedProxies on every request with WithTrusted before DefaultMiddleware runs, and on the setup wizard's requests, which are served outside the router, and middleware, mounted hosts and the setup cookie read them with TrustedFrom.
+    decision: framework.App stamps its parsed TrustedProxies on every request with WithTrusted before DefaultMiddleware runs, and once more outermost on everything Start serves, so the setup wizard, WrapServer wrappers and the locale and shutdown wrappers outside the router see the same list, and middleware, mounted hosts and the setup cookie read them with TrustedFrom.
     rejected:
       - option: Hand each package its own copy of the list.
         why: A package such as framework/pluginhost's framed assets holds no App, and a second list could disagree with the first.
-    upholds: [is-https-requires-trusted-peer]
+    upholds: [is-https-requires-trusted-peer, app-list-reaches-everything-served]
   - id: warn-on-an-ignored-https-header
     date: 2026-12-16
     status: accepted
