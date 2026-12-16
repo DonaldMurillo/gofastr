@@ -25,7 +25,6 @@ type StmtCache struct {
 	mu      sync.Mutex
 	byQuery map[string]*stmtEntry
 	lru     list.List // front is most recently used
-	warming map[string]struct{}
 	closed  bool
 
 	hits, misses, prepares, evictions atomic.Uint64
@@ -60,7 +59,7 @@ func NewStmtCache(pool *sql.DB, size int) *StmtCache {
 	if pool == nil || size < 1 {
 		return nil
 	}
-	c := &StmtCache{pool: pool, max: size, byQuery: map[string]*stmtEntry{}, warming: map[string]struct{}{}}
+	c := &StmtCache{pool: pool, max: size, byQuery: map[string]*stmtEntry{}}
 	c.self = weak.Make(c)
 	key := weak.Make(pool)
 	if prev, loaded := caches.Swap(key, c.self); loaded {
@@ -155,7 +154,6 @@ func (c *StmtCache) dropAllLocked() []*stmtEntry {
 			idle = append(idle, e)
 		}
 	}
-	clear(c.warming)
 	return idle
 }
 
@@ -204,26 +202,17 @@ func (c *StmtCache) lease(ctx context.Context, query string, inTx bool) *stmtEnt
 
 // warmAfterCommit queues a prepare for after the transaction commits.
 // Preparing now could wait on a pool whose last free connection is the
-// transaction's own.
+// transaction's own. The transaction's queue holds the dedupe, so a
+// rollback drops it with the queue.
 func (c *StmtCache) warmAfterCommit(ctx context.Context, query string) {
 	queue, ok := CommitQueueFromContext(ctx)
 	if !ok || queue == nil {
 		return
 	}
-	c.mu.Lock()
-	_, pending := c.warming[query]
-	queued := !pending && len(c.warming) < c.max
-	if queued {
-		c.warming[query] = struct{}{}
-	}
-	c.mu.Unlock()
-	if !queued {
-		return
-	}
-	queue.Add(func() {
-		c.mu.Lock()
-		delete(c.warming, query)
-		c.mu.Unlock()
+	queue.addOnce(warmKey{c, query}, c.max, func() {
+		if c.cached(query) {
+			return
+		}
 		if st := c.pool.Stats(); st.MaxOpenConnections > 0 && st.InUse >= st.MaxOpenConnections {
 			return
 		}
@@ -231,6 +220,17 @@ func (c *StmtCache) warmAfterCommit(ctx context.Context, query string) {
 			c.release(e)
 		}
 	})
+}
+
+type warmKey struct {
+	c     *StmtCache
+	query string
+}
+
+func (c *StmtCache) cached(query string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.byQuery[query] != nil
 }
 
 func (c *StmtCache) prepare(ctx context.Context, query string) *stmtEntry {
@@ -285,13 +285,20 @@ func (c *StmtCache) release(e *stmtEntry) {
 	}
 }
 
-// evict drops e after the database rejected its plan.
+// evict drops e after the database rejected its plan, closing it when no
+// caller holds it; otherwise the last release closes it.
 func (c *StmtCache) evict(e *stmtEntry) {
 	c.mu.Lock()
-	if c.byQuery[e.query] == e {
-		c.detachLocked(e)
+	if c.byQuery[e.query] != e {
+		c.mu.Unlock()
+		return
 	}
+	c.detachLocked(e)
+	idle := e.refs == 0
 	c.mu.Unlock()
+	if idle {
+		closeEntries([]*stmtEntry{e})
+	}
 }
 
 // stalePlan reports an error that means the prepared plan no longer fits

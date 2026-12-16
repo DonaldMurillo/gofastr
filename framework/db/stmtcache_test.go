@@ -213,6 +213,88 @@ func TestStmtCacheMissInTransactionOnPoolOfOne(t *testing.T) {
 	}
 }
 
+// A warm-up queued by a transaction that rolls back, whole or to a
+// savepoint, must not hold a slot: later committed transactions warm and hit.
+func TestStmtCacheRolledBackWarmUpFreesItsSlot(t *testing.T) {
+	undo := map[string]func(*testing.T, context.Context, *StmtCache, *sql.DB){
+		"rollback":           warmThenRollBack,
+		"savepoint rollback": warmThenRollBackSavepoint,
+	}
+	for name, rollBack := range undo {
+		t.Run(name, func(t *testing.T) {
+			pool, _ := openCountedSQLite(t, 1)
+			c := NewStmtCache(pool, 1)
+			defer c.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			rollBack(t, ctx, c, pool)
+			for range 2 {
+				inTx(t, ctx, pool, func(txCtx context.Context, tx *sql.Tx) { queryOnce(t, txCtx, c.On(tx)) })
+			}
+			if st := c.Stats(); st.Prepares != 1 || st.Hits != 1 {
+				t.Fatalf("stats = %+v, want the second commit to warm and the third to hit", st)
+			}
+		})
+	}
+}
+
+const warmSel = "SELECT name FROM t WHERE id = ?"
+
+func queryOnce(t *testing.T, ctx context.Context, ex Executor) {
+	t.Helper()
+	rows, err := ex.QueryContext(ctx, warmSel, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+}
+
+func warmThenRollBack(t *testing.T, ctx context.Context, c *StmtCache, pool *sql.DB) {
+	tx, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txCtx, _ := WithTxQueue(ctx, tx)
+	queryOnce(t, txCtx, c.On(tx))
+	_ = tx.Rollback()
+}
+
+func warmThenRollBackSavepoint(t *testing.T, ctx context.Context, c *StmtCache, pool *sql.DB) {
+	inTx(t, ctx, pool, func(txCtx context.Context, tx *sql.Tx) {
+		_ = InSavepoint(txCtx, tx, func(spCtx context.Context, tx *sql.Tx) error {
+			queryOnce(t, spCtx, c.On(tx))
+			return errors.New("undo")
+		})
+	})
+}
+
+func TestStmtCacheWarmUpsPerTransactionAreDedupedAndBounded(t *testing.T) {
+	q := &CommitQueue{}
+	ran := 0
+	for _, key := range []string{"a", "a", "b", "c"} {
+		q.addOnce(key, 2, func() { ran++ })
+	}
+	q.RunAfterCommit()
+	if ran != 2 {
+		t.Fatalf("ran %d warm-ups, want 2: one per distinct key, at most the bound", ran)
+	}
+}
+
+// inTx runs fn in a committed transaction and drains its queue.
+func inTx(t *testing.T, ctx context.Context, pool *sql.DB, fn func(context.Context, *sql.Tx)) {
+	t.Helper()
+	tx, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txCtx, queue := WithTxQueue(ctx, tx)
+	fn(txCtx, tx)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	queue.RunAfterCommit()
+}
+
 func TestStmtCacheResetDropsEveryStatement(t *testing.T) {
 	pool, counter := openCountedSQLite(t, 1)
 	c := NewStmtCache(pool, 8)
@@ -355,7 +437,7 @@ func TestStmtCacheStalePlanIsEvictedAndRetriedOnceOutsideATransaction(t *testing
 	c := NewStmtCache(pool, 8)
 	defer c.Close()
 	const q = "SELECT n FROM t"
-	mock.ExpectPrepare(q).ExpectQuery().WillReturnError(errors.New(stalePlanMsg))
+	mock.ExpectPrepare(q).WillBeClosed().ExpectQuery().WillReturnError(errors.New(stalePlanMsg))
 	mock.ExpectPrepare(q).ExpectQuery().WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(7))
 	var n int
 	if err := c.On(pool).QueryRowContext(context.Background(), q).Scan(&n); err != nil || n != 7 {
@@ -378,7 +460,7 @@ func TestStmtCacheStalePlanInATransactionIsEvictedNotRetried(t *testing.T) {
 	c := NewStmtCache(pool, 8)
 	defer c.Close()
 	const q = "UPDATE t SET n = $1"
-	mock.ExpectPrepare(q).ExpectExec().WithArgs(1).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectPrepare(q).WillBeClosed().ExpectExec().WithArgs(1).WillReturnResult(sqlmock.NewResult(0, 1))
 	if _, err := c.On(pool).ExecContext(context.Background(), q, 1); err != nil {
 		t.Fatal(err)
 	}

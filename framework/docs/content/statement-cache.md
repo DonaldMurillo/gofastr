@@ -49,7 +49,9 @@ on the transaction's connection through `Tx.StmtContext`. A statement the cache
 has not seen yet runs directly on the transaction and is prepared after the
 transaction commits. Preparing it during the transaction would need a second
 connection, and with `SetMaxOpenConns(1)` that wait never ends. The next
-transaction that runs the same text gets the prepared statement.
+transaction that runs the same text gets the prepared statement. A transaction
+that rolls back, or a savepoint rolled back with `InSavepoint`, prepares
+nothing.
 
 ## Schema changes
 
