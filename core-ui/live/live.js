@@ -15,14 +15,15 @@
   (NS.loadedModules ||= {}).live = true;
 
   const F = 'data-cui-live-field', ID = 'data-cui-live-id', V = 'data-cui-live-version';
-  // WIN: the least time between two syncs. MAX: subscriptions and
-  // records per entity one connection holds (the server's bounds). ALL:
-  // records one sync holds across entities.
-  const WIN = 100, MAX = 256, ALL = 1024;
+  // WIN: the least time between two syncs. MAX: subscriptions, drops
+  // and records per entity one sync holds; ALL: records across entities
+  // (the server's bounds). BUD: bytes of a sync body, under the
+  // server's 64 KiB; RB: the share of it records may take.
+  const WIN = 100, MAX = 256, ALL = 1024, BUD = 60 << 10, RB = 45 << 10;
   const subs = new Map(), dirty = new Set(), drop = new Set(), recs = new Map();
   const seen = new WeakSet(), gone = new WeakSet();
   const L = NS._liveW = {};
-  let num = new WeakMap(), conn = '', last = 0, seq = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX;
+  let num = new WeakMap(), conn = '', last = 0, seq = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, runs = 0;
 
   // newer: is version a newer than b? "v" or "w" and digits (an
   // updated_at, a version column) order as numbers against the same
@@ -71,7 +72,13 @@
       state(el, w ? 'pending' : s.err ? 'error' : '');
     }
   }
-  const raise = (r, v, remote) => { if (newer(v, r.v)) { r.v = v; if (remote) r.fly ? r.u = 1 : r.n++; } };
+  // A remote version that arrives during a write stays unseen behind its
+  // prediction: p keeps the one the page showed before it.
+  const raise = (r, v, remote) => {
+    if (!newer(v, r.v)) return;
+    if (remote) r.fly ? r.u || (r.u = 1, r.p = r.v) : r.n++;
+    r.v = v;
+  };
 
   // adopt reads a field element the page rendered. Newer than what
   // this module confirmed, it becomes the confirmed value; older, or
@@ -147,6 +154,7 @@
     const t = document.querySelector('meta[name="csrf-token"]')?.content;
     return { 'Content-Type': 'application/json', ...(t && { 'X-CSRF-Token': t }), ...(conn && { 'X-Gofastr-Live': conn }), ...h };
   };
+  const size = (b) => new Blob([JSON.stringify(b)]).size;
   const post = (url, body, h) => NS.fetch((NS._lp || String)(url), { method: 'POST', credentials: 'same-origin', headers: hdr(h), body: JSON.stringify(body) });
 
   // kick schedules the next sync: at once after a quiet spell, else
@@ -157,41 +165,54 @@
 
   async function sync() {
     timer = 0;
-    if (!need || busy || !conn || document.hidden) return;
+    // A page with regions waits for live-region, which describes them
+    // and takes their answers; it syncs everything once loaded.
+    if (!need || busy || !conn || document.hidden || subs.size && !L.take) return;
     need = false;
     busy = true;
+    runs++;
     prune();
-    // lim: regions per sync, halved after a 413.
-    const c = conn, was = all, want = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), sent = want.slice(0, lim), left = [...drop];
+    // At most MAX drops go; the rest wait for the next sync.
+    const c = conn, was = all, want = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), left = [...drop].slice(0, MAX);
     all = false;
     dirty.clear();
-    drop.clear();
-    for (const n of want.slice(lim)) { dirty.add(n); need = true; }
-    const held = {}, fields = {};
-    let t = 0;
-    for (const r of recs.values()) {
-      const h = held[r.e] ||= {}, f = fields[r.e] ||= [];
-      if (Object.keys(h).length >= MAX || t++ >= ALL) continue;
-      // A field behind the record (the oldest such version) is refreshed.
-      let v = r.v;
-      for (const s of r.s.values()) if (s.v && s.v != r.v && newer(v, s.v)) v = s.v;
-      h[r.id] = v;
-      for (const col of r.s.keys()) if (!f.includes(col)) f.push(col);
-    }
-    // A region holding content it has not swapped in yet names that
-    // content's tag, so a change back to what it shows still answers.
-    const body = { c, subs: sent.map((i) => { const s = subs.get(i); return { i, d: s.el.getAttribute('data-cui-live'), tag: s.later ? s.later.tag : s.el.getAttribute('data-cui-live-tag') || '' }; }), recs: held, fields };
-    if (left.length) body.drop = left;
+    for (const n of left) drop.delete(n);
+    let held, fields, t, n = ALL, sent = want.slice(0, lim), body;
+    const pick = () => {
+      const per = {};
+      held = {}; fields = {}; t = 0;
+      for (const r of recs.values()) {
+        if (t >= n || per[r.e] >= MAX) continue;
+        per[r.e] = (per[r.e] || 0) + 1;
+        t++;
+        // A field behind the record (the oldest such version) is refreshed.
+        let v = r.v;
+        for (const s of r.s.values()) if (s.v && s.v != r.v && newer(v, s.v)) v = s.v;
+        (held[r.e] ||= {})[r.id] = v;
+        const f = fields[r.e] ||= [];
+        for (const col of r.s.keys()) if (!f.includes(col)) f.push(col);
+      }
+    };
+    // live-region describes each region it sends (L.desc).
+    const mk = () => body = { c, subs: sent.map((i) => L.desc(i)), recs: held, fields, ...(left.length && { drop: left }) };
+    // Records take at most rb bytes (the ones past it go unheld), then
+    // regions fill the body up to BUD; those that do not fit wait for
+    // the next sync, and one too big to fit alone stays as rendered.
+    for (pick(); t > 1 && size({ recs: held, fields }) > rb; pick()) n = t >> 1;
+    for (mk(); sent.length && size(body) > BUD; mk()) sent = sent.slice(0, sent.length >> 1);
+    for (const x of want.slice(sent.length || 1)) { dirty.add(x); need = true; }
+    if (drop.size) need = true;
     try {
       const res = await post('/__gofastr/live', body);
       if (c != conn) return;
-      // Over the server's bounds: sync half as many regions at a time.
-      // A region too big to sync alone stays as rendered.
+      // Over the server's bounds anyway: send half as many regions, or
+      // with none, records in half the bytes. A region refused alone
+      // stays as rendered.
       if (res.status == 413) {
-        if (sent.length > 1) { lim = sent.length >> 1; throw 0; }
-        for (const n of sent) subs.delete(n);
-        for (const n of left) drop.add(n);
-        return;
+        if (sent.length > 1) lim = sent.length >> 1;
+        else if (!sent.length && t > 1) rb >>= 1;
+        else { for (const x of left) drop.add(x); return; }
+        throw 0;
       }
       if (!res.ok || res.redirected) {
         if (res.status >= 500 || res.status == 429) throw 0;
@@ -210,14 +231,15 @@
       }
     } finally {
       busy = false;
+      runs++;
       end = Date.now();
       kick();
     }
   }
 
-  // take applies a sync's answer for connection c. Region numbers start
-  // again on a new connection, so an answer that outlived its
-  // connection, or a region swapped out meanwhile, is never applied.
+  // take applies a sync's answer for connection c; live-region takes
+  // the regions' part. Region numbers start again on a new connection,
+  // so an answer that outlived its connection is never applied.
   async function take(d, c) {
     for (const [e, ids] of Object.entries(d.recs || {})) {
       for (const [id, x] of Object.entries(ids || {})) if (recs.has(key(e, id))) learn(recs.get(key(e, id)), x, true);
@@ -227,14 +249,7 @@
         for (const el of document.querySelectorAll('[data-cui-live-id="' + CSS.escape(id) + '"][data-cui-live-field]')) if (split(el.getAttribute(F))[0] == e) el.remove();
       }
     }
-    // A gone region keeps its element but loses what it showed: the viewer
-    // may no longer read it.
-    for (const n of d.gone || []) { const s = subs.get(+n); if (s) { gone.add(s.el); subs.delete(+n); s.el.replaceChildren(); } }
-    const parts = Object.entries(d.subs || {}).map(([n, p]) => [+n, subs.get(+n), p]).filter(([, s, p]) => s && typeof p?.html == 'string');
-    if (parts.length) await NS._cssReady?.(parts.map((x) => x[2].html).join(''));
-    for (const [n, s, p] of parts) if (c == conn && subs.get(n) == s) s.later = p;
-    // live-region swaps them in; until it loads they wait.
-    L.flush?.();
+    await L.take?.(d, () => c == conn);
   }
 
   function frame(e) {
@@ -254,6 +269,10 @@
       num = new WeakMap();
       seq = 0;
       lim = MAX;
+      rb = RB;
+      // It syncs at once, whatever the old one's failures backed off to.
+      clearTimeout(timer);
+      timer = retry = 0;
       all = false;
       need = true;
       scan(document);
@@ -270,11 +289,15 @@
   // store live-write (livewrite.js) writes through.
   // reread: the server marks no held record stale for the connection
   // that wrote it (the answer carries it), so a write whose answer did
-  // not carry the record syncs the records again.
-  Object.assign(L, { subs, scan, recs, rec, slot, paint, learn, raise, newer, ord, post, state, split, reread: () => { need = true; kick(); } });
+  // not carry the record syncs the records again; reread(1) syncs every
+  // region too. runs: odd while a sync is in flight, and moves with
+  // every one.
+  Object.assign(L, { subs, gone, scan, recs, rec, slot, paint, learn, raise, newer, ord, post, state, split, reread: (a) => { if (a) all = true; need = true; kick(); }, runs: () => runs });
   (NS._moduleScanners ||= {}).live = scan;
   scan(document);
   NS._live = frame;
-  for (const e of NS._liveq || []) frame(e);
+  // Frames queued before this module loaded count only while their
+  // stream is still open: a closed one's connection is gone.
+  if (NS.sseStatus?.connected) for (const e of NS._liveq || []) frame(e);
   NS._liveq = null;
 })();
