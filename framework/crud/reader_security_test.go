@@ -89,7 +89,7 @@ func assertReaderRefuses(t *testing.T, r *Reader, ev event.Event) {
 	_, refused["Exists"] = r.Exists(ListOptions{})
 	_, refused["CountRelated on an empty page"] = r.CountRelated("blocks", nil, ListOptions{})
 	_, refused["CountRelated"] = r.CountRelated("blocks", []string{"i1"}, ListOptions{})
-	_, refused["ExistsRelated"] = r.ExistsRelated("blocked_by", []string{"i1"}, ListOptions{})
+	_, refused["CountRelated blocked_by"] = r.CountRelated("blocked_by", []string{"i1"}, ListOptions{})
 	for method, err := range refused {
 		if !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: err = %v, want ErrForbidden", method, err)

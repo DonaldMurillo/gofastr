@@ -89,7 +89,8 @@ func TestLiveTwoSessionsConverge(t *testing.T) {
 		t.Errorf("data-state while pending = %q", got)
 	}
 	until(t, b, texts("42", "priority")+` === 'urgent,urgent' && document.getElementById('sum').textContent === 'urgent: 1'`)
-	// The writer's own regions catch up too, though no stale frame is sent to it.
+	// The writer's own regions catch up too: the server marks them; only its
+	// held record is left out, since the answer carries it.
 	until(t, a, `document.getElementById('sum').textContent === 'urgent: 1' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4'`)
 	if got := eval[string](t, b, `window.__gofastr.getSignal('live:issues#42.priority')`); got != "urgent" {
 		t.Errorf("field signal in the other session = %q, want urgent (fields apply through the signal store)", got)
@@ -415,16 +416,18 @@ func TestLiveReconnectResyncsWithFreshNumbers(t *testing.T) {
 }
 
 func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {
-	f := newFake(t, func(f *fakeLive) string { return listPage(f) + f.region("nope", "forbidden") })
+	f := newFake(t, func(f *fakeLive) string {
+		return listPage(f) + `<section id="nope" data-cui-live="forbidden"><p>row the viewer may no longer read</p></section>`
+	})
 	a := open(t, f)
 	if s := f.syncAt(0); len(s.Subs) != 2 {
 		t.Fatalf("first sync sent %d regions, want 2", len(s.Subs))
 	}
 	f.remove("43")
 	until(t, a, `document.querySelectorAll('[data-cui-live-id="43"][data-cui-live-field]').length === 0`)
-	if got := eval[bool](t, a, `!!document.getElementById('nope')`); !got {
-		t.Error("a gone region left the page; it should stay as rendered")
-	}
+	// The element stays, so the layout holds, but what the viewer may no
+	// longer read leaves the screen.
+	until(t, a, `document.getElementById('nope')?.childNodes.length === 0`)
 	n := f.syncCount()
 	f.set("42", "priority", "low", true)
 	waitFor(t, "a later sync", func() bool { return f.syncCount() > n })

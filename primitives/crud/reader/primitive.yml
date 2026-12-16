@@ -25,7 +25,7 @@ invariants:
     enforced_by:
       - test: framework/crud.TestReaderRunsMasksAndAfterHooks
   - id: relation-counts-count-readable-rows
-    rule: CountRelated and ExistsRelated count only target rows passing the target's list gates, scopes and BeforeList (and BeforeGet on a to-one relation), link rows passing a registered pivot's scopes and hooks, and parents the caller may read; every requested id comes back, zero when nothing counts.
+    rule: CountRelated counts only target rows passing the target's list gates, scopes and BeforeList (and BeforeGet on a to-one relation), link rows passing a registered pivot's scopes and hooks, and parents the caller may read; every requested id comes back, zero when nothing counts.
     enforced_by:
       - test: framework/crud.TestCountRelatedCountsOnlyReadableRows
       - test: framework/crud.TestCountRelatedRunsTargetAndPivotHooks

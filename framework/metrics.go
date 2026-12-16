@@ -23,7 +23,8 @@ func (a *App) Metrics() *middleware.Metrics {
 		m.RegisterCollector("db_pool", func(w io.Writer) {
 			writeDBPoolMetrics(w, db.Stats())
 		})
-		if c := a.stmtCache.cache; c != nil {
+		if a.stmtCache.cache != nil {
+			c := a.StatementCache()
 			m.RegisterCollector("db_stmt_cache", func(w io.Writer) {
 				writeStmtCacheMetrics(w, c.Stats())
 			})
