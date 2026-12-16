@@ -97,6 +97,24 @@ func WriterIssue(user int) int {
 	panic(fmt.Sprintf("fixture: user %d does not view project %d", user, p))
 }
 
+// ContendedIssue is the one issue of project that every contending writer
+// changes in the optimistic-contention workload.
+func ContendedIssue(project int) int { return IssueID(project, 1) }
+
+// Contenders are the first n viewers of each project, each with its index
+// among its project's contenders.
+func Contenders(n int) map[int]int {
+	out := map[int]int{}
+	for p := 1; p <= Projects; p++ {
+		for i, u := range Viewers(p) {
+			if i < n {
+				out[u] = i
+			}
+		}
+	}
+	return out
+}
+
 // Link is "Blocker blocks Blocked". Links stay inside one project.
 type Link struct{ Blocker, Blocked int }
 
