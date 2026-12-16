@@ -28,6 +28,7 @@ func TestBuildAgentsMDIsThinTOC(t *testing.T) {
 	mustContain(t, body, "(.agents/framework.md)") // link to detail
 	mustContain(t, body, "(.agents/ui.md)")
 	mustContain(t, body, "(.agents/battery-admin.md)")
+	mustContain(t, body, "(.agents/battery-ai.md)")
 	mustContain(t, body, "RecordSummary + MetricBand")
 	mustContain(t, body, "description to one or two sentences")
 	mustContain(t, body, "compact Aside")
