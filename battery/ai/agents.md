@@ -4,6 +4,10 @@ Use this experimental battery for foreground, provider-selected inference
 in a trusted Go process. Consult `gofastr docs ai` and
 `examples/ai-desktop` before wiring credentials or ticket operations.
 
+**Use this when** the prompt mentions: AI, LLM, inference, OpenAI,
+ChatGPT plan, "draft with a model", structured output, streaming
+model text.
+
 - Build an `ai.Registry` for one authorized app principal. List models
   with `Models`, then call `Run` with a context, an explicit provider,
   an `ai.Request` and an optional progress callback. Never switch billing
