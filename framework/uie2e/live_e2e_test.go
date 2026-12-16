@@ -131,10 +131,11 @@ func (fx *liveBoard) authDB() *sql.DB {
 // set-priority mutation, each under names unique to this fixture.
 func (fx *liveBoard) defineLive(n int64) {
 	ch := fx.ch
-	fx.prio = live.NewField(fx.ent, "priority", func(_ context.Context, row map[string]any) render.HTML {
+	lv := fx.app.Live()
+	fx.prio = lv.Field(fx.ent, "priority", func(_ context.Context, row map[string]any) render.HTML {
 		return render.HTML(html.EscapeString(fmt.Sprint(row["priority"])))
 	})
-	fx.region = live.NewRegion(fmt.Sprintf("board%d", n), func(ctx context.Context, _ live.Params) (render.HTML, error) {
+	fx.region = lv.Region(fmt.Sprintf("board%d", n), func(ctx context.Context, _ live.Params) (render.HTML, error) {
 		rows, err := fx.rows(ctx)
 		if err != nil {
 			return "", err
@@ -149,12 +150,12 @@ func (fx *liveBoard) defineLive(n int64) {
 		}
 		return render.HTML(fmt.Sprintf(`<p id="sum">urgent: %d</p><ul>%s</ul>`, urgent, b.String())), nil
 	}, live.On(fx.ent))
-	fx.set = live.NewMutation(fmt.Sprintf("set-priority%d", n), func(ctx context.Context, c live.Change) error {
+	fx.set = lv.Mutation(fmt.Sprintf("set-priority%d", n), func(ctx context.Context, c live.Change) error {
 		row, err := ch.GetOne(ctx, c.ID, nil)
 		if err != nil {
 			return err
 		}
-		if c.Version != "" && c.Version != live.Version(row) {
+		if c.Version != "" && c.Version != lv.Version(fx.ent, row) {
 			return live.ErrConflict
 		}
 		_, err = ch.UpdateOne(ctx, c.ID, map[string]any{"priority": c.Value})

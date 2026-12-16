@@ -73,7 +73,7 @@ All server-pushed page updates share one `/__gofastr/sse` connection per page. U
 
 Live data regions and fields (`framework/live`) use this same stream without sending data on it. A committed write marks the subscriptions it touches, the frame says only which numbers went stale, and the page reads fresh HTML back through one sync rendered as the viewer. Every frame on the stream carries an SSE `id:`; a client that sees a gap resyncs. See [Live data](live-data.md).
 
-Each stream has one mailbox. It keeps the newest HTML per island id, merges stale marks into one set, keeps presence and cursor frames for 5 seconds with the newest per key, and sends a resync frame rather than dropping an ordered frame. It flushes at once after a quiet spell and batches over a window that grows from 100 ms to 400 ms under load (`framework.WithLive(live.Window(min, max))`).
+Each stream has one mailbox. It keeps the newest HTML per island id and merges live stale marks into one set. Island updates go out at once. Stale marks go out at once after a quiet spell, then batch over a window that grows from 100 ms to 400 ms under load (`framework.WithLiveWindow(min, max)`); an island update carries any waiting marks with it.
 
 See [Events and SSE](events.md), [Presence](presence.md), [Live dashboards](live-dashboards.md), and [Live data](live-data.md).
 

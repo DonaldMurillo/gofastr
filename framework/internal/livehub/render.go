@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log/slog"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -86,20 +86,31 @@ func contentTag(html render.HTML) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// checkParams panics when a By column of spec has no param of its name:
+// the region would otherwise listen to its whole entity without saying so.
+func checkParams(spec *RegionSpec, p map[string]string) {
+	for _, d := range spec.Deps {
+		for _, col := range d.By {
+			if _, ok := p[col]; !ok {
+				panic(fmt.Sprintf("live: region %q depends on %s by column %q, but its params hold no %q", spec.Name, d.Entity, col, col))
+			}
+		}
+	}
+}
+
 // RenderRegion renders region name with params as the caller on ctx and
-// wraps it in the element core-ui/live syncs. Without a hub on ctx
-// it renders the content in a plain wrapper.
-func RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
+// wraps it in the element core-ui/live syncs.
+func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
 	if p == nil {
 		p = map[string]string{}
 	}
+	checkParams(spec, p)
 	html, err := spec.Render(ctx, p)
 	if err != nil {
-		slog.Default().Warn("live: region render failed", "region", spec.Name, "err", err)
+		h.env.Logger.Warn("live: region render failed", "region", spec.Name, "err", err)
 		html = ""
 	}
-	h := FromContext(ctx)
-	if h == nil || len(h.env.Keys) == 0 {
+	if len(h.env.Keys) == 0 {
 		return render.Tag("div", nil, html)
 	}
 	return render.Tag("div", map[string]string{
@@ -109,15 +120,14 @@ func RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) re
 }
 
 // RenderField renders column of row and binds it to the record.
-func RenderField(ctx context.Context, spec *FieldSpec, row map[string]any) render.HTML {
+func (h *Hub) RenderField(ctx context.Context, spec *FieldSpec, row map[string]any) render.HTML {
 	if row == nil {
 		row = map[string]any{}
 	}
 	attrs := map[string]string{"data-cui-live-field": spec.Entity + "." + spec.Column}
-	h := FromContext(ctx)
 	if id, ok := rowKey(row, h.keyColumn(spec.Entity)); ok {
 		attrs["data-cui-live-id"] = id
-		attrs["data-cui-live-version"] = Version(row)
+		attrs["data-cui-live-version"] = h.Version(spec.Entity, row)
 	}
 	return render.Tag("span", attrs, spec.Render(ctx, row))
 }
@@ -125,10 +135,9 @@ func RenderField(ctx context.Context, spec *FieldSpec, row map[string]any) rende
 // OptionAttrs is the markup of a control that sets column of row to value
 // through mutation: a submit button core-ui/live turns into an
 // optimistic write, and a plain form post without script.
-func OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]any, m *MutationSpec, value string) map[string]string {
-	h := FromContext(ctx)
+func (h *Hub) OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]any, m *MutationSpec, value string) map[string]string {
 	id, _ := rowKey(row, h.keyColumn(spec.Entity))
-	version := Version(row)
+	version := h.Version(spec.Entity, row)
 	predicted := make(map[string]any, len(row)+2)
 	for k, v := range row {
 		predicted[k] = v
@@ -158,7 +167,7 @@ const SyncPath = "/__gofastr/live"
 func MutationPath(name string) string { return SyncPath + "/m/" + name }
 
 func (h *Hub) keyColumn(entity string) string {
-	if h == nil || h.env.KeyColumn == nil {
+	if h.env.KeyColumn == nil {
 		return "id"
 	}
 	if k := h.env.KeyColumn(entity); k != "" {
@@ -185,11 +194,48 @@ func rowKey(row map[string]any, col string) (string, bool) {
 
 var timestampLayouts = []string{schema.TimestampLayout, time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999"}
 
-// Version is a record's version: "v" and its updated_at in Unix
-// microseconds, so a later write has a larger number. A row without a
-// readable updated_at gets "h" and a hash of its content, which changes
-// with the row but does not order.
-func Version(row map[string]any) string {
+// Version is a record of entity's version. An entity with a declared
+// version column gets "w" and that column's value. Otherwise, or while
+// the column holds no non-negative integer, it is "v" and updated_at in
+// Unix microseconds, else "h" and a hash of the row, which changes with
+// the row but does not order.
+func (h *Hub) Version(entity string, row map[string]any) string {
+	if col := h.versionColumn(entity); col != "" {
+		if v, ok := rowValue(row, col); ok {
+			if n, isInt := counter(v); isInt {
+				return "w" + strconv.FormatUint(n, 10)
+			}
+		}
+	}
+	return timeVersion(row)
+}
+
+// counter reads v as a non-negative integer, as drivers and JSON return
+// one.
+func counter(v any) (uint64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return uint64(n), n >= 0
+	case int:
+		return uint64(n), n >= 0
+	case int32:
+		return uint64(n), n >= 0
+	case uint64:
+		return n, true
+	case float64:
+		return uint64(n), n >= 0 && n == math.Trunc(n) && n < 1<<63
+	case []byte:
+		u, err := strconv.ParseUint(string(n), 10, 64)
+		return u, err == nil
+	case string:
+		u, err := strconv.ParseUint(n, 10, 64)
+		return u, err == nil
+	}
+	return 0, false
+}
+
+// timeVersion is the version of a row without a version column.
+func timeVersion(row map[string]any) string {
 	if v, ok := rowValue(row, "updated_at"); ok {
 		switch t := v.(type) {
 		case time.Time:

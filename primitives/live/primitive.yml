@@ -5,6 +5,8 @@ code:
   - framework/internal/livehub/
   - framework/live_app.go
   - framework/live_reader_adapter.go
+  - framework/internal/changesink/
+  - internal/liveseam/
 docs:
   - framework/docs/content/live-data.md
   - framework/docs/content/reactivity.md
@@ -43,13 +45,30 @@ invariants:
     applies:
       - framework/crud/live_seam.go
   - id: tables-are-bounded
-    rule: A connection holds at most 512 topics, collapsing the entity with the most to its entity-wide topic, and 256 region subscriptions, past which a sync answers 413; a transaction stages at most 256 changes across its savepoints before collapsing to entity-wide changes; a sync body is at most 64 KiB and 256 records per entity; closing a stream removes its every index entry.
+    rule: A connection holds at most 512 topics, collapsing the entity whose collapse frees the most, and a sync whose topics no collapse brings under that answers 413 with the connection unchanged; it holds at most 256 region subscriptions, past which a sync answers 413; a transaction sends at most 256 specific changes across its savepoints, admitted when each savepoint's queue runs after the commit so a rolled-back savepoint uses none, and one savepoint holds at most 256 before its entity goes wide; a sync body is at most 64 KiB and 1024 held records across entities, the most core-ui/live sends; collapse state and every index entry go with the last topic that needs them.
     enforced_by:
       - test: framework/internal/livehub.TestTopicBoundCollapsesEntity
+      - test: framework/internal/livehub.TestIrreducibleTopicSetIsRefused
+      - test: framework/internal/livehub.TestCollapseStateGoesWithItsLastTopic
       - test: framework/internal/livehub.TestSubscriptionBoundAnswers413
       - test: framework/internal/livehub.TestStagedBoundCollapsesAcrossSavepoints
+      - test: framework/internal/livehub.TestRolledBackSavepointsUseNoneOfTheBound
       - test: framework/internal/livehub.TestSyncBodyBounds
+      - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
       - test: framework/internal/livehub.TestCloseDropsEveryIndexEntry
+  - id: gone-region-is-emptied
+    rule: A region whose descriptor no longer verifies, or whose render answers not found, 401 or 403, answers in gone with no html and leaves the connection's topics; the browser module empties the region's element when it reads gone, before any await, so rows the viewer lost access to leave the screen.
+    enforced_by:
+      - test: framework/internal/livehub.TestRevokedRegionIsGoneAndStopsListening
+      - test: framework/internal/livehub.TestDescriptorBindsViewerAndParams
+  - id: version-prefers-the-declared-column
+    rule: Version of a row of an entity with a declared version column holding a non-negative integer is w and that integer; otherwise v and updated_at in Unix microseconds, else h and a hash; another entity never takes the column, and declaring a second, different column for one entity panics.
+    enforced_by:
+      - test: framework/internal/livehub.TestVersionPrefersTheDeclaredColumn
+  - id: by-columns-need-params
+    rule: Rendering a region whose params lack one of its dependencies' By columns panics with a message naming the region, the entity and the column, so a region never widens to its whole entity unnoticed.
+    enforced_by:
+      - test: framework/internal/livehub.TestRegionWithoutItsByParamPanics
   - id: drop-unsubscribes
     rule: A sync's drop list unregisters those region subscriptions from the caller's connection before it registers the rest, so a region that left the page stops being marked and frees its slot.
     enforced_by:
@@ -60,10 +79,13 @@ invariants:
       - test: framework/internal/livehub.TestOriginConnSkipsOnlyItsOwnRecord
       - test: framework.TestLiveMutation
   - id: mutation-answers
-    rule: A mutation runs in a transaction as the caller and answers 200 with the field as the caller now reads it, 409 with the authoritative value for ErrConflict, 404 for a record the caller cannot read, the CRUD routes' status for a CRUD refusal, and 303 to a same-origin Referer, else /, for a form post.
+    rule: A mutation runs in a transaction as the caller and answers 200 with the version its own write committed, read inside the transaction, and the record as the caller reads it after the commit, left out when that read fails, so a write that committed never answers an error; 409 with the authoritative value for ErrConflict; 404 for a record the caller cannot read; the CRUD routes' status for a CRUD refusal; and, to a urlencoded or multipart form post, 303 to a same-origin Referer, else /, when the write committed and otherwise its error status with an HTML page that names the refusal and links back to that page.
     enforced_by:
       - test: framework.TestLiveMutation
+      - test: framework.TestMutationAnswersCommittedAndCurrentVersions
+      - test: framework.TestCommittedWriteAnswers200WhenTheRecordIsGone
       - test: framework.TestLiveFormPost
+      - test: framework.TestLiveMultipartFormPost
       - test: framework/internal/livehub.TestMutationStatusFollowsTheCrudRoutes
       - test: framework/internal/livehub.TestFormPostReturnsOnlyToItsOwnOrigin
   - id: cross-site-is-refused
@@ -75,9 +97,36 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestEndpointsRefuseOtherMediaTypes
   - id: topics-cross-replicas
-    rule: Committed changes go to the other replicas as topic sets on the fanout, never row values; a replica subscribes only once a UI host is attached, and a stopped lane receives nothing.
+    rule: Committed changes go to the other replicas as topic sets on the fanout, never row values, whether or not this replica registered anything, and the replica that marks streams treats a By column of its own registry that a change does not carry as unknown; a replica subscribes once a UI host is attached or a sync lands for a stream another replica holds, and a stopped lane receives nothing.
     enforced_by:
       - test: framework/internal/livehub.TestFanoutCarriesTopicsToOtherReplicas
+      - test: framework/internal/livehub.TestWorkerWithoutRegistryStillPublishes
+  - id: shadows-reach-the-stream
+    rule: A sync for a stream another replica holds registers on a shadow of it, at most 4096 shadows and 32 per signed-in user, each expiring 15 minutes after its last sync; marks on a shadow go over the fanout to the replica holding the stream, which applies them only when the stream belongs to the user they name; an evicted or expired shadow asks its stream to resync, and a closed stream's shadows go; without a fanout such a sync registers nothing.
+    enforced_by:
+      - test: framework/internal/livehub.TestSyncOnAnotherReplicaStillMarksTheStream
+      - test: framework/internal/livehub.TestForwardNeedsTheStreamsOwnUser
+      - test: framework/internal/livehub.TestShadowsAreBoundedAndEvictionResyncs
+      - test: framework/internal/livehub.TestSyncForAnUnknownStreamWithoutFanout
+  - id: lost-messages-resync
+    rule: A replica numbers its fanout messages from 1 as it queues them and repeats the last number every 5 seconds; a receiver that sees a number skipped, a repeat past the last message, or a first message that is not the sender's first resyncs every stream it tracks, shadows through their replicas, and it tracks at most 1024 senders.
+    enforced_by:
+      - test: framework/internal/livehub.TestGapInTheLaneResyncsEveryStream
+      - test: framework/internal/livehub.TestDroppedPublishIsAGapAtTheReceiver
+  - id: held-records-are-checked
+    rule: A sync's held records must name an entity some field renders and ids that are non-empty, at most 256 bytes and free of control characters, or it answers 400 before registering anything; a record the sync lists lost stops being listened to.
+    enforced_by:
+      - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
+      - test: framework/internal/livehub.TestLostRecordsStopListening
+  - id: registry-per-app
+    rule: Each App holds its own regions, fields and mutations, so two Apps in one process register the same names and each serves only its own; the live endpoints and stream hooks attach on the App's first registration.
+    enforced_by:
+      - test: framework.TestTwoAppsKeepTheirOwnLiveRegistries
+      - test: framework.TestLiveAttachesOnFirstRegistration
+  - id: documented-conflict-check-is-atomic
+    rule: The conflict check live-data.md shows claims the row with an update conditional on a version column before it writes, so of two writers that read the same version exactly one wins and the other answers 409.
+    enforced_by:
+      - test: framework.TestConditionalUpdateLetsOneWriterWin
 decisions:
   - id: bus-says-stale
     date: 2026-12-16
@@ -99,12 +148,22 @@ decisions:
     upholds: [descriptor-binds-viewer]
   - id: version-is-updated-at
     date: 2026-12-16
-    status: accepted
+    status: superseded
+    superseded_by: version-column-when-declared
     decision: A record's version is v and its updated_at in Unix microseconds, or h and a content hash when it has no updated_at.
     rejected:
       - option: A declared integer version column.
         why: Every entity already has updated_at at microsecond precision, and a second column would need its own migration and write path.
-    revisit_if: Two writes to one record land within the same microsecond often enough for a client to miss one.
+  - id: version-column-when-declared
+    date: 2026-12-16
+    status: accepted
+    decision: A record's version is w and the entity's integer column when the App declares one with VersionColumn and the row holds a non-negative integer there, else v and its updated_at in Unix microseconds, else h and a content hash, and Version takes the entity so the app and the hub compute it alike.
+    rejected:
+      - option: Use any column named version without a declaration.
+        why: A column of that name that some write path leaves alone, a schema version for one, would freeze every live field of the entity, since the page moves a field only to a newer version.
+      - option: Keep updated_at alone.
+        why: Two writes in one microsecond tie, and an app with a counter it already raises on every write has the stronger order at hand.
+    revisit_if: The CRUD routes raise a declared version column themselves, so the declaration no longer depends on every write path doing it.
   - id: hub-is-internal
     date: 2026-12-16
     status: accepted
@@ -123,8 +182,30 @@ decisions:
   - id: bound-counts-the-whole-transaction
     date: 2026-12-16
     status: accepted
-    decision: The staged-change bound counts per sql.Tx across savepoints, with each savepoint's changes still held on its own queue so a rollback drops them.
+    decision: The staged-change bound counts per sql.Tx across savepoints, admitted when each savepoint's queue runs after the outer commit, while each savepoint's changes wait on its own queue, at most 256 of them, so a rollback drops them and uses none of the bound.
     rejected:
       - option: Count per commit queue.
         why: Every CRUD write in App.InTx runs in its own savepoint, so a bulk transaction never reached the bound and sent one fanout message per row.
+      - option: Merge a savepoint's changes into its parent when it releases.
+        why: framework/db has no release hook; a released savepoint's queue joins its parent's only as a callback that runs after the commit, and framework/db already keeps that callback per savepoint.
+    revisit_if: framework/db gains a hook that runs when a savepoint releases.
     upholds: [tables-are-bounded, changes-follow-the-commit]
+  - id: registry-on-the-app
+    date: 2026-12-16
+    status: accepted
+    decision: Regions, fields and mutations register on the App through App.Live, and the hub attaches its endpoints and stream hooks on the first registration.
+    rejected:
+      - option: A process-wide registry behind package functions.
+        why: Two Apps in one process ran each other's closures, and a test that built NewApp twice panicked on the second registration.
+    upholds: [registry-per-app]
+  - id: shadow-not-sticky
+    date: 2026-12-16
+    status: accepted
+    decision: A replica that gets a sync for a stream it does not hold keeps the subscription itself and forwards its marks to the stream's replica over the fanout.
+    rejected:
+      - option: Answer "unknown connection" and document sticky routing.
+        why: Deployments here route without affinity, so a page whose sync landed on another replica would miss every update until it reconnected.
+      - option: Forward the sync request to the replica holding the stream.
+        why: Replicas share a fanout, not a request path, and the sync must render as the caller where it arrived.
+    revisit_if: Replicas gain a request path to each other.
+    upholds: [shadows-reach-the-stream]

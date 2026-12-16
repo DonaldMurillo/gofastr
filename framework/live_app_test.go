@@ -1,0 +1,218 @@
+package framework
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
+	"github.com/DonaldMurillo/gofastr/framework/live"
+)
+
+// Two Apps in one process register the same names without a panic, and
+// each runs its own closures and serves only its own mutations.
+func TestTwoAppsKeepTheirOwnLiveRegistries(t *testing.T) {
+	one, two := NewApp(), NewApp()
+	r1 := one.Live().Region("board", func(context.Context, live.Params) (render.HTML, error) { return "one", nil })
+	r2 := two.Live().Region("board", func(context.Context, live.Params) (render.HTML, error) { return "two", nil })
+	one.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
+	two.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
+	one.Live().Mutation("only-one", func(context.Context, live.Change) error { return nil })
+
+	if got := r1.Render(context.Background(), nil); !strings.Contains(string(got), "one") {
+		t.Fatalf("app one rendered %s", got)
+	}
+	if got := r2.Render(context.Background(), nil); !strings.Contains(string(got), "two") {
+		t.Fatalf("app two rendered %s", got)
+	}
+	req := httptest.NewRequest(http.MethodPost, livehub.MutationPath("only-one"), strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	two.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("app two served app one's mutation: %d", rec.Code)
+	}
+}
+
+// The live endpoints exist only once an App registers something live.
+func TestLiveAttachesOnFirstRegistration(t *testing.T) {
+	a := NewApp()
+	post := func() int {
+		req := httptest.NewRequest(http.MethodPost, livehub.SyncPath, strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		a.router.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := post(); code == http.StatusOK {
+		t.Fatal("the sync endpoint answered before anything registered")
+	}
+	a.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
+	if code := post(); code != http.StatusOK {
+		t.Fatalf("after a registration the sync endpoint answered %d", code)
+	}
+}
+
+// Astra 5: a 200 carries the version the caller's write committed apart
+// from the record as read after the commit, which a later write may have
+// moved on.
+func TestMutationAnswersCommittedAndCurrentVersions(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		n1 := f.create("u1", "a", "one")
+		f.app.Live().Mutation(f.ent+"then", func(ctx context.Context, c live.Change) error {
+			if _, err := f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value}); err != nil {
+				return err
+			}
+			q, _ := db.CommitQueueFromContext(ctx)
+			q.Add(func() {
+				time.Sleep(2 * time.Millisecond)
+				_, _ = f.ch.UpdateOne(liveAs("u1"), c.ID, map[string]any{"title": "after"})
+			})
+			return nil
+		})
+		rec, out := f.mutate(livehub.MutationPath(f.ent+"then"), map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "mine"}, nil)
+		if rec.Code != http.StatusOK || out.V == "" || out.Cur == nil {
+			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
+		}
+		if out.Cur.F["title"] != "after" || out.Cur.V == out.V || out.Cur.V != f.version("u1", n1) {
+			t.Fatalf("cur is not the record after the later write, or v is not the caller's own: %s", rec.Body)
+		}
+	})
+}
+
+// Astra 6: a write that commits answers 200 even when the caller can no
+// longer read the record afterwards; it never answers an error for a
+// write that happened.
+func TestCommittedWriteAnswers200WhenTheRecordIsGone(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, dialect Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		n1 := f.create("u1", "a", "one")
+		f.app.Live().Mutation(f.ent+"give", func(ctx context.Context, c live.Change) error {
+			tx, _ := db.TxFromContext(ctx)
+			q := "UPDATE " + f.ent + " SET owner_id = ? WHERE id = ?"
+			if dialect == DialectPostgres {
+				q = "UPDATE " + f.ent + " SET owner_id = $1 WHERE id = $2"
+			}
+			_, err := tx.ExecContext(ctx, q, "u2", c.ID)
+			return err
+		})
+		rec, out := f.mutate(livehub.MutationPath(f.ent+"give"), map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "x"}, nil)
+		if rec.Code != http.StatusOK || out.Cur != nil {
+			t.Fatalf("a committed write the caller can no longer read answered %d %s", rec.Code, rec.Body)
+		}
+	})
+}
+
+// Neon 12: a multipart form post writes the value it carries.
+func TestLiveMultipartFormPost(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		n1 := f.create("u1", "a", "one")
+		row, _ := f.ch.GetOne(liveAs("u1"), n1, nil)
+		attrs := f.title.Option(liveAs("u1"), row, f.set, "by multipart")
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		_ = mw.WriteField(attrs["name"], attrs["value"])
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, attrs["formaction"], &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		if rec := f.send("u1", req); rec.Code != http.StatusSeeOther {
+			t.Fatalf("multipart post: %d %s", rec.Code, rec.Body)
+		}
+		if row, _ := f.ch.GetOne(liveAs("u1"), n1, nil); row["title"] != "by multipart" {
+			t.Fatalf("multipart post wrote %q", row["title"])
+		}
+	})
+}
+
+// Astra 4: the conflict check live-data.md documents. Two writers read
+// the same version, then write; a conditional update on the version
+// column claims the row, so exactly one wins and the other gets 409. On
+// Postgres both transactions have read before either writes; SQLite runs
+// them one after the other.
+func TestConditionalUpdateLetsOneWriterWin(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, dialect Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		n1 := f.create("u1", "a", "one")
+		if _, err := f.ch.UpdateOne(liveAs("u1"), n1, map[string]any{"version": 0}); err != nil {
+			t.Fatal(err)
+		}
+		f.app.Live().Mutation(f.ent+"guarded", guardedWrite(f, dialect, meetUp(2)))
+		v := f.version("u1", n1)
+		codes := make([]int, 2)
+		var wg sync.WaitGroup
+		for i, value := range []string{"first", "second"} {
+			wg.Go(func() {
+				rec, _ := f.mutate(livehub.MutationPath(f.ent+"guarded"), map[string]any{"e": f.ent, "id": n1, "field": "title", "value": value, "v": v}, nil)
+				codes[i] = rec.Code
+			})
+		}
+		wg.Wait()
+		slices.Sort(codes)
+		if !slices.Equal(codes, []int{http.StatusOK, http.StatusConflict}) {
+			t.Fatalf("answers %v, want one 200 and one 409", codes)
+		}
+	})
+}
+
+// meetUp returns a wait that lets n callers through together, or each
+// after 300 ms: SQLite holds one connection, so a second writer cannot
+// start until the first commits.
+func meetUp(n int) func() {
+	var arrived sync.WaitGroup
+	arrived.Add(n)
+	all := make(chan struct{})
+	go func() { arrived.Wait(); close(all) }()
+	return func() {
+		arrived.Done()
+		select {
+		case <-all:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+}
+
+// guardedWrite is the mutation live-data.md shows: read as the caller,
+// compare the version, claim the row with a conditional update, then
+// write through the CRUD handler. wait runs after the read.
+func guardedWrite(f *liveFixture, dialect Dialect, wait func()) func(context.Context, live.Change) error {
+	q := "UPDATE " + f.ent + " SET version = version + 1 WHERE id = ? AND version = ?"
+	if dialect == DialectPostgres {
+		q = "UPDATE " + f.ent + " SET version = version + 1 WHERE id = $1 AND version = $2"
+	}
+	return func(ctx context.Context, c live.Change) error {
+		rd, err := f.app.Reader(ctx, f.ent)
+		if err != nil {
+			return err
+		}
+		row, err := rd.Get(c.ID)
+		if err != nil {
+			return err
+		}
+		if f.app.Live().Version(f.ent, row) != c.Version {
+			return live.ErrConflict
+		}
+		wait()
+		tx, _ := db.TxFromContext(ctx)
+		res, err := tx.ExecContext(ctx, q, c.ID, row["version"])
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return live.ErrConflict
+		}
+		_, err = f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value})
+		return err
+	}
+}

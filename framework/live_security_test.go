@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
-	"github.com/DonaldMurillo/gofastr/framework/live"
 )
 
 // Live data never carries a row the viewer cannot read: not in a frame,
@@ -80,7 +79,7 @@ func TestLiveCanaryNeverReachesAnotherViewer(t *testing.T) {
 
 		// u1 loses the moving row mid-stream, through app SQL.
 		setOwner(t, db, dialect, f.ent, moving, "u2")
-		live.Changed(f.app.withLive(context.Background()), f.ent, moving, nil)
+		f.app.Live().Changed(context.Background(), f.ent, moving, nil)
 		if got := c.take(); !slices.Contains(got, 0) || !slices.Contains(got, 1) {
 			t.Fatalf("losing a row marked %v, want the region and held records", got)
 		}
