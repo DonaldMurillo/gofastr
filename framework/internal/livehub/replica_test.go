@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -204,9 +205,15 @@ func TestSyncForAnUnknownStreamWithoutFanout(t *testing.T) {
 // A replica that registers nothing, such as a worker, still sends its
 // writes; the replica that holds the region works out which By columns
 // the write left unknown from its own registry.
-func TestWorkerWithoutRegistryStillPublishes(t *testing.T) {
+func TestOnlyAnAppWithLiveDataPublishes(t *testing.T) {
 	s := newMemStore()
 	f := fanout.NewInProcess()
+	var heard atomic.Int32
+	cancel, err := f.Subscribe(fanoutTopic, func([]byte) { heard.Add(1) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
 	worker, web := joined(t, s, f), joined(t, s, f)
 	e := uniq("ent")
 	spec := listRegion(web, e, "grp")
@@ -214,10 +221,19 @@ func TestWorkerWithoutRegistryStillPublishes(t *testing.T) {
 	c := newFakeConn("c1", "u1")
 	web.Open(c)
 	d := web.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "x"}})
-	syncAs(web, "u1", syncRequest{C: "c1", Subs: []syncSub{{I: 2, D: d}}})
+	syncAs(web, "u1", syncRequest{C: "c1", G: 1, Subs: []syncSub{{I: 2, D: d}}})
+	waitFor(t, "the sync's claim", func() bool { return heard.Load() == 1 })
 
+	// An App with no live data sends nothing for its writes.
 	worker.Changed(context.Background(), e, "5", nil)
+	// A worker running the same registration sends them, and they mark
+	// the page's region on the replica serving it.
+	listRegion(worker, e, "grp")
+	worker.Changed(context.Background(), e, "6", nil)
 	waitFor(t, "the worker's write marking the region", func() bool { return c.has(2) })
+	if n := heard.Load(); n != 2 {
+		t.Fatalf("the lane carried %d messages, want the claim and one change", n)
+	}
 }
 
 // A lost message shows as a gap in the sender's numbers, and every stream
@@ -259,6 +275,7 @@ func TestDroppedPublishIsAGapAtTheReceiver(t *testing.T) {
 	f := fanout.NewInProcess()
 	a, b := joined(t, s, f), joined(t, s, f)
 	e := uniq("ent")
+	valField(a, e)
 	valField(b, e)
 	b.Attach(island.NewManager())
 	c := newFakeConn("c1", "u1")

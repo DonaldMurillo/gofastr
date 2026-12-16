@@ -93,8 +93,12 @@ invariants:
       - test: framework.TestLiveMutation
       - test: framework.TestMutationAnswerRendersEveryHeldField
       - test: core-ui/live.TestLiveAnswerRefreshesEveryHeldField
+  - id: mutation-writes-its-field
+    rule: A mutation registers on one field (Field.Mutation) and writes only it; a request naming another entity or column answers 400 before the mutation runs, Change carries the field's entity and column, and Field.Option panics with a message for a nil mutation or another field's.
+    enforced_by:
+      - test: framework.TestMutationWritesOnlyItsOwnField
   - id: mutation-answers
-    rule: A mutation runs in a transaction as the caller and answers 200 with the version its own write committed, read inside the transaction, and the record as the caller reads it after the commit, left out when that read fails, so a write that committed never answers an error; 409 with the authoritative value for ErrConflict; 404 for a record the caller cannot read; the CRUD routes' status for a CRUD refusal; and, to a urlencoded or multipart form post, 303 to a same-origin Referer, else /, when the write committed and otherwise its error status with an HTML page that names the refusal and links back to that page.
+    rule: A mutation runs in a transaction as the caller and answers 200 with the version its own write committed, read inside the transaction, and the record as the caller reads it after the commit, left out when that read fails, so a write that committed never answers an error; 409 with the authoritative value for ErrConflict; 404 for a record the caller cannot read; the CRUD routes' status for a CRUD refusal; and, to a urlencoded or multipart form post, 303 to a same-origin Referer, else /, when the write committed and otherwise its error status with an HTML page, sent with Cache-Control no-store, that names the refusal and links back to that page; a form body the server cannot read answers that page too.
     enforced_by:
       - test: framework.TestLiveMutation
       - test: framework.TestMutationAnswersCommittedAndCurrentVersions
@@ -112,10 +116,10 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestEndpointsRefuseOtherMediaTypes
   - id: topics-cross-replicas
-    rule: Committed changes go to the other replicas as topic sets on the fanout, never row values, whether or not this replica registered anything, and the replica that marks streams treats a By column of its own registry that a change does not carry as unknown; a replica subscribes once a UI host is attached or a sync lands for a stream another replica holds, and a stopped lane receives nothing.
+    rule: Committed changes go to the other replicas as topic sets on the fanout, never row values, and only from an App that registered a region or field, so an App with no live data costs its writes no publish; the replica that marks streams treats a By column of its own registry that a change does not carry as unknown; a replica subscribes once a UI host is attached or a sync lands for a stream another replica holds, and a stopped lane receives nothing.
     enforced_by:
       - test: framework/internal/livehub.TestFanoutCarriesTopicsToOtherReplicas
-      - test: framework/internal/livehub.TestWorkerWithoutRegistryStillPublishes
+      - test: framework/internal/livehub.TestOnlyAnAppWithLiveDataPublishes
   - id: shadows-reach-the-stream
     rule: A sync for a stream another replica holds registers on a shadow of it, at most 4096 shadows, 32 per signed-in user and 256 for every anonymous stream together, so an anonymous flood evicts only anonymous shadows, each expiring 15 minutes after its last sync; marks on a shadow go over the fanout to the replica holding the stream, which applies them only when the stream belongs to the user they name; an evicted or expired shadow asks its stream to resync, and a closed stream's shadows go; without a fanout such a sync registers nothing.
     enforced_by:

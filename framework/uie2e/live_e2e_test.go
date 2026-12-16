@@ -150,7 +150,7 @@ func (fx *liveBoard) defineLive(n int64) {
 		}
 		return render.HTML(fmt.Sprintf(`<p id="sum">urgent: %d</p><ul>%s</ul>`, urgent, b.String())), nil
 	}, live.On(fx.ent))
-	fx.set = lv.Mutation(fmt.Sprintf("set-priority%d", n), func(ctx context.Context, c live.Change) error {
+	fx.set = fx.prio.Mutation(fmt.Sprintf("set-priority%d", n), func(ctx context.Context, c live.Change) error {
 		row, err := ch.GetOne(ctx, c.ID, nil)
 		if err != nil {
 			return err

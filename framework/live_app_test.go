@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"maps"
 	"mime/multipart"
 	"net/http"
@@ -26,9 +27,9 @@ func TestTwoAppsKeepTheirOwnLiveRegistries(t *testing.T) {
 	one, two := NewApp(), NewApp()
 	r1 := one.Live().Region("board", func(context.Context, live.Params) (render.HTML, error) { return "one", nil })
 	r2 := two.Live().Region("board", func(context.Context, live.Params) (render.HTML, error) { return "two", nil })
-	one.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
+	notes := one.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
 	two.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
-	one.Live().Mutation("only-one", func(context.Context, live.Change) error { return nil })
+	notes.Mutation("only-one", func(context.Context, live.Change) error { return nil })
 
 	if got := r1.Render(context.Background(), nil); !strings.Contains(string(got), "one") {
 		t.Fatalf("app one rendered %s", got)
@@ -71,7 +72,7 @@ func TestMutationAnswersCommittedAndCurrentVersions(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, sqlDB)
 		n1 := f.create("u1", "a", "one")
-		f.app.Live().Mutation(f.ent+"then", func(ctx context.Context, c live.Change) error {
+		f.title.Mutation(f.ent+"then", func(ctx context.Context, c live.Change) error {
 			if _, err := f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value}); err != nil {
 				return err
 			}
@@ -103,7 +104,7 @@ func TestMutationAnswerRendersEveryHeldField(t *testing.T) {
 			return render.HTML("grp=" + row["grp"].(string))
 		})
 		n1 := f.create("u1", "a", "one")
-		f.app.Live().Mutation(f.ent+"move", func(ctx context.Context, c live.Change) error {
+		f.title.Mutation(f.ent+"move", func(ctx context.Context, c live.Change) error {
 			_, err := f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value, "grp": "b"})
 			return err
 		})
@@ -127,7 +128,7 @@ func TestCommittedWriteAnswers200WhenTheRecordIsGone(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, dialect Dialect) {
 		f := newLiveFixture(t, sqlDB)
 		n1 := f.create("u1", "a", "one")
-		f.app.Live().Mutation(f.ent+"give", func(ctx context.Context, c live.Change) error {
+		f.title.Mutation(f.ent+"give", func(ctx context.Context, c live.Change) error {
 			tx, _ := db.TxFromContext(ctx)
 			q := "UPDATE " + f.ent + " SET owner_id = ? WHERE id = ?"
 			if dialect == DialectPostgres {
@@ -177,7 +178,7 @@ func TestConditionalUpdateLetsOneWriterWin(t *testing.T) {
 		if _, err := f.ch.UpdateOne(liveAs("u1"), n1, map[string]any{"version": 0}); err != nil {
 			t.Fatal(err)
 		}
-		f.app.Live().Mutation(f.ent+"guarded", guardedWrite(f, dialect, meetUp(2)))
+		f.title.Mutation(f.ent+"guarded", guardedWrite(f, dialect, meetUp(2)))
 		v := f.version("u1", n1)
 		codes := make([]int, 2)
 		var wg sync.WaitGroup
@@ -244,4 +245,53 @@ func guardedWrite(f *liveFixture, dialect Dialect, wait func()) func(context.Con
 		_, err = f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value})
 		return err
 	}
+}
+
+// Fable 1 (review round 2): a mutation writes the one field it was
+// registered on. A request naming another field or entity answers 400
+// before the mutation runs, and Change names the field's entity.
+func TestMutationWritesOnlyItsOwnField(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		grp := f.app.Live().Field(f.ent, "grp", func(context.Context, map[string]any) render.HTML { return "" })
+		n1 := f.create("u1", "a", "one")
+		var got []live.Change
+		f.title.Mutation(f.ent+"rec", func(_ context.Context, c live.Change) error {
+			got = append(got, c)
+			return nil
+		})
+		path := livehub.MutationPath(f.ent + "rec")
+		for name, body := range map[string]map[string]any{
+			"another column":        {"e": f.ent, "id": n1, "field": "grp", "value": "x"},
+			"another entity":        {"e": "other", "id": n1, "field": "title", "value": "x"},
+			"another dotted column": {"id": n1, "field": f.ent + ".grp", "value": "x"},
+		} {
+			if rec, _ := f.mutate(path, body, nil); rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: %d, want 400", name, rec.Code)
+			}
+		}
+		if len(got) != 0 {
+			t.Fatalf("the mutation ran for another field: %+v", got)
+		}
+		if rec, _ := f.mutate(path, map[string]any{"id": n1, "value": "x"}, nil); rec.Code != http.StatusOK {
+			t.Fatalf("a request naming no field: %d %s", rec.Code, rec.Body)
+		}
+		if len(got) != 1 || got[0].Entity != f.ent || got[0].Field != "title" || got[0].ID != n1 {
+			t.Fatalf("the mutation got %+v, want %s.title of %s", got, f.ent, n1)
+		}
+		row := map[string]any{"id": n1}
+		assertLivePanic(t, "a nil mutation", func() { f.title.Option(context.Background(), row, nil, "x") })
+		assertLivePanic(t, "another field's", func() { grp.Option(context.Background(), row, f.set, "x") })
+	})
+}
+
+// assertLivePanic checks that fn panics with a live: message.
+func assertLivePanic(t *testing.T, name string, fn func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "live: ") {
+			t.Errorf("%s: recovered %v, want a live: panic", name, r)
+		}
+	}()
+	fn()
 }

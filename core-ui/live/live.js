@@ -151,12 +151,12 @@
     }
   }
 
-  const hdr = (h) => {
+  const hdr = () => {
     const t = document.querySelector('meta[name="csrf-token"]')?.content;
-    return { 'Content-Type': 'application/json', ...(t && { 'X-CSRF-Token': t }), ...(conn && { 'X-Gofastr-Live': conn }), ...h };
+    return { 'Content-Type': 'application/json', ...(t && { 'X-CSRF-Token': t }), ...(conn && { 'X-Gofastr-Live': conn }) };
   };
   const size = (b) => new Blob([JSON.stringify(b)]).size;
-  const post = (url, body, h) => NS.fetch((NS._lp || String)(url), { method: 'POST', credentials: 'same-origin', headers: hdr(h), body: JSON.stringify(body) });
+  const post = (url, body) => NS.fetch((NS._lp || String)(url), { method: 'POST', credentials: 'same-origin', headers: hdr(), body: JSON.stringify(body) });
 
   // kick schedules the next sync: at once after a quiet spell, else
   // WIN after the last one ended. One sync is in flight at a time.

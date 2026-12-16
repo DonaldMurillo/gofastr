@@ -30,11 +30,16 @@ few lines, and link the PR or the docs page for the rest.
 - **Live data.** `framework/live` regions and fields re-render as the viewer
   after a committed write. Register them on `App.Live()`; each App has its
   own registry. The SSE bus sends only stale subscription numbers; the page
-  reads fresh HTML through `POST /__gofastr/live`, and a mutation posts to
+  reads fresh HTML through `POST /__gofastr/live`, and a mutation, which
+  `Field.Mutation` binds to one field, posts to
   `/__gofastr/live/m/<name>`, answering 200 with the committed and current
   versions or 409 for `live.ErrConflict`. CRUD writes stage their change
   themselves; app SQL calls `App.Live().Changed`. A sync may land on any
-  replica. `framework.WithLiveWindow` sets the stale-frame window.
+  replica: with `WithFanout`, an App that registered a region or field
+  publishes each committed write's topics (entity, id, `By` values) on the
+  `gofastr.live` fanout topic; an App with no live data publishes nothing,
+  so every replica must run the same live registration.
+  `framework.WithLiveWindow` sets the stale-frame window.
   `App.Live().VersionColumn` versions an entity by an integer column, and
   `App.Live().Version(entity, row)` reads a version. Pages served behind
   `middleware.CSRF` carry a masked `csrf-token` meta. See
@@ -60,9 +65,10 @@ few lines, and link the PR or the docs page for the rest.
   each island rather than losing the newest push, and `DroppedUpdates` counts
   only a distinct island past 64 pending. Island updates still go out at
   once; only live data's stale frames wait out a window. The channels
-  `Subscribe` and `ConnectSession` return coalesce the same way: a reader
-  that keeps up sees every update, one that falls behind gets the newest
-  HTML per island. Every frame on `/__gofastr/sse` carries an SSE `id:`.
+  `Subscribe` and `ConnectSession` return are fed by a goroutine and
+  coalesce the same way: an update arrives shortly after `PushUpdate`
+  returns, not before, and two pushes to one island that land together
+  may arrive as the newer one alone. Every frame on `/__gofastr/sse` carries an SSE `id:`.
 
 - **BREAKING: OAuth replay protection requires durable storage in production.**
   `EntityUserStore` supplies SQL replay storage automatically; custom user stores

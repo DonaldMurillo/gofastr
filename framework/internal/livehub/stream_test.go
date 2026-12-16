@@ -121,7 +121,8 @@ func TestFanoutCarriesTopicsToOtherReplicas(t *testing.T) {
 	}
 	b.Attach(island.NewManager()) // only a replica serving pages listens
 	e := uniq("ent")
-	valField(b, e) // a registers nothing: it still sends its writes
+	valField(a, e) // every replica runs the same registration
+	valField(b, e)
 	c := newFakeConn("far", "u1")
 	b.Open(c)
 	cs, _ := b.conn("far", "u1")

@@ -142,12 +142,9 @@ func TestLiveSerializesWritesAndReplacesTheWaitingOne(t *testing.T) {
 		t.Errorf("base versions = %s, %s; want v3, then the ack's v4", m[0].V, m[1].V)
 	}
 	for _, w := range m {
-		if w.K == "" || w.IdemK != w.K || w.Conn != "k1" || w.CSRF != "tok-1" || w.Name != "set-priority" || w.ID != "42" || w.Field != "priority" {
-			t.Errorf("write request = %+v: want Idempotency-Key equal to k, the connection header, the CSRF token", w)
+		if w.Conn != "k1" || w.CSRF != "tok-1" || w.Name != "set-priority" || w.ID != "42" || w.Field != "priority" {
+			t.Errorf("write request = %+v: want the connection header, the CSRF token and the field", w)
 		}
-	}
-	if m[0].K == m[1].K {
-		t.Error("two writes shared an idempotency key")
 	}
 }
 

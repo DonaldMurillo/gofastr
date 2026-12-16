@@ -45,7 +45,9 @@ func (h *Hub) Changed(ctx context.Context, entity, id string, values map[string]
 // held (old and new); the replica that marks connections treats a By
 // column of its own registry missing from values as unknown.
 func (h *Hub) Stage(ctx context.Context, entity, id string, values map[string]any) error {
-	if !h.registered() && !h.fan.active() {
+	// An App with no live data sends nothing, even with a fanout: it would
+	// cost every write a publish no replica reads.
+	if !h.registered() {
 		return nil
 	}
 	c := change{entity: entity, id: id, values: map[string][]string{}}
