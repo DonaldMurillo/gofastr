@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	_ "github.com/DonaldMurillo/gofastr/battery/admin"
+	_ "github.com/DonaldMurillo/gofastr/battery/ai"
 	_ "github.com/DonaldMurillo/gofastr/battery/auth"
 	_ "github.com/DonaldMurillo/gofastr/battery/cache"
 	_ "github.com/DonaldMurillo/gofastr/battery/desktop"
