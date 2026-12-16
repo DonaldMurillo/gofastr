@@ -77,6 +77,17 @@ func main() {
 	}
 }
 
+// trustedProxiesFromEnv reads ASSIST_TRUSTED_PROXIES, a comma-separated
+// list of the TLS proxy's IPs or CIDRs, so a deployment behind one gets
+// Secure cookies and https join links without editing the code.
+func trustedProxiesFromEnv() []string {
+	v := os.Getenv("ASSIST_TRUSTED_PROXIES")
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
+}
+
 // buildApp wires the site, the host, the routes, and the WebMCP mount,
 // without binding a port, so tests drive fwApp.Router() directly.
 func buildApp() *framework.App {
@@ -119,7 +130,7 @@ func buildApp() *framework.App {
 	)
 
 	fwApp := framework.NewApp(
-		framework.WithConfig(framework.AppConfig{Name: "webmcp-remote-assist"}),
+		framework.WithConfig(framework.AppConfig{Name: "webmcp-remote-assist", TrustedProxies: trustedProxiesFromEnv()}),
 		// The default Permissions-Policy denies the camera outright;
 		// the operator page needs it, so the policy opens camera to
 		// this origin only. The microphone stays denied at the header

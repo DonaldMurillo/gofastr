@@ -100,7 +100,9 @@ rooms, addressed signaling, per-peer TURN credentials, and the
 - **HTTPS and WSS.** `getUserMedia` and WebMCP are secure-context APIs.
   The pages build their WebSocket URL from the page scheme (`wss` under
   HTTPS); terminate TLS at your proxy, list it in
-  `AppConfig.TrustedProxies` so its `X-Forwarded-Proto` counts, and
+  `AppConfig.TrustedProxies` (set `ASSIST_TRUSTED_PROXIES` to a
+  comma-separated list of its IPs or CIDRs) so its `X-Forwarded-Proto`
+  counts, and
   forward the upgrade headers for `/session/:id/ws` and
   `/support/session/:id/ws`.
 - **STUN/TURN.** The example ships empty `iceServers` because its
