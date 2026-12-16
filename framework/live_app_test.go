@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -87,6 +88,34 @@ func TestMutationAnswersCommittedAndCurrentVersions(t *testing.T) {
 		}
 		if out.Cur.F["title"] != "after" || out.Cur.V == out.V || out.Cur.V != f.version("u1", n1) {
 			t.Fatalf("cur is not the record after the later write, or v is not the caller's own: %s", rec.Body)
+		}
+	})
+}
+
+// Review 2, finding 6: the stream does not mark the writer's own record,
+// so its answer renders every field the page holds, not only the one it
+// wrote. A write to title that moves grp too comes back with both; a
+// held column no field renders, or one named twice, adds nothing.
+func TestMutationAnswerRendersEveryHeldField(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		f.app.Live().Field(f.ent, "grp", func(_ context.Context, row map[string]any) render.HTML {
+			return render.HTML("grp=" + row["grp"].(string))
+		})
+		n1 := f.create("u1", "a", "one")
+		f.app.Live().Mutation(f.ent+"move", func(ctx context.Context, c live.Change) error {
+			_, err := f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value, "grp": "b"})
+			return err
+		})
+		rec, out := f.mutate(livehub.MutationPath(f.ent+"move"), map[string]any{
+			"e": f.ent, "id": n1, "field": "title", "value": "moved",
+			"fs": []string{"title", "grp", "grp", "owner_id"},
+		}, nil)
+		if rec.Code != http.StatusOK || out.Cur == nil {
+			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
+		}
+		if want := map[string]string{"title": "moved", "grp": "grp=b"}; !maps.Equal(out.Cur.F, want) {
+			t.Fatalf("cur.f = %v, want %v", out.Cur.F, want)
 		}
 	})
 }

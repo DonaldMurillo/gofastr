@@ -51,6 +51,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **On Postgres a CRUD update or delete locks its row when it reads the
+  pre-image.** A second writer of the same row now waits at that read
+  instead of at its UPDATE, so its audit pre-image and live data's old
+  values are what the first writer committed.
 - **Island updates keep the newest HTML per island.** Each SSE stream now has
   a mailbox instead of a buffered channel: a slow tab gets the latest HTML of
   each island rather than losing the newest push, and `DroppedUpdates` counts

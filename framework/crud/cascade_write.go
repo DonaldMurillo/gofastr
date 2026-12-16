@@ -135,6 +135,7 @@ func (ch *CrudHandler) childHandlerFor(target *entity.Entity) *CrudHandler {
 	child.Outbox = ch.Outbox
 	child.ChildHooks = ch.ChildHooks
 	child.stmts = ch.stmts
+	child.changes = ch.changes
 	if ch.ChildHooks != nil {
 		child.Hooks = ch.ChildHooks(target.GetName())
 	}

@@ -28,6 +28,10 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestDescriptorBindsViewerAndParams
       - test: framework/internal/livehub.TestSyncRegistersOnlyTheCallersConn
+  - id: descriptor-fits-its-verifier
+    rule: RenderRegion signs a descriptor only when it fits the 2048 bytes verify accepts; past that the region renders as static markup with no live attributes and the error log names the region, so a sync never empties a region SSR showed.
+    enforced_by:
+      - test: framework/internal/livehub.TestRegionPastTheDescriptorBoundRendersStatic
   - id: changes-follow-the-commit
     rule: Changed staged in a transaction goes out only after the outer commit, and a rollback or savepoint rollback drops it; in a transaction with no commit queue it stages nothing, Live.Changed returns ErrNoCommitQueue and a CRUD write logs it once, so nothing is sent before a commit that may not come.
     enforced_by:
@@ -40,12 +44,15 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestByColumnChangesMarkOldAndNewValues
   - id: crud-writes-tell-the-hub
-    rule: Every CRUD write tells the change sink inside its transaction, with the By columns' old values from the write's own pre-image of the same record and their new values from the written row.
+    rule: Every CRUD write tells the change sink inside its transaction, a cascade child's and a registered pivot's included, with the By columns' old values from the write's own pre-image of the same record and their new values from the written row; on Postgres the pre-image read locks the row, so a writer that waited on another reads the old value that writer committed.
     enforced_by:
       - test: framework/crud.TestWritesTellTheSinkOldAndNewByValues
       - test: framework/crud.TestNestedWriteDoesNotBorrowPreImage
+      - test: framework/crud.TestCascadeChildrenTellTheSink
+      - test: framework/crud.TestConcurrentWritersTellTheLaneTheRowLeft
     applies:
       - framework/crud/live_seam.go
+      - framework/crud/cascade_write.go
   - id: tables-are-bounded
     rule: A connection holds at most 512 topics, collapsing the entity whose collapse frees the most, and a sync whose topics no collapse brings under that answers 413 with the connection unchanged; it holds at most 256 region subscriptions, past which a sync answers 413; a transaction sends at most 256 specific changes across its savepoints, admitted when each savepoint's queue runs after the commit so a rolled-back savepoint uses none, and one savepoint holds at most 256 before its entity goes wide; a sync body is at most 64 KiB and 1024 held records across entities, the most core-ui/live sends; collapse state and every index entry go with the last topic that needs them.
     enforced_by:
@@ -76,10 +83,12 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestDropUnsubscribesARegion
   - id: origin-gets-its-answer-by-http
-    rule: A mutation's own connection gets no stale mark for the record it wrote, since the response carries it, while its regions and every other connection are still marked.
+    rule: A mutation's own connection gets no stale mark for the record it wrote, since the response carries it, while its regions and every other connection are still marked; so the response's record renders the written field and every field the request lists as held (fs) that a field of the entity renders, and core-ui/live lists every field it holds of the record, so a sibling field the write moved arrives too.
     enforced_by:
       - test: framework/internal/livehub.TestOriginConnSkipsOnlyItsOwnRecord
       - test: framework.TestLiveMutation
+      - test: framework.TestMutationAnswerRendersEveryHeldField
+      - test: core-ui/live.TestLiveAnswerRefreshesEveryHeldField
   - id: mutation-answers
     rule: A mutation runs in a transaction as the caller and answers 200 with the version its own write committed, read inside the transaction, and the record as the caller reads it after the commit, left out when that read fails, so a write that committed never answers an error; 409 with the authoritative value for ErrConflict; 404 for a record the caller cannot read; the CRUD routes' status for a CRUD refusal; and, to a urlencoded or multipart form post, 303 to a same-origin Referer, else /, when the write committed and otherwise its error status with an HTML page that names the refusal and links back to that page.
     enforced_by:

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -216,6 +217,45 @@ func TestCrudWriteWithNoQueueIsLoggedNotSent(t *testing.T) {
 	if n := strings.Count(logged.String(), "reached no page"); n != 1 {
 		t.Fatalf("logged the refusal %d times, want once:\n%s", n, logged.String())
 	}
+}
+
+// A descriptor past the bound verify takes would answer gone on the first
+// sync and empty a region SSR showed. RenderRegion checks the same bound:
+// the region renders as static markup and the app hears why.
+func TestRegionPastTheDescriptorBoundRendersStatic(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var logged bytes.Buffer
+	h.env.Logger = slog.New(slog.NewTextHandler(&logged, nil))
+	e := uniq("ent")
+	spec := listRegion(h, e, "grp")
+	ctx := context.Background()
+
+	fits := string(h.RenderRegion(ctx, spec, map[string]string{"grp": strings.Repeat("a", 1000)}))
+	d, ok := attr(fits, "data-cui-live")
+	if !ok {
+		t.Fatal("a region under the bound rendered without a descriptor")
+	}
+	if _, ok := h.verify("", d); !ok {
+		t.Fatal("a descriptor RenderRegion signed does not verify")
+	}
+
+	long := string(h.RenderRegion(ctx, spec, map[string]string{"grp": strings.Repeat("a", 1600)}))
+	if strings.Contains(long, "data-cui-live") {
+		t.Fatalf("a region past the bound carries a descriptor sync refuses: %.80s", long)
+	}
+	if !strings.Contains(logged.String(), "too long to sync") || !strings.Contains(logged.String(), spec.Name) {
+		t.Fatalf("the app was not told which region went static:\n%s", logged.String())
+	}
+}
+
+// attr is the value of attribute name in markup.
+func attr(markup, name string) (string, bool) {
+	_, rest, ok := strings.Cut(markup, name+`="`)
+	if !ok {
+		return "", false
+	}
+	v, _, ok := strings.Cut(rest, `"`)
+	return html.UnescapeString(v), ok
 }
 
 func TestDescriptorBindsViewerAndParams(t *testing.T) {

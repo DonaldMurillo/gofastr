@@ -280,9 +280,9 @@ POST /__gofastr/live
 ```
 POST /__gofastr/live/m/set-status
 X-Gofastr-Live: k3f9
-{"e":"issues","id":"42","field":"status","value":"done","v":"v17","k":"<idempotency key>"}
--> 200 {"v":"v18","cur":{"v":"v19","f":{"status":"<html>"}}}
--> 409 {"v":"v19","f":{"status":"<html>"},"error":"Updated elsewhere"}
+{"e":"issues","id":"42","field":"status","value":"done","v":"v17","k":"<idempotency key>","fs":["status","completed_at"]}
+-> 200 {"v":"v18","cur":{"v":"v19","f":{"status":"<html>","completed_at":"<html>"}}}
+-> 409 {"v":"v19","f":{"status":"<html>","completed_at":"<html>"},"error":"Updated elsewhere"}
 -> 4xx {"error":"..."}
 ```
 
@@ -292,6 +292,13 @@ read failed. `cur` is the record as the caller reads it after the commit:
 another write may already have moved it past `v`. `cur` is left out when
 that read fails, for example because the write moved the record out of
 the caller's sight. A write that committed always answers 200.
+
+`fs` lists the record's fields the page shows. `cur` and a 409's `f`
+render the written field and each listed one a registered field renders,
+so a column the write moved along with it, such as a hook setting
+`completed_at` with `status`, reaches the writer's page. The stream does
+not mark the writer's own record, so this answer is the only way it
+arrives. core-ui/live sends every field it holds of the record.
 
 A mutation that fails answers the status its error carries, 404 for a
 record the caller cannot read, 403 for `crud.ErrForbidden`, 400 for a
@@ -388,6 +395,10 @@ pages resync from scratch.
 - **Trusting a mutation to check write access.** A mutation runs as the
   caller, but nothing runs `Access.Update` for it. Read the record through
   the caller's Reader and check the write yourself, as the example does.
+- **Putting long text in region params.** Params travel signed in the
+  page, and a descriptor longer than 2048 bytes cannot be verified. Such a
+  region renders once as static markup, never syncs, and the error log
+  names it. Pass an id and read the text in the render.
 - **Checking the version without claiming the row.** Comparing
   `lv.Version(entity, row)` with `c.Version` and then writing lets two writers
   that read the same version both win. Use the conditional update.

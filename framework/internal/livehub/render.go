@@ -113,8 +113,15 @@ func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]s
 	if len(h.env.Keys) == 0 {
 		return render.Tag("div", nil, html)
 	}
+	d := h.sign(viewer(ctx), descriptor{Name: spec.Name, Params: p})
+	if len(d) > maxDescriptor {
+		// verify refuses it, so a sync would empty the region as gone.
+		h.env.Logger.Error("live: region params too long to sync; the region renders once and stays as rendered",
+			"region", spec.Name, "descriptor_bytes", len(d), "max", maxDescriptor)
+		return render.Tag("div", nil, html)
+	}
 	return render.Tag("div", map[string]string{
-		"data-cui-live":     h.sign(viewer(ctx), descriptor{Name: spec.Name, Params: p}),
+		"data-cui-live":     d,
 		"data-cui-live-tag": contentTag(html),
 	}, html)
 }
