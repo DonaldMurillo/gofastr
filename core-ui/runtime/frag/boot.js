@@ -34,8 +34,7 @@
 
       if (name) {
         e.preventDefault();
-        const params = { ...collectParams(target), value: e.target.value ?? '', eventType };
-        window.__gofastr.trigger(name, action, params);
+        window.__gofastr.trigger(name, action, { ...collectParams(target), value: e.target.value ?? '', eventType });
       }
     });
   }
@@ -85,9 +84,7 @@
   function _runScanners(root) {
     const G = window.__gofastr;
     for (const name in G?._moduleScanners) {
-      if (_isModuleLoaded(name)) {
-        try { G._moduleScanners[name](root); } catch (_) {}
-      }
+      if (_isModuleLoaded(name)) try { G._moduleScanners[name](root); } catch (_) {}
     }
   }
 
@@ -127,9 +124,7 @@
     // before runtime.js); export mode keeps the inline JSON block.
     if (window.__gofastr_runtime_modules) return window.__gofastr_runtime_modules;
     try {
-      const el = document.getElementById('gofastr-runtime-modules');
-      if (!el) return {};
-      return JSON.parse(el.textContent || '{}');
+      return JSON.parse(document.getElementById('gofastr-runtime-modules')?.textContent || '{}');
     } catch (_) { return {}; }
   })();
   // Map-keyed, not {}: module names arrive through DOM attributes
@@ -142,9 +137,7 @@
     return lm && own(lm, name) && lm[name];
   }
   function loadModule(name) {
-    if (_isModuleLoaded(name)) {
-      return Promise.resolve();
-    }
+    if (_isModuleLoaded(name)) return Promise.resolve();
     const cached = _modulePromises.get(name);
     if (cached) return cached;
     const modPromise = new Promise((resolve, reject) => {
@@ -247,6 +240,13 @@
   // SPA forms that widget listeners leave to the document.
   window.__gofastr._rpcUnavailable = _rpcUnavailable;
   window.__gofastr._rpcFormFallback = _rpcFormFallback;
+  // _rpc hands an interaction to the RPC module once it is in. One that
+  // a navigation committed past meanwhile (_navShown moved) is dropped:
+  // the dispatch reads its form when it goes out, and a layout form that
+  // outlived the swap posted the next page's unsaved edits. The widgets
+  // module's scoped listeners call it too.
+  const _rpc = window.__gofastr._rpc = (n, s, o, G = window.__gofastr, e = G._navShown) =>
+    loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o));
 
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
     document.__fuiGlobalDispatch = true;
@@ -264,10 +264,7 @@
       const node = e.target.closest('[data-cui-rpc],[data-kiln-tool]');
       if (!node || node.tagName === 'FORM' || node.matches('[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
       e.preventDefault();
-      try {
-        await loadModule('rpc');
-        await window.__gofastr.dispatchRPC(node);
-      } catch (_) { _rpcUnavailable(); }
+      try { await _rpc(node); } catch (_) { _rpcUnavailable(); }
     });
 
     document.addEventListener('submit', async (e) => {
@@ -301,10 +298,7 @@
         if (enctype !== 'application/json' && !form.hasAttribute('data-cui-spa')) return;
       }
       e.preventDefault();
-      try {
-        await loadModule('rpc');
-        await window.__gofastr.dispatchRPC(form, null, { confirmed: true, submitter: sub });
-      } catch (_) { _rpcFormFallback(form, sub); }
+      try { await _rpc(form, null, { confirmed: true, submitter: sub }); } catch (_) { _rpcFormFallback(form, sub); }
     });
 
     document.addEventListener('input', (e) => {
@@ -313,8 +307,8 @@
       // before the response arrives.
       const combo = e.target?.closest?.('[role="combobox"]');
       if (combo) {
-        const lbId = combo.getAttribute('aria-controls');
-        const lb = lbId ? document.getElementById(lbId) : null;
+        // An empty id matches nothing.
+        const lb = document.getElementById(combo.getAttribute('aria-controls') || '');
         if (lb) {
           combo.setAttribute('aria-expanded', 'true');
           lb.removeAttribute('hidden');
@@ -322,9 +316,7 @@
       }
       const form = e.target.closest('[data-cui-rpc][data-cui-rpc-trigger="input"]');
       if (!form) return;
-      loadModule('rpc')
-        .then(() => window.__gofastr.dispatchRPC(form, 'input'))
-        .catch(() => {});
+      _rpc(form, 'input').catch(() => {});
     });
   }
 
@@ -535,8 +527,7 @@
   }
   function _scanForModules(root) {
     const scope = root && root.querySelectorAll ? root : document;
-    for (const m of _moduleMarkers.concat(_registered)) {
-      const { name, selector, idle } = m;
+    for (const { name, selector, idle } of _moduleMarkers.concat(_registered)) {
       // rpc-stub owns static-export clicks. The marker table is shared by all
       // compositions, so skip this one entry instead of fetching dead code.
       if (name === 'rpc' && document.__fuiStaticDispatch) continue;
@@ -601,8 +592,7 @@
       // failed sheet is an empty one (the browser still gives it a
       // CSSStyleSheet), and a bundle is never empty.
       if (l.tagName === 'LINK') try { if (!l.sheet || !l.sheet.cssRules.length) return; } catch (_) {}
-      const names = (l.getAttribute('data-cui-bundle') || '').split(',');
-      for (const n of names) if (n) G._pendingLinks.add(n);
+      for (const n of (l.getAttribute('data-cui-bundle') || '').split(',')) if (n) G._pendingLinks.add(n);
     });
     G.scanAndLoadCSS(docEl);
     G.scheduleIdleLoads();
@@ -746,7 +736,7 @@
     // identifier is the one safe probe for a fragment symbol.
     if (typeof loadPage === 'function') {
       (window.requestIdleCallback || ((fn) => setTimeout(fn, 150)))(
-        () => { loadModule('activelink').catch(() => {}); });
+        () => loadModule('activelink').catch(() => {}));
     }
     _injectSignalAria();
     _runMountActions(document);

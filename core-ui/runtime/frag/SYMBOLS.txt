@@ -23,6 +23,7 @@ boot	2	_prefetch
 boot	2	_prefetchAttempted
 boot	2	_registered
 boot	2	_replayInteraction
+boot	2	_rpc
 boot	2	_rpcFormFallback
 boot	2	_rpcUnavailable
 boot	2	_runMountActions
@@ -57,7 +58,6 @@ boot	4	target
 boot	6	action
 boot	6	action
 boot	6	combo
-boot	6	el
 boot	6	failed
 boot	6	form
 boot	6	form
@@ -66,7 +66,6 @@ boot	6	mode
 boot	6	msg
 boot	6	name
 boot	6	name
-boot	6	names
 boot	6	node
 boot	6	o
 boot	6	observeNode
@@ -83,10 +82,8 @@ boot	8	action
 boot	8	enctype
 boot	8	id
 boot	8	lb
-boot	8	lbId
 boot	8	method
 boot	8	node
-boot	8	params
 boot	8	s
 boot	8	target
 boot-embed	4	PROTO

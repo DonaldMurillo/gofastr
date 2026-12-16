@@ -483,9 +483,11 @@
     }
 
     // Widget roots stop at their scoped listener while the document bridge
-    // skips them. Both paths await the same RPC module Promise, then call its
-    // single dispatchRPC implementation. This keeps a cold-cache click from
-    // racing module registration without adding a second document listener.
+    // skips them. Both paths go through the kernel's _rpc: the same RPC
+    // module Promise, then its single dispatchRPC implementation, unless a
+    // navigation committed another page meanwhile. This keeps a cold-cache
+    // click from racing module registration without adding a second
+    // document listener.
 
     // Widget-scoped click + submit. __fuiW tells the document bridge
     // (frag/boot.js) this root's listener is live; dismiss clears it.
@@ -497,10 +499,7 @@
       const btn = !sig && e.target.closest('[data-cui-rpc]');
       if (btn && w.contains(btn) && btn.tagName !== 'FORM' && btn.getAttribute('data-cui-rpc-trigger') !== 'input') {
         e.preventDefault();
-        try {
-          await NS.loadModule('rpc');
-          await NS.dispatchRPC(btn);
-        } catch (_) { NS._rpcUnavailable?.(); }
+        try { await NS._rpc(btn); } catch (_) { NS._rpcUnavailable?.(); }
         return;
       }
       const close = e.target.closest('[data-cui-action="close"]');
@@ -524,10 +523,7 @@
       }
       if (!form.hasAttribute('data-cui-rpc')) return;
       e.preventDefault();
-      try {
-        await NS.loadModule('rpc');
-        await NS.dispatchRPC(form, null, { confirmed: true, submitter: sub });
-      } catch (_) { NS._rpcFormFallback?.(form, sub); }
+      try { await NS._rpc(form, null, { confirmed: true, submitter: sub }); } catch (_) { NS._rpcFormFallback?.(form, sub); }
     }, on);
 
     if (cfg.closeOnClick && backdrop) backdrop.addEventListener('click', dismiss, on);

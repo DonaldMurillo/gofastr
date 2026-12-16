@@ -127,17 +127,24 @@ func triggerLabel(cfg SectionMenuConfig) string {
 }
 
 func activeItem(cfg SectionMenuConfig) (SectionItem, string, bool) {
-	if cfg.Lead != nil && cfg.Lead.Active {
+	if cfg.Lead != nil && cfg.Lead.marked() {
 		return *cfg.Lead, "", true
 	}
 	for _, g := range cfg.Groups {
 		for _, it := range g.Items {
-			if it.Active {
+			if it.marked() {
 				return it, g.Label, true
 			}
 		}
 	}
 	return SectionItem{}, "", false
+}
+
+// marked reports whether it renders as the current page: Active, unless its href is one the link
+// renders without (urlsafe refuses /a\b). Marked there, the href-less link stood beside the one
+// the matcher, which skips it, would have chosen, and hydration lit that one too.
+func (it SectionItem) marked() bool {
+	return it.Active && (it.Href == "" || urlsafe.OK(it.Href, urlsafe.Anchor))
 }
 
 func sectionMenuFilter(cfg SectionMenuConfig) render.HTML {
@@ -271,13 +278,20 @@ func sectionMenuEscape(s, set string) string {
 	return b.String()
 }
 
+// sectionMenuTrim drops what the browser's URL parser strips from either end of an href: ASCII
+// spaces and controls. " /orders" links /orders and " #sec" is a fragment, in the browser's sweep
+// and so here.
+func sectionMenuTrim(href string) string {
+	return strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
+}
+
 // sectionMenuResolve resolves href against base (the page's path and query) as the browser's URL
 // parser does for a link on that page: a query-only href keeps the page's path, a relative path
 // joins the page's directory, a backslash is a slash, and "." and ".." segments (escaped or not)
 // collapse. An href naming a scheme or a host is another origin's: it is returned as written, less
 // its fragment, with external set.
 func sectionMenuResolve(base, href string) (u string, external bool) {
-	href, _, _ = strings.Cut(href, "#")
+	href, _, _ = strings.Cut(sectionMenuTrim(href), "#")
 	path, query, hasQuery := strings.Cut(href, "?")
 	path = strings.ReplaceAll(path, "\\", "/")
 	if strings.HasPrefix(path, "//") || sectionMenuHasScheme(path) {
@@ -383,7 +397,10 @@ func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href str
 	// tab strip. Nor does one the link renders without (urlsafe refuses it: a backslash, a
 	// scheme it does not allow): the browser's sweep skips an href-less link, and a server mark
 	// on it sat beside the one hydration added to the next match (/a\b before /a/b).
-	linksAPage := func(href string) bool { return href != "" && href[0] != '#' && urlsafe.OK(href, urlsafe.Anchor) }
+	linksAPage := func(href string) bool {
+		t := sectionMenuTrim(href)
+		return t != "" && t[0] != '#' && urlsafe.OK(href, urlsafe.Anchor)
+	}
 	strip := false
 	sectionMenuEachHref(cfg, func(href string) {
 		if p, _, ok := strings.Cut(sectionMenuURLKey(currentPath, href), "?"); ok && p == bare && linksAPage(href) {
@@ -515,7 +532,7 @@ func sectionMenuItems(g SectionGroup, scope string) (render.HTML, bool) {
 		active := false
 		for start < len(g.Items) && g.Items[start].Subgroup == name {
 			item := g.Items[start]
-			active = active || item.Active
+			active = active || item.marked()
 			links = append(links, html.ListItem(html.ListItemConfig{Class: "cui-section-menu__item"},
 				sectionMenuLink(item, "cui-section-menu__link")))
 			start++
@@ -589,7 +606,7 @@ func sectionMenuLink(it SectionItem, cls string) render.HTML {
 		attrs["data-cui-activelink"] = ""
 	}
 	c := cls
-	if it.Active {
+	if it.marked() {
 		c += " is-active"
 		attrs["aria-current"] = "page"
 	}

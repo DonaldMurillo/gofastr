@@ -761,6 +761,13 @@
       // click while the module loads) or a leave guard that declined
       // one and rolled the URL back drops it when the module lands.
       // Ran anyway, it swapped the destination in under the page kept.
+      // The router moves to the destination now, as the plain navigator
+      // does at its entry, the page left riding the opts: a popstate
+      // during the load compared against the page before, so Back then
+      // Forward to the pending page took the same-page branch and the
+      // Back's load landed under the Forward's URL.
+      opts = Object.assign({ from: currentPath }, opts);
+      currentPath = path;
       const e = ++G0._navEpoch;
       return G0.loadModule('envelope').then(() => _navLive(e) && G0._navHooks.envelope.nav(path, opts),
         () => _navLive(e) && _plainLoadPage(path, Object.assign({ bypassCache: true, forceFull: true }, opts)));
@@ -1300,7 +1307,9 @@
       const p = !_held && _scrollStore[_entryId], id = _entryId;
       if (p) _putScroll(p), _settleScroll(() => id === _entryId && _putScroll(p));
     } else if (currentPath !== '') {
-      _held = 0;
+      // A stateful-only move keeps _held, as the same-page branch does:
+      // a cross-page swap still pending shows the page left, and its
+      // scroll must not land in this entry's record.
       if (_onlyStatefulDiff(currentPath, path)) {
         currentPath = path;
       } else if (crossesDocBoundary(path)) {
@@ -1428,6 +1437,11 @@
         }
       }
     },
+
+    // Whether this cache holds k. The served page leaves it before any
+    // swap only through an invalidation (a write on it answered): the
+    // envelope module, loading later, then keeps its live DOM uncached.
+    _cached: (k) => screenCache.has(k),
 
     /** Re-fetch and re-render the current screen from the server,
         bypassing the cache. Goes straight to loadPage, history is not

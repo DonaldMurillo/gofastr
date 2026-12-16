@@ -147,27 +147,55 @@ func TestE2E_ToolbarPinnedOrderAndFocus(t *testing.T) {
 }
 
 func TestE2E_ToolbarSwapReplacesItemsCleanly(t *testing.T) {
-	item := func(id string) render.HTML {
-		return render.Tag("div", html.Attrs{"id": id}, Button(ButtonProps{ID: "btn-" + id, Label: id}, nil))
+	item := func(id string, pin bool) render.HTML {
+		attrs := html.Attrs{"id": id}
+		if pin {
+			attrs = Merge(attrs, ToolbarPinHooks())
+		}
+		return render.Tag("div", attrs, Button(ButtonProps{ID: "btn-" + id, Label: id}, nil))
 	}
-	bar := Toolbar(ToolbarProps{ID: "tb-swap", Overflow: true}, nil, item("old-a"), item("old-b"))
+	bar := Toolbar(ToolbarProps{ID: "tb-swap", Overflow: true}, nil, item("a", false), item("b", false), ToolbarSpacer(nil), item("last", true))
 	ctx := behaviorPage(t, startBehaviorServer(t, `<style>
-		#tb-swap { display:flex; width:400px }
-		#tb-swap > div[id] { flex:none; width:120px }
+		#tb-swap { display:flex; width:270px }
+		#tb-swap > div[id] { flex:none; width:100px }
 		#tb-swap details { flex:none; width:50px }
 	</style>`+string(bar)))
-	if !pollTrue(ctx, `document.getElementById('tb-swap')?.hasAttribute('data-hui-toolbar-ready')`) {
-		t.Fatal("toolbar never wired")
+	if !pollTrue(ctx, `document.querySelector('#tb-swap [data-hui-toolbar-overflow-panel]')?.childElementCount===1 && document.getElementById('b')?.parentElement?.matches('[data-hui-toolbar-overflow-panel]')`) {
+		t.Fatal("toolbar never collapsed b into overflow")
+	}
+	// Replace 'a' in place while 'b' sits in the overflow panel, then widen
+	// without calling the scanner (exercises layout() self-healing + pinned order).
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const bar = document.getElementById('tb-swap');
+		const a2 = document.createElement('div');
+		a2.id = 'a2';
+		a2.textContent = 'A2';
+		document.getElementById('a').replaceWith(a2);
+		bar.style.width = '500px';
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `(() => {
+		const bar = document.getElementById('tb-swap');
+		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
+		const ids = [...bar.children].filter(el => el !== menu).map(el => el.id || 'spacer').join(',');
+		return ids === 'a2,b,spacer,last' && !document.getElementById('a') && menu.hidden === true;
+	})()`) {
+		t.Fatalf("collapsed swap broke order or resurrected old item: %s", evalString(t, ctx, `[...document.getElementById('tb-swap').children].map(el=>el.id||el.tagName).join(',')`))
+	}
+	// Collapse again, remove every item, rescan, and verify empty trigger clears.
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('tb-swap').style.width='270px'`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.getElementById('tb-swap').hasAttribute('data-hui-toolbar-collapsed')`) {
+		t.Fatal("toolbar did not re-collapse")
 	}
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const bar = document.getElementById('tb-swap');
 		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
-		document.getElementById('old-a').remove();
-		document.getElementById('old-b').remove();
-		const fresh = document.createElement('div');
-		fresh.id = 'new-a';
-		fresh.textContent = 'New';
-		bar.insertBefore(fresh, menu);
+		const panel = menu.querySelector('[data-hui-toolbar-overflow-panel]');
+		for (const el of [...bar.children]) { if (el !== menu) el.remove(); }
+		for (const el of [...panel.children]) el.remove();
 		window.__gofastr._moduleScanners['headless-toolbar'](bar.parentElement);
 	})()`)); err != nil {
 		t.Fatal(err)
@@ -175,9 +203,8 @@ func TestE2E_ToolbarSwapReplacesItemsCleanly(t *testing.T) {
 	if !pollTrue(ctx, `(() => {
 		const bar = document.getElementById('tb-swap');
 		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
-		const ids = [...bar.children].filter(el => el !== menu).map(el => el.id).join(',');
-		return ids === 'new-a' && !document.getElementById('old-a') && !document.getElementById('old-b');
+		return menu.hidden === true && !bar.hasAttribute('data-hui-toolbar-collapsed') && !bar.hasAttribute('data-hui-toolbar-ready');
 	})()`) {
-		t.Fatalf("swapped toolbar resurrected old items: %s", evalString(t, ctx, `[...document.getElementById('tb-swap').children].map(el=>el.id||el.tagName).join(',')`))
+		t.Fatal("empty toolbar swap left stale collapsed trigger or ready marker")
 	}
 }

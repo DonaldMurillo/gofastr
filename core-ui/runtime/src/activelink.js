@@ -109,7 +109,7 @@
     const inTabStrip = (link) => {
       const box = link.closest('nav') || document;
       if (!tabsIn.has(box)) {
-        tabsIn.set(box, [...box.querySelectorAll('a[href]')].some((a) => { const h = a.getAttribute('href'); return h[0] && h[0] !== '#' && key(h).startsWith(pathKey(pathOnly) + '?'); }));
+        tabsIn.set(box, [...box.querySelectorAll('a[href]')].some((a) => { const h = a.getAttribute('href'), t = h.trim(); return t && t[0] !== '#' && key(h).startsWith(pathKey(pathOnly) + '?'); }));
       }
       return tabsIn.get(box);
     };
@@ -130,7 +130,10 @@
       // its own query (a filter tab) can only match the exact URL, and
       // so can its query-less sibling in a tab strip: the "All" tab
       // (/orders) stays dark on /orders?status=open and on its pages.
-      if (href.startsWith('#')) continue;
+      // The URL parser trims the href's ends first: " #sec" is a
+      // fragment and " " names no page, as sectionMenuMatcher reads them.
+      const t = href.trim();
+      if (!t || t[0] === '#') continue;
       const active = matches(link, href, path, pathOnly, inTabStrip);
       matched.set(link, active);
       if (active && inTabStrip(link)) stripHit.add(link.closest('nav') || document);
@@ -246,8 +249,9 @@
   // holds the speculative destination while G._navBase names the page
   // still shown. Both navigators clear it as their swap commits, before
   // gofastr:navigate, so a drawer opened by a listener of that event
-  // marks the destination; a cold envelope load that has not taken an
-  // epoch yet is pending all the same.
+  // marks the destination; a cold envelope load is pending all the same
+  // (it takes its epoch and moves the router's path before the module
+  // lands, and _navBase stays set until its swap commits).
   document.addEventListener('fui:widget-open', (e) => {
     const root = e.detail && e.detail.root;
     const pending = G._navBase != null;
