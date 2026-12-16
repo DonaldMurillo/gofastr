@@ -85,7 +85,11 @@ func (u *UI) exportRows(ctx context.Context, m *meta, key string, q url.Values, 
 	if named := q[exportIDParam]; len(named) > 0 {
 		return u.namedRows(ctx, m, named, fields)
 	}
-	return u.matchRows(crud.WithReadHooks(ctx), m, key, q, fields, true)
+	rows, err := u.matchRows(crud.WithReadHooks(ctx), m, key, q, fields, true)
+	if err != nil {
+		return nil, err
+	}
+	return filterReadableRows(ctx, m, rows), nil
 }
 
 func writeExportCSV(ctx context.Context, w http.ResponseWriter, m *meta, cols, fields []string, rows []map[string]any) {
@@ -116,7 +120,7 @@ func writeExportCSV(ctx context.Context, w http.ResponseWriter, m *meta, cols, f
 
 func (s *listState) exportParam(name string) bool {
 	switch name {
-	case s.p.cols, s.p.saved, s.p.as, s.p.per:
+	case s.p.cols, s.p.as, s.p.per:
 		return true
 	case s.p.q:
 		return len(s.m.e.Config.SearchFields) > 0
@@ -211,7 +215,5 @@ func (u *UI) namedRows(ctx context.Context, m *meta, named, fields []string) ([]
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(rows, func(row map[string]any) bool {
-		return !canReadRecord(ctx, m.ch, m.rowID(row))
-	}), nil
+	return filterReadableRows(ctx, m, rows), nil
 }

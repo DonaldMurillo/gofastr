@@ -103,6 +103,12 @@ invariants:
     enforced_by:
       - test: framework.TestEraseUserData_IdentityWithoutResolverFailsLoud
       - test: framework.TestEraseUserData_EmailIdentityIdempotentSecondRun
+  - id: eraser-value-is-prefixed-or-spelled
+    rule: An eraser matches its column against ValuePrefix plus the identity, the user id or a resolved one, or against what Spell returns for it, so a table that stores a transformed key is erased by naming the transformation.
+    enforced_by:
+      - test: framework.TestEraseValuePrefixBindsTaggedRows
+      - test: framework.TestEraseSpellBindsTransformedRows
+      - test: framework.TestEraseSpellAppliesToUserID
   - id: member-erasure-is-tenant-scoped
     rule: A MemberSeparator eraser with a tenant (WithEraseTenant, or the context's) removes the bare value, the bare qualified form and that tenant's escaped form, never another tenant's entry; without a tenant it removes every tenant's, and an entry equal to the whole value always goes.
     enforced_by:
@@ -289,6 +295,11 @@ invariants:
     rule: A resolver's Canonicalize rewrites the resolved value before it is bound, and an empty result binds the raw value.
     enforced_by:
       - test: framework.TestEraseUserData_EmailIdentityCanonicalizes
+  - id: export-requires-declared-sqlite-columns
+    rule: For an existing SQLite table, export checks each column against declared names with ASCII case folding and rejects implicit rowid aliases.
+    enforced_by:
+      - test: framework.TestExportRefusesMissingSQLiteColumn
+      - test: framework.TestExportChecksDeclaredSQLiteRowIDColumns
 decisions:
   - id: export-reads-the-data-graph
     date: 2026-11-30
@@ -399,3 +410,11 @@ decisions:
         why: In rollback-journal mode it holds a SHARED lock that blocks every writer for the whole export.
     revisit_if: The SQLite driver offers a snapshot read that does not block writers outside WAL mode.
     upholds: [export-reads-one-snapshot]
+  - id: inspect-declared-sqlite-columns
+    date: 2026-12-12
+    status: accepted
+    decision: Read SQLite table_xinfo through the export reader to check for declared columns.
+    rejected:
+      - option: Rely on a quoted SELECT and the returned column metadata.
+        why: SQLite accepts unknown quoted names as string literals and exposes implicit row identifiers as selectable columns.
+    upholds: [export-requires-declared-sqlite-columns]

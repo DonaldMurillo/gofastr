@@ -16,12 +16,13 @@ invariants:
       - test: core/upload.TestServeHandlerSniffsContentType
       - test: core/upload.TestRangeServingKeepsScriptableGuard
   - id: scriptable-downgraded
-    rule: Content that sniffs as HTML or XML, or whose key ends in html, htm, xhtml, svg, xml, xsl or xslt in any case, is sent as application/octet-stream with Content-Disposition attachment, HEAD included.
+    rule: Content that sniffs as HTML, XML, SVG, an archive (zip, gzip, rar), WebAssembly, PostScript, or a PE/ELF/Mach-O executable, or whose key (trailing spaces and dots trimmed) ends in a scriptable, executable, or archive extension in any case, is sent as application/octet-stream with Content-Disposition attachment, HEAD included.
     enforced_by:
       - test: core/upload.TestServeHandlerNeutralizesHTML
       - test: core/upload.TestServeGuard_XMLNeutralization
       - test: core/upload.TestServeGuard_ExtCaseFolding
       - test: core/upload.TestServeGuardAppliesToHeadRequests
+      - test: core/upload.TestServeForcesDownloadDangerous
   - id: store-errors-mapped
     rule: ServeHandler answers ErrNotFound 404, ErrInvalidKey 400 and any other store error 500, with no filesystem path in the body.
     enforced_by:
@@ -34,6 +35,10 @@ invariants:
       - test: core/upload.TestServeHandlerAdvertisesAcceptRanges
       - test: core/upload.TestServeHandlerFallsBackWithoutRangeGetter
       - test: core/upload.TestGetRangeRejectsTraversal
+  - id: abort-truncated-download
+    rule: When the storage reader has no RangeGetter, ServeHandler answers 500 on a failed sniff and aborts the HTTP response on a failed copy after headers.
+    enforced_by:
+      - test: core/upload.TestServeHandlerTruncatedStream
 decisions:
   - id: range-as-capability
     date: 2026-11-19
@@ -51,3 +56,11 @@ decisions:
       - option: Serve XML as sniffed.
         why: An XML file naming an XSLT sheet uploaded beside it renders arbitrary HTML with script.
     upholds: [scriptable-downgraded]
+  - id: abort-after-headers
+    date: 2026-12-12
+    status: accepted
+    decision: Use http.ErrAbortHandler when copying from storage fails after sending the response headers.
+    rejected:
+      - option: Return from the handler on a copy failure.
+        why: A clean HTTP ending can make a partial download look complete.
+    upholds: [abort-truncated-download]

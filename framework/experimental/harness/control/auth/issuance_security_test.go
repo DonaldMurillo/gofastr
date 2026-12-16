@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -38,5 +40,37 @@ func TestConfirmComparesCodeConstantTime(t *testing.T) {
 			"constant-time primitive — family parity with battery/setup, battery/auth, oauth state, " +
 			"webhook signatures, and this package's own bearer Decoder; both sides are fixed-width " +
 			"%%06d strings, so subtle.ConstantTimeCompare applies directly")
+	}
+}
+
+// TestPrintTTYChannelScrubsDesc pins that the mint confirmation TTY prompt
+// scrubs control bytes, line breaks, C1, and bidi overrides from desc so a
+// requester cannot forge lines or spoof the confirmation prompt.
+func TestPrintTTYChannelScrubsDesc(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		desc      string
+		forbidden []string
+		keep      string
+	}{
+		{"happy plain desc", "read-only session", nil, "read-only session"},
+		{"ANSI escape sequence", "safe\x1b[2K\rfake", []string{"\x1b", "\r"}, "safe"},
+		{"newline line forgery", "ok\n  code: 000000", []string{"ok\n"}, "ok"},
+		{"bidi override and C1", "ok\u202erev\u009bcsi", []string{"\u202e", "\u009b"}, "ok"},
+	} {
+		var buf bytes.Buffer
+		ch := PrintTTYChannel{W: &buf}
+		if err := ch.Show(context.Background(), "123456", tc.desc); err != nil {
+			t.Fatalf("%s: Show: %v", tc.name, err)
+		}
+		got := buf.String()
+		if !strings.Contains(got, tc.keep) || !strings.Contains(got, "code: 123456") {
+			t.Errorf("%s: output missing expected text: %q", tc.name, got)
+		}
+		for _, bad := range tc.forbidden {
+			if strings.Contains(got, bad) {
+				t.Errorf("%s: raw control/bidi %q reached TTY output %q", tc.name, bad, got)
+			}
+		}
 	}
 }

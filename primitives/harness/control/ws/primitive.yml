@@ -25,9 +25,10 @@ invariants:
       - test: framework/experimental/harness/control/ws.TestWSTokenSessionScopeOnCommandBody
       - test: framework/experimental/harness/control/ws.TestWsSocketStopsOnRevocation
   - id: idle-socket-ends-on-revocation
-    rule: A socket whose token stops verifying is closed by a ticker even when the client sends nothing.
+    rule: A socket whose token stops verifying is closed by a ticker even when the client sends nothing, and eventPump also re-verifies before every outbound event frame and closes with status 1008 on refusal.
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSIdleSocketClosesOnRevocation
+      - test: framework/experimental/harness/control/ws.TestWSEventPumpStopsOnRevocation
   - id: strict-frame-envelope
     rule: A frame envelope with a duplicate or case-folded key is refused, never dispatched.
     enforced_by:
@@ -42,10 +43,11 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSHandshakeAndCommand
   - id: fragmentation-follows-rfc6455
-    rule: A fragmented text message is assembled and run once complete; a continuation with no open message, a text frame inside an open one, a fragmented control frame, a control frame over 125 bytes, an unmasked frame or a reserved opcode closes the socket with status 1002, and a message past the cap with 1009.
+    rule: A fragmented text message is assembled and run once complete; readFrame validates mask, opcode and fragmentation order on the frame header before reading any payload, so a continuation with no open message, a text frame inside an open one, a binary frame, a fragmented control frame, a control frame over 125 bytes, an unmasked frame or a reserved opcode closes the socket with status 1002 without waiting for payload bytes, and a message past the cap closes with 1009.
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSFragmentedCommandRuns
       - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
+      - test: framework/experimental/harness/control/ws.TestWSBadOpcodeRefusedBeforePayload
   - id: message-cap-spans-fragments
     rule: One frame and one assembled message together never hold more than gate.MaxCommandBytes, and a frame past what is left of that cap closes the socket.
     enforced_by:

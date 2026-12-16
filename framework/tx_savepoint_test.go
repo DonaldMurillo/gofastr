@@ -3,10 +3,13 @@ package framework
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
 func insertPost(ctx context.Context, tx *sql.Tx, id string) error {
@@ -269,6 +272,64 @@ func TestReadOnlyTxLeavesPoolWritable(t *testing.T) {
 			return insertPost(ctx, tx, "p1")
 		}); err != nil {
 			t.Fatalf("write after a read-only transaction: %v", err)
+		}
+	})
+}
+
+type interruptedReadOnlyConn struct {
+	driver.Conn
+	readOnly bool
+}
+
+func (c *interruptedReadOnlyConn) Close() error { return nil }
+
+func (c *interruptedReadOnlyConn) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
+	switch q {
+	case "PRAGMA query_only = ON":
+		c.readOnly = true
+		return nil, context.Canceled
+	case "PRAGMA query_only = OFF":
+		c.readOnly = false
+	}
+	return driver.RowsAffected(0), nil
+}
+
+func TestReadOnlyTxResetsPragmaOnInterruptedSetup(t *testing.T) {
+	conn := &interruptedReadOnlyConn{}
+	pool := sql.OpenDB(retentionProbeConnector(func(context.Context) (driver.Conn, error) { return conn, nil }))
+	defer pool.Close()
+	app := &App{DB: pool}
+	_, err := app.inSQLiteReadOnlyTx(t.Context(), &sql.TxOptions{ReadOnly: true}, nil)
+	if !errors.Is(err, context.Canceled) || conn.readOnly {
+		t.Fatalf("interrupted setup returned %v, query_only = %v", err, conn.readOnly)
+	}
+}
+
+func TestReadOnlyTxReturnsConnectionBeforeAfterCommit(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, dbc *sql.DB, _ Dialect) {
+		createPostsTestTable(t, dbc)
+		dbc.SetMaxOpenConns(1)
+		app := newPostsApp(t, dbc)
+
+		err := app.InTx(t.Context(), func(ctx context.Context, _ *sql.Tx) error {
+			queue, ok := db.CommitQueueFromContext(ctx)
+			if !ok {
+				return errors.New("missing commit queue")
+			}
+			queue.Add(func() {
+				writeCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				if _, err := dbc.ExecContext(writeCtx, "INSERT INTO posts(id, title) VALUES ('p1', 'after commit')"); err != nil {
+					t.Errorf("write after read-only commit: %v", err)
+				}
+			})
+			return nil
+		}, TxReadOnly())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rowCount(t, dbc); got != 1 {
+			t.Fatalf("rows after commit = %d, want 1", got)
 		}
 	})
 }

@@ -87,6 +87,7 @@ New to GoFastr? Run `gofastr docs browser-runtime` to follow a page from the ser
 
 - [Agent-ready apps](agent-ready.md): `/mcp`, `llm.md`, `llms.txt`, and agent discovery endpoints.
 - [MCP server](mcp.md): registering custom tools, resources, prompts, and gates with `core/mcp`.
+- [Mobile apps with a hosted MCP backend](mobile-mcp-backend.md): sharing user-scoped backend state and `/mcp` tools between a native mobile app and external MCP hosts.
 - [Agent host](agent-host.md): chat-host surfaces and MCP App widgets.
 - [A2A task exchange](a2a.md): Agent2Agent v1.0 skills and task lifecycle.
 - [Web Bot Auth](web-bot-auth.md): cryptographic bot identity verification.

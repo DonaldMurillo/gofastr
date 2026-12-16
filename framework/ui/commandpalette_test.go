@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -280,5 +281,71 @@ func TestCommandPaletteSearchPageRefused(t *testing.T) {
 			}()
 			CommandPalette(CommandPaletteConfig{Commands: cmds, Search: c.search, SearchPage: c.page, FallbackHref: "/docs"})
 		}()
+	}
+}
+
+func TestCommandPaletteSearchRefusesRPCPath(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("Search combined with RPCPath did not panic")
+		}
+	}()
+	CommandPalette(CommandPaletteConfig{
+		Commands:     []PaletteCommand{{Label: "Docs", Href: "/docs"}},
+		Search:       true,
+		RPCPath:      "/api/search",
+		FallbackHref: "/docs",
+	})
+}
+
+func TestCommandPaletteEmptyHTMLFallback(t *testing.T) {
+	emptyRow := `<li role="option" aria-disabled="true" class="fui-cmd-palette__option">Type to search…</li>`
+	_, b := CommandPalette(CommandPaletteConfig{
+		RPCPath:      "/api/search",
+		FallbackHref: "/search",
+		EmptyHTML:    emptyRow,
+	})
+	h := string(b.Definition().Slots[0].Component.Render())
+	if !strings.Contains(h, emptyRow) {
+		t.Errorf("RPC-only palette did not render EmptyHTML:\n%s", h)
+	}
+	if !strings.Contains(h, `data-cui-rpc="/api/search"`) {
+		t.Errorf("RPC-only palette with EmptyHTML lost RPC wiring:\n%s", h)
+	}
+
+	_, withCmds := CommandPalette(CommandPaletteConfig{
+		RPCPath:      "/api/search",
+		FallbackHref: "/search",
+		Commands:     []PaletteCommand{{Label: "Inbox", Href: "/inbox"}},
+		EmptyHTML:    emptyRow,
+	})
+	hc := string(withCmds.Definition().Slots[0].Component.Render())
+	if strings.Contains(hc, "Type to search…") {
+		t.Errorf("Commands should take precedence over EmptyHTML:\n%s", hc)
+	}
+	if !strings.Contains(hc, `data-value="Inbox"`) || !strings.Contains(hc, `data-cui-rpc="/api/search"`) {
+		t.Errorf("Commands + RPCPath missing initial option or RPC wiring:\n%s", hc)
+	}
+}
+
+func TestCommandPaletteFuncCommandsWithRPCPath(t *testing.T) {
+	type userKey struct{}
+	b := CommandPaletteFunc(func(ctx context.Context) CommandPaletteConfig {
+		who, _ := ctx.Value(userKey{}).(string)
+		if who == "" {
+			who = "Guest"
+		}
+		return CommandPaletteConfig{
+			Name:         "hub",
+			RPCPath:      "/hub/search",
+			FallbackHref: "/hub",
+			Commands:     []PaletteCommand{{Label: who + " home", Href: "/home"}},
+		}
+	})
+	h := renderBody(t, b, context.WithValue(context.Background(), userKey{}, "Ada"))
+	for _, want := range []string{`data-value="Ada home"`, `data-cui-rpc="/hub/search"`, `data-cui-signal="hub-results"`} {
+		if !strings.Contains(h, want) {
+			t.Errorf("CommandPaletteFunc body missing %q:\n%s", want, h)
+		}
 	}
 }

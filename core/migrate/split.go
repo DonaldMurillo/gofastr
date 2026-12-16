@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/bom"
 	"github.com/DonaldMurillo/gofastr/internal/sqllex"
 )
 
@@ -14,96 +15,109 @@ func splitStatements(body string) []string {
 func splitStatementsWithCommentNesting(body string, nest bool) []string {
 	var out []string
 	start := 0
-	hasCode := false
-	atomic, cases, parens := 0, 0, 0
-	afterBegin := false
+	var state statementState
 	flush := func(end int) {
-		if hasCode {
+		if state.hasCode {
 			out = append(out, strings.TrimSpace(body[start:end]))
 		}
-		start, hasCode = end+1, false
+		start, state = end+1, statementState{}
 	}
-	n := len(body)
-	for i := 0; i < n; {
-		c := body[i]
-		switch {
-		case c == '-' && i+1 < n && body[i+1] == '-':
-			for i < n && body[i] != '\n' && body[i] != '\r' {
-				i++
-			}
-		case c == '/' && i+1 < n && body[i+1] == '*':
-			i = sqllex.SkipBlockComment(body, i, nest)
-		case c == '\'':
-			afterBegin = false
-			escapes := i > 0 && (body[i-1] == 'E' || body[i-1] == 'e') && (i < 2 || !identByte(body[i-2]))
-			hasCode = true
-			i = sqllex.SkipQuoted(body, i, escapes)
-		case c == '"':
-			afterBegin = false
-			hasCode = true
-			i = sqllex.SkipQuoted(body, i, false)
-		case c == '$' && (i == 0 || !identByte(body[i-1])):
-			afterBegin = false
-			hasCode = true
-			if tag := sqllex.DollarTag(body[i:]); tag != "" {
-				end := strings.Index(body[i+len(tag):], tag)
-				if end < 0 {
-					i = n
-				} else {
-					i += len(tag) + end + len(tag)
-				}
-				continue
-			}
-			i++
-		case c == '(':
-			afterBegin = false
-			hasCode = true
-			parens++
-			i++
-		case c == ')':
-			afterBegin = false
-			// A stray closer is Postgres's syntax error to report; it
-			// must not drive the depth negative and hide later boundaries.
-			hasCode = true
-			if parens > 0 {
-				parens--
-			}
-			i++
-		case c == ';':
-			afterBegin = false
-			if atomic == 0 && parens == 0 {
+	for i := 0; i < len(body); {
+		if next := skipTrivia(body, i, nest); next != i {
+			i = next
+			continue
+		}
+		if body[i] == ';' {
+			state.afterBegin = false
+			if state.atomic == 0 && state.parens == 0 {
 				flush(i)
 			}
 			i++
-		case identByte(c) && (i == 0 || !identByte(body[i-1])):
-			hasCode = true
-			j := i
-			for j < n && identByte(body[j]) {
-				j++
-			}
-			word := strings.ToUpper(body[i:j])
-			switch {
-			case word == "ATOMIC" && afterBegin:
-				atomic++
-			case atomic > 0 && word == "CASE":
-				cases++
-			case atomic > 0 && word == "END" && cases > 0:
-				cases--
-			case atomic > 0 && word == "END":
-				atomic--
-			}
-			afterBegin = word == "BEGIN"
-			i = j
-		default:
-			if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\v' {
-				afterBegin = false
-				hasCode = true
-			}
+			continue
+		}
+		i = state.consume(body, i)
+	}
+	flush(len(body))
+	return out
+}
+
+// SQLite treats a UTF-8 BOM as whitespace and ends a line comment only
+// at LF. Postgres also accepts CR and nests block comments.
+func skipTrivia(body string, i int, nest bool) int {
+	switch {
+	case strings.HasPrefix(body[i:], "--"):
+		for i < len(body) && body[i] != '\n' && (!nest || body[i] != '\r') {
 			i++
 		}
+	case strings.HasPrefix(body[i:], "/*"):
+		return sqllex.SkipBlockComment(body, i, nest)
+	case !nest && strings.HasPrefix(body[i:], bom.UTF8):
+		return i + len(bom.UTF8)
+	case strings.IndexByte(" \t\n\r\f\v", body[i]) >= 0:
+		i++
 	}
-	flush(n)
-	return out
+	return i
+}
+
+type statementState struct {
+	hasCode, afterBegin   bool
+	atomic, cases, parens int
+}
+
+func (s *statementState) consume(body string, i int) int {
+	s.hasCode = true
+	c := body[i]
+	if identByte(c) && (i == 0 || !identByte(body[i-1])) {
+		if c == '$' {
+			if tag := sqllex.DollarTag(body[i:]); tag != "" {
+				s.afterBegin = false
+				return skipDollarBody(body, i, tag)
+			}
+		}
+		j := i + 1
+		for j < len(body) && identByte(body[j]) {
+			j++
+		}
+		s.word(strings.ToUpper(body[i:j]))
+		return j
+	}
+	s.afterBegin = false
+	switch c {
+	case '\'', '"':
+		return sqllex.SkipQuoted(body, i, c == '\'' && escapePrefix(body, i))
+	case '(':
+		s.parens++
+	case ')':
+		// A stray closer must not hide later boundaries.
+		s.parens = max(0, s.parens-1)
+	}
+	return i + 1
+}
+
+func escapePrefix(body string, i int) bool {
+	return i > 0 && (body[i-1] == 'E' || body[i-1] == 'e') && (i < 2 || !identByte(body[i-2]))
+}
+
+func skipDollarBody(body string, i int, tag string) int {
+	end := strings.Index(body[i+len(tag):], tag)
+	if end < 0 {
+		return len(body)
+	}
+	return i + 2*len(tag) + end
+}
+
+func (s *statementState) word(word string) {
+	switch {
+	case word == "ATOMIC" && s.afterBegin:
+		s.atomic++
+	case s.atomic > 0 && word == "CASE":
+		s.cases++
+	case s.atomic > 0 && word == "END" && s.cases > 0:
+		s.cases--
+	case s.atomic > 0 && word == "END":
+		s.atomic--
+	}
+	s.afterBegin = word == "BEGIN"
 }
 
 func (m *Migrator) execNoTx(ctx context.Context, x connish, body string) error {

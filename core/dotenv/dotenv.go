@@ -99,16 +99,15 @@ func validatedAssignment(raw string) (string, string, error) {
 	return key, val, nil
 }
 
-// SplitAssignment splits a trimmed, non-comment line on the first '=' after
-// removing an optional export prefix. It does not validate the key.
+// SplitAssignment splits a trimmed, non-comment line on the first '=' and
+// removes an optional export prefix. It does not validate the key.
 func SplitAssignment(line string) (key, value string, ok bool) {
-	if rest, found := strings.CutPrefix(line, "export "); found {
-		line = rest
-	} else if rest, found := strings.CutPrefix(line, "export\t"); found {
-		line = rest
-	}
 	key, value, ok = strings.Cut(line, "=")
-	return strings.TrimSpace(key), strings.TrimSpace(value), ok
+	key = strings.TrimSpace(key)
+	if strings.HasPrefix(key, "export ") || strings.HasPrefix(key, "export\t") {
+		key = strings.TrimSpace(key[len("export"):])
+	}
+	return key, strings.TrimSpace(value), ok
 }
 
 func isValidKey(k string) bool {

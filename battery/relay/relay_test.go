@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -108,6 +109,23 @@ func TestSubtreeForwardsPathAndQuery(t *testing.T) {
 	}
 	if uri != "/cdn/lib/app.js?v=2" {
 		t.Fatalf("upstream uri = %q, want /cdn/lib/app.js?v=2", uri)
+	}
+}
+
+func TestUpstreamKeepsEscapedProjectID(t *testing.T) {
+	base, cap := startRelayCap(t, func(up string) Config {
+		return defaultCfg(up + "/projects/team%2Fapp")
+	})
+	for _, tail := range []string{"build%201/file.js?v=2", "%2A?v=2"} {
+		res, err := http.Get(base + DefaultPath + "/e/" + tail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		_, uri, _, _, _ := cap.snapshot()
+		if want := "/cdn/projects/team%2Fapp/" + tail; uri != want {
+			t.Fatalf("upstream URI = %q, want %q", uri, want)
+		}
 	}
 }
 
@@ -738,11 +756,13 @@ func TestJoinUpstreamPathSlash(t *testing.T) {
 		{"/api/events/", "", "/api/events/"},
 		{"/cdn", "", "/cdn"},
 		{"", "", "/"},
+		{"", "app.js", "/app.js"},
+		{"/cdn/", "50%/", "/cdn/50%25/"},
 		{"/api/", "lib/app.js", "/api/lib/app.js"},
 		{"/api/", "i/v0/e/", "/api/i/v0/e/"},
 		{"/cdn", "i/v0/e/", "/cdn/i/v0/e/"},
 	} {
-		if got := joinUpstreamPath(c.base, c.tail); got != c.want {
+		if got := joinUpstreamPath(url.URL{Path: c.base}, c.tail).EscapedPath(); got != c.want {
 			t.Errorf("joinUpstreamPath(%q, %q) = %q, want %q", c.base, c.tail, got, c.want)
 		}
 	}

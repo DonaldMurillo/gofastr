@@ -167,6 +167,30 @@ func TestHeadlessSettingsHandlerAnswersBothWays(t *testing.T) {
 	}
 }
 
+func TestHeadlessSettingsMultipartLimits(t *testing.T) {
+	t.Setenv("GODEBUG", "multipartmaxparts=1")
+	const theme = "--part\r\nContent-Disposition: form-data; name=\"theme\"\r\n\r\ndefault\r\n"
+	const display = "--part\r\nContent-Disposition: form-data; name=\"display\"\r\n\r\nAlex\r\n"
+	const end = "--part--\r\n"
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"at limit", theme + end, http.StatusOK},
+		{"over limit", theme + display + end, http.StatusRequestEntityTooLarge},
+		{"truncated", theme, http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodPost, dashboardSettingsPath, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=part")
+		rec := httptest.NewRecorder()
+		serveHeadlessSettings(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.name, rec.Code, tc.want)
+		}
+	}
+}
+
 // TestHeadlessDashboardComposesOnEveryRoute pins the dashboard's
 // composition at the SSR level, per registered theme: the
 // RecordSummary leads, its MetricBand carries four signals, the usage

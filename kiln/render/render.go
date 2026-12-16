@@ -96,10 +96,14 @@ func (w *routeResponseWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-func (w *routeResponseWriter) Flush() {
-	if err := http.NewResponseController(w.ResponseWriter).Flush(); err == nil {
+func (w *routeResponseWriter) Flush() { _ = w.FlushError() }
+
+func (w *routeResponseWriter) FlushError() error {
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err == nil {
 		w.wroteHeader = true
 	}
+	return err
 }
 
 func (w *routeResponseWriter) ReadFrom(r io.Reader) (int64, error) {

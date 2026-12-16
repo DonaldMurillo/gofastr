@@ -75,9 +75,9 @@ func (o *Outbox) Replay(ctx context.Context, rowID string) error {
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
 		fmt.Sprintf(`UPDATE %s
-			SET status='pending', attempts=0, last_error='', next_attempt_at=NULL, claimed_until=NULL, created_at=$2
-			WHERE row_id=$1 AND status IN ('dead','abandoned')`, o.qd()),
-		rowID, o.now().UTC())
+			SET status='pending', attempts=0, last_error='', next_attempt_at=NULL, claimed_until=NULL, created_at=$1
+			WHERE row_id=$2 AND status IN ('dead','abandoned')`, o.qd()),
+		o.now().UTC(), rowID)
 	if err != nil {
 		return fmt.Errorf("outbox: replay: reset deliveries: %w", err)
 	}
@@ -105,9 +105,9 @@ func (o *Outbox) ReplayConsumer(ctx context.Context, rowID, consumer string) err
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
 		fmt.Sprintf(`UPDATE %s
-			SET status='pending', attempts=0, last_error='', next_attempt_at=NULL, claimed_until=NULL, created_at=$3
-			WHERE row_id=$1 AND consumer=$2 AND status IN ('dead','abandoned')`, o.qd()),
-		rowID, consumer, o.now().UTC())
+			SET status='pending', attempts=0, last_error='', next_attempt_at=NULL, claimed_until=NULL, created_at=$1
+			WHERE row_id=$2 AND consumer=$3 AND status IN ('dead','abandoned')`, o.qd()),
+		o.now().UTC(), rowID, consumer)
 	if err != nil {
 		return fmt.Errorf("outbox: replay consumer: reset delivery: %w", err)
 	}
@@ -543,9 +543,14 @@ func (o *Outbox) releaseUnstarted(ctx context.Context, ds []claimedDelivery) {
 func invokeHandler(ctx context.Context, h event.EventHandler, ev event.Event, consumer string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			textsafe.LogRecovered(ctx, nil, "outbox: consumer panicked", r, nil,
-				"consumer", textsafe.ScrubControlBytes(consumer), "event_type", textsafe.ScrubControlBytes(ev.Type))
-			err = fmt.Errorf("outbox: consumer %q for %q panicked (%T)", consumer, ev.Type, r)
+			c := textsafe.ScrubControlBytes(consumer)
+			et := textsafe.ScrubControlBytes(ev.Type)
+			textsafe.LogRecovered(ctx, slog.Default(), "outbox: consumer handler panicked", r, nil,
+				"consumer", c,
+				"event_type", et,
+				"row_id", textsafe.ScrubControlBytes(ev.ID),
+			)
+			err = fmt.Errorf("outbox: consumer %q for %q panicked (%T)", c, et, r)
 		}
 	}()
 	return h(ctx, ev)

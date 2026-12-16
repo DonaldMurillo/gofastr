@@ -16,6 +16,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
+	"github.com/DonaldMurillo/gofastr/internal/browserpath"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
@@ -67,9 +68,12 @@ func NewBrowserContext(parent context.Context) (context.Context, context.CancelF
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.WSURLReadTimeout(browserStartBudget),
+		chromedp.WSURLReadTimeout(browserStartBudget), chromedp.StartTimeout(browserStartBudget),
 		chromedp.WindowSize(1280, 800),
 	)
+	if path, ok := browserpath.Find(); ok {
+		opts = append(opts, chromedp.ExecPath(path))
+	}
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
 	browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithErrorf(filteredErrorf))
 	cancel := func() { browserCancel(); allocCancel() }

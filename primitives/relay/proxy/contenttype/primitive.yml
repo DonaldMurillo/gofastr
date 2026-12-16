@@ -6,11 +6,12 @@ docs:
   - framework/docs/content/relay.md
 invariants:
   - id: only-listed-types-pass
-    rule: A response with a body passes only as script, style, image, font, a JSON type or text/plain, or a type the route lists in ContentTypes; any other is replaced by a plain 502 after the upstream body is closed.
+    rule: A response with a body passes only with at most one Content-Type header whose media type is script, style, image, font, a JSON type, text/plain or a type the route lists in ContentTypes; multiple Content-Type headers or any other type is replaced by a plain 502 after the upstream body is closed.
     enforced_by:
       - test: battery/relay.TestRelayedContentTypeAllowList
       - test: battery/relay.TestRouteContentTypesOptIn
       - test: battery/relay.TestRefusedContentTypeClosesUpstreamBody
+      - test: battery/relay.TestDuplicateContentTypeRefused
   - id: svg-is-sandboxed
     rule: An image/svg+xml response passes with Content-Security-Policy sandbox unless the route lists it in ContentTypes.
     enforced_by:

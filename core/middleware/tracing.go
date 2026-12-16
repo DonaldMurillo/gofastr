@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"runtime/debug"
 	"strconv"
@@ -35,11 +34,12 @@ func Tracing() Middleware {
 
 			note := &routeNote{}
 			ctx = context.WithValue(ctx, routeNoteKey{}, note)
-			ctx, span := tracer.Start(ctx, fmt.Sprintf("HTTP %s", textsafe.ScrubControlBytes(r.Method)),
+			method, target := spanMethod(r), spanTarget(r)
+			ctx, span := tracer.Start(ctx, "HTTP "+method,
 				trace.WithSpanKind(trace.SpanKindServer),
 				trace.WithAttributes(
-					attribute.String("http.method", textsafe.ScrubControlBytes(r.Method)),
-					attribute.String("http.target", textsafe.ScrubControlBytes(r.URL.Path)),
+					attribute.String("http.method", method),
+					attribute.String("http.target", target),
 				),
 			)
 			noteRecoverySpanContext(ctx)
@@ -63,7 +63,7 @@ func Tracing() Middleware {
 
 func finishTracingSpan(span trace.Span, r *http.Request, note *routeNote, status int) {
 	route := resolveTracingRoute(r.Pattern, note)
-	span.SetName(fmt.Sprintf("HTTP %s %s", textsafe.ScrubControlBytes(r.Method), textsafe.ScrubControlBytes(route)))
+	span.SetName("HTTP " + spanMethod(r) + " " + textsafe.ScrubControlBytes(route))
 	span.SetAttributes(
 		attribute.String("http.route", textsafe.ScrubControlBytes(route)),
 		attribute.Int("http.status_code", status),
@@ -72,6 +72,15 @@ func finishTracingSpan(span trace.Span, r *http.Request, note *routeNote, status
 		span.SetStatus(codes.Error, "")
 		span.SetAttributes(attribute.String("error.type", strconv.Itoa(status)))
 	}
+}
+
+// spanMethod and spanTarget are the request's method and path, scrubbed and bounded as every log sink bounds them.
+func spanMethod(r *http.Request) string {
+	return textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen)
+}
+
+func spanTarget(r *http.Request) string {
+	return textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen)
 }
 
 func resolveTracingRoute(pattern string, note *routeNote) string {

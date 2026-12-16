@@ -88,6 +88,10 @@ type UIHost struct {
 	appCSSContribN      int
 	appCSSFrozenWarn    sync.Once
 	appCSSLayoutsSeen   atomic.Uint64
+	themeHashMu         sync.RWMutex
+	themeHashPtr        *style.Theme
+	themeHashVal        string
+	themeHashSet        bool
 	transitionWarnMu    sync.Mutex
 	// catalogListed is the component names the host's last marshalled
 	// catalog carried; a transition sheet missing from it is one the

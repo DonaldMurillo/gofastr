@@ -1,6 +1,12 @@
 package webhook
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -175,5 +181,110 @@ func TestVerifyRefusesARepeatedV1EvenWhenBothMatch(t *testing.T) {
 	_, sig, _ := strings.Cut(h, "v1=")
 	if VerifyTimestamped("s3cret", h+",v1="+sig, "e", "d1", []byte(`{}`), time.Minute) {
 		t.Error("a header carrying v1= twice verified")
+	}
+}
+
+// Every inbound verifier refuses repeated HTTP header lines for any header it
+// inspects, TimestampedVerifier refuses a present X-GoFastr-Timestamp that
+// disagrees with t=, and SignatureFormat.Verify refuses CR/LF in event or id.
+func TestVerifiersRefuseAmbiguousHeaders(t *testing.T) {
+	const secret = "whsec-test-secret-0123456789" // not-a-secret: test fixture
+	body := []byte(`{"event":"order.paid"}`)
+	now := time.Now().Unix()
+	t.Run("TimestampedVerifier", func(t *testing.T) {
+		testTimestampedHeaderAmbiguity(t, secret, now, body)
+	})
+	t.Run("SignatureFormat", func(t *testing.T) {
+		testFormatHeaderAmbiguity(t, secret, now, body)
+	})
+	t.Run("HMACSHA256Verifier", func(t *testing.T) {
+		testHMACHdrAmbiguity(t, secret, body)
+	})
+}
+
+func testTimestampedHeaderAmbiguity(t *testing.T, secret string, now int64, body []byte) {
+	makeReq := func() *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/in", nil)
+		r.Header.Set(EventHeader, "order.paid")
+		r.Header.Set(DeliveryIDHeader, "d1")
+		r.Header.Set("X-GoFastr-Timestamp", strconv.FormatInt(now, 10))
+		r.Header.Set(SignatureHeader, SignWithTimestamp(secret, now, "order.paid", "d1", body))
+		return r
+	}
+	v := TimestampedVerifier(secret, time.Minute)
+	if err := v(makeReq(), body); err != nil {
+		t.Fatalf("happy path refused: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(http.Header)
+	}{
+		{"duplicate signature header", func(h http.Header) { h.Add(SignatureHeader, "t=1,v1=deadbeef") }},
+		{"duplicate event header", func(h http.Header) { h.Add(EventHeader, "admin.grant") }},
+		{"duplicate delivery id header", func(h http.Header) { h.Add(DeliveryIDHeader, "d2") }},
+		{"mismatched timestamp header", func(h http.Header) { h.Set("X-GoFastr-Timestamp", strconv.FormatInt(now-600, 10)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := makeReq()
+			tc.mutate(r.Header)
+			if err := v(r, body); err == nil {
+				t.Errorf("TimestampedVerifier accepted %s", tc.name)
+			}
+		})
+	}
+}
+
+func testFormatHeaderAmbiguity(t *testing.T, secret string, now int64, body []byte) {
+	f := SignatureFormat{
+		Header: "X-Acme-Signature", TimestampHeader: "X-Acme-Timestamp", NextHeader: "X-Acme-Signature-Next",
+		Prefix: "sha256=", Signed: "{timestamp}\n{event}\n{delivery_id}\n{body}",
+	}
+	makeHeaders := func() http.Header {
+		h := http.Header{}
+		f.setHeaders(h, secret, now, "order.paid", "d1", body)
+		return h
+	}
+	if !f.Verify(secret, makeHeaders(), body, time.Minute) {
+		t.Fatal("happy path refused")
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(http.Header)
+	}{
+		{"duplicate signature header", func(h http.Header) { h.Add(f.Header, "sha256=deadbeef") }},
+		{"duplicate timestamp header", func(h http.Header) { h.Add(f.TimestampHeader, "9999999999") }},
+		{"duplicate event header", func(h http.Header) { h.Add(EventHeader, "admin.grant") }},
+		{"newline in event header", func(h http.Header) {
+			h.Set(EventHeader, "a\nb")
+			h.Set(DeliveryIDHeader, "d1")
+			h.Set(f.Header, f.Sign(secret, now, "a\nb", "d1", body))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := makeHeaders()
+			tc.mutate(h)
+			if f.Verify(secret, h, body, time.Minute) {
+				t.Errorf("SignatureFormat.Verify accepted %s", tc.name)
+			}
+		})
+	}
+}
+
+func testHMACHdrAmbiguity(t *testing.T, secret string, body []byte) {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	valid := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	v := HMACSHA256Verifier("X-Hub-Signature-256", "sha256=", secret)
+
+	okReq := httptest.NewRequest(http.MethodPost, "/in", nil)
+	okReq.Header.Set("X-Hub-Signature-256", valid)
+	if err := v(okReq, body); err != nil {
+		t.Fatalf("happy path refused: %v", err)
+	}
+	dupReq := httptest.NewRequest(http.MethodPost, "/in", nil)
+	dupReq.Header.Add("X-Hub-Signature-256", valid)
+	dupReq.Header.Add("X-Hub-Signature-256", "sha256=deadbeef")
+	if err := v(dupReq, body); err == nil {
+		t.Errorf("HMACSHA256Verifier accepted duplicate signature header")
 	}
 }

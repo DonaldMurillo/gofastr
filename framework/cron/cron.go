@@ -251,7 +251,7 @@ func (s *Scheduler) acquireSafely(ctx context.Context, acquire func(context.Cont
 	defer func() {
 		if r := recover(); r != nil {
 			held, release = false, nil
-			err = fmt.Errorf("panic in leader-election acquire: %v\n%s", r, debug.Stack())
+			err = fmt.Errorf("panic in leader-election acquire: %s\n%s", textsafe.Recovered(r), debug.Stack())
 		}
 	}()
 	return acquire(ctx)
@@ -419,6 +419,9 @@ func (s *Scheduler) catchUp(ctx context.Context, last, tick, now time.Time) time
 	end := tick
 	if now.Sub(tick) >= s.tickEv {
 		end = now.Truncate(s.tickEv)
+	}
+	if now.Before(end) || !end.After(last) {
+		return last
 	}
 	start := last
 	if end.Sub(start) > maxCatchUp {

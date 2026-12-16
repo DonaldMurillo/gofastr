@@ -14,7 +14,7 @@ import (
 // c0d6e99e, pre-fix: core/middleware metricsResponseWriter. WriteHeader
 // and Write latch wroteHeader; Flush sends the headers and does not, so
 // a WriteHeader(500) after the flush (dropped by net/http) is recorded.
-type metricsWriter struct {
+type metricsWriter struct { // want `wrapwriter: metricsWriter exposes Flush`
 	http.ResponseWriter
 	status      int
 	wroteHeader bool
@@ -51,7 +51,7 @@ func (w *metricsWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // framework/experimental/webmcp statusRecorder: an integer latched to a
 // constant by Write, and a Flush that leaves it at 0.
-type statusRecorder struct {
+type statusRecorder struct { // want `wrapwriter: statusRecorder exposes Flush`
 	http.ResponseWriter
 	status int
 }
@@ -89,7 +89,7 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 // invalid code panics in net/http with nothing sent, and the recover
 // below then cuts the connection instead of answering 500), and there
 // is no ReadFrom, so a file served under Recovery loses sendfile.
-type recoveryWriter struct {
+type recoveryWriter struct { // want `wrapwriter: recoveryWriter exposes Flush`
 	http.ResponseWriter
 	started bool
 }
@@ -131,7 +131,7 @@ func Recovery(next http.Handler) http.Handler {
 // The 39de7827 spelling with a deferred METHOD guard: recoverSend calls
 // recover() itself (recover works when called directly by the deferred
 // function) and reads started, so the early latch is reported.
-type methodGuardWriter struct {
+type methodGuardWriter struct { // want `wrapwriter: methodGuardWriter exposes Flush`
 	http.ResponseWriter
 	started bool
 }
@@ -261,9 +261,11 @@ func (w *fixedMetrics) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-func (w *fixedMetrics) Flush() {
+func (w *fixedMetrics) Flush() { _ = w.FlushError() }
+
+func (w *fixedMetrics) FlushError() error {
 	w.wroteHeader = true
-	http.NewResponseController(w.ResponseWriter).Flush()
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 type writerOnly struct{ io.Writer }
@@ -338,9 +340,11 @@ func (b *bufWriter) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-func (b *bufWriter) Flush() {
+func (b *bufWriter) Flush() { _ = b.FlushError() }
+
+func (b *bufWriter) FlushError() error {
 	b.streaming = true
-	http.NewResponseController(b.w).Flush()
+	return http.NewResponseController(b.w).Flush()
 }
 
 func (b *bufWriter) Unwrap() http.ResponseWriter { return b.w }
@@ -365,7 +369,9 @@ func (b *holdWriter) WriteHeader(code int) {
 
 func (b *holdWriter) Write(p []byte) (int, error) { return len(p), nil }
 
-func (b *holdWriter) Flush() { http.NewResponseController(b.w).Flush() }
+func (b *holdWriter) Flush() { _ = b.FlushError() }
+
+func (b *holdWriter) FlushError() error { return http.NewResponseController(b.w).Flush() }
 
 func (b *holdWriter) Unwrap() http.ResponseWriter { return b.w }
 
@@ -381,7 +387,9 @@ func (r *recorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-func (r *recorder) Flush() { http.NewResponseController(r.ResponseWriter).Flush() }
+func (r *recorder) Flush() { _ = r.FlushError() }
+
+func (r *recorder) FlushError() error { return http.NewResponseController(r.ResponseWriter).Flush() }
 
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 

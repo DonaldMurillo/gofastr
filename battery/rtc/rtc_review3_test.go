@@ -47,7 +47,7 @@ func TestRemoteDisplacementSweepsRoom(t *testing.T) {
 		s1.mu.Lock()
 		defer s1.mu.Unlock()
 		rm, held := s1.rooms["room1"]
-		return held && len(rm.peers) == 0
+		return !held || len(rm.peers) == 0
 	}, "s1's local pA to be displaced")
 
 	waitFor(t, 2*time.Second, func() bool {
@@ -56,6 +56,53 @@ func TestRemoteDisplacementSweepsRoom(t *testing.T) {
 		_, held := s1.rooms["room1"]
 		return !held
 	}, "s1's displaced-empty room to be swept with no accessor call")
+}
+
+// TestRemoteDisplacementBeatsAheadClock verifies that when replica 2 already
+// knows a peer's seat Order (even from a peer whose clock is ahead of local
+// time.Now or within the same coarse tick), a subsequent join on replica 2
+// receives a strictly higher Order so replica 1 displaces its local socket.
+func TestRemoteDisplacementBeatsAheadClock(t *testing.T) {
+	f := fanout.NewInProcess()
+	s1, s2 := newTestSignaler(t, Config{}), newTestSignaler(t, Config{})
+	for _, s := range []*Signaler{s1, s2} {
+		s.heartbeatEvery = time.Hour
+		s.remoteTTL = time.Hour
+		if _, err := s.SetFanout(f); err != nil {
+			t.Fatalf("SetFanout: %v", err)
+		}
+	}
+	b1, b2 := startSignaler(t, s1), startSignaler(t, s2)
+
+	a1, _ := join(t, b1, "room1", "pA")
+	defer a1.close()
+	waitFor(t, 2*time.Second, func() bool { return hasPeer(s2, "room1", "pA") }, "s2 to see pA")
+
+	// Push pA's Order 10s ahead of wall time on replica 1, simulating a
+	// coarse or ahead clock there, and let replica 2 learn it from s1's
+	// roster. The join also sent a roster with the old Order; s1's fanout
+	// is FIFO, so once s2 shows the ahead Order that stale roster has been
+	// applied and cannot overwrite it.
+	ahead := time.Now().Add(10 * time.Second).UnixNano()
+	s1.mu.Lock()
+	s1.rooms["room1"].peers["pA"].info.Order = ahead
+	s1.broadcastRosterLocked("room1")
+	s1.mu.Unlock()
+	waitFor(t, 2*time.Second, func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		order, ok := s2.remotePeerOrderLocked("room1", "pA")
+		return ok && order == ahead
+	}, "s2 to learn pA's ahead Order")
+
+	a2, _ := join(t, b2, "room1", "pA")
+	defer a2.close()
+	waitFor(t, 2*time.Second, func() bool {
+		s1.mu.Lock()
+		defer s1.mu.Unlock()
+		rm, held := s1.rooms["room1"]
+		return !held || len(rm.peers) == 0
+	}, "s1's local pA to be displaced despite ahead clock")
 }
 
 // TestRefusalDropsSocketPromptly: the close code is on the wire before

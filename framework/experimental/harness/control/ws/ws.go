@@ -80,6 +80,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		i18n.HTTPError(w, r, http.StatusBadRequest, reasonInvalidSessionID)
 		return
 	}
+	//gofastr:allow(unrechecked) Authorize reads the connect-time claims, a value no event can change, so to re-run it on delivery is to get the same answer; what can change is whether the token is still valid, and sendEvent re-verifies that before every outbound event and handleText before every command
 	if claims.Authorize("", sess) != nil {
 		i18n.HTTPError(w, r, http.StatusForbidden, reasonTokenUnbound)
 		return
@@ -182,62 +183,54 @@ func (c *Conn) run(parentCtx context.Context) {
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 
-	go func() {
-		select {
-		case <-c.seat.Done:
-			_ = c.netConn.Close()
-		case <-ctx.Done():
-		}
-	}()
-
+	c.watchSignal(ctx, c.seat.Done)
 	if err := c.mux.Attach(c.session, c); err != nil {
 		c.writeText(controlError("attach failed: " + err.Error()))
 		return
 	}
 	defer c.mux.Detach(c.session, c.clientID)
 
-	var events <-chan control.EventEnvelope
-	if eng := c.mux.EngineFor(c.session); eng != nil {
-		if c.resume {
-			events = eng.Bus.SubscribeSince(ctx, c.since)
-		} else {
-			events = eng.Bus.Subscribe(ctx)
-		}
-	}
-	go c.eventPump(ctx, events)
+	go c.eventPump(ctx, c.subscribeEvents(ctx))
 	revoked := gate.Revoked(ctx, c.recheck, func() error {
 		_, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now())
 		return err
 	})
+	c.watchSignal(ctx, revoked)
+	c.readLoop(ctx)
+}
+
+func (c *Conn) watchSignal(ctx context.Context, stop <-chan struct{}) {
 	go func() {
 		select {
-		case <-revoked:
+		case <-stop:
 			_ = c.netConn.Close()
 		case <-ctx.Done():
 		}
 	}()
+}
 
+func (c *Conn) subscribeEvents(ctx context.Context) <-chan control.EventEnvelope {
+	eng := c.mux.EngineFor(c.session)
+	if eng == nil {
+		return nil
+	}
+	if c.resume {
+		return eng.Bus.SubscribeSince(ctx, c.since)
+	}
+	return eng.Bus.Subscribe(ctx)
+}
+
+func (c *Conn) readLoop(ctx context.Context) {
 	var msg []byte
 	assembling := false
 	for {
-		fin, op, payload, err := c.readFrame(gate.MaxCommandBytes - len(msg))
-		if _, protocol := errors.AsType[*wsframe.ProtocolError](err); protocol {
-			c.writeClose(wsframe.CloseProtocolError)
-			return
-		}
-		if errors.Is(err, errFrameTooLarge) {
-			c.writeClose(wsframe.CloseMessageTooBig)
-			return
-		}
+		fin, op, payload, err := c.readFrame(gate.MaxCommandBytes-len(msg), assembling)
 		if err != nil {
+			c.handleReadErr(err)
 			return
 		}
 		switch op {
 		case opcodeText, opcodeContinuation:
-			if (op == opcodeText) == assembling {
-				c.writeClose(wsframe.CloseProtocolError)
-				return
-			}
 			msg = append(msg, payload...)
 			assembling = !fin
 			if fin {
@@ -248,12 +241,19 @@ func (c *Conn) run(parentCtx context.Context) {
 			_ = c.writeFrame(opcodeClose, nil)
 			return
 		case opcodePing:
-			c.writeFrame(opcodePong, payload)
+			_ = c.writeFrame(opcodePong, payload)
 		case opcodePong:
-		default:
-			c.writeClose(wsframe.CloseProtocolError)
-			return
 		}
+	}
+}
+
+func (c *Conn) handleReadErr(err error) {
+	if _, protocol := errors.AsType[*wsframe.ProtocolError](err); protocol {
+		c.writeClose(wsframe.CloseProtocolError)
+		return
+	}
+	if errors.Is(err, errFrameTooLarge) {
+		c.writeClose(wsframe.CloseMessageTooBig)
 	}
 }
 
@@ -284,6 +284,7 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 		return
 	}
 	sid, named := control.CommandSession(cmd)
+	//gofastr:allow(unrechecked) Authorize reads the connect-time claims, which cannot change while the socket is open; the token itself is re-verified above and in sendEvent before every outbound event
 	if err := c.claims.Authorize(cmd.CommandKind(), sid); err != nil {
 		c.writeText(controlError(err.Error()))
 		return
@@ -305,30 +306,37 @@ func (c *Conn) eventPump(ctx context.Context, ch <-chan control.EventEnvelope) {
 	if ch == nil {
 		return
 	}
-	//gofastr:allow(unrechecked) run re-verifies the token through gate.Revoked every gate.Recheck and closes the socket on refusal (TestWSIdleSocketClosesOnRevocation), and handleText re-verifies on every frame; the analyzer cannot follow gate.Revoked's ticker into its package
+	//gofastr:allow(unrechecked) run re-verifies through gate.Revoked on the idle ticker, handleText re-verifies per inbound frame, and sendEvent re-verifies before every outbound event
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case env, ok := <-ch:
-			if !ok {
-				return
-			}
-			body, err := json.Marshal(env)
-			if err != nil {
-				continue
-			}
-			f := frame{Frame: "event", Body: body}
-			out, err := json.Marshal(f)
-			if err != nil {
-				log.Printf("harness ws: encode event frame: %v", err)
-				continue
-			}
-			if err := c.writeFrame(opcodeText, out); err != nil {
+			if !ok || !c.sendEvent(env) {
 				return
 			}
 		}
 	}
+}
+
+func (c *Conn) sendEvent(env control.EventEnvelope) bool {
+	if c.encoder != nil {
+		if _, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now()); err != nil {
+			c.writeClose(wsframe.ClosePolicyViolation)
+			_ = c.netConn.Close()
+			return false
+		}
+	}
+	body, err := json.Marshal(env)
+	if err != nil {
+		return true
+	}
+	out, err := json.Marshal(frame{Frame: "event", Body: body})
+	if err != nil {
+		log.Printf("harness ws: encode event frame: %v", err)
+		return true
+	}
+	return c.writeFrame(opcodeText, out) == nil
 }
 
 func (c *Conn) ID() ids.ClientID                     { return c.clientID }
@@ -348,16 +356,19 @@ const wsFrameReadTimeout = 60 * time.Second
 
 var wsFrameWriteTimeout = 10 * time.Second
 
-func (c *Conn) readFrame(room int) (fin bool, op byte, payload []byte, err error) {
+func (c *Conn) readFrame(room int, assembling bool) (fin bool, op byte, payload []byte, err error) {
 	h, err := wsframe.ReadHeader(c.reader)
 	if err != nil {
 		return false, 0, nil, err
 	}
-	if !h.IsControl() && h.Length > uint64(room) {
-		return false, 0, nil, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, h.Length)
-	}
 	if err := wsframe.RequireMask(h); err != nil {
 		return false, 0, nil, err
+	}
+	if err := checkOpcode(h.Opcode, assembling); err != nil {
+		return false, 0, nil, err
+	}
+	if !h.IsControl() && h.Length > uint64(room) {
+		return false, 0, nil, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, h.Length)
 	}
 	_ = c.netConn.SetReadDeadline(time.Now().Add(wsFrameReadTimeout))
 	payload, err = wsframe.ReadPayload(c.reader, h)
@@ -366,6 +377,25 @@ func (c *Conn) readFrame(room int) (fin bool, op byte, payload []byte, err error
 		return false, 0, nil, err
 	}
 	return h.Fin, h.Opcode, payload, nil
+}
+
+func checkOpcode(op byte, assembling bool) error {
+	switch op {
+	case opcodeClose, opcodePing, opcodePong:
+		return nil
+	case opcodeText:
+		if assembling {
+			return &wsframe.ProtocolError{Reason: "new text frame inside an open fragmented message"}
+		}
+		return nil
+	case opcodeContinuation:
+		if !assembling {
+			return &wsframe.ProtocolError{Reason: "continuation frame with no open message"}
+		}
+		return nil
+	default:
+		return &wsframe.ProtocolError{Reason: fmt.Sprintf("unsupported opcode 0x%x", op)}
+	}
 }
 
 func (c *Conn) writeText(payload []byte) {

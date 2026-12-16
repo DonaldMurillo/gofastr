@@ -23,6 +23,47 @@ func (fakeExec) QueryRowContext(context.Context, string, ...any) *sql.Row       
 func (fakeExec) ExecContext(context.Context, string, ...any) (sql.Result, error) { return nil, errFake }
 func (fakeExec) BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)        { return nil, errFake }
 
+type postgresExec struct {
+	fakeExec
+	finish func()
+	err    error
+}
+
+func (p postgresExec) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	p.finish()
+	return nil, p.err
+}
+
+func TestSlowPostgresQueryCancellation(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	expired, stop := context.WithTimeout(t.Context(), 0)
+	defer stop()
+	for _, tc := range []struct {
+		ctx    context.Context
+		finish func()
+		state  string
+		want   string
+	}{
+		{canceled, cancel, "57014", "canceled"},
+		{expired, func() {}, "57014", "deadline_exceeded"},
+		{t.Context(), func() {}, "57014", "database_error"},
+		{expired, func() {}, "23505", "database_error"},
+	} {
+		var buf bytes.Buffer
+		driverErr := &pq.Error{Code: pq.ErrorCode(tc.state)}
+		inner := postgresExec{finish: tc.finish, err: driverErr}
+		s := NewSlowQueryLogger(inner, 1, slog.New(slog.NewTextHandler(&buf, nil)))
+		if _, err := s.ExecContext(tc.ctx, "SELECT pg_sleep(1)"); err != driverErr {
+			t.Fatalf("ExecContext returned %v, want original error %v", err, driverErr)
+		}
+		line := buf.String()
+		if !strings.Contains(line, "err="+tc.want) || !strings.Contains(line, "sqlstate="+tc.state) {
+			t.Errorf("want %s with SQLSTATE %s, got %s", tc.want, tc.state, line)
+		}
+	}
+}
+
 func TestSlowLineCountsArgsAndCarriesTheError(t *testing.T) {
 	const secret = "bound-secret"
 	driverErr := &pq.Error{Code: "22P02", Message: "invalid integer: " + secret}

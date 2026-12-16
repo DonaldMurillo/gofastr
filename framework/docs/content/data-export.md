@@ -11,12 +11,30 @@ These tools complement — and do **not** replace — native database backups (`
 - **Privileged operator tool, NOT a user-portability endpoint:** `ExportData` does **not** filter by tenant or user and does **not** redact `Hidden` columns (such as password hashes or secrets). Never return its output directly to an end user or tenant admin.
 - **Streaming:** rows stream sequentially in pages (`WithExportPageSize`, default 1000) rather than loading entire tables into RAM.
 
+The exporter skips absent tables. On SQLite it refuses to export an
+existing table if a registered column is missing. Implicit row identifiers
+do not count as declared columns.
+
+PostgreSQL and SQLite in WAL mode use a shared snapshot. For SQLite in
+rollback journal mode, pause writes during the export to keep pages and
+tables consistent.
+
+For a raw table, `datexport.Register` includes missing primary key columns
+automatically. It matches ASCII letters case-insensitively and keeps the
+declared column spelling. A key named `ID` with `id` already in `Columns`
+therefore appears once as `id`.
+
 ## Importing data
 
 `App.ImportData` reads an export archive back into an app's database:
 - Inserts entities in dependency order (respecting foreign-key relations) inside transactions.
 - Verifies manifest checksums and validates columns against the target entity declarations (there is no import dry-run mode — test against a scratch database first).
 - Works across database drivers (for example exporting from SQLite and importing into PostgreSQL).
+
+An older archive may contain both `id` and `ID` for the same key. If the
+current registration declares only one spelling, import rejects the extra
+column. Restore that archive with the version that created it, then use
+the current version to export a fresh archive.
 
 ## User erasure (`App.EraseUserData`)
 
@@ -54,6 +72,7 @@ defer unregister()
 ```
 
 Make erasers idempotent so retrying a partially failed erasure completes cleanly.
+An eraser matches its column against `ValuePrefix` plus the erased user's identity. A table that stores that identity in another form, a digest for example, sets `Spell` to return the stored form instead.
 
 ## What this does not do
 

@@ -1,0 +1,22 @@
+primitive: tools.analyzers.retainwrite
+summary: The retainwrite analyzer reports writers that keep a caller's byte slice in receiver state.
+code:
+  - internal/analyzers/retainwrite/
+invariants:
+  - id: borrowed-buffer
+    rule: For io.Writer.Write methods and the single-error Write method in GoFastr's battery/log package, a direct parameter or subslice sent to a receiver channel, stored in a receiver field or index, or appended as a queue element is reported.
+    enforced_by:
+      - test: internal/analyzers/retainwrite.TestRetainWrite
+  - id: copies-and-unrelated-writes
+    rule: A clone, an append that copies bytes with an ellipsis, a local store, a direct field assignment on a value receiver, a shadowing variable and unrelated Write signatures yield no finding.
+    enforced_by:
+      - test: internal/analyzers/retainwrite.TestRetainWrite
+decisions:
+  - id: typed-write-contracts
+    date: 2026-12-12
+    status: accepted
+    decision: Compare the method signature and receiver and parameter objects with go/types, limiting the single-error signature to battery/log.
+    rejected:
+      - option: Match the text of Write and append calls.
+        why: The spelling alone cannot distinguish an unrelated method, a shadowed parameter or a local function named append.
+    upholds: [borrowed-buffer, copies-and-unrelated-writes]

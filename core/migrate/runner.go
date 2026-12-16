@@ -455,50 +455,29 @@ func (m *Migrator) down(ctx context.Context, x connish, tbl string, n int, ga bo
 	if err != nil {
 		return fmt.Errorf("querying applied migrations: %w", err)
 	}
-	ownGroup := m.ownsGroup()
-	for _, rec := range applied {
-		if rec.Dirty && ownGroup(rec.Group) {
-			return dirtyError(rec, tableGa)
-		}
+	keys, err := m.rollbackKeys(applied, groups, tableGa)
+	if err != nil {
+		return err
 	}
-
-	var keys []migKey
-	for k := range applied {
-		if !groupSelected(k.Group, groups) {
-			continue
-		}
-		if !ownGroup(k.Group) {
-			continue
-		}
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].Version != keys[j].Version {
-			return keys[i].Version > keys[j].Version
-		}
-		return keys[i].Group > keys[j].Group
-	})
-
-	if n > len(keys) {
-		n = len(keys)
-	}
+	n = min(n, len(keys))
 
 	lookup := make(map[migKey]Migration, len(m.migrations))
 	for _, mig := range m.migrations {
 		lookup[migKey{Group: mig.Group, Version: mig.Version}] = mig
 	}
 
-	for i := 0; i < n; i++ {
-		if mig, ok := lookup[keys[i]]; ok && strings.TrimSpace(mig.Down) == "" {
-			return noDownError(mig, tableGa)
-		}
-	}
-
-	for i := 0; i < n; i++ {
+	for i := range n {
 		mig, ok := lookup[keys[i]]
 		if !ok {
 			return fmt.Errorf("migration version %d in group %q is applied but not registered", keys[i].Version, groupDisplayName(keys[i].Group))
 		}
+		if len(splitStatementsWithCommentNesting(strings.TrimSpace(mig.Down), m.dialect != DialectSQLite)) == 0 {
+			return noDownError(mig, tableGa)
+		}
+	}
+
+	for i := range n {
+		mig := lookup[keys[i]]
 		if err := keep(ctx); err != nil {
 			return fmt.Errorf("migrate lock: %w before rollback %d (%s)", err, mig.Version, mig.Name)
 		}
@@ -508,6 +487,29 @@ func (m *Migrator) down(ctx context.Context, x connish, tbl string, n int, ga bo
 	}
 
 	return nil
+}
+
+func (m *Migrator) rollbackKeys(applied map[migKey]MigrationRecord, groups []string, tableGa bool) ([]migKey, error) {
+	ownGroup := m.ownsGroup()
+	var keys []migKey
+	for k, rec := range applied {
+		if !ownGroup(k.Group) {
+			continue
+		}
+		if rec.Dirty {
+			return nil, dirtyError(rec, tableGa)
+		}
+		if groupSelected(k.Group, groups) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].Version != keys[j].Version {
+			return keys[i].Version > keys[j].Version
+		}
+		return keys[i].Group > keys[j].Group
+	})
+	return keys, nil
 }
 
 func (m *Migrator) runMigrationDown(ctx context.Context, x connish, tbl string, mig Migration, ga bool) error {

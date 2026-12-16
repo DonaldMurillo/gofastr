@@ -118,7 +118,7 @@ func (s *webhookSink) Write(entry []byte) error {
 		s.queue = s.queue[1:]
 		s.dropped.Add(1)
 	}
-	s.queue = append(s.queue, entry)
+	s.queue = append(s.queue, bytes.Clone(entry))
 	shouldSignal := len(s.queue) >= s.opts.BatchSize
 	s.mu.Unlock()
 

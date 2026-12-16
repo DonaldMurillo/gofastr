@@ -403,6 +403,8 @@ func TestCLDRCacheBounded(t *testing.T) {
 // numbers; anything that prints itself (a Duration, an error, a
 // string) prints as before, and Fill stays Go's printing.
 func TestPhraseParamsFormatNumbers(t *testing.T) {
+	type itemCount uint64
+	type weight float32
 	cat := NewMapCatalog()
 	cat.Set("fr", "test.phrase.too_long", Message{Text: "{{max}} caractères au plus"})
 	cat.Set("fr", "test.format.items", Message{Plural: map[string]string{
@@ -422,6 +424,10 @@ func TestPhraseParamsFormatNumbers(t *testing.T) {
 		{testPhrase.Text(fr, map[string]any{"max": time.Second}), "1s caractères au plus"},
 		{tr.T(fr, "test.format.items", map[string]any{"count": 1500}), "1 500 éléments"},
 		{tr.T(fr, "test.format.items", map[string]any{"count": 1}), "1 élément"},
+		{tr.T(fr, "test.format.items", map[string]any{"count": itemCount(1)}), "1 élément"},
+		{tr.T(fr, "test.format.items", map[string]any{"count": itemCount(1500)}), "1 500 éléments"},
+		{tr.T(fr, "test.format.items", map[string]any{"count": weight(1.5)}), "1,5 élément"},
+		{tr.T(fr, "test.format.items", map[string]any{"count": time.Nanosecond}), "1ns éléments"},
 		{testPhrase.Format(map[string]any{"max": 12345}), "must be at most 12345 characters"},
 		{FillContext(inLocale("fr"), "{{a}}/{{b}}", map[string]any{"a": 1234, "b": cents(5)}), "1 234/5"},
 		{Fill("{{a}}", map[string]any{"a": 1234}), "1234"},

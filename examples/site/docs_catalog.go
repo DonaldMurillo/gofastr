@@ -164,6 +164,7 @@ var docIntents = []docIntent{
 		Docs: []docEntry{
 			{"agent-ready", "Agent-readiness", "One-call bundle for /mcp, /llms.txt, agent cards, and markdown negotiation."},
 			{"mcp", "MCP server", "Registering custom tools, resources, prompts, and per-caller gates."},
+			{"mobile-mcp-backend", "Mobile apps & hosted MCP", "Sharing user-scoped backend APIs and /mcp tools between native mobile apps and external MCP hosts."},
 			{"contracts", "Contracts", "gofastr verify: static checks, autofixes, and semantic coverage."},
 			{"a2a", "A2A task exchange", "Agent2Agent v1.0 skills, streaming tasks, and push notifications."},
 			{"agent-host", "Agent host", "Chat-host surfaces and authoring MCP App HTML widgets."},

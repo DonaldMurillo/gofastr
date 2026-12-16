@@ -41,7 +41,7 @@ store), so any replica serves any request.
 | **A list screen's own sort, page or filter** | A query-string link on the same route (`<a href="?p=2">`). The router intercepts it like a page navigation and the server renders the list from the query | The same partial response as a navigation |
 | **In-page state change on an island** (sort or page a region embedded in a page, expand a row, open a tab) | Click on an island element → RPC to the island's handler → server returns new island HTML → runtime swaps just the island's slot | One small RPC response with the changed island HTML |
 | **Passive freshness** (a counter, a status, a dashboard that should stay roughly current) | `data-cui-poll` region (or `Builder.Poll` widget) → interval GET of a server-rendered fragment → runtime swaps the region | One small GET per interval; no connection held, any replica answers |
-| **Server-pushed update** (background event, another user's action) | Server renders fresh island HTML and calls `Manager.PushUpdate` → `island` SSE frame → runtime swaps the matching `[data-island="…"]` region | SSE frames over a single long-lived connection |
+| **Server-pushed update** (background event, another user's action) | Server renders fresh island HTML and calls `Manager.PushUpdate` → `island` SSE frame → runtime swaps the matching `[data-cui-push][data-island="…"]` region | SSE frames over a single long-lived connection |
 
 **Forms and mutations** follow the in-page pattern: POST to the island's
 RPC handler, response carries the new island HTML.
@@ -330,7 +330,7 @@ Every other attribute the runtime reads is `data-cui-*`, in the table below.
 | `data-cui-confirm="<message>"` | Pre-flight confirmation gate, honored on every form submit the runtime sees — native POST, `data-cui-spa`, and `data-cui-rpc` forms alike — and on non-form `data-cui-rpc` clicks. On a form, an attribute on the submit button takes precedence over one on the form element. The ask is the `confirm` module's themed dialog: the submit is cancelled while it is open and submitted again on an accept (a module that cannot load fails closed: nothing is sent). A page with no confirm template, or a browser without `showModal`, asks with `window.confirm(<message>)`. Cancel aborts: the submit stays prevented (a native form never navigates), the RPC never fires. Use for destructive actions (delete, revoke). |
 | `data-cui-confirm-title="<text>"` / `data-cui-confirm-accept="<label>"` / `data-cui-confirm-tone="danger"` | Beside `data-cui-confirm`, on the element that carries it: the dialog's heading, its accept button's label, and the danger tone, which shows the template's danger accept button in place of the primary one. Absent, the template's own defaults stand. `interactive.Action.WithConfirmDialog` writes all four. |
 | `<template data-cui-confirm-dialog>` / `data-cui-confirm-part="title\|message\|accept\|accept-danger\|cancel\|label"` | The kit's confirm dialog, rendered once per page by the host from the template a kit registers (`preset.ConfirmTemplate`; `framework/ui` registers one). The `confirm` module clones the template's `<dialog>`, writes the gated element's text into the `title` and `message` parts (and `label`, the accept button's text node, when one is marked), drops the accept button the tone does not pick, loads the sheets the clone names (`data-cui-comp` and `data-cui-scope` on its root and inside it) and waits for those alone, not for unrelated prewarms (the host prefetched them at first paint, so this is normally a cache hit; each wait is bounded at 3 seconds), opens it with `showModal()`, focuses `cancel`, and resolves true on the accept button and false on cancel, Escape or a backdrop click. The clone is removed on close and focus returns to the trigger. Asked from inside a modal widget, the dialog owns the keyboard while it is open: the widget's Tab trap and Escape handler stand down for a modal `<dialog>` that is not inside the top widget, so Tab reaches the accept button and Escape closes only the dialog. One question at a time: an ask made while another waits on its sheets or stands open resolves false at once, so a double click opens one dialog and sends at most one request. The module names no class. |
-| `data-cui-rpc-trigger="input"` | On a `data-cui-rpc` carrier (a `<form>` or any element — the combobox uses a `<div>` so a host form survives HTML parsing), dispatch the RPC on every `input` event from any control inside, after a debounce window. A non-form carrier's named, enabled controls are serialized into the body exactly like a form's. |
+| `data-cui-rpc-trigger="input"` | On a `data-cui-rpc` carrier (a `<form>` or any element — the combobox uses a `<div>` so a host form survives HTML parsing), dispatch the RPC on every `input` event from any control inside, after a debounce window. Clicks on or inside the carrier do not dispatch the RPC. A non-form carrier's named, enabled controls are serialized into the body exactly like a form's. |
 | `data-cui-rpc-debounce-ms="<ms>"` | Debounce window in milliseconds for `data-cui-rpc-trigger="input"`. The runtime defaults to 250 ms when the attribute is absent. `interactive.LiveSearch` and the default headless combobox also use 250 ms when their debounce argument is zero. Any other dispatch of the same node inside the window (a submit) cancels the pending request, so the form is sent once, and a node that left the page before its window ends sends nothing. |
 | `data-cui-rpc-after-text="<text>"` | On 2xx RPC, replace the trigger's text content with `<text>`. One-shot, idempotent on re-click via `data-cui-rpc-after-done`. |
 | `data-cui-rpc-after-disable` | On 2xx RPC, mark the trigger as `aria-disabled="true"` and (for `<button>`/`<input>`) set `disabled=true` permanently. Use with `after-text` for "Saved ✓" / "Revealed ✓" feedback. |
@@ -459,6 +459,7 @@ Every other attribute the runtime reads is `data-cui-*`, in the table below.
 | `data-hui-sidebar-group-toggle` | On a button-dialect group header (`SidebarConfig.GroupMarkup: SidebarGroupButton`). The sidebar module toggles `aria-expanded` on the button plus the `hidden` attribute on the element named by `aria-controls`. The default `<details>` dialect instead carries the disclosure hooks (`data-hui-disclosure` + `data-hui-disclosure-persist` with a per-group key). |
 | `data-hui-sortable` / `data-hui-sortable-rpc="<path>"` / `data-hui-sortable-item` / `data-hui-sortable-grip` / `data-hui-sort-key="<key>"` / `data-hui-sortable-group="<id>"` / `data-hui-sortable-container="<id>"` / `data-hui-sortable-version="<token>"` / `data-hui-sortable-conflict="<rpc>"` / `data-hui-sortable-s-*` | On a `framework/ui.SortableList` (headless.SortableList anatomy): the registered `headless-sortablelist` module (framework/headless) owns the keyboard model (Space grabs, Arrow Up/Down moves within a column, Arrow Left/Right crosses to an adjacent column of the same group, the column on screen to that side in a right-to-left board, Space drops, Esc cancels, and so do focus leaving the grabbed row and a grab of another row, so the next drop commits only its own move), the pointer drag through `headless-sortabledrag`, which requires it (mouse, pen or touch pressed on a row's aria-hidden grip, `data-hui-sortable-grip`, and captured there; the kit sets `touch-action: none` on the grip alone, so a touch elsewhere on the row still scrolls; no row moves while the pointer does, the landing place is marked `is-drop-before` or `is-drop-after` on a row or `is-drop-target` on a list with no other row, and the release moves the row once into the same commit as a keyboard drop; a release off every list or over the dragged row, Esc and a lost pointer capture move and commit nothing), the polite per-move announcements (the `data-hui-sortable-s-*` attributes carry the Strings, `{{label}}`/`{{list}}`/`{{position}}` substituted at say-time), and, only with `RPCPath`, the server-authoritative commit: same-container reorders POST `order=<keys>` plus `container=` when configured and `version=` when versioned; cross-container drops add `moved=<key>` and always carry `container=`; non-2xx reverts the DOM, unless a newer commit has gone out on that list since (it sent the whole newer order, so a slow failure never repaints over a later save); a revert restores the last order the server confirmed on that list, not the order the failed move started from, so two overlapping commits that both fail leave the list where the server has it, and an older commit that succeeds after the newest one failed moves the list to the order it saved; a versioned 409 fires the conflict path (GET the conflict endpoint, replace the list's rows — an empty body reconciles the column to zero items), after reading the 409 body under hard bounds (JSON content-type, ~4 KB, the error envelope's `{"error":<string>}`, capped ~300 chars); a versioned list renews its `data-hui-sortable-version` from the `X-Gofastr-Sortable-Version` response header: a 2xx move renews every list of its group still holding the token it sent, and the conflict refresh renews the list whose rows it replaced. A conflict refresh waits while the newest move on that list is pending. A newer save supersedes it. If the newest move fails, the refresh supplies the server's rows and version for recovery. Pointer and keyboard moves skip any destination list inside the moving row. |
 | `data-hui-sortable-name="<name>"` | Without `RPCPath`, a drop stays local and announces the position, not a save. `Name` adds one hidden input per row under this name. Form submission reads the keys in DOM order; an uncancelled reset restores the rendered rows and field names. Grouped moves stay within the same save mode and, for named lists, the same form. `Name` and `RPCPath` are mutually exclusive. |
+| `data-cui-push` | Explicit subscription to background updates on the shared SSE bus. Add to a pushed `data-island` slot; a bare island identity is RPC-only. It neither opens SSE nor receives swaps when another subscriber opens the stream. `Island.WithPush()` emits the marker. The stream closes when the final subscriber and offline banner leave, and reopens after navigation or deferred insertion. Adding or removing a subscription marker in place also updates demand. |
 | `data-hui-system` / `data-hui-system-offline` | On a NetworkRetryBanner — the offline SystemBanner: the banner ships hidden and the headless module shows it when the framework reports the connection lost with a retry scheduled (reading `window.__gofastr.sseStatus`; the failure-count and SSE-silence triggers retired with the old module) and hides it on reconnect. A banner arriving during an outage reads the mirrored state on arm instead of waiting for the next event. |
 | `data-hui-system-id="<id>"` | The message's identity on a SystemBanner (from `BannerConfig.DismissID`, else `ID`, else a name `framework/ui.Banner` derives from the message, the same on every render): a dismissal is remembered for the session under it — `sessionStorage` (`hui.system.dismissed`) plus the cookie `gofastr.banner-dismiss.<encodeURIComponent(id)>` the module writes, component-encoded at the storage boundary so a DOM-sourced id can never contribute cookie delimiters. `framework/ui.Banner` reads the same cookie to skip rendering a dismissed banner server-side; for the usual letters-and-digits ids the cookie name is the id verbatim. Use for "deprecation notice — got it" banners. The dismissed set never applies to the offline banner. |
 | `data-hui-slider-output` | On the `<output>` of a `framework/ui.Slider` with `ShowValue`: the `headless-controls` module writes the input's live value into it as the thumb moves (a real form output, `for`-associated, whose SSR text is the true value), and the same words into the input's `aria-valuetext`, which the server renders only beside an output. Auto-emitted when `SliderConfig.ShowValue` is true; a slider without an output renders no hook at all. |
@@ -1424,8 +1425,9 @@ without.
 
 **Returning.** An overlay render knows the page it opened over:
 `app.OverlayOriginFromContext(ctx)` returns that location's path (the
-query and fragment cut off; anything but a rooted local path returns
-""), and "" in a canonical render. A form in the overlay names it as
+query and fragment cut off; anything that fails
+`handler.IsSafeRelativePath` or carries a control byte returns "", with
+no origin query), and "" in a canonical render. A form in the overlay names it as
 its success navigation, and the rpc module asks the intercept module
 first (`__gofastr._interceptReturn(path, node)`). When the saving node
 sits in the top layer and the destination's path is a layer's own (the
@@ -1608,11 +1610,15 @@ language" (a language switcher, `ui.LanguageMenu`), so the active-link
 module (`src/activelink.js`) re-points every one whose tag is in the
 locale set at the current page after each navigation, at idle load and
 when widget chrome opens: the default locale at the plain path, the
-others under `/<tag>` after `base`. Chrome that outlives a swap then
-never links the page the reader left. An alternate naming a tag outside
-the set (another site's translation) and an `hreflang` link without
-`rel="alternate"` keep their `href`. No attribute marks the switcher:
-`rel` and `hreflang` are the HTML spelling of the contract.
+others under `/<tag>` after `base`. Both `ui.LanguageMenu` (via
+`handler.IsSafeRelativePath`) and `activelink.js` fall back to `/`
+whenever the stripped path is not a safe single-slash local path (such as
+`/es//evil.example`, `/es/\evil.example`, or encoded/dot-segment forms),
+and `activelink.js` writes only same-origin hrefs. Chrome that outlives a
+swap then never links the page the reader left. An alternate naming a tag
+outside the set (another site's translation) and an `hreflang` link
+without `rel="alternate"` keep their `href`. No attribute marks the
+switcher: `rel` and `hreflang` are the HTML spelling of the contract.
 
 ### First-load order
 
@@ -1720,9 +1726,8 @@ WebAssembly authoring examples.
 ### SSE connection state (`__gofastr.sseStatus`)
 
 The island-stream module (`runtime/src/sse.js`) is demand-loaded when
-the document holds a **push target**: any `[data-island]` region (the
-server can `PushUpdate` any island id, so every island counts —
-presence rosters included) or the offline connection banner
+the document holds a **push target**: an explicit `[data-cui-push]`
+subscriber or the offline connection banner
 (`[data-hui-system-offline]`, which reads the state this module
 mirrors). The `<meta name="gofastr-sse">` tag every session-bearing
 page carries means "SSE is available", never "open it": the stream
@@ -1733,6 +1738,12 @@ navigation apply (cached replays included, through the per-module
 scanner hook), when a deferred part lands (`gofastr:fill`), and on DOM
 insertion; a reopen re-reads the meta, so the session parameter is the
 current one (the navigator's `X-Gofastr-Session` rollover rewrites it).
+`data-island` identifies a swap target and does not request a connection:
+RPC-only islands remain connection-free. Add `data-cui-push` to slots
+receiving `UIHost.PushUpdate` / `Manager.PushUpdate`, including presence
+rosters, or use `island.NewIsland(id, component).WithPush()`. Existing
+hand-authored push slots must add this marker when upgrading.
+
 Both navigators clear page caches when a full document's stream metadata
 names a different session, before replacing the live metadata, just as
 they do for a partial's session header. Other stream URL changes with the
@@ -1912,7 +1923,8 @@ generated `bridge.js` layer loads the module explicitly and installs
 one bracket-keyed namespace per registered capability
 (`__gofastr.desktop.clipboard.writeText({text})`). The transport is a
 single POST to the `/__gofastr/desktop/call/{cap}/{method}` chokepoint
-owned by the battery (never the SSE bus, never a bespoke
+owned by the battery with `redirect: 'error'` (never following a 3xx with
+`X-CSRF-Token` or `X-Gofastr-Window`, never the SSE bus, never a bespoke
 EventSource); `sse.js` only ever carries island frames. Native events
 flow the other way through `__gofastr.desktop._dispatch(name,
 payload)` (the battery evaluates that call in the window), with
@@ -2190,13 +2202,14 @@ of being sent with an unsupported native encoding.
 ### Server redirects (after intercept)
 
 When the interceptor IS active and the handler responds with a `30x`
-+ `Location` header, the runtime loads the location as a new document
-(`window.location.assign`): the target may not be in the SPA route
-table, and the load resets the SSE connection the way a native form
-submit would. For the non-intercepted default path, redirect-following
-is the browser's own job, same result. That load comes after the write
-and does not ask the navigation guards: a guard that must run before a
-form leaves the page acts before the submit, not on the redirect.
++ `Location` header, the runtime loads a same-origin location as a new
+document (`window.location.assign`), refusing cross-origin targets: the
+target may not be in the SPA route table, and the load resets the SSE
+connection the way a native form submit would. For the non-intercepted
+default path, redirect-following is the browser's own job, same result.
+That load comes after the write and does not ask the navigation guards: a
+guard that must run before a form leaves the page acts before the submit,
+not on the redirect.
 
 An answer that is not a redirect is handled as on a `data-cui-rpc`
 form. A refusal (non-2xx) renders the server's validation envelope
@@ -2219,29 +2232,36 @@ expired session sends it to the sign-in page) resolves with a 200 for
 another URL; `response.redirected` is the only sign. The runtime never
 takes that body as the request's own (#577):
 
-- **`data-cui-rpc` and optimistic actions** fail. No success effect
-  runs, no success toast, no `data-cui-rpc-navigate`, and the response
-  signal reads `{ok: false, status: 0}`. An optimistic action rolls
-  back. A **form** stays where it is with what the reader typed
-  (`gofastr:formresult` reports `ok: false`, so a leave guard keeps the
-  form dirty) and toasts `runtime.submit_failed`: navigating away would
-  throw the input away. **Anything else** (a button, an optimistic
-  toggle) hands the redirect target to the client navigator, the way
-  the intercept overlay does, so a same-origin sign-in page opens with
-  no reload and another origin loads as a document. No server handler
-  answers a successful RPC with a 3xx. An element that should move the
-  reader after its RPC names the destination in `data-cui-rpc-navigate`;
-  `X-Gofastr-Location` moves the reader on navigation fetches only.
-- **Passive fetches** swap, parse and cache nothing: region and widget
-  poll (a failed poll, so it backs off), widget chrome (a failed open)
-  and state, widget discovery, `fetchPage` and server actions (empty
-  and `null`), deferred parts (the slot is restored), the SSE session
-  re-mint, and the desktop bridge (the call rejects). The embed
-  handshake's exchange and content fetches refuse redirects outright.
-- The navigators, prefetch and the intercept overlay already handled
-  it (`_followed` in `frag/nav.js`). Headless behaviours follow the
-  same rule: a sortable reorder whose commit redirects reverts, its
-  conflict refresh mounts nothing, and a selection Copy fails.
+- **`data-cui-rpc` and optimistic actions** fail. Safe `GET`/`HEAD`
+  `data-cui-rpc` requests omit `X-CSRF-Token`; unsafe methods carry it.
+  No success effect runs, no success toast, no `data-cui-rpc-navigate`,
+  and the response signal reads `{ok: false, status: 0}`. An optimistic
+  action rolls back. A **form** stays where it is with what the reader
+  typed (`gofastr:formresult` reports `ok: false`, so a leave guard keeps
+  the form dirty) and toasts `runtime.submit_failed`: navigating away
+  would throw the input away. **Anything else** (a button, an optimistic
+  toggle) hands the redirect target to the client navigator, the way the
+  intercept overlay does, so a same-origin sign-in page opens with no
+  reload and another origin loads as a document. No server handler answers
+  a successful RPC with a 3xx. An element that should move the reader
+  after its RPC names the destination in `data-cui-rpc-navigate`;
+  `X-Gofastr-Location` moves the reader on navigation fetches only, and
+  both the plain and envelope navigators reject cross-origin
+  `X-Gofastr-Location` targets before mutating history, `currentPath`, or
+  fetching.
+- **Passive and credentialed tool fetches** swap, parse and cache nothing:
+  region and widget poll (a failed poll, so it backs off), widget chrome
+  (a failed open) and state, widget discovery, deferred parts (the slot
+  is restored), and the SSE session re-mint. The kernel `fetchPage` and
+  `_serverActionFor` (`POST /__gofastr/action`), the kiln tool POST
+  (`data-kiln-tool`), the desktop bridge POST (`desktop.call`), and the
+  embed handshake's `exchange`, `refresh`, and `content` fetches pass
+  `redirect: 'error'` and refuse redirects outright (`fetchPage` returns
+  `''`, `_serverActionFor` returns `null`).
+- The navigators, prefetch and the intercept overlay already handled it
+  (`_followed` in `frag/nav.js`). Headless behaviours follow the same
+  rule: a sortable reorder whose commit redirects reverts, its conflict
+  refresh mounts nothing, and a selection Copy fails.
 
 ### Cookie-set + redirect: the canonical auth flow
 
@@ -2327,7 +2347,7 @@ completeness test: when it can't, you found the gap.
   generic, not by being tiny in source (the runtime is ~7,400 lines of
   vanilla JS: a core `runtime.js` plus per-feature split modules under
   `core-ui/runtime/src/`), but by being carved and budgeted: a page
-  loads `core.js` (at most `coreGoalGZ` — 17,065 B gzipped at level 6,
+  loads `core.js` (at most `coreGoalGZ` — 17,089 B gzipped at level 6,
   enforced by `core-ui/runtime/budget_test.go`) plus only the demand modules
   its components actually use (default ≤3 KB gzipped each; tracked per-module
   overrides live in `budget_test.go`, including `envelope`, `rpc`,

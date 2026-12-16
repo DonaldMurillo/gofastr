@@ -4,6 +4,8 @@ code:
   - scripts/gocognit.sh
   - scripts/gocognit-baseline.txt
   - .githooks/pre-commit
+  - scripts/run-chunked.sh
+  - scripts/red-tests.sh
 docs:
   - docs/contributing.md
 on_change:
@@ -35,6 +37,17 @@ invariants:
       - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
       - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
       - test: cmd/repolint.TestCognitGateKeepsChecksumsOn
+      - test: cmd/repolint.TestCognitGateRefusesMissingTrackedFile
+  - id: a-hook-feeds-no-xargs
+    rule: The gate, .githooks/pre-commit and scripts/red-tests.sh hand a tool no file list through xargs, which MSYS aborts under memory pressure. The first two go through scripts/run-chunked.sh, which passes every path once in order, cuts a run before the command line would pass 24,000 characters, gives the tool /dev/null for stdin so it cannot drain the list, runs nothing on no path, and exits 123 when a run exits 1 to 125 and with the run's own status otherwise; red-tests.sh takes each directory with sed.
+    enforced_by:
+      - test: cmd/repolint.TestRunChunkedPassesEveryPathOnceWithinTheCommandLineLimit
+      - test: cmd/repolint.TestRunChunkedReportsXargsStatuses
+      - test: cmd/repolint.TestRunChunkedRunsNothingOnNoPath
+      - test: cmd/repolint.TestRunChunkedReadsALastLineWithoutNewline
+      - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
+      - test: cmd/repolint.TestPreCommitHookRunsTheCognitGate
+      - test: cmd/gofastr.TestRedScriptRunsAllWhenAffectedFails
   - id: threshold-only-goes-down
     rule: The script writes THRESHOLD once, as THRESHOLD=<n>, runs gocognit once with -over "$THRESHOLD" as its only threshold flag, and the value is at most the highest TestCognitThresholdOnlyGoesDown names.
     enforced_by:

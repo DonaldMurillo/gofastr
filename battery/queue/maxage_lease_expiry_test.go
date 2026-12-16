@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -103,6 +104,35 @@ func assertMaxAgeOnLeaseExpiry(t *testing.T, open func(*testing.T, ...DBQueueOpt
 		}
 		if got := stored(t, q, "otp"); got.Status != "claimed" {
 			t.Fatalf("status %q, want claimed: the sweep settled a claim whose lease has not run out", got.Status)
+		}
+	})
+}
+
+func TestMaxAgeLeaseExpiresBetweenSweepAndClaim(t *testing.T) {
+	forBackendQueues(t, []DBQueueOption{WithLeaseTimeout(2 * time.Minute)}, func(t *testing.T, _ *sql.DB, q *DBQueue) {
+		ctx := t.Context()
+		clock := newFakeClock()
+		q.now = clock.Now
+		if err := q.Enqueue(ctx, Job{ID: "otp", Type: "send-code", MaxAge: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.Dequeue(ctx); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(2*time.Minute - time.Millisecond)
+		q.now = func() time.Time {
+			now := clock.Now()
+			clock.Advance(2 * time.Millisecond)
+			return now
+		}
+		if again, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+			t.Fatalf("job %q escaped the MaxAge sweep and was retried: %v", again.ID, err)
+		}
+		if _, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+			t.Fatalf("next dequeue: %v", err)
+		}
+		if got := stored(t, q, "otp"); got.Status != "failed" || got.Attempts != 1 {
+			t.Fatalf("status %q after %d attempts, want failed after 1", got.Status, got.Attempts)
 		}
 	})
 }

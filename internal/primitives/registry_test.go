@@ -156,6 +156,7 @@ func TestREADMEExampleLints(t *testing.T) {
 }
 
 func TestLintRefuses(t *testing.T) {
+	t.Run("test filename policy", TestLintTestFilenamePolicy)
 	for _, tc := range []struct {
 		name, old, new, want string
 	}{
@@ -325,6 +326,7 @@ func TestChainPicksTheDeepestOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(c.Close)
 	ids := func(file string) string {
 		var out []string
 		for _, p := range c.Chain(file) {
@@ -381,6 +383,7 @@ func TestGenerateAndStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(c.Close)
 	files, err := c.Generate()
 	if err != nil {
 		t.Fatal(err)

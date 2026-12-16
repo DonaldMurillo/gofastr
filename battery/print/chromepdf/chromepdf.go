@@ -49,7 +49,7 @@ func New(o Options) print.PDFRenderer {
 // RenderPDF implements print.PDFRenderer.
 func (rd *renderer) RenderPDF(ctx context.Context, html string, p print.PageConfig, _ string) ([]byte, error) {
 	allocOpts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
-	allocOpts = append(allocOpts, chromedp.WSURLReadTimeout(rd.opts.Timeout))
+	allocOpts = append(allocOpts, chromedp.WSURLReadTimeout(rd.opts.Timeout), chromedp.StartTimeout(rd.opts.Timeout))
 	if rd.opts.ExecPath != "" {
 		allocOpts = append(allocOpts, chromedp.ExecPath(rd.opts.ExecPath))
 	}

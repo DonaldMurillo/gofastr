@@ -95,6 +95,7 @@ invariants:
     enforced_by:
       - test: framework/outbox.TestReplayRestartsHandlerGrace
       - test: framework/outbox.TestPGReplayRestartsHandlerGrace
+      - test: framework/outbox.TestReplayPositionalBindings
   - id: replay-reopens-only-a-dispatched-parent
     rule: Replay reopens the parent only when it is dispatched and only when it reset at least one delivery, leaving a pending parent and its other deliveries untouched.
     enforced_by:
@@ -109,11 +110,12 @@ invariants:
       - test: framework/outbox.TestRetention_PurgesDispatchedOnly
       - test: framework/outbox.TestPostgres_RetentionKeepsDeadLetterParent
   - id: panic-is-a-failure
-    rule: A consumer handler that panics settles as a failed attempt, retried and then dead-lettered, never as dispatched.
+    rule: A consumer handler that panics is logged scrubbed via textsafe.LogRecovered and settles as a type-only failed attempt (never persisting the panic payload in last_error), retried and then dead-lettered, never as dispatched.
     enforced_by:
       - test: framework/outbox.TestRelay_PanickingConsumer_GoesDead
       - test: framework/outbox.TestPoisonConsumer_DeadLettersWithoutBlockingSibling
       - test: framework/outbox.TestPostgres_PoisonDeadLetters
+      - test: framework/outbox.TestOutboxPanicAndErrorScrubbed
   - id: handler-budget-frees-the-relay
     rule: The relay waits at most the handler timeout for a handler, then settles the delivery as failed and goes on with the batch, even when the handler ignores its cancelled context.
     enforced_by:
@@ -162,6 +164,8 @@ invariants:
       - test: framework/outbox.TestRelayStopIsConcurrentSafe
   - id: placeholders-first-appear-in-order
     rule: In every statement the relay builds, $N placeholders first appear in ascending order, because a driver may bind $N by order of first appearance.
+    enforced_by:
+      - test: framework/outbox.TestReplayPositionalBindings
     judge: Does this change add a statement whose $N placeholders first appear out of ascending order?
 decisions:
   - id: per-consumer-delivery-rows

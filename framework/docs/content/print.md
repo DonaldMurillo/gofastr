@@ -30,12 +30,12 @@ pb.Document(print.Document{
 app.RegisterBattery(pb)
 ```
 
-This mounts `GET /print/invoice/{id}` (HTML) and `GET /print/invoice/{id}/pdf` (`501` until a `PDFRenderer` is wired). Link to printable pages in a new tab with `pb.PrintLink(ctx, "invoice", map[string]string{"id": inv.ID}, "Print invoice")` (set `Document.AutoPrint: true` to open the browser print dialog via a CSP-safe external script).
+This mounts `GET /print/invoice/{id}` (HTML) and `GET /print/invoice/{id}/pdf` (`501` for admitted callers until a `PDFRenderer` is wired). Link to printable pages in a new tab with `pb.PrintLink(ctx, "invoice", map[string]string{"id": inv.ID}, "Print invoice")` (set `Document.AutoPrint: true` to open the browser print dialog via a CSP-safe external script).
 
 ## Page setup and access control
 
 - **Paper sizes & margins:** `print.A4Portrait(m)`, `print.LetterPortrait(m)`, or `print.Custom` (e.g. `80mm` × `auto` thermal receipts); built-in helpers `.page-break`, `.avoid-break`, `.print-only`, `.screen-only`.
-- **Safe-by-default access:** defaults to `print.RequireAuth` (use `print.RequireOwner(...)` for per-user records, or `print.Public` for brochures). Scoped API tokens/embed grants also require `print.Scope` (`"print:read"`). Access checks run *before* `Build` and apply to both HTML and PDF routes.
+- **Safe-by-default access:** defaults to `print.RequireAuth` (use `print.RequireOwner(...)` for per-user records, or `print.Public` for brochures). Scoped API tokens/embed grants also require `print.Scope` (`"print:read"`). Access checks run *before* checking `PDFRenderer`, taking a render slot, or calling `Build`, and apply to both HTML and PDF routes.
 
 ## Optional PDF rendering (`battery/print/chromepdf`)
 

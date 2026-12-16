@@ -2,8 +2,11 @@ package render
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 func TestUniqueIDSuffixesRepeats(t *testing.T) {
@@ -378,4 +381,166 @@ func TestRequestPathContext(t *testing.T) {
 	if got := RequestPath(ctx); got != "/components/slider" {
 		t.Errorf("RequestPath = %q, want /components/slider", got)
 	}
+}
+
+func TestNamespacedRegionIsIsolatedFromOuterExplicitID(t *testing.T) {
+	ctx := WithIDScope(context.Background())
+	ReserveID(ctx, "_l-shell-aside--features")
+	ns := WithIDNamespaceKind(ctx, 'l', "shell-aside")
+	b := NewRegionBatch(ns, 1)
+	h := HTML(`<section id="` + UniqueID(b.Context(0), "features") + `"></section>`)
+	b.ReserveRendered(0, h)
+	if got := string(b.Settle(0)(h)); got != `<section id="_l-shell-aside--features"></section>` {
+		t.Errorf("namespaced region = %s, want _l-shell-aside--features (namespace-per-island)", got)
+	}
+
+	// Explicit ID inside the namespace itself still wins.
+	ns2 := WithIDNamespaceKind(ctx, 'k', "l:shell")
+	b2 := NewRegionBatch(ns2, 1)
+	h2 := HTML(`<header id="` + UniqueID(b2.Context(0), "shared") + `"></header><span id="_k-l_3ashell--shared"></span>`)
+	b2.ReserveRendered(0, h2)
+	want2 := `<header id="_k-l_3ashell--shared-2"></header><span id="_k-l_3ashell--shared"></span>`
+	if got := string(b2.Settle(0)(h2)); got != want2 {
+		t.Errorf("namespaced explicit collision:\ngot:  %s\nwant: %s", got, want2)
+	}
+}
+
+func TestRegionBatchSettlesNestedDerivedIDs(t *testing.T) {
+	ctx := WithIDScope(context.Background())
+	ns := WithIDNamespaceKind(ctx, 'k', "l:site")
+	b := NewRegionBatch(ns, 1)
+	rctx := b.Context(0)
+	id := UniqueID(rctx, "nav")
+	child := UniqueID(rctx, id+"-help")
+	grand := UniqueID(rctx, child+"-btn")
+	unsafe := UniqueID(rctx, id+"&tip")
+	ReserveID(rctx, "_k-l_3asite--nav&tip")
+	raw := HTML(`<a id="` + id + `"></a><b id="` + child + `"></b><c id="` + grand + `"></c><d id="` + Escape(unsafe) + `"></d>`)
+	settled := string(b.Settle(0)(raw))
+	if strings.Contains(settled, tokenPrefix) {
+		t.Fatalf("nested derived IDs leaked placeholder: %s", settled)
+	}
+	if !strings.Contains(settled, `<a id="_k-l_3asite--nav"></a>`) ||
+		!strings.Contains(settled, `<b id="_k-l_3asite--_k-l_3asite--nav-help"></b>`) ||
+		!strings.Contains(settled, `<c id="_k-l_3asite--_k-l_3asite--_k-l_3asite--nav-help-btn"></c>`) ||
+		!strings.Contains(settled, `<d id="_k-l_3asite--_k-l_3asite--nav&amp;tip"></d>`) {
+		t.Errorf("unexpected settled nested IDs: %s", settled)
+	}
+	if seed := SettleIDs(ctx, child); strings.Contains(seed, tokenPrefix) || seed != "_k-l_3asite--_k-l_3asite--nav-help" {
+		t.Errorf("SettleIDs(child) = %q, want _k-l_3asite--_k-l_3asite--nav-help", seed)
+	}
+}
+
+func TestWithIDScopeFromPreservesValuesAndCancellation(t *testing.T) {
+	type key struct{}
+	page := WithIDScope(context.Background())
+	cancelCtx, cancel := context.WithCancel(WithIDNamespaceKind(page, 'k', "l:site"))
+	valCtx := context.WithValue(cancelCtx, key{}, "keep")
+	rebound := WithIDScopeFrom(valCtx, page)
+	if rebound.Value(key{}) != "keep" {
+		t.Fatalf("WithIDScopeFrom dropped value: %v", rebound.Value(key{}))
+	}
+	if got := UniqueID(rebound, "panel"); got != "panel" {
+		t.Errorf("UniqueID(rebound, panel) = %q, want panel", got)
+	}
+	unscoped := WithIDScopeFrom(valCtx, context.Background())
+	if HasIDScope(unscoped) {
+		t.Errorf("WithIDScopeFrom(valCtx, Background) kept an ID scope")
+	}
+	cancel()
+	if rebound.Err() != context.Canceled {
+		t.Errorf("WithIDScopeFrom dropped cancellation: %v", rebound.Err())
+	}
+}
+
+func writtenIDsReference(s string) []string {
+	var out []string
+	z := html.NewTokenizer(strings.NewReader(s))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return out
+		case html.StartTagToken, html.SelfClosingTagToken:
+			if id := referenceTagID(z); id != "" && !containsToken(id) {
+				out = append(out, id)
+			}
+		}
+	}
+}
+
+func referenceTagID(z *html.Tokenizer) string {
+	_, more := z.TagName()
+	for more {
+		var k, v []byte
+		k, v, more = z.TagAttr()
+		if string(k) == "id" {
+			return string(v)
+		}
+	}
+	return ""
+}
+
+func TestWrittenIDsMatchesHTMLTokenizer(t *testing.T) {
+	cases := []string{
+		`<div id="a"></div>`,
+		`<DIV ID='b' id="c"></DIV>`,
+		`<span id=unquoted></span><br id=self/>`,
+		`<!-- <div id="commented"> --> <p id="after-comment"></p>`,
+		`<script>var s = '<div id="in-script">';</script><div id="after-script"></div>`,
+		`<style>#x { content: "<b id='in-style'>"; }</style><i id="after-style"></i>`,
+		`<textarea><b id="in-ta"></b></textarea><b id="after-ta"></b>`,
+		`<title><b id="in-title"></b></title><b id="after-title"></b>`,
+		`<xmp><b id="in-xmp"></b></xmp><b id="after-xmp"></b>`,
+		`<a id="a&amp;b"></a><a id="a&copy=1"></a><a id="&#x41;&#66;"></a>`,
+		`<A id=&">`,
+		`<a id='&amp;"'></a>`,
+		`<div id="a` + "\r\n" + `b"></div>`,
+		`<div data-x=">" id="quoted-gt"></div>`,
+		`<div data-x='>' id="single-quoted-gt"></div>`,
+		`a < b <div id="after-lt"></div>`,
+		`<div id="unfinished"`,
+		`<div id=""></div><div id></div>`,
+		`<input disabled id="after-bool" checked><svg><g id="in-svg"/></svg>`,
+		`<?xml id="pi"?><!DOCTYPE html><!bogus id="bogus"><p id="ok"></p>`,
+		`<a id="a" data-id="b" xid="c" id="dup"></a>`,
+		`<script><!--<script></script><textarea>--></script><p id=real>`,
+		`<script><!--<script><p id="fake"></script>--></script><p id="after-escaped">`,
+		`</div title="><i id=ghost>"><p id=real>`,
+		`</div title="><script>"><p id=real>`,
+		`<script></script title="><script>"><p id=real>`,
+		`<style></style data-x=">"><p id=real>`,
+		`<script>` + strings.Repeat(`</x>`, 2000) + `</script><p id="after-many-end">`,
+	}
+	for _, tc := range cases {
+		got := writtenIDs(tc)
+		want := writtenIDsReference(tc)
+		if !slices.Equal(got, want) {
+			t.Errorf("writtenIDs(%q) = %#v, want %#v", tc, got, want)
+		}
+	}
+}
+
+func FuzzWrittenIDsMatchesHTMLTokenizer(f *testing.F) {
+	seeds := []string{
+		`<div id="a"><span id='b'></span></div>`,
+		`<!-- <i id="c"> --><script><i id="d"></script><i id="e">`,
+		`<a id="x&amp;y" id="z">`,
+		`<div data=">" id=foo/bar><p id="unclosed"`,
+		`<textarea><div id="in"></textarea><div id="out">`,
+		`<!><!---><b id="after-short-comment">`,
+		`<p id = "spaced" >`,
+		`<script><!--<script></script><textarea>--></script><p id=real>`,
+		`</div title="><i id=ghost>"><p id=real>`,
+		`</div title="><script>"><p id=real>`,
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		got := writtenIDs(s)
+		want := writtenIDsReference(s)
+		if !slices.Equal(got, want) {
+			t.Fatalf("writtenIDs(%q) = %#v, want %#v", s, got, want)
+		}
+	})
 }

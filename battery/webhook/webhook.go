@@ -296,13 +296,7 @@ type Manager struct {
 // New constructs a Manager with defaults applied; it panics on an invalid
 // Options.Signature.
 func New(s Store, opts Options) *Manager {
-	sig := defaultSignatureFormat
-	if opts.Signature != nil {
-		if err := opts.Signature.Validate(); err != nil {
-			panic(err.Error())
-		}
-		sig = *opts.Signature
-	}
+	sig := resolveSignatureFormat(opts.Signature)
 	if opts.Scoped {
 		checkScopedStore(s)
 	}
@@ -311,6 +305,41 @@ func New(s Store, opts Options) *Manager {
 			panic(fmt.Sprintf("webhook: Options.AutoPauseAfter needs a store that counts failures (MemoryStore or SQLStore); got %T", s))
 		}
 	}
+	opts = applyOptionDefaults(opts)
+	callerClient := opts.HTTPClient
+	opts.HTTPClient = deliveryClient(callerClient, opts.AllowPrivateNetworks)
+	sizeLeaseForStore(s, &opts)
+	m := &Manager{
+		authorizeTimeout: defaultAuthorizeTimeout,
+		credClient:       noRedirectClient(opts.HTTPClient),
+		sig:              sig,
+		store:            s,
+		opts:             opts,
+		stopCh:           make(chan struct{}),
+		nowFn:            time.Now,
+	}
+	if c, ok := s.(clockedStore); ok {
+		c.useClock(func() time.Time { return m.nowFn() })
+	}
+	m.scopedClient = noRedirectClient(opts.HTTPClient)
+	if opts.AllowPrivateNetworks {
+		m.scopedClient = noRedirectClient(deliveryClient(callerClient, false))
+	}
+	m.scopedCredClient = m.scopedClient
+	return m
+}
+
+func resolveSignatureFormat(f *SignatureFormat) SignatureFormat {
+	if f == nil {
+		return defaultSignatureFormat
+	}
+	if err := f.Validate(); err != nil {
+		panic(err.Error())
+	}
+	return *f
+}
+
+func applyOptionDefaults(opts Options) Options {
 	if opts.MaxAttempts <= 0 {
 		opts.MaxAttempts = 6
 	}
@@ -342,57 +371,47 @@ func New(s Store, opts Options) *Manager {
 	if opts.ResponseBodyLimit == 0 {
 		opts.ResponseBodyLimit = defaultResponseBodyLimit
 	}
-	callerClient := opts.HTTPClient
-	opts.HTTPClient = deliveryClient(callerClient, opts.AllowPrivateNetworks)
-	if _, leased := s.(LeasedStore); leased {
-		if t := opts.HTTPClient.Timeout; t > 0 && opts.LeasePeriod <= t {
-			raised := leaseForClientTimeout(t)
-			opts.Logger("webhook: LeasePeriod %s is not longer than the HTTP client timeout %s; raised to %s "+
-				"so a slow receiver cannot outlive its claim and be sent the delivery twice", opts.LeasePeriod, t, raised)
-			opts.LeasePeriod = raised
-		}
-		if need := leaseForAuthorize(opts.HTTPClient.Timeout, defaultAuthorizeTimeout); opts.AuthorizeScoped != nil && opts.LeasePeriod < need {
-			opts.Logger("webhook: LeasePeriod %s cannot hold AuthorizeScoped's %s deadline, a full send and time to claim; raised to %s "+
-				"so a slow hook cannot hand the delivery back on every tick", opts.LeasePeriod, defaultAuthorizeTimeout, need)
-			opts.LeasePeriod = need
-		}
+	return opts
+}
+
+func sizeLeaseForStore(s Store, opts *Options) {
+	if _, leased := s.(LeasedStore); !leased {
+		return
 	}
-	m := &Manager{
-		authorizeTimeout: defaultAuthorizeTimeout,
-		credClient:       noRedirectClient(opts.HTTPClient),
-		sig:              sig,
-		store:            s,
-		opts:             opts,
-		stopCh:           make(chan struct{}),
-		nowFn:            time.Now,
+	if t := opts.HTTPClient.Timeout; t > 0 && opts.LeasePeriod <= t {
+		raised := leaseForClientTimeout(t)
+		opts.Logger("webhook: LeasePeriod %s is not longer than the HTTP client timeout %s; raised to %s "+
+			"so a slow receiver cannot outlive its claim and be sent the delivery twice", opts.LeasePeriod, t, raised)
+		opts.LeasePeriod = raised
 	}
-	if c, ok := s.(clockedStore); ok {
-		c.useClock(func() time.Time { return m.nowFn() })
+	if need := leaseForAuthorize(opts.HTTPClient.Timeout, defaultAuthorizeTimeout); opts.AuthorizeScoped != nil && opts.LeasePeriod < need {
+		opts.Logger("webhook: LeasePeriod %s cannot hold AuthorizeScoped's %s deadline, a full send and time to claim; raised to %s "+
+			"so a slow hook cannot hand the delivery back on every tick", opts.LeasePeriod, defaultAuthorizeTimeout, need)
+		opts.LeasePeriod = need
 	}
-	m.scopedClient, m.scopedCredClient = opts.HTTPClient, m.credClient
-	if opts.AllowPrivateNetworks {
-		m.scopedClient = deliveryClient(callerClient, false)
-		m.scopedCredClient = noRedirectClient(m.scopedClient)
-	}
-	return m
 }
 
 // deliveryClient is the caller's client, or the default one, SSRF-guarded
-// unless allowPrivate.
+// unless allowPrivate, and refusing redirects when the caller set no policy.
 func deliveryClient(c *http.Client, allowPrivate bool) *http.Client {
 	if c == nil {
 		return &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-			Transport: tracing.Transport(netguard.GuardedTransport(allowPrivate, "webhook")),
+			Timeout:       10 * time.Second,
+			CheckRedirect: refuseRedirect,
+			Transport:     tracing.Transport(netguard.GuardedTransport(allowPrivate, "webhook")),
 		}
 	}
+	var out *http.Client
 	if allowPrivate {
-		return c
+		cp := *c
+		out = &cp
+	} else {
+		out = ssrfGuardClient(c)
 	}
-	return ssrfGuardClient(c)
+	if out.CheckRedirect == nil {
+		out.CheckRedirect = refuseRedirect
+	}
+	return out
 }
 
 func noRedirectClient(c *http.Client) *http.Client {
@@ -844,98 +863,109 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		}
 	}()
 	if d.Attempts > m.opts.MaxAttempts {
-		m.deliveriesTotal.Add(1)
-		m.failuresTotal.Add(1)
-		d.Status = StatusDead
-		d.LastError = fmt.Sprintf("attempt budget exhausted: claimed %d times, max %d (a worker died between claim and settle)",
-			d.Attempts, m.opts.MaxAttempts)
-		d.NextAttemptAt = time.Time{}
-		d.UpdatedAt = m.nowFn()
-		m.logf("webhook: delivery %s: dead-lettered without sending, %s", d.ID, d.LastError)
-		if m.saveDelivery(d) {
-			m.recordOutcome(ctx, Subscriber{ID: d.SubscriberID}, d.Event, true)
-		}
+		m.deadLetterExhausted(ctx, d)
 		return
 	}
 	m.deliveriesTotal.Add(1)
+	sub, ok := m.lookupAttemptSubscriber(ctx, &d)
+	if !ok {
+		return
+	}
+	if !m.authorizeAttempt(ctx, *sub, &d) {
+		return
+	}
+	req, client, err := m.prepareAttemptRequest(ctx, *sub, d)
+	if err != nil {
+		m.failuresTotal.Add(1)
+		d.Status = StatusFailed
+		d.LastError = err.Error()
+		d.ResponseStatus, d.ResponseBody = 0, ""
+		m.settleFailure(ctx, *sub, &d)
+		return
+	}
+	m.executeAttempt(ctx, *sub, &d, client, req)
+}
+
+func (m *Manager) deadLetterExhausted(ctx context.Context, d Delivery) {
+	m.deliveriesTotal.Add(1)
+	m.failuresTotal.Add(1)
+	d.Status = StatusDead
+	d.LastError = fmt.Sprintf("attempt budget exhausted: claimed %d times, max %d (a worker died between claim and settle)",
+		d.Attempts, m.opts.MaxAttempts)
+	d.NextAttemptAt = time.Time{}
+	m.logf("webhook: delivery %s: dead-lettered without sending, %s", d.ID, d.LastError)
+	if m.saveDelivery(d) {
+		m.recordOutcome(ctx, Subscriber{ID: d.SubscriberID}, d.Event, true)
+	}
+}
+
+func (m *Manager) lookupAttemptSubscriber(ctx context.Context, d *Delivery) (*Subscriber, bool) {
 	sub, err := m.store.GetSubscriber(ctx, d.SubscriberID)
 	if err != nil && ctx.Err() != nil {
-		m.refundShutdown(ctx, d)
-		return
+		m.refundShutdown(ctx, *d)
+		return nil, false
 	}
 	if err != nil {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
 		d.LastError = "subscriber lookup failed"
-		m.schedule(&d)
-		m.saveDelivery(d)
-		return
+		m.schedule(d)
+		m.saveDelivery(*d)
+		return nil, false
 	}
 	if sub == nil || !sub.Active {
 		m.failuresTotal.Add(1)
 		d.Status = StatusDead
 		d.LastError = "subscriber gone or inactive"
-		d.UpdatedAt = m.nowFn()
-		m.saveDelivery(d)
-		return
+		m.saveDelivery(*d)
+		return nil, false
 	}
-	if m.authorizedForAttempt(ctx, sub, d) {
-		m.sendAttempt(ctx, sub, d)
-	}
+	return sub, true
 }
 
-func (m *Manager) authorizedForAttempt(ctx context.Context, sub *Subscriber, d Delivery) bool {
-	allowed := true
-	if m.asksAuthorization(*sub) {
-		budget := m.authorizeBudget(d)
-		if budget <= 0 {
-			m.refundShutdown(ctx, d)
+func (m *Manager) authorizeAttempt(ctx context.Context, sub Subscriber, d *Delivery) bool {
+	if !m.asksAuthorization(sub) {
+		return true
+	}
+	budget := m.authorizeBudget(*d)
+	if budget <= 0 {
+		m.refundShutdown(ctx, *d)
+		return false
+	}
+	allowed, answered := m.askAuthorize(ctx, sub, d.Event, budget)
+	if !answered && ctx.Err() == nil {
+		if budget < m.authorizeTimeout {
+			m.logf("webhook: delivery %s: AuthorizeScoped did not answer within the %s its claim could spare; handed back", d.ID, budget)
+			m.refundShutdown(ctx, *d)
 			return false
 		}
-		var answered bool
-		allowed, answered = m.askAuthorize(ctx, *sub, d.Event, budget)
-		if !answered && ctx.Err() == nil {
-			if budget < m.authorizeTimeout {
-				m.logf("webhook: delivery %s: AuthorizeScoped did not answer within the %s its claim could spare; handed back", d.ID, budget)
-				m.refundShutdown(ctx, d)
-				return false
-			}
-			m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", budget, sub.ID)
-		}
-		if ctx.Err() != nil || m.claimTooShortToSendAuthorized(d) {
-			m.refundShutdown(ctx, d)
-			return false
-		}
+		m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", budget, sub.ID)
+	}
+	if ctx.Err() != nil || m.claimTooShortToSendAuthorized(*d) {
+		m.refundShutdown(ctx, *d)
+		return false
 	}
 	if !allowed {
 		m.failuresTotal.Add(1)
 		d.Status = StatusDead
 		d.LastError = "subscriber no longer authorized"
 		d.NextAttemptAt = time.Time{}
-		d.UpdatedAt = m.nowFn()
-		m.saveDelivery(d)
+		m.saveDelivery(*d)
 		return false
 	}
 	return true
 }
 
-func (m *Manager) sendAttempt(ctx context.Context, sub *Subscriber, d Delivery) {
-	d.UpdatedAt = m.nowFn()
-	body := bytes.NewReader(d.Payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.URL, body)
+func (m *Manager) prepareAttemptRequest(ctx context.Context, sub Subscriber, d Delivery) (*http.Request, *http.Client, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.URL, bytes.NewReader(d.Payload))
 	if err != nil {
-		m.failuresTotal.Add(1)
-		d.Status = StatusFailed
-		d.LastError = "invalid webhook request"
-		d.ResponseStatus, d.ResponseBody = 0, ""
-		m.settleFailure(ctx, *sub, &d)
-		return
+		return nil, nil, errors.New("invalid webhook request")
 	}
 	now := m.nowFn()
 	ts := now.Unix()
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "GoFastr-Webhook/1")
-	primary, next := m.signingSecrets(*sub, now)
+	primary, next := m.signingSecrets(sub, now)
 	m.sig.setHeaders(req.Header, primary, ts, d.Event, d.ID, d.Payload)
 	if next != "" {
 		req.Header.Set(m.sig.NextHeader, m.sig.Sign(next, ts, d.Event, d.ID, d.Payload))
@@ -944,29 +974,23 @@ func (m *Manager) sendAttempt(ctx context.Context, sub *Subscriber, d Delivery) 
 	if !sub.Scope().IsGlobal() {
 		client, credClient = m.scopedClient, m.scopedCredClient
 	}
-	refusal := error(nil)
-	switch {
-	case m.plaintextAuth(*sub):
-		refusal = errPlaintextAuth
-	case m.authOnSignatureHeader(*sub):
-		refusal = errAuthOnSignatureHeader
+	if m.plaintextAuth(sub) {
+		return nil, nil, errPlaintextAuth
 	}
-	if refusal != nil {
-		m.failuresTotal.Add(1)
-		d.Status = StatusFailed
-		d.LastError = refusal.Error()
-		d.ResponseStatus, d.ResponseBody = 0, ""
-		m.settleFailure(ctx, *sub, &d)
-		return
+	if m.authOnSignatureHeader(sub) {
+		return nil, nil, errAuthOnSignatureHeader
 	}
 	if sub.Auth.Kind != AuthNone {
 		sub.Auth.apply(req)
 		client = credClient
 	}
+	return req, client, nil
+}
 
+func (m *Manager) executeAttempt(ctx context.Context, sub Subscriber, d *Delivery, client *http.Client, req *http.Request) {
 	resp, err := client.Do(req)
 	if err != nil && ctx.Err() != nil {
-		m.refundShutdown(ctx, d)
+		m.refundShutdown(ctx, *d)
 		return
 	}
 	if err != nil {
@@ -974,7 +998,7 @@ func (m *Manager) sendAttempt(ctx context.Context, sub *Subscriber, d Delivery) 
 		d.Status = StatusFailed
 		d.LastError = transportError(err)
 		d.ResponseStatus, d.ResponseBody = 0, ""
-		m.settleFailure(ctx, *sub, &d)
+		m.settleFailure(ctx, sub, d)
 		return
 	}
 	d.ResponseStatus = resp.StatusCode
@@ -985,15 +1009,15 @@ func (m *Manager) sendAttempt(ctx context.Context, sub *Subscriber, d Delivery) 
 		d.Status = StatusSuccess
 		d.LastError = ""
 		d.NextAttemptAt = time.Time{}
-		if m.saveDelivery(d) {
-			m.recordOutcome(ctx, *sub, d.Event, false)
+		if m.saveDelivery(*d) {
+			m.recordOutcome(ctx, sub, d.Event, false)
 		}
 		return
 	}
 	d.Status = StatusFailed
 	m.failuresTotal.Add(1)
 	d.LastError = fmt.Sprintf("http %d", resp.StatusCode)
-	m.settleFailure(ctx, *sub, &d)
+	m.settleFailure(ctx, sub, d)
 }
 
 // settleFailure schedules a failed attempt's retry, or dead-letters it, and
@@ -1083,6 +1107,7 @@ func (m *Manager) saveDelivery(d Delivery) (applied bool) {
 			m.logf("webhook: delivery %s: persist %s state panicked (row may be stale → duplicate delivery): %s", d.ID, d.Status, textsafe.Recovered(v))
 		}
 	}()
+	d.UpdatedAt = m.nowFn()
 	ctx, cancel := context.WithTimeout(context.Background(), settle.Timeout)
 	defer cancel()
 	var err error

@@ -20,6 +20,7 @@ invariants:
       - test: battery/queue.TestRetryAfterSetsNextAttempt
       - test: battery/queue.TestMaxAgeGivesUp
       - test: battery/queue.TestMaxAgeAppliesWhenLeaseExpires
+      - test: battery/queue.TestMaxAgeLeaseExpiresBetweenSweepAndClaim
   - id: last-error-is-scrubbed-and-capped
     rule: A job keeps its handler error's text with control bytes scrubbed and cut to maxLastError runes.
     enforced_by:
@@ -46,6 +47,7 @@ invariants:
     rule: Replay and ReplayJob reset a job only while its status is failed.
     enforced_by:
       - test: battery/queue.TestReplayJobReportsWhetherItQueued
+      - test: battery/queue.TestBrowseAndReplayParityConcurrent
   - id: handlerless-job-is-dead-lettered
     rule: A claimed job whose handler is gone is dead-lettered as permanent, never acked away.
     enforced_by:
@@ -55,6 +57,14 @@ invariants:
     enforced_by:
       - test: battery/queue.TestCloseWithoutStartReturns
 decisions:
+  - id: one-lease-cutoff-per-dequeue
+    date: 2026-12-12
+    status: accepted
+    decision: DBQueue computes the lease expiry cutoff once per dequeue and uses it for the MaxAge sweep and every SQLite or Postgres claim attempt.
+    rejected:
+      - option: Recompute the lease expiry cutoff when selecting a job to claim.
+        why: A lease that expires after the sweep can then qualify for another attempt even though the job is already past MaxAge.
+    upholds: [failure-follows-the-retry-policy]
   - id: settle-detached-from-the-worker
     date: 2026-11-20
     status: accepted

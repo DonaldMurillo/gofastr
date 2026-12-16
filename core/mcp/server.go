@@ -44,6 +44,7 @@ type Tool struct {
 
 	callHandler  ToolHandler
 	handlerGates []func(context.Context) error
+	listGate     func(ctx context.Context) error
 }
 
 // ToolOption customizes a tool at registration.
@@ -75,6 +76,17 @@ func WithToolGate(gate func(ctx context.Context) error) ToolOption {
 		panic("mcp.WithToolGate: nil gate — a nil precondition would silently allow every caller")
 	}
 	return func(t *Tool) { t.Gate = gate }
+}
+
+func withListingGate(gate func(ctx context.Context) error) ToolOption {
+	return func(t *Tool) { t.listGate = gate }
+}
+
+func (t Tool) listingGate() func(ctx context.Context) error {
+	if t.Gate != nil {
+		return t.Gate
+	}
+	return t.listGate
 }
 
 // Server is an MCP server holding tool, resource, template and prompt registries.
@@ -277,7 +289,7 @@ func (s *Server) RegisterTool(name, description string, inputSchema map[string]a
 	}
 	s.notifySubscribers(sseNotification{
 		method:   "notifications/tools/list_changed",
-		itemGate: tool.Gate,
+		itemGate: tool.listingGate(),
 	})
 	return nil
 }
@@ -296,7 +308,7 @@ func (s *Server) UnregisterTool(name string) bool {
 	}
 	s.notifySubscribers(sseNotification{
 		method:   "notifications/tools/list_changed",
-		itemGate: tool.Gate,
+		itemGate: tool.listingGate(),
 	})
 	return true
 }
@@ -314,7 +326,7 @@ func (s *Server) UnregisterDevImpliedTools() []string {
 		if tool.devImplied {
 			delete(s.tools, name)
 			delete(s.annotationWarned, name)
-			out = append(out, withdrawn{name: name, gate: tool.Gate})
+			out = append(out, withdrawn{name: name, gate: tool.listingGate()})
 		}
 	}
 	s.mu.Unlock()
@@ -355,14 +367,14 @@ func (s *Server) ListTools() []Tool {
 
 // ListToolsFor returns the tools visible to the caller in ctx, as tools/list serves them.
 func (s *Server) ListToolsFor(ctx context.Context) ([]Tool, error) {
-	if err := s.checkServerGate(ctx); err != nil {
+	if err := s.checkServerGate(withListingCheck(ctx)); err != nil {
 		return nil, err
 	}
 	return s.listTools(ctx), nil
 }
 
 func (s *Server) listTools(ctx context.Context) []Tool {
-	tools := s.toolSnapshot(func(t Tool) bool { return !gateRefused(t.Gate, ctx) })
+	tools := s.toolSnapshot(func(t Tool) bool { return !gateRefused(t.listingGate(), ctx) })
 	slices.SortFunc(tools, func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })
 	return tools
 }
@@ -410,12 +422,46 @@ func nameAttr(key, name string) slog.Attr {
 	return slog.String(key, textsafe.SanitizeControlBytes(name))
 }
 
+type listingCheckKey struct{}
+type notificationCheckKey struct{}
+
+// IsListingCheck reports whether ctx is running an explicit listing visibility
+// check (tools/list, ListToolsFor, resources/list, resources/templates/list,
+// prompts/list) rather than a direct invocation or notification fanout.
+func IsListingCheck(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(listingCheckKey{}).(bool)
+	return v
+}
+
+// IsNotificationCheck reports whether ctx is running an SSE notification
+// visibility check (such as list_changed or resource updated fanout) rather
+// than an explicit listing or direct invocation.
+func IsNotificationCheck(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(notificationCheckKey{}).(bool)
+	return v
+}
+
+func withListingCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, listingCheckKey{}, true)
+}
+
+func withNotificationCheck(ctx context.Context) context.Context {
+	return context.WithValue(context.WithValue(ctx, listingCheckKey{}, false), notificationCheckKey{}, true)
+}
+
 func gateRefused(gate func(ctx context.Context) error, ctx context.Context) bool {
 	if gate == nil {
 		return false
 	}
 	var err error
-	return guarded("listing gate", func() { err = gate(ctx) }) || err != nil
+	checkCtx := withListingCheck(ctx)
+	return guarded("listing gate", func() { err = gate(checkCtx) }) || err != nil
 }
 
 func (s *Server) checkToolGate(ctx context.Context, t Tool) (err error) {
@@ -474,7 +520,7 @@ func (s *Server) CallTool(ctx context.Context, name string, params map[string]an
 
 // CallToolFor runs a tool for a remote caller arriving through another surface: the server-wide gate first, then everything CallTool runs.
 func (s *Server) CallToolFor(ctx context.Context, name string, params map[string]any) (any, error) {
-	if err := s.checkServerGate(ctx); err != nil {
+	if err := s.checkServerGate(withoutListingCheck(ctx)); err != nil {
 		return nil, gateRefusal(err)
 	}
 	//gofastr:allow(nilmapwrite) omitted arguments reach the handler as a nil map by contract (mcp.md, schema enforcement)
@@ -487,30 +533,14 @@ func ToolNotFound(name string) *RPCError {
 }
 
 func (s *Server) callTool(ctx context.Context, name string, params map[string]any) (any, error) {
+	ctx = withoutListingCheck(ctx)
 	t, ok := s.getTool(name)
 	if !ok {
 		return nil, ToolNotFound(name)
 	}
-
-	s.mu.RLock()
-	gate := s.callGate
-	s.mu.RUnlock()
-	if gate != nil {
-		if err := runCallGate(gate, name); err != nil {
-			return nil, ToolNotFound(name)
-		}
+	if err := s.checkCallGates(ctx, name, t); err != nil {
+		return nil, err
 	}
-
-	if gErr := s.checkToolGate(ctx, t); gErr != nil {
-		return nil, maskedRefusalRPC(gErr, ToolNotFound(name))
-	}
-
-	for _, gate := range t.handlerGates {
-		if gErr := gatedCall(gate, ctx); gErr != nil {
-			return nil, maskedRefusalRPC(gErr, ToolNotFound(name))
-		}
-	}
-
 	if !t.LaxArgs {
 		if err := validateToolArgs(t.InputSchema, params); err != nil {
 			return nil, &RPCError{
@@ -523,21 +553,49 @@ func (s *Server) callTool(ctx context.Context, name string, params map[string]an
 
 	result, err := s.invokeHandler(ctx, t, params)
 	if err != nil {
-		if errors.Is(err, errGatedHidden) {
-			return nil, ToolNotFound(name)
-		}
-		if rpcErr, ok := callerFacingError(ctx, err); ok {
-			return nil, rpcErr
-		}
-		slog.Error("mcp: tool handler failed",
-			slog.String("tool", name),
-			slog.String("err", err.Error()))
-		return nil, &RPCError{
-			Code:    ErrInternalError,
-			Message: "internal tool error",
-		}
+		return nil, s.formatCallError(ctx, name, err)
 	}
 	return result, nil
+}
+
+func withoutListingCheck(ctx context.Context) context.Context {
+	return context.WithValue(context.WithValue(ctx, listingCheckKey{}, false), notificationCheckKey{}, false)
+}
+
+func (s *Server) checkCallGates(ctx context.Context, name string, t Tool) error {
+	s.mu.RLock()
+	gate := s.callGate
+	s.mu.RUnlock()
+	if gate != nil {
+		if err := runCallGate(gate, name); err != nil {
+			return ToolNotFound(name)
+		}
+	}
+	if gErr := s.checkToolGate(ctx, t); gErr != nil {
+		return maskedRefusalRPC(gErr, ToolNotFound(name))
+	}
+	for _, hGate := range t.handlerGates {
+		if gErr := gatedCall(hGate, ctx); gErr != nil {
+			return maskedRefusalRPC(gErr, ToolNotFound(name))
+		}
+	}
+	return nil
+}
+
+func (s *Server) formatCallError(ctx context.Context, name string, err error) error {
+	if errors.Is(err, errGatedHidden) {
+		return ToolNotFound(name)
+	}
+	if rpcErr, ok := callerFacingError(ctx, err); ok {
+		return rpcErr
+	}
+	slog.Error("mcp: tool handler failed",
+		slog.String("tool", name),
+		slog.String("err", err.Error()))
+	return &RPCError{
+		Code:    ErrInternalError,
+		Message: "internal tool error",
+	}
 }
 
 func callerFacingError(ctx context.Context, err error) (*RPCError, bool) {

@@ -25,11 +25,13 @@ invariants:
       - test: framework/migrate.TestDialectLabel
       - test: framework.TestSweepAgentsRoutinesSkipOtherDialect
   - id: control-tools-require-admin
-    rule: "The control tools installed by an explicit WithMCPControl run behind MCPRequireRole(\"admin\"), or the gate WithMCPControlGate names, never ungated."
+    rule: "The control tools installed by an explicit WithMCPControl run behind MCPRequireRole(\"admin\"), or the gate WithMCPControlGate names, never ungated. An explicit control gate also applies to dev-implied control tools."
     enforced_by:
       - test: framework.TestControlToolsRequireAdmin
       - test: framework.TestControlToolsGatedInProduction
       - test: framework.TestMCPControlGateOverridesRole
+      - test: framework.TestExplicitControlGateInDev
+      - test: framework.TestLiveEnvironmentNeverImpliesMCP
   - id: gated-tool-hidden-from-list
     rule: A gated framework MCP tool is registered with mcp.WithToolGate, so a caller its gate refuses can neither list its schema nor call it.
     enforced_by:
@@ -53,10 +55,11 @@ invariants:
       - test: framework.TestControlToolsRefuseNarrowToken
       - test: framework.TestRoleGateDeciderSeesAllRoles
   - id: refusals-are-rpc-errors
-    rule: A framework MCP tool returns a refusal of the caller's arguments (a missing name, an unknown module or rule, a rule with no autofix) as an mcp.RPCError carrying its message, because the server redacts any other error to "internal tool error".
+    rule: A framework MCP tool returns a refusal of the caller's arguments (a missing name, an unknown module or rule, a rule with no autofix) as an mcp.RPCError carrying its message, while infrastructure errors such as module-store persistence failures return plain errors so the server redacts them to "internal tool error".
     enforced_by:
       - test: framework.TestMCPControlUnknownModuleErrors
       - test: framework.TestContractRefusalsReachTheAgent
+      - test: framework.TestControlStoreErrorNotLeaked
   - id: empty-host-is-exposed
     rule: bindIsLoopback treats the empty address, a bare port, an empty host and every hostname other than localhost as exposed, and never resolves a name.
     enforced_by:
@@ -73,9 +76,10 @@ invariants:
       - test: framework.TestDevMCPRefusesExposedStartLive
       - test: framework.TestDevIntrospectionWithdrawnOnExposed
   - id: dev-tools-marked-dev-implied
-    rule: The introspection tools the dev loop implies and both contract dev tools register with mcp.WithDevImplied, so the bind guard withdraws them with the rest of the set.
+    rule: The introspection tools, control tools and both contract dev tools the dev loop implies register with mcp.WithDevImplied, so UnregisterDevImpliedTools withdraws them with the rest of the set.
     enforced_by:
       - test: framework.TestDevIntrospectionWithdrawnOnExposed
+      - test: framework.TestDevControlWithdrawnAsDevImplied
   - id: expose-opt-in-lifts-host-pin
     rule: GOFASTR_DEV_MCP_EXPOSE=1 on an exposed bind keeps the dev tools and lifts the loopback Host pin; a loopback bind keeps the pin whatever the variable says, and only a true value enables it.
     enforced_by:
@@ -155,6 +159,30 @@ invariants:
     applies:
       - kiln/agent/mcp/mcp.go
       - kiln/protocol/descriptors.go
+  - id: live-admin-introspection-explicit-opt-in
+    rule: Live administrator introspection (WithLiveAdminIntrospection) is off by default and never enabled by development environment variables (GOFASTR_DEV, GOFASTR_DEV_MCP, GOFASTR_DEV_MCP_EXPOSE) or AppConfig.DebugEndpoints.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionOffByDefault
+      - test: framework.TestLiveAdminIntrospectionDevSettingsNeverOptLiveServerIn
+  - id: live-admin-introspection-fail-closed-admin
+    rule: Both discovery and use of live administrator introspection (HTTP /.admin/introspect and MCP admin_introspect) require an authenticated system administrator and fail closed when identity, role, scope, access.Decider, or a custom Authorize check is unavailable or panics.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionUnauthorizedFailClosed
+      - test: framework.TestLiveAdminIntrospectionCustomAuthorizerFailClosed
+      - test: framework.TestLiveAdminIntrospectionDeciderPanicAuditsAuthorizationUnavailable
+      - test: framework.TestLiveAdminIntrospectionAuthorizedDiscoveryAndUse
+      - test: framework.TestLiveAdminIntrospectionCustomRoles
+  - id: live-admin-introspection-readonly-redacted-audited
+    rule: Live administrator introspection exposes only a read-only set of redacted diagnostic sections with full read-only listing hints, never registers development tools or mutating controls, redacts sensitive data and raw readiness errors, and audits access attempts to structured logs, audit_log when wired, and any Audit callback.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionExcludesDevAndMutatingControls
+      - test: framework.TestLiveAdminIntrospectionRedactsSensitiveData
+      - test: framework.TestLiveAdminIntrospectionRedactionHelpers
+      - test: framework.TestLiveAdminIntrospectionDecodedControlBytesAndMultiCookie
+      - test: framework.TestLiveAdminIntrospectionAuditsToLogDBAndHook
+      - test: framework.TestLiveAdminIntrospectionDisableHTTPAndListingHints
+      - test: framework.TestLiveAdminIntrospectionCollisionAndInitRetry
+      - test: framework.TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover
 decisions:
   - id: control-separate-from-introspection
     date: 2026-11-16
@@ -178,7 +206,7 @@ decisions:
   - id: dev-implied-ungated-bounded-by-bind
     date: 2026-11-16
     status: accepted
-    decision: Dev-implied MCP tools carry no gate, and their exposure is bounded by withdrawing them on a non-loopback bind.
+    decision: Dev-implied MCP tools carry no gate by default, honor explicit control gates, and their exposure is bounded by withdrawing them on a non-loopback bind.
     rejected:
       - option: Gate the dev-implied tools.
         why: gofastr dev runs with no auth configured, so a gate would lock the dev loop out of its own app.

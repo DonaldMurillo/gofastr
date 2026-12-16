@@ -477,7 +477,9 @@ func additiveChanges(ent *entity.Entity, all map[string]*entity.Entity, dialect 
 }
 
 func isRenameChange(sql string) bool {
-	return strings.Contains(strings.ToUpper(sql), " RENAME COLUMN ")
+	target, alter := strings.CutPrefix(sql, "ALTER TABLE ")
+	_, action, _ := strings.Cut(target, " ")
+	return alter && strings.HasPrefix(action, "RENAME COLUMN ")
 }
 
 func indexDDL(dialect Dialect, table string, idx entity.Index) string {

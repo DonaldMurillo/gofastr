@@ -136,6 +136,28 @@ func isolatePluginEnv(t *testing.T) string {
 	return cfgPath
 }
 
+// requireTrustedPluginConfigDir probes cliplugin's own config-directory safety
+// check on Windows and skips when the host's %TEMP%/%USERPROFILE% ancestor
+// chain carries write ACEs for untrusted SIDs. On non-Windows hosts it is a
+// no-op so real permission regressions never turn into skips.
+func requireTrustedPluginConfigDir(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return
+	}
+	probe := filepath.Join(t.TempDir(), "plugins.yml")
+	err := cliplugin.SaveUserConfig(probe, cliplugin.UserConfig{Version: cliplugin.ConfigVersion})
+	if err != nil && strings.Contains(err.Error(), "refusing plugin config ") {
+		t.Skipf("precondition unmet: host temp directory fails cliplugin's owner-only ACL check (clean %%TEMP%%/%%USERPROFILE%% ancestor DACLs required): %v", err)
+	}
+}
+
+func isolateWritablePluginEnv(t *testing.T) string {
+	t.Helper()
+	requireTrustedPluginConfigDir(t)
+	return isolatePluginEnv(t)
+}
+
 func runDispatch(t *testing.T, args ...string) (stdout, stderr string, exitCode int) {
 	t.Helper()
 	exitCode = -1
@@ -173,28 +195,10 @@ func TestNativeMissingAndCoreCLI(t *testing.T) {
 	}
 }
 
-func TestNativePluginLifecycle(t *testing.T) {
-	isolatePluginEnv(t)
-	work := t.TempDir()
-	clitest.CovT_chdir(t, work)
-
-	bin := buildMockPluginBinary(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
-
-	// 1. Register native plugin.
-	out, errOut, code := runDispatch(t, "plugin", "add", "native", bin)
-	if code != 0 {
-		t.Fatalf("plugin add native failed: code=%d out=%q err=%q", code, out, errOut)
-	}
-
-	// 2. Duplicate registration must be rejected.
-	_, errOut, code = runDispatch(t, "plugin", "add", "native", bin)
-	if code == 0 || !strings.Contains(errOut, "already registered") {
-		t.Fatalf("duplicate registration accepted: code=%d err=%q", code, errOut)
-	}
-
-	// 3. Built-in shadowing must be rejected (canonical + alias + meta).
+func assertNativeBuiltinCollisions(t *testing.T, bin string) {
+	t.Helper()
 	for shadow, canonical := range map[string]string{"build": "build", "m": "migrate", "gen": "generate", "g": "generate", "plugin": "plugin", "help": "help", "version": "version"} {
-		_, errOut, code = runDispatch(t, "plugin", "add", shadow, bin)
+		_, errOut, code := runDispatch(t, "plugin", "add", shadow, bin)
 		if code == 0 || !strings.Contains(errOut, "collides with built-in") {
 			t.Fatalf("built-in shadow %q accepted: code=%d err=%q", shadow, code, errOut)
 		}
@@ -202,9 +206,10 @@ func TestNativePluginLifecycle(t *testing.T) {
 			t.Fatalf("alias %q is not registered under its canonical command %q: err=%q", shadow, canonical, errOut)
 		}
 	}
+}
 
-	// 4. `gofastr help` lists registered plugins; `gofastr native --help` and
-	//    `gofastr help native` delegate to the plugin's own help.
+func assertNativeHelpDelegation(t *testing.T) {
+	t.Helper()
 	helpOut, _, code := runDispatch(t, "help")
 	if code != 0 || !strings.Contains(helpOut, "Plugins:") || !strings.Contains(helpOut, "native") {
 		t.Fatalf("gofastr help missing registered plugin:\n%s", helpOut)
@@ -215,15 +220,16 @@ func TestNativePluginLifecycle(t *testing.T) {
 			t.Fatalf("%v did not reach plugin help: code=%d out=%q", helpArgs, hCode, hOut)
 		}
 	}
+}
 
-	// 5. Run `gofastr native build` with whitespace args, approved SDK/flag env,
-	//    and ambient secrets that MUST NOT leak.
+func assertNativeBuildEnvIsolation(t *testing.T) {
+	t.Helper()
 	t.Setenv("ANDROID_HOME", "/sdk/android")
 	t.Setenv("MY_KS_PASS", "signing-pass-123")
 	t.Setenv("GOFASTR_SECRET", "super-secret-session-key")
 	t.Setenv("DATABASE_URL", "postgres://super-secret")
 
-	out, errOut, code = runDispatch(t, "native", "build", "--platform", "ios-device", "--name", "My Phone App", "--keystore-pass-env", "MY_KS_PASS")
+	out, errOut, code := runDispatch(t, "native", "build", "--platform", "ios-device", "--name", "My Phone App", "--keystore-pass-env", "MY_KS_PASS")
 	if code != 0 {
 		t.Fatalf("native build failed: code=%d out=%q err=%q", code, out, errOut)
 	}
@@ -248,6 +254,37 @@ func TestNativePluginLifecycle(t *testing.T) {
 	if _, leaked := payload.Env["DATABASE_URL"]; leaked {
 		t.Fatalf("SECURITY: DATABASE_URL leaked to native plugin")
 	}
+}
+
+func TestNativePluginLifecycle(t *testing.T) {
+	isolateWritablePluginEnv(t)
+	work := t.TempDir()
+	clitest.CovT_chdir(t, work)
+
+	bin := buildMockPluginBinary(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
+
+	// 1. Register native plugin.
+	out, errOut, code := runDispatch(t, "plugin", "add", "native", bin)
+	if code != 0 {
+		t.Fatalf("plugin add native failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 2. Duplicate registration must be rejected.
+	_, errOut, code = runDispatch(t, "plugin", "add", "native", bin)
+	if code == 0 || !strings.Contains(errOut, "already registered") {
+		t.Fatalf("duplicate registration accepted: code=%d err=%q", code, errOut)
+	}
+
+	// 3. Built-in shadowing must be rejected (canonical + alias + meta).
+	assertNativeBuiltinCollisions(t, bin)
+
+	// 4. `gofastr help` lists registered plugins; `gofastr native --help` and
+	//    `gofastr help native` delegate to the plugin's own help.
+	assertNativeHelpDelegation(t)
+
+	// 5. Run `gofastr native build` with whitespace args, approved SDK/flag env,
+	//    and ambient secrets that MUST NOT leak.
+	assertNativeBuildEnvIsolation(t)
 
 	// 6. Propagate exact non-zero exit code.
 	_, errOut, code = runDispatch(t, "native", "fail", "7")
@@ -273,7 +310,7 @@ func TestNativePluginLifecycle(t *testing.T) {
 }
 
 func TestProjectPluginTrustAndTamper(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	proj := t.TempDir()
 	clitest.CovT_chdir(t, proj)
 
@@ -323,8 +360,37 @@ func TestProjectPluginTrustAndTamper(t *testing.T) {
 	}
 }
 
+func assertApprovedHooksAndPreFailure(t *testing.T, bin, specPath, logPath string) {
+	t.Helper()
+	_, _, _ = runDispatch(t, "plugin", "remove", "seamer")
+	_, errOut, code := runDispatch(t, "plugin", "add", "seamer", bin, "--allow-hook", "pre:validate", "--allow-hook", "post:validate")
+	if code != 0 {
+		t.Fatalf("plugin add with hooks: code=%d err=%q", code, errOut)
+	}
+	out, errOut, code := runDispatch(t, "validate", specPath)
+	if code != 0 {
+		t.Fatalf("validate with hooks failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("expected hook log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(logData)), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "hook:pre:validate:") || !strings.HasPrefix(lines[1], "hook:post:validate:") {
+		t.Fatalf("unexpected hook sequence: %#v", lines)
+	}
+
+	// 3. Failing pre-hook aborts command with its exit code.
+	t.Setenv("SEAM_FAIL_PRE", "1")
+	_, errOut, code = runDispatch(t, "validate", specPath)
+	if code != 9 || !strings.Contains(errOut, "pre-hook rejected") {
+		t.Fatalf("failing pre-hook did not abort: code=%d err=%q", code, errOut)
+	}
+	t.Setenv("SEAM_FAIL_PRE", "")
+}
+
 func TestOptInHooksOverridesAndBuiltinBypass(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	proj := t.TempDir()
 	clitest.CovT_chdir(t, proj)
 
@@ -350,31 +416,7 @@ func TestOptInHooksOverridesAndBuiltinBypass(t *testing.T) {
 	}
 
 	// 2. Re-register WITH explicit pre and post hooks on validate.
-	_, _, _ = runDispatch(t, "plugin", "remove", "seamer")
-	_, errOut, code = runDispatch(t, "plugin", "add", "seamer", bin, "--allow-hook", "pre:validate", "--allow-hook", "post:validate")
-	if code != 0 {
-		t.Fatalf("plugin add with hooks: code=%d err=%q", code, errOut)
-	}
-	out, errOut, code = runDispatch(t, "validate", specPath)
-	if code != 0 {
-		t.Fatalf("validate with hooks failed: code=%d out=%q err=%q", code, out, errOut)
-	}
-	logData, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatalf("expected hook log: %v", err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(logData)), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "hook:pre:validate:") || !strings.HasPrefix(lines[1], "hook:post:validate:") {
-		t.Fatalf("unexpected hook sequence: %#v", lines)
-	}
-
-	// 3. Failing pre-hook aborts command with its exit code.
-	t.Setenv("SEAM_FAIL_PRE", "1")
-	_, errOut, code = runDispatch(t, "validate", specPath)
-	if code != 9 || !strings.Contains(errOut, "pre-hook rejected") {
-		t.Fatalf("failing pre-hook did not abort: code=%d err=%q", code, errOut)
-	}
-	t.Setenv("SEAM_FAIL_PRE", "")
+	assertApprovedHooksAndPreFailure(t, bin, specPath, logPath)
 
 	// 4. Re-register WITH explicit override on validate.
 	_, _, _ = runDispatch(t, "plugin", "remove", "seamer")
@@ -419,6 +461,7 @@ func TestOverrideWrapperCallsBuiltin(t *testing.T) {
 	if testing.Short() {
 		t.Skip("compiles gofastr binary for end-to-end override call-through")
 	}
+	requireTrustedPluginConfigDir(t)
 	dir := t.TempDir()
 	gofastrBin := filepath.Join(dir, "gofastr")
 	if runtime.GOOS == "windows" {
@@ -489,7 +532,7 @@ func main() {
 }
 
 func TestJSONOverrideWritesToStdout(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
 	bin := buildMockPluginBinary(t, `package main
@@ -524,7 +567,7 @@ func main() {
 }
 
 func TestJSONPreHookFailureEmitsJSONError(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
 	bin := buildMockPluginBinary(t, `package main
@@ -558,7 +601,7 @@ func main() {
 }
 
 func TestPluginAddPreservesJSONAfterTerminator(t *testing.T) {
-	cfgPath := isolatePluginEnv(t)
+	cfgPath := isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
 	bin := buildMockPluginBinary(t, `package main
@@ -587,7 +630,7 @@ func main() {
 }
 
 func TestTrustRequiresExplicitGrants(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	proj := t.TempDir()
 	clitest.CovT_chdir(t, proj)
 
@@ -631,7 +674,7 @@ func TestTrustRequiresExplicitGrants(t *testing.T) {
 }
 
 func TestGlobalHookSurvivesHostileRepo(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	proj := t.TempDir()
 	clitest.CovT_chdir(t, proj)
 
@@ -753,7 +796,7 @@ func assertProjectPluginUntrusted(t *testing.T, cached string) {
 }
 
 func TestProjectPluginTrustBuildsGoPackage(t *testing.T) {
-	isolatePluginEnv(t)
+	isolateWritablePluginEnv(t)
 	t.Setenv("GOWORK", "off")
 	t.Chdir(t.TempDir())
 	writeProjectPluginFixture(t)

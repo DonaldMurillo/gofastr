@@ -128,6 +128,14 @@ decisions:
     rejected:
       - option: Check capabilities inside Redispatch.
         why: The broker owns the module-grant check, and a second one here would drift from it.
+  - id: unadvertised-filters-widen
+    date: 2026-11-14
+    status: superseded
+    superseded_by: unadvertised-filters-refused
+    decision: The list tool drops a Hidden or NoQuery field's filter, or an operator the type refuses, and runs the call unfiltered.
+    rejected:
+      - option: Forward it and let the route answer 400.
+        why: Neither is advertised, so only a malformed call sends one, and a wider page leaks no oracle bit about a secret column.
   - id: unadvertised-filters-refused
     date: 2026-12-10
     status: accepted

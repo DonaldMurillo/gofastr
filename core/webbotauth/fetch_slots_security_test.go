@@ -135,3 +135,54 @@ func TestFailedRefreshBacksOff(t *testing.T) {
 		t.Fatalf("after the backoff %d fetches; want one more retry", got)
 	}
 }
+
+// Property: trailing-dot subdomains of one registrable domain share that
+// domain's per-site fetch slot cap, so they cannot starve other agents.
+func TestSlowTrailingDotCannotStarveSlots(t *testing.T) {
+	release := make(chan struct{})
+	var slowHits atomic.Int32
+	done := make(chan struct{}, maxConcurrentFetches)
+	srv := startTLSServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "fast.test" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"keys":[]}`)
+			return
+		}
+		slowHits.Add(1)
+		done <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	t.Cleanup(func() { close(release) })
+	res := resolverForServer(t, srv)
+	res.slotWait = 80 * time.Millisecond
+
+	for i := range maxConcurrentFetches {
+		u := fmt.Sprintf("https://a%d.slow.test./jwks?v=%d", i, i)
+		ref := &agentRef{identifier: u, fetchURL: u, typ: discoveryJWKS}
+		go func() {
+			if _, err := res.resolve(context.Background(), ref); errors.Is(err, ErrResolverBusy) {
+				done <- struct{}{}
+			}
+		}()
+	}
+
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for range maxConcurrentFetches {
+		select {
+		case <-done:
+		case <-timer.C:
+			t.Fatal("timed out waiting for slow fetches to settle")
+		}
+	}
+	if got := slowHits.Load(); got > maxFetchesPerSite {
+		t.Errorf("trailing-dot subdomains of one site hold %d fetch slots, want at most %d", got, maxFetchesPerSite)
+	}
+	fast := &agentRef{identifier: "https://fast.test/jwks", fetchURL: "https://fast.test/jwks", typ: discoveryJWKS}
+	if _, err := res.resolve(context.Background(), fast); err != nil {
+		t.Errorf("fast.test starved by trailing-dot slow.test.: %v", err)
+	}
+}

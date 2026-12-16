@@ -66,11 +66,12 @@ invariants:
       - test: framework/cron.TestPlainLeaseSkipsOtherTicksJobs
       - test: framework/cron.TestPlainLeaseTickReturnsWhileItsJobRuns
   - id: lease-faults-skip-the-minute
-    rule: A panic in Acquire, AcquireTick or a release is recovered and reported, and an Acquire error is reported and asked again at the next walked minute.
+    rule: A panic in Acquire, AcquireTick or a release is recovered, scrubbed through textsafe.Recovered, and reported, and an Acquire error is reported and asked again at the next walked minute.
     enforced_by:
       - test: framework/cron.TestSchedulerAcquirePanicIsolated
       - test: framework/cron.TestSchedulerReleasePanicIsolated
       - test: framework/cron.TestCatchUpRetriesLeaseAfterError
+      - test: framework/cron.TestAcquirePanicScrubbedAndSafe
   - id: next-acquire-waits-for-hand-back
     rule: The scheduler's next acquire waits until its own last jobless release has returned, unless the scheduler stops or ctx ends first.
     enforced_by:

@@ -101,21 +101,39 @@ func Boxed(s Classes, slots Slots, over PartAttrs) Box {
 // El renders one element: the class map's class, the caller's part attrs,
 // then the component's own attrs, which win.
 func (b Box) El(tag string, p Part, own html.Attrs, children ...render.HTML) render.HTML {
-	if len(b.Over) == 0 && len(b.Binds) == 0 {
+	over := b.Over[p]
+	bind, hasBind := b.Binds[p]
+	if len(over) == 0 && !hasBind {
 		return El(tag, b.Classes, p, own, children...)
 	}
-	merged := html.Attrs{}
+	if !hasBind && len(over) == 1 {
+		if extraCls, ok := over["class"]; ok {
+			if trimmed := strings.TrimSpace(extraCls); trimmed != "" {
+				return elWithClass(tag, b.Classes.Class(p), trimmed, own, children...)
+			}
+		}
+	}
+	merged := mergePartAttrs(own, over)
+	if hasBind {
+		b.applyPartBind(p, bind, merged)
+	}
+	return El(tag, b.Classes, p, merged, children...)
+}
+
+func mergePartAttrs(own, over html.Attrs) html.Attrs {
+	merged := make(html.Attrs, len(own)+len(over)+1)
 	extraClass := ""
 	ownedKeys := make(map[string]bool, len(own))
 	for k := range own {
 		ownedKeys[strings.ToLower(k)] = true
 	}
-	for k, v := range allowedPartAttrs(b.Over[p]) {
-		if strings.ToLower(k) == "class" {
+	for k, v := range allowedPartAttrs(over) {
+		lk := strings.ToLower(k)
+		if lk == "class" {
 			extraClass = v
 			continue
 		}
-		if ownedKeys[strings.ToLower(k)] {
+		if ownedKeys[lk] {
 			continue
 		}
 		merged[k] = v
@@ -126,19 +144,18 @@ func (b Box) El(tag string, p Part, own html.Attrs, children ...render.HTML) ren
 	if extraClass != "" {
 		merged["class"] = strings.TrimSpace(merged["class"] + " " + extraClass)
 	}
-	if bind, ok := b.Binds[p]; ok {
-		triple := bind.attrs()
-		if mode := orDefault(bind.Mode, "text"); mode == "text" || mode == "html" {
-			if !b.fillable[p] {
-				panic("headless: a " + mode + " Bind rewrites the content of " + string(p) +
-					", which is not a fillable part — a Slot may not fill it either; bind an attribute, or a part the spec lists as fillable")
-			}
-		}
-		for k, v := range triple {
-			merged[k] = v
-		}
+	return merged
+}
+
+func (b Box) applyPartBind(p Part, bind Bind, merged html.Attrs) {
+	triple := bind.attrs()
+	if mode := orDefault(bind.Mode, "text"); (mode == "text" || mode == "html") && !b.fillable[p] {
+		panic("headless: a " + mode + " Bind rewrites the content of " + string(p) +
+			", which is not a fillable part — a Slot may not fill it either; bind an attribute, or a part the spec lists as fillable")
 	}
-	return El(tag, b.Classes, p, merged, children...)
+	for k, v := range triple {
+		merged[k] = v
+	}
 }
 
 // Fill returns the caller's slot content for a part, or def.
@@ -156,7 +173,10 @@ func (b Box) Filled(p Part) bool {
 }
 
 func allowedPartAttrs(a html.Attrs) html.Attrs {
-	out := html.Attrs{}
+	if len(a) == 0 {
+		return nil
+	}
+	out := make(html.Attrs, len(a))
 	for k, v := range a {
 		lk := strings.ToLower(k)
 		if lk == "id" || refused(lk) {

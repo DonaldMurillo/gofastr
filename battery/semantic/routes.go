@@ -9,11 +9,14 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 )
 
 // maxRequestBody caps the JSON body of /index and /query at the repo's
@@ -41,32 +44,155 @@ func Handler(idx Index, opts ...HandlerOption) http.Handler {
 	})
 }
 
+const (
+	authFailMaxAttempts   = 10
+	authFailWindow        = 15 * time.Minute
+	authFailBlockDuration = 30 * time.Minute
+	authFailMaxKeys       = 100_000
+)
+
+type authFailLimiter struct {
+	mu        sync.Mutex
+	states    map[string]*authFailState
+	lastSweep time.Time
+	blockSeq  uint64
+}
+
+type authFailState struct {
+	attempts     []time.Time
+	blockedUntil time.Time
+	blockOrder   uint64
+}
+
+func newAuthFailLimiter() *authFailLimiter {
+	return &authFailLimiter{states: make(map[string]*authFailState)}
+}
+
+func (s *authFailState) expireBlock(now time.Time) {
+	if !s.blockedUntil.IsZero() && !now.Before(s.blockedUntil) {
+		s.blockedUntil = time.Time{}
+		s.attempts = s.attempts[:0]
+		s.blockOrder = 0
+	}
+}
+
+func (s *authFailState) pruneAttempts(cutoff time.Time) {
+	valid := s.attempts[:0]
+	for _, t := range s.attempts {
+		if t.After(cutoff) {
+			valid = append(valid, t)
+		}
+	}
+	s.attempts = valid
+}
+
+func (l *authFailLimiter) checkBlocked(key string, now time.Time) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st, ok := l.states[key]
+	if !ok {
+		return false, 0
+	}
+	st.expireBlock(now)
+	if !st.blockedUntil.IsZero() {
+		return true, st.blockedUntil.Sub(now)
+	}
+	return false, 0
+}
+
+func (l *authFailLimiter) recordFailure(key string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.states) >= authFailMaxKeys || now.Sub(l.lastSweep) >= authFailWindow {
+		l.evictLocked(now)
+		l.lastSweep = now
+	}
+	st, ok := l.states[key]
+	if !ok {
+		st = &authFailState{}
+		l.states[key] = st
+	}
+	st.expireBlock(now)
+	if !st.blockedUntil.IsZero() {
+		return
+	}
+	st.pruneAttempts(now.Add(-authFailWindow))
+	st.attempts = append(st.attempts, now)
+	if len(st.attempts) >= authFailMaxAttempts {
+		st.blockedUntil = now.Add(authFailBlockDuration)
+		l.blockSeq++
+		st.blockOrder = l.blockSeq
+	}
+}
+
+func (l *authFailLimiter) evictLocked(now time.Time) {
+	cutoff := now.Add(-authFailWindow)
+	for key, st := range l.states {
+		st.expireBlock(now)
+		if !st.blockedUntil.IsZero() {
+			continue
+		}
+		st.pruneAttempts(cutoff)
+		if len(st.attempts) == 0 {
+			delete(l.states, key)
+		}
+	}
+	if len(l.states) >= authFailMaxKeys {
+		l.evictOverflowLocked()
+	}
+}
+
+func (l *authFailLimiter) evictOverflowLocked() {
+	lowWater := authFailMaxKeys * 9 / 10
+	for key, st := range l.states {
+		if len(l.states) <= lowWater {
+			return
+		}
+		if st.blockedUntil.IsZero() {
+			delete(l.states, key)
+		}
+	}
+	for key := range l.states {
+		if len(l.states) <= lowWater {
+			return
+		}
+		delete(l.states, key)
+	}
+}
+
 func requireAuth(cfg handlerConfig) func(http.Handler) http.Handler {
-	const bearerPrefix = "Bearer "
+	limiter := newAuthFailLimiter()
+	want := sha256.Sum256([]byte(cfg.authToken))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if cfg.insecure {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if cfg.authToken == "" {
-				writeErr(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
+			key := ratelimit.IPKey(ratelimit.ClientIP(r, false))
+			now := time.Now()
+			if blocked, retry := limiter.checkBlocked(key, now); blocked {
+				w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
+				writeErr(w, r, http.StatusTooManyRequests, i18n.StatusPhrase(http.StatusTooManyRequests))
 				return
 			}
-			h := r.Header.Get("Authorization")
-			if !strings.HasPrefix(h, bearerPrefix) {
-				writeErr(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
-				return
-			}
-			got := sha256.Sum256([]byte(strings.TrimSpace(h[len(bearerPrefix):])))
-			want := sha256.Sum256([]byte(cfg.authToken))
-			if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			if !bearerMatches(r.Header.Get("Authorization"), cfg.authToken, want) {
+				limiter.recordFailure(key, now)
 				writeErr(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func bearerMatches(header, configured string, want [sha256.Size]byte) bool {
+	const bearerPrefix = "Bearer "
+	if configured == "" || !strings.HasPrefix(header, bearerPrefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(strings.TrimSpace(header[len(bearerPrefix):])))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 // HandlerOption configures [Handler]'s auth policy.
@@ -79,7 +205,10 @@ type handlerConfig struct {
 
 // WithAuthToken requires this bearer token, compared in constant time.
 func WithAuthToken(token string) HandlerOption {
-	return func(c *handlerConfig) { c.authToken = token }
+	return func(c *handlerConfig) {
+		c.authToken = token
+		c.insecure = false
+	}
 }
 
 // WithInsecureDisabledAuth turns authentication off, for local development

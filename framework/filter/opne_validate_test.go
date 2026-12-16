@@ -160,6 +160,28 @@ func TestValidatePredicateAcceptsValidTree(t *testing.T) {
 	}
 }
 
+func TestValidatePredicateDefaultsMissingOpToEquality(t *testing.T) {
+	input := &Predicate{Children: []Predicate{{Field: "score", Value: "42"}}}
+	resolved, err := ValidatePredicate(input, vpFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.Children[0].Op != "" || resolved.Children[0].Op != OpEq {
+		t.Fatalf("input op = %q, resolved op = %q", input.Children[0].Op, resolved.Children[0].Op)
+	}
+	c := BuildPredicate(resolved)
+	if c.SQL != "((score = $1))" || len(c.Args) != 1 || c.Args[0] != int64(42) {
+		t.Fatalf("expected typed equality, got %q with %#v", c.SQL, c.Args)
+	}
+}
+
+func TestValidatePredicateRejectsValuesWithoutOp(t *testing.T) {
+	p := &Predicate{Field: "status", Values: []string{"open", "closed"}}
+	if _, err := ValidatePredicate(p, vpFields()); err == nil {
+		t.Error("omitted operator silently ignored values")
+	}
+}
+
 func TestValidatePredicateSetsBoolMarker(t *testing.T) {
 	p, err := ValidatePredicate(&Predicate{Field: "active", Op: OpEq, Value: "true"}, vpFields())
 	if err != nil {

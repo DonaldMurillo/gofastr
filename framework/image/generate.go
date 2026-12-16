@@ -1,6 +1,7 @@
 package image
 
 import (
+	"encoding/hex"
 	"fmt"
 	stdimage "image"
 	"image/color"
@@ -51,9 +52,9 @@ func parseHexColor(s string) (color.NRGBA, error) {
 	if len(s) != 7 || s[0] != '#' {
 		return color.NRGBA{}, fmt.Errorf("image: color must be #RRGGBB, got %q", s)
 	}
-	var r, g, b uint8
-	if _, err := fmt.Sscanf(s[1:], "%02x%02x%02x", &r, &g, &b); err != nil {
+	var rgb [3]byte
+	if _, err := hex.Decode(rgb[:], []byte(s[1:])); err != nil {
 		return color.NRGBA{}, fmt.Errorf("image: color must be #RRGGBB, got %q", s)
 	}
-	return color.NRGBA{R: r, G: g, B: b, A: 255}, nil
+	return color.NRGBA{R: rgb[0], G: rgb[1], B: rgb[2], A: 255}, nil
 }

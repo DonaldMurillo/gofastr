@@ -395,6 +395,9 @@ func parseDSLOrder(input string) (DSLOrder, error) {
 	if len(parts) == 0 || len(parts) > 2 {
 		return DSLOrder{}, i18n.NewError(reasonInvalidOrder, map[string]any{"input": strconv.Quote(input)})
 	}
+	if field, desc := strings.CutPrefix(parts[0], "-"); desc && len(parts) == 1 {
+		return DSLOrder{Field: field, Direction: "DESC"}, nil
+	}
 	dir := "ASC"
 	if len(parts) == 2 {
 		switch asciicase.Lower(parts[1]) {

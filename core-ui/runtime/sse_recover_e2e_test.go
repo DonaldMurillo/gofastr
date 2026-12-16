@@ -70,7 +70,7 @@ func TestSSEIdleSessionRecovery(t *testing.T) {
 		// needs one on the page.
 		fmt.Fprint(w, `<!doctype html><html><head>`+
 			`<meta name="gofastr-sse" content="/__gofastr/sse?session=sess-DEAD">`+
-			`</head><body><div data-island="recover"></div>`+
+			`</head><body><div data-island="recover" data-cui-push></div>`+
 			`<span id="ready">ready</span>`+
 			`<script src="/__gofastr/runtime.js"></script></body></html>`)
 	})

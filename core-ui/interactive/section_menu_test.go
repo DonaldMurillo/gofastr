@@ -341,3 +341,39 @@ func TestSectionMenuResolvesActiveFromContextAndOpensSubgroup(t *testing.T) {
 		t.Errorf("NoPersist should omit persistence attributes:\n%s", hNoPersist)
 	}
 }
+
+func TestSectionMenuActivePathEdgeCases(t *testing.T) {
+	if got := sectionMenuBarePath("/docs/form?tab=1#top"); got != "/docs/form" {
+		t.Errorf("sectionMenuBarePath query+frag = %q, want /docs/form", got)
+	}
+	if got := sectionMenuBarePath("/docs/form#frag"); got != "/docs/form" {
+		t.Errorf("sectionMenuBarePath frag = %q, want /docs/form", got)
+	}
+	if sectionMenuPathsMatch("", "/docs") || !sectionMenuPathsMatch("/docs/", "/docs?x=1") {
+		t.Error("sectionMenuPathsMatch mismatch")
+	}
+	if m := mapWith(nil, "a", "1"); m["a"] != "1" {
+		t.Errorf("mapWith(nil) = %v", m)
+	}
+	flat := SectionMenuConfig{
+		CurrentPath: "/overview",
+		Groups:      []SectionGroup{{Items: []SectionItem{{Label: "Overview", Href: "/overview"}}}},
+	}
+	if h := string(SectionMenu(flat)); !strings.Contains(h, `aria-current="page"`) {
+		t.Errorf("flat top-level item should match CurrentPath:\n%s", h)
+	}
+	resolved, _ := resolveSectionMenuActive(flat)
+	if got, _, ok := activeItem(resolved); !ok || got.Label != "Overview" {
+		t.Errorf("activeItem on flat menu = %q (%v), want Overview", got.Label, ok)
+	}
+	drawer := SectionMenuDrawerFunc(func(ctx context.Context) SectionMenuConfig {
+		return SectionMenuConfig{DrawerName: "test-nav", Ctx: ctx, Groups: []SectionGroup{{Items: []SectionItem{{Label: "A", Href: "/a"}}}}}
+	})
+	if drawer == nil {
+		t.Fatal("SectionMenuDrawerFunc returned nil")
+	}
+	slot := sectionMenuDrawerSlot{cfg: SectionMenuConfig{Groups: []SectionGroup{{Items: []SectionItem{{Label: "A", Href: "/a"}}}}}}
+	if h := string(slot.RenderCtx(render.WithRequestPath(context.Background(), "/a"))); !strings.Contains(h, `aria-current="page"`) {
+		t.Errorf("drawer RenderCtx should resolve active item from ctx:\n%s", h)
+	}
+}

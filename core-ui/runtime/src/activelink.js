@@ -157,11 +157,12 @@
   const alternates = () => {
     const L = window.__gofastr_locales;
     if (!L || !G._unlocalize) return;
-    const b = L.base || '', p = G._unlocalize(location.pathname).slice(b.length) || '/';
+    const b = L.base || '', raw = G._unlocalize(location.pathname).slice(b.length) || '/';
+    const p = /^\/(?:[^/\\]|$)/.test(raw) ? raw : '/';
     for (const a of document.querySelectorAll('a[rel~="alternate"][hreflang]')) {
       const t = a.getAttribute('hreflang').toLowerCase();
-      if (t === L.default) a.setAttribute('href', b + p + location.search);
-      else if (L.prefixes.includes(t)) a.setAttribute('href', b + '/' + t + (p === '/' ? '' : p) + location.search);
+      const h = t === L.default ? b + p + location.search : L.prefixes.includes(t) ? b + '/' + t + (p === '/' ? '' : p) + location.search : '';
+      if (h && (!G._sameOrigin || G._sameOrigin(h))) a.setAttribute('href', h);
     }
   };
 

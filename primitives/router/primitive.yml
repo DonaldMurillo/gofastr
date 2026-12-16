@@ -9,6 +9,18 @@ docs:
 on_change:
   - core/router is framework-agnostic; an error or warning it raises names the generic fix, not a framework type.
 invariants:
+  - id: unroutable-bytes-cut-in-one-place
+    rule: routepattern.CutUnroutable is the one implementation that truncates a param at the first CR, LF, NUL, backslash, or "." or ".." segment; SanitizePathParam adds only its slash rule on top of it and the screen router calls it as is.
+    enforced_by:
+      - test: core/router.TestSanitizeTruncatesAtFirstBadByte
+      - test: core/router.TestSanitizeCutsBackslashAndDotSegment
+      - test: framework/uihost.TestRouteParamsDropUnroutableBytes
+      - test: core-ui/app.TestRouteParamsAndPathsDropUnsafe
+  - id: longest-budget-follows-registered-routes
+    rule: LongestBudget is the longest finite budget a route of the tree is enforced under, a group's own 404 and 405 handlers included, the route's own or its nearest group's, reports a route exempt from the timeout, ignores a key no route has, and is zero with no override.
+    enforced_by:
+      - test: core/router.TestLongestBudgetFollowsRegisteredRoutes
+      - test: core/router.TestLongestBudgetFollowsFallbackHandlers
   - id: shared-pattern-validation
     rule: ValidatePattern returns malformed ServeMux patterns as invalid-route errors without checking other registrations, and Handle uses it on the prefixed path before registering.
     enforced_by:
@@ -39,6 +51,10 @@ invariants:
     rule: Routes on any router of a tree returns every route registered in the tree, Groups included, in registration order.
     enforced_by:
       - test: core/router.TestRouter_RoutesIntrospection
+  - id: retry-after-construction-panic
+    rule: If middleware construction panics, the panic propagates and the next request can retry construction for the same route.
+    enforced_by:
+      - test: core/router.TestRouteRetriesAfterMiddlewareConstructionPanic
 decisions:
   - id: compose-chain-per-route-at-request-time
     date: 2026-11-18
@@ -57,3 +73,11 @@ decisions:
     rejected:
       - option: A distinct named type.
         why: Every core/middleware and battery value would need an explicit conversion before Use.
+  - id: release-route-lock-on-unwind
+    date: 2026-12-12
+    status: accepted
+    decision: Defer releasing the construction lock and cache only the completed handler.
+    rejected:
+      - option: Unlock only after building the handler.
+        why: A recovered panic would leave subsequent requests waiting on a lock whose owner has returned.
+    upholds: [retry-after-construction-panic]

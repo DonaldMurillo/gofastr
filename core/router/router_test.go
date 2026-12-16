@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // helper to record middleware execution order
@@ -81,6 +82,38 @@ func TestParamsMap(t *testing.T) {
 	}
 	if w.Body.String() != "7:99" {
 		t.Fatalf("expected body '7:99', got %q", w.Body.String())
+	}
+}
+
+func TestRouteRetriesAfterMiddlewareConstructionPanic(t *testing.T) {
+	r := New()
+	r.Get("/items", status(http.StatusNoContent))
+	first := true
+	r.Use(func(next http.Handler) http.Handler {
+		if first {
+			first = false
+			panic("middleware setup failed")
+		}
+		return next
+	})
+	func() {
+		defer func() {
+			if got := recover(); got != "middleware setup failed" {
+				t.Fatalf("initial request panic = %v", got)
+			}
+		}()
+		fallbackServe(r, http.MethodGet, "", "/items")
+	}()
+
+	done := make(chan int, 1)
+	go func() { done <- fallbackServe(r, http.MethodGet, "", "/items").Code }()
+	select {
+	case code := <-done:
+		if code != http.StatusNoContent {
+			t.Fatalf("retry = %d, want 204", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry blocked after middleware setup panic")
 	}
 }
 

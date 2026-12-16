@@ -106,6 +106,7 @@ the package is in brackets.
 | reflectset | A reflect `Set*` on a struct field value with no CanSet check. |
 | reqparamlimit | A request map's limit-shaped value passed unclamped to a limit parameter. |
 | resolvedial | An SSRF guard that checks a resolved host, then lets the transport resolve it again to dial. |
+| retainwrite | An `io.Writer` or `battery/log` sink stores or queues the caller's byte slice or a subslice without copying it. |
 | rootread | A read under a caller-supplied root whose containment is lexical only, so a symlink leads out. |
 | rootwrite | The same for writes, removes, renames and links; and a zip entry name with no `path.Clean`. |
 | rsakeysize | An RSA key from input with no upper bound on the modulus size. |

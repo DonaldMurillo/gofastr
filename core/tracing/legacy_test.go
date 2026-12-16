@@ -9,11 +9,15 @@ import (
 )
 
 // legacyConn is a driver with only the pre-context methods.
-type legacyConn struct{ calls int }
+type legacyConn struct {
+	calls                  int
+	stmtClosed, rolledBack bool
+	rollbackErr            error
+}
 
 func (c *legacyConn) Prepare(string) (driver.Stmt, error) { return &legacyStmt{c}, nil }
 func (c *legacyConn) Close() error                        { return nil }
-func (c *legacyConn) Begin() (driver.Tx, error)           { return legacyTx{}, nil }
+func (c *legacyConn) Begin() (driver.Tx, error)           { return legacyTx{c}, nil }
 func (c *legacyConn) Exec(string, []driver.Value) (driver.Result, error) {
 	c.calls++
 	return driver.RowsAffected(1), nil
@@ -23,14 +27,20 @@ func (c *legacyConn) Query(string, []driver.Value) (driver.Rows, error) {
 	return nil, nil
 }
 
-type legacyTx struct{}
+type legacyTx struct{ c *legacyConn }
 
-func (legacyTx) Commit() error   { return nil }
-func (legacyTx) Rollback() error { return nil }
+func (legacyTx) Commit() error { return nil }
+func (tx legacyTx) Rollback() error {
+	tx.c.rolledBack = true
+	return tx.c.rollbackErr
+}
 
 type legacyStmt struct{ c *legacyConn }
 
-func (s *legacyStmt) Close() error  { return nil }
+func (s *legacyStmt) Close() error {
+	s.c.stmtClosed = true
+	return nil
+}
 func (s *legacyStmt) NumInput() int { return -1 }
 func (s *legacyStmt) Exec([]driver.Value) (driver.Result, error) {
 	s.c.calls++
@@ -39,6 +49,66 @@ func (s *legacyStmt) Exec([]driver.Value) (driver.Result, error) {
 func (s *legacyStmt) Query([]driver.Value) (driver.Rows, error) {
 	s.c.calls++
 	return nil, nil
+}
+
+type cancelingDriver struct {
+	legacyConn
+	cancel context.CancelFunc
+}
+
+func (d *cancelingDriver) Open(string) (driver.Conn, error) { return d, nil }
+
+func (d *cancelingDriver) Prepare(query string) (driver.Stmt, error) {
+	d.cancel()
+	return d.legacyConn.Prepare(query)
+}
+
+func (d *cancelingDriver) Begin() (driver.Tx, error) {
+	d.cancel()
+	return d.legacyConn.Begin()
+}
+
+func TestLegacyDriverCanceledDuringPrepareAndBegin(t *testing.T) {
+	rec := recordSpans(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := &cancelingDriver{cancel: cancel}
+	db := sql.OpenDB(WrapConnector(dsnConnector{driver: d}, "legacy"))
+	defer db.Close()
+
+	stmt, err := db.PrepareContext(ctx, "SELECT 1")
+	if stmt != nil || !errors.Is(err, context.Canceled) || !d.stmtClosed {
+		t.Errorf("PrepareContext returned a statement=%t, err=%v, closed=%t, want only context.Canceled and a closed statement", stmt != nil, err, d.stmtClosed)
+	}
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	d.cancel = cancel
+	tx, err := db.BeginTx(ctx, nil)
+	if tx != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("BeginTx returned a transaction=%t, err=%v, want context.Canceled", tx != nil, err)
+	}
+	if !d.rolledBack {
+		t.Error("driver transaction was not rolled back")
+	}
+	if spans := rec.Ended(); len(spans) != 2 || spans[0].Name() != "BEGIN" || spans[1].Name() != "ROLLBACK" {
+		t.Error("expected BEGIN and ROLLBACK spans for the canceled transaction")
+	}
+}
+
+func TestLegacyCanceledBeginDiscardsFailedRollback(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := &cancelingDriver{cancel: cancel}
+	d.rollbackErr = driver.ErrBadConn
+	db := sql.OpenDB(WrapConnector(dsnConnector{driver: d}, "legacy"))
+	defer db.Close()
+	if _, err := db.BeginTx(ctx, nil); !errors.Is(err, context.Canceled) || !d.rolledBack {
+		t.Fatalf("BeginTx = %v, rolled back = %t", err, d.rolledBack)
+	}
+	if n := db.Stats().OpenConnections; n != 0 {
+		t.Errorf("pool retained %d connections after the failed rollback", n)
+	}
 }
 
 func TestLegacyDriverHonorsCanceledCtx(t *testing.T) {

@@ -341,6 +341,53 @@ Compose page frames from `framework/ui` structural components:
 - **Group landing pages:** Set `SectionGroup.Href` to link the group name directly to its index. For example, `SectionGroup{Label: "Components", Href: "/components/", Items: controls}` lists only the individual controls. On phones, the chevron beside the link expands or collapses the list without navigating.
 - **Heading links:** `ui.Markdown` headings with an ID use the same scroll margin as `ui.Section`. A jump from the outline leaves the heading below the sticky header and phone bar. Set `--ui-section-scroll-margin` to override the combined offset.
 
+## Pooled-buffer streaming (`render.Node` & `StreamComponent`)
+
+Standard `render.HTML` builders evaluate children bottom-up as strings, which is simple and fast for most pages. For data-heavy SSR routes (such as 20+ row tables), use lazy **`render.Node`** trees so GoFastr streams subtrees directly into pooled `*render.Buf` buffers instead of concatenating per-child strings:
+
+- **Layouts:** declare `app.NewNodeLayout` using `l.PrimaryNode()` and `l.RouteAreaNode(...)`. Full-page single-buffer streaming activates automatically for single-layer `ScreenPage` layouts with zero declared outlets and no `screen.WithStyle(...)` owned stylesheet: layout chrome, `RouteAreaNode`, and the primary screen stream top-down into one pooled `*render.Buf`, with retained chrome and route areas isolated in dedicated ID namespaces so generated IDs match partial navigation and never collide. Nested layouts, layouts with outlets, `WithStyle` screens, `WrapCtx`, and partial navigations share the exact same `NodeLayoutFunc` through pooled `*render.Buf` buffers.
+- **Screens:** implement `component.NodeComponent` (`RenderNode(ctx context.Context) render.Node`, embedding `component.ContextOnly`). Every `render.HTML` fragment implements `render.Node`, so existing `ui.*` components compose directly inside `ui.StackNode`, `ui.ContainerNode`, `ui.ClusterNode`, `ui.GridNode`, and `ui.DataTableNode` (using ordered `ui.NodeRow` slices instead of per-row `map[string]render.HTML` maps). Individual node builders may delegate niche options (such as `ui.ButtonNode` with `Icon`, `IconOnly`, or `Shortcut`) to their standard `render.HTML` builder while streaming the common path directly.
+- **Typed actions without map allocations:** attach `Action: interactive.Post(...)` directly on `ui.ButtonConfig` so `ui.ButtonNode` streams RPC and confirm attributes straight into `*render.Buf`.
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+import "github.com/DonaldMurillo/gofastr/core-ui/component"
+import "github.com/DonaldMurillo/gofastr/core-ui/html"
+import "github.com/DonaldMurillo/gofastr/core/render"
+import "github.com/DonaldMurillo/gofastr/framework/ui"
+type CatalogScreen struct{ component.ContextOnly }
+func (s *CatalogScreen) RenderNode(ctx context.Context) render.Node {
+	return ui.StackNode(ui.StackConfig{Gap: "md"},
+		html.HeadingNode(html.HeadingConfig{Level: 1}, "Catalog"),
+		ui.DataTableNode(ui.DataTableNodeConfig{
+			Ctx:     ctx,
+			Caption: "Services",
+			Columns: []ui.Column{{Key: "name", Header: "Service", RowHeader: true}},
+			Rows:    []ui.NodeRow{{ID: "svc-1", Cells: []render.Node{render.TextNode("API")}}},
+		}),
+	)
+}
+var site *app.App
+-->
+```go
+shell := app.NewNodeLayout("shell", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) render.Node {
+	return ui.ContainerNode(ui.ContainerConfig{}, l.PrimaryNode())
+})
+site.SetDefaultLayout(shell)
+site.RegisterScreen(app.NewScreen("/catalog", &CatalogScreen{}), nil)
+```
+
+### Extreme-speed escape hatch (`StreamComponent` & `render.Func`)
+
+When a hot route renders hundreds of rows and you want zero intermediate node or slice allocations, drop down to direct `*render.Buf` streaming without giving up layout streaming, panic rollback, or `ErrorBoundary` semantics:
+
+- Implement **`component.StreamComponent`** (`RenderTo(ctx context.Context, w *render.Buf)`) on a screen,
+- Embed **`render.Func(func(w *render.Buf) { ... })`** inside any `render.Node` tree, or
+- Set **`RowCount` + `RenderRow`** on `ui.DataTableNodeConfig` to stream each row directly via `*ui.DataTableRowWriter`.
+
+All `w.WriteAttr` / `w.WriteAttrs` / `w.WriteEscaped` calls enforce the same `render.SafeAttrName` allow-list and HTML escaping as `render.Tag`.
+
 ## Prefetch, scroll & history
 
 - **Prefetch:** Pass `app.Preload(app.PreloadHover | app.PreloadVisible | app.PreloadEager)` to `Register` for cheap, frequently visited read routes (30s cache, evicted by `ui.InvalidateScreens`, expires with the session).

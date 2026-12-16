@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -225,6 +226,9 @@ type ButtonConfig struct {
 	Type      string // "button" (default), "submit" or "reset"
 	// Disabled renders the disabled state; a disabled key in ExtraAttrs panics.
 	Disabled bool
+	// Action attaches a typed interactive RPC/confirm action to the button.
+	// When rendered via ButtonNode, its attributes stream with zero map allocs.
+	Action interactive.Action
 	// ExtraAttrs reach the <button>. data-cui-* keys are runtime wiring
 	// (interactive.Action.Attrs and friends); class, id, type, disabled and
 	// aria-label are owned.
@@ -251,6 +255,7 @@ func Button(cfg ButtonConfig) render.HTML {
 	v := buttonVariant("Button", cfg.Variant)
 	checkButtonSize("Button", cfg.Size)
 	action, extra := splitButtonAttrs(cfg.ExtraAttrs)
+	action = mergeButtonAction(cfg.Action, action)
 	aria := cfg.AriaLabel
 	label, icon := buttonIcon("Button", cfg.Label, cfg.Icon, cfg.IconOnly, &aria)
 	var suffix render.HTML
@@ -261,6 +266,9 @@ func Button(cfg ButtonConfig) render.HTML {
 		suffix = headless.Own(ShortcutHint(ShortcutHintConfig{Chord: cfg.Shortcut, BindTarget: "#" + cfg.ID, Ctx: cfg.Ctx}))
 		if aria == "" {
 			aria = cfg.Label
+		}
+		if extra == nil {
+			extra = html.Attrs{}
 		}
 		extra["aria-keyshortcuts"] = ariaKeyShortcuts(cfg.Shortcut)
 	}
@@ -366,7 +374,10 @@ func rootClassParts(class string) headless.Parts {
 }
 
 func splitButtonAttrs(extra html.Attrs) (action, plain html.Attrs) {
-	action, plain = html.Attrs{}, html.Attrs{}
+	if len(extra) == 0 {
+		return nil, nil
+	}
+	action, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
 	for k, v := range extra {
 		lk := strings.ToLower(k)
 		if _, dup := action[lk]; dup {
@@ -391,7 +402,10 @@ func splitButtonAttrs(extra html.Attrs) (action, plain html.Attrs) {
 }
 
 func splitLinkAttrs(extra html.Attrs) (action, plain html.Attrs) {
-	action, plain = html.Attrs{}, html.Attrs{}
+	if len(extra) == 0 {
+		return nil, nil
+	}
+	action, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
 	for k, v := range extra {
 		lk := strings.ToLower(k)
 		if _, dup := action[lk]; dup {
@@ -655,9 +669,16 @@ func StatCard(cfg StatCardConfig) render.HTML {
 		Action:     cfg.Action,
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts: rootClassParts(strings.TrimSpace(modifierClass("fui-stat-card--plain", cfg.Plain) + " " +
-			modifierClass("fui-stat-card--tile", cfg.Tile) + " " + cfg.Class)),
+		Parts:      rootClassParts(statCardExtraClass(cfg)),
 	}, statCardClasses))
+}
+
+func statCardExtraClass(cfg StatCardConfig) string {
+	return joinNonEmpty(
+		modifierClass("fui-stat-card--plain", cfg.Plain),
+		modifierClass("fui-stat-card--tile", cfg.Tile),
+		cfg.Class,
+	)
 }
 
 // AvatarSize is one of the predefined avatar sizes.

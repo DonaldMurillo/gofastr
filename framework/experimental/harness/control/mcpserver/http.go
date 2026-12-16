@@ -9,13 +9,13 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
-
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
@@ -90,10 +90,33 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func sanitizeSessionID(s string) string {
-	if i := strings.IndexAny(s, "\r\n\x00"); i >= 0 {
-		return s[:i]
+	for i := range len(s) {
+		if textsafe.IsControlByte(s[i]) {
+			return s[:i]
+		}
 	}
 	return s
+}
+
+func (h *HTTPHandler) runPOSTWithRevocation(r *http.Request, s *Server) (revoked bool, err error) {
+	postCtx, postCancel := context.WithCancelCause(r.Context())
+	defer postCancel(nil)
+	verify := func() error { _, err := gate.Verify(r, h.Encoder, h.Revocations); return err }
+	var didRevoke atomic.Bool
+	revCh := gate.Revoked(postCtx, h.recheck, verify)
+	go func() {
+		select {
+		case <-revCh:
+			didRevoke.Store(true)
+			postCancel(errTokenRevoked)
+		case <-postCtx.Done():
+		}
+	}()
+	err = s.Serve(postCtx)
+	if didRevoke.Load() || verify() != nil {
+		return true, nil
+	}
+	return false, err
 }
 
 func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID string, claims *auth.Claims) {
@@ -124,12 +147,15 @@ func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID 
 	s.httpHeader = r.Header
 	s.oneMessage = true
 	s.WithIO(in, &out)
-	if err := s.Serve(r.Context()); err != nil && !errors.Is(err, context.Canceled) {
-		if err != io.EOF {
-			log.Printf("mcpserver: serve: %v", err)
-			i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
+	revoked, serveErr := h.runPOSTWithRevocation(r, s)
+	if revoked {
+		i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
+		return
+	}
+	if serveErr != nil && !errors.Is(serveErr, context.Canceled) && serveErr != io.EOF {
+		log.Printf("mcpserver: serve: %v", serveErr)
+		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Mcp-Session-Id", sessID)

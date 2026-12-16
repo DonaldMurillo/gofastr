@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 var _ framework.DeployShapeChecker = (*AuthManager)(nil)
@@ -50,7 +51,7 @@ func (m *AuthManager) storeShapeFindings(s framework.DeployShape) []framework.De
 		out = append(out, framework.DeployFinding{
 			Refuse:  true,
 			Problem: fmt.Sprintf("auth keeps %s in memory, so each of the %d replicas sees only its own: a user signed in, enrolled or sent a link on one replica is unknown on the others.", list, s.Replicas),
-			Fix:     "Give each a durable store (auth.NewEntitySessionStore, auth.NewEntityTwoFAStore, auth.NewSQLPasskeyStore, auth.NewSQLMagicLinkTokenStore), and drop AllowInMemoryStores.",
+			Fix:     "Give each a durable store (auth.NewEntitySessionStore, auth.NewEntityTwoFAStore, auth.NewSQLPasskeyStore, auth.NewSQLMagicLinkTokenStore, auth.NewSQLOAuthStateStore for OAuth2Config.StateStore), and drop AllowInMemoryStores.",
 		})
 	}
 	if s.ScaleToZero {
@@ -107,6 +108,11 @@ func (m *AuthManager) memoryStores() []string {
 		out = append(out, "sessions")
 	}
 	for _, name := range m.order {
+		if oauth, ok := m.plugins[name].(*OAuth2Plugin); ok && oauth.mgr == nil {
+			if _, automatic := m.UserStore().(oauthStateProvider); automatic {
+				continue
+			}
+		}
 		if h, ok := m.plugins[name].(memoryStoreHolder); ok {
 			out = append(out, h.memoryStores()...)
 		}
@@ -135,7 +141,9 @@ func (p *EmailCodePlugin) rateLimiters() []*RateLimiter {
 	return []*RateLimiter{p.sendLimit, p.verifyLimit, p.challenge, p.address}
 }
 
-func (p *EmailVerificationPlugin) rateLimiters() []*RateLimiter { return []*RateLimiter{p.limit} }
+func (p *EmailVerificationPlugin) rateLimiters() []*RateLimiter {
+	return []*RateLimiter{p.limit, p.verifyLimit}
+}
 
 func (p *MagicLinkPlugin) rateLimiters() []*RateLimiter {
 	return []*RateLimiter{p.sendLimit, p.verifyLimit}
@@ -151,15 +159,13 @@ func (p *TwoFAPlugin) rateLimiters() []*RateLimiter {
 	return []*RateLimiter{p.challengeLimit, p.sessionGuesses}
 }
 
-// CheckDeployShape refuses replicas when the plugin signs OAuth state with
-// a random key of its own: a sign-in started on one replica fails its
-// callback on another.
+// CheckDeployShape checks the replay store independently of the signing key.
 func (p *OAuth2Plugin) CheckDeployShape(s framework.DeployShape) []framework.DeployFinding {
+	out := deploy.Ask(p.stateStore, s)
 	if !p.randomKey {
-		return nil
+		return out
 	}
 	fix := "Set OAuth2Config.StateSecret to the same random value of 16 bytes or more on every replica."
-	var out []framework.DeployFinding
 	if s.Replicated() {
 		out = append(out, framework.DeployFinding{
 			Refuse:  true,
@@ -172,6 +178,30 @@ func (p *OAuth2Plugin) CheckDeployShape(s framework.DeployShape) []framework.Dep
 			Problem: "OAuth2Plugin signs its state with a random key that a restart replaces, so a sign-in under way when the host stops the idle app fails its callback.",
 			Fix:     fix,
 		})
+	}
+	return out
+}
+
+// CheckDeployShape checks the replay database even when it differs from the app database.
+func (store *SQLOAuthStateStore) CheckDeployShape(s framework.DeployShape) []framework.DeployFinding {
+	if store.dialect != migrate.DialectSQLite {
+		return nil
+	}
+	var out []framework.DeployFinding
+	if s.Replicated() {
+		out = append(out, framework.DeployFinding{Refuse: true,
+			Problem: "OAuth state replay records in SQLite cannot be shared across replicas.",
+			Fix:     "Use a shared PostgreSQL replay store or run one replica."})
+	}
+	if !store.inMemory && s.Disk == framework.DiskEphemeral {
+		out = append(out, framework.DeployFinding{Refuse: true,
+			Problem: "The SQLite OAuth replay file is lost on redeploy with ephemeral disk.",
+			Fix:     "Use PostgreSQL or a SQLite file on persistent storage."})
+	}
+	if store.inMemory && s.ScaleToZero {
+		out = append(out, framework.DeployFinding{
+			Problem: "In-memory SQLite loses OAuth state replay records when the idle app stops.",
+			Fix:     "Use PostgreSQL or a SQLite file on persistent storage."})
 	}
 	return out
 }

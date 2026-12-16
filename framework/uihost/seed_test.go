@@ -117,3 +117,24 @@ func TestSeed_GlobalSeedsEvenWhenNotReferenced(t *testing.T) {
 		t.Errorf("global slice not seeded on a page that doesn't reference it")
 	}
 }
+
+func TestSeed_NonGlobalSignalReferencedOnlyInHeadHTML(t *testing.T) {
+	sig := store.New("uihostheadonly").String("token", "HeadDefault")
+
+	a := app.NewApp("seed-head-only")
+	a.RegisterScreen(app.NewScreen("/", &testHomeComp{}).WithTitle("HeadOnly"), nil)
+	ds := New(a, WithHeadHTML(`<meta name="probe" data-cui-signal="`+sig.Name()+`">`))
+	srv := httptest.NewServer(ds)
+	t.Cleanup(srv.Close)
+
+	resp, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	page := string(body)
+	if !strings.Contains(page, `"uihostheadonly.token":"HeadDefault"`) {
+		t.Errorf("non-global signal referenced only in WithHeadHTML was not seeded:\n%s", truncate(page, 1200))
+	}
+}

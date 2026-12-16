@@ -135,6 +135,14 @@ invariants:
     enforced_by:
       - test: framework/crud.TestCascadeLinkOntoUnreachableTargetIsNotFound
       - test: framework/crud.TestCascadeLinkRefusesInexactIntID
+  - id: batch-delete-requires-ids
+    rule: An HTTP batch delete with a null or empty ID marks the failing item, rolls back prior deletes and skips later items.
+    enforced_by:
+      - test: framework/crud.TestBatchDeleteMissingIDRollsBack
+  - id: batch-delete-many-requires-ids
+    rule: BatchDeleteMany refuses a list containing an empty ID without deleting any rows.
+    enforced_by:
+      - test: framework/crud.TestBatchDeleteManyMissingIDRollsBack
 decisions:
   - id: foreign-key-skips-relation-reachable
     date: 2026-11-14

@@ -172,39 +172,20 @@ type batchSpec struct {
 }
 
 // runBatch is the shared _batch scaffold: event stamps, no-store, the
-// JSON and scope gates, the body limit, the strict envelope decode, the
-// empty and MaxBatchSize refusals, the transaction, and on commit the
-// event loop, response hooks and envelope.
+// scope and JSON gates, the envelope admission, the item checks, the
+// transaction and its answer.
 func (ch *CrudHandler) runBatch(w http.ResponseWriter, r *http.Request, spec batchSpec) {
 	r = r.WithContext(withEventStamps(r.Context()))
 	w.Header().Set("Cache-Control", "no-store")
+	if !ch.requireScope(w, r, spec.op) {
+		return
+	}
 	if err := enforceJSONOnly(r); err != nil {
 		writeContentTypeError(w, r, err)
 		return
 	}
-	if !ch.requireScope(w, r, spec.op) {
-		return
-	}
-	limitJSONBody(w, r)
-	if err := decodeBatchEnvelope(r, spec.envelope, spec.key); err != nil {
-		if errors.Is(err, errBodyTooLarge) {
-			status, phrase := bodylimit.TooLargeRefusal()
-			writeJSONError(w, r, status, phrase)
-			return
-		}
-		writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidBody)
-		return
-	}
-	if spec.normalize != nil {
-		spec.normalize()
-	}
-	n := spec.count()
-	if n == 0 {
-		writeJSONError(w, r, http.StatusBadRequest, spec.empty)
-		return
-	}
-	if n > MaxBatchSize {
-		writeJSONError(w, r, http.StatusBadRequest, reasonBatchTooLarge, map[string]any{"size": n, "max": MaxBatchSize})
+	n, ok := admitBatch(w, r, spec)
+	if !ok {
 		return
 	}
 	if spec.checkItems != nil && !spec.checkItems(r) {
@@ -218,6 +199,49 @@ func (ch *CrudHandler) runBatch(w http.ResponseWriter, r *http.Request, spec bat
 	txErr := ch.inTx(WithAuditRequest(r.Context(), r), func(ctx context.Context, ch *CrudHandler) error {
 		return spec.tx(ctx, r, ch, results, hidden)
 	})
+	ch.settleBatch(w, r, spec, results, hidden, txErr)
+}
+
+// admitBatch reads the _batch envelope after the gates and answers a
+// refused one itself: a body past the cap, an invalid envelope, an empty
+// list or one past MaxBatchSize. n is the item count once admitted.
+func admitBatch(w http.ResponseWriter, r *http.Request, spec batchSpec) (n int, ok bool) {
+	limitJSONBody(w, r)
+	if err := decodeBatchEnvelope(r, spec.envelope, spec.key); err != nil {
+		writeBatchDecodeError(w, r, err)
+		return 0, false
+	}
+	if spec.normalize != nil {
+		spec.normalize()
+	}
+	n = spec.count()
+	if n == 0 {
+		writeJSONError(w, r, http.StatusBadRequest, spec.empty)
+		return 0, false
+	}
+	if n > MaxBatchSize {
+		writeJSONError(w, r, http.StatusBadRequest, reasonBatchTooLarge, map[string]any{"size": n, "max": MaxBatchSize})
+		return 0, false
+	}
+	return n, true
+}
+
+// writeBatchDecodeError answers a refused _batch envelope: 413 for a body
+// past the cap, else 400 invalid_body.
+func writeBatchDecodeError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, errBodyTooLarge) {
+		status, phrase := bodylimit.TooLargeRefusal()
+		writeJSONError(w, r, status, phrase)
+		return
+	}
+	writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidBody)
+}
+
+// settleBatch answers the batch's transaction: a failure that is not an
+// item's refusal as a bare 500, an aborted batch as its rolled-back
+// envelope, and a committed one after each item's event and the response
+// hooks.
+func (ch *CrudHandler) settleBatch(w http.ResponseWriter, r *http.Request, spec batchSpec, results []batchResult, hidden []bool, txErr error) {
 	if txErr != nil && !errors.Is(txErr, errBatchAborted) {
 		logf("crud: batch tx failed: %v", txErr)
 		writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
@@ -229,9 +253,9 @@ func (ch *CrudHandler) runBatch(w http.ResponseWriter, r *http.Request, spec bat
 				ch.EmitEvent(r.Context(), spec.event, res.Data)
 			}
 		}
-	}
-	if txErr == nil && spec.shape {
-		ch.shapeBatchResults(r, results, hidden)
+		if spec.shape {
+			ch.shapeBatchResults(r, results, hidden)
+		}
 	}
 	writeBatchResponse(w, r, BatchResponse{Committed: txErr == nil, Results: results})
 }
@@ -359,6 +383,10 @@ func (ch *CrudHandler) BatchDelete() http.HandlerFunc {
 			event: event.EntityDeleted,
 			tx: func(ctx context.Context, r *http.Request, ch *CrudHandler, results []batchResult, _ []bool) error {
 				for i, id := range req.IDs {
+					if id == "" {
+						results[i] = batchResult{Index: i, Error: reasonMissingID.Text(ctx), Reason: reasonMissingID.Code()}
+						return errBatchAborted
+					}
 					if !ch.itemPermitted(ctx, opDelete, id) {
 						results[i] = batchResult{Index: i, Error: reasonAccessDenied.Text(ctx), Reason: reasonAccessDenied.Code()}
 						return errBatchAborted

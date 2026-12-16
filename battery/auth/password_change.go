@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	"log/slog"
 	"net/http"
@@ -16,146 +17,231 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/embed"
 )
 
-func (c *CorePlugin) changePasswordHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if rejectCrossSiteForm(w, r) {
-			return
-		}
-		if !guardAuthLimit(c.loginLimit, w, r) {
-			return
-		}
-		ctx := r.Context()
-		if _, tokenAuth := TokenScopes(ctx); tokenAuth {
-			writeAuthError(w, r, http.StatusUnauthorized, reasonPasswordChangeToken)
-			return
-		}
-		if _, embedded := embed.GrantFromContext(ctx); embedded {
-			writeAuthError(w, r, http.StatusUnauthorized, reasonPasswordChangeEmbed)
-			return
-		}
-		sess, err := c.mgr.requestSession(r, false)
-		if err != nil {
-			writeAuthError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
-			return
-		}
-		if sess.PendingTwoFactor {
-			writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-			return
-		}
-		twoFA, err := c.mgr.twoFactorEnabled(ctx, sess.UserID)
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorStateLookupFailed)
-			return
-		}
-		if twoFA && !sess.TwoFactorVerified {
-			writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-			return
-		}
+func (c *CorePlugin) changePasswordHandler() http.HandlerFunc { return c.servePasswordChange }
 
-		var body struct {
-			Current  string  `json:"current_password"`
-			Password string  `json:"password"`
-			Confirm  *string `json:"confirm_password"`
-		}
-		if !decodeJSONLimited(w, r, &body) {
-			return
-		}
-		switch {
-		case body.Current == "":
-			writeAuthFieldError(w, r, reasonCurrentPasswordRequired, "current_password", schema.Violation{Reason: schema.ReasonRequired})
-			return
-		case body.Password == "":
-			writeAuthFieldError(w, r, reasonNewPasswordRequired, "password", schema.Violation{Reason: schema.ReasonRequired})
-			return
-		case len(body.Password) > 128:
-			writeAuthFieldError(w, r, reasonPasswordTooLong, "password", schema.Violation{Reason: schema.ReasonMaxLength, Params: map[string]any{"max": 128}})
-			return
-		case ValidatePasswordStrength(body.Password) != nil:
-			writeAuthFieldError(w, r, reasonPasswordTooShortField, "password", schema.Violation{Reason: schema.ReasonMinLength, Params: map[string]any{"min": RecommendedMinPasswordBytes}})
-			return
-		case body.Confirm != nil && *body.Confirm != body.Password:
-			writeAuthFieldError(w, r, reasonPasswordsMismatch, "confirm_password", schema.Violation{Reason: reasonConfirmMismatch})
-			return
-		}
-
-		store := c.mgr.UserStore()
-		setter, ok := store.(PasswordSetter)
-		if !ok {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonStoreNoPasswordSetter)
-			return
-		}
-		user, err := store.FindByID(ctx, sess.UserID)
-		if err != nil {
-			writeAuthError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
-			return
-		}
-		email, err := c.mgr.canonicalizeEmail(user.GetEmail())
-		if err != nil {
-			email = user.GetEmail()
-		}
-		if c.loginLimitAccount != nil {
-			if allowed, retry := c.loginLimitAccount.AllowContext(ctx, "account:"+email); !allowed {
-				w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
-				writeAuthError(w, r, http.StatusTooManyRequests, reasonRateLimit)
-				return
-			}
-		}
-		_, hash, err := store.FindByEmail(ctx, user.GetEmail())
-		if err != nil || !verifyPassword(body.Current, hash) {
-			c.mgr.emitSecurity(ctx, SecurityEvent{
-				Kind: "password.change_failed", UserID: sess.UserID, Remote: remoteHost(r),
-				Meta: map[string]string{"reason": "bad_credentials"},
-			})
-			writeAuthFieldError(w, r, reasonCurrentPasswordIncorrect, "current_password", schema.Violation{Reason: reasonCurrentMismatch})
-			return
-		}
-		if body.Password == body.Current {
-			writeAuthFieldError(w, r, reasonPasswordUnchanged, "password", schema.Violation{Reason: reasonMustDiffer})
-			return
-		}
-
-		newHash, err := HashPassword(body.Password)
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonHashFailed)
-			return
-		}
-		if err := swapPassword(ctx, store, setter, sess.UserID, user.GetEmail(), hash, newHash); err != nil {
-			if errors.Is(err, errPasswordMoved) {
-				c.mgr.emitSecurity(ctx, SecurityEvent{
-					Kind: "password.change_failed", UserID: sess.UserID, Remote: remoteHost(r),
-					Meta: map[string]string{"reason": "credential_changed"},
-				})
-				writeAuthFieldError(w, r, reasonCurrentPasswordIncorrect, "current_password", schema.Violation{Reason: reasonCurrentMismatch})
-				return
-			}
-			writeAuthError(w, r, http.StatusInternalServerError, reasonSetPasswordFailed)
-			return
-		}
-		c.mgr.emitSecurity(ctx, SecurityEvent{Kind: "password.changed", UserID: sess.UserID, Remote: remoteHost(r)})
-
-		if p, ok := c.mgr.Plugin("password-reset"); ok {
-			if reset, ok := p.(*PasswordResetPlugin); ok {
-				reset.dropLinks(ctx, sess.UserID, "password_change", remoteHost(r))
-			}
-		}
-		if err := c.mgr.revokeUserSessions(ctx, sess.UserID, "password_change", remoteHost(r)); err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonChangeIncomplete)
-			return
-		}
-		if err := c.mgr.dropMagicLinks(ctx, sess.UserID, "password_change", remoteHost(r)); err != nil {
-			slog.Warn("magic-link purge failed", "reason", "password_change",
-				"user_hash", hashedIdentifier(sess.UserID), "err", err)
-		}
-		_ = c.mgr.SessionStore().Delete(ctx, sess.Token)
-
-		writeCredentialHeaders(w)
-		if fresh, ok := c.remint(ctx, sess, user.GetEmail(), newHash); ok {
-			mintSessionCookie(w, c.mgr.Config(), fresh.Token, fresh.ExpiresAt)
-		} else {
-			mintSessionCookie(w, c.mgr.Config(), "", time.Time{})
-		}
-		writeAuthJSON(w, r, http.StatusOK, map[string]any{"updated": true}, skipCredentialHeaders)
+// servePasswordChange swaps the password behind a verified current one,
+// then signs every other session and mailed sign-in out.
+func (c *CorePlugin) servePasswordChange(w http.ResponseWriter, r *http.Request) {
+	if rejectCrossSiteForm(w, r) {
+		return
 	}
+	sess, ok := c.changePasswordSession(w, r)
+	if !ok {
+		return
+	}
+	if refuseUndecodedMediaType(w, r, false) {
+		return
+	}
+	if !guardAuthLimit(c.loginLimit, w, r) {
+		return
+	}
+	body, ok := decodePasswordChange(w, r)
+	if !ok {
+		return
+	}
+	store := c.mgr.UserStore()
+	setter, ok := store.(PasswordSetter)
+	if !ok {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonStoreNoPasswordSetter)
+		return
+	}
+	user, hash, ok := c.currentPasswordHash(w, r, store, sess, body)
+	if !ok {
+		return
+	}
+	newHash, err := HashPassword(body.Password)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonHashFailed)
+		return
+	}
+	if !c.swapCheckedPassword(w, r, store, setter, sess, user, hash, newHash) {
+		return
+	}
+	c.mgr.emitSecurity(r.Context(), SecurityEvent{Kind: "password.changed", UserID: sess.UserID, Remote: remoteHost(r)})
+	if !c.purgeAfterChange(w, r, sess) {
+		return
+	}
+	c.finishPasswordChange(w, r, sess, user.GetEmail(), newHash)
+}
+
+// changePasswordSession is the interactive session a password change
+// needs: no API-token or embed caller, no pending second factor, and the
+// second factor proven when the account has one. ok is false once answered.
+func (c *CorePlugin) changePasswordSession(w http.ResponseWriter, r *http.Request) (sess *Session, ok bool) {
+	ctx := r.Context()
+	if _, tokenAuth := TokenScopes(ctx); tokenAuth {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonPasswordChangeToken)
+		return nil, false
+	}
+	if _, embedded := embed.GrantFromContext(ctx); embedded {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonPasswordChangeEmbed)
+		return nil, false
+	}
+	sess, err := c.mgr.requestSession(r, false)
+	if err != nil {
+		writeAuthError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
+		return nil, false
+	}
+	if !c.mgr.requireSessionUser(w, r, sess.UserID) {
+		return nil, false
+	}
+	if sess.PendingTwoFactor {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return nil, false
+	}
+	twoFA, err := c.mgr.twoFactorEnabled(ctx, sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorStateLookupFailed)
+		return nil, false
+	}
+	if twoFA && !sess.TwoFactorVerified {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return nil, false
+	}
+	return sess, true
+}
+
+// passwordChangeBody is the JSON a password change posts.
+type passwordChangeBody struct {
+	Current  string  `json:"current_password"`
+	Password string  `json:"password"`
+	Confirm  *string `json:"confirm_password"`
+}
+
+// decodePasswordChange reads the body and answers 422 for a missing
+// password, one over 128 bytes, a too short one or an unconfirmed one.
+// ok is false once answered.
+func decodePasswordChange(w http.ResponseWriter, r *http.Request) (body passwordChangeBody, ok bool) {
+	if !decodeJSONLimited(w, r, &body) {
+		return body, false
+	}
+	switch {
+	case body.Current == "":
+		writeAuthFieldError(w, r, reasonCurrentPasswordRequired, "current_password", schema.Violation{Reason: schema.ReasonRequired})
+	case body.Password == "":
+		writeAuthFieldError(w, r, reasonNewPasswordRequired, "password", schema.Violation{Reason: schema.ReasonRequired})
+	case len(body.Password) > 128:
+		writeAuthFieldError(w, r, reasonPasswordTooLong, "password", schema.Violation{Reason: schema.ReasonMaxLength, Params: map[string]any{"max": 128}})
+	case ValidatePasswordStrength(body.Password) != nil:
+		writeAuthFieldError(w, r, reasonPasswordTooShortField, "password", schema.Violation{Reason: schema.ReasonMinLength, Params: map[string]any{"min": RecommendedMinPasswordBytes}})
+	case body.Confirm != nil && *body.Confirm != body.Password:
+		writeAuthFieldError(w, r, reasonPasswordsMismatch, "confirm_password", schema.Violation{Reason: reasonConfirmMismatch})
+	default:
+		return body, true
+	}
+	return body, false
+}
+
+// accountKey is the address the per-account login budget is keyed on: the
+// canonical one, or the stored one when it does not canonicalize.
+func (c *CorePlugin) accountKey(user User) string {
+	email, err := c.mgr.canonicalizeEmail(user.GetEmail())
+	if err != nil {
+		return user.GetEmail()
+	}
+	return email
+}
+
+// currentPasswordHash checks body.Current against the account's stored
+// hash once the per-account login budget admits the guess. It answers 401,
+// 429 or 422 itself; ok is false once answered.
+func (c *CorePlugin) currentPasswordHash(w http.ResponseWriter, r *http.Request, store UserStore, sess *Session, body passwordChangeBody) (user User, hash string, ok bool) {
+	ctx := r.Context()
+	user, err := store.FindByID(ctx, sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
+		return nil, "", false
+	}
+	if !guardAccountLimit(c.loginLimitAccount, w, r, "account:"+c.accountKey(user)) {
+		return nil, "", false
+	}
+	_, hash, err = store.FindByEmail(ctx, user.GetEmail())
+	if err != nil || !verifyPassword(body.Current, hash) {
+		c.mgr.emitSecurity(ctx, SecurityEvent{
+			Kind: "password.change_failed", UserID: sess.UserID, Remote: remoteHost(r),
+			Meta: map[string]string{"reason": "bad_credentials"},
+		})
+		writeAuthFieldError(w, r, reasonCurrentPasswordIncorrect, "current_password", schema.Violation{Reason: reasonCurrentMismatch})
+		return nil, "", false
+	}
+	if body.Password == body.Current {
+		writeAuthFieldError(w, r, reasonPasswordUnchanged, "password", schema.Violation{Reason: reasonMustDiffer})
+		return nil, "", false
+	}
+	return user, hash, true
+}
+
+// guardAccountLimit spends the per-account login budget for key, answering 429 when it is used up.
+func guardAccountLimit(rl *RateLimiter, w http.ResponseWriter, r *http.Request, key string) bool {
+	if rl == nil {
+		return true
+	}
+	allowed, retry := rl.AllowContext(r.Context(), key)
+	if allowed {
+		return true
+	}
+	w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
+	writeAuthError(w, r, http.StatusTooManyRequests, reasonRateLimit)
+	return false
+}
+
+// swapCheckedPassword writes newHash only while hash is stored, answering
+// 500, or 422 when the credential moved meanwhile. ok is false once answered.
+func (c *CorePlugin) swapCheckedPassword(w http.ResponseWriter, r *http.Request, store UserStore, setter PasswordSetter, sess *Session, user User, hash, newHash string) bool {
+	err := swapPassword(r.Context(), store, setter, sess.UserID, user.GetEmail(), hash, newHash)
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, errPasswordMoved) {
+		c.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind: "password.change_failed", UserID: sess.UserID, Remote: remoteHost(r),
+			Meta: map[string]string{"reason": "credential_changed"},
+		})
+		writeAuthFieldError(w, r, reasonCurrentPasswordIncorrect, "current_password", schema.Violation{Reason: reasonCurrentMismatch})
+		return false
+	}
+	writeAuthError(w, r, http.StatusInternalServerError, reasonSetPasswordFailed)
+	return false
+}
+
+// purgeAfterChange drops the reset links, signs the other sessions out and
+// drops the mailed sign-ins, each even after the last failed. A failure
+// answers 500; it reports whether to go on.
+func (c *CorePlugin) purgeAfterChange(w http.ResponseWriter, r *http.Request, sess *Session) bool {
+	ctx, remote := r.Context(), remoteHost(r)
+	var linkErr error
+	if p, ok := c.mgr.Plugin("password-reset"); ok {
+		if reset, ok := p.(*PasswordResetPlugin); ok {
+			linkErr = reset.dropLinks(ctx, sess.UserID, "password_change", remote)
+		}
+	}
+	revokeErr := c.mgr.revokeUserSessions(ctx, sess.UserID, "password_change", remote)
+	linkErr = errors.Join(linkErr, c.mgr.dropMagicLinks(ctx, sess.UserID, "password_change", remote))
+	switch {
+	case revokeErr != nil:
+		writeAuthError(w, r, http.StatusInternalServerError, reasonChangeIncomplete)
+		return false
+	case linkErr != nil:
+		slog.Warn("magic-link purge failed", "reason", "password_change",
+			"user_hash", hashedIdentifier(sess.UserID), "err", linkErr)
+		writeAuthError(w, r, http.StatusInternalServerError, reasonChangeLinksRemain)
+		return false
+	}
+	return true
+}
+
+// finishPasswordChange drops the caller's old session and answers on a fresh one.
+func (c *CorePlugin) finishPasswordChange(w http.ResponseWriter, r *http.Request, sess *Session, email, newHash string) {
+	ctx := r.Context()
+	_ = c.mgr.SessionStore().Delete(ctx, sess.Token)
+
+	writeCredentialHeaders(w)
+	if fresh, ok := c.remint(ctx, sess, email, newHash); ok {
+		mintSessionCookie(w, c.mgr.Config(), fresh.Token, fresh.ExpiresAt)
+	} else {
+		mintSessionCookie(w, c.mgr.Config(), "", time.Time{})
+	}
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"updated": true}, skipCredentialHeaders)
 }
 
 func (c *CorePlugin) remint(ctx context.Context, old *Session, email, newHash string) (*Session, bool) {
@@ -226,9 +312,7 @@ func swapPassword(ctx context.Context, store UserStore, setter PasswordSetter, u
 func (m *AuthManager) revokeUserSessions(ctx context.Context, userID, reason, remote string) error {
 	purger, ok := m.SessionStore().(SessionUserPurger)
 	if !ok {
-		slog.Warn("could not revoke existing sessions: session store does not implement SessionUserPurger",
-			"reason", reason, "user_hash", hashedIdentifier(userID))
-		return nil
+		return fmt.Errorf("auth: session store %T does not implement SessionUserPurger, so the user's other sessions stay signed in", m.SessionStore())
 	}
 	n, err := purger.DeleteByUser(ctx, userID)
 	if err != nil {
@@ -270,14 +354,12 @@ func (m *AuthManager) dropMagicLinks(ctx context.Context, userID, reason, remote
 	if err != nil {
 		email = user.GetEmail()
 	}
-	var firstErr error
+	var failed error
 	for _, f := range flows {
 		n, supported, err := purgePurposeTokens(ctx, f.store, f.purpose, email)
 		switch {
 		case err != nil:
-			if firstErr == nil {
-				firstErr = err
-			}
+			failed = errors.Join(failed, err)
 		case !supported:
 			slog.Warn("could not drop outstanding mailed sign-ins: token store does not implement MagicLinkTokenPurger",
 				"flow", string(f.purpose), "reason", reason, "user_hash", hashedIdentifier(userID))
@@ -288,7 +370,7 @@ func (m *AuthManager) dropMagicLinks(ctx context.Context, userID, reason, remote
 			})
 		}
 	}
-	return firstErr
+	return failed
 }
 
 func writeAuthFieldError(w http.ResponseWriter, r *http.Request, reason i18n.Phrase, field string, why schema.Violation) {

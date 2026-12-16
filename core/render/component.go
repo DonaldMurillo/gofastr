@@ -12,7 +12,7 @@ var (
 
 // RegisterComponent stores fn, a func(T) HTML, under name; it panics on a nil fn.
 func RegisterComponent(name string, fn any) {
-	if fn == nil {
+	if isNilFunc(fn) {
 		panic("render: RegisterComponent called with nil function")
 	}
 	componentMu.Lock()

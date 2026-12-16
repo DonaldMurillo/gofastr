@@ -250,39 +250,70 @@ func TestPublishScopedReachesOnlyAdmittedSubscribers(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, ev := range scopeMatrix {
-			before := map[string]int{}
-			for i := range scopeMatrix {
-				ds, _ := s.ListDeliveries(ctx, string(rune('a'+i)), 0)
-				before[string(rune('a'+i))] = len(ds)
-			}
-			n, err := m.PublishScoped(ctx, ev, "order.created", []byte(`{}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := 0
-			for i, sc := range scopeMatrix {
-				id := string(rune('a' + i))
-				ds, _ := s.ListDeliveries(ctx, id, 0)
-				got := len(ds) - before[id]
-				if sc.Admits(ev) {
-					want++
-					if got != 1 {
-						t.Errorf("event %+v: subscriber %+v got %d deliveries, want 1", ev, sc, got)
-					} else if ds[0].Owner != ev.Owner {
-						t.Errorf("event %+v: delivery owner %q", ev, ds[0].Owner)
-					}
-				} else if got != 0 {
-					t.Errorf("event %+v leaked to subscriber %+v", ev, sc)
-				}
-			}
-			if n != want {
-				t.Errorf("PublishScoped(%+v) = %d, want %d", ev, n, want)
-			}
+			checkPublishScopedEvent(t, ctx, s, m, ev)
 		}
 		if ds, _ := s.ListDeliveries(ctx, "paused", 0); len(ds) != 0 {
 			t.Errorf("paused subscriber got %d deliveries", len(ds))
 		}
 	})
+}
+
+func checkPublishScopedEvent(t *testing.T, ctx context.Context, s ScopedStore, m *Manager, ev Scope) {
+	t.Helper()
+	seen := make(map[string]map[string]bool, len(scopeMatrix))
+	for i := range scopeMatrix {
+		id := string(rune('a' + i))
+		seen[id] = deliveryIDSet(ctx, s, id)
+	}
+	n, err := m.PublishScoped(ctx, ev, "order.created", []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0
+	for i, sc := range scopeMatrix {
+		id := string(rune('a' + i))
+		added := addedDeliveries(ctx, s, id, seen[id])
+		if sc.Admits(ev) {
+			want++
+			assertAdmittedDelivery(t, ev, sc, added)
+		} else if len(added) != 0 {
+			t.Errorf("event %+v leaked to subscriber %+v", ev, sc)
+		}
+	}
+	if n != want {
+		t.Errorf("PublishScoped(%+v) = %d, want %d", ev, n, want)
+	}
+}
+
+func deliveryIDSet(ctx context.Context, s ScopedStore, id string) map[string]bool {
+	ds, _ := s.ListDeliveries(ctx, id, 0)
+	ids := make(map[string]bool, len(ds))
+	for _, d := range ds {
+		ids[d.ID] = true
+	}
+	return ids
+}
+
+func addedDeliveries(ctx context.Context, s ScopedStore, id string, seen map[string]bool) []Delivery {
+	ds, _ := s.ListDeliveries(ctx, id, 0)
+	var added []Delivery
+	for _, d := range ds {
+		if !seen[d.ID] {
+			added = append(added, d)
+		}
+	}
+	return added
+}
+
+func assertAdmittedDelivery(t *testing.T, ev, sc Scope, added []Delivery) {
+	t.Helper()
+	if len(added) != 1 {
+		t.Errorf("event %+v: subscriber %+v got %d deliveries, want 1", ev, sc, len(added))
+		return
+	}
+	if added[0].Owner != ev.Owner {
+		t.Errorf("event %+v: delivery owner %q", ev, added[0].Owner)
+	}
 }
 
 // The bridge publishes a CRUD event under the owner and tenant it stamps,

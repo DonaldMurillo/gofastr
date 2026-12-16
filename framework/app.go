@@ -124,13 +124,12 @@ func (a *App) checkIdempotencyInFlightTTL() error {
 		return nil
 	}
 	store, reports := a.idempotency.Store.(middleware.InFlightTTLStore)
-	budget := a.requestBudget()
 	if !reports {
 		a.Logger().Warn("framework: the idempotency store does not report its in-flight TTL " +
 			"(implement middleware.InFlightTTLStore): a handler that outlives the claim may be executed again by a retry")
 		return nil
 	}
-	if budget <= 0 {
+	if a.requestBudget() <= 0 {
 		if a.noDefaults || a.Config.DisableRequestTimeout {
 			a.Logger().Warn(fmt.Sprintf("framework: no request deadline is configured (DisableRequestTimeout), so the "+
 				"idempotency store's in-flight TTL (%s) is not checked: a handler that runs longer than the claim "+
@@ -138,11 +137,17 @@ func (a *App) checkIdempotencyInFlightTTL() error {
 		}
 		return nil
 	}
+	budget, exempt := a.longestBudget()
 	if ttl := store.InFlightTTL(); ttl <= budget {
-		return fmt.Errorf("framework: the idempotency store's in-flight TTL (%s) must be longer than RequestTimeout (%s): "+
+		return fmt.Errorf("framework: the idempotency store's in-flight TTL (%s) must be longer than the enforced request deadline (%s): "+
 			"a claim that expires while the handler still runs lets a retry execute it again; raise the store's "+
-			"in-flight TTL (WithMemoryIdempotencyInFlightTTL / WithSQLIdempotencyInFlightTTL) or lower RequestTimeout",
+			"in-flight TTL (WithMemoryIdempotencyInFlightTTL / WithSQLIdempotencyInFlightTTL) or lower RequestTimeout or the route's budget",
 			ttl, budget)
+	}
+	if exempt {
+		a.Logger().Warn(fmt.Sprintf("framework: a route is exempt from the request timeout, so the "+
+			"idempotency store's in-flight TTL (%s) is not checked for it: a handler that runs longer than the claim "+
+			"may be executed again by a retry", store.InFlightTTL()))
 	}
 	return nil
 }
@@ -155,6 +160,13 @@ func (a *App) requestBudget() time.Duration {
 		return a.Config.RequestTimeout
 	}
 	return defaultRequestTimeout
+}
+
+// longestBudget is the longest request deadline a route is enforced under,
+// the app-wide one or a route or group budget, and whether a route has none.
+func (a *App) longestBudget() (budget time.Duration, exempt bool) {
+	longest, exempt := a.router.LongestBudget()
+	return max(a.requestBudget(), longest), exempt
 }
 
 func (a *App) checkRequestWriteTimeouts() error {
@@ -305,6 +317,8 @@ type App struct {
 	mcpIntrospection           bool
 	mcpControl                 bool
 	mcpControlGate             func(ctx context.Context) error
+	liveAdminIntrospection     *LiveAdminIntrospectionConfig
+	liveAdminHTTPMounted       atomic.Bool
 	localRunInfo               LocalRunInfo
 	mcpRegistrars              []func(*mcp.Server) error
 	mcpApps                    []mcp.AppConfig
@@ -1289,6 +1303,7 @@ func (a *App) attachEventFanout() {
 
 func (a *App) wireModules() {
 	a.modules = NewModuleManager(a.DB, a.fanout)
+	a.router.SetRegistrationOwner(a.modules.currentModule, a.modules.Enabled)
 	a.router.SetRegisterHook(func(method, pattern string) {
 		a.modules.recordRoute(method, pattern)
 	})
@@ -2026,46 +2041,7 @@ func (a *App) InitPlugins() (err error) {
 	}
 	a.reserveEmbedPrefixes()
 	a.probeReadinessRegistrars()
-	for _, register := range a.mcpRegistrars {
-		if err := register(a.MCP); err != nil {
-			return fmt.Errorf("register MCP tools: %w", err)
-		}
-	}
-
-	if a.mcpIntrospection {
-		if err := a.registerIntrospectionTools(); err != nil {
-			if !a.mcpIntrospectionDevImplied {
-				return err
-			}
-			a.Logger().Warn("dev MCP introspection tools partially skipped", "error", err)
-		}
-		if err := a.registerContractTools(); err != nil {
-			if !a.mcpIntrospectionDevImplied {
-				return err
-			}
-			a.Logger().Warn("dev MCP contract tools partially skipped", "error", err)
-		}
-		if dev.DevMCPEnabled() {
-			if err := a.registerContractDevTools(); err != nil {
-				a.Logger().Warn("dev MCP contract source tools partially skipped", "error", err)
-			}
-		}
-	}
-	if a.mcpControl {
-		if err := a.registerControlTools(); err != nil {
-			if !a.mcpControlDevImplied {
-				return err
-			}
-			a.Logger().Warn("dev MCP control tools partially skipped", "error", err)
-		}
-	}
-	for _, appCfg := range a.mcpApps {
-		if err := a.MCP.RegisterApp(appCfg); err != nil {
-			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
-		}
-	}
-
-	return nil
+	return a.initMCPTools()
 }
 
 // Events returns the application's event bus.

@@ -6,15 +6,17 @@
 
 Client → server methods:
 - `initialize` — negotiates protocol version, `loadSession` (when `SessionLoader` is implemented), explicit `promptCapabilities` (text + `resource_link`), `mcpCapabilities` (`http: false, sse: false`), and optional `authMethods`.
-- `authenticate` — runs `Options.Authenticate` (when `AuthMethods` is non-empty, session methods return `-32000` until authentication succeeds).
+- `authenticate` — runs `Options.Authenticate` (when `AuthMethods` is non-empty, session methods return `-32000` until authentication succeeds; a failing callback returns `-32000` with a fixed message).
 - `session/new` — creates a session via `Agent.NewSession(ctx, cwd)` (bounded by `Options.MaxSessions`, default `1024`, with `SessionOverflowRefuse` or `SessionOverflowEvictOldest`).
-- `session/load` — replays a stored session as `user_message_chunk` / `agent_message_chunk` updates (refused mid-turn with `-32600`).
+- `session/load` — replays a stored session as `user_message_chunk` / `agent_message_chunk` updates (refused mid-turn with `-32600`; `ErrSessionNotFound` returns `-32002` with a fixed message).
 - `session/prompt` — executes one turn via `Session.Prompt` and returns a stop reason (`end_turn`, `refusal`, `cancelled`, …).
 - `session/cancel` — notification cancelling the active prompt's `ctx`.
 
 Server → client updates during a turn:
 - `session/update` notifications: `agent_message_chunk`, `user_message_chunk`, `plan`, `tool_call`, `tool_call_update`.
-- `session/request_permission` request: blocks until the user approves or rejects an action; malformed answers always resolve as `OutcomeCancelled`.
+  An initial `tool_call` always includes `title`, even when empty. A later
+  `tool_call_update` can omit `title` to leave it unchanged.
+- `session/request_permission` request: blocks until the user approves or rejects an action; malformed answers and selections whose `optionId` was not offered always resolve as `OutcomeCancelled`.
 
 ## Embedding `core/acp`
 
@@ -51,7 +53,7 @@ func main() {
 ```
 
 Key runtime guarantees:
-- **Panic & error safety:** panics in `Authenticate`, `NewSession`, `LoadSession`, or `Prompt` recover into a generic internal-error JSON-RPC response and log server-side without crashing the process or leaking panic values over the wire.
+- **Panic & error safety:** panics in `Authenticate`, `NewSession`, `LoadSession`, or `Prompt` recover into a fixed JSON-RPC error response and log server-side without crashing the process or leaking panic values over the wire. Errors returned by `Authenticate`, `NewSession`, `LoadSession` (including wrapped `ErrSessionNotFound`), and `Prompt` answer with fixed messages so backend details stay server-side.
 - **Strict capability boundaries:** unsupported prompt blocks (images/audio), client `mcpServers`, `additionalDirectories`, and unadvertised methods fail cleanly with standard JSON-RPC errors rather than being silently ignored.
 - **Kiln adapter (`kiln/acp`):** journals prompts into the session, streams tool calls as `tool_call`/`tool_call_update`, gates destructive tools and `approve_plan` behind `session/request_permission`, and accepts a model via `kiln/acp.WithProvider`.
 

@@ -601,7 +601,7 @@ func parseLanguageRange(part string) (string, float64) {
 	for n := 0; params != "" && n < maxAcceptLanguageParams; n++ {
 		var kv string
 		kv, params, _ = strings.Cut(params, ";")
-		if value, ok := strings.CutPrefix(strings.TrimSpace(kv), "q="); ok {
+		if name, value, ok := strings.Cut(strings.TrimSpace(kv), "="); ok && asciicase.EqualFold(name, "q") {
 			f, err := strconv.ParseFloat(value, 64)
 			valid = err == nil && f >= 0 && f <= 1
 			q = f
@@ -656,7 +656,14 @@ func normalize(s string) string {
 }
 
 func mergeParams(in []map[string]any) map[string]any {
-	out := map[string]any{}
+	total := 0
+	for _, p := range in {
+		total += len(p)
+	}
+	if total == 0 {
+		return nil
+	}
+	out := make(map[string]any, total)
 	for _, p := range in {
 		maps.Copy(out, p)
 	}

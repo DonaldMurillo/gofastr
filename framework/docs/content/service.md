@@ -52,7 +52,7 @@ Like `battery/desktop`, `battery/service` opens an owner-only state directory (`
 | `<app> service status` | Prints running state, PID, and listen address |
 | `<app> service open` | Opens the authenticated browser UI (exchanges a short-lived local token for an HttpOnly session cookie) |
 | `<app> service run` | Runs in the foreground (useful for local development and debugging) |
-| `<app> service logs` | Tails the daemon's log file |
+| `<app> service logs` | Tails the daemon's log. Use `-n 0 -f` to see only new entries. |
 | `<app> service mcp` | Bridges stdio MCP to the running daemon with its local credential |
 
 Distribute service binaries with `gofastr release --service` so the generated `install.sh` / `install.ps1` automatically run `<app> service install` (see [Release](release.md)).

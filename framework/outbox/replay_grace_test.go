@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // assertReplayRestartsGrace seeds an old event whose "svc" delivery was
@@ -15,7 +17,11 @@ import (
 func assertReplayRestartsGrace(t *testing.T, db *sql.DB, o *Outbox, replay func(*Outbox, string) error) {
 	t.Helper()
 	ctx := context.Background()
-	tx, _ := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
 	id, err := o.Append(ctx, tx, "t", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -35,11 +41,17 @@ func assertReplayRestartsGrace(t *testing.T, db *sql.DB, o *Outbox, replay func(
 	if err := replay(o, id); err != nil {
 		t.Fatalf("replay: %v", err)
 	}
-	o.pump(ctx)
+	if n := o.pump(ctx); n != 1 {
+		t.Fatalf("pump claimed %d deliveries after replay, want one", n)
+	}
 
-	if d := findDelivery(t, mustDeliveries(t, o, id), "svc"); d.Status != "pending" {
+	d := findDelivery(t, mustDeliveries(t, o, id), "svc")
+	if d.Status != "pending" {
 		t.Fatalf("replayed delivery = %q (%s) after a pump on a replica without the handler; want pending: the replay inherited the expired grace",
 			d.Status, d.LastError)
+	}
+	if d.NextAttemptAt == nil || d.Attempts != 0 {
+		t.Fatalf("replayed delivery has next attempt %v and %d attempts, want a scheduled retry with no attempts spent", d.NextAttemptAt, d.Attempts)
 	}
 }
 
@@ -64,6 +76,19 @@ func TestPGReplayRestartsHandlerGrace(t *testing.T) {
 	for _, s := range replaySurfaces {
 		t.Run(s.name, func(t *testing.T) {
 			db, o := pgOutbox(t, WithHandlerGrace(time.Hour))
+			assertReplayRestartsGrace(t, db, o, s.replay)
+		})
+	}
+}
+
+func TestReplayPositionalBindings(t *testing.T) {
+	for _, s := range replaySurfaces {
+		t.Run(s.name, func(t *testing.T) {
+			db := sqltest.OpenPositional(t)
+			o, err := New(db, WithHandlerGrace(time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
 			assertReplayRestartsGrace(t, db, o, s.replay)
 		})
 	}

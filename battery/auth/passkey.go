@@ -339,7 +339,9 @@ func (p *PasskeyPlugin) Init(mgr *AuthManager) error {
 	return nil
 }
 
-// RegisterRoutes mounts the passkey endpoints.
+// RegisterRoutes mounts the passkey endpoints. Each refuses a request that
+// has no session or no JSON body before its limiter counts, so a forged
+// cross-site post spends none of the visitor's budget.
 func (p *PasskeyPlugin) RegisterRoutes(r *router.Router, basePath string) {
 	r = r.Group("", browserAccountOnly)
 	r.Post(basePath+"/passkey/login/options", http.HandlerFunc(p.loginOptionsHandler))
@@ -358,7 +360,7 @@ const maxUserHandleLen = 64
 var b64url = base64.RawURLEncoding
 
 func (p *PasskeyPlugin) requireFullSession(w http.ResponseWriter, r *http.Request) (*Session, bool) {
-	if rejectInProcessAccountOperation(w, r) {
+	if rejectInProcessAccountOperation(w, r) || rejectDelegatedCaller(w, r) {
 		return nil, false
 	}
 	sess, status, reason := p.fullSession(r)
@@ -373,6 +375,9 @@ func (p *PasskeyPlugin) fullSession(r *http.Request) (*Session, int, i18n.Phrase
 	sess, err := p.mgr.requestSession(r, false)
 	if err != nil {
 		return nil, http.StatusUnauthorized, reasonNotAuthenticated
+	}
+	if status, reason, ok := p.mgr.checkSessionUser(r.Context(), sess.UserID); !ok {
+		return nil, status, reason
 	}
 	if sess.PendingTwoFactor {
 		return nil, http.StatusForbidden, reason2faRequired
@@ -410,11 +415,8 @@ func requireJSON(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (p *PasskeyPlugin) registerOptionsHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) || !requireJSON(w, r) {
-		return
-	}
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
 	opts := readOptions(w, r)
@@ -554,11 +556,8 @@ func passkeyName(s string) (string, bool) {
 }
 
 func (p *PasskeyPlugin) registerHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
-		return
-	}
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
 	snap, err := p.mgr.snapshotCredential(r.Context(), sess.UserID)
@@ -566,87 +565,121 @@ func (p *PasskeyPlugin) registerHandler(w http.ResponseWriter, r *http.Request) 
 		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
 		return
 	}
-	var body struct {
-		Name              string   `json:"name"`
-		ID                string   `json:"id"`
-		ClientDataJSON    string   `json:"clientDataJSON"`
-		AttestationObject string   `json:"attestationObject"`
-		Transports        []string `json:"transports"`
-		Binding           string   `json:"binding"`
-	}
+	var body registrationBody
 	if !decodeJSONLimited(w, r, &body) {
 		return
 	}
-	name, ok := passkeyName(body.Name)
+	cred, conditional, ok := p.verifiedRegistration(w, r, sess, &body)
 	if !ok {
-		writeAuthError(w, r, http.StatusBadRequest, reasonNameTooLong)
 		return
 	}
-	f, err := decodeB64Fields(map[string]string{"id": body.ID, "clientDataJSON": body.ClientDataJSON, "attestationObject": body.AttestationObject})
-	if err != nil {
-		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
-		return
-	}
-	challenge, err := p.rp.checkClientData(f["clientDataJSON"], "webauthn.create")
-	if err != nil {
-		p.refuse(w, r, sess.UserID, "register", "client_data", err)
-		return
-	}
-	purpose, owner, err := redeemAnyPurpose(r.Context(), p.challenges, challenge, purposePasskeyRegister, purposePasskeyRegisterQuiet)
-	if err != nil || owner != sess.UserID {
-		p.refuse(w, r, sess.UserID, "register", "challenge", errors.New("challenge unknown, spent, expired or another account's"))
-		return
-	}
-	if bound, err := redeemPurposeToken(r.Context(), p.challenges, purposePasskeyRegisterSession, body.Binding); body.Binding == "" || err != nil || bound != registrationBinding(challenge, sess) {
-		p.refuse(w, r, sess.UserID, "register", "session", errors.New("challenge was issued to another session"))
-		return
-	}
-	res, err := p.rp.verifyAttestation(f["attestationObject"], purpose == purposePasskeyRegisterQuiet)
-	if err != nil {
-		p.refuse(w, r, sess.UserID, "register", "attestation", err)
-		return
-	}
-	if string(res.credID) != string(f["id"]) {
-		p.refuse(w, r, sess.UserID, "register", "credential_mismatch", errors.New("credential id does not match the attestation"))
-		return
-	}
-	now := time.Now().UTC()
-	cred := PasskeyCredential{
-		ID: res.credID, UserID: sess.UserID, PublicKey: res.publicKey, Algorithm: res.alg,
-		SignCount: res.signCount, Name: name, BackupEligible: res.backupEligible, BackedUp: res.backedUp,
-		Transports: passkeyTransports(body.Transports), AAGUID: res.aaguid, CreatedAt: now,
-	}
-	if err := p.store.AddPasskey(r.Context(), cred, p.config.MaxPerUser); err != nil {
-		if errors.Is(err, ErrPasskeyExists) {
-			writeAuthError(w, r, http.StatusConflict, reasonPasskeyAlreadyRegistered)
-			return
-		}
-		if errors.Is(err, ErrPasskeyLimit) {
-			writeAuthError(w, r, http.StatusConflict, reasonPasskeyLimit)
-			return
-		}
-		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeySaveFailed)
-		return
-	}
-	if _, err := p.mgr.SessionStore().Get(r.Context(), sess.Token); err != nil || snap.moved(r.Context(), p.mgr) {
-		undo, cancel := undoContext(r.Context())
-		_, err := p.store.DeletePasskey(undo, sess.UserID, cred.ID)
-		cancel()
-		if err != nil {
-			slog.Error("auth: removing a passkey registered across a credential change failed",
-				"user_hash", hashedIdentifier(sess.UserID), "err", err)
-			writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeySaveFailed)
-			return
-		}
-		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
+	if !p.storeRegistration(w, r, sess, snap, cred) {
 		return
 	}
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{
 		Kind: "passkey.registered", UserID: sess.UserID, Remote: remoteHost(r),
-		Meta: map[string]string{"alg": strconv.FormatInt(res.alg, 10), "backup_eligible": strconv.FormatBool(res.backupEligible), "conditional": strconv.FormatBool(purpose == purposePasskeyRegisterQuiet)},
+		Meta: map[string]string{"alg": strconv.FormatInt(cred.Algorithm, 10), "backup_eligible": strconv.FormatBool(cred.BackupEligible), "conditional": strconv.FormatBool(conditional)},
 	})
 	p.noticeAdded(r, sess.UserID, cred)
 	writeAuthJSON(w, r, http.StatusCreated, passkeyView(cred))
+}
+
+// registrationBody is what the browser posts to finish a create ceremony.
+type registrationBody struct {
+	Name              string   `json:"name"`
+	ID                string   `json:"id"`
+	ClientDataJSON    string   `json:"clientDataJSON"`
+	AttestationObject string   `json:"attestationObject"`
+	Transports        []string `json:"transports"`
+	Binding           string   `json:"binding"`
+}
+
+// verifiedRegistration answers the passkey the body's ceremony registered,
+// and whether it was a conditional create, refusing the request when any
+// check fails.
+func (p *PasskeyPlugin) verifiedRegistration(w http.ResponseWriter, r *http.Request, sess *Session, body *registrationBody) (PasskeyCredential, bool, bool) {
+	name, ok := passkeyName(body.Name)
+	if !ok {
+		writeAuthError(w, r, http.StatusBadRequest, reasonNameTooLong)
+		return PasskeyCredential{}, false, false
+	}
+	f, err := decodeB64Fields(map[string]string{"id": body.ID, "clientDataJSON": body.ClientDataJSON, "attestationObject": body.AttestationObject})
+	if err != nil {
+		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
+		return PasskeyCredential{}, false, false
+	}
+	challenge, err := p.rp.checkClientData(f["clientDataJSON"], "webauthn.create")
+	if err != nil {
+		p.refuse(w, r, sess.UserID, "register", "client_data", err)
+		return PasskeyCredential{}, false, false
+	}
+	purpose, owner, err := redeemAnyPurpose(r.Context(), p.challenges, challenge, purposePasskeyRegister, purposePasskeyRegisterQuiet)
+	if err != nil || owner != sess.UserID {
+		p.refuse(w, r, sess.UserID, "register", "challenge", errors.New("challenge unknown, spent, expired or another account's"))
+		return PasskeyCredential{}, false, false
+	}
+	if !bindingMatches(r, p.challenges, challenge, body.Binding, sess) {
+		p.refuse(w, r, sess.UserID, "register", "session", errors.New("challenge was issued to another session"))
+		return PasskeyCredential{}, false, false
+	}
+	res, err := p.rp.verifyAttestation(f["attestationObject"], purpose == purposePasskeyRegisterQuiet)
+	if err != nil {
+		p.refuse(w, r, sess.UserID, "register", "attestation", err)
+		return PasskeyCredential{}, false, false
+	}
+	if string(res.credID) != string(f["id"]) {
+		p.refuse(w, r, sess.UserID, "register", "credential_mismatch", errors.New("credential id does not match the attestation"))
+		return PasskeyCredential{}, false, false
+	}
+	return PasskeyCredential{
+		ID: res.credID, UserID: sess.UserID, PublicKey: res.publicKey, Algorithm: res.alg,
+		SignCount: res.signCount, Name: name, BackupEligible: res.backupEligible, BackedUp: res.backedUp,
+		Transports: passkeyTransports(body.Transports), AAGUID: res.aaguid, CreatedAt: time.Now().UTC(),
+	}, purpose == purposePasskeyRegisterQuiet, true
+}
+
+// bindingMatches reports whether binding is the token register/options gave
+// this session for challenge.
+func bindingMatches(r *http.Request, challenges MagicLinkTokenStore, challenge, binding string, sess *Session) bool {
+	bound, err := redeemPurposeToken(r.Context(), challenges, purposePasskeyRegisterSession, binding)
+	return binding != "" && err == nil && bound == registrationBinding(challenge, sess)
+}
+
+// storeRegistration adds cred to the session's account, taking it back
+// when a credential change removed the session meanwhile.
+func (p *PasskeyPlugin) storeRegistration(w http.ResponseWriter, r *http.Request, sess *Session, snap credentialSnapshot, cred PasskeyCredential) bool {
+	err := p.store.AddPasskey(r.Context(), cred, p.config.MaxPerUser)
+	if err == nil {
+		return p.registrationStands(w, r, sess, snap, cred)
+	}
+	switch {
+	case errors.Is(err, ErrPasskeyExists):
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyAlreadyRegistered)
+	case errors.Is(err, ErrPasskeyLimit):
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyLimit)
+	default:
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeySaveFailed)
+	}
+	return false
+}
+
+// registrationStands undoes a registration whose session was revoked while
+// it was stored, and reports whether the passkey stays.
+func (p *PasskeyPlugin) registrationStands(w http.ResponseWriter, r *http.Request, sess *Session, snap credentialSnapshot, cred PasskeyCredential) bool {
+	if _, err := p.mgr.SessionStore().Get(r.Context(), sess.Token); err == nil && !snap.moved(r.Context(), p.mgr) {
+		return true
+	}
+	undo, cancel := undoContext(r.Context())
+	_, err := p.store.DeletePasskey(undo, sess.UserID, cred.ID)
+	cancel()
+	if err != nil {
+		slog.Error("auth: removing a passkey registered across a credential change failed",
+			"user_hash", hashedIdentifier(sess.UserID), "err", err)
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeySaveFailed)
+		return false
+	}
+	writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
+	return false
 }
 
 // OnStop cancels the added-passkey notices in flight and waits for them.
@@ -718,7 +751,7 @@ func (p *PasskeyPlugin) loginOptionsHandler(w http.ResponseWriter, r *http.Reque
 }
 
 func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
+	if !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
 	f, challenge, ok := p.readAssertion(w, r, "login", "")
@@ -733,18 +766,8 @@ func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	userStore := p.mgr.UserStore()
-	if userStore == nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
-		return
-	}
-	user, err := userStore.FindByID(r.Context(), cred.UserID)
-	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
-			p.refuse(w, r, cred.UserID, "login", "account_gone", errors.New("the passkey's account no longer exists"))
-			return
-		}
-		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+	user, ok := p.passkeyAccount(w, r, cred)
+	if !ok {
 		return
 	}
 	sess, pending, err := p.mgr.MintSession(r.Context(), user.GetID(), p.mgr.Config().SessionTTL)
@@ -760,19 +783,7 @@ func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
 		return
 	}
-	if _, err := p.store.GetPasskey(r.Context(), cred.ID); err != nil {
-		undo, cancel := undoContext(r.Context())
-		delErr := p.mgr.SessionStore().Delete(undo, sess.Token)
-		cancel()
-		if delErr != nil {
-			slog.Warn("auth: dropping a session minted under a removed passkey failed",
-				"user_hash", hashedIdentifier(user.GetID()), "err", delErr)
-		}
-		if errors.Is(err, ErrPasskeyNotFound) {
-			p.refuse(w, r, cred.UserID, "login", "passkey_removed", errors.New("the passkey was removed during sign-in"))
-			return
-		}
-		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyLookupFailed)
+	if !p.passkeyStillHeld(w, r, cred, user, sess) {
 		return
 	}
 	kind := "login.succeeded"
@@ -790,6 +801,48 @@ func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
 		out["two_factor_required"] = true
 	}
 	writeAuthJSON(w, r, http.StatusOK, out)
+}
+
+// passkeyAccount answers the account cred signs in to, refusing the request
+// when no store can name it or the account is gone.
+func (p *PasskeyPlugin) passkeyAccount(w http.ResponseWriter, r *http.Request, cred PasskeyCredential) (User, bool) {
+	userStore := p.mgr.UserStore()
+	if userStore == nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
+		return nil, false
+	}
+	user, err := userStore.FindByID(r.Context(), cred.UserID)
+	if err == nil {
+		return user, true
+	}
+	if errors.Is(err, ErrUserNotFound) {
+		p.refuse(w, r, cred.UserID, "login", "account_gone", errors.New("the passkey's account no longer exists"))
+		return nil, false
+	}
+	writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+	return nil, false
+}
+
+// passkeyStillHeld drops the session just minted and refuses the sign-in
+// when a reset removed the passkey while the session was minted.
+func (p *PasskeyPlugin) passkeyStillHeld(w http.ResponseWriter, r *http.Request, cred PasskeyCredential, user User, sess *Session) bool {
+	_, err := p.store.GetPasskey(r.Context(), cred.ID)
+	if err == nil {
+		return true
+	}
+	undo, cancel := undoContext(r.Context())
+	delErr := p.mgr.SessionStore().Delete(undo, sess.Token)
+	cancel()
+	if delErr != nil {
+		slog.Warn("auth: dropping a session minted under a removed passkey failed",
+			"user_hash", hashedIdentifier(user.GetID()), "err", delErr)
+	}
+	if errors.Is(err, ErrPasskeyNotFound) {
+		p.refuse(w, r, cred.UserID, "login", "passkey_removed", errors.New("the passkey was removed during sign-in"))
+		return false
+	}
+	writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyLookupFailed)
+	return false
 }
 
 type assertionBody struct {
@@ -910,11 +963,8 @@ func passkeyView(c PasskeyCredential) map[string]any {
 }
 
 func (p *PasskeyPlugin) listHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.listLimit.guard(w, r) {
-		return
-	}
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !p.listLimit.guard(w, r) {
 		return
 	}
 	creds, err := p.store.ListPasskeys(r.Context(), sess.UserID)
@@ -944,11 +994,8 @@ func aaguidString(b []byte) string {
 }
 
 func (p *PasskeyPlugin) renameHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
-		return
-	}
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
 	var body struct {
@@ -982,11 +1029,8 @@ func (p *PasskeyPlugin) renameHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *PasskeyPlugin) deleteHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
-		return
-	}
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
 	var body struct {
@@ -1027,11 +1071,8 @@ func (p *PasskeyPlugin) deleteHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *PasskeyPlugin) reauthOptionsHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) || !requireJSON(w, r) {
-		return
-	}
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
 	creds, err := p.store.ListPasskeys(r.Context(), sess.UserID)
@@ -1070,11 +1111,8 @@ func (p *PasskeyPlugin) reauthOptionsHandler(w http.ResponseWriter, r *http.Requ
 }
 
 func (p *PasskeyPlugin) reauthHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
-		return
-	}
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
 	f, challenge, ok := p.readAssertion(w, r, "reauth", sess.UserID)

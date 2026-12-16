@@ -77,6 +77,16 @@ func TestErrorTextPrefersPhrasedError(t *testing.T) {
 	if text != "must be at most 2 characters" || code != "too_long" {
 		t.Fatalf("got %q %q", text, code)
 	}
+	emptyErr := NewError(testPhrase)
+	emptyErr.Params["max"] = 5
+	if got := emptyErr.Error(); got != "must be at most 5 characters" {
+		t.Fatalf("mutated NewError().Params Error() = %q", got)
+	}
+	emptyExplicit := NewError(testPhrase, map[string]any{})
+	emptyExplicit.Params["max"] = 7
+	if got := emptyExplicit.Error(); got != "must be at most 7 characters" {
+		t.Fatalf("mutated NewError(empty).Params Error() = %q", got)
+	}
 }
 
 var testWrapFrame = Define("test.phrase.nested", "nested {{key}}: {{detail}}")

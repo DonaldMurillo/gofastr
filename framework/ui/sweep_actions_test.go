@@ -45,14 +45,21 @@ func TestSweepActionsPaletteNeedsASource(t *testing.T) {
 	sweepActionsPanics(t, "a palette with no RPCPath or Commands", func() { CommandPalette(CommandPaletteConfig{FallbackHref: "/s"}) })
 }
 
-func TestSweepActionsPaletteCommandsWinOverRPC(t *testing.T) {
+func TestSweepActionsPaletteCommandsSeedRPC(t *testing.T) {
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/s", FallbackHref: "/s", Commands: []PaletteCommand{{Label: "Docs", Href: "/docs"}}})
 	h := renderBody(t, b, context.Background())
-	if strings.Contains(h, `data-cui-rpc=`) {
-		t.Errorf("a palette with Commands still searches the endpoint:\n%s", h)
+	for _, want := range []string{
+		`data-cui-rpc="/s"`,
+		`data-cui-signal="command-palette-results"`,
+		`data-value="Docs"`,
+		`href="/docs"`,
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("a palette with Commands and RPCPath missing %q:\n%s", want, h)
+		}
 	}
-	if !strings.Contains(h, `data-value="Docs"`) {
-		t.Errorf("the static command is missing:\n%s", h)
+	if strings.Contains(h, `data-hui-combobox-static`) {
+		t.Errorf("a palette with RPCPath should search the endpoint rather than static-filtering:\n%s", h)
 	}
 }
 

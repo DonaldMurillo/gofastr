@@ -11,6 +11,12 @@ invariants:
       - test: battery/rtc.TestRoomFullRefused
       - test: battery/rtc.TestConcurrentJoinsNeverExceedCap
       - test: battery/rtc.TestRoomCapCountsRemote
+  - id: peer-id-owned-by-principal
+    rule: A PeerID held by one Join.User in a room cannot be displaced, hijacked or counted as a rejoin past MaxPeers by a different user, locally or via a cross-replica join mirror.
+    enforced_by:
+      - test: battery/rtc.TestPeerIDOwnedByPrincipal
+    applies:
+      - battery/rtc/fanout.go
   - id: anonymous-refused-by-default
     rule: A join with no Join.User is refused with 403 unless AnonymousSeats is AnonymousPerSocket.
     enforced_by:

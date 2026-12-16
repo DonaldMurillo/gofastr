@@ -27,16 +27,55 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 	if f == nil {
 		return nil, fmt.Errorf("event: AttachFanout: nil fanout")
 	}
-	bus.mu.Lock()
-	if bus.fanoutAttached {
-		bus.mu.Unlock()
+	nodeID, ok := bus.claimFanoutAttach()
+	if !ok {
 		return nil, fmt.Errorf("event: AttachFanout: fanout already attached")
 	}
-	bus.fanoutAttached = true
-	bus.mu.Unlock()
 
-	nodeID := fanout.NewNodeID()
-	cancel, err := f.Subscribe(fanoutTopic, func(raw []byte) {
+	cancel, err := subscribeFanout(bus, f, nodeID)
+	if err != nil {
+		bus.releaseFanoutAttach()
+		return nil, fmt.Errorf("event: AttachFanout: subscribe %q: %w", fanoutTopic, err)
+	}
+
+	queue, publisherDone, stopPublisher := startFanoutPublisher(f)
+	clearTap := bus.setTap(newFanoutTap(nodeID, queue))
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			clearTap()
+			stopPublisher()
+			// Detach before waiting for the publisher, so a publish still in
+			// flight cannot hold the stop past its deadline.
+			cancel()
+			<-publisherDone
+			bus.releaseFanoutAttach()
+		})
+	}, nil
+}
+
+func (eb *EventBus) claimFanoutAttach() (string, bool) {
+	eb.mu.Lock()
+	defer eb.mu.Unlock()
+	if eb.fanoutAttached {
+		return "", false
+	}
+	eb.fanoutAttached = true
+	if eb.fanoutNodeID == "" {
+		eb.fanoutNodeID = fanout.NewNodeID()
+	}
+	return eb.fanoutNodeID, true
+}
+
+func (eb *EventBus) releaseFanoutAttach() {
+	eb.mu.Lock()
+	eb.fanoutAttached = false
+	eb.mu.Unlock()
+}
+
+func subscribeFanout(bus *EventBus, f fanout.Fanout, nodeID string) (func(), error) {
+	return f.Subscribe(fanoutTopic, func(raw []byte) {
 		_, body, ok := fanout.UnwrapForeign(nodeID, raw)
 		if !ok {
 			return
@@ -48,39 +87,14 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 		// Re-emit locally with the tap suppressed so this is not rebroadcast.
 		bus.EmitAsync(withRemoteReemit(context.Background()), ev)
 	})
-	if err != nil {
-		bus.mu.Lock()
-		bus.fanoutAttached = false
-		bus.mu.Unlock()
-		return nil, fmt.Errorf("event: AttachFanout: subscribe %q: %w", fanoutTopic, err)
-	}
+}
 
-	var (
-		mu               sync.Mutex
-		marshalErrLogged bool
-	)
-	logMarshalErrOnce := func(eventType string, err error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if marshalErrLogged {
-			return
-		}
-		marshalErrLogged = true
-		slog.Default().Error(
-			"event: fanout bridge skipped non-marshalable event data; later events still publish (logging once; later marshal failures are silent)",
-			"topic", fanoutTopic, "type", eventType, "err", err,
-		)
-	}
-
-	queue := make(chan []byte, bridgeQueueDepth)
+// startFanoutPublisher starts the goroutine that publishes queued envelopes.
+// stopPublisher only signals it; publisherDone closes once it has returned.
+func startFanoutPublisher(f fanout.Fanout) (queue chan []byte, publisherDone chan struct{}, stopPublisher func()) {
+	queue = make(chan []byte, bridgeQueueDepth)
 	publisherCtx, stopPublisher := context.WithCancel(context.Background())
-	publisherDone := make(chan struct{})
-	var overflowOnce sync.Once
-	logOverflowOnce := func() {
-		overflowOnce.Do(func() {
-			slog.Default().Warn("event: fanout bridge publish queue overflowed; dropping envelopes (lossy real-time lane)", "topic", fanoutTopic)
-		})
-	}
+	publisherDone = make(chan struct{})
 	go func() {
 		defer close(publisherDone)
 		for publisherCtx.Err() == nil {
@@ -94,46 +108,51 @@ func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 			}
 		}
 	}()
+	return queue, publisherDone, stopPublisher
+}
 
-	tap := func(ctx context.Context, ev Event) {
+func newFanoutTap(nodeID string, queue chan []byte) func(context.Context, Event) {
+	var marshalOnce sync.Once
+	var overflowOnce sync.Once
+	logOverflow := func() {
+		overflowOnce.Do(func() {
+			slog.Default().Warn("event: fanout bridge publish queue overflowed; dropping envelopes (lossy real-time lane)", "topic", fanoutTopic)
+		})
+	}
+	return func(ctx context.Context, ev Event) {
 		if IsRemote(ctx) {
 			return
 		}
 		data, err := marshalEvent(ev)
 		if err != nil {
-			logMarshalErrOnce(ev.Type, err)
+			marshalOnce.Do(func() {
+				slog.Default().Error(
+					"event: fanout bridge skipped non-marshalable event data; later events still publish (logging once; later marshal failures are silent)",
+					"topic", fanoutTopic, "type", textsafe.ScrubControlBytes(ev.Type), "err", err,
+				)
+			})
 			return
 		}
-		wrapped := fanout.Wrap(nodeID, data)
-		select {
-		case queue <- wrapped:
-		default:
-			select {
-			case <-queue:
-				logOverflowOnce()
-			default:
-			}
-			select {
-			case queue <- wrapped:
-			default:
-				logOverflowOnce()
-			}
-		}
+		enqueueFanout(queue, fanout.Wrap(nodeID, data), logOverflow)
 	}
-	clearTap := bus.setTap(tap)
+}
 
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			clearTap()
-			stopPublisher()
-			cancel()
-			<-publisherDone
-			bus.mu.Lock()
-			bus.fanoutAttached = false
-			bus.mu.Unlock()
-		})
-	}, nil
+func enqueueFanout(queue chan []byte, wrapped []byte, logOverflow func()) {
+	select {
+	case queue <- wrapped:
+		return
+	default:
+	}
+	select {
+	case <-queue:
+		logOverflow()
+	default:
+	}
+	select {
+	case queue <- wrapped:
+	default:
+		logOverflow()
+	}
 }
 
 func marshalEvent(ev Event) (data []byte, err error) {

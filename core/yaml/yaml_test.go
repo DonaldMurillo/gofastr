@@ -220,6 +220,28 @@ func TestParseSubsetRejectsUnsupportedSyntax(t *testing.T) {
 	}
 }
 
+func TestNestedMappingSeparatorsInScalars(t *testing.T) {
+	for _, input := range []string{
+		`description: - "Refund: order"`,
+		"name: key:\tvalue",
+		"- name: key:\tvalue",
+		"values: [draft, published:\tactive]",
+		"values: [draft, published:]",
+	} {
+		if _, err := Parse(input); err == nil || !strings.Contains(err.Error(), "nested mapping") {
+			t.Errorf("Parse(%q) error = %v, want a nested mapping error", input, err)
+		}
+	}
+	node, err := Parse("values: [https://example.org, 'published:\tactive', 'published:']")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := node.Map["values"].List
+	if len(values) != 3 || values[0].Value != "https://example.org" || values[1].Value != "published:\tactive" || values[2].Value != "published:" {
+		t.Fatalf("unexpected values: %#v", values)
+	}
+}
+
 // A leading byte order mark is not part of the first key (YAML 1.2
 // section 5.2): a gofastr.yml saved by a Windows editor reported an
 // unknown key that named an invisible character.

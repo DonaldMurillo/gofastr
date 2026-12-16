@@ -56,12 +56,15 @@ func (s Schedule) Next(after time.Time) time.Time {
 	return time.Time{}
 }
 
-// SkipDay returns the next minute a firing search from t must test: 21:00 of
-// t's date when that date cannot fire and t is earlier, else the next minute.
+// SkipDay skips ahead to 21:00 on a non-matching date if t is earlier
+// and no zone transition intervenes. Otherwise it advances one local minute.
 func (s Schedule) SkipDay(t time.Time) time.Time {
 	if !s.MatchesDay(t) {
 		y, m, d := t.Date()
-		if j := time.Date(y, m, d, 21, 0, 0, 0, t.Location()); j.After(t) {
+		j := time.Date(y, m, d, 21, 0, 0, 0, t.Location())
+		// A fall-back just after midnight can return to a matching date.
+		_, zoneEnd := t.ZoneBounds()
+		if j.After(t) && (zoneEnd.IsZero() || !zoneEnd.Before(j)) {
 			return j
 		}
 	}

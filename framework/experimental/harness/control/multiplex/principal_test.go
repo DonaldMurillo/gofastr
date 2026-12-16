@@ -85,8 +85,8 @@ func TestTurnOwnerIsThePrincipal(t *testing.T) {
 		t.Errorf("TurnInProgressError says %q, naming who holds the turn", msg)
 	}
 	call := ids.NewCallID()
-	m.Subscribe(session, call)
-	defer m.Unsubscribe(session, call)
+	_, unsub := m.Subscribe(session, call)
+	defer unsub()
 	if got := m.engines[session].pendingPerms[call].principal; got != tok {
 		t.Errorf("prompt raised in the turn records principal %q, want %q", got, tok)
 	}
@@ -103,8 +103,8 @@ func TestAgentCannotSelfApproveFromSecondConnection(t *testing.T) {
 	other := stubClient{id: ids.NewClientID(), class: control.IdentityAgent, principal: ids.Principal(ids.NewJTI())}
 	session := heldTurn(t, m, raiser)
 	call := ids.NewCallID()
-	answers := m.Subscribe(session, call)
-	defer m.Unsubscribe(session, call)
+	answers, unsub := m.Subscribe(session, call)
+	defer unsub()
 	m.engines[session].pendingPerms[call].autoApprove = true
 
 	answer := control.AnswerPermission{SessionID: session, CallID: call, Decision: control.DecisionAllow}

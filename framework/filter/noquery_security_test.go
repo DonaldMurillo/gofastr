@@ -169,3 +169,27 @@ func TestNoQueryRefusedUnderItsWireName(t *testing.T) {
 		t.Errorf("an ordinary wire alias must still sort: %v", err)
 	}
 }
+
+// JSON columns cannot be filtered or ordered on Postgres; SortIndex and
+// ParseSort refuse them under both column name and wire alias.
+func TestSortRejectsJSONColumn(t *testing.T) {
+	fields := []schema.Field{
+		{Name: "title", Type: schema.String},
+		{Name: "meta", Type: schema.JSON, WireName: "details"},
+	}
+	for _, raw := range []string{"meta", "-meta", "details", "-details", "title,meta"} {
+		req := httptest.NewRequest(http.MethodGet, "/?sort="+url.QueryEscape(raw), nil)
+		if sorts, err := ParseSort(req, fields); err == nil {
+			t.Errorf("ParseSort(%q) accepted JSON column sort: %+v", raw, sorts)
+		}
+	}
+	idx := NewSortIndex(fields)
+	for _, name := range []string{"meta", "details"} {
+		if col, err := idx.Column(name, reasonInvalidSortField, reasonNotSortable); err == nil {
+			t.Errorf("SortIndex.Column(%q) accepted JSON column as %q", name, col)
+		}
+	}
+	if sorts, err := ParseSortValues(url.Values{"sort": {"-title"}}, fields); err != nil || len(sorts) != 1 || sorts[0].Field != "title" {
+		t.Fatalf("happy path sort failed: %+v, %v", sorts, err)
+	}
+}

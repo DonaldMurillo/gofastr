@@ -51,6 +51,11 @@ invariants:
       - test: framework.TestRecordEntityDuringModuleInit
       - test: framework.TestAttributionNoCurrentModule
       - test: framework.TestDisabledModuleRoute404s
+  - id: disabled-module-skips-middleware-and-fallbacks
+    rule: Disabling a module skips its router middleware, fallback handlers and wrappers registered during Init until it is enabled again.
+    enforced_by:
+      - test: framework.TestDisabledModuleFallbackStaysDark
+      - test: framework.TestModuleMiddlewareAndWrappersFollowEnablement
   - id: register-module-before-init
     rule: RegisterModule panics once InitPlugins has run.
     enforced_by:

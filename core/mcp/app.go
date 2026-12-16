@@ -84,6 +84,10 @@ func (s *Server) RegisterApp(cfg AppConfig) error {
 	if err != nil {
 		return err
 	}
+	appGate := appHandlerGate(cfg.Handler)
+	if appGate != nil {
+		resOpts = append(resOpts, WithResourceGate(appGate))
+	}
 
 	html := cfg.HTML
 	if err := s.RegisterResource(cfg.ResourceURI, cfg.Name, mime, func(context.Context) (ResourceContents, error) {
@@ -103,10 +107,31 @@ func (s *Server) RegisterApp(cfg AppConfig) error {
 	meta["openai/outputTemplate"] = cfg.ResourceURI
 
 	opts := []ToolOption{WithToolMeta(meta)}
+	if appGate != nil {
+		opts = append(opts, withListingGate(appGate))
+	}
 	if cfg.Annotations != nil {
 		opts = append(opts, WithAnnotations(*cfg.Annotations))
 	}
 	return s.RegisterTool(cfg.Name, cfg.Description, cfg.InputSchema, cfg.Handler, opts...)
+}
+
+func appHandlerGate(h ToolHandler) func(context.Context) error {
+	_, gates := gatedParts(h)
+	if len(gates) == 0 {
+		return nil
+	}
+	if len(gates) == 1 {
+		return gates[0]
+	}
+	return func(ctx context.Context) error {
+		for _, gate := range gates {
+			if err := gate(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // appResourceOptions keeps the sandbox policy in its dedicated configuration.

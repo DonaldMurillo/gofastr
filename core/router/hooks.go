@@ -60,3 +60,58 @@ func (r *Router) gateAllows(ctx context.Context, key string) bool {
 	r.root.mu.RUnlock()
 	return gate == nil || routeGateSafely(ctx, gate, key)
 }
+
+// SetRegistrationOwner captures the current owner of subsequent middleware and
+// fallback registrations. An empty owner is always active. Both callbacks must
+// be supplied together, or both nil to stop attributing new registrations.
+func (r *Router) SetRegistrationOwner(current func() string, enabled func(string) bool) {
+	if (current == nil) != (enabled == nil) {
+		panic("router: registration ownership requires both callbacks")
+	}
+	r.root.mu.Lock()
+	r.root.currentOwner, r.root.ownerEnabled = current, enabled
+	r.root.mu.Unlock()
+}
+
+type registrationOwner struct {
+	name    string
+	enabled func(string) bool
+}
+
+func (r *Router) registrationOwner() registrationOwner {
+	r.root.mu.RLock()
+	current, enabled := r.root.currentOwner, r.root.ownerEnabled
+	r.root.mu.RUnlock()
+	if current == nil {
+		return registrationOwner{}
+	}
+	return registrationOwner{current(), enabled}
+}
+
+func (o registrationOwner) middleware(mw Middleware) Middleware {
+	if o.name == "" {
+		return mw
+	}
+	return func(next http.Handler) http.Handler {
+		return o.handler(mw(next), next)
+	}
+}
+
+func (o registrationOwner) handler(active, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !routeGateSafely(req.Context(), o.enabled, o.name) {
+			next.ServeHTTP(w, req)
+			return
+		}
+		active.ServeHTTP(w, req)
+	})
+}
+
+func (r *Router) scopeMiddleware(mw []Middleware) []Middleware {
+	owner := r.registrationOwner()
+	out := make([]Middleware, len(mw))
+	for i, m := range mw {
+		out[i] = owner.middleware(m)
+	}
+	return out
+}

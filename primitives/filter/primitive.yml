@@ -109,11 +109,12 @@ invariants:
     enforced_by:
       - test: framework/filter.TestParseQueryStrictRefusesDrops
   - id: sort-is-bounded-and-allow-listed
-    rule: ParseSortValues refuses more than 16 fields counted across commas and repeats, a control byte, and a field outside the allow-list, and resolves a wire name to its column.
+    rule: ParseSortValues refuses more than 16 fields counted across commas and repeats, a control byte, a JSON column (via SortIndex.Column under column or wire name), and a field outside the allow-list, and resolves a wire name to its column.
     enforced_by:
       - test: framework/filter.TestSortCommaListsFields
       - test: framework/filter.TestSortRefusesControlBytesByReason
       - test: framework/filter.TestWireName_SortAcceptsAliasAndResolvesToColumn
+      - test: framework/filter.TestSortRejectsJSONColumn
   - id: control-params-listed-sorted
     rule: ListControlParams returns a sorted copy of every key the flat parser skips as a list control.
     enforced_by:

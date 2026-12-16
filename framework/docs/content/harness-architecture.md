@@ -128,6 +128,11 @@ engine itself knows about *clients*, never about transports.
     request has no connection to attach, so it dispatches as its
     token: the token's `identity_class`, and one `Client.ID()` for
     every request made with that token.
+    For each permission prompt, call `answers, unsubscribe := router.Subscribe(session, callID)`
+    and `defer unsubscribe()` in the function that waits for the answer.
+    The callback removes only that subscription. If the same call ID is
+    already pending in the session, the multiplexer returns a closed
+    channel and a no-op callback. Treat a closed channel as a refusal.
 12. **Every byte from outside the trust boundary is untrusted
     content.** AGENTS.md, SKILL.md, MCP-server-supplied tool
     descriptions and resource bodies, fetched web pages, tool
@@ -333,18 +338,21 @@ parameter.
 ### Repository-supplied provider keys
 
 `.harness-secrets/env` is found by walking up from the working
-directory, so in a cloned repository it is the author's file. It may
-only deliver provider credentials (keys ending `_API_KEY` or
-`_TOKEN`), and only ones your environment lacks, but those alone
+directory, stopping at `.git`, and opened rooted inside its repository
+directory as a regular file so symlinks cannot escape above the repo.
+In a cloned repository it is the author's file. It may only set
+provider credentials (keys ending `_API_KEY` or `_TOKEN`, never
+`GOFASTR_*`), and only ones your environment lacks, but those alone
 would run your session on the author's account, where the author can
 read your prompts on their provider dashboard. So the harness asks
 before using them:
 
 - On a terminal, `gofastr harness` names the file and the keys and
   asks once. A yes is remembered in
-  `~/.config/gofastr/harness/repo-secrets.json` for that repository
-  directory and that key set, like an Allow-always permission; a key
-  the file gains later asks again. A no leaves the keys unset.
+  `~/.config/gofastr/harness/repo-secrets.json` keyed by the
+  repository's canonical real path (symlinks resolved) and that key
+  set, like an Allow-always permission; repointing a symlinked
+  directory or adding a new key asks again. A no leaves the keys unset.
 - With nobody to ask (`gofastr harness mcp`, whose stdin is the MCP
   protocol, a pipe, CI), the keys are refused unless an earlier
   approval covers them or the run passes `--allow-repo-secrets`, which
@@ -582,13 +590,16 @@ it "150 lines of pure orchestration" was overstated. The honest list:
    that's how middleware stays the place to extend.
 3. **Send to the provider** and parse the stream into typed events.
    Emit each event onto the bus. The collector caps what one turn may
-   buffer — text, thinking, and tool-call argument bytes combined — at
-   8 MiB (`DefaultMaxStreamBytesPerTurn`, per-engine override
+   buffer — text, thinking, tool-use headers (`ID` and `Name`), and
+   tool-call argument bytes combined — at 8 MiB
+   (`DefaultMaxStreamBytesPerTurn`, per-engine override
    `Engine.MaxStreamBytesPerTurn`); past the cap the turn fails loudly
    with `ErrStreamCapExceeded` and the partial output is kept for the
-   transcript. This is the stream-side twin of the 64 KiB per-block
-   tool-result cap: a hostile or buggy endpoint cannot grow harness
-   memory without bound for the length of the HTTP timeout.
+   transcript. Tool-call arguments and thinking blocks that are not
+   valid JSON are wrapped under `__gofastr_truncated_input` so history
+   and bus events always marshal. This is the stream-side twin of the
+   64 KiB per-block tool-result cap: a hostile or buggy endpoint cannot
+   grow harness memory without bound for the length of the HTTP timeout.
 4. **Dispatch tool calls** through the tool middleware chain.
    Results feed back as input.
 5. **Decide whether to loop or yield.** This is the one piece of
@@ -725,13 +736,17 @@ resolve, symlinks included, under the working directory (the directory
 the harness runs in, which the file tools and Bash resolve relative
 paths against). That covers `Read:`/`Ls:` paths, a Glob's `--root` and
 pattern, a Grep's `--path` and `--glob`, and every argument and flag
-value of `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `find`, `ls` and
-`git`; a shell glob counts by what it matches there. A path outside
+value (single-dash `=value` flags, short flags holding `/`, `\` or `~`,
+and attached `-f`/`-g` values on `grep`/`rg`/`git` included) of `cat`,
+`head`, `tail`, `wc`, `grep`, `rg`, `find`, `ls` and `git`; a shell
+glob counts by what it matches there. A path outside
 (`/proc/self/environ`, `~/.ssh/id_rsa`, `find / -name creds.enc`), a
-`..` segment, a leading `~`, or a symlink out of the repo prompts
-instead, and so does a summary the check cannot read. Variables and
-command substitution never reach the check: any `$`, backtick or other
-shell metacharacter already prompts.
+`..` segment, a leading `~`, an unplaced root-relative or
+volume-relative path, or a symlink out of the repo prompts instead, and
+so does a summary the check cannot read. Variables, command
+substitution, and unquoted `{`/`}` brace expansions never reach the
+check: any `$`, backtick, unquoted brace, or other shell metacharacter
+already prompts.
 
 Never prompts for these. `--strict-permissions` disables the
 preset for users who want every call gated. Because they never
@@ -739,7 +754,8 @@ prompt, `Read` (like `Grep`) opens regular files only: a FIFO, a
 device such as `/dev/tty`, or a symlink to one is refused, since the
 open would block past `CancelTurn`. `Edit` applies the same rule. `git branch` counts
 only when it lists: listing flags alone (`-a`, `-r`, `-v`, `-vv`,
-`--show-current`), and patterns only behind `--list`.
+`--show-current`), and patterns only behind `--list`, with every flag
+checked after stripping shell quoting.
 
 The preset and argv-glob rules match a Bash call's argv summary,
 which spells the call as the shell command it amounts to: a `cwd`
@@ -752,10 +768,13 @@ command does not match it.
 A Grep or Glob summary names where the search reads, the same way:
 `Grep:<pattern> --path <dir> --glob <glob>` and
 `Glob:<pattern> --root <dir>`, each flag only when the call sets it,
-and any word holding whitespace or a quote single-quoted. A rule
-approved for `Grep:TODO` (the working directory) does not match
-`Grep:TODO --path /home/u/.ssh`, and no pattern can spell a
-summary that names a directory.
+and any word holding whitespace, a single or double quote, or a
+backslash single-quoted. A rule approved for `Grep:TODO` (the working
+directory) does not match `Grep:TODO --path /home/u/.ssh`, and no
+pattern can spell a summary that names a directory. A literal `Deny`
+rule on `Read`, `Write`, `Edit`, or `Ls` also matches `./`, `sub/..`,
+absolute paths, and symlinks that resolve to the same file, without
+widening `Allow` rules.
 
 Session-scoped allows persist for the `EngineRun` only; they
 never carry across sessions or persist to disk. An **Allow always**
@@ -1175,13 +1194,18 @@ caught early.
 
 `rest`, `ws` and the MCP HTTP handler run one set of request checks,
 package `control/gate`: `gate.CheckHostOrigin` (a Host not in a
-non-empty `AllowedHosts`, or an Origin not in `AllowedOrigins`, is
-403), `gate.Verify` (the token from `X-Harness-Token`, then
+non-empty `AllowedHosts`, an Origin not in `AllowedOrigins`, or
+multiple/explicit-empty `Origin` headers are refused 403),
+`gate.Verify` (the token from `X-Harness-Token`, then
 `Authorization: Bearer`, then `?token=`), `gate.Seat` (429 with
 `Retry-After` past the seat cap), `gate.Revoked` (an open stream
 re-verifies its token every 10 s), `gate.MaxCommandBytes` (4 MiB per
-command body or ws message) and `gate.NoStore` on every answer. The
-scope check is `auth.Claims.Authorize(kind, session)`. The rest events
+command body or ws message) and `gate.NoStore` on every answer. In
+`rest`, one outer gate wraps the whole mux so unmatched paths,
+dot-segment redirects, and 202 POST answers carry `Cache-Control:
+no-store`, run `CheckHostOrigin`, and require a verifying token on
+every path except exact `/v1/handshake` and `/v1/health`. The scope
+check is `auth.Claims.Authorize(kind, session)`. The rest events
 stream and the web sidecar's `/events` write through
 `gate.StreamEvents`.
 
@@ -1196,9 +1220,14 @@ MCP streamable-HTTP GET stream share one `control.SeatTable`
 transports; a `Seats` field on `rest.Server`, `ws.Handler`, and
 `mcpserver.HTTPHandler` wires a separate table). A credential past
 the cap is answered 429 at connect. REST JSON responses carry
-`Cache-Control: no-store`. Malformed JSON-RPC into the mcpserver is
-answered `-32602` (invalid params) with a duplicate/case-folded key
-walk at any depth on `tools/call` and command bodies, and `ws` grows
+`Cache-Control: no-store`, and the MCP HTTP handler cuts
+`Mcp-Session-Id` at the first C0 or DEL control byte before echoing it.
+The mcpserver rejects duplicate or case-folded
+JSON keys at any depth (including `tools/call` and command bodies) with
+`-32600` (invalid request); syntactically malformed JSON answers `-32700`
+(parse error). A valid request whose `tools/call` envelope or validated
+command arguments are invalid answers `-32602` (invalid params);
+`harness.list_sessions` ignores its `arguments` field. `ws` grows
 its frame buffer while reading under a 60 s payload deadline, so a
 peer that dribbles a frame cannot pin the reader forever.
 
@@ -1261,12 +1290,15 @@ Reconnect resumes from a `lastEventId` query param.
 The upgrade must be a well-formed RFC 6455 handshake (GET, a
 `Connection: Upgrade` token, version 13, a 16-byte key), or it answers
 400. A command may arrive in fragments: a text frame without FIN, then
-continuation frames, with pings between them. A continuation with no
-message open, a text frame inside one, a fragmented control frame, a
-control frame over 125 bytes, an unmasked frame, a reserved opcode or a
-64-bit length with its top bit set closes the socket with status 1002, as
-`core/stream` does; a message over 4 MiB (`gate.MaxCommandBytes`) closes
-it with 1009, and a command frame whose token no longer verifies with 1008.
+continuation frames, with pings between them. `readFrame` checks the
+mask, opcode, and fragmentation order on the frame header before
+reading any payload bytes: a continuation with no message open, a text
+frame inside one, a binary frame, a fragmented control frame, a
+control frame over 125 bytes, an unmasked frame, a reserved opcode or
+a 64-bit length with its top bit set closes the socket with status
+1002 without waiting for payload bytes, as `core/stream` does; a
+message over 4 MiB (`gate.MaxCommandBytes`) closes it with 1009, and a
+command frame whose token no longer verifies with 1008.
 
 ### MCP server API
 
@@ -1475,7 +1507,11 @@ it never sees how clients are wired.
   as `OriginatorID`; its `Client.Principal()` is recorded too and
   owns the turn.
 - **Permission arbitration.** `PermissionRequested` broadcasts to
-  all clients with the `OriginatorID` field set. `AnswerPermission`
+  all clients with the `OriginatorID` field set. `Subscribe` returns
+  an unsubscribe func bound to the exact pending entry; a duplicate
+  `CallID` subscribing while a prompt for that `CallID` is already
+  pending fails closed with a closed channel and a no-op unsubscribe
+  without replacing the active prompt. `AnswerPermission`
   from an agent is **rejected** if its `Principal()` started the
   turn, whichever connection it answers from (agents cannot
   self-approve their own turn); see
@@ -1578,7 +1614,9 @@ was chosen (so the requester knows where to look):
    the 6-digit code appears as a modal **inside the existing
    trusted client**. This works when the user is on the web tab
    only (no visible TTY).
-2. The harness's own TTY if it has a controlling terminal.
+2. The harness's own TTY if it has a controlling terminal
+   (`PrintTTYChannel.Show` scrubs control bytes, newlines, and bidi
+   overrides from the mint description before writing).
 3. A desktop system notification (`osascript` on macOS, `notify-send`
    on Linux).
 4. None available → refuse token issuance with the explicit error:
@@ -1634,12 +1672,15 @@ silently approves.
 #### Revocation
 
 Revoked `jti`s are stored in `~/.local/state/gofastr/harness/revocations.db`
-and checked on every request. Revocation reaches held streams too, not
-just new handshakes: an open SSE events stream re-verifies the token
-between events and on a 10s ticker, and a live WebSocket re-verifies on
-every inbound command frame and on the same ticker, and the MCP HTTP GET
-stream re-verifies on the same ticker — each closes when the credential
-is refused. Revocation API:
+and checked on every request. Revocation reaches held streams and
+in-flight calls too, not just new handshakes: an open SSE events stream
+re-verifies the token between events and on a 10 s ticker, a live
+WebSocket re-verifies on every inbound command frame, before every
+outbound event frame (closing with status 1008 on refusal), and on the
+same ticker, the MCP HTTP GET stream re-verifies on the same ticker,
+and an MCP HTTP `POST` (including a blocking `wait=turn` call) aborts
+on revocation, cancels the running engine turn, and re-verifies before
+writing its response, answering 401 with no body. Revocation API:
 `DELETE /v1/auth/tokens/{jti}`.
 
 #### Per-transport rules
@@ -1987,9 +2028,12 @@ TUI) all use the same protocol. No engine changes needed.
 
 ### Sessions
 
-Session stores, cost ledgers, and export bundles use owner-only permissions.
-On Windows, their directories and files receive owner-only ACLs; SQLite
-sidecars inherit the protected directory's owner-only access.
+Session stores, cost ledgers, and export bundles use owner-only
+permissions. Export bundles write through a fresh exclusive sibling
+temporary file tightened to `0600` and atomically replace `OutPath`,
+never following a symlink planted at `OutPath.tmp`. On Windows, their
+directories and files receive owner-only ACLs; SQLite sidecars inherit
+the protected directory's owner-only access.
 
 SQLite append-only event log at
 `~/.local/share/gofastr/harness/sessions.db`. **User-scoped, not
@@ -2083,9 +2127,10 @@ discarded, not stored anywhere. The patterns run on each decoded
 string of the event payload, never on the serialized JSON, so a
 match next to a quote or an escape cannot leave an event that no
 longer parses. The export bundle's maintainer pass works the same
-way, over the same pattern list plus e-mail addresses and long hex
-tokens, and `bundle.json` counts any stored event it could not write
-in `skipped_events`.
+way, over the same pattern list plus two-part harness capability
+tokens, case-insensitive e-mail addresses, and case-insensitive
+64-character hex tokens, and `bundle.json` counts any stored event it
+could not write in `skipped_events`.
 
 **TTL.** Full-content events (`TextDelta`, `ToolResult` body,
 `ToolCallStarted.Args`) are retained for 30 days by default. After

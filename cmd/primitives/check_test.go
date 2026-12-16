@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -533,16 +534,7 @@ func TestOMPExtensionGuards(t *testing.T) {
 	// Provide a fake `go` on PATH that echoes predictable Claude-format hook/stop JSON
 	// so we exercise the TypeScript extension guards without waiting for `go run`.
 	binDir := t.TempDir()
-	fakeGo := filepath.Join(binDir, "go")
-	script := `#!/bin/sh
-case "$3" in
-  hook) printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"twin-notice"}}\n' ;;
-  stop) printf '{"decision":"block","reason":"stop-reason"}\n' ;;
-esac
-`
-	if err := os.WriteFile(fakeGo, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeFakeGoForOMP(t, binDir)
 	js := `
 import ext from ` + "`" + filepath.ToSlash(extPath) + "`" + `;
 const handlers = new Map();
@@ -558,10 +550,67 @@ const s2 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_a
 if (s2?.decision !== "block" || s2?.reason !== "stop-reason") throw new Error("session_stop should return block: " + JSON.stringify(s2));
 `
 	cmd := exec.Command(bunBin, "-e", js)
-	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = prependPathEnv(os.Environ(), binDir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bun extension test failed: %v\n%s", err, out)
 	}
+}
+
+func writeFakeGoForOMP(t *testing.T, binDir string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		src := filepath.Join(t.TempDir(), "main.go")
+		body := `package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	if len(os.Args) <= 3 {
+		return
+	}
+	switch os.Args[3] {
+	case "hook":
+		fmt.Println(` + "`" + `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"twin-notice"}}` + "`" + `)
+	case "stop":
+		fmt.Println(` + "`" + `{"decision":"block","reason":"stop-reason"}` + "`" + `)
+	}
+}
+`
+		if err := os.WriteFile(src, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("go", "build", "-o", filepath.Join(binDir, "go.exe"), src).CombinedOutput(); err != nil {
+			t.Fatalf("build fake go.exe: %v\n%s", err, out)
+		}
+		return
+	}
+	fakeGo := filepath.Join(binDir, "go")
+	script := `#!/bin/sh
+case "$3" in
+  hook) printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"twin-notice"}}\n' ;;
+  stop) printf '{"decision":"block","reason":"stop-reason"}\n' ;;
+esac
+`
+	if err := os.WriteFile(fakeGo, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func prependPathEnv(base []string, dir string) []string {
+	if runtime.GOOS != "windows" {
+		return append(base, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	env := make([]string, 0, len(base)+1)
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.EqualFold(name, "PATH") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func TestCodeRemovalExcludedFromEscalationAndStopNotice(t *testing.T) {

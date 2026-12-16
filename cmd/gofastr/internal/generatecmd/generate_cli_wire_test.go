@@ -68,7 +68,8 @@ func buildFixtureCLI(t *testing.T, yaml string) (bin string, env []string) {
 		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
 	home := t.TempDir()
-	env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config")}
+	cfgRoot := filepath.Join(home, ".config")
+	env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "XDG_CONFIG_HOME=" + cfgRoot, "APPDATA=" + cfgRoot}
 	return bin, env
 }
 
@@ -119,17 +120,7 @@ func TestCLIRefusesSchemelessServerURL(t *testing.T) {
 // file first and refused the same way, and so did logout.
 func TestCLILoginReplacesCorruptConfig(t *testing.T) {
 	bin, env := buildFixtureCLI(t, cliWireFixtureYAML)
-	// Where os.UserConfigDir puts it for the CLI's env: macOS ignores
-	// XDG_CONFIG_HOME and uses $HOME/Library/Application Support.
-	var cfgDir string
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "XDG_CONFIG_HOME="); ok && runtime.GOOS != "darwin" {
-			cfgDir = filepath.Join(v, "myapp")
-		}
-		if v, ok := strings.CutPrefix(kv, "HOME="); ok && runtime.GOOS == "darwin" {
-			cfgDir = filepath.Join(v, "Library", "Application Support", "myapp")
-		}
-	}
+	cfgDir := fixtureConfigDir(env)
 	cfgPath := filepath.Join(cfgDir, "config.json")
 	corrupt := func() {
 		t.Helper()
@@ -168,6 +159,26 @@ func TestCLILoginReplacesCorruptConfig(t *testing.T) {
 	if strings.Contains(string(data), "gfsk_old") {
 		t.Errorf("logout left the token in the config file: %s", data)
 	}
+}
+
+func fixtureConfigDir(env []string) string {
+	// Where os.UserConfigDir puts it for the CLI's env: macOS uses
+	// $HOME/Library/Application Support and Windows uses %APPDATA%.
+	var key, sub string
+	switch runtime.GOOS {
+	case "darwin":
+		key, sub = "HOME=", filepath.Join("Library", "Application Support", "myapp")
+	case "windows":
+		key, sub = "APPDATA=", "myapp"
+	default:
+		key, sub = "XDG_CONFIG_HOME=", "myapp"
+	}
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, key); ok {
+			return filepath.Join(v, sub)
+		}
+	}
+	return ""
 }
 
 // The stored login token belongs to the origin it was stored for: a --url

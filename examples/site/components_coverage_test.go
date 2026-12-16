@@ -46,6 +46,20 @@ func TestComponentGalleryCoversUI(t *testing.T) {
 		"SortableListItems":    "the rows-only fragment a 409 reconciliation returns; not a tile (shown via the sortablelist kanban demo's conflict path)",
 		"DatePickerMonth":      "the month a DatePicker's island endpoint answers; not a tile (shown via the datepicker demo's month anchors)",
 		"DataTableRows":        "prebuilt cell input to the same DataTable, documented on the datatable page",
+		"ButtonNode":           "streaming render.Node counterpart of Button (slug button)",
+		"CardNode":             "streaming render.Node counterpart of Card (slug card)",
+		"ClusterNode":          "streaming render.Node counterpart of Cluster (slug cluster)",
+		"CollapsibleNode":      "streaming render.Node counterpart of Collapsible (slug collapsible)",
+		"ContainerNode":        "streaming render.Node counterpart of Container (slug container)",
+		"DataTableNode":        "streaming render.Node counterpart of DataTable (slug datatable)",
+		"GridNode":             "streaming render.Node counterpart of Grid (slug grid)",
+		"HeroNode":             "streaming render.Node counterpart of Hero (slug hero)",
+		"MarkdownNode":         "streaming render.Node counterpart of Markdown (slug markdown)",
+		"StackNode":            "streaming render.Node counterpart of Stack (slug stack)",
+		"StatCardNode":         "streaming render.Node counterpart of StatCard (slug statcard)",
+		"StatStripNode":        "streaming render.Node counterpart of StatStrip (slug statstrip)",
+		"StatusBadgeNode":      "streaming render.Node counterpart of StatusBadge (slug statusbadge)",
+		"ToggleActionNode":     "streaming render.Node counterpart of ToggleAction (slug toggleaction)",
 	}
 
 	// Gallery display names, normalized (lowercase, spaces stripped).

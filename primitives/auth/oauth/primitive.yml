@@ -2,6 +2,7 @@ primitive: auth.oauth
 summary: OAuth2 and OIDC sign-in and account linking, the Google, GitHub and OIDC providers, the provider-link table and the sealed provider-token store.
 code:
   - battery/auth/oauth2.go
+  - battery/auth/oauth_state_store.go
   - battery/auth/oidc.go
   - battery/auth/oidc_jwks.go
   - battery/auth/oauth_token_store.go
@@ -9,6 +10,12 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: callback-throttled-and-link-needs-second-factor
+    rule: The OAuth callback carries a 30/min per-IP floor, and linking or unlinking a provider needs a session that passed the account's second factor.
+    enforced_by:
+      - test: battery/auth.TestOAuthCallbackDefaultThrottle
+      - test: battery/auth.TestOAuthCallbackLimiterListed
+      - test: battery/auth.TestOAuthLinkNeedsSecondFactor
   - id: random-state-key-refused-on-replicas
     rule: An OAuth2Plugin without a StateSecret refuses more than one replica.
     enforced_by:
@@ -26,14 +33,48 @@ invariants:
       - test: battery/auth.TestOAuth2Plugin_StateTampered
       - test: battery/auth.TestOAuth2Plugin_StateWrongProvider
       - test: battery/auth.TestOAuth2Plugin_StateExpiry
+      - test: battery/auth.TestOAuthStateExpiryUsesAuthoritativeDBClock
+      - test: battery/auth.TestOAuthStateExpiryDuringSQLWrite
+      - test: battery/auth.TestOAuthStateExpiryDuringCustomConsume
+      - test: battery/auth.TestOAuthStateExpiryDuringLinkLookup
       - test: battery/auth.TestOAuth2Plugin_StateReplayRejected
       - test: battery/auth.TestOAuthCallbackWithoutCodeRecordsNoNonce
-  - id: nonce-map-bounded
-    rule: The used-nonce map sweeps expired entries at most every sweep interval and at its hard cap evicts the earliest-expiring entries instead of refusing callbacks.
+      - test: battery/auth.TestOAuthCallbackReplayRejectedAfterNonceEviction
+      - test: battery/auth.TestOAuthStateReplaySurvivesDatabaseReopen
+      - test: battery/auth.TestOAuthStateConsumedOnceAcrossReplicas
+  - id: replay-storage-is-durable-and-fails-closed
+    rule: EntityUserStore supplies a SQL replay store automatically, other production user stores explicitly configure StateStore, and an unavailable replay store refuses consumption and link-flow hops. SQL replay records hold only nonce digests and expiry, atomically insert once across processes, retain live records regardless of cache pressure and remove only expired records.
     enforced_by:
+      - test: battery/auth.TestOAuthEntityUserStoreSuppliesDurableState
+      - test: battery/auth.TestOAuthRetryFollowsReplacementUserStore
+      - test: battery/auth.TestOAuthStateRejectsMissingColumnDefaults
+      - test: battery/auth.TestOAuth2Plugin_InitRequiresDurableReplayStore
+      - test: battery/auth.TestOAuthInitChecksReplayStoreWithoutUserStore
+      - test: battery/auth.TestOAuthRejectsTypedNilReplayStore
+      - test: battery/auth.TestOAuthStateStoreFailsClosedAtCallback
+      - test: battery/auth.TestOAuthLinkLookupFailureStopsCallback
+      - test: battery/auth.TestOAuthStateStoreValidationAndFailures
+      - test: battery/auth.TestOAuthStateStoreRefusesExpiredAndUnavailable
+      - test: battery/auth.TestOAuthStateSweepRetainsLiveReplayRecords
+      - test: battery/auth.TestOAuthStateStoreQualifiedUserTable
+      - test: battery/auth.TestOAuthConfiguredReplayStoreTakesPrecedence
+      - test: battery/auth.TestOAuthMemoryReplayIsReportedOnReplicas
+      - test: battery/auth.TestOAuthStateSchemaUsesPostgresLock
+      - test: battery/auth.TestOAuthStateRequiresUniqueNonce
+      - test: battery/auth.TestOAuthStatePostgresRejectsDeferredNonce
+      - test: battery/auth.TestOAuthStatePostgresExpiryAtInsert
+      - test: battery/auth.TestOAuthStatePostgresConcurrentBootstrap
+      - test: battery/auth.TestOAuthStateConsumedOnceAcrossReplicas
+      - test: battery/auth.TestOAuthStateReplaySurvivesDatabaseReopen
+  - id: nonce-map-bounded
+    rule: The used-nonce cache sweeps expired entries at most every sweep interval and at its hard cap evicts the earliest-expiring entries only when a durable OAuthStateStore retains the replay records; the acknowledged single-node memory fallback instead refuses at capacity without forgetting a live nonce.
+    enforced_by:
+      - test: battery/auth.TestOAuthCachedRefusalsSkipDurableCalls
       - test: battery/auth.TestOAuth2NonceMapHasHardCap
       - test: battery/auth.TestOAuth2NonceSweepIsRateLimitedAndReclaimsExpired
       - test: battery/auth.TestOAuthNonceFloodDoesNotLockOutCallbacks
+      - test: battery/auth.TestOAuthCallbackReplayRejectedAfterNonceEviction
+      - test: battery/auth.TestOAuthMemoryReplayStoreFailsClosedAtCapacity
   - id: callback-bound-to-the-browser
     rule: The callback requires the state cookie (__Host- prefixed when secure) set when the flow started and checks it before consuming the nonce.
     enforced_by:
@@ -65,7 +106,7 @@ invariants:
     enforced_by:
       - test: battery/auth.TestOAuthOverlongEmailRefused
   - id: link-flow-guards
-    rule: The authenticated link flow requires the session of the user the state names, refuses an identity bound to another user or a race it lost, stores the provider tokens before it re-checks the session and credential, and takes the link and tokens back when either moved meanwhile.
+    rule: The authenticated link flow refuses API tokens, embed grants and missing or soft-deleted users (401, or 500 on lookup errors), requires the session of the user the state names, refuses an identity bound to another user or a race it lost, stores the provider tokens before it re-checks the session and credential, and takes the link and tokens back when either moved meanwhile.
     enforced_by:
       - test: battery/auth.TestLinkClaimAfterRecheckLeavesNoTokens
       - test: battery/auth.TestOAuth_AuthenticatedLinkRefusesSessionMismatch
@@ -73,6 +114,8 @@ invariants:
       - test: battery/auth.TestLinkFlowLosingBindingRaceIsRefused
       - test: battery/auth.TestLinkFlowStoresProviderTokens
       - test: battery/auth.TestLinkCallbackOvertakenByClaim
+      - test: battery/auth.TestDelegatedCallersRefusedOnAuth
+      - test: battery/auth.TestSoftDeletedUserFailsSessionRoutes
   - id: sign-in-rechecks-the-link
     rule: After the session and the provider tokens are stored the sign-in resolves the link again and drops both when it no longer names the user; a pending session goes to TwoFactorURL.
     enforced_by:
@@ -177,6 +220,16 @@ invariants:
       - test: battery/auth.TestEntityOAuthLinks_MultipleProvidersForOneUser
       - test: battery/auth.TestEntityStoreGuardedUnlinkRefusesLastMethod
 decisions:
+  - id: durable-replay-records
+    date: 2026-12-12
+    status: accepted
+    decision: Production OAuth consumes state nonces atomically in durable storage shared across replicas, retains the digest until signed expiry, and fails closed when that storage is unavailable. The bounded local map may evict because it is only a cache; memory-only replay protection is an explicit single-node development fallback that refuses at capacity.
+    rejected:
+      - option: Evict unexpired nonces from the sole replay record without refusing callbacks.
+        why: A consumed state becomes valid again while its signature, expiry and original browser-binding cookie still verify.
+      - option: Refuse every production callback when a single in-memory replay map fills.
+        why: An attacker can fill the map with otherwise valid flows and lock every legitimate user out until records expire; durable storage separates availability from the local cache cap.
+    upholds: [state-is-signed-and-single-use, replay-storage-is-durable-and-fails-closed, nonce-map-bounded]
   - id: no-email-only-fallback
     date: 2026-11-20
     status: accepted
@@ -188,7 +241,7 @@ decisions:
   - id: stateless-state
     date: 2026-11-20
     status: accepted
-    decision: The state token carries nonce, provider, expiry and linked user under an HMAC, and only the used-nonce map is kept in memory.
+    decision: The state token carries nonce, provider, expiry and linked user under an HMAC, so redirects need no server-side issuance record. Consumed nonces are retained by a durable OAuthStateStore until expiry across restarts and replicas; the bounded used-nonce map is only a cache. EntityUserStore supplies SQL replay storage automatically; custom production user stores configure StateStore explicitly. An acknowledged single-node memory fallback is bounded and fails closed at capacity.
     rejected:
       - option: Store each redirect's state server-side.
         why: A restart mid-flow would break logins and the redirect endpoint would become a memory-growth surface.

@@ -59,8 +59,10 @@ err := q.Enqueue(ctx, queue.Job{
 - Wrap non-retryable failures (bad payload, deleted target) in `queue.Permanent(err)` (matching `queue.ErrPermanent`) to dead-letter immediately.
 - Return `queue.RetryAfter(delay, err)` to respect upstream rate-limit `Retry-After` headers.
 - Set `MaxAge` to drop stale jobs instead of running them hours late.
+  The database queue checks expired leases and claims retries using the same
+  cutoff. A lease that expires during a dequeue waits for the next age check.
 - Set `SequenceKey` (on `DBQueue`) to serialize jobs sharing a key (for example per-customer billing updates) while other keys run in parallel.
-- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
+- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once across all three backends and report `true` to one caller. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
 
 ## Inspecting jobs (`Browsable`)
 
@@ -91,7 +93,15 @@ Implement `LLen(ctx, key)` on your Redis adapter so `Browsable.Stats` can report
 
 ### Optional: `ScriptRunner`
 
-Implement `Eval` / `EvalSha` on your Redis adapter to enable atomic Lua pop-and-lease / visibility-timeout reclaim scripts across competing workers (use hash-tagged queue keys like `{myapp}:jobs` on Redis Cluster).
+Implement `queue.PopRecorder.RPopHSet` to record a pop atomically and
+`queue.ScriptRunner.Eval` to support atomic moves during recovery. Use
+hash-tagged queue keys like `{myapp}:jobs` on Redis Cluster.
+
+For concurrent dead-letter replay, use a Redis adapter that implements
+`queue.ScriptRunner`. It moves the failed job back to the queue atomically.
+Without script support, serialize replay requests across workers. A failure
+after pushing a job but before removing its dead-letter entry can still
+duplicate the job on retry.
 
 ## Sentinel errors
 

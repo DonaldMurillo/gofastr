@@ -1,0 +1,143 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { RowActions } from "../components/RowActions";
+import { listItems } from "../lib/store";
+
+const q = (Astro.url.searchParams.get("q") || "").trim();
+const category = (Astro.url.searchParams.get("category") || "").trim();
+const page = Number.parseInt(Astro.url.searchParams.get("page") || "1", 10) || 1;
+const data = listItems(q, category, page, 20);
+const pageNums = Array.from({ length: data.totalPages }, (_, i) => i + 1);
+
+function pageHref(p: number) {
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (category) params.set("category", category);
+  params.set("page", String(p));
+  return `/catalog?${params.toString()}`;
+}
+
+function statusClass(status: string) {
+  if (status === "healthy") return "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300";
+  if (status === "degraded") return "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300";
+  return "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300";
+}
+---
+<BaseLayout title="Catalog — PulseBench" crumbs={[{ text: "Overview", href: "/" }, { text: "Catalog" }]}>
+  <div class="flex flex-col gap-5">
+    <h1 class="text-2xl font-bold">Service Catalog</h1>
+    <form
+      class="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 p-4"
+      action="/catalog"
+      method="GET"
+      data-bench-filter-form="1"
+    >
+      <div class="flex flex-col gap-1 min-w-56">
+        <label for="f-q" class="text-xs font-medium">Search</label>
+        <input
+          id="f-q"
+          name="q"
+          type="text"
+          value={q}
+          placeholder="Filter by name, category, or region"
+          data-bench-search="1"
+          class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm"
+        />
+      </div>
+      <div class="flex flex-col gap-1 min-w-44">
+        <label for="f-category" class="text-xs font-medium">Category</label>
+        <select
+          id="f-category"
+          name="category"
+          class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm"
+        >
+          <option value="" selected={category === ""}>All categories</option>
+          <option value="compute" selected={category === "compute"}>Compute</option>
+          <option value="storage" selected={category === "storage"}>Storage</option>
+          <option value="network" selected={category === "network"}>Network</option>
+          <option value="security" selected={category === "security"}>Security</option>
+        </select>
+      </div>
+      <button
+        type="submit"
+        class="rounded-md bg-teal-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
+      >
+        Apply Filters
+      </button>
+    </form>
+
+    <div
+      class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800"
+      data-bench-table="1"
+    >
+      <table class="w-full text-left text-sm">
+        <caption class="border-b border-slate-200 dark:border-slate-800 px-4 py-3 text-left font-semibold">
+          Registered services
+        </caption>
+        <thead class="bg-slate-50 dark:bg-slate-900 text-xs uppercase text-slate-500">
+          <tr>
+            <th class="px-4 py-2.5">Service</th>
+            <th class="px-4 py-2.5">Category</th>
+            <th class="px-4 py-2.5">Region</th>
+            <th class="px-4 py-2.5">Status</th>
+            <th class="px-4 py-2.5 text-right">Latency</th>
+            <th class="px-4 py-2.5">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
+          {data.items.map((it) => (
+            <tr id={it.slug}>
+              <th class="px-4 py-2.5 font-medium">
+                <a
+                  class="text-teal-700 dark:text-teal-400 hover:underline"
+                  href={`/items/${it.id}`}
+                  data-bench-item-link={String(it.id)}
+                >
+                  {it.name}
+                </a>
+              </th>
+              <td class="px-4 py-2.5">{it.category}</td>
+              <td class="px-4 py-2.5">{it.region}</td>
+              <td class="px-4 py-2.5">
+                <span class={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusClass(it.status)}`}>
+                  {it.status}
+                </span>
+              </td>
+              <td class="px-4 py-2.5 text-right tabular-nums">{it.latencyMs} ms</td>
+              <td class="px-4 py-2.5">
+                <RowActions client:load id={it.id} name={it.name} initialFavorited={it.favorited} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div class="border-t border-slate-200 dark:border-slate-800 px-4 py-2.5 text-xs text-slate-500">
+        {data.startIdx}–{data.endIdx} of {data.total} services
+      </div>
+    </div>
+
+    <nav class="flex items-center gap-1.5" aria-label="Pagination" data-bench-pagination="1">
+      {data.page > 1 && (
+        <a class="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs" href={pageHref(data.page - 1)}>
+          Previous
+        </a>
+      )}
+      {pageNums.map((p) =>
+        p === data.page ? (
+          <span class="rounded-md bg-teal-700 px-2.5 py-1 text-xs font-medium text-white" aria-current="page">
+            {p}
+          </span>
+        ) : (
+          <a class="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs" href={pageHref(p)}>
+            {p}
+          </a>
+        )
+      )}
+      {data.page < data.totalPages && (
+        <a class="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs" href={pageHref(data.page + 1)}>
+          Next
+        </a>
+      )}
+    </nav>
+  </div>
+</BaseLayout>

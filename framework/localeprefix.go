@@ -43,31 +43,14 @@ func routeLocale(set i18n.PathLocales) func(*http.Request) (*http.Request, strin
 	return func(r *http.Request) (*http.Request, string) {
 		tag, rest := set.Split(r.URL.Path)
 		if tag == set.Default {
-			target := escapedRest(r.URL)
-			if !handler.IsSafeRelativePath(target) {
-				return nil, "/"
-			}
-			if r.URL.RawQuery != "" {
-				target += "?" + r.URL.RawQuery
-			}
-			return nil, target
+			return nil, defaultLocaleTarget(r)
 		}
 		r2 := r.WithContext(i18n.WithPathLocale(r.Context(), set, cmp.Or(tag, set.Default)))
-		if from := r.Header.Get("X-Gofastr-From"); from != "" {
-			fromTag, fromRest := set.Split(from)
-			r2.Header = r.Header.Clone()
-			switch {
-			case fromTag == tag:
-				if tag != "" {
-					r2.Header.Set("X-Gofastr-From", fromRest)
-				}
-			default:
-				r2.Header.Del("X-Gofastr-From")
-			}
-		}
+		r2 = rebaseFrom(r2, set, tag)
 		if tag == "" {
 			return r2, ""
 		}
+		r2 = r2.WithContext(i18n.WithPathLocaleStripped(r2.Context()))
 		u := *r.URL
 		u.Path = rest
 		if u.RawPath != "" {
@@ -76,6 +59,38 @@ func routeLocale(set i18n.PathLocales) func(*http.Request) (*http.Request, strin
 		r2.URL = &u
 		return r2, ""
 	}
+}
+
+// defaultLocaleTarget is where a request that names the default locale's own
+// segment, which is served at the plain path, is redirected to.
+func defaultLocaleTarget(r *http.Request) string {
+	target := escapedRest(r.URL)
+	if !handler.IsSafeRelativePath(target) {
+		return "/"
+	}
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	return target
+}
+
+// rebaseFrom rewrites X-Gofastr-From, which the browser sends in the page's
+// own prefixed spelling, to the spelling the routed request carries.
+func rebaseFrom(r *http.Request, set i18n.PathLocales, tag string) *http.Request {
+	from := r.Header.Get("X-Gofastr-From")
+	if from == "" {
+		return r
+	}
+	fromTag, fromRest := set.Split(from)
+	r.Header = r.Header.Clone()
+	switch {
+	case fromTag != tag:
+		r.Header.Del("X-Gofastr-From")
+	case tag != "":
+		//gofastr:allow(controlbytes) rewrites the inbound request's own header, already CTL-checked by net/http; it never reaches a response or a log.
+		r.Header.Set("X-Gofastr-From", fromRest)
+	}
+	return r
 }
 
 func escapedRest(u *url.URL) string {

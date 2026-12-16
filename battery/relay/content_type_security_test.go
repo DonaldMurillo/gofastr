@@ -190,3 +190,49 @@ func TestBodilessResponsePassesAnyType(t *testing.T) {
 		})
 	}
 }
+
+// Multiple Content-Type header lines are ambiguous across HTTP parsers (the
+// Fetch spec extracts the last valid MIME type), so an upstream sending
+// "text/plain" followed by "text/html" or "image/png" followed by
+// "image/svg+xml" must be refused on any response with a body.
+func TestDuplicateContentTypeRefused(t *testing.T) {
+	cases := []struct {
+		name string
+		cts  []string
+	}{
+		{"plain_then_html", []string{"text/plain", "text/html"}},
+		{"png_then_svg", []string{"image/png", "image/svg+xml"}},
+		{"empty_then_html", []string{"", "text/html"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertDuplicateCTRefused(t, tc.cts)
+		})
+	}
+}
+
+func assertDuplicateCTRefused(t *testing.T, cts []string) {
+	t.Helper()
+	base := startRelay(t, func(up string) Config {
+		return Config{Routes: []Route{
+			{Prefix: "e/", Upstream: up, Methods: []string{http.MethodGet}},
+			{Prefix: "ping", Upstream: up, Methods: []string{http.MethodGet}},
+		}}
+	}, func(w http.ResponseWriter, _ *http.Request) {
+		for _, ct := range cts {
+			w.Header().Add("Content-Type", ct)
+		}
+		_, _ = io.WriteString(w, "<svg><script>alert(1)</script></svg>")
+	})
+	for _, p := range []string{"/__gofastr/t/e/x", "/__gofastr/t/ping"} {
+		res, err := http.Get(base + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusBadGateway {
+			t.Errorf("%s %v: status = %d (Content-Type=%q), want 502; body=%q", p, cts, res.StatusCode, res.Header.Values("Content-Type"), body)
+		}
+	}
+}

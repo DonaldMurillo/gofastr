@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"strings"
 	"time"
@@ -64,6 +66,14 @@ func redeemAnyPurpose(ctx context.Context, store MagicLinkTokenStore, token stri
 		return "", "", errTokenPurpose
 	}
 	return p, payload, nil
+}
+
+// flowKey derives a flow's keyed-hash key from the manager's JWT secret,
+// so replicas sharing the secret check each other's codes and link tags.
+func flowKey(secret, flow string) []byte {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("gofastr/auth/" + flow + "/v1"))
+	return mac.Sum(nil)
 }
 
 func peekPurposePayload(raw string, p tokenPurpose) (string, bool) {

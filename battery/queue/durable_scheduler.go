@@ -293,24 +293,7 @@ func (s *DurableScheduler) runOnce(ctx context.Context, now time.Time) (bool, er
 		return true, err
 	}
 	for _, schedule := range due {
-		ticks, nextRun, err := schedule.dueTicks(now, s.maxCatchUpOccurrences)
-		if err != nil {
-			slog.Default().Error("queue: durable scheduler skipping schedule",
-				"schedule_id", schedule.id, "err", err.Error())
-			continue
-		}
-		if len(ticks) == 0 {
-			if !nextRun.IsZero() && !nextRun.Equal(schedule.nextRun) {
-				if err := s.commitOccurrences(ctx, schedule, nil, nextRun, fence, now); err != nil {
-					return true, err
-				}
-			}
-			continue
-		}
-		if s.beforeOccurrenceCommit != nil {
-			s.hookBeforeOccurrenceCommit()
-		}
-		if err := s.commitOccurrences(ctx, schedule, ticks, nextRun, fence, now); err != nil {
+		if err := s.evaluateSchedule(ctx, schedule, fence, now); err != nil {
 			return true, err
 		}
 	}
@@ -318,6 +301,25 @@ func (s *DurableScheduler) runOnce(ctx context.Context, now time.Time) (bool, er
 		return true, err
 	}
 	return true, nil
+}
+
+func (s *DurableScheduler) evaluateSchedule(ctx context.Context, schedule durableSchedule, fence int64, now time.Time) error {
+	ticks, nextRun, err := schedule.dueTicks(now, s.maxCatchUpOccurrences)
+	if err != nil {
+		slog.Default().Error("queue: durable scheduler skipping schedule",
+			"schedule_id", textsafe.ScrubControlBytes(schedule.id), "err", scrubErr(err))
+		return nil
+	}
+	if len(ticks) == 0 {
+		if !nextRun.IsZero() && !nextRun.Equal(schedule.nextRun) {
+			return s.commitOccurrences(ctx, schedule, nil, nextRun, fence, now)
+		}
+		return nil
+	}
+	if s.beforeOccurrenceCommit != nil {
+		s.hookBeforeOccurrenceCommit()
+	}
+	return s.commitOccurrences(ctx, schedule, ticks, nextRun, fence, now)
 }
 
 // Start runs durable evaluation until ctx is cancelled.
@@ -465,7 +467,7 @@ func (s *DurableScheduler) loadDue(ctx context.Context, now time.Time) ([]durabl
 			&row.cronSpec, &row.tz, &row.lane, &row.priority, &row.maxAttempts, &row.userID,
 			&nextRun, &updatedAt, &row.version); err != nil {
 			slog.Default().Error("queue: durable scheduler skipping schedule",
-				"schedule_id", row.id, "err", err.Error())
+				"schedule_id", textsafe.ScrubControlBytes(row.id), "err", scrubErr(err))
 			continue
 		}
 		row.payload = json.RawMessage(payload)
@@ -473,13 +475,13 @@ func (s *DurableScheduler) loadDue(ctx context.Context, now time.Time) ([]durabl
 		next, err := query.ParseDBTime(nextRun)
 		if err != nil {
 			slog.Default().Error("queue: durable scheduler skipping schedule",
-				"schedule_id", row.id, "err", fmt.Errorf("decode next_run: %w", err).Error())
+				"schedule_id", textsafe.ScrubControlBytes(row.id), "err", textsafe.ScrubControlBytes(fmt.Errorf("decode next_run: %w", err).Error()))
 			continue
 		}
 		updated, err := query.ParseDBTime(updatedAt)
 		if err != nil {
 			slog.Default().Error("queue: durable scheduler skipping schedule",
-				"schedule_id", row.id, "err", fmt.Errorf("decode updated_at: %w", err).Error())
+				"schedule_id", textsafe.ScrubControlBytes(row.id), "err", textsafe.ScrubControlBytes(fmt.Errorf("decode updated_at: %w", err).Error()))
 			continue
 		}
 		row.nextRun = next.UTC()

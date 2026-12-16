@@ -23,7 +23,7 @@ func (b *ListBuilder) queryField(ctx context.Context, s *listState) render.HTML 
 	queryable := make([]schema.Field, 0, len(m.fields))
 	names := make([]string, 0, len(m.fields))
 	for _, f := range m.fields {
-		if f.NoQuery {
+		if f.NoQuery || s.refusedRel[f.Name] {
 			continue
 		}
 		queryable = append(queryable, f)
@@ -76,10 +76,14 @@ func rowValue(v string) bool {
 }
 
 func rowTerms(m *meta, fields, ops, values []string) []string {
+	return rowTermsFor(m, nil, fields, ops, values)
+}
+
+func rowTermsFor(m *meta, refused map[string]bool, fields, ops, values []string) []string {
 	var out []string
 	for i := 0; i < len(fields) && i < maxFilterRows; i++ {
 		f, ok := m.field(fields[i])
-		if !ok || f.NoQuery || i >= len(ops) || i >= len(values) {
+		if !ok || f.NoQuery || refused[f.Name] || i >= len(ops) || i >= len(values) {
 			continue
 		}
 		v := strings.TrimSpace(values[i])

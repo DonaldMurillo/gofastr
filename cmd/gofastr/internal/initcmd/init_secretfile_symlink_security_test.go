@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/settings"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 // Owner decision (2026-11): the files init writes a generated secret
@@ -88,9 +89,12 @@ func TestInitDotForceReplacesRegularSecretFiles(t *testing.T) {
 		t.Errorf(".env was not rewritten: %q, %v", env, err)
 	}
 	for _, name := range []string{".env", settings.FileName} {
-		fi, err := os.Lstat(filepath.Join(dir, name))
-		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
-			t.Errorf("%s: %v, %v; want a regular 0600 file", name, fi, err)
+		p := filepath.Join(dir, name)
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			t.Errorf("%s: %v, %v; want a regular file", name, fi, err)
+			continue
 		}
+		filepermtest.AssertOwnerOnly(t, p, 0o600)
 	}
 }

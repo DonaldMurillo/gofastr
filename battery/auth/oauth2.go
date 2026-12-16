@@ -80,21 +80,31 @@ type OAuth2Config struct {
 	// StateSecret is the HMAC key used to sign OAuth2 state tokens.
 	StateSecret string
 
+	// StateStore keeps consumed nonces across replicas and restarts. Init derives a
+	// SQL store from EntityUserStore; other production user stores must supply one.
+	StateStore OAuthStateStore
+
 	// TokenStore keeps each provider's tokens at sign-in for RefreshOAuthToken; nil keeps none.
 	TokenStore OAuthTokenStore
 
 	// TwoFactorURL is the same-origin page a sign-in of a 2FA account goes to; Init requires it next to a 2FA plugin.
 	TwoFactorURL string
+
+	// CallbackRateLimit is the per-IP limit on the callback, which redeems a code at the provider with the client secret; nil means 30 a minute with a 5-minute block.
+	CallbackRateLimit *RateLimiterConfig
 }
 
 // OAuth2Plugin signs users in and links accounts through registered OAuth2 providers.
 type OAuth2Plugin struct {
-	mgr          *AuthManager
-	providers    map[string]OAuth2Provider
-	stateKey     []byte
-	randomKey    bool
-	tokenStore   OAuthTokenStore
-	twoFactorURL string
+	mgr           *AuthManager
+	providers     map[string]OAuth2Provider
+	stateKey      []byte
+	randomKey     bool
+	tokenStore    OAuthTokenStore
+	twoFactorURL  string
+	callbackLimit *RateLimiter
+	stateStore    OAuthStateStore
+	autoStore     bool
 
 	noncesMu       sync.Mutex
 	usedNonces     map[string]time.Time
@@ -105,11 +115,21 @@ const minStateSecretLen = 16
 
 // NewOAuth2Plugin creates an OAuth2 plugin with the given configuration.
 func NewOAuth2Plugin(cfg OAuth2Config) *OAuth2Plugin {
+	if cfg.CallbackRateLimit == nil {
+		cfg.CallbackRateLimit = &RateLimiterConfig{
+			MaxAttempts:   30,
+			Window:        time.Minute,
+			BlockDuration: 5 * time.Minute,
+		}
+	}
 	p := &OAuth2Plugin{
-		providers:    make(map[string]OAuth2Provider),
-		usedNonces:   make(map[string]time.Time),
-		tokenStore:   cfg.TokenStore,
-		twoFactorURL: cfg.TwoFactorURL,
+		providers:     make(map[string]OAuth2Provider),
+		usedNonces:    make(map[string]time.Time),
+		tokenStore:    cfg.TokenStore,
+		twoFactorURL:  cfg.TwoFactorURL,
+		callbackLimit: newScopedRateLimiter(*cfg.CallbackRateLimit, "oauth_callback"),
+		stateStore:    cfg.StateStore,
+		autoStore:     cfg.StateStore == nil,
 	}
 
 	for _, key := range slices.Sorted(maps.Keys(cfg.Providers)) {
@@ -142,6 +162,10 @@ func (p *OAuth2Plugin) Name() string { return "oauth2" }
 // TokenStore returns OAuth2Config.TokenStore, or nil.
 func (p *OAuth2Plugin) TokenStore() OAuthTokenStore { return p.tokenStore }
 
+func (p *OAuth2Plugin) rateLimiters() []*RateLimiter {
+	return []*RateLimiter{p.callbackLimit}
+}
+
 // Init refuses, outside DevMode and AllowInMemoryStores, a UserStore that is not an OAuthLinker.
 func (p *OAuth2Plugin) Init(mgr *AuthManager) error {
 	p.mgr = mgr
@@ -152,7 +176,7 @@ func (p *OAuth2Plugin) Init(mgr *AuthManager) error {
 		return err
 	}
 	if mgr.UserStore() == nil {
-		return nil
+		return p.initStateStore()
 	}
 	if _, ok := mgr.UserStore().(OAuthLinker); !ok {
 		cfg := mgr.Config()
@@ -170,7 +194,7 @@ func (p *OAuth2Plugin) Init(mgr *AuthManager) error {
 			"auth.NewEntityUserStore); an IdP emitting an unverified email " +
 			"could otherwise sign in as an existing account")
 	}
-	return nil
+	return p.initStateStore()
 }
 
 // RegisterProvider adds provider under name, panicking on a name that is not 1-64 ASCII letters, digits, '-' or '_'.
@@ -327,7 +351,23 @@ func (p *OAuth2Plugin) linkHandler() http.HandlerFunc {
 
 func (p *OAuth2Plugin) linkSessionHolds(r *http.Request, userID string) bool {
 	sess, err := p.mgr.requestSession(r, false)
-	return err == nil && !sess.PendingTwoFactor && sess.UserID == userID
+	if err != nil || sess.PendingTwoFactor || sess.UserID != userID {
+		return false
+	}
+	if _, _, ok := p.mgr.checkSessionUser(r.Context(), sess.UserID); !ok {
+		return false
+	}
+	passed, err := p.factorPassed(r.Context(), sess)
+	return err == nil && passed
+}
+
+// factorPassed reports whether sess passed its account's second factor, or the account has none.
+func (p *OAuth2Plugin) factorPassed(ctx context.Context, sess *Session) (bool, error) {
+	if sess.TwoFactorVerified {
+		return true, nil
+	}
+	on, err := p.mgr.twoFactorEnabled(ctx, sess.UserID)
+	return !on, err
 }
 
 func (p *OAuth2Plugin) undoLink(ctx context.Context, store UserStore, userID, provider string) bool {
@@ -348,7 +388,7 @@ func (p *OAuth2Plugin) undoLink(ctx context.Context, store UserStore, userID, pr
 }
 
 func (p *OAuth2Plugin) requireSessionUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if rejectInProcessAccountOperation(w, r) {
+	if rejectInProcessAccountOperation(w, r) || rejectDelegatedCaller(w, r) {
 		return "", false
 	}
 	sess, err := p.mgr.requestSession(r, false)
@@ -356,12 +396,24 @@ func (p *OAuth2Plugin) requireSessionUserID(w http.ResponseWriter, r *http.Reque
 		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
 		return "", false
 	}
+	if sess.UserID == "" {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
+		return "", false
+	}
+	if !p.mgr.requireSessionUser(w, r, sess.UserID) {
+		return "", false
+	}
 	if sess.PendingTwoFactor {
 		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
 		return "", false
 	}
-	if sess.UserID == "" {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
+	passed, err := p.factorPassed(r.Context(), sess)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
+		return "", false
+	}
+	if !passed {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
 		return "", false
 	}
 	return sess.UserID, true
@@ -369,222 +421,282 @@ func (p *OAuth2Plugin) requireSessionUserID(w http.ResponseWriter, r *http.Reque
 
 func (p *OAuth2Plugin) callbackHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !guardAuthLimit(p.callbackLimit, w, r) {
+			return
+		}
 		providerName := router.Param(r, "provider")
 		provider, ok := p.providers[providerName]
 		if !ok {
 			writeAuthError(w, r, http.StatusBadRequest, reasonUnknownOauthProvider)
 			return
 		}
-
-		stateParam := r.URL.Query().Get("state")
-		if p.sameSiteHop(w, r, stateParam, providerName) {
-			return
-		}
-		if !p.requireBoundBrowser(w, r, stateParam) {
-			writeAuthError(w, r, http.StatusBadRequest, reasonOauthWrongBrowser)
-			return
-		}
-		code := r.URL.Query().Get("code")
-		if code == "" {
-			writeAuthError(w, r, http.StatusBadRequest, reasonMissingAuthorisationCode)
-			return
-		}
-		linkUserID, ok := p.validateAndConsumeState(stateParam, providerName)
+		cb, ok := p.resolveCallback(w, r, providerName, provider)
 		if !ok {
-			writeAuthError(w, r, http.StatusBadRequest, reasonInvalidOrExpiredState)
 			return
 		}
-
-		tok, err := p.exchangeCode(r.Context(), provider, code, stateParam)
-		if err != nil {
-			writeAuthError(w, r, http.StatusUnauthorized, reasonCodeExchangeFailed)
+		if cb.linkUserID != "" {
+			p.linkCallback(w, r, providerName, cb)
 			return
 		}
-
-		info, err := provider.FetchUserInfo(r.Context(), tok.AccessToken)
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToFetchUserInfo)
-			return
-		}
-		canonical, err := p.mgr.canonicalizeEmail(info.Email)
-		if err != nil {
-			slog.Warn("oauth email refused",
-				"plugin", "oauth2", "email_hash", hashedIdentifier(info.Email), "err", err)
-			writeAuthErrorFor(w, r, http.StatusBadRequest, err, reasonComposedEmail)
-			return
-		}
-		info.Email = canonical
-		if !emailWithinLimit(w, r, info.Email) {
-			return
-		}
-
-		info.Provider = providerName
-
-		userStore := p.mgr.UserStore()
-		if userStore == nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
-			return
-		}
-
-		if linkUserID != "" {
-			currentID, ok := p.requireSessionUserID(w, r)
-			if !ok {
-				return // 401/403 already written
-			}
-			if currentID != linkUserID {
-				writeAuthError(w, r, http.StatusForbidden, reasonLinkSessionMismatch)
-				return
-			}
-			snap, err := p.mgr.snapshotCredential(r.Context(), linkUserID)
-			if err != nil {
-				writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
-				return
-			}
-			linker, ok := userStore.(OAuthLinker)
-			if !ok {
-				writeAuthError(w, r, http.StatusInternalServerError, reasonStoreNoLinking)
-				return
-			}
-			owner, ferr := linker.FindByOAuth(r.Context(), info.Provider, info.ID)
-			switch {
-			case ferr != nil && !errors.Is(ferr, ErrUserNotFound):
-				writeAuthError(w, r, http.StatusInternalServerError, reasonLinkLookupFailed)
-				return
-			case ferr == nil && owner != nil && owner.GetID() != linkUserID:
-				p.mgr.emitSecurity(r.Context(), SecurityEvent{
-					Kind:   "oauth.refused",
-					UserID: linkUserID,
-					Email:  info.Email,
-					Remote: remoteHost(r),
-					Meta:   map[string]string{"provider": providerName, "reason": "provider_already_linked"},
-				})
-				writeAuthError(w, r, http.StatusConflict, reasonProviderLinkedElsewhere)
-				return
-			}
-			if err := linkOAuthPreferEnriched(r.Context(), userStore, linker, linkUserID, info); err != nil {
-				writeAuthError(w, r, http.StatusInternalServerError, reasonLinkFailed)
-				return
-			}
-			bound, berr := p.authoritativeOAuthOwner(r.Context(), linker, info)
-			if berr != nil {
-				writeAuthError(w, r, http.StatusInternalServerError, reasonLinkLookupFailed)
-				return
-			}
-			if bound.GetID() != linkUserID {
-				p.mgr.emitSecurity(r.Context(), SecurityEvent{
-					Kind:   "oauth.refused",
-					UserID: linkUserID,
-					Email:  info.Email,
-					Remote: remoteHost(r),
-					Meta:   map[string]string{"provider": providerName, "reason": "provider_already_linked"},
-				})
-				writeAuthError(w, r, http.StatusConflict, reasonProviderLinkedElsewhere)
-				return
-			}
-			p.saveProviderTokens(r.Context(), linkUserID, providerName, tok)
-			if !p.linkSessionHolds(r, linkUserID) || snap.moved(r.Context(), p.mgr) {
-				tokensGone := p.dropProviderTokenRow(r.Context(), linkUserID, providerName)
-				if !p.undoLink(r.Context(), userStore, linkUserID, info.Provider) || !tokensGone {
-					writeAuthError(w, r, http.StatusInternalServerError, reasonLinkFailed)
-					return
-				}
-				writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
-				return
-			}
-			p.mgr.emitSecurity(r.Context(), SecurityEvent{
-				Kind:   "oauth.linked",
-				UserID: linkUserID,
-				Email:  info.Email,
-				Remote: remoteHost(r),
-				Meta:   map[string]string{"provider": providerName, "flow": "authenticated_link"},
-			})
-			http.Redirect(w, r, "/", http.StatusFound)
-			return
-		}
-
-		user, linked, err := p.resolveOAuthUser(r.Context(), userStore, info)
-		if err != nil {
-			var collision *oauthEmailCollision
-			switch {
-			case errors.As(err, &collision):
-				p.mgr.emitSecurity(r.Context(), SecurityEvent{
-					Kind:   "oauth.refused",
-					UserID: collision.userID,
-					Email:  info.Email,
-					Meta:   map[string]string{"provider": providerName, "reason": "link_conflict"},
-				})
-				writeAuthError(w, r, http.StatusConflict, reasonEmailTaken)
-			case errors.Is(err, errOAuthNoEmail):
-				p.mgr.emitSecurity(r.Context(), SecurityEvent{
-					Kind:   "oauth.refused",
-					Remote: remoteHost(r),
-					Meta:   map[string]string{"provider": providerName, "reason": "no_email"},
-				})
-				writeAuthError(w, r, http.StatusBadRequest, reasonOauthNoEmail)
-			case errors.Is(err, errOAuthLookupFailed):
-				writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
-			case errors.Is(err, errOAuthNoLinker):
-				writeAuthError(w, r, http.StatusInternalServerError, reasonOauthNotConfigured)
-			default:
-				writeAuthError(w, r, http.StatusConflict, reasonCouldNotCreateUser)
-			}
-			return
-		}
-
-		cfg := p.mgr.Config()
-		sess, pending, err := p.mgr.MintSession(r.Context(), user.GetID(), cfg.SessionTTL)
-		if errors.Is(err, ErrTwoFactorEnforcement) {
-			p.mgr.emitSecurity(r.Context(), SecurityEvent{
-				Kind: "login.failed", UserID: user.GetID(), Email: info.Email, Remote: remoteHost(r),
-				Meta: map[string]string{"reason": "twofa_failclosed", "via": "oauth", "provider": providerName},
-			})
-			writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorUnavailable)
-			return
-		}
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
-			return
-		}
-		p.saveProviderTokens(r.Context(), user.GetID(), providerName, tok)
-		if !p.linkStillNames(r.Context(), userStore, info, user.GetID()) {
-			undo, cancel := undoContext(r.Context())
-			delErr := p.mgr.SessionStore().Delete(undo, sess.Token)
-			cancel()
-			if delErr != nil {
-				slog.Warn("auth: dropping a session minted under a removed OAuth link failed",
-					"user_hash", hashedIdentifier(user.GetID()), "err", delErr)
-			}
-			p.dropProviderTokenRow(r.Context(), user.GetID(), providerName)
-			p.mgr.emitSecurity(r.Context(), SecurityEvent{
-				Kind:   "oauth.refused",
-				UserID: user.GetID(),
-				Email:  info.Email,
-				Remote: remoteHost(r),
-				Meta:   map[string]string{"provider": providerName, "reason": "link_removed"},
-			})
-			writeAuthError(w, r, http.StatusUnauthorized, reasonOauthLinkRemoved)
-			return
-		}
-		kind := "oauth.login"
-		if linked {
-			kind = "oauth.linked"
-		}
-		p.mgr.emitSecurity(r.Context(), SecurityEvent{
-			Kind: kind, UserID: user.GetID(), Email: info.Email, Remote: remoteHost(r),
-			Meta: map[string]string{"provider": providerName},
-		})
-		mintSessionCookie(w, cfg, sess.Token, sess.ExpiresAt)
-
-		target := "/"
-		if pending {
-			target = safeRedirectURL(p.twoFactorURL)
-		}
-		if handler.NeedsSameSiteHop(r) {
-			writeSameSiteHop(w, r, p.mgr.config.Pages, target, oauthSignInTitle)
-			return
-		}
-		http.Redirect(w, r, target, http.StatusFound)
+		p.signInCallback(w, r, providerName, cb)
 	}
+}
+
+// oauthCallback is a callback that passed its state checks: the user a link is for, if any, the user store, the provider's tokens and the identity it answered.
+type oauthCallback struct {
+	linkUserID string
+	store      UserStore
+	tok        *OAuth2Token
+	info       *OAuth2UserInfo
+}
+
+// resolveCallback runs the state checks, spends the code and returns the identity the provider answered.
+func (p *OAuth2Plugin) resolveCallback(w http.ResponseWriter, r *http.Request, providerName string, provider OAuth2Provider) (oauthCallback, bool) {
+	state := r.URL.Query().Get("state")
+	if p.sameSiteHop(w, r, state, providerName) {
+		return oauthCallback{}, false
+	}
+	if !p.requireBoundBrowser(w, r, state) {
+		writeAuthError(w, r, http.StatusBadRequest, reasonOauthWrongBrowser)
+		return oauthCallback{}, false
+	}
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		writeAuthError(w, r, http.StatusBadRequest, reasonMissingAuthorisationCode)
+		return oauthCallback{}, false
+	}
+	linkUserID, ok := p.validateAndConsumeState(state, providerName)
+	if !ok {
+		writeAuthError(w, r, http.StatusBadRequest, reasonInvalidOrExpiredState)
+		return oauthCallback{}, false
+	}
+	tok, err := p.exchangeCode(r.Context(), provider, code, state)
+	if err != nil {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonCodeExchangeFailed)
+		return oauthCallback{}, false
+	}
+	info, err := provider.FetchUserInfo(r.Context(), tok.AccessToken)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToFetchUserInfo)
+		return oauthCallback{}, false
+	}
+	canonical, err := p.mgr.canonicalizeEmail(info.Email)
+	if err != nil {
+		slog.Warn("oauth email refused",
+			"plugin", "oauth2", "email_hash", hashedIdentifier(info.Email), "err", err)
+		writeAuthErrorFor(w, r, http.StatusBadRequest, err, reasonComposedEmail)
+		return oauthCallback{}, false
+	}
+	info.Email = canonical
+	if !emailWithinLimit(w, r, info.Email) {
+		return oauthCallback{}, false
+	}
+	info.Provider = providerName
+	store := p.mgr.UserStore()
+	if store == nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
+		return oauthCallback{}, false
+	}
+	return oauthCallback{linkUserID: linkUserID, store: store, tok: tok, info: info}, true
+}
+
+// linkCallback binds the identity to the signed-in user the state names.
+func (p *OAuth2Plugin) linkCallback(w http.ResponseWriter, r *http.Request, providerName string, cb oauthCallback) {
+	currentID, ok := p.requireSessionUserID(w, r)
+	if !ok {
+		return // 401/403 already written
+	}
+	if currentID != cb.linkUserID {
+		writeAuthError(w, r, http.StatusForbidden, reasonLinkSessionMismatch)
+		return
+	}
+	snap, err := p.mgr.snapshotCredential(r.Context(), cb.linkUserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+		return
+	}
+	linker, ok := cb.store.(OAuthLinker)
+	if !ok {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonStoreNoLinking)
+		return
+	}
+	if !p.bindLink(w, r, providerName, cb, linker) {
+		return
+	}
+	p.settleLink(w, r, providerName, cb, snap)
+}
+
+// bindLink writes the link unless the identity is bound to another account.
+func (p *OAuth2Plugin) bindLink(w http.ResponseWriter, r *http.Request, providerName string, cb oauthCallback, linker OAuthLinker) bool {
+	owner, err := linker.FindByOAuth(r.Context(), cb.info.Provider, cb.info.ID)
+	switch {
+	case err != nil && !errors.Is(err, ErrUserNotFound):
+		writeAuthError(w, r, http.StatusInternalServerError, reasonLinkLookupFailed)
+		return false
+	case err == nil && owner != nil && owner.GetID() != cb.linkUserID:
+		p.refuseBoundIdentity(w, r, providerName, cb)
+		return false
+	}
+	if err := linkOAuthPreferEnriched(r.Context(), cb.store, linker, cb.linkUserID, cb.info); err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonLinkFailed)
+		return false
+	}
+	bound, err := p.authoritativeOAuthOwner(r.Context(), linker, cb.info)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonLinkLookupFailed)
+		return false
+	}
+	if bound.GetID() != cb.linkUserID {
+		p.refuseBoundIdentity(w, r, providerName, cb)
+		return false
+	}
+	return true
+}
+
+func (p *OAuth2Plugin) refuseBoundIdentity(w http.ResponseWriter, r *http.Request, providerName string, cb oauthCallback) {
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind:   "oauth.refused",
+		UserID: cb.linkUserID,
+		Email:  cb.info.Email,
+		Remote: remoteHost(r),
+		Meta:   map[string]string{"provider": providerName, "reason": "provider_already_linked"},
+	})
+	writeAuthError(w, r, http.StatusConflict, reasonProviderLinkedElsewhere)
+}
+
+// settleLink stores the provider's tokens and keeps the link only while the session and the credential still hold.
+func (p *OAuth2Plugin) settleLink(w http.ResponseWriter, r *http.Request, providerName string, cb oauthCallback, snap credentialSnapshot) {
+	p.saveProviderTokens(r.Context(), cb.linkUserID, providerName, cb.tok)
+	if !p.linkSessionHolds(r, cb.linkUserID) || snap.moved(r.Context(), p.mgr) {
+		tokensGone := p.dropProviderTokenRow(r.Context(), cb.linkUserID, providerName)
+		if !p.undoLink(r.Context(), cb.store, cb.linkUserID, cb.info.Provider) || !tokensGone {
+			writeAuthError(w, r, http.StatusInternalServerError, reasonLinkFailed)
+			return
+		}
+		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
+		return
+	}
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind:   "oauth.linked",
+		UserID: cb.linkUserID,
+		Email:  cb.info.Email,
+		Remote: remoteHost(r),
+		Meta:   map[string]string{"provider": providerName, "flow": "authenticated_link"},
+	})
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// signInCallback signs in the user the identity resolves to.
+func (p *OAuth2Plugin) signInCallback(w http.ResponseWriter, r *http.Request, providerName string, cb oauthCallback) {
+	user, linked, err := p.resolveOAuthUser(r.Context(), cb.store, cb.info)
+	if err != nil {
+		p.refuseResolution(w, r, providerName, cb.info, err)
+		return
+	}
+	cfg := p.mgr.Config()
+	sess, pending, ok := p.mintOAuthSession(w, r, providerName, cb.info, user, cfg)
+	if !ok {
+		return
+	}
+	if !p.keepSessionIfLinked(w, r, providerName, cb, user, sess) {
+		return
+	}
+	kind := "oauth.login"
+	if linked {
+		kind = "oauth.linked"
+	}
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind: kind, UserID: user.GetID(), Email: cb.info.Email, Remote: remoteHost(r),
+		Meta: map[string]string{"provider": providerName},
+	})
+	p.landSignIn(w, r, cfg, sess, pending)
+}
+
+// refuseResolution audits and answers an identity that resolved to no user.
+func (p *OAuth2Plugin) refuseResolution(w http.ResponseWriter, r *http.Request, providerName string, info *OAuth2UserInfo, err error) {
+	var collision *oauthEmailCollision
+	switch {
+	case errors.As(err, &collision):
+		p.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind:   "oauth.refused",
+			UserID: collision.userID,
+			Email:  info.Email,
+			Meta:   map[string]string{"provider": providerName, "reason": "link_conflict"},
+		})
+		writeAuthError(w, r, http.StatusConflict, reasonEmailTaken)
+	case errors.Is(err, errOAuthNoEmail):
+		p.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind:   "oauth.refused",
+			Remote: remoteHost(r),
+			Meta:   map[string]string{"provider": providerName, "reason": "no_email"},
+		})
+		writeAuthError(w, r, http.StatusBadRequest, reasonOauthNoEmail)
+	case errors.Is(err, errOAuthLookupFailed):
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+	case errors.Is(err, errOAuthNoLinker):
+		writeAuthError(w, r, http.StatusInternalServerError, reasonOauthNotConfigured)
+	default:
+		writeAuthError(w, r, http.StatusConflict, reasonCouldNotCreateUser)
+	}
+}
+
+// mintOAuthSession mints the session and answers its failure, returning ok false then.
+func (p *OAuth2Plugin) mintOAuthSession(w http.ResponseWriter, r *http.Request, providerName string, info *OAuth2UserInfo, user User, cfg AuthConfig) (*Session, bool, bool) {
+	sess, pending, err := p.mgr.MintSession(r.Context(), user.GetID(), cfg.SessionTTL)
+	if errors.Is(err, ErrTwoFactorEnforcement) {
+		p.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind: "login.failed", UserID: user.GetID(), Email: info.Email, Remote: remoteHost(r),
+			Meta: map[string]string{"reason": "twofa_failclosed", "via": "oauth", "provider": providerName},
+		})
+		writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorUnavailable)
+		return nil, false, false
+	}
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
+		return nil, false, false
+	}
+	return sess, pending, true
+}
+
+// keepSessionIfLinked stores the provider's tokens and, when the link no longer names the user, drops the session and the tokens and answers 401.
+func (p *OAuth2Plugin) keepSessionIfLinked(w http.ResponseWriter, r *http.Request, providerName string, cb oauthCallback, user User, sess *Session) bool {
+	userID := user.GetID()
+	p.saveProviderTokens(r.Context(), userID, providerName, cb.tok)
+	if p.linkStillNames(r.Context(), cb.store, cb.info, userID) {
+		return true
+	}
+	undo, cancel := undoContext(r.Context())
+	delErr := p.mgr.SessionStore().Delete(undo, sess.Token)
+	cancel()
+	if delErr != nil {
+		slog.Warn("auth: dropping a session minted under a removed OAuth link failed",
+			"user_hash", hashedIdentifier(userID), "err", delErr)
+	}
+	p.dropProviderTokenRow(r.Context(), userID, providerName)
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind:   "oauth.refused",
+		UserID: userID,
+		Email:  cb.info.Email,
+		Remote: remoteHost(r),
+		Meta:   map[string]string{"provider": providerName, "reason": "link_removed"},
+	})
+	writeAuthError(w, r, http.StatusUnauthorized, reasonOauthLinkRemoved)
+	return false
+}
+
+// landSignIn sets the session cookie and sends the browser on, through a same-site hop when it arrived cross-site.
+func (p *OAuth2Plugin) landSignIn(w http.ResponseWriter, r *http.Request, cfg AuthConfig, sess *Session, pending bool) {
+	mintSessionCookie(w, cfg, sess.Token, sess.ExpiresAt)
+
+	target := "/"
+	if pending {
+		target = safeRedirectURL(p.twoFactorURL)
+	}
+	if handler.NeedsSameSiteHop(r) {
+		writeSameSiteHop(w, r, p.mgr.config.Pages, target, oauthSignInTitle)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (p *OAuth2Plugin) sameSiteHop(w http.ResponseWriter, r *http.Request, state, providerName string) bool {
@@ -598,9 +710,13 @@ func (p *OAuth2Plugin) sameSiteHop(w http.ResponseWriter, r *http.Request, state
 	if err != nil || c.Value == "" || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
 		return false
 	}
-	userID, nonce, _, ok := p.verifyState(state, providerName)
-	if !ok || userID == "" || !p.stateUnspent(nonce) {
+	userID, nonce, expiry, ok := p.verifyState(state, providerName)
+	if !ok || userID == "" {
 		return false
+	}
+	if !p.stateUnspent(nonce) || !time.Now().Before(expiry) {
+		writeAuthError(w, r, http.StatusBadRequest, reasonInvalidOrExpiredState)
+		return true
 	}
 	target, ok := sameOriginTarget(r)
 	if !ok {
@@ -861,20 +977,58 @@ func (p *OAuth2Plugin) validateAndConsumeState(state, expectedProvider string) (
 		return "", false
 	}
 
-	p.noncesMu.Lock()
-	defer p.noncesMu.Unlock()
-	if _, replayed := p.usedNonces[nonceB64]; replayed {
+	if !p.consumeNonce(nonceB64, expiry) || !time.Now().Before(expiry) {
 		return "", false
 	}
+	return userID, true
+}
+
+func (p *OAuth2Plugin) consumeNonce(nonce string, expiry time.Time) bool {
+	if p.stateStore != nil {
+		if p.cachedNonce(nonce) {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		accepted, err := p.stateStore.Consume(ctx, nonce, expiry)
+		if err != nil {
+			slog.Error("auth: OAuth state replay store unavailable", "err", err)
+			return false
+		}
+		if !accepted {
+			return false
+		}
+		p.cacheConsumedNonce(nonce, expiry)
+		return true
+	}
+	p.noncesMu.Lock()
+	defer p.noncesMu.Unlock()
+	if _, used := p.usedNonces[nonce]; used {
+		return false
+	}
+	p.sweepNoncesLocked()
+	if len(p.usedNonces) >= nonceMaxEntries {
+		return false
+	}
+	p.usedNonces[nonce] = expiry
+	return true
+}
+
+func (p *OAuth2Plugin) sweepNoncesLocked() {
 	now := time.Now()
 	if len(p.usedNonces) >= nonceGCThreshold && now.Sub(p.lastNonceSweep) >= nonceGCSweepInterval {
 		p.purgeExpiredNoncesLocked(now)
 	}
+}
+
+func (p *OAuth2Plugin) cacheConsumedNonce(nonce string, expiry time.Time) {
+	p.noncesMu.Lock()
+	defer p.noncesMu.Unlock()
+	p.sweepNoncesLocked()
 	if len(p.usedNonces) >= nonceMaxEntries {
 		p.evictEarliestNoncesLocked(nonceEvictBatch)
 	}
-	p.usedNonces[nonceB64] = expiry
-	return userID, true
+	p.usedNonces[nonce] = expiry
 }
 
 func (p *OAuth2Plugin) evictEarliestNoncesLocked(n int) {
@@ -897,11 +1051,24 @@ func (p *OAuth2Plugin) evictEarliestNoncesLocked(n int) {
 	}
 }
 
-func (p *OAuth2Plugin) stateUnspent(nonceB64 string) bool {
+func (p *OAuth2Plugin) cachedNonce(nonce string) bool {
 	p.noncesMu.Lock()
 	defer p.noncesMu.Unlock()
-	_, spent := p.usedNonces[nonceB64]
-	return !spent
+	_, spent := p.usedNonces[nonce]
+	return spent
+}
+
+func (p *OAuth2Plugin) stateUnspent(nonceB64 string) bool {
+	if p.cachedNonce(nonceB64) {
+		return false
+	}
+	if p.stateStore == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	used, err := p.stateStore.Used(ctx, nonceB64)
+	return err == nil && !used
 }
 
 func (p *OAuth2Plugin) verifyState(state, expectedProvider string) (userID, nonceB64 string, expiry time.Time, ok bool) {
@@ -928,7 +1095,7 @@ func (p *OAuth2Plugin) verifyState(state, expectedProvider string) (userID, nonc
 		return "", "", time.Time{}, false
 	}
 	expiry = time.Unix(expiryUnix, 0)
-	if time.Now().After(expiry) {
+	if !time.Now().Before(expiry) {
 		return "", "", time.Time{}, false
 	}
 

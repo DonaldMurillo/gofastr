@@ -276,6 +276,31 @@ func TestResponderBacksOffATakenName(t *testing.T) {
 	}
 }
 
+// A slow host-address lookup (as on Windows GetAdaptersAddresses) must be
+// warmed before probing starts so serve never misses a conflict inside the
+// probe window.
+func TestProbeConflictNotMissedBySlowHostAddrs(t *testing.T) {
+	c := newFakeConn()
+	r := newResponder("shop.local.", []conn{c}, ourAddrs, quiet())
+	r.interval = 20 * time.Millisecond
+	var calls atomic.Int32
+	r.hostAddrs = func() []netip.Addr {
+		calls.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		return nil
+	}
+	theirs := announcement(records{name: "shop.local.", addr: []netip.Addr{netip.MustParseAddr("192.168.1.9")}}, hostTTL)
+	c.in <- packet{b: theirs, ifIndex: testIface.Index, addr: peer}
+	err := r.start(context.Background())
+	defer r.stop()
+	if !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("start = %v, want ErrNameTaken", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("hostAddrs calls = %d, want 1 (warmed before probe and reused)", got)
+	}
+}
+
 // Two devices probing for one name at once: the one whose sorted
 // addresses compare lower gives way (RFC 6762 section 8.2), and a copy of
 // this machine's own probe is no rival.

@@ -162,157 +162,261 @@ func (ch *CrudHandler) eventStreamReauthInterval() time.Duration {
 // EventStream returns a handler that serves this entity's created, updated
 // and deleted events as Server-Sent Events, one `event: <type>` and
 // `data: <Event JSON>` pair each, filtered to the caller's tenant, owner
-// and read scope. It answers 503 with no event bus, 401 or 403 when the
-// caller may not read the entity, and 429 with Retry-After when the caller
+// and read scope. It answers 401 or 403 when the caller may not read the
+// entity, 503 with no event bus, and 429 with Retry-After when the caller
 // holds all its stream seats. The caller's authority is re-checked on each
 // delivery and every EventStreamReauth, and the stream closes once it is
 // refused. A client too slow for the 32-event buffer loses the oldest.
 func (ch *CrudHandler) EventStream() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if ch.Events == nil {
-			writeJSONError(w, r, http.StatusServiceUnavailable, reasonEventBusMissing)
+		ownerID, ok := ch.requireStream(w, r)
+		if !ok {
 			return
 		}
-		ownerID, ownerOK := ch.RequireOwner(w, r)
-		if !ownerOK {
-			return
-		}
-		if ch.Entity.Config.Scope.OwnerField == "" && !ch.Entity.Config.Exposure.Public {
-			if _, ok := handler.GetUser(r.Context()); !ok {
-				writeJSONError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
-				return
-			}
-		}
-		if !ch.RequireTenant(w, r) {
-			return
-		}
-		if !ch.requirePermission(w, r, opRead, "") {
-			return
-		}
-
-		rc := http.NewResponseController(w)
-		seat, admitted := ch.seatRegistry().admit(
-			ch.streamSeatPrincipal(r, ownerID),
-			ch.EventStreamSeats, ch.EventStreamSeatOverflow,
-			func() { _ = rc.SetWriteDeadline(time.Now()) })
+		seat, admitted := ch.admitStreamSeat(w, r, ownerID)
 		if !admitted {
-			w.Header().Set("Retry-After", "1")
-			writeJSONError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
 			return
 		}
 		defer ch.seatRegistry().release(seat)
 
 		sse := stream.NewSSEWriter(w)
-
-		entityName, entityVersion := ch.Entity.GetName(), ch.Entity.Version
-		tenantScope := ch.Entity.Config.Scope.MultiTenant
-		tenantID := tenant.GetTenantID(r.Context())
-		ownerScope := ch.Entity.Config.Scope.OwnerField != ""
-
-		readPerm := ch.permissionForOp(opRead)
-		var liveMu sync.Mutex
-		live := r.Context()
-		liveCtx := func() context.Context {
-			liveMu.Lock()
-			defer liveMu.Unlock()
-			return live
-		}
-		authzHeld := func() bool {
-			fresh, ok := handler.RecheckPrincipal(r.Context())
-			if !ok {
-				return false
-			}
-			if tenantScope && tenant.GetTenantID(fresh) != tenantID {
-				return false
-			}
-			liveMu.Lock()
-			live = fresh
-			liveMu.Unlock()
-			if readPerm == "" {
-				return true
-			}
-			return ch.accessAllows(fresh, readPerm, "")
-		}
-
+		authz := ch.newStreamAuthz(r)
+		queue := newEventQueue()
+		filter := ch.streamFilter(ch.streamScope(r, ownerID), authz, queue)
 		reauth := time.NewTicker(ch.eventStreamReauthInterval())
 		defer reauth.Stop()
-
-		buf := make(chan event.Event, 32)
-		var bufferMu sync.Mutex
-
-		filter := func(_ context.Context, event event.Event) error {
-			data, ok := event.Data.(map[string]any)
-			if !ok {
-				return nil
-			}
-			if data[eventKeyEntity] != entityName || eventVersion(data) != entityVersion {
-				return nil
-			}
-			if tenantScope && tenantID != "" && data[eventKeyTenantID] != tenantID {
-				return nil
-			}
-			if ownerScope && ownerID != nil && fmt.Sprint(data[eventKeyOwnerID]) != fmt.Sprint(ownerID) {
-				return nil
-			}
-			if !readScopeUnrestricted(liveCtx(), ch.Entity) && !ch.readScopeAllowsRecord(data[eventKeyRecord]) {
-				return nil
-			}
-			bufferMu.Lock()
-			defer bufferMu.Unlock()
-			select {
-			case buf <- event:
-			default:
-				select {
-				case <-buf:
-				default:
-				}
-				buf <- event
-			}
-			return nil
-		}
-
-		cancels := []func(){
-			ch.Events.Subscribe(event.EntityCreated, filter),
-			ch.Events.Subscribe(event.EntityUpdated, filter),
-			ch.Events.Subscribe(event.EntityDeleted, filter),
-		}
-		defer func() {
-			for _, c := range cancels {
-				c()
-			}
-		}()
-		if err := sse.WriteComment("subscribed " + entityName); err != nil {
+		defer ch.subscribeStream(filter)()
+		if err := sse.WriteComment("subscribed " + ch.Entity.GetName()); err != nil {
 			return
 		}
+		ch.serveStream(r, seat, sse, authz, queue, reauth.C)
+	}
+}
 
-		for {
-			select {
-			case <-r.Context().Done():
+// eventStreamBuffer is how many undelivered events one stream holds.
+const eventStreamBuffer = 32
+
+// requireStream runs the gates the _events route answers before it opens a
+// stream: owner, the session unless the entity is Public, tenant, the read
+// permission, then the event bus. ownerID is RequireOwner's.
+func (ch *CrudHandler) requireStream(w http.ResponseWriter, r *http.Request) (ownerID any, ok bool) {
+	ownerID, ok = ch.RequireOwner(w, r)
+	if !ok {
+		return nil, false
+	}
+	if ch.Entity.Config.Scope.OwnerField == "" && !ch.Entity.Config.Exposure.Public {
+		if _, ok := handler.GetUser(r.Context()); !ok {
+			writeJSONError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
+			return nil, false
+		}
+	}
+	if !ch.RequireTenant(w, r) {
+		return nil, false
+	}
+	if !ch.requirePermission(w, r, opRead, "") {
+		return nil, false
+	}
+	if ch.Events == nil {
+		writeJSONError(w, r, http.StatusServiceUnavailable, reasonEventBusMissing)
+		return nil, false
+	}
+	return ownerID, true
+}
+
+// admitStreamSeat takes a stream seat for the caller or answers 429 with
+// Retry-After.
+func (ch *CrudHandler) admitStreamSeat(w http.ResponseWriter, r *http.Request, ownerID any) (*streamSeat, bool) {
+	rc := http.NewResponseController(w)
+	seat, admitted := ch.seatRegistry().admit(
+		ch.streamSeatPrincipal(r, ownerID),
+		ch.EventStreamSeats, ch.EventStreamSeatOverflow,
+		func() { _ = rc.SetWriteDeadline(time.Now()) })
+	if !admitted {
+		w.Header().Set("Retry-After", "1")
+		writeJSONError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
+	}
+	return seat, admitted
+}
+
+// streamScope is what an open stream is scoped to: its entity and version,
+// and the caller's tenant and owner where the entity has them.
+type streamScope struct {
+	entity, version string
+	tenant          string
+	tenantScoped    bool
+	owner           any
+	ownerScoped     bool
+}
+
+func (ch *CrudHandler) streamScope(r *http.Request, ownerID any) streamScope {
+	return streamScope{
+		entity:       ch.Entity.GetName(),
+		version:      ch.Entity.Version,
+		tenant:       tenant.GetTenantID(r.Context()),
+		tenantScoped: ch.Entity.Config.Scope.MultiTenant,
+		owner:        ownerID,
+		ownerScoped:  ch.Entity.Config.Scope.OwnerField != "",
+	}
+}
+
+// admits reports whether ev is one of this entity's events, at its version,
+// inside the caller's tenant, owner and ReadScope; live is the context of
+// the stream's last re-check.
+func (s streamScope) admits(ch *CrudHandler, live context.Context, ev event.Event) bool {
+	data, ok := ev.Data.(map[string]any)
+	if !ok {
+		return false
+	}
+	if data[eventKeyEntity] != s.entity || eventVersion(data) != s.version {
+		return false
+	}
+	if s.tenantScoped && s.tenant != "" && data[eventKeyTenantID] != s.tenant {
+		return false
+	}
+	if s.ownerScoped && s.owner != nil && fmt.Sprint(data[eventKeyOwnerID]) != fmt.Sprint(s.owner) {
+		return false
+	}
+	return readScopeUnrestricted(live, ch.Entity) || ch.readScopeAllowsRecord(data[eventKeyRecord])
+}
+
+// streamAuthz re-checks the caller of an open stream on each delivery and
+// each re-auth tick, keeping the context the next delivery reads from.
+type streamAuthz struct {
+	ch           *CrudHandler
+	r            *http.Request
+	tenant       string
+	tenantScoped bool
+	readPerm     string
+
+	mu   sync.Mutex
+	live context.Context
+}
+
+func (ch *CrudHandler) newStreamAuthz(r *http.Request) *streamAuthz {
+	return &streamAuthz{
+		ch:           ch,
+		r:            r,
+		tenant:       tenant.GetTenantID(r.Context()),
+		tenantScoped: ch.Entity.Config.Scope.MultiTenant,
+		readPerm:     ch.permissionForOp(opRead),
+		live:         r.Context(),
+	}
+}
+
+// liveCtx is the context of the last held re-check.
+func (a *streamAuthz) liveCtx() context.Context {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.live
+}
+
+// held re-checks the caller and reports whether the stream may go on.
+func (a *streamAuthz) held() bool {
+	fresh, ok := handler.RecheckPrincipal(a.r.Context())
+	if !ok {
+		return false
+	}
+	if a.tenantScoped && tenant.GetTenantID(fresh) != a.tenant {
+		return false
+	}
+	a.mu.Lock()
+	a.live = fresh
+	a.mu.Unlock()
+	if a.readPerm == "" {
+		return true
+	}
+	return a.ch.accessAllows(fresh, a.readPerm, "")
+}
+
+// eventQueue is one stream's bounded event buffer; offer drops the oldest
+// event when the buffer is full.
+type eventQueue struct {
+	mu sync.Mutex
+	ch chan event.Event
+}
+
+func newEventQueue() *eventQueue {
+	return &eventQueue{ch: make(chan event.Event, eventStreamBuffer)}
+}
+
+func (q *eventQueue) offer(ev event.Event) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	select {
+	case q.ch <- ev:
+	default:
+		select {
+		case <-q.ch:
+		default:
+		}
+		q.ch <- ev
+	}
+}
+
+// streamFilter is the bus filter of one open stream: it queues each event
+// the caller is scoped to.
+func (ch *CrudHandler) streamFilter(scope streamScope, a *streamAuthz, q *eventQueue) func(context.Context, event.Event) error {
+	return func(_ context.Context, ev event.Event) error {
+		if scope.admits(ch, a.liveCtx(), ev) {
+			q.offer(ev)
+		}
+		return nil
+	}
+}
+
+// subscribeStream subscribes filter to the three lifecycle events and
+// returns what cancels the subscriptions.
+func (ch *CrudHandler) subscribeStream(filter func(context.Context, event.Event) error) (cancel func()) {
+	cancels := []func(){
+		ch.Events.Subscribe(event.EntityCreated, filter),
+		ch.Events.Subscribe(event.EntityUpdated, filter),
+		ch.Events.Subscribe(event.EntityDeleted, filter),
+	}
+	return func() {
+		for _, c := range cancels {
+			c()
+		}
+	}
+}
+
+// serveStream is the stream's delivery loop: every buffered event and every
+// re-auth tick re-checks the caller, and the stream closes once it is
+// refused.
+func (ch *CrudHandler) serveStream(r *http.Request, seat *streamSeat, sse *stream.SSEWriter, a *streamAuthz, q *eventQueue, reauth <-chan time.Time) {
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-seat.done:
+			return
+		case <-reauth:
+			if !a.held() {
 				return
-			case <-seat.done:
+			}
+		case ev := <-q.ch:
+			if !a.held() {
 				return
-			case <-reauth.C:
-				if !authzHeld() {
-					return
-				}
-			case ev := <-buf:
-				if !authzHeld() {
-					return
-				}
-				ev, ok := ch.viewEvent(r.WithContext(liveCtx()), ev)
-				if !ok {
-					continue
-				}
-				payload, err := json.Marshal(ev)
-				if err != nil {
-					continue
-				}
-				if err := sse.WriteEvent(ev.Type, string(payload)); err != nil {
-					return
-				}
+			}
+			if !ch.deliver(r.WithContext(a.liveCtx()), sse, ev) {
+				return
 			}
 		}
 	}
+}
+
+// deliver sends ev to the stream's caller as r may see it, and reports
+// whether the stream may go on: false once a write fails. An event the
+// caller may not see, or one that cannot be encoded, is skipped.
+func (ch *CrudHandler) deliver(r *http.Request, sse *stream.SSEWriter, ev event.Event) bool {
+	seen, ok := ch.viewEvent(r, ev)
+	if !ok {
+		return true
+	}
+	payload, err := json.Marshal(seen)
+	if err != nil {
+		return true
+	}
+	return sse.WriteEvent(seen.Type, string(payload)) == nil
 }
 
 // viewEvent returns ev as r's caller may see it: withheld when a GET of the

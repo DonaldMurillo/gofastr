@@ -13,11 +13,16 @@ invariants:
       - test: framework.TestOpenAPI_GatedByDefault
       - test: core/openapi.TestDocsPageGatedUsesRequestView
       - test: core/openapi.TestGatedHandlerUsesRequestView
+  - id: nil-request-view-fails-closed
+    rule: When Spec.RequestView is set and returns nil, Spec.viewFor returns an empty spec inheriting only info rather than falling back to the full spec.
+    enforced_by:
+      - test: core/openapi.TestNilRequestViewFailsClosed
   - id: gate-refusal-is-404
-    rule: GatedHandler answers 404 to a request allow refuses and to every request when allow is nil.
+    rule: GatedHandler answers 404 with Cache-Control no-store to a request allow refuses and to every request when allow is nil.
     enforced_by:
       - test: core/openapi.TestOpenAPI_GatedHandlerHidesSpec
       - test: core/openapi.TestOpenAPI_GatedHandlerNilAllowDenies
+      - test: core/openapi.TestGatedSpecRefusalSetsNoStore
   - id: static-spec-built-once
     rule: PublicHandler, and GatedHandler for a spec with no RequestView, serve the document built when the handler was made.
     enforced_by:

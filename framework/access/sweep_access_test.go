@@ -205,18 +205,15 @@ func TestSweepAccessMiddlewareRolesFollowRecheck(t *testing.T) {
 	}
 }
 
-func TestSweepAccessNonStringAuthTenantSharesEntry(t *testing.T) {
-	calls := 0
+func TestSweepAccessInvalidAuthTenantDeniesBeforeLookup(t *testing.T) {
 	resolver := NewCachedResolver(func(context.Context) []string {
-		calls++
-		return []string{"viewer"}
+		t.Fatal("invalid tenant reached the role loader")
+		return nil
 	})
-	for range 2 {
-		ctx := handler.SetTenant(handler.SetUser(context.Background(), secResolverUser("alice")), new(int))
-		resolver.Resolve(ctx)
-	}
-	if calls != 1 {
-		t.Fatalf("a non-string tenant split the cache: %d lookups for one user", calls)
+	for _, ctx := range []context.Context{context.Background(), handler.SetUser(context.Background(), secResolverUser("alice"))} {
+		if roles := resolver.Resolve(handler.SetTenant(ctx, new(int))); len(roles) != 0 {
+			t.Fatalf("invalid tenant got roles %v", roles)
+		}
 	}
 }
 

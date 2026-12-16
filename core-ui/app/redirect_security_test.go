@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -101,5 +102,38 @@ func TestResolveRedirectRefusesDecodedUnsafeTarget(t *testing.T) {
 			t.Errorf("SECURITY: [app] ResolveRedirect(%q) = %q, %v; want %q, %v: a target whose decoded path "+
 				"handler.IsSafeRelativePath refuses must fail closed", tc.path, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// Overlay origin from X-Gofastr-From reaches return-to links and post-save
+// redirects; accept only safe relative paths (same gate as ResolveRedirect).
+func TestOverlayOriginRefusesUnsafePaths(t *testing.T) {
+	a := ixCreateApp(t)
+	ctx := context.Background()
+	res, err := a.RenderOverlayResult(ctx, "/new-product", "/products/9?tab=related", ScreenDrawer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res.HTML), "CREATE FROM [/products/9] Q[tab=related]") {
+		t.Fatalf("happy path lost overlay origin: %s", res.HTML)
+	}
+	for _, tc := range []struct {
+		name, origin string
+	}{
+		{"tab-split-protocol-relative", "/\t/evil.example?a=1"},
+		{"encoded-double-slash", "/%2F/evil.example?a=1"},
+		{"encoded-backslash", "/%5Cevil.example?a=1"},
+		{"crlf-control-byte", "/products\r\nX-Injected: 1"},
+		{"dot-dot-traversal", "/products/../../admin?a=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := a.RenderOverlayResult(ctx, "/new-product", tc.origin, ScreenDrawer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(res.HTML), "CREATE FROM [] Q[]") {
+				t.Errorf("SECURITY: unsafe overlay origin %q leaked into context: %s", tc.origin, res.HTML)
+			}
+		})
 	}
 }

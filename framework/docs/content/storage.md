@@ -35,7 +35,7 @@ type Storage interface {
 | Backend | Range requests (`206`) | Multi-replica | Notes |
 | --- | --- | --- | --- |
 | `storage.NewLocalStorage(dir, opts...)` | Yes (`RangeGetter`) | Shared volume only | Atomic temp-file rename + `os.Root` symlink containment; call `Close()` on shutdown |
-| `storage.NewMemoryStorage()` | Yes (`RangeGetter`) | No | Tests only; 50 MiB per-object cap |
+| `storage.NewMemoryStorage()` | Yes (`RangeGetter`) | No | Tests only; 50 MiB per-object cap; enforces `DefaultKeyValidator` on every operation |
 | `storage.NewS3Storage(bucket, region, opts...)` | No (use presigned URLs) | Yes | Inject any `S3Client` (`WithS3Client`) and optional `Presigner` (`WithPresigner`) |
 
 <!-- gofastr:compile
@@ -62,8 +62,8 @@ store := storage.NewLocalStorage("./uploads",
 - `Delete` of a missing key returns nil. A key naming a directory is no object: `Get` and `GetRange` return `upload.ErrNotFound`, `Exists` reports false, and `Delete` returns nil and leaves the directory.
 - No error names the absolute storage root; errors quote the key.
 
-Key safety guarantees across both local and S3 backends:
-- Strict key validation (`DefaultKeyValidator`): rejects empty keys, leading `/`, `..`, control bytes, and uncleaned aliases (`a//b`, `./a`, trailing `/`) with `upload.ErrInvalidKey`.
+Key safety guarantees across local, memory, and S3 backends:
+- Strict key validation (`DefaultKeyValidator`, enforced on every `MemoryStorage` operation; `checkObjectKey` on `S3Storage`): rejects empty keys, leading `/`, `..`, control bytes, and uncleaned aliases (`a//b`, `./a`, trailing `/`) with `upload.ErrInvalidKey` (plus backslashes in `DefaultKeyValidator` and `MemoryStorage`).
 - On case-insensitive/Unicode-folding filesystems (macOS APFS), `LocalStorage` refuses keys that fold onto an existing byte-different spelling so one key cannot overwrite or delete another.
 - For large S3 uploads/downloads or video streaming, configure `WithPresigner` to mint time-limited `PresignedPutURL` / `PresignedGetURL` links (positive expiry required).
 

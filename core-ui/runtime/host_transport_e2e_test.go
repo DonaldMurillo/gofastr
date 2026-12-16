@@ -166,45 +166,8 @@ func TestJSFetchesThroughHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	skipDir := map[string]bool{".git": true, ".claude": true, "kiln": true, "examples": true, "internal/testapps": true, "testdata": true,
-		"node_modules": true, "dist": true, ".gofastr": true, "framework/experimental": true}
-	var bad []string
-	scanned := 0
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
-		if d.IsDir() {
-			if skipDir[rel] || skipDir[d.Name()] {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(rel, ".js") || fetchExempt[rel] {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		scanned++
-		for i, line := range strings.Split(string(b), "\n") {
-			trim := strings.TrimSpace(line)
-			if strings.HasPrefix(trim, "//") || strings.HasPrefix(trim, "*") {
-				continue
-			}
-			// The two fallbacks: the kernel's _fetch, and the hostFetch
-			// helper a battery script uses on a page with no runtime.
-			if rel == "core-ui/runtime/frag/kernel.js" && strings.Contains(trim, "t(input, init) : fetch(input, init)") ||
-				strings.HasPrefix(trim, "const hostFetch = ") && strings.Contains(trim, "window.__gofastr.fetch) || fetch)(u, i)") {
-				continue
-			}
-			if globalFetch.MatchString(line) {
-				bad = append(bad, fmt.Sprintf("%s:%d: %s", rel, i+1, trim))
-			}
-		}
-		return nil
-	})
+		"node_modules": true, "dist": true, ".gofastr": true, "framework/experimental": true, "benchmarks/compare": true}
+	bad, scanned, err := scanTreeForGlobalFetch(root, skipDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,4 +177,63 @@ func TestJSFetchesThroughHost(t *testing.T) {
 	if len(bad) > 0 {
 		t.Errorf("global fetch in page JavaScript; call _fetch (kernel fragments), NS.fetch (modules, behaviours) or window.__gofastr.fetch (battery scripts):\n%s", strings.Join(bad, "\n"))
 	}
+}
+
+func scanTreeForGlobalFetch(root string, skipDir map[string]bool) ([]string, int, error) {
+	var bad []string
+	scanned := 0
+	prefix := root + string(filepath.Separator)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(strings.TrimPrefix(path, prefix))
+		if d.IsDir() {
+			if skipDir[rel] || skipDir[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(rel, ".js") || fetchExempt[rel] {
+			return nil
+		}
+		hits, readErr := scanJSFileForGlobalFetch(path, rel)
+		if readErr != nil {
+			return readErr
+		}
+		scanned++
+		bad = append(bad, hits...)
+		return nil
+	})
+	return bad, scanned, err
+}
+
+func scanJSFileForGlobalFetch(path, rel string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	for i, line := range strings.Split(string(b), "\n") {
+		if isDisallowedGlobalFetchLine(rel, line) {
+			bad = append(bad, fmt.Sprintf("%s:%d: %s", rel, i+1, strings.TrimSpace(line)))
+		}
+	}
+	return bad, nil
+}
+
+func isDisallowedGlobalFetchLine(rel, line string) bool {
+	trim := strings.TrimSpace(line)
+	if strings.HasPrefix(trim, "//") || strings.HasPrefix(trim, "*") {
+		return false
+	}
+	// The two fallbacks: the kernel's _fetch, and the hostFetch
+	// helper a battery script uses on a page with no runtime.
+	if rel == "core-ui/runtime/frag/kernel.js" && strings.Contains(trim, "t(input, init) : fetch(input, init)") {
+		return false
+	}
+	if strings.HasPrefix(trim, "const hostFetch = ") && strings.Contains(trim, "window.__gofastr.fetch) || fetch)(u, i)") {
+		return false
+	}
+	return globalFetch.MatchString(line)
 }

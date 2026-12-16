@@ -3,6 +3,7 @@ package urlprefix
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -541,12 +542,44 @@ func TestEveryRefreshLineGainsPrefix(t *testing.T) {
 	}
 }
 
+type sniffRecorder struct{ *httptest.ResponseRecorder }
+
+func (*sniffRecorder) FlushError() error { return io.ErrClosedPipe }
+
+type failedSniffWrite struct{ *sniffRecorder }
+
+func (*failedSniffWrite) Write([]byte) (int, error) { return 0, io.ErrShortWrite }
+
+func TestFlushReportsSniffAndStreamErrors(t *testing.T) {
+	for _, want := range []error{io.ErrShortWrite, io.ErrClosedPipe} {
+		rec := &sniffRecorder{httptest.NewRecorder()}
+		var dst http.ResponseWriter = rec
+		if want == io.ErrShortWrite {
+			dst = &failedSniffWrite{rec}
+		}
+		h := Middleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if _, err := io.WriteString(w, "plain"); err != nil {
+				t.Fatal(err)
+			}
+			if err := http.NewResponseController(w).Flush(); !errors.Is(err, want) {
+				t.Errorf("flush after sniffing: got %v, want %v", err, want)
+			}
+			if want == io.ErrClosedPipe && rec.Body.String() != "plain" {
+				t.Errorf("held body at flush = %q", rec.Body.String())
+			}
+		}))
+		h.ServeHTTP(dst, esRequest("GET", "/x"))
+	}
+}
+
 func TestFlushHoldsBufferedHTML(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h := Middleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		io.WriteString(w, `<a href="/pricing">p</a>`)
-		http.NewResponseController(w).Flush()
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Fatal(err)
+		}
 		if rec.Flushed || rec.Body.Len() != 0 {
 			t.Fatalf("a flush reached the client before the HTML was rewritten: %q", rec.Body.String())
 		}
