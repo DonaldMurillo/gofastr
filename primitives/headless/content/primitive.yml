@@ -238,17 +238,17 @@ invariants:
     enforced_by:
       - test: framework/headless.TestSortableListAnnouncementsComeFromStrings
   - id: sortable-row-is-the-control
-    rule: Unless InteractiveItems is set, each row is a role=option <li> with tabindex 0 that holds no button and carries neither draggable nor aria-grabbed, its grip an aria-hidden span marked data-hui-sortable-grip.
+    rule: Each row is a role=option <li> with tabindex 0 that holds no button and carries neither draggable nor aria-grabbed, its grip an aria-hidden span marked data-hui-sortable-grip.
     enforced_by:
       - test: framework/headless.TestSortableListRendersTheRowsAndContract
       - test: framework/headless.TestSweepContentSortableRowIsTheOnlyControl
       - test: framework/headless.TestNoEnumeratedAttributeRendersEmpty
-      - test: framework/headless.TestSortableListDefaultStaysAListbox
   - id: sortable-interactive-items-are-a-plain-list
     rule: With InteractiveItems the list and its ConflictRPC fragment carry no role, tabindex or aria-roledescription, ExtraAttrs cannot give the list a role in either mode, and each row's grip is a <button type="button"> named by SortableDragLabel that alone starts a keyboard grab or a pointer drag; keys on any other element in a row are that element's own, focus stays on the grip through moves and Escape, and the commit, announcements and versioned 409 refresh run as they do for the default list.
     enforced_by:
       - test: framework/headless.TestSortableListInteractiveItemsRenderAPlainList
       - test: framework/headless.TestSortableListExtraAttrsCannotSetTheRole
+      - test: framework/headless.TestSortableListDefaultStaysAListbox
       - test: framework/headless.TestE2E_SortableInteractiveGripReordersByKeyboard
       - test: framework/headless.TestE2E_SortableInteractiveChildrenKeepTheirKeys
       - test: framework/headless.TestE2E_SortableInteractiveEscapeKeepsTheGripFocused
