@@ -29,8 +29,8 @@ type liveState struct {
 
 // WithLiveWindow bounds the window over which live stale frames batch: a
 // frame goes out at once after a quiet spell, then frames batch over a
-// window that grows from min to max under load. The defaults are 100 ms
-// and 400 ms. Island updates are never held back by it.
+// window that grows from min to max under load. The defaults are 25 ms
+// and 200 ms. Island updates are never held back by it.
 func WithLiveWindow(min, max time.Duration) AppOption {
 	return func(a *App) { a.live.minWindow, a.live.maxWindow = min, max }
 }
