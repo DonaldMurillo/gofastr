@@ -25,19 +25,6 @@ func (r *Reader) CountRelated(relation string, ids []string, opts ListOptions) (
 	return r.countRelated("CountRelated", relation, ids, opts)
 }
 
-// ExistsRelated is CountRelated reporting whether each count is above zero.
-func (r *Reader) ExistsRelated(relation string, ids []string, opts ListOptions) (map[string]bool, error) {
-	counts, err := r.countRelated("ExistsRelated", relation, ids, opts)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]bool, len(counts))
-	for id, n := range counts {
-		out[id] = n > 0
-	}
-	return out, nil
-}
-
 // relatedRead is one relation count's resolved handlers: the target and,
 // for a many_to_many with a registered join entity, the pivot.
 type relatedRead struct {

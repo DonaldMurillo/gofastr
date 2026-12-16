@@ -2,7 +2,6 @@ package crud
 
 import (
 	"errors"
-	"maps"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/filter"
@@ -45,10 +44,8 @@ func TestPGReaderHidesScopedRowsAndCounts(t *testing.T) {
 	links := f.handler(f.links).Reader(aliceT1())
 	got, err = links.CountRelated("blocked", []string{"l12", "l14"}, ListOptions{})
 	wantCounts(t, "blocked", got, err, map[string]int{"l12": 1, "l14": 0})
-	exists, err := r.ExistsRelated("blocked_by", []string{"i2", "i8"}, ListOptions{})
-	if err != nil || !maps.Equal(exists, map[string]bool{"i2": true, "i8": false}) {
-		t.Errorf("ExistsRelated = %v, %v", exists, err)
-	}
+	got, err = r.CountRelated("blocked_by", []string{"i2", "i8"}, ListOptions{})
+	wantCounts(t, "blocked_by", got, err, map[string]int{"i2": 1, "i8": 0})
 
 	anon := f.handler(f.issues).Reader(ctxWithUser("alice"))
 	if _, err := anon.CountRelated("blocks", nil, ListOptions{}); !errors.Is(err, ErrForbidden) {
