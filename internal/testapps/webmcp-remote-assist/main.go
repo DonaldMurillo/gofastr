@@ -38,6 +38,7 @@ import (
 	"strings"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -382,12 +383,12 @@ func (a *assistApp) handleJoin(host *uihost.UIHost) http.Handler {
 }
 
 // secureRequest reports whether the request arrived over TLS, directly
-// or through a proxy that says so, which is the same signal the
-// framework's CSRF middleware and battery/auth use to decide a cookie's
-// Secure flag per request: on plain-HTTP localhost the cookie works,
-// behind TLS it is never sent in clear.
+// or through a proxy listed in AppConfig.TrustedProxies that says so,
+// the same signal the framework's CSRF middleware uses to decide a
+// cookie's Secure flag per request: on plain-HTTP localhost the cookie
+// works, behind TLS it is never sent in clear.
 func secureRequest(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return handler.IsHTTPS(r)
 }
 
 // ── WebMCP tool declarations ─────────────────────────────────────
