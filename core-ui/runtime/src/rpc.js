@@ -244,10 +244,10 @@
         // tok.e, the page generation at submit, lets formerrors drop a
         // refusal that answers after the reader moved to another page.
         const txt = await resp.text();
-        NS.loadModule('formerrors').then(() => stale() || NS._formErrors.report(form, resp.status, txt, opts, tok.e)).catch(() => {});
+        NS.loadModule('formerrors').then(() => gone() || NS._formErrors.report(form, resp.status, txt, opts, tok.e)).catch(() => {});
         return;
       }
-      clearErrors(form, stale);
+      clearErrors(form, gone);
       NS._inval?.(resp);
       const th = resp.headers.get('X-Gofastr-Toast');
       if (th) NS._dispatchToastHeader(th);
@@ -427,7 +427,7 @@
         if (src) {
           formResult(src, false);
           NS.loadModule('formerrors')
-            .then(() => stale() || NS._formErrors.report(src, r.status, txt, opts, tok.e))
+            .then(() => gone() || NS._formErrors.report(src, r.status, txt, opts, tok.e))
             .catch(() => {});
         } else if (errToast !== null) {
           // An opted-in button: the attribute is the title, the server's
@@ -455,7 +455,7 @@
       formResult(src, true);
       // Clear prior errors only after the server accepts the form (not before
       // fetch, which flashes borders and collapses error slots mid-flight).
-      if (src) clearErrors(src, stale);
+      if (src) clearErrors(src, gone);
       const pushState = r.headers.get('X-Gofastr-Push-State') ||
         node.getAttribute('data-cui-push-state');
       if (pushState) {
