@@ -179,6 +179,10 @@ invariants:
     rule: LanguageMenu renders nothing when Ctx is nil or carries no path locales.
     enforced_by:
       - test: framework/ui.TestSweepNavigationLanguageMenuNilCtxRendersNothing
+  - id: menu-trigger-fills-while-open
+    rule: An open Menu fills its Label and IconOnly triggers with the background an open Dropdown's trigger takes, and an open Avatar trigger takes no fill.
+    enforced_by:
+      - test: framework/ui.TestMenuTriggerFillsWhileOpen
   - id: menu-trigger-options-exclusive
     rule: Menu panics on an Icon beside TriggerHTML, TriggerElement, IconOnly or Avatar, on an unregistered Icon, and on an Avatar beside TriggerHTML, TriggerElement or IconOnly.
     enforced_by:
