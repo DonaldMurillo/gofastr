@@ -67,13 +67,16 @@ func TestCancel(t *testing.T) {
 		return nil
 	}}
 	done := make(chan error, 1)
-	go func() { _, err := a.call(t.Context(), "summarize", []byte(`{"model":"demo"}`)); done <- err }()
+	go func() {
+		_, err := a.call(t.Context(), "summarize", []byte(`{"operation":"current","model":"demo"}`))
+		done <- err
+	}()
 	select {
 	case <-first:
 	case <-time.After(3 * time.Second):
 		t.Fatal("no progress")
 	}
-	if _, err := a.call(context.Background(), "cancel", nil); err != nil {
+	if _, err := a.call(context.Background(), "cancel", []byte(`{"operation":"current"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if <-done == nil {
@@ -94,7 +97,20 @@ func TestPanel(t *testing.T) {
 		}),
 		chromedp.Navigate(h.URL("/")),
 		chromedp.Poll[chromedp.Void](`!!document.getElementById('connect')?.onclick`),
+		chromedp.Poll[chromedp.Void](`(window.__gofastr.desktop._dispatch('ticket_delta', {operation:'',text:'idle'}), document.getElementById('answer').textContent === '')`),
 		chromedp.Click("#connect"),
+		chromedp.WaitEnabled("#run"),
+		chromedp.Click("#run"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	event := h.WaitEvent("ticket_delta")
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`(window.__gofastr.desktop._dispatch('ticket_delta', `+string(event.Payload)+`),document.getElementById('answer').textContent.includes('Map pins'))`),
+		chromedp.Poll[chromedp.Void](`(window.__gofastr.desktop._dispatch('ticket_delta', {operation:'previous',text:'stale'}), !document.getElementById('answer').textContent.includes('stale'))`),
+		chromedp.WaitEnabled("#cancel"),
+		chromedp.Click("#cancel"),
+		chromedp.Poll[chromedp.Void](`document.getElementById('status').textContent === 'Cancelled' && document.getElementById('answer').textContent === ''`),
 		chromedp.WaitEnabled("#run"),
 		chromedp.Click("#run"),
 		chromedp.Poll[chromedp.Void](`document.getElementById('answer').textContent.includes('duplicates')`),
