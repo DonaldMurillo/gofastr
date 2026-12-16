@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/internal/txqueue"
 )
 
 // maxCachedSQL is the longest SQL text the cache keeps; longer text runs
@@ -34,6 +35,10 @@ type Cache struct {
 	closed  bool
 
 	hits, misses, prepares, evictions atomic.Uint64
+
+	// owner keys the cache's warm-ups and transaction statements on a
+	// commit queue.
+	owner txqueue.Owner
 }
 
 // Stats is a snapshot of a cache's counters. Prepares counts the prepares
@@ -50,6 +55,20 @@ type entry struct {
 	refs    int
 	retired bool
 	elem    *list.Element
+}
+
+var bindHandler func(handler any, c *Cache)
+
+// RegisterHandlerBinder installs the function Bind calls; package crud
+// registers one from init that sets a CrudHandler's cache.
+func RegisterHandlerBinder(fn func(handler any, c *Cache)) { bindHandler = fn }
+
+// Bind hands c to a CRUD handler, so the framework can wire a handler's
+// cache without a public method that takes this package's type.
+func Bind(handler any, c *Cache) {
+	if bindHandler != nil {
+		bindHandler(handler, c)
+	}
 }
 
 // New returns a cache of up to size statements on pool, or nil for a size
@@ -200,11 +219,11 @@ func transient(err error) bool {
 // transaction's own. The transaction's queue holds the dedupe, so a
 // rollback drops it with the queue.
 func (c *Cache) warmAfterCommit(ctx context.Context, query string) {
-	queue, ok := db.CommitQueueFromContext(ctx)
-	if !ok || queue == nil {
+	queue, ok := c.queueOf(ctx)
+	if !ok {
 		return
 	}
-	queue.AddOnce(warmKey{c, query}, c.max, func() {
+	queue.AddOnce(txqueue.Key{Owner: &c.owner, Text: query}, c.max, func() {
 		if c.cached(query) {
 			return
 		}
@@ -221,9 +240,53 @@ func (c *Cache) warmAfterCommit(ctx context.Context, query string) {
 	})
 }
 
-type warmKey struct {
-	c     *Cache
-	query string
+// queueOf is the commit queue ctx carries, through the seam.
+func (c *Cache) queueOf(ctx context.Context) (txqueue.Queue, bool) {
+	queue, ok := db.CommitQueueFromContext(ctx)
+	if !ok || queue == nil {
+		return nil, false
+	}
+	return txqueue.Of(queue)
+}
+
+// txStmts are the transaction-bound statements one transaction has made
+// from the cache, kept on its outermost commit queue so they live and die
+// with it. database/sql keeps every Tx.StmtContext result until the
+// transaction ends, so the set reuses them and stops growing at the
+// cache's size.
+type txStmts struct {
+	mu sync.Mutex
+	m  map[txStmtKey]*sql.Stmt
+}
+
+type txStmtKey struct {
+	tx *sql.Tx
+	st *sql.Stmt
+}
+
+// txStmt returns st bound to tx, made once per transaction, or nil when
+// ctx carries no commit queue or the transaction holds the cache's size
+// already; the caller then runs the text directly.
+func (c *Cache) txStmt(ctx context.Context, tx *sql.Tx, st *sql.Stmt) *sql.Stmt {
+	queue, ok := c.queueOf(ctx)
+	if !ok {
+		return nil
+	}
+	set := queue.TxSlot(&c.owner, func() any { return &txStmts{m: map[txStmtKey]*sql.Stmt{}} }).(*txStmts)
+	key := txStmtKey{tx, st}
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	if bound, ok := set.m[key]; ok {
+		return bound
+	}
+	if len(set.m) >= c.max {
+		return nil
+	}
+	bound := tx.StmtContext(ctx, st)
+	if ctx.Err() == nil {
+		set.m[key] = bound
+	}
+	return bound
 }
 
 func (c *Cache) cached(query string) bool {
@@ -352,11 +415,15 @@ func (x cachedExec) run(ctx context.Context, query string, fn func(*sql.Stmt) er
 	if e == nil {
 		return how
 	}
-	if e.stmt == nil {
+	st := e.stmt
+	if st != nil && x.tx != nil {
+		st = x.c.txStmt(ctx, x.tx, st)
+	}
+	if st == nil {
 		x.c.release(e)
 		return direct
 	}
-	err := x.call(ctx, e, fn)
+	err := x.call(e, st, fn)
 	if x.tx != nil && foreignTx(err) {
 		return direct
 	}
@@ -371,17 +438,14 @@ func (x cachedExec) run(ctx context.Context, query string, fn func(*sql.Stmt) er
 	if err != nil || e == nil {
 		return served // failed or closed; the stale call's results stand
 	}
-	_ = x.call(ctx, e, fn) // fn has stored the retry's results
+	_ = x.call(e, e.stmt, fn) // fn has stored the retry's results
 	return served
 }
 
-func (x cachedExec) call(ctx context.Context, e *entry, fn func(*sql.Stmt) error) error {
+// call runs fn on st, the entry's statement or its transaction-bound
+// form, holding the entry until fn returns.
+func (x cachedExec) call(e *entry, st *sql.Stmt, fn func(*sql.Stmt) error) error {
 	defer x.c.release(e)
-	if x.tx == nil {
-		return fn(e.stmt)
-	}
-	st := x.tx.StmtContext(ctx, e.stmt)
-	defer st.Close()
 	return fn(st)
 }
 

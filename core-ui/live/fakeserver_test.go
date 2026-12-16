@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -57,6 +58,10 @@ type fakeLive struct {
 	maxSubs int
 	// refuse answers 413 to a sync it returns true for.
 	refuse func(req syncReq) bool
+	// status, when it returns non-zero, answers a sync with that status.
+	status func(req syncReq) int
+	// over counts the sync bodies past framework/live's 64 KiB.
+	over int
 	// hash makes versions unordered, the way a row without updated_at
 	// gets them: each later version sorts lower as a string.
 	hash bool
@@ -69,6 +74,9 @@ type fakeLive struct {
 	// bare answers a committed write without cur, as framework/live
 	// does when its read after the commit fails.
 	bare bool
+	// noOwn answers a committed write with cur but an empty v, as
+	// framework/live does when the version read inside the commit fails.
+	noOwn bool
 	// keep applies a write without moving the record's version, as a
 	// write that leaves updated_at alone does.
 	keep bool
@@ -241,6 +249,8 @@ func (f *fakeLive) regionHTML(d string) (string, bool) {
 	case d == "sum":
 		// Content without versions, so a change back renders the same tag.
 		return fmt.Sprintf(`<p id="sum">urgent: %d</p><input id="note" type="text" value="">`, f.urgent()), true
+	case d == "sort":
+		return f.sortHTML(), true
 	case strings.HasPrefix(d, "count-"):
 		return fmt.Sprintf(`<span class="count">%d</span>`, len(f.recs)), true
 	}
@@ -263,6 +273,20 @@ func (f *fakeLive) listHTML() string {
 		`<input id="note" type="text" value=""><button type="button" id="focusme">Focus</button>`+
 		`<details id="more"><summary>More</summary>more</details>`+
 		`<div id="scroller"><div class="tall">tall</div></div>`, f.urgent(), b.String())
+}
+
+// sortHTML is a sortable list the way ui.SortableList renders one with
+// InteractiveItems (rows keyed, each with a grip button and no id) and
+// a write trigger the way Field.Option renders one (no id either).
+func (f *fakeLive) sortHTML() string {
+	var b strings.Builder
+	for _, id := range f.order {
+		if r, ok := f.recs[id]; ok {
+			fmt.Fprintf(&b, `<li data-hui-sort-key="%s"><button type="button" data-hui-sortable-grip aria-label="Move %s">::</button> %s</li>`, id, id, html.EscapeString(r.f["priority"]))
+		}
+	}
+	opt := strings.Replace(f.option("42", "priority", "urgent"), ` id="priority-42-urgent"`, "", 1)
+	return `<ul>` + b.String() + `</ul>` + opt
 }
 
 // urgent counts the records whose priority is urgent.
@@ -356,7 +380,14 @@ func (f *fakeLive) sync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req syncReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			f.mu.Lock()
+			f.over++
+			f.mu.Unlock()
+			http.Error(w, `{"error":"too large"}`, http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, err.Error(), 400)
 		return
 	}
@@ -366,14 +397,12 @@ func (f *fakeLive) sync(w http.ResponseWriter, r *http.Request) {
 	out, code := f.syncAnswer(req)
 	hook, body := f.syncHook, f.bodyHook
 	f.mu.Unlock()
+	if gate := callGate(hook, i); gate != nil {
+		f.hold(gate)
+	}
 	if code != 0 {
 		http.Error(w, out["error"].(string), code)
 		return
-	}
-	if hook != nil {
-		if gate := hook(i); gate != nil {
-			f.hold(gate)
-		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if gate := callGate(body, i); gate != nil {
@@ -394,7 +423,13 @@ func callGate(hook func(int) chan struct{}, i int) chan struct{} {
 // syncAnswer applies req to its connection and builds the answer, or
 // an error body and status. Callers hold f.mu.
 func (f *fakeLive) syncAnswer(req syncReq) (map[string]any, int) {
-	if f.maxSubs > 0 && len(req.Subs) > f.maxSubs || f.refuse != nil && f.refuse(req) {
+	if f.status != nil {
+		if code := f.status(req); code != 0 {
+			return map[string]any{"error": `{"error":"failed"}`}, code
+		}
+	}
+	// framework/live's bounds: 256 regions and 256 drops a sync.
+	if len(req.Subs) > 256 || len(req.Drop) > 256 || f.maxSubs > 0 && len(req.Subs) > f.maxSubs || f.refuse != nil && f.refuse(req) {
 		return map[string]any{"error": `{"error":"too many regions"}`}, http.StatusRequestEntityTooLarge
 	}
 	c := f.conns[req.C]
@@ -516,6 +551,10 @@ func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 	// caller reads it now, which another session may have moved since.
 	if f.bare {
 		answer(200, map[string]any{"v": f.ver(own)})
+		return
+	}
+	if f.noOwn {
+		answer(200, map[string]any{"v": "", "cur": map[string]any{"v": f.ver(rec.v), "f": f.fieldsOf(rec, append([]string{m.Field}, m.Fs...))}})
 		return
 	}
 	// cur renders the written field and every one the page holds.

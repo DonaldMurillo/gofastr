@@ -87,6 +87,9 @@ func (r *Reader) Count(opts ListOptions) (int, error) {
 	if err := r.listGate("Count"); err != nil {
 		return 0, err
 	}
+	if err := r.checkIncludes(opts.Includes); err != nil {
+		return 0, err
+	}
 	return r.ch.CountAll(r.ctx, opts)
 }
 
@@ -94,6 +97,9 @@ func (r *Reader) Count(opts ListOptions) (int, error) {
 // Limit and Offset.
 func (r *Reader) Exists(opts ListOptions) (bool, error) {
 	if err := r.listGate("Exists"); err != nil {
+		return false, err
+	}
+	if err := r.checkIncludes(opts.Includes); err != nil {
 		return false, err
 	}
 	qb, err := r.ch.countSelect(r.ctx, "Exists", opts)

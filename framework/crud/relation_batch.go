@@ -25,6 +25,23 @@ func (r *Reader) CountRelated(relation string, ids []string, opts ListOptions) (
 	return r.countRelated("CountRelated", relation, ids, opts)
 }
 
+// zeroCounts starts every requested id at zero and returns the distinct,
+// non-empty ids worth a query.
+func zeroCounts(ids []string) (map[string]int, []string) {
+	out := make(map[string]int, len(ids))
+	var keys []string
+	for _, id := range ids {
+		if _, seen := out[id]; seen {
+			continue
+		}
+		out[id] = 0
+		if id != "" {
+			keys = append(keys, id)
+		}
+	}
+	return out, keys
+}
+
 // relatedRead is one relation count's resolved handlers: the target and,
 // for a many_to_many with a registered join entity, the pivot.
 type relatedRead struct {
@@ -47,15 +64,7 @@ func (r *Reader) countRelated(op, relation string, ids []string, opts ListOption
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]int, len(ids))
-	var keys []string
-	for _, id := range ids {
-		if _, seen := out[id]; id == "" || seen {
-			continue
-		}
-		out[id] = 0
-		keys = append(keys, id)
-	}
+	out, keys := zeroCounts(ids)
 	for chunk := range slices.Chunk(keys, relationBatchSize) {
 		stmt, args, group, err := rr.countQuery(ctx, ch, chunk)
 		if err != nil {

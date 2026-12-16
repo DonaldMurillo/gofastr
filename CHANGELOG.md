@@ -46,7 +46,7 @@ few lines, and link the PR or the docs page for the rest.
   entity's CRUD routes are mounted. `CountRelated` counts a page's related
   rows in one grouped query and never counts a row the caller cannot read.
   See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
-- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off; `App.StatementCache()` reads its counters and resets it after your own DDL. Each App owns its cache. `db.CommitQueue.AddOnce` queues after-commit work once per key. See [Statement cache](framework/docs/content/statement-cache.md).
+- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off; `App.StatementCache()` reads its counters and resets it after your own DDL. Each App owns its cache. See [Statement cache](framework/docs/content/statement-cache.md).
 - `SortableListConfig.InteractiveItems` (and `headless.SortableListProps.InteractiveItems`) for rows that hold links, buttons or fields. The list keeps plain `<ol>`/`<li>` semantics and each row's grip is a named button, the only control that grabs or drags the row (Space or Enter, with `aria-pressed` true while it holds the row), so a card's own controls keep their tab stops and keys. Set it on the `SortableListItems` your `ConflictRPC` returns too. See [interactive patterns](framework/docs/content/interactive-patterns.md#rows-that-hold-links-buttons-or-fields).
 
 ### Changed
