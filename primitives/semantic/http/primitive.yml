@@ -46,6 +46,14 @@ invariants:
       - test: battery/semantic.TestHandlerAnswersAreNoStore
       - analyzer: nostore
 decisions:
+  - id: shape-checks-before-auth
+    date: 2026-11-20
+    status: superseded
+    superseded_by: auth-before-shape-checks
+    decision: The body-size and Content-Type checks run before authentication.
+    rejected:
+      - option: Authenticate first.
+        why: A 401 for a malformed request would let a probe learn which routes exist.
   - id: auth-before-shape-checks
     date: 2026-12-10
     status: accepted
