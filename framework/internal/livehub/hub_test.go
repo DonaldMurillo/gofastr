@@ -22,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/internal/txqueue"
 )
 
@@ -95,17 +96,18 @@ func TestSyncBodyBounds(t *testing.T) {
 	valField(h, "items")
 	h.Open(newFakeConn("c1", "u1"))
 	recs := map[string]string{}
-	for i := range MaxRecsPerSync {
+	// One entity's held ids go in one IN list, so they stop at its cap.
+	for i := range filter.MaxINListEntries {
 		recs[itoa(i)] = "v1"
 	}
 	body, _ := json.Marshal(syncRequest{C: "c1", G: 1, Recs: map[string]map[string]string{"items": recs}})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusOK {
-		t.Fatalf("%d records, the cap: status %d, want 200", MaxRecsPerSync, w.Code)
+		t.Fatalf("%d records of one entity, the cap: status %d, want 200", filter.MaxINListEntries, w.Code)
 	}
-	recs[itoa(MaxRecsPerSync)] = "v1"
+	recs[itoa(filter.MaxINListEntries)] = "v1"
 	body, _ = json.Marshal(syncRequest{C: "c1", G: 2, Recs: map[string]map[string]string{"items": recs}})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("%d records of one entity: status %d, want 413", MaxRecsPerSync+1, w.Code)
+		t.Fatalf("%d records of one entity: status %d, want 413", filter.MaxINListEntries+1, w.Code)
 	}
 }
 

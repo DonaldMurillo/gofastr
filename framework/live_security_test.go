@@ -7,8 +7,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
 
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 )
@@ -118,4 +124,66 @@ func TestLiveRefusesCrossSiteWrites(t *testing.T) {
 			t.Fatalf("a cross-site post wrote %v", row["title"])
 		}
 	})
+}
+
+// Security F1 (review round 2): a held id the read would refuse, or more
+// ids of one entity than an IN list takes, used to fail the sync after it
+// registered every held record, and the record the caller cannot read
+// kept marking its stream. Such a sync is now refused before anything
+// registers; one that fails later keeps none of its records
+// (livehub.TestFailedSyncKeepsNoRecords).
+func TestLiveFailedSyncForgetsLostRecords(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, db)
+		nums := f.intKeyedEntity(t, db)
+		secret := f.create("u2", "a", "CANARY-u2")
+		other := f.create("u2", "a", "CANARY-other")
+		c := f.open("c1", "u1")
+		junk := map[string]string{}
+		for i := range filter.MaxINListEntries + 1 {
+			junk[strconv.Itoa(i)] = ""
+		}
+		for name, tc := range map[string]struct {
+			held map[string]string
+			want int
+		}{
+			"more ids than an IN list takes": {junk, http.StatusRequestEntityTooLarge},
+			"an id the key cannot hold":      {map[string]string{"x1": ""}, http.StatusBadRequest},
+		} {
+			rec := f.postJSON("u1", livehub.SyncPath, map[string]any{"c": "c1", "g": f.gen.Add(1),
+				"recs":   map[string]map[string]string{f.ent: {secret: ""}, nums: tc.held},
+				"fields": map[string][]string{f.ent: {"title"}, nums: {"title"}}}, nil)
+			if rec.Code != tc.want {
+				t.Errorf("%s: sync answered %d, want %d", name, rec.Code, tc.want)
+			}
+			f.update("u2", other, "x")
+			f.update("u2", secret, "y")
+			if got := c.take(); len(got) != 0 {
+				t.Errorf("%s: u2's writes marked u1's stream %v", name, got)
+			}
+		}
+	})
+}
+
+// intKeyedEntity registers a second holdable entity keyed on an integer
+// column.
+func (f *liveFixture) intKeyedEntity(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	nums := "zzlivenums" + strconv.Itoa(int(liveSeq.Add(1)))
+	f.app.Entity(nums, entity.EntityConfig{Table: nums, PrimaryKey: []string{"n"}, Fields: []schema.Field{
+		{Name: "n", Type: schema.Int},
+		{Name: "title", Type: schema.String},
+	}})
+	if err := AutoMigrate(db, f.app.Registry); err != nil {
+		t.Fatal(err)
+	}
+	f.app.Live().Field(nums, "title", func(context.Context, map[string]any) render.HTML { return "" })
+	return nums
+}
+
+func (f *liveFixture) update(uid, id, title string) {
+	f.t.Helper()
+	if _, err := f.ch.UpdateOne(liveAs(uid), id, map[string]any{"title": title}); err != nil {
+		f.t.Fatal(err)
+	}
 }

@@ -164,7 +164,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor) and `data-cui-live-tag` (a hash of the content). |
 | `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
 | `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. |
-| `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. |
+| `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates, so a viewer who kept an old page can sync it again. Render must check, on every call, that the viewer may read what the params name. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
 | `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id` and `data-cui-live-version`. |
 | `(*Field).Option(ctx, row, m, value)` | Attributes for a `<button>` that sets the field to `value` through `m`; see below. |
@@ -270,14 +270,19 @@ POST /__gofastr/live
 - `recs`, when present, is every record the page holds; the server
   replaces the connection's held-record topics with it. Leave it out to
   keep them. Every entity in it must have a registered field and every id
-  must be non-empty, at most 256 bytes and free of control characters, or
-  the sync answers 400 and registers nothing.
+  must be non-empty, at most 256 bytes, free of control characters and a
+  value of the entity's key (canonical decimal for an integer key, a UUID
+  for a UUID key), or the sync answers 400 and registers nothing. More
+  than 1000 ids of one entity (one IN list) answer 413.
 - A region whose descriptor fails to verify, or whose render answers
   not-found, 401 or 403, goes in `gone` with no html and is unsubscribed.
   The page empties that region and keeps its element, so a viewer who
   lost access stops seeing its rows.
 - A held record the viewer cannot read, or that no longer exists, goes in
-  `lost`, and the connection stops listening to it.
+  `lost`, and the connection stops listening to it. A sync that fails
+  after registering (a read error answers 500) keeps none of its held
+  records, since it never learned which the viewer may read; the page
+  syncs again.
 - The descriptor binds the viewer's user id. A descriptor rendered for one
   user verifies for no other, and a sync registers topics only on a
   connection the same user opened.
@@ -348,12 +353,13 @@ your user.
 | Topics per connection | 512 | The entity whose collapse frees the most topics collapses to its entity-wide topic. A set no collapse brings under 512 answers 413 and the connection keeps what it held. |
 | Region subscriptions per connection | 256 | The sync answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
+| Records of one entity held in one sync | 1000, `filter.MaxINListEntries` | The server answers 413. The browser module sends at most 256 per entity. |
 | Regions that left the page, named in one sync's `drop` | 256 | The browser module names the rest in the next sync; the server answers 413 to a sync that names more. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A released savepoint's changes join its parent's under the same bound; a rolled-back savepoint counts for nothing. |
 | Entities one transaction sends entity-wide | 64 | The transaction sends one resync instead: every open page on every replica syncs everything it holds. |
 | Sync and mutation body | 64 KiB | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
-| Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 15 minutes after the last sync | The oldest goes and its stream resyncs. |
+| Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 256 for all anonymous streams together, 15 minutes after the last sync | The oldest of that user's (or of the anonymous ones) goes and its stream resyncs. Anonymous syncs can name any stream id, so they never evict a signed-in user's. |
 
 Closing a stream removes every topic it held.
 
@@ -437,6 +443,10 @@ pages resync from scratch.
   `app.Reader(ctx, entity)` so the region shows what a GET by the viewer
   would. The sync renders as the caller, but only through the reads you
   write.
+- **Treating signed params as authorized.** A client cannot change
+  them, but it can replay a descriptor from a page it kept after it lost
+  access. Read through `app.Reader` so the render checks access to what
+  the params name on every sync.
 - **Trusting a mutation to check write access.** A mutation runs as the
   caller, but nothing runs `Access.Update` for it. Read the record through
   the caller's Reader and check the write yourself, as the example does.

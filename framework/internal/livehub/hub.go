@@ -25,6 +25,7 @@ const (
 	MaxRecsPerSync    = 1024     // held records of one sync, across entities; core-ui/live sends at most this many
 	MaxShadows        = 4096     // subscriptions this replica keeps for streams other replicas hold
 	MaxShadowsPerUser = 32       // of those, per signed-in user id
+	MaxAnonShadows    = 256      // of those, for anonymous streams together; an anonymous flood evicts only these
 	ShadowTTL         = 15 * time.Minute
 	recordsSub        = 0 // the subscription number of a connection's held records
 )
@@ -47,6 +48,10 @@ type Env struct {
 	Reader func(ctx context.Context, entity string) (Reader, error)
 	// KeyColumn names the key column of entity, for id IN lists.
 	KeyColumn func(entity string) string
+	// CheckID refuses an id that is not a value of entity's key; a sync
+	// holding one answers 400 before anything registers. Nil checks
+	// only the id's length and characters.
+	CheckID func(entity, id string) error
 	// InTx runs fn in a transaction on the App's DB.
 	InTx func(ctx context.Context, fn func(ctx context.Context) error) error
 	// Activate runs once, on the first registration.
@@ -212,7 +217,7 @@ func (h *Hub) shadowLocked(id, userID string) (*connState, bool) {
 		h.shadowLRU.MoveToFront(cs.lru)
 		return cs, true
 	}
-	if userID != "" && h.shadowUsers[userID] >= MaxShadowsPerUser {
+	if h.shadowUsers[userID] >= shadowQuota(userID) {
 		h.evictLocked(h.oldestShadowOfLocked(userID))
 	}
 	for h.shadowLRU.Len() >= MaxShadows {
@@ -224,10 +229,19 @@ func (h *Hub) shadowLocked(id, userID string) (*connState, bool) {
 	cs.seen = h.now()
 	cs.lru = h.shadowLRU.PushFront(cs)
 	h.shadows[id] = cs
-	if userID != "" {
-		h.shadowUsers[userID]++
-	}
+	h.shadowUsers[userID]++
 	return cs, true
+}
+
+// shadowQuota is how many shadows one signed-in user, or every anonymous
+// stream together, may hold. Anything can sync anonymously with any
+// stream id, so anonymous shadows share one small quota and never evict
+// a signed-in user's.
+func shadowQuota(userID string) int {
+	if userID == "" {
+		return MaxAnonShadows
+	}
+	return MaxShadowsPerUser
 }
 
 func (h *Hub) oldestShadowOfLocked(userID string) *connState {
@@ -253,10 +267,9 @@ func (h *Hub) removeShadowLocked(cs *connState) {
 	h.dropAllLocked(cs)
 	h.shadowLRU.Remove(cs.lru)
 	delete(h.shadows, cs.remote.id)
-	if uid := cs.remote.uid; uid != "" {
-		if h.shadowUsers[uid]--; h.shadowUsers[uid] <= 0 {
-			delete(h.shadowUsers, uid)
-		}
+	uid := cs.remote.uid
+	if h.shadowUsers[uid]--; h.shadowUsers[uid] <= 0 {
+		delete(h.shadowUsers, uid)
 	}
 }
 

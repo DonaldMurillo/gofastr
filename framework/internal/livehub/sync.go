@@ -143,30 +143,47 @@ func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkSync refuses, before anything registers, a sync past a bound
-// (413) or holding a record of an entity no field renders or with a
-// malformed id (400).
+// (413) or holding a record of an entity no field renders or with an id
+// that is not a value of the entity's key (400). The read that follows
+// registration takes every held id of an entity in one IN list, so an id
+// it would refuse, or more ids than an IN list takes, is refused here.
 func (h *Hub) checkSync(req syncRequest) int {
 	if len(req.Subs) > MaxSubsPerConn || len(req.Drop) > MaxSubsPerConn {
 		return http.StatusRequestEntityTooLarge
 	}
-	n := 0
-	for entity, ids := range req.Recs {
-		if n += len(ids); n > MaxRecsPerSync {
-			return http.StatusRequestEntityTooLarge
-		}
-		if !h.holdable(entity) {
-			return http.StatusBadRequest
-		}
-		for id := range ids {
-			if !validID(id) {
-				return http.StatusBadRequest
-			}
-		}
+	if status := h.checkRecs(req.Recs); status != http.StatusOK {
+		return status
 	}
 	if req.C != "" && req.G == 0 {
 		return http.StatusBadRequest
 	}
 	return http.StatusOK
+}
+
+// checkRecs checks a sync's held records against the bounds and each
+// entity's key.
+func (h *Hub) checkRecs(recs map[string]map[string]string) int {
+	n := 0
+	for entity, ids := range recs {
+		if n += len(ids); n > MaxRecsPerSync || len(ids) > filter.MaxINListEntries {
+			return http.StatusRequestEntityTooLarge
+		}
+		if !h.holdable(entity) || !h.validIDs(entity, ids) {
+			return http.StatusBadRequest
+		}
+	}
+	return http.StatusOK
+}
+
+// validIDs reports whether every id is well formed and a value of
+// entity's key.
+func (h *Hub) validIDs(entity string, ids map[string]string) bool {
+	for id := range ids {
+		if !validID(id) || h.env.CheckID != nil && h.env.CheckID(entity, id) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 type plannedSub struct {
@@ -190,7 +207,7 @@ type syncRun struct {
 	fields  map[string][]*FieldSpec
 }
 
-func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
+func (h *Hub) sync(ctx context.Context, req syncRequest) (_ syncResponse, status int) {
 	uid := viewer(ctx)
 	run := &syncRun{h: h, ctx: ctx, uid: uid, req: req,
 		resp: syncResponse{Subs: map[string]regionOut{}, Gone: []int{}, Recs: map[string]map[string]recordOut{}, Lost: map[string][]string{}}}
@@ -217,6 +234,7 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 		case err != nil:
 			run.tracked = false
 		}
+		defer run.dropRecordsUnless(&status)
 	}
 	if h.afterRegister != nil {
 		h.afterRegister()
@@ -225,7 +243,7 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 		return run.resp, status
 	}
 	sort.Ints(run.resp.Gone)
-	status := run.readAllRecords()
+	status = run.readAllRecords()
 	if status == http.StatusOK && run.tracked && len(run.resp.Lost) > 0 {
 		run.forgetLost()
 	}
@@ -312,6 +330,19 @@ func (s *syncRun) forgetLost() {
 	err := s.h.install(s.cs, map[int][]string{recordsSub: s.recordTopics(s.resp.Lost)}, nil, s.req.G)
 	if err != nil && !errors.Is(err, errConnGone) && !errors.Is(err, errSuperseded) {
 		s.h.env.Logger.Error("live: dropping lost records failed", "err", err)
+	}
+}
+
+// dropRecordsUnless takes the records subscription back when the sync
+// fails after registering: it never learned which held records the
+// caller may read, so it keeps none of them. The page syncs again.
+func (s *syncRun) dropRecordsUnless(status *int) {
+	if *status == http.StatusOK || !s.tracked || s.req.Recs == nil {
+		return
+	}
+	err := s.h.install(s.cs, nil, []int{recordsSub}, s.req.G)
+	if err != nil && !errors.Is(err, errConnGone) && !errors.Is(err, errSuperseded) {
+		s.h.env.Logger.Error("live: dropping the records of a failed sync failed", "err", err)
 	}
 }
 

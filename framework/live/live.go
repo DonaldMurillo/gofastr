@@ -29,7 +29,10 @@ var ErrConflict = livehub.ErrConflict
 type Live struct{ h *livehub.Hub }
 
 // Params are a region's render parameters. They travel signed in the
-// page, so a client cannot change them.
+// page, so a client cannot change them, but it can send them again: a
+// descriptor carries no issue time and verifies until the app secret
+// rotates. Render must check, on every call, that the viewer may read
+// what the params name.
 type Params map[string]string
 
 // Dep is what a region reads: an entity, optionally narrowed by column
