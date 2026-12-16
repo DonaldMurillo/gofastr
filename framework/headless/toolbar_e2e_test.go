@@ -97,3 +97,51 @@ func TestE2E_ToolbarOverflowCollapsesPreservesStateAndRestores(t *testing.T) {
 		t.Fatal("widening toolbar should restore exact original DOM order, preserve live button state, and re-hide overflow trigger")
 	}
 }
+
+func TestE2E_ToolbarPinnedOrderAndFocus(t *testing.T) {
+	group := func(id string, pin bool) render.HTML {
+		attrs := html.Attrs{"id": id}
+		if pin {
+			attrs = Merge(attrs, ToolbarPinHooks())
+		}
+		return render.Tag("div", attrs, Button(ButtonProps{ID: "btn-" + id, Label: id}, nil))
+	}
+	bar := Toolbar(ToolbarProps{ID: "tools", Overflow: true}, nil, group("a", false), group("middle", true), group("b", false), ToolbarSpacer(nil), group("last", true))
+	ctx := behaviorPage(t, startBehaviorServer(t, `<style>
+		#tools { display:flex; width:270px }
+		#tools > div[id] { flex:none; width:100px }
+		#tools details { flex:none; width:50px }
+		#tools [data-hui-toolbar-overflow-panel] { position:absolute }
+	</style>`+string(bar)))
+	if !pollTrue(ctx, `document.querySelector('#tools [data-hui-toolbar-overflow-panel]')?.childElementCount===2`) {
+		t.Fatal("toolbar didn't collapse")
+	}
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS("#tools summary")), chromedp.KeyEvent(kb.Enter), chromedp.KeyEvent(kb.Tab)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.activeElement.id==='btn-a'`) {
+		t.Fatal("Tab didn't enter overflow")
+	}
+	resize := func(width, order, count, focus string) {
+		t.Helper()
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('tools').style.width='`+width+`px'`)); err != nil {
+			t.Fatal(err)
+		}
+		if !pollTrue(ctx, `(() => {
+			const bar=document.getElementById('tools'), menu=bar.querySelector('details');
+			return [...bar.children].filter(el=>el!==menu).map(el=>el.id||'spacer').join(',')==='`+order+`' &&
+				menu.querySelector('[data-hui-toolbar-overflow-panel]').childElementCount===`+count+` &&
+				document.activeElement.id==='`+focus+`';
+		})()`) {
+			t.Fatalf("at %spx expected %s with focus on %s, got %s", width, order, focus, evalString(t, ctx, `[...[...document.getElementById('tools').children].map(el=>el.id||el.tagName),document.activeElement.id].join(',')`))
+		}
+	}
+	resize("370", "a,middle,spacer,last", "1", "btn-a")
+	resize("270", "middle,spacer,last", "2", "btn-a")
+	resize("500", "a,middle,b,spacer,last", "0", "btn-a")
+	resize("270", "middle,spacer,last", "2", "")
+	if !pollTrue(ctx, `document.activeElement.matches('#tools summary')`) {
+		t.Fatal("closed overflow didn't receive focus")
+	}
+	resize("500", "a,middle,b,spacer,last", "0", "btn-a")
+}

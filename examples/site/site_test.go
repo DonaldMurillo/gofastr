@@ -13,6 +13,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
+	"github.com/DonaldMurillo/gofastr/framework/gallery"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
@@ -330,8 +332,8 @@ func TestComponentDemoLabels(t *testing.T) {
 		// The demo sits in a ui.Section whose heading names it.
 		return regexp.MustCompile(`<h2[^>]*class="[^"]*\bfui-section__heading\b[^"]*"[^>]*>` + label + `</h2>`)
 	}
-	if !labelPattern("Note").MatchString(body(t, "/components/lightbox")) {
-		t.Error("note-only component (lightbox) should be labeled 'Note'")
+	if page := body(t, "/components/lightbox"); labelPattern("Note").MatchString(page) || !labelPattern("Grouped thumbnails opening one viewer").MatchString(page) || !strings.Contains(page, `data-cui-open="guide-lightbox"`) {
+		t.Error("Lightbox should render its live guide section instead of a wiring note")
 	}
 	if page := body(t, "/components/datatable"); labelPattern("Note").MatchString(page) || !strings.Contains(page, `id="invoice-table"`) {
 		t.Error("DataTable should render the working invoice list instead of a wiring note")
@@ -513,5 +515,99 @@ func TestDocumentationTree(t *testing.T) {
 		if !found || (index+1 < len(items) && !strings.Contains(pager, `href="`+items[index+1].Href+`"`)) {
 			t.Errorf("%s: missing reading path pager", path)
 		}
+	}
+}
+
+func TestGuideDemoFormActionsUseCatalogSlugs(t *testing.T) {
+	app := newTestApp(t)
+	actionRE := regexp.MustCompile(`action="(/__gallery/demo-form[^"]*)"`)
+	checked := 0
+	for _, entry := range componentCatalog {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/components/"+entry.Slug, nil)
+		req.Host = "localhost:8083"
+		app.Router().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /components/%s: status %d", entry.Slug, rec.Code)
+		}
+		for _, match := range actionRE.FindAllStringSubmatch(rec.Body.String(), -1) {
+			rawAction := strings.ReplaceAll(match[1], "&amp;", "&")
+			u, err := url.Parse(rawAction)
+			if err != nil {
+				t.Errorf("/components/%s: invalid action URL %q: %v", entry.Slug, rawAction, err)
+				continue
+			}
+			slug := u.Query().Get("demo")
+			if _, ok := gallery.Lookup(slug); !ok {
+				t.Errorf("/components/%s: action %q references unknown gallery.Catalog slug %q", entry.Slug, rawAction, slug)
+			}
+			checked++
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one /__gallery/demo-form action across component pages")
+	}
+}
+
+func TestTagDismissEndpointAndNoJS(t *testing.T) {
+	app := newTestApp(t)
+
+	// No-JS GET with ?dismissed=beta renders dismissed state.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/components/tag?dismissed=beta", nil)
+	req.Host = "localhost:8083"
+	app.Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /components/tag?dismissed=beta: status %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Removed beta tag.") || strings.Contains(rec.Body.String(), `id="guide-tag-dismiss-beta"`) {
+		t.Error("GET /components/tag?dismissed=beta should render the dismissed state without the beta tag")
+	}
+
+	// POST with ?dismissed=beta returns the dismissed fragment.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/components/tag?dismissed=beta", nil)
+	req.Host = "localhost:8083"
+	app.Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Removed beta tag.") {
+		t.Fatalf("POST /components/tag?dismissed=beta: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// POST without dismissed=beta returns only the dismissible region fragment (not the outer static tags).
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/components/tag", nil)
+	req.Host = "localhost:8083"
+	app.Router().ServeHTTP(rec, req)
+	frag := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(frag, `id="guide-tag-dismiss-beta"`) {
+		t.Fatalf("POST /components/tag: expected dismissible beta tag fragment, status=%d body=%q", rec.Code, frag)
+	}
+	if strings.Contains(frag, `id="guide-tag-plain"`) {
+		t.Errorf("POST /components/tag returned outer stack instead of dismissible region fragment: %q", frag)
+	}
+}
+
+func TestSortableMoveOversizedBodyReturns413(t *testing.T) {
+	app := newTestApp(t)
+	oversized := strings.Repeat("a", 8<<10)
+
+	// Form-encoded body over 4 KiB on /__site/sortable/move.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/__site/sortable/move", strings.NewReader("order="+oversized))
+	req.Host = "localhost:8083"
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	app.Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized form POST /__site/sortable/move: status=%d, want 413", rec.Code)
+	}
+
+	// JSON body over 4 KiB on /__site/sortable/move?list=priorities.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/__site/sortable/move?list=priorities", strings.NewReader(`{"priorities":["`+oversized+`"]}`))
+	req.Host = "localhost:8083"
+	req.Header.Set("Content-Type", "application/json")
+	app.Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized JSON POST /__site/sortable/move?list=priorities: status=%d, want 413", rec.Code)
 	}
 }

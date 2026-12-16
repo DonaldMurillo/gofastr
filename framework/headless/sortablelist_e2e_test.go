@@ -1108,3 +1108,26 @@ func TestE2E_SortableNewGrabCancelsTheOld(t *testing.T) {
 		t.Fatalf("the drop of b committed %q, want exactly [a,c,b]", commits.get())
 	}
 }
+
+func TestE2E_SortableFormDraftEvents(t *testing.T) {
+	list := SortableList(SortableListProps{Label: "Draft", Name: "rank", Items: []SortableItem{{Key: "a", Label: "Alpha"}, {Key: "b", Label: "Beta"}}}, nil)
+	ctx := behaviorPage(t, startBehaviorServer(t, `<form data-hui-leave-guard>`+string(list)+`</form>`))
+	if !pollTrue(ctx, sortableDragLoaded+` && window.__gofastr.loadedModules['headless-leaveguard']`) {
+		t.Fatal("draft modules not loaded")
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`window.edits=[]; for(const type of ['input','change']) document.forms[0].addEventListener(type,e=>edits.push([type,e.target.type,e.target.name,e.target.value].join(':')))`),
+		chromedp.Focus(chromedp.CSS(`[data-hui-sortable-item]`)),
+		sortKey(" "), sortKey(" "), sortKey(" "), sortKey("ArrowDown"), sortKey("Escape"),
+		sortKey(" "), sortKey("ArrowDown"), sortKey(" "))
+	if got := evalString(t, ctx, `edits.join(',')`); got != "input:hidden:rank:a,change:hidden:rank:a" {
+		t.Fatalf("committed draft events: %q", got)
+	}
+	if !pollTrue(ctx, `document.forms[0].hasAttribute('data-hui-dirty')`) {
+		t.Fatal("draft didn't arm leave guard")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.forms[0].reset()`))
+	if !pollTrue(ctx, `!document.forms[0].hasAttribute('data-hui-dirty') && edits.length===2`) {
+		t.Fatal("reset reported an edit")
+	}
+}

@@ -96,7 +96,7 @@ func NumberField(cfg NumberFieldConfig) render.HTML {
 			extra = html.Attrs{}
 		}
 		if _, set := extra["inputmode"]; !set {
-			if cfg.Step != nil && math.Trunc(*cfg.Step) != *cfg.Step {
+			if math.Trunc(*cfg.Min) != *cfg.Min || (cfg.Step != nil && math.Trunc(*cfg.Step) != *cfg.Step) {
 				extra["inputmode"] = "decimal"
 			} else {
 				extra["inputmode"] = "numeric"

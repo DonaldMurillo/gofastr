@@ -7,6 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/gallery"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
@@ -135,7 +136,7 @@ var recipeGuides = map[string]componentGuide{
 				ID:          "example",
 				Title:       "Append and reconcile authoritative list HTML",
 				Description: "POSTs to /__site/optimistic/create and swaps the server's authoritative list markup into a BindHTML region.",
-				Demo:        exampleOptimisticCreate,
+				RenderCtx:   exampleOptimisticCreate,
 				Source:      []string{"exampleOptimisticCreate"},
 			},
 			{
@@ -157,7 +158,7 @@ var recipeGuides = map[string]componentGuide{
 				ID:          "example",
 				Title:       "Cancel, confirm, and reconcile on 2xx",
 				Description: "Gates /__site/optimistic/delete?id=n3 behind WithConfirmDialog so Cancel or Escape sends no request and Confirm swaps in the shorter server list.",
-				Demo:        exampleOptimisticDeleteConfirm,
+				RenderCtx:   exampleOptimisticDeleteConfirm,
 				Source:      []string{"exampleOptimisticDeleteConfirm"},
 			},
 			{
@@ -576,7 +577,11 @@ func exampleOptimisticInlineEditForm() render.HTML {
 	)
 }
 
-func exampleOptimisticCreate() render.HTML {
+func exampleOptimisticCreate(ctx context.Context) render.HTML {
+	sess := demoStateRead(ctx)
+	sess.mu.Lock()
+	initial := gallery.RenderOptimisticCreateList(sess.createNotes)
+	sess.mu.Unlock()
 	addBtn := interactive.OnClick(
 		ui.Button(ui.ButtonConfig{
 			ID:      "guide-opt-create-btn",
@@ -584,7 +589,7 @@ func exampleOptimisticCreate() render.HTML {
 			Variant: ui.ButtonPrimary,
 		}),
 		interactive.Post("/__site/optimistic/create").
-			OnSuccess(interactive.SetSignal("guide-opt-create-list")).
+			OnSuccess(interactive.SetSignal("opt-create-list")).
 			OnErrorToast("Could not add note"),
 	)
 	listRegion := interactive.BindHTML(
@@ -592,12 +597,14 @@ func exampleOptimisticCreate() render.HTML {
 			ID:       "guide-opt-create-region",
 			Pad:      ui.BoxPadMD,
 			Outlined: true,
-		}, html.Paragraph(html.TextConfig{}, ui.Muted(render.Text("Click Append note on server to reconcile this region with the server's authoritative list HTML.")))),
-		"guide-opt-create-list",
+		}, initial),
+		"opt-create-list",
 	)
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Cluster(ui.ClusterConfig{}, addBtn),
-		listRegion,
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Cluster(ui.ClusterConfig{}, addBtn),
+			listRegion,
+		),
 	)
 }
 
@@ -626,7 +633,11 @@ func exampleOptimisticCreateFailure() render.HTML {
 	)
 }
 
-func exampleOptimisticDeleteConfirm() render.HTML {
+func exampleOptimisticDeleteConfirm(ctx context.Context) render.HTML {
+	sess := demoStateRead(ctx)
+	sess.mu.Lock()
+	initial := gallery.RenderOptimisticDeleteList(sess.deleteNotes)
+	sess.mu.Unlock()
 	delBtn := interactive.OnClick(
 		ui.Button(ui.ButtonConfig{
 			ID:      "guide-opt-delete-confirm-btn",
@@ -640,7 +651,7 @@ func exampleOptimisticDeleteConfirm() render.HTML {
 				Accept:  "Delete note",
 				Danger:  true,
 			}).
-			OnSuccess(interactive.SetSignal("guide-opt-delete-list")).
+			OnSuccess(interactive.SetSignal("opt-delete-list")).
 			OnSuccessToast("Note deleted").
 			OnErrorToast("Delete failed"),
 	)
@@ -649,12 +660,14 @@ func exampleOptimisticDeleteConfirm() render.HTML {
 			ID:       "guide-opt-delete-region",
 			Pad:      ui.BoxPadMD,
 			Outlined: true,
-		}, html.Paragraph(html.TextConfig{}, ui.Muted(render.Text("Confirm Delete note n3 to replace this box with the shorter server list.")))),
-		"guide-opt-delete-list",
+		}, initial),
+		"opt-delete-list",
 	)
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Cluster(ui.ClusterConfig{}, delBtn),
-		listRegion,
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Cluster(ui.ClusterConfig{}, delBtn),
+			listRegion,
+		),
 	)
 }
 

@@ -313,26 +313,26 @@ func TestE2EFieldOrderAndTitle(t *testing.T) {
 	if len(result.Hrefs) < 2 {
 		t.Fatalf("expected ≥2 anchor links, got %v", result.Hrefs)
 	}
-	// Field order must be deterministic: email before password.
-	// The site renders FieldOrder: ["email","password"].
-	emailIdx, pwIdx := -1, -1
+	// Field order must be deterministic: title before budget.
+	// The guide renders FieldOrder: ["guide-title", "guide-budget"].
+	titleIdx, budgetIdx := -1, -1
 	for i, h := range result.Hrefs {
-		if strings.Contains(h, "email") {
-			emailIdx = i
+		if strings.Contains(h, "title") {
+			titleIdx = i
 		}
-		if strings.Contains(h, "password") {
-			pwIdx = i
+		if strings.Contains(h, "budget") {
+			budgetIdx = i
 		}
 	}
-	if emailIdx < 0 {
-		t.Errorf("no email anchor found in hrefs %v", result.Hrefs)
+	if titleIdx < 0 {
+		t.Errorf("no title anchor found in hrefs %v", result.Hrefs)
 	}
-	if pwIdx < 0 {
-		t.Errorf("no password anchor found in hrefs %v", result.Hrefs)
+	if budgetIdx < 0 {
+		t.Errorf("no budget anchor found in hrefs %v", result.Hrefs)
 	}
-	if emailIdx >= 0 && pwIdx >= 0 && emailIdx > pwIdx {
-		t.Errorf("FieldOrder violated: email (%d) should come before password (%d), hrefs=%v",
-			emailIdx, pwIdx, result.Hrefs)
+	if titleIdx >= 0 && budgetIdx >= 0 && titleIdx > budgetIdx {
+		t.Errorf("FieldOrder violated: title (%d) should come before budget (%d), hrefs=%v",
+			titleIdx, budgetIdx, result.Hrefs)
 	}
 }
 

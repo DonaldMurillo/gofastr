@@ -410,7 +410,7 @@ func exHero() render.HTML {
 // badge is more than 20% off, so the numbers are re-measured instead of
 // remembered.
 var exampleLoC = map[string]int{
-	"site": 22000,
+	"site": 29000,
 }
 
 // locBadge renders the "~N LoC" badge for one example row; suffix adds a

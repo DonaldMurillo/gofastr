@@ -194,9 +194,9 @@ func TestE2EInteractive_RPCSignal(t *testing.T) {
 		// Use JS click instead of chromedp.Click, chromedp's mouse
 		// event dispatch doesn't reliably trigger the runtime's
 		// delegated click handler in headless Chrome.
-		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
-		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim())`),
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
+		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent.trim())`),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent`, &signalText),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -225,8 +225,8 @@ func TestE2EInteractive_FormSubmitWithSignal(t *testing.T) {
             input.value = 'hello e2e';
             form.requestSubmit();
         }`),
-		waitFor(`document.querySelector('[data-cui-signal="demo-form-result"]').innerHTML.includes('hello e2e')`),
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-form-result"]').innerHTML`, &signalHTML),
+		waitFor(`document.querySelector('[data-cui-signal="guide-rpc-form-reply"]').innerHTML.includes('hello e2e')`),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-rpc-form-reply"]').innerHTML`, &signalHTML),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -250,13 +250,17 @@ func TestE2EInteractive_FormInputHasLabel(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-form-signal"),
 		chromedp.WaitVisible(`form[data-cui-rpc="/__site/interactive/submit"]`),
-		chromedptest.EvalInto(`document.querySelector('form[data-cui-rpc="/__site/interactive/submit"] input[name="message"]').getAttribute('aria-label') || ''`, &ariaLabel),
+		chromedptest.EvalInto(`(() => {
+			const el = document.querySelector('form[data-cui-rpc="/__site/interactive/submit"] input[name="message"]');
+			if (!el) return '';
+			return el.getAttribute('aria-label') || (el.labels && el.labels[0] ? el.labels[0].textContent.trim() : '');
+		})()`, &ariaLabel),
 	); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("input aria-label: %q", ariaLabel)
+	t.Logf("input accessible label: %q", ariaLabel)
 	if ariaLabel == "" {
-		t.Error("form input has no aria-label attribute")
+		t.Error("form input has no accessible label (aria-label or associated <label>)")
 	}
 }
 
@@ -330,16 +334,16 @@ func TestE2EInteractive_SPANavigate(t *testing.T) {
 	var pathname string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-navigate"),
-		chromedp.WaitVisible(`button[data-cui-rpc-navigate="/components/button"]`),
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-rpc-navigate="/components/button"]').click()`),
-		waitFor(`location.pathname === '/components/button'`),
+		chromedp.WaitVisible(`#guide-rpc-nav-ok`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('guide-rpc-nav-ok').click()`),
+		waitFor(`location.pathname === '/components/rpc-signal'`),
 		pageReady(),
 		chromedptest.EvalInto(`location.pathname`, &pathname),
 	); err != nil {
 		t.Fatal(err)
 	}
-	if pathname != "/components/button" {
-		t.Errorf("after navigate, pathname = %q, want /components/button", pathname)
+	if pathname != "/components/rpc-signal" {
+		t.Errorf("after navigate, pathname = %q, want /components/rpc-signal", pathname)
 	}
 }
 
@@ -358,11 +362,11 @@ func TestE2EInteractive_SignalHasAriaLive(t *testing.T) {
 	var role, ariaLive, ariaAtomic string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
-		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
-		waitFor(`(n => n.getAttribute('role') === 'status' && !n.hasAttribute('aria-live') && n.getAttribute('aria-atomic') === 'true')(document.querySelector('[data-cui-signal="demo-counter"]'))`),
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('role')||''`, &role),
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('aria-live')||''`, &ariaLive),
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').getAttribute('aria-atomic')||''`, &ariaAtomic),
+		chromedp.WaitVisible(`#guide-rpc-count-mirror`),
+		waitFor(`(n => n.getAttribute('role') === 'status' && !n.hasAttribute('aria-live') && n.getAttribute('aria-atomic') === 'true')(document.getElementById('guide-rpc-count-mirror'))`),
+		chromedptest.EvalInto(`document.getElementById('guide-rpc-count-mirror').getAttribute('role')||''`, &role),
+		chromedptest.EvalInto(`document.getElementById('guide-rpc-count-mirror').getAttribute('aria-live')||''`, &ariaLive),
+		chromedptest.EvalInto(`document.getElementById('guide-rpc-count-mirror').getAttribute('aria-atomic')||''`, &ariaAtomic),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -390,12 +394,12 @@ func TestE2EInteractive_RPCErrorFeedback(t *testing.T) {
 	var signalText string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
-		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
+		chromedp.WaitVisible(`[data-cui-signal="guide-rpc-count"]`),
 		// Inject a button that hits the error endpoint.
-		chromedp.Evaluate[chromedp.Void](`(function(){var b=document.createElement('button');b.setAttribute('data-cui-rpc','/__site/interactive/error');b.setAttribute('data-cui-rpc-signal','demo-counter');b.id='__test-err-btn';document.body.appendChild(b);return true})()`),
-		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent; document.getElementById('__test-err-btn').click()`),
-		waitFor(`(t => t.trim() !== '' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent)`),
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedp.Evaluate[chromedp.Void](`(function(){var b=document.createElement('button');b.setAttribute('data-cui-rpc','/__site/interactive/error');b.setAttribute('data-cui-rpc-signal','guide-rpc-count');b.id='__test-err-btn';document.body.appendChild(b);return true})()`),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent; document.getElementById('__test-err-btn').click()`),
+		waitFor(`(t => t.trim() !== '' && t !== window.__sig0)(document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent)`),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent`, &signalText),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +429,7 @@ func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
 	var signalText string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
-		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
+		chromedp.WaitVisible(`[data-cui-signal="guide-rpc-count"]`),
 		// Override fetch to throw a network error for the counter endpoint.
 		chromedp.Evaluate[chromedp.Void](`(function(){
 			var origFetch = window.fetch;
@@ -438,9 +442,9 @@ func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
 			return true;
 		})()`),
 		// Click the counter button.
-		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
-		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim())`),
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
+		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent.trim())`),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent`, &signalText),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +474,7 @@ func TestE2EInteractive_LoadingState(t *testing.T) {
 	var ariaBusyAfter string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
-		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
+		chromedp.WaitVisible(`[data-cui-signal="guide-rpc-count"]`),
 		// Override fetch to add a 2-second delay so we can observe the loading state.
 		chromedp.Evaluate[chromedp.Void](`(function(){
 			var origFetch = window.fetch;
@@ -488,14 +492,14 @@ func TestE2EInteractive_LoadingState(t *testing.T) {
 		})()`),
 		// Click the counter button (returns a promise, but loading state
 		// should be set synchronously before the await).
-		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
 		// Immediately check for loading indicators.
 		chromedptest.EvalInto(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').classList.contains('cui-loading')`, &hasLoadingClass),
 		chromedptest.EvalInto(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').getAttribute('aria-busy')`, &hasAriaBusy),
 		// Wait for the RPC to complete: signal updated, loading state cleared.
-		waitFor(`(b => (t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim()) && !b.classList.contains('cui-loading') && b.getAttribute('aria-busy') !== 'true')(document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]'))`),
+		waitFor(`(b => (t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent.trim()) && !b.classList.contains('cui-loading') && b.getAttribute('aria-busy') !== 'true')(document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]'))`),
 		// Verify the signal updated.
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent`, &signalText),
 		// Verify loading state was cleaned up.
 		chromedptest.EvalInto(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').classList.contains('cui-loading')`, &loadingClassAfter),
 		chromedptest.EvalInto(`document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').getAttribute('aria-busy')`, &ariaBusyAfter),
@@ -537,7 +541,7 @@ func TestE2EInteractive_ReducedMotionFlashSkip(t *testing.T) {
 	var signalText string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rpc-signal"),
-		chromedp.WaitVisible(`[data-cui-signal="demo-counter"]`),
+		chromedp.WaitVisible(`[data-cui-signal="guide-rpc-count"]`),
 		// Mock matchMedia to report prefers-reduced-motion: reduce.
 		chromedp.Evaluate[chromedp.Void](`(function(){
 			var origMatchMedia = window.matchMedia;
@@ -550,12 +554,12 @@ func TestE2EInteractive_ReducedMotionFlashSkip(t *testing.T) {
 			return true;
 		})()`),
 		// Click the counter button.
-		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
-		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="demo-counter"]').textContent.trim())`),
+		chromedp.Evaluate[chromedp.Void](`window.__sig0 = document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent.trim(); document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]').click()`),
+		waitFor(`(t => t !== '' && t !== '0' && t !== window.__sig0)(document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent.trim())`),
 		// Check the signal updated.
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').textContent`, &signalText),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-rpc-count"]').textContent`, &signalText),
 		// Check that the cui-flash class was NOT added.
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-counter"]').classList.contains('cui-flash')`, &hadFlashClass),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-rpc-count"]').classList.contains('cui-flash')`, &hadFlashClass),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -747,7 +751,7 @@ func TestE2E_ToggleFlipsValue(t *testing.T) {
 	// Initial value should be "false".
 	var initial string
 	if err := chromedp.Do(ctx,
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &initial),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-hide-note"]').textContent`, &initial),
 	); err != nil {
 		t.Fatalf("read initial: %v", err)
 	}
@@ -758,14 +762,14 @@ func TestE2E_ToggleFlipsValue(t *testing.T) {
 	// Click the toggle.
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-toggle').click()`),
-		waitFor(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent.trim() === 'true'`),
+		waitFor(`document.querySelector('[data-cui-signal="guide-hide-note"]').textContent.trim() === 'true'`),
 	); err != nil {
 		t.Fatalf("toggle click: %v", err)
 	}
 
 	var afterToggle string
 	if err := chromedp.Do(ctx,
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &afterToggle),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-hide-note"]').textContent`, &afterToggle),
 	); err != nil {
 		t.Fatalf("read after toggle: %v", err)
 	}
@@ -776,14 +780,14 @@ func TestE2E_ToggleFlipsValue(t *testing.T) {
 	// Click again to flip back.
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-toggle').click()`),
-		waitFor(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent.trim() === 'false'`),
+		waitFor(`document.querySelector('[data-cui-signal="guide-hide-note"]').textContent.trim() === 'false'`),
 	); err != nil {
 		t.Fatalf("toggle back click: %v", err)
 	}
 
 	var afterBack string
 	if err := chromedp.Do(ctx,
-		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="demo-toggle"]').textContent`, &afterBack),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-signal="guide-hide-note"]').textContent`, &afterBack),
 	); err != nil {
 		t.Fatalf("read after back: %v", err)
 	}
@@ -806,44 +810,44 @@ func TestE2E_CollapsibleExpandsAndCollapses(t *testing.T) {
 		t.Fatalf("navigate: %v", err)
 	}
 
-	// First collapsible should NOT be open initially.
+	// #guide-col-closed should NOT be open initially.
 	var firstOpen bool
 	if err := chromedp.Do(ctx,
-		chromedptest.EvalInto(`document.querySelector('.fui-collapsible').hasAttribute('open')`, &firstOpen),
+		chromedptest.EvalInto(`document.getElementById('guide-col-closed').hasAttribute('open')`, &firstOpen),
 	); err != nil {
 		t.Fatalf("check first open: %v", err)
 	}
 	if firstOpen {
-		t.Fatal("first collapsible should NOT be open initially")
+		t.Fatal("#guide-col-closed should NOT be open initially")
 	}
 
-	// Second collapsible SHOULD be open (Open: true in config).
+	// #guide-col-open SHOULD be open (Open: true in config).
 	var secondOpen bool
 	if err := chromedp.Do(ctx,
-		chromedptest.EvalInto(`document.querySelectorAll('.fui-collapsible')[1].hasAttribute('open')`, &secondOpen),
+		chromedptest.EvalInto(`document.getElementById('guide-col-open').hasAttribute('open')`, &secondOpen),
 	); err != nil {
 		t.Fatalf("check second open: %v", err)
 	}
 	if !secondOpen {
-		t.Fatal("second collapsible should be open initially (Open: true)")
+		t.Fatal("#guide-col-open should be open initially (Open: true)")
 	}
 
-	// Click the first summary to open it.
+	// Click #guide-col-closed's summary to open it.
 	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-collapsible__summary').click()`),
-		waitFor(`document.querySelector('.fui-collapsible').hasAttribute('open')`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#guide-col-closed .fui-collapsible__summary').click()`),
+		waitFor(`document.getElementById('guide-col-closed').hasAttribute('open')`),
 	); err != nil {
 		t.Fatalf("click summary: %v", err)
 	}
 
 	var afterClickOpen bool
 	if err := chromedp.Do(ctx,
-		chromedptest.EvalInto(`document.querySelector('.fui-collapsible').hasAttribute('open')`, &afterClickOpen),
+		chromedptest.EvalInto(`document.getElementById('guide-col-closed').hasAttribute('open')`, &afterClickOpen),
 	); err != nil {
 		t.Fatalf("check after click: %v", err)
 	}
 	if !afterClickOpen {
-		t.Fatal("first collapsible should be open after clicking summary")
+		t.Fatal("#guide-col-closed should be open after clicking summary")
 	}
 }
 

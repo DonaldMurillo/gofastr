@@ -747,13 +747,15 @@ const (
 	// Kernel fetchPage and _serverActionFor refuse redirects (redirect:'error')
 	// instead of following 3xx with cookies/action payloads
 	// (TestCredentialedFetchRefusesRedirects): 17063 → 17087, plus 2.
-	// Pre-paint reload state restore (2026-12-15) adds 605: synchronous boot
-	// restoration of details[data-hui-disclosure-persist], keyed scroll
-	// containers ([data-cui-scroll-persist], saved on scrollend/visibilitychange/
-	// pagehide into sessionStorage['gofastr:el-scroll']), active TOC/rail anchor
-	// ([data-hui-toc]/[data-hui-rail]), and immediate window.scrollTo with a
-	// guarded rAF settle. Cannot demand-load: restoring after first paint causes
-	// visible sidebar collapse/scroll flicker and TOC flash on every reload
+	// Reload state restore at runtime boot (usually before first paint)
+	// (2026-12-15) adds 605: synchronous boot restoration of
+	// details[data-hui-disclosure-persist], keyed scroll containers
+	// ([data-cui-scroll-persist]) and the active TOC/rail anchor
+	// ([data-hui-toc]/[data-hui-rail]), stored with the history entry in
+	// sessionStorage['gofastr:scroll'] on scrollend/visibilitychange/pagehide,
+	// and immediate window.scrollTo with a guarded rAF settle. Cannot
+	// demand-load: restoring after first paint causes visible sidebar
+	// collapse/scroll flicker and TOC flash on every reload
 	// (TestReloadRestoresDisclosuresAndElementScrollBeforePaint):
 	// 17087 → 17692, plus 2.
 	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605
@@ -1306,7 +1308,8 @@ const (
 	// measures 19735 at level 1 (-27). Two bytes of clearance, cliff fixture re-run.
 	// Pre-paint reload state restore (see coreGoalGZ) measures 20436 at level 1
 	// (+701). Cannot carve: restoring disclosures, scroll containers, active TOC
-	// anchor, and window scroll must execute synchronously before first paint.
+	// anchor, and window scroll must execute synchronously at runtime boot
+	// (usually before first paint).
 	// Two bytes of clearance, cliff fixture re-run.
 	coreCongestionWindowGZ = 20438
 )
@@ -1496,7 +1499,7 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// Measured 17063 → 17087: TestCredentialedFetchRefusesRedirects.
 		"kernel fetchPage and _serverActionFor pass redirect:'error'": 24,
 		// Measured 17087 → 17692 (2026-12-15): TestReloadRestoresDisclosuresAndElementScrollBeforePaint.
-		"pre-paint reload restore for disclosures, scroll containers, active TOC and window scroll": 605,
+		"boot reload restore for disclosures, scroll containers, active TOC and window scroll": 605,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {

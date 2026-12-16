@@ -267,7 +267,7 @@ func TestE2E_SectionMenu_DrawerClosesOnNav(t *testing.T) {
 	var pathBefore, pathAfter, overflowAfter string
 	if err := chromedp.Do(ctx,
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 812, DeviceScaleFactor: 1, Mobile: true}),
-		chromedp.Navigate(base+"/components/dropdown"),
+		chromedp.Navigate(base+"/components/"),
 		chromedp.WaitReady(chromedp.CSS(docsTrigger)),
 		pageReady(),
 		waitFor(`!document.querySelector('`+outlineTrigger+`') && document.querySelector('`+docsTrigger+`').checkVisibility()`),
@@ -277,7 +277,7 @@ func TestE2E_SectionMenu_DrawerClosesOnNav(t *testing.T) {
 		// Tap the "All docs" lead link inside the open drawer.
 		chromedp.Click(chromedp.CSS(`[data-cui-widget="`+drawer+`"] .cui-section-menu__lead`)),
 		// The SPA navigation lands and the drawer auto-closes.
-		waitFor(`location.pathname!=='/components/dropdown'&&getComputedStyle(document.documentElement).overflow!=='hidden'`),
+		waitFor(`location.pathname!=='/components/'&&getComputedStyle(document.documentElement).overflow!=='hidden'`),
 		chromedp.WaitVisible(chromedp.CSS(outlineTrigger)),
 		pageReady(),
 		chromedptest.EvalInto(`location.pathname`, &pathAfter),

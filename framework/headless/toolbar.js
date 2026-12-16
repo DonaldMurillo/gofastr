@@ -48,20 +48,29 @@
     const panel = st.panel;
     const wasOpen = menu.open;
     const active = document.activeElement;
-    const focusInPanel = active && panel.contains(active);
+    const trigger = directChild(menu, 'summary');
+    const restored = panel.querySelector('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex]');
+    function restoreFocus() {
+      let target = active;
+      if (menu.hidden && trigger?.contains(active)) target = restored;
+      else if (!menu.open && panel.contains(active)) target = trigger;
+      if (target && bar.contains(target) && document.activeElement !== target) target.focus();
+    }
 
     // Put every tracked item back onto the bar in its original DOM order
     // so scrollWidth reflects the uncollapsed single-row width.
-    for (const item of st.items) {
-      if (item.parentNode !== bar) {
-        bar.insertBefore(item, menu);
-      }
+    let ref = menu;
+    for (let i = st.items.length - 1; i >= 0; i--) {
+      const item = st.items[i];
+      if (item.parentNode !== bar || item.nextElementSibling !== ref) bar.insertBefore(item, ref);
+      ref = item;
     }
     menu.hidden = true;
     bar.removeAttribute('data-hui-toolbar-collapsed');
 
     if (bar.scrollWidth <= bar.clientWidth + 1) {
       menu.open = false;
+      restoreFocus();
       return;
     }
 
@@ -88,19 +97,13 @@
     if (panel.childElementCount === 0) {
       menu.hidden = true;
       menu.open = false;
+      restoreFocus();
       return;
     }
 
     bar.setAttribute('data-hui-toolbar-collapsed', '');
-    if (wasOpen) {
-      menu.open = true;
-      if (focusInPanel && active && panel.contains(active) && typeof active.focus === 'function') {
-        active.focus();
-      }
-    } else if (active && panel.contains(active)) {
-      const trigger = directChild(menu, 'summary');
-      if (trigger && typeof trigger.focus === 'function') trigger.focus();
-    }
+    menu.open = wasOpen;
+    restoreFocus();
   }
 
   let rafPending = false;

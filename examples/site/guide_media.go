@@ -233,24 +233,25 @@ var mediaGuides = map[string]componentGuide{
 		},
 	},
 	"icon": {
+		Wide:    true,
 		Use:     "Render crisp 24x24 inline SVG icons from Feather and Lucide using typed constants in framework/ui/icons. Leave AriaLabel empty beside visible text; set AriaLabel when the icon stands alone and carries meaning.",
 		Notes:   "Import framework/ui/icons for compile-checked names (for example icons.CheckCircle, icons.Bell). Size defaults to \"20\" (any CSS length) and stroke inherits currentColor. Without AriaLabel the icon emits aria-hidden=\"true\"; with AriaLabel it emits role=\"img\" and aria-label. Unknown names render empty markup; call ui.RegisterIcon to register custom trusted SVG bodies.",
 		Symbols: []string{"Icon", "IconConfig", "IconRegistered", "RegisterIcon"},
 		Related: []string{"button", "copybutton", "image"},
 		Examples: []componentExample{
 			{
-				ID:          "example",
-				Title:       "Decorative vs accessible named icons",
-				Description: "Omit AriaLabel when visible text already names the status; supply AriaLabel on standalone status icons across sizes.",
-				Demo:        exampleIconNaming,
-				Source:      []string{"exampleIconNaming"},
-			},
-			{
 				ID:          "catalog",
 				Title:       "Searchable icon catalog",
 				Description: "Filter the built-in Feather and Lucide catalog by keyword or category and click any icon tile to copy its name.",
 				RenderCtx:   exampleIconCatalog,
 				Source:      []string{"exampleIconCatalog"},
+			},
+			{
+				ID:          "example",
+				Title:       "Decorative vs accessible named icons",
+				Description: "Omit AriaLabel when visible text already names the status; supply AriaLabel on standalone status icons across sizes.",
+				Demo:        exampleIconNaming,
+				Source:      []string{"exampleIconNaming"},
 			},
 		},
 	},

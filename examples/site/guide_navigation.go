@@ -626,13 +626,12 @@ func exampleSegmentedLinksIconOnly(ctx context.Context) render.HTML {
 func exampleSidebarActiveAndOpenGroup() render.HTML {
 	return ui.Box(ui.BoxConfig{Outlined: true},
 		ui.Sidebar(ui.SidebarConfig{
-			NavLabel:              "Guide workspace navigation",
-			Variant:               ui.SidebarPersistent,
-			DrawerName:            "guide-sidebar-persistent",
-			SuppressDrawerTrigger: true,
-			SectionLabels:         true,
-			RaisedCurrent:         true,
-			CurrentPath:           "/components/sidebar",
+			NavLabel:      "Guide workspace navigation",
+			Variant:       ui.SidebarCollapsible,
+			DrawerName:    "ui-sidebar-drawer",
+			SectionLabels: true,
+			RaisedCurrent: true,
+			CurrentPath:   "/components/sidebar",
 			Prepend: app.NewStaticComponent(ui.SidebarBrand(ui.SidebarBrandConfig{
 				Name: "Acme",
 				Sub:  "Workspace",

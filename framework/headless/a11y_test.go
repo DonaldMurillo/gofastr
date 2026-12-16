@@ -575,7 +575,7 @@ func TestToggleActionPressedMatchesItsShippedState(t *testing.T) {
 // state. A name that followed the visible label read "Watching,
 // pressed", the state said twice. The one-shot action is no toggle and
 // keeps its label-as-name; a caller's own aria-label stays the name.
-func TestToggleButtonsKeepOneName(t *testing.T) {
+func TestToggleActionKeepsOneName(t *testing.T) {
 	for _, committed := range []bool{false, true} {
 		got := ToggleAction(ToggleActionProps{Endpoint: "/watch", IdleLabel: "Watch",
 			CommittedLabel: "Watching", Committed: committed}, nil)
@@ -587,6 +587,9 @@ func TestToggleButtonsKeepOneName(t *testing.T) {
 	hasNot(t, OptimisticAction(OptimisticActionProps{
 		Endpoint: "/follow", IdleLabel: "Follow", SuccessLabel: "Following"}, nil),
 		"aria-label", "a one-shot action pinned a name its flip should change")
+}
+
+func TestPasswordRevealNamesTheNextAction(t *testing.T) {
 	// The reveal button is an action button without aria-pressed: it
 	// carries the initial Show word and name plus the Hide alternates
 	// for the script to swap in place.

@@ -49,7 +49,7 @@ func TestArchSSR_HiddenWidgetNotInlined(t *testing.T) {
 	if strings.Contains(page, `data-cui-widget="site-demo-modal"`) {
 		t.Error("contract violation: hidden widget 'site-demo-modal' must NOT be inlined into the page response; runtime fetches chrome lazily")
 	}
-	if strings.Contains(page, "site-demo-modal-heading") {
+	if strings.Contains(page, `id="site-demo-modal-heading"`) {
 		t.Error("contract violation: hidden widget heading id bled into the page; the SSR layer is inlining hidden widgets")
 	}
 }

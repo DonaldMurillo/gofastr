@@ -161,7 +161,7 @@ func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
 		chromedp.Navigate(base+"/docs/auth"),
 		chromedp.WaitReady(chromedp.CSS(rail)),
 		waitModule("window.__gofastr && window.__gofastr.loadedModules"),
-		chromedptest.EvalInto(`(()=>{const r=document.querySelector(`+jsString(rail)+`); r.__keepTag=1; const l=document.querySelector(`+jsString(list)+`); l.scrollTop=l.scrollHeight; return l.scrollTop})()`, &scrollBefore),
+		chromedptest.EvalInto(`(()=>{const r=document.querySelector(`+jsString(rail)+`); r.__keepTag=1; const l=document.querySelector(`+jsString(list)+`); const a=document.querySelector(`+jsString(destLink)+`); a.scrollIntoView({block:'center'}); return l.scrollTop})()`, &scrollBefore),
 		sectionLayerClick(destLink),
 		chromedp.Poll[chromedp.Void](`document.querySelector(`+jsString(rail+` a[aria-current="page"]`)+`)?.getAttribute('href') === `+jsString("/docs/"+dest.Slug)),
 		chromedptest.EvalInto(`location.pathname`, &path),

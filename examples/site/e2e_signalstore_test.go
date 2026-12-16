@@ -446,15 +446,16 @@ func TestE2E_ScrollRevealAnimates(t *testing.T) {
 
 	var hiddenOpacity, revealedOpacity string
 	var revealedClasses string
+	const belowFoldReveal = `#guide-reveal-resilient`
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/scroll-reveal"),
-		chromedp.WaitReady(chromedp.CSS(`[data-cui-reveal]`)),
-		waitFor(`(el=>el.classList.contains('cui-hidden')&&getComputedStyle(el).opacity==='0')(document.querySelector('[data-cui-reveal]'))`), // reveal.js adds cui-hidden
-		chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-reveal]')).opacity`, &hiddenOpacity),
-		chromedp.Evaluate[chromedp.Void](`(()=>{document.querySelector('[data-cui-reveal]').scrollIntoView({block:'center'});return true})()`),
-		waitFor(`(el=>el.classList.contains('cui-revealed')&&getComputedStyle(el).opacity==='1')(document.querySelector('[data-cui-reveal]'))`), // IntersectionObserver + transition
-		chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-reveal]')).opacity`, &revealedOpacity),
-		chromedptest.EvalInto(`document.querySelector('[data-cui-reveal]').className`, &revealedClasses),
+		chromedp.WaitReady(chromedp.CSS(belowFoldReveal)),
+		waitFor(`(el=>el.classList.contains('cui-hidden')&&getComputedStyle(el).opacity==='0')(document.querySelector('`+belowFoldReveal+`'))`), // reveal.js adds cui-hidden to below-the-fold elements
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('`+belowFoldReveal+`')).opacity`, &hiddenOpacity),
+		chromedp.Evaluate[chromedp.Void](`(()=>{document.querySelector('`+belowFoldReveal+`').scrollIntoView({block:'center'});return true})()`),
+		waitFor(`(el=>el.classList.contains('cui-revealed')&&getComputedStyle(el).opacity==='1')(document.querySelector('`+belowFoldReveal+`'))`), // IntersectionObserver + transition
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('`+belowFoldReveal+`')).opacity`, &revealedOpacity),
+		chromedptest.EvalInto(`document.querySelector('`+belowFoldReveal+`').className`, &revealedClasses),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -481,17 +482,17 @@ func TestE2E_SignalAnimateExpands(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	const hasOpen = `document.getElementById('demo-animate-panel').classList.contains('is-open')`
+	const hasOpen = `document.getElementById('guide-anim-target-a').classList.contains('is-open')`
 	var before, on, off bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/signal-animate"),
-		chromedp.WaitReady(chromedp.CSS(`#demo-animate-panel`)),
+		chromedp.WaitReady(chromedp.CSS(`#guide-anim-target-a`)),
 		pageReady(),
 		chromedptest.EvalInto(hasOpen, &before),
-		chromedp.Click(chromedp.CSS(`[data-cui-signal-toggle="demo-anim-slide"]`)),
+		chromedp.Click(chromedp.CSS(`#guide-anim-toggle-btn`)),
 		waitFor(hasOpen),
 		chromedptest.EvalInto(hasOpen, &on),
-		chromedp.Click(chromedp.CSS(`[data-cui-signal-toggle="demo-anim-slide"]`)),
+		chromedp.Click(chromedp.CSS(`#guide-anim-toggle-btn`)),
 		waitFor(`!`+hasOpen),
 		chromedptest.EvalInto(hasOpen, &off),
 	); err != nil {
@@ -518,30 +519,29 @@ func TestE2E_SignalStoreFanout(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	var seeded, h0, h1, inline1, badge1 string
+	var seeded, h0, h1, summary1 string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/signal-store"),
-		chromedp.WaitReady(chromedp.CSS(`#store-consumer-heading`)),
+		chromedp.WaitReady(chromedp.CSS(`#guide-store-consumer-header`)),
 		pageReady(),
 		// seeded value present before any interaction (gap #1)
-		chromedptest.EvalInto(`String(window.__gofastr.getSignal('sitedemo.company'))`, &seeded),
-		chromedptest.Into(&h0, chromedp.Text(chromedp.CSS(`#store-consumer-heading`))),
+		chromedptest.EvalInto(`String(window.__gofastr.getSignal('guide.workspace'))`, &seeded),
+		chromedptest.Into(&h0, chromedp.Text(chromedp.CSS(`#guide-store-consumer-header`))),
 		// producer click → fan-out
-		chromedp.Click(`//button[contains(.,'Globex')]`),
-		waitFor(`['#store-consumer-heading','#store-consumer-inline','#store-consumer-badge'].every(s=>document.querySelector(s).innerText.trim()==='Globex')`),
-		chromedptest.Into(&h1, chromedp.Text(chromedp.CSS(`#store-consumer-heading`))),
-		chromedptest.Into(&inline1, chromedp.Text(chromedp.CSS(`#store-consumer-inline`))),
-		chromedptest.Into(&badge1, chromedp.Text(chromedp.CSS(`#store-consumer-badge`))),
+		chromedp.Click(chromedp.CSS(`#guide-store-contoso`)),
+		waitFor(`['#guide-store-consumer-header','#guide-store-consumer-summary'].every(s=>document.querySelector(s).innerText.trim()==='Contoso')`),
+		chromedptest.Into(&h1, chromedp.Text(chromedp.CSS(`#guide-store-consumer-header`))),
+		chromedptest.Into(&summary1, chromedp.Text(chromedp.CSS(`#guide-store-consumer-summary`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if seeded != "Acme Corp" {
-		t.Errorf("getSignal before interaction = %q, want seeded \"Acme Corp\"", seeded)
+	if seeded != "Northwind" {
+		t.Errorf("getSignal before interaction = %q, want seeded \"Northwind\"", seeded)
 	}
-	if h0 != "Acme Corp" {
-		t.Errorf("consumer initial = %q, want Acme Corp", h0)
+	if h0 != "Northwind" {
+		t.Errorf("consumer initial = %q, want Northwind", h0)
 	}
-	if h1 != "Globex" || inline1 != "Globex" || badge1 != "Globex" {
-		t.Errorf("fan-out failed: heading=%q inline=%q badge=%q, want all Globex", h1, inline1, badge1)
+	if h1 != "Contoso" || summary1 != "Contoso" {
+		t.Errorf("fan-out failed: header=%q summary=%q, want all Contoso", h1, summary1)
 	}
 }

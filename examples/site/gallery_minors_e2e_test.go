@@ -31,13 +31,13 @@ func TestTagDemoDismisses(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tag"), pageReady(),
-		chromedp.Click(`a[aria-label="Remove beta"]`),
-		chromedp.Poll[chromedp.Void](`!document.querySelector('a[aria-label="Remove beta"]') && document.querySelectorAll('main').length===1 && document.querySelectorAll('[data-cui-signal="tag-demo"]').length===1`, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Click(`a[aria-label="Remove beta tag"]`),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('a[aria-label="Remove beta tag"]') && document.querySelectorAll('main').length===1 && document.querySelectorAll('[data-cui-signal="guide-tag-dismiss"]').length===1`, chromedp.WithPollingTimeout(3*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/components/tag?dismissed=beta"), pageReady(),
-		chromedp.Poll[chromedp.Void](`!document.querySelector('a[aria-label="Remove beta"]')`, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+		chromedp.Poll[chromedp.Void](`!document.querySelector('a[aria-label="Remove beta tag"]')`, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
 		t.Fatal(err)
 	}
 }

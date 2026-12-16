@@ -186,7 +186,7 @@ func ratingDisplayCSS(_ style.Theme) string {
   block-size: var(--_rating-display-glyph);
   flex: none;
 }
-[data-cui-comp="ui-rating-display"]:dir(rtl) .fui-rating-display__glyph.is-partial > svg {
+[data-cui-comp="ui-rating-display"]:dir(rtl) .fui-rating-display__glyph.is-partial:not(.is-custom) > svg {
   transform: scaleX(-1);
 }
 [data-cui-comp="ui-rating-display"] .fui-rating-display__glyph.is-custom {

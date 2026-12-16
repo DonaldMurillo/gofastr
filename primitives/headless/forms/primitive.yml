@@ -148,7 +148,7 @@ invariants:
   - id: password-reveal-swaps-show-and-hide
     rule: The Password reveal is a type=button action without aria-pressed that carries its initial Show word and Show password aria-label alongside data-hui-reveal-hide and data-hui-reveal-hide-label, and swaps both visible word and accessible name on click.
     enforced_by:
-      - test: framework/headless.TestToggleButtonsKeepOneName
+      - test: framework/headless.TestPasswordRevealNamesTheNextAction
       - test: framework/headless.TestE2E_PasswordRevealSwapsAccessibleName
   - id: color-text-submits
     rule: Color's hex text input carries the name and the value as written, and the swatch carries no name and sits out of the tab order.

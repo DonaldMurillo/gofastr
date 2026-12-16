@@ -66,6 +66,7 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 		ctx = context.Background()
 	}
 
+	words := StringsFor(ctx).Resolve()
 	return passwordInputStyle.WrapHTML(headless.Password(headless.PasswordProps{
 		Name:        cfg.Name,
 		Placeholder: cfg.Placeholder,
@@ -76,12 +77,13 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 		DescribedBy: cfg.Field.DescribedBy,
 		Extra:       inputExtra,
 		Parts: headless.Parts{Attrs: headless.PartAttrs{
+			headless.PartAffixButton: html.Attrs{"data-label": words.RevealShow},
 			headless.PartRoot: html.SafeExtraAttrs(cfg.ExtraAttrs,
 				"type", "name", "placeholder", "required", "disabled", "autocomplete",
 				"minlength", "enterkeyhint", "spellcheck", "autocapitalize",
 				"aria-invalid", "aria-describedby"),
 		}},
-		Strings: StringsFor(ctx),
+		Strings: words,
 	}, withRootClass(passwordClasses, cfg.Class)))
 }
 
@@ -121,9 +123,11 @@ func passwordInputCSS(_ style.Theme) string {
 @media (max-width: 767.98px) { .fui-password__input { font-size: var(--text-base, 1rem); } }
 /* A ghost button inset in the field, not a gray slab bolted on. */
 .fui-password__reveal {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-grid;
+  place-content: center;
+  justify-items: center;
+  max-inline-size: 50%;
+  overflow-wrap: anywhere;
   align-self: center;
   margin-inline-end: var(--spacing-sm, 4px);
   min-block-size: calc(var(--fui-density-control-h) - 2 * var(--spacing-sm, 4px));
@@ -138,6 +142,15 @@ func passwordInputCSS(_ style.Theme) string {
   color: var(--color-text-muted, #52525B);
   cursor: pointer;
   user-select: none;
+}
+/* One column reserves the wider translation in both states. */
+.fui-password__reveal::before { content: attr(data-label); }
+.fui-password__reveal::after { content: attr(data-hui-reveal-hide); }
+.fui-password__reveal::before,
+.fui-password__reveal::after {
+  visibility: hidden;
+  block-size: 0;
+  overflow: clip;
 }
 .fui-password__reveal:hover {
   background: var(--color-surface-soft, #F4F4F5);

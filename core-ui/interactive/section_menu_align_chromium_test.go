@@ -403,6 +403,7 @@ func TestSectionMenuPillFollowsNavigation(t *testing.T) {
 		chromedptest.EvalInto(nav+`('/elsewhere')`, &off),
 		// A menu the navigation swapped in carries the server's mark
 		// (Entities, Active on a URL its href does not spell).
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('a[href="/docs/entities"]').setAttribute('aria-current', 'page')`),
 		chromedptest.EvalInto(nav+`('/docs/entities/42', true)`, &fresh),
 	); err != nil {
 		t.Fatal(err)

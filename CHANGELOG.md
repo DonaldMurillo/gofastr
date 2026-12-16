@@ -25,8 +25,23 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **`gofastr new component [slug] [--dry-run]`** scaffolds starter components wired to GoFastr's headless/UI conventions.
+- **New headless & UI capabilities:** `headless.CopyButton` (and `ui.MenuCopy`), segmented `headless.OneTimeCode` / `ui.OneTimeCode` (`headless-otp`), collapsible `ui.Toolbar` (`Collapsible: true`, `headless-toolbar`), fractional `ui.Rating` displays, `ui.SortableList` local/form modes and `SortableItem.Preview`, `ui.HeroConfig.Centered` / `HeadingLevel`, `ui.Selection` helpers (`CustomBar`, `SignalName`, `SelectionItem`), `ui.Link.External`, `ui.GlobalSearchRows`, and reload scroll/disclosure/TOC state preservation.
+
 ### Changed
 
+- **BREAKING: `ui.ActionListItem.Do` was renamed to `Action`.**
+  Replace `ui.ActionListItem{..., Do: act}` with `Action: act`.
+- **BREAKING: `ui.RatingDisplayConfig.Value` changed from `int` to `float64` to support fractional ratings.**
+  Untyped integer literals still compile; convert typed `int` variables with `float64(score)`.
+- **BREAKING: `ui.Form` GET forms default to client-side SPA submission (`data-cui-spa`).**
+  GET forms without `data-cui-rpc` now submit through the client router unless `NativeSubmit: true` is set; setting `NativeSubmit: true` alongside `SPA: true` or `data-cui-spa` panics at render.
+- **BREAKING: `headless.Password` and `ui.PasswordInput` reveal buttons dropped `aria-pressed` and added four required `ui.*` i18n keys.**
+  The reveal control now swaps its visible label (`Show` ↔ `Hide`) and accessible name (`Show password` ↔ `Hide password`) without `aria-pressed`. Update any CSS or test selectors targeting `[aria-pressed]`, and add translations for `ui.passwordInput.hide`, `ui.passwordInput.revealHide`, `ui.oneTimeCode.digit`, and `ui.toolbar.more` in translated catalogs checked with `i18n.CheckCatalog(..., i18n.Require("ui."))`.
+- **BREAKING: `ui.OneTimeCode` switched from a single `ui.Control` `<input>` to segmented `headless.OneTimeCode` cells (`[data-hui-otp]`) backed by a canonical `[data-hui-otp-input]`.**
+  Update tests or selectors that assumed single-input `ui.Control` markup.
 - **BREAKING: `ui.DataTable` now takes Go records and typed columns.**
   Remove `Columns` and `Rows` from `ui.DataTableConfig`. Use [typed columns](framework/docs/content/ui-new-components.md#tables-from-go-structs) with `ui.DataTable(cfg, items, columns...)` or pass prebuilt rows to `ui.DataTableRows(cfg, columns, rows)`.
 - **BREAKING: OAuth replay protection requires durable storage in production.**

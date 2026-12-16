@@ -52,7 +52,7 @@
   // export's base puts in front of every page.
   const unloc = (p) => (G._unlocalize ? G._unlocalize(p) : p);
   const root = () => pathKey((window.__gofastr_locales?.base || '') + '/');
-  const update = (path, navigated, scope) => {
+  const update = (path, navigated, scope, freshRoot) => {
     const pathOnly = (path || '').split('?')[0].split('#')[0];
     // Whether the link's nav (or the document, outside one) also holds
     // a link to this path WITH a query: a tab strip, whose current tab
@@ -127,7 +127,7 @@
             }
           }
         }
-      } else if (link.classList.contains('active') || (navigated && link.hasAttribute('data-cui-activelink')) || link.hasAttribute('data-cui-match-prefix')) {
+      } else if (link.classList.contains('active') || (navigated && !(freshRoot && freshRoot.contains(link)) && link.hasAttribute('data-cui-activelink')) || link.hasAttribute('data-cui-match-prefix')) {
         // Clear what this module stamped (the class is our marker) and
         // what was HANDED to it: a data-cui-activelink link (the
         // sidebar marks every leaf so its first-paint aria-current is
@@ -168,7 +168,8 @@
 
   G._updateActiveLink = update;
   window.addEventListener('gofastr:navigate', (e) => {
-    update((e.detail && e.detail.path) || location.pathname + location.search, true);
+    const d = e.detail || {};
+    update(d.path || location.pathname + location.search, true, null, d.root);
     alternates();
   });
   // Widget chrome (the sidebar's phone drawer) mounts after load and is

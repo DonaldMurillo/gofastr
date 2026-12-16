@@ -210,3 +210,20 @@ func TestSelectionItemBindsCustomContent(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectionIDsWithoutScope(t *testing.T) {
+	sel := SelectionConfig{Form: "bulk", Name: "rows"}
+	items := []render.HTML{
+		sel.Checkbox("Sales/A", "First"), sel.RowCheckbox("sales-a", "Second"),
+		sel.Item("sales a", "Third", render.Text("Tile")),
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		_, tail, _ := strings.Cut(string(item), ` id="`)
+		id, _, ok := strings.Cut(tail, `"`)
+		if !ok || id == "" || seen[id] {
+			t.Errorf("missing or duplicate id %q: %s", id, item)
+		}
+		seen[id] = true
+	}
+}

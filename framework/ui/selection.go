@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"encoding/hex"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -129,11 +130,7 @@ func (cfg SelectionConfig) Item(value, label string, content render.HTML) render
 	if strings.TrimSpace(string(content)) == "" {
 		panic("ui: SelectionConfig.Item requires content")
 	}
-	slug := idslug.Make(value)
-	if slug == "" {
-		slug = "item"
-	}
-	id := scopedControlID(cfg.Ctx, "", cfg.Form+"-"+slug, "-hint", "-error")
+	id := cfg.controlID(value, "item")
 	return selectionStyle.WrapHTML(headless.SelectionItem(headless.SelectionItemProps{
 		Name:    cfg.Name,
 		Value:   value,
@@ -142,6 +139,19 @@ func (cfg SelectionConfig) Item(value, label string, content render.HTML) render
 		ID:      id,
 		Content: content,
 	}, selectionItemClasses))
+}
+
+func (cfg SelectionConfig) controlID(value, fallback string) string {
+	slug := idslug.Make(value)
+	if slug == "" {
+		slug = fallback
+	}
+	// A scope counts collisions. Without one, encode lossy values in a
+	// separate namespace (idslug never produces a double hyphen).
+	if !render.HasIDScope(cfg.Ctx) && slug != value {
+		slug += "--" + hex.EncodeToString([]byte(value))
+	}
+	return scopedControlID(cfg.Ctx, "", cfg.Form+"-"+slug, "-hint", "-error")
 }
 
 func (cfg SelectionConfig) checkbox(value, label string, hidden bool) render.HTML {
@@ -157,11 +167,7 @@ func (cfg SelectionConfig) checkbox(value, label string, hidden bool) render.HTM
 	if label == "" {
 		panic("ui: SelectionConfig checkbox requires label")
 	}
-	slug := idslug.Make(value)
-	if slug == "" {
-		slug = "row"
-	}
-	id := scopedControlID(cfg.Ctx, "", cfg.Form+"-"+slug, "-hint", "-error")
+	id := cfg.controlID(value, "row")
 	return Checkbox(ToggleConfig{
 		Ctx:         cfg.Ctx,
 		ID:          id,

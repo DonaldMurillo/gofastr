@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -471,10 +472,10 @@ func TestE2E_ComboboxEmptyMessageOnNoMatches(t *testing.T) {
 		const st = document.querySelector('[data-hui-combobox-status]');
 		return lb.hidden === true && empty && empty.hidden === false &&
 			empty.textContent === 'No matching items' &&
-			i.getAttribute('aria-expanded') === 'true' &&
+			i.getAttribute('aria-expanded') === 'false' &&
 			st && st.textContent === 'No matching items';
 	})()`) {
-		t.Fatal("zero-match query did not hide the listbox and reveal the custom empty message")
+		t.Fatalf("zero-match query did not hide the listbox and reveal the custom empty message: %s", evalString(t, ctx, `document.querySelector('[data-hui-combobox]').outerHTML`))
 	}
 	// Clicking the empty message must neither pick anything nor dismiss it.
 	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-combobox-empty]`)))
@@ -604,5 +605,63 @@ func TestE2E_ComboboxIslandEmptyHTMLThenRPC(t *testing.T) {
 	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(`#emp`), "bi"))
 	if !pollTrue(ctx, `document.querySelector('#emp-listbox [data-value="Billing"]') !== null && document.getElementById('emp-empty') === null`) {
 		t.Fatal("typing did not replace EmptyHTML with RPC results")
+	}
+}
+
+func TestE2E_ComboboxRepeatedEmptyIslandResults(t *testing.T) {
+	box := Combobox(ComboboxProps{ID: "lookup", Name: "q", Label: "Search", EmptyText: "Nothing here",
+		Island: &Island{Endpoint: "/lookup", Signal: "lookup-result"}, NoScriptAction: "/search", DebounceMS: 10}, nil)
+	var hits atomic.Int32
+	server := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+		mux.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(ComboboxRows("lookup-listbox", nil, nil)))
+		})
+	})
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, comboboxLoaded) {
+		t.Fatal("combobox not loaded")
+	}
+	for n, key := range []string{"x", "y"} {
+		chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), key))
+		if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-status]').textContent==='Nothing here' &&
+			!document.querySelector('[data-hui-combobox-empty]').hidden && document.getElementById('lookup-listbox').hidden &&
+			document.getElementById('lookup').getAttribute('aria-expanded')==='false'`) || hits.Load() != int32(n+1) {
+			t.Fatalf("empty response %d didn't replace loading with a collapsed, announced empty state (%d requests)", n+1, hits.Load())
+		}
+	}
+}
+
+func TestE2E_ComboboxDismissedIslandResults(t *testing.T) {
+	box := Combobox(ComboboxProps{ID: "lookup", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Recent"}},
+		Island: &Island{Endpoint: "/lookup", Signal: "lookup-result"}, NoScriptAction: "/search", DebounceMS: 10}, nil)
+	release := make(chan struct{})
+	server := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+		mux.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(ComboboxRows("lookup-listbox", []ComboboxOption{{Label: "Late"}}, nil)))
+		})
+	})
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, comboboxLoaded) {
+		t.Fatal("combobox not loaded")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), "a"), chromedp.KeyEvent(kb.Escape))
+	close(release)
+	if !pollTrue(ctx, `document.querySelector('#lookup-listbox [data-value="Late"]')!==null`) {
+		t.Fatal("late rows didn't arrive")
+	}
+	if got := evalString(t, ctx, `[document.activeElement.value,document.activeElement.getAttribute('aria-expanded'),document.getElementById('lookup-listbox').hidden].join(',')`); got != "a,false,true" {
+		t.Errorf("late response after Escape: %q", got)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), "b"))
+	if !pollTrue(ctx, `document.activeElement.getAttribute('aria-expanded')==='true'`) {
+		t.Fatal("new query did not reopen")
 	}
 }

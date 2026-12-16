@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"mime"
 	"net/http"
 	"strings"
@@ -108,6 +109,10 @@ func savePriorities(writer http.ResponseWriter, req *http.Request) {
 			CSRF       string   `json:"_csrf"`
 		}
 		if err := handler.DecodeStrict(req.Body, &body); err != nil {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				http.Error(writer, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(writer, "Invalid order", http.StatusBadRequest)
 			return
 		}

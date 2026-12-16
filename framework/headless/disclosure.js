@@ -48,21 +48,14 @@
   function persistKey(key) {
     return 'gofastr.disclosure.' + encodeURIComponent(key);
   }
-  function restore(d) {
-    const key = d.getAttribute('data-hui-disclosure-persist');
-    if (!key) return;
-    // A sidebar's current route must remain reachable after its markup
-    // arrives or navigation restores saved groups. A saved closed group
-    // belongs to the previous page; the current link owns this arrival.
-    if (d.querySelector('a[data-cui-activelink][aria-current="page"]')) {
-      d.setAttribute('open', '');
-      return;
-    }
-    let saved = null;
-    try { saved = sessionStorage.getItem(persistKey(key)); } catch (_) { return; }
-    if (saved === '1') d.setAttribute('open', '');
-    else if (saved === '0') d.removeAttribute('open');
-  }
+  // A sidebar's current route must remain reachable after its markup
+  // arrives or navigation restores saved groups: a group holding the
+  // current page's link opens, else it takes the state the session
+  // stored. The runtime's boot pass applies the same rule before this
+  // module loads, so the rule is the runtime's one copy
+  // (NS._restoreDisclosure, core-ui/runtime/frag/nav.js) and the two
+  // passes never disagree: a group never paints open and then shuts.
+  const restore = (d) => NS._restoreDisclosure(d);
   function record(d) {
     const key = d.getAttribute('data-hui-disclosure-persist');
     if (!key) return;

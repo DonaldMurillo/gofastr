@@ -391,31 +391,29 @@ func frameworkHub() *TeachHubScreen {
 		Name:  "Framework",
 		Title: "Building an application",
 		Desc:  "GoFastr screens, themes, authentication, permissions, migrations and entities.",
-		Lede:  "Build a settings screen, apply your theme and decide who can change the settings.",
+		Lede:  "Build a settings screen, apply your theme and decide who can change it.",
 		Concepts: []hubConcept{
 			{
 				Title:    "Components",
-				Body:     []render.HTML{hubP("Put the screen title and its main action together in a PageHeader.")},
+				Body:     []render.HTML{hubP("Pair a screen title and its main action in a PageHeader.")},
 				CodeFile: "screen.go",
 				CodeLang: "go",
 				Code: `ui.PageHeader(ui.PageHeaderConfig{
-    Eyebrow:  "Settings",
-    Title:    "Workspace settings",
-    Subtitle: "Tune defaults for everyone on this workspace.",
-    Actions:  ui.Button(ui.ButtonConfig{Label: "Save changes", Variant: ui.ButtonPrimary}),
+    Eyebrow: "Settings",
+    Title:   "Workspace settings",
+    Actions: ui.Button(ui.ButtonConfig{Label: "Save", Variant: ui.ButtonPrimary}),
 })`,
 				RefHref: "/components",
-				RefText: "/components: the live gallery →",
+				RefText: "/components →",
 			},
 			{
 				Title:    "Theming",
-				Body:     []render.HTML{hubP("Set Primary once to change the accent color across components, including the Save button.")},
+				Body:     []render.HTML{hubP("Set Primary once to theme every component.")},
 				CodeFile: "theme.go",
 				CodeLang: "go",
 				Code: `t := theme.Default(theme.Overrides{
-    Primary:  "oklch(0.82 0.155 78)", // amber accent
+    Primary:  "oklch(0.82 0.155 78)",
     Dark:     &theme.Overrides{Primary: "oklch(0.82 0.155 78)"},
-    Surface:  "oklch(0.17 0.006 75)",
     RadiusMd: 6,
 })
 site.WithTheme(t)`,
@@ -423,28 +421,28 @@ site.WithTheme(t)`,
 			},
 			{
 				Title:    "Auth",
-				Body:     []render.HTML{hubP("Register sign-in methods with the auth manager. Its middleware identifies the user on each request.")},
+				Body:     []render.HTML{hubP("Register sign-in methods; SessionMiddleware identifies the user per request.")},
 				CodeFile: "auth.go",
 				CodeLang: "go",
 				Code: `authMgr := auth.New(auth.AuthConfig{
-    DevMode:      true, // dev only: mints a per-process JWT secret; set JWTSecret in prod
+    DevMode:      true,
     UserStore:    auth.NewEntityUserStore(db, "auth_users"),
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 })
 authMgr.Use(auth.NewCorePlugin())
 if err := authMgr.Init(fwApp); err != nil {
-    log.Fatal(err) // without a JWT secret (or DevMode) Init fails closed
+    log.Fatal(err)
 }
 fwApp.Use(auth.SessionMiddleware(authMgr))`,
 				RefSlug: "auth",
 			},
 			{
 				Title:    "Access control",
-				Body:     []render.HTML{hubP("Roles and permissions, plus per-user owner scoping. It fails closed: a request with no matching policy is denied, not allowed.")},
+				Body:     []render.HTML{hubP("Roles, permissions, and per-user owner scoping. Fails closed.")},
 				CodeFile: "entities.go",
 				CodeLang: "go",
 				Code: `app.Entity("notes", framework.EntityConfig{
-    Scope: &framework.ScopeConfig{OwnerField: "user_id"}, // every read and write is scoped to the signed-in user
+    Scope: &framework.ScopeConfig{OwnerField: "user_id"},
     Exposure: &framework.ExposureConfig{
         Access: framework.AccessControl{
             Read: "notes:read", Create: "notes:write",
@@ -456,25 +454,23 @@ fwApp.Use(auth.SessionMiddleware(authMgr))`,
 			},
 			{
 				Title:    "Migrations",
-				Body:     []render.HTML{hubP("Versioned, ordered, reversible schema changes. In dev the framework can auto-migrate from the declared entities; in production you run the ordered migrations.")},
+				Body:     []render.HTML{hubP("Auto-migrate declared entities in dev; run ordered migrations in prod.")},
 				CodeFile: "main.go",
 				CodeLang: "go",
-				Code: `// Derive the schema from the declared entities and apply it.
-if err := framework.AutoMigrate(db, app.Registry); err != nil {
+				Code: `if err := framework.AutoMigrate(db, app.Registry); err != nil {
     log.Fatal(err)
 }`,
 				RefSlug: "migrations",
 			},
 			{
 				Title:    "Entities",
-				Body:     []render.HTML{hubP("Optional: declare an entity in Go with fields, types, and relations. One call gives you the table, REST endpoints, validation, an OpenAPI entry, and MCP tools.")},
+				Body:     []render.HTML{hubP("Declare an entity once for its table, REST routes, validation, OpenAPI, and MCP tools.")},
 				CodeFile: "main.go",
 				CodeLang: "go",
 				Code: `app.Entity("posts", framework.EntityConfig{
     Exposure: &framework.ExposureConfig{Public: true},
     Fields: []schema.Field{
         {Name: "title", Type: schema.String, Required: true},
-        {Name: "body", Type: schema.Text},
         {Name: "status", Type: schema.Enum,
             Values: []string{"draft", "published"}, Default: "draft"},
     },
@@ -483,8 +479,8 @@ if err := framework.AutoMigrate(db, app.Registry); err != nil {
 			},
 		},
 		Next: []hubNextLink{
-			{Title: "Next area: Agents", Href: "/agents", Hint: "Custom core/mcp tools, optional entity tools, and discovery endpoints your app serves."},
-			{Title: "Next area: Interactivity", Href: "/interactivity", Hint: "Server-driven UI: islands, signals, forms."},
+			{Title: "Agents", Href: "/agents", Hint: "MCP tools and discovery endpoints."},
+			{Title: "Interactivity", Href: "/interactivity", Hint: "Islands, signals, and forms."},
 		},
 	}
 }

@@ -71,12 +71,12 @@ func TestE2E_BrowserGuide(t *testing.T) {
 		var requests int
 		var report string
 		if err := chromedp.Do(ctx,
-			chromedp.Click(chromedp.CSS(`#browser-guide a[href="/components/datepicker"]`)),
+			chromedp.Click(chromedp.CSS(`#browser-guide a[href^="/components/datepicker"]`)),
 			waitFor(`document.querySelector('[data-hui-datepicker]') && window.__gofastr.loadedModules['headless-datepicker']`),
-			waitFor(`!document.querySelector('[data-cui-outlet$="#pager"] a, [data-cui-outlet$="#rail"] a')`),
-			chromedp.Click(chromedp.CSS(`[data-hui-date="`+dates[0]+`"]`)),
-			chromedp.Click(chromedp.CSS(`[data-hui-date="`+dates[1]+`"]`)),
-			waitFor(`document.querySelector('[data-hui-datepicker-input="start"]').value === '`+dates[0]+`' && document.querySelector('[data-hui-datepicker-input="end"]').value === '`+dates[1]+`'`),
+			waitFor(`!document.querySelector('[data-cui-outlet$="#pager"] a') && !document.querySelector('[data-cui-outlet$="#rail"] a[href="#delta-navigation"]')`),
+			chromedp.Click(chromedp.CSS(`#range [data-hui-date="`+dates[0]+`"]`)),
+			chromedp.Click(chromedp.CSS(`#range [data-hui-date="`+dates[1]+`"]`)),
+			waitFor(`document.querySelector('#range [data-hui-datepicker-input="start"]').value === '`+dates[0]+`' && document.querySelector('#range [data-hui-datepicker-input="end"]').value === '`+dates[1]+`'`),
 			chromedp.Evaluate[chromedp.Void](`history.back()`),
 			waitFor(`!!document.querySelector('#browser-guide') && !!document.querySelector('[data-cui-outlet$="#pager"] a[href="/get-started"]') && !!document.querySelector('[data-cui-outlet$="#rail"] a[href="#delta-navigation"]')`),
 			chromedptest.EvalInto(count, &requests), chromedptest.EvalInto(status, &report),

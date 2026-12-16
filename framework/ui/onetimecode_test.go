@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -109,4 +110,12 @@ func TestControlAutoCapitalize(t *testing.T) {
 		}
 	}()
 	Control(ControlConfig{Field: headless.FieldControl{ID: "n"}, Name: "name", AutoCapitalize: "shout"})
+}
+
+func TestOneTimeCodeRequiresFieldAndWaitsForBinding(t *testing.T) {
+	assertPanics(t, "missing Field.ID", func() { OneTimeCode(OneTimeCodeConfig{}) })
+	css := oneTimeCodeCSS(style.Theme{})
+	if strings.Contains(css, "scripting: enabled") || !strings.Contains(css, "[data-hui-otp-ready] .fui-otp__input") {
+		t.Error("the submitted input must remain usable until the cells have been bound")
+	}
 }

@@ -474,3 +474,37 @@ func TestEmptyLazyNodesMatchHTMLBuildersAndRenderOnce(t *testing.T) {
 	statCfg := StatCardConfig{Label: "Latency", Value: "4ms", Plain: true, Tile: false, Class: "metric"}
 	assertNodeMatchesHTML(t, "StatCardNode plain+class", render.Render(StatCardNode(statCfg)), StatCard(statCfg))
 }
+
+func TestDataTableNodeOwnership(t *testing.T) {
+	cols := []Column{{Key: "a", Header: "A", Phone: PhoneTitle}, {Key: "b", Header: "B"}}
+	for _, mode := range []ResponsiveMode{"", ResponsiveCards, ResponsiveRows} {
+		for _, value := range []render.HTML{"", "filled"} {
+			cfg := DataTableConfig{Caption: "Records", Responsive: mode}
+			want := DataTableRows(cfg, cols, []Row{
+				{ID: "blank"}, {ID: "explicit", Cells: map[string]render.HTML{"a": "", "b": ""}},
+				{ID: "partial", Cells: map[string]render.HTML{"b": value}},
+			})
+			calls := 0
+			empty := render.Func(func(*render.Buf) { calls++ })
+			node := DataTableNodeConfig{Caption: cfg.Caption, Responsive: mode, Columns: cols, Rows: []NodeRow{
+				{ID: "blank"}, {ID: "explicit", Cells: []render.Node{render.HTML(""), empty}},
+				{ID: "partial", Cells: []render.Node{nil, value}},
+			}}
+			assertNodeMatchesHTML(t, "declarative "+string(mode), render.Render(DataTableNode(node)), want)
+			node.RowCount = len(node.Rows)
+			node.RenderRow = func(i int, rw *DataTableRowWriter) {
+				rw.Start(node.Rows[i].ID)
+				for j, cell := range node.Rows[i].Cells {
+					if cell != nil {
+						rw.Cell(j, cell.RenderTo)
+					}
+				}
+				rw.End()
+			}
+			assertNodeMatchesHTML(t, "streamed "+string(mode), render.Render(DataTableNode(node)), want)
+			if calls != 2 {
+				t.Errorf("rendered empty lazy cells %d times, want once per table", calls)
+			}
+		}
+	}
+}
