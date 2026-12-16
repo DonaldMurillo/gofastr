@@ -311,6 +311,10 @@ async function run(respURL) {
     URL, URLSearchParams, Headers, Map, Set, WeakMap, WeakSet, Promise,
     FormData: class { constructor() {} forEach() {} keys() { return [][Symbol.iterator](); } getAll() { return []; } [Symbol.iterator]() { return [][Symbol.iterator](); } },
     CustomEvent: class {}, CSS: { escape: (s) => s },
+    // rpc.js calls a form's DOM methods through the prototypes (a
+    // control's name shadows them); these forward to the fake form's own.
+    Node: { prototype: Object.defineProperty({}, 'isConnected', { get() { return this.isConnected; } }) },
+    Element: { prototype: { dispatchEvent(e) { return this.dispatchEvent(e); }, querySelector(s) { return this.querySelector(s); }, removeAttribute(n) { return this.removeAttribute(n); } } },
     sessionStorage: { getItem: () => null, setItem() {} },
     scrollX: 0, scrollY: 0, scrollTo() {},
     addEventListener() {}, dispatchEvent() {}, setTimeout: () => 0, clearTimeout() {},
@@ -352,6 +356,6 @@ async function run(respURL) {
 		t.Errorf("same-origin form redirect lost assign: %v", got.Same)
 	}
 	if len(got.Cross) != 0 {
-		t.Errorf("SECURITY: _dispatchPlainForm called location.assign on cross-origin resp.url: %v", got.Cross)
+		t.Errorf("SECURITY: _plainForm called location.assign on cross-origin resp.url: %v", got.Cross)
 	}
 }

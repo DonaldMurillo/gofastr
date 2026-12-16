@@ -1,0 +1,116 @@
+package runtime
+
+import (
+	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/chromedp"
+)
+
+// namedControlPage is a page with one form whose controls are body. The
+// transport holds POST /rpc/save until window.__release() when hold is
+// set, and every formresult the form dispatches lands in __results.
+func namedControlPage(form, body string, hold bool) string {
+	transport := ``
+	if hold {
+		transport = `<script>window.__gofastr_transport = (input, init) => {
+  const p = fetch(input, init);
+  if (!String((input && input.url) || input).includes('/rpc/save')) return p;
+  return new Promise((r) => { window.__release = () => r(p); });
+};</script>`
+	}
+	return `<!doctype html><html><head><title>named</title>` + transport + `</head><body>
+<div id="host">` + form + body + `
+<div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value="a@b.c"></div>
+<button type="submit" id="save">Save</button></form></div>
+<script>window.__results = []; document.addEventListener('gofastr:formresult', (e) => window.__results.push(e.detail.ok));</script>
+<script src="/__gofastr/runtime.js"></script></body></html>`
+}
+
+// TestNamedControlKeepsPlainFormClean: a control named querySelector
+// shadows the form's method (HTML's named access). A successful plain
+// SPA submit reports the form committed once. Before the fix clearing
+// its errors called the control, threw, and the catch reported the
+// saved form failed: [true, false].
+func TestNamedControlKeepsPlainFormClean(t *testing.T) {
+	page := namedControlPage(`<form id="f" action="/rpc/save" method="POST" data-cui-spa>`,
+		`<input type="hidden" name="querySelector" value="x">`, false)
+	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var results string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Click(chromedp.ID(`save`)),
+		chromedp.Poll[chromedp.Void](`window.__results.length > 0`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(300*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__results)`, &results),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if results != `[true]` {
+		t.Errorf("formresult events = %s, want [true]", results)
+	}
+}
+
+// TestNamedControlDetachedFormRefusal: a form whose control is named
+// isConnected leaves the page while its submit is in flight; the
+// refusal must not land in its signal. Before the fix form.isConnected
+// read the control (truthy), so the detached form's 422 replaced the
+// signal.
+func TestNamedControlDetachedFormRefusal(t *testing.T) {
+	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-signal="save-result">`,
+		`<input type="hidden" name="isConnected" value="x">`, true)
+	srv := formErrorsServer(t, page, func(int32) (int, string) {
+		return 422, `{"error":"validation failed","fields":{"email":["is taken"]}}`
+	})
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var signal string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Click(chromedp.ID(`save`)),
+		chromedp.Poll[chromedp.Void](`!!window.__release`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('f').remove(); window.__gofastr.setSignal('save-result', 'kept'); window.__release()`),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__gofastr.getSignal('save-result'))`, &signal),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if signal != `"kept"` {
+		t.Errorf("a detached form's refusal replaced the signal: got %s, want \"kept\"", signal)
+	}
+}
+
+// TestRemovedFormIsNotAnnounced: formerrors announces a refusal after a
+// 50ms beat. A form removed within the beat is gone, so its errors are
+// not announced. Before the fix the queue kept the detached form and the
+// live region read its errors.
+func TestRemovedFormIsNotAnnounced(t *testing.T) {
+	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">`, ``, false)
+	srv := formErrorsServer(t, page, func(int32) (int, string) {
+		return 422, `{"error":"validation failed","fields":{"email":["is taken"]}}`
+	})
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var region string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		// Removes the form as soon as the report marks a control, inside
+		// the beat.
+		chromedp.Evaluate[chromedp.Void](`new MutationObserver((_, o) => {
+  const f = document.getElementById('f');
+  if (f?.querySelector('[aria-invalid="true"]')) { f.remove(); window.__removed = true; o.disconnect(); }
+}).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-invalid'] })`),
+		chromedp.Click(chromedp.ID(`save`)),
+		chromedp.Poll[chromedp.Void](`!!window.__removed`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(300*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('cui-form-errors')?.textContent || ''`, &region),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if region != "" {
+		t.Errorf("the removed form's errors were announced: %q", region)
+	}
+}

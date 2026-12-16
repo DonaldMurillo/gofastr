@@ -1178,8 +1178,8 @@
       // A newer navigation that marked the same region owns its mark.
       for (const el of marks) if (el._cuiBusy === myEpoch) el.removeAttribute('aria-busy');
       if (NS._navLive(myEpoch)) {
-        NS.doc.removeHtmlAttr('aria-busy');
         NS._navBase = null;
+        NS.doc.removeHtmlAttr('aria-busy');
       }
     }
   };

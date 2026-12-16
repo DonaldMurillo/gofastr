@@ -16,7 +16,7 @@ import (
 // pre-flight confirm MUST run before the per-signal AbortController
 // setup. Previously the in-flight abort happened BEFORE the confirm, so
 // a cancel still aborted the previous in-flight request for that signal
-// and left a stale AbortController in _rpcInFlight (the early return
+// and left a stale AbortController in _ctls (the early return
 // preceded the try/finally that owns the slot).
 //
 // Observable shape: a slow signal-bound RPC (click 1, confirm=true) is
@@ -77,6 +77,6 @@ func TestDispatchRPC_ConfirmCancelDoesNotAbortInFlight(t *testing.T) {
 	}
 	m, _ := sigVal.(map[string]any)
 	if m == nil || m["v"] != float64(1) {
-		t.Errorf("confirm-cancel aborted the in-flight RPC: signal sig = %#v, want {v:1} — the cancel must not touch _rpcInFlight (confirm must run before the abort setup)", sigVal)
+		t.Errorf("confirm-cancel aborted the in-flight RPC: signal sig = %#v, want {v:1} — the cancel must not touch _ctls (confirm must run before the abort setup)", sigVal)
 	}
 }

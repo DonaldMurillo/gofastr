@@ -16,20 +16,22 @@ import (
 // on hold. The page's transport holds a navigation fetch of /settings
 // until window.__failNav() rejects it. With envelope set the layout
 // holds an outlet, so the envelope module's navigator runs the
-// navigation, its module loaded with the page.
-func activelinkRollbackServer(t *testing.T, hold chan struct{}, envelope bool) *httptest.Server {
+// navigation. With eager set its module loads with the page; without,
+// the click demand-loads it, queued behind the held activelink module.
+func activelinkRollbackServer(t *testing.T, hold chan struct{}, envelope, eager bool) *httptest.Server {
 	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
 	}
-	outlet, eager := "", ""
+	outlet, script := "", ""
 	if envelope {
 		outlet = `<div data-cui-outlet="l:site#side" id="side">SIDE</div>`
+	}
+	if eager {
 		// The loader runs modules in insertion order, so an envelope
-		// module requested after the held activelink one would wait on
-		// it and the navigation could not start: load it up front.
-		eager = `<script src="/__gofastr/runtime/envelope.js"></script>`
+		// module requested after the held activelink one waits on it.
+		script = `<script src="/__gofastr/runtime/envelope.js"></script>`
 	}
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -69,7 +71,7 @@ window.__gofastr_transport = (input, init) => {
   <a id="settings" href="/settings"%s data-cui-activelink>Settings</a>
 </nav>
 <main role="main" tabindex="-1" data-cui-layout-slot="l:site"><a id="to-settings" href="/settings">to settings</a></main></div>
-<script src="/__gofastr/runtime.js"></script>%s</body></html>`, outlet, orders, settings, eager)
+<script src="/__gofastr/runtime.js"></script>%s</body></html>`, outlet, orders, settings, script)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -83,19 +85,31 @@ window.__gofastr_transport = (input, init) => {
 // rolls back to /orders. Before the fix the module's first sweep read
 // the pushed /settings, marked Settings and cleared Orders, and nothing
 // swept again after the rollback: /orders showed with Settings current.
+// A cold envelope module loads after activelink (the loader keeps
+// order), and core marked neither the page shown nor the busy root
+// before requesting it, so activelink swept the pushed /settings.
 func TestFailedNavigationKeepsTheShownPageCurrent(t *testing.T) {
-	for _, envelope := range []bool{false, true} {
-		name := "plain navigator"
-		if envelope {
-			name = "envelope navigator"
-		}
-		t.Run(name, func(t *testing.T) { runFailedNavigationActiveLink(t, envelope) })
+	for _, tc := range []struct {
+		name            string
+		envelope, eager bool
+	}{
+		{"plain navigator", false, false},
+		{"envelope navigator", true, true},
+		{"cold envelope navigator", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { runFailedNavigationActiveLink(t, tc.envelope, tc.eager) })
 	}
 }
 
-func runFailedNavigationActiveLink(t *testing.T, envelope bool) {
+func runFailedNavigationActiveLink(t *testing.T, envelope, eager bool) {
 	hold := make(chan struct{})
-	srv := activelinkRollbackServer(t, hold, envelope)
+	srv := activelinkRollbackServer(t, hold, envelope, eager)
+	// A cold envelope module starts its fetch only after the held
+	// activelink module ran, so the pending navigation is its pushed URL.
+	pending := `!!window.__failNav && location.pathname === '/settings'`
+	if envelope && !eager {
+		pending = `location.pathname === '/settings'`
+	}
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var soft, loaded, envelopeRan bool
 	var orders, settings, path string
@@ -106,7 +120,7 @@ func runFailedNavigationActiveLink(t *testing.T, envelope bool) {
 		chromedp.Evaluate[chromedp.Void](`window.__soft = 1`),
 		chromedp.Click(chromedp.ID(`to-settings`)),
 		// The navigation is pending: its URL is pushed, its fetch held.
-		chromedp.Poll[chromedp.Void](`!!window.__failNav && location.pathname === '/settings'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Poll[chromedp.Void](pending, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedptest.EvalInto(activelinkLoaded, &loaded),
 	); err != nil {
 		t.Fatalf("start navigation: %v", err)
@@ -116,7 +130,7 @@ func runFailedNavigationActiveLink(t *testing.T, envelope bool) {
 	}
 	close(hold)
 	if err := chromedp.Do(ctx,
-		chromedp.Poll[chromedp.Void](activelinkLoaded, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Poll[chromedp.Void](activelinkLoaded+` && !!window.__failNav`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(100*time.Millisecond),
 		chromedp.Evaluate[chromedp.Void](`window.__failNav()`),
 		chromedp.Poll[chromedp.Void](`location.pathname === '/orders' && !document.documentElement.hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(10*time.Second)),

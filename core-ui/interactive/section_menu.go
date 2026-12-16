@@ -248,11 +248,18 @@ func sectionMenuBarePath(p string) string {
 // sectionMenuPathEscape percent-encodes what Chromium's URL.pathname encodes in a path
 // (controls, space, the bytes "<>`{}|^ and every non-ASCII byte) and leaves an escape already
 // written as it is, so /café and /caf%C3%A9 are one path while %2F and %3F stay apart from / and ?.
-func sectionMenuPathEscape(p string) string {
+func sectionMenuPathEscape(p string) string { return sectionMenuEscape(p, "\"<>`{}|^") }
+
+// sectionMenuQueryEscape percent-encodes what URL.search encodes in an http(s) query: controls,
+// space, the bytes "#<>' and every non-ASCII byte. An escape already written stays, so %26 and
+// %3D stay apart from & and =.
+func sectionMenuQueryEscape(q string) string { return sectionMenuEscape(q, "\"#<>'") }
+
+func sectionMenuEscape(s, set string) string {
 	var b strings.Builder
-	for i := 0; i < len(p); i++ {
-		c := p[i]
-		if c > ' ' && c < 0x7f && !strings.ContainsRune("\"<>`{}|^", rune(c)) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c > ' ' && c < 0x7f && !strings.ContainsRune(set, rune(c)) {
 			b.WriteByte(c)
 			continue
 		}
@@ -263,42 +270,116 @@ func sectionMenuPathEscape(p string) string {
 	return b.String()
 }
 
-// sectionMenuURLKey is a link's identity as the activelink module keys it: no fragment, the bare
-// path, then the query as written.
-func sectionMenuURLKey(u string) string {
-	u, _, _ = strings.Cut(u, "#")
-	if i := strings.IndexByte(u, '?'); i >= 0 {
-		return sectionMenuBarePath(u[:i]) + u[i:]
+// sectionMenuResolve resolves href against base (the page's path and query) as the browser's URL
+// parser does for a link on that page: a query-only href keeps the page's path, a relative path
+// joins the page's directory, a backslash is a slash, and "." and ".." segments (escaped or not)
+// collapse. An href naming a scheme or a host is another origin's and is returned as written.
+func sectionMenuResolve(base, href string) string {
+	href, _, _ = strings.Cut(href, "#")
+	path, query, hasQuery := strings.Cut(href, "?")
+	path = strings.ReplaceAll(path, "\\", "/")
+	if strings.HasPrefix(path, "//") || sectionMenuHasScheme(path) {
+		return href
 	}
-	return sectionMenuBarePath(u)
+	basePath, _, _ := strings.Cut(base, "#")
+	basePath, baseQuery, baseHasQuery := strings.Cut(basePath, "?")
+	switch {
+	case path == "" && !hasQuery:
+		path, query, hasQuery = basePath, baseQuery, baseHasQuery
+	case path == "":
+		path = basePath
+	case path[0] != '/':
+		path = basePath[:strings.LastIndexByte(basePath, '/')+1] + path
+	}
+	path = sectionMenuRemoveDots(path)
+	if hasQuery {
+		return path + "?" + query
+	}
+	return path
+}
+
+// sectionMenuHasScheme reports whether p starts with a URL scheme ("https:", "mailto:").
+func sectionMenuHasScheme(p string) bool {
+	i := strings.IndexByte(p, ':')
+	if i < 1 || strings.ContainsAny(p[:i], "/?") {
+		return false
+	}
+	c := p[0] | 0x20
+	return c >= 'a' && c <= 'z'
+}
+
+// sectionMenuRemoveDots collapses a path's "." and ".." segments (and their %2e spellings) the
+// way the WHATWG URL parser does: a dot segment at the end leaves a trailing slash.
+func sectionMenuRemoveDots(p string) string {
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	out := make([]string, 0, len(segs))
+	for i, s := range segs {
+		last := i == len(segs)-1
+		switch strings.ToLower(strings.ReplaceAll(strings.ToLower(s), "%2e", ".")) {
+		case "..":
+			if len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+			if last {
+				out = append(out, "")
+			}
+		case ".":
+			if last {
+				out = append(out, "")
+			}
+		default:
+			out = append(out, s)
+		}
+	}
+	return "/" + strings.Join(out, "/")
+}
+
+// sectionMenuURLKey is a link's identity as the activelink module keys it: the href resolved
+// against base, the page it sits on, with no fragment, the bare path, then the query as URL.search
+// spells it (none when it is empty). Another origin's link keeps its spelling.
+func sectionMenuURLKey(base, href string) string {
+	u := sectionMenuResolve(base, href)
+	if u == href && (strings.HasPrefix(u, "//") || sectionMenuHasScheme(u)) {
+		return u
+	}
+	path, query, _ := strings.Cut(u, "?")
+	if query = sectionMenuQueryEscape(query); query != "" {
+		return sectionMenuBarePath(path) + "?" + query
+	}
+	return sectionMenuBarePath(path)
 }
 
 // sectionMenuMatcher answers which links are current at currentPath, by the rule the activelink
 // module applies in the browser, so the server's first paint and the client sweep mark the same
-// link. An href with its own query is current only at that exact URL. A query-less href names a
-// screen, current on that screen whatever its query, unless the menu also links the screen with a
-// query: then the menu is a tab strip over the screen's query states and each link, the
-// query-less "All" among them, is current only at its exact URL. exact reports which kind of
-// match it is.
+// link. Each href is resolved against currentPath first, as the browser follows it from there. An
+// href with its own query is current only at that exact URL. A query-less href names a screen,
+// current on that screen whatever its query, unless the menu also links the screen with a query:
+// then the menu is a tab strip over the screen's query states and each link, the query-less "All"
+// among them, is current only at its exact URL. exact reports which kind of match it is.
 func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href string) (match, exact bool) {
 	if i := strings.IndexByte(currentPath, '#'); i >= 0 {
 		currentPath = currentPath[:i]
 	}
-	bare, cur := sectionMenuBarePath(currentPath), sectionMenuURLKey(currentPath)
+	cur := sectionMenuURLKey(currentPath, currentPath)
+	bare, _, _ := strings.Cut(cur, "?")
+	// An empty or fragment-only href names no other page: it is never current and never makes a
+	// tab strip.
+	linksAPage := func(href string) bool { return href != "" && href[0] != '#' }
 	strip := false
 	sectionMenuEachHref(cfg, func(href string) {
-		if p, _, ok := strings.Cut(sectionMenuURLKey(href), "?"); ok && p == bare {
+		if p, _, ok := strings.Cut(sectionMenuURLKey(currentPath, href), "?"); ok && p == bare && linksAPage(href) {
 			strip = true
 		}
 	})
 	return func(href string) (bool, bool) {
-		if currentPath == "" || href == "" || strings.HasPrefix(href, "#") {
+		if currentPath == "" || !linksAPage(href) {
 			return false, false
 		}
-		if sectionMenuURLKey(href) == cur {
+		k := sectionMenuURLKey(currentPath, href)
+		if k == cur {
 			return true, true
 		}
-		return !strings.Contains(sectionMenuURLKey(href), "?") && !strip && sectionMenuBarePath(href) == bare, false
+		return !strings.Contains(k, "?") && !strip && k == bare, false
 	}
 }
 

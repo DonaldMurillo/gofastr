@@ -21,12 +21,23 @@
 // refused Save did nothing the user could see.
 (() => {
   'use strict';
-  window.__gofastr = window.__gofastr || {};
-  const NS = window.__gofastr;
+  const NS = window.__gofastr ||= {};
   const FIELD = '[data-hui-field]';
   const CHOICE = '[data-hui-choice]';
   const ERR = '[data-hui-field-error]';
-  const formControls = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
+  const DESC = '[aria-describedby]';
+  // A form's own DOM calls go through the prototypes: a control named
+  // elements, querySelectorAll, contains or isConnected shadows the
+  // form's property of that name (HTML's named access), and the call
+  // threw or read the control instead. els holds the controls
+  // associated from outside the form (form="id") too.
+  const E = Element.prototype;
+  const get = (C, k, o) => Object.getOwnPropertyDescriptor(C.prototype, k).get.call(o);
+  const els = (f) => get(HTMLFormElement, 'elements', f);
+  const conn = (n) => get(Node, 'isConnected', n);
+  const has = (f, n) => Node.prototype.contains.call(f, n);
+  const qsa = (f, s) => [...E.querySelectorAll.call(f, s)];
+  const bad = (e) => e.getAttribute('aria-invalid') === 'true';
 
   // say writes text into the one polite region, emptied first and
   // filled a beat later so the same words twice are read twice. Each
@@ -35,14 +46,15 @@
   // and keeps the first's words. shown maps each form whose words the
   // region reads to them. say('', form) drops only that form's words and
   // leaves the others' in the region, so another form's success cannot
-  // cancel a refusal; say('') (a navigation) drops them all.
+  // cancel a refusal; say('') (a navigation) drops them all. A form
+  // removed during the beat is gone with its words.
   const queue = new Map();
-  let shown = new Map(), sayTimer = 0, seq = 0;
+  let shown = new Map(), beat = 0, seq = 0;
   function say(text, form) {
     let r = document.getElementById('cui-form-errors');
     if (!text) {
       form ? queue.delete(form) : (queue.clear(), shown.clear());
-      if (!queue.size) clearTimeout(sayTimer);
+      if (!queue.size) clearTimeout(beat);
       if (r && (!form || shown.delete(form))) r.textContent = [...shown.values()].join('. ');
       return;
     }
@@ -53,12 +65,17 @@
       r.setAttribute('role', 'status');
       r.setAttribute('aria-live', 'polite');
       r.className = 'cui-visually-hidden';
-      document.body.appendChild(r);
+      document.body.append(r);
     }
-    clearTimeout(sayTimer);
+    clearTimeout(beat);
     r.textContent = '';
     shown.clear();
-    sayTimer = setTimeout(() => { r.textContent = [...queue.values()].join('. '); shown = new Map(queue); queue.clear(); }, 50);
+    beat = setTimeout(() => {
+      for (const f of queue.keys()) conn(f) || queue.delete(f);
+      r.textContent = [...queue.values()].join('. ');
+      shown = new Map(queue);
+      queue.clear();
+    }, 50);
   }
 
   // describe adds id to a control's aria-describedby tokens (on) or
@@ -74,24 +91,28 @@
   // and a success leaves no stale error behind: live paragraphs go with
   // their describedby token, and every other error node (one this
   // module filled, or one the server rendered with the page) empties
-  // back to reserved.
+  // back to reserved. The form's server-rendered validation summary
+  // (data-hui-form-errors on a form whose child is the focusable alert
+  // headless.ValidationSummary renders) goes with its mark.
   function clear(form) {
     if (!form) return;
     say('', form);
+    E.querySelector.call(form, ':scope[data-hui-form-errors]>[role="alert"][tabindex="-1"]')?.remove();
+    E.removeAttribute.call(form, 'data-hui-form-errors');
     // The form's own error nodes and described controls, plus those of
     // every control associated from outside it (form="id"), which
     // report() marks like any other: its field's, or the node right after
     // a bare choice.
-    const errs = [...form.querySelectorAll(ERR)];
-    const ctrls = [...form.querySelectorAll('[aria-describedby]')];
-    for (const e of formControls.call(form)) {
-      if (form.contains(e)) continue;
+    const errs = qsa(form, ERR);
+    const ctrls = qsa(form, DESC);
+    for (const e of els(form)) {
+      if (has(form, e)) continue;
       ctrls.push(e);
       const f = e.closest(FIELD);
       const c = !f && e.closest(CHOICE);
       if (f) {
         errs.push(...f.querySelectorAll(ERR));
-        ctrls.push(...f.querySelectorAll('[aria-describedby]'));
+        ctrls.push(...f.querySelectorAll(DESC));
       } else if (c?.nextElementSibling?.matches(ERR)) {
         errs.push(c.nextElementSibling);
       }
@@ -105,27 +126,8 @@
         e.setAttribute('data-hui-field-error', '');
       }
     }
-    for (const e of [...form.querySelectorAll('[aria-invalid="true"]'), ...formControls.call(form)]) {
-      if (e.getAttribute('aria-invalid') === 'true') e.removeAttribute('aria-invalid');
-    }
-  }
-
-
-  // renderedNode finds the error node the server shipped for this
-  // control: a field's is its own child, a bare choice's follows the
-  // label (the errored render's shape).
-  function renderedNode(field, choice) {
-    if (field) return field.querySelector(':scope > ' + ERR);
-    const next = choice.nextElementSibling;
-    return next?.matches(ERR) ? next : null;
-  }
-
-  // reveal opens every closed <details> around a refused control, so the
-  // error is on screen. Setting open fires the element's toggle event,
-  // which a disclosure controller mirrors into aria-expanded.
-  function reveal(el) {
-    for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) {
-      if (!d.open) d.open = true;
+    for (const e of [...qsa(form, '[aria-invalid="true"]'), ...els(form)]) {
+      if (bad(e)) e.removeAttribute('aria-invalid');
     }
   }
 
@@ -141,20 +143,20 @@
   // document, or after a client navigation committed another page, is
   // the page the reader left's and is not reported.
   function report(form, status, txt, opts, ep) {
-    if (!form?.isConnected || (ep !== undefined && ep !== NS._navShown)) return;
+    if (!form || !conn(form) || (ep !== undefined && ep !== NS._navShown)) return;
     // The first refusal in a document loads this module after the
     // request, so rpc.js could not clear the server's own messages.
     clear(form);
-    let d = null;
+    let d;
     try { d = JSON.parse(txt); } catch (_) {}
     // Every route refuses in one envelope ({error: "...", code, reason,
     // fields}): the CRUD routes and core/handler.WriteError, which every
     // typed handler answers through, alike.
     const fields = d?.fields && typeof d.fields === 'object' ? d.fields : {};
-    let placed = 0;
+    let n = 0;
     const said = [];
     for (const name of Object.keys(fields)) {
-      let el = formControls.call(form).namedItem(name);
+      let el = els(form).namedItem(name);
       // A repeated name (the hidden+checkbox pair) answers a list; the
       // last control is the visible one.
       if (el && !el.tagName && el.length) el = el[el.length - 1];
@@ -162,28 +164,35 @@
       const choice = !field && el?.closest?.(CHOICE);
       if (!field && !choice) continue;
       el.setAttribute('aria-invalid', 'true');
-      reveal(el);
-      let p = renderedNode(field, choice);
-      if (p) {
+      // Every closed <details> around a refused control opens, so the
+      // error is on screen. Setting open fires the element's toggle
+      // event, which a disclosure controller mirrors into aria-expanded.
+      for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) {
+        if (!d.open) d.open = true;
+      }
+      // The error node the server shipped for this control: a field's
+      // is its own child, a bare choice's follows the label (the errored
+      // render's shape).
+      let p = field ? field.querySelector(':scope>' + ERR) : choice.nextElementSibling;
+      if (p?.matches(ERR)) {
         p.setAttribute('data-hui-field-error', 'filled');
       } else {
         p = document.createElement('p');
         p.setAttribute('data-hui-field-error', 'live');
         // Always an id, so the control is described by its message.
         p.id = (el.id || 'cui-fe-' + ++seq) + '-error';
-        if (field) field.appendChild(p);
-        else choice.after(p);
+        field ? field.append(p) : choice.after(p);
       }
       if (p.id) describe(el, p.id, true);
       p.textContent = [].concat(fields[name]).join(', ');
       // A radio is named by its group's legend, never one option.
       const g = el.type === 'radio' && el.closest('fieldset');
-      const l = (g && g.querySelector(':scope > legend')) || el.labels?.[0];
-      said.push(((l && l.textContent.trim()) || el.getAttribute('aria-label') || name) + ': ' + p.textContent);
-      placed++;
+      const l = (g && g.querySelector(':scope>legend')) || el.labels?.[0];
+      said.push((l?.textContent.trim() || el.getAttribute('aria-label') || name) + ': ' + p.textContent);
+      n++;
     }
-    if (placed) say(said.join('. '), form);
-    if (placed && opts && 'submitter' in opts) {
+    if (n) say(said.join('. '), form);
+    if (n && opts && 'submitter' in opts) {
       const a = document.activeElement;
       // form.elements, not a descendant query: it is in tree order and
       // holds a control associated from outside the form (form="id").
@@ -193,20 +202,18 @@
       // be disabled or sit after another field, so every radio of a
       // marked group counts as refused; the reader lands on the group's
       // checked radio, or its first, among those that can take focus.
-      const groups = new Set([...formControls.call(form)].filter((r) => r.type === 'radio' && r.getAttribute('aria-invalid') === 'true').map((r) => r.name));
-      const enabled = [...formControls.call(form)].filter((e) => e.type !== 'hidden' && !e.matches(':disabled'));
-      let first = enabled.find((e) => (e.type === 'radio' ? groups.has(e.name) : e.getAttribute('aria-invalid') === 'true'));
-      if (first?.type === 'radio') first = enabled.find((r) => r.type === 'radio' && r.name === first.name && r.checked) || first;
-      if (first && (!a || a === document.body || form.contains(a) || a.form === form)) first.focus();
+      const all = [...els(form)];
+      const groups = new Set(all.filter((r) => r.type === 'radio' && bad(r)).map((r) => r.name));
+      const ok = all.filter((e) => e.type !== 'hidden' && !e.matches(':disabled'));
+      let first = ok.find((e) => (e.type === 'radio' ? groups.has(e.name) : bad(e)));
+      if (first?.type === 'radio') first = ok.find((r) => r.type === 'radio' && r.name === first.name && r.checked) || first;
+      if (first && (!a || a === document.body || has(form, a) || a.form === form)) first.focus();
     }
-    if (!placed && typeof NS._toastOrFallback === 'function') {
-      const title = (d && typeof d.error === 'string' && d.error) || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status });
-      NS._toastOrFallback({ variant: 'error', title, ttl: 6000 });
-    }
+    if (!n) NS._toastOrFallback?.({ variant: 'error', title: (typeof d?.error === 'string' && d.error) || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status }), ttl: 6000 });
   }
 
   // A page the reader navigated to keeps no other page's refusal.
-  window.addEventListener('gofastr:navigate', () => say(''));
+  addEventListener('gofastr:navigate', () => say(''));
   NS._formErrors = { clear, report };
   (NS.loadedModules ||= {}).formerrors = true;
 })();
