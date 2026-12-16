@@ -145,3 +145,39 @@ func TestE2E_ToolbarPinnedOrderAndFocus(t *testing.T) {
 	}
 	resize("500", "a,middle,b,spacer,last", "0", "btn-a")
 }
+
+func TestE2E_ToolbarSwapReplacesItemsCleanly(t *testing.T) {
+	item := func(id string) render.HTML {
+		return render.Tag("div", html.Attrs{"id": id}, Button(ButtonProps{ID: "btn-" + id, Label: id}, nil))
+	}
+	bar := Toolbar(ToolbarProps{ID: "tb-swap", Overflow: true}, nil, item("old-a"), item("old-b"))
+	ctx := behaviorPage(t, startBehaviorServer(t, `<style>
+		#tb-swap { display:flex; width:400px }
+		#tb-swap > div[id] { flex:none; width:120px }
+		#tb-swap details { flex:none; width:50px }
+	</style>`+string(bar)))
+	if !pollTrue(ctx, `document.getElementById('tb-swap')?.hasAttribute('data-hui-toolbar-ready')`) {
+		t.Fatal("toolbar never wired")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const bar = document.getElementById('tb-swap');
+		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
+		document.getElementById('old-a').remove();
+		document.getElementById('old-b').remove();
+		const fresh = document.createElement('div');
+		fresh.id = 'new-a';
+		fresh.textContent = 'New';
+		bar.insertBefore(fresh, menu);
+		window.__gofastr._moduleScanners['headless-toolbar'](bar.parentElement);
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `(() => {
+		const bar = document.getElementById('tb-swap');
+		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
+		const ids = [...bar.children].filter(el => el !== menu).map(el => el.id).join(',');
+		return ids === 'new-a' && !document.getElementById('old-a') && !document.getElementById('old-b');
+	})()`) {
+		t.Fatalf("swapped toolbar resurrected old items: %s", evalString(t, ctx, `[...document.getElementById('tb-swap').children].map(el=>el.id||el.tagName).join(',')`))
+	}
+}

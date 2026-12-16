@@ -235,6 +235,9 @@ const win = {
   history: { state: null, scrollRestoration: 'auto', pushState() {}, replaceState() {} },
   URL, URLSearchParams, Headers, Map, Set, WeakMap, WeakSet, Promise, FormData, AbortController,
   CustomEvent: class {}, CSS: { escape: (s) => s },
+  // rpc.js marks a trigger busy through the prototype (a form control's
+  // name shadows the form's method); these forward to the fake's own.
+  Element: { prototype: { setAttribute(n, v) { return this.setAttribute(n, v); }, removeAttribute(n) { return this.removeAttribute(n); } } },
   sessionStorage: { getItem: () => null, setItem() {} },
   scrollX: 0, scrollY: 0, scrollTo() {},
   addEventListener() {}, dispatchEvent() {}, setTimeout: () => 0, clearTimeout() {},
@@ -314,7 +317,7 @@ async function run(respURL) {
     // rpc.js calls a form's DOM methods through the prototypes (a
     // control's name shadows them); these forward to the fake form's own.
     Node: { prototype: Object.defineProperty({}, 'isConnected', { get() { return this.isConnected; } }) },
-    Element: { prototype: { dispatchEvent(e) { return this.dispatchEvent(e); }, querySelector(s) { return this.querySelector(s); }, removeAttribute(n) { return this.removeAttribute(n); } } },
+    Element: { prototype: { dispatchEvent(e) { return this.dispatchEvent(e); }, querySelector(s) { return this.querySelector(s); }, setAttribute(n, v) { return this.setAttribute(n, v); }, removeAttribute(n) { return this.removeAttribute(n); } } },
     sessionStorage: { getItem: () => null, setItem() {} },
     scrollX: 0, scrollY: 0, scrollTo() {},
     addEventListener() {}, dispatchEvent() {}, setTimeout: () => 0, clearTimeout() {},

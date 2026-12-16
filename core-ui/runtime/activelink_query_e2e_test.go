@@ -242,3 +242,36 @@ func TestActiveLinkResolvesHrefsLikeTheBrowser(t *testing.T) {
 		}
 	}
 }
+
+// A link's key is its URL as the browser parses it: /orders// is not
+// /orders, and a space before the #fragment is part of the query
+// (?status=open%20), not trimmed off. Before the fix the key dropped the
+// fragment before parsing, so the parser trimmed the space and the
+// spaced tab shared the open tab's URL, and the path went through the
+// slash rule twice, so /orders// lost both slashes and matched /orders.
+const activelinkKeyPage = `<!doctype html><html><head><title>activelink key</title>
+  <nav aria-label="Sections">
+    <a id="dbl" href="/orders//">orders</a>
+  </nav>
+  <nav aria-label="Filters">
+    <a id="open" href="/orders?status=open">open</a>
+    <a id="spaced" href="/orders?status=open #x">spaced</a>
+  </nav>
+  <main id="main">ready</main>
+  <script src="/__gofastr/runtime.js"></script>
+</body></html>`
+
+func TestActiveLinkKeysTheParsedURL(t *testing.T) {
+	got := activelinkMarks(t, activelinkKeyPage, []string{"dbl", "open", "spaced"},
+		[]string{"/orders?page=2", "/orders?status=open", "/orders?status=open%20"})
+	want := map[string]string{
+		"/orders?page=2":         "- - -",
+		"/orders?status=open":    "- page -",
+		"/orders?status=open%20": "- - page",
+	}
+	for p, w := range want {
+		if got[p] != w {
+			t.Errorf("at %s: dbl/open/spaced marks = %q, want %q", p, got[p], w)
+		}
+	}
+}

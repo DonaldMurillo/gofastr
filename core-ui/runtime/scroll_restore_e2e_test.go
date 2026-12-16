@@ -862,3 +862,70 @@ func interruptedBackKeepsRail(t *testing.T, envelope bool) {
 		t.Errorf("Back again: /rail-a's rail scrollTop = %v, want ≈50 (its own entry's offset)", backTop)
 	}
 }
+
+// TestTwoBacksAcrossAPendingFragment: Back from /rail-b to
+// /rail-a#frag is still loading when a second Back reaches /rail-a.
+// The second move stays inside the page still loading, so /rail-b,
+// which still shows, keeps its rail, and the commit restores the entry
+// the reader ended on (50), not the one the first Back aimed at (150).
+// Before the fix the second popstate read the move as in-page: it put
+// 50 on /rail-b's rail, and the commit restored 150.
+func TestTwoBacksAcrossAPendingFragment(t *testing.T) {
+	for _, envelope := range []bool{false, true} {
+		name := "plain navigator"
+		if envelope {
+			name = "envelope navigator"
+		}
+		t.Run(name, func(t *testing.T) { twoBacksAcrossPendingFragment(t, envelope) })
+	}
+}
+
+func twoBacksAcrossPendingFragment(t *testing.T, envelope bool) {
+	srv := railSite(t, envelope)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	const top = `document.getElementById('rail').scrollTop`
+	const settled = `!document.documentElement.hasAttribute('aria-busy')`
+	var outgoingTop, backTop float64
+	var soft, envelopeRan bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/rail-a"),
+		chromedp.WaitVisible(chromedp.ID(`rail-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.__soft = 1; `+top+` = 50`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedp.Click(chromedp.ID(`to-frag`)),
+		chromedp.Poll[chromedp.Void](`location.hash === '#frag'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(150*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](top+` = 150`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedp.Click(chromedp.ID(`to-other`)),
+		chromedp.WaitVisible(chromedp.ID(`rail-b`)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](top+` = 250`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](holdRailA),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.Poll[chromedp.Void](`location.hash === '#frag' && !!window.__releaseA`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/rail-a' && location.hash === ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('rail-b') ? `+top+` : -1`, &outgoingTop),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr_transport = null; window.__releaseA()`),
+		chromedp.WaitVisible(chromedp.ID(`rail-a`)),
+		chromedp.Poll[chromedp.Void](settled, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedptest.EvalInto(top, &backTop),
+		chromedptest.EvalInto(`window.__soft === 1`, &soft),
+		chromedptest.EvalInto(`!!window.__gofastr._navHooks.envelope`, &envelopeRan),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !soft || envelopeRan != envelope {
+		t.Fatalf("fixture: client document kept %v, envelope navigator %v (want %v)", soft, envelopeRan, envelope)
+	}
+	if outgoingTop != 250 {
+		t.Errorf("second Back: /rail-b's rail (still shown) = %v, want 250 untouched", outgoingTop)
+	}
+	if backTop < 45 || backTop > 55 {
+		t.Errorf("commit: /rail-a's rail scrollTop = %v, want ≈50 (the entry the reader ended on)", backTop)
+	}
+}
