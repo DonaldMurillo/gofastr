@@ -208,14 +208,16 @@ same microsecond tie on `updated_at` but not on a counter. Declare it
 only when every write to the entity raises the column, the CRUD routes
 included, for example through a before-update hook. The page moves a
 field only to a newer version, so a write that leaves the counter alone
-never reaches it. A row whose column is NULL falls back to `updated_at`.
-The prefixes sort `h`, `v`, `w`, so a version from a stronger source is
-never taken as older than one from a weaker source.
+never reaches the page: the server sends a record only when its
+version changed. A row whose column is NULL falls back to `updated_at`.
 
 Give a live entity an `updated_at` column. The browser module moves a
-field only to a newer version, and it orders two `h` versions as strings,
-so a field on a row without `updated_at` can miss an update whose hash
-sorts lower.
+field only to a newer `v` version, so an answer that lands late never
+undoes a newer one. An `h` or `w` version has no order there: the
+module applies any such version the server sends that differs from what
+it shows, and the sync every write starts corrects an older answer that
+landed after a newer one. A field versioned by `h` or `w` can therefore
+show an older value for one sync.
 
 ## How a page stays current
 
@@ -264,8 +266,8 @@ POST /__gofastr/live
   the sync answers 400 and registers nothing.
 - A region whose descriptor fails to verify, or whose render answers
   not-found, 401 or 403, goes in `gone` with no html and is unsubscribed.
-  The page empties that region's element when it reads `gone`, so rows
-  the viewer can no longer read leave the screen.
+  The page empties that region and keeps its element, so a viewer who
+  lost access stops seeing its rows.
 - A held record the viewer cannot read, or that no longer exists, goes in
   `lost`, and the connection stops listening to it.
 - The descriptor binds the viewer's user id. A descriptor rendered for one
@@ -330,13 +332,28 @@ your user.
 |---|---|---|
 | Topics per connection | 512 | The entity whose collapse frees the most topics collapses to its entity-wide topic. A set no collapse brings under 512 answers 413 and the connection keeps what it held. |
 | Region subscriptions per connection | 256 | The sync answers 413. |
+| Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A rolled-back savepoint counts for nothing. |
 | Changes one savepoint holds until the commit | 256 | That savepoint's entity goes wide. |
-| Sync and mutation body | 64 KiB, 1024 held records across entities | 413 |
+| Sync and mutation body | 64 KiB | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
 | Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 15 minutes after the last sync | The oldest goes and its stream resyncs. |
 
 Closing a stream removes every topic it held.
+
+The browser module sends a sync answered 413 again with half as many
+regions. A region the server refuses on its own stays as rendered until
+the page reconnects.
+
+## In the browser
+
+A write that fails sets `data-state="error"` on the field and its trigger
+and reads the failure out in a polite live region (`#cui-live-status`):
+the answer's `error` text, else "Could not save that change." A write
+whose answer never arrives, answers 5xx, or acks without `cur` may have
+committed unseen, so the page syncs its records again. Translate the
+fallback words with the `live.write_failed` and `live.write_conflict`
+phrase keys.
 
 ## Multiple replicas
 

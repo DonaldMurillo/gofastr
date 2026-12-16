@@ -3,6 +3,7 @@ package framework
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,13 +12,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
-	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
 func stmtCacheApp(t *testing.T, opts ...AppOption) (*App, *crud.CrudHandler) {
 	t.Helper()
 	pool := openTestDB(t, DialectSQLite)
-	app := NewApp(append([]AppOption{WithDB(pool), WithoutDefaultMiddleware()}, opts...)...)
+	app := NewApp(append([]AppOption{WithDB(pool)}, opts...)...)
 	app.Registry.Register(Define("notes", EntityConfig{
 		Table:  "notes",
 		Fields: []schema.Field{{Name: "title", Type: schema.String, Required: true}},
@@ -34,8 +34,8 @@ func stmtCacheApp(t *testing.T, opts ...AppOption) (*App, *crud.CrudHandler) {
 
 func TestStatementCacheIsOnByDefaultForSQLite(t *testing.T) {
 	app, ch := stmtCacheApp(t)
-	c := db.StmtCacheFor(app.DB)
-	if c == nil {
+	c := app.StatementCache()
+	if app.stmtCache.cache == nil {
 		t.Fatal("no statement cache on a SQLite App")
 	}
 	ctx := context.Background()
@@ -58,8 +58,8 @@ func TestStatementCacheIsOnByDefaultForSQLite(t *testing.T) {
 
 func TestWithStatementCacheZeroTurnsItOff(t *testing.T) {
 	app, ch := stmtCacheApp(t, WithStatementCache(0))
-	if db.StmtCacheFor(app.DB) != nil {
-		t.Fatal("WithStatementCache(0) still attached a cache")
+	if app.stmtCache.cache != nil {
+		t.Fatal("WithStatementCache(0) still built a cache")
 	}
 	if _, err := ch.CreateOne(context.Background(), map[string]any{"title": "a"}); err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestWithStatementCacheSetsTheBound(t *testing.T) {
 	if _, err := ch.ListAll(ctx, crud.ListOptions{Limit: 5}); err != nil {
 		t.Fatal(err)
 	}
-	if n := db.StmtCacheFor(app.DB).Stats().Len; n != 1 {
+	if n := app.StatementCache().Stats().Len; n != 1 {
 		t.Fatalf("cache holds %d statements, want the bound of 1", n)
 	}
 }
@@ -96,38 +96,73 @@ func TestStatementCacheIsOffByDefaultForPostgres(t *testing.T) {
 	}
 	a := &App{DB: pool}
 	a.attachStmtCache()
-	if db.StmtCacheFor(pool) != nil {
+	if a.stmtCache.cache != nil {
 		t.Fatal("a Postgres DB got a statement cache without asking")
 	}
 	b := &App{DB: pool, lc: newAppShell().lc}
 	WithStatementCache(16)(b)
 	b.attachStmtCache()
-	c := db.StmtCacheFor(pool)
-	if c == nil {
+	if b.stmtCache.cache == nil {
 		t.Fatal("WithStatementCache did not turn the cache on for Postgres")
 	}
-	c.Close()
+	b.stmtCache.cache.Close()
 }
 
-func TestStatementCacheDetachesOnShutdown(t *testing.T) {
-	app, _ := stmtCacheApp(t)
-	if db.StmtCacheFor(app.DB) == nil {
-		t.Fatal("no cache")
-	}
-	if err := app.Shutdown(context.Background()); err != nil {
+func TestStatementCacheClosesOnShutdown(t *testing.T) {
+	app, ch := stmtCacheApp(t)
+	ctx := context.Background()
+	if _, err := ch.ListAll(ctx, crud.ListOptions{Limit: 5}); err != nil {
 		t.Fatal(err)
 	}
-	if db.StmtCacheFor(app.DB) != nil {
-		t.Fatal("cache still attached after Shutdown")
+	if err := app.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := app.StatementCache().Stats().Len; n != 0 {
+		t.Fatalf("%d statements survived Shutdown", n)
 	}
 }
 
-func TestAutoMigrateResetsTheStatementCache(t *testing.T) {
+// Two Apps on one pool keep their own caches: neither closes, fills or
+// turns on the other's.
+func TestAppsOnOnePoolKeepTheirOwnCaches(t *testing.T) {
+	first, ch := stmtCacheApp(t)
+	ctx := context.Background()
+	off := NewApp(WithDB(first.DB), WithoutDefaultMiddleware(), WithStatementCache(0))
+	off.Registry.Register(Define("notes", EntityConfig{
+		Table:  "notes",
+		Fields: []schema.Field{{Name: "title", Type: schema.String, Required: true}},
+	}))
+	offCh, err := off.CrudHandler("notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := NewApp(WithDB(first.DB), WithoutDefaultMiddleware())
+	if err := second.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := ch.ListAll(ctx, crud.ListOptions{Limit: 5}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := first.StatementCache().Stats(); st.Hits == 0 || st.Len == 0 {
+		t.Fatalf("first App's cache stopped after another App on its pool shut down: %+v", st)
+	}
+	before := first.StatementCache().Stats()
+	if _, err := offCh.ListAll(ctx, crud.ListOptions{Limit: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if first.StatementCache().Stats() != before || off.StatementCache().Stats() != (StatementCacheStats{}) {
+		t.Fatal("an App built with WithStatementCache(0) ran through a cache")
+	}
+}
+
+func TestAppMigrationResetsTheStatementCache(t *testing.T) {
 	app, ch := stmtCacheApp(t)
 	if _, err := ch.ListAll(context.Background(), crud.ListOptions{Limit: 5}); err != nil {
 		t.Fatal(err)
 	}
-	c := db.StmtCacheFor(app.DB)
+	c := app.StatementCache()
 	if c.Stats().Len == 0 {
 		t.Fatal("nothing cached before the migration")
 	}
@@ -135,11 +170,12 @@ func TestAutoMigrateResetsTheStatementCache(t *testing.T) {
 		Table:  "tags",
 		Fields: []schema.Field{{Name: "label", Type: schema.String}},
 	}))
-	if err := AutoMigrate(app.DB, app.Registry); err != nil {
+	app.appCtx = context.Background()
+	if err := app.migrateAndSeed(); err != nil {
 		t.Fatal(err)
 	}
 	if n := c.Stats().Len; n != 0 {
-		t.Fatalf("%d statements survived AutoMigrate", n)
+		t.Fatalf("%d statements survived the App's auto-migrate", n)
 	}
 }
 
@@ -153,7 +189,7 @@ func TestStatementCacheServesWritesInsideAppTransactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := row["id"].(string)
-	c := db.StmtCacheFor(app.DB)
+	c := app.StatementCache()
 	update := func(title string) {
 		t.Helper()
 		if err := app.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error {
@@ -177,22 +213,24 @@ func TestStatementCacheServesWritesInsideAppTransactions(t *testing.T) {
 }
 
 func TestMetricsCarryStatementCacheCounters(t *testing.T) {
-	pool := openTestDB(t, DialectSQLite)
-	app := NewApp(WithDB(pool), WithMetrics())
-	var n int
+	app, ch := stmtCacheApp(t, WithMetrics())
 	for range 2 {
-		if err := db.StmtCacheFor(pool).On(pool).QueryRowContext(context.Background(), "SELECT 1").Scan(&n); err != nil {
+		if _, err := ch.ListAll(context.Background(), crud.ListOptions{Limit: 5}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	st := app.StatementCache().Stats()
+	if st.Hits == 0 {
+		t.Fatalf("no hits to report: %+v", st)
 	}
 	rec := httptest.NewRecorder()
 	middleware.MetricsHandler(app.Metrics()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	for _, want := range []string{
-		"# TYPE db_stmt_cache_hits_total counter\ndb_stmt_cache_hits_total 1\n",
-		"db_stmt_cache_misses_total 1\n",
-		"db_stmt_cache_prepares_total 1\n",
-		"db_stmt_cache_evictions_total 0\n",
-		"# TYPE db_stmt_cache_entries gauge\ndb_stmt_cache_entries 1\n",
+		fmt.Sprintf("# TYPE db_stmt_cache_hits_total counter\ndb_stmt_cache_hits_total %d\n", st.Hits),
+		fmt.Sprintf("db_stmt_cache_misses_total %d\n", st.Misses),
+		fmt.Sprintf("db_stmt_cache_prepares_total %d\n", st.Prepares),
+		fmt.Sprintf("db_stmt_cache_evictions_total %d\n", st.Evictions),
+		fmt.Sprintf("# TYPE db_stmt_cache_entries gauge\ndb_stmt_cache_entries %d\n", st.Len),
 	} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("/metrics lacks %q", want)

@@ -198,8 +198,7 @@ var timestampLayouts = []string{schema.TimestampLayout, time.RFC3339Nano, "2006-
 // version column gets "w" and that column's value. Otherwise, or while
 // the column holds no non-negative integer, it is "v" and updated_at in
 // Unix microseconds, else "h" and a hash of the row, which changes with
-// the row but does not order. The prefixes sort h, v, w, so a version a
-// stronger source gave is never older than a weaker one.
+// the row but does not order.
 func (h *Hub) Version(entity string, row map[string]any) string {
 	if col := h.versionColumn(entity); col != "" {
 		if v, ok := rowValue(row, col); ok {

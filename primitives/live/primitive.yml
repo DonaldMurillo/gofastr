@@ -157,7 +157,7 @@ decisions:
   - id: version-column-when-declared
     date: 2026-12-16
     status: accepted
-    decision: A record's version is w and the entity's integer column when the App declares one with VersionColumn and the row holds a non-negative integer there, else v and its updated_at in Unix microseconds, else h and a content hash; the prefixes sort h, v, w, so a stronger source never reads as older, and Version takes the entity so the app and the hub compute it alike.
+    decision: A record's version is w and the entity's integer column when the App declares one with VersionColumn and the row holds a non-negative integer there, else v and its updated_at in Unix microseconds, else h and a content hash, and Version takes the entity so the app and the hub compute it alike.
     rejected:
       - option: Use any column named version without a declaration.
         why: A column of that name that some write path leaves alone, a schema version for one, would freeze every live field of the entity, since the page moves a field only to a newer version.

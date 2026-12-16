@@ -61,7 +61,8 @@ func liveHookServer(t *testing.T, body string) (*httptest.Server, chan string, *
 
 // TestLiveChunkGetsFramesAndIDs pins the one hook sse.js keeps for the
 // live-data module (core-ui/live): until the module sets
-// __gofastr._live, the last few live frames wait in __gofastr._liveq;
+// __gofastr._live, the connection's first frame and the last three
+// live frames wait in __gofastr._liveq;
 // once it is set, every frame reaches it, island frames included, so
 // the module sees each frame id and can tell a gap.
 func TestLiveChunkGetsFramesAndIDs(t *testing.T) {
@@ -71,7 +72,9 @@ func TestLiveChunkGetsFramesAndIDs(t *testing.T) {
 	if err := chromedptest.Poll(ctx, `!!window.__gofastr.sseStatus?.connected`, 15*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= 6; i++ {
+	// The connection names itself in its first frame; five more follow.
+	frames <- "id: 1\nevent: live\ndata: {\"c\":\"k1\"}\n\n"
+	for i := 2; i <= 6; i++ {
 		frames <- fmt.Sprintf("id: %d\nevent: live\ndata: {\"n\":%d}\n\n", i, i)
 	}
 	frames <- "id: 7\nevent: island\ndata: {\"island\":\"i\",\"html\":\"x\"}\n\n"
@@ -80,8 +83,8 @@ func TestLiveChunkGetsFramesAndIDs(t *testing.T) {
 	}
 	var queued string
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(window.__gofastr._liveq || []).map(e => e.lastEventId + ':' + e.data).join(' ')`, &queued))
-	if queued != `3:{"n":3} 4:{"n":4} 5:{"n":5} 6:{"n":6}` {
-		t.Fatalf("live frames waiting for the module = %q, want the last four, island frames left out", queued)
+	if queued != `1:{"c":"k1"} 4:{"n":4} 5:{"n":5} 6:{"n":6}` {
+		t.Fatalf("live frames waiting for the module = %q, want the connection's first frame and the last three, island frames left out", queued)
 	}
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__got = []; window.__gofastr._live = (e) => window.__got.push(e.type + ':' + e.lastEventId)`))
 	frames <- "id: 8\nevent: island\ndata: {\"island\":\"i\",\"html\":\"y\"}\n\n"
