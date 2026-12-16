@@ -33,6 +33,10 @@ func main() {
 | Yield | Optional synchronous callback for provisional text deltas. Return an error to abort. |
 | Fake | One Model, ordered Chunks and an optional terminal Failure. |
 
+Run checks the request with `Request.Validate` before any provider call.
+The OpenAI and ChatGPT adapters run the same check when you call their
+`Stream` directly, so an invalid request never reaches the network.
+
 Use `battery/ai/openai.New(key, allowed...)` for a separately funded API
 account. Supply a private key and a nonempty allowlist of Responses models
 with known capabilities. Discovery intersects this list with the account

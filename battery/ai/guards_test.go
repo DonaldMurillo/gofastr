@@ -164,3 +164,16 @@ func TestRunChecksModelSupportBeforeTheProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestFakeReportsCancellation(t *testing.T) {
+	f := Fake{Model: Model{ID: "m"}, Chunks: []string{"a"}}
+	q := Request{Model: "m", Input: "q"}
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := f.Stream(ctx, q, func(string) error { cancel(); return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel in last yield: %v", err)
+	}
+	f.Chunks = nil
+	if err := f.Stream(ctx, q, func(string) error { return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled before any chunk: %v", err)
+	}
+}

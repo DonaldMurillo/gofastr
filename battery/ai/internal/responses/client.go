@@ -90,6 +90,9 @@ func (c Client) Stream(ctx context.Context, key string, q ai.Request, yield ai.Y
 	if yield == nil {
 		return ai.ErrInvalid
 	}
+	if err := q.Validate(); err != nil {
+		return err
+	}
 	payload := map[string]any{"model": q.Model, "stream": true, "store": false, "input": []map[string]string{{"role": "user", "content": q.Input}}}
 	if q.Instructions != "" {
 		payload["instructions"] = q.Instructions
