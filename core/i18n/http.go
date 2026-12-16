@@ -96,7 +96,7 @@ var (
 	ReasonBodyUnreadable    = Define("error.body_unreadable", "failed to read request body")
 	ReasonInvalidJSONBody   = Define("error.invalid_json_body", "invalid JSON body")
 	ReasonInvalidForm       = Define("error.invalid_form", "invalid form data")
-	ReasonJSONMediaType     = Define("error.json_media_type", "unsupported media type: expected application/json")
+	ReasonJSONMediaType     = Define("error.json_media_type", "unsupported media type: expected application/json or a +json type")
 	ReasonTooManyStreams    = Define("error.too_many_streams", "too many concurrent streams for this caller")
 	ReasonWebSocketRequired = Define("error.websocket_required", "websocket upgrade required")
 	ReasonCrossOriginHost   = Define("error.cross_origin_host", "forbidden: cross-origin or unexpected Host")
