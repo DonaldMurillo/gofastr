@@ -33,6 +33,11 @@ func TestRun(t *testing.T) {
 	if out, err := r.Run(t.Context(), "plan", q, nil); out != "" || err != ErrLimit {
 		t.Fatal(out, err)
 	}
+	f.Failure = ErrUnavailable
+	r["plan"] = f
+	if out, err := r.Run(t.Context(), "plan", q, nil); out != "" || err != ErrUnavailable {
+		t.Fatal(out, err)
+	}
 }
 func TestDecode(t *testing.T) {
 	type ticket struct {

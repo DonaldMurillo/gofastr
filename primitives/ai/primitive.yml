@@ -22,6 +22,16 @@ invariants:
     enforced_by:
       - test: battery/ai.TestRunRefusesInvalidRequestsBeforeTheProvider
       - test: battery/ai.TestRunChecksModelSupportBeforeTheProvider
+  - id: adapters-check-direct-requests
+    rule: A direct Stream call on the OpenAI or ChatGPT adapter, and the Responses client under both, answer ErrInvalid for every request Request.Validate refuses before any network call, including a credential refresh. Only Run checks that the account lists the model.
+    enforced_by:
+      - test: battery/ai/chatgpt.TestStreamRefusesInvalidRequestBeforeRefresh
+      - test: battery/ai/internal/responses.TestStreamValidatesRequestBeforeSending
+      - test: battery/ai/openai.TestStreamRefusesInvalidRequestWithoutNetwork
+  - id: fake-honors-cancellation
+    rule: Fake.Stream returns the context's error, instead of nil or its Failure, when the context is cancelled and every yield returned nil.
+    enforced_by:
+      - test: battery/ai.TestFakeReportsCancellation
   - id: output-bounded
     rule: Run returns at most 1 MiB of valid UTF-8 and answers ErrIncomplete when the provider completes without text.
     enforced_by:
