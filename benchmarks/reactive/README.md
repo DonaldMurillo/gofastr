@@ -2,7 +2,11 @@
 
 This benchmark measures what live updates cost a GoFastr server when many people work on the same data at once. A small issue tracker (the SUT) runs as a child process under fixed limits. A separate load generator drives 100 headless clients against it through the real protocol: page load, the one `/__gofastr/sse` bus, and JSON actions. When a run ends, the generator compares what every client shows with the database.
 
-The first recorded run is the `baseline` delivery path in [`results/baseline/`](results/baseline/REPORT.md). The same harness reruns unchanged against a new delivery path, so the two reports compare directly.
+The first recorded run is the `baseline` delivery path in [`results/baseline/`](results/baseline/REPORT.md). The same harness reruns against the `native` path, which uses the framework's live data (`framework/live`), so the two reports compare directly:
+
+```powershell
+go run ./benchmarks/reactive/cmd/reactive-load -label native -delivery native
+```
 
 ## Run it
 
@@ -31,7 +35,7 @@ A full run takes about ten minutes. Useful flags:
 | `-gomaxprocs`, `-gomemlimit` | `2`, `128MiB` | set on the SUT and read back from it |
 | `-memory-cap-mib` | `1024` | hard cap where the OS supports one, `0` for none |
 
-`go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in process, three clients, about a second. It checks that a write reaches a reader of the project, never an outsider, and never a user whose membership was revoked. The timed runs never start from `go test`.
+`go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in process per delivery path, a few clients, a few seconds. On `baseline` and `native` alike it checks that a write reaches a reader of the project, never an outsider (on its own screen, or on the writer's project opened by URL), and never a user whose membership was revoked. On `native` it also checks that a grant brings the rows back without a page read. The timed runs never start from `go test`.
 
 ## The app
 
@@ -62,6 +66,16 @@ Everything between "a write committed" and "a fragment is queued for a session" 
 
 `App.ProjectEvent` refuses headless entities, so the baseline filters by permission by hand.
 
+`native` ([`internal/sut/native.go`](internal/sut/native.go)) uses `App.Live()` instead. The bus carries only stale marks; each open screen posts one sync to `POST /__gofastr/live` and the framework renders its region again as the viewer.
+
+- The project screen is one live region per project. It depends on `live.On("issues", "project")` and on `live.OnActor("memberships", "member")`, the viewer's own memberships.
+- The region reads through `App.Reader`, so the entity read hooks decide what the viewer sees. Open-blocker counts come from `Reader.CountRelated` over a `blockers` many-to-many relation through `issue_links`, under the same hooks.
+- The handlers are unchanged. After a write commits, the delivery calls `Changed` for every changed row with its project, so the marks go out at once. A document save calls `Changed` on the document, and the document screen is a region too.
+- A membership change calls `Changed` on `memberships` with the user. That user's screens re-render; one that may no longer read its project shows the revoked marker and no rows. The region answers that marker instead of not-found, so it stays subscribed and a later grant brings the rows back.
+- Carets stay on the island push path, with the baseline's code. The live API has no ephemeral lane: it was cut from the framework on purpose.
+
+On `native` the load generator's clients speak the live protocol, following `core-ui/live/live.js` and `liveregion.js`. A client reads the hello frame and the stale marks on the same stream and posts syncs with the descriptors and tags the page rendered. It keeps one sync in flight, waits 100 ms after the last one, folds marks that land meanwhile into the next, resyncs everything on `{"r":1}` or a skipped event id, and backs off from 250 ms to 10 s on a 5xx or 429. A client that reconnects resyncs on the new stream's hello and reads no page.
+
 ## Scenarios
 
 | Name | Load |
@@ -79,13 +93,15 @@ Everything between "a write committed" and "a fragment is queued for a session" 
 
 ## What it measures
 
-From the SUT, diffed across the measured window: CPU time, peak RSS and peak commit, allocations, GC cycles and pause quantiles, database queries, execs, prepares and transactions, pushes, push bytes and bus drops. The SUT reports its own counters at `/__bench/stats`.
+From the SUT, diffed across the measured window: CPU time, peak RSS and peak commit, allocations, GC cycles and pause quantiles, database queries, execs, prepares and transactions, pushes, push bytes and bus drops, and live syncs with the bytes they answered. The SUT reports its own counters at `/__bench/stats`.
 
 From the clients: mutation latency, time to visible update (write start to the fragment arriving at each reader), document and grant latencies, wire bytes in both directions, list query latency and size, failed and conflicting mutations, and whether each client converged with the database.
 
 The generator samples its own CPU and its schedule lag and reports them apart from the server's. If it ran short of cores or left actions late, the scenario carries a warning, because the SUT then saw less load than the scenario asks for. It also samples the whole host's CPU and reports what other processes used during each window. When that passes a quarter of the cores, the scenario carries a warning too: the SUT shared the machine, and its latencies are worse than a quiet host would give.
 
 A scenario fails if any of these happen: a reader at full speed misses a row, a row reaches a user after the revocation, a fragment arrives twice or on the wrong screen, a mutation fails or conflicts, a list returns a row outside the caller's scope, or a client at full speed does not match the database after the drain. Slow clients that fall behind, rows missed during a reconnect, and lost cursor positions are warnings, and each one is counted in the report.
+
+A live sync reads the newest row, so two quick writes to one issue can reach a reader as the second version only. On `native`, a write counts as delivered when its version or a newer one reaches the reader, timed at that arrival. A row re-sent at the same version because its open-blocker count moved counts as a dependent row. A churned user's screen also fails the scenario if any sync that started after the revoke and answered before the grant showed it rows.
 
 ## Layout
 

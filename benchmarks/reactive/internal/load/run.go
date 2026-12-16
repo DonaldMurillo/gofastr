@@ -462,7 +462,7 @@ func (r *run) drain(ctx context.Context) time.Duration {
 		quiet := true
 		for _, c := range r.clients {
 			c.mu.Lock()
-			busy := !c.slow && (time.Since(c.lastEvent) < time.Second || c.fetching)
+			busy := !c.slow && (time.Since(c.lastEvent) < time.Second || c.fetching || c.liveBusy())
 			c.mu.Unlock()
 			if busy {
 				quiet = false
@@ -646,7 +646,12 @@ func (r *run) reconnect(ctx context.Context, c *client) {
 		return
 	}
 	err := c.connect(ctx, r.onScreen(ctx))
-	if err == nil {
+	c.mu.Lock()
+	live := c.live.on
+	c.mu.Unlock()
+	// A live page resyncs every region on the new stream's first frame,
+	// as the browser does; it reads no page.
+	if err == nil && !live {
 		err = c.loadPage(ctx)
 	}
 	c.mu.Lock()
