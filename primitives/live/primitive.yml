@@ -29,10 +29,12 @@ invariants:
       - test: framework/internal/livehub.TestDescriptorBindsViewerAndParams
       - test: framework/internal/livehub.TestSyncRegistersOnlyTheCallersConn
   - id: changes-follow-the-commit
-    rule: Changed staged in a transaction goes out only after the outer commit, and a rollback or savepoint rollback drops it.
+    rule: Changed staged in a transaction goes out only after the outer commit, and a rollback or savepoint rollback drops it; in a transaction with no commit queue it stages nothing, Live.Changed returns ErrNoCommitQueue and a CRUD write logs it once, so nothing is sent before a commit that may not come.
     enforced_by:
       - test: framework/internal/livehub.TestRollbackDropsStagedChange
+      - test: framework/internal/livehub.TestCrudWriteWithNoQueueIsLoggedNotSent
       - test: framework.TestLiveRollbackAndSavepointDropChanges
+      - test: framework.TestLiveChangedRefusesATransactionWithNoQueue
   - id: by-values-mark-old-and-new
     rule: A change marks the entity, the record and each By column's old and new value topics, and a By column whose value is unknown marks every topic of that column.
     enforced_by:

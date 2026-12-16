@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -190,6 +191,30 @@ func TestRollbackDropsStagedChange(t *testing.T) {
 	q.RunAfterCommit()
 	if got := c.take(); len(got) != 0 {
 		t.Fatalf("write in a rolled-back savepoint marked %v", got)
+	}
+}
+
+// A CRUD write in a transaction with no commit queue cannot wait for the
+// commit; the hub sends nothing and says so in the log, once.
+func TestCrudWriteWithNoQueueIsLoggedNotSent(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var logged bytes.Buffer
+	h.env.Logger = slog.New(slog.NewTextHandler(&logged, nil))
+	e := uniq("ent")
+	valField(h, e)
+	c := newFakeConn("c1", "u1")
+	h.Open(c)
+	cs, _ := h.conn("c1", "u1")
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}})
+
+	ctx := db.WithTx(context.Background(), &sql.Tx{})
+	h.Changed(ctx, e, "1", nil)
+	h.Changed(ctx, e, "1", nil)
+	if got := c.take(); len(got) != 0 {
+		t.Fatalf("a write with no queue marked %v before its commit", got)
+	}
+	if n := strings.Count(logged.String(), "reached no page"); n != 1 {
+		t.Fatalf("logged the refusal %d times, want once:\n%s", n, logged.String())
 	}
 }
 

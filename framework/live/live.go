@@ -124,14 +124,20 @@ func (l *Live) Mutation(name string, fn func(ctx context.Context, c Change) erro
 
 // Changed tells this App's live data about a write to entity's record id
 // that did not go through the CRUD routes. Inside a transaction it waits
-// for the outer commit and is dropped on rollback, savepoint rollback
-// included; outside one it goes out at once. values holds each By column
-// the write touched, mapped to its value or to a slice of its old and new
-// values. A By column missing from values refreshes every region that
-// depends on that column.
-func (l *Live) Changed(ctx context.Context, entity, id string, values map[string]any) {
-	l.h.Changed(ctx, entity, id, values)
+// for the outer commit on ctx's commit queue and is dropped on rollback,
+// savepoint rollback included; outside one it goes out at once. In a
+// transaction with no commit queue (db.WithTx alone) it stages nothing and
+// returns ErrNoCommitQueue. values holds each By column the write
+// touched, mapped to its value or to a slice of its old and new values. A
+// By column missing from values refreshes every region that depends on
+// that column.
+func (l *Live) Changed(ctx context.Context, entity, id string, values map[string]any) error {
+	return l.h.Stage(ctx, entity, id, values)
 }
+
+// ErrNoCommitQueue is what Changed returns inside a transaction that
+// carries no commit queue.
+var ErrNoCommitQueue = livehub.ErrNoCommitQueue
 
 // VersionColumn versions entity's records by its integer column instead
 // of updated_at, which a fast pair of writes can tie. Every write to the

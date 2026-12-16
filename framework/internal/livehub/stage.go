@@ -3,6 +3,7 @@ package livehub
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"reflect"
 	"runtime"
 	"sync"
@@ -22,14 +23,29 @@ func withOrigin(ctx context.Context, conn, entity, id string) context.Context {
 	return context.WithValue(ctx, originKey{}, origin{conn, entity, id})
 }
 
-// Changed stages one write of entity's record id on ctx's commit queue,
-// or publishes it at once when ctx holds no transaction. values maps a
-// column to the value it held, or to a slice of every value it held (old
-// and new); the replica that marks connections treats a By column of its
-// own registry missing from values as unknown.
+// ErrNoCommitQueue refuses a change staged in a transaction that carries
+// no commit queue: nothing would hold it until the commit.
+var ErrNoCommitQueue = errors.New("live: Changed inside a transaction with no commit queue; carry the transaction with db.WithTxQueue and run the queue after Commit")
+
+// Changed is Stage for the CRUD routes, which have no error to return: a
+// refused change is logged, once per hub.
 func (h *Hub) Changed(ctx context.Context, entity, id string, values map[string]any) {
+	if err := h.Stage(ctx, entity, id, values); err != nil {
+		h.refuseOnce.Do(func() {
+			h.env.Logger.Error("live: a CRUD write reached no page", "entity", entity, "err", err)
+		})
+	}
+}
+
+// Stage stages one write of entity's record id on ctx's commit queue, or
+// publishes it at once when ctx holds no transaction; in a transaction
+// with no queue it stages nothing and returns ErrNoCommitQueue. values
+// maps a column to the value it held, or to a slice of every value it
+// held (old and new); the replica that marks connections treats a By
+// column of its own registry missing from values as unknown.
+func (h *Hub) Stage(ctx context.Context, entity, id string, values map[string]any) error {
 	if !h.registered() && !h.fan.active() {
-		return
+		return nil
 	}
 	c := change{entity: entity, id: id, values: map[string][]string{}}
 	for col, v := range values {
@@ -38,7 +54,7 @@ func (h *Hub) Changed(ctx context.Context, entity, id string, values map[string]
 	if o, ok := ctx.Value(originKey{}).(origin); ok && o.entity == entity && o.id == id {
 		c.origin = o.conn
 	}
-	h.stage(ctx, c)
+	return h.stage(ctx, c)
 }
 
 func valueStrings(v any) []string {
@@ -166,35 +182,33 @@ func (b *batch) take() []change {
 	return out
 }
 
-func (h *Hub) stage(ctx context.Context, c change) {
+func (h *Hub) stage(ctx context.Context, c change) error {
 	q, ok := db.CommitQueueFromContext(ctx)
 	if !ok {
 		if _, inTx := db.TxFromContext(ctx); inTx {
-			h.warnOnce.Do(func() {
-				h.env.Logger.Warn("live: a change was published before its transaction committed: carry the transaction with db.WithTxQueue so it waits for the commit")
-			})
+			return ErrNoCommitQueue
 		}
 		h.send([]change{c})
-		return
+		return nil
 	}
 	key := weak.Make(q)
 	if v, ok := h.pending.Load(key); ok && v.(*batch).add(c) {
-		return
+		return nil
 	}
 	b := &batch{tx: h.txState(ctx)}
 	b.add(c)
 	if v, loaded := h.pending.LoadOrStore(key, b); loaded {
-		if v.(*batch).add(c) {
-			return
+		if !v.(*batch).add(c) {
+			h.send([]change{c})
 		}
-		h.send([]change{c})
-		return
+		return nil
 	}
 	runtime.AddCleanup(q, func(k weak.Pointer[db.CommitQueue]) { h.pending.Delete(k) }, key)
 	q.Add(func() {
 		h.pending.Delete(key)
 		h.send(b.take())
 	})
+	return nil
 }
 
 // txState returns the state of ctx's transaction, shared by its
