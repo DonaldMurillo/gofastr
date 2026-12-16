@@ -126,11 +126,10 @@ func (s *Session) Connect(ctx context.Context) error {
 	}
 	nonce := form.Get("nonce")
 	form.Del("nonce")
-	return s.exchange(ctx, d, form, nonce)
+	return s.exchange(ctx, d, form, nonce, s.record)
 }
 
-func (s *Session) exchange(ctx context.Context, d discovery, form url.Values, nonce string) error {
-	r := s.record
+func (s *Session) exchange(ctx context.Context, d discovery, form url.Values, nonce string, r record) error {
 	var t tokens
 	err := s.request(ctx, d.Token, form, &t)
 	if err != nil {
@@ -257,12 +256,14 @@ func (s *Session) refresh(ctx context.Context) error {
 			return err
 		}
 		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.record.Refresh}, "client_id": {s.record.Client}, "resource": {resource}}
+		// Keep the verified identity in memory if rotation omits the ID token.
+		previous := s.record
 		// Retire the consumed grant before sending it. An uncertain rotation
 		// requires fresh consent, even across a process restart.
 		if err = s.clear(); err != nil {
 			return err
 		}
-		if err = s.exchange(ctx, d, form, ""); err != nil {
+		if err = s.exchange(ctx, d, form, "", previous); err != nil {
 			return err
 		}
 	}
