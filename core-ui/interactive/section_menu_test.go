@@ -594,3 +594,42 @@ func TestSectionMenuHeadingYieldsToAnyItem(t *testing.T) {
 		}
 	}
 }
+
+// A key is the URL the browser follows: /orders// keeps one trailing
+// slash, a space before the fragment stays in the query, another
+// origin's link drops its fragment, and v1_0:guide is a relative path
+// (an underscore cannot appear in a scheme). Before the fix an external
+// link with a fragment was keyed as a local path (its query escaped),
+// and v1_0: read as a scheme.
+func TestSectionMenuURLKeyEdgeHrefs(t *testing.T) {
+	for href, want := range map[string]string{
+		"/orders//":                  "/orders/",
+		"?status=open #x":            "/orders/list?status=open%20",
+		"https://other.test/y?a b#f": "https://other.test/y?a b",
+		"v1_0:guide":                 "/orders/v1_0:guide",
+	} {
+		if got := sectionMenuURLKey("/orders/list?status=open", href); got != want {
+			t.Errorf("sectionMenuURLKey(%q) = %q, want %q", href, got, want)
+		}
+	}
+	for p, want := range map[string]bool{
+		"https:": true, "web+app:x": true, "a.b-c:x": true, "v1_0:guide": false, "1a:x": false, ":x": false, "/a:b": false,
+	} {
+		if got := sectionMenuHasScheme(p); got != want {
+			t.Errorf("sectionMenuHasScheme(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+// A link urlsafe refuses renders with no href, so it is no current
+// page: /a\b ahead of /a/b leaves /a/b the one current link. Before the
+// fix the server marked the href-less /a\b and hydration marked /a/b.
+func TestSectionMenuSkipsHrefLessLinks(t *testing.T) {
+	cfg := SectionMenuConfig{CurrentPath: "/a/b", Groups: []SectionGroup{{Label: "G", Items: []SectionItem{
+		{Label: "Backslash", Href: `/a\b`}, {Label: "Slash", Href: "/a/b"},
+	}}}}
+	resolved, _ := resolveSectionMenuActive(cfg)
+	if got, _, _ := activeItem(resolved); got.Label != "Slash" {
+		t.Errorf("current link on /a/b = %q, want Slash", got.Label)
+	}
+}

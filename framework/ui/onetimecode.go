@@ -105,6 +105,7 @@ func oneTimeCodeCSS(_ style.Theme) string {
   max-inline-size: 100%;
 }
 .fui-otp__input {
+  direction: ltr;
   width: 100%;
   box-sizing: border-box;
   min-block-size: var(--fui-density-control-h);
@@ -136,6 +137,7 @@ func oneTimeCodeCSS(_ style.Theme) string {
   cursor: not-allowed;
 }
 .fui-otp__cells {
+  direction: ltr;
   display: none;
   flex-wrap: wrap;
   align-items: center;

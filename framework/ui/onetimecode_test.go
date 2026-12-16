@@ -118,4 +118,7 @@ func TestOneTimeCodeRequiresFieldAndWaitsForBinding(t *testing.T) {
 	if strings.Contains(css, "scripting: enabled") || !strings.Contains(css, "[data-hui-otp-ready] .fui-otp__input") {
 		t.Error("the submitted input must remain usable until the cells have been bound")
 	}
+	if !strings.Contains(css, ".fui-otp__cells {\n  direction: ltr;") || !strings.Contains(css, ".fui-otp__input {\n  direction: ltr;") {
+		t.Error("OTP cells and canonical input must stay left-to-right on RTL pages")
+	}
 }

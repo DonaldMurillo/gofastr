@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,5 +113,42 @@ func TestRemovedFormIsNotAnnounced(t *testing.T) {
 	}
 	if region != "" {
 		t.Errorf("the removed form's errors were announced: %q", region)
+	}
+}
+
+// TestNamedControlsLetTheFormFinish: controls named setAttribute,
+// removeAttribute and reset shadow the form's own methods. An RPC save
+// that succeeds still marks and clears the form busy, resets it, and
+// frees it for the next submit. Before the fix the busy marks and the
+// reset called the controls: the dispatch threw, the form stayed busy
+// and later saves never went out.
+func TestNamedControlsLetTheFormFinish(t *testing.T) {
+	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-reset>`,
+		`<input type="hidden" name="setAttribute" value="x"><input type="hidden" name="removeAttribute" value="x"><button type="button" name="reset">Reset</button>`, false)
+	var hits atomic.Int32
+	srv := formErrorsServer(t, page, func(n int32) (int, string) { hits.Store(n); return 200, `{"ok":true}` })
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var results, email string
+	var busy bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('email').value = 'changed'`),
+		chromedp.Click(chromedp.ID(`save`)),
+		chromedp.Poll[chromedp.Void](`window.__results.length > 0`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(300*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__results)`, &results),
+		chromedptest.EvalInto(`document.getElementById('email').value`, &email),
+		chromedptest.EvalInto(`(() => { const f = document.getElementById('f'); return f.hasAttribute('aria-busy') || f.classList.contains('cui-loading'); })()`, &busy),
+		chromedp.Click(chromedp.ID(`save`)),
+		chromedp.Poll[chromedp.Void](`window.__results.length > 1`, chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
+		t.Fatalf("chromedp: %v (results %s, hits %d)", err, results, hits.Load())
+	}
+	if results != `[true]` || email != "a@b.c" || busy {
+		t.Errorf("after the save: results %s, email %q, busy %v; want [true], reset to \"a@b.c\", not busy", results, email, busy)
+	}
+	if hits.Load() != 2 {
+		t.Errorf("saves sent = %d, want 2 (the form is free after the first)", hits.Load())
 	}
 }

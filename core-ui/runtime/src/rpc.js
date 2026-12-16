@@ -46,21 +46,27 @@
       .map(([k, v]) => [k, v.name ? [v.name, v.size, v.lastModified] : v]));
   // _formHold reports whether a POST is in flight for form, dropping a
   // re-submit of its payload (and any queued edit: the newest value is
-  // the one already out) or queueing a different one.
+  // the one already out) or queueing a different one. The queued save
+  // keeps the page generation it was asked on (e, NS._navShown).
   const _formHold = (form, sig, opts) => {
     const f = _posting.get(form);
     if (!f) return false;
-    if (f.sig !== sig) _latest.set(form, f.q = { ...opts, confirmed: true });
+    if (f.sig !== sig) _latest.set(form, f.q = { ...opts, confirmed: true, e: NS._navShown });
     else if (f.q) { f.q = null; _latest.set(form, f.tok); }
     return true;
   };
   // _formRelease ends the hold tok placed and sends the queued save.
+  // A save queued on a page that is gone is dropped, not sent: the
+  // dispatch reads the form when it goes out, so a layout form that
+  // outlived the swap posted the next page's unsaved edits. The form
+  // goes back to the request in flight, so its answer clears the busy
+  // state the dropped save would have.
   const _formRelease = (form, tok) => {
     const f = _posting.get(form);
     if (!f || f.tok !== tok) return;
     clearTimeout(f.timer);
     _posting.delete(form);
-    if (f.q && _conn(form)) (form.hasAttribute('data-cui-rpc') ? _dispatchRPC : _plainForm)(form, f.q);
+    if (f.q) _gone(form, f.q.e) ? _latest.get(form) === f.q && _latest.set(form, tok) : (form.hasAttribute('data-cui-rpc') ? _dispatchRPC : _plainForm)(form, f.q);
   };
   // _formLock holds form for the POST tok sends, sig its payload, until
   // the answer or POST_HOLD_MS.
@@ -75,9 +81,6 @@
     if (token) headers['X-CSRF-Token'] = token;
     return headers;
   }
-
-  const _kilnOK = (el) =>
-    document.body.classList.contains('kiln-app') || el.closest('[data-cui-trusted]');
 
   const _kilnPost = (el, body) => {
     // The tool name is DOM-borne (data-kiln-tool) and lands in a URL
@@ -98,7 +101,8 @@
   };
 
   async function _dispatchKiln(node) {
-    if (!_kilnOK(node)) return;
+    // Kiln tools run only on a kiln app page or inside a trusted region.
+    if (!document.body.classList.contains('kiln-app') && !node.closest('[data-cui-trusted]')) return;
     let body = node.getAttribute('data-kiln-args') || '';
     // A form sends its fields. A form control that belongs to a form
     // (radio/select/input/textarea with node.form set) carries its value
@@ -120,7 +124,7 @@
   // named access), and the call threw or read the control instead.
   // Read at call time: a page without the DOM classes (a test harness)
   // still evaluates the module.
-  const _E = (m, o, a) => Element.prototype[m].call(o, a);
+  const _E = (m, o, a, b) => Element.prototype[m].call(o, a, b);
   const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
   const formResult = (form, ok) => {
     try { form && _E('dispatchEvent', form, new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok } })); } catch (_) {}
@@ -149,10 +153,12 @@
   // clearErrors empties form's field errors once the server accepts it:
   // at once with formerrors loaded, else after loading it, which only a
   // form showing an error (the server's own, on a cold module) pays for.
-  // stale reports a newer dispatch owning the form by then.
-  const clearErrors = (form, stale) => {
+  // gone reports, once the module is in, that a newer dispatch owns the
+  // form or its page is gone: the errors left are another answer's or
+  // another page's.
+  const clearErrors = (form, gone) => {
     if (NS._formErrors) NS._formErrors.clear(form);
-    else if (hasFormErrors(form)) NS.loadModule('formerrors').then(() => stale() || NS._formErrors.clear(form)).catch(() => {});
+    else if (hasFormErrors(form)) NS.loadModule('formerrors').then(() => gone() || NS._formErrors.clear(form)).catch(() => {});
   };
 
   async function _plainForm(form, opts) {
@@ -199,13 +205,13 @@
       const sig = action + _formSig(form, opts);
       if (_formHold(form, sig, opts)) return;
       _formLock(form, sig, tok);
-      form.setAttribute('aria-busy', 'true');
+      _E('setAttribute', form, 'aria-busy', 'true');
     }
     // The same supersede rule as a data-cui-rpc form: only the newest
     // submit's answer, and its deferred formerrors work, touches the form.
     _latest.set(form, tok);
-    const stale = () => _latest.get(form) !== tok;
     // gone: a newer submit owns the form, or its page is gone.
+    const stale = () => _latest.get(form) !== tok;
     const gone = () => stale() || _gone(form, tok.e);
     // data-cui-spa with no enctype defaults to urlencoded so r.ParseForm()
     // sees the same shape as a native form submit; fetch owns multipart
@@ -316,9 +322,12 @@
     let url = path;
     // The page this dispatch runs on, read before the request: by the
     // time it answers, a push-state or a navigation may have moved the
-    // URL. Selectors carry no locale prefix (the kernel's _unlocalize).
+    // URL. While a navigation loads, the URL already names its
+    // destination and the page still shown is NS._navBase (its path
+    // and query, as currentPath spells them). Selectors carry no locale
+    // prefix (the kernel's _unlocalize).
     // nav is absent from the embed composition: no cache, nothing to name.
-    const ranOn = NS.invalidate && NS._unlocalize(location.pathname) + location.search;
+    const ranOn = NS.invalidate && NS._unlocalize(NS._navBase ?? location.pathname + location.search);
     const tok = { e: NS._navShown };
     _latest.set(node, tok);
     if (src) _latest.set(src, tok);
@@ -377,9 +386,9 @@
     const disable = !sigName && /^(BUTTON|INPUT)$/.test(node.tagName);
     if (disable) node.disabled = true;
     if (busy) _rpcBusy.add(node);
-    if (once) _formLock(node, sig, tok);
     node.classList.add('cui-loading');
-    node.setAttribute('aria-busy', 'true');
+    _E('setAttribute', node, 'aria-busy', 'true');
+    if (once) _formLock(node, sig, tok);
     let got = false; // answered: a later throw is no network failure
     try {
       if (!NS._originOK(url)) return;
@@ -391,7 +400,22 @@
         credentials: 'same-origin',
       });
       got = true;
-      if (stale()) return;
+      // A write leaves the page it ran on stale: the screen cache holds
+      // that page as fetched, before the write, and Back replayed it (a
+      // row an island had just added was gone, a deleted record was
+      // back). Evict it, and what the server names, so the next visit
+      // fetches; the visible page is the island answer's or
+      // data-cui-rpc-navigate's to update. The cache learns the write
+      // even when a newer dispatch superseded this one or its page is
+      // gone. A followed redirect is another URL's answer (below).
+      // nav is absent from the embed composition, so invalidation is
+      // optional.
+      if (r.ok && !r.redirected) {
+        NS._inval?.(r);
+        if (ranOn && method !== 'GET') NS.invalidate(ranOn);
+      }
+      // Every leg below drops a superseded answer (gone) before it
+      // touches the page.
       // fetch followed a 3xx (an expired session sends the action to the
       // sign-in page), so this 200 is another URL's answer, not the
       // action's: it did not happen here. No success effect runs and the
@@ -442,15 +466,6 @@
         }
         return;
       }
-      // nav is absent from the embed composition, so invalidation is optional.
-      NS._inval?.(r);
-      // A write leaves the page it ran on stale: the screen cache holds
-      // that page as fetched, before the write, and Back replayed it (a
-      // row an island had just added was gone, a deleted record was
-      // back). Evict it so the next visit fetches; the visible page is
-      // the island answer's or data-cui-rpc-navigate's to update. The
-      // cache learns the write even when the page is gone.
-      if (ranOn && method !== 'GET') NS.invalidate(ranOn);
       if (gone()) return;
       formResult(src, true);
       // Clear prior errors only after the server accepts the form (not before
@@ -474,15 +489,17 @@
       const th = r.headers.get('X-Gofastr-Toast');
       if (th) NS._dispatchToastHeader(th);
       const data = isJSON(r) ? await r.json() : await r.text();
-      // The page may have gone during the body read.
-      if (_gone(src, tok.e)) return;
+      // A newer dispatch may own the form, or its page may have gone,
+      // during the body read.
+      if (gone()) return;
       if (sigName) NS.setSignal(sigName, data);
       // Checked after the body read and the signal broadcast: a newer
       // dispatch may have started during either, and a signal listener
       // may have started one itself.
       if (stale()) return;
       if (dismiss) wentry?.dismiss?.();
-      if (reset) node.reset();
+      // Through the prototype: a control named reset shadows the form's.
+      if (reset) HTMLFormElement.prototype.reset.call(node);
 
       // data-cui-rpc-after-done is written through dataset so repeated clicks
       // cannot reapply one-shot text or disabled state.
@@ -512,7 +529,7 @@
 
       const openName = node.getAttribute('data-cui-rpc-open');
       if (openName) {
-        NS.loadModule('widgets').then(() => stale() || NS.openWidget(openName)).catch(() => {});
+        NS.loadModule('widgets').then(() => gone() || NS.openWidget(openName)).catch(() => {});
       }
       // A success toast fires BEFORE the navigate below: the stack lives
       // outside the swapped region, so the toast outlives the navigation
@@ -525,7 +542,9 @@
       const dest = node.getAttribute('data-cui-rpc-navigate');
       // A save inside an intercept layer returns to the layer (or the
       // page under the stack) it names instead of leaving the stack.
-      if (dest && !stale() && !NS._interceptReturn?.(dest, node)) {
+      // A navigation that committed while the toast module loaded took
+      // the reader elsewhere: the save's destination is not theirs now.
+      if (dest && !gone() && !NS._interceptReturn?.(dest, node)) {
         // The page this ran on left the screen cache above, so Back
         // after a delete fetches the record again.
         try { NS.navigate(dest, { force: true }); }
@@ -543,6 +562,9 @@
       }
       if (sigName) NS.setSignal(sigName, { ok: false, status: 0, text });
     } finally {
+      // First: the form's hold ends whatever the cleanup below meets,
+      // and a dropped queued save hands the busy state back to tok.
+      if (once) _formRelease(node, tok);
       if (_ctls.get(sigName) === ctl) _ctls.delete(sigName);
       if (busy) _rpcBusy.delete(node);
       // A superseded dispatch leaves the busy state to the newer one.
@@ -551,9 +573,8 @@
           node.dataset.cuiRpcAfterDone === '1';
         if (!sticky && disable) node.disabled = false;
         node.classList.remove('cui-loading');
-        node.removeAttribute('aria-busy');
+        _E('removeAttribute', node, 'aria-busy');
       }
-      if (once) _formRelease(node, tok);
     }
   }
 

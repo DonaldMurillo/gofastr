@@ -152,22 +152,38 @@
   }
 
   function wire(bar) {
-    if (states.has(bar)) {
-      schedule(bar, true);
-      return;
-    }
     const menu = directChild(bar, '[data-hui-toolbar-overflow-menu]');
     const panel = menu && menu.querySelector('[data-hui-toolbar-overflow-panel]');
     if (!menu || !panel) return;
+    const prev = states.get(bar);
+    if (prev) {
+      const live = prev.menu === menu && prev.panel === panel &&
+        prev.items.every((el) => el.parentElement === bar || el.parentElement === panel);
+      if (live) {
+        let count = panel.children.length;
+        for (let el = bar.firstElementChild; el; el = el.nextElementSibling) {
+          if (el !== menu) count++;
+        }
+        if (count === prev.items.length) {
+          schedule(bar, true);
+          return;
+        }
+      }
+    }
     const items = collectItems(bar, menu, panel);
-    if (items.length === 0) return;
+    if (items.length === 0) {
+      states.delete(bar);
+      return;
+    }
 
     menu.open = false;
     panel.removeAttribute('popover');
     states.set(bar, { menu, panel, items, lastWidth: -1 });
     bar.setAttribute('data-hui-toolbar-ready', '');
-    observed.add(bar);
-    if (ro) ro.observe(bar);
+    if (!observed.has(bar)) {
+      observed.add(bar);
+      if (ro) ro.observe(bar);
+    }
     layout(bar, true);
   }
 

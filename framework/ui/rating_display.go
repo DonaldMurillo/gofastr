@@ -28,6 +28,8 @@ type RatingDisplayConfig struct {
 	Shape RatingShape
 	// Icon replaces the bundled glyph in every slot; draw it in
 	// currentColor so the filled portion inherits the rating color.
+	// Because Icon is repeated once per slot (and twice in a partial slot),
+	// custom SVGs must not contain id attributes.
 	Icon       render.HTML
 	Size       RatingSize
 	Ctx        context.Context

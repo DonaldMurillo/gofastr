@@ -229,7 +229,9 @@
   };
   const _settleScroll = (fn) => NS._settleScroll(fn);
   const finishNav = (path, prevPath, cached, root, ps, skipCSRF) => {
-    // As in core's finishNav: the page generation moves on commit.
+    // As in core's finishNav: the restore target is the record of the
+    // entry the browser is on at commit, and the page generation moves.
+    ps &&= ps();
     NS._navShown++;
     NS._applyDocShell(root, cached || skipCSRF);
     // Core's fragment scroll, one copy (frag/nav.js scrollToHash).
@@ -239,6 +241,8 @@
     // after the pane anchors, so the entry's own offset (0 included) wins
     // over the path's generic pane record.
     if (ps) NS._restoreKeyed(ps[2]);
+    // As in core's finishNav: the page shown is the destination now.
+    NS._navBase = null;
     window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root, restored: !!ps } }));
     if (ps) {
       _settleScroll(() => {

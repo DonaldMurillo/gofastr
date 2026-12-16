@@ -423,3 +423,17 @@ func TestSectionMenuPersistentRailKeepsOffsetOnBack(t *testing.T) {
 		t.Errorf("Back: the rail settled at %v, want ≈300", after)
 	}
 }
+
+// A link urlsafe refuses (/a\b) renders without an href, so neither
+// side marks it: /a/b after it is the one current link. Before the fix
+// the server marked the href-less link and hydration marked /a/b too.
+func TestSectionMenuHrefLessLinkIsNotCurrent(t *testing.T) {
+	menu := serveSectionMenu(t, func(r *http.Request) SectionMenuConfig {
+		return SectionMenuConfig{CurrentPath: r.URL.RequestURI(), Groups: []SectionGroup{{Label: "Pages", Items: []SectionItem{
+			{Label: "Backslash", Href: `/a\b`}, {Label: "Slash", Href: "/a/b"},
+		}}}}
+	})
+	runSectionMenuCases(t, []sectionMenuCase{
+		{"backslash ahead of its slash twin", menu + "/a/b", []string{"Slash"}, []string{"Slash"}},
+	})
+}

@@ -202,7 +202,7 @@ func assertGadgetEvilFetchNotHit(t *testing.T, bodyHTML, evalJS, clickSel, failF
 // Attack: dispatchRPC takes its URL from data-cui-rpc with no origin
 // check and attaches X-CSRF-Token to whatever host the attribute names;
 // the response often lands in innerHTML. The runtime already treats this
-// class as real for data-kiln-tool (gated behind _kilnOK); the same
+// class as real for data-kiln-tool (gated behind _dispatchKiln's kiln-app check); the same
 // reasoning was never applied to the other fetch sites.
 func TestRuntimeFetchRefusesForeignOrigin(t *testing.T) {
 	// localhost and 127.0.0.1 are different origins to the browser

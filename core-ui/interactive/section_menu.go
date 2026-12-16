@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -273,13 +274,14 @@ func sectionMenuEscape(s, set string) string {
 // sectionMenuResolve resolves href against base (the page's path and query) as the browser's URL
 // parser does for a link on that page: a query-only href keeps the page's path, a relative path
 // joins the page's directory, a backslash is a slash, and "." and ".." segments (escaped or not)
-// collapse. An href naming a scheme or a host is another origin's and is returned as written.
-func sectionMenuResolve(base, href string) string {
+// collapse. An href naming a scheme or a host is another origin's: it is returned as written, less
+// its fragment, with external set.
+func sectionMenuResolve(base, href string) (u string, external bool) {
 	href, _, _ = strings.Cut(href, "#")
 	path, query, hasQuery := strings.Cut(href, "?")
 	path = strings.ReplaceAll(path, "\\", "/")
 	if strings.HasPrefix(path, "//") || sectionMenuHasScheme(path) {
-		return href
+		return href, true
 	}
 	basePath, _, _ := strings.Cut(base, "#")
 	basePath, baseQuery, baseHasQuery := strings.Cut(basePath, "?")
@@ -293,19 +295,34 @@ func sectionMenuResolve(base, href string) string {
 	}
 	path = sectionMenuRemoveDots(path)
 	if hasQuery {
-		return path + "?" + query
+		return path + "?" + query, false
 	}
-	return path
+	return path, false
 }
 
-// sectionMenuHasScheme reports whether p starts with a URL scheme ("https:", "mailto:").
+// sectionMenuHasScheme reports whether p starts with a URL scheme ("https:", "mailto:"): a letter,
+// then letters, digits, "+", "-" or "." (RFC 3986), up to a colon. Anything else before the colon
+// (v1_0:guide) makes it a relative path, as the browser's URL parser reads it.
 func sectionMenuHasScheme(p string) bool {
 	i := strings.IndexByte(p, ':')
-	if i < 1 || strings.ContainsAny(p[:i], "/?") {
+	if i < 1 {
 		return false
 	}
-	c := p[0] | 0x20
-	return c >= 'a' && c <= 'z'
+	if c := p[0] | 0x20; c < 'a' || c > 'z' {
+		return false
+	}
+	for j := 1; j < i; j++ {
+		if !sectionMenuSchemeByte(p[j]) {
+			return false
+		}
+	}
+	return true
+}
+
+// sectionMenuSchemeByte reports whether c may follow a scheme's first letter.
+func sectionMenuSchemeByte(c byte) bool {
+	l := c | 0x20
+	return l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'
 }
 
 // sectionMenuRemoveDots collapses a path's "." and ".." segments (and their %2e spellings) the
@@ -338,8 +355,8 @@ func sectionMenuRemoveDots(p string) string {
 // against base, the page it sits on, with no fragment, the bare path, then the query as URL.search
 // spells it (none when it is empty). Another origin's link keeps its spelling.
 func sectionMenuURLKey(base, href string) string {
-	u := sectionMenuResolve(base, href)
-	if u == href && (strings.HasPrefix(u, "//") || sectionMenuHasScheme(u)) {
+	u, external := sectionMenuResolve(base, href)
+	if external {
 		return u
 	}
 	path, query, _ := strings.Cut(u, "?")
@@ -363,8 +380,10 @@ func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href str
 	cur := sectionMenuURLKey(currentPath, currentPath)
 	bare, _, _ := strings.Cut(cur, "?")
 	// An empty or fragment-only href names no other page: it is never current and never makes a
-	// tab strip.
-	linksAPage := func(href string) bool { return href != "" && href[0] != '#' }
+	// tab strip. Nor does one the link renders without (urlsafe refuses it: a backslash, a
+	// scheme it does not allow): the browser's sweep skips an href-less link, and a server mark
+	// on it sat beside the one hydration added to the next match (/a\b before /a/b).
+	linksAPage := func(href string) bool { return href != "" && href[0] != '#' && urlsafe.OK(href, urlsafe.Anchor) }
 	strip := false
 	sectionMenuEachHref(cfg, func(href string) {
 		if p, _, ok := strings.Cut(sectionMenuURLKey(currentPath, href), "?"); ok && p == bare && linksAPage(href) {

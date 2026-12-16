@@ -55,10 +55,16 @@
   // The fragment is no part of a link's page: /orders?status=open#details
   // is current on /orders?status=open. The query is spelled as
   // URL.search spells it, so /search?q=café is /search?q=caf%C3%A9.
+  // The whole href is parsed, fragment and all, as the browser follows
+  // it: the space in "?status=open #x" is the query's %20, where a cut
+  // at # first left a trailing space the parser trimmed.
+  // The key is bare: it is compared as it is, never bared again
+  // (/orders// is /orders/, not /orders, as the server keys it).
   const key = (u) => {
-    u = u.split('#')[0];
     try { const v = url(u); if (v.origin === location.origin) return bare(v.pathname) + v.search; } catch (_) {}
-    return u;
+    // Another origin's link keeps its spelling, less the fragment, as
+    // the server keys it (sectionMenuURLKey).
+    return u.split('#')[0];
   };
   // The path without its locale prefix, and the site root a static
   // export's base puts in front of every page.
@@ -71,7 +77,7 @@
     // The screen test reads the href without its fragment: a ? inside
     // #details?spec is no query.
     const k = key(href);
-    if (k === key(path || '') || (!k.includes('?') && pathKey(k) === pathKey(pathOnly) && !inTabStrip(link))) return true;
+    if (k === key(path || '') || (!k.includes('?') && k === pathKey(pathOnly) && !inTabStrip(link))) return true;
     if (!link.hasAttribute('data-cui-match-prefix')) return false;
     // The attribute's VALUE is the prefix when non-empty — the
     // sidebar emits its MatchPath there, and the owned section can
@@ -108,7 +114,7 @@
       return tabsIn.get(box);
     };
     // The strip's query-less link to this screen: its "All" tab.
-    const screenLink = (link) => { const k = key(link.getAttribute('href')); return !k.includes('?') && pathKey(k) === pathKey(pathOnly); };
+    const screenLink = (link) => { const k = key(link.getAttribute('href')); return !k.includes('?') && k === pathKey(pathOnly); };
     // First pass: which links match. A tab strip's nav (or the document)
     // that holds a match is the second pass's to settle: its other
     // server-marked tabs are cleared there even in freshly swapped
@@ -225,11 +231,9 @@
 
   G._updateActiveLink = update;
   let swept = false; // a navigation's own sweep ran after this loaded
-  let commitEpoch = -1; // epoch of the last committed navigation this listener saw
   window.addEventListener('gofastr:navigate', (e) => {
     const d = e.detail || {};
     swept = true;
-    commitEpoch = G._navEpoch;
     G._navRoot = null; // boot's copy for a late load; this listener has the root
     update(d.path || location.pathname + location.search, true, null, d.root);
     alternates();
@@ -240,10 +244,13 @@
   // drawer opened over. Scoped to the root, so the page is not swept.
   // While a navigation is in flight before commit, location already
   // holds the speculative destination while G._navBase names the page
-  // still shown.
+  // still shown. Both navigators clear it as their swap commits, before
+  // gofastr:navigate, so a drawer opened by a listener of that event
+  // marks the destination; a cold envelope load that has not taken an
+  // epoch yet is pending all the same.
   document.addEventListener('fui:widget-open', (e) => {
     const root = e.detail && e.detail.root;
-    const pending = G._navBase != null && commitEpoch !== G._navEpoch;
+    const pending = G._navBase != null;
     if (root && root.querySelectorAll) update(pending ? G._navBase : location.pathname + location.search, true, root);
     if (!pending) alternates();
   });
