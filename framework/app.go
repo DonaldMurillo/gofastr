@@ -56,6 +56,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"github.com/DonaldMurillo/gofastr/framework/internal/mcpname"
+	"github.com/DonaldMurillo/gofastr/framework/internal/stmtcache"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	"github.com/DonaldMurillo/gofastr/framework/lifecycle"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
@@ -1577,7 +1578,8 @@ func (a *App) CrudHandler(name string) (*crud.CrudHandler, error) {
 // Callers set BasePath for their own mount.
 func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 	name := ent.GetName()
-	ch := crud.NewCrudHandler(ent, a.DB).WithJSONCase(a.JSONCasing()).WithStatementCache(a.stmtCache.cache)
+	ch := crud.NewCrudHandler(ent, a.DB).WithJSONCase(a.JSONCasing())
+	stmtcache.Bind(ch, a.stmtCache.cache)
 	ch.Hooks = a.HookRegistry(name)
 	ch.ChildHooks = a.lookupHookRegistry
 	ch.Storage = a.Storage

@@ -60,9 +60,15 @@ connection, and with `SetMaxOpenConns(1)` that wait never ends. The next
 transaction that runs the same text gets the prepared statement. A transaction
 that rolls back, or a savepoint rolled back with `InSavepoint`, prepares
 nothing. A transaction queues one prepare per text and at most the cache's size
-in all, and each gives up after two seconds, so a busy pool never holds a
-request that has already committed. A transaction from another `*sql.DB` runs
-the text directly.
+in all, savepoints included, and each gives up after two seconds, so a busy
+pool never holds a request that has already committed. A transaction from
+another `*sql.DB` runs the text directly.
+
+database/sql keeps every statement bound to a transaction until the
+transaction ends. A transaction binds each cached statement once and reuses it,
+holds at most the cache's size of them, and runs further hits directly. A
+`*sql.Tx` you manage yourself needs `db.WithTxQueue` on its context for that;
+without one, its statements run uncached.
 
 ## Schema changes
 
@@ -127,8 +133,10 @@ the driver.
 | `ListAll` with `include=author` | 1372 µs (685) | 1063 µs (717) | -23% | 3 → 0 |
 | `GetOne`, 8 goroutines over a 4-connection WAL file (`BenchmarkStmtCacheParallel`) | 22.7 µs (20.8) | 13.8 µs (13.2) | -39% | 1 → 0 |
 
-The cache costs 2 allocations and 8 bytes per read, and 18 allocations and
-about 1.2 KB per transactional update, for the `Tx.StmtContext` wrapper.
+The cache costs 2 allocations and 8 bytes per read, and 21 allocations and
+about 1.5 KB per transactional update: the transaction's set of bound
+statements and one `Tx.StmtContext` per statement. A transaction that runs
+the same statement again reuses its bound one.
 
 `BenchmarkStmtCacheSQL` replays the exact statements with and without a prepare
 and puts one compile at roughly 13 to 20 µs on modernc SQLite. A read by key or
