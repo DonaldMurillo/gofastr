@@ -200,24 +200,24 @@ func (rr *relatedRead) referencedRows(ctx context.Context, parent *CrudHandler, 
 	if err != nil {
 		return nil, err
 	}
-	targetKey := rr.target.keyCols()
-	if len(fks) != len(targetKey) {
-		return nil, fmt.Errorf("%s: relation %q: %w", rr.op, rr.rel.Name, entity.ErrForeignKeyShape)
-	}
-	visibleTargets, err := rr.targetSelect(ctx, targetKey, true)
+	visibleTarget, err := rr.targetExists(ctx, referencingAlias, fks, true)
 	if err != nil {
 		return nil, err
 	}
-	tsql, targs := visibleTargets.Build()
 	parentKey := parent.keyCols()
-	inner := query.Select(parentKey...).From(parent.Entity.GetTable())
+	inner := query.Select(parentKey...).From(parent.Entity.GetTable() + " AS " + referencingAlias)
 	if !restrictToKeys(inner, parentKey, ids) {
 		return nil, nil
 	}
 	inner.Where(keyList(parentKey)+" IN ("+visibleParents.sql+")", visibleParents.args...)
-	inner.Where(keyList(fks)+" IN ("+tsql+")", targs...)
+	inner.Where(visibleTarget.sql, visibleTarget.args...)
 	return &relatedRows{inner: inner, group: parentKey, count: "COUNT(*)"}, nil
 }
+
+// referencingAlias names the parent table in a many_to_one count, so the
+// target's EXISTS reaches the outer row even when the relation points at its
+// own table.
+const referencingAlias = "gofastr_rel_parent"
 
 // linkedRows is a many_to_many chunk: the readable link rows joining a
 // readable parent to a readable target, counted once per target.
@@ -229,22 +229,20 @@ func (rr *relatedRead) linkedRows(ctx context.Context, parent *CrudHandler, visi
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", rr.op, err)
 	}
-	targetKey, err := rr.target.keyColumn()
+	if pk.through == rr.target.Entity.GetTable() {
+		return nil, fmt.Errorf("%s: relation %q joins through its own target table %q", rr.op, rr.rel.Name, pk.through)
+	}
+	visibleTarget, err := rr.targetExists(ctx, pk.through, []string{pk.foreignKeyTarget}, false)
 	if err != nil {
 		return nil, err
 	}
-	visibleTargets, err := rr.targetSelect(ctx, []string{targetKey}, false)
-	if err != nil {
-		return nil, err
-	}
-	tsql, targs := visibleTargets.Build()
 	inner, err := rr.linkSelect(ctx, pk)
 	local := []string{pk.localKey}
 	if err != nil || !restrictToKeys(inner, local, ids) {
 		return nil, err
 	}
 	inner.Where(keyList(local)+" IN ("+visibleParents.sql+")", visibleParents.args...)
-	inner.Where(query.QuoteKeyword(pk.foreignKeyTarget)+" IN ("+tsql+")", targs...)
+	inner.Where(visibleTarget.sql, visibleTarget.args...)
 	return &relatedRows{inner: inner, group: local,
 		count: "COUNT(DISTINCT " + query.QuoteKeyword(pk.foreignKeyTarget) + ")"}, nil
 }
@@ -298,6 +296,29 @@ func (rr *relatedRead) targetSelect(ctx context.Context, cols []string, toOne bo
 		qb.Where(c.SQL, c.Args...)
 	}
 	return qb, nil
+}
+
+// targetExists is "EXISTS (SELECT key FROM <target> WHERE <gates> AND
+// <target>.key = outer.fks)": the outer row's reference names a target row
+// the caller may read. The probe runs per outer row on the target's key,
+// where "fks IN (<every readable target>)" made SQLite seek the outer index
+// once per readable target. The gates stay unqualified, so they bind to the
+// target, the innermost table.
+func (rr *relatedRead) targetExists(ctx context.Context, outer string, fks []string, toOne bool) (gatedSQL, error) {
+	targetKey := rr.target.keyCols()
+	if len(fks) != len(targetKey) {
+		return gatedSQL{}, fmt.Errorf("%s: relation %q: %w", rr.op, rr.rel.Name, entity.ErrForeignKeyShape)
+	}
+	qb, err := rr.targetSelect(ctx, targetKey, toOne)
+	if err != nil {
+		return gatedSQL{}, err
+	}
+	table := query.QuoteKeyword(rr.target.Entity.GetTable())
+	for i, k := range targetKey {
+		qb.Where(table + "." + query.QuoteKeyword(k) + " = " + query.QuoteKeyword(outer) + "." + query.QuoteKeyword(fks[i]))
+	}
+	sql, args := qb.Build()
+	return gatedSQL{sql: "EXISTS (" + sql + ")", args: args}, nil
 }
 
 // restrictToKeys adds "cols IN (ids)" to qb; false when no id splits into
