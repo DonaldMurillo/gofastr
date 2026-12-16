@@ -460,37 +460,13 @@ func goEmittedAttrs(t *testing.T) []string {
 		// since spike/layout-loading, the data-fui-page-loading wrapper
 		// div (WithPageLoading).
 		filepath.Join(repoRoot, "framework", "uihost"),
+		// Live data regions, fields and options emit the data-cui-live*
+		// family from the internal hub framework/live wraps.
+		filepath.Join(repoRoot, "framework", "internal", "livehub"),
 	}
 	set := map[string]struct{}{}
 	for _, root := range roots {
-		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			raw, rerr := os.ReadFile(path)
-			if rerr != nil {
-				return rerr
-			}
-			stripped := stripGoLineComments(string(raw))
-			// AttrPattern over stripped whole source catches valueless boolean
-			// attributes (data-cui-menu-panel) and concat-built markers
-			// (data-fui-plugin-docid) that the quote-requiring form misses.
-			for _, m := range AttrPattern.FindAllString(stripped, -1) {
-				name := strings.TrimRight(m, "-")
-				if name == "data-cui" {
-					continue
-				}
-				set[name] = struct{}{}
-			}
-			return nil
-		})
-		if err != nil {
+		if err := collectEmittedAttrs(root, set); err != nil {
 			t.Fatalf("walk %s: %v", root, err)
 		}
 	}
@@ -500,6 +476,33 @@ func goEmittedAttrs(t *testing.T) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// collectEmittedAttrs adds every data-cui-* or data-fui-* name the
+// non-test Go sources under root mention to set.
+func collectEmittedAttrs(root string, set map[string]struct{}) error {
+	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		raw, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		stripped := stripGoLineComments(string(raw))
+		// AttrPattern over stripped whole source catches valueless boolean
+		// attributes (data-cui-menu-panel) and concat-built markers
+		// (data-fui-plugin-docid) that the quote-requiring form misses.
+		for _, m := range AttrPattern.FindAllString(stripped, -1) {
+			if name := strings.TrimRight(m, "-"); name != "data-cui" {
+				set[name] = struct{}{}
+			}
+		}
+		return nil
+	})
 }
 
 // A registered behaviour (registry.RegisterBehavior) owns its own

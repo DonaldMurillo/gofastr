@@ -42,6 +42,10 @@ External consumers, CLIs, and local tools can subscribe to `GET /<table>/_events
 - **Event payload:** each SSE message carries the event type (`entity.created`, `entity.updated`, `entity.deleted`), entity name, record ID, and sanitized record JSON (using the mount's JSON wire casing). The stream does not apply query-string filters.
 - **Backpressure & heartbeats:** each subscriber has a 32-event buffer; if a slow client falls behind, the oldest queued events are dropped rather than stalling writers. Periodic comment heartbeats keep proxies from dropping idle connections.
 
+## Live data instead of a browser event stream
+
+To keep a page current as records change, use [Live data](live-data.md) rather than piping `_events` into the browser. CRUD writes stage a live change in the same transaction as their event; the page learns only which of its regions went stale and reads them back as its viewer, so the masks, owner and tenant scopes of a GET apply without projecting each event.
+
 ## Common mistakes
 
 - **Opening multiple `EventSource` connections from browser UI widgets:** use `data-cui-poll` for passive freshness or the shared `/__gofastr/sse` bus for live push (see [Reactivity](reactivity.md)).

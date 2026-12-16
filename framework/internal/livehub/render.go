@@ -1,0 +1,215 @@
+package livehub
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/island"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/internal/casing"
+)
+
+const (
+	descriptorDomain = "gofastr/live/region/v1"
+	maxDescriptor    = 2048
+)
+
+// viewer is the user id a request runs as, "" when anonymous.
+func viewer(ctx context.Context) string {
+	return island.PresenceIdentityFromContext(ctx).UserID
+}
+
+type descriptor struct {
+	Name   string            `json:"n"`
+	Params map[string]string `json:"p,omitempty"`
+}
+
+func mac(key []byte, uid, payload string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(descriptorDomain))
+	m.Write([]byte{0})
+	m.Write([]byte(uid))
+	m.Write([]byte{0})
+	m.Write([]byte(payload))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:16])
+}
+
+// sign binds a region name and params to the viewer, so a descriptor
+// rendered for one user verifies for no other.
+func (h *Hub) sign(uid string, d descriptor) string {
+	if len(h.env.Keys) == 0 {
+		return ""
+	}
+	raw, _ := json.Marshal(d)
+	payload := base64.RawURLEncoding.EncodeToString(raw)
+	return payload + "." + mac(h.env.Keys[0], uid, payload)
+}
+
+func (h *Hub) verify(uid, s string) (descriptor, bool) {
+	var d descriptor
+	payload, sum, ok := strings.Cut(s, ".")
+	if !ok || len(s) > maxDescriptor {
+		return d, false
+	}
+	valid := false
+	for _, k := range h.env.Keys {
+		if hmac.Equal([]byte(mac(k, uid, payload)), []byte(sum)) {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		return d, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil || json.Unmarshal(raw, &d) != nil || d.Name == "" {
+		return descriptor{}, false
+	}
+	return d, true
+}
+
+// contentTag is a short hash of a region's HTML; a sync whose tag matches
+// sends nothing back for that region.
+func contentTag(html render.HTML) string {
+	sum := sha256.Sum256([]byte(html))
+	return hex.EncodeToString(sum[:8])
+}
+
+// RenderRegion renders region name with params as the caller on ctx and
+// wraps it in the element core-ui/live syncs. Without a hub on ctx
+// it renders the content in a plain wrapper.
+func RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
+	if p == nil {
+		p = map[string]string{}
+	}
+	html, err := spec.Render(ctx, p)
+	if err != nil {
+		slog.Default().Warn("live: region render failed", "region", spec.Name, "err", err)
+		html = ""
+	}
+	h := FromContext(ctx)
+	if h == nil || len(h.env.Keys) == 0 {
+		return render.Tag("div", nil, html)
+	}
+	return render.Tag("div", map[string]string{
+		"data-cui-live":     h.sign(viewer(ctx), descriptor{Name: spec.Name, Params: p}),
+		"data-cui-live-tag": contentTag(html),
+	}, html)
+}
+
+// RenderField renders column of row and binds it to the record.
+func RenderField(ctx context.Context, spec *FieldSpec, row map[string]any) render.HTML {
+	if row == nil {
+		row = map[string]any{}
+	}
+	attrs := map[string]string{"data-cui-live-field": spec.Entity + "." + spec.Column}
+	h := FromContext(ctx)
+	if id, ok := rowKey(row, h.keyColumn(spec.Entity)); ok {
+		attrs["data-cui-live-id"] = id
+		attrs["data-cui-live-version"] = Version(row)
+	}
+	return render.Tag("span", attrs, spec.Render(ctx, row))
+}
+
+// OptionAttrs is the markup of a control that sets column of row to value
+// through mutation: a submit button core-ui/live turns into an
+// optimistic write, and a plain form post without script.
+func OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]any, m *MutationSpec, value string) map[string]string {
+	h := FromContext(ctx)
+	id, _ := rowKey(row, h.keyColumn(spec.Entity))
+	version := Version(row)
+	predicted := make(map[string]any, len(row)+2)
+	for k, v := range row {
+		predicted[k] = v
+	}
+	predicted[spec.Column] = value
+	predicted[casing.ToCamel(spec.Column)] = value
+	q := url.Values{"e": {spec.Entity}, "id": {id}, "field": {spec.Column}, "v": {version}}
+	return map[string]string{
+		"type":                  "submit",
+		"name":                  "value",
+		"value":                 value,
+		"formmethod":            "post",
+		"formaction":            MutationPath(m.Name) + "?" + q.Encode(),
+		"data-cui-live-set":     spec.Entity + "." + spec.Column,
+		"data-cui-live-id":      id,
+		"data-cui-live-value":   value,
+		"data-cui-live-version": version,
+		"data-cui-live-m":       m.Name,
+		"data-cui-live-html":    string(spec.Render(ctx, predicted)),
+	}
+}
+
+// SyncPath and MutationPath are the live endpoints.
+const SyncPath = "/__gofastr/live"
+
+// MutationPath is the endpoint of mutation name.
+func MutationPath(name string) string { return SyncPath + "/m/" + name }
+
+func (h *Hub) keyColumn(entity string) string {
+	if h == nil || h.env.KeyColumn == nil {
+		return "id"
+	}
+	if k := h.env.KeyColumn(entity); k != "" {
+		return k
+	}
+	return "id"
+}
+
+func rowValue(row map[string]any, col string) (any, bool) {
+	if v, ok := row[col]; ok {
+		return v, true
+	}
+	v, ok := row[casing.ToCamel(col)]
+	return v, ok
+}
+
+func rowKey(row map[string]any, col string) (string, bool) {
+	v, ok := rowValue(row, col)
+	if !ok || v == nil {
+		return "", false
+	}
+	return valueString(v), true
+}
+
+var timestampLayouts = []string{schema.TimestampLayout, time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999"}
+
+// Version is a record's version: "v" and its updated_at in Unix
+// microseconds, so a later write has a larger number. A row without a
+// readable updated_at gets "h" and a hash of its content, which changes
+// with the row but does not order.
+func Version(row map[string]any) string {
+	if v, ok := rowValue(row, "updated_at"); ok {
+		switch t := v.(type) {
+		case time.Time:
+			return "v" + strconv.FormatInt(t.UnixMicro(), 10)
+		case *time.Time:
+			if t != nil {
+				return "v" + strconv.FormatInt(t.UnixMicro(), 10)
+			}
+		case string:
+			for _, layout := range timestampLayouts {
+				if parsed, err := time.Parse(layout, t); err == nil {
+					return "v" + strconv.FormatInt(parsed.UnixMicro(), 10)
+				}
+			}
+		}
+	}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		raw = fmt.Append(nil, row)
+	}
+	sum := sha256.Sum256(raw)
+	return "h" + hex.EncodeToString(sum[:8])
+}

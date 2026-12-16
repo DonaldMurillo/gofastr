@@ -38,7 +38,7 @@
     const w = r.fly = r.q.shift();
     let res, d = {};
     try {
-      res = await post('/__gofastr/live/m/' + encodeURIComponent(w.m), { id: r.id, field: w.col, value: w.val, v: r.n == w.n ? r.v : w.b, k: w.k }, { 'Idempotency-Key': w.k });
+      res = await post('/__gofastr/live/m/' + encodeURIComponent(w.m), { e: r.e, id: r.id, field: w.col, value: w.val, v: r.n == w.n ? r.v : w.b, k: w.k }, { 'Idempotency-Key': w.k });
       d = await res.json();
     } catch {}
     r.fly = null;
