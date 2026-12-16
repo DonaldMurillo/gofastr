@@ -39,9 +39,27 @@ func TestRunDiscardsResultWhenProviderMisbehaves(t *testing.T) {
 	q := Request{Model: "m", Input: "q"}
 	stop := errors.New("caller stopped")
 
-	swallow := Registry{"p": scripted{models: m, chunks: []string{"partial", "more"}}}
-	if out, err := swallow.Run(t.Context(), "p", q, func(string) error { return stop }); out != "" || err != stop {
-		t.Fatalf("provider swallowed the yield error: %q %v", out, err)
+	// The caller stops once and would accept later deltas: the stop must
+	// stick even though the provider swallows it and keeps yielding.
+	swallow := Registry{"p": scripted{models: m, chunks: []string{"partial", "more", "rest"}}}
+	calls := 0
+	once := func(string) error {
+		if calls++; calls == 1 {
+			return stop
+		}
+		return nil
+	}
+	if out, err := swallow.Run(t.Context(), "p", q, once); out != "" || err != stop || calls != 1 {
+		t.Fatalf("provider swallowed the yield error: %q %v after %d yields", out, err, calls)
+	}
+	for name, chunks := range map[string][]string{
+		"invalid then valid":   {"\xff", "ok"},
+		"oversized then valid": {strings.Repeat("a", 1<<20+1), "ok"},
+	} {
+		r := Registry{"p": scripted{models: m, chunks: chunks}}
+		if out, err := r.Run(t.Context(), "p", q, nil); out != "" || err != ErrInvalid {
+			t.Errorf("%s: %q %v, want ErrInvalid", name, out, err)
+		}
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -49,6 +67,15 @@ func TestRunDiscardsResultWhenProviderMisbehaves(t *testing.T) {
 	late := Registry{"p": scripted{models: m, chunks: []string{"partial"}, after: cancel}}
 	if out, err := late.Run(ctx, "p", q, nil); out != "" || !errors.Is(err, context.Canceled) {
 		t.Fatalf("provider returned nil after cancellation: %q %v", out, err)
+	}
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	calls = 0
+	cancelling := func(string) error { calls++; cancel(); return nil }
+	keepsGoing := Registry{"p": scripted{models: m, chunks: []string{"a", "b", "c"}}}
+	if out, err := keepsGoing.Run(ctx, "p", q, cancelling); out != "" || !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("caller's yield ran after cancellation: %q %v after %d yields", out, err, calls)
 	}
 }
 
@@ -98,6 +125,7 @@ func TestRunRefusesInvalidRequestsBeforeTheProvider(t *testing.T) {
 		"input at 1 MiB":            {Model: "m", Input: strings.Repeat("a", 1<<20)},
 		"instructions at 64KiB":     {Model: "m", Input: "q", Instructions: strings.Repeat("a", 1<<16)},
 		"schema name at 64":         schema(strings.Repeat("n", 64), `{}`),
+		"schema at 64KiB":           schema("s", `{"a":"`+strings.Repeat("a", 65536-8)+`"}`),
 		"schema with leading space": schema("s", ` {"type":"object"}`),
 	}
 	streams := 0

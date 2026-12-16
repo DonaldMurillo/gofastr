@@ -27,13 +27,15 @@ invariants:
     enforced_by:
       - test: battery/ai.TestRunBoundsOutput
   - id: status-maps-to-sentinel
-    rule: The Responses client turns each HTTP status and transport failure into one Err sentinel, never into text from the response.
+    rule: The Responses client turns each status other than 200 into one Err sentinel and a transport failure into ErrUnavailable, or the context's error once it is cancelled, never into text from the response.
     enforced_by:
       - test: battery/ai/internal/responses.TestStatusMapsToSentinel
       - test: battery/ai/internal/responses.TestTransportFailures
       - test: battery/ai/internal/responses.TestRedirectAndProviderError
+      - test: battery/ai/internal/responses.TestAPIKeyCatalogDropsMalformedListings
+      - test: battery/ai/internal/responses.TestConsumeReportsAnOverlongLineAsUnavailable
   - id: api-key-adapter-allowlist
-    rule: The OpenAI API adapter refuses an empty or whitespace key, offers only allowed models that the account catalog lists, and refuses a schema request for a model not marked JSONSchema without a network call.
+    rule: The OpenAI API adapter refuses a key that is empty or contains a space, tab, CR or LF, offers only allowed models that the account catalog lists, and refuses a schema request for a model not marked JSONSchema without a network call.
     enforced_by:
       - test: battery/ai/openai.TestNewRefusesBadKeysAndModels
       - test: battery/ai/openai.TestModelsIntersectAccountCatalog
