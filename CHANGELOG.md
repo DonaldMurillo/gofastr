@@ -327,6 +327,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A panic with a cyclic value no longer kills the server.**
+  `middleware.Recovery`, Timeout's late-panic log and the `battery/log`
+  recovery middleware formatted the value with `fmt.Sprint`, which
+  recurses forever on a map that holds itself and dies with a fatal stack
+  overflow. They now log it with `textsafe.Recovered`, which writes the Go
+  type, such as `<map[string]interface {}>`.
+- **`textsafe.Recovered` keeps the message of a wrapped error.** It called
+  `Error()` only after walking the value 8 levels deep, so three or more
+  `fmt.Errorf` wraps, or the `*url.Error` from a failed `http.Client.Get`,
+  logged only the Go type. It now calls `Error()` or `String()` directly
+  and keeps the walk for maps, slices and structs. An `Error()` or
+  `String()` method that recurses forever on its own still crashes, as it
+  does under `fmt`.
 - **`battery/mdns` no longer misses a name conflict when the OS is slow to list interfaces.**
   The responder read every interface's addresses on each incoming packet, and on Windows that took longer than the probe window. It reads them once before probing and then at most every 5 seconds.
 - **A peer that moves to another replica always displaces its old seat.**

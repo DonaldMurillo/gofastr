@@ -19,6 +19,17 @@ invariants:
     rule: The 500 drops the handler's Content-Encoding, Content-Length, Content-Type, ETag, Last-Modified, Content-Range, Accept-Ranges and Content-Disposition and sets Cache-Control no-store.
     enforced_by:
       - test: core/middleware.TestRecovery500DropsHandlerRepresentationHeaders
+  - id: panic-value-renders-through-recovered
+    rule: Recovery and Timeout's late-panic watcher log the panic value as textsafe.Recovered renders it beside the scrubbed and capped path and method, and the Error of Timeout's handlerPanic and of Compress's abortedStream is textsafe.Recovered of the value they carry, so a cyclic value is logged as its Go type and never overflows the stack.
+    enforced_by:
+      - test: core/middleware.TestRecoveryLogsCyclicPanicValue
+      - test: core/middleware.TestTimeoutLatePanicLogsCyclicValue
+      - test: core/middleware.TestPanicWrappersRenderCyclicValues
+      - test: core/middleware.TestRecovery_EncodeBeforeTruncate
+      - test: core/middleware.TestTimeout_EncodeBeforeTruncate
+    applies:
+      - core/middleware/timeout.go
+      - core/middleware/compress.go
   - id: logs-the-handlers-stack
     rule: A panic Timeout carried over is logged with the stack of the goroutine that panicked.
     enforced_by:
