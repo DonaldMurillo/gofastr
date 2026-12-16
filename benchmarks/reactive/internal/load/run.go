@@ -166,9 +166,9 @@ type run struct {
 func runScenario(parent context.Context, o Options, sc Scenario) *Result {
 	r := &run{o: o, sc: sc, book: book{cursors: map[[2]int]*action{}, churn: map[int][]revocation{}}}
 	r.result = &Result{Scenario: sc, Label: o.Label, Delivery: o.Delivery}
-	if sc.Pending != "" {
+	if why := sc.pendingOn(o.Delivery); why != "" {
 		r.result.Status = "pending"
-		r.result.Notes = append(r.result.Notes, sc.Pending)
+		r.result.Notes = append(r.result.Notes, why)
 		return r.result
 	}
 	dir := filepath.Join(o.Work, sc.Name)
@@ -226,6 +226,9 @@ func (r *run) failed(err error) *Result {
 }
 
 func (r *run) kindOf(user int) string {
+	if _, ok := fixture.Contenders(r.sc.Contention)[user]; ok {
+		return "issue"
+	}
 	if r.sc.DocClients && user > 60 {
 		return "doc"
 	}
@@ -420,6 +423,10 @@ func (r *run) startActors(ctx context.Context) {
 	if sc.DocClients {
 		r.startDocActors(ctx)
 	}
+	for u, i := range fixture.Contenders(sc.Contention) {
+		c := r.clients[u-1]
+		r.schedule(ctx, sc.WriteRate, 0, func(n int, due time.Time) { r.contend(ctx, c, n+i, due) })
+	}
 	for i := 0; i < sc.QueryClients; i++ {
 		c := r.clients[sc.Writers+i]
 		phase := time.Duration(float64(time.Second) / sc.QueryRate * float64(i) / float64(sc.QueryClients))
@@ -504,6 +511,26 @@ func (r *run) writeIssue(ctx context.Context, c *client, n int, due time.Time) {
 		c.applyRow(wire.Attrs(resp.HTML))
 		c.mu.Unlock()
 	}
+}
+
+// contend sets the contended issue's status or priority through the live
+// mutation, as a click on the issue screen does: the page shows the new
+// value at once and the answer confirms it or, on a 409, hands back the
+// value another writer set first.
+func (r *run) contend(ctx context.Context, c *client, n int, due time.Time) {
+	field, value := fixture.WriteAction(n)
+	w := &write{writer: c.user, issue: c.issue, project: c.project, field: field, value: value}
+	w.due, w.start = due, time.Now()
+	r.book.mu.Lock()
+	r.book.writes = append(r.book.writes, w)
+	r.book.mu.Unlock()
+	res := c.write(ctx, "issues", strconv.Itoa(c.issue), field, value)
+	r.book.mu.Lock()
+	w.end, w.status, w.version = time.Now(), res.status, res.version
+	if res.err != nil {
+		w.err = res.err.Error()
+	}
+	r.book.mu.Unlock()
 }
 
 func (r *run) writeDoc(ctx context.Context, c *client, due time.Time) {

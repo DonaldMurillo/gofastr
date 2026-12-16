@@ -35,7 +35,7 @@ A full run takes about ten minutes. Useful flags:
 | `-gomaxprocs`, `-gomemlimit` | `2`, `128MiB` | set on the SUT and read back from it |
 | `-memory-cap-mib` | `1024` | hard cap where the OS supports one, `0` for none |
 
-`go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in process per delivery path, a few clients, a few seconds. On `baseline` and `native` alike it checks that a write reaches a reader of the project, never an outsider (on its own screen, or on the writer's project opened by URL), and never a user whose membership was revoked. On `native` it also checks that a grant brings the rows back without a page read. The timed runs never start from `go test`.
+`go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in process per delivery path, a few clients, a few seconds. On `baseline` and `native` alike it checks that a write reaches a reader of the project, never an outsider (on its own screen, or on the writer's project opened by URL), and never a user whose membership was revoked. On `native` it also checks that a grant brings the rows back without a page read, and it drives the contention mutation. A write from the version the page shows commits and reaches a reader. A write from an older version gets a 409, and the page then shows the value written first. An outsider's issue screen has no write buttons, and a hand-built post gets a 404. The timed runs never start from `go test`.
 
 ## The app
 
@@ -76,6 +76,8 @@ Everything between "a write committed" and "a fragment is queued for a session" 
 
 On `native` the load generator's clients speak the live protocol, following `core-ui/live/live.js` and `liveregion.js`. A client reads the hello frame and the stale marks on the same stream and posts syncs with the descriptors and tags the page rendered. It keeps one sync in flight, waits 100 ms after the last one, folds marks that land meanwhile into the next, resyncs everything on `{"r":1}` or a skipped event id, and backs off from 250 ms to 10 s on a 5xx or 429. A client that reconnects resyncs on the new stream's hello and reads no page.
 
+The contention workload uses the live mutation API, and that code sits apart in `internal/sut/native_contention.go` and `internal/load/records.go`, because the registration API may still change shape. The issue screen renders status and priority with `Field` and one `Field.Option` button per value. A click posts `/__gofastr/live/m/issue-field` with the version the page shows. The mutation reads the row through `App.Reader`, so an outsider gets a 404, and answers `ErrConflict` when the version moved, which the framework sends as a 409 with that column's current value. It then claims the row with `UPDATE ... WHERE version = ?`, so of two writers that read the same version, one commits and the other gets the 409. The client follows `livewrite.js`: it writes from the version the page shows, keeps a field from moving backward, and takes the 409's value as the one the page shows. A 409 is not a violation in this workload. The report notes the conflict rate.
+
 ## Scenarios
 
 | Name | Load |
@@ -89,7 +91,7 @@ On `native` the load generator's clients speak the live protocol, following `cor
 | `relational-queries` | 20 writers, plus 20 clients running the list query at 2/s |
 | `membership-churn` | 20 writers; 10 users lose and regain the membership behind their open screen every 2 s |
 | `slow-and-reconnect` | 50 writers; 10 clients read their stream at 2 KiB/s, 10 others drop and reopen it every 5 s |
-| `optimistic-contention` | recorded as pending: it needs optimistic client updates, which the baseline does not have |
+| `optimistic-contention` | `native` only, pending on `baseline`, which has no optimistic mutation endpoint. 3 viewers of each project sit on its first issue's screen (`/i/{id}`) and set its status or priority at the same instant, twice a second, with the version their page shows; the other clients watch their project screens |
 
 ## What it measures
 

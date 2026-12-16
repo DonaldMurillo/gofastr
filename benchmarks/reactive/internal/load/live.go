@@ -70,6 +70,8 @@ type liveState struct {
 	wake       chan struct{}
 	started    bool
 	docNoticed int
+	recs       map[string]*liveRec
+	options    []liveOption
 	docDue     bool // a newer revision arrived; the snapshot is read after the sync
 	// shows records each sync answer that showed rows: when it was sent
 	// and when it arrived, for the revocation check.
@@ -106,6 +108,7 @@ func (c *client) livePage(page string) {
 	regions := parseRegions(page)
 	l := &c.live
 	l.on = l.on || len(regions) > 0
+	c.liveFields(page)
 	if !l.on {
 		return
 	}

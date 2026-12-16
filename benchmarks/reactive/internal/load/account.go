@@ -246,7 +246,10 @@ func (r *Result) judge() {
 	v(d.Duplicates > 0, "%d fragments arrived twice", d.Duplicates)
 	v(d.DocDelivered < d.DocExpected, "%d document notices lost", d.DocExpected-d.DocDelivered)
 	v(r.Mutations.Failed > 0, "%d mutations failed", r.Mutations.Failed)
-	v(r.Mutations.Conflicts > 0, "%d mutations hit a version conflict, but every writer owns its own row", r.Mutations.Conflicts)
+	v(r.Mutations.Conflicts > 0 && r.Scenario.Contention == 0, "%d mutations hit a version conflict, but every writer owns its own row", r.Mutations.Conflicts)
+	if m := r.Mutations; r.Scenario.Contention > 0 && m.Attempted > 0 {
+		r.Notes = append(r.Notes, fmt.Sprintf("%d of %d contended writes got a 409 because another write moved the version first (%.0f%%)", m.Conflicts, m.Attempted, 100*float64(m.Conflicts)/float64(m.Attempted)))
+	}
 	v(r.Queries.Failed > 0, "%d list queries failed", r.Queries.Failed)
 	v(r.Queries.Leaks > 0, "%d list rows outside the caller's scope", r.Queries.Leaks)
 	v(r.Queries.Wrong > 0, "%d list rows that fail the view's own filter", r.Queries.Wrong)

@@ -44,11 +44,27 @@ type Scenario struct {
 	Reconnect      []int         `json:"reconnect,omitempty"`
 	ReconnectEvery time.Duration `json:"reconnect_every,omitempty"`
 
+	// Contention puts this many viewers of each project on its contended
+	// issue's screen, each setting its status or priority at WriteRate
+	// through the live mutation endpoint with the version it shows. They
+	// fire at the same instant.
+	Contention int `json:"contention,omitempty"`
+
 	// Ops runs every operation serially, alone, to count its statements.
 	Ops bool `json:"ops,omitempty"`
 
-	// Pending marks a workload the harness does not run yet.
+	// Pending marks a workload the harness does not run, on every delivery
+	// path, or only on the paths other than OnlyFor when that is set.
 	Pending string `json:"pending,omitempty"`
+	OnlyFor string `json:"only_for,omitempty"`
+}
+
+// pendingOn is the reason the scenario does not run on delivery, or "".
+func (s Scenario) pendingOn(delivery string) string {
+	if s.OnlyFor != "" && s.OnlyFor == delivery {
+		return ""
+	}
+	return s.Pending
 }
 
 func span91to100() []int { return []int{91, 92, 93, 94, 95, 96, 97, 98, 99, 100} }
@@ -83,8 +99,9 @@ func Scenarios() []Scenario {
 			Writers: 20, WriteRate: 1, Churn: churnUsers(20, 10), ChurnPeriod: 2 * time.Second},
 		{Name: "slow-and-reconnect", Description: "100 clients, 50 writers at 1/s; 10 clients drain their stream at 2 KiB/s, 10 others drop and reopen it every 5s and read their screen again",
 			Writers: 50, WriteRate: 1, Slow: span91to100(), Reconnect: span81to90(), ReconnectEvery: 5 * time.Second},
-		{Name: "optimistic-contention", Description: "several writers changing the same issue at once with optimistic local updates",
-			Pending: "the baseline has no optimistic mutation runtime to drive; the workload lands with the native path"},
+		{Name: "optimistic-contention", Description: "3 viewers of each project on its first issue's screen set its status or priority at the same instant, 2 times a second, through the live mutation endpoint with the version they show; the other 76 clients watch their project screens",
+			WriteRate: 2, Burst: true, Contention: 3, OnlyFor: "native",
+			Pending: "the baseline has no optimistic mutation endpoint to drive; the workload runs on the native path"},
 	}
 }
 
