@@ -56,6 +56,7 @@ type registry struct {
 	mutations map[string]*MutationSpec
 	by        map[string][]string // entity → By and Actor columns of every dep
 	held      map[string]bool     // entities with a field, whose records a page may hold
+	versions  map[string]string   // entity → the integer column its writes raise
 }
 
 func newRegistry() *registry {
@@ -65,6 +66,7 @@ func newRegistry() *registry {
 		mutations: map[string]*MutationSpec{},
 		by:        map[string][]string{},
 		held:      map[string]bool{},
+		versions:  map[string]string{},
 	}
 }
 
@@ -133,6 +135,26 @@ func (h *Hub) RegisterMutation(m *MutationSpec) {
 	reg.mutations[m.Name] = m
 	reg.mu.Unlock()
 	h.activate()
+}
+
+// RegisterVersionColumn versions entity's records by its integer column.
+// Declaring a second, different column for one entity panics.
+func (h *Hub) RegisterVersionColumn(entity, column string) {
+	CheckName("entity", entity)
+	CheckName("column", column)
+	reg := h.reg
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	if old, dup := reg.versions[entity]; dup && old != column {
+		panic("live: entity " + entity + " already versions by " + old + ", not " + column)
+	}
+	reg.versions[entity] = column
+}
+
+func (h *Hub) versionColumn(entity string) string {
+	h.reg.mu.RLock()
+	defer h.reg.mu.RUnlock()
+	return h.reg.versions[entity]
 }
 
 // activate runs Env.Activate once, on the first registration.

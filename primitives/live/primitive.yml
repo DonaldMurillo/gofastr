@@ -45,7 +45,7 @@ invariants:
     applies:
       - framework/crud/live_seam.go
   - id: tables-are-bounded
-    rule: A connection holds at most 512 topics, collapsing the entity whose collapse frees the most, and a sync whose topics no collapse brings under that answers 413 with the connection unchanged; it holds at most 256 region subscriptions, past which a sync answers 413; a transaction sends at most 256 specific changes across its savepoints, admitted when each savepoint's queue runs after the commit so a rolled-back savepoint uses none, and one savepoint holds at most 256 before its entity goes wide; a sync body is at most 64 KiB and 256 held records across entities; collapse state and every index entry go with the last topic that needs them.
+    rule: A connection holds at most 512 topics, collapsing the entity whose collapse frees the most, and a sync whose topics no collapse brings under that answers 413 with the connection unchanged; it holds at most 256 region subscriptions, past which a sync answers 413; a transaction sends at most 256 specific changes across its savepoints, admitted when each savepoint's queue runs after the commit so a rolled-back savepoint uses none, and one savepoint holds at most 256 before its entity goes wide; a sync body is at most 64 KiB and 1024 held records across entities, the most core-ui/live sends; collapse state and every index entry go with the last topic that needs them.
     enforced_by:
       - test: framework/internal/livehub.TestTopicBoundCollapsesEntity
       - test: framework/internal/livehub.TestIrreducibleTopicSetIsRefused
@@ -56,6 +56,19 @@ invariants:
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
       - test: framework/internal/livehub.TestCloseDropsEveryIndexEntry
+  - id: gone-region-is-emptied
+    rule: A region whose descriptor no longer verifies, or whose render answers not found, 401 or 403, answers in gone with no html and leaves the connection's topics; the browser module empties the region's element when it reads gone, before any await, so rows the viewer lost access to leave the screen.
+    enforced_by:
+      - test: framework/internal/livehub.TestRevokedRegionIsGoneAndStopsListening
+      - test: framework/internal/livehub.TestDescriptorBindsViewerAndParams
+  - id: version-prefers-the-declared-column
+    rule: Version of a row of an entity with a declared version column holding a non-negative integer is w and that integer; otherwise v and updated_at in Unix microseconds, else h and a hash; another entity never takes the column, and declaring a second, different column for one entity panics.
+    enforced_by:
+      - test: framework/internal/livehub.TestVersionPrefersTheDeclaredColumn
+  - id: by-columns-need-params
+    rule: Rendering a region whose params lack one of its dependencies' By columns panics with a message naming the region, the entity and the column, so a region never widens to its whole entity unnoticed.
+    enforced_by:
+      - test: framework/internal/livehub.TestRegionWithoutItsByParamPanics
   - id: drop-unsubscribes
     rule: A sync's drop list unregisters those region subscriptions from the caller's connection before it registers the rest, so a region that left the page stops being marked and frees its slot.
     enforced_by:
@@ -66,7 +79,7 @@ invariants:
       - test: framework/internal/livehub.TestOriginConnSkipsOnlyItsOwnRecord
       - test: framework.TestLiveMutation
   - id: mutation-answers
-    rule: A mutation runs in a transaction as the caller and answers 200 with the version its own write committed, read inside the transaction, and the record as the caller reads it after the commit, left out when that read fails, so a write that committed never answers an error; 409 with the authoritative value for ErrConflict; 404 for a record the caller cannot read; the CRUD routes' status for a CRUD refusal; and 303 to a same-origin Referer, else /, for a urlencoded or multipart form post.
+    rule: A mutation runs in a transaction as the caller and answers 200 with the version its own write committed, read inside the transaction, and the record as the caller reads it after the commit, left out when that read fails, so a write that committed never answers an error; 409 with the authoritative value for ErrConflict; 404 for a record the caller cannot read; the CRUD routes' status for a CRUD refusal; and, to a urlencoded or multipart form post, 303 to a same-origin Referer, else /, when the write committed and otherwise its error status with an HTML page that names the refusal and links back to that page.
     enforced_by:
       - test: framework.TestLiveMutation
       - test: framework.TestMutationAnswersCommittedAndCurrentVersions
@@ -135,12 +148,22 @@ decisions:
     upholds: [descriptor-binds-viewer]
   - id: version-is-updated-at
     date: 2026-12-16
-    status: accepted
+    status: superseded
+    superseded_by: version-column-when-declared
     decision: A record's version is v and its updated_at in Unix microseconds, or h and a content hash when it has no updated_at.
     rejected:
       - option: A declared integer version column.
         why: Every entity already has updated_at at microsecond precision, and a second column would need its own migration and write path.
-    revisit_if: Two writes to one record land within the same microsecond often enough for a client to miss one.
+  - id: version-column-when-declared
+    date: 2026-12-16
+    status: accepted
+    decision: A record's version is w and the entity's integer column when the App declares one with VersionColumn and the row holds a non-negative integer there, else v and its updated_at in Unix microseconds, else h and a content hash; the prefixes sort h, v, w, so a stronger source never reads as older, and Version takes the entity so the app and the hub compute it alike.
+    rejected:
+      - option: Use any column named version without a declaration.
+        why: A column of that name that some write path leaves alone, a schema version for one, would freeze every live field of the entity, since the page moves a field only to a newer version.
+      - option: Keep updated_at alone.
+        why: Two writes in one microsecond tie, and an app with a counter it already raises on every write has the stronger order at hand.
+    revisit_if: The CRUD routes raise a declared version column themselves, so the declaration no longer depends on every write path doing it.
   - id: hub-is-internal
     date: 2026-12-16
     status: accepted

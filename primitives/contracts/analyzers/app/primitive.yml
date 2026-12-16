@@ -81,12 +81,13 @@ invariants:
       - test: framework/contracts/analyzers.TestSweepAppGrantNeedsAPermissionArgument
       - test: framework/contracts/analyzers.TestSweepAppVariableEntityConfigRecordsNothing
   - id: entity-scope-reading
-    rule: A literal Access block scopes reads only through a Read gate. Blank, anyone and write-only grants leave reads unscoped, and an Access value the Go pass cannot read counts as scoping. Only a literal false disables CRUD, and a relation column is never PII.
+    rule: A literal Access block scopes reads only through a Read gate. Blank, anyone and write-only grants leave reads unscoped, and an Access value the Go pass cannot read counts as scoping. CRUD is disabled only by false, as a literal or as a local declared false, never written again and addressed once, read in the config or in the single literal a zero-argument helper of the same package returns; any other value, true included, keeps CRUD on. A relation column is never PII.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestPIIAgreesWithPermissionsContract
       - test: framework/contracts/analyzers.TestEntityWithoutReadAccessIsStillUnscoped
       - test: framework/contracts/analyzers.TestSweepAppVariableAccessCountsAsScoped
       - test: framework/contracts/analyzers.TestSweepAppOnlyALiteralFalseDisablesCRUD
+      - test: framework/contracts/analyzers.TestCRUDOffThroughAHelperIsNotExposed
       - test: framework/contracts/analyzers.TestSweepAppRelationColumnIsNotPII
   - id: pii-is-a-whole-token
     rule: The Go and app-spec PII lints share one scope predicate and one field classifier that matches whole tokens, splitting on separators, digits and camelCase with acronyms kept whole.

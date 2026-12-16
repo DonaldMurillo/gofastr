@@ -130,7 +130,7 @@ func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
 		if err != nil {
 			return err
 		}
-		if c.Version != "" && livehub.Version(row) != c.Version {
+		if c.Version != "" && a.Live().Version(ent, row) != c.Version {
 			return live.ErrConflict
 		}
 		_, err = ch.UpdateOne(ctx, c.ID, map[string]any{c.Field: c.Value})
@@ -218,7 +218,7 @@ func (f *liveFixture) version(uid, id string) string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return livehub.Version(row)
+	return f.app.Live().Version(f.ent, row)
 }
 
 func TestLiveSyncRendersWhatChanged(t *testing.T) {
@@ -368,21 +368,42 @@ func TestLiveFormPost(t *testing.T) {
 		if attrs["formmethod"] != "post" || attrs["data-cui-live-html"] != "by form" || attrs["data-cui-live-m"] != f.ent+"set" {
 			t.Fatalf("option attrs: %v", attrs)
 		}
-		post := func(referer string) *httptest.ResponseRecorder {
+		post := func(action, referer string) *httptest.ResponseRecorder {
 			form := url.Values{attrs["name"]: {attrs["value"]}}
-			req := httptest.NewRequest(http.MethodPost, attrs["formaction"], strings.NewReader(form.Encode()))
+			req := httptest.NewRequest(http.MethodPost, action, strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			req.Header.Set("Referer", referer)
 			return f.send("u1", req)
 		}
-		if rec := post("http://example.com/board?tab=2"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/board?tab=2" {
+		if rec := post(attrs["formaction"], "http://example.com/board?tab=2"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/board?tab=2" {
 			t.Fatalf("form post: %d %q", rec.Code, rec.Header().Get("Location"))
 		}
 		if row, _ := f.ch.GetOne(liveAs("u1"), n1, nil); row["title"] != "by form" {
 			t.Fatalf("form post did not write: %v", row["title"])
 		}
-		if rec := post("http://elsewhere.test/phish"); rec.Header().Get("Location") != "/" {
+		n2 := f.create("u1", "a", "two")
+		row2, _ := f.ch.GetOne(liveAs("u1"), n2, nil)
+		if rec := post(f.title.Option(liveAs("u1"), row2, f.set, "x")["formaction"], "http://elsewhere.test/phish"); rec.Header().Get("Location") != "/" {
 			t.Fatalf("form post from another referer redirected to %q, want /", rec.Header().Get("Location"))
 		}
+
+		// F2: a refused form post says so instead of redirecting as if
+		// it had worked.
+		row, _ = f.ch.GetOne(liveAs("u1"), n1, nil)
+		stale := post(f.title.Option(liveAs("u1"), row, f.conflict, "y")["formaction"], "http://example.com/board?tab=2")
+		assertFormRefusal(t, "conflict", stale, http.StatusConflict, "Updated elsewhere", `href="/board?tab=2"`)
+		missing := strings.Replace(attrs["formaction"], "id="+n1, "id=no-such-record", 1)
+		assertFormRefusal(t, "missing record", post(missing, "http://elsewhere.test/phish"), http.StatusNotFound, "", `href="/"`)
 	})
+}
+
+func assertFormRefusal(t *testing.T, name string, rec *httptest.ResponseRecorder, status int, reason, back string) {
+	t.Helper()
+	body := rec.Body.String()
+	if rec.Code != status || rec.Header().Get("Location") != "" {
+		t.Fatalf("%s: answered %d to %q, want %d and no redirect", name, rec.Code, rec.Header().Get("Location"), status)
+	}
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || !strings.Contains(body, reason) || !strings.Contains(body, back) {
+		t.Fatalf("%s: page %q lacks %q or %q", name, body, reason, back)
+	}
 }
