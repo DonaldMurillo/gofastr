@@ -24,11 +24,12 @@
   const L = NS._liveW = {};
   let num = new WeakMap(), conn = '', last = 0, seq = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX;
 
-  // newer: is version a newer than b? "v" and digits (an updated_at)
-  // orders as a number. Any other version, a content hash, has no
+  // newer: is version a newer than b? "v" or "w" and digits (an
+  // updated_at, a version column) order as numbers against the same
+  // prefix. Any other pair, a content hash or two prefixes, has no
   // order: one that differs from b is newer.
-  const ord = (x) => /^v\d+$/.test(x);
-  const newer = (a, b) => !b ? !!a : !!a && a != b && (!ord(a) || !ord(b) || a.length > b.length || a.length == b.length && a > b);
+  const ord = (x) => /^[vw]\d+$/.test(x);
+  const newer = (a, b) => !b ? !!a : !!a && a != b && (!ord(a) || !ord(b) || a[0] != b[0] || a.length > b.length || a.length == b.length && a > b);
   const key = (e, id) => e + '#' + id;
   const split = (s) => { const i = s.lastIndexOf('.'); return [s.slice(0, i), s.slice(i + 1)]; };
   const nodes = (r, col) => document.querySelectorAll('[data-cui-live-field="' + CSS.escape(r.e + '.' + col) + '"][data-cui-live-id="' + CSS.escape(r.id) + '"]');
