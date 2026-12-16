@@ -73,9 +73,9 @@
   }
 
   // The live-data module (core-ui/live) gets every frame, for its id,
-  // and reads the live ones. Until it loads, the last few live frames
-  // wait for it (it needs the connection's first frame, its live id).
-  const live = (e) => NS._live ? NS._live(e) : e.type == 'live' && (NS._liveq = [...(NS._liveq || []).slice(-3), e]);
+  // and reads the live ones. Until it loads, the connection's first
+  // frame (its live id) and the last three live frames after it wait.
+  const live = (e) => NS._live ? NS._live(e) : e.type == 'live' && (/"c"/.test(e.data) ? NS._liveq = [e] : (NS._liveq ||= []).push(e) > 4 && NS._liveq.splice(1, 1));
 
   function connect() {
     // One stream at a time: a connect while one is open (a rescan
