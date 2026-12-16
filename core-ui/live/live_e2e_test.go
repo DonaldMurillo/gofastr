@@ -573,3 +573,30 @@ func TestLiveWaitingWriteIsNotRebasedOverAnotherSessionsChange(t *testing.T) {
 		t.Fatalf("after both conflicts = %q, want the other session's medium", got)
 	}
 }
+
+// A write that moves a sibling field too (a hook setting completed_at
+// along with status) reaches the writer's page through its answer, which
+// renders every field the page holds of the record: the stream does not
+// mark the writer's own record.
+func TestLiveAnswerRefreshesEveryHeldField(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string {
+		return f.region("sum", "sum") + f.option("42", "priority", "urgent") + f.field("42", "priority") + f.field("42", "status")
+	})
+	f.mutAfter = func(int) { f.recs["42"].f["status"] = "triaged" }
+	a := open(t, f)
+	// Every later sync waits, so only the write's answer can bring status.
+	held := make(chan struct{})
+	defer close(held)
+	f.mu.Lock()
+	syncs := len(f.syncs)
+	f.syncHook = func(i int) chan struct{} {
+		if i >= syncs {
+			return held
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
+	until(t, a, texts("42", "priority")+` === 'urgent'`)
+	until(t, a, texts("42", "status")+` === 'triaged'`)
+}

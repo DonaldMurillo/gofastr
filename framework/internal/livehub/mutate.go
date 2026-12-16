@@ -22,17 +22,19 @@ import (
 const ConnHeader = "X-Gofastr-Live"
 
 type mutationRequest struct {
-	Entity  string `json:"e"`
-	ID      string `json:"id"`
-	Field   string `json:"field"`
-	Value   string `json:"value"`
-	Version string `json:"v"`
-	Key     string `json:"k"`
+	Entity  string   `json:"e"`
+	ID      string   `json:"id"`
+	Field   string   `json:"field"`
+	Value   string   `json:"value"`
+	Version string   `json:"v"`
+	Key     string   `json:"k"`
+	Held    []string `json:"fs"` // the record's other fields the page shows
 }
 
 // mutationResponse is a 200: the version the caller's write committed,
 // read inside its transaction ("" when that read failed), and the record
-// as the caller reads it after the commit, left out when that read fails.
+// as the caller reads it after the commit, the written field and every
+// held one rendered, left out when that read fails.
 type mutationResponse struct {
 	V   string     `json:"v"`
 	Cur *recordOut `json:"cur,omitempty"`
@@ -87,12 +89,12 @@ func (h *Hub) ServeMutation(w http.ResponseWriter, r *http.Request, name string)
 	committed, err := h.run(ctx, m, f, c)
 	switch {
 	case errors.Is(err, ErrConflict):
-		h.answerConflict(w, r, isForm, f, req.ID)
+		h.answerConflict(w, r, isForm, f, req.ID, req.Held)
 	case err != nil:
 		h.answerFailure(w, r, isForm, name, err)
 	default:
 		out := mutationResponse{V: committed}
-		if cur, ok := h.readField(ctx, f, req.ID); ok {
+		if cur, ok := h.readField(ctx, f, req.ID, req.Held); ok {
 			out.Cur = &cur
 		}
 		h.answer(w, r, isForm, http.StatusOK, out)
@@ -128,8 +130,8 @@ func (h *Hub) answerFailure(w http.ResponseWriter, r *http.Request, isForm bool,
 
 // answerConflict answers 409 with the record as the caller reads it, or
 // 404 when the caller cannot read it.
-func (h *Hub) answerConflict(w http.ResponseWriter, r *http.Request, isForm bool, f *FieldSpec, id string) {
-	cur, ok := h.readField(r.Context(), f, id)
+func (h *Hub) answerConflict(w http.ResponseWriter, r *http.Request, isForm bool, f *FieldSpec, id string, held []string) {
+	cur, ok := h.readField(r.Context(), f, id, held)
 	if !ok {
 		h.answer(w, r, isForm, http.StatusNotFound, nil)
 		return
@@ -182,8 +184,11 @@ func (h *Hub) readVersion(ctx context.Context, entity, id string) string {
 	return h.Version(entity, row)
 }
 
-// readField reads record id as the caller and renders f's column of it.
-func (h *Hub) readField(ctx context.Context, f *FieldSpec, id string) (recordOut, bool) {
+// readField reads record id as the caller and renders f's column of it,
+// and each held column a field of f's entity renders: a write can move a
+// sibling field (a hook's completed_at), and the writer's own page hears
+// of its record only through this answer.
+func (h *Hub) readField(ctx context.Context, f *FieldSpec, id string, held []string) (recordOut, bool) {
 	rd, err := h.env.Reader(ctx, f.Entity)
 	if err != nil {
 		return recordOut{}, false
@@ -192,7 +197,16 @@ func (h *Hub) readField(ctx context.Context, f *FieldSpec, id string) (recordOut
 	if err != nil || row == nil {
 		return recordOut{}, false
 	}
-	return recordOut{V: h.Version(f.Entity, row), F: map[string]render.HTML{f.Column: f.Render(ctx, row)}}, true
+	out := recordOut{V: h.Version(f.Entity, row), F: map[string]render.HTML{f.Column: f.Render(ctx, row)}}
+	for _, col := range held {
+		if _, done := out.F[col]; done {
+			continue
+		}
+		if s := h.field(f.Entity, col); s != nil {
+			out.F[col] = s.Render(ctx, row)
+		}
+	}
+	return out, true
 }
 
 // answer writes out with status, a 303 for a form post, or the shared
@@ -274,7 +288,7 @@ func readMutation(r *http.Request) (mutationRequest, bool, error) {
 		if body.Version != "" {
 			req.Version = body.Version
 		}
-		req.Value, req.Key = body.Value, body.Key
+		req.Value, req.Key, req.Held = body.Value, body.Key, body.Held
 		return req, false, nil
 	}
 	if ct == "multipart/form-data" {

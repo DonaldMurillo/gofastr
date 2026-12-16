@@ -137,11 +137,12 @@ type syncReq struct {
 
 type mutReq struct {
 	Name   string
-	ID     string `json:"id"`
-	Field  string `json:"field"`
-	Value  string `json:"value"`
-	V      string `json:"v"`
-	K      string `json:"k"`
+	ID     string   `json:"id"`
+	Field  string   `json:"field"`
+	Value  string   `json:"value"`
+	V      string   `json:"v"`
+	K      string   `json:"k"`
+	Fs     []string `json:"fs"`
 	IdemK  string
 	Conn   string
 	CSRF   string
@@ -516,7 +517,8 @@ func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 		answer(200, map[string]any{"v": f.ver(own)})
 		return
 	}
-	answer(200, map[string]any{"v": f.ver(own), "cur": map[string]any{"v": f.ver(rec.v), "f": map[string]string{m.Field: html.EscapeString(rec.f[m.Field])}}})
+	// cur renders the written field and every one the page holds.
+	answer(200, map[string]any{"v": f.ver(own), "cur": map[string]any{"v": f.ver(rec.v), "f": f.fieldsOf(rec, append([]string{m.Field}, m.Fs...))}})
 }
 
 // refuseMut answers a write that commits nothing: a retry of one whose

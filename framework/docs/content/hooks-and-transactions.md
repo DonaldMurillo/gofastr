@@ -193,6 +193,8 @@ Inside `AfterUpdate` or `AfterDelete`, inspect the row's prior state using the p
 - **`crud.AuditPreImageSnakeFromContext(ctx) map[string]any`**: map keyed by `snake_case` DB column names.
 - **`crud.AuditPreImageFromContext(ctx) map[string]any`**: raw map keyed by the handler's `JSONCase` (`camelCase` by default—not `snake_case`).
 
+On Postgres the read that takes the pre-image locks the row (`SELECT ... FOR UPDATE`). A second writer of the same row waits there until the first commits, then reads what the first wrote, so its pre-image is never a value another writer already replaced. SQLite runs one writer at a time, so it needs no lock.
+
 ```go
 pre := crud.AuditPreImageSnakeFromContext(ctx)
 if pre != nil && pre["status_id"] != data.(map[string]any)["statusId"] {
