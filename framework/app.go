@@ -251,6 +251,7 @@ type App struct {
 	outboxConsumers []outboxConsumerDecl
 
 	fanout fanout.Fanout
+	live   liveState
 
 	secret          []byte
 	previousSecrets [][]byte
@@ -1179,6 +1180,7 @@ func NewApp(opts ...AppOption) *App {
 	a.attachEventFanout()
 	a.wireModules()
 	a.attachAccessFanout()
+	a.buildLive()
 	a.prepareIdempotency()
 	a.warnLocalModuleToggles()
 	a.checkCustomChainOptions()
@@ -1584,6 +1586,9 @@ func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 		ch.Outbox = a.outbox
 	}
 	ch.Registry = a.Registry
+	if a.live.hub != nil {
+		ch.Changes = a.live.hub
+	}
 	return ch
 }
 

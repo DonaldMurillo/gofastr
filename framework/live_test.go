@@ -1,0 +1,381 @@
+package framework
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
+	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
+	"github.com/DonaldMurillo/gofastr/framework/live"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
+)
+
+type liveUser struct{ id string }
+
+func (u *liveUser) GetID() string    { return u.id }
+func (u *liveUser) GetEmail() string { return u.id + "@example.test" }
+
+func liveAs(uid string) context.Context {
+	return handler.SetUser(context.Background(), &liveUser{uid})
+}
+
+// liveConn stands in for an open stream.
+type liveConn struct {
+	id, uid string
+	mu      sync.Mutex
+	stale   map[int]bool
+}
+
+func (c *liveConn) ID() string     { return c.id }
+func (c *liveConn) UserID() string { return c.uid }
+func (c *liveConn) Stale(subs ...int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range subs {
+		c.stale[s] = true
+	}
+}
+func (c *liveConn) Resync() {}
+func (c *liveConn) Flush()  {}
+
+func (c *liveConn) take() []int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []int
+	for s := range c.stale {
+		out = append(out, s)
+	}
+	clear(c.stale)
+	sort.Ints(out)
+	return out
+}
+
+var liveSeq atomic.Int64
+
+// liveFixture is an App with an owner-scoped notes entity, a board region
+// per group, the title field and two mutations.
+type liveFixture struct {
+	t        *testing.T
+	app      *App
+	ent      string
+	ch       *crud.CrudHandler
+	board    *live.Region
+	title    *live.Field
+	set      *live.Mutation
+	conflict *live.Mutation
+}
+
+func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
+	t.Helper()
+	ownertest.Install[*liveUser](t)
+	ent := fmt.Sprintf("livenotes%d", liveSeq.Add(1))
+	a := NewApp(WithDB(db), WithSecret(strings.Repeat("k", 32)), WithConfig(AppConfig{Name: ent}))
+	a.Entity(ent, entity.EntityConfig{
+		Table: ent,
+		Scope: &entity.ScopeConfig{OwnerField: "owner_id"},
+		Fields: []schema.Field{
+			{Name: "title", Type: schema.String},
+			{Name: "grp", Type: schema.String},
+			{Name: "owner_id", Type: schema.String},
+		},
+	})
+	if err := AutoMigrate(db, a.Registry); err != nil {
+		t.Fatalf("AutoMigrate: %v", err)
+	}
+	a.Mount(uihost.New(app.NewApp(ent)))
+	ch, err := a.CrudHandler(ent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &liveFixture{t: t, app: a, ent: ent, ch: ch}
+	f.title = live.NewField(ent, "title", func(_ context.Context, row map[string]any) render.HTML {
+		return render.HTML(html.EscapeString(fmt.Sprint(row["title"])))
+	})
+	f.board = live.NewRegion(ent+"board", func(ctx context.Context, p live.Params) (render.HTML, error) {
+		rows, err := ch.ListAll(crud.WithReadHooks(ctx), crud.ListOptions{})
+		if err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		for _, r := range rows {
+			if r["grp"] == p["grp"] {
+				b.WriteString(string(f.title.Render(ctx, r)))
+			}
+		}
+		return render.HTML(b.String()), nil
+	}, live.On(ent, "grp"))
+	f.set = live.NewMutation(ent+"set", func(ctx context.Context, c live.Change) error {
+		row, err := ch.GetOne(ctx, c.ID, nil)
+		if err != nil {
+			return err
+		}
+		if c.Version != "" && livehub.Version(row) != c.Version {
+			return live.ErrConflict
+		}
+		_, err = ch.UpdateOne(ctx, c.ID, map[string]any{c.Field: c.Value})
+		return err
+	})
+	f.conflict = live.NewMutation(ent+"conflict", func(context.Context, live.Change) error { return live.ErrConflict })
+	return f
+}
+
+func (f *liveFixture) create(uid, grp, title string) string {
+	f.t.Helper()
+	row, err := f.ch.CreateOne(liveAs(uid), map[string]any{"grp": grp, "title": title})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return fmt.Sprint(row["id"])
+}
+
+func (f *liveFixture) open(id, uid string) *liveConn {
+	c := &liveConn{id: id, uid: uid, stale: map[int]bool{}}
+	f.app.live.hub.Open(c)
+	return c
+}
+
+var liveDescRe = regexp.MustCompile(`data-cui-live="([^"]+)" data-cui-live-tag="([^"]+)"`)
+
+// desc renders the board for grp as uid, as the first page load does, and
+// returns its descriptor and tag.
+func (f *liveFixture) desc(uid, grp string) (string, string) {
+	f.t.Helper()
+	out := f.board.Render(livehub.WithHub(liveAs(uid), f.app.live.hub), live.Params{"grp": grp})
+	m := liveDescRe.FindStringSubmatch(string(out))
+	if m == nil {
+		f.t.Fatalf("region markup carries no descriptor: %s", out)
+	}
+	return m[1], m[2]
+}
+
+func (f *liveFixture) send(uid string, req *http.Request) *httptest.ResponseRecorder {
+	req = req.WithContext(handler.SetUser(req.Context(), &liveUser{uid}))
+	rec := httptest.NewRecorder()
+	f.app.router.ServeHTTP(rec, req)
+	return rec
+}
+
+func (f *liveFixture) postJSON(uid, path string, body any, header map[string]string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	return f.send(uid, req)
+}
+
+type liveSyncOut struct {
+	Subs map[string]struct {
+		Tag  string `json:"tag"`
+		HTML string `json:"html"`
+	} `json:"subs"`
+	Gone []int `json:"gone"`
+	Recs map[string]map[string]struct {
+		V string            `json:"v"`
+		F map[string]string `json:"f"`
+	} `json:"recs"`
+	Lost map[string][]string `json:"lost"`
+}
+
+func (f *liveFixture) sync(uid string, body map[string]any) (liveSyncOut, string) {
+	f.t.Helper()
+	rec := f.postJSON(uid, livehub.SyncPath, body, nil)
+	if rec.Code != http.StatusOK {
+		f.t.Fatalf("sync: %d %s", rec.Code, rec.Body)
+	}
+	var out liveSyncOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		f.t.Fatal(err)
+	}
+	return out, rec.Body.String()
+}
+
+func (f *liveFixture) version(uid, id string) string {
+	f.t.Helper()
+	row, err := f.ch.GetOne(liveAs(uid), id, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return livehub.Version(row)
+}
+
+func TestLiveSyncRendersWhatChanged(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, db)
+		n1 := f.create("u1", "a", "one")
+		c := f.open("c1", "u1")
+		d, tag := f.desc("u1", "a")
+		req := map[string]any{
+			"c":      "c1",
+			"subs":   []map[string]any{{"i": 1, "d": d, "tag": tag}},
+			"recs":   map[string]map[string]string{f.ent: {n1: "old"}},
+			"fields": map[string][]string{f.ent: {"title"}},
+		}
+		out, _ := f.sync("u1", req)
+		if len(out.Subs) != 0 {
+			t.Fatalf("unchanged region came back: %v", out.Subs)
+		}
+		if got := out.Recs[f.ent][n1].F["title"]; got != "one" {
+			t.Fatalf("record title %q, want one", got)
+		}
+
+		if _, err := f.ch.UpdateOne(liveAs("u1"), n1, map[string]any{"title": "two"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.take(); !slices.Equal(got, []int{0, 1}) {
+			t.Fatalf("update marked %v, want [0 1]", got)
+		}
+		out, _ = f.sync("u1", req)
+		if !strings.Contains(out.Subs["1"].HTML, "two") {
+			t.Fatalf("region after update: %+v", out.Subs)
+		}
+	})
+}
+
+// writeAroundSavepoint commits a write to n2 in a transaction whose
+// savepoint wrote n1 and rolled back.
+func (f *liveFixture) writeAroundSavepoint(t *testing.T, c *liveConn, n1, n2 string) {
+	t.Helper()
+	boom := errors.New("boom")
+	err := f.app.InTx(liveAs("u1"), func(ctx context.Context, _ *sql.Tx) error {
+		_ = f.app.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error {
+			if _, err := f.ch.UpdateOne(ctx, n1, map[string]any{"title": "y"}); err != nil {
+				return err
+			}
+			return boom
+		})
+		if _, err := f.ch.UpdateOne(ctx, n2, map[string]any{"title": "z"}); err != nil {
+			return err
+		}
+		if got := c.take(); len(got) != 0 {
+			t.Errorf("marked %v before commit", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLiveRollbackAndSavepointDropChanges(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, db)
+		n1, n2 := f.create("u1", "a", "one"), f.create("u1", "b", "two")
+		c := f.open("c1", "u1")
+		da, ta := f.desc("u1", "a")
+		db_, tb := f.desc("u1", "b")
+		f.sync("u1", map[string]any{"c": "c1", "subs": []map[string]any{{"i": 1, "d": da, "tag": ta}, {"i": 2, "d": db_, "tag": tb}}})
+
+		boom := errors.New("boom")
+		err := f.app.InTx(liveAs("u1"), func(ctx context.Context, _ *sql.Tx) error {
+			if _, err := f.ch.UpdateOne(ctx, n1, map[string]any{"title": "x"}); err != nil {
+				return err
+			}
+			return boom
+		})
+		if !errors.Is(err, boom) {
+			t.Fatal(err)
+		}
+		if got := c.take(); len(got) != 0 {
+			t.Fatalf("rolled-back write marked %v", got)
+		}
+
+		f.writeAroundSavepoint(t, c, n1, n2)
+		if got := c.take(); !slices.Equal(got, []int{2}) {
+			t.Fatalf("commit with a rolled-back savepoint marked %v, want [2]", got)
+		}
+	})
+}
+
+type liveAnswer struct {
+	V     string            `json:"v"`
+	F     map[string]string `json:"f"`
+	Error string            `json:"error"`
+}
+
+func (f *liveFixture) mutate(path string, body map[string]any, headers map[string]string) (*httptest.ResponseRecorder, liveAnswer) {
+	rec := f.postJSON("u1", path, body, headers)
+	var out liveAnswer
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec, out
+}
+
+func TestLiveMutation(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, db)
+		n1 := f.create("u1", "a", "one")
+		mine, other := f.open("tab1", "u1"), f.open("tab2", "u1")
+		d, tag := f.desc("u1", "a")
+		for _, id := range []string{"tab1", "tab2"} {
+			f.sync("u1", map[string]any{"c": id, "subs": []map[string]any{{"i": 1, "d": d, "tag": tag}}, "recs": map[string]map[string]string{f.ent: {n1: ""}}})
+		}
+		path := livehub.MutationPath(f.ent+"set") + "?e=" + f.ent
+		v := f.version("u1", n1)
+
+		rec, out := f.mutate(path, map[string]any{"id": n1, "field": "title", "value": "fresh", "v": v}, map[string]string{livehub.ConnHeader: "tab1"})
+		if rec.Code != http.StatusOK || out.F["title"] != "fresh" || out.V == v || out.V == "" {
+			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
+		}
+		if got := mine.take(); !slices.Equal(got, []int{1}) {
+			t.Fatalf("originating tab marked %v, want only its region [1]", got)
+		}
+		if got := other.take(); !slices.Equal(got, []int{0, 1}) {
+			t.Fatalf("other tab marked %v, want [0 1]", got)
+		}
+
+		rec, out = f.mutate(path, map[string]any{"id": n1, "field": "title", "value": "late", "v": v}, nil)
+		if rec.Code != http.StatusConflict || out.F["title"] != "fresh" || out.Error != "Updated elsewhere" || out.V != f.version("u1", n1) {
+			t.Fatalf("stale write: %d %s", rec.Code, rec.Body)
+		}
+	})
+}
+
+func TestLiveFormPost(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, db)
+		n1 := f.create("u1", "a", "one")
+		row, _ := f.ch.GetOne(liveAs("u1"), n1, nil)
+		attrs := f.title.Option(livehub.WithHub(liveAs("u1"), f.app.live.hub), row, f.set, "by form")
+		if attrs["formmethod"] != "post" || attrs["data-cui-live-predict"] != "by form" {
+			t.Fatalf("option attrs: %v", attrs)
+		}
+		post := func(referer string) *httptest.ResponseRecorder {
+			form := url.Values{attrs["name"]: {attrs["value"]}}
+			req := httptest.NewRequest(http.MethodPost, attrs["formaction"], strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Referer", referer)
+			return f.send("u1", req)
+		}
+		if rec := post("http://example.com/board?tab=2"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/board?tab=2" {
+			t.Fatalf("form post: %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		if row, _ := f.ch.GetOne(liveAs("u1"), n1, nil); row["title"] != "by form" {
+			t.Fatalf("form post did not write: %v", row["title"])
+		}
+		if rec := post("http://elsewhere.test/phish"); rec.Header().Get("Location") != "/" {
+			t.Fatalf("form post from another referer redirected to %q, want /", rec.Header().Get("Location"))
+		}
+	})
+}
