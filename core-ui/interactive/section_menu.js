@@ -137,24 +137,27 @@
   // group's header) leaves visible. A page already clear of it stays.
   // A sheet's stylesheet may land after it opens, so a list with no
   // scroller yet is retried for a few frames.
-  function reveal(scope, tries, useServerMark) {
+  function reveal(scope, tries, useServerMark, keepRestored) {
     if (!scope) return;
     const a = currentLink(scope, useServerMark !== false);
     if (!a) {
-      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark));
+      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark, keepRestored));
       return;
     }
     if (!a.getClientRects().length) {
       if (tries && getComputedStyle(scope).display !== 'none') {
-        requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark));
+        requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark, keepRestored));
       }
       return;
     }
     const box = scroller(a);
     if (!box) {
-      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark));
+      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark, keepRestored));
       return;
     }
+    // Reload restored the reader's exact rail scroll position synchronously;
+    // keep it instead of jumping the rail back to the active item.
+    if (keepRestored && box._cuiScrollRestored) return;
     const b = box.getBoundingClientRect();
     const bar = box.querySelector('.cui-section-menu__sheet-top');
     const head = a.closest('.cui-section-menu__group');
@@ -196,10 +199,13 @@
     }
     // A menu the client cache restores keeps the hidden items and
     // marks of its last filter but not the box's text: settle the list
-    // to what the box says now.
-    if (input) filter(menu, input.value);
+    // to what the box says now without clobbering a restored rail scroll
+    // offset when the list is already unfiltered.
+    if (input && (input.value || menu.querySelector('.cui-section-menu__mark, .cui-section-menu__item[hidden]'))) {
+      filter(menu, input.value);
+    }
     sync(menu, true);
-    reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, true);
+    reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, true, true);
   }
 
   // The arrival pass: at load, after an island swap and after a client
@@ -214,13 +220,17 @@
   NS._moduleScanners[NAME] = scan;
 
   // A menu the navigation swapped in carries the server's mark for the
-  // new page; one that stayed may still carry the old page's.
+  // new page; one that stayed may still carry the old page's. A same-route
+  // query change (SPA GET form submit, filter, tab) stays on the same
+  // page, so leave the reader's rail scroll position alone.
   window.addEventListener('gofastr:navigate', (e) => {
-    const root = e.detail && e.detail.root;
+    const d = e.detail || {};
+    const root = d.root;
+    const sameRoute = !!(d.prevPath && d.path && d.prevPath.split('?')[0] === d.path.split('?')[0]);
     for (const menu of document.querySelectorAll(ROOT)) {
       const fresh = !!(root && root.contains && root.contains(menu));
       sync(menu, fresh);
-      reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, fresh);
+      if (!sameRoute || fresh) reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, fresh);
     }
   });
   // The sheet mounts when it opens: wire its filter and bring the

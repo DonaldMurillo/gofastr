@@ -33,7 +33,7 @@ var (
 var formGuides = map[string]componentGuide{
 	"form": {
 		Use:     "Use Form for server-validated submissions, CSRF-protected POST forms, or forms that render a top-of-form validation summary. Use Method \"GET\" for non-mutating filter forms that reflect state in the URL.",
-		Notes:   "Action is required and panics if empty or unsafe; Method defaults to \"POST\" (\"GET\" or \"POST\" only). Pass Ctx on POST forms so Form emits the masked _csrf hidden input automatically. Setting Errors or Summary requires ID (the summary derives <ID>-errors) and pairs with ui.FormFieldFor per field. For JSON RPC forms, return handler.ValidationError so formerrors.js populates [data-hui-field-error] inline without a page reload. SubmitLabel defaults to \"Save\"; set HideSubmit for custom action rows, Wide to lift the readable-measure cap around FormFrame, Multipart for file uploads, and LeaveGuard to warn before discarding unsaved edits.",
+		Notes:   "Action is required and panics if empty or unsafe; Method defaults to \"POST\" (\"GET\" or \"POST\" only). GET forms emit data-cui-spa by default so filter and query forms swap in place without a full reload (set NativeSubmit: true to force a native browser navigation); POST forms stay native by default and accept SPA: true to opt into data-cui-spa. Pass Ctx on POST forms so Form emits the masked _csrf hidden input automatically. Setting Errors or Summary requires ID (the summary derives <ID>-errors) and pairs with ui.FormFieldFor per field. For JSON RPC forms, return handler.ValidationError so formerrors.js populates [data-hui-field-error] inline without a page reload. SubmitLabel defaults to \"Save\"; set HideSubmit for custom action rows, Wide to lift the readable-measure cap around FormFrame, Multipart for file uploads, and LeaveGuard to warn before discarding unsaved edits.",
 		Symbols: []string{"Form", "FormConfig", "FormFieldFor", "FieldErrors"},
 		Related: []string{
 			"formfield",
@@ -78,10 +78,17 @@ var formGuides = map[string]componentGuide{
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "Help, required, error, and reserved error slot",
-				Description: "Compares a field wired with Help, Required, and Error against a field reserving an error slot for RPC validation.",
-				Demo:        exampleFormFieldStates,
+				Title:       "Live FormFieldFor error recovery",
+				Description: "Submit a different workspace handle to clear the FormFieldFor error in place; ReserveError holds the error line so the button stays put.",
+				RenderCtx:   exampleFormFieldStates,
 				Source:      []string{"exampleFormFieldStates"},
+			},
+			{
+				ID:          "custom-control",
+				Title:       "Wrapping composite controls with ReserveError",
+				Description: "Pass a builder callback into FormField to wire headless.FieldControl onto composite controls like PasswordInput without duplicating id, aria-describedby, or reserved error markup.",
+				Demo:        exampleFormFieldCustomControl,
+				Source:      []string{"exampleFormFieldCustomControl"},
 			},
 		},
 	},
@@ -640,38 +647,73 @@ func exampleFormLeaveGuard() render.HTML {
 	)
 }
 
-func exampleFormFieldStates() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-		ui.FormField(ui.FormFieldConfig{
-			Label:    "Workspace handle",
-			For:      "guide-ff-handle",
-			Required: true,
-			Help:     "Lowercase letters and hyphens, 3 to 24 characters.",
-			Error:    "Handle is already taken.",
-			Input: func(c headless.FieldControl) render.HTML {
-				return ui.Control(ui.ControlConfig{
-					Field:        c,
-					Type:         "text",
-					Name:         "guide-handle",
-					Value:        "meridian",
-					NoSpellCheck: true,
-				})
+func exampleFormFieldStates(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	handle := "meridian"
+	if q.Has("guide-handle") {
+		handle = strings.TrimSpace(q.Get("guide-handle"))
+	}
+	errs := ui.FieldErrors{}
+	switch {
+	case handle == "":
+		errs["guide-handle"] = "Workspace handle is required."
+	case handle == "meridian":
+		errs["guide-handle"] = "Handle is already taken."
+	case !isSlugToken(handle):
+		errs["guide-handle"] = "Use lowercase letters, digits, and hyphens (3+ chars)."
+	}
+	status := "Taken (try another handle)"
+	if len(errs) == 0 {
+		status = "Available: " + handle
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.Form(ui.FormConfig{
+				ID:          "guide-ff-form",
+				Action:      "/components/formfield",
+				Method:      "GET",
+				NoValidate:  true,
+				SubmitLabel: "Check handle",
 			},
-		}),
-		ui.FormField(ui.FormFieldConfig{
-			Label:        "Webhook secret",
-			For:          "guide-ff-secret",
-			Help:         "ReserveError keeps an empty error slot so RPC feedback avoids layout shift.",
-			ReserveError: true,
-			Input: func(c headless.FieldControl) render.HTML {
-				return ui.PasswordInput(ui.PasswordInputConfig{
-					Field:        c,
-					Name:         "guide-secret",
-					Autocomplete: "off",
-				})
-			},
-		}),
+				ui.FormFieldFor(errs, "guide-handle", ui.FormFieldConfig{
+					Label:        "Workspace handle",
+					For:          "guide-ff-handle",
+					Required:     true,
+					Help:         "Lowercase letters, digits, and hyphens (3+ chars).",
+					ReserveError: true,
+					Input: func(c headless.FieldControl) render.HTML {
+						return ui.Control(ui.ControlConfig{
+							Field:        c,
+							Type:         "text",
+							Name:         "guide-handle",
+							Value:        handle,
+							NoSpellCheck: true,
+						})
+					},
+				}),
+			),
+			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-ff-status": ""}},
+				render.Text("Handle status: "),
+				html.Strong(html.TextConfig{}, render.Text(status)),
+			),
+		),
 	)
+}
+
+func exampleFormFieldCustomControl() render.HTML {
+	return ui.FormField(ui.FormFieldConfig{
+		Label:        "Webhook secret",
+		For:          "guide-ff-secret",
+		Help:         "ReserveError keeps an empty error slot so RPC feedback avoids layout shift.",
+		ReserveError: true,
+		Input: func(c headless.FieldControl) render.HTML {
+			return ui.PasswordInput(ui.PasswordInputConfig{
+				Field:        c,
+				Name:         "guide-secret",
+				Autocomplete: "off",
+			})
+		},
+	})
 }
 
 func exampleFormSectionGrouped(ctx context.Context) render.HTML {

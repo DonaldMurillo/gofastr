@@ -365,3 +365,17 @@ func TestReserveRenderedEdges(t *testing.T) {
 		t.Errorf("UniqueID after a late ReserveRendered = %q, want late-2", got)
 	}
 }
+
+func TestRequestPathContext(t *testing.T) {
+	var nilCtx context.Context
+	if got := RequestPath(nilCtx); got != "" {
+		t.Errorf("RequestPath(nil) = %q, want empty", got)
+	}
+	if got := RequestPath(context.Background()); got != "" {
+		t.Errorf("RequestPath(empty) = %q, want empty", got)
+	}
+	ctx := WithRequestPath(nilCtx, "/components/slider")
+	if got := RequestPath(ctx); got != "/components/slider" {
+		t.Errorf("RequestPath = %q, want /components/slider", got)
+	}
+}

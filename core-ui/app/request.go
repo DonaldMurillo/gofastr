@@ -72,7 +72,11 @@ func WithRequest(ctx context.Context, r *http.Request) context.Context {
 	if r == nil {
 		return ctx
 	}
-	return context.WithValue(render.WithIDScope(ctx), requestContextKey{}, r)
+	ctx = render.WithIDScope(ctx)
+	if r.URL != nil && r.URL.Path != "" {
+		ctx = render.WithRequestPath(ctx, r.URL.Path)
+	}
+	return context.WithValue(ctx, requestContextKey{}, r)
 }
 
 // RequestFromContext returns the *http.Request associated with ctx, or nil if none was set.

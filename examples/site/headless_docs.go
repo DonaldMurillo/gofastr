@@ -58,10 +58,10 @@ var headlessGuides = map[string]headlessGuide{
 		Notes:       "Name is required so the control submits a value. Value is escaped as the element body (with a leading newline preserved via html.TextAreaContent), not an attribute. Empty text is left to Required; the server remains the authority on JSON validity.",
 	},
 	"Password": {
-		Summary:     "Renders a password input and show/hide toggle button inside an affix shell, with spellcheck and autocapitalize disabled, clipboard protection, and aria-pressed reveal state.",
+		Summary:     "Renders a password input and show/hide reveal button inside an affix shell, with spellcheck and autocapitalize disabled and clipboard protection.",
 		Description: "Compose headless.Password inside headless.Field so FieldControl wires ID, DescribedBy, Invalid, and Required. The headless behavior module handles clicks on data-hui-reveal, toggling the input between password and text while keeping focus and the caret at the end of the value.",
 		Source:      []string{"headlessPasswordExample"},
-		Notes:       "The reveal toggle keeps one accessible name (Show password) and visible label (Show) while conveying visibility through aria-pressed, preventing confusing \"Hide password, pressed\" announcements. Setting Disabled disables both the input and the reveal button, and headless-copy refuses to copy inputs carrying data-hui-password even while revealed.",
+		Notes:       "The reveal button is an action button without aria-pressed: clicking swaps both its visible label (Show / Hide) and accessible name (Show password / Hide password) via data-hui-reveal-hide and data-hui-reveal-hide-label. Setting Disabled disables both the input and the reveal button, and headless-copy refuses to copy inputs carrying data-hui-password even while revealed.",
 	},
 	"OneTimeCode": {
 		Summary:     "Renders separate, tabbable, pasteable per-digit inputs backed by a canonical single text input carrying name, pattern, minlength, maxlength, and autocomplete=\"one-time-code\".",

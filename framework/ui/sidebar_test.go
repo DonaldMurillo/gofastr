@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -564,5 +565,23 @@ func TestSidebarDrawerTriggerMatchesShellTrigger(t *testing.T) {
 	cfg.NativeMobile = true
 	if native := string(ui.SidebarDrawerTrigger(cfg)); !strings.Contains(native, "fui-sidebar__hamburger--native") {
 		t.Errorf("NativeMobile standalone trigger lacks the --native class:\n%s", native)
+	}
+}
+
+func TestSidebarResolvesCurrentPathFromContext(t *testing.T) {
+	ctx := render.WithRequestPath(context.Background(), "/settings/security")
+	out := string(component.RenderComponentCtx(ctx, ui.Sidebar(ui.SidebarConfig{
+		Items: []ui.SidebarItem{
+			{Label: "Settings", Children: []ui.SidebarItem{
+				{Label: "Profile", Href: "/settings/profile"},
+				{Label: "Security", Href: "/settings/security"},
+			}},
+		},
+	})))
+	if !strings.Contains(out, `href="/settings/security"`) || !strings.Contains(out, `aria-current="page"`) {
+		t.Errorf("Sidebar did not mark active link from render.RequestPath(ctx):\n%s", out)
+	}
+	if !strings.Contains(out, `open=""`) {
+		t.Errorf("Sidebar did not open ancestor group for context path:\n%s", out)
 	}
 }

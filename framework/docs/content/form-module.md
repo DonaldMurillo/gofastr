@@ -97,6 +97,7 @@ For standalone summaries, render `ui.ValidationSummary` with `FieldLabels` and `
 
 ## Form patterns
 
+- **Client-side GET forms by default (`ui.Form`, `headless.Form`):** `ui.Form` with `Method: "GET"` emits `data-cui-spa` automatically so filters, search forms, and query-driven controls swap the page in place without a full reload or losing scroll position. Set `NativeSubmit: true` to force a full document GET navigation, or set `SPA: true` on a `POST` form (or `headless.FormProps.SPA`) to opt a POST form into `data-cui-spa` (plain `POST` stays native by default for auth/redirect flows, while mutations use `interactive.Post` / `data-cui-rpc`).
 - **Conditional fields (`ui.ConditionalField`):** Renders visible on SSR (accessible without JS); `headless-when` hides and disables non-matching regions (`WhenValue` or `WhenValues`, mutually exclusive, non-empty) so hidden controls don't submit. Still validate on the server.
 - **Record form frame (`ui.FormFrame`):** Two-column layout switching via container query at 48rem (`SideWidth`: `FormFrameSideNarrow` 12rem, default 16rem, `FormFrameSideWide` 22rem; `SidePanel: true` for a sticky bordered rail). Note that `ui.Form` caps width at `--ui-form-max` (42rem) by default—widen `--ui-form-max` or place `FormFrame` outside the capped width to let it split.
 - **Step wizard (`ui.StepWizard`):** Server-driven multi-step POST form; pass `ID`, `CurrentStep`, and `Errors` to focus the validation summary on failure.

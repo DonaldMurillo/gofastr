@@ -440,6 +440,22 @@
     }
   };
   _adopt();
+  const EL_SCROLL_KEY = 'gofastr:el-scroll';
+  let _elScroll = new Map();
+  try {
+    const o = _json(sessionStorage.getItem(EL_SCROLL_KEY));
+    if (o && typeof o === 'object') _elScroll = new Map(Object.entries(o));
+  } catch (_) {}
+  const _saveElScroll = () => {
+    let dirty = false;
+    for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
+      const k = el.getAttribute('data-cui-scroll-persist');
+      if (k) { _elScroll.set(k, el.scrollTop | 0); dirty = true; }
+    }
+    const toc = document.querySelector('[data-hui-toc] a.is-active, [data-hui-rail] a.is-active');
+    if (toc) { _elScroll.set('toc:' + location.pathname, toc.getAttribute('href') || ''); dirty = true; }
+    if (dirty) try { sessionStorage.setItem(EL_SCROLL_KEY, JSON.stringify(Object.fromEntries(_elScroll))); } catch (_) {}
+  };
   const _persistScroll = () => {
     const ids = Object.keys(_scrollStore);
     // Cap the persisted map; the oldest ids are the least likely to be
@@ -449,22 +465,70 @@
       for (const id of ids.slice(0, ids.length - 50)) delete _scrollStore[id];
     }
     try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify(_scrollStore)); } catch (_) {}
+    _saveElScroll();
   };
   // Persisted once per gesture on scrollend, and whenever the page is
-  // hidden: a reload or leave, and a background tab the browser may
-  // discard without pagehide, in a browser without scrollend too.
+  // hidden or leaves: a reload or leave, and a background tab the browser
+  // may discard without pagehide, in a browser without scrollend too.
   window.addEventListener('scroll', () => {
     _scrollStore[_entryId] = [scrollX | 0, scrollY | 0];
   }, { passive: true });
   addEventListener('scrollend', _persistScroll);
+  document.addEventListener('scrollend', (e) => {
+    if (e.target?.hasAttribute?.('data-cui-scroll-persist')) _saveElScroll();
+  }, { capture: true, passive: true });
   addEventListener('visibilitychange', () => document.hidden && _persistScroll());
-  // Reload restore: manual scrollRestoration leaves a reloaded page at
-  // the top; the stored position for this entry id puts it back. A URL
-  // fragment wins, the browser's native hash scroll is already right.
-  if (!location.hash && _scrollStore[_entryId]) {
-    const p0 = _scrollStore[_entryId];
-    requestAnimationFrame(() => window.scrollTo(p0[0], p0[1]));
-  }
+  addEventListener('pagehide', _persistScroll);
+  // Pre-paint reload restore: restore persistent disclosures and keyed
+  // scroll containers synchronously before first paint (disclosures first
+  // so scroll containers measure their real height), then restore the
+  // window scroll offset. A URL fragment wins for window scroll; a single
+  // guarded rAF settles if late sheets shift layout height.
+  const _restoreReloadState = () => {
+    for (const d of document.querySelectorAll('details[data-hui-disclosure-persist]')) {
+      const k = d.getAttribute('data-hui-disclosure-persist');
+      if (!k) continue;
+      if (d.querySelector('a[aria-current="page"]')) { d.setAttribute('open', ''); continue; }
+      try {
+        const s = sessionStorage.getItem('gofastr.disclosure.' + encodeURIComponent(k));
+        if (s === '1') d.setAttribute('open', '');
+        else if (s === '0') d.removeAttribute('open');
+      } catch (_) {}
+    }
+    const restored = [];
+    for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
+      const k = el.getAttribute('data-cui-scroll-persist');
+      const y = k && _elScroll.get(k);
+      if (typeof y === 'number') {
+        el.scrollTop = y;
+        el._cuiScrollRestored = true;
+        restored.push([el, y]);
+      }
+    }
+    const tocHref = location.hash || _elScroll.get('toc:' + location.pathname);
+    if (typeof tocHref === 'string' && tocHref) {
+      for (const nav of document.querySelectorAll('[data-hui-toc], [data-hui-rail]')) {
+        for (const a of nav.querySelectorAll('a[href^="#"]')) {
+          if (a.getAttribute('href') === tocHref) {
+            a.classList.add('is-active');
+            a.setAttribute('aria-current', 'true');
+            break;
+          }
+        }
+      }
+    }
+    const p0 = !location.hash && _scrollStore[_entryId];
+    if (p0) window.scrollTo(p0[0], p0[1]);
+    if (p0 || restored.length) {
+      requestAnimationFrame(() => {
+        if (_userScrolls) return;
+        for (const [el, y] of restored) if (el.scrollTop !== y) el.scrollTop = y;
+        if (p0 && (scrollX !== p0[0] || scrollY !== p0[1])) window.scrollTo(p0[0], p0[1]);
+      });
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _restoreReloadState, { once: true });
+  else _restoreReloadState();
 
   // The PUBLIC alias every runtime call site uses: modules wrap
   // NS._pushURL to observe leaves (the envelope module's scroll

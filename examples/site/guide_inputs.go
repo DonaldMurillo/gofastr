@@ -298,7 +298,7 @@ var inputGuides = map[string]componentGuide{
 	},
 	"passwordinput": {
 		Use:     "Use PasswordInput inside a FormField for sign-in, sign-up, and password-change forms that need a show/hide reveal toggle.",
-		Notes:   "Name and either ID or Field.ID are required; pass Field from ui.FormField so labels, hints, required markers, and server errors stay wired. Always set Autocomplete to match the task: \"current-password\" for sign-in and \"new-password\" for registration or resets. Toggling reveal switches type between password and text, updates aria-pressed, and keeps focus in the input while keeping spellcheck and autocapitalize disabled. Disabled disables both the input and its reveal button. CopyButton refuses to copy password inputs even while revealed.",
+		Notes:   "Name and either ID or Field.ID are required; pass Field from ui.FormField so labels, hints, required markers, and server errors stay wired. Always set Autocomplete to match the task: \"current-password\" for sign-in and \"new-password\" for registration or resets. Clicking Show/Hide switches type between password and text, swaps the button label and aria-label between Show password and Hide password, and keeps focus in the input while keeping spellcheck and autocapitalize disabled. Disabled disables both the input and its reveal button. CopyButton refuses to copy password inputs even while revealed.",
 		Symbols: []string{"PasswordInput", "PasswordInputConfig", "FormField"},
 		Related: []string{"onetimecode", "textfield", "formfield", "authcard"},
 		Examples: []componentExample{

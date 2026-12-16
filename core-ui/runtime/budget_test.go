@@ -744,7 +744,16 @@ const (
 	// as the JSON the text mode and the SSR stamp show, and the text mode's
 	// four branches become that one expression
 	// (core-ui/store TestSignalPaintMatchesSSRStamp): 17093 → 17063, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30
+	// Pre-paint reload state restore (2026-12-15) adds 605: synchronous boot
+	// restoration of details[data-hui-disclosure-persist], keyed scroll
+	// containers ([data-cui-scroll-persist], saved on scrollend/visibilitychange/
+	// pagehide into sessionStorage['gofastr:el-scroll']), active TOC/rail anchor
+	// ([data-hui-toc]/[data-hui-rail]), and immediate window.scrollTo with a
+	// guarded rAF settle. Cannot demand-load: restoring after first paint causes
+	// visible sidebar collapse/scroll flicker and TOC flash on every reload
+	// (TestReloadRestoresDisclosuresAndElementScrollBeforePaint):
+	// 17063 → 17668, plus 2.
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 605
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1292,7 +1301,11 @@ const (
 	// loaded before each of them. Two bytes of clearance, cliff fixture re-run.
 	// The signal paint's one value-to-string expression (see coreGoalGZ)
 	// measures 19735 at level 1 (-27). Two bytes of clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 19737
+	// Pre-paint reload state restore (see coreGoalGZ) measures 20436 at level 1
+	// (+701). Cannot carve: restoring disclosures, scroll containers, active TOC
+	// anchor, and window scroll must execute synchronously before first paint.
+	// Two bytes of clearance, cliff fixture re-run.
+	coreCongestionWindowGZ = 20438
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1477,6 +1490,8 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		"the kernel's _raise is the one manual-popover step": 50,
 		// Measured 17093 → 17063 (2026-11-30): core-ui/store TestSignalPaintMatchesSSRStamp.
 		"text and attr paint share one value-to-string expression": -30,
+		// Measured 17063 → 17668 (2026-12-15): TestReloadRestoresDisclosuresAndElementScrollBeforePaint.
+		"pre-paint reload restore for disclosures, scroll containers, active TOC and window scroll": 605,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2107,7 +2122,13 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// through the prototype and the attribute, so a control named
 		// elements or enctype cannot shadow them (2026-11-26, the
 		// formclobber lint in core-ui/check).
-		"rpc": 4314,
+		// 4324 measured (4322 + 2) after RPC form retries keep prior
+		// field errors in place until the response settles instead of
+		// clearing before fetch (which flashed borders and bounced
+		// reserved error slots mid-flight) and clear synchronously on
+		// 2xx with a stale guard (2026-12-16,
+		// TestDispatchRPC_RetryKeepsErrorsUntilResponse).
+		"rpc": 4324,
 	}
 	const coreOverride = 0
 

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 func TestRequestFromContextReturnsNilWhenUnset(t *testing.T) {
@@ -23,6 +25,9 @@ func TestWithRequestStoresAndRetrieves(t *testing.T) {
 	}
 	if got.URL.Path != "/x" {
 		t.Errorf("path = %q, want /x", got.URL.Path)
+	}
+	if got := render.RequestPath(ctx); got != "/x" {
+		t.Errorf("render.RequestPath(ctx) = %q, want /x", got)
 	}
 }
 

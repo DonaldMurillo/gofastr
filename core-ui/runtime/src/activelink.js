@@ -142,7 +142,7 @@
         // must not strip them. The data-cui-activelink handover only
         // covers navigations: with none, the server's mark stays.
         link.removeAttribute('aria-current');
-        link.classList.remove('active');
+        link.classList.remove('active', 'is-active');
       }
     }
   };

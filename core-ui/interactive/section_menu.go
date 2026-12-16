@@ -64,14 +64,22 @@ type SectionMenuConfig struct {
 	FillColumn bool
 	// SwapAt is the width below which the rail gives way to the pill and sheet.
 	SwapAt SwapWidth
-	Class  string
-	ID     string
+	// CurrentPath marks the matching link active and opens its ancestor groups
+	// during SSR. When empty and no item sets Active, SectionMenu falls back to
+	// render.RequestPath(Ctx).
+	CurrentPath string
+	// NoPersist disables sessionStorage persistence of the desktop rail's
+	// subgroup disclosure state and scroll offset across reloads.
+	NoPersist bool
+	Class     string
+	ID        string
 	// Ctx is the request context the default words are written in; nil is English.
 	Ctx context.Context
 }
 
 // SectionMenu renders the desktop rail plus the mobile trigger pill.
 func SectionMenu(cfg SectionMenuConfig) render.HTML {
+	cfg, resolvedPath := resolveSectionMenuActive(cfg)
 	aria := cfg.AriaLabel
 	if aria == "" {
 		aria = sectionsLabel.Text(cfg.Ctx)
@@ -85,7 +93,7 @@ func SectionMenu(cfg SectionMenuConfig) render.HTML {
 	if cfg.Filter {
 		rail = append(rail, sectionMenuFilter(cfg))
 	}
-	rail = append(rail, sectionMenuBody(cfg, true))
+	rail = append(rail, sectionMenuBody(cfg, true, resolvedPath))
 	children = append(children, html.Div(html.DivConfig{Class: "cui-section-menu__rail"}, rail...))
 
 	cls := "cui-section-menu"
@@ -203,33 +211,97 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 	if ctx != nil {
 		s.cfg.Ctx = ctx
 	}
-	top := []render.HTML{sheetHead(s.cfg.Ctx, triggerLabel(s.cfg), sheetTitleID(s.cfg),
+	cfg, resolvedPath := resolveSectionMenuActive(s.cfg)
+	top := []render.HTML{sheetHead(cfg.Ctx, triggerLabel(cfg), sheetTitleID(cfg),
 		map[string]string{"data-cui-action": "close"})}
 	cls := "cui-section-menu cui-section-menu--drawer"
-	if s.cfg.Filter {
-		top = append(top, sectionMenuFilter(s.cfg))
+	if cfg.Filter {
+		top = append(top, sectionMenuFilter(cfg))
 		cls += " cui-section-menu--filter cui-slot-fill"
 	}
-	aria := s.cfg.AriaLabel
+	aria := cfg.AriaLabel
 	if aria == "" {
-		aria = sectionsLabel.Text(s.cfg.Ctx)
+		aria = sectionsLabel.Text(cfg.Ctx)
 	}
 	return sectionMenuStyle.WrapHTML(render.Tag("nav",
 		map[string]string{"class": cls, "aria-label": aria},
 		html.Div(html.DivConfig{Class: "cui-section-menu__sheet-top"}, top...),
-		sectionMenuBody(s.cfg, false),
+		sectionMenuBody(cfg, false, resolvedPath),
 	))
 }
 
 var _ component.Component = sectionMenuDrawerSlot{}
 
-func sectionMenuBody(cfg SectionMenuConfig, rail bool) render.HTML {
+func sectionMenuBarePath(p string) string {
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	if len(p) > 1 {
+		p = strings.TrimSuffix(p, "/")
+	}
+	return p
+}
+
+func sectionMenuPathsMatch(currentPath, href string) bool {
+	if currentPath == "" || href == "" || strings.HasPrefix(href, "#") {
+		return false
+	}
+	return sectionMenuBarePath(currentPath) == sectionMenuBarePath(href)
+}
+
+func resolveSectionMenuActive(cfg SectionMenuConfig) (SectionMenuConfig, string) {
+	path := cfg.CurrentPath
+	if path == "" {
+		path = render.RequestPath(cfg.Ctx)
+	}
+	if _, _, hasActive := activeItem(cfg); hasActive || path == "" {
+		return cfg, path
+	}
+	if cfg.Lead != nil && sectionMenuPathsMatch(path, cfg.Lead.Href) {
+		lead := *cfg.Lead
+		lead.Active = true
+		cfg.Lead = &lead
+		return cfg, path
+	}
+	for gi, g := range cfg.Groups {
+		for ii, it := range g.Items {
+			if sectionMenuPathsMatch(path, it.Href) {
+				groups := append([]SectionGroup(nil), cfg.Groups...)
+				items := append([]SectionItem(nil), g.Items...)
+				items[ii].Active = true
+				groups[gi].Items = items
+				cfg.Groups = groups
+				return cfg, path
+			}
+		}
+	}
+	return cfg, path
+}
+
+func sectionMenuScope(cfg SectionMenuConfig) string {
+	switch {
+	case cfg.ID != "":
+		return cfg.ID
+	case cfg.DrawerName != "":
+		return cfg.DrawerName
+	case cfg.AriaLabel != "":
+		return cfg.AriaLabel
+	default:
+		return "nav"
+	}
+}
+
+func sectionMenuBody(cfg SectionMenuConfig, rail bool, resolvedPath string) render.HTML {
 	children := []render.HTML{}
 	if cfg.Lead != nil {
 		children = append(children, sectionMenuLink(*cfg.Lead, "cui-section-menu__lead"))
 	}
+	scope := ""
+	if rail && !cfg.NoPersist {
+		scope = sectionMenuScope(cfg)
+	}
 	for _, g := range cfg.Groups {
-		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail))
+		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail, scope, resolvedPath))
 	}
 	if cfg.Filter {
 		empty := cfg.FilterEmpty
@@ -240,10 +312,14 @@ func sectionMenuBody(cfg SectionMenuConfig, rail bool) render.HTML {
 			"class": "cui-section-menu__empty", "role": "status", "hidden": "",
 		}, render.Text(empty)))
 	}
-	return html.Div(html.DivConfig{Class: "cui-section-menu__body"}, children...)
+	bodyCfg := html.DivConfig{Class: "cui-section-menu__body"}
+	if scope != "" {
+		bodyCfg.ExtraAttrs = html.Attrs{"data-cui-scroll-persist": "sm:" + scope}
+	}
+	return html.Div(bodyCfg, children...)
 }
 
-func sectionMenuItems(g SectionGroup) (render.HTML, bool) {
+func sectionMenuItems(g SectionGroup, scope string) (render.HTML, bool) {
 	items := make([]render.HTML, 0, len(g.Items))
 	hasActive := false
 	for start := 0; start < len(g.Items); {
@@ -263,6 +339,9 @@ func sectionMenuItems(g SectionGroup) (render.HTML, bool) {
 			continue
 		}
 		attrs := map[string]string{"class": "cui-section-menu__subgroup", "data-hui-disclosure": ""}
+		if scope != "" {
+			attrs["data-hui-disclosure-persist"] = "sm:" + scope + ":" + g.Label + ":" + name
+		}
 		if active {
 			attrs["open"] = ""
 		}
@@ -274,8 +353,8 @@ func sectionMenuItems(g SectionGroup) (render.HTML, bool) {
 	return html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...), hasActive
 }
 
-func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTML {
-	list, hasActive := sectionMenuItems(g)
+func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope, resolvedPath string) render.HTML {
+	list, hasActive := sectionMenuItems(g, scope)
 	labelChildren := []render.HTML{}
 	if g.Eyebrow != "" {
 		labelChildren = append(labelChildren,
@@ -283,7 +362,8 @@ func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTM
 	}
 	label := html.Span(html.TextConfig{Class: "cui-section-menu__group-label"}, render.Text(g.Label))
 	if g.Href != "" {
-		label = sectionMenuLink(SectionItem{Label: g.Label, Href: g.Href}, "cui-section-menu__group-label")
+		groupActive := !hasActive && sectionMenuPathsMatch(resolvedPath, g.Href)
+		label = sectionMenuLink(SectionItem{Label: g.Label, Href: g.Href, Active: groupActive}, "cui-section-menu__group-label")
 	}
 	labelChildren = append(labelChildren, label,
 		html.Span(html.TextConfig{Class: "cui-section-menu__count"}, render.Text(i18n.Number(ctx, len(g.Items)))))
@@ -316,6 +396,9 @@ func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTM
 
 func sectionMenuLink(it SectionItem, cls string) render.HTML {
 	attrs := html.Attrs{}
+	if it.Href != "" {
+		attrs["data-cui-activelink"] = ""
+	}
 	c := cls
 	if it.Active {
 		c += " is-active"

@@ -2308,7 +2308,6 @@
 26 framework/headless/datepicker.go (DatePickerProps).check
 17 framework/headless/drophooks_test.go TestDropHooksHaveOneWriter
 21 framework/headless/feedback.go Alert
-39 framework/headless/form.go formRequestAttrs
 19 framework/headless/gallery.go galleryItem
 16 framework/headless/harness_test.go TestATextBindNeedsAFillablePart
 16 framework/headless/harness_test.go TestEveryCaseMeetsTheUniversalContract
@@ -2688,7 +2687,6 @@
 19 framework/ui/columnpicker.go ColumnPicker
 19 framework/ui/commentthread.go commentItems
 16 framework/ui/componentoptions_test.go TestCompilerEmitsTreatmentVariables
-44 framework/ui/components.go CodeBlock
 22 framework/ui/content_row.go ContentRow
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
 50 framework/ui/diffviewer.go DiffViewer
@@ -2698,7 +2696,6 @@
 65 framework/ui/extraattrs_contract_test.go TestEveryComponentConfigHasExtraAttrs
 67 framework/ui/extraattrs_contract_test.go TestExtraAttrsForwardingIsSanitized
 20 framework/ui/filtertoolbar_test.go TestFacetKeepsUnlistedValue
-16 framework/ui/form.go Form
 21 framework/ui/form.go ValidationSummary
 26 framework/ui/gallery.go Gallery
 20 framework/ui/gauge.go Gauge
@@ -2739,7 +2736,6 @@
 26 framework/ui/scatterchart_test.go TestScatterTickLabelsDiffer
 22 framework/ui/segmented.go SegmentedControl
 20 framework/ui/segmentedlinks.go SegmentedLinks
-17 framework/ui/sidebar.go (sidebarComponent).render
 19 framework/ui/styles_ring_vars_test.go TestSheetVarsNameDeclaredTokens
 17 framework/ui/sweep_charts_test.go TestSweepChartsSVGRootParity
 17 framework/ui/tabnav.go TabNav

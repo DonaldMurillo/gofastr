@@ -25,10 +25,14 @@ type Strings struct {
 	// PickColor names the colour swatch; {{name}} is the field's name.
 	PickColor string
 
-	// ShowPassword names the reveal toggle; aria-pressed says the state, so the name never changes.
+	// ShowPassword names the reveal action button while the password is masked.
 	ShowPassword string
-	// RevealShow is the reveal button's visible word, contained in ShowPassword.
+	// HidePassword names the reveal action button while the password is visible.
+	HidePassword string
+	// RevealShow is the reveal button's visible word while masked, contained in ShowPassword.
 	RevealShow string
+	// RevealHide is the reveal button's visible word while visible, contained in HidePassword.
+	RevealHide string
 
 	// OneTimeCodeGroup names the segmented one-time code group.
 	OneTimeCodeGroup string
@@ -279,7 +283,9 @@ var defaultStrings = Strings{
 	PickColor: "Pick {{name}}",
 
 	ShowPassword: "Show password", // not-a-secret: the reveal button's accessible name
+	HidePassword: "Hide password", // not-a-secret: the reveal button's accessible name
 	RevealShow:   "Show",
+	RevealHide:   "Hide",
 
 	Previous: "Previous",
 	Next:     "Next",

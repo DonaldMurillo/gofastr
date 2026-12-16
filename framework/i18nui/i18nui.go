@@ -77,7 +77,8 @@ var (
 	RepeaterAdd    = i18n.Define("ui.repeater.add", "Add item")
 	RepeaterRemove = i18n.Define("ui.repeater.remove", "Remove")
 
-	PasswordInputShow = i18n.Define("ui.passwordInput.show", "Show password")
+	PasswordInputShow = i18n.Define("ui.passwordInput.show", "Show password") // nosecret: UI label, not a credential
+	PasswordInputHide = i18n.Define("ui.passwordInput.hide", "Hide password") // nosecret: UI label, not a credential
 
 	LightboxLabel    = i18n.Define("ui.lightbox.label", "Image viewer")
 	LightboxPrev     = i18n.Define("ui.lightbox.previous", "Previous image")
@@ -270,6 +271,7 @@ var (
 	ActionFailed            = i18n.Define("ui.action.failed", "Could not save. Try again.")
 	ColorPick               = i18n.Define("ui.color.pick", "Pick {{name}}")
 	PasswordRevealShow      = i18n.Define("ui.passwordInput.revealShow", "Show")
+	PasswordRevealHide      = i18n.Define("ui.passwordInput.revealHide", "Hide")
 	ToneInfo                = i18n.Define("ui.tone.info", "Information")
 	ToneSuccess             = i18n.Define("ui.tone.success", "Success")
 	ToneWarning             = i18n.Define("ui.tone.warning", "Warning")

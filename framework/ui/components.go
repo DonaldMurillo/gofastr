@@ -891,7 +891,7 @@ func parseLineNumber(s string) (int, error) {
 var codeBlockSeq atomic.Uint64
 
 // CodeBlock renders a code sample: a bare scrollable <pre> for Code alone,
-// a framed block with a header once Filename, ShowCopy, LineNumbers, Scroll
+// a framed <figure> with a header once Filename, ShowCopy, LineNumbers, Scroll
 // or Lines is set.
 func CodeBlock(cfg CodeBlockConfig) render.HTML {
 	framed := cfg.Filename != "" || cfg.ShowCopy || cfg.LineNumbers || cfg.Scroll || len(cfg.Lines) > 0
@@ -899,26 +899,40 @@ func CodeBlock(cfg CodeBlockConfig) render.HTML {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	label := i18nui.CodeBlockSource.Text(ctx)
-	if cfg.Language != "" {
-		label = i18nui.CodeBlockLangSource.Text(ctx, map[string]any{"language": cfg.Language})
-	}
-	if cfg.Label != "" {
-		label = cfg.Label
-	}
+	label := codeBlockLabel(ctx, cfg)
 	extra := html.SafeExtraAttrs(cfg.ExtraAttrs, "tabindex", "aria-label")
+	bodyID := codeBlockBodyID(cfg, framed)
+	body := codeBlockBody(cfg)
 
+	if !framed {
+		return codeBlockBare(cfg, label, bodyID, extra, body)
+	}
+	return codeBlockFramed(ctx, cfg, label, bodyID, extra, body)
+}
+
+func codeBlockLabel(ctx context.Context, cfg CodeBlockConfig) string {
+	if cfg.Label != "" {
+		return cfg.Label
+	}
+	if cfg.Language != "" {
+		return i18nui.CodeBlockLangSource.Text(ctx, map[string]any{"language": cfg.Language})
+	}
+	return i18nui.CodeBlockSource.Text(ctx)
+}
+
+func codeBlockBodyID(cfg CodeBlockConfig, framed bool) string {
 	bodyID := cfg.ID
 	if framed && bodyID != "" {
-		bodyID += "-code"
+		return bodyID + "-code"
 	}
 	if framed && cfg.ShowCopy && bodyID == "" {
-		bodyID = "ui-code-block-" + strconv.FormatUint(codeBlockSeq.Add(1), 10)
+		return "ui-code-block-" + strconv.FormatUint(codeBlockSeq.Add(1), 10)
 	}
-	perLine := len(cfg.HighlightLines) > 0 || cfg.Diff || len(cfg.HighlightWords) > 0
-	var body render.HTML
-	switch {
-	case len(cfg.Lines) > 0:
+	return bodyID
+}
+
+func codeBlockBody(cfg CodeBlockConfig) render.HTML {
+	if len(cfg.Lines) > 0 {
 		wrapped := make([]render.HTML, len(cfg.Lines))
 		for i, ln := range cfg.Lines {
 			content := string(ln)
@@ -927,46 +941,49 @@ func CodeBlock(cfg CodeBlockConfig) render.HTML {
 			}
 			wrapped[i] = codeBlockLine(cfg, i, len(cfg.Lines), content)
 		}
-		body = render.Join(wrapped...)
-	case perLine:
-		src := strings.Split(cfg.Code, "\n")
-		if n := len(src); n > 1 && src[n-1] == "" {
-			src = src[:n-1]
-		}
-		wrapped := make([]render.HTML, len(src))
-		for i, raw := range src {
-			content := render.Escape(raw)
-			if len(cfg.HighlightWords) > 0 {
-				content = markWords(content, cfg.HighlightWords)
-			}
-			wrapped[i] = codeBlockLine(cfg, i, len(src), content)
-		}
-		body = render.Join(wrapped...)
-	default:
-		body = render.Tag("code", nil, render.Text(cfg.Code))
+		return render.Join(wrapped...)
 	}
-
-	if !framed {
-		cls := "fui-code-block"
-		if cfg.Wrap {
-			cls += " fui-code-block--wrap"
-		}
-		if cfg.Class != "" {
-			cls += " " + cfg.Class
-		}
-		preAttrs := extra
-		if preAttrs == nil {
-			preAttrs = html.Attrs{}
-		}
-		preAttrs["class"] = cls
-		preAttrs["tabindex"] = "0"
-		preAttrs["aria-label"] = label
-		if bodyID != "" {
-			preAttrs["id"] = bodyID
-		}
-		return codeBlockStyle.WrapHTML(render.Tag("pre", preAttrs, body))
+	perLine := len(cfg.HighlightLines) > 0 || cfg.Diff || len(cfg.HighlightWords) > 0
+	if !perLine {
+		return render.Tag("code", nil, render.Text(cfg.Code))
 	}
+	src := strings.Split(cfg.Code, "\n")
+	if n := len(src); n > 1 && src[n-1] == "" {
+		src = src[:n-1]
+	}
+	wrapped := make([]render.HTML, len(src))
+	for i, raw := range src {
+		content := render.Escape(raw)
+		if len(cfg.HighlightWords) > 0 {
+			content = markWords(content, cfg.HighlightWords)
+		}
+		wrapped[i] = codeBlockLine(cfg, i, len(src), content)
+	}
+	return render.Join(wrapped...)
+}
 
+func codeBlockBare(cfg CodeBlockConfig, label, bodyID string, extra html.Attrs, body render.HTML) render.HTML {
+	cls := "fui-code-block"
+	if cfg.Wrap {
+		cls += " fui-code-block--wrap"
+	}
+	if cfg.Class != "" {
+		cls += " " + cfg.Class
+	}
+	preAttrs := extra
+	if preAttrs == nil {
+		preAttrs = html.Attrs{}
+	}
+	preAttrs["class"] = cls
+	preAttrs["tabindex"] = "0"
+	preAttrs["aria-label"] = label
+	if bodyID != "" {
+		preAttrs["id"] = bodyID
+	}
+	return codeBlockStyle.WrapHTML(render.Tag("pre", preAttrs, body))
+}
+
+func codeBlockFramed(ctx context.Context, cfg CodeBlockConfig, label, bodyID string, extra html.Attrs, body render.HTML) render.HTML {
 	cls := "fui-code-block fui-code-block--framed"
 	if cfg.LineNumbers {
 		cls += " fui-code-block--numbered"
@@ -980,7 +997,23 @@ func CodeBlock(cfg CodeBlockConfig) render.HTML {
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
+	head := codeBlockHead(ctx, cfg, bodyID)
+	preAttrs := map[string]string{"class": "fui-code-block__body", "tabindex": "0", "aria-label": label}
+	if bodyID != "" {
+		preAttrs["id"] = bodyID
+	}
+	if len(cfg.Lines) == 0 {
+		preAttrs["data-cui-internal"] = ""
+	}
+	pre := render.Tag("pre", preAttrs, body)
+	// Semantic <figure> (with margin: 0 in codeBlockCSS) keeps framed code
+	// listings intact in browser Reader Modes whose Readability pass prunes
+	// generic <div> wrappers around <pre>.
+	return codeBlockStyle.WrapHTML(
+		html.Figure(html.FigureConfig{Class: cls, ID: cfg.ID, ExtraAttrs: extra}, head, pre))
+}
 
+func codeBlockHead(ctx context.Context, cfg CodeBlockConfig, bodyID string) render.HTML {
 	headChildren := []render.HTML{}
 	if cfg.Filename != "" {
 		headChildren = append(headChildren,
@@ -1016,18 +1049,7 @@ func CodeBlock(cfg CodeBlockConfig) render.HTML {
 		headChildren = append(headChildren,
 			html.Div(html.DivConfig{Class: "fui-code-block__meta"}, metaChildren...))
 	}
-	head := html.Div(html.DivConfig{Class: "fui-code-block__head", ExtraAttrs: html.Attrs{"data-cui-internal": ""}}, headChildren...)
-
-	preAttrs := map[string]string{"class": "fui-code-block__body", "tabindex": "0", "aria-label": label}
-	if bodyID != "" {
-		preAttrs["id"] = bodyID
-	}
-	if len(cfg.Lines) == 0 {
-		preAttrs["data-cui-internal"] = ""
-	}
-	pre := render.Tag("pre", preAttrs, body)
-	return codeBlockStyle.WrapHTML(
-		html.Div(html.DivConfig{Class: cls, ID: cfg.ID, ExtraAttrs: extra}, head, pre))
+	return html.Div(html.DivConfig{Class: "fui-code-block__head", ExtraAttrs: html.Attrs{"data-cui-internal": ""}}, headChildren...)
 }
 
 func lineHighlighted(ranges []LineRange, n int) bool {

@@ -554,12 +554,16 @@ func formFieldCSS(_ style.Theme) string {
 .fui-field__error::first-letter,
 .fui-field > [data-hui-field-error]::first-letter { text-transform: uppercase; }
 /* A reserved error node (headless.FieldProps.ReserveError) ships empty
-   so a script can fill it without re-rendering. Empty, it must not
-   take a grid row: the row gap under every reserved field would be
-   space reserved for words that are not there. It returns the moment
-   anything is written into it, because :empty stops matching. */
+   so a script can fill it without re-rendering or resizing the form.
+   Hold one line of height while invisible so errors appear and clear
+   in place without shifting the submit button under the pointer;
+   fields without ReserveError omit the node altogether. */
 .fui-field__error:empty,
-.fui-field > [data-hui-field-error]:empty { display: none; }
+.fui-field > [data-hui-field-error]:empty {
+  min-block-size: calc(var(--text-sm, 0.875rem) * var(--leading-normal, 1.5));
+  min-block-size: 1lh;
+  visibility: hidden;
+}
 /* Below a stated width every field stacks, whatever the theme asked
    for. After the placement rules above on purpose: at equal
    specificity the later rule wins, and a hint or error left in column
@@ -572,8 +576,12 @@ func formFieldCSS(_ style.Theme) string {
 .fui-input {
   /* Fill the field track: the control track is minmax(0, 1fr), so an
      unsized <input> otherwise keeps its intrinsic ~20ch width
-     instead of the panel/container width. */
+     instead of the panel/container width. max-width/min-width keep
+     WebKit/iOS Safari native temporal controls from pushing past cards. */
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   box-sizing: border-box;
   /* Density owns the touch target: --fui-density-control-h is the
      theme's control height (44px comfortable, 36px compact). */
@@ -587,6 +595,19 @@ func formFieldCSS(_ style.Theme) string {
   font: inherit;
   font-size: var(--text-sm);
   transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+/* iOS Safari's default UA appearance on date/datetime/time inputs adds
+   horizontal chrome outside width: 100% (overflowing bordered cards) and
+   centers the formatted value; resetting appearance keeps the native iOS
+   picker popover while honoring border-box width and start alignment. */
+.fui-input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: start;
+}
+.fui-input::-webkit-date-and-time-value {
+  text-align: start;
+  min-height: 1.5em;
 }
 .fui-input::placeholder { color: var(--color-text-subtle); }
 /* iOS Safari zooms the page into a focused control whose text is under
@@ -992,11 +1013,11 @@ func avatarCSS(_ style.Theme) string {
 }
 
 func formCSS(_ style.Theme) string {
-	return `.fui-form { display: grid; gap: var(--spacing-xl, 24px); grid-template-columns: 1fr; max-inline-size: var(--ui-form-max, 42rem); }
+	return `.fui-form { display: grid; gap: var(--spacing-xl, 24px); grid-template-columns: minmax(0, 1fr); max-inline-size: var(--ui-form-max, 42rem); }
 .fui-form--wide { max-inline-size: none; }
 /* Fields sit a step further apart than a field's own label and control,
    so each label reads as belonging to the control under it. */
-.fui-form__body { display: grid; gap: var(--spacing-lg, 16px); grid-template-columns: 1fr; }
+.fui-form__body { display: grid; gap: var(--spacing-lg, 16px); grid-template-columns: minmax(0, 1fr); }
 .fui-form__actions {
   display: flex;
   justify-content: flex-end;

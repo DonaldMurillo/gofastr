@@ -43,8 +43,7 @@ func TestE2E_ToggleButtonsKeepOneAccessibleName(t *testing.T) {
 	toggle := ToggleAction(ToggleActionProps{
 		Endpoint: "/__hui/ok", IdleLabel: "Watch", CommittedLabel: "Watching", AllowUntoggle: true,
 	}, nil)
-	pw := Password(PasswordProps{Name: "pw", ID: "pw"}, nil)
-	b := startBehaviorServer(t, string(toggle)+string(pw))
+	b := startBehaviorServer(t, string(toggle))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
@@ -78,15 +77,39 @@ func TestE2E_ToggleButtonsKeepOneAccessibleName(t *testing.T) {
 	if got := axNameOf(t, ctx, btn); got != "Watch" {
 		t.Fatalf("untoggled toggle is named %q, want Watch", got)
 	}
+}
+
+func TestE2E_PasswordRevealSwapsAccessibleName(t *testing.T) {
+	pw := Password(PasswordProps{Name: "pw", ID: "pw"}, nil)
+	b := startBehaviorServer(t, string(pw))
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr) {
+		t.Fatal("the module never loaded")
+	}
 
 	const reveal = `[data-hui-reveal]`
+	if got := axNameOf(t, ctx, reveal); got != "Show password" {
+		t.Fatalf("masked reveal button is named %q, want Show password", got)
+	}
 	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(reveal))); err != nil {
 		t.Fatal(err)
 	}
-	if got := evalString(t, ctx, `document.querySelector('[data-hui-reveal]').getAttribute('aria-pressed')`); got != "true" {
-		t.Fatalf("revealed password's button has aria-pressed=%q, want true", got)
+	if got := evalString(t, ctx, `String(document.querySelector('[data-hui-reveal]').hasAttribute('aria-pressed'))`); got != "false" {
+		t.Fatalf("revealed password's button must not set aria-pressed, got hasAttribute=%q", got)
+	}
+	if got := axNameOf(t, ctx, reveal); got != "Hide password" {
+		t.Fatalf("revealed password button is named %q, want Hide password", got)
+	}
+	if got := evalString(t, ctx, `document.querySelector('[data-hui-reveal]').textContent`); got != "Hide" {
+		t.Fatalf("revealed password button text = %q, want Hide", got)
+	}
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(reveal))); err != nil {
+		t.Fatal(err)
 	}
 	if got := axNameOf(t, ctx, reveal); got != "Show password" {
-		t.Fatalf("pressed reveal button is named %q, want Show password", got)
+		t.Fatalf("re-masked password button is named %q, want Show password", got)
+	}
+	if got := evalString(t, ctx, `document.querySelector('[data-hui-reveal]').textContent`); got != "Show" {
+		t.Fatalf("re-masked password button text = %q, want Show", got)
 	}
 }
