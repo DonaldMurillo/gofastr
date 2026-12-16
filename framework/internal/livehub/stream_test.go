@@ -125,7 +125,7 @@ func TestFanoutCarriesTopicsToOtherReplicas(t *testing.T) {
 	c := newFakeConn("far", "u1")
 	b.Open(c)
 	cs, _ := b.conn("far", "u1")
-	b.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "7")}})
+	b.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "7")}}, nil, 0)
 
 	a.Changed(context.Background(), e, "7", nil)
 	deadline := time.Now().Add(2 * time.Second)

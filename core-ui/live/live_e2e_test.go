@@ -429,6 +429,13 @@ func TestLiveReconnectResyncsWithFreshNumbers(t *testing.T) {
 	if !slices.Equal(got, []int{1, 2}) {
 		t.Fatalf("regions on the new connection = %v, want both, numbered from 1", got)
 	}
+	// Syncs are numbered per page, not per connection: a new connection's
+	// syncs keep counting, so every replica still orders them.
+	for i := range f.syncCount() {
+		if g := f.syncAt(i).G; g != uint64(i+1) {
+			t.Fatalf("sync %d carried g=%d, want %d", i, g, i+1)
+		}
+	}
 }
 
 func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {

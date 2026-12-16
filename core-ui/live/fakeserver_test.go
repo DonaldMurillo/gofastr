@@ -125,6 +125,7 @@ type fakeConn struct {
 
 type syncReq struct {
 	C    string `json:"c"`
+	G    uint64 `json:"g"`
 	Subs []struct {
 		I   int    `json:"i"`
 		D   string `json:"d"`

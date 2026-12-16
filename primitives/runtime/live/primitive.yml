@@ -22,6 +22,10 @@ invariants:
     rule: At most one POST /__gofastr/live is in flight per page; frames that arrive during it lead to exactly one more sync after it settles.
     enforced_by:
       - test: core-ui/live.TestLiveCoalescesFramesIntoOneSyncInFlight
+  - id: syncs-are-numbered-per-page
+    rule: Each sync carries g, numbered from 1 per page and never reset, a new connection or a retry included, so every replica orders the page's syncs the same way.
+    enforced_by:
+      - test: core-ui/live.TestLiveReconnectResyncsWithFreshNumbers
   - id: lost-frames-resync-everything
     rule: A frame id that skips, a {"r":1} frame or a new connection's first frame sends every region in the next sync; a new connection numbers its regions from 1.
     enforced_by:

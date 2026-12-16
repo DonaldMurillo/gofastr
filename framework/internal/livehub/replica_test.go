@@ -302,7 +302,7 @@ func TestSyncRefusesRecordsItCannotHold(t *testing.T) {
 		"long id":                      {map[string]map[string]string{e: {string(make([]byte, maxIDLen+1)): ""}}, http.StatusBadRequest},
 		"over the cap across entities": {map[string]map[string]string{e: half("a"), other: half("b")}, http.StatusRequestEntityTooLarge},
 	} {
-		body, _ := json.Marshal(syncRequest{C: "c1", Recs: tc.recs})
+		body, _ := json.Marshal(syncRequest{C: "c1", G: 1, Recs: tc.recs})
 		if w := serveSync(h, "u1", body); w.Code != tc.want {
 			t.Errorf("%s: status %d, want %d", name, w.Code, tc.want)
 		}

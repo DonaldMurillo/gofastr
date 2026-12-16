@@ -47,7 +47,7 @@ func TestTopicBoundCollapsesEntity(t *testing.T) {
 	for i := range MaxTopicsPerConn + 100 {
 		topics = append(topics, recordTopic(e, itoa(i)))
 	}
-	h.install(cs, map[int][]string{recordsSub: topics})
+	h.install(cs, map[int][]string{recordsSub: topics}, nil, 0)
 	if n := len(cs.topics); n > MaxTopicsPerConn {
 		t.Fatalf("conn holds %d topics, bound is %d", n, MaxTopicsPerConn)
 	}
@@ -80,7 +80,7 @@ func TestSubscriptionBoundAnswers413(t *testing.T) {
 	if _, status := syncAs(h, "u1", syncRequest{C: "c1", Subs: []syncSub{{I: 5, D: d}}}); status != http.StatusOK {
 		t.Fatalf("re-sync of a held subscription: status %d", status)
 	}
-	body, _ := json.Marshal(syncRequest{C: "c1", Subs: append(subs, syncSub{I: 1000, D: d})})
+	body, _ := json.Marshal(syncRequest{C: "c1", G: 1, Subs: append(subs, syncSub{I: 1000, D: d})})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("one sync listing 257 subscriptions: status %d, want 413", w.Code)
 	}
@@ -98,12 +98,12 @@ func TestSyncBodyBounds(t *testing.T) {
 	for i := range MaxRecsPerSync {
 		recs[itoa(i)] = "v1"
 	}
-	body, _ := json.Marshal(syncRequest{C: "c1", Recs: map[string]map[string]string{"items": recs}})
+	body, _ := json.Marshal(syncRequest{C: "c1", G: 1, Recs: map[string]map[string]string{"items": recs}})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusOK {
 		t.Fatalf("%d records, the cap: status %d, want 200", MaxRecsPerSync, w.Code)
 	}
 	recs[itoa(MaxRecsPerSync)] = "v1"
-	body, _ = json.Marshal(syncRequest{C: "c1", Recs: map[string]map[string]string{"items": recs}})
+	body, _ = json.Marshal(syncRequest{C: "c1", G: 2, Recs: map[string]map[string]string{"items": recs}})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("%d records of one entity: status %d, want 413", MaxRecsPerSync+1, w.Code)
 	}
@@ -130,7 +130,7 @@ func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
-	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "999")}})
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "999")}}, nil, 0)
 
 	tx := &sql.Tx{}
 	ctx, q := db.WithTxQueue(context.Background(), tx)
@@ -177,7 +177,7 @@ func TestRollbackDropsStagedChange(t *testing.T) {
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
-	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}})
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}}, nil, 0)
 
 	tx := &sql.Tx{}
 	ctx, _ := db.WithTxQueue(context.Background(), tx)
@@ -206,7 +206,7 @@ func TestCrudWriteWithNoQueueIsLoggedNotSent(t *testing.T) {
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
-	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}})
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}}, nil, 0)
 
 	ctx := db.WithTx(context.Background(), &sql.Tx{})
 	h.Changed(ctx, e, "1", nil)
@@ -407,14 +407,14 @@ func TestIrreducibleTopicSetIsRefused(t *testing.T) {
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
 	held := []string{recordTopic("keep", "1")}
-	if err := h.install(cs, map[int][]string{recordsSub: held}); err != nil {
+	if err := h.install(cs, map[int][]string{recordsSub: held}, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	var topics []string
 	for i := range MaxTopicsPerConn + 1 {
 		topics = append(topics, recordTopic("e"+itoa(i), "1")) // one record of each entity
 	}
-	if err := h.install(cs, map[int][]string{1: topics}); !errors.Is(err, errTooMany) {
+	if err := h.install(cs, map[int][]string{1: topics}, nil, 0); !errors.Is(err, errTooMany) {
 		t.Fatalf("install of %d one-record entities: %v, want errTooMany", len(topics), err)
 	}
 	if len(cs.topics) != 1 || len(cs.subs) != 1 || len(cs.collapsed) != 0 {
@@ -435,7 +435,7 @@ func TestCollapseStateGoesWithItsLastTopic(t *testing.T) {
 		for i := range MaxTopicsPerConn + 1 {
 			topics = append(topics, recordTopic(e, itoa(i)))
 		}
-		if err := h.install(cs, map[int][]string{recordsSub: topics}); err != nil {
+		if err := h.install(cs, map[int][]string{recordsSub: topics}, nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		if len(cs.collapsed) != 1 || !cs.collapsed[e] {

@@ -243,7 +243,7 @@ older value for one sync.
 
 ```
 POST /__gofastr/live
-{"c":"k3f9",
+{"c":"k3f9","g":12,
  "subs":[{"i":3,"d":"<descriptor>","tag":"9f2c"}],
  "recs":{"issues":{"42":"v17","43":"v4"}},
  "fields":{"issues":["status"]},
@@ -260,6 +260,12 @@ POST /__gofastr/live
   only what went stale.
 - `drop` lists the regions that left the page. They are unsubscribed
   before the rest register, and free their slots.
+- `g` numbers the page's syncs from 1. A sync with a stream and no `g`
+  answers 400. A sync older than one any replica already took for the
+  stream, such as a retry's original arriving late, registers nothing and
+  answers 409.
+- A sync on a replica that cannot subscribe to the fanout answers 503,
+  and the page retries.
 - `recs`, when present, is every record the page holds; the server
   replaces the connection's held-record topics with it. Leave it out to
   keep them. Every entity in it must have a registered field and every id
@@ -377,9 +383,19 @@ stream, which delivers them only if the stream belongs to the same user.
 These kept subscriptions are bounded (see above); one that goes asks its
 stream to resync, so the page registers again.
 
+Each sync registers its subscriptions on the replica that answers it and
+tells the others, which let go of the copies older syncs left with them.
+A subscription is held in one place, by the newest sync that touched it,
+so a region the page dropped, or a record it lost, stops marking
+wherever it was registered.
+
 Each replica numbers its fanout messages and repeats its last number every
 5 seconds. A replica that sees a number skipped resyncs every stream it
 tracks, so a message the fanout lost costs a resync, never a stale page.
+A replica not heard from for 15 seconds counts as gone, and every other
+replica resyncs the streams it holds. The gone replica may have held the
+only copy of a subscription, or committed a change it never sent, so the
+resync covers every stream, not only the ones it served.
 
 Descriptors are keyed from the app secret, so a page rendered on one
 replica syncs on any other; set `GOFASTR_SECRET` on every replica. Without

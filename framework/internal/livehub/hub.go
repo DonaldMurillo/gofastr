@@ -126,7 +126,9 @@ type subState struct{ topics []string }
 
 type connState struct {
 	conn      Conn
-	remote    *remoteConn // set on a shadow
+	gen       uint64         // the newest sync this replica has seen for the stream
+	gens      map[int]uint64 // the sync that registered each held subscription
+	remote    *remoteConn    // set on a shadow
 	lru       *list.Element
 	seen      time.Time
 	subs      map[int]*subState
@@ -140,6 +142,7 @@ func newConnState(c Conn) *connState {
 	return &connState{
 		conn:      c,
 		subs:      map[int]*subState{},
+		gens:      map[int]uint64{},
 		topics:    map[string]map[int]struct{}{},
 		prefixes:  map[string]map[int]int{},
 		entities:  map[string]map[int]int{},
@@ -388,30 +391,33 @@ func (h *Hub) dropSubLocked(cs *connState, num int) {
 		h.dropTopicLocked(cs, num, t)
 	}
 	delete(cs.subs, num)
+	delete(cs.gens, num)
 }
 
 // Why install refused.
 var (
-	errConnGone = errors.New("live: connection closed")
-	errTooMany  = errors.New("live: too many subscriptions or topics")
+	errConnGone   = errors.New("live: connection closed")
+	errTooMany    = errors.New("live: too many subscriptions or topics")
+	errSuperseded = errors.New("live: a newer sync of this stream came first")
 )
 
-// install replaces the topics of every subscription in updates on cs, all
-// or nothing. It refuses a set that would hold more than MaxSubsPerConn
-// regions, or more than MaxTopicsPerConn topics after every collapse.
-func (h *Hub) install(cs *connState, updates map[int][]string) error {
+// install, for the sync numbered gen, drops the subscriptions in drops and
+// replaces the topics of every one in updates on cs, all or nothing. It
+// refuses a sync older than one already seen for the stream, here or in
+// another replica's claim, and a set that would hold more than
+// MaxSubsPerConn regions, or more than MaxTopicsPerConn topics after every
+// collapse. A sync's own cleanup installs under its gen again, so it
+// never undoes what a newer sync registered.
+func (h *Hub) install(cs *connState, updates map[int][]string, drops []int, gen uint64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.trackedLocked(cs) {
 		return errConnGone
 	}
-	all := make(map[int][]string, len(cs.subs)+len(updates))
-	for num, sub := range cs.subs {
-		all[num] = sub.topics
+	if gen < cs.gen {
+		return errSuperseded
 	}
-	for num, topics := range updates {
-		all[num] = topics
-	}
+	all := nextSubs(cs, updates, drops)
 	if regionCount(all) > MaxSubsPerConn {
 		return errTooMany
 	}
@@ -419,16 +425,19 @@ func (h *Hub) install(cs *connState, updates map[int][]string) error {
 	if !ok {
 		return errTooMany
 	}
+	cs.gen = gen
+	for _, num := range drops {
+		if _, up := updates[num]; !up {
+			h.dropSubLocked(cs, num)
+		}
+	}
 	for num, topics := range all {
 		folded := fold(topics, collapsed)
-		if _, up := updates[num]; !up && equal(folded, topics) {
+		_, up := updates[num]
+		if !up && equal(folded, topics) {
 			continue
 		}
-		h.dropSubLocked(cs, num)
-		cs.subs[num] = &subState{topics: folded}
-		for _, t := range folded {
-			h.addTopicLocked(cs, num, t)
-		}
+		h.putSubLocked(cs, num, folded, up)
 	}
 	for e := range collapsed {
 		if _, held := cs.entities[e]; held {
@@ -436,6 +445,36 @@ func (h *Hub) install(cs *connState, updates map[int][]string) error {
 		}
 	}
 	return nil
+}
+
+// nextSubs is cs's subscriptions once drops leave and updates land.
+func nextSubs(cs *connState, updates map[int][]string, drops []int) map[int][]string {
+	all := make(map[int][]string, len(cs.subs)+len(updates))
+	for num, sub := range cs.subs {
+		all[num] = sub.topics
+	}
+	for _, num := range drops {
+		delete(all, num)
+	}
+	for num, topics := range updates {
+		all[num] = topics
+	}
+	return all
+}
+
+// putSubLocked replaces subscription num's topics with folded; an updated
+// one takes the current sync's number, a refolded one keeps its own.
+func (h *Hub) putSubLocked(cs *connState, num int, folded []string, updated bool) {
+	gen := cs.gens[num]
+	if updated {
+		gen = cs.gen
+	}
+	h.dropSubLocked(cs, num)
+	cs.subs[num] = &subState{topics: folded}
+	cs.gens[num] = gen
+	for _, t := range folded {
+		h.addTopicLocked(cs, num, t)
+	}
 }
 
 func regionCount(all map[int][]string) int {
@@ -600,6 +639,31 @@ func (h *Hub) applyForward(fw []wireForward) {
 			continue
 		}
 		cs.conn.Stale(f.Subs...)
+	}
+}
+
+// applyClaims applies what other replicas' syncs registered: each claim
+// takes its subscriptions off this replica's copy of the stream, held or
+// shadowed, where this replica registered them for an older sync, and
+// records the claim's sync as the newest seen, so an older request
+// arriving here later registers nothing.
+func (h *Hub) applyClaims(claims []wireClaim) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, k := range claims {
+		cs, ok := h.conns[k.Conn]
+		if !ok {
+			cs, ok = h.shadows[k.Conn]
+		}
+		if !ok || cs.conn.UserID() != k.User {
+			continue
+		}
+		cs.gen = max(cs.gen, k.Gen)
+		for _, num := range k.Subs {
+			if g, held := cs.gens[num]; held && g < k.Gen {
+				h.dropSubLocked(cs, num)
+			}
+		}
 	}
 }
 
