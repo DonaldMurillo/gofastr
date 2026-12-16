@@ -124,7 +124,7 @@ ui.SortableList(ui.SortableListConfig{
 })
 ```
 
-The list is then a plain `<ol>` of `<li>` rows. Each row starts with a grip `<button>` named from `SortableDragLabel`, and that button is the only thing that moves the row: Space on it grabs, the arrows move, Space drops and Escape cancels, with the same announcements as the default list, and a pointer drag starts on it alone. The row is no tab stop. Tab walks grip, then the card's own controls, then the next grip, and Space or Enter on a card's button presses that button. Commits, version renewal and the 409 refresh are unchanged.
+The list is then a plain `<ol>` of `<li>` rows. Each row starts with a grip `<button>` named from `SortableDragLabel`, and that button is the only thing that moves the row: Space or Enter on it grabs, the arrows move, Space or Enter drops and Escape cancels, with the same announcements as the default list. The grip carries `aria-pressed`, `true` while it holds its row, and a pointer drag starts on it alone. The row is no tab stop. Tab walks grip, then the card's own controls, then the next grip, and Space or Enter on a card's button presses that button. Commits, version renewal and the 409 refresh are unchanged.
 
 Common mistake: setting `InteractiveItems` on the list but not on the `ui.SortableListItems` the `ConflictRPC` returns. The refreshed rows then come back as listbox options inside a plain list. Pass the same config to both.
 

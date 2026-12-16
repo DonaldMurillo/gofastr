@@ -233,3 +233,74 @@ func TestE2E_SortableInteractive409RefreshesTheRows(t *testing.T) {
 		t.Fatal("the conflict refresh should leave column B holding the server's interactive k2 row and k1 back in column A")
 	}
 }
+
+const gripPressed = `document.querySelector('[data-hui-sort-key="a"] > button[data-hui-sortable-grip]').getAttribute('aria-pressed')`
+
+// The grip is a button, so Enter grabs and drops like Space, and the
+// grip says with aria-pressed whether it holds its row: true from the
+// grab, false again after the drop and after Escape.
+func TestE2E_SortableInteractiveGripTakesEnterAndSaysPressed(t *testing.T) {
+	b, commits := sortableServer(t, interactivePage(
+		interactiveCard("a", "Alpha"), interactiveCard("b", "Beta"), interactiveCard("c", "Gamma"),
+	), false)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, sortableLoaded) {
+		t.Fatal("the sortable marker never loaded headless-sortablelist")
+	}
+	var rest, held, dropped, cancelled, order string
+	chromedptest.MustDo(t, ctx,
+		chromedptest.EvalInto(gripPressed, &rest),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"] > button[data-hui-sortable-grip]').focus()`),
+		chromedp.KeyEvent(kb.Enter),
+		chromedptest.EvalInto(gripPressed, &held),
+		chromedp.KeyEvent(kb.ArrowDown),
+		chromedp.KeyEvent(kb.Enter),
+		chromedptest.EvalInto(gripPressed, &dropped),
+		chromedptest.EvalInto(sortOrder, &order),
+	)
+	if rest != "false" || held != "true" || dropped != "false" {
+		t.Fatalf("aria-pressed went %q, %q, %q over rest, grab, drop; want false, true, false", rest, held, dropped)
+	}
+	if order != "b,a,c" {
+		t.Fatalf("Enter, ArrowDown, Enter left the order %q, want b,a,c", order)
+	}
+	waitForCommit(ctx, commits)
+	if got := commits.get(); len(got) != 1 || got[0] != "b,a,c" {
+		t.Fatalf("the Enter drop committed %q, want exactly [b,a,c]", got)
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.KeyEvent(kb.Enter),
+		chromedp.KeyEvent(kb.Escape),
+		chromedptest.EvalInto(gripPressed, &cancelled),
+	)
+	if cancelled != "false" {
+		t.Fatalf("after Escape the grip says aria-pressed %q, want false", cancelled)
+	}
+}
+
+// Enter is the grip button's key, not the listbox row's: on a default
+// list's option it grabs nothing, and the row carries no aria-pressed.
+func TestE2E_SortableListboxRowIgnoresEnter(t *testing.T) {
+	b, commits := sortableServer(t, sortablePage(
+		SortableItem{Key: "a", Label: "Alpha"}, SortableItem{Key: "b", Label: "Beta"},
+	), false)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, sortableLoaded) {
+		t.Fatal("the sortable marker never loaded headless-sortablelist")
+	}
+	var grabbed bool
+	var order string
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"]').focus()`),
+		chromedp.KeyEvent(kb.Enter),
+		chromedp.KeyEvent(kb.ArrowDown),
+		chromedptest.EvalInto(`!!document.querySelector('.is-grabbed, [aria-pressed]')`, &grabbed),
+		chromedptest.EvalInto(sortOrder, &order),
+	)
+	if grabbed || order != "a,b" {
+		t.Fatalf("Enter on a listbox row grabbed=%v and left order %q, want nothing grabbed and a,b", grabbed, order)
+	}
+	if got := commits.get(); len(got) != 0 {
+		t.Fatalf("Enter on a listbox row committed %q", got)
+	}
+}
