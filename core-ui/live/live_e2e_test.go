@@ -143,8 +143,16 @@ func TestLiveSerializesWritesAndReplacesTheWaitingOne(t *testing.T) {
 	}
 }
 
+// The same holds for "w" versions, which a version column gives.
 func TestLiveStaleSyncNeverRevertsAnAck(t *testing.T) {
+	for _, prefix := range []string{"v", "w"} {
+		t.Run(prefix, func(t *testing.T) { staleSyncNeverRevertsAnAck(t, prefix) })
+	}
+}
+
+func staleSyncNeverRevertsAnAck(t *testing.T, prefix string) {
 	f := newFake(t, listPage)
+	f.prefix = prefix
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](watch))
 	gate := make(chan struct{})
@@ -162,7 +170,7 @@ func TestLiveStaleSyncNeverRevertsAnAck(t *testing.T) {
 	f.set("42", "status", "done", true)
 	waitFor(t, "the held sync", func() bool { return f.syncCount() > held })
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
-	until(t, a, attr("42", "priority", "data-cui-live-version")+` === 'v5' && `+attr("42", "priority", "data-state")+` === null`)
+	until(t, a, attr("42", "priority", "data-cui-live-version")+` === '`+f.ver(5)+`' && `+attr("42", "priority", "data-state")+` === null`)
 	close(gate)
 	until(t, a, texts("43", "status")+` !== '' && `+texts("42", "status")+` === 'done'`)
 	time.Sleep(500 * time.Millisecond)

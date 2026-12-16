@@ -60,6 +60,9 @@ type fakeLive struct {
 	// hash makes versions unordered, the way a row without updated_at
 	// gets them: each later version sorts lower as a string.
 	hash bool
+	// prefix starts each ordered version: "v" (updated_at) when empty,
+	// or "w" (a version column).
+	prefix string
 	// ackHook runs after a mutation is applied and its stale frames
 	// sent, before it answers: a gate the handler waits on (nil: none).
 	ackHook func(i int) chan struct{}
@@ -82,7 +85,14 @@ func (f *fakeLive) ver(n int) string {
 	if f.hash {
 		return fmt.Sprintf("h%04x", 0xffff-n)
 	}
-	return "v" + strconv.Itoa(n)
+	return f.pre() + strconv.Itoa(n)
+}
+
+func (f *fakeLive) pre() string {
+	if f.prefix == "" {
+		return "v"
+	}
+	return f.prefix
 }
 
 // num is the revision a version string names, 0 when it names none.
@@ -94,7 +104,7 @@ func (f *fakeLive) num(v string) int {
 		}
 		return 0xffff - int(n)
 	}
-	n, _ := strconv.Atoi(strings.TrimPrefix(v, "v"))
+	n, _ := strconv.Atoi(strings.TrimPrefix(v, f.pre()))
 	return n
 }
 
