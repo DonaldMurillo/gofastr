@@ -29,7 +29,7 @@ invariants:
       - test: battery/log.TestRecoveryReraisesAbortHandler
       - test: battery/log.TestPluginRecoversPanic
   - id: panic-value-renders-through-recovered
-    rule: The recovery middleware reports the panic value as textsafe.Recovered renders it, so a cyclic value is reported as its Go type and never overflows the stack.
+    rule: The recovery middleware reports the panic value as textsafe.Recovered renders it, so a value Recovered finds a cycle in, a map that holds itself for one, is reported as its Go type.
     enforced_by:
       - test: battery/log.TestRecoveryMiddleware_ReportsCyclicPanicValue
   - id: informational-status-not-logged

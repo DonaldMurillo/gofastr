@@ -6,10 +6,10 @@ import (
 )
 
 const (
-	maxRecoveredLen         = 4 << 10
-	maxRecoveredDepth       = 8
-	maxRecoveredMethodDepth = 64
-	maxRecoveredNodes       = 1 << 16
+	maxRecoveredLen    = 4 << 10
+	maxRecoveredDepth  = 8
+	maxRecoveredLayers = 64
+	maxRecoveredNodes  = 1 << 16
 )
 
 // Recovered renders a recover() value for a log: an error or Stringer through
@@ -32,12 +32,8 @@ func safeSprint(v any) (out string) {
 			out = fmt.Sprintf("<%T>", v)
 		}
 	}()
-	limit := maxRecoveredDepth
-	switch v.(type) {
-	case error, fmt.Stringer:
-		limit = maxRecoveredMethodDepth
-	}
-	if !(&walk{limit: limit, budget: maxRecoveredNodes}).isSafeToFormat(reflect.ValueOf(v), 0, nil) {
+	w := &walk{budget: maxRecoveredNodes}
+	if !w.isSafeLayer(v) {
 		return fmt.Sprintf("<%T>", v)
 	}
 	switch m := v.(type) {
@@ -49,13 +45,88 @@ func safeSprint(v any) (out string) {
 	return fmt.Sprint(v)
 }
 
-type walk struct{ limit, budget int }
+type walk struct {
+	budget, layers int
+	skip           map[uintptr]bool
+}
+
+// isSafeLayer walks v's own fields maxRecoveredDepth levels deep and then
+// each error v unwraps to as a layer of its own, so no walk reads a map more
+// than 8 levels below an error; an Unwrap cycle runs out of layers.
+func (w *walk) isSafeLayer(v any) bool {
+	if w.layers++; w.layers > maxRecoveredLayers {
+		return false
+	}
+	rv := reflect.ValueOf(v)
+	children := unwrapped(v)
+	w.skip = map[uintptr]bool{}
+	for _, c := range children {
+		if p, ok := identity(reflect.ValueOf(c)); ok {
+			w.skip[p] = true
+		}
+	}
+	if !w.isSafeToFormat(rv, 0, nil) {
+		return false
+	}
+	for _, c := range children {
+		if !w.isSafeLayer(c) {
+			return false
+		}
+	}
+	return true
+}
+
+func unwrapped(v any) []error {
+	switch u := v.(type) {
+	case interface{ Unwrap() error }:
+		if e := u.Unwrap(); e != nil {
+			return []error{e}
+		}
+	case interface{ Unwrap() []error }:
+		var out []error
+		for _, e := range u.Unwrap() {
+			if e != nil {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func identity(rv reflect.Value) (uintptr, bool) {
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice:
+		if !rv.IsNil() {
+			return rv.Pointer(), true
+		}
+	}
+	return 0, false
+}
+
+// holdsRefs reports whether a value of type t can reach other values, so
+// that walking it can find a cycle or go deeper.
+func holdsRefs(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
+		return true
+	case reflect.Array:
+		return t.Len() > 0 && holdsRefs(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if holdsRefs(t.Field(i).Type) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func (w *walk) isSafeToFormat(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
 	if !rv.IsValid() {
 		return true
 	}
-	if depth > w.limit {
+	if depth > maxRecoveredDepth {
 		return false
 	}
 	switch rv.Kind() {
@@ -86,6 +157,9 @@ func (w *walk) isSafeContainer(rv reflect.Value, depth int, seen map[uintptr]boo
 	if seen[ptr] {
 		return false
 	}
+	if depth > 0 && w.skip[ptr] {
+		return true
+	}
 	if seen == nil {
 		seen = map[uintptr]bool{}
 	}
@@ -102,6 +176,10 @@ func (w *walk) isSafeContainer(rv reflect.Value, depth int, seen map[uintptr]boo
 }
 
 func (w *walk) isSafeMap(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
+	t := rv.Type()
+	if !holdsRefs(t.Key()) && !holdsRefs(t.Elem()) {
+		return true
+	}
 	iter := rv.MapRange()
 	for iter.Next() {
 		if !w.isSafeToFormat(iter.Key(), depth+1, seen) || !w.isSafeToFormat(iter.Value(), depth+1, seen) {
@@ -112,6 +190,9 @@ func (w *walk) isSafeMap(rv reflect.Value, depth int, seen map[uintptr]bool) boo
 }
 
 func (w *walk) isSafeSequence(rv reflect.Value, depth int, seen map[uintptr]bool) bool {
+	if !holdsRefs(rv.Type().Elem()) {
+		return true
+	}
 	for i := range rv.Len() {
 		if !w.isSafeToFormat(rv.Index(i), depth+1, seen) {
 			return false

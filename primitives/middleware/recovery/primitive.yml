@@ -20,7 +20,7 @@ invariants:
     enforced_by:
       - test: core/middleware.TestRecovery500DropsHandlerRepresentationHeaders
   - id: panic-value-renders-through-recovered
-    rule: Recovery and Timeout's late-panic watcher log the panic value as textsafe.Recovered renders it beside the scrubbed and capped path and method, and the Error of Timeout's handlerPanic and of Compress's abortedStream is textsafe.Recovered of the value they carry, so a cyclic value is logged as its Go type and never overflows the stack.
+    rule: Recovery and Timeout's late-panic watcher log the panic value as textsafe.Recovered renders it beside the scrubbed and capped path and method, and the Error of Timeout's handlerPanic and of Compress's abortedStream is textsafe.Recovered of the value they carry, so a value Recovered finds a cycle in, a map that holds itself for one, is logged as its Go type.
     enforced_by:
       - test: core/middleware.TestRecoveryLogsCyclicPanicValue
       - test: core/middleware.TestTimeoutLatePanicLogsCyclicValue

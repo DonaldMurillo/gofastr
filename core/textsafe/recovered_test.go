@@ -113,8 +113,9 @@ type errString string
 
 func (e errString) Error() string { return string(e) }
 
-// An error or Stringer renders through its own method, however deep its fields
-// go: the depth walk is for plain composites, which fmt formats field by field.
+// An error renders through its own method however long its Unwrap chain:
+// each layer's own fields are walked 8 levels deep, and the error it wraps is
+// the next layer.
 func TestRecoveredKeepsMessageOfDeepErrors(t *testing.T) {
 	err := errors.New("root cause")
 	want := "root cause"
@@ -166,8 +167,8 @@ type sharedErr struct{ a, b *sharedErr }
 
 func (*sharedErr) Error() string { return "boom" }
 
-// The walk is bounded by a shared budget, not only by depth, so a value of
-// shared subtrees falls back promptly instead of walking 2^depth paths.
+// The walk is bounded by depth per layer, by a shared node budget and by
+// skipping elements that hold no references, so no value stalls the 500.
 func TestRecoveredBoundsWorkOnSharedSubtrees(t *testing.T) {
 	var n *sharedErr
 	for range 28 {
@@ -181,8 +182,95 @@ func TestRecoveredBoundsWorkOnSharedSubtrees(t *testing.T) {
 	if got != "<*textsafe.sharedErr>" {
 		t.Fatalf("Recovered(shared subtrees) = %q, want type fallback", got)
 	}
-	// Scalar elements cost nothing: a long slice of them still prints.
+	// More references than the budget falls back to the type.
+	ptrs := make([]*int, 2*maxRecoveredNodes)
+	if got := Recovered(ptrs); got != "<[]*int>" {
+		t.Fatalf("Recovered(%d pointers) = %.40q, want type fallback", len(ptrs), got)
+	}
+	// Elements that hold no references are not walked or counted: 1024 rows
+	// sharing one 1 MiB slice cost 1024 visits, not a billion.
+	blob := make([]byte, 1<<20)
+	rows := make([][]byte, 1024)
+	for i := range rows {
+		rows[i] = blob
+	}
+	start = time.Now()
+	if got := Recovered(&rowsErr{rows: rows}); got != "ok" {
+		t.Fatalf("Recovered(error holding shared rows) = %.40q, want ok", got)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Recovered(error holding shared rows) took %v", elapsed)
+	}
 	if got := Recovered(make([]int, 2*maxRecoveredNodes)); !strings.HasPrefix(got, "[0 0 ") {
-		t.Fatalf("Recovered(long []int) = %q, want the formatted slice", got[:min(len(got), 40)])
+		t.Fatalf("Recovered(long []int) = %.40q, want the formatted slice", got)
+	}
+}
+
+type rowsErr struct{ rows [][]byte }
+
+func (*rowsErr) Error() string { return "ok" }
+
+// deepFieldErr holds a map nested past 8 levels in its own fields and never
+// formats it.
+type deepFieldErr struct{ p *level }
+
+type level struct {
+	next *level
+	m    map[string]int
+}
+
+func (*deepFieldErr) Error() string { return "ok" }
+
+// loopErr unwraps to another loopErr; two of them unwrapping to each other
+// would recurse forever in Error().
+type loopErr struct{ next *loopErr }
+
+func (e *loopErr) Error() string { return "loop: " + e.next.Error() }
+
+func (e *loopErr) Unwrap() error { return e.next }
+
+// An error's own fields are walked only 8 levels deep, as any other value's
+// are, so the walk never iterates a live map, such as an *http.Transport's
+// connection pool, further from the panic value than main did. Wraps are
+// walked as layers of their own, up to 64.
+func TestRecoveredWalksEachErrorLayer(t *testing.T) {
+	m := map[string]int{"a": 1}
+	l := &level{m: m}
+	for range 4 {
+		l = &level{next: l}
+	}
+	deep := &deepFieldErr{p: l}
+	if got := Recovered(deep); got != "<*textsafe.deepFieldErr>" {
+		t.Fatalf("Recovered(error with a map 9+ levels into its fields) = %q, want type fallback", got)
+	}
+
+	err := errors.New("root")
+	for range 20 {
+		err = fmt.Errorf("w: %w", err)
+	}
+	if got := Recovered(err); !strings.HasSuffix(got, "w: w: root") {
+		t.Fatalf("Recovered(20 wraps) = %q, want the message", got)
+	}
+	for range 50 {
+		err = fmt.Errorf("w: %w", err)
+	}
+	if got := Recovered(err); got != "<*fmt.wrapError>" {
+		t.Fatalf("Recovered(70 wraps) = %q, want type fallback past 64 layers", got)
+	}
+
+	shared := errors.New("shared")
+	if got := Recovered(errors.Join(shared, shared)); got != "sharedshared" {
+		t.Fatalf("Recovered(Join(e, e)) = %q, want both messages (newline stripped)", got)
+	}
+
+	a, b := &loopErr{}, &loopErr{}
+	a.next, b.next = b, a
+	if got := Recovered(a); got != "<*textsafe.loopErr>" {
+		t.Fatalf("Recovered(Unwrap cycle) = %q, want type fallback", got)
+	}
+	cm := map[string]any{}
+	cm["self"] = cm
+	if got := Recovered(errors.Join(errors.New("fine"), &cyclicStateErr{m: cm})); got != "<*errors.joinError>" {
+		t.Fatalf("Recovered(Join with a cyclic error) = %q, want type fallback", got)
 	}
 }
