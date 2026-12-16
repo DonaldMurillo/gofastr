@@ -154,7 +154,8 @@ func (f Fake) Stream(ctx context.Context, q Request, yield Yield) error {
 }
 
 // Validate answers ErrInvalid for input, instructions or a schema that
-// Run would refuse. Adapters call it before sending a request.
+// Run would refuse. Run and the OpenAI and ChatGPT adapters check it
+// before any network call.
 func (q Request) Validate() error {
 	if q.Input == "" || len(q.Input) > 1<<20 || len(q.Instructions) > 1<<16 || !utf8.ValidString(q.Input) || !utf8.ValidString(q.Instructions) {
 		return ErrInvalid

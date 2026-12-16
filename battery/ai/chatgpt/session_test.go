@@ -312,3 +312,15 @@ func TestRotationWithoutIdentity(t *testing.T) {
 		t.Fatal("disconnect retained identity")
 	}
 }
+
+func TestStreamRefusesInvalidRequestBeforeRefresh(t *testing.T) {
+	s, f := mockSession(t)
+	if err := s.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.record.Expires = 0
+	before := f.refresh
+	if err := s.Stream(t.Context(), ai.Request{Model: "demo", Input: "\xff"}, func(string) error { return nil }); err != ai.ErrInvalid || f.refresh != before {
+		t.Fatalf("%v after %d refreshes", err, f.refresh-before)
+	}
+}
