@@ -192,10 +192,16 @@
       return { el, before: missingAnchor() };
     });
     restoreLive(bar, menu, prevItems);
+    const afterCursor = new Map();
     for (const a of anchors) {
       if (!a) continue;
-      if (a.after && a.after.parentNode === bar) bar.insertBefore(a.el, a.after.nextSibling);
-      else bar.insertBefore(a.el, a.before && a.before.parentNode === bar ? a.before : menu);
+      if (a.after && a.after.parentNode === bar) {
+        const ref = afterCursor.get(a.after) || a.after;
+        bar.insertBefore(a.el, ref.nextSibling);
+        afterCursor.set(a.after, a.el);
+      } else {
+        bar.insertBefore(a.el, a.before && a.before.parentNode === bar ? a.before : menu);
+      }
     }
   }
 
