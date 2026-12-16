@@ -4,7 +4,7 @@ Presence tracks **who is currently connected** to a topic on the server so pages
 
 ## Security model
 
-- **Identity is strictly server-derived.** Roster entries `{UserID, DisplayName}` come exclusively from `island.PresenceIdentityFromContext(ctx)` (reading `handler.GetUser(ctx)` set by `battery/auth`). Query parameters like `?user=` are ignored. Unauthenticated sessions receive a deterministic pseudo-identity per session cookie (`anon:<session>` / `Guest <tail>`), so two tabs in one browser deduplicate into one viewer.
+- **Identity is strictly server-derived.** Roster entries `{UserID, DisplayName}` come exclusively from `island.PresenceIdentityFromContext(ctx)` (reading `handler.GetUser(ctx)` set by `battery/auth`). Query parameters like `?user=` are ignored. Unauthenticated sessions receive a deterministic pseudo-identity per session cookie (`anon:<session>` / `Guest <tail>`), so two tabs in one browser deduplicate into one viewer. Live data reads the user id through `island.UserIDFromContext`, which needs only `GetID()`, so a user type without `GetEmail()` is anonymous in rosters but still bound to its own live streams.
 - **No built-in HTTP roster endpoint.** Exposing "who is viewing topic X" over an ungated URL would leak user identities. Access rosters in-process via `Manager.PresenceRoster(topic)` and push rendered HTML to authorized viewers—or build your own auth-gated endpoint.
 - **Topic bounds:** Up to 16 topics per connection, 128 bytes per topic, duplicates collapsed (`island.ParsePresenceTopics`).
 - **Topic authorization:**

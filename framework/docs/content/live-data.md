@@ -24,7 +24,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core-ui/island"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
@@ -33,18 +33,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/live"
 )
 
-// viewerID is the signed-in user's id, "" when anonymous.
-func viewerID(ctx context.Context) string {
-	u, _ := handler.GetUser(ctx)
-	if v, ok := u.(interface{ GetID() string }); ok {
-		return v.GetID()
-	}
-	return ""
-}
-
 func wireBoard(app *framework.App) {
 	lv := app.Live()
 	ch, _ := app.CrudHandler("issues")
+	// Pages see the integer version column, which every write raises.
+	lv.VersionColumn("issues", "version")
 
 	status := lv.Field("issues", "status", func(_ context.Context, row map[string]any) render.HTML {
 		return render.Text(fmt.Sprint(row["status"]))
@@ -91,14 +84,15 @@ func wireBoard(app *framework.App) {
 			return err
 		}
 		// Nothing checks Access.Update for a mutation: check the write here.
-		if fmt.Sprint(row["assigneeId"]) != viewerID(ctx) {
+		if fmt.Sprint(row["assigneeId"]) != island.UserIDFromContext(ctx) {
 			return crud.ErrForbidden
 		}
 		if lv.Version("issues", row) != c.Version {
 			return live.ErrConflict
 		}
-		// Claim the row. Of two writers that read the same version, one
-		// moves it; the other updates no row and gets a 409.
+		// Claim the row by raising its version. Of two writers that read
+		// the same version, one raises it; the other updates no row and
+		// gets a 409.
 		tx, _ := db.TxFromContext(ctx)
 		res, err := tx.ExecContext(ctx,
 			`UPDATE issues SET version = version + 1 WHERE id = $1 AND version = $2`,
@@ -118,17 +112,48 @@ func wireBoard(app *framework.App) {
 
 In a screen, `board.Render(ctx, live.Params{"project_id": "7"})` emits the
 region, and a status button takes its attributes from
-`status.Option(ctx, row, setStatus, "done")`.
+`status.Option(ctx, row, setStatus, "done")`. Put the buttons in a
+`<form>`: the attributes are `formaction` and `formmethod`, which do
+nothing outside one. `ui.Form` with `Ctx` set also stamps the masked CSRF
+token as `_csrf`, which the post needs behind `middleware.CSRF` when
+script is off. With script, the module sends `X-CSRF-Token` from the
+page's meta instead. A form you write by hand needs
+`middleware.CSRFHiddenInput(token)` for the same reason.
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/framework/live"
+import ui "github.com/DonaldMurillo/gofastr/framework/ui"
+var ctx = context.Background()
+var row map[string]any
+var status *live.Field
+var setStatus *live.Mutation
+stmt: _ = form
+-->
+```go
+attrs := status.Option(ctx, row, setStatus, "done")
+delete(attrs, "type") // ButtonConfig.Type sets it
+form := ui.Form(ui.FormConfig{Ctx: ctx, Action: attrs["formaction"], HideSubmit: true},
+	ui.Button(ui.ButtonConfig{Label: "Done", Type: "submit", ExtraAttrs: attrs}))
+```
+
+The live endpoints mount on the App's root router, so middleware that
+identifies the user must run there too. Middleware added only to a route
+group never runs for a sync: the region renders anonymous, answers gone,
+and the page empties it for a signed-in viewer.
 
 Rows from a Reader or `CrudHandler` use the entity's JSON names
 (`assigneeId`, `projectId`). `live.On`, `filter.Predicate`, `Changed` and
 `Params` use column names (`project_id`).
 
 The version check against `c.Version` alone is not enough. Two writers can
-both read version `v17` before either writes, and both checks pass. The
+both read version `w17` before either writes, and both checks pass. The
 conditional `UPDATE ... WHERE version = $2` is what lets only one through:
 on Postgres the second waits on the first's row lock, then updates no
-row. It needs an integer `version` column that starts at 0. The write
+row. It needs an integer `version` column. Because `VersionColumn` makes
+`version` the version pages see, the claim that raises it is also what
+moves the field on every page. Every other write to `issues` must raise
+it too, or its fields stop moving on open pages; see Versions. The write
 itself goes through `UpdateOne`, so hooks, audit and the live change run
 as for any CRUD write.
 
@@ -163,7 +188,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Live).Region(name, fn, deps...)` | Registers a region. `fn` renders it as the viewer on `ctx`, on the first page load and on every sync after a dependency changed. |
 | `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor) and `data-cui-live-tag` (a hash of the content). |
 | `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
-| `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. |
+| `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. A region listing the viewer's projects declares `live.OnActor("team_memberships", "user_id")`, so a membership added or removed for that viewer re-renders it and no one else's. For an anonymous viewer it depends on the whole entity. |
 | `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates, so a viewer who kept an old page can sync it again. Render must check, on every call, that the viewer may read what the params name. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
 | `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id` and `data-cui-live-version`. |
@@ -277,7 +302,12 @@ POST /__gofastr/live
 - A region whose descriptor fails to verify, or whose render answers
   not-found, 401 or 403, goes in `gone` with no html and is unsubscribed.
   The page empties that region and keeps its element, so a viewer who
-  lost access stops seeing its rows.
+  lost access stops seeing its rows. A gone region stays gone until the
+  next page load: access restored later never refills it. When access
+  may come back, as when a lead removes a member and may add them again,
+  render an explanation instead of returning not-found. The region stays
+  subscribed and refills when access returns. `examples/teamwork`
+  returns a "You no longer have access to this project" callout.
 - A held record the viewer cannot read, or that no longer exists, goes in
   `lost`, and the connection stops listening to it. A sync that fails
   after registering (a read error answers 500) keeps none of its held
@@ -285,7 +315,9 @@ POST /__gofastr/live
   syncs again.
 - The descriptor binds the viewer's user id. A descriptor rendered for one
   user verifies for no other, and a sync registers topics only on a
-  connection the same user opened.
+  connection the same user opened. The id is the user's `GetID()`
+  (`island.UserIDFromContext`), read the same way for the stream and the
+  sync; a user type needs no `GetEmail`.
 
 ### Mutations
 
@@ -447,6 +479,12 @@ pages resync from scratch.
   `app.Reader(ctx, entity)` so the region shows what a GET by the viewer
   would. The sync renders as the caller, but only through the reads you
   write.
+- **Answering not-found when access may come back.** A not-found region
+  goes gone and stays empty until the page reloads. Render a short
+  explanation instead, and the region refills once access returns.
+- **Putting option buttons outside a `<form>`.** With script off they do
+  nothing. Wrap them in `ui.Form` with `Ctx` set, which also adds the
+  CSRF field.
 - **Treating signed params as authorized.** A client cannot change
   them, but it can replay a descriptor from a page it kept after it lost
   access. Read through `app.Reader` so the render checks access to what
