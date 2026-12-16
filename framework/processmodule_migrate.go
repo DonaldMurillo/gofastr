@@ -229,6 +229,7 @@ func (c *MigrationCoordinator) applyPostgres(ctx context.Context, desc ProcessMo
 
 func (c *MigrationCoordinator) applyWithMigrator(ctx context.Context, db *sql.DB, dialect migrate.Dialect, group string, plan *CoordinatorPlan, _ string) error {
 	m := coremig.New(db, coremig.WithDialect(dialect), coremig.WithTableName("_migrations"))
+	defer resetStmtCache(db)
 	for _, step := range plan.Steps {
 		if err := m.Register(coremig.Migration{
 			Version: step.Version,

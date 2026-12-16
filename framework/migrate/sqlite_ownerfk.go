@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	fwdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
@@ -122,6 +123,7 @@ func RepairStaleOwnerForeignKeys(ctx context.Context, db *sql.DB, stale []StaleO
 	if len(stale) == 0 {
 		return nil
 	}
+	defer fwdb.StmtCacheFor(db).Reset() // statements prepared against the old schema
 	tables := make([]StaleOwnerFK, 0, len(stale))
 	seen := map[string]bool{}
 	for _, s := range stale {
