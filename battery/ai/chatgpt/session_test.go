@@ -29,6 +29,7 @@ type fixture struct {
 	key                     *rsa.PrivateKey
 	query                   url.Values
 	refresh, revoke         int
+	omitRefreshID           bool
 }
 
 func (f *fixture) HostID() string        { return "test-installation" }
@@ -80,6 +81,13 @@ func (f *fixture) sign(overrides map[string]any) string {
 	return msg + "." + enc(sig)
 }
 
+func (f *fixture) checkCodeExchange(form url.Values) {
+	h := sha256.Sum256([]byte(form.Get("code_verifier")))
+	if enc(h[:]) != f.query.Get("code_challenge") || form.Get("client_id") != "assigned" || form.Get("redirect_uri") != f.query.Get("redirect_uri") {
+		f.t.Fatal("incorrect code exchange")
+	}
+}
+
 func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	var body string
 	switch r.URL.String() {
@@ -95,12 +103,13 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		if r.PostForm.Get("grant_type") == "authorization_code" {
-			h := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
-			if enc(h[:]) != f.query.Get("code_challenge") || r.PostForm.Get("client_id") != "assigned" || r.PostForm.Get("redirect_uri") != f.query.Get("redirect_uri") {
-				f.t.Fatal("incorrect code exchange")
-			}
+			f.checkCodeExchange(r.PostForm)
 		} else {
 			f.refresh++
+			if f.omitRefreshID {
+				body = `{"token_type":"Bearer","access_token":"rotated-access","refresh_token":"rotated-refresh","expires_in":3600}`
+				break
+			}
 		}
 		body = fmt.Sprintf(`{"token_type":"Bearer","access_token":"synthetic-access","refresh_token":"synthetic-refresh","scope":"resource.invoke chatgpt.tokens.use.direct","expires_in":3600,"id_token":"%s"}`, f.sign(nil))
 	case resource + "/models":
@@ -277,5 +286,29 @@ func TestRegistrationAndDenial(t *testing.T) {
 	}
 	if err = s.Disconnect(ctx); err != nil || f.revoke != 1 {
 		t.Fatal("lost revocation grant")
+	}
+}
+
+func TestRotationWithoutIdentity(t *testing.T) {
+	s, f := mockSession(t)
+	ctx := t.Context()
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.record.Expires = 0
+	f.omitRefreshID = true
+	if _, err := s.Models(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := New("Test", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := restored.Status(ctx)
+	if err != nil || !status.Connected || f.refresh != 1 || status.Email != "demo@example.org" {
+		t.Fatal("refresh lost verified account identity")
+	}
+	if err := s.Disconnect(ctx); err != nil || bytes.Contains(f.raw, []byte(status.Email)) {
+		t.Fatal("disconnect retained identity")
 	}
 }
