@@ -25,6 +25,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off. See [Statement cache](framework/docs/content/statement-cache.md).
+
 ### Changed
 
 - **BREAKING: OAuth replay protection requires durable storage in production.**

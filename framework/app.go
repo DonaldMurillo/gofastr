@@ -357,6 +357,7 @@ type App struct {
 	shapeCheckers  []DeployShapeChecker
 
 	configDiscards []string
+	stmtCache      stmtCacheSetting
 
 	setup SetupRunner
 
@@ -1184,6 +1185,7 @@ func NewApp(opts ...AppOption) *App {
 	a.checkCustomChainOptions()
 	a.installMiddleware()
 	a.Registry.SetDB(a.DB)
+	a.attachStmtCache()
 	dev.MaybeRegisterLiveReload(a.router)
 	dev.MaybeRegisterLayoutLayer(a.router)
 	a.applyDevMCP()
@@ -2385,6 +2387,7 @@ func (a *App) migrateAndSeed() error {
 	if a.DB == nil {
 		return nil
 	}
+	defer resetStmtCache(a.DB)
 	if !a.noAutoMigrate {
 		if err := migrate.AutoMigratePlanContext(a.appCtx, a.DB, a.MigrationPlan()); err != nil {
 			return fmt.Errorf("auto-migrate: %w", err)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	fwdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
@@ -222,6 +223,7 @@ func ApplySchemaDiffWithOptions(ctx context.Context, db *sql.DB, changes []Schem
 	if len(changes) == 0 {
 		return 0, nil
 	}
+	defer fwdb.StmtCacheFor(db).Reset() // statements prepared against the old schema
 	if !opts.AllowDestructive {
 		var blocked []string
 		for _, c := range changes {

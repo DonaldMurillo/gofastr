@@ -1,0 +1,451 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+	"weak"
+
+	"github.com/DATA-DOG/go-sqlmock"
+
+	"github.com/DonaldMurillo/gofastr/framework/internal/sqlcount"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
+)
+
+// openCountedSQLite opens a file database with conns connections and a
+// table t(id, name) holding three rows.
+func openCountedSQLite(t *testing.T, conns int) (*sql.DB, *sqlcount.Counter) {
+	t.Helper()
+	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "c.db")) + "?_pragma=journal_mode(WAL)"
+	pool, counter, err := sqlcount.Open("sqlite3", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(conns)
+	t.Cleanup(func() { pool.Close() })
+	for _, q := range []string{
+		"CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)",
+		"INSERT INTO t (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return pool, counter
+}
+
+func nameOf(t *testing.T, ex Executor, id int) string {
+	t.Helper()
+	var name string
+	if err := ex.QueryRowContext(context.Background(), "SELECT name FROM t WHERE id = ?", id).Scan(&name); err != nil {
+		t.Fatalf("select %d: %v", id, err)
+	}
+	return name
+}
+
+func TestStmtCacheReusesOneCompileAcrossArguments(t *testing.T) {
+	pool, counter := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	start := counter.Compiles()
+	want := map[int]string{1: "a", 2: "b", 3: "c"}
+	for i := range 9 {
+		id := i%3 + 1
+		if got := nameOf(t, c.On(pool), id); got != want[id] {
+			t.Fatalf("id %d: got %q want %q", id, got, want[id])
+		}
+	}
+	if n := counter.Compiles() - start; n != 1 {
+		t.Fatalf("compiles = %d, want 1", n)
+	}
+	st := c.Stats()
+	if st.Hits != 8 || st.Misses != 1 || st.Prepares != 1 || st.Len != 1 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestStmtCacheEvictsLeastRecentlyUsedAtTheBound(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 2)
+	defer c.Close()
+	ctx := context.Background()
+	run := func(q string) {
+		t.Helper()
+		var n int
+		if err := c.On(pool).QueryRowContext(ctx, q).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	run("SELECT 1")
+	run("SELECT 2")
+	run("SELECT 1") // 1 is now most recent
+	run("SELECT 3") // evicts 2
+	if st := c.Stats(); st.Len != 2 || st.Evictions != 1 {
+		t.Fatalf("stats = %+v", st)
+	}
+	before := c.Stats().Misses
+	run("SELECT 1")
+	if c.Stats().Misses != before {
+		t.Fatal("SELECT 1 was evicted; want the least recently used, SELECT 2")
+	}
+	run("SELECT 2")
+	if c.Stats().Misses != before+1 {
+		t.Fatal("SELECT 2 should have been evicted")
+	}
+}
+
+func TestStmtCacheEvictedStatementLeavesOpenRowsReadable(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 4)
+	c := NewStmtCache(pool, 1)
+	defer c.Close()
+	ctx := context.Background()
+	rows, err := c.On(pool).QueryContext(ctx, "SELECT id FROM t ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("no first row")
+	}
+	// A second statement evicts the first while its rows are open.
+	if got := nameOf(t, c.On(pool), 2); got != "b" {
+		t.Fatalf("got %q", got)
+	}
+	if st := c.Stats(); st.Evictions != 1 {
+		t.Fatalf("stats = %+v, want one eviction", st)
+	}
+	var ids []int
+	for {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		if !rows.Next() {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows after eviction: %v", err)
+	}
+	if fmt.Sprint(ids) != "[1 2 3]" {
+		t.Fatalf("ids = %v", ids)
+	}
+}
+
+func TestStmtCacheRunsOnTheTransaction(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	// A deadline turns a miss that waits on the pool into a failure, not a hang.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	nameOf(t, c.On(pool), 1) // cache the select on the pool
+
+	tx, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.On(tx).ExecContext(ctx, "UPDATE t SET name = ? WHERE id = ?", "inside", 1); err != nil {
+		t.Fatal(err)
+	}
+	hits := c.Stats().Hits
+	if got := nameOf(t, c.On(tx), 1); got != "inside" {
+		t.Fatalf("tx read %q, want its own write", got)
+	}
+	if c.Stats().Hits != hits+1 {
+		t.Fatal("the cached select did not run as a hit inside the transaction")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if got := nameOf(t, c.On(pool), 1); got != "a" {
+		t.Fatalf("after rollback read %q, want a", got)
+	}
+}
+
+// With one connection the transaction holds the only one, so a miss
+// inside it must not wait on the pool; the prepare runs after commit.
+func TestStmtCacheMissInTransactionOnPoolOfOne(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tx, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txCtx, queue := WithTxQueue(ctx, tx)
+	const upd = "UPDATE t SET name = ? WHERE id = ?"
+	for range 3 {
+		if _, err := c.On(tx).ExecContext(txCtx, upd, "x", 2); err != nil {
+			t.Fatalf("exec in tx: %v", err)
+		}
+	}
+	if st := c.Stats(); st.Len != 0 || st.Prepares != 0 {
+		t.Fatalf("prepared inside the transaction: %+v", st)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	queue.RunAfterCommit()
+	if st := c.Stats(); st.Len != 1 || st.Prepares != 1 {
+		t.Fatalf("after commit stats = %+v, want the update prepared once", st)
+	}
+	tx2, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx2.Rollback()
+	hits := c.Stats().Hits
+	if _, err := c.On(tx2).ExecContext(ctx, upd, "y", 2); err != nil {
+		t.Fatal(err)
+	}
+	if c.Stats().Hits != hits+1 {
+		t.Fatal("second transaction missed the warmed statement")
+	}
+}
+
+func TestStmtCacheResetDropsEveryStatement(t *testing.T) {
+	pool, counter := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	nameOf(t, c.On(pool), 1)
+	c.Reset()
+	if st := c.Stats(); st.Len != 0 {
+		t.Fatalf("len after reset = %d", st.Len)
+	}
+	start := counter.Compiles()
+	nameOf(t, c.On(pool), 1)
+	if counter.Compiles()-start != 1 {
+		t.Fatal("statement was not prepared again after Reset")
+	}
+}
+
+// SQLite re-prepares a statement whose schema changed underneath it, so
+// DDL run outside migrate still reads the new shape.
+func TestStmtCacheSeesSchemaChangedOutsideMigrate(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	ctx := context.Background()
+	cols := func() []string {
+		rows, err := c.On(pool).QueryContext(ctx, "SELECT * FROM t WHERE id = ?", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		names, _ := rows.Columns()
+		return names
+	}
+	if got := fmt.Sprint(cols()); got != "[id name]" {
+		t.Fatalf("columns %s", got)
+	}
+	if _, err := pool.Exec("ALTER TABLE t ADD COLUMN extra TEXT"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(cols()); got != "[id name extra]" {
+		t.Fatalf("columns after ALTER %s", got)
+	}
+}
+
+func TestStmtCacheCloseDetachesAndRunsDirect(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 8)
+	if StmtCacheFor(pool) != c {
+		t.Fatal("cache not attached")
+	}
+	nameOf(t, c.On(pool), 1)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if StmtCacheFor(pool) != nil {
+		t.Fatal("closed cache still attached")
+	}
+	if got := nameOf(t, c.On(pool), 3); got != "c" {
+		t.Fatalf("after close got %q", got)
+	}
+	if st := c.Stats(); st.Len != 0 {
+		t.Fatalf("closed cache holds %d statements", st.Len)
+	}
+}
+
+func TestStmtCacheNilAndForeignExecutorsPassThrough(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 1)
+	var none *StmtCache
+	if none.On(pool) != Executor(pool) {
+		t.Fatal("nil cache wrapped the pool")
+	}
+	none.Reset()
+	if err := none.Close(); err != nil || none.Stats() != (StmtCacheStats{}) {
+		t.Fatal("nil cache methods are not no-ops")
+	}
+	if NewStmtCache(pool, 0) != nil || NewStmtCache(nil, 8) != nil {
+		t.Fatal("size 0 or nil pool must return a nil cache")
+	}
+	other, _ := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	if c.On(other) != Executor(other) {
+		t.Fatal("a cache wrapped another pool")
+	}
+}
+
+func TestStmtCacheAttachingAgainReplacesAndClosesThePrevious(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 1)
+	first := NewStmtCache(pool, 8)
+	nameOf(t, first.On(pool), 1)
+	second := NewStmtCache(pool, 8)
+	defer second.Close()
+	if StmtCacheFor(pool) != second {
+		t.Fatal("second cache not attached")
+	}
+	if first.Stats().Len != 0 {
+		t.Fatal("replaced cache kept its statements")
+	}
+}
+
+func TestStmtCacheUnreachableCacheDetaches(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 1)
+	NewStmtCache(pool, 8)
+	for range 50 {
+		runtime.GC()
+		if _, held := caches.Load(weak.Make(pool)); !held && StmtCacheFor(pool) == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("an unreachable cache stayed in the registry")
+}
+
+func TestStmtCacheUnpreparableTextRunsDirect(t *testing.T) {
+	pool, counter := openCountedSQLite(t, 1)
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	ctx := context.Background()
+	const bad = "SELECT nope FROM missing"
+	for range 2 {
+		if _, err := c.On(pool).QueryContext(ctx, bad); err == nil {
+			t.Fatal("query on a missing table succeeded")
+		}
+	}
+	// One failed prepare, then direct runs only.
+	start := counter.Compiles()
+	_, _ = c.On(pool).QueryContext(ctx, bad)
+	if counter.Compiles()-start != 1 {
+		t.Fatal("refused text was prepared again")
+	}
+}
+
+const stalePlanMsg = "pq: cached plan must not change result type"
+
+func TestStmtCacheStalePlanIsEvictedAndRetriedOnceOutsideATransaction(t *testing.T) {
+	pool, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	const q = "SELECT n FROM t"
+	mock.ExpectPrepare(q).ExpectQuery().WillReturnError(errors.New(stalePlanMsg))
+	mock.ExpectPrepare(q).ExpectQuery().WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(7))
+	var n int
+	if err := c.On(pool).QueryRowContext(context.Background(), q).Scan(&n); err != nil || n != 7 {
+		t.Fatalf("n=%d err=%v, want 7 after one retry", n, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	if st := c.Stats(); st.Evictions != 1 || st.Prepares != 2 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestStmtCacheStalePlanInATransactionIsEvictedNotRetried(t *testing.T) {
+	pool, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	c := NewStmtCache(pool, 8)
+	defer c.Close()
+	const q = "UPDATE t SET n = $1"
+	mock.ExpectPrepare(q).ExpectExec().WithArgs(1).WillReturnResult(sqlmock.NewResult(0, 1))
+	if _, err := c.On(pool).ExecContext(context.Background(), q, 1); err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectBegin()
+	mock.ExpectExec(q).WithArgs(2).WillReturnError(errors.New(stalePlanMsg))
+	mock.ExpectRollback()
+	tx, err := pool.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.On(tx).ExecContext(context.Background(), q, 2)
+	if err == nil || err.Error() != stalePlanMsg {
+		t.Fatalf("err = %v, want the stale plan error unretried", err)
+	}
+	_ = tx.Rollback()
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	if st := c.Stats(); st.Len != 0 || st.Evictions != 1 {
+		t.Fatalf("stats = %+v, want the statement evicted", st)
+	}
+}
+
+// Run with -race: readers, eviction and Reset at once.
+func TestStmtCacheConcurrentUseWithEviction(t *testing.T) {
+	pool, _ := openCountedSQLite(t, 4)
+	c := NewStmtCache(pool, 4)
+	defer c.Close()
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for g := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := stressCache(c, pool, g); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if st := c.Stats(); st.Len > 4 || st.Evictions == 0 {
+		t.Fatalf("stats = %+v, want at most 4 entries and some evictions", st)
+	}
+}
+
+// stressCache runs twelve texts over the cache's four slots, checking each
+// answer; goroutine 0 also resets the cache now and then.
+func stressCache(c *StmtCache, pool *sql.DB, g int) error {
+	ctx := context.Background()
+	for i := range 200 {
+		k := (g + i) % 12
+		q := fmt.Sprintf("SELECT name, %d FROM t WHERE id = ?", k)
+		var name string
+		var got int
+		if err := c.On(pool).QueryRowContext(ctx, q, k%3+1).Scan(&name, &got); err != nil {
+			return err
+		}
+		if got != k || name != string(rune('a'+k%3)) {
+			return fmt.Errorf("query %d got (%q, %d)", k, name, got)
+		}
+		if g == 0 && i%50 == 0 {
+			c.Reset()
+		}
+	}
+	return nil
+}

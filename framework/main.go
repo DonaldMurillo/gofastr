@@ -42,6 +42,7 @@ func (a *App) runVersionedMigrations() error {
 		return fmt.Errorf("versioned migrations: %w", err)
 	}
 	m := coremig.New(a.DB, coremig.WithDialect(dialect))
+	defer resetStmtCache(a.DB)
 	for _, register := range a.versionedMigrations {
 		if err := registerMigrations(register, m); err != nil {
 			return err
