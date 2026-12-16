@@ -3,8 +3,9 @@
 Neither database driver GoFastr ships with reuses a statement on its own:
 `modernc.org/sqlite` compiles the SQL on every query, and `lib/pq` parses an
 unnamed statement on every call. The statement cache keeps up to N prepared
-statements per `*sql.DB`, keyed by SQL text, and CRUD reads and writes, typed
-queries (`crud.Query[T]`) and `?include=` relation loads run through it.
+statements per App, keyed by SQL text. The CRUD handlers the App builds run
+their reads and writes, typed queries (`crud.Query[T]`), `?include=` relation
+loads and cascade writes through it.
 
 On SQLite it is on by default with 128 entries. On Postgres it is off until you
 ask for it.
@@ -27,6 +28,10 @@ app := framework.NewApp(
 `NewApp` tells SQLite from Postgres by the driver's Go package, so it runs no
 query. `App.Shutdown` closes the cache. After that, calls run uncached.
 
+The cache belongs to the App, not to the `*sql.DB`. Two Apps built on one pool
+each keep their own: shutting one down does not close the other's, and an App
+built with `WithStatementCache(0)` runs uncached whatever the other does.
+
 ## What it caches
 
 The key is the SQL text and nothing else. A cached statement holds no
@@ -39,8 +44,11 @@ compiled statement.
 The cache is a least recently used list with a fixed size. When it is full the
 oldest statement goes. A statement in use when it is evicted closes after its
 last caller finishes, and rows already open keep reading. Text over 64 KiB runs
-uncached. Text the driver refuses to prepare (a syntax error, a missing table)
-is remembered and runs directly from then on.
+uncached. When the driver refuses to prepare a text, the call runs directly. If
+that direct run succeeds, as a multi-statement text does on Postgres, the cache
+remembers the refusal and skips the prepare from then on. A text that fails
+both ways, such as a query on a table not created yet, is not remembered, and
+neither is a prepare that failed because the database was busy or locked.
 
 ## Transactions
 
@@ -49,15 +57,21 @@ on the transaction's connection through `Tx.StmtContext`. A statement the cache
 has not seen yet runs directly on the transaction and is prepared after the
 transaction commits. Preparing it during the transaction would need a second
 connection, and with `SetMaxOpenConns(1)` that wait never ends. The next
-transaction that runs the same text gets the prepared statement.
+transaction that runs the same text gets the prepared statement. A transaction
+that rolls back, or a savepoint rolled back with `InSavepoint`, prepares
+nothing. A transaction queues one prepare per text and at most the cache's size
+in all, and each gives up after two seconds, so a busy pool never holds a
+request that has already committed. A transaction from another `*sql.DB` runs
+the text directly.
 
 ## Schema changes
 
-The App's boot auto-migrate, `AutoMigrate`, `framework.AutoMigratePlanContext`,
-`MigrateEntity`, `ApplySchemaDiff`, `RepairStaleOwnerForeignKeys`,
-`WithMigrations` and module migrations empty the cache when they finish.
-`migrate.AutoMigratePlanContext` called directly does not; call
-`db.StmtCacheFor(pool).Reset()` after it.
+Migrations the App runs empty its cache when they finish: the boot
+auto-migrate, `WithMigrations`, and module migrations applied through
+`App.NewModuleMigrationCoordinator`. Migrate functions you call yourself, such
+as `framework.AutoMigrate`, `MigrateEntity` or `ApplySchemaDiff`, take a
+`*sql.DB` and cannot see the App's cache. Call `app.StatementCache().Reset()`
+after them.
 
 DDL you run yourself does not empty it, and does not need to on SQLite, which
 re-prepares a statement whose schema changed. On Postgres a statement prepared
@@ -66,7 +80,7 @@ The cache then drops it, and outside a transaction it prepares the text again
 and runs the call once more. Postgres raises that error before it runs the
 statement, so a write is never applied twice. Inside a transaction the error is
 returned: Postgres has already aborted the transaction. No other error is
-retried. Call `db.StmtCacheFor(pool).Reset()` after your own DDL to skip that
+retried. Call `app.StatementCache().Reset()` after your own DDL to skip that
 first failure.
 
 ## Postgres and PgBouncer
@@ -80,9 +94,13 @@ when the app connects to Postgres directly or through session pooling.
 ## Counters
 
 ```go
-st := db.StmtCacheFor(app.DB).Stats()
+st := app.StatementCache().Stats()
 // st.Hits, st.Misses, st.Prepares, st.Evictions, st.Len
 ```
+
+`App.StatementCache` returns a `framework.StatementCache` handle with `Stats`
+and `Reset`. When the App has no cache, `Stats` reports zeros and `Reset` does
+nothing.
 
 `Prepares` counts the prepares the cache asked for. database/sql also prepares a
 cached statement once on each pool connection the first time it runs there.
@@ -91,21 +109,6 @@ stale plan. With `WithMetrics`, `/metrics` serves them as
 `db_stmt_cache_hits_total`, `db_stmt_cache_misses_total`,
 `db_stmt_cache_prepares_total`, `db_stmt_cache_evictions_total` and the gauge
 `db_stmt_cache_entries`.
-
-## Your own SQL
-
-Run hand-written SQL through the same cache with `On`, passing the pool or a
-transaction:
-
-```go
-c := db.StmtCacheFor(app.DB) // nil when the App has no cache
-ex := c.On(app.DB)           // a nil cache returns app.DB unchanged
-rows, err := ex.QueryContext(ctx, "SELECT id, title FROM posts WHERE status = ?", "published")
-```
-
-`db.NewStmtCache(pool, n)` attaches a cache to a pool outside an App. Keep the
-value it returns: a cache nothing references detaches itself when it is
-garbage collected.
 
 ## Measured gain
 
@@ -134,8 +137,29 @@ time sorting and scanning, so its gain is smaller and, by the fastest runs,
 within noise for the include. No Postgres numbers exist yet: this machine had
 no Postgres server.
 
+### IN lists of varying length
+
+A relation load or a live sync read sends `IN ($1, ..., $n)` with one
+placeholder per key, so each length is its own text. `BenchmarkStmtCacheVaryingIn`
+measures that churn on the same database:
+
+| Read | Off: median | On: median | compiles/op off → on |
+|---|---|---|---|
+| list pages of 1 to 64 rows, `include=author` | 2285 µs | 2337 µs | 3 → 0 |
+| `in` filter of 1 to 256 ids (256 texts, 128 slots) | 2552 µs | 2218 µs | 1 → 1 |
+
+The `in` filter evicts on every call and is still no slower than running
+uncached. Padding the lists to powers of two, so the lengths share a few texts,
+was tried and measured slower: 18% with the cache on and 37% with it off,
+because the filter path costs about 20 µs per bound value, more than the
+compile padding saves. GoFastr leaves IN lists at their length. On Postgres a
+miss adds round trips, so this may differ there, and there are no Postgres
+numbers yet.
+
 ## Common mistakes
 
+- **Building handlers outside the App.** A handler from `crud.NewCrudHandler`
+  or `framework.NewCrudHandler` has no cache. Use `app.CrudHandler(name)`.
 - **Wrapping the handler's executor.** A `CrudHandler` whose `DB` is a wrapper,
   such as a slow query logger, runs uncached, because the cache only routes the
   pool itself or a `*sql.Tx`.

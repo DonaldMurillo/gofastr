@@ -5,18 +5,26 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+	"weak"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
 func syncAs(h *Hub, uid string, req syncRequest) (syncResponse, int) {
-	return h.sync(WithHub(asUser(uid), h), req)
+	return h.sync(asUser(uid), req)
 }
 
 func serveSync(h *Hub, uid string, body []byte) *httptest.ResponseRecorder {
@@ -37,14 +45,14 @@ func TestTopicBoundCollapsesEntity(t *testing.T) {
 	for i := range MaxTopicsPerConn + 100 {
 		topics = append(topics, recordTopic(e, itoa(i)))
 	}
-	h.register(cs, recordsSub, topics)
+	h.install(cs, map[int][]string{recordsSub: topics})
 	if n := len(cs.topics); n > MaxTopicsPerConn {
 		t.Fatalf("conn holds %d topics, bound is %d", n, MaxTopicsPerConn)
 	}
 	if !cs.collapsed[e] {
 		t.Fatalf("entity %s did not collapse", e)
 	}
-	h.publish([]change{{entity: e, id: itoa(MaxTopicsPerConn + 99)}}, false)
+	h.publish([]change{{entity: e, id: itoa(MaxTopicsPerConn + 99)}})
 	if got := c.take(); !slices.Equal(got, []int{recordsSub}) {
 		t.Fatalf("a write to a collapsed record marked %v, want [0]", got)
 	}
@@ -54,7 +62,7 @@ func TestSubscriptionBoundAnswers413(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
 	e := uniq("ent")
-	spec := listRegion(e, "grp")
+	spec := listRegion(h, e, "grp")
 	h.Open(newFakeConn("c1", "u1"))
 	d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
 	var subs []syncSub
@@ -82,13 +90,20 @@ func TestSyncBodyBounds(t *testing.T) {
 	if w := serveSync(h, "u1", big); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("body over %d bytes: status %d, want 413", MaxSyncBody, w.Code)
 	}
+	valField(h, "items")
+	h.Open(newFakeConn("c1", "u1"))
 	recs := map[string]string{}
-	for i := range MaxRecsPerEntity + 1 {
+	for i := range MaxRecsPerSync {
 		recs[itoa(i)] = "v1"
 	}
-	body, _ := json.Marshal(syncRequest{Recs: map[string]map[string]string{"items": recs}})
+	body, _ := json.Marshal(syncRequest{C: "c1", Recs: map[string]map[string]string{"items": recs}})
+	if w := serveSync(h, "u1", body); w.Code != http.StatusOK {
+		t.Fatalf("%d records, the cap: status %d, want 200", MaxRecsPerSync, w.Code)
+	}
+	recs[itoa(MaxRecsPerSync)] = "v1"
+	body, _ = json.Marshal(syncRequest{C: "c1", Recs: map[string]map[string]string{"items": recs}})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("%d records of one entity: status %d, want 413", MaxRecsPerEntity+1, w.Code)
+		t.Fatalf("%d records of one entity: status %d, want 413", MaxRecsPerSync+1, w.Code)
 	}
 }
 
@@ -107,16 +122,16 @@ func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
 	e := uniq("ent")
-	valField(e)
+	valField(h, e)
 	var sent [][]byte
-	h.fan.send, h.fan.nodeID = func(b []byte) { sent = append(sent, b) }, "node-a"
+	h.fan.send, h.fan.nodeID = func(b []byte, _ func(error)) { sent = append(sent, b) }, "node-a"
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
-	h.register(cs, recordsSub, []string{recordTopic(e, "999")})
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "999")}})
 
 	tx := &sql.Tx{}
-	ctx, q := db.WithTxQueue(WithHub(context.Background(), h), tx)
+	ctx, q := db.WithTxQueue(context.Background(), tx)
 	const writes = 1000
 	for i := range writes {
 		h.Changed(fakeSavepoint(ctx, tx, true), e, itoa(i), nil)
@@ -135,7 +150,7 @@ func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var msg wireBatch
+		var msg wireMsg
 		if err := json.Unmarshal(body, &msg); err != nil {
 			t.Fatal(err)
 		}
@@ -156,21 +171,21 @@ func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
 func TestRollbackDropsStagedChange(t *testing.T) {
 	h := newTestHub(newMemStore())
 	e := uniq("ent")
-	valField(e)
+	valField(h, e)
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
-	h.register(cs, recordsSub, []string{recordTopic(e, "1")})
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}})
 
 	tx := &sql.Tx{}
-	ctx, _ := db.WithTxQueue(WithHub(context.Background(), h), tx)
+	ctx, _ := db.WithTxQueue(context.Background(), tx)
 	h.Changed(ctx, e, "1", nil)
 	// The transaction rolls back: its queue never drains.
 	if got := c.take(); len(got) != 0 {
 		t.Fatalf("rolled-back write marked %v", got)
 	}
 
-	ctx, q := db.WithTxQueue(WithHub(context.Background(), h), &sql.Tx{})
+	ctx, q := db.WithTxQueue(context.Background(), &sql.Tx{})
 	h.Changed(fakeSavepoint(ctx, tx, false), e, "1", nil)
 	q.RunAfterCommit()
 	if got := c.take(); len(got) != 0 {
@@ -181,7 +196,7 @@ func TestRollbackDropsStagedChange(t *testing.T) {
 func TestDescriptorBindsViewerAndParams(t *testing.T) {
 	h := newTestHub(newMemStore())
 	e := uniq("ent")
-	spec := listRegion(e, "grp")
+	spec := listRegion(h, e, "grp")
 	d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
 	if _, ok := h.verify("u1", d); !ok {
 		t.Fatal("descriptor does not verify for its own viewer")
@@ -211,7 +226,7 @@ func TestDescriptorBindsViewerAndParams(t *testing.T) {
 func TestSyncRegistersOnlyTheCallersConn(t *testing.T) {
 	h := newTestHub(newMemStore())
 	e := uniq("ent")
-	spec := listRegion(e, "grp")
+	spec := listRegion(h, e, "grp")
 	h.Open(newFakeConn("c1", "u1"))
 	d := h.sign("u2", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
 	syncAs(h, "u2", syncRequest{C: "c1", Subs: []syncSub{{I: 1, D: d}}, Recs: map[string]map[string]string{e: {"1": ""}}})
@@ -224,7 +239,7 @@ func TestSyncRegistersOnlyTheCallersConn(t *testing.T) {
 func TestCloseDropsEveryIndexEntry(t *testing.T) {
 	h := newTestHub(newMemStore())
 	e := uniq("ent")
-	spec := listRegion(e, "grp")
+	spec := listRegion(h, e, "grp")
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
 	d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
@@ -245,7 +260,7 @@ func TestByColumnChangesMarkOldAndNewValues(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
 	e := uniq("ent")
-	spec := listRegion(e, "grp")
+	spec := listRegion(h, e, "grp")
 	conns := map[string]*fakeConn{}
 	for _, g := range []string{"a", "b", "c"} {
 		c := newFakeConn("c"+g, "u1")
@@ -254,7 +269,7 @@ func TestByColumnChangesMarkOldAndNewValues(t *testing.T) {
 		d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": g}})
 		syncAs(h, "u1", syncRequest{C: c.id, Subs: []syncSub{{I: 1, D: d}}})
 	}
-	ctx := WithHub(context.Background(), h)
+	ctx := context.Background()
 	h.Changed(ctx, e, "7", map[string]any{"grp": []any{"a", "b"}})
 	for g, want := range map[string]bool{"a": true, "b": true, "c": false} {
 		if got := len(conns[g].take()) > 0; got != want {
@@ -273,8 +288,8 @@ func TestOriginConnSkipsOnlyItsOwnRecord(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
 	e := uniq("ent")
-	spec := listRegion(e, "grp")
-	valField(e)
+	spec := listRegion(h, e, "grp")
+	valField(h, e)
 	s.put(e, map[string]any{"id": "1", "grp": "a", "val": "x"})
 	mine, theirs := newFakeConn("mine", "u1"), newFakeConn("theirs", "u2")
 	for _, c := range []*fakeConn{mine, theirs} {
@@ -282,7 +297,7 @@ func TestOriginConnSkipsOnlyItsOwnRecord(t *testing.T) {
 		d := h.sign(c.uid, descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
 		syncAs(h, c.uid, syncRequest{C: c.id, Subs: []syncSub{{I: 3, D: d}}, Recs: map[string]map[string]string{e: {"1": ""}}})
 	}
-	ctx := withOrigin(WithHub(context.Background(), h), "mine", e, "1")
+	ctx := withOrigin(context.Background(), "mine", e, "1")
 	h.Changed(ctx, e, "1", map[string]any{"grp": "a"})
 	if got := mine.take(); !slices.Equal(got, []int{3}) {
 		t.Fatalf("origin conn marked %v, want only its region [3]", got)
@@ -298,7 +313,7 @@ func TestDropUnsubscribesARegion(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
 	e := uniq("ent")
-	spec := listRegion(e, "grp")
+	spec := listRegion(h, e, "grp")
 	s.put(e, map[string]any{"id": "1", "grp": "a", "val": "x"})
 	c := newFakeConn("c", "u1")
 	h.Open(c)
@@ -307,7 +322,7 @@ func TestDropUnsubscribesARegion(t *testing.T) {
 	if _, status := syncAs(h, "u1", syncRequest{C: "c", Drop: []int{2}}); status != http.StatusOK {
 		t.Fatalf("drop answered %d", status)
 	}
-	h.Changed(WithHub(context.Background(), h), e, "1", map[string]any{"grp": "a"})
+	h.Changed(context.Background(), e, "1", map[string]any{"grp": "a"})
 	if got := c.take(); !slices.Equal(got, []int{1}) {
 		t.Fatalf("change marked %v after dropping 2, want [1]", got)
 	}
@@ -317,4 +332,201 @@ func TestDropUnsubscribesARegion(t *testing.T) {
 	if held {
 		t.Fatal("the dropped region still holds its slot")
 	}
+}
+
+// Astra 9: a topic set no collapse can bring under the bound is refused
+// whole, and the connection keeps what it held.
+func TestIrreducibleTopicSetIsRefused(t *testing.T) {
+	h := newTestHub(newMemStore())
+	c := newFakeConn("c1", "u1")
+	h.Open(c)
+	cs, _ := h.conn("c1", "u1")
+	held := []string{recordTopic("keep", "1")}
+	if err := h.install(cs, map[int][]string{recordsSub: held}); err != nil {
+		t.Fatal(err)
+	}
+	var topics []string
+	for i := range MaxTopicsPerConn + 1 {
+		topics = append(topics, recordTopic("e"+itoa(i), "1")) // one record of each entity
+	}
+	if err := h.install(cs, map[int][]string{1: topics}); !errors.Is(err, errTooMany) {
+		t.Fatalf("install of %d one-record entities: %v, want errTooMany", len(topics), err)
+	}
+	if len(cs.topics) != 1 || len(cs.subs) != 1 || len(cs.collapsed) != 0 {
+		t.Fatalf("a refused install changed the connection: %d topics, %d subs, %d collapsed", len(cs.topics), len(cs.subs), len(cs.collapsed))
+	}
+}
+
+// Astra 9: collapse state goes with the last topic of its entity, so
+// replacing a set again and again keeps no history.
+func TestCollapseStateGoesWithItsLastTopic(t *testing.T) {
+	h := newTestHub(newMemStore())
+	c := newFakeConn("c1", "u1")
+	h.Open(c)
+	cs, _ := h.conn("c1", "u1")
+	for round := range 20 {
+		e := "ent" + itoa(round)
+		var topics []string
+		for i := range MaxTopicsPerConn + 1 {
+			topics = append(topics, recordTopic(e, itoa(i)))
+		}
+		if err := h.install(cs, map[int][]string{recordsSub: topics}); err != nil {
+			t.Fatal(err)
+		}
+		if len(cs.collapsed) != 1 || !cs.collapsed[e] {
+			t.Fatalf("round %d: collapsed %v, want only %s", round, cs.collapsed, e)
+		}
+	}
+	h.unregister(cs, recordsSub)
+	if len(cs.collapsed) != 0 {
+		t.Fatalf("collapse state outlived its topics: %v", cs.collapsed)
+	}
+}
+
+// Astra 10: a rolled-back savepoint uses none of the transaction's bound,
+// and one savepoint holds at most MaxStagedPerTx changes before its
+// entity goes wide.
+func TestRolledBackSavepointsUseNoneOfTheBound(t *testing.T) {
+	h := newTestHub(newMemStore())
+	e := uniq("ent")
+	valField(h, e)
+	var got []change
+	h.fan.send, h.fan.nodeID = func(raw []byte, _ func(error)) {
+		_, body, _ := fanout.Unwrap(raw)
+		var m wireMsg
+		_ = json.Unmarshal(body, &m)
+		for _, w := range m.Changes {
+			got = append(got, change{entity: w.Entity, id: w.ID, wide: w.Wide})
+		}
+	}, "node"
+
+	tx := &sql.Tx{}
+	ctx, q := db.WithTxQueue(context.Background(), tx)
+	for i := range MaxStagedPerTx + 50 {
+		h.Changed(fakeSavepoint(ctx, tx, false), e, itoa(i), nil)
+	}
+	for i := range 5 {
+		h.Changed(fakeSavepoint(ctx, tx, true), e, "kept"+itoa(i), nil)
+	}
+	q.RunAfterCommit()
+	if len(got) != 5 || slices.ContainsFunc(got, func(c change) bool { return c.wide }) {
+		t.Fatalf("after %d rolled-back writes, 5 committed ones sent %+v", MaxStagedPerTx+50, got)
+	}
+
+	got = nil
+	tx = &sql.Tx{}
+	ctx, q = db.WithTxQueue(context.Background(), tx)
+	sp := fakeSavepoint(ctx, tx, true)
+	for i := range MaxStagedPerTx + 10 {
+		h.Changed(sp, e, itoa(i), nil)
+	}
+	b, _ := h.pending.Load(weak.Make(mustQueue(t, sp)))
+	if n := len(b.(*batch).changes); n != MaxStagedPerTx {
+		t.Fatalf("one savepoint holds %d changes, bound is %d", n, MaxStagedPerTx)
+	}
+	q.RunAfterCommit()
+	if len(got) != 1 || !got[0].wide {
+		t.Fatalf("a savepoint past the bound sent %d changes, want one entity-wide", len(got))
+	}
+}
+
+func mustQueue(t *testing.T, ctx context.Context) *db.CommitQueue {
+	t.Helper()
+	q, ok := db.CommitQueueFromContext(ctx)
+	if !ok {
+		t.Fatal("no commit queue on ctx")
+	}
+	return q
+}
+
+// F3: a region the viewer loses access to answers gone, with no html,
+// and stops listening; the page empties it on gone (core-ui/live).
+func TestRevokedRegionIsGoneAndStopsListening(t *testing.T) {
+	s := newMemStore()
+	h := newTestHub(s)
+	e := uniq("ent")
+	spec := listRegion(h, e, "grp")
+	allowed := spec.Render
+	var revoked atomic.Bool
+	spec.Render = func(ctx context.Context, p map[string]string) (render.HTML, error) {
+		if revoked.Load() {
+			return "", crud.ErrForbidden
+		}
+		return allowed(ctx, p)
+	}
+	s.put(e, map[string]any{"id": "1", "grp": "a", "val": "secret"})
+	c := newFakeConn("c", "u1")
+	h.Open(c)
+	d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
+	first, _ := syncAs(h, "u1", syncRequest{C: "c", Subs: []syncSub{{I: 1, D: d}}})
+	if !strings.Contains(string(first.Subs["1"].HTML), "secret") {
+		t.Fatalf("first sync did not render the region: %v", first.Subs)
+	}
+
+	revoked.Store(true)
+	h.Changed(context.Background(), e, "1", map[string]any{"grp": "a"})
+	if got := c.take(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("change marked %v, want [1]", got)
+	}
+	resp, status := syncAs(h, "u1", syncRequest{C: "c", Subs: []syncSub{{I: 1, D: d, Tag: first.Subs["1"].Tag}}})
+	if status != http.StatusOK || !slices.Equal(resp.Gone, []int{1}) {
+		t.Fatalf("revoked region: status %d gone %v, want 200 [1]", status, resp.Gone)
+	}
+	if out, ok := resp.Subs["1"]; ok && strings.Contains(string(out.HTML), "secret") {
+		t.Fatal("a gone region still answers its rows")
+	}
+	h.Changed(context.Background(), e, "1", map[string]any{"grp": "a"})
+	if got := c.take(); len(got) != 0 {
+		t.Fatalf("a gone region still listens: marked %v", got)
+	}
+}
+
+// F4: a declared integer version column wins over updated_at, which wins
+// over a hash; the prefixes w, v, h sort in that order for the page.
+func TestVersionPrefersTheDeclaredColumn(t *testing.T) {
+	h := newTestHub(newMemStore())
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC)
+	row := map[string]any{"id": "1", "rev": int64(7), "updated_at": at}
+	want := "v" + strconv.FormatInt(at.UnixMicro(), 10)
+	if got := h.Version("docs", row); got != want {
+		t.Fatalf("undeclared: %q, want %q", got, want)
+	}
+	h.RegisterVersionColumn("docs", "rev")
+	for _, tc := range []struct {
+		rev  any
+		want string
+	}{
+		{int64(7), "w7"}, {7, "w7"}, {float64(7), "w7"}, {[]byte("7"), "w7"}, {"7", "w7"},
+		{nil, want}, {int64(-1), want}, {7.5, want}, {"seven", want},
+	} {
+		row["rev"] = tc.rev
+		if got := h.Version("docs", row); got != tc.want {
+			t.Errorf("rev %#v: %q, want %q", tc.rev, got, tc.want)
+		}
+	}
+	if got := h.Version("other", map[string]any{"rev": int64(7)}); got[0] != 'h' {
+		t.Fatalf("another entity took docs' column: %q", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a second, different version column did not panic")
+		}
+	}()
+	h.RegisterVersionColumn("docs", "rev")
+	h.RegisterVersionColumn("docs", "other")
+}
+
+// F6: a region rendered without a param for one of its By columns panics
+// with both names, instead of listening to the whole entity unnoticed.
+func TestRegionWithoutItsByParamPanics(t *testing.T) {
+	h := newTestHub(newMemStore())
+	spec := namedRegion(h, "board", "issues", "project_id")
+	h.RenderRegion(asUser("u1"), spec, map[string]string{"project_id": "7"})
+	defer func() {
+		msg := fmt.Sprint(recover())
+		if !strings.Contains(msg, `"board"`) || !strings.Contains(msg, `"project_id"`) || !strings.Contains(msg, "issues") {
+			t.Fatalf("panic %q does not name the region, the entity and the column", msg)
+		}
+	}()
+	h.RenderRegion(asUser("u1"), spec, map[string]string{"projectId": "7"})
 }

@@ -78,14 +78,12 @@ func teamName(ctx context.Context, teamID string) string {
 // the query string, filtered and paged in SQL.
 type IssueListScreen struct {
 	component.ContextOnly
-	csrfHead
 	p project
 }
 
 func (s *IssueListScreen) SetParams(map[string]string) {}
 
 func (s *IssueListScreen) Load(ctx context.Context) error {
-	s.setCSRF(ctx)
 	p, err := resolvedProject.Get(ctx)
 	s.p = p
 	return err
@@ -216,14 +214,12 @@ func propertyControl(ctx context.Context, it issue, field string) render.HTML {
 // BoardScreen is the project's board: one sortable column per status.
 type BoardScreen struct {
 	component.ContextOnly
-	csrfHead
 	p project
 }
 
 func (s *BoardScreen) SetParams(map[string]string) {}
 
 func (s *BoardScreen) Load(ctx context.Context) error {
-	s.setCSRF(ctx)
 	p, err := resolvedProject.Get(ctx)
 	s.p = p
 	return err
@@ -309,7 +305,6 @@ func assigneeName(people map[string]person, it issue) render.HTML {
 // the list or the board on an in-app navigation.
 type IssueScreen struct {
 	component.ContextOnly
-	csrfHead
 	p     project
 	id    string
 	title string
@@ -319,7 +314,6 @@ type IssueScreen struct {
 func (s *IssueScreen) SetParams(p map[string]string) { s.id = p["issue"] }
 
 func (s *IssueScreen) Load(ctx context.Context) error {
-	s.setCSRF(ctx)
 	p, err := resolvedProject.Get(ctx)
 	if err != nil {
 		return err

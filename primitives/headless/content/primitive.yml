@@ -254,6 +254,12 @@ invariants:
       - test: framework/headless.TestE2E_SortableInteractiveEscapeKeepsTheGripFocused
       - test: framework/headless.TestE2E_SortableInteractivePointerDragFromGrip
       - test: framework/headless.TestE2E_SortableInteractive409RefreshesTheRows
+  - id: sortable-grip-button-takes-enter-and-says-pressed
+    rule: An InteractiveItems grip renders aria-pressed false, Enter on it grabs and drops as Space does, and its aria-pressed is true from the grab until the drop, Escape or any other cancel; Enter on a default listbox row grabs nothing and no listbox row carries aria-pressed.
+    enforced_by:
+      - test: framework/headless.TestE2E_SortableInteractiveGripTakesEnterAndSaysPressed
+      - test: framework/headless.TestE2E_SortableListboxRowIgnoresEnter
+      - test: framework/ui.TestSortableInteractiveItemsAxeClean
   - id: sortable-drag-moves-on-release
     rule: A pointer drag starts only on a row's grip, moves no row while the pointer moves, marks the landing place with is-drop-before or is-drop-after on a row or is-drop-target on a list with no other row, moves the row once on release and commits it as a keyboard drop commits, lands a pointer in the gap between rows before the first row whose middle is below it (after the last when none is), and moves and commits nothing on a release off every list, over the dragged row or beside its own place, on Escape, when the pointer capture is lost, or when the page re-rendered the dragged row away; a landing row must be a row of the list under the pointer, and no keyboard grab starts while a pointer drag is held.
     enforced_by:
@@ -567,6 +573,18 @@ decisions:
       - option: A separate keyboard module for interactive lists.
         why: The grip button is one more control the existing handler accepts, so a second module would repeat the grab, move and cancel logic.
     upholds: [sortable-interactive-items-are-a-plain-list, sortable-row-is-the-control]
+  - id: sortable-grip-says-grabbed-with-aria-pressed
+    date: 2026-12-16
+    status: accepted
+    decision: The InteractiveItems grip is a toggle button, so it takes Enter as well as Space and says it holds its row with aria-pressed, alongside the polite announcements both modes already make.
+    rejected:
+      - option: Announcements alone, as the listbox row has.
+        why: The listbox row has no state attribute to carry the grab because an option has no pressed state, but the grip is a button, and a button that holds a mode until pressed again is a toggle that should say so when focus returns to it.
+      - option: aria-grabbed on the row.
+        why: ARIA 1.1 deprecated it and screen readers dropped it; the listbox invariant already keeps it off every row.
+      - option: aria-selected or aria-current on the row.
+        why: A plain <li> has neither state, and selection or current-item means something else to the reader.
+    upholds: [sortable-grip-button-takes-enter-and-says-pressed, sortable-interactive-items-are-a-plain-list]
   - id: sortable-drag-is-pointer-events
     date: 2026-11-23
     status: accepted

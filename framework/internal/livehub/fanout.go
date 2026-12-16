@@ -4,67 +4,158 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
-// fanoutTopic carries committed topic sets between replicas. A message
-// names entities, ids and By column values, never a row's other data.
+// fanoutTopic carries committed topic sets, marks for streams another
+// replica holds, and closed streams between replicas. A message names
+// entities, ids, By column values, stream ids and user ids, never a row's
+// other data.
 const fanoutTopic = "gofastr.live"
+
+const (
+	beatEvery  = 5 * time.Second // a quiet replica says its last sequence number this often
+	maxOrigins = 1024            // replicas whose sequence this one tracks
+
+	forwardsPerMsg = 64 // stream marks in one message, so a resync of every shadow stays small
+)
 
 type fanoutLane struct {
 	mu       sync.Mutex
 	f        fanout.Fanout
-	send     func([]byte)
+	send     func([]byte, func(error))
 	nodeID   string
+	seq      uint64
 	cancel   func() // the subscription, once a UI host is attached
 	attached bool
+	onFail   func(error)
+
+	seen  map[string]uint64 // origin → last sequence number received
+	order []string          // origins in the order first seen, for the bound
+}
+
+// wireMsg is one message on the lane. Seq numbers this replica's messages
+// from 1; a beat repeats the last one without adding a message, so a
+// receiver notices a lost message even when nothing follows it.
+type wireMsg struct {
+	Seq     uint64        `json:"n"`
+	Beat    bool          `json:"b,omitempty"`
+	Changes []wireChange  `json:"c,omitempty"`
+	Forward []wireForward `json:"s,omitempty"`
+	Closed  []string      `json:"x,omitempty"`
 }
 
 type wireChange struct {
-	Entity  string              `json:"e"`
-	ID      string              `json:"i,omitempty"`
-	Values  map[string][]string `json:"v,omitempty"`
-	Unknown []string            `json:"u,omitempty"`
-	Wide    bool                `json:"w,omitempty"`
-	Origin  string              `json:"o,omitempty"`
+	Entity string              `json:"e"`
+	ID     string              `json:"i,omitempty"`
+	Values map[string][]string `json:"v,omitempty"`
+	Wide   bool                `json:"w,omitempty"`
+	Origin string              `json:"o,omitempty"`
 }
 
-type wireBatch struct {
-	Changes []wireChange `json:"c"`
-	Flush   bool         `json:"f,omitempty"`
+// wireForward is what a replica asks of a stream another replica holds:
+// mark Subs stale, or resync.
+type wireForward struct {
+	Conn   string `json:"c"`
+	User   string `json:"u"`
+	Subs   []int  `json:"s,omitempty"`
+	Resync bool   `json:"r,omitempty"`
 }
 
-func (l *fanoutLane) publish(changes []change, flush bool) {
+func (l *fanoutLane) active() bool {
 	l.mu.Lock()
-	send, node := l.send, l.nodeID
-	l.mu.Unlock()
-	if send == nil {
+	defer l.mu.Unlock()
+	return l.send != nil
+}
+
+// emit numbers msg and queues it. Numbering and queueing happen under one
+// lock, so the queue holds messages in sequence order.
+func (l *fanoutLane) emit(msg wireMsg) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.send == nil {
 		return
 	}
-	msg := wireBatch{Flush: flush, Changes: make([]wireChange, len(changes))}
-	for i, c := range changes {
-		msg.Changes[i] = wireChange{c.entity, c.id, c.values, c.unknown, c.wide, c.origin}
+	if !msg.Beat {
+		l.seq++
+	} else if l.seq == 0 {
+		return
 	}
+	msg.Seq = l.seq
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return
 	}
-	send(fanout.Wrap(node, body))
+	l.send(fanout.Wrap(l.nodeID, body), l.onFail)
+}
+
+func (l *fanoutLane) publishChanges(changes []change) {
+	if len(changes) == 0 {
+		return
+	}
+	msg := wireMsg{Changes: make([]wireChange, len(changes))}
+	for i, c := range changes {
+		msg.Changes[i] = wireChange{c.entity, c.id, c.values, c.wide, c.origin}
+	}
+	l.emit(msg)
+}
+
+func (l *fanoutLane) publishForward(fw []wireForward) {
+	for len(fw) > 0 {
+		n := min(len(fw), forwardsPerMsg)
+		l.emit(wireMsg{Forward: fw[:n]})
+		fw = fw[n:]
+	}
+}
+
+func (l *fanoutLane) publishClosed(id string) { l.emit(wireMsg{Closed: []string{id}}) }
+
+// gap records seq from origin and reports whether a message from it went
+// missing: a number skipped, a beat past the last message, or a first
+// message that is not origin's first.
+func (l *fanoutLane) gap(origin string, seq uint64, beat bool) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	last, known := l.seen[origin]
+	if !known {
+		if l.seen == nil {
+			l.seen = map[string]uint64{}
+		}
+		for len(l.order) >= maxOrigins {
+			delete(l.seen, l.order[0])
+			l.order = l.order[1:]
+		}
+		l.order = append(l.order, origin)
+	}
+	if seq > last {
+		l.seen[origin] = seq
+	} else if known {
+		return false
+	}
+	if beat {
+		return seq > last
+	}
+	return seq > last+1
 }
 
 // SetFanout attaches the cross-replica lane: changes committed here go out
-// on it, and once a UI host is attached (Attach) changes from other
-// replicas mark this replica's connections. A replica with no UI host only
-// publishes. It returns the stop that detaches it.
+// on it, and once a UI host is attached (Attach) or a sync lands for a
+// stream another replica holds, messages from other replicas reach this
+// one. It returns the stop that detaches it.
 func (h *Hub) SetFanout(f fanout.Fanout) (stop func(), err error) {
 	if f == nil {
 		return nil, errors.New("live: SetFanout: nil fanout")
 	}
 	node := fanout.NewNodeID()
-	send, stopQueue := fanout.PublishQueue(f, fanoutTopic, 0)
+	send, stopQueue := fanout.PublishQueueReporting(f, fanoutTopic, 0)
 	h.fan.mu.Lock()
 	h.fan.f, h.fan.send, h.fan.nodeID = f, send, node
+	h.fan.onFail = func(err error) {
+		h.env.Logger.Warn("live: a message to the other replicas was lost; they resync on the next one", "err", err)
+	}
 	listen := h.fan.attached
 	h.fan.mu.Unlock()
 	if listen {
@@ -76,9 +167,12 @@ func (h *Hub) SetFanout(f fanout.Fanout) (stop func(), err error) {
 			return nil, err
 		}
 	}
+	done := make(chan struct{})
+	go h.beat(done)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			close(done)
 			h.fan.mu.Lock()
 			cancel := h.fan.cancel
 			h.fan.f, h.fan.send, h.fan.cancel = nil, nil, nil
@@ -91,7 +185,34 @@ func (h *Hub) SetFanout(f fanout.Fanout) (stop func(), err error) {
 	}, nil
 }
 
-// listen subscribes to the other replicas' changes, once.
+// beat repeats this replica's last sequence number and expires idle
+// shadows until done closes.
+func (h *Hub) beat(done <-chan struct{}) {
+	t := time.NewTicker(beatEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			h.tick()
+		}
+	}
+}
+
+// tick sends one beat and sweeps expired shadows; a panic in either is
+// logged and the next tick runs.
+func (h *Hub) tick() {
+	defer func() {
+		if r := recover(); r != nil {
+			h.env.Logger.Error("live: replica beat panicked", "panic", textsafe.Recovered(r))
+		}
+	}()
+	h.fan.emit(wireMsg{Beat: true})
+	h.sweepShadows()
+}
+
+// listen subscribes to the other replicas' messages, once.
 func (h *Hub) listen() error {
 	h.fan.mu.Lock()
 	f, node := h.fan.f, h.fan.nodeID
@@ -102,22 +223,15 @@ func (h *Hub) listen() error {
 	}
 	h.fan.mu.Unlock()
 	cancel, err := f.Subscribe(fanoutTopic, func(raw []byte) {
-		_, body, ok := fanout.UnwrapForeign(node, raw)
+		origin, body, ok := fanout.UnwrapForeign(node, raw)
 		if !ok {
 			return
 		}
-		var msg wireBatch
+		var msg wireMsg
 		if json.Unmarshal(body, &msg) != nil {
 			return
 		}
-		changes := make([]change, 0, len(msg.Changes))
-		for _, w := range msg.Changes {
-			if w.Entity == "" {
-				continue
-			}
-			changes = append(changes, change{entity: w.Entity, id: w.ID, values: w.Values, unknown: w.Unknown, wide: w.Wide, origin: w.Origin})
-		}
-		h.deliver(changes, msg.Flush)
+		h.receive(origin, msg)
 	})
 	if err != nil {
 		return err
@@ -132,13 +246,31 @@ func (h *Hub) listen() error {
 	return nil
 }
 
-// deliver applies changes on this replica only.
-func (h *Hub) deliver(changes []change, flush bool) {
-	if len(changes) == 0 {
-		if flush {
-			h.flushAll()
-		}
+// receive applies one message from another replica.
+func (h *Hub) receive(origin string, msg wireMsg) {
+	if h.fan.gap(origin, msg.Seq, msg.Beat) {
+		h.resyncAll()
+	}
+	if msg.Beat {
 		return
 	}
-	h.publish(changes, flush)
+	changes := make([]change, 0, len(msg.Changes))
+	for _, w := range msg.Changes {
+		if w.Entity == "" {
+			continue
+		}
+		changes = append(changes, change{entity: w.Entity, id: w.ID, values: w.Values, wide: w.Wide, origin: w.Origin})
+	}
+	h.deliver(changes)
+	h.applyForward(msg.Forward)
+	for _, id := range msg.Closed {
+		h.dropShadow(id)
+	}
+}
+
+// deliver applies changes on this replica only.
+func (h *Hub) deliver(changes []change) {
+	if len(changes) > 0 {
+		h.publish(changes)
+	}
 }

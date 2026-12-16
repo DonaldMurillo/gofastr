@@ -89,16 +89,15 @@ screens. The parts a framework might one day absorb:
 - **The version check is two columns.** `live` compares versions built
   from `updated_at`; the command layer also keeps an integer `version`
   and claims it with raw SQL, because comparing `updated_at` in Go leaves
-  a gap between the read and the write.
+  a gap between the read and the write. `VersionColumn("issues",
+  "version")` would version fields by that column, but only if every
+  write raises it, and `UpdateOne` from a board move does not, so the
+  app leaves fields on `updated_at`.
 - **Blocker freshness is manual.** A region declares what it depends on
   by column. An issue's badge depends on issues in other projects
   through `issue_links`, which a dependency cannot express, so closing a
-  blocker calls `live.Changed` for each issue it blocks
+  blocker calls `app.Live().Changed` for each issue it blocks
   (`touchBlocked` in `commands.go`).
-- **The CSRF meta tag.** Live writes and the board's sortable commit send
-  `X-CSRF-Token` from `<meta name="csrf-token">`, which the UI host does
-  not render; every signed-in screen embeds `csrfHead`, which emits it
-  through `HeadHTML`.
 - **The property control is a dropdown of buttons.** `ui.Menu` rows drop
   the `data-cui-live-*` attributes `Field.Option` returns, so priority
   and status use `ui.Dropdown` holding `ui.Button`s, next to the live

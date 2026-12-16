@@ -78,6 +78,9 @@ func crossSite(r *http.Request) bool {
 // reasonUpdatedElsewhere is the error a 409 mutation answer carries.
 var reasonUpdatedElsewhere = i18n.Define("live.updated_elsewhere", "Updated elsewhere")
 
+// reasonBackToPage links a failed form post back to its page.
+var reasonBackToPage = i18n.Define("live.back_to_page", "Back to the page")
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -126,23 +129,40 @@ func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, r, http.StatusBadRequest)
 		return
 	}
-	if len(req.Subs) > MaxSubsPerConn || len(req.Drop) > MaxSubsPerConn {
-		errorJSON(w, r, http.StatusRequestEntityTooLarge)
+	if status := h.checkSync(req); status != http.StatusOK {
+		errorJSON(w, r, status)
 		return
 	}
-	for _, ids := range req.Recs {
-		if len(ids) > MaxRecsPerEntity {
-			errorJSON(w, r, http.StatusRequestEntityTooLarge)
-			return
-		}
-	}
-	ctx := WithHub(r.Context(), h)
-	resp, status := h.sync(ctx, req)
+	resp, status := h.sync(r.Context(), req)
 	if status != http.StatusOK {
 		errorJSON(w, r, status)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// checkSync refuses, before anything registers, a sync past a bound
+// (413) or holding a record of an entity no field renders or with a
+// malformed id (400).
+func (h *Hub) checkSync(req syncRequest) int {
+	if len(req.Subs) > MaxSubsPerConn || len(req.Drop) > MaxSubsPerConn {
+		return http.StatusRequestEntityTooLarge
+	}
+	n := 0
+	for entity, ids := range req.Recs {
+		if n += len(ids); n > MaxRecsPerSync {
+			return http.StatusRequestEntityTooLarge
+		}
+		if !h.holdable(entity) {
+			return http.StatusBadRequest
+		}
+		for id := range ids {
+			if !validID(id) {
+				return http.StatusBadRequest
+			}
+		}
+	}
+	return http.StatusOK
 }
 
 type plannedSub struct {
@@ -162,6 +182,7 @@ type syncRun struct {
 	cs      *connState
 	tracked bool
 	planned []plannedSub
+	fields  map[string][]*FieldSpec
 }
 
 func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
@@ -179,8 +200,13 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 	run.plan()
 	// Register before read: a write that commits after this point marks
 	// the subscription stale, so a read that missed it is read again.
-	if run.tracked && !run.register() {
-		return run.resp, http.StatusRequestEntityTooLarge
+	if run.tracked {
+		switch err := run.register(); {
+		case errors.Is(err, errTooMany):
+			return run.resp, http.StatusRequestEntityTooLarge
+		case err != nil:
+			run.tracked = false
+		}
 	}
 	if h.afterRegister != nil {
 		h.afterRegister()
@@ -189,7 +215,11 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 		return run.resp, status
 	}
 	sort.Ints(run.resp.Gone)
-	return run.resp, run.readAllRecords()
+	status := run.readAllRecords()
+	if status == http.StatusOK && run.tracked && len(run.resp.Lost) > 0 {
+		run.forgetLost()
+	}
+	return run.resp, status
 }
 
 // plan verifies each listed region; one that fails is gone.
@@ -199,7 +229,7 @@ func (s *syncRun) plan() {
 			continue
 		}
 		d, ok := s.h.verify(s.uid, sub.D)
-		spec := region(d.Name)
+		spec := s.h.region(d.Name)
 		if !ok || spec == nil {
 			s.markGone(sub.I)
 			continue
@@ -216,31 +246,41 @@ func (s *syncRun) markGone(num int) {
 }
 
 // register puts every planned region's topics, and the held records'
-// topics, on the connection. It reports false past the subscription cap.
-func (s *syncRun) register() bool {
-	nums := make([]int, len(s.planned))
-	for i, p := range s.planned {
-		nums[i] = p.num
-	}
-	if !s.h.fits(s.cs, nums) {
-		return false
-	}
+// topics, on the connection, all or nothing.
+func (s *syncRun) register() error {
+	updates := make(map[int][]string, len(s.planned)+1)
 	for _, p := range s.planned {
-		if !s.h.register(s.cs, p.num, regionTopics(p.spec, p.params, s.uid)) {
-			return false
-		}
+		updates[p.num] = regionTopics(p.spec, p.params, s.uid)
 	}
 	// recs, when present, is every record the page holds.
 	if s.req.Recs != nil {
-		var recTopics []string
-		for entity, ids := range s.req.Recs {
-			for id := range ids {
-				recTopics = append(recTopics, recordTopic(entity, id))
+		updates[recordsSub] = s.recordTopics(nil)
+	}
+	return s.h.install(s.cs, updates)
+}
+
+// recordTopics are the topics of the held records, less lost ones.
+func (s *syncRun) recordTopics(lost map[string][]string) []string {
+	var out []string
+	for _, entity := range sortedKeys(s.req.Recs) {
+		for _, id := range sortedKeys(s.req.Recs[entity]) {
+			if !contains(lost[entity], id) {
+				out = append(out, recordTopic(entity, id))
 			}
 		}
-		s.h.register(s.cs, recordsSub, recTopics)
 	}
-	return true
+	return out
+}
+
+// forgetLost stops listening to the records the caller can no longer
+// read, so their writes stop reaching its stream.
+func (s *syncRun) forgetLost() {
+	if s.req.Recs == nil {
+		return
+	}
+	if err := s.h.install(s.cs, map[int][]string{recordsSub: s.recordTopics(s.resp.Lost)}); err != nil && !errors.Is(err, errConnGone) {
+		s.h.env.Logger.Error("live: dropping lost records failed", "err", err)
+	}
 }
 
 // renderRegions renders each planned region as the caller and keeps
@@ -294,7 +334,7 @@ func (s *syncRun) readEntity(entity string, held map[string]string) error {
 			s.resp.Lost[entity] = append(s.resp.Lost[entity], id)
 			continue
 		}
-		if v := Version(row); v != held[id] {
+		if v := s.h.Version(entity, row); v != held[id] {
 			s.putRecord(entity, id, v, row)
 		}
 	}
@@ -303,15 +343,34 @@ func (s *syncRun) readEntity(entity string, held map[string]string) error {
 
 func (s *syncRun) putRecord(entity, id, v string, row map[string]any) {
 	out := recordOut{V: v, F: map[string]render.HTML{}}
-	for _, col := range s.req.Fields[entity] {
-		if f := field(entity, col); f != nil {
-			out.F[col] = f.Render(s.ctx, row)
-		}
+	for _, f := range s.fieldsOf(entity) {
+		out.F[f.Column] = f.Render(s.ctx, row)
 	}
 	if s.resp.Recs[entity] == nil {
 		s.resp.Recs[entity] = map[string]recordOut{}
 	}
 	s.resp.Recs[entity][id] = out
+}
+
+// fieldsOf is the registered fields the sync asked for on entity, each
+// once, worked out once per entity.
+func (s *syncRun) fieldsOf(entity string) []*FieldSpec {
+	if fs, ok := s.fields[entity]; ok {
+		return fs
+	}
+	var fs []*FieldSpec
+	seen := map[string]bool{}
+	for _, col := range s.req.Fields[entity] {
+		if f := s.h.field(entity, col); f != nil && !seen[col] {
+			seen[col] = true
+			fs = append(fs, f)
+		}
+	}
+	if s.fields == nil {
+		s.fields = map[string][]*FieldSpec{}
+	}
+	s.fields[entity] = fs
+	return fs
 }
 
 func sortedKeys[V any](m map[string]V) []string {

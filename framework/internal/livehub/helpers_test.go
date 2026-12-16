@@ -31,7 +31,7 @@ func asUser(uid string) context.Context {
 
 var nameSeq atomic.Int64
 
-// uniq is a registry name no other test uses; the registry is global.
+// uniq is a name no other test uses.
 func uniq(prefix string) string { return fmt.Sprintf("%s%d", prefix, nameSeq.Add(1)) }
 
 // fakeConn records what the hub asks of a stream.
@@ -40,7 +40,6 @@ type fakeConn struct {
 	mu      sync.Mutex
 	stale   map[int]bool
 	resyncs int
-	flushes int
 }
 
 func newFakeConn(id, uid string) *fakeConn {
@@ -57,7 +56,6 @@ func (c *fakeConn) Stale(subs ...int) {
 	}
 }
 func (c *fakeConn) Resync() { c.mu.Lock(); c.resyncs++; c.mu.Unlock() }
-func (c *fakeConn) Flush()  { c.mu.Lock(); c.flushes++; c.mu.Unlock() }
 
 // take returns and clears the stale set.
 func (c *fakeConn) take() []int {
@@ -163,13 +161,17 @@ func newTestHub(s *memStore) *Hub {
 
 // listRegion registers a region listing entity's rows whose by column
 // equals param by, as "id:val" pairs.
-func listRegion(entity, by string) *RegionSpec {
+func listRegion(h *Hub, entity, by string) *RegionSpec {
+	return namedRegion(h, uniq("list"), entity, by)
+}
+
+// namedRegion is listRegion under a name of the caller's choosing.
+func namedRegion(h *Hub, name, entity, by string) *RegionSpec {
 	spec := &RegionSpec{
-		Name: uniq("list"),
+		Name: name,
 		Deps: []DepSpec{{Entity: entity, By: []string{by}}},
 	}
 	spec.Render = func(ctx context.Context, p map[string]string) (render.HTML, error) {
-		h := FromContext(ctx)
 		rd, err := h.env.Reader(ctx, entity)
 		if err != nil {
 			return "", err
@@ -186,14 +188,14 @@ func listRegion(entity, by string) *RegionSpec {
 		}
 		return render.HTML(b.String()), nil
 	}
-	RegisterRegion(spec)
+	h.RegisterRegion(spec)
 	return spec
 }
 
-func valField(entity string) *FieldSpec {
+func valField(h *Hub, entity string) *FieldSpec {
 	f := &FieldSpec{Entity: entity, Column: "val", Render: func(_ context.Context, row map[string]any) render.HTML {
 		return render.HTML(fmt.Sprint(row["val"]))
 	}}
-	RegisterField(f)
+	h.RegisterField(f)
 	return f
 }

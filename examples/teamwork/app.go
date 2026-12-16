@@ -45,6 +45,7 @@ func build(cfg config) (*framework.App, error) {
 	)
 	theApp = app
 	registerEntities(app)
+	registerLive(app)
 
 	// Sign-in is the auth battery's: its user and session tables, its
 	// /auth/login and /auth/logout, its session cookie. The app reads the

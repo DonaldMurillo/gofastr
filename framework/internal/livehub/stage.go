@@ -11,22 +11,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
-type hubKey struct{}
-
-// WithHub returns ctx carrying h, for Changed, Flush and Region.Render.
-func WithHub(ctx context.Context, h *Hub) context.Context {
-	if h == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, hubKey{}, h)
-}
-
-// FromContext returns the hub on ctx, or nil.
-func FromContext(ctx context.Context) *Hub {
-	h, _ := ctx.Value(hubKey{}).(*Hub)
-	return h
-}
-
 type originKey struct{}
 
 type origin struct{ conn, entity, id string }
@@ -38,41 +22,23 @@ func withOrigin(ctx context.Context, conn, entity, id string) context.Context {
 	return context.WithValue(ctx, originKey{}, origin{conn, entity, id})
 }
 
-// Changed stages one write of entity's record id on ctx's commit queue, or
-// publishes it at once when ctx holds no transaction. values maps a column
-// to the value it held, or to a slice of every value it held (old and new);
-// a By column missing from values counts as unknown and dirties every
-// topic of that column.
-func Changed(ctx context.Context, entity, id string, values map[string]any) {
-	h := FromContext(ctx)
-	if h == nil {
-		return
-	}
-	h.Changed(ctx, entity, id, values)
-}
-
-// ByColumns names the columns of entity some region depends on; the CRUD
-// seam reads old values only for these.
-func (h *Hub) ByColumns(entity string) []string { return ByColumns(entity) }
-
-// Changed is the package Changed for this hub; the CRUD seam calls it.
+// Changed stages one write of entity's record id on ctx's commit queue,
+// or publishes it at once when ctx holds no transaction. values maps a
+// column to the value it held, or to a slice of every value it held (old
+// and new); the replica that marks connections treats a By column of its
+// own registry missing from values as unknown.
 func (h *Hub) Changed(ctx context.Context, entity, id string, values map[string]any) {
-	if !registered() {
+	if !h.registered() && !h.fan.active() {
 		return
 	}
 	c := change{entity: entity, id: id, values: map[string][]string{}}
 	for col, v := range values {
 		c.values[col] = valueStrings(v)
 	}
-	for _, col := range ByColumns(entity) {
-		if _, ok := c.values[col]; !ok {
-			c.unknown = append(c.unknown, col)
-		}
-	}
 	if o, ok := ctx.Value(originKey{}).(origin); ok && o.entity == entity && o.id == id {
 		c.origin = o.conn
 	}
-	h.stage(ctx, c, false)
+	h.stage(ctx, c)
 }
 
 func valueStrings(v any) []string {
@@ -99,23 +65,9 @@ func valueStrings(v any) []string {
 	return []string{valueString(v)}
 }
 
-// Flush asks that the changes ctx's transaction staged, or every pending
-// frame when there is none, go out without waiting out the window.
-func Flush(ctx context.Context) {
-	h := FromContext(ctx)
-	if h == nil {
-		return
-	}
-	if _, ok := db.CommitQueueFromContext(ctx); ok {
-		h.stage(ctx, change{}, true)
-		return
-	}
-	h.flushAll()
-}
-
-// txState is what one transaction staged across all its savepoints: the
-// bound counts every level, since each CRUD write in App.InTx runs in a
-// savepoint with its own queue.
+// txState is what one transaction has sent across all its savepoints. A
+// savepoint's changes are admitted when its queue runs after the outer
+// commit, so a rolled-back savepoint uses none of the bound.
 type txState struct {
 	mu       sync.Mutex
 	count    int
@@ -123,11 +75,9 @@ type txState struct {
 	sentWide map[string]bool // entities whose wide change already went out
 }
 
-// admit counts c against the transaction and reports whether it stays
-// specific; false means its entity is collapsed.
+// admit counts one committed change of entity and reports whether it
+// stays specific; false means its entity is collapsed.
 func (t *txState) admit(entity string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.wide[entity] {
 		return false
 	}
@@ -144,8 +94,6 @@ func (t *txState) admit(entity string) bool {
 
 // claimWide reports whether entity's wide change still has to go out.
 func (t *txState) claimWide(entity string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.sentWide[entity] {
 		return false
 	}
@@ -156,28 +104,26 @@ func (t *txState) claimWide(entity string) bool {
 	return true
 }
 
-// batch is the changes one commit queue staged.
+// batch is the changes one commit queue staged: at most MaxStagedPerTx
+// specific ones, past which the entity goes wide in this batch.
 type batch struct {
 	mu      sync.Mutex
 	tx      *txState
 	changes []change
 	wide    map[string]bool
-	flush   bool
 	done    bool
 }
 
 // add stages c, reporting false when the batch was already published.
-func (b *batch) add(c change, flush bool) bool {
+func (b *batch) add(c change) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.done {
 		return false
 	}
-	b.flush = b.flush || flush
 	switch {
-	case c.entity == "":
 	case b.wide[c.entity]:
-	case !b.tx.admit(c.entity):
+	case len(b.changes) >= MaxStagedPerTx:
 		if b.wide == nil {
 			b.wide = map[string]bool{}
 		}
@@ -188,25 +134,39 @@ func (b *batch) add(c change, flush bool) bool {
 	return true
 }
 
-func (b *batch) take() ([]change, bool) {
+// take closes the batch and admits its changes against the transaction.
+func (b *batch) take() []change {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.done = true
-	out := make([]change, 0, len(b.changes)+len(b.wide))
-	for _, c := range b.changes {
-		if !b.wide[c.entity] {
-			out = append(out, c)
+	changes, wide := b.changes, b.wide
+	b.changes, b.wide = nil, nil
+	b.mu.Unlock()
+	t := b.tx
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]change, 0, len(changes)+len(wide))
+	for _, c := range changes {
+		if wide[c.entity] {
+			continue
 		}
+		if t.admit(c.entity) {
+			out = append(out, c)
+			continue
+		}
+		if wide == nil {
+			wide = map[string]bool{}
+		}
+		wide[c.entity] = true
 	}
-	for e := range b.wide {
-		if b.tx.claimWide(e) {
+	for e := range wide {
+		if t.claimWide(e) {
 			out = append(out, change{entity: e, wide: true})
 		}
 	}
-	return out, b.flush
+	return out
 }
 
-func (h *Hub) stage(ctx context.Context, c change, flush bool) {
+func (h *Hub) stage(ctx context.Context, c change) {
 	q, ok := db.CommitQueueFromContext(ctx)
 	if !ok {
 		if _, inTx := db.TxFromContext(ctx); inTx {
@@ -214,27 +174,26 @@ func (h *Hub) stage(ctx context.Context, c change, flush bool) {
 				h.env.Logger.Warn("live: a change was published before its transaction committed: carry the transaction with db.WithTxQueue so it waits for the commit")
 			})
 		}
-		h.send([]change{c}, flush)
+		h.send([]change{c})
 		return
 	}
 	key := weak.Make(q)
-	if v, ok := h.pending.Load(key); ok && v.(*batch).add(c, flush) {
+	if v, ok := h.pending.Load(key); ok && v.(*batch).add(c) {
 		return
 	}
 	b := &batch{tx: h.txState(ctx)}
-	b.add(c, flush)
+	b.add(c)
 	if v, loaded := h.pending.LoadOrStore(key, b); loaded {
-		if v.(*batch).add(c, flush) {
+		if v.(*batch).add(c) {
 			return
 		}
-		h.send([]change{c}, flush)
+		h.send([]change{c})
 		return
 	}
 	runtime.AddCleanup(q, func(k weak.Pointer[db.CommitQueue]) { h.pending.Delete(k) }, key)
 	q.Add(func() {
 		h.pending.Delete(key)
-		changes, flush := b.take()
-		h.send(changes, flush)
+		h.send(b.take())
 	})
 }
 
@@ -257,16 +216,10 @@ func (h *Hub) txState(ctx context.Context) *txState {
 }
 
 // send publishes committed changes here and to the other replicas.
-func (h *Hub) send(changes []change, flush bool) {
-	var real []change
-	for _, c := range changes {
-		if c.entity != "" {
-			real = append(real, c)
-		}
-	}
-	if len(real) == 0 && !flush {
+func (h *Hub) send(changes []change) {
+	if len(changes) == 0 {
 		return
 	}
-	h.deliver(real, flush)
-	h.fan.publish(real, flush)
+	h.deliver(changes)
+	h.fan.publishChanges(changes)
 }
