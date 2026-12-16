@@ -30,6 +30,21 @@ type presenceUser interface {
 	GetEmail() string
 }
 
+// UserIDFromContext is the signed-in user's id, read through GetID alone,
+// or "" for an anonymous request. Live data binds descriptors and streams
+// to it, so a user type without GetEmail still gets per-user checks.
+func UserIDFromContext(ctx context.Context) string {
+	raw, ok := handler.GetUser(ctx)
+	if !ok || raw == nil {
+		return ""
+	}
+	u, ok := raw.(interface{ GetID() string })
+	if !ok {
+		return ""
+	}
+	return u.GetID()
+}
+
 // PresenceIdentityFromContext resolves the authenticated user from the request context into a
 // PresenceIdentity.
 func PresenceIdentityFromContext(ctx context.Context) PresenceIdentity {

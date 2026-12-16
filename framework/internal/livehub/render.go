@@ -27,7 +27,7 @@ const (
 
 // viewer is the user id a request runs as, "" when anonymous.
 func viewer(ctx context.Context) string {
-	return island.PresenceIdentityFromContext(ctx).UserID
+	return island.UserIDFromContext(ctx)
 }
 
 type descriptor struct {

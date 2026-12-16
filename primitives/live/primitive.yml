@@ -24,10 +24,11 @@ invariants:
       - test: framework/internal/livehub.TestStreamCarriesStaleFramesAndCleansUp
       - test: framework/internal/livehub.TestModelConvergesToAFreshRead
   - id: descriptor-binds-viewer
-    rule: A region descriptor is an HMAC over the viewer's user id, the region name and its params under a key derived from the app secret, verified with the previous secrets too, and a sync registers topics only on a connection opened by the same user.
+    rule: A region descriptor is an HMAC over the viewer's user id, the region name and its params under a key derived from the app secret, verified with the previous secrets too, and a sync registers topics only on a connection opened by the same user; the sync and the stream both read the user id through GetID alone (island.UserIDFromContext), so a user type without GetEmail is still bound.
     enforced_by:
       - test: framework/internal/livehub.TestDescriptorBindsViewerAndParams
       - test: framework/internal/livehub.TestSyncRegistersOnlyTheCallersConn
+      - test: framework/internal/livehub.TestViewerNeedsOnlyGetID
   - id: descriptor-fits-its-verifier
     rule: RenderRegion signs a descriptor only when it fits the 2048 bytes verify accepts; past that the region renders as static markup with no live attributes and the error log names the region, so a sync never empties a region SSR showed.
     enforced_by:
@@ -116,11 +117,12 @@ invariants:
       - test: framework/internal/livehub.TestFanoutCarriesTopicsToOtherReplicas
       - test: framework/internal/livehub.TestWorkerWithoutRegistryStillPublishes
   - id: shadows-reach-the-stream
-    rule: A sync for a stream another replica holds registers on a shadow of it, at most 4096 shadows and 32 per signed-in user, each expiring 15 minutes after its last sync; marks on a shadow go over the fanout to the replica holding the stream, which applies them only when the stream belongs to the user they name; an evicted or expired shadow asks its stream to resync, and a closed stream's shadows go; without a fanout such a sync registers nothing.
+    rule: A sync for a stream another replica holds registers on a shadow of it, at most 4096 shadows, 32 per signed-in user and 256 for every anonymous stream together, so an anonymous flood evicts only anonymous shadows, each expiring 15 minutes after its last sync; marks on a shadow go over the fanout to the replica holding the stream, which applies them only when the stream belongs to the user they name; an evicted or expired shadow asks its stream to resync, and a closed stream's shadows go; without a fanout such a sync registers nothing.
     enforced_by:
       - test: framework/internal/livehub.TestSyncOnAnotherReplicaStillMarksTheStream
       - test: framework/internal/livehub.TestForwardNeedsTheStreamsOwnUser
       - test: framework/internal/livehub.TestShadowsAreBoundedAndEvictionResyncs
+      - test: framework/internal/livehub.TestAnonymousShadowsCannotEvictSignedInOnes
       - test: framework/internal/livehub.TestSyncForAnUnknownStreamWithoutFanout
   - id: one-copy-per-subscription
     rule: A sync carries the page's sync number g, and one with a stream and no g answers 400; each sync publishes a claim of the subscriptions it registered or dropped, and every replica, the stream's own included, drops its copy of each one registered for an older sync; a sync older than one a replica already saw for the stream registers nothing and answers 409, and a sync's own cleanup of gone regions and lost records changes nothing once a newer sync of the stream registered.
@@ -139,10 +141,13 @@ invariants:
       - test: framework/internal/livehub.TestGapInTheLaneResyncsEveryStream
       - test: framework/internal/livehub.TestDroppedPublishIsAGapAtTheReceiver
   - id: held-records-are-checked
-    rule: A sync's held records must name an entity some field renders and ids that are non-empty, at most 256 bytes and free of control characters, or it answers 400 before registering anything; a record the sync lists lost stops being listened to.
+    rule: A sync's held records must name an entity some field renders and ids that are non-empty, at most 256 bytes, free of control characters and values of the entity's key (an integer key takes canonical decimal, a UUID key a UUID, every typed key column a value its type binds), or it answers 400, and more than filter.MaxINListEntries ids of one entity answer 413, both before registering anything, so the read that follows never fails on what the caller sent; a record the sync lists lost stops being listened to, and a sync that fails after registering keeps none of its held records.
     enforced_by:
       - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
+      - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework/internal/livehub.TestLostRecordsStopListening
+      - test: framework/internal/livehub.TestFailedSyncKeepsNoRecords
+      - test: framework.TestLiveFailedSyncForgetsLostRecords
   - id: registry-per-app
     rule: Each App holds its own regions, fields and mutations, so two Apps in one process register the same names and each serves only its own; the live endpoints and stream hooks attach on the App's first registration.
     enforced_by:
