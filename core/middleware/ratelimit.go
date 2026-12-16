@@ -70,8 +70,9 @@ func normalizeRateLimitConfig(cfg *RateLimitConfig) {
 	if cfg.RefillBy <= 0 {
 		cfg.RefillBy = cfg.Capacity
 	}
+	proxies := clientip.MustParseProxies("middleware: RateLimitConfig.TrustedProxies", cfg.TrustedProxies)
 	if cfg.KeyFunc == nil {
-		cfg.KeyFunc = rateLimitKeyFunc(*cfg)
+		cfg.KeyFunc = rateLimitKeyFunc(cfg.TrustProxyHeaders, proxies)
 	}
 	if cfg.StatusCode == 0 {
 		cfg.StatusCode = http.StatusTooManyRequests
@@ -81,11 +82,11 @@ func normalizeRateLimitConfig(cfg *RateLimitConfig) {
 	}
 }
 
-func rateLimitKeyFunc(cfg RateLimitConfig) func(*http.Request) string {
-	if !cfg.TrustProxyHeaders {
+func rateLimitKeyFunc(trustProxyHeaders bool, proxies clientip.Proxies) func(*http.Request) string {
+	if !trustProxyHeaders {
 		return defaultRateLimitKey
 	}
-	return newProxyAwareRateLimitKey(clientip.MustParseProxies("middleware: RateLimitConfig.TrustedProxies", cfg.TrustedProxies))
+	return newProxyAwareRateLimitKey(proxies)
 }
 
 type bucketStore struct {
