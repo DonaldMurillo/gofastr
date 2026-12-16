@@ -57,7 +57,6 @@ func (c *liveConn) Stale(subs ...int) {
 	}
 }
 func (c *liveConn) Resync() {}
-func (c *liveConn) Flush()  {}
 
 func (c *liveConn) take() []int {
 	c.mu.Lock()
@@ -98,6 +97,7 @@ func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
 			{Name: "title", Type: schema.String},
 			{Name: "grp", Type: schema.String},
 			{Name: "owner_id", Type: schema.String},
+			{Name: "version", Type: schema.Int},
 		},
 	})
 	if err := AutoMigrate(db, a.Registry); err != nil {
@@ -109,10 +109,10 @@ func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
 		t.Fatal(err)
 	}
 	f := &liveFixture{t: t, app: a, ent: ent, ch: ch}
-	f.title = live.NewField(ent, "title", func(_ context.Context, row map[string]any) render.HTML {
+	f.title = a.Live().Field(ent, "title", func(_ context.Context, row map[string]any) render.HTML {
 		return render.HTML(html.EscapeString(fmt.Sprint(row["title"])))
 	})
-	f.board = live.NewRegion(ent+"board", func(ctx context.Context, p live.Params) (render.HTML, error) {
+	f.board = a.Live().Region(ent+"board", func(ctx context.Context, p live.Params) (render.HTML, error) {
 		rows, err := ch.ListAll(crud.WithReadHooks(ctx), crud.ListOptions{})
 		if err != nil {
 			return "", err
@@ -125,18 +125,18 @@ func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
 		}
 		return render.HTML(b.String()), nil
 	}, live.On(ent, "grp"))
-	f.set = live.NewMutation(ent+"set", func(ctx context.Context, c live.Change) error {
+	f.set = a.Live().Mutation(ent+"set", func(ctx context.Context, c live.Change) error {
 		row, err := ch.GetOne(ctx, c.ID, nil)
 		if err != nil {
 			return err
 		}
-		if c.Version != "" && livehub.Version(row) != c.Version {
+		if c.Version != "" && a.Live().Version(ent, row) != c.Version {
 			return live.ErrConflict
 		}
 		_, err = ch.UpdateOne(ctx, c.ID, map[string]any{c.Field: c.Value})
 		return err
 	})
-	f.conflict = live.NewMutation(ent+"conflict", func(context.Context, live.Change) error { return live.ErrConflict })
+	f.conflict = a.Live().Mutation(ent+"conflict", func(context.Context, live.Change) error { return live.ErrConflict })
 	return f
 }
 
@@ -161,7 +161,7 @@ var liveDescRe = regexp.MustCompile(`data-cui-live="([^"]+)" data-cui-live-tag="
 // returns its descriptor and tag.
 func (f *liveFixture) desc(uid, grp string) (string, string) {
 	f.t.Helper()
-	out := f.board.Render(livehub.WithHub(liveAs(uid), f.app.live.hub), live.Params{"grp": grp})
+	out := f.board.Render(liveAs(uid), live.Params{"grp": grp})
 	m := liveDescRe.FindStringSubmatch(string(out))
 	if m == nil {
 		f.t.Fatalf("region markup carries no descriptor: %s", out)
@@ -218,7 +218,7 @@ func (f *liveFixture) version(uid, id string) string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return livehub.Version(row)
+	return f.app.Live().Version(f.ent, row)
 }
 
 func TestLiveSyncRendersWhatChanged(t *testing.T) {
@@ -309,8 +309,14 @@ func TestLiveRollbackAndSavepointDropChanges(t *testing.T) {
 	})
 }
 
+// liveAnswer is a mutation answer: a 200 carries v and cur, a 409 v, f
+// and error.
 type liveAnswer struct {
-	V     string            `json:"v"`
+	V   string `json:"v"`
+	Cur *struct {
+		V string            `json:"v"`
+		F map[string]string `json:"f"`
+	} `json:"cur"`
 	F     map[string]string `json:"f"`
 	Error string            `json:"error"`
 }
@@ -336,7 +342,7 @@ func TestLiveMutation(t *testing.T) {
 		v := f.version("u1", n1)
 
 		rec, out := f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "fresh", "v": v, "k": "key-1"}, map[string]string{livehub.ConnHeader: "tab1", "Idempotency-Key": "key-1"})
-		if rec.Code != http.StatusOK || out.F["title"] != "fresh" || out.V == v || out.V == "" {
+		if rec.Code != http.StatusOK || out.Cur == nil || out.Cur.F["title"] != "fresh" || out.V == v || out.V == "" || out.Cur.V != out.V {
 			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
 		}
 		if got := mine.take(); !slices.Equal(got, []int{1}) {
@@ -358,25 +364,46 @@ func TestLiveFormPost(t *testing.T) {
 		f := newLiveFixture(t, db)
 		n1 := f.create("u1", "a", "one")
 		row, _ := f.ch.GetOne(liveAs("u1"), n1, nil)
-		attrs := f.title.Option(livehub.WithHub(liveAs("u1"), f.app.live.hub), row, f.set, "by form")
+		attrs := f.title.Option(liveAs("u1"), row, f.set, "by form")
 		if attrs["formmethod"] != "post" || attrs["data-cui-live-html"] != "by form" || attrs["data-cui-live-m"] != f.ent+"set" {
 			t.Fatalf("option attrs: %v", attrs)
 		}
-		post := func(referer string) *httptest.ResponseRecorder {
+		post := func(action, referer string) *httptest.ResponseRecorder {
 			form := url.Values{attrs["name"]: {attrs["value"]}}
-			req := httptest.NewRequest(http.MethodPost, attrs["formaction"], strings.NewReader(form.Encode()))
+			req := httptest.NewRequest(http.MethodPost, action, strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			req.Header.Set("Referer", referer)
 			return f.send("u1", req)
 		}
-		if rec := post("http://example.com/board?tab=2"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/board?tab=2" {
+		if rec := post(attrs["formaction"], "http://example.com/board?tab=2"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/board?tab=2" {
 			t.Fatalf("form post: %d %q", rec.Code, rec.Header().Get("Location"))
 		}
 		if row, _ := f.ch.GetOne(liveAs("u1"), n1, nil); row["title"] != "by form" {
 			t.Fatalf("form post did not write: %v", row["title"])
 		}
-		if rec := post("http://elsewhere.test/phish"); rec.Header().Get("Location") != "/" {
+		n2 := f.create("u1", "a", "two")
+		row2, _ := f.ch.GetOne(liveAs("u1"), n2, nil)
+		if rec := post(f.title.Option(liveAs("u1"), row2, f.set, "x")["formaction"], "http://elsewhere.test/phish"); rec.Header().Get("Location") != "/" {
 			t.Fatalf("form post from another referer redirected to %q, want /", rec.Header().Get("Location"))
 		}
+
+		// F2: a refused form post says so instead of redirecting as if
+		// it had worked.
+		row, _ = f.ch.GetOne(liveAs("u1"), n1, nil)
+		stale := post(f.title.Option(liveAs("u1"), row, f.conflict, "y")["formaction"], "http://example.com/board?tab=2")
+		assertFormRefusal(t, "conflict", stale, http.StatusConflict, "Updated elsewhere", `href="/board?tab=2"`)
+		missing := strings.Replace(attrs["formaction"], "id="+n1, "id=no-such-record", 1)
+		assertFormRefusal(t, "missing record", post(missing, "http://elsewhere.test/phish"), http.StatusNotFound, "", `href="/"`)
 	})
+}
+
+func assertFormRefusal(t *testing.T, name string, rec *httptest.ResponseRecorder, status int, reason, back string) {
+	t.Helper()
+	body := rec.Body.String()
+	if rec.Code != status || rec.Header().Get("Location") != "" {
+		t.Fatalf("%s: answered %d to %q, want %d and no redirect", name, rec.Code, rec.Header().Get("Location"), status)
+	}
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || !strings.Contains(body, reason) || !strings.Contains(body, back) {
+		t.Fatalf("%s: page %q lacks %q or %q", name, body, reason, back)
+	}
 }

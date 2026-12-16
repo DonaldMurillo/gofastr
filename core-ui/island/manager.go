@@ -136,7 +136,6 @@ type Manager struct {
 	fanout     fanout.Fanout
 	nodeID     string
 	fanoutSend func([]byte)
-	framesSend func([]byte)
 
 	presenceSend      func([]byte)
 	remoteRosters     map[string]map[string]remoteRosterEntry
@@ -147,9 +146,9 @@ type Manager struct {
 	presenceWG        sync.WaitGroup
 }
 
-// DroppedUpdates returns the cumulative number of frames a stream's mailbox dropped: an island
-// update past its 64 pending island ids or byte budget, an expired or shed ephemeral frame, and an
-// ordered overflow (which the client sees as a resync).
+// DroppedUpdates returns the cumulative number of island updates a stream's mailbox dropped: a new
+// island id past its 64 pending ids or its 1 MiB byte budget. A pending island id keeps only its
+// latest HTML, which is not counted as a drop.
 func (m *Manager) DroppedUpdates() int64 { return m.dropped.Load() }
 
 // SetOnPresenceChange installs the roster-change callback.
@@ -435,7 +434,6 @@ func (m *Manager) attachFanout(f fanout.Fanout) (func(context.Context) error, er
 	}{
 		{islandFanoutTopic, "subscribe", m.onIslandFanout(l.nodeID)},
 		{presenceFanoutTopic, "presence subscribe", m.onPresenceFanout(l.nodeID)},
-		{framesFanoutTopic, "frames subscribe", m.onFramesFanout(l.nodeID)},
 	}
 	for _, sub := range subs {
 		cancel, err := f.Subscribe(sub.topic, sub.fn)
@@ -461,25 +459,23 @@ func (m *Manager) attachFanout(f fanout.Fanout) (func(context.Context) error, er
 // fanoutLink is one attached fanout: its publish queues and the
 // subscriptions to cancel on detach.
 type fanoutLink struct {
-	f                                    fanout.Fanout
-	nodeID                               string
-	islandSend, presenceSend, framesSend func([]byte)
-	stopIsland, stopPresence, stopFrames func()
-	cancels                              []func()
+	f                        fanout.Fanout
+	nodeID                   string
+	islandSend, presenceSend func([]byte)
+	stopIsland, stopPresence func()
+	cancels                  []func()
 }
 
 func newFanoutLink(f fanout.Fanout) *fanoutLink {
 	l := &fanoutLink{f: f, nodeID: fanout.NewNodeID()}
 	l.islandSend, l.stopIsland = fanout.PublishQueue(f, islandFanoutTopic, 0)
 	l.presenceSend, l.stopPresence = fanout.PublishQueue(f, presenceFanoutTopic, 0)
-	l.framesSend, l.stopFrames = fanout.PublishQueue(f, framesFanoutTopic, 0)
 	return l
 }
 
 func (l *fanoutLink) stopQueues() {
 	l.stopIsland()
 	l.stopPresence()
-	l.stopFrames()
 }
 
 func (l *fanoutLink) cancelAll() {
@@ -498,7 +494,6 @@ func (m *Manager) claimFanout(l *fanoutLink) bool {
 	m.fanout = l.f
 	m.nodeID = l.nodeID
 	m.fanoutSend = l.islandSend
-	m.framesSend = l.framesSend
 	m.presenceSend = l.presenceSend
 	m.remoteRosters = make(map[string]map[string]remoteRosterEntry)
 	m.remoteRosterTouch = make(map[string]time.Time)
@@ -515,7 +510,6 @@ func (m *Manager) releaseFanout() {
 	m.fanout = nil
 	m.nodeID = ""
 	m.fanoutSend = nil
-	m.framesSend = nil
 	m.clearPresenceFanoutLocked()
 }
 
@@ -547,20 +541,6 @@ func (m *Manager) onPresenceFanout(nodeID string) func([]byte) {
 	}
 }
 
-func (m *Manager) onFramesFanout(nodeID string) func([]byte) {
-	return func(raw []byte) {
-		_, body, ok := fanout.UnwrapForeign(nodeID, raw)
-		if !ok {
-			return
-		}
-		var msg frameMsg
-		if json.Unmarshal(body, &msg) != nil || checkEvent(msg.Event) != nil {
-			return
-		}
-		m.deliverFrame(msg.SessionID, msg)
-	}
-}
-
 // detachFanout stops l: subscriptions first, then each queue once the
 // work that feeds it has finished.
 func (m *Manager) detachFanout(ctx context.Context, l *fanoutLink) error {
@@ -569,9 +549,7 @@ func (m *Manager) detachFanout(ctx context.Context, l *fanoutLink) error {
 	done := m.presenceDone
 	m.presenceSend = nil
 	m.fanoutSend = nil
-	m.framesSend = nil
 	m.mu.Unlock()
-	l.stopFrames()
 	if done != nil {
 		close(done)
 	}

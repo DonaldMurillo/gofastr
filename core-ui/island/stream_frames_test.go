@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
 func openStream(t *testing.T, url string) (*http.Response, context.CancelFunc) {
@@ -37,12 +37,12 @@ var frameIDs = regexp.MustCompile(`(?m)^id: (\d+)$`)
 func TestStreamNumbersFramesAndSaysHello(t *testing.T) {
 	mgr := NewManager()
 	var mu sync.Mutex
-	var opened, closed []*Conn
-	mgr.SetConnHooks(func(c *Conn) {
+	var opened, closed []liveseam.Conn
+	setHooks(t, mgr, func(c liveseam.Conn) {
 		mu.Lock()
 		opened = append(opened, c)
 		mu.Unlock()
-	}, func(c *Conn) {
+	}, func(c liveseam.Conn) {
 		mu.Lock()
 		closed = append(closed, c)
 		mu.Unlock()
@@ -70,7 +70,6 @@ func TestStreamNumbersFramesAndSaysHello(t *testing.T) {
 	}
 
 	conn.Stale(4)
-	conn.Flush()
 	mgr.PushUpdate(IslandUpdate{IslandID: "a", HTML: "<p>a</p>"}, "s1")
 	out, err = readSSE(t, resp.Body, func(s string) bool { return strings.Contains(s, `"island":"a"`) })
 	if err != nil {
@@ -160,43 +159,52 @@ func TestSlowStreamKeepsTheNewestIsland(t *testing.T) {
 	}
 }
 
-// Ephemeral and ordered frames reach a session's stream on another
-// replica, and the receiver never republishes them.
-func TestFramesCrossReplicas(t *testing.T) {
-	bus := fanout.NewInProcess()
-	a, b := NewManager(), NewManager()
-	stopA, err := a.SetFanout(bus)
-	if err != nil {
-		t.Fatal(err)
+func setHooks(t *testing.T, m *Manager, open, close func(liveseam.Conn)) {
+	t.Helper()
+	isl, ok := liveseam.IslandsOf(m)
+	if !ok {
+		t.Fatal("the island manager did not register with liveseam")
 	}
-	defer stopA()
-	stopB, err := b.SetFanout(bus)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stopB()
-	mb, cancel, err := b.connect("s", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	isl.SetConnHooks(open, close)
+}
+
+// An island push goes out at once even while a live mark waits out its
+// window: it cancels the armed timer and takes the mark with it.
+func TestIslandPushCutsThePacedMark(t *testing.T) {
+	mgr := NewManager()
+	var mu sync.Mutex
+	var conn liveseam.Conn
+	setHooks(t, mgr, func(c liveseam.Conn) { mu.Lock(); conn = c; mu.Unlock() }, nil)
+	isl, _ := liveseam.IslandsOf(mgr)
+	isl.SetStaleWindow(5*time.Second, 5*time.Second)
+	server := httptest.NewServer(http.HandlerFunc(mgr.ServeSSE))
+	defer server.Close()
+	resp, cancel := openStream(t, server.URL+"?session=s1")
 	defer cancel()
-	if err := a.PushOrdered("s", "chat", "hello"); err != nil {
+	defer resp.Body.Close()
+	if _, err := readSSE(t, resp.Body, func(s string) bool { return strings.Contains(s, `{"c":`) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.PushEphemeral("s", "cursor:1", "cursor", "3,4"); err != nil {
+	mu.Lock()
+	c := conn
+	mu.Unlock()
+	c.Stale(1)
+	if _, err := readSSE(t, resp.Body, func(s string) bool { return strings.Contains(s, `{"s":[1]}`) }); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	var got []string
-	for len(got) < 2 && time.Now().Before(deadline) {
-		select {
-		case <-mb.wake:
-			got = append(got, eventsOf(mb.drain())...)
-		case <-time.After(10 * time.Millisecond):
-		}
+	c.Stale(2) // waits out the 5s window
+	time.Sleep(50 * time.Millisecond)
+	start := time.Now()
+	mgr.PushUpdate(IslandUpdate{IslandID: "a", HTML: "x"}, "s1")
+	out, err := readSSE(t, resp.Body, func(s string) bool { return strings.Contains(s, `"island":"a"`) })
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Join(got, "|") != "chat hello|cursor 3,4" {
-		t.Fatalf("frames on the other replica = %v", got)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("the island push waited %v behind the paced mark", took)
+	}
+	if !strings.Contains(out, `{"s":[2]}`) {
+		t.Fatalf("the paced mark did not go out with the island:\n%s", out)
 	}
 }
 

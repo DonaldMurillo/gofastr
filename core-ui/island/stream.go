@@ -86,12 +86,12 @@ func (m *Manager) refuseStream(w http.ResponseWriter, r *http.Request, err error
 
 // openConn tells the connection hooks, when installed, that a stream
 // opened, and returns the func that tells them it closed.
-func (m *Manager) openConn(identity PresenceIdentity, mb *mailbox) (*Conn, func()) {
+func (m *Manager) openConn(identity PresenceIdentity, mb *mailbox) (*liveConn, func()) {
 	hooks := m.connHooks.Load()
 	if hooks == nil {
 		return nil, func() {}
 	}
-	conn := &Conn{id: newConnID(), userID: identity.UserID, mb: mb}
+	conn := &liveConn{id: newConnID(), userID: identity.UserID, mb: mb}
 	hooks.open(conn)
 	if hooks.close == nil {
 		return conn, func() {}
@@ -137,15 +137,21 @@ func (s *sseStream) run(ctx context.Context) {
 	}
 }
 
-// woken flushes now, or holds the frames for the mailbox's flush window.
+// woken flushes now, or holds a live mark for the mailbox's window. An
+// island frame flushes at once even while a mark waits, cancelling the
+// armed timer.
 func (s *sseStream) woken() bool {
-	if s.paced {
+	d := s.mb.delay()
+	if d > 0 {
+		if !s.paced {
+			s.pace.Reset(d)
+			s.paced = true
+		}
 		return true
 	}
-	if d := s.mb.delay(); d > 0 {
-		s.pace.Reset(d)
-		s.paced = true
-		return true
+	if s.paced {
+		s.pace.Stop()
+		s.paced = false
 	}
 	return s.flush()
 }

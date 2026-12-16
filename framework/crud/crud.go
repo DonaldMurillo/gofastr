@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"maps"
 	"math/big"
 	"net/http"
@@ -111,12 +112,10 @@ type CrudHandler struct {
 	// EventStreamSeatOverflow is what a principal at the cap gets:
 	// stream.SeatOverflowRefuse (429, the default) or SeatOverflowEvictOldest.
 	EventStreamSeatOverflow stream.SeatOverflowPolicy
-	// Changes, when set, is told about every write inside its
-	// transaction; the App sets it to its live data hub.
-	Changes ChangeSink
-	seats   *streamSeatRegistry
-	fcache  *fieldCache
-	stmts   *stmtcache.Cache
+	seats                   *streamSeatRegistry
+	changes                 changesink.Sink // told about every write; the App's live data hub
+	fcache                  *fieldCache
+	stmts                   *stmtcache.Cache
 }
 
 // NewCrudHandler creates a CrudHandler for the entity and database.

@@ -69,6 +69,15 @@ const watch = `window.__shown = []; new MutationObserver(() => {
 
 func TestLiveTwoSessionsConverge(t *testing.T) {
 	f := newFake(t, listPage)
+	// The write's answer waits until the pending state has been read, so
+	// a fast ack cannot clear it first.
+	ack := make(chan struct{})
+	f.ackHook = func(i int) chan struct{} {
+		if i == 0 {
+			return ack
+		}
+		return nil
+	}
 	a := open(t, f)
 	first := f.syncAt(0)
 	if first.C != "k1" || len(first.Subs) != 1 || first.Subs[0].I != 1 || first.Subs[0].D != "list" || first.Subs[0].Tag == "" {
@@ -88,6 +97,7 @@ func TestLiveTwoSessionsConverge(t *testing.T) {
 	if got := eval[string](t, a, attr("42", "priority", "data-state")); got != "pending" {
 		t.Errorf("data-state while pending = %q", got)
 	}
+	close(ack)
 	until(t, b, texts("42", "priority")+` === 'urgent,urgent' && document.getElementById('sum').textContent === 'urgent: 1'`)
 	// The writer's own regions catch up too: the server marks them; only its
 	// held record is left out, since the answer carries it.
@@ -95,9 +105,7 @@ func TestLiveTwoSessionsConverge(t *testing.T) {
 	if got := eval[string](t, b, `window.__gofastr.getSignal('live:issues#42.priority')`); got != "urgent" {
 		t.Errorf("field signal in the other session = %q, want urgent (fields apply through the signal store)", got)
 	}
-	if got := eval[bool](t, a, attr("42", "priority", "data-state")+` === null && `+attr("42", "priority", "aria-busy")+` === null`); !got {
-		t.Error("pending state stayed after the ack")
-	}
+	until(t, a, attr("42", "priority", "data-state")+` === null && `+attr("42", "priority", "aria-busy")+` === null`)
 }
 
 func TestLiveSerializesWritesAndReplacesTheWaitingOne(t *testing.T) {
@@ -143,8 +151,16 @@ func TestLiveSerializesWritesAndReplacesTheWaitingOne(t *testing.T) {
 	}
 }
 
+// The same holds for "w" versions, which a version column gives.
 func TestLiveStaleSyncNeverRevertsAnAck(t *testing.T) {
+	for _, prefix := range []string{"v", "w"} {
+		t.Run(prefix, func(t *testing.T) { staleSyncNeverRevertsAnAck(t, prefix) })
+	}
+}
+
+func staleSyncNeverRevertsAnAck(t *testing.T, prefix string) {
 	f := newFake(t, listPage)
+	f.prefix = prefix
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](watch))
 	gate := make(chan struct{})
@@ -162,7 +178,7 @@ func TestLiveStaleSyncNeverRevertsAnAck(t *testing.T) {
 	f.set("42", "status", "done", true)
 	waitFor(t, "the held sync", func() bool { return f.syncCount() > held })
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
-	until(t, a, attr("42", "priority", "data-cui-live-version")+` === 'v5' && `+attr("42", "priority", "data-state")+` === null`)
+	until(t, a, attr("42", "priority", "data-cui-live-version")+` === '`+f.ver(5)+`' && `+attr("42", "priority", "data-state")+` === null`)
 	close(gate)
 	until(t, a, texts("43", "status")+` !== '' && `+texts("42", "status")+` === 'done'`)
 	time.Sleep(500 * time.Millisecond)
