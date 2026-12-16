@@ -60,9 +60,15 @@ connection, and with `SetMaxOpenConns(1)` that wait never ends. The next
 transaction that runs the same text gets the prepared statement. A transaction
 that rolls back, or a savepoint rolled back with `InSavepoint`, prepares
 nothing. A transaction queues one prepare per text and at most the cache's size
-in all, and each gives up after two seconds, so a busy pool never holds a
-request that has already committed. A transaction from another `*sql.DB` runs
-the text directly.
+in all, savepoints included, and each gives up after two seconds, so a busy
+pool never holds a request that has already committed. A transaction from
+another `*sql.DB` runs the text directly.
+
+database/sql keeps every statement bound to a transaction until the
+transaction ends. A transaction binds each cached statement once and reuses it,
+holds at most the cache's size of them, and runs further hits directly. A
+`*sql.Tx` you manage yourself needs `db.WithTxQueue` on its context for that;
+without one, its statements run uncached.
 
 ## Schema changes
 

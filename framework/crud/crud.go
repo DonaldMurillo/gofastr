@@ -127,12 +127,13 @@ func NewCrudHandler(ent *entity.Entity, db DBExecutor) *CrudHandler {
 	return ch
 }
 
-// WithStatementCache runs the handler's SQL through c; nil runs it
-// directly. Framework wiring: the App hands each handler it builds its own
-// cache.
-func (ch *CrudHandler) WithStatementCache(c *stmtcache.Cache) *CrudHandler {
-	ch.stmts = c
-	return ch
+func init() {
+	// The App hands each handler it builds its own statement cache.
+	stmtcache.RegisterHandlerBinder(func(h any, c *stmtcache.Cache) {
+		if ch, ok := h.(*CrudHandler); ok {
+			ch.stmts = c
+		}
+	})
 }
 
 // WithMaxOffset sets MaxOffset; n below 1 is ignored.
