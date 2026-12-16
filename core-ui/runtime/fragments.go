@@ -78,7 +78,7 @@ var fragmentAttrs = map[string][]string{
 }
 
 var moduleAttrs = map[string][]string{
-	"sse": {"data-cui-push"},
+	"sse": {"data-cui-push", "data-cui-live", "data-cui-live-field"},
 	"desktop": {
 		"data-cui-window-drag",
 		"data-cui-window-no-drag",
