@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
@@ -94,4 +95,65 @@ func createAndRollBack(t *testing.T, app *App, user context.Context) string {
 		t.Fatalf("InTx: %v", err)
 	}
 	return id
+}
+
+// App.Reader wires one read handler per registered entity however often it
+// is called, and a hook registered after the first Reader still runs.
+func TestAppReaderWiresOneHandlerPerEntity(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
+	for _, name := range []string{"ledger", "notes"} {
+		app.Entity(name, entity.EntityConfig{Table: name,
+			Fields: []schema.Field{{Name: "title", Type: schema.String}}})
+	}
+	if err := AutoMigrate(db, app.Registry); err != nil {
+		t.Fatal(err)
+	}
+	user := handler.SetUser(context.Background(), &a2aTestUser{id: "u-alice"})
+	if _, err := app.MustCrudHandler("ledger").CreateOne(user, map[string]any{"title": "open"}); err != nil {
+		t.Fatal(err)
+	}
+	readLedger := func() int {
+		t.Helper()
+		r, err := app.Reader(user, "ledger")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := r.Count(crud.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := readLedger(); n != 1 {
+		t.Fatalf("first Count = %d, want 1", n)
+	}
+	app.HookRegistry("ledger").RegisterHook(hook.BeforeList, func(_ context.Context, data any) error {
+		p := data.(*hook.ListPayload)
+		p.Where = append(p.Where, hook.WhereClause{SQL: "title <> $1", Args: []any{"open"}})
+		return nil
+	})
+	if n := readLedger(); n != 0 {
+		t.Errorf("Count after a later BeforeList = %d, want 0", n)
+	}
+
+	if held := readHandlersAfter(t, app, user, 50); held != 2 {
+		t.Errorf("App holds %d read handlers for 2 entities", held)
+	}
+}
+
+// readHandlersAfter makes n Readers of each of ledger and notes and counts
+// the read handlers app then holds.
+func readHandlersAfter(t *testing.T, app *App, user context.Context, n int) int {
+	t.Helper()
+	for range n {
+		for _, name := range []string{"ledger", "notes"} {
+			if _, err := app.Reader(user, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	held := 0
+	app.readHandlers.Range(func(_, _ any) bool { held++; return true })
+	return held
 }

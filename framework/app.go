@@ -244,6 +244,7 @@ type App struct {
 	events              *event.EventBus
 	hooksMu             sync.RWMutex // guards hooks: kiln's build mode registers while the app serves
 	hooks               map[string]*hook.HookRegistry
+	readHandlers        sync.Map // *entity.Entity to the *crud.CrudHandler App.Reader reads it through
 	mountables          []Mountable
 	noDefaults          bool
 
