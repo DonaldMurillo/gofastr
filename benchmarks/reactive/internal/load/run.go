@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +31,14 @@ type Options struct {
 	OpsReps   int
 	Limits    Limits
 	SUTBinary string
+	// SUTArgs are extra flags for the SUT, such as its live window.
+	SUTArgs []string
+	// Profile saves the SUT's CPU profile over the measured window and its
+	// allocation profile at both ends of it, beside the results.
+	Profile bool
+	// ClientGap replaces the live client's 100 ms gap between syncs (WIN
+	// in live.js), to measure what it costs; 0 keeps the browser's.
+	ClientGap time.Duration
 	Scenarios []Scenario
 	Log       func(format string, args ...any)
 }
@@ -171,6 +181,7 @@ func runScenario(parent context.Context, o Options, sc Scenario) *Result {
 		r.result.Notes = append(r.result.Notes, why)
 		return r.result
 	}
+	r.noteOptions()
 	dir := filepath.Join(o.Work, sc.Name)
 	_ = os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -178,7 +189,11 @@ func runScenario(parent context.Context, o Options, sc Scenario) *Result {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	p, err := startSUT(ctx, o.SUTBinary, dir, o.Delivery, o.Limits)
+	extra := o.SUTArgs
+	if o.Profile {
+		extra = append(slices.Clone(extra), "-pprof", "127.0.0.1:0")
+	}
+	p, err := startSUT(ctx, o.SUTBinary, dir, o.Delivery, o.Limits, extra)
 	if err != nil {
 		return r.failed(err)
 	}
@@ -247,6 +262,7 @@ func (r *run) connectAll(ctx context.Context) error {
 		for _, s := range r.sc.Slow {
 			c.slow = c.slow || s == u
 		}
+		c.live.gap = r.o.ClientGap
 		r.clients[u-1] = c
 	}
 	sem := make(chan struct{}, 10)
@@ -384,6 +400,7 @@ func (r *run) runLoad(ctx context.Context) {
 	// in the statement totals (it finishes the window's work) but not in
 	// the rates.
 	time.Sleep(time.Until(r.steady))
+	profiled := r.profileWindow(ctx)
 	s0, err0 := r.sut.stats(ctx)
 	down0, up0 := r.tr.down.Load(), r.tr.up.Load()
 	t0 := time.Now()
@@ -391,6 +408,7 @@ func (r *run) runLoad(ctx context.Context) {
 	s1, err1 := r.sut.stats(ctx)
 	down1, up1 := r.tr.down.Load(), r.tr.up.Load()
 	t1 := time.Now()
+	r.profileEnd(ctx, profiled)
 	r.actors.Wait()
 	drained := r.drain(ctx)
 	s2, err2 := r.sut.stats(ctx)
@@ -710,4 +728,48 @@ func clockStep() float64 {
 		}
 	}
 	return float64(least) / float64(time.Microsecond)
+}
+
+// profileWindow starts the CPU profile over the measured window and saves
+// the allocation profile at its start. The returned channel closes when
+// the CPU profile is saved.
+func (r *run) profileWindow(ctx context.Context) chan struct{} {
+	done := make(chan struct{})
+	if !r.o.Profile || r.sut.pprof == "" {
+		close(done)
+		return done
+	}
+	base := filepath.Join(r.o.Out, r.sc.Name)
+	r.profileErr(r.sut.profile(ctx, "allocs", base+".allocs0.pprof"))
+	go func() {
+		defer close(done)
+		secs := max(1, int(r.o.Steady.Round(time.Second)/time.Second))
+		r.profileErr(r.sut.profile(ctx, "profile?seconds="+strconv.Itoa(secs), base+".cpu.pprof"))
+	}()
+	return done
+}
+
+// profileEnd saves the allocation profile at the window's end and waits
+// for the CPU profile; diff the two allocation profiles with -base.
+func (r *run) profileEnd(ctx context.Context, cpu chan struct{}) {
+	if r.o.Profile && r.sut.pprof != "" {
+		r.profileErr(r.sut.profile(ctx, "allocs", filepath.Join(r.o.Out, r.sc.Name)+".allocs1.pprof"))
+	}
+	<-cpu
+}
+
+func (r *run) profileErr(err error) {
+	if err != nil {
+		r.result.Errors = append(r.result.Errors, "profile: "+err.Error())
+	}
+}
+
+// noteOptions records the run options that change what the numbers mean.
+func (r *run) noteOptions() {
+	if r.o.ClientGap > 0 {
+		r.result.Notes = append(r.result.Notes, "what-if run: live clients wait "+r.o.ClientGap.String()+" between syncs, not the browser's 100ms")
+	}
+	if len(r.o.SUTArgs) > 0 {
+		r.result.Notes = append(r.result.Notes, "SUT flags: "+strings.Join(r.o.SUTArgs, " "))
+	}
 }
