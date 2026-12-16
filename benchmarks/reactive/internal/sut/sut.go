@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/wire"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -43,6 +44,9 @@ type Config struct {
 	Delivery string
 	// MaxOpenConns bounds the pool; SQLite allows one writer at a time.
 	MaxOpenConns int
+	// LiveWindow, when both are set, bounds the window live stale marks
+	// batch over (framework.WithLiveWindow). Zero keeps the defaults.
+	LiveWindowMin, LiveWindowMax time.Duration
 }
 
 // Server is a built SUT.
@@ -64,7 +68,7 @@ type Server struct {
 
 type httpCounters struct {
 	mutations, mutationErrors, conflicts, lists, docReads, cursorPosts, pages, membership atomic.Uint64
-	liveSyncs, liveSyncBytes, liveMutations                                               atomic.Uint64
+	liveSyncs, liveSyncBytes, liveSyncNanos, liveMutations                                atomic.Uint64
 }
 
 // New opens the database, seeds it on first use and builds the app.
@@ -89,7 +93,11 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s.DB = db
-	fw := framework.NewApp(framework.WithDB(db))
+	opts := []framework.AppOption{framework.WithDB(db)}
+	if cfg.LiveWindowMin > 0 && cfg.LiveWindowMax >= cfg.LiveWindowMin {
+		opts = append(opts, framework.WithLiveWindow(cfg.LiveWindowMin, cfg.LiveWindowMax))
+	}
+	fw := framework.NewApp(opts...)
 	s.App = fw
 	if err := s.registerEntities(); err != nil {
 		db.Close()
@@ -273,6 +281,8 @@ func (s *Server) countLive(next http.Handler) http.Handler {
 		switch {
 		case r.URL.Path == "/__gofastr/live":
 			s.http.liveSyncs.Add(1)
+			start := time.Now()
+			defer func() { s.http.liveSyncNanos.Add(uint64(time.Since(start))) }()
 			w = &countingWriter{ResponseWriter: w, n: &s.http.liveSyncBytes}
 		case strings.HasPrefix(r.URL.Path, "/__gofastr/live/m/"):
 			s.http.liveMutations.Add(1)

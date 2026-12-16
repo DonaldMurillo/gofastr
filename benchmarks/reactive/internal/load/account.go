@@ -116,6 +116,8 @@ type PushResult struct {
 	Syncs         uint64  `json:"live_syncs"`
 	SyncBytes     uint64  `json:"live_sync_bytes"`
 	SyncsPerWrite float64 `json:"live_syncs_per_write"`
+	// SyncMillis is the mean wall time the SUT spent answering one sync.
+	SyncMillis float64 `json:"live_sync_ms"`
 }
 
 type Wire struct {

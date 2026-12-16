@@ -202,6 +202,9 @@ func (t *tally) counters(s0, s1, s2 wire.Stats) {
 		AudienceQueries: diff(s0.Push.AudienceQueries, s2.Push.AudienceQueries),
 		Syncs:           diff(s0.HTTP.LiveSyncs, s2.HTTP.LiveSyncs), SyncBytes: diff(s0.HTTP.LiveSyncBytes, s2.HTTP.LiveSyncBytes),
 	}
+	if push.Syncs > 0 {
+		push.SyncMillis = float64(diff(s0.HTTP.LiveSyncNanos, s2.HTTP.LiveSyncNanos)) / float64(push.Syncs) / 1e6
+	}
 	if t.okWrites > 0 {
 		db.StatementsPerWrite = float64(db.Queries+db.Execs) / float64(t.okWrites)
 		db.PreparesPerWrite = float64(db.Prepares) / float64(t.okWrites)
@@ -315,13 +318,21 @@ func (t *tally) issueDeliveries(c *client, got map[receiptKey][]time.Time) {
 		}
 		dl.Expected++
 		ts := got[receiptKey{wire.IssueIsland + itoa(wr.issue), wr.issue, wr.version}]
+		var rc *receipt
 		if c.live.on {
-			ts = c.firstAtLeast(wire.IssueIsland+itoa(wr.issue), wr.version)
+			rc = c.firstLiveAtLeast(wire.IssueIsland+itoa(wr.issue), wr.version)
+			ts = nil
+			if rc != nil {
+				ts = []time.Time{rc.at}
+			}
 		}
 		switch {
 		case len(ts) > 0:
 			dl.Delivered++
 			t.visible(c, wr, ts[0])
+			if rc != nil && !c.slow && t.in(wr.due) {
+				t.liveParts(c, wr, rc)
+			}
 		case c.inGap(wr.start):
 			dl.MissedGap++
 		case c.slow:
@@ -347,12 +358,38 @@ func (t *tally) visible(c *client, wr *write, at time.Time) {
 // stale by two quick writes shows the second and never the first: the
 // first counts as delivered when the second arrived.
 func (c *client) firstAtLeast(island string, v int) []time.Time {
-	for _, rc := range c.receipts {
+	if rc := c.firstLiveAtLeast(island, v); rc != nil {
+		return []time.Time{rc.at}
+	}
+	return nil
+}
+
+func (c *client) firstLiveAtLeast(island string, v int) *receipt {
+	for i := range c.receipts {
+		rc := &c.receipts[i]
 		if !rc.dependent && rc.island == island && rc.causeV >= v {
-			return []time.Time{rc.at}
+			return rc
 		}
 	}
 	return nil
+}
+
+// liveParts splits a live delivery's time to visible: the write until its
+// answer (live_part_write), the answer until the first stale mark after
+// it (live_part_mark: the bus and the stale window), that mark until the
+// sync that showed the row left (live_part_queue: the client's gap and a
+// sync already in flight), and that sync's round trip (live_part_sync).
+// A sync that left before the mark counts as no wait.
+func (t *tally) liveParts(c *client, wr *write, rc *receipt) {
+	i, _ := slices.BinarySearchFunc(c.live.marks, wr.end, func(m, end time.Time) int { return m.Compare(end) })
+	mark := rc.sent
+	if i < len(c.live.marks) && c.live.marks[i].Before(rc.sent) {
+		mark = c.live.marks[i]
+	}
+	t.add("live_part_write", wr.end.Sub(wr.start))
+	t.add("live_part_mark", max(0, mark.Sub(wr.end)))
+	t.add("live_part_queue", max(0, rc.sent.Sub(mark)))
+	t.add("live_part_sync", rc.at.Sub(rc.sent))
 }
 
 // shownWhileRevoked counts the rows a live client was shown by a sync that

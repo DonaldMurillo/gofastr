@@ -18,7 +18,7 @@ import (
 )
 
 // smokeDeliveries are the delivery paths every smoke test runs against.
-var smokeDeliveries = []string{"baseline", "native"}
+var smokeDeliveries = []string{"baseline", "native", "native-rows"}
 
 // TestSmoke boots the SUT in process and drives three clients through the
 // paths every scenario relies on: a write reaches a reader of the project,
@@ -63,8 +63,12 @@ func smoke(t *testing.T, delivery string) {
 	}
 
 	team := fixture.ProjectTeam(fixture.ViewProject(writer))
+	row := rowRegion(v, issue)
 	smokeRevoked(t, ctx, root, w, v, team, issue, version+1)
-	if delivery == "native" {
+	if row != nil {
+		smokeStaleRow(t, ctx, v, row, issue)
+	}
+	if delivery != "baseline" {
 		smokeRegranted(t, root, v, team, issue, version+2)
 	}
 }
@@ -189,9 +193,9 @@ func smokeDocuments(t *testing.T, delivery string) {
 		t.Fatalf("stats: status %d, %v", code, err)
 	}
 	switch {
-	case delivery == "native" && (st.Push.Pushes < 1 || st.HTTP.LiveSyncs < 1):
+	case delivery != "baseline" && (st.Push.Pushes < 1 || st.HTTP.LiveSyncs < 1):
 		t.Errorf("stats count %d pushes and %d live syncs, want the caret and the notice's sync", st.Push.Pushes, st.HTTP.LiveSyncs)
-	case delivery != "native" && st.Push.Pushes < 2:
+	case delivery == "baseline" && st.Push.Pushes < 2:
 		t.Errorf("stats count %d pushes, want at least the notice and the caret", st.Push.Pushes)
 	}
 }
@@ -313,5 +317,37 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 			t.Fatalf("timed out: %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// rowRegion is the row region showing issue on c's screen, nil on a path
+// without row regions.
+func rowRegion(c *client, issue int) *liveRegion {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, r := range c.live.regions {
+		if r.child && r.issue == issue {
+			cp := *r
+			return &cp
+		}
+	}
+	return nil
+}
+
+// smokeStaleRow syncs a row region the screen dropped at the revocation,
+// as a client that kept it would: the server must answer it with no row.
+func smokeStaleRow(t *testing.T, ctx context.Context, v *client, r *liveRegion, issue int) {
+	t.Helper()
+	v.mu.Lock()
+	conn := v.live.conn
+	num := v.live.seq + 1000
+	v.mu.Unlock()
+	body := syncBody{C: conn, Subs: []syncSub{{I: num, D: r.desc}}}
+	status, ans, err := v.postSync(ctx, body, conn, "")
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("stale row sync: status %d, %v", status, err)
+	}
+	if rows := wire.Elements(ans.Subs[strconv.Itoa(num)].HTML, "issue"); len(rows) > 0 {
+		t.Errorf("viewer %d re-read issue %d through a kept row region after the revocation: %v", v.user, issue, rows)
 	}
 }

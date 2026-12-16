@@ -115,7 +115,7 @@ func (c *contention) write(ctx context.Context, ch live.Change) error {
 	// marks wait for the commit.
 	project := toInt(row["project"])
 	for _, a := range affected {
-		c.lv.Changed(ctx, "issues", itoa(a), map[string]any{"project": project})
+		c.lv.Changed(ctx, "issues", itoa(a), map[string]any{"project": project, "id": a})
 	}
 	return nil
 }

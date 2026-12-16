@@ -91,7 +91,8 @@ func (b *md) ops(r *Result) {
 }
 
 var otherLatencies = []string{"time_to_visible_issue_slow_clients", "doc_save", "time_to_doc_notice", "time_to_visible_doc", "doc_read",
-	"cursor_post", "time_to_visible_cursor", "list_query", "page_read", "revoke_visible", "grant_visible"}
+	"cursor_post", "time_to_visible_cursor", "list_query", "page_read", "revoke_visible", "grant_visible",
+	"live_part_write", "live_part_mark", "live_part_queue", "live_part_sync"}
 
 func (b *md) latencies(r *Result) {
 	var parts []string
@@ -115,10 +116,10 @@ func (b *md) details(r *Result) {
 		capText = fmt.Sprintf("enforced (Job Object), peak commit %s MiB", mib(r.Limits.MemoryCapPeakCommit))
 	}
 	dl := r.Deliveries
-	b.p("- `%s`: cap %s; GOMAXPROCS %d, GOMEMLIMIT %d read back from the SUT. Rows delivered %d/%d (missed %d, in reconnect gaps %d, to slow clients %d), dependent rows %d, duplicates %d, misrouted %d, unauthorized %d. Live syncs %d (%.1f KiB answered). Docs %d/%d, cursors %d/%d. Conflicts %d, busy skips %d, cursor failures %d. Queries %d (failed %d, rows outside scope %d, rows failing the view filter %d). Not converged %d (+%d slow). Drain %.1fs.\n",
+	b.p("- `%s`: cap %s; GOMAXPROCS %d, GOMEMLIMIT %d read back from the SUT. Rows delivered %d/%d (missed %d, in reconnect gaps %d, to slow clients %d), dependent rows %d, duplicates %d, misrouted %d, unauthorized %d. Live syncs %d (%.1f KiB answered, %.1f ms each in the SUT). Docs %d/%d, cursors %d/%d. Conflicts %d, busy skips %d, cursor failures %d. Queries %d (failed %d, rows outside scope %d, rows failing the view filter %d). Not converged %d (+%d slow). Drain %.1fs.\n",
 		r.Scenario.Name, capText, r.Server.GOMAXPROCS, r.Server.GOMEMLIMIT,
 		dl.Delivered, dl.Expected, dl.Missed, dl.MissedGap, dl.MissedSlow, dl.DependentRows, dl.Duplicates, dl.Misrouted, dl.Unauthorized,
-		r.Push.Syncs, float64(r.Push.SyncBytes)/1024,
+		r.Push.Syncs, float64(r.Push.SyncBytes)/1024, r.Push.SyncMillis,
 		dl.DocDelivered, dl.DocExpected, dl.CursorDelivered, dl.CursorExpected,
 		r.Mutations.Conflicts, r.Mutations.Busy, r.Mutations.CursorFailed,
 		r.Queries.Attempted, r.Queries.Failed, r.Queries.Leaks, r.Queries.Wrong,

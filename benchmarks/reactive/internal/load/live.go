@@ -46,10 +46,14 @@ var (
 	csrfMeta     = regexp.MustCompile(`<meta name="csrf-token" content="([^"]+)"`)
 )
 
-// liveRegion is one [data-cui-live] element of the page.
+// liveRegion is one [data-cui-live] element of the page. A child sits
+// inside the screen's region (a row region), and issue is the row it
+// shows.
 type liveRegion struct {
 	num       int // subscription number on the current connection, 0 before one
 	desc, tag string
+	child     bool
+	issue     int
 }
 
 // liveState is a client's live data state, guarded by client.mu.
@@ -73,6 +77,10 @@ type liveState struct {
 	recs       map[string]*liveRec
 	options    []liveOption
 	docDue     bool // a newer revision arrived; the snapshot is read after the sync
+	// marks are when stale marks and resyncs arrived, to split time to
+	// visible into its parts.
+	marks []time.Time
+	gap   time.Duration // the wait after a sync; 0 is liveWindow
 	// shows records each sync answer that showed rows: when it was sent
 	// and when it arrived, for the revocation check.
 	shows []show
@@ -84,17 +92,22 @@ type show struct {
 	rows     int
 }
 
-// parseRegions reads the page's live regions; nested regions are not
-// used by the SUT, so the page order is the subscription order.
-func parseRegions(page string) []*liveRegion {
+// parseRegions reads the live regions of markup in page order. On a page
+// the first is the screen's region and the rest sit inside it (the SUT
+// nests only row regions); in a region's content every one is a child.
+func parseRegions(markup string, page bool) []*liveRegion {
 	var out []*liveRegion
-	for _, tag := range liveRegionRe.FindAllString(page, -1) {
-		r := &liveRegion{}
-		for _, m := range liveAttrRe.FindAllStringSubmatch(tag, -1) {
-			if m[1] == "" {
-				r.desc = html.UnescapeString(m[2])
-			} else {
-				r.tag = html.UnescapeString(m[2])
+	at := liveRegionRe.FindAllStringIndex(markup, -1)
+	for i, span := range at {
+		r := &liveRegion{child: !page || i > 0}
+		r.desc, r.tag = regionAttrs(markup[span[0]:span[1]])
+		if r.child {
+			end := len(markup)
+			if i+1 < len(at) {
+				end = at[i+1][0]
+			}
+			if rows := wire.Elements(markup[span[1]:end], "issue"); len(rows) > 0 {
+				r.issue = wire.Int(rows[0], "issue")
 			}
 		}
 		out = append(out, r)
@@ -102,10 +115,22 @@ func parseRegions(page string) []*liveRegion {
 	return out
 }
 
+// regionAttrs reads a region wrapper's descriptor and content tag.
+func regionAttrs(tag string) (desc, contentTag string) {
+	for _, m := range liveAttrRe.FindAllStringSubmatch(tag, -1) {
+		if m[1] == "" {
+			desc = html.UnescapeString(m[2])
+		} else {
+			contentTag = html.UnescapeString(m[2])
+		}
+	}
+	return desc, contentTag
+}
+
 // livePage takes the regions of a freshly read page. Called with c.mu held.
 // The regions it replaces leave: their numbers go in the next sync's drop.
 func (c *client) livePage(page string) {
-	regions := parseRegions(page)
+	regions := parseRegions(page, true)
 	l := &c.live
 	l.on = l.on || len(regions) > 0
 	c.liveFields(page)
@@ -176,7 +201,9 @@ func (c *client) liveFrame(ctx context.Context, data string, id uint64) {
 		}
 	case m.R != 0:
 		l.all, l.need = true, true
+		l.marks = append(l.marks, c.lastEvent)
 	default:
+		l.marks = append(l.marks, c.lastEvent)
 		for _, n := range m.S {
 			if c.region(n) != nil {
 				l.dirty[n] = true
@@ -222,6 +249,15 @@ func (c *client) kickLocked() {
 	}
 }
 
+// syncGap is the wait after a sync: the browser's, unless a what-if run
+// set another.
+func (l *liveState) syncGap() time.Duration {
+	if l.gap > 0 {
+		return l.gap
+	}
+	return liveWindow
+}
+
 // liveBusy reports a sync in flight or owed. Called with c.mu held.
 func (c *client) liveBusy() bool { return c.live.on && (c.live.busy || c.live.need) }
 
@@ -240,7 +276,7 @@ func (c *client) syncLoop(ctx context.Context) {
 				c.mu.Unlock()
 				break
 			}
-			wait := max(l.retry, time.Until(l.end.Add(liveWindow)))
+			wait := max(l.retry, time.Until(l.end.Add(l.syncGap())))
 			c.mu.Unlock()
 			if wait > 0 && !sleepUntil(ctx, time.Now().Add(wait)) {
 				return
@@ -425,20 +461,98 @@ func (c *client) takeAnswer(ans syncAnswer, sent, at time.Time) {
 	l := &c.live
 	for _, n := range ans.Gone {
 		if i := slices.IndexFunc(l.regions, func(r *liveRegion) bool { return r.num == n }); i >= 0 {
+			r := l.regions[i]
 			l.regions = slices.Delete(l.regions, i, i+1)
+			if r.child {
+				delete(c.rows, r.issue)
+				continue
+			}
 			c.showRegion(RegionContent{State: wire.ScreenRevoked}, sent, at)
 		}
 	}
-	for k, p := range ans.Subs {
+	// The screen's region first: new content replaces the row regions in
+	// it, and an answer for a row region that left is not applied.
+	nums := make([]int, 0, len(ans.Subs))
+	for k := range ans.Subs {
 		n, _ := strconv.Atoi(k)
+		nums = append(nums, n)
+	}
+	slices.SortFunc(nums, func(a, b int) int { return compareChild(c.region(a), c.region(b)) })
+	for _, n := range nums {
 		r := c.region(n)
 		if r == nil {
 			continue
 		}
+		p := ans.Subs[strconv.Itoa(n)]
 		r.tag = p.Tag
+		if r.child {
+			c.showRowRegion(r, p.HTML, sent, at)
+			continue
+		}
 		c.showRegion(parseRegionContent(p.HTML), sent, at)
+		c.replaceChildren(p.HTML)
 	}
 	c.takeRecords(ans, at)
+}
+
+// compareChild orders the screen's region before row regions.
+func compareChild(a, b *liveRegion) int {
+	ac, bc := a != nil && a.child, b != nil && b.child
+	switch {
+	case ac == bc:
+		return 0
+	case bc:
+		return -1
+	}
+	return 1
+}
+
+// replaceChildren swaps the row regions for those in the screen region's
+// new content: the old ones leave (their numbers go in the next drop) and
+// the new ones subscribe in the next sync, as live.js's scan does. Called
+// with c.mu held.
+func (c *client) replaceChildren(markup string) {
+	l := &c.live
+	kept := l.regions[:0]
+	for _, r := range l.regions {
+		if !r.child {
+			kept = append(kept, r)
+			continue
+		}
+		if r.num > 0 {
+			delete(l.dirty, r.num)
+			if len(l.drop) < liveMaxSubs {
+				l.drop = append(l.drop, r.num)
+			}
+		}
+	}
+	l.regions = kept
+	for _, r := range parseRegions(markup, false) {
+		l.regions = append(l.regions, r)
+		if l.conn != "" {
+			l.seq++
+			r.num = l.seq
+			l.dirty[r.num] = true
+			l.need = true
+		}
+	}
+}
+
+// showRowRegion applies a row region's content: its row, or nothing when
+// the viewer can no longer read it. Rows wait while the screen is not
+// shown. Called with c.mu held.
+func (c *client) showRowRegion(r *liveRegion, markup string, sent, at time.Time) {
+	if c.state != wire.ScreenOK {
+		return
+	}
+	rows := wire.Elements(markup, "issue")
+	if len(rows) == 0 {
+		delete(c.rows, r.issue)
+	}
+	for _, a := range rows {
+		r.issue = c.showRow(a, false, sent, at)
+	}
+	c.live.shows = append(c.live.shows, show{sent: sent, at: at, rows: len(rows)})
 }
 
 // RegionContent is what a project or document region shows.

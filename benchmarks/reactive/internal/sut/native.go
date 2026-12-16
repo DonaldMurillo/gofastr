@@ -153,12 +153,14 @@ func (n *native) renderDoc(ctx context.Context, p live.Params) (render.HTML, err
 		render.Tag("h1", nil, render.Text(toString(m["title"])))), nil
 }
 
-// IssuesChanged marks every changed row's project. The handler wrote with
-// plain SQL and has committed, so Changed sends the marks at once.
+// IssuesChanged marks every changed row's project and the row itself. The
+// handler wrote with plain SQL and has committed, so Changed sends the
+// marks at once. Both By columns are named: one left out counts as
+// unknown and marks every region that depends on it.
 func (n *native) IssuesChanged(ctx context.Context, c IssueChange) {
 	n.events.Add(1)
 	for _, id := range c.Affected {
-		n.lv.Changed(ctx, "issues", itoa(id), map[string]any{"project": c.Project})
+		n.lv.Changed(ctx, "issues", itoa(id), map[string]any{"project": c.Project, "id": id})
 	}
 }
 
