@@ -17,25 +17,20 @@ invariants:
       - test: core-ui/island.TestManager_DroppedUpdatesCounter
       - test: core-ui/island.TestSlowStreamKeepsTheNewestIsland
   - id: mailbox-classes-are-bounded
-    rule: A mailbox coalesces island HTML per id, stale subscription numbers as a set and ephemeral frames per key with a 5 second lifetime, and keeps ordered frames in order; ephemeral frames are shed first under the byte budget, and a stale set past 257 numbers or an ordered queue past 64 frames becomes one resync frame, never a silent gap.
+    rule: A mailbox keeps the newest island HTML per id, at most 64 ids and 1 MiB, and live stale subscription numbers as a set; a stale set past 257 numbers becomes one resync frame, never a silent gap.
     enforced_by:
       - test: core-ui/island.TestMailboxIslandKeepsLatestPerID
       - test: core-ui/island.TestMailboxStaleIsASetUnion
       - test: core-ui/island.TestMailboxStaleOverflowCollapsesToResync
-      - test: core-ui/island.TestMailboxOrderedOverflowSendsResyncNeverASilentGap
-      - test: core-ui/island.TestMailboxEphemeralLatestPerKeyExpiresAndGoesFirst
       - test: core-ui/island.TestMailboxIslandByteBudget
   - id: flush-window-adapts
-    rule: A mailbox flushes at once after an idle spell, then waits a window that grows from the minimum toward the maximum with frame rate and bytes and shrinks after quiet; SetFlushWindow clamps both ends.
+    rule: Island updates go out at once; only live stale marks wait, going out at once after an idle spell, then over a window that grows from the minimum toward the maximum with frame rate and shrinks after quiet; an island update cuts a waiting window short and carries the waiting marks; the stale window's setter clamps both ends.
     enforced_by:
       - test: core-ui/island.TestPacerAdaptiveWindow
       - test: core-ui/island.TestPacerShrinksWhenFramesSlowDown
-      - test: core-ui/island.TestSetFlushWindowBounds
-  - id: app-frames-use-their-own-events
-    rule: PushEphemeral and PushOrdered refuse an empty event name and the reserved island and live events, and a frame pushed on one replica reaches the session's streams on every replica.
-    enforced_by:
-      - test: core-ui/island.TestPushRefusesReservedEvents
-      - test: core-ui/island.TestFramesCrossReplicas
+      - test: core-ui/island.TestSetStaleWindowBounds
+      - test: core-ui/island.TestMailboxIslandsGoAtOnceMarksArePaced
+      - test: core-ui/island.TestIslandPushCutsThePacedMark
   - id: caps-reject-not-evict
     rule: A subscribe over the per-session, per-client or global stream cap is refused with ErrSessionStreamLimit, ErrPeerStreamLimit or ErrGlobalStreamLimit and every held stream is left alone; Subscribe returns a closed channel for a refusal, and the server's own subscription counts under no client.
     enforced_by:
@@ -106,6 +101,14 @@ decisions:
         why: One stalled tab could hold every update the app ever pushed.
     revisit_if: A frame class needs per-frame acknowledgement, which only a replay log could give.
     upholds: [every-tab-gets-the-update, mailbox-classes-are-bounded]
+  - id: no-app-frame-lanes
+    date: 2026-12-16
+    status: accepted
+    decision: A mailbox carries island HTML and live stale marks only; there is no public lane for ephemeral or ordered app frames, and the hooks the live hub uses are reached through internal/liveseam.
+    rejected:
+      - option: PushEphemeral and PushOrdered lanes for app-defined events.
+        why: No client read them, and their resync on overflow sat on the same stream as live gap detection, which could no longer tell a lost live mark from a shed app frame.
+    revisit_if: An app needs an ordered or ephemeral frame and ships the client that reads it.
   - id: reject-not-evict
     date: 2026-11-20
     status: accepted

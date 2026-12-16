@@ -102,8 +102,8 @@ func newModel(t *testing.T, seed uint64) *model {
 		}
 		return render.HTML(b.String()), nil
 	}
-	RegisterRegion(m.region)
-	RegisterField(&FieldSpec{Entity: m.items, Column: "val", Render: func(_ context.Context, row map[string]any) render.HTML {
+	m.h.RegisterRegion(m.region)
+	m.h.RegisterField(&FieldSpec{Entity: m.items, Column: "val", Render: func(_ context.Context, row map[string]any) render.HTML {
 		return render.HTML(fmt.Sprint(row["val"]))
 	}})
 	for i := 1; i <= 8; i++ {
@@ -128,7 +128,7 @@ func (m *model) tick() time.Time {
 	return m.clock
 }
 
-func (m *model) ctx(uid string) context.Context { return WithHub(asUser(uid), m.h) }
+func (m *model) ctx(uid string) context.Context { return asUser(uid) }
 
 // newClient is a page as first rendered, then its stream opening.
 func (m *model) newClient(uid string, n int) *modelClient {

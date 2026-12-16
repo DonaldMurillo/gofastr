@@ -39,7 +39,6 @@ var ErrTxOptionsNested = errors.New("app.InTx: transaction options cannot change
 // savepoint of it instead, and options are refused with
 // ErrTxOptionsNested.
 func (a *App) InTx(ctx context.Context, fn func(ctx context.Context, tx *sql.Tx) error, opts ...TxOption) error {
-	ctx = a.withLive(ctx)
 	if tx, ok := db.TxFromContext(ctx); ok {
 		if len(opts) > 0 {
 			return ErrTxOptionsNested

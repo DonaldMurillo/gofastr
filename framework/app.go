@@ -54,6 +54,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"github.com/DonaldMurillo/gofastr/framework/internal/mcpname"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	"github.com/DonaldMurillo/gofastr/framework/lifecycle"
@@ -1589,7 +1590,7 @@ func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 	}
 	ch.Registry = a.Registry
 	if a.live.hub != nil {
-		ch.Changes = a.live.hub
+		changesink.Set(ch, a.live.hub)
 	}
 	return ch
 }
