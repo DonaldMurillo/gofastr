@@ -1169,7 +1169,7 @@ func NewApp(opts ...AppOption) *App {
 	for _, opt := range opts {
 		opt(a)
 	}
-	a.trustedProxies = clientip.ParseProxies(a.Config.TrustedProxies)
+	a.trustedProxies = clientip.MustParseProxies("framework: AppConfig.TrustedProxies", a.Config.TrustedProxies)
 	a.configureMCP()
 	a.loadSecrets()
 	a.applyRole()
@@ -1388,13 +1388,21 @@ func (a *App) checkCustomChainOptions() {
 	}
 }
 
+// stampTrustedProxies hands next each request carrying the App's
+// TrustedProxies, for clientip.TrustedFrom.
+func (a *App) stampTrustedProxies(next http.Handler) http.Handler {
+	proxies := a.trustedProxies
+	if proxies.Empty() {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(clientip.WithTrusted(r.Context(), proxies)))
+	})
+}
+
 func (a *App) installMiddleware() {
-	if proxies := a.trustedProxies; !proxies.Empty() {
-		a.router.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				next.ServeHTTP(w, r.WithContext(clientip.WithTrusted(r.Context(), proxies)))
-			})
-		})
+	if !a.trustedProxies.Empty() {
+		a.router.Use(a.stampTrustedProxies)
 	}
 	if !a.noDefaults {
 		a.router.Use(DefaultMiddleware(a)...)

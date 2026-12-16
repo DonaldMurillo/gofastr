@@ -110,10 +110,11 @@ invariants:
       - test: framework.TestWebBotAuth_MaxValidityWired
       - test: core/webbotauth.TestSignatureValidityWindowCapped
       - test: core/webbotauth.TestWithMaxValidityRefusesNegative
-  - id: agent-rate-key-trusts-xff-only-when-asked
-    rule: AgentRateLimitKey keys a verified agent by its identity and everyone else by client IP, reading X-Forwarded-For only when trustXFF is set.
+  - id: agent-rate-key-trusts-xff-only-from-trusted-proxies
+    rule: AgentRateLimitKey keys a verified agent by its identity and everyone else by ratelimit.ClientIP, reading X-Forwarded-For only from a peer in AppConfig.TrustedProxies.
     enforced_by:
       - test: framework.TestAgentRateLimitKeySplitsAgentFromIP
+      - test: framework.TestAgentRateLimitKeyIgnoresUntrustedXFF
   - id: openai-challenge-is-plain-and-checked
     rule: WithOpenAIAppsChallenge serves the trimmed token as text/plain with nosniff at /.well-known/openai-apps-challenge, mounts nothing for an empty token, and panics without quoting the token when it is over 1024 bytes or holds a byte outside printable ASCII.
     enforced_by:

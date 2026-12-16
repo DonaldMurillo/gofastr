@@ -1,12 +1,16 @@
 package framework
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/island"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
@@ -49,5 +53,38 @@ func TestAppProxiesReachUIHost(t *testing.T) {
 		if gotHSTS := get("/").Header().Get("Strict-Transport-Security") != ""; gotHSTS != wantHSTS {
 			t.Errorf("peer %s: HSTS present=%v, want %v", c.remote, gotHSTS, wantHSTS)
 		}
+	}
+}
+
+// Every setting that lists trusted proxies refuses an entry that is no IP
+// or CIDR when it is built, so a typo cannot leave one surface trusting
+// nothing while another falls back to the App's list (or, for the limiter,
+// trusting every peer's X-Forwarded-For).
+func TestTrustedProxiesTypoPanicsAtConstruction(t *testing.T) {
+	typo := []string{"10.0.0.0/8", "proxy.internal"}
+	for name, build := range map[string]func(){
+		"framework: AppConfig.TrustedProxies": func() { NewApp(WithConfig(AppConfig{TrustedProxies: typo})) },
+		"uihost: WithTrustedProxies":          func() { uihost.New(uiapp.NewApp("p"), uihost.WithTrustedProxies(typo...)) },
+		"island: WithTrustedProxies":          func() { island.NewManager(island.WithTrustedProxies(typo...)) },
+		"middleware: SecurityHeadersConfig.TrustedProxies": func() {
+			middleware.SecurityHeaders(middleware.SecurityHeadersConfig{TrustedProxies: typo})
+		},
+		"middleware: CSRFConfig.TrustedProxies": func() { middleware.CSRF(middleware.CSRFConfig{TrustedProxies: typo}) },
+		"middleware: RateLimitConfig.TrustedProxies": func() {
+			middleware.RateLimit(middleware.RateLimitConfig{TrustProxyHeaders: true, TrustedProxies: typo})
+		},
+		"ratelimit: Config.TrustedProxies": func() {
+			ratelimit.NewLimiter(ratelimit.Config{TrustForwardedFor: true, TrustedProxies: typo})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				msg := fmt.Sprint(recover())
+				if !strings.Contains(msg, name) || !strings.Contains(msg, "proxy.internal") {
+					t.Fatalf("panic = %q, want one naming %s and the entry", msg, name)
+				}
+			}()
+			build()
+		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 // buildTestRunner creates a Runner with token enabled (default) for
@@ -282,23 +283,28 @@ func extractTokenFromURL(t *testing.T, setupURL string) string {
 // TestCookie_SecureFlagFromRequest verifies that the Secure flag on the
 // setup cookie reflects the actual request transport, not a hardcoded
 // true. Plain-http deployments (LAN IP, TLS-terminating proxy) must get
-// a non-Secure cookie so the browser returns it.
+// a non-Secure cookie so the browser returns it, and X-Forwarded-Proto
+// counts only from a peer in the App's TrustedProxies.
 func TestCookie_SecureFlagFromRequest(t *testing.T) {
 	tests := []struct {
 		name       string
 		tls        bool
 		proto      string
+		trusted    []string
 		wantSecure bool
 	}{
-		{"plain_http", false, "", false},
-		{"direct_tls", true, "", true},
-		{"forwarded_https", false, "https", true},
-		{"forwarded_http", false, "http", false},
+		{"plain_http", false, "", nil, false},
+		{"direct_tls", true, "", nil, true},
+		{"forwarded_https_from_trusted_proxy", false, "https", []string{"192.0.2.0/24"}, true},
+		{"forwarded_http_from_trusted_proxy", false, "http", []string{"192.0.2.0/24"}, false},
+		{"forwarded_https_from_untrusted_peer", false, "https", nil, false},
+		{"forwarded_https_from_unlisted_peer", false, "https", []string{"10.0.0.1"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest("GET", "/setup", nil)
+			r := httptest.NewRequest("GET", "/setup", nil) // RemoteAddr 192.0.2.1
+			r = r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies(tt.trusted)))
 			if tt.tls {
 				r.TLS = &tls.ConnectionState{}
 			}

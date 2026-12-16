@@ -86,7 +86,7 @@ func NewLimiter(cfg Config) *Limiter {
 	if cfg.BlockDuration <= 0 {
 		cfg.BlockDuration = 30 * time.Minute
 	}
-	return &Limiter{cfg: cfg, proxies: clientip.ParseProxies(cfg.TrustedProxies), states: make(map[string]*rlState)}
+	return &Limiter{cfg: cfg, proxies: clientip.MustParseProxies("ratelimit: Config.TrustedProxies", cfg.TrustedProxies), states: make(map[string]*rlState)}
 }
 
 // Allow is AllowContext with a background context.
@@ -266,9 +266,12 @@ func RetryAfterSeconds(d time.Duration) string {
 	return strconv.FormatInt(int64(secs), 10)
 }
 
-// ClientIP returns the request's peer address, or with trustXFF the rightmost X-Forwarded-For entry.
-func ClientIP(r *http.Request, trustXFF bool) string {
-	return clientIPFor(r, trustXFF, clientip.Proxies{})
+// ClientIP returns the request's peer address, or, when the peer is one of
+// the trusted proxies on r's context (framework.AppConfig.TrustedProxies),
+// the first X-Forwarded-For hop from the right that no trusted proxy holds.
+func ClientIP(r *http.Request) string {
+	proxies := clientip.TrustedFrom(r.Context())
+	return clientIPFor(r, !proxies.Empty(), proxies)
 }
 
 // ClientIP is the package ClientIP under this limiter's TrustForwardedFor and TrustedProxies.

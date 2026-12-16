@@ -36,29 +36,7 @@ type RateLimitConfig struct {
 
 // RateLimit returns middleware that enforces a per-key token bucket, keyed by default on the peer address with an IPv6 peer collapsed to its /64.
 func RateLimit(cfg RateLimitConfig) Middleware {
-	if cfg.Capacity <= 0 {
-		cfg.Capacity = 60
-	}
-	if cfg.RefillEvery <= 0 {
-		cfg.RefillEvery = time.Minute
-	}
-	if cfg.RefillBy <= 0 {
-		cfg.RefillBy = cfg.Capacity
-	}
-	if cfg.KeyFunc == nil {
-		if cfg.TrustProxyHeaders {
-			cfg.KeyFunc = newProxyAwareRateLimitKey(clientip.ParseProxies(cfg.TrustedProxies))
-		} else {
-			cfg.KeyFunc = defaultRateLimitKey
-		}
-	}
-	if cfg.StatusCode == 0 {
-		cfg.StatusCode = http.StatusTooManyRequests
-	}
-	if cfg.Message.IsZero() {
-		cfg.Message = reasonRateLimited
-	}
-
+	normalizeRateLimitConfig(&cfg)
 	buckets := newBucketStoreCapped(cfg.Capacity, cfg.RefillEvery, cfg.RefillBy, cfg.MaxKeys)
 
 	return func(next http.Handler) http.Handler {
@@ -80,6 +58,34 @@ func RateLimit(cfg RateLimitConfig) Middleware {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func normalizeRateLimitConfig(cfg *RateLimitConfig) {
+	if cfg.Capacity <= 0 {
+		cfg.Capacity = 60
+	}
+	if cfg.RefillEvery <= 0 {
+		cfg.RefillEvery = time.Minute
+	}
+	if cfg.RefillBy <= 0 {
+		cfg.RefillBy = cfg.Capacity
+	}
+	if cfg.KeyFunc == nil {
+		cfg.KeyFunc = rateLimitKeyFunc(*cfg)
+	}
+	if cfg.StatusCode == 0 {
+		cfg.StatusCode = http.StatusTooManyRequests
+	}
+	if cfg.Message.IsZero() {
+		cfg.Message = reasonRateLimited
+	}
+}
+
+func rateLimitKeyFunc(cfg RateLimitConfig) func(*http.Request) string {
+	if !cfg.TrustProxyHeaders {
+		return defaultRateLimitKey
+	}
+	return newProxyAwareRateLimitKey(clientip.MustParseProxies("middleware: RateLimitConfig.TrustedProxies", cfg.TrustedProxies))
 }
 
 type bucketStore struct {

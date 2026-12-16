@@ -73,6 +73,12 @@ If you supply a custom `ContentSecurityPolicy`, it replaces the default whole. K
 
 **HSTS** is emitted automatically on direct TLS and on proxy-terminated HTTPS (`X-Forwarded-Proto: https`) **when the peer is listed in `AppConfig.TrustedProxies` or `SecurityHeadersConfig.TrustedProxies`** (never from untrusted peers or plain-HTTP local dev). Set `Secure: true` to emit HSTS unconditionally behind an unlisted proxy, `HSTSMaxAge: -1` to disable, or set `HSTSIncludeSub` / `HSTSPreload`.
 
+**Behind a TLS-terminating proxy you have not listed**, nothing fails: HSTS is left off, CSRF falls back from `__Host-csrf` (Secure) to `csrf_token` without `Secure`, the uihost session cookie on a loopback host falls back from `__Host-gofastr-session` to `gofastr-session`, the setup wizard cookie loses `Secure`, and absolute URLs say `http://`. So the first request that carries `X-Forwarded-Proto: https` from a peer outside the trusted list logs one `slog` warning per process, naming the peer and the settings to fill in: `AppConfig.TrustedProxies` or `uihost.WithTrustedProxies`.
+
+To make the same call in your own handler (to mark a cookie `Secure`, say), use `handler.IsHTTPS(r)` from `core/handler`: true over TLS, or when a proxy in `AppConfig.TrustedProxies` sent `X-Forwarded-Proto: https`.
+
+Every `TrustedProxies` setting (`AppConfig`, `uihost.WithTrustedProxies`, `island.WithTrustedProxies`, `SecurityHeadersConfig`, `CSRFConfig`, `RateLimitConfig`, `ratelimit.Config`) panics when it is built if an entry is neither an IP address nor a CIDR, naming the setting and the entry. Blank entries are skipped.
+
 **First-paint inline hashes:** To paint on the first response, `uihost` inlines small (≤16 KiB compressed) head resources (color-scheme bootstrap, matched component CSS, `app.css`) and appends their `'sha256-...'` hashes to the response CSP header. If a reverse proxy or CDN overwrites CSP outside Go, pass `uihost.WithNoInlineFirstPaint()` so all head assets stay external links. Avoid adding `'strict-dynamic'` unless you also allow third-party script hosts—`'strict-dynamic'` causes CSP3 browsers to ignore `'self'`, blocking `/__gofastr/runtime.js` unless you hash or nonce every script tag.
 
 ### Trusted Types

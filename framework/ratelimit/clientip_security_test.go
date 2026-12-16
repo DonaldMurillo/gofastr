@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 // Behind an appending proxy the leftmost X-Forwarded-For entry is whatever
@@ -22,9 +24,41 @@ func xffRequest(peer string, xff ...string) *http.Request {
 }
 
 func TestClientIPIgnoresClientXFFPrefix(t *testing.T) {
-	r := xffRequest("10.0.0.1:5555", "198.51.100.1, 203.0.113.7")
-	if got := ClientIP(r, true); got != "203.0.113.7" {
+	r := trustingProxies(xffRequest("10.0.0.1:5555", "198.51.100.1, 203.0.113.7"), "10.0.0.1")
+	if got := ClientIP(r); got != "203.0.113.7" {
 		t.Fatalf("ClientIP = %q, want the hop the proxy wrote, 203.0.113.7", got)
+	}
+}
+
+func trustingProxies(r *http.Request, entries ...string) *http.Request {
+	return r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies(entries)))
+}
+
+// A peer that is not a trusted proxy cannot name its own rate-limit key:
+// every X-Forwarded-For it makes up still counts against its address.
+func TestClientIPIgnoresXFFFromUntrustedPeer(t *testing.T) {
+	for _, r := range []*http.Request{
+		xffRequest("203.0.113.5:1", "1.2.3.4"),
+		trustingProxies(xffRequest("203.0.113.5:1", "1.2.3.4"), "10.0.0.0/8"),
+	} {
+		if got := ClientIP(r); got != "203.0.113.5" {
+			t.Fatalf("ClientIP = %q, want the untrusted peer 203.0.113.5", got)
+		}
+	}
+	rl := NewLimiter(Config{MaxAttempts: 2, Window: time.Minute, BlockDuration: time.Minute})
+	h := rl.MiddlewareByKey(func(r *http.Request) string {
+		return IPKey(ClientIP(r))
+	})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	allowed := 0
+	for i := 1; i <= 10; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, xffRequest("203.0.113.5:1", fmt.Sprintf("1.2.3.%d", i)))
+		if rec.Code == http.StatusOK {
+			allowed++
+		}
+	}
+	if allowed > 2 {
+		t.Fatalf("SECURITY: rotating X-Forwarded-For from an untrusted peer got %d of 10 through, cap 2", allowed)
 	}
 }
 
