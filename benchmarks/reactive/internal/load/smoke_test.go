@@ -18,7 +18,7 @@ import (
 )
 
 // smokeDeliveries are the delivery paths every smoke test runs against.
-var smokeDeliveries = []string{"baseline", "native", "native-rows"}
+var smokeDeliveries = []string{"baseline", "native", "native-screen"}
 
 // TestSmoke boots the SUT in process and drives three clients through the
 // paths every scenario relies on: a write reaches a reader of the project,

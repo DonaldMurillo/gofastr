@@ -39,8 +39,12 @@ type Options struct {
 	// ClientGap replaces the live client's 100 ms gap between syncs (WIN
 	// in live.js), to measure what it costs; 0 keeps the browser's.
 	ClientGap time.Duration
-	Scenarios []Scenario
-	Log       func(format string, args ...any)
+	// ClientRule replaces it with a rule: "adaptive" (as long as the last
+	// sync took, at most 100 ms) or "flight" (20 ms, or 100 ms when a mark
+	// arrived while the last sync was in flight).
+	ClientRule string
+	Scenarios  []Scenario
+	Log        func(format string, args ...any)
 }
 
 // Run executes every scenario and writes one JSON file per scenario, a
@@ -262,7 +266,7 @@ func (r *run) connectAll(ctx context.Context) error {
 		for _, s := range r.sc.Slow {
 			c.slow = c.slow || s == u
 		}
-		c.live.gap = r.o.ClientGap
+		c.live.gap, c.live.rule = r.o.ClientGap, r.o.ClientRule
 		r.clients[u-1] = c
 	}
 	sem := make(chan struct{}, 10)
@@ -766,6 +770,9 @@ func (r *run) profileErr(err error) {
 
 // noteOptions records the run options that change what the numbers mean.
 func (r *run) noteOptions() {
+	if r.o.ClientRule != "" {
+		r.result.Notes = append(r.result.Notes, "what-if run: live clients pace syncs by the "+r.o.ClientRule+" rule, not the browser's fixed 100ms")
+	}
 	if r.o.ClientGap > 0 {
 		r.result.Notes = append(r.result.Notes, "what-if run: live clients wait "+r.o.ClientGap.String()+" between syncs, not the browser's 100ms")
 	}
