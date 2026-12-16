@@ -13,6 +13,8 @@ import (
 
 func TestStatusMapsToSentinel(t *testing.T) {
 	for status, want := range map[int]error{
+		201: ai.ErrUnavailable,
+		204: ai.ErrUnavailable,
 		307: ai.ErrUnavailable,
 		400: ai.ErrUnsupported,
 		401: ai.ErrUnauthorized,
@@ -23,7 +25,7 @@ func TestStatusMapsToSentinel(t *testing.T) {
 		503: ai.ErrUnavailable,
 	} {
 		c := Client{Transport: mock(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"m"}]}`))}, nil
 		})}
 		if _, err := c.Models(t.Context(), "k", false); err != want {
 			t.Errorf("%d: %v, want %v", status, err, want)
@@ -83,5 +85,36 @@ func TestConsumeStopsOnCancellation(t *testing.T) {
 	err := consume(ctx, strings.NewReader(delta+completed), func(string) error { yields++; return nil })
 	if !errors.Is(err, context.Canceled) || yields != 0 {
 		t.Fatalf("%v after %d yields", err, yields)
+	}
+}
+
+func TestAPIKeyCatalogDropsMalformedListings(t *testing.T) {
+	long := strings.Repeat("m", 201)
+	for body, want := range map[string]string{
+		`{"data":[{"id":"m"},{"id":""},{"id":"` + long + `"}]}`: "m",
+		`{"data":[{"id":"` + long[:200] + `"}]}`:                long[:200],
+	} {
+		c := Client{Transport: mock(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		ms, err := c.Models(t.Context(), "k", false)
+		if err != nil || len(ms) != 1 || ms[0].ID != want {
+			t.Errorf("%.40s: %v %v", body, ms, err)
+		}
+	}
+	for _, body := range []string{`{}`, `{"data":null}`, `not json`} {
+		c := Client{Transport: mock(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		if _, err := c.Models(t.Context(), "k", false); err != ai.ErrUnavailable {
+			t.Errorf("%s: %v, want ErrUnavailable", body, err)
+		}
+	}
+}
+
+func TestConsumeReportsAnOverlongLineAsUnavailable(t *testing.T) {
+	line := "data: " + strings.Repeat("a", 2<<20) + "\n\n"
+	if err := consume(t.Context(), strings.NewReader(delta+line+completed), func(string) error { return nil }); err != ai.ErrUnavailable {
+		t.Fatalf("%v, want ErrUnavailable", err)
 	}
 }
