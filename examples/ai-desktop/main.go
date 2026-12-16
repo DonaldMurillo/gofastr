@@ -52,6 +52,7 @@ type assistant struct {
 	mu        sync.Mutex
 	connected bool
 	stop      context.CancelFunc
+	operation string
 	owner     func() string
 	emit      func(string) error
 }
@@ -73,15 +74,17 @@ func (a *assistant) capability() desktop.Capability {
 	return cap
 }
 
-func (a *assistant) call(ctx context.Context, name string, in json.RawMessage) (any, error) {
+func (a *assistant) call(ctx context.Context, name string, in json.RawMessage) (result any, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if name == "cancel" || name == "disconnect" {
+	if name == "cancel" {
+		a.cancel(in)
+		return nil, nil
+	}
+	if name == "disconnect" {
+		a.connected = false
 		if a.stop != nil {
 			a.stop()
-		}
-		if name == "disconnect" {
-			a.connected = false
 		}
 		return nil, nil
 	}
@@ -94,14 +97,24 @@ func (a *assistant) call(ctx context.Context, name string, in json.RawMessage) (
 		return []string{"demo"}, nil
 	case "summarize":
 		var req struct {
-			Model string `json:"model"`
+			Model     string `json:"model"`
+			Operation string `json:"operation"`
 		}
 		if !a.connected || json.Unmarshal(in, &req) != nil || req.Model != "demo" {
 			return nil, denied
 		}
+		a.operation = req.Operation
 		ctx, a.stop = context.WithTimeout(ctx, time.Minute)
 		a.mu.Unlock()
-		defer func() { a.mu.Lock(); a.stop(); a.stop = nil }()
+		defer func() {
+			a.mu.Lock()
+			if ctx.Err() != nil {
+				result, err = nil, desktop.ErrCancelled
+			}
+			a.stop()
+			a.stop = nil
+			a.operation = ""
+		}()
 		return a.simulate(ctx)
 	}
 	return nil, denied
@@ -135,7 +148,10 @@ func setup(d *desktop.Battery) *framework.App {
 	web := framework.NewUIHostApp(uihost.New(site, uihost.WithExtraScripts(url)), opts...)
 	web.Router().Get("/panel.js", uihost.ScriptHandler(panel))
 
-	a := &assistant{owner: d.LocalUserID, emit: func(text string) error { return d.EmitTo("main", "ticket_delta", text) }}
+	a := &assistant{owner: d.LocalUserID}
+	a.emit = func(text string) error {
+		return d.EmitTo("main", "ticket_delta", delta{Operation: a.operation, Text: text})
+	}
 	d.MustRegister(a.capability())
 	web.RegisterBattery(d)
 	return web

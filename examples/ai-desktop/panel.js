@@ -4,9 +4,9 @@ window.addEventListener('load', async () => {
   const model = document.querySelector('select[name=model]');
   const status = byID('status');
   const answer = byID('answer');
-  let busy = false;
+  let operation = '';
+  let streaming = false;
   function controls(active) {
-    busy = active;
     const linked = !!model.value;
     byID('connect').disabled = active || linked;
     byID('disconnect').disabled = active || !linked;
@@ -16,18 +16,21 @@ window.addEventListener('load', async () => {
   try {
     await window.__gofastr.loadModule('desktop');
     const bridge = window.__gofastr.desktop;
-    bridge.on('ticket_delta', text => {
-      if (busy) answer.textContent = text;
+    bridge.on('ticket_delta', ({ operation: source, text }) => {
+      if (streaming && source === operation) answer.textContent = text;
     });
-    byID('cancel').onclick = () => bridge.call('tickets', 'cancel').catch(() => {
+    byID('cancel').onclick = () => bridge.call('tickets', 'cancel', { operation }).catch(() => {
       status.textContent = 'Unable to cancel. Try again.';
     });
     async function perform(action) {
+      operation = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      streaming = action === 'summarize';
       controls(true);
+      byID('cancel').disabled = !streaming;
       answer.textContent = '';
       status.textContent = 'Working…';
       try {
-        const result = await bridge.call('tickets', action, { model: model.value });
+        const result = await bridge.call('tickets', action, { operation, model: model.value });
         if (action === 'connect') {
           model.replaceChildren(...result.map(id => new Option(id, id)));
           status.textContent = 'Simulator connected';
@@ -38,10 +41,17 @@ window.addEventListener('load', async () => {
           answer.textContent = result;
           status.textContent = 'Summary ready';
         }
-      } catch {
+      } catch (error) {
+        if (error?.code === 'cancelled' && action !== 'confirm' && action !== 'disconnect') {
+          answer.textContent = '';
+          status.textContent = 'Cancelled';
+          return;
+        }
         answer.textContent = '';
         status.textContent = 'Stopped. Check desktop permissions and try again.';
       } finally {
+        operation = '';
+        streaming = false;
         controls(false);
       }
     }
