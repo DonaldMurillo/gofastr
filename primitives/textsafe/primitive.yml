@@ -80,6 +80,12 @@ invariants:
       - test: core/textsafe.TestLogPanicRecoversAndScrubs
       - test: core/textsafe.TestLogPanicWithoutPanicIsSilent
       - analyzer: recoverlog
+  - id: recovered-renders-errors-by-their-method
+    rule: Recovered renders an error or fmt.Stringer by calling its Error or String method, without walking its fields, and any other value with fmt unless it is cyclic or nested more than 8 levels deep; a cyclic or too-deep value, and a method that panics, render as the Go type in angle brackets.
+    enforced_by:
+      - test: core/textsafe.TestRecoveredKeepsMessageOfDeepErrors
+      - test: core/textsafe.TestRecoveredHandlesCyclicAndDeepValues
+      - test: core/textsafe.TestRecoveredRendersErrors
   - id: truncate-shape
     rule: Truncate returns "" for a cap of zero or less, s unchanged within the cap, a hard cut at max bytes when max is at most the marker's byte length, and otherwise at most max bytes ending in " … (truncated)", every cut backed off to a rune boundary so the result stays valid UTF-8; Recovered caps through it, the one cap for log text.
     enforced_by:
@@ -155,6 +161,17 @@ decisions:
       - option: Keep Recovered's marker.
         why: Two markers for one cut made a log search for truncated lines miss half of them.
     upholds: [truncate-shape]
+  - id: errors-skip-the-depth-walk
+    date: 2026-12-16
+    status: accepted
+    decision: Recovered calls an error's Error or a Stringer's String inside its recover guard and keeps the cycle and depth walk for values fmt formats field by field, because fmt never walks the fields of a value that has one of those methods.
+    rejected:
+      - option: Walk every value, errors and Stringers included, before formatting it.
+        why: A chain of four fmt.Errorf wraps or the *url.Error of a failed http.Client.Get is deeper than 8 levels, so the operator log showed only the Go type and lost the panic message.
+      - option: Walk errors and Stringers for cycles only, with no depth cap.
+        why: Error values hold live state such as contexts, whose parent and children point at each other, and walking a map another goroutine writes is a fatal error of its own.
+    revisit_if: Go recovers a goroutine stack overflow, so a method that recurses without end could be contained too.
+    upholds: [recovered-renders-errors-by-their-method]
   - id: ansi-strip-lives-in-textsafe
     date: 2026-11-30
     status: accepted

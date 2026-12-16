@@ -10,9 +10,10 @@ const (
 	maxRecoveredDepth = 8
 )
 
-// Recovered renders a recover() value for a log: safe formatting (falling back
-// to the Go type name for cyclic or deeply nested composites), StripUnsafe,
-// then Truncate to 4 KiB.
+// Recovered renders a recover() value for a log: an error or Stringer through
+// its own method, any other value with fmt (falling back to the Go type name
+// for a cyclic or deeply nested composite, or a method that panics),
+// StripUnsafe, then Truncate to 4 KiB.
 func Recovered(v any) string {
 	return Truncate(StripUnsafe(safeSprint(v)), maxRecoveredLen)
 }
@@ -24,14 +25,20 @@ func safeSprint(v any) (out string) {
 	if s, ok := v.(string); ok {
 		return s
 	}
-	if !isSafeToFormat(reflect.ValueOf(v), 0, nil) {
-		return fmt.Sprintf("<%T>", v)
-	}
 	defer func() {
 		if recover() != nil {
 			out = fmt.Sprintf("<%T>", v)
 		}
 	}()
+	switch m := v.(type) {
+	case error:
+		return m.Error()
+	case fmt.Stringer:
+		return m.String()
+	}
+	if !isSafeToFormat(reflect.ValueOf(v), 0, nil) {
+		return fmt.Sprintf("<%T>", v)
+	}
 	return fmt.Sprint(v)
 }
 

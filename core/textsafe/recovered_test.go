@@ -1,9 +1,13 @@
 package textsafe
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRecoveredStripsControlBytes(t *testing.T) {
@@ -62,12 +66,6 @@ func TestRecoveredHandlesCyclicAndDeepValues(t *testing.T) {
 	if got := Recovered(deep); got != "<*textsafe.node>" {
 		t.Fatalf("Recovered(deep acyclic ptr) = %q, want type fallback", got)
 	}
-	// Cyclic fmt.Stringer falls back without calling String().
-	cs := &cyclicStringer{}
-	cs.self = cs
-	if got := Recovered(cs); got != "<*textsafe.cyclicStringer>" {
-		t.Fatalf("Recovered(cyclic Stringer) = %q, want type fallback", got)
-	}
 	// Panicking fmt.Stringer (including nested panic) never escapes Recovered.
 	if got := Recovered(nestedPanicStringer{}); got == "" {
 		t.Fatalf("Recovered(panicking Stringer) returned empty string")
@@ -84,9 +82,13 @@ func TestRecoveredHandlesCyclicAndDeepValues(t *testing.T) {
 	}
 }
 
-type cyclicStringer struct{ self *cyclicStringer }
+// cyclicNode holds a cycle in its fields but formats only its name.
+type cyclicNode struct {
+	name string
+	self *cyclicNode
+}
 
-func (c *cyclicStringer) String() string { return fmt.Sprint(c.self) }
+func (c *cyclicNode) String() string { return c.name }
 
 type nestedPanicStringer struct{}
 
@@ -95,3 +97,37 @@ func (nestedPanicStringer) String() string { panic(nestedPanicStringer{}) }
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// An error or Stringer renders through its own method, however deep its fields
+// go: the depth walk is for plain composites, which fmt formats field by field.
+func TestRecoveredKeepsMessageOfDeepErrors(t *testing.T) {
+	err := errors.New("root cause")
+	want := "root cause"
+	for i := range 5 {
+		err = fmt.Errorf("layer %d: %w", i, err)
+		want = fmt.Sprintf("layer %d: %s", i, want)
+	}
+	if got := Recovered(err); got != want {
+		t.Fatalf("Recovered(5-deep wrapped error) = %q, want %q", got, want)
+	}
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, getErr := client.Get("http://127.0.0.1:1/x")
+	if getErr == nil {
+		resp.Body.Close()
+		t.Skip("something is listening on 127.0.0.1:1")
+	}
+	var ue *url.Error
+	if !errors.As(getErr, &ue) {
+		t.Fatalf("Get returned %T, want *url.Error", getErr)
+	}
+	if got := Recovered(getErr); got != getErr.Error() {
+		t.Fatalf("Recovered(*url.Error) = %q, want %q", got, getErr.Error())
+	}
+
+	n := &cyclicNode{name: "node-a"}
+	n.self = n
+	if got := Recovered(n); got != "node-a" {
+		t.Fatalf("Recovered(Stringer with cyclic fields) = %q, want node-a", got)
+	}
+}

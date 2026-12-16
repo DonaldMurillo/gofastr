@@ -91,7 +91,7 @@ func logRecoveredHTTPPanic(ctx context.Context, r *http.Request, getLogger func(
 		stack = debug.Stack()
 	}
 	resolveRecoveryLogger(getLogger).ErrorContext(ctx, "panic recovered",
-		"error", textsafe.Truncate(textsafe.ScrubControlBytes(fmt.Sprint(err)), maxRecoveryPanicLen),
+		"error", textsafe.Recovered(err),
 		"panic_type", fmt.Sprintf("%T", err),
 		"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
 		"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
