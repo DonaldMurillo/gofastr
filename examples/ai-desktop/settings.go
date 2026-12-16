@@ -33,6 +33,7 @@ type assistant struct {
 	options
 	mu          sync.Mutex
 	stop        context.CancelFunc
+	operation   string
 	owner       func() string
 	emit        func(string) error
 	selected    string
@@ -42,8 +43,9 @@ type assistant struct {
 }
 
 type selection struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Operation string `json:"operation"`
+	Provider  string `json:"provider"`
+	Model     string `json:"model"`
 }
 
 type connection struct {
@@ -71,22 +73,13 @@ func (a *assistant) capability() desktop.Capability {
 	return cap
 }
 
-func (a *assistant) call(ctx context.Context, name string, in json.RawMessage) (any, error) {
-	a.mu.Lock()
+func (a *assistant) call(ctx context.Context, name string, in json.RawMessage) (result any, err error) {
 	if name == "cancel" {
-		if a.stop != nil {
-			a.stop()
-		}
+		a.mu.Lock()
+		a.cancel(in)
 		a.mu.Unlock()
 		return nil, nil
 	}
-	if a.stop != nil || a.closed {
-		a.mu.Unlock()
-		return nil, denied
-	}
-	ctx, a.stop = context.WithTimeout(ctx, 4*time.Minute)
-	a.mu.Unlock()
-	defer a.finish()
 	req, err := ai.Decode(string(in), func(s selection) error {
 		if s.Provider == "" {
 			return denied
@@ -96,6 +89,25 @@ func (a *assistant) call(ctx context.Context, name string, in json.RawMessage) (
 	if err != nil {
 		return nil, denied
 	}
+	a.mu.Lock()
+	if a.stop != nil || a.closed {
+		a.mu.Unlock()
+		return nil, denied
+	}
+	ctx, a.stop = context.WithTimeout(ctx, 4*time.Minute)
+	if name == "summarize" || name == "connect" {
+		a.operation = req.Operation
+	}
+	a.mu.Unlock()
+	defer func() {
+		if a.finish(ctx) && (name == "summarize" || name == "connect" && err != nil) {
+			result, err = nil, desktop.ErrCancelled
+		}
+	}()
+	return a.execute(ctx, name, req)
+}
+
+func (a *assistant) execute(ctx context.Context, name string, req selection) (any, error) {
 	if name == "usage" && a.plan && req.Provider == "plan" {
 		return nil, aivault.ManageUsage(ctx)
 	}
@@ -239,14 +251,17 @@ func (a *assistant) shutdown() error {
 	return nil
 }
 
-func (a *assistant) finish() {
+func (a *assistant) finish(ctx context.Context) bool {
 	a.mu.Lock()
+	cancelled := ctx.Err() != nil
+	a.operation = ""
 	a.stop()
 	a.stop = nil
 	if a.closed && a.vault != nil {
 		a.vault.Close()
 	}
 	a.mu.Unlock()
+	return cancelled
 }
 
 func (a *assistant) disconnect(ctx context.Context) (connection, error) {
