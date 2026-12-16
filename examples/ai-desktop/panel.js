@@ -43,10 +43,14 @@ window.addEventListener('load', async () => {
       status.textContent = 'Working…';
       try {
         const result = await bridge.call('tickets', action, request);
-        if (result?.problem === 'reconnect' || result?.problem === 'catalog') {
+        if (['reconnect', 'catalog', 'storage'].includes(result?.problem)) {
           linked = true;
           model.replaceChildren();
           byID('identity').textContent = '';
+          if (result.problem === 'storage') {
+            status.textContent = 'Protected storage unavailable. Unlock it and choose Disconnect before reconnecting.';
+            return;
+          }
           status.textContent = result.problem === 'catalog'
             ? 'Models unavailable. Disconnect and check your plan access.'
             : 'Authorization expired. Disconnect and connect again.';
