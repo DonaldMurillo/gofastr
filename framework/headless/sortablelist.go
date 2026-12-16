@@ -160,8 +160,9 @@ func sortableInteractiveRow(p SortableListProps, b Box, it SortableItem, fragmen
 	liOwn := Attrs(map[string]string{"data-hui-sort-key": scrubControlBytes(it.Key)})
 	Mark(liOwn, "data-hui-sortable-item")
 	gripOwn := Attrs(map[string]string{
-		"type":       "button",
-		"aria-label": w.fill(w.SortableDragLabel, "label", scrubControlBytes(it.Label)),
+		"type":         "button",
+		"aria-label":   w.fill(w.SortableDragLabel, "label", scrubControlBytes(it.Label)),
+		"aria-pressed": "false",
 	})
 	Mark(gripOwn, "data-hui-sortable-grip")
 	body := it.Content
