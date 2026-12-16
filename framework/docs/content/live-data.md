@@ -212,12 +212,13 @@ never reaches the page: the server sends a record only when its
 version changed. A row whose column is NULL falls back to `updated_at`.
 
 Give a live entity an `updated_at` column. The browser module moves a
-field only to a newer `v` version, so an answer that lands late never
-undoes a newer one. An `h` or `w` version has no order there: the
-module applies any such version the server sends that differs from what
-it shows, and the sync every write starts corrects an older answer that
-landed after a newer one. A field versioned by `h` or `w` can therefore
-show an older value for one sync.
+field only to a newer `v` or `w` version, compared as numbers against
+the same prefix, so an answer that lands late never undoes a newer one.
+An `h` version, or a `v` against a `w`, has no order there: the module
+applies any such version the server sends that differs from what it
+shows, and the sync every write starts corrects an older answer that
+landed after a newer one. A field versioned by `h` can therefore show an
+older value for one sync.
 
 ## How a page stays current
 
