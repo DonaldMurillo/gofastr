@@ -2,7 +2,6 @@ package log
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -18,9 +17,8 @@ import (
 )
 
 const (
-	maxPanicValueLen = 4 << 10
-	maxStackLen      = 64 << 10
-	maxPathLen       = 2 << 10
+	maxStackLen = 64 << 10
+	maxPathLen  = 2 << 10
 )
 
 func accessMiddleware(logger *slog.Logger, trustXFF bool) middleware.Middleware {
@@ -62,7 +60,7 @@ func recoveryMiddleware(reporter ErrorReporter) middleware.Middleware {
 					}
 					reporter.Report(ErrorReport{
 						Message:   "http.panic",
-						Error:     textsafe.Truncate(textsafe.ScrubControlBytes(fmt.Sprint(v)), maxPanicValueLen),
+						Error:     textsafe.Recovered(v),
 						Stack:     textsafe.Truncate(string(debug.Stack()), maxStackLen),
 						Method:    textsafe.ScrubControlBytes(r.Method),
 						Path:      textsafe.Truncate(textsafe.ScrubControlBytes(r.URL.Path), maxPathLen),

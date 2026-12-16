@@ -80,6 +80,19 @@ invariants:
       - test: core/textsafe.TestLogPanicRecoversAndScrubs
       - test: core/textsafe.TestLogPanicWithoutPanicIsSilent
       - analyzer: recoverlog
+  - id: recovered-renders-errors-by-their-method
+    rule: Recovered renders an error or fmt.Stringer by calling its Error or String method, and any other value with fmt, only when a walk finds no cycle, where the walk reads each value's own fields at most 8 levels deep, walks each error that value unwraps to as a layer of its own on Unwrap chains up to 64 errors long, skips inside a layer only the unwrapped errors themselves (matched by address, type and slice length), skips elements that hold no pointer, map, slice or interface, and charges every composite value and every unwrapped error to one budget of 65536; otherwise, and when a method panics, the value renders as its Go type in angle brackets.
+    enforced_by:
+      - test: core/textsafe.TestRecoveredWalksEachErrorLayer
+      - test: core/textsafe.TestRecoveredSkipsOnlyTheUnwrappedError
+      - test: core/textsafe.TestRecoveredJoinsAreBoundedByBudgetNotLayers
+      - test: core/textsafe.TestRecoveredChargesUnwrappedErrorsToTheBudget
+      - test: core/textsafe.TestRecoveredSkipsReferenceFreeMaps
+      - test: core/textsafe.TestRecoveredKeepsMessageOfDeepErrors
+      - test: core/textsafe.TestRecoveredDoesNotCallErrorOnCyclicData
+      - test: core/textsafe.TestRecoveredBoundsWorkOnSharedSubtrees
+      - test: core/textsafe.TestRecoveredHandlesCyclicAndDeepValues
+      - test: core/textsafe.TestRecoveredRendersErrors
   - id: truncate-shape
     rule: Truncate returns "" for a cap of zero or less, s unchanged within the cap, a hard cut at max bytes when max is at most the marker's byte length, and otherwise at most max bytes ending in " … (truncated)", every cut backed off to a rune boundary so the result stays valid UTF-8; Recovered caps through it, the one cap for log text.
     enforced_by:
@@ -155,6 +168,27 @@ decisions:
       - option: Keep Recovered's marker.
         why: Two markers for one cut made a log search for truncated lines miss half of them.
     upholds: [truncate-shape]
+  - id: errors-walk-layer-by-layer
+    date: 2026-12-16
+    status: accepted
+    decision: Recovered walks each layer of an error's Unwrap chain 8 levels deep, the depth every other value gets, caps the chain at 64 errors and a Join's width by the node budget, and calls Error or String inside its recover guard only when no layer holds a cycle, so each layer's walk still reads maps without their locks no deeper than main's walk did.
+    rejected:
+      - option: Walk every value 8 levels deep in one walk, errors and Stringers included.
+        why: A chain of three fmt.Errorf wraps or the *url.Error of a failed http.Client.Get is deeper than 8 levels, so the operator log showed only the Go type and lost the panic message.
+      - option: Call Error or String without walking the value's fields.
+        why: An Error that formats a map holding itself overflowed the stack and killed the process, where the walk had rendered the Go type.
+      - option: Walk 8 levels and call Error or String when the walk stops on depth rather than on a cycle.
+        why: A cycle below the eighth level of an error chain went unseen and Error overflowed the stack.
+      - option: Walk errors and Stringers 64 levels deep in one walk.
+        why: An error holding an *http.Response led the walk into its *http.Transport's connection maps while other requests wrote them, and the runtime killed the process with concurrent map iteration and map write in 3 to 6 of 15 runs.
+      - option: Skip an unwrapped error inside its parent's walk by address alone.
+        why: A parent whose first field is the error it unwraps to, or a slice whose prefix it unwraps to, shares that address, so the parent's own cyclic map went unwalked and Error overflowed the stack.
+      - option: Cap the total number of layers at 64.
+        why: An errors.Join of 64 or more plain errors logged only its type, where main printed every message.
+      - option: Bound the walk by depth alone.
+        why: The walk forgets a node once its branch returns, so two fields reaching one shared node double the work on every level, and 28 such levels inside a 64-level walk took 13 seconds before Recovery could answer.
+    revisit_if: Go recovers a goroutine stack overflow or a concurrent map access, so a method that recurses without end or a walk that races a writer could be contained too.
+    upholds: [recovered-renders-errors-by-their-method]
   - id: ansi-strip-lives-in-textsafe
     date: 2026-11-30
     status: accepted
