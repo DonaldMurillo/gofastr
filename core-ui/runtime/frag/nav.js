@@ -766,11 +766,15 @@
       // during the load compared against the page before, so Back then
       // Forward to the pending page took the same-page branch and the
       // Back's load landed under the Forward's URL.
+      // The module navigates to currentPath when it lands, not path: a
+      // Back that only changed a stateful param meanwhile moved the
+      // router to its entry without a new epoch, and loading path then
+      // took the router back to the pending entry under the URL shown.
       opts = Object.assign({ from: currentPath }, opts);
       currentPath = path;
       const e = ++G0._navEpoch;
-      return G0.loadModule('envelope').then(() => _navLive(e) && G0._navHooks.envelope.nav(path, opts),
-        () => _navLive(e) && _plainLoadPage(path, Object.assign({ bypassCache: true, forceFull: true }, opts)));
+      return G0.loadModule('envelope').then(() => _navLive(e) && G0._navHooks.envelope.nav(currentPath, opts),
+        () => _navLive(e) && _plainLoadPage(currentPath, Object.assign({ bypassCache: true, forceFull: true }, opts)));
     }
     return _plainLoadPage(path, opts);
   };

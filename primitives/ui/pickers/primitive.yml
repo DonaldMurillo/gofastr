@@ -104,7 +104,7 @@ invariants:
     enforced_by:
       - test: framework/ui.TestRatingLabelAndMax
   - id: rating-display-icon-forbids-ids
-    rule: Rating panics when a custom Icon carries an id attribute, because the glyph repeats once per slot and twice in a partial slot.
+    rule: Rating and RatingInput panic when a custom Icon carries an id attribute, because the glyph repeats once per slot (and twice in a partial slot).
     enforced_by:
       - test: framework/ui.TestRatingCustomIconRejectsIDs
   - id: segmented-unlisted-selected-checks-none

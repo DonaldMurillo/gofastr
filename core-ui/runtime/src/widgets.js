@@ -518,7 +518,10 @@
       const msg = sub?.getAttribute('data-cui-confirm') || form.getAttribute('data-cui-confirm');
       if (msg && !form._ok) {
         e.preventDefault();
-        NS.loadModule('confirm').then(() => NS.confirm(form, sub));
+        // The page generation rides to the confirm module, taken before
+        // it loads (see the document bridge in frag/boot.js).
+        const g = NS._navShown;
+        NS.loadModule('confirm').then(() => NS.confirm(form, sub, g));
         return;
       }
       if (!form.hasAttribute('data-cui-rpc')) return;

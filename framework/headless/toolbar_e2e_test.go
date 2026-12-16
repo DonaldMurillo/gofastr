@@ -208,3 +208,76 @@ func TestE2E_ToolbarSwapReplacesItemsCleanly(t *testing.T) {
 		t.Fatal("empty toolbar swap left stale collapsed trigger or ready marker")
 	}
 }
+
+func TestE2E_ToolbarCollapsedPanelReplaceAndCachedWire(t *testing.T) {
+	item := func(id string, pin bool) render.HTML {
+		attrs := html.Attrs{"id": id}
+		if pin {
+			attrs = Merge(attrs, ToolbarPinHooks())
+		}
+		return render.Tag("div", attrs, Button(ButtonProps{ID: "btn-" + id, Label: id}, nil))
+	}
+	bar := Toolbar(ToolbarProps{ID: "tb-p", Overflow: true}, nil, item("a", false), item("b", false), item("c", false), ToolbarSpacer(nil), item("last", true))
+	ctx := behaviorPage(t, startBehaviorServer(t, `<style>
+		#tb-p { display:flex; width:270px }
+		#tb-p > div[id] { flex:none; width:100px }
+		#tb-p details { flex:none; width:50px }
+	</style>`+string(bar)))
+	if !pollTrue(ctx, `document.querySelector('#tb-p [data-hui-toolbar-overflow-panel]')?.childElementCount===2`) {
+		t.Fatal("toolbar did not collapse b and c into overflow")
+	}
+	// 1. Replace collapsed item 'b' inside the panel while 'c' is focused in the open menu, then nudge width.
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const bar = document.getElementById('tb-p');
+		bar.querySelector('[data-hui-toolbar-overflow-menu]').open = true;
+		document.getElementById('btn-c').focus();
+		const b2 = document.createElement('div');
+		b2.id = 'b2';
+		b2.textContent = 'B2';
+		document.getElementById('b').replaceWith(b2);
+		bar.style.width = '271px';
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.activeElement?.id==='btn-c'`) {
+		t.Fatalf("self-heal dropped focus from open overflow panel: active=%s", evalString(t, ctx, `document.activeElement?.id||document.activeElement?.tagName`))
+	}
+	// Widen and confirm b2 stayed in slot 1 (before c, spacer, last).
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('tb-p').style.width='600px'`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `(() => {
+		const bar = document.getElementById('tb-p');
+		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
+		return [...bar.children].filter(el => el !== menu).map(el => el.id || 'spacer').join(',') === 'a,b2,c,spacer,last';
+	})()`) {
+		t.Fatalf("replaced collapsed item landed in wrong order: %s", evalString(t, ctx, `[...document.getElementById('tb-p').children].map(el=>el.id||el.tagName).join(',')`))
+	}
+	// 2. Simulate Back replaying a cached collapsed HTML snapshot (fresh element, 2 items in panel).
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const bar = document.getElementById('tb-p');
+		bar.style.width = '270px';
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.querySelector('#tb-p [data-hui-toolbar-overflow-panel]')?.childElementCount===2`) {
+		t.Fatal("toolbar did not re-collapse")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const old = document.getElementById('tb-p');
+		const clone = old.cloneNode(true);
+		old.replaceWith(clone);
+		window.__gofastr._moduleScanners['headless-toolbar'](clone.parentElement);
+		clone.style.width = '600px';
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `(() => {
+		const bar = document.getElementById('tb-p');
+		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
+		const ids = [...bar.children].filter(el => el !== menu).map(el => el.id || 'spacer').join(',');
+		return ids === 'a,b2,c,spacer,last' && !menu.hasAttribute('data-hui-toolbar-idx') && menu.hidden === true;
+	})()`) {
+		t.Fatalf("cached collapsed toolbar failed to re-wire cleanly: %s", evalString(t, ctx, `[...document.getElementById('tb-p').children].map(el=>el.id||el.tagName).join(',')`))
+	}
+}

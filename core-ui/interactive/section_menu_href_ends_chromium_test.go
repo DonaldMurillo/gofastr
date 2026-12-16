@@ -4,6 +4,7 @@ package interactive
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 )
 
@@ -41,4 +42,22 @@ func TestSectionMenuTrimsHrefEnds(t *testing.T) {
 		{"leading space", menu + "/orders", []string{"Orders"}, []string{"Orders"}},
 		{"trailing space in the query", menu + "/search?q=hi", []string{"Hi"}, []string{"Hi"}},
 	})
+}
+
+// An item set Active by hand whose href names no page, a fragment once
+// its ends are trimmed (" #sec") or blank ("   "), is not marked, as
+// the sweep skips it: /orders alone is current. Before the fix the
+// hand-set mark checked only that urlsafe accepts the href, so the
+// server lit " #sec" and hydration lit /orders beside it.
+func TestSectionMenuActiveNeedsAPageLink(t *testing.T) {
+	for _, href := range []string{" #sec", "   "} {
+		menu := serveSectionMenu(t, func(r *http.Request) SectionMenuConfig {
+			return SectionMenuConfig{CurrentPath: r.URL.RequestURI(), Groups: []SectionGroup{{Label: "Pages", Items: []SectionItem{
+				{Label: "Section", Href: href, Active: true}, {Label: "Orders", Href: "/orders"},
+			}}}}
+		})
+		runSectionMenuCases(t, []sectionMenuCase{
+			{"hand-set mark on " + strconv.Quote(href), menu + "/orders", []string{"Orders"}, []string{"Orders"}},
+		})
+	}
 }

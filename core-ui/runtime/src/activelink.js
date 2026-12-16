@@ -38,6 +38,11 @@
   // A tab strip keeps its rule across the slash too, so an href's query
   // is compared after its path's bare form.
   const bare = (p) => (p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p);
+  // trimURL trims an href's ends as the URL parser does: C0 controls
+  // and space only (sectionMenuTrim on the server), not String.trim's
+  // set, which keeps a leading \x1f ("\x1f#sec" then read as a page
+  // link) and strips a no-break space the parser keeps in a path.
+  const trimURL = (s) => s.replace(/^[\x00- ]+|[\x00- ]+$/g, '');
   // The browser encodes Unicode in pathname while SSR may keep it in href.
   // URL.pathname gives both the same spelling without decoding %2F or %3F
   // into separators, or treating another origin's link as a local route.
@@ -109,7 +114,7 @@
     const inTabStrip = (link) => {
       const box = link.closest('nav') || document;
       if (!tabsIn.has(box)) {
-        tabsIn.set(box, [...box.querySelectorAll('a[href]')].some((a) => { const h = a.getAttribute('href'), t = h.trim(); return t && t[0] !== '#' && key(h).startsWith(pathKey(pathOnly) + '?'); }));
+        tabsIn.set(box, [...box.querySelectorAll('a[href]')].some((a) => { const h = a.getAttribute('href'), t = trimURL(h); return t && t[0] !== '#' && key(h).startsWith(pathKey(pathOnly) + '?'); }));
       }
       return tabsIn.get(box);
     };
@@ -132,7 +137,7 @@
       // (/orders) stays dark on /orders?status=open and on its pages.
       // The URL parser trims the href's ends first: " #sec" is a
       // fragment and " " names no page, as sectionMenuMatcher reads them.
-      const t = href.trim();
+      const t = trimURL(href);
       if (!t || t[0] === '#') continue;
       const active = matches(link, href, path, pathOnly, inTabStrip);
       matched.set(link, active);

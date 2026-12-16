@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	xhtml "golang.org/x/net/html"
 )
 
 // RatingDisplayConfig configures a read-only Rating.
@@ -72,19 +73,28 @@ func validateRatingDisplay(cfg RatingDisplayConfig) int {
 }
 
 func ratingIconHasID(icon render.HTML) bool {
-	s := strings.ToLower(string(icon))
-	for i := 0; i < len(s)-2; i++ {
-		if s[i] == 'i' && s[i+1] == 'd' && (i == 0 || s[i-1] <= ' ' || s[i-1] == '/') {
-			j := i + 2
-			for j < len(s) && s[j] <= ' ' {
-				j++
-			}
-			if j < len(s) && s[j] == '=' {
+	if icon == "" {
+		return false
+	}
+	z := xhtml.NewTokenizer(strings.NewReader(string(icon)))
+	for {
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			return false
+		}
+		if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
+			continue
+		}
+		for {
+			k, _, more := z.TagAttr()
+			if string(k) == "id" {
 				return true
+			}
+			if !more {
+				break
 			}
 		}
 	}
-	return false
 }
 
 func ratingPartialIcon(shape RatingShape, frac float64) render.HTML {
