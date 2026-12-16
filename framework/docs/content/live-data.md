@@ -216,9 +216,10 @@ field only to a newer `v` or `w` version, compared as numbers against
 the same prefix, so an answer that lands late never undoes a newer one.
 An `h` version, or a `v` against a `w`, has no order there: the module
 applies any such version the server sends that differs from what it
-shows, and the sync every write starts corrects an older answer that
-landed after a newer one. A field versioned by `h` can therefore show an
-older value for one sync.
+shows. When a write is acked at an `h` version while a sync was in
+flight, the module syncs the record again, because that sync's older
+answer may land after the ack. A field versioned by `h` can therefore
+show an older value for one sync.
 
 ## How a page stays current
 
@@ -334,6 +335,7 @@ your user.
 | Topics per connection | 512 | The entity whose collapse frees the most topics collapses to its entity-wide topic. A set no collapse brings under 512 answers 413 and the connection keeps what it held. |
 | Region subscriptions per connection | 256 | The sync answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
+| Regions that left the page, named in one sync's `drop` | 256 | The browser module names the rest in the next sync; the server answers 413 to a sync that names more. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A rolled-back savepoint counts for nothing. |
 | Changes one savepoint holds until the commit | 256 | That savepoint's entity goes wide. |
 | Sync and mutation body | 64 KiB | 413 |
@@ -342,19 +344,43 @@ your user.
 
 Closing a stream removes every topic it held.
 
-The browser module sends a sync answered 413 again with half as many
-regions. A region the server refuses on its own stays as rendered until
-the page reconnects.
+The browser module keeps each sync body under 60 KiB. Records take at
+most 45 KiB of it, and the records past that are left out of the sync,
+so the server stops watching them. Regions fill the rest, and those that
+do not fit wait for the next sync. A region too big to fit beside the
+records stays as rendered.
+
+A sync answered 413 anyway is sent again with half as many regions, or,
+when it carried no region, with records in half as many bytes. A region
+the server refuses on its own stays as rendered, and syncs again the
+next time it goes stale. The module never gives up a region because of
+a 413.
 
 ## In the browser
 
 A write that fails sets `data-state="error"` on the field and its trigger
-and reads the failure out in a polite live region (`#cui-live-status`):
-the answer's `error` text, else "Could not save that change." A write
-whose answer never arrives, answers 5xx, or acks without `cur` may have
-committed unseen, so the page syncs its records again. Translate the
-fallback words with the `live.write_failed` and `live.write_conflict`
-phrase keys.
+and shows the failure as an error toast, which screen readers announce:
+the answer's `error` text, else "Could not save that change." On a page
+without the runtime's toasts, the module reads it out in a hidden polite
+live region (`#cui-live-status`) instead. Translate the fallback words
+with the `live.write_failed` and `live.write_conflict` phrase keys.
+
+A write whose answer never arrives, answers 5xx, or acks without `cur`
+or without its own `v` may have committed unseen, so the page syncs its
+records again. An ack whose `cur` arrives without `v` still shows `cur`
+at once.
+
+A write clicked while another write to the same record is in flight is
+based on the version the page shows. A sync that brought another
+session's change during the first write does not count, because the
+first write's prediction hid it, so the second write gets a 409 rather
+than overwrite a change nobody saw.
+
+A region swap puts focus back on the element that had it. The module
+finds it by id, by the control it drives (`aria-controls`), by its
+sortable row's `data-hui-sort-key` (the row's grip if the grip had
+focus), or, for a write trigger, by the mutation, field, record and
+value it writes.
 
 ## Multiple replicas
 
