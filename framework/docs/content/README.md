@@ -29,6 +29,7 @@ If you are new to GoFastr, start with the [Overview](overview.md), then jump to 
 - [Signal store](signal-store.md): typed client state shared across components with SSR seeding.
 - [Optimistic UI](optimistic-ui.md): optimistic mutations, rollback, and conflict reconciliation.
 - [Live dashboards](live-dashboards.md): keeping dashboards fresh with polling, signals, and SSE.
+- [Live data](live-data.md): regions and fields that re-render as the viewer after other people's writes.
 - [Pane host](pane-host.md): master/detail workspaces and side-pane navigation.
 - [Presence](presence.md): live user rosters over the SSE lane.
 - [Runtime contract](runtime-contract.md): full SSR/hydration/island model and `data-cui-*` reference.

@@ -25,7 +25,22 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Live data.** `framework/live` regions and fields re-render as the viewer
+  after a committed write. The SSE bus sends only stale subscription numbers;
+  the page reads fresh HTML through `POST /__gofastr/live`, and
+  `live.NewMutation` posts to `/__gofastr/live/m/<name>` with a 409 answer for
+  `live.ErrConflict`. CRUD writes stage their change themselves; app SQL calls
+  `live.Changed`. See [Live data](framework/docs/content/live-data.md).
+
 ### Changed
+
+- **Island updates keep the newest HTML per island.** Each SSE stream now has
+  a mailbox instead of a buffered channel: a slow tab gets the latest HTML of
+  each island rather than losing the newest push, and `DroppedUpdates` counts
+  only a distinct island past 64 pending. Every frame on `/__gofastr/sse`
+  carries an SSE `id:`.
 
 - **BREAKING: OAuth replay protection requires durable storage in production.**
   `EntityUserStore` supplies SQL replay storage automatically; custom user stores

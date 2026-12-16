@@ -1,0 +1,125 @@
+primitive: live
+summary: Live data - regions and fields that re-render as the viewer after a committed write, the topic index of open streams, the sync and mutation endpoints, and the CRUD seam that stages a change for every write.
+code:
+  - framework/live/
+  - framework/internal/livehub/
+  - framework/live_app.go
+  - framework/live_reader_adapter.go
+docs:
+  - framework/docs/content/live-data.md
+  - framework/docs/content/reactivity.md
+on_change:
+  - The sync and mutation wire format is read by core-ui/runtime/src/live.js; a change to a field name or a frame shape changes it there in the same commit.
+invariants:
+  - id: register-before-read
+    rule: A sync registers a subscription's topics on the caller's connection before it reads, so a write that commits after the read began marks the subscription stale and every client converges on a fresh read as its viewer.
+    enforced_by:
+      - test: framework/internal/livehub.TestModelConvergesToAFreshRead
+  - id: no-row-on-the-bus
+    rule: A live frame carries only subscription numbers or a resync flag, and a sync or mutation answer renders as the caller, so a row the viewer cannot read, or can no longer read, reaches it in neither.
+    enforced_by:
+      - test: framework.TestLiveCanaryNeverReachesAnotherViewer
+      - test: framework/internal/livehub.TestStreamCarriesStaleFramesAndCleansUp
+      - test: framework/internal/livehub.TestModelConvergesToAFreshRead
+  - id: descriptor-binds-viewer
+    rule: A region descriptor is an HMAC over the viewer's user id, the region name and its params under a key derived from the app secret, verified with the previous secrets too, and a sync registers topics only on a connection opened by the same user.
+    enforced_by:
+      - test: framework/internal/livehub.TestDescriptorBindsViewerAndParams
+      - test: framework/internal/livehub.TestSyncRegistersOnlyTheCallersConn
+  - id: changes-follow-the-commit
+    rule: Changed staged in a transaction goes out only after the outer commit, and a rollback or savepoint rollback drops it.
+    enforced_by:
+      - test: framework/internal/livehub.TestRollbackDropsStagedChange
+      - test: framework.TestLiveRollbackAndSavepointDropChanges
+  - id: by-values-mark-old-and-new
+    rule: A change marks the entity, the record and each By column's old and new value topics, and a By column whose value is unknown marks every topic of that column.
+    enforced_by:
+      - test: framework/internal/livehub.TestByColumnChangesMarkOldAndNewValues
+  - id: crud-writes-tell-the-hub
+    rule: Every CRUD write tells the change sink inside its transaction, with the By columns' old values from the write's own pre-image of the same record and their new values from the written row.
+    enforced_by:
+      - test: framework/crud.TestWritesTellTheSinkOldAndNewByValues
+      - test: framework/crud.TestNestedWriteDoesNotBorrowPreImage
+    applies:
+      - framework/crud/live_seam.go
+  - id: tables-are-bounded
+    rule: A connection holds at most 512 topics, collapsing the entity with the most to its entity-wide topic, and 256 region subscriptions, past which a sync answers 413; a transaction stages at most 256 changes across its savepoints before collapsing to entity-wide changes; a sync body is at most 64 KiB and 256 records per entity; closing a stream removes its every index entry.
+    enforced_by:
+      - test: framework/internal/livehub.TestTopicBoundCollapsesEntity
+      - test: framework/internal/livehub.TestSubscriptionBoundAnswers413
+      - test: framework/internal/livehub.TestStagedBoundCollapsesAcrossSavepoints
+      - test: framework/internal/livehub.TestSyncBodyBounds
+      - test: framework/internal/livehub.TestCloseDropsEveryIndexEntry
+  - id: origin-gets-its-answer-by-http
+    rule: A mutation's own connection gets no stale mark for the record it wrote, since the response carries it, while its regions and every other connection are still marked.
+    enforced_by:
+      - test: framework/internal/livehub.TestOriginConnSkipsOnlyItsOwnRecord
+      - test: framework.TestLiveMutation
+  - id: mutation-answers
+    rule: A mutation runs in a transaction as the caller and answers 200 with the field as the caller now reads it, 409 with the authoritative value for ErrConflict, 404 for a record the caller cannot read, the CRUD routes' status for a CRUD refusal, and 303 to a same-origin Referer, else /, for a form post.
+    enforced_by:
+      - test: framework.TestLiveMutation
+      - test: framework/internal/livehub.TestMutationStatusFollowsTheCrudRoutes
+      - test: framework/internal/livehub.TestFormPostReturnsOnlyToItsOwnOrigin
+  - id: cross-site-is-refused
+    rule: The sync and mutation endpoints answer 403 to a request whose Origin or Sec-Fetch-Site names another site.
+    enforced_by:
+      - test: framework.TestLiveRefusesCrossSiteWrites
+  - id: endpoints-take-json-or-forms
+    rule: The sync endpoint answers 415 to a body that is not JSON and the mutation endpoint to one that is neither JSON nor a form, and both answer errors with handler.ErrorBody.
+    enforced_by:
+      - test: framework/internal/livehub.TestEndpointsRefuseOtherMediaTypes
+  - id: topics-cross-replicas
+    rule: Committed changes go to the other replicas as topic sets on the fanout, never row values; a replica subscribes only once a UI host is attached, and a stopped lane receives nothing.
+    enforced_by:
+      - test: framework/internal/livehub.TestFanoutCarriesTopicsToOtherReplicas
+decisions:
+  - id: bus-says-stale
+    date: 2026-12-16
+    status: accepted
+    decision: The SSE bus only says which subscriptions are stale; the page reads fresh HTML back through one authorized sync as the viewer.
+    rejected:
+      - option: Send rendered rows or values on the bus.
+        why: A frame would have to be projected per viewer at publish time, and a permission change between publish and delivery would leak the row.
+      - option: A per-connection replay log.
+        why: It holds data in server RAM per tab; a gap resyncs from a fresh read instead.
+    upholds: [no-row-on-the-bus, register-before-read]
+  - id: descriptor-binds-user
+    date: 2026-12-16
+    status: accepted
+    decision: A region descriptor binds the viewer's user id, not the UI host session, and the island Conn records its user at stream open.
+    rejected:
+      - option: Bind the UI host session id.
+        why: The page renders before its session is minted, so the descriptor could not name it.
+    upholds: [descriptor-binds-viewer]
+  - id: version-is-updated-at
+    date: 2026-12-16
+    status: accepted
+    decision: A record's version is v and its updated_at in Unix microseconds, or h and a content hash when it has no updated_at.
+    rejected:
+      - option: A declared integer version column.
+        why: Every entity already has updated_at at microsecond precision, and a second column would need its own migration and write path.
+    revisit_if: Two writes to one record land within the same microsecond often enough for a client to miss one.
+  - id: hub-is-internal
+    date: 2026-12-16
+    status: accepted
+    decision: The hub lives in framework/internal/livehub so the App can wire it while framework/live exports only the names of the contract.
+    rejected:
+      - option: Export a Hub type from framework/live.
+        why: Apps would gain an API they must never call directly.
+  - id: live-body-cap-is-64k
+    date: 2026-12-16
+    status: accepted
+    decision: The sync and mutation endpoints cap a body at 64 KiB, below the 1 MiB JSON cap of the http north star, and answer 413 past it.
+    rejected:
+      - option: The shared 1 MiB cap.
+        why: A sync body is ids and versions; 256 records per entity fit in a few KiB, and every open tab posts one after each write, so a smaller cap bounds what one page can make the server read.
+    upholds: [tables-are-bounded]
+  - id: bound-counts-the-whole-transaction
+    date: 2026-12-16
+    status: accepted
+    decision: The staged-change bound counts per sql.Tx across savepoints, with each savepoint's changes still held on its own queue so a rollback drops them.
+    rejected:
+      - option: Count per commit queue.
+        why: Every CRUD write in App.InTx runs in its own savepoint, so a bulk transaction never reached the bound and sent one fanout message per row.
+    upholds: [tables-are-bounded, changes-follow-the-commit]

@@ -22,7 +22,7 @@ type IslandUpdate struct {
 }
 
 type streamEntry struct {
-	subs map[uint64]chan IslandUpdate // subscriber id → its buffered channel
+	subs map[uint64]*mailbox // subscriber id → its connection's mailbox
 }
 
 type streamCaps struct {
@@ -129,9 +129,14 @@ type Manager struct {
 
 	dropped atomic.Int64
 
+	connHooks atomic.Pointer[connHooks]
+	flushMin  atomic.Int64
+	flushMax  atomic.Int64
+
 	fanout     fanout.Fanout
 	nodeID     string
 	fanoutSend func([]byte)
+	framesSend func([]byte)
 
 	presenceSend      func([]byte)
 	remoteRosters     map[string]map[string]remoteRosterEntry
@@ -142,8 +147,9 @@ type Manager struct {
 	presenceWG        sync.WaitGroup
 }
 
-// DroppedUpdates returns the cumulative number of island updates dropped because a client's SSE
-// channel was full.
+// DroppedUpdates returns the cumulative number of frames a stream's mailbox dropped: an island
+// update past its 64 pending island ids or byte budget, an expired or shed ephemeral frame, and an
+// ordered overflow (which the client sees as a resync).
 func (m *Manager) DroppedUpdates() int64 { return m.dropped.Load() }
 
 // SetOnPresenceChange installs the roster-change callback.
@@ -203,10 +209,10 @@ func NewManager(opts ...ManagerOption) *Manager {
 	return m
 }
 
-// Subscribe registers a new subscriber on the session's stream and returns its OWN buffered update
-// channel plus a cancel func that removes exactly this subscription (idempotent).
+// Subscribe registers a new subscriber on the session's stream and returns its OWN update channel
+// plus a cancel func that removes exactly this subscription (idempotent).
 func (m *Manager) Subscribe(sessionID string) (<-chan IslandUpdate, func()) {
-	ch, cancel, err := m.subscribeImpl(sessionID, "")
+	ch, cancel, err := m.subscribeChan(sessionID, "")
 	if err != nil {
 		refused := make(chan IslandUpdate)
 		close(refused)
@@ -215,29 +221,76 @@ func (m *Manager) Subscribe(sessionID string) (<-chan IslandUpdate, func()) {
 	return ch, cancel
 }
 
-func (m *Manager) subscribeImpl(sessionID, peer string) (<-chan IslandUpdate, func(), error) {
+// subscribeChan adapts a connection's mailbox to the channel the public
+// Subscribe and ConnectSession return: one goroutine per subscription
+// moves island updates from the mailbox to the channel until cancel.
+func (m *Manager) subscribeChan(sessionID, peer string) (<-chan IslandUpdate, func(), error) {
+	mb, cancel, err := m.connect(sessionID, peer)
+	if err != nil {
+		return nil, cancel, err
+	}
+	ch := make(chan IslandUpdate, maxIslandSlots)
+	done := make(chan struct{})
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			cancel()
+			close(done)
+		})
+	}
+	go pumpIslands(mb, ch, done)
+	return ch, stop, nil
+}
+
+// pumpIslands moves the island updates mb holds to ch until done.
+func pumpIslands(mb *mailbox, ch chan<- IslandUpdate, done <-chan struct{}) {
+	for {
+		select {
+		case <-done:
+			return
+		case <-mb.wake:
+		}
+		for _, f := range mb.drain() {
+			u, ok := islandUpdateOf(f)
+			if !ok {
+				continue
+			}
+			select {
+			case ch <- u:
+			case <-done:
+				return
+			}
+		}
+	}
+}
+
+func islandUpdateOf(f eventFrame) (IslandUpdate, bool) {
+	if f.event != islandEvent {
+		return IslandUpdate{}, false
+	}
+	var p ssePayload
+	if json.Unmarshal([]byte(f.data), &p) != nil {
+		return IslandUpdate{}, false
+	}
+	return IslandUpdate{IslandID: p.Island, HTML: p.HTML}, true
+}
+
+func (m *Manager) connect(sessionID, peer string) (*mailbox, func(), error) {
 	m.mu.Lock()
 	entry, ok := m.streams[sessionID]
-	if m.caps.perSession > 0 && ok && len(entry.subs) >= m.caps.perSession {
+	if err := m.streamCapLocked(entry, peer); err != nil {
 		m.mu.Unlock()
-		return nil, func() {}, ErrSessionStreamLimit
-	}
-	if m.caps.perPeer > 0 && m.peerSubs[peer] >= m.caps.perPeer {
-		m.mu.Unlock()
-		return nil, func() {}, ErrPeerStreamLimit
-	}
-	if m.caps.global > 0 && m.globalSubs >= m.caps.global {
-		m.mu.Unlock()
-		return nil, func() {}, ErrGlobalStreamLimit
+		return nil, func() {}, err
 	}
 	if !ok {
-		entry = &streamEntry{subs: make(map[uint64]chan IslandUpdate)}
+		entry = &streamEntry{subs: make(map[uint64]*mailbox)}
 		m.streams[sessionID] = entry
 	}
 	m.nextSubID++
 	id := m.nextSubID
-	ch := make(chan IslandUpdate, 64)
-	entry.subs[id] = ch
+	lo, hi := m.flushWindow()
+	mb := newMailbox(time.Now, lo, hi, &m.dropped)
+	entry.subs[id] = mb
 	m.globalSubs++
 	if peer != "" {
 		m.peerSubs[peer]++
@@ -246,26 +299,47 @@ func (m *Manager) subscribeImpl(sessionID, peer string) (<-chan IslandUpdate, fu
 
 	var once sync.Once
 	cancel := func() {
-		once.Do(func() {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			if e, ok := m.streams[sessionID]; ok {
-				if _, sub := e.subs[id]; sub {
-					delete(e.subs, id)
-					m.globalSubs--
-					if peer != "" {
-						if m.peerSubs[peer]--; m.peerSubs[peer] <= 0 {
-							delete(m.peerSubs, peer)
-						}
-					}
-				}
-				if len(e.subs) == 0 {
-					delete(m.streams, sessionID)
-				}
-			}
-		})
+		once.Do(func() { m.disconnect(sessionID, peer, id) })
 	}
-	return ch, cancel, nil
+	return mb, cancel, nil
+}
+
+// streamCapLocked refuses a stream past the per-session, per-peer or
+// global cap. entry is the session's current entry, or nil.
+func (m *Manager) streamCapLocked(entry *streamEntry, peer string) error {
+	if m.caps.perSession > 0 && entry != nil && len(entry.subs) >= m.caps.perSession {
+		return ErrSessionStreamLimit
+	}
+	if m.caps.perPeer > 0 && m.peerSubs[peer] >= m.caps.perPeer {
+		return ErrPeerStreamLimit
+	}
+	if m.caps.global > 0 && m.globalSubs >= m.caps.global {
+		return ErrGlobalStreamLimit
+	}
+	return nil
+}
+
+// disconnect removes subscription id from the session's stream and the
+// counts it held.
+func (m *Manager) disconnect(sessionID, peer string, id uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.streams[sessionID]
+	if !ok {
+		return
+	}
+	if _, sub := e.subs[id]; sub {
+		delete(e.subs, id)
+		m.globalSubs--
+		if peer != "" {
+			if m.peerSubs[peer]--; m.peerSubs[peer] <= 0 {
+				delete(m.peerSubs, peer)
+			}
+		}
+	}
+	if len(e.subs) == 0 {
+		delete(m.streams, sessionID)
+	}
 }
 
 // PushUpdate sends a direct update to a session's SSE stream.
@@ -283,23 +357,23 @@ type islandFanoutMsg struct {
 }
 
 func (m *Manager) deliver(update IslandUpdate, sessionID string) {
+	for _, mb := range m.sessionMailboxes(sessionID) {
+		mb.island(update.IslandID, update.HTML)
+	}
+}
+
+func (m *Manager) sessionMailboxes(sessionID string) []*mailbox {
 	m.mu.RLock()
+	defer m.mu.RUnlock()
 	entry, ok := m.streams[sessionID]
-	var chans []chan IslandUpdate
-	if ok {
-		chans = make([]chan IslandUpdate, 0, len(entry.subs))
-		for _, ch := range entry.subs {
-			chans = append(chans, ch)
-		}
+	if !ok {
+		return nil
 	}
-	m.mu.RUnlock()
-	for _, ch := range chans {
-		select {
-		case ch <- update:
-		default:
-			m.dropped.Add(1)
-		}
+	out := make([]*mailbox, 0, len(entry.subs))
+	for _, mb := range entry.subs {
+		out = append(out, mb)
 	}
+	return out
 }
 
 func (m *Manager) publishFanout(sessionID string, update IslandUpdate) {
@@ -315,8 +389,10 @@ func (m *Manager) publishFanout(sessionID string, update IslandUpdate) {
 	if err != nil {
 		return
 	}
-	send(fanout.Wrap(nodeID, body))
+	send(wrapFanout(nodeID, body))
 }
+
+func wrapFanout(nodeID string, body []byte) []byte { return fanout.Wrap(nodeID, body) }
 
 // SetFanout attaches a fanout so PushUpdate updates cross replicas and updates originating on other
 // replicas are re-delivered to the local session stream (topic "gofastr.islands").
@@ -348,73 +424,28 @@ func (m *Manager) attachFanout(f fanout.Fanout) (func(context.Context) error, er
 	if f == nil {
 		return nil, errors.New("island: SetFanout: nil fanout")
 	}
-	nodeID := fanout.NewNodeID()
-	islandSend, islandStopQueue := fanout.PublishQueue(f, islandFanoutTopic, 0)
-	presenceSend, presenceStopQueue := fanout.PublishQueue(f, presenceFanoutTopic, 0)
-
-	m.mu.Lock()
-	if m.fanout != nil {
-		m.mu.Unlock()
-		islandStopQueue()
-		presenceStopQueue()
+	l := newFanoutLink(f)
+	if !m.claimFanout(l) {
+		l.stopQueues()
 		return nil, errors.New("island: fanout already attached")
 	}
-	m.fanout = f
-	m.nodeID = nodeID
-	m.fanoutSend = islandSend
-	m.presenceSend = presenceSend
-	m.remoteRosters = make(map[string]map[string]remoteRosterEntry)
-	m.remoteRosterTouch = make(map[string]time.Time)
-	m.presenceTTL = defaultPresenceTTL
-	m.presenceHeartbeat = defaultPresenceHeartbeat
-	m.presenceDone = make(chan struct{})
-	m.mu.Unlock()
-
-	islandCancel, subErr := f.Subscribe(islandFanoutTopic, func(raw []byte) {
-		_, body, ok := fanout.UnwrapForeign(nodeID, raw)
-		if !ok {
-			return
-		}
-		var msg islandFanoutMsg
-		if jerr := json.Unmarshal(body, &msg); jerr != nil {
-			return
-		}
-		m.deliver(IslandUpdate{IslandID: msg.IslandID, HTML: msg.HTML}, msg.SessionID)
-	})
-	if subErr != nil {
-		islandStopQueue()
-		presenceStopQueue()
-		m.mu.Lock()
-		m.fanout = nil
-		m.nodeID = ""
-		m.fanoutSend = nil
-		m.clearPresenceFanoutLocked()
-		m.mu.Unlock()
-		return nil, fmt.Errorf("island: SetFanout: subscribe: %w", subErr)
+	subs := []struct {
+		topic, what string
+		fn          func([]byte)
+	}{
+		{islandFanoutTopic, "subscribe", m.onIslandFanout(l.nodeID)},
+		{presenceFanoutTopic, "presence subscribe", m.onPresenceFanout(l.nodeID)},
+		{framesFanoutTopic, "frames subscribe", m.onFramesFanout(l.nodeID)},
 	}
-
-	presenceCancel, presenceSubErr := f.Subscribe(presenceFanoutTopic, func(raw []byte) {
-		origin, body, ok := fanout.UnwrapForeign(nodeID, raw)
-		if !ok {
-			return
+	for _, sub := range subs {
+		cancel, err := f.Subscribe(sub.topic, sub.fn)
+		if err != nil {
+			l.cancelAll()
+			l.stopQueues()
+			m.releaseFanout()
+			return nil, fmt.Errorf("island: SetFanout: %s: %w", sub.what, err)
 		}
-		var msg presenceFanoutMsg
-		if jerr := json.Unmarshal(body, &msg); jerr != nil {
-			return
-		}
-		m.mergeRemotePresence(origin, msg)
-	})
-	if presenceSubErr != nil {
-		islandCancel()
-		islandStopQueue()
-		presenceStopQueue()
-		m.mu.Lock()
-		m.fanout = nil
-		m.nodeID = ""
-		m.fanoutSend = nil
-		m.clearPresenceFanoutLocked()
-		m.mu.Unlock()
-		return nil, fmt.Errorf("island: SetFanout: presence subscribe: %w", presenceSubErr)
+		l.cancels = append(l.cancels, cancel)
 	}
 
 	m.mu.RLock()
@@ -424,45 +455,159 @@ func (m *Manager) attachFanout(f fanout.Fanout) (func(context.Context) error, er
 	go m.presenceHeartbeatLoop(presenceDone)
 	m.broadcastAllLocalTopics()
 
-	return func(ctx context.Context) error {
-		islandCancel()
-		presenceCancel()
-		m.mu.Lock()
-		done := m.presenceDone
-		m.presenceSend = nil
-		m.fanoutSend = nil
-		m.mu.Unlock()
-		if done != nil {
-			close(done)
+	return func(ctx context.Context) error { return m.detachFanout(ctx, l) }, nil
+}
+
+// fanoutLink is one attached fanout: its publish queues and the
+// subscriptions to cancel on detach.
+type fanoutLink struct {
+	f                                    fanout.Fanout
+	nodeID                               string
+	islandSend, presenceSend, framesSend func([]byte)
+	stopIsland, stopPresence, stopFrames func()
+	cancels                              []func()
+}
+
+func newFanoutLink(f fanout.Fanout) *fanoutLink {
+	l := &fanoutLink{f: f, nodeID: fanout.NewNodeID()}
+	l.islandSend, l.stopIsland = fanout.PublishQueue(f, islandFanoutTopic, 0)
+	l.presenceSend, l.stopPresence = fanout.PublishQueue(f, presenceFanoutTopic, 0)
+	l.framesSend, l.stopFrames = fanout.PublishQueue(f, framesFanoutTopic, 0)
+	return l
+}
+
+func (l *fanoutLink) stopQueues() {
+	l.stopIsland()
+	l.stopPresence()
+	l.stopFrames()
+}
+
+func (l *fanoutLink) cancelAll() {
+	for _, cancel := range l.cancels {
+		cancel()
+	}
+}
+
+// claimFanout installs l, or reports false when a fanout is attached.
+func (m *Manager) claimFanout(l *fanoutLink) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fanout != nil {
+		return false
+	}
+	m.fanout = l.f
+	m.nodeID = l.nodeID
+	m.fanoutSend = l.islandSend
+	m.framesSend = l.framesSend
+	m.presenceSend = l.presenceSend
+	m.remoteRosters = make(map[string]map[string]remoteRosterEntry)
+	m.remoteRosterTouch = make(map[string]time.Time)
+	m.presenceTTL = defaultPresenceTTL
+	m.presenceHeartbeat = defaultPresenceHeartbeat
+	m.presenceDone = make(chan struct{})
+	return true
+}
+
+// releaseFanout undoes claimFanout after a subscribe failed.
+func (m *Manager) releaseFanout() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fanout = nil
+	m.nodeID = ""
+	m.fanoutSend = nil
+	m.framesSend = nil
+	m.clearPresenceFanoutLocked()
+}
+
+func (m *Manager) onIslandFanout(nodeID string) func([]byte) {
+	return func(raw []byte) {
+		_, body, ok := fanout.UnwrapForeign(nodeID, raw)
+		if !ok {
+			return
 		}
-		m.presenceWG.Wait()
-		presenceStopQueue()
-		m.gracefulLeaveLocalTopics(ctx, f)
-		islandStopQueue()
-		m.mu.Lock()
-		topics := slices.Sorted(maps.Keys(m.remoteRosters))
-		before := make([][]PresenceMember, len(topics))
-		for i, topic := range topics {
-			before[i] = shownRosterLocked(m, topic)
+		var msg islandFanoutMsg
+		if jerr := json.Unmarshal(body, &msg); jerr != nil {
+			return
 		}
-		m.fanout = nil
-		m.nodeID = ""
-		m.fanoutSend = nil
-		m.clearPresenceFanoutLocked()
-		var changed []string
-		for i, topic := range topics {
-			if !membersEqual(before[i], shownRosterLocked(m, topic)) {
-				changed = append(changed, topic)
-			}
+		m.deliver(IslandUpdate{IslandID: msg.IslandID, HTML: msg.HTML}, msg.SessionID)
+	}
+}
+
+func (m *Manager) onPresenceFanout(nodeID string) func([]byte) {
+	return func(raw []byte) {
+		origin, body, ok := fanout.UnwrapForeign(nodeID, raw)
+		if !ok {
+			return
 		}
-		cb := m.presenceCallback()
-		m.mu.Unlock()
-		firePresenceChange(cb, changed)
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("island fanout stop interrupted: %w", err)
+		var msg presenceFanoutMsg
+		if jerr := json.Unmarshal(body, &msg); jerr != nil {
+			return
 		}
-		return nil
-	}, nil
+		m.mergeRemotePresence(origin, msg)
+	}
+}
+
+func (m *Manager) onFramesFanout(nodeID string) func([]byte) {
+	return func(raw []byte) {
+		_, body, ok := fanout.UnwrapForeign(nodeID, raw)
+		if !ok {
+			return
+		}
+		var msg frameMsg
+		if json.Unmarshal(body, &msg) != nil || checkEvent(msg.Event) != nil {
+			return
+		}
+		m.deliverFrame(msg.SessionID, msg)
+	}
+}
+
+// detachFanout stops l: subscriptions first, then each queue once the
+// work that feeds it has finished.
+func (m *Manager) detachFanout(ctx context.Context, l *fanoutLink) error {
+	l.cancelAll()
+	m.mu.Lock()
+	done := m.presenceDone
+	m.presenceSend = nil
+	m.fanoutSend = nil
+	m.framesSend = nil
+	m.mu.Unlock()
+	l.stopFrames()
+	if done != nil {
+		close(done)
+	}
+	m.presenceWG.Wait()
+	l.stopPresence()
+	m.gracefulLeaveLocalTopics(ctx, l.f)
+	l.stopIsland()
+	m.forgetRemoteRosters()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("island fanout stop interrupted: %w", err)
+	}
+	return nil
+}
+
+// forgetRemoteRosters drops the other replicas' presence and tells the
+// roster callback which topics that changed.
+func (m *Manager) forgetRemoteRosters() {
+	m.mu.Lock()
+	topics := slices.Sorted(maps.Keys(m.remoteRosters))
+	before := make([][]PresenceMember, len(topics))
+	for i, topic := range topics {
+		before[i] = shownRosterLocked(m, topic)
+	}
+	m.fanout = nil
+	m.nodeID = ""
+	m.fanoutSend = nil
+	m.clearPresenceFanoutLocked()
+	var changed []string
+	for i, topic := range topics {
+		if !membersEqual(before[i], shownRosterLocked(m, topic)) {
+			changed = append(changed, topic)
+		}
+	}
+	cb := m.presenceCallback()
+	m.mu.Unlock()
+	firePresenceChange(cb, changed)
 }
 
 func (m *Manager) clearPresenceFanoutLocked() {

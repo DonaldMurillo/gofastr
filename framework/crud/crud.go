@@ -110,8 +110,11 @@ type CrudHandler struct {
 	// EventStreamSeatOverflow is what a principal at the cap gets:
 	// stream.SeatOverflowRefuse (429, the default) or SeatOverflowEvictOldest.
 	EventStreamSeatOverflow stream.SeatOverflowPolicy
-	seats                   *streamSeatRegistry
-	fcache                  *fieldCache
+	// Changes, when set, is told about every write inside its
+	// transaction; the App sets it to its live data hub.
+	Changes ChangeSink
+	seats   *streamSeatRegistry
+	fcache  *fieldCache
 }
 
 // NewCrudHandler creates a CrudHandler for the entity and database.
