@@ -50,6 +50,7 @@ type wireMsg struct {
 	Forward []wireForward `json:"s,omitempty"`
 	Closed  []string      `json:"x,omitempty"`
 	Claims  []wireClaim   `json:"k,omitempty"`
+	Resync  bool          `json:"r,omitempty"` // every stream resyncs
 }
 
 // wireClaim is what one sync registered: subscriptions Subs of stream Conn
@@ -124,6 +125,8 @@ func (l *fanoutLane) publishForward(fw []wireForward) {
 		fw = fw[n:]
 	}
 }
+
+func (l *fanoutLane) publishResync() { l.emit(wireMsg{Resync: true}) }
 
 func (l *fanoutLane) publishClosed(id string) { l.emit(wireMsg{Closed: []string{id}}) }
 
@@ -298,6 +301,9 @@ func (h *Hub) receive(origin string, msg wireMsg) {
 	}
 	if msg.Beat {
 		return
+	}
+	if msg.Resync {
+		h.resyncLocal()
 	}
 	changes := make([]change, 0, len(msg.Changes))
 	for _, w := range msg.Changes {

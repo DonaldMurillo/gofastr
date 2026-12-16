@@ -63,6 +63,7 @@ type change struct {
 	values     map[string][]string // By column → every value it held, complete
 	unknown    []string            // By columns whose old values are unknown
 	wide       bool                // dirty every topic of the entity
+	all        bool                // resync every stream: the transaction passed every bound
 	origin     string              // the live id of the connection whose mutation wrote it
 }
 

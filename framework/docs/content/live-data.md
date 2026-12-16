@@ -349,8 +349,8 @@ your user.
 | Region subscriptions per connection | 256 | The sync answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
 | Regions that left the page, named in one sync's `drop` | 256 | The browser module names the rest in the next sync; the server answers 413 to a sync that names more. |
-| Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A rolled-back savepoint counts for nothing. |
-| Changes one savepoint holds until the commit | 256 | That savepoint's entity goes wide. |
+| Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A released savepoint's changes join its parent's under the same bound; a rolled-back savepoint counts for nothing. |
+| Entities one transaction sends entity-wide | 64 | The transaction sends one resync instead: every open page on every replica syncs everything it holds. |
 | Sync and mutation body | 64 KiB | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
 | Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 15 minutes after the last sync | The oldest goes and its stream resyncs. |
@@ -400,7 +400,10 @@ value it writes.
 With `framework.WithFanout`, a committed change goes to the other replicas
 as topic sets (entity, record id, By column values, never other row data)
 and each replica serving pages marks its own connections. A replica that
-registers nothing, such as a worker, still sends its writes.
+registers nothing, such as a worker, still sends its writes. A
+transaction that wrote more than 64 entities past the per-transaction
+bound sends one resync instead, and every replica resyncs the streams it
+holds.
 
 A page's sync may land on a replica other than the one holding its
 stream; no sticky routing is needed. That replica keeps the subscription

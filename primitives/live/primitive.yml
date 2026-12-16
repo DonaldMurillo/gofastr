@@ -54,7 +54,7 @@ invariants:
       - framework/crud/live_seam.go
       - framework/crud/cascade_write.go
   - id: tables-are-bounded
-    rule: A connection holds at most 512 topics, collapsing the entity whose collapse frees the most, and a sync whose topics no collapse brings under that answers 413 with the connection unchanged; it holds at most 256 region subscriptions, past which a sync answers 413; a transaction sends at most 256 specific changes across its savepoints, admitted when each savepoint's queue runs after the commit so a rolled-back savepoint uses none, and one savepoint holds at most 256 before its entity goes wide; a sync body is at most 64 KiB and 1024 held records across entities, the most core-ui/live sends; collapse state and every index entry go with the last topic that needs them.
+    rule: A connection holds at most 512 topics, collapsing the entity whose collapse frees the most, and a sync whose topics no collapse brings under that answers 413 with the connection unchanged; it holds at most 256 region subscriptions, past which a sync answers 413; a commit queue's batch holds at most 256 specific changes, past which their entity goes wide, and at most 64 wide entities, past which the transaction resyncs every stream on every replica instead; a released savepoint's batch merges into its parent's under the same bounds, so a transaction sends at most that much however many savepoints it released, and a rolled-back savepoint's batch goes with its queue and uses none; a sync body is at most 64 KiB and 1024 held records across entities, the most core-ui/live sends; collapse state and every index entry go with the last topic that needs them.
     enforced_by:
       - test: framework/internal/livehub.TestTopicBoundCollapsesEntity
       - test: framework/internal/livehub.TestIrreducibleTopicSetIsRefused
@@ -62,6 +62,9 @@ invariants:
       - test: framework/internal/livehub.TestSubscriptionBoundAnswers413
       - test: framework/internal/livehub.TestStagedBoundCollapsesAcrossSavepoints
       - test: framework/internal/livehub.TestRolledBackSavepointsUseNoneOfTheBound
+      - test: framework/internal/livehub.TestReleasedSavepointsMergeIntoOneBoundedBatch
+      - test: framework/internal/livehub.TestWideEntitiesPastTheBudgetResyncEveryStream
+      - test: framework/internal/livehub.TestLateWritesFollowTheQueue
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
       - test: framework/internal/livehub.TestCloseDropsEveryIndexEntry
@@ -204,13 +207,14 @@ decisions:
   - id: bound-counts-the-whole-transaction
     date: 2026-12-16
     status: accepted
-    decision: The staged-change bound counts per sql.Tx across savepoints, admitted when each savepoint's queue runs after the outer commit, while each savepoint's changes wait on its own queue, at most 256 of them, so a rollback drops them and uses none of the bound.
+    decision: Each commit queue keeps one batch, held in the queue's txqueue slot. A savepoint's batch merges into its parent's when the savepoint releases (txqueue OnRelease), under the same bounds, and a rollback drops it with its queue; the outermost batch goes out after the commit. Past 256 specific changes an entity goes wide, and past 64 wide entities the batch sends one resync of every stream.
     rejected:
-      - option: Count per commit queue.
+      - option: Count per commit queue and send each savepoint's batch after the commit.
         why: Every CRUD write in App.InTx runs in its own savepoint, so a bulk transaction never reached the bound and sent one fanout message per row.
-      - option: Merge a savepoint's changes into its parent when it releases.
-        why: framework/db has no release hook; a released savepoint's queue joins its parent's only as a callback that runs after the commit, and framework/db already keeps that callback per savepoint.
-    revisit_if: framework/db gains a hook that runs when a savepoint releases.
+      - option: Count per sql.Tx in a hub-wide table keyed by weak pointers, admitting each savepoint's changes when its queue runs after the commit.
+        why: The hub kept a table per transaction and per queue, released only by the garbage collector, and the wide entities it remembered had no bound; framework/db now runs a hook when a savepoint releases, so the parent holds the only state.
+      - option: Keep naming wide entities past the budget.
+        why: A transaction writing many entities would send an unbounded list; one resync costs every page a sync but bounds the message.
     upholds: [tables-are-bounded, changes-follow-the-commit]
   - id: registry-on-the-app
     date: 2026-12-16

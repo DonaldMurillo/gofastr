@@ -17,12 +17,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"weak"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/internal/txqueue"
 )
 
 func syncAs(h *Hub, uid string, req syncRequest) (syncResponse, int) {
@@ -109,17 +109,6 @@ func TestSyncBodyBounds(t *testing.T) {
 	}
 }
 
-// fakeSavepoint is a savepoint's queue as db.InSavepoint builds it: its
-// own queue, drained by the parent's once released.
-func fakeSavepoint(ctx context.Context, tx *sql.Tx, release bool) context.Context {
-	parent, _ := db.CommitQueueFromContext(ctx)
-	child, q := db.WithTxQueue(ctx, tx)
-	if release {
-		parent.Add(q.RunAfterCommit)
-	}
-	return child
-}
-
 func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
@@ -132,13 +121,12 @@ func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
 	cs, _ := h.conn("c1", "u1")
 	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "999")}}, nil, 0)
 
-	tx := &sql.Tx{}
-	ctx, q := db.WithTxQueue(context.Background(), tx)
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
 	const writes = 1000
 	for i := range writes {
-		h.Changed(fakeSavepoint(ctx, tx, true), e, itoa(i), nil)
+		inSavepoint(t, ctx, true, func(ctx context.Context) { h.Changed(ctx, e, itoa(i), nil) })
 	}
-	h.Changed(fakeSavepoint(ctx, tx, false), e, "999", nil) // rolled back
+	inSavepoint(t, ctx, false, func(ctx context.Context) { h.Changed(ctx, e, "999", nil) })
 	if got := c.take(); len(got) != 0 {
 		t.Fatalf("stale before commit: %v", got)
 	}
@@ -187,8 +175,8 @@ func TestRollbackDropsStagedChange(t *testing.T) {
 		t.Fatalf("rolled-back write marked %v", got)
 	}
 
-	ctx, q := db.WithTxQueue(context.Background(), &sql.Tx{})
-	h.Changed(fakeSavepoint(ctx, tx, false), e, "1", nil)
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
+	inSavepoint(t, ctx, false, func(ctx context.Context) { h.Changed(ctx, e, "1", nil) })
 	q.RunAfterCommit()
 	if got := c.take(); len(got) != 0 {
 		t.Fatalf("write in a rolled-back savepoint marked %v", got)
@@ -465,13 +453,12 @@ func TestRolledBackSavepointsUseNoneOfTheBound(t *testing.T) {
 		}
 	}, "node"
 
-	tx := &sql.Tx{}
-	ctx, q := db.WithTxQueue(context.Background(), tx)
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
 	for i := range MaxStagedPerTx + 50 {
-		h.Changed(fakeSavepoint(ctx, tx, false), e, itoa(i), nil)
+		inSavepoint(t, ctx, false, func(ctx context.Context) { h.Changed(ctx, e, itoa(i), nil) })
 	}
 	for i := range 5 {
-		h.Changed(fakeSavepoint(ctx, tx, true), e, "kept"+itoa(i), nil)
+		inSavepoint(t, ctx, true, func(ctx context.Context) { h.Changed(ctx, e, "kept"+itoa(i), nil) })
 	}
 	q.RunAfterCommit()
 	if len(got) != 5 || slices.ContainsFunc(got, func(c change) bool { return c.wide }) {
@@ -479,29 +466,29 @@ func TestRolledBackSavepointsUseNoneOfTheBound(t *testing.T) {
 	}
 
 	got = nil
-	tx = &sql.Tx{}
-	ctx, q = db.WithTxQueue(context.Background(), tx)
-	sp := fakeSavepoint(ctx, tx, true)
-	for i := range MaxStagedPerTx + 10 {
-		h.Changed(sp, e, itoa(i), nil)
-	}
-	b, _ := h.pending.Load(weak.Make(mustQueue(t, sp)))
-	if n := len(b.(*batch).changes); n != MaxStagedPerTx {
-		t.Fatalf("one savepoint holds %d changes, bound is %d", n, MaxStagedPerTx)
-	}
+	ctx, q = db.WithTxQueue(context.Background(), sqliteTx(t))
+	inSavepoint(t, ctx, true, func(ctx context.Context) {
+		for i := range MaxStagedPerTx + 10 {
+			h.Changed(ctx, e, itoa(i), nil)
+		}
+		if n := len(h.batchOn(mustQueue(t, ctx)).changes); n != MaxStagedPerTx {
+			t.Fatalf("one savepoint holds %d changes, bound is %d", n, MaxStagedPerTx)
+		}
+	})
 	q.RunAfterCommit()
 	if len(got) != 1 || !got[0].wide {
 		t.Fatalf("a savepoint past the bound sent %d changes, want one entity-wide", len(got))
 	}
 }
 
-func mustQueue(t *testing.T, ctx context.Context) *db.CommitQueue {
+func mustQueue(t *testing.T, ctx context.Context) txqueue.Queue {
 	t.Helper()
 	q, ok := db.CommitQueueFromContext(ctx)
 	if !ok {
 		t.Fatal("no commit queue on ctx")
 	}
-	return q
+	tq, _ := txqueue.Of(q)
+	return tq
 }
 
 // F3: a region the viewer loses access to answers gone, with no html,
