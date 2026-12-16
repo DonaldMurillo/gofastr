@@ -55,7 +55,10 @@ func registerLive(app *framework.App) {
 }
 
 // lostAccess is what a project region shows once its viewer can no
-// longer read the project, such as after leaving the team.
+// longer read the project, such as after leaving the team. The region
+// answers it instead of a not-found error: a not-found region goes gone,
+// which empties it with no reason given and unsubscribes it, so it would
+// not come back if the lead added the viewer again.
 func lostAccess() render.HTML {
 	return ui.Callout(ui.CalloutConfig{Title: "You no longer have access to this project", Variant: ui.StatusWarning},
 		render.Text("A team lead removed you from its team."))
