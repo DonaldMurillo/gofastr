@@ -28,6 +28,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/framework/internal/stmtcache"
 	"github.com/DonaldMurillo/gofastr/framework/pagination"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/casing"
@@ -115,6 +116,7 @@ type CrudHandler struct {
 	Changes ChangeSink
 	seats   *streamSeatRegistry
 	fcache  *fieldCache
+	stmts   *stmtcache.Cache
 }
 
 // NewCrudHandler creates a CrudHandler for the entity and database.
@@ -123,6 +125,14 @@ func NewCrudHandler(ent *entity.Entity, db DBExecutor) *CrudHandler {
 	ch.fcache = newFieldCache(ch)
 	ch.seats = newStreamSeatRegistry()
 	ch.dialect = &dialectMemo{}
+	return ch
+}
+
+// WithStatementCache runs the handler's SQL through c; nil runs it
+// directly. Framework wiring: the App hands each handler it builds its own
+// cache.
+func (ch *CrudHandler) WithStatementCache(c *stmtcache.Cache) *CrudHandler {
+	ch.stmts = c
 	return ch
 }
 

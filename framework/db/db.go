@@ -62,8 +62,9 @@ func (q *CommitQueue) Add(fn func()) {
 	q.mu.Unlock()
 }
 
-// addOnce queues fn unless key is already queued or max keys are; it reports whether fn was queued.
-func (q *CommitQueue) addOnce(key any, max int, fn func()) bool {
+// AddOnce queues fn unless this queue already holds key, or already holds max keys; it reports
+// whether fn was queued. Keys live on the queue, so work a rollback discards frees its keys too.
+func (q *CommitQueue) AddOnce(key any, max int, fn func()) bool {
 	q.mu.Lock()
 	if _, dup := q.once[key]; dup || len(q.once) >= max {
 		q.mu.Unlock()

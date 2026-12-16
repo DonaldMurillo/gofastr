@@ -1,7 +1,7 @@
 primitive: db.stmtcache
-summary: The bounded LRU of prepared statements attached to one *sql.DB, keyed by SQL text, that CRUD, typed queries and relation loads run through, with the App option, its /metrics counters and the compile counter its benchmarks use.
+summary: The App's bounded LRU of prepared statements, keyed by SQL text, that its CRUD handlers, typed queries and relation loads run through, with the App option and handle, its /metrics counters and the compile counter its benchmarks use.
 code:
-  - framework/db/stmtcache.go
+  - framework/internal/stmtcache/
   - framework/stmtcache.go
   - framework/internal/sqlcount/
 docs:
@@ -12,82 +12,91 @@ invariants:
   - id: key-is-sql-text-only
     rule: The cache keys a statement by its SQL text alone and holds no arguments, rows or authorization, so every call binds its own arguments and reads fresh rows.
     enforced_by:
-      - test: framework/db.TestStmtCacheReusesOneCompileAcrossArguments
+      - test: framework/internal/stmtcache.TestStmtCacheReusesOneCompileAcrossArguments
   - id: bounded-least-recently-used
     rule: A cache never holds more statements than its size and evicts the least recently used one to make room.
     enforced_by:
-      - test: framework/db.TestStmtCacheEvictsLeastRecentlyUsedAtTheBound
-      - test: framework/db.TestStmtCacheConcurrentUseWithEviction
+      - test: framework/internal/stmtcache.TestStmtCacheEvictsLeastRecentlyUsedAtTheBound
+      - test: framework/internal/stmtcache.TestStmtCacheConcurrentUseWithEviction
       - test: framework.TestWithStatementCacheSetsTheBound
   - id: statement-closes-after-its-last-caller
     rule: A statement evicted by the bound, by Reset or by a stale plan closes once no call holds it, and rows a caller already opened keep reading to the end.
     enforced_by:
-      - test: framework/db.TestStmtCacheEvictedStatementLeavesOpenRowsReadable
-      - test: framework/db.TestStmtCacheConcurrentUseWithEviction
-      - test: framework/db.TestStmtCacheStalePlanIsEvictedAndRetriedOnceOutsideATransaction
-      - test: framework/db.TestStmtCacheStalePlanInATransactionIsEvictedNotRetried
+      - test: framework/internal/stmtcache.TestStmtCacheEvictedStatementLeavesOpenRowsReadable
+      - test: framework/internal/stmtcache.TestStmtCacheConcurrentUseWithEviction
+      - test: framework/internal/stmtcache.TestStmtCacheStalePlanIsEvictedAndRetriedOnceOutsideATransaction
+      - test: framework/internal/stmtcache.TestStmtCacheStalePlanInATransactionIsEvictedNotRetried
   - id: transaction-never-waits-on-the-pool
     rule: Inside a transaction a cached statement runs on the transaction's connection through Tx.StmtContext, and a miss runs directly on the transaction and is prepared on the pool only after the framework's commit queue drains, so a pool of one connection never deadlocks.
     enforced_by:
-      - test: framework/db.TestStmtCacheRunsOnTheTransaction
-      - test: framework/db.TestStmtCacheMissInTransactionOnPoolOfOne
+      - test: framework/internal/stmtcache.TestStmtCacheRunsOnTheTransaction
+      - test: framework/internal/stmtcache.TestStmtCacheMissInTransactionOnPoolOfOne
       - test: framework.TestStatementCacheServesWritesInsideAppTransactions
   - id: warm-ups-live-on-the-transaction
-    rule: A transaction queues at most one warm-up per SQL text and at most the cache's size in all, on its own commit queue, so a rollback or a rolled-back savepoint drops its warm-ups and later transactions still warm the text.
+    rule: A transaction queues at most one warm-up per SQL text and at most the cache's size in all, on its own commit queue through CommitQueue.AddOnce, so a rollback or a rolled-back savepoint drops its warm-ups and later transactions still warm the text.
     enforced_by:
-      - test: framework/db.TestStmtCacheRolledBackWarmUpFreesItsSlot
-      - test: framework/db.TestStmtCacheWarmUpsPerTransactionAreDedupedAndBounded
+      - test: framework/internal/stmtcache.TestStmtCacheRolledBackWarmUpFreesItsSlot
+      - test: framework/internal/stmtcache.TestStmtCacheWarmUpsPerTransactionAreDedupedAndBounded
+  - id: warm-up-is-bounded-in-time
+    rule: A prepare queued to run after commit gives up after two seconds, so a busy pool never holds a committed request.
+    enforced_by:
+      - test: framework/internal/stmtcache.TestStmtCacheWarmUpAfterCommitIsBounded
   - id: stale-plan-retried-once-outside-a-transaction
     rule: A "cached plan must not change result type" error evicts the statement; outside a transaction the call runs once more on a fresh prepare, and inside one the error is returned with no retry.
     enforced_by:
-      - test: framework/db.TestStmtCacheStalePlanIsEvictedAndRetriedOnceOutsideATransaction
-      - test: framework/db.TestStmtCacheStalePlanInATransactionIsEvictedNotRetried
-  - id: refused-text-runs-direct
-    rule: SQL text the driver refuses to prepare is remembered and runs directly, so it is not prepared on every call.
+      - test: framework/internal/stmtcache.TestStmtCacheStalePlanIsEvictedAndRetriedOnceOutsideATransaction
+      - test: framework/internal/stmtcache.TestStmtCacheStalePlanInATransactionIsEvictedNotRetried
+  - id: only-a-lasting-refusal-is-remembered
+    rule: SQL text the driver refuses to prepare is remembered and runs directly only after a direct run of it succeeds and the prepare error was not busy or locked, so a table created later or a busy database does not keep the text uncached.
     enforced_by:
-      - test: framework/db.TestStmtCacheUnpreparableTextRunsDirect
-  - id: migrations-reset-the-cache
-    rule: migrate.AutoMigrate and AutoMigrateContext, framework.AutoMigratePlanContext, the App's boot auto-migrate, MigrateEntity, ApplySchemaDiffWithOptions, RepairStaleOwnerForeignKeys, an App's versioned migrations and a module's migrations reset the pool's cache when they finish.
+      - test: framework/internal/stmtcache.TestStmtCacheRefusedTextThatRunsIsRemembered
+      - test: framework/internal/stmtcache.TestStmtCacheFailureThatCanClearIsNotRemembered
+  - id: foreign-transaction-runs-direct
+    rule: A cached statement used on a transaction from another pool runs the text directly on that transaction.
     enforced_by:
-      - test: framework.TestAutoMigrateResetsTheStatementCache
-      - test: framework/db.TestStmtCacheResetDropsEveryStatement
+      - test: framework/internal/stmtcache.TestStmtCacheForeignTransactionRunsDirect
+  - id: app-migrations-reset-the-cache
+    rule: The App's boot auto-migrate, its versioned migrations and a module's migrations through App.NewModuleMigrationCoordinator reset the App's cache when they finish; a direct migrate call leaves it to App.StatementCache().Reset.
+    enforced_by:
+      - test: framework.TestAppMigrationResetsTheStatementCache
+      - test: framework/internal/stmtcache.TestStmtCacheResetDropsEveryStatement
     applies:
-      - framework/migrate/migrate.go
-      - framework/migrate/schema_diff.go
-      - framework/migrate/sqlite_ownerfk.go
       - framework/main.go
       - framework/processmodule_migrate.go
-      - framework/reexports_migrate.go
+      - framework/processmodule_app.go
       - framework/app.go
-  - id: ddl-paths-reset
-    rule: Framework code that applies DDL to a pool resets that pool's statement cache afterwards.
-    judge: Does this change add a framework path that runs CREATE, ALTER or DROP on a *sql.DB without calling Reset on db.StmtCacheFor of that pool when it finishes?
+  - id: app-ddl-paths-reset
+    rule: Framework code that applies DDL to the App's DB on the App's behalf resets the App's statement cache afterwards.
+    judge: Does this change add an App path that runs CREATE, ALTER or DROP on the App's DB without calling App.StatementCache().Reset when it finishes?
     applies:
-      - framework/migrate/*.go
       - framework/*.go
   - id: sqlite-on-by-default-postgres-off
-    rule: NewApp attaches a 128-statement cache to a SQLite DB unless WithStatementCache says otherwise, attaches none to any other DB unless WithStatementCache asks for one, and WithStatementCache(0) attaches none.
+    rule: NewApp builds a 128-statement cache for a SQLite DB unless WithStatementCache says otherwise, builds none for any other DB unless WithStatementCache asks for one, and WithStatementCache(0) builds none.
     enforced_by:
       - test: framework.TestStatementCacheIsOnByDefaultForSQLite
       - test: framework.TestStatementCacheIsOffByDefaultForPostgres
       - test: framework.TestWithStatementCacheZeroTurnsItOff
-  - id: crud-runs-through-the-pool-cache
-    rule: CrudHandler.conn, which CRUD, typed queries and include loads use, routes the pool or the context's transaction through the cache attached to the handler's pool.
+  - id: cache-belongs-to-its-app
+    rule: Each App owns its cache and hands it to the CRUD handlers it builds, so Apps sharing one *sql.DB never close, fill or turn on each other's cache.
+    enforced_by:
+      - test: framework.TestAppsOnOnePoolKeepTheirOwnCaches
+  - id: crud-runs-through-the-handler-cache
+    rule: CrudHandler.conn, which CRUD, typed queries and include loads use, and the cascade writes' pivot reads and inserts run through the handler's cache, and the child handlers a handler builds share it.
     enforced_by:
       - test: framework.TestStatementCacheIsOnByDefaultForSQLite
     applies:
       - framework/crud/tx.go
-  - id: close-detaches
-    rule: Close and App Shutdown detach the cache from its pool and later calls run directly; a cache nothing references detaches itself and leaves no registry entry.
+      - framework/crud/cascade_write.go
+      - framework/crud/key.go
+  - id: close-runs-direct
+    rule: Close and App Shutdown drop every statement and later calls through the cache run directly.
     enforced_by:
-      - test: framework/db.TestStmtCacheCloseDetachesAndRunsDirect
-      - test: framework.TestStatementCacheDetachesOnShutdown
-      - test: framework/db.TestStmtCacheUnreachableCacheDetaches
-      - test: framework/db.TestStmtCacheAttachingAgainReplacesAndClosesThePrevious
+      - test: framework/internal/stmtcache.TestStmtCacheCloseDropsStatementsAndRunsDirect
+      - test: framework.TestStatementCacheClosesOnShutdown
   - id: nil-cache-is-off
-    rule: A nil *StmtCache is a disabled cache whose On returns its argument and whose other methods do nothing, and On leaves any executor other than its pool or a *sql.Tx unchanged.
+    rule: A nil cache, and the zero framework.StatementCache handle, are off; On returns its argument, the other methods do nothing, and On leaves any executor other than its pool or a *sql.Tx unchanged.
     enforced_by:
-      - test: framework/db.TestStmtCacheNilAndForeignExecutorsPassThrough
+      - test: framework/internal/stmtcache.TestStmtCacheNilAndForeignExecutorsPassThrough
   - id: counters-on-metrics
     rule: With WithMetrics, /metrics carries the cache's hits, misses, prepares and evictions as counters and its entry count as a gauge.
     enforced_by:
@@ -98,20 +107,41 @@ decisions:
   - id: executor-seam-not-connector
     date: 2026-12-16
     status: accepted
-    decision: The cache holds *sql.Stmt values at the Executor seam, one cache per *sql.DB, and database/sql prepares each on the pool connections that run it.
+    decision: The cache holds *sql.Stmt values at the Executor seam, one cache per App, and database/sql prepares each on the pool connections that run it.
     rejected:
       - option: Wrap the driver.Connector with a per-connection cache of driver statements.
         why: WithDB takes a *sql.DB the app opened, and its connector cannot be recovered from it, so the framework would have to own opening the database.
     revisit_if: The framework opens every App database itself.
-    upholds: [crud-runs-through-the-pool-cache]
+    upholds: [crud-runs-through-the-handler-cache]
   - id: attached-to-the-pool
     date: 2026-12-16
-    status: accepted
+    status: superseded
+    superseded_by: owned-by-the-app
     decision: A cache attaches to its *sql.DB through a registry with weak keys and values, and callers find it with StmtCacheFor(pool).
     rejected:
       - option: A field on CrudHandler set by the App.
         why: Every handler constructor would need it and migrate sees only a *sql.DB, so migrations could not reset it.
-    upholds: [migrations-reset-the-cache, close-detaches]
+  - id: owned-by-the-app
+    date: 2026-12-16
+    status: accepted
+    decision: The App owns its cache and hands it to its CRUD handlers; the public surface is WithStatementCache and App.StatementCache with Stats and Reset, and the cache itself is internal.
+    rejected:
+      - option: Attach the cache to the *sql.DB through a weak-keyed registry.
+        why: Two Apps on one pool closed each other's cache, WithStatementCache(0) did not hold once another App attached one, and every CRUD call paid a registry lookup.
+      - option: Keep db.StmtCache, NewStmtCache and On exported for hand-written SQL.
+        why: No caller outside the framework used them, and they tied the db package to the cache's internals.
+    revisit_if: Apps ask to run their own SQL through the cache.
+    upholds: [cache-belongs-to-its-app, app-migrations-reset-the-cache]
+  - id: in-lists-keep-their-length
+    date: 2026-12-16
+    status: accepted
+    decision: IN lists keep their length and every text is cached, because on SQLite BenchmarkStmtCacheVaryingIn measured a churning cache (256 IN lengths, 128 slots) at 2.22 ms median against 2.55 ms uncached, and padding to powers of two made the same read 18% slower cached and 37% slower uncached.
+    rejected:
+      - option: Pad IN lists built from a page of keys to power-of-two lengths.
+        why: The in-filter read costs about 20 us per bound value, more than the 13 to 20 us compile a padded text saves, and include pages of 1 to 64 rows already compile nothing once warm.
+      - option: Skip caching texts whose IN length varies.
+        why: The cache sees only SQL text and cannot tell a varying IN list from a fixed one without parsing it, and on SQLite churn cost no more than running uncached.
+    revisit_if: Postgres numbers from BenchmarkStmtCacheVaryingIn show churn costing more than running uncached, since a Postgres miss adds round trips.
   - id: prepare-after-commit
     date: 2026-12-16
     status: accepted
@@ -121,7 +151,7 @@ decisions:
         why: With one connection, as SQLite apps and the framework's test databases use, the prepare waits forever on the connection the transaction holds.
       - option: Never cache a statement first seen in a transaction.
         why: Every CRUD write runs in a transaction, so writes would never be cached.
-    upholds: [transaction-never-waits-on-the-pool]
+    upholds: [transaction-never-waits-on-the-pool, warm-ups-live-on-the-transaction]
   - id: sqlite-default-measured
     date: 2026-12-16
     status: accepted
