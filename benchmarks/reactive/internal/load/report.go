@@ -58,6 +58,7 @@ type ScenarioDigest struct {
 	DownKiBPerS    float64 `json:"down_kib_per_s"`
 	Expected       int     `json:"deliveries_expected"`
 	Missed         int     `json:"deliveries_missed"`
+	Superseded     int     `json:"deliveries_superseded"`
 	Dropped        int64   `json:"bus_dropped"`
 	Unauthorized   int     `json:"unauthorized"`
 	FailedMut      int     `json:"failed_mutations"`
@@ -76,7 +77,7 @@ func digest(r *Result) ScenarioDigest {
 		MutationP50: m.P50, MutationP95: m.P95, MutationP99: m.P99, TTVP50: t.P50, TTVP95: t.P95, TTVP99: t.P99,
 		StmtsPerWrite: r.DB.StatementsPerWrite, PushesPerWrite: r.Push.PushesPerWrite, SyncsPerWrite: r.Push.SyncsPerWrite,
 		DownKiBPerS: r.Wire.DownPerSecond / 1024, Expected: r.Deliveries.Expected,
-		Missed: r.Deliveries.Missed, Dropped: r.Push.Dropped, Unauthorized: r.Deliveries.Unauthorized + r.Queries.Leaks,
+		Missed: r.Deliveries.Missed, Superseded: r.Deliveries.Superseded, Dropped: r.Push.Dropped, Unauthorized: r.Deliveries.Unauthorized + r.Queries.Leaks,
 		FailedMut: r.Mutations.Failed, Converged: fmt.Sprintf("%d/%d", r.Convergence.Converged, r.Convergence.Clients),
 		LoadgenCores: r.Loadgen.CPUCoresMax, LoadgenSat: r.Loadgen.Saturated, OtherCores: r.Loadgen.OtherCoresAvg,
 	}

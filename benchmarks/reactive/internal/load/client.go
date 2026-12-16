@@ -39,6 +39,9 @@ type receipt struct {
 	island  string
 	causeID int
 	causeV  int
+	// version is what the fragment shows: the row's version, the doc's
+	// revision or the cursor's sequence, whatever write caused the push.
+	version int
 	attrs   map[string]string
 	// sent is when the live sync that brought it started; dependent marks
 	// a row a sync re-sent at the same version because its blocker count
@@ -346,12 +349,17 @@ func (c *client) receive(island, fragment string, onScreen func(*client, string)
 	now := time.Now()
 	a := wire.Attrs(fragment)
 	id, v := wire.Cause(a)
-	if strings.HasPrefix(island, wire.CursorIsland) {
+	shown := wire.Int(a, "v")
+	switch {
+	case strings.HasPrefix(island, wire.CursorIsland):
 		id, v = wire.Int(a, "cursor"), wire.Int(a, "cseq")
+		shown = v
+	case strings.HasPrefix(island, wire.DocIsland):
+		shown = wire.Int(a, "rev")
 	}
 	c.mu.Lock()
 	c.lastEvent = now
-	c.receipts = append(c.receipts, receipt{at: now, island: island, causeID: id, causeV: v, attrs: a})
+	c.receipts = append(c.receipts, receipt{at: now, island: island, causeID: id, causeV: v, version: shown, attrs: a})
 	var screenState string
 	switch {
 	case strings.HasPrefix(island, wire.IssueIsland):

@@ -116,11 +116,11 @@ func (b *md) details(r *Result) {
 		capText = fmt.Sprintf("enforced (Job Object), peak commit %s MiB", mib(r.Limits.MemoryCapPeakCommit))
 	}
 	dl := r.Deliveries
-	b.p("- `%s`: cap %s; GOMAXPROCS %d, GOMEMLIMIT %d read back from the SUT. Rows delivered %d/%d (missed %d, in reconnect gaps %d, to slow clients %d), dependent rows %d, duplicates %d, misrouted %d, unauthorized %d. Live syncs %d (%.1f KiB answered, %.1f ms each in the SUT). Docs %d/%d, cursors %d/%d. Conflicts %d, busy skips %d, cursor failures %d. Queries %d (failed %d, rows outside scope %d, rows failing the view filter %d). Not converged %d (+%d slow). Drain %.1fs.\n",
+	b.p("- `%s`: cap %s; GOMAXPROCS %d, GOMEMLIMIT %d read back from the SUT. Rows delivered %d/%d (%d by a later version, missed %d, in reconnect gaps %d, to slow clients %d), dependent rows %d, duplicates %d, misrouted %d, unauthorized %d. Live syncs %d (%.1f KiB answered, %.1f ms each in the SUT). Docs %d/%d (%d by a later revision), cursors %d/%d (%d by a later move). Conflicts %d, busy skips %d, cursor failures %d. Queries %d (failed %d, rows outside scope %d, rows failing the view filter %d). Not converged %d (+%d slow). Drain %.1fs.\n",
 		r.Scenario.Name, capText, r.Server.GOMAXPROCS, r.Server.GOMEMLIMIT,
-		dl.Delivered, dl.Expected, dl.Missed, dl.MissedGap, dl.MissedSlow, dl.DependentRows, dl.Duplicates, dl.Misrouted, dl.Unauthorized,
+		dl.Delivered, dl.Expected, dl.Superseded, dl.Missed, dl.MissedGap, dl.MissedSlow, dl.DependentRows, dl.Duplicates, dl.Misrouted, dl.Unauthorized,
 		r.Push.Syncs, float64(r.Push.SyncBytes)/1024, r.Push.SyncMillis,
-		dl.DocDelivered, dl.DocExpected, dl.CursorDelivered, dl.CursorExpected,
+		dl.DocDelivered, dl.DocExpected, dl.DocSuperseded, dl.CursorDelivered, dl.CursorExpected, dl.CursorSuperseded,
 		r.Mutations.Conflicts, r.Mutations.Busy, r.Mutations.CursorFailed,
 		r.Queries.Attempted, r.Queries.Failed, r.Queries.Leaks, r.Queries.Wrong,
 		r.Convergence.NotConverged, r.Convergence.NotConvergedSlow, r.DrainSeconds)

@@ -139,11 +139,17 @@ type Deliveries struct {
 	Unauthorized  int `json:"unauthorized"`
 	Misrouted     int `json:"misrouted"`
 	DependentRows int `json:"dependent_rows"`
+	// Superseded counts the delivered writes the client never saw at
+	// their own version: a later version of the same row arrived first and
+	// stood in for them, timed at its arrival.
+	Superseded int `json:"superseded"`
 	// Doc notices and cursors.
-	DocExpected     int `json:"doc_expected"`
-	DocDelivered    int `json:"doc_delivered"`
-	CursorExpected  int `json:"cursor_expected"`
-	CursorDelivered int `json:"cursor_delivered"`
+	DocExpected      int `json:"doc_expected"`
+	DocDelivered     int `json:"doc_delivered"`
+	DocSuperseded    int `json:"doc_superseded"`
+	CursorExpected   int `json:"cursor_expected"`
+	CursorDelivered  int `json:"cursor_delivered"`
+	CursorSuperseded int `json:"cursor_superseded"`
 }
 
 type Mutations struct {
