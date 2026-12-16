@@ -158,3 +158,31 @@ func TestRecoveredDoesNotCallErrorOnCyclicData(t *testing.T) {
 		t.Fatalf("Recovered(wrapped error over cyclic data) = %q, want type fallback", got)
 	}
 }
+
+// sharedErr reaches the same next node through two fields: acyclic, but a
+// walk that forgets visited nodes between branches doubles its work on every
+// level.
+type sharedErr struct{ a, b *sharedErr }
+
+func (*sharedErr) Error() string { return "boom" }
+
+// The walk is bounded by a shared budget, not only by depth, so a value of
+// shared subtrees falls back promptly instead of walking 2^depth paths.
+func TestRecoveredBoundsWorkOnSharedSubtrees(t *testing.T) {
+	var n *sharedErr
+	for range 28 {
+		n = &sharedErr{a: n, b: n}
+	}
+	start := time.Now()
+	got := Recovered(n)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Recovered(shared subtrees) took %v", elapsed)
+	}
+	if got != "<*textsafe.sharedErr>" {
+		t.Fatalf("Recovered(shared subtrees) = %q, want type fallback", got)
+	}
+	// Scalar elements cost nothing: a long slice of them still prints.
+	if got := Recovered(make([]int, 2*maxRecoveredNodes)); !strings.HasPrefix(got, "[0 0 ") {
+		t.Fatalf("Recovered(long []int) = %q, want the formatted slice", got[:min(len(got), 40)])
+	}
+}
