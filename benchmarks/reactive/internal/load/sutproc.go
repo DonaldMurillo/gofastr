@@ -52,6 +52,7 @@ func BuildSUT(ctx context.Context, dir string) (string, error) {
 type sutProc struct {
 	cmd    *exec.Cmd
 	addr   string
+	pprof  string // the SUT's profiling listener, "" unless profiling
 	pid    int
 	limit  procstat.Limit
 	limits Limits
@@ -60,12 +61,12 @@ type sutProc struct {
 	log    *os.File
 }
 
-func startSUT(ctx context.Context, bin, dir, delivery string, limits Limits) (*sutProc, error) {
+func startSUT(ctx context.Context, bin, dir, delivery string, limits Limits, extra []string) (*sutProc, error) {
 	logf, err := os.OpenFile(filepath.Join(dir, "sut.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, "-db", filepath.Join(dir, "bench.db"), "-delivery", delivery)
+	cmd := exec.Command(bin, append([]string{"-db", filepath.Join(dir, "bench.db"), "-delivery", delivery}, extra...)...)
 	cmd.Env = append(os.Environ(), fmt.Sprintf("GOMAXPROCS=%d", limits.GOMAXPROCS), "GOMEMLIMIT="+limits.GOMEMLIMIT)
 	cmd.Stderr = logf
 	out, err := cmd.StdoutPipe()
@@ -80,8 +81,8 @@ func startSUT(ctx context.Context, bin, dir, delivery string, limits Limits) (*s
 	p := &sutProc{cmd: cmd, pid: cmd.Process.Pid, exited: make(chan struct{}), log: logf, limits: limits}
 	// Cap memory before the SUT seeds or serves anything.
 	p.capMemory()
-	listen := make(chan string, 1)
-	go watchStdout(out, logf, listen)
+	listen, pprofAt := make(chan string, 1), make(chan string, 1)
+	go watchStdout(out, logf, listen, pprofAt)
 	go func() {
 		err := cmd.Wait()
 		if err != nil {
@@ -91,6 +92,11 @@ func startSUT(ctx context.Context, bin, dir, delivery string, limits Limits) (*s
 	}()
 	select {
 	case p.addr = <-listen:
+		// The SUT prints PPROF before LISTEN.
+		select {
+		case p.pprof = <-pprofAt:
+		default:
+		}
 	case <-p.exited:
 		p.stop()
 		return nil, fmt.Errorf("SUT exited during start: %v (see %s)", p.exit.Load(), logf.Name())
@@ -124,14 +130,24 @@ func (p *sutProc) capMemory() {
 
 // watchStdout copies the SUT's output to its log and sends the address
 // from its LISTEN line.
-func watchStdout(out io.Reader, logf io.Writer, listen chan<- string) {
+func watchStdout(out io.Reader, logf io.Writer, listen, pprofAt chan<- string) {
 	sc := bufio.NewScanner(out)
 	for sc.Scan() {
 		line := sc.Text()
 		fmt.Fprintln(logf, "stdout:", line)
-		if f := strings.Fields(line); len(f) >= 2 && f[0] == "LISTEN" {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		switch f[0] {
+		case "LISTEN":
 			select {
 			case listen <- f[1]:
+			default:
+			}
+		case "PPROF":
+			select {
+			case pprofAt <- f[1]:
 			default:
 			}
 		}
@@ -237,4 +253,32 @@ func (c *countingConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	c.t.up.Add(int64(n))
 	return n, err
+}
+
+// profile saves the SUT's pprof endpoint name (with its query) to path.
+func (p *sutProc) profile(ctx context.Context, name, path string) error {
+	if p.pprof == "" {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://"+p.pprof+"/debug/pprof/"+name, nil)
+	if err != nil {
+		return err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("pprof %s: status %d", name, res.StatusCode)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, res.Body); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

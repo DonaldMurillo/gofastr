@@ -200,11 +200,16 @@ func (t *tally) counters(s0, s1, s2 wire.Stats) {
 		Events: diff(s0.Push.Events, s2.Push.Events), Pushes: diff(s0.Push.Pushes, s2.Push.Pushes),
 		PushBytes: diff(s0.Push.PushBytes, s2.Push.PushBytes), Dropped: s2.Push.Dropped - s0.Push.Dropped,
 		AudienceQueries: diff(s0.Push.AudienceQueries, s2.Push.AudienceQueries),
+		Syncs:           diff(s0.HTTP.LiveSyncs, s2.HTTP.LiveSyncs), SyncBytes: diff(s0.HTTP.LiveSyncBytes, s2.HTTP.LiveSyncBytes),
+	}
+	if push.Syncs > 0 {
+		push.SyncMillis = float64(diff(s0.HTTP.LiveSyncNanos, s2.HTTP.LiveSyncNanos)) / float64(push.Syncs) / 1e6
 	}
 	if t.okWrites > 0 {
 		db.StatementsPerWrite = float64(db.Queries+db.Execs) / float64(t.okWrites)
 		db.PreparesPerWrite = float64(db.Prepares) / float64(t.okWrites)
 		push.PushesPerWrite = float64(push.Pushes) / float64(t.okWrites)
+		push.SyncsPerWrite = float64(push.Syncs) / float64(t.okWrites)
 	}
 	t.res.DB, t.res.Push = db, push
 }
@@ -213,13 +218,16 @@ func (t *tally) counters(s0, s1, s2 wire.Stats) {
 func (t *tally) client(c *client) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	got := t.receipts(c)
+	t.receipts(c)
 	if c.kind == "list" && !t.churned[c.user] {
-		t.issueDeliveries(c, got)
+		t.issueDeliveries(c)
 	}
 	if c.kind == "doc" {
-		t.docDeliveries(c, got)
-		t.cursorDeliveries(c, got)
+		t.docDeliveries(c)
+		t.cursorDeliveries(c)
+	}
+	if c.live.on && t.churned[c.user] {
+		t.res.Deliveries.Unauthorized += t.shownWhileRevoked(c)
 	}
 	for _, s := range c.docReads {
 		if t.in(s.start) {
@@ -242,22 +250,23 @@ func (t *tally) client(c *client) {
 	}
 }
 
-// receipts indexes what c received, counting fragments that arrived twice
-// or reached a screen they do not belong to.
-func (t *tally) receipts(c *client) map[receiptKey][]time.Time {
+// receipts counts the fragments c received twice or on a screen they do
+// not belong to.
+func (t *tally) receipts(c *client) {
 	dl := &t.res.Deliveries
-	got := map[receiptKey][]time.Time{}
+	got := map[receiptKey]int{}
 	for _, rc := range c.receipts {
-		k := receiptKey{rc.island, rc.causeID, rc.causeV}
-		got[k] = append(got[k], rc.at)
 		t.classify(c, rc)
+		if rc.dependent {
+			continue
+		}
+		got[receiptKey{rc.island, rc.causeID, rc.causeV}]++
 	}
-	for k, ts := range got {
-		if len(ts) > 1 && k.island != wire.ScreenIsland {
-			dl.Duplicates += len(ts) - 1
+	for k, n := range got {
+		if n > 1 && k.island != wire.ScreenIsland {
+			dl.Duplicates += n - 1
 		}
 	}
-	return got
 }
 
 func (t *tally) classify(c *client, rc receipt) {
@@ -268,7 +277,7 @@ func (t *tally) classify(c *client, rc receipt) {
 		if c.kind != "list" || fixture.ProjectOfIssue(issue) != c.project {
 			dl.Misrouted++
 		}
-		if rc.causeID != issue {
+		if rc.causeID != issue || rc.dependent {
 			dl.DependentRows++
 		}
 		dl.Unauthorized += t.unauthorized(c, rc)
@@ -299,18 +308,24 @@ func (t *tally) unauthorized(c *client, rc receipt) int {
 
 // issueDeliveries checks that every successful write to c's project by
 // someone else reached c.
-func (t *tally) issueDeliveries(c *client, got map[receiptKey][]time.Time) {
+func (t *tally) issueDeliveries(c *client) {
 	dl := &t.res.Deliveries
 	for _, wr := range t.writes {
 		if wr.status != http.StatusOK || wr.project != c.project || wr.writer == c.user {
 			continue
 		}
 		dl.Expected++
-		ts := got[receiptKey{wire.IssueIsland + itoa(wr.issue), wr.issue, wr.version}]
+		rc, seen := c.arrival(wire.IssueIsland+itoa(wr.issue), wr.version)
 		switch {
-		case len(ts) > 0:
+		case rc != nil:
 			dl.Delivered++
-			t.visible(c, wr, ts[0])
+			if !seen {
+				dl.Superseded++
+			}
+			t.visible(c, wr, rc.at)
+			if c.live.on && !c.slow && t.in(wr.due) {
+				t.liveParts(c, wr, rc)
+			}
 		case c.inGap(wr.start):
 			dl.MissedGap++
 		case c.slow:
@@ -331,6 +346,62 @@ func (t *tally) visible(c *client, wr *write, at time.Time) {
 	}
 }
 
+// arrival is the first fragment that showed island at version v or a
+// later one, whatever write caused it, and whether any fragment showed v
+// itself. Every delivery coalesces: the baseline's mailbox keeps the
+// newest frame per island and a live sync reads the newest row, so a
+// reader can skip a version and see the next. The skipped write counts as
+// delivered when the later version arrived.
+func (c *client) arrival(island string, v int) (first *receipt, seen bool) {
+	for i := range c.receipts {
+		rc := &c.receipts[i]
+		if rc.island != island || rc.version < v {
+			continue
+		}
+		if first == nil {
+			first = rc
+		}
+		if rc.version == v {
+			return first, true
+		}
+	}
+	return first, false
+}
+
+// liveParts splits a live delivery's time to visible: the write until its
+// answer (live_part_write), the answer until the first stale mark after
+// it (live_part_mark: the bus and the stale window), that mark until the
+// sync that showed the row left (live_part_queue: the client's gap and a
+// sync already in flight), and that sync's round trip (live_part_sync).
+// A sync that left before the mark counts as no wait.
+func (t *tally) liveParts(c *client, wr *write, rc *receipt) {
+	i, _ := slices.BinarySearchFunc(c.live.marks, wr.end, func(m, end time.Time) int { return m.Compare(end) })
+	mark := rc.sent
+	if i < len(c.live.marks) && c.live.marks[i].Before(rc.sent) {
+		mark = c.live.marks[i]
+	}
+	t.add("live_part_write", wr.end.Sub(wr.start))
+	t.add("live_part_mark", max(0, mark.Sub(wr.end)))
+	t.add("live_part_queue", max(0, rc.sent.Sub(mark)))
+	t.add("live_part_sync", rc.at.Sub(rc.sent))
+}
+
+// shownWhileRevoked counts the rows a live client was shown by a sync that
+// started after its membership was revoked and answered before the grant
+// was sent. Such a sync read after the revoke committed, so it must show
+// none.
+func (t *tally) shownWhileRevoked(c *client) int {
+	n := 0
+	for _, s := range c.live.shows {
+		for _, rv := range t.churn[c.user] {
+			if s.rows > 0 && s.sent.After(rv.ack) && s.at.Before(rv.grantStart) {
+				n += s.rows
+			}
+		}
+	}
+	return n
+}
+
 // inGap reports whether a push at at fell while c had no stream. A push
 // queued just before the drop dies with the stream.
 func (c *client) inGap(at time.Time) bool {
@@ -342,22 +413,25 @@ func (c *client) inGap(at time.Time) bool {
 	return false
 }
 
-func (t *tally) docDeliveries(c *client, got map[receiptKey][]time.Time) {
+func (t *tally) docDeliveries(c *client) {
 	dl := &t.res.Deliveries
 	for _, d := range t.docs {
 		if d.status != http.StatusOK || d.doc != c.doc || d.editor == c.user {
 			continue
 		}
 		dl.DocExpected++
-		ts := got[receiptKey{wire.DocIsland + itoa(d.doc), d.doc, d.revision}]
-		if len(ts) > 0 {
+		rc, seen := c.arrival(wire.DocIsland+itoa(d.doc), d.revision)
+		if rc != nil {
 			dl.DocDelivered++
+			if !seen {
+				dl.DocSuperseded++
+			}
 		}
 		if !t.in(d.due) {
 			continue
 		}
-		if len(ts) > 0 {
-			t.add("time_to_doc_notice", ts[0].Sub(d.start))
+		if rc != nil {
+			t.add("time_to_doc_notice", rc.at.Sub(d.start))
 		}
 		if at, ok := c.firstDocVisible(d.revision, d.start); ok {
 			t.add("time_to_visible_doc", at.Sub(d.start))
@@ -376,7 +450,7 @@ func (c *client) firstDocVisible(rev int, start time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func (t *tally) cursorDeliveries(c *client, got map[receiptKey][]time.Time) {
+func (t *tally) cursorDeliveries(c *client) {
 	dl := &t.res.Deliveries
 	for k, a := range t.cursors {
 		peer := t.r.clients[k[0]-1]
@@ -384,13 +458,16 @@ func (t *tally) cursorDeliveries(c *client, got map[receiptKey][]time.Time) {
 			continue
 		}
 		dl.CursorExpected++
-		ts := got[receiptKey{wire.CursorIsland + itoa(k[0]), k[0], k[1]}]
-		if len(ts) == 0 {
+		rc, seen := c.arrival(wire.CursorIsland+itoa(k[0]), k[1])
+		if rc == nil {
 			continue
 		}
 		dl.CursorDelivered++
+		if !seen {
+			dl.CursorSuperseded++
+		}
 		if t.in(a.due) {
-			t.add("time_to_visible_cursor", ts[0].Sub(a.start))
+			t.add("time_to_visible_cursor", rc.at.Sub(a.start))
 		}
 	}
 }
