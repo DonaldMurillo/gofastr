@@ -17,7 +17,17 @@ import (
 	_ "embed"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
+
+// What live-write reads out in #cui-live-status when a write fails.
+var (
+	sayWriteFailed   = i18n.Define("live.write_failed", "Could not save that change.")
+	sayWriteConflict = i18n.Define("live.write_conflict", "Not saved: someone else changed this first.")
+)
+
+func init() { runtime.RegisterStrings(sayWriteFailed, sayWriteConflict) }
 
 //go:embed live.js
 var liveJS string
