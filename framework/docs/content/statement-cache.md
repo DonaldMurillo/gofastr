@@ -133,8 +133,10 @@ the driver.
 | `ListAll` with `include=author` | 1372 µs (685) | 1063 µs (717) | -23% | 3 → 0 |
 | `GetOne`, 8 goroutines over a 4-connection WAL file (`BenchmarkStmtCacheParallel`) | 22.7 µs (20.8) | 13.8 µs (13.2) | -39% | 1 → 0 |
 
-The cache costs 2 allocations and 8 bytes per read, and 18 allocations and
-about 1.2 KB per transactional update, for the `Tx.StmtContext` wrapper.
+The cache costs 2 allocations and 8 bytes per read, and 21 allocations and
+about 1.5 KB per transactional update: the transaction's set of bound
+statements and one `Tx.StmtContext` per statement. A transaction that runs
+the same statement again reuses its bound one.
 
 `BenchmarkStmtCacheSQL` replays the exact statements with and without a prepare
 and puts one compile at roughly 13 to 20 µs on modernc SQLite. A read by key or
