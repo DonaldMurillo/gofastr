@@ -26,16 +26,24 @@ type mutationRequest struct {
 	Key     string `json:"k"`
 }
 
+// mutationResponse is a 200: the version the caller's write committed,
+// read inside its transaction ("" when that read failed), and the record
+// as the caller reads it after the commit, left out when that read fails.
 type mutationResponse struct {
+	V   string     `json:"v"`
+	Cur *recordOut `json:"cur,omitempty"`
+}
+
+// conflictResponse is a 409: the record as the caller reads it now.
+type conflictResponse struct {
 	V     string                 `json:"v"`
 	F     map[string]render.HTML `json:"f"`
-	Error string                 `json:"error,omitempty"`
+	Error string                 `json:"error"`
 }
 
 // ServeMutation answers POST /__gofastr/live/m/<name>. The mutation runs in
-// a transaction as the caller; the answer carries the record's field as
-// the caller now reads it. A form post without script gets a 303 back to
-// the page it came from.
+// a transaction as the caller. A form post without script gets a 303 back
+// to the page it came from.
 func (h *Hub) ServeMutation(w http.ResponseWriter, r *http.Request, name string) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -46,7 +54,7 @@ func (h *Hub) ServeMutation(w http.ResponseWriter, r *http.Request, name string)
 		errorJSON(w, r, http.StatusForbidden)
 		return
 	}
-	m := mutation(name)
+	m := h.mutation(name)
 	if m == nil {
 		errorJSON(w, r, http.StatusNotFound)
 		return
@@ -65,33 +73,64 @@ func (h *Hub) ServeMutation(w http.ResponseWriter, r *http.Request, name string)
 		errorJSON(w, r, status)
 		return
 	}
-	f := resolveField(req.Entity, req.Field)
+	f := h.resolveField(req.Entity, req.Field)
 	if f == nil || req.ID == "" {
-		h.answerMutation(w, r, isForm, http.StatusBadRequest, mutationResponse{})
+		h.answer(w, r, isForm, http.StatusBadRequest, nil)
 		return
 	}
-	ctx := WithHub(r.Context(), h)
-	ctx = withOrigin(ctx, r.Header.Get(ConnHeader), f.Entity, req.ID)
+	ctx := withOrigin(r.Context(), r.Header.Get(ConnHeader), f.Entity, req.ID)
 	c := Change{ID: req.ID, Field: f.Column, Value: req.Value, Version: req.Version, Key: req.Key}
-	err = h.env.InTx(ctx, func(ctx context.Context) error { return m.Fn(ctx, c) })
-	if err != nil && !errors.Is(err, ErrConflict) {
-		status := mutationStatus(err)
-		if status >= 500 {
-			h.env.Logger.Error("live: mutation failed", "mutation", name, "err", err)
+	committed, err := h.run(ctx, m, f, c)
+	switch {
+	case errors.Is(err, ErrConflict):
+		h.answerConflict(w, r, isForm, f, req.ID)
+	case err != nil:
+		h.answerFailure(w, r, isForm, name, err)
+	default:
+		out := mutationResponse{V: committed}
+		if cur, ok := h.readField(ctx, f, req.ID); ok {
+			out.Cur = &cur
 		}
-		h.answerMutation(w, r, isForm, status, mutationResponse{})
+		h.answer(w, r, isForm, http.StatusOK, out)
+	}
+}
+
+// run runs m in a transaction as the caller and returns the version its
+// write committed, read inside the transaction.
+func (h *Hub) run(ctx context.Context, m *MutationSpec, f *FieldSpec, c Change) (string, error) {
+	var committed string
+	err := h.env.InTx(ctx, func(ctx context.Context) error {
+		if err := m.Fn(ctx, c); err != nil {
+			return err
+		}
+		committed = h.readVersion(ctx, f.Entity, c.ID)
+		return nil
+	})
+	return committed, err
+}
+
+// answerFailure answers a mutation that failed with the status its
+// error maps to, logging a server error.
+func (h *Hub) answerFailure(w http.ResponseWriter, r *http.Request, isForm bool, name string, err error) {
+	status := mutationStatus(err)
+	if status < 400 || status > 599 {
+		status = http.StatusInternalServerError
+	}
+	if status >= 500 {
+		h.env.Logger.Error("live: mutation failed", "mutation", name, "err", err)
+	}
+	h.answer(w, r, isForm, status, nil)
+}
+
+// answerConflict answers 409 with the record as the caller reads it, or
+// 404 when the caller cannot read it.
+func (h *Hub) answerConflict(w http.ResponseWriter, r *http.Request, isForm bool, f *FieldSpec, id string) {
+	cur, ok := h.readField(r.Context(), f, id)
+	if !ok {
+		h.answer(w, r, isForm, http.StatusNotFound, nil)
 		return
 	}
-	out, ok := h.readField(ctx, f, req.ID)
-	switch {
-	case !ok:
-		h.answerMutation(w, r, isForm, http.StatusNotFound, mutationResponse{})
-	case err != nil:
-		out.Error = reasonUpdatedElsewhere.Text(r.Context())
-		h.answerMutation(w, r, isForm, http.StatusConflict, out)
-	default:
-		h.answerMutation(w, r, isForm, http.StatusOK, out)
-	}
+	h.answer(w, r, isForm, http.StatusConflict, conflictResponse{V: cur.V, F: cur.F, Error: reasonUpdatedElsewhere.Text(r.Context())})
 }
 
 // mutationMediaType reports a JSON, urlencoded or multipart body.
@@ -125,30 +164,43 @@ func mutationStatus(err error) int {
 	return http.StatusInternalServerError
 }
 
-// readField reads record id as the caller and renders f's column of it.
-func (h *Hub) readField(ctx context.Context, f *FieldSpec, id string) (mutationResponse, bool) {
-	rd, err := h.env.Reader(ctx, f.Entity)
+// readVersion is the version of record id of entity as the caller reads
+// it on ctx, "" when the read fails.
+func (h *Hub) readVersion(ctx context.Context, entity, id string) string {
+	rd, err := h.env.Reader(ctx, entity)
 	if err != nil {
-		return mutationResponse{}, false
+		return ""
 	}
 	row, err := rd.Get(id)
 	if err != nil || row == nil {
-		return mutationResponse{}, false
+		return ""
 	}
-	return mutationResponse{V: Version(row), F: map[string]render.HTML{f.Column: f.Render(ctx, row)}}, true
+	return Version(row)
 }
 
-func (h *Hub) answerMutation(w http.ResponseWriter, r *http.Request, isForm bool, status int, out mutationResponse) {
+// readField reads record id as the caller and renders f's column of it.
+func (h *Hub) readField(ctx context.Context, f *FieldSpec, id string) (recordOut, bool) {
+	rd, err := h.env.Reader(ctx, f.Entity)
+	if err != nil {
+		return recordOut{}, false
+	}
+	row, err := rd.Get(id)
+	if err != nil || row == nil {
+		return recordOut{}, false
+	}
+	return recordOut{V: Version(row), F: map[string]render.HTML{f.Column: f.Render(ctx, row)}}, true
+}
+
+// answer writes out with status, a 303 for a form post, or the shared
+// error body when out is nil.
+func (h *Hub) answer(w http.ResponseWriter, r *http.Request, isForm bool, status int, out any) {
 	if isForm {
 		http.Redirect(w, r, sameOriginReferer(r), http.StatusSeeOther)
 		return
 	}
-	if status != http.StatusOK && status != http.StatusConflict {
+	if out == nil {
 		errorJSON(w, r, status)
 		return
-	}
-	if out.F == nil {
-		out.F = map[string]render.HTML{}
 	}
 	writeJSON(w, status, out)
 }
@@ -196,7 +248,13 @@ func readMutation(r *http.Request) (mutationRequest, bool, error) {
 		req.Value, req.Key = body.Value, body.Key
 		return req, false, nil
 	}
-	if err := r.ParseForm(); err != nil {
+	if ct == "multipart/form-data" {
+		// The body is already capped at MaxSyncBody, so nothing spills to disk.
+		if err := r.ParseMultipartForm(MaxSyncBody); err != nil {
+			return req, true, err
+		}
+		_ = r.MultipartForm.RemoveAll()
+	} else if err := r.ParseForm(); err != nil {
 		return req, true, err
 	}
 	req.Value = r.PostForm.Get("value")
@@ -207,14 +265,14 @@ func readMutation(r *http.Request) (mutationRequest, bool, error) {
 // resolveField finds the field a mutation writes: entity.column when the
 // request names the entity (the control's formaction always does), else
 // the one field registered for column.
-func resolveField(entity, column string) *FieldSpec {
+func (h *Hub) resolveField(entity, column string) *FieldSpec {
 	if e, c, ok := strings.Cut(column, "."); ok && entity == "" {
 		entity, column = e, c
 	}
 	if entity != "" {
-		return field(entity, column)
+		return h.field(entity, column)
 	}
-	if all := fieldsByColumn(column); len(all) == 1 {
+	if all := h.fieldsByColumn(column); len(all) == 1 {
 		return all[0]
 	}
 	return nil

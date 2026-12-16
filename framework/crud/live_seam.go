@@ -4,25 +4,22 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/framework/event"
+	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 )
 
-// ChangeSink is told about every write a handler makes, inside the
-// write's transaction, so live data can mark what the write touched once
-// it commits. framework/live's hub implements it.
-type ChangeSink interface {
-	// ByColumns names the columns of entity whose old and new values
-	// the sink wants.
-	ByColumns(entity string) []string
-	// Changed stages the write to entity's record id. values maps each
-	// By column to every value it held across the write.
-	Changed(ctx context.Context, entity, id string, values map[string]any)
+func init() {
+	changesink.Register(func(handler any, s changesink.Sink) {
+		if ch, ok := handler.(*CrudHandler); ok {
+			ch.changes = s
+		}
+	})
 }
 
 // stageChange tells the change sink about the write StageEvent is
 // staging. A By column whose old or new value is not in hand is left out,
 // which the sink treats as unknown.
 func (ch *CrudHandler) stageChange(ctx context.Context, eventType string, record any) {
-	if ch.Changes == nil || ch.Entity == nil {
+	if ch.changes == nil || ch.Entity == nil {
 		return
 	}
 	row, ok := record.(map[string]any)
@@ -36,12 +33,12 @@ func (ch *CrudHandler) stageChange(ctx context.Context, eventType string, record
 	name := ch.Entity.GetName()
 	pre := ch.changePre(ctx, eventType, id)
 	values := make(map[string]any)
-	for _, col := range ch.Changes.ByColumns(name) {
+	for _, col := range ch.changes.ByColumns(name) {
 		if held, ok := ch.heldValues(col, pre, row, eventType); ok {
 			values[col] = held
 		}
 	}
-	ch.Changes.Changed(ctx, name, id, values)
+	ch.changes.Changed(ctx, name, id, values)
 }
 
 // changePre is the row as it stood before this write: the audit

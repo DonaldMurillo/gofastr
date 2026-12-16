@@ -41,7 +41,7 @@ func TestStreamCarriesStaleFramesAndCleansUp(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
 	e := uniq("ent")
-	spec := listRegion(e, "grp")
+	spec := listRegion(h, e, "grp")
 	s.put(e, map[string]any{"id": "1", "grp": "a", "val": "SECRET-VALUE"})
 	mgr := island.NewManager(island.WithSSEHeartbeat(50 * time.Millisecond))
 	h.Attach(mgr)
@@ -68,8 +68,7 @@ func TestStreamCarriesStaleFramesAndCleansUp(t *testing.T) {
 		if _, status := syncAs(h, "u1", syncRequest{C: conn, Subs: []syncSub{{I: 2, D: d}}, Recs: map[string]map[string]string{e: {"1": ""}}}); status != http.StatusOK {
 			t.Fatalf("sync status %d", status)
 		}
-		h.Changed(WithHub(context.Background(), h), e, "1", map[string]any{"grp": "a"})
-		Flush(WithHub(context.Background(), h))
+		h.Changed(context.Background(), e, "1", map[string]any{"grp": "a"})
 		out = readUntil(t, resp.Body, `{"s":[0,2]}`)
 		if !regexp.MustCompile(`id: \d+\nevent: live\ndata: \{"s":\[0,2\]\}`).MatchString(out) {
 			t.Fatalf("stale frame is not a numbered live event:\n%s", out)
@@ -122,13 +121,13 @@ func TestFanoutCarriesTopicsToOtherReplicas(t *testing.T) {
 	}
 	b.Attach(island.NewManager()) // only a replica serving pages listens
 	e := uniq("ent")
-	valField(e)
+	valField(b, e) // a registers nothing: it still sends its writes
 	c := newFakeConn("far", "u1")
 	b.Open(c)
 	cs, _ := b.conn("far", "u1")
-	b.register(cs, recordsSub, []string{recordTopic(e, "7")})
+	b.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "7")}})
 
-	a.Changed(WithHub(context.Background(), a), e, "7", nil)
+	a.Changed(context.Background(), e, "7", nil)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		c.mu.Lock()
@@ -144,7 +143,7 @@ func TestFanoutCarriesTopicsToOtherReplicas(t *testing.T) {
 	}
 	c.take()
 	stopB()
-	a.Changed(WithHub(context.Background(), a), e, "7", nil)
+	a.Changed(context.Background(), e, "7", nil)
 	time.Sleep(50 * time.Millisecond)
 	if got := c.take(); slices.Contains(got, recordsSub) {
 		t.Fatal("a stopped replica still received changes")

@@ -64,7 +64,7 @@ func TestWritesTellTheSinkOldAndNewByValues(t *testing.T) {
 	}))
 	ch := NewCrudHandler(cards, conn)
 	sink := &recordingSink{by: []string{"lane"}}
-	ch.Changes = sink
+	ch.changes = sink
 	ctx := handler.SetUser(context.Background(), &testUser{id: "alice"})
 
 	row, err := ch.CreateOne(ctx, map[string]any{"lane": "todo", "title": "a"})
@@ -110,7 +110,7 @@ func TestNestedWriteDoesNotBorrowPreImage(t *testing.T) {
 	}))
 	ch := NewCrudHandler(cards, conn)
 	sink := &recordingSink{by: []string{"lane"}}
-	ch.Changes = sink
+	ch.changes = sink
 	ctx := handler.SetUser(context.Background(), &testUser{id: "alice"})
 	a, _ := ch.CreateOne(ctx, map[string]any{"lane": "x"})
 	sink.last(t)

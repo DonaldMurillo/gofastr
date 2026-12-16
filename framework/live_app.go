@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/live"
@@ -16,21 +17,28 @@ const livePurpose = "gofastr/live/region/v1"
 
 // liveState is the App's live data hub and how it was configured.
 type liveState struct {
-	hub    *livehub.Hub
-	opts   []live.Option
-	attach sync.Once
+	hub                  *livehub.Hub
+	handle               *live.Live
+	minWindow, maxWindow time.Duration
+	attach               sync.Once
 }
 
-// WithLive configures live data regions and fields, such as
-// live.Window. Live data works without it; the option only changes
-// defaults.
-func WithLive(opts ...live.Option) AppOption {
-	return func(a *App) { a.live.opts = append(a.live.opts, opts...) }
+// WithLiveWindow bounds the window over which live stale frames batch: a
+// frame goes out at once after a quiet spell, then frames batch over a
+// window that grows from min to max under load. The defaults are 100 ms
+// and 400 ms. Island updates are never held back by it.
+func WithLiveWindow(min, max time.Duration) AppOption {
+	return func(a *App) { a.live.minWindow, a.live.maxWindow = min, max }
 }
 
-// buildLive creates the hub, keys its descriptors from the app secret,
-// serves its endpoints, puts it on every request and joins it to the
-// fanout.
+// Live returns the App's live data registry: its regions, fields and
+// mutations, and Changed for writes outside the CRUD routes. The sync and
+// mutation endpoints and the stream hooks attach on the first
+// registration.
+func (a *App) Live() *live.Live { return a.live.handle }
+
+// buildLive creates the hub and joins it to the fanout, so a replica that
+// registers nothing still sends its writes to the replicas that do.
 func (a *App) buildLive() {
 	h := livehub.New(livehub.Env{
 		Keys:      a.liveKeys(),
@@ -39,22 +47,14 @@ func (a *App) buildLive() {
 		InTx: func(ctx context.Context, fn func(ctx context.Context) error) error {
 			return a.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error { return fn(ctx) })
 		},
-		Logger: a.Logger(),
+		Activate: a.activateLive,
+		Logger:   a.Logger(),
 	})
-	for _, opt := range a.live.opts {
-		opt(h)
+	if a.live.minWindow > 0 {
+		h.SetWindow(a.live.minWindow, a.live.maxWindow)
 	}
 	a.live.hub = h
-	a.router.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			a.live.attach.Do(a.attachLive)
-			next.ServeHTTP(w, r.WithContext(livehub.WithHub(r.Context(), h)))
-		})
-	})
-	a.router.Post(livehub.SyncPath, http.HandlerFunc(h.ServeSync))
-	a.router.Post(livehub.MutationPath("{name}"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeMutation(w, r, r.PathValue("name"))
-	}))
+	a.live.handle = livehub.NewLive(h).(*live.Live)
 	if a.fanout != nil {
 		stop, err := h.SetFanout(a.fanout)
 		if err != nil {
@@ -65,6 +65,22 @@ func (a *App) buildLive() {
 			return nil
 		})
 	}
+}
+
+// activateLive serves the live endpoints and tracks the streams of every
+// mounted UI host from the next request on, when every host is mounted.
+func (a *App) activateLive() {
+	h := a.live.hub
+	a.router.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a.live.attach.Do(a.attachLive)
+			next.ServeHTTP(w, r)
+		})
+	})
+	a.router.Post(livehub.SyncPath, http.HandlerFunc(h.ServeSync))
+	a.router.Post(livehub.MutationPath("{name}"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeMutation(w, r, r.PathValue("name"))
+	}))
 }
 
 // liveKeys signs with the current secret and verifies with the previous
@@ -83,15 +99,7 @@ func (a *App) liveKeys() [][]byte {
 	return keys
 }
 
-func (a *App) withLive(ctx context.Context) context.Context {
-	if a.live.hub == nil || livehub.FromContext(ctx) != nil {
-		return ctx
-	}
-	return livehub.WithHub(ctx, a.live.hub)
-}
-
-// attachLive tracks the streams of every mounted UI host. It runs once,
-// on the first request, when every host is mounted.
+// attachLive tracks the streams of every mounted UI host.
 func (a *App) attachLive() {
 	for _, m := range a.mountables {
 		if ui, ok := m.(*uihost.UIHost); ok && ui.Islands != nil {

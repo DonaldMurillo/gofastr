@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
@@ -87,19 +86,17 @@ func contentTag(html render.HTML) string {
 }
 
 // RenderRegion renders region name with params as the caller on ctx and
-// wraps it in the element core-ui/live syncs. Without a hub on ctx
-// it renders the content in a plain wrapper.
-func RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
+// wraps it in the element core-ui/live syncs.
+func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
 	if p == nil {
 		p = map[string]string{}
 	}
 	html, err := spec.Render(ctx, p)
 	if err != nil {
-		slog.Default().Warn("live: region render failed", "region", spec.Name, "err", err)
+		h.env.Logger.Warn("live: region render failed", "region", spec.Name, "err", err)
 		html = ""
 	}
-	h := FromContext(ctx)
-	if h == nil || len(h.env.Keys) == 0 {
+	if len(h.env.Keys) == 0 {
 		return render.Tag("div", nil, html)
 	}
 	return render.Tag("div", map[string]string{
@@ -109,12 +106,11 @@ func RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) re
 }
 
 // RenderField renders column of row and binds it to the record.
-func RenderField(ctx context.Context, spec *FieldSpec, row map[string]any) render.HTML {
+func (h *Hub) RenderField(ctx context.Context, spec *FieldSpec, row map[string]any) render.HTML {
 	if row == nil {
 		row = map[string]any{}
 	}
 	attrs := map[string]string{"data-cui-live-field": spec.Entity + "." + spec.Column}
-	h := FromContext(ctx)
 	if id, ok := rowKey(row, h.keyColumn(spec.Entity)); ok {
 		attrs["data-cui-live-id"] = id
 		attrs["data-cui-live-version"] = Version(row)
@@ -125,8 +121,7 @@ func RenderField(ctx context.Context, spec *FieldSpec, row map[string]any) rende
 // OptionAttrs is the markup of a control that sets column of row to value
 // through mutation: a submit button core-ui/live turns into an
 // optimistic write, and a plain form post without script.
-func OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]any, m *MutationSpec, value string) map[string]string {
-	h := FromContext(ctx)
+func (h *Hub) OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]any, m *MutationSpec, value string) map[string]string {
 	id, _ := rowKey(row, h.keyColumn(spec.Entity))
 	version := Version(row)
 	predicted := make(map[string]any, len(row)+2)
@@ -158,7 +153,7 @@ const SyncPath = "/__gofastr/live"
 func MutationPath(name string) string { return SyncPath + "/m/" + name }
 
 func (h *Hub) keyColumn(entity string) string {
-	if h == nil || h.env.KeyColumn == nil {
+	if h.env.KeyColumn == nil {
 		return "id"
 	}
 	if k := h.env.KeyColumn(entity); k != "" {
