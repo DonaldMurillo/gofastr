@@ -729,27 +729,32 @@ func TestFragmentBackRestoresKeyedRail(t *testing.T) {
 
 // TestRapidFragmentBackForwardKeepsRail: Back and then Forward across an
 // in-page #anchor jump while a component sheet is still loading leave
-// each entry's rail offset as it was. Each move puts the rail back at
-// once, so the next move records the entry it leaves correctly, and a
-// settle pass queued behind the sheet runs only while its entry is the
-// one shown. Before the fix the restore waited for the sheet, so Forward
-// recorded the fragment entry's 250 under the earlier entry, and the
-// next Back restored 250 instead of 50.
+// each entry's rail offset and window scroll as they were. Each move
+// puts the rail and the window back at once, so the next move records
+// the entry it leaves correctly, and a settle pass queued behind the
+// sheet runs only while its entry is the one shown. Before the fix the
+// restore waited for the sheet, so Forward recorded the fragment entry's
+// 250 under the earlier entry, and the next Back restored 250 instead of
+// 50; once the rail went back at once, the window still waited, so
+// Forward recorded the fragment entry's scrollY 400 under the earlier
+// entry and the next Back restored 400 instead of 120.
 func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
 	srv := railSite(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	const top = `document.getElementById('rail').scrollTop`
-	var forwardTop, backTop float64
+	var forwardTop, backTop, forwardY, backY float64
 	var soft, pending bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/rail-a"),
 		chromedp.WaitVisible(chromedp.ID(`rail-a`)),
-		chromedp.Evaluate[chromedp.Void](`window.__soft = 1; document.getElementById('rail').scrollTop = 50`),
+		// A page tall enough for the window to scroll as well as the rail.
+		chromedp.Evaluate[chromedp.Void](`window.__soft = 1; document.querySelector('main').insertAdjacentHTML('beforeend', '<div style="height:3000px"></div>')`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('rail').scrollTop = 50; window.scrollTo(0, 120)`),
 		chromedp.Sleep(250*time.Millisecond),
 		chromedp.Click(chromedp.ID(`to-frag`)),
 		chromedp.Poll[chromedp.Void](`location.hash === '#frag'`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('rail').scrollTop = 250`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('rail').scrollTop = 250; window.scrollTo(0, 400)`),
 		chromedp.Sleep(250*time.Millisecond),
 		// The page now renders a component whose sheet takes 1.5s, so
 		// each traversal's settle pass waits for it.
@@ -762,10 +767,12 @@ func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`!!document.querySelector('link[data-cui-style="slow"]')?.sheet`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(300*time.Millisecond), // the settle pass and its double-rAF
 		chromedptest.EvalInto(top, &forwardTop),
+		chromedptest.EvalInto(`window.scrollY`, &forwardY),
 		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Poll[chromedp.Void](`location.hash === ''`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(400*time.Millisecond),
 		chromedptest.EvalInto(top, &backTop),
+		chromedptest.EvalInto(`window.scrollY`, &backY),
 		chromedptest.EvalInto(`window.__soft === 1`, &soft),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -778,5 +785,11 @@ func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
 	}
 	if backTop < 45 || backTop > 55 {
 		t.Errorf("Back again: rail scrollTop = %v, want ≈50 (the earlier entry's offset)", backTop)
+	}
+	if forwardY < 395 || forwardY > 405 {
+		t.Errorf("Forward: window.scrollY = %v after the sheet loaded, want ≈400 (the fragment entry's scroll)", forwardY)
+	}
+	if backY < 115 || backY > 125 {
+		t.Errorf("Back again: window.scrollY = %v, want ≈120 (the earlier entry's scroll)", backY)
 	}
 }

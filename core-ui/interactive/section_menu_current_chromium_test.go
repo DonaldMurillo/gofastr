@@ -82,6 +82,8 @@ func TestSectionMenuServerAndBrowserKeyAlike(t *testing.T) {
 			{Label: "Encoded slash", Href: "/docs/a%2Fb"},
 			{Label: "Café", Href: "/café"},
 			{Label: "Thé", Href: "/th%C3%A9"},
+			{Label: "Pipe", Href: "/a|b%2Fc"},
+			{Label: "Caret", Href: "/a^b"},
 		}}}}
 	})
 	runSectionMenuCases(t, []sectionMenuCase{
@@ -91,6 +93,22 @@ func TestSectionMenuServerAndBrowserKeyAlike(t *testing.T) {
 		{"raw Unicode href", menu + "/caf%C3%A9", []string{"Café"}, []string{"Café"}},
 		{"escaped Unicode href", menu + "/thé", []string{"Thé"}, []string{"Thé"}},
 		{"fragment on the href and the URL", menu + "/orders?status=open#details", []string{"Open"}, []string{"Open"}},
+		// Chromium requests /a%7Cb%2Fc and /a%5Eb for these.
+		{"raw |", menu + "/a|b%2Fc", []string{"Pipe"}, []string{"Pipe"}},
+		{"raw ^", menu + "/a^b", []string{"Caret"}, []string{"Caret"}},
+	})
+	// A ? inside a fragment is no query, on either side.
+	frag := serveSectionMenu(t, func(r *http.Request) SectionMenuConfig {
+		ctx := render.WithRequestPath(r.Context(), r.URL.Path)
+		ctx = render.WithRequestEscapedPath(ctx, r.URL.EscapedPath())
+		ctx = render.WithRequestQuery(ctx, r.URL.RawQuery)
+		return SectionMenuConfig{Ctx: ctx, Groups: []SectionGroup{{Label: "Pages", Items: []SectionItem{
+			{Label: "Details", Href: "/orders#details?spec"},
+			{Label: "Ask", Href: "/ask"},
+		}}}}
+	})
+	runSectionMenuCases(t, []sectionMenuCase{
+		{"? in the href's fragment", frag + "/orders?page=2", []string{"Details"}, []string{"Details"}},
 	})
 }
 

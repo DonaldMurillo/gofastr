@@ -244,6 +244,7 @@ nav	2	_plainLoadPage
 nav	2	_pos
 nav	2	_pushPub
 nav	2	_pushURL
+nav	2	_putScroll
 nav	2	_restoreKeyed
 nav	2	_restoreReloadState
 nav	2	_routeMatch

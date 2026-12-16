@@ -398,6 +398,8 @@ func TestSectionMenuKeysLinksLikeTheBrowser(t *testing.T) {
 			{Label: "Slash", Href: "/docs/a/b"},
 			{Label: "Encoded slash", Href: "/docs/a%2Fb"},
 			{Label: "Café", Href: "/café"},
+			{Label: "Pipe", Href: "/a|b%2Fc"},
+			{Label: "Caret", Href: "/a^b"},
 		}}}}
 	}
 	// What app.WithRequest attaches for a request to target.
@@ -419,6 +421,11 @@ func TestSectionMenuKeysLinksLikeTheBrowser(t *testing.T) {
 		{"plain / from the request", menu(req("/docs/a/b"), ""), "Slash"},
 		{"escaped Unicode from the request", menu(req("/caf%C3%A9"), ""), "Café"},
 		{"raw Unicode current path", menu(nil, "/café"), "Café"},
+		// Chromium requests /a%7Cb%2Fc and /a%5Eb for these hrefs.
+		{"escaped | from the request", menu(req("/a%7Cb%2Fc"), ""), "Pipe"},
+		{"escaped ^ from the request", menu(req("/a%5Eb"), ""), "Caret"},
+		{"raw | current path", menu(nil, "/a|b%2Fc"), "Pipe"},
+		{"raw ^ current path", menu(nil, "/a^b"), "Caret"},
 	} {
 		resolved, _ := resolveSectionMenuActive(tc.cfg)
 		if got, _, _ := activeItem(resolved); got.Label != tc.want {
@@ -430,10 +437,25 @@ func TestSectionMenuKeysLinksLikeTheBrowser(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		"/café/": "/caf%C3%A9", "/caf%C3%A9": "/caf%C3%A9", "/a b": "/a%20b", "/a%2Fb": "/a%2Fb", `/q"<>`: "/q%22%3C%3E",
+		"/a|b": "/a%7Cb", "/a^b": "/a%5Eb", "/a%7Cb": "/a%7Cb",
 	} {
 		if got := sectionMenuBarePath(in); got != want {
 			t.Errorf("sectionMenuBarePath(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A ? inside a link's fragment is no query: /orders#details?spec names
+// the /orders screen and is current on /orders?page=2, as the activelink
+// module marks it.
+func TestSectionMenuFragmentQuestionIsNoQuery(t *testing.T) {
+	cfg := SectionMenuConfig{CurrentPath: "/orders?page=2", Groups: []SectionGroup{{Label: "G", Items: []SectionItem{
+		{Label: "Details", Href: "/orders#details?spec"},
+		{Label: "Ask", Href: "/ask"},
+	}}}}
+	resolved, _ := resolveSectionMenuActive(cfg)
+	if got, _, _ := activeItem(resolved); got.Label != "Details" {
+		t.Errorf("current link on /orders?page=2 = %q, want Details", got.Label)
 	}
 }
 
