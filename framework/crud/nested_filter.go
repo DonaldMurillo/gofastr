@@ -583,9 +583,12 @@ func resolvedTable(target *entity.Entity, rel entity.Relation) string {
 	return rel.Entity
 }
 
+// scopeNestedFiltersInProcess scopes an in-process read's nested filters; a
+// Reader's read also refuses a target the caller may not read, as the route
+// does.
 func (ch *CrudHandler) scopeNestedFiltersInProcess(ctx context.Context, filters []nestedFilter) error {
 	if len(filters) == 0 {
 		return nil
 	}
-	return ch.scopeNestedFilters(ctx, filters, false)
+	return ch.scopeNestedFilters(ctx, filters, inScopedReader(ctx))
 }

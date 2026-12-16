@@ -47,6 +47,69 @@ framework.OnBeforeGet(app, "posts", func(ctx context.Context, p *hook.GetPayload
 - **`AfterList` / `AfterGet` redaction:** Mutate fields in place using **wire JSON keys** (`camelCase` by default, e.g., `"internalNotes"`, not `"internal_notes"`). Register masks on **both** `AfterGet` and `AfterList` so every surface (List, Get, cursor pages, `?include=`, `_events`, create/update responses) stays consistent, and pair with `NoQuery` so callers can't leak masked values via filters or sorts (or use `Hidden` to exclude columns in SQL).
 - **`AfterList` must preserve row count:** Never drop or add rows in `AfterList` (returns `500` on HTTP / error in process)—filter visibility in `BeforeList`. Because streaming lists (`?stream=true`) don't buffer rows, `?stream=true` returns `400` when any `AfterList` hook is registered (auto-streaming falls back to buffered).
 
+## Scoped reads (`App.Reader`)
+
+`App.Reader(ctx, "issues")` returns a `crud.Reader` that reads the entity
+the way `GET /issues` would for the caller on `ctx`. Every method runs the
+route's gates first: sign-in unless `Exposure.Public`, `Access.Read`, the
+owner and the tenant. Then it reads under `ReadScope`, soft delete, the
+`BeforeList`/`BeforeGet` hooks, the masks and the `AfterList`/`AfterGet`
+hooks. The entity's CRUD routes do not have to be mounted, so an app that
+turns routes off (`Exposure.CRUD: false`) still gets the routes' checks on
+its own screens. `CrudHandler.Reader(ctx)` builds the same thing from a
+handler you already hold.
+
+```go
+issues, err := app.Reader(r.Context(), "issues")
+if err != nil {
+    return err
+}
+page, err := issues.List(crud.ListOptions{Limit: 50})
+if err != nil {
+    return err
+}
+ids := make([]string, len(page))
+for i, row := range page {
+    ids[i] = row["id"].(string)
+}
+// One query for the whole page. Only blockers the caller may read count.
+blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
+```
+
+- `Get` answers the same not-found error for a missing row and for one the
+  caller may not read (`crud.IsNotFound` reports true for both), so a
+  caller cannot probe ids.
+- `List`, `Count`, `Exists`, `CountRelated` and `ExistsRelated` refuse a
+  caller the list route refuses with an error wrapping `crud.ErrForbidden`,
+  on an empty page too.
+- `Count` and `Exists` count what `List` returns. `AfterList` may not add
+  or drop rows, so the count never includes a row the list hides.
+- `CountRelated(relation, ids, opts)` counts, for each id, the related rows
+  the caller may read: the target's own gates, scopes and `BeforeList`
+  apply (and `BeforeGet` for a to-one relation, as `?include=` runs it).
+  A many-to-many link row must also pass its join entity's scopes and
+  hooks. A parent the caller may not read counts zero, and every id comes
+  back in the map. `opts` filters the target rows with `Filters`, `Where`
+  and `Search`. The ids run in one grouped query per 400.
+- `ExistsRelated` is `CountRelated` answering whether each count is above
+  zero.
+- `Get` and `List` includes, and `NestedFilters`, check that the caller may
+  read the target, and reach a target with CRUD off.
+- `ProjectEvent(ev)` shows a lifecycle event of this entity as `Get` would
+  show its record, mounted or not. It refuses an event of another entity
+  or version. `App.ProjectEvent` keeps refusing entities without routes.
+- A Reader made from a context inside `App.InTx` reads through that
+  transaction, so it sees the transaction's own writes.
+
+The `CrudHandler` methods (`GetOne`, `ListAll`, `CountAll`) stay the
+trusted internal handle: they skip the route gates and, without
+`crud.WithReadHooks`, the read hooks. Use them for jobs and
+read-modify-write; use a Reader wherever rows reach a user.
+
+A Reader cannot sort or filter by a relation count before pagination. To
+keep rows that have a matching related row, use `ListOptions.NestedFilters`,
+which the Reader scopes to the related rows the caller may read.
+
 ## Transactions & `App.InTx`
 
 Inside a hook, get the active `*sql.Tx` from `framework.TxFromContext(ctx)` so your SQL commits or rolls back atomically with the CRUD write:
@@ -99,7 +162,7 @@ transaction has already committed.
 | `?include=` children | Runs the child entity's `BeforeList`/`AfterList` (and `BeforeGet`/`AfterGet` for to-one relations). |
 | `_events` SSE deliveries | Evaluates each subscriber's `BeforeList`/`BeforeGet` and redacts with `AfterGet` at delivery time. |
 | Create/update HTTP responses | Runs `BeforeGet`/`AfterGet` on the returned body (if `BeforeGet` hides the written row, responds with its ID only). |
-| In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | Skips read hooks by default so background code and read-modify-write see stored values. Pass `crud.WithReadHooks(ctx)` whenever rows reach an end user (generated `entityui` screens opt in automatically). |
+| In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | Skips read hooks by default so background code and read-modify-write see stored values. Pass `crud.WithReadHooks(ctx)` whenever rows reach an end user (generated `entityui` screens opt in automatically), or read through `App.Reader`, which also runs the route gates. |
 
 `SumAll` and `GroupCountAll` accept a column name or its configured JSON
 name. For example, with default casing, `total_cents` and `totalCents`

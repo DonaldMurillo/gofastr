@@ -25,6 +25,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
+  `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
+  `Count`, `Exists`, `CountRelated`, `ExistsRelated` and `ProjectEvent`
+  run every gate a GET runs for the caller on `ctx`, whether or not the
+  entity's CRUD routes are mounted. `CountRelated` counts a page's related
+  rows in one grouped query and never counts a row the caller cannot read.
+  See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
+
 ### Changed
 
 - **BREAKING: OAuth replay protection requires durable storage in production.**
