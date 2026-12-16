@@ -64,7 +64,8 @@ func TestRatingFractionalPartialFill(t *testing.T) {
 		`aria-label="4.8 out of 5"`,
 		`data-value="4.8"`,
 		`is-partial`,
-		`width="19.2" height="24" viewBox="0 0 19.2 24" class="fui-rating-display__fill"`,
+		`x="0" y="0" width="19.2" height="24" viewBox="0 0 19.2 24" class="fui-rating-display__fill fui-rating-display__fill--ltr"`,
+		`x="4.8" y="0" width="19.2" height="24" viewBox="4.8 0 19.2 24" class="fui-rating-display__fill fui-rating-display__fill--rtl"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("4.8 rating missing %q:\n%s", want, out)
@@ -112,9 +113,21 @@ func TestRatingSheetHasNoTapTargets(t *testing.T) {
 	}
 }
 
-func TestRatingRTLMirrorsOnlyBuiltInGlyphs(t *testing.T) {
+func TestRatingRTLClipsWithoutMirroringGlyphs(t *testing.T) {
 	css := ratingDisplayStyle.Entry().CSSFor(theme.Default())
-	if !strings.Contains(css, `:dir(rtl) .fui-rating-display__glyph.is-partial:not(.is-custom) > svg`) {
-		t.Error("RTL partial fill must leave asymmetric custom glyphs facing their original direction")
+	if strings.Contains(css, "scaleX(-1)") {
+		t.Errorf("RTL partial fill must clip from the right instead of mirroring asymmetric glyphs:\n%s", css)
+	}
+	for _, want := range []string{
+		`:dir(rtl) .fui-rating-display__fill--ltr`,
+		`:dir(rtl) .fui-rating-display__fill--rtl`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("RTL partial fill sheet missing %q:\n%s", want, css)
+		}
+	}
+	thumb := string(Rating(RatingDisplayConfig{Value: 3.5, Shape: RatingShapeThumb}))
+	if !strings.Contains(thumb, `x="12" y="0" width="12" height="24" viewBox="12 0 12 24" class="fui-rating-display__fill fui-rating-display__fill--rtl"`) {
+		t.Errorf("3.5 thumb rating missing right-aligned RTL clip:\n%s", thumb)
 	}
 }

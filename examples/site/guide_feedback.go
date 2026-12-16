@@ -1055,9 +1055,13 @@ func exampleRecordSummaryMinimalVsFull() render.HTML {
 				Href:    "/docs/",
 				Variant: ui.ButtonPrimary,
 			}),
-			ui.Button(ui.ButtonConfig{
-				Label:   "Acknowledge",
-				Variant: ui.ButtonSecondary,
+			ui.ToggleAction(ui.ToggleActionConfig{
+				ID:               "guide-record-ack",
+				Endpoint:         "/__site/toggle/noop",
+				UntoggleEndpoint: "/__site/toggle/noop",
+				IdleLabel:        "Acknowledge",
+				CommittedLabel:   "Acknowledged",
+				Variant:          ui.ButtonSecondary,
 			}),
 		),
 		Footer: ui.Muted(render.Text("Verified by automated canary · Zero rollbacks")),

@@ -693,7 +693,7 @@ func exampleOptimisticDeleteFailure() render.HTML {
 			ID:       "guide-opt-delete-fail-region",
 			Pad:      ui.BoxPadMD,
 			Outlined: true,
-		}, html.Paragraph(html.TextConfig{}, render.Text("Protected row n1 stays intact after a 422 refusal."))),
+		}, gallery.RenderOptimisticCreateList(gallery.InitialOptimisticNotes)),
 		"guide-opt-delete-fail-list",
 	)
 	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},

@@ -667,8 +667,9 @@ func setupServer() *framework.App {
 		Modal:       []string{"/components/modal"},
 		Drawer:      []string{"/components/drawer"},
 		BottomSheet: []string{"/components/bottomsheet"},
-		Sidebar:     []string{"/components/sidebar", "/components/sidebardrawertrigger"},
+		Sidebar:     []string{"/components/sidebardrawertrigger"},
 	})
+	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarConfig(), "/components/sidebar")
 	gallery.MountDemoFormRoute(fwApp.Router(), func(slug string) string { return "/components/" + slug })
 
 	// Toast stack anchored top-right; auto-mount so every page can fire one.

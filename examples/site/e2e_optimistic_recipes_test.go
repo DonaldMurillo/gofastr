@@ -417,9 +417,13 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 	sink.listen(ctx)
 
 	const listHTML = `document.querySelector('[data-cui-signal="guide-opt-delete-fail-list"]').innerHTML`
+	const listItemCount = `document.querySelectorAll('[data-cui-signal="guide-opt-delete-fail-list"] [data-opt-id]').length`
+	const n1Present = `!!document.querySelector('[data-cui-signal="guide-opt-delete-fail-list"] [data-opt-id="n1"]')`
 	const trigger = `document.getElementById('guide-opt-delete-fail-btn')`
 
 	var beforeHTML, afterHTML string
+	var beforeCount, afterCount int
+	var n1Before, n1After bool
 	var dialogVisible bool
 	err := chromedp.Do(ctx,
 		chromedptest.Send(runtime.Enable, cdp.Empty{}),
@@ -427,6 +431,8 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 		chromedp.Navigate(base+"/components/optimisticdelete"),
 		pageReady(),
 		chromedptest.EvalInto(listHTML, &beforeHTML),
+		chromedptest.EvalInto(listItemCount, &beforeCount),
+		chromedptest.EvalInto(n1Present, &n1Before),
 		// Open the dedicated "will fail" confirm dialog.
 		chromedp.Evaluate[chromedp.Void](trigger+`.click()`),
 		waitFor(`!!document.querySelector('dialog[role="alertdialog"][open]')`),
@@ -438,11 +444,19 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 		waitRejectSeen(sink, "/__site/optimistic/delete/fail"),
 		chromedp.Sleep(200*time.Millisecond), // negative window: the failed delete must not rewrite the list region
 		chromedptest.EvalInto(listHTML, &afterHTML),
+		chromedptest.EvalInto(listItemCount, &afterCount),
+		chromedptest.EvalInto(n1Present, &n1After),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 
+	if beforeCount == 0 {
+		t.Fatal("expected non-empty rendered list rows before delete")
+	}
+	if !n1Before {
+		t.Fatal("expected [data-opt-id=\"n1\"] row to be present before delete")
+	}
 	if !dialogVisible {
 		t.Fatal("confirm dialog did not open after clicking the failing delete trigger")
 	}
@@ -452,16 +466,31 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 	if beforeHTML != afterHTML {
 		t.Errorf("list innerHTML changed after a failed delete — must be byte-identical\nbefore: %s\n--after: %s", beforeHTML, afterHTML)
 	}
-	if !strings.Contains(afterHTML, "n1") {
-		t.Error("n1 disappeared from the list after a failed delete — the row MUST remain")
+	if beforeCount != afterCount {
+		t.Errorf("list item count changed after a failed delete: before=%d after=%d (want unchanged)", beforeCount, afterCount)
+	}
+	if !n1After {
+		t.Error("[data-opt-id=\"n1\"] disappeared from the list after a failed delete — the row MUST remain")
 	}
 
-	if !sink.rejectSeen("/__site/optimistic/delete/fail") {
-		t.Error("expected a network-error entry for /__site/optimistic/delete/fail (the demo's 422); none was seen — the reject path may not have fired")
+	if !rejectStatusSeen(sink, "/__site/optimistic/delete/fail", 422) {
+		t.Error("expected an HTTP 422 network-error entry for /__site/optimistic/delete/fail; none was seen — the reject path may not have fired")
 	}
 	if errs := sink.errorsExcludingExpectedReject("/__site/optimistic/delete/fail"); len(errs) > 0 {
 		t.Errorf("failed delete produced %d non-reject console/CSP/network error(s):\n  %s",
 			len(errs), strings.Join(errs, "\n  "))
 	}
 	resetOptimisticNotes()
+}
+
+func rejectStatusSeen(sink *consoleErrSink, path string, status int) bool {
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	code := fmt.Sprintf("%d", status)
+	for _, e := range sink.errs {
+		if e.matchesReject([]string{path}) && strings.Contains(e.text, code) {
+			return true
+		}
+	}
+	return false
 }

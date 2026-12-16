@@ -19,6 +19,32 @@
 // the supersede rule (NS._navLive) see one counter.
 
   // -----------------------------------------------------------------------
+  // Router: known routes from screen registration. Navigation's own
+  // table, so the embed composition, which never navigates, carries
+  // none of it; the kernel reads the inline block into
+  // window.__gofastr_routes before this runs.
+  // -----------------------------------------------------------------------
+  const routes = new Map(); // path → { preload, layouts, redirect, docScripts }
+  const registerRoutes = (routeList) => {
+    if (!Array.isArray(routeList)) return;
+    for (const r of routeList) {
+      routes.set(r.path ?? r.Path, {
+        // Prefetch mode: '' (never) | 'hover' | 'visible' | 'eager'.
+        preload: r.preload ?? r.Preload ?? '',
+        // Layout chain as layer keys, outermost → innermost.
+        layouts: r.layouts ?? r.Layouts ?? [],
+        redirect: r.redirect ?? r.Redirect ?? '',
+        // Document-lifetime scripts in scope for this route (src
+        // values). Nav compares the destination's set against the live
+        // document's data-cui-doc scripts; a difference is a document
+        // boundary, never a partial swap.
+        docScripts: r.docScripts ?? r.DocScripts ?? [],
+      });
+    }
+  };
+  registerRoutes(window.__gofastr_routes);
+
+  // -----------------------------------------------------------------------
   // Screen cache: stores rendered screens for instant back-navigation.
   // Each entry records the layout LAYER its html renders below ('' = a
   // layout-less page's whole <main>), so replaying it swaps exactly the
@@ -478,37 +504,31 @@
   }, { capture: true, passive: true });
   addEventListener('visibilitychange', () => document.hidden && _persistScroll());
   addEventListener('pagehide', _persistScroll);
-  // A persistent disclosure's arrival state, one rule for the boot pass
-  // below and headless-disclosure (NS._restoreDisclosure): open while it
-  // holds the current page's link (the data-cui-activelink mark the
-  // activelink module owns), else as the session stored it.
-  const _restoreDisclosure = (d) => {
-    const k = d.getAttribute('data-hui-disclosure-persist');
-    if (!k) return;
-    let s = '1';
-    if (!d.querySelector('a[data-cui-activelink][aria-current="page"]')) {
-      try { s = sessionStorage.getItem('gofastr.disclosure.' + encodeURIComponent(k)); } catch (_) { return; }
-    }
-    if (s === '1') d.setAttribute('open', '');
-    else if (s === '0') d.removeAttribute('open');
-  };
   // Restores the entry's place at runtime boot (usually before first
   // paint): persistent disclosures first, so scroll containers measure
   // their real height, then keyed scroll containers, the active TOC
   // anchor and the window offset. A URL fragment wins for the window and
   // names the TOC anchor; a single guarded rAF settles if late sheets
   // shift layout height.
-  const _restoreReloadState = () => {
-    for (const d of document.querySelectorAll('details[data-hui-disclosure-persist]')) _restoreDisclosure(d);
-    const e = _bootEntry, restored = [];
+  // Puts each keyed scroll container ([data-cui-scroll-persist]) back
+  // at the offset an entry recorded for its key, 0 included, and marks
+  // it restored so a rail keeps it instead of revealing its current
+  // link. Returns the [element, offset] pairs it set. Shared by the
+  // boot restore and a Back/Forward that swaps the container in.
+  const _restoreKeyed = (keyed, restored = []) => {
     for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
-      const y = e[2]?.[el.getAttribute('data-cui-scroll-persist')];
+      const y = keyed?.[el.getAttribute('data-cui-scroll-persist')];
       if (typeof y === 'number') {
         el.scrollTop = y;
         el._cuiScrollRestored = true;
         restored.push([el, y]);
       }
     }
+    return restored;
+  };
+  const _restoreReloadState = () => {
+    for (const d of document.querySelectorAll('details[data-hui-disclosure-persist]')) _restoreDisclosure(d);
+    const e = _bootEntry, restored = _restoreKeyed(e[2]);
     const tocHref = location.hash || e[3];
     if (typeof tocHref === 'string' && tocHref) {
       for (const nav of document.querySelectorAll('[data-hui-toc], [data-hui-rail]')) {
@@ -650,13 +670,19 @@
     window.__gofastr._navShown = true;
     applyDocShell(root, cached || skipCSRF);
     if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) scrollToHash();
+    // A Back/Forward puts the entry's keyed containers back before the
+    // navigate listeners run, so a rail the swap replaced is marked
+    // restored when its module looks (sectionmenu keeps it rather than
+    // revealing the current link).
+    if (ps) _restoreKeyed(ps[2]);
     window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root } }));
     if (ps) {
       // Restore AFTER the navigate listeners ran: overlay scroll-lock
       // releases (panes, modals) fire on that event and would clamp the
       // restored position. Same guarded settle pass as scrollToHash, so
-      // a newer navigation's write always wins.
-      _settleScroll(() => window.scrollTo(ps[0], ps[1]));
+      // a newer navigation's write always wins; the containers again,
+      // once the incoming sheets have given them their height.
+      _settleScroll(() => { _restoreKeyed(ps[2]); window.scrollTo(ps[0], ps[1]); });
     }
   };
 
@@ -1282,6 +1308,9 @@
   // SPA navigation (scheme guard -> pushState -> loadPage). _originOK is read
   // via `this`, so it resolves at call time regardless of composition order.
   Object.assign(window.__gofastr, {
+    /** Register routes dynamically */
+    registerRoutes,
+
     _routeSeg,
     _routeMatch,
     _settleScroll,
@@ -1333,7 +1362,6 @@
     // deep links, intercept). Writing history around it leaves
     // currentPath stale and breaks scroll restoration.
     _pushURL,
-    _restoreDisclosure,
     // The tag for an entry a module writes around the choke point (the
     // intercept stack's raw entries, keeping currentPath on the page
     // under it): _entryTag(1) for a push, (0) for a replace keeping the

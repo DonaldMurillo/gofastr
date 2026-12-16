@@ -105,7 +105,7 @@ func TestSelectionControlHelpersBindFormAndName(t *testing.T) {
 	}
 
 	visible := string(sel.Checkbox("1048", "Invoice #1048"))
-	for _, want := range []string{`id="bulk-pay-1048"`, `name="paid"`, `value="1048"`, `form="bulk-pay"`, "Invoice #1048"} {
+	for _, want := range []string{`id="bulk-pay-paid-1048"`, `name="paid"`, `value="1048"`, `form="bulk-pay"`, "Invoice #1048"} {
 		if !strings.Contains(visible, want) {
 			t.Errorf("Checkbox missing %q:\n%s", want, visible)
 		}
@@ -115,7 +115,7 @@ func TestSelectionControlHelpersBindFormAndName(t *testing.T) {
 	}
 
 	row := string(sel.RowCheckbox("1046", "Select invoice #1046"))
-	for _, want := range []string{`id="bulk-pay-1046"`, `name="paid"`, `value="1046"`, `form="bulk-pay"`, "fui-visually-hidden"} {
+	for _, want := range []string{`id="bulk-pay-paid-1046"`, `name="paid"`, `value="1046"`, `form="bulk-pay"`, "fui-visually-hidden"} {
 		if !strings.Contains(row, want) {
 			t.Errorf("RowCheckbox missing %q:\n%s", want, row)
 		}
@@ -123,7 +123,7 @@ func TestSelectionControlHelpersBindFormAndName(t *testing.T) {
 
 	first := string(sel.RowCheckbox("a/b", "First"))
 	second := string(sel.RowCheckbox("a b", "Second"))
-	if !strings.Contains(first, `id="bulk-pay-a-b"`) || !strings.Contains(second, `id="bulk-pay-a-b-2"`) {
+	if !strings.Contains(first, `id="bulk-pay-paid-a-b"`) || !strings.Contains(second, `id="bulk-pay-paid-a-b-2"`) {
 		t.Errorf("colliding slugs should get unique scoped IDs:\nfirst=%s\nsecond=%s", first, second)
 	}
 }
@@ -200,7 +200,7 @@ func TestSelectionItemBindsCustomContent(t *testing.T) {
 		`name="member"`,
 		`value="ada"`,
 		`form="avatar-invite"`,
-		`id="avatar-invite-ada"`,
+		`id="avatar-invite-member-item-ada"`,
 		`aria-label="Select Ada Lovelace"`,
 		`class="fui-selection__item-content"`,
 		`AL`,
@@ -213,9 +213,12 @@ func TestSelectionItemBindsCustomContent(t *testing.T) {
 
 func TestSelectionIDsWithoutScope(t *testing.T) {
 	sel := SelectionConfig{Form: "bulk", Name: "rows"}
+	other := SelectionConfig{Form: "bulk", Name: "groups"}
 	items := []render.HTML{
 		sel.Checkbox("Sales/A", "First"), sel.RowCheckbox("sales-a", "Second"),
 		sel.Item("sales a", "Third", render.Text("Tile")),
+		sel.Checkbox("42", "Fourth"), sel.Item("42", "Fifth", render.Text("Tile")),
+		other.RowCheckbox("42", "Sixth"),
 	}
 	seen := map[string]bool{}
 	for _, item := range items {

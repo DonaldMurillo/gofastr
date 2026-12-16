@@ -242,11 +242,55 @@ func sectionMenuBarePath(p string) string {
 	return p
 }
 
-func sectionMenuPathsMatch(currentPath, href string) bool {
-	if currentPath == "" || href == "" || strings.HasPrefix(href, "#") {
-		return false
+// sectionMenuURLKey is a link's identity as the activelink module keys it: the bare path, then the
+// query as written.
+func sectionMenuURLKey(u string) string {
+	if i := strings.IndexByte(u, '?'); i >= 0 {
+		return sectionMenuBarePath(u[:i]) + u[i:]
 	}
-	return sectionMenuBarePath(currentPath) == sectionMenuBarePath(href)
+	return sectionMenuBarePath(u)
+}
+
+// sectionMenuMatcher answers which links are current at currentPath, by the rule the activelink
+// module applies in the browser, so the server's first paint and the client sweep mark the same
+// link. An href with its own query is current only at that exact URL. A query-less href names a
+// screen, current on that screen whatever its query, unless the menu also links the screen with a
+// query: then the menu is a tab strip over the screen's query states and each link, the
+// query-less "All" among them, is current only at its exact URL. exact reports which kind of
+// match it is.
+func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href string) (match, exact bool) {
+	if i := strings.IndexByte(currentPath, '#'); i >= 0 {
+		currentPath = currentPath[:i]
+	}
+	bare, cur := sectionMenuBarePath(currentPath), sectionMenuURLKey(currentPath)
+	strip := false
+	sectionMenuEachHref(cfg, func(href string) {
+		if p, _, ok := strings.Cut(sectionMenuURLKey(href), "?"); ok && p == bare {
+			strip = true
+		}
+	})
+	return func(href string) (bool, bool) {
+		if currentPath == "" || href == "" || strings.HasPrefix(href, "#") {
+			return false, false
+		}
+		if sectionMenuURLKey(href) == cur {
+			return true, true
+		}
+		return !strings.Contains(href, "?") && !strip && sectionMenuBarePath(href) == bare, false
+	}
+}
+
+// sectionMenuEachHref visits every link the menu renders, in document order.
+func sectionMenuEachHref(cfg SectionMenuConfig, visit func(string)) {
+	if cfg.Lead != nil {
+		visit(cfg.Lead.Href)
+	}
+	for _, g := range cfg.Groups {
+		visit(g.Href)
+		for _, it := range g.Items {
+			visit(it.Href)
+		}
+	}
 }
 
 func resolveSectionMenuActive(cfg SectionMenuConfig) (SectionMenuConfig, string) {
@@ -257,25 +301,41 @@ func resolveSectionMenuActive(cfg SectionMenuConfig) (SectionMenuConfig, string)
 	if _, _, hasActive := activeItem(cfg); hasActive || path == "" {
 		return cfg, path
 	}
-	if cfg.Lead != nil && sectionMenuPathsMatch(path, cfg.Lead.Href) {
-		lead := *cfg.Lead
-		lead.Active = true
-		cfg.Lead = &lead
-		return cfg, path
-	}
-	for gi, g := range cfg.Groups {
-		for ii, it := range g.Items {
-			if sectionMenuPathsMatch(path, it.Href) {
-				groups := append([]SectionGroup(nil), cfg.Groups...)
-				items := append([]SectionItem(nil), g.Items...)
-				items[ii].Active = true
-				groups[gi].Items = items
-				cfg.Groups = groups
-				return cfg, path
-			}
+	match := sectionMenuMatcher(cfg, path)
+	// The exact URL first: on /orders?status=open the "Open" link is current, not an earlier
+	// link to the same screen.
+	for _, wantExact := range []bool{true, false} {
+		hit := func(href string) bool { ok, exact := match(href); return ok && exact == wantExact }
+		if marked, ok := markSectionMenuActive(cfg, hit); ok {
+			return marked, path
 		}
 	}
 	return cfg, path
+}
+
+// markSectionMenuActive marks the first link hit accepts, lead first, on copies of the slices it
+// changes, so the caller's config is never mutated.
+func markSectionMenuActive(cfg SectionMenuConfig, hit func(href string) bool) (SectionMenuConfig, bool) {
+	if cfg.Lead != nil && hit(cfg.Lead.Href) {
+		lead := *cfg.Lead
+		lead.Active = true
+		cfg.Lead = &lead
+		return cfg, true
+	}
+	for gi, g := range cfg.Groups {
+		for ii, it := range g.Items {
+			if !hit(it.Href) {
+				continue
+			}
+			groups := append([]SectionGroup(nil), cfg.Groups...)
+			items := append([]SectionItem(nil), g.Items...)
+			items[ii].Active = true
+			groups[gi].Items = items
+			cfg.Groups = groups
+			return cfg, true
+		}
+	}
+	return cfg, false
 }
 
 func sectionMenuScope(cfg SectionMenuConfig) string {
@@ -300,8 +360,9 @@ func sectionMenuBody(cfg SectionMenuConfig, rail bool, resolvedPath string) rend
 	if rail && !cfg.NoPersist {
 		scope = sectionMenuScope(cfg)
 	}
+	match := sectionMenuMatcher(cfg, resolvedPath)
 	for _, g := range cfg.Groups {
-		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail, scope, resolvedPath))
+		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail, scope, match))
 	}
 	if cfg.Filter {
 		empty := cfg.FilterEmpty
@@ -353,7 +414,7 @@ func sectionMenuItems(g SectionGroup, scope string) (render.HTML, bool) {
 	return html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...), hasActive
 }
 
-func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope, resolvedPath string) render.HTML {
+func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope string, match func(string) (bool, bool)) render.HTML {
 	list, hasActive := sectionMenuItems(g, scope)
 	labelChildren := []render.HTML{}
 	if g.Eyebrow != "" {
@@ -362,7 +423,8 @@ func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope, res
 	}
 	label := html.Span(html.TextConfig{Class: "cui-section-menu__group-label"}, render.Text(g.Label))
 	if g.Href != "" {
-		groupActive := !hasActive && sectionMenuPathsMatch(resolvedPath, g.Href)
+		current, _ := match(g.Href)
+		groupActive := !hasActive && current
 		label = sectionMenuLink(SectionItem{Label: g.Label, Href: g.Href, Active: groupActive}, "cui-section-menu__group-label")
 	}
 	labelChildren = append(labelChildren, label,
