@@ -57,6 +57,7 @@ invariants:
       - test: core/mcp.TestSSEStreamLimitIsConfigurable
       - test: core/mcp.TestLoweredSSELimitDoesNotEvictRefusedReplacement
       - test: core/mcp.TestSSESeatKeyGroupsIPv6PrefixAndHonorsTrustedProxies
+      - test: core/mcp.TestSSESeatKeyIgnoresXFFFromUntrustedPeerWhenProxiesSet
 decisions:
   - id: connection-agnostic-subscriptions
     date: 2026-11-18

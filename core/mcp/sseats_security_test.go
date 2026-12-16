@@ -267,3 +267,51 @@ func TestSSESeatKeyGroupsIPv6PrefixAndHonorsTrustedProxies(t *testing.T) {
 		t.Fatalf("empty RemoteAddr should return anon: got %q", got)
 	}
 }
+
+// TestSSESeatKeyIgnoresXFFFromUntrustedPeerWhenProxiesSet: with
+// TrustedProxies set, a client that connects directly (its peer is not a
+// listed proxy) and sends a different X-Forwarded-For on every stream keeps
+// one seat key, so the per-caller cap still holds it.
+func TestSSESeatKeyIgnoresXFFFromUntrustedPeerWhenProxiesSet(t *testing.T) {
+	trusted := clientip.ParseProxies([]string{"10.0.0.1"})
+	ctx := clientip.WithTrusted(context.Background(), trusted)
+
+	keys := map[string]bool{}
+	for i, xff := range []string{"198.51.100.7", "198.51.100.8", "2001:db8:beef::1"} {
+		r := httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(ctx)
+		r.RemoteAddr = fmt.Sprintf("203.0.113.10:%d", 6000+i)
+		r.Header.Set("X-Forwarded-For", xff)
+		keys[sseSeatKey(ctx, r)] = true
+	}
+	if len(keys) != 1 || !keys["peer:203.0.113.10"] {
+		t.Fatalf("SECURITY: [mcp-sse-seats] an untrusted peer's rotating X-Forwarded-For changed its seat key: got %v, want only peer:203.0.113.10", keys)
+	}
+
+	s := NewServer()
+	s.SetSSESeatCap(2)
+	h := s.ServeSSE("/sse")
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	attempts := make([]*streamAttempt, 3)
+	for i := range attempts {
+		at := &streamAttempt{rec: httptest.NewRecorder(), done: make(chan struct{})}
+		req := httptest.NewRequest(http.MethodGet, "/sse", nil).WithContext(streamCtx)
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", 20+i))
+		req.RemoteAddr = fmt.Sprintf("203.0.113.10:%d", 20000+streamPort.Add(1))
+		go func() {
+			defer close(at.done)
+			h.ServeHTTP(at.rec, req)
+		}()
+		attempts[i] = at
+	}
+	waitForSubscribers(t, s, 2)
+	refused := waitDone(t, attempts, 1)
+	if len(refused) != 1 || refused[0].rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("SECURITY: [mcp-sse-seats] a direct client rotating X-Forwarded-For escaped the seat cap of 2: %d streams refused", len(refused))
+	}
+	cancel()
+	for _, at := range attempts {
+		<-at.done
+	}
+}

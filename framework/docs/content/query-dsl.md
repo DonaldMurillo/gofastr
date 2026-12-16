@@ -1,6 +1,6 @@
 # Query DSL
 
-Every CRUD list route (`GET /<table>`, `GET /<table>?stream=true`, and the generated `<table>_list` MCP tool) supports filtering, full-text search, sorting, field selection, and pagination through URL query parameters — all evaluated server-side in SQL.
+Every CRUD list route (`GET /<table>` and `GET /<table>?stream=true`) supports filtering, full-text search, sorting, field selection, and pagination through URL query parameters — all evaluated server-side in SQL. The generated `<table>_list` MCP tool takes the same filters, search, sorting and offset pagination as typed arguments, but not field selection (`fields`) or a `cursor` ([MCP tool arguments](#mcp-tool-arguments)).
 
 ## Filter operators
 
@@ -108,6 +108,8 @@ before calling `Build`.
 ## MCP tool arguments
 
 The generated `<table>_list` MCP tool accepts the same filter keys as typed JSON arguments (`status`, `amount_gte`, `status_in: ["draft", "sent"]`). For `_in`, pass a non-empty JSON array whose elements contain no commas. The equality filter on a column named like a list control takes the bracket key, such as `page[eq]` ([Columns named like a list control](#columns-named-like-a-list-control)), so the tool's own `page`, `sort` and other arguments keep their meaning and type.
+
+The tool's input schema sets `additionalProperties: false` and lists only `page`, `limit`, `per_page`, `offset`, `sort`, `q` (when the entity has `SearchFields`) and the filters it advertises. Any other argument, a `Hidden` or `NoQuery` field's filter, an operator the field's type refuses, `fields` or `cursor` included, is refused instead of being dropped, so a call never returns a wider page than it asked for.
 
 ## Common mistakes
 

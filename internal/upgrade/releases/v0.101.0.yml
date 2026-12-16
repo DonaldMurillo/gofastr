@@ -80,3 +80,7 @@ notes:
         - gofastr/framework/uihost.UIHost.PushUpdate
       strings:
         attrs: [data-island]
+  - change: "BREAKING - the generated <table>_list MCP tool sets additionalProperties false and refuses an unknown argument, a Hidden or NoQuery field's filter, or an operator the field's type refuses, where it used to drop them and return an unfiltered page"
+    breaking: true
+    guidance: "An MCP client or agent prompt that sent such an argument now gets an error and no page. Send only the arguments the tool's inputSchema lists; fields and cursor are not among them."
+    nodetect: "the arguments are sent by MCP clients and agents outside the app's Go source"

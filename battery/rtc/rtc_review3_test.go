@@ -78,21 +78,22 @@ func TestRemoteDisplacementBeatsAheadClock(t *testing.T) {
 	defer a1.close()
 	waitFor(t, 2*time.Second, func() bool { return hasPeer(s2, "room1", "pA") }, "s2 to see pA")
 
-	// Push pA's Order 10s ahead of wall time on both replicas, simulating a
-	// coarse or ahead clock on replica 1.
+	// Push pA's Order 10s ahead of wall time on replica 1, simulating a
+	// coarse or ahead clock there, and let replica 2 learn it from s1's
+	// roster. The join also sent a roster with the old Order; s1's fanout
+	// is FIFO, so once s2 shows the ahead Order that stale roster has been
+	// applied and cannot overwrite it.
 	ahead := time.Now().Add(10 * time.Second).UnixNano()
 	s1.mu.Lock()
 	s1.rooms["room1"].peers["pA"].info.Order = ahead
+	s1.broadcastRosterLocked("room1")
 	s1.mu.Unlock()
-	s2.mu.Lock()
-	for _, entry := range s2.remote["room1"] {
-		for i := range entry.members {
-			if entry.members[i].ID == "pA" {
-				entry.members[i].Order = ahead
-			}
-		}
-	}
-	s2.mu.Unlock()
+	waitFor(t, 2*time.Second, func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		order, ok := s2.remotePeerOrderLocked("room1", "pA")
+		return ok && order == ahead
+	}, "s2 to learn pA's ahead Order")
 
 	a2, _ := join(t, b2, "room1", "pA")
 	defer a2.close()
