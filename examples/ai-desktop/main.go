@@ -70,7 +70,10 @@ func configure(d *desktop.Battery, cfg options) *framework.App {
 	web := framework.NewUIHostApp(uihost.New(site, uihost.WithExtraScripts(url)), opts...)
 	web.Router().Get("/panel.js", uihost.ScriptHandler(panel))
 
-	a := &assistant{options: cfg, owner: d.LocalUserID, emit: func(text string) error { return d.EmitTo("main", "ticket_delta", text) }}
+	a := &assistant{options: cfg, owner: d.LocalUserID}
+	a.emit = func(text string) error {
+		return d.EmitTo("main", "ticket_delta", delta{Operation: a.operation, Text: text})
+	}
 	d.MustRegister(a.capability())
 	web.RegisterBattery(d)
 	web.OnStop(a.shutdown)
