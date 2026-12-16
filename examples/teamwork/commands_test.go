@@ -156,6 +156,17 @@ func TestIssueField_OverHTTP(t *testing.T) {
 	if got := str(b.row(t, "ana", "API-3")["priority"]); got != "medium" {
 		t.Fatalf("form post left priority %q", got)
 	}
+	// A refused form post says so: the same version again is now stale,
+	// and the page that answers names the conflict and links back.
+	form.Set("value", "low")
+	code, out, _ = b.post(t, ana, "/__gofastr/live/m/issue-field?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(),
+		map[string]string{"Referer": b.base + projectPath(b.projectByKey(t, "API"))})
+	if code != http.StatusConflict || !strings.Contains(out, "Updated elsewhere") || !strings.Contains(out, "/projects/") {
+		t.Fatalf("stale form post: %d %s, want 409 naming the conflict and linking back", code, out)
+	}
+	if got := str(b.row(t, "ana", "API-3")["priority"]); got != "medium" {
+		t.Fatalf("stale form post wrote priority %q", got)
+	}
 	// Ben cannot write, or learn anything about, a Design issue.
 	ds1 := b.issueByKey(t, "DS-1")
 	code, out, _ = b.post(t, ben, "/__gofastr/live/m/issue-field", "application/json",
@@ -163,6 +174,13 @@ func TestIssueField_OverHTTP(t *testing.T) {
 		map[string]string{"X-CSRF-Token": b.liveToken(t, ben)})
 	if code != http.StatusNotFound || strings.Contains(out, ds1.Title) || strings.Contains(out, ds1.Priority) {
 		t.Fatalf("Ben writing DS-1: %d %s", code, out)
+	}
+	// Without script too: a 404 page that names nothing of the issue.
+	q = url.Values{"e": {"issues"}, "id": {ds1.ID}, "field": {"priority"}, "v": {"v1"}}
+	form = url.Values{"_csrf": {b.liveToken(t, ben)}, "value": {"low"}}
+	code, out, _ = b.post(t, ben, "/__gofastr/live/m/issue-field?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(), nil)
+	if code != http.StatusNotFound || strings.Contains(out, ds1.Title) || strings.Contains(out, ds1.Priority) {
+		t.Fatalf("Ben's form post to DS-1: %d %s", code, out)
 	}
 }
 

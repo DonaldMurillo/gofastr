@@ -309,6 +309,20 @@ func TestE2E_RevocationEmptiesTheOpenList(t *testing.T) {
 	if !evalT[bool](cleo, `window.__stay === 1`) {
 		t.Error("Cleo's page reloaded")
 	}
+
+	// The region stayed subscribed (lostAccess, not a gone region), so
+	// restoring the membership fills the same open page again. Ben can no
+	// longer see Cleo to add her back, so the restore is a system write.
+	growth, _ := teamVersion(t, b.as("ben"), "Growth")
+	if _, err := theApp.MustCrudHandler("team_memberships").CreateOne(context.Background(), map[string]any{
+		"team_id": growth, "user_id": b.users["cleo"], "role": "member",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cleo.until(`(document.querySelector('[data-test="issue-list"]')?.textContent ?? '').includes('Welcome checklist')`)
+	if !evalT[bool](cleo, `window.__stay === 1`) {
+		t.Error("Cleo's page reloaded to regain the project")
+	}
 }
 
 // Ana cannot read Onboarding. ONB-2 blocks API-3; no response her browser
