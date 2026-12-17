@@ -447,13 +447,15 @@
 
     function blockFormNavigation(e) {
       const form = e.target;
-      if (!form || form.tagName !== 'FORM') return;
-      const enctype = (form.getAttribute('enctype') || '').toLowerCase();
-      if (form.hasAttribute('data-cui-rpc') ||
-          form.hasAttribute('data-cui-spa') ||
+      if (!form || !_isF(form)) return;
+      const enctype = (_E('getAttribute', form, 'enctype') || '').toLowerCase();
+      if (_E('hasAttribute', form, 'data-cui-rpc') ||
+          _E('hasAttribute', form, 'data-cui-spa') ||
+          _E('hasAttribute', form, 'data-action-submit') ||
+          _E('getAttribute', form, 'data-action-type') === 'submit' ||
           enctype === 'application/json') return;
       e.preventDefault();
-      showBlockedNavigation('form', form.getAttribute('action') || '');
+      showBlockedNavigation('form', _E('getAttribute', form, 'action') || '');
     }
 
     window.addEventListener('click', blockLinkNavigation, true);

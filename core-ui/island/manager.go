@@ -79,8 +79,8 @@ func WithPeerStreamCap(n int) ManagerOption {
 // stream's client address is read from.
 func WithTrustedProxies(entries ...string) ManagerOption {
 	return func(m *Manager) {
-		m.proxies = clientip.ParseProxies(entries)
-		m.proxiesSet = true
+		m.proxies = clientip.MustParseProxies("island: WithTrustedProxies", entries)
+		m.proxiesSet = !m.proxies.Empty()
 	}
 }
 

@@ -57,7 +57,6 @@ func TestTrustedProxiesReachTheStreamCap(t *testing.T) {
 	if plain.ClientKey(req("198.51.100.1"), anon) != plain.ClientKey(req("198.51.100.2"), anon) {
 		t.Fatal("X-Forwarded-For was read with no trusted proxy")
 	}
-	// Explicit empty WithTrustedProxies() clears App-level proxies for islands too.
 	appReq := func(xff string) *http.Request {
 		r := req(xff)
 		return r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies([]string{"10.0.0.0/8"})))
@@ -65,16 +64,31 @@ func TestTrustedProxiesReachTheStreamCap(t *testing.T) {
 	if plain.ClientKey(appReq("198.51.100.1"), anon) == plain.ClientKey(appReq("198.51.100.2"), anon) {
 		t.Fatal("host without WithTrustedProxies failed to inherit App proxies for islands")
 	}
-	cleared := New(app.NewApp("p"), WithTrustedProxies()).Islands
-	if cleared.ClientKey(appReq("198.51.100.1"), anon) != cleared.ClientKey(appReq("198.51.100.2"), anon) {
-		t.Fatal("explicit empty WithTrustedProxies() still inherited App proxies for islands")
+	blank := New(app.NewApp("p"), WithTrustedProxies("", " ")).Islands
+	if blank.ClientKey(appReq("198.51.100.1"), anon) == blank.ClientKey(appReq("198.51.100.2"), anon) {
+		t.Fatal("blank WithTrustedProxies hid App proxies from islands")
 	}
 }
 
-// WithTrustedProxies reaches RenderCtx's render.RequestOrigin so absolute
-// HTTPS SectionMenu tabs resolve as same-origin during SSR behind a listed
-// proxy, while host overrides (including an invalid/empty host list) replace
-// any App-level proxy list and explicit request URL schemes are preserved.
+func TestWithTrustedProxiesPanicsOnMalformedEntry(t *testing.T) {
+	t.Run("uihost", func(t *testing.T) {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic on malformed uihost.WithTrustedProxies entry")
+			}
+		}()
+		New(app.NewApp("p"), WithTrustedProxies("not-an-ip"))
+	})
+	t.Run("island", func(t *testing.T) {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic on malformed island.WithTrustedProxies entry")
+			}
+		}()
+		island.NewManager(island.WithTrustedProxies("not-an-ip"))
+	})
+}
+
 func TestTrustedProxiesReachRenderedRequestOrigin(t *testing.T) {
 	appList := clientip.ParseProxies([]string{"10.0.0.0/8"})
 	cases := []struct {
@@ -90,8 +104,8 @@ func TestTrustedProxiesReachRenderedRequestOrigin(t *testing.T) {
 		{"host trusted proxy", []string{"10.0.0.1"}, false, "/orders?status=open", "10.0.0.1:4000", "https://app.example.com", true, false},
 		{"untrusted peer", []string{"10.0.0.1"}, false, "/orders?status=open", "203.0.113.9:4000", "http://app.example.com", false, false},
 		{"host list replaces App list", []string{"192.168.0.0/16"}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, false},
-		{"explicit empty host list replaces App list", []string{}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, true},
-		{"unparseable host list replaces App list", []string{"not-an-ip"}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, true},
+		{"empty host list falls back to App list", []string{}, true, "/orders?status=open", "10.0.0.1:4000", "https://app.example.com", true, false},
+		{"blank host list falls back to App list", []string{"", " "}, true, "/orders?status=open", "10.0.0.1:4000", "https://app.example.com", true, false},
 		{"explicit request scheme wins", []string{"10.0.0.1"}, false, "http://app.example.com/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, false},
 	}
 	for _, tc := range cases {

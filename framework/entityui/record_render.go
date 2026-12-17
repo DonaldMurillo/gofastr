@@ -23,7 +23,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
-	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 )
 
@@ -417,22 +416,13 @@ func absoluteURL(ctx context.Context) string {
 	}
 	origin := render.RequestOrigin(ctx)
 	if origin == "" {
-		trusted, ok := clientip.LookupTrusted(ctx)
-		if !ok {
-			trusted = clientip.TrustedFrom(r.Context())
-		}
-		scheme, _ := clientip.Scheme(r, trusted)
-		origin = scheme + "://" + r.Host
+		return ""
 	}
 	return origin + r.URL.Path
 }
 
 func requestOrigin(ctx context.Context) string {
-	r := appui.RequestFromContext(ctx)
-	if r == nil {
-		return ""
-	}
-	return strings.TrimSuffix(absoluteURL(ctx), r.URL.Path)
+	return render.RequestOrigin(ctx)
 }
 
 type tab struct {
