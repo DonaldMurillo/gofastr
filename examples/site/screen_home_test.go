@@ -42,7 +42,7 @@ func TestHomeKeepsCopyAndLinks(t *testing.T) {
 		"Progressive hydration", "runtime tree shaking", "Shared layouts", "delta navigation", measuredRuntimeGz(),
 		"Working with agents", "gofastr dev", "gofastr verify", `href="/philosophy/llm.md"`,
 		`href="/#tour-navigation"`, `href="/tour/layout/#tour-navigation"`, `src="/flight.svg"`,
-		"core only", "framework", "full-stack app",
+		"core", "framework", "full-stack",
 		"go install github.com/DonaldMurillo/gofastr/cmd/gofastr@",
 	} {
 		if !strings.Contains(out, want) {

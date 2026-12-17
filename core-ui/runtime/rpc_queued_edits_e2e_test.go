@@ -45,21 +45,28 @@ const save = () => document.getElementById('save').click();
 const tick = () => new Promise((r) => setTimeout(r, 100));
 const held = async (n) => { for (let i = 0; i < 200 && window.__held.length < n; i++) await new Promise((r) => setTimeout(r, 25)); };`
 
-func saveKeepsEdits(t *testing.T, form, flow, wantResults, wantValue string) {
-	srv := commitSite(t, form, true, false)
+func runHeldSaveFlow(t *testing.T, srvURL, setupJS, flow string, settle time.Duration, tail ...chromedp.Action[chromedp.Void]) {
+	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	var results, value string
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(srv.URL+"/a"),
+	actions := []chromedp.Action[chromedp.Void]{
+		chromedp.Navigate(srvURL + "/a"),
 		chromedp.WaitVisible(chromedp.ID(`save`)),
-		chromedp.Evaluate[chromedp.Void](holdSaves(okAnswer)+`; `+recordResults),
+		chromedp.Evaluate[chromedp.Void](holdSaves(okAnswer) + `; ` + setupJS),
 		chromedp.Evaluate[chromedp.Void](`(async () => { `+editFlow+` `+flow+` })()`, chromedp.EvalAwaitPromise),
-		chromedp.Sleep(500*time.Millisecond),
-		chromedptest.EvalInto(`JSON.stringify(window.__results)`, &results),
-		chromedptest.EvalInto(`document.getElementById('email').value`, &value),
-	); err != nil {
+		chromedp.Sleep(settle),
+	}
+	if err := chromedp.Do(ctx, append(actions, tail...)...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
+}
+
+func saveKeepsEdits(t *testing.T, form, flow, wantResults, wantValue string) {
+	srv := commitSite(t, form, true, false)
+	var results, value string
+	runHeldSaveFlow(t, srv.URL, recordResults, flow, 500*time.Millisecond,
+		chromedptest.EvalInto(`JSON.stringify(window.__results)`, &results),
+		chromedptest.EvalInto(`document.getElementById('email').value`, &value),
+	)
 	if results != wantResults || value != wantValue {
 		t.Errorf("after the save answered: results %s, field %q; want %s, %q", results, value, wantResults, wantValue)
 	}

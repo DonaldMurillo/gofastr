@@ -193,12 +193,12 @@ func TestPhilosophyContentsResolve(t *testing.T) {
 			t.Errorf("missing extension guide link or destination %s", link)
 		}
 	}
-	for _, id := range []string{"progressive-complexity", "building-applications", "owning-the-software-you-build", "running-on-small-hardware", "the-trade-offs"} {
+	for _, id := range []string{"start-small", "building-applications", "owning-the-software-you-build", "running-on-small-hardware", "the-trade-offs"} {
 		if !strings.Contains(page, `href="#`+id+`"`) || !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("missing heading or outline link for %s", id)
 		}
 	}
-	for _, id := range []string{"render-driven-progressive-hydration", "optional-layers", "agents-building-and-using-the-app", "keeping-the-application-understandable", "introducing-complexity-gradually", "why-go"} {
+	for _, id := range []string{"progressive-complexity", "render-driven-progressive-hydration", "optional-layers", "agents-building-and-using-the-app", "keeping-the-application-understandable", "introducing-complexity-gradually", "why-go"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("lost existing bookmark #%s", id)
 		}

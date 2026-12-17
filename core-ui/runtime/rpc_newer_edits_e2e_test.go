@@ -81,21 +81,13 @@ func TestCloseAndNavigateKeepNewerEdits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := commitSite(t, form, false, false)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			flow := `setEmail('one'); save(); await held(1); ` + tc.typed + ` window.__held[0]();`
 			var page string
 			var dismissed int
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(srv.URL+"/a"),
-				chromedp.WaitVisible(chromedp.ID(`save`)),
-				chromedp.Evaluate[chromedp.Void](holdSaves(okAnswer)+`; `+stubWidget),
-				chromedp.Evaluate[chromedp.Void](`(async () => { `+editFlow+` `+flow+` })()`, chromedp.EvalAwaitPromise),
-				chromedp.Sleep(800*time.Millisecond),
+			runHeldSaveFlow(t, srv.URL, stubWidget, flow, 800*time.Millisecond,
 				chromedptest.EvalInto(`document.getElementById('page').textContent`, &page),
 				chromedptest.EvalInto(`window.__dismissed`, &dismissed),
-			); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
+			)
 			if page != tc.page || dismissed != tc.dismissed {
 				t.Errorf("after the save: page %s, widget closed %d times; want %s, %d", page, dismissed, tc.page, tc.dismissed)
 			}

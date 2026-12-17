@@ -745,7 +745,7 @@ We built GoFastr because coding agents can now write more software than one pers
 
 We wanted one developer to have the productivity of a low-code platform and the convenience of a managed backend, while still owning an ordinary Go application. Whether you write every line yourself or work with an agent, you should be able to come back months later and understand how to change it.
 
-## Progressive complexity
+## Start small
 
 We wanted the complexity and cost of an application to grow in proportion to the capabilities it uses. The browser is a good example.
 

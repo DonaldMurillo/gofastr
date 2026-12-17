@@ -2,7 +2,7 @@
 
 In [Get started](/get-started) you put two screens inside a shared layout. Here you’ll work on what goes inside the layout: the screen’s markup, the data it can read from a request and the components that give it structure.
 
-## Inspect a component
+## First component
 
 Open `screens.go` and find `ui.PageHeaderConfig`. To see which fields you can change, ask Go about the version your application imports:
 
