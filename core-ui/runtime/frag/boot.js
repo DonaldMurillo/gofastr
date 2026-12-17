@@ -7,10 +7,10 @@
 
   // Event delegation: [data-action]
   document.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action]');
+    const target = _E('closest', e.target, '[data-action]');
     if (!target) return;
 
-    const action = target.getAttribute('data-action');
+    const action = _E('getAttribute', target, 'data-action');
     const name = closestAttr(e.target, 'data-component')
       ?? closestAttr(e.target, 'data-widget');
 
@@ -23,10 +23,10 @@
   // Event delegation: [data-action-type]
   for (const eventType of ['input', 'change', 'submit']) {
     document.addEventListener(eventType, (e) => {
-      const target = e.target.closest(`[data-action-type="${eventType}"], [data-action-${eventType}]`);
+      const target = _E('closest', e.target, `[data-action-type="${eventType}"], [data-action-${eventType}]`);
       if (!target) return;
 
-      const action = target.getAttribute(`data-action-${eventType}`) || target.getAttribute('data-action');
+      const action = _E('getAttribute', target, `data-action-${eventType}`) || _E('getAttribute', target, 'data-action');
       if (!action) return;
 
       const name = closestAttr(e.target, 'data-component')
@@ -190,10 +190,10 @@
   // failure has to be loud, and a form has to still go somewhere.
   const _rpcUnavailable = () => console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
   // Prototype-safe DOM helpers shared with src/rpc.js so form controls named
-  // after Form/Element/Node properties (tagName, matches, elements,
+  // after Form/Element/Node properties (tagName, closest, matches, elements,
   // getAttribute, hasAttribute, dispatchEvent, isConnected) cannot shadow them.
-  const _E = (m, el, a, b) => (globalThis.Element?.prototype[m] || el[m]).call(el, a, b);
-  const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n.tagName === 'FORM';
+  const _E = (m, el, a, b) => (typeof Element === 'function' ? el instanceof Element && Element.prototype[m] : el?.[m])?.call(el, a, b);
+  const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n?.tagName === 'FORM';
   const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
   const _els = (f) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(f);
   const _eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -212,8 +212,9 @@
   const _formAttr = (form, submitter, name) => submitter?.hasAttribute('form' + name)
     ? submitter.getAttribute('form' + name) : _E('getAttribute', form, name);
   // _formAttrs snapshots the form's effective submission destination, method,
-  // encoding, and RPC attributes at submit time so later DOM mutations while
-  // rpc.js downloads or a prior POST is in flight cannot retarget the save.
+  // encoding, RPC attributes, and browsing-context target at submit time so
+  // later DOM mutations while rpc.js downloads or a prior POST is in flight
+  // cannot retarget the save.
   const _formAttrs = (f, s) => [
     _formAttr(f, s, 'action') || location.href,
     _formAttr(f, s, 'method'),
@@ -221,7 +222,9 @@
     _E('getAttribute', f, 'data-cui-rpc'),
     _E('getAttribute', f, 'data-cui-rpc-method'),
     _E('getAttribute', f, 'data-cui-rpc-body'),
+    _formAttr(f, s, 'target') ?? document.querySelector('base[target]')?.getAttribute('target') ?? '',
   ];
+  const _fdSig = (fd) => [...fd].flatMap(([k, v]) => [k, typeof v === 'string' ? v : (!v.name && !v.size ? 0 : v)]);
   Object.assign(window.__gofastr, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr });
   const _rpcFormFallback = (form, submitter, o) => {
     _rpcUnavailable();
@@ -229,13 +232,16 @@
     const sub = submitter?.form === form ? submitter : null;
     const a = _formAttrs(form, sub);
     const method = (a[1] || '').toLowerCase();
+    let curFd;
+    try { curFd = o?.fd && _fdSig(new FormData(form, sub)); } catch (_) {}
     // Native submit is correct ONLY for a form the browser could have
     // submitted itself: a plain GET/POST data-cui-spa form whose controls,
-    // submitter, and target attributes have not changed since submission.
+    // payload, submitter, and target attributes have not changed since submission.
     // Otherwise keep the form dirty and surface a visible failure toast.
     if (a[3] !== null || _E('matches', form, '[data-kiln-tool]') ||
         (method !== 'get' && (method !== 'post' || a[2].toLowerCase() === 'application/json')) ||
-        (o && ((o.submitter && !sub) || !_eq(o.ed, _edit(form)) || !_eq(o.a, a)))) {
+        (o && ((o.submitter && (!sub || sub.disabled)) || !_eq(o.ed, _edit(form)) || !_eq(o.a, a) ||
+               (o.fd && (!curFd || !_eq(_fdSig(o.fd), curFd)))))) {
       _res(form, false);
       window.__gofastr._toastOrFallback?.({ variant: 'error', title: say('runtime.submit_failed', 'Could not complete that submission.'), ttl: 6000 });
       return;
@@ -272,20 +278,20 @@
       // cleared by the widgets module) owns its RPC clicks. SSR-inlined
       // chrome the catalog has not mounted yet has no listener, so the
       // bridge serves it rather than swallow the click.
-      if (e.target.closest('[data-cui-widget]')?.__fuiW) return;
+      if (_E('closest', e.target, '[data-cui-widget]')?.__fuiW) return;
       // Signal mutations win, as they did when one delegator owned both:
       // the old handler set the signal and RETURNED without consulting
       // data-cui-rpc. Two listeners would otherwise both fire on an
       // element carrying each attribute.
-      if (e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
-      const node = e.target.closest('[data-cui-rpc],[data-kiln-tool]');
+      if (_E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
+      const node = _E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]');
       if (!node || _isF(node) || _E('matches', node, '[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
       e.preventDefault();
       _rpc(node).catch(_rpcUnavailable);
     });
 
     document.addEventListener('submit', (e) => {
-      const form = e.target.closest('form');
+      const form = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
       if (!form || e.defaultPrevented || form._cuiNativeSubmit === true) return;
       // Confirm gate runs BEFORE every branch below, so a plain native
       // POST form (which leaves at the enctype check) is gated too. The

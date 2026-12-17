@@ -344,9 +344,9 @@ few lines, and link the PR or the docs page for the rest.
 - **Role-gated sidebar items are filtered on every render path.**
   With `SetRolesExtractor` installed, `Sidebar.Render()`, `SidebarBody` and the drawer slot's `Render()` skipped the filter and sent a link such as `/admin/billing` to viewers without the role.
 
-- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.64.0` are the minimum floor.**
+- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.65.0` are the minimum floor.**
   `go.mod` and `battery/print/chromepdf/go.mod` now declare `go 1.27.5` and
-  `golang.org/x/net v0.64.0` (with `golang.org/x/crypto v0.60.0`), clearing
+  `golang.org/x/net v0.65.0` (with `golang.org/x/crypto v0.61.0`), clearing
   GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and
   GO-2026-7052 in `net/http`, `encoding/json`, `mime/multipart`, and
   `golang.org/x/net`. With default `GOTOOLCHAIN=auto`, Go downloads 1.27.5;
