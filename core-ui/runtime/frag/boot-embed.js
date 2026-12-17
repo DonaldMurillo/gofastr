@@ -449,10 +449,12 @@
       const form = e.target;
       if (!form || !_isF(form)) return;
       const enctype = (_E('getAttribute', form, 'enctype') || '').toLowerCase();
+      const target = _E('closest', form, '[data-action-type="submit"], [data-action-submit]');
       if (_E('hasAttribute', form, 'data-cui-rpc') ||
           _E('hasAttribute', form, 'data-cui-spa') ||
-          _E('hasAttribute', form, 'data-action-submit') ||
-          _E('getAttribute', form, 'data-action-type') === 'submit' ||
+          (target &&
+            (_E('getAttribute', target, 'data-action-submit') || _E('getAttribute', target, 'data-action')) &&
+            (closestAttr(form, 'data-component') ?? closestAttr(form, 'data-widget'))) ||
           enctype === 'application/json') return;
       e.preventDefault();
       showBlockedNavigation('form', _E('getAttribute', form, 'action') || '');

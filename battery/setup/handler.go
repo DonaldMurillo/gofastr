@@ -107,7 +107,7 @@ func (r *Runner) handleTokenExchange(w http.ResponseWriter, req *http.Request, t
 	r.cookieSecret = cookieVal
 	r.mu.Unlock()
 
-	setSetupCookie(w, req, cookieVal)
+	setSetupCookie(w, req, cookieVal, r.cfg.TrustAnyForwardedHTTPS)
 	http.Redirect(w, req, "/setup", http.StatusSeeOther)
 }
 

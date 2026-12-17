@@ -1169,7 +1169,7 @@ func NewApp(opts ...AppOption) *App {
 	for _, opt := range opts {
 		opt(a)
 	}
-	a.trustedProxies = clientip.ParseProxies(a.Config.TrustedProxies)
+	a.trustedProxies = clientip.MustParseProxies("framework: AppConfig.TrustedProxies", a.Config.TrustedProxies)
 	a.configureMCP()
 	a.loadSecrets()
 	a.applyRole()
@@ -1388,13 +1388,19 @@ func (a *App) checkCustomChainOptions() {
 	}
 }
 
+func (a *App) stampTrustedProxies(next http.Handler) http.Handler {
+	proxies := a.trustedProxies
+	if proxies.Empty() {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(clientip.WithTrusted(r.Context(), proxies)))
+	})
+}
+
 func (a *App) installMiddleware() {
-	if proxies := a.trustedProxies; !proxies.Empty() {
-		a.router.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				next.ServeHTTP(w, r.WithContext(clientip.WithTrusted(r.Context(), proxies)))
-			})
-		})
+	if !a.trustedProxies.Empty() {
+		a.router.Use(a.stampTrustedProxies)
 	}
 	if !a.noDefaults {
 		a.router.Use(DefaultMiddleware(a)...)
@@ -2168,8 +2174,6 @@ func (a *App) runStartHooks() error {
 	return nil
 }
 
-// runHookSafe calls a start or seed hook on the app lifecycle context,
-// turning a panic into an error that names the hook kind.
 func (a *App) runHookSafe(kind string, fn func(ctx context.Context) error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -2206,7 +2210,6 @@ func (a *App) AddQueue(q schedulerStartStop) *App {
 	return a
 }
 
-// drainWithDeadline starts drain and waits for it until ctx ends.
 func (a *App) drainWithDeadline(ctx context.Context, what string, drain func() error, deadlineMessage string) error {
 	done := make(chan error, 1)
 	go func() {

@@ -565,8 +565,6 @@ func (ds *UIHost) trustedFor(req *http.Request) clientip.Proxies {
 func (ds *UIHost) requestCtx(ctx context.Context, req *http.Request) context.Context {
 	if !ds.proxies.Empty() {
 		ctx = clientip.WithTrusted(ctx, ds.proxies)
-	} else if req != nil {
-		ctx = clientip.WithTrusted(ctx, clientip.TrustedFrom(req.Context()))
 	}
 	return app.WithRequest(ctx, req)
 }

@@ -2,6 +2,7 @@ package clientip
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -60,4 +61,38 @@ func TestMustParseProxiesPanicsOnMalformed(t *testing.T) {
 		}
 	}()
 	MustParseProxies("test.TrustedProxies", []string{"10.0.0.1", "not-an-ip"})
+}
+
+func TestSchemeFoldsASCIICaseAndEmitsLowercase(t *testing.T) {
+	trusted := ParseProxies([]string{"10.0.0.1"})
+	cases := []struct {
+		name   string
+		protos []string
+		want   string
+		ok     bool
+	}{
+		{"lowercase https", []string{"https"}, "https", true},
+		{"uppercase HTTPS", []string{"HTTPS"}, "https", true},
+		{"mixed Https", []string{"Https"}, "https", true},
+		{"uppercase HTTP", []string{"HTTP"}, "http", true},
+		{"matching mixed lines", []string{"HTTPS", "https"}, "https", true},
+		{"disagreeing lines", []string{"HTTPS", "http"}, "http", false},
+		{"non-ASCII homoglyph", []string{"http\u017f"}, "http", false},
+		{"padded", []string{" https"}, "http", false},
+		{"list", []string{"https,http"}, "http", false},
+		{"non-http scheme", []string{"ftp"}, "http", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = "10.0.0.1:4444"
+			for _, p := range tc.protos {
+				r.Header.Add("X-Forwarded-Proto", p)
+			}
+			got, ok := Scheme(r, trusted)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("Scheme(%v) = %q, %v; want %q, %v", tc.protos, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
 }

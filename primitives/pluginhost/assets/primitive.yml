@@ -31,7 +31,7 @@ invariants:
       - test: framework/pluginhost.TestFramedAssetsRefusePoisonedOrigin
       - test: framework/pluginhost.TestAssetServerRejectsOriginInjection
   - id: origin-from-trusted-proxy
-    rule: requestOrigin takes https from TLS, honours X-Forwarded-Proto only from a trusted proxy and only as exactly http or https (refusing any other value), reads an empty Host as localhost, and refuses a Host over 253 bytes or holding a byte outside letters, digits and ".-:[]".
+    rule: requestOrigin takes https from TLS, honours X-Forwarded-Proto only from a trusted proxy and only as http or https (ASCII case-insensitive, emitted lowercase, refusing any other value), reads an empty Host as localhost, and refuses a Host over 253 bytes or holding a byte outside letters, digits and ".-:[]".
     enforced_by:
       - test: framework/pluginhost.TestFramedCSPForwardedProtoTrust
       - test: framework/pluginhost.TestFramedAssetsRefusePoisonedOrigin

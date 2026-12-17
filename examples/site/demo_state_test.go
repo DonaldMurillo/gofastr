@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 // TestIsValidDemoID pins the cookie-key shape guard: only 32 lowercase-hex
@@ -116,5 +118,32 @@ func TestComponentShowcaseRenderNonEmpty(t *testing.T) {
 		if got := string(s.Render()); strings.TrimSpace(got) == "" {
 			t.Errorf("Render() for %q is empty — llm.md would go blank", slug)
 		}
+	}
+}
+
+// The demo cookie is Secure over direct TLS or behind a proxy the App lists,
+// and an X-Forwarded-Proto: https from any other peer does not turn it on.
+func TestDemoCookieSecureOnlyBehindListedProxy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trusted []string
+		want    bool
+	}{
+		{"listed proxy", []string{"10.0.0.1"}, true},
+		{"no proxies", nil, false},
+		{"unlisted peer", []string{"10.0.0.2"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = "10.0.0.1:443"
+			r.Header.Set("X-Forwarded-Proto", "https")
+			r = r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies(tc.trusted)))
+			rec := httptest.NewRecorder()
+			setDemoCookie(rec, r, strings.Repeat("a", 32))
+			cookies := rec.Result().Cookies()
+			if len(cookies) != 1 || cookies[0].Secure != tc.want {
+				t.Fatalf("TrustedProxies %v: cookies %v, want one with Secure=%v", tc.trusted, cookies, tc.want)
+			}
+		})
 	}
 }

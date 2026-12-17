@@ -73,20 +73,53 @@ func TestTrustedProxiesReachTheStreamCap(t *testing.T) {
 func TestWithTrustedProxiesPanicsOnMalformedEntry(t *testing.T) {
 	t.Run("uihost", func(t *testing.T) {
 		defer func() {
-			if recover() == nil {
+			r := recover()
+			if r == nil {
 				t.Fatal("expected panic on malformed uihost.WithTrustedProxies entry")
+			}
+			if !strings.Contains(r.(string), "uihost: WithTrustedProxies") {
+				t.Fatalf("panic = %v, want uihost: WithTrustedProxies", r)
 			}
 		}()
 		New(app.NewApp("p"), WithTrustedProxies("not-an-ip"))
 	})
 	t.Run("island", func(t *testing.T) {
 		defer func() {
-			if recover() == nil {
+			r := recover()
+			if r == nil {
 				t.Fatal("expected panic on malformed island.WithTrustedProxies entry")
+			}
+			if !strings.Contains(r.(string), "island: WithTrustedProxies") {
+				t.Fatalf("panic = %v, want island: WithTrustedProxies", r)
 			}
 		}()
 		island.NewManager(island.WithTrustedProxies("not-an-ip"))
 	})
+}
+
+func TestBlankTrustedProxiesFallBackForDiscoveryAndCookies(t *testing.T) {
+	a := app.NewApp("p")
+	a.RegisterScreen(app.NewScreen("/home", &isoScreen{}).WithTitle("Home"), nil)
+	ds := New(a, WithTrustedProxies("", " "))
+	req := httptest.NewRequest(http.MethodGet, "/home", nil)
+	req.Host = "localhost"
+	req.RemoteAddr = "10.0.0.1:4000"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req = req.WithContext(clientip.WithTrusted(req.Context(), clientip.ParseProxies([]string{"10.0.0.0/8"})))
+	if got := ds.resolveBaseURL(req); got != "https://localhost" {
+		t.Fatalf("resolveBaseURL = %q, want https://localhost", got)
+	}
+	rec := httptest.NewRecorder()
+	ds.ServeHTTP(rec, req)
+	var sawSecure bool
+	for _, c := range rec.Result().Cookies() {
+		if strings.HasPrefix(c.Name, "__Host-") && c.Secure {
+			sawSecure = true
+		}
+	}
+	if !sawSecure {
+		t.Fatalf("expected Secure __Host- session cookie on localhost when blank WithTrustedProxies falls back to App proxies; cookies=%v", rec.Result().Cookies())
+	}
 }
 
 func TestTrustedProxiesReachRenderedRequestOrigin(t *testing.T) {
@@ -207,4 +240,25 @@ func TestTrustedProxiesReachErrorPagesAndInlineWidgets(t *testing.T) {
 			t.Errorf("inline widget: status=%d origin=%q hasScope=%v; want 200, https://app.example.com, false", rec.Code, got, scoped)
 		}
 	})
+}
+
+// A WithTrustedProxies list that holds only blank entries lists nothing,
+// so the host and its island manager read the App's list off the request,
+// as the middleware does, instead of trusting no proxy at all.
+func TestBlankTrustedProxiesFallBackToTheAppList(t *testing.T) {
+	ds := New(app.NewApp("p"), WithTrustedProxies("", " "))
+	r := httptest.NewRequest(http.MethodGet, "/__gofastr/sse?session=s", nil)
+	r.RemoteAddr = "10.0.0.1:4711"
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r = r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies([]string{"10.0.0.0/8"})))
+	if !ds.trustedFor(r).ContainsAddr(r.RemoteAddr) {
+		t.Fatal("blank WithTrustedProxies entries hid the App's TrustedProxies from the host")
+	}
+	anon := island.PresenceIdentity{}
+	a, b := r.Clone(r.Context()), r.Clone(r.Context())
+	a.Header.Set("X-Forwarded-For", "198.51.100.1")
+	b.Header.Set("X-Forwarded-For", "198.51.100.2")
+	if ds.Islands.ClientKey(a, anon) == ds.Islands.ClientKey(b, anon) {
+		t.Fatal("blank WithTrustedProxies entries hid the App's TrustedProxies from the island manager")
+	}
 }

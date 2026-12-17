@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 // The plaintext-remote WARN's host field is request-borne (the Host
@@ -33,7 +35,7 @@ func TestSessionWarnHostScrubbedBeyondC0(t *testing.T) {
 	// Non-loopback plaintext origin: hardened cookie name + Secure flag
 	// over plain HTTP is the warn's trigger.
 	r.Host = "203.0.113.7\u202eevil.example\u009b"
-	setSessionCookie(httptest.NewRecorder(), r, "sid")
+	setSessionCookieWith(httptest.NewRecorder(), r, "sid", clientip.Proxies{})
 
 	out := buf.String()
 	if !strings.Contains(out, "session cookie sent Secure") {

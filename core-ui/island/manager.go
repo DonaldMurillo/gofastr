@@ -114,7 +114,7 @@ type Manager struct {
 	peerSubs   map[string]int
 	proxies    clientip.Proxies
 	proxiesSet bool
-	proxyHint  sync.Once // hintUntrustedProxy logs once per manager
+	proxyHint  clientip.ProxyHint // hintUntrustedProxy logs once per manager
 
 	sseHeartbeat   time.Duration
 	sseStreamBound time.Duration

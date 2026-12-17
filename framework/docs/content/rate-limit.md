@@ -66,7 +66,9 @@ Store errors **fail closed** (deny). Custom stores must record the attempt befor
 
 ## Proxies and `X-Forwarded-For`
 
-`X-Forwarded-For` is ignored unless `TrustForwardedFor: true` (enable only behind a reverse proxy you control). Reading goes **right-to-left**: with one proxy tier, `TrustForwardedFor: true` picks the rightmost entry; with multiple tiers (CDN → LB), list every proxy CIDR in `TrustedProxies`.
+`X-Forwarded-For` is ignored unless `TrustForwardedFor: true` (enable only behind a reverse proxy you control). Reading goes **right-to-left**: with one proxy tier, `TrustForwardedFor: true` picks the rightmost entry; with multiple tiers (CDN → LB), list every proxy CIDR in `TrustedProxies`. A `TrustedProxies` entry that is not an IP address or CIDR panics in `NewLimiter`.
+
+The package function `ratelimit.ClientIP(r)` (and `framework.AgentRateLimitKey()`, which uses it) has no limiter config: it reads `X-Forwarded-For` only when the TCP peer is in the trusted-proxy list `framework.App` puts on every request from `AppConfig.TrustedProxies`, and returns the peer otherwise.
 
 `Config.DevMode: true` bypasses checks for local tooling only — never set it in production.
 

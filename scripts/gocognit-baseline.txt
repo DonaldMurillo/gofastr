@@ -1427,7 +1427,6 @@
 17 core/middleware/logging_readfrom_test.go TestLoggingReadFromMiddlewareChainWire
 34 core/middleware/logging_security_test.go TestLogSinksScrubAndBound
 24 core/middleware/metrics.go MetricsHandler
-19 core/middleware/ratelimit.go RateLimit
 18 core/middleware/ratelimit_full_clock_test.go TestRateLimitFullBucketRestartsClock
 20 core/middleware/ratelimit_security_test.go TestStripPort_PreservesBareIPv6
 16 core/middleware/statuswriter.go copyResponse
@@ -2433,7 +2432,6 @@
 37 framework/outbox/shutdown_release_test.go TestPumpShutdownRefundsUnstarted
 21 framework/outbox_wiring_test.go TestOutbox_UpdateAndDeleteDeliver
 62 framework/outbox_wiring_test.go TestShutdownJoinsOutboxRelay
-17 framework/pluginhost/assets_security_test.go TestFramedAssetsRefusePoisonedOrigin
 34 framework/pluginhost/assets_test.go TestAssetServerConfinesDiskSymlinks
 18 framework/pluginhost/assets_test.go TestAssetServerFramedHeaders
 21 framework/pluginhost/forwarded_proto_security_test.go TestFramedCSPForwardedProtoTrust
