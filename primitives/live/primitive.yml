@@ -63,7 +63,7 @@ invariants:
       - framework/crud/live_seam.go
       - framework/crud/cascade_write.go
   - id: tables-are-bounded
-    rule: A connection holds at most 512 topics, collapsing the entity whose collapse frees the most, and a sync whose topics no collapse brings under that answers 413 with the connection unchanged; it holds at most 256 region subscriptions, past which a sync answers 413; a commit queue's batch holds at most 256 specific changes, past which their entity goes wide, and at most 64 wide entities, past which the transaction resyncs every stream on every replica instead; a released savepoint's batch merges into its parent's under the same bounds, so a transaction sends at most that much however many savepoints it released, and a rolled-back savepoint's batch goes with its queue and uses none; a sync body is at most 64 KiB and 1024 held records across entities, the most core-ui/live sends; collapse state and every index entry go with the last topic that needs them.
+    rule: A connection holds at most 512 topics, collapsing the entity whose collapse frees the most, and a sync whose topics no collapse brings under that answers 413 with the connection unchanged; it holds at most 256 region subscriptions, past which a sync answers 413; a commit queue's batch holds at most 256 specific changes, past which their entity goes wide, and at most 64 wide entities, past which the transaction resyncs every stream on every replica instead; a released savepoint's batch merges into its parent's under the same bounds, so a transaction sends at most that much however many savepoints it released, and a rolled-back savepoint's batch goes with its queue and uses none; a sync body is at most 64 KiB and 1024 held records across entities, the most core-ui/live sends; a stream remembers at most 512 dropped subscriptions and the change ring at most 4096 changes for at most 30 seconds; collapse state and every index entry go with the last topic that needs them.
     enforced_by:
       - test: framework/internal/livehub.TestTopicBoundCollapsesEntity
       - test: framework/internal/livehub.TestIrreducibleTopicSetIsRefused
@@ -77,6 +77,8 @@ invariants:
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
       - test: framework/internal/livehub.TestCloseDropsEveryIndexEntry
+      - test: framework/internal/livehub.TestDroppedSubscriptionsStayDropped
+      - test: framework/internal/livehub.TestRingIsBoundedByCountAndAge
   - id: gone-region-is-emptied
     rule: A region whose descriptor no longer verifies, or whose render answers not found, 401 or 403, answers in gone with no html and leaves the connection's topics; the browser module empties the region's element when it reads gone, before any await, so rows the viewer lost access to leave the screen.
     enforced_by:
@@ -128,27 +130,37 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestFanoutCarriesTopicsToOtherReplicas
       - test: framework/internal/livehub.TestOnlyAnAppWithLiveDataPublishes
-  - id: shadows-reach-the-stream
-    rule: A sync for a stream another replica holds registers on a shadow of it, at most 4096 shadows, 32 per signed-in user and 256 for every anonymous stream together, so an anonymous flood evicts only anonymous shadows, each expiring 15 minutes after its last sync; marks on a shadow go over the fanout to the replica holding the stream, which applies them only when the stream belongs to the user they name; an evicted or expired shadow asks its stream to resync, and a closed stream's shadows go; without a fanout such a sync registers nothing.
+  - id: subscriptions-live-with-the-stream
+    rule: Only the replica holding a stream registers its subscriptions, and each replica matches changes only against the streams it holds; a sync for a stream another replica holds renders as the caller, registers nothing where it runs, and publishes an install naming the stream, its user, the sync number, the whole topic set of each subscription the sync touched and the ones it dropped, answering 200 only once the fanout took the install and 503 when the fanout refused it or did not take it within 5 seconds; the stream's replica applies an install only when the stream belongs to the user it names; without a fanout such a sync registers nothing.
     enforced_by:
-      - test: framework/internal/livehub.TestSyncOnAnotherReplicaStillMarksTheStream
-      - test: framework/internal/livehub.TestForwardNeedsTheStreamsOwnUser
-      - test: framework/internal/livehub.TestShadowsAreBoundedAndEvictionResyncs
-      - test: framework/internal/livehub.TestAnonymousShadowsCannotEvictSignedInOnes
+      - test: framework/internal/livehub.TestSyncOnAnotherReplicaInstallsOnTheStreamsReplica
+      - test: framework/internal/livehub.TestInstallNeedsTheStreamsOwnUser
+      - test: framework/internal/livehub.TestRemoteSyncAnswers503WhenTheInstallDoesNotLeave
       - test: framework/internal/livehub.TestSyncForAnUnknownStreamWithoutFanout
-  - id: one-copy-per-subscription
-    rule: A sync carries the page's sync number g, and one with a stream and no g answers 400; each sync publishes a claim of the subscriptions it registered or dropped, and every replica, the stream's own included, drops its copy of each one registered for an older sync; a sync older than one a replica already saw for the stream registers nothing and answers 409, and a sync's own cleanup of gone regions and lost records changes nothing once a newer sync of the stream registered.
+  - id: sync-numbers-only-rise
+    rule: A sync carries the page's sync number g, and one with a stream and no g answers 400; the stream's replica admits a sync it serves only when g is above every sync and install it saw for the stream, else it answers 409 and registers nothing; an install sets or drops a subscription only when its g is above the g that last set or dropped that subscription, a stream remembers at most 512 dropped subscriptions, and an install the stream can no longer judge resyncs it; a sync's own cleanup of gone regions and lost records changes a subscription only while it is still the one that sync registered.
     enforced_by:
-      - test: framework/internal/livehub.TestSyncReplacesTheCopiesOtherReplicasHold
       - test: framework/internal/livehub.TestOlderSyncIsSuperseded
+      - test: framework/internal/livehub.TestSyncNumbersOnlyRise
+      - test: framework/internal/livehub.TestDroppedSubscriptionsStayDropped
       - test: framework/internal/livehub.TestOlderSyncCleanupLeavesTheNewerRegistration
+      - test: framework/internal/livehub.TestOlderSyncCleanupLeavesTheInstallsRegistration
+  - id: install-replays-what-the-read-may-have-missed
+    rule: An install carries, per sender and the serving replica included, the number of the last fanout message the serving replica had heard before its read; every replica keeps the changes it matched, its own included, in a ring of at most 4096 changes and 30 seconds, and the stream's replica matches every change a sender sent past that number against the topics the install put on the stream; when the ring no longer holds all of them, because they aged out, were evicted, went missing on the way, or came before this replica first heard the sender, that stream alone resyncs.
+    enforced_by:
+      - test: framework/internal/livehub.TestInstallReplaysWhatTheReadMayHaveMissed
+      - test: framework/internal/livehub.TestInstallReplaysOnlyChangesPastWhatTheReaderHeard
+      - test: framework/internal/livehub.TestInstallResyncsWhenTheRingIsTooShort
+      - test: framework/internal/livehub.TestRingIsBoundedByCountAndAge
+      - test: framework/internal/livehub.TestTickExpiresTheRing
   - id: a-silent-replica-resyncs
-    rule: A replica not heard from for three beats (15 seconds) is forgotten and every replica that heard it resyncs every stream it tracks; a sync on a replica that cannot subscribe to the fanout answers 503 and registers nothing.
+    rule: A replica not heard from for three beats (15 seconds) is forgotten, its changes leave the ring, and every replica that heard it resyncs every stream it holds; a sync on a replica that cannot subscribe to the fanout answers 503 and registers nothing; a replica with a UI host whose subscription failed tries again 5 seconds later, doubling the wait up to a minute, and resyncs every stream it holds once a try succeeds.
     enforced_by:
       - test: framework/internal/livehub.TestSilentReplicaResyncsTheStreams
       - test: framework/internal/livehub.TestSyncWithoutTheLaneAnswers503
+      - test: framework/internal/livehub.TestFailedSubscriptionIsRetriedAndResyncs
   - id: lost-messages-resync
-    rule: A replica numbers its fanout messages from 1 as it queues them and repeats the last number every 5 seconds; a receiver that sees a number skipped, a repeat past the last message, or a first message that is not the sender's first resyncs every stream it tracks, shadows through their replicas, and it tracks at most 1024 senders.
+    rule: A replica numbers its fanout messages from 1 as it queues them, repeats the last number every 5 seconds, and repeats it at once when it subscribes and when it first hears another replica; a receiver that sees a number skipped, a repeat past the last message, or a first message that is not the sender's first resyncs every stream it holds, and it tracks at most 1024 senders.
     enforced_by:
       - test: framework/internal/livehub.TestGapInTheLaneResyncsEveryStream
       - test: framework/internal/livehub.TestDroppedPublishIsAGapAtTheReceiver
@@ -256,18 +268,18 @@ decisions:
     upholds: [registry-per-app]
   - id: shadow-not-sticky
     date: 2026-12-16
-    status: accepted
+    status: superseded
+    superseded_by: installs-on-the-streams-replica
     decision: A replica that gets a sync for a stream it does not hold keeps the subscription itself and forwards its marks to the stream's replica over the fanout.
     rejected:
       - option: Answer "unknown connection" and document sticky routing.
         why: Deployments here route without affinity, so a page whose sync landed on another replica would miss every update until it reconnected.
       - option: Forward the sync request to the replica holding the stream.
         why: Replicas share a fanout, not a request path, and the sync must render as the caller where it arrived.
-    revisit_if: Replicas gain a request path to each other.
-    upholds: [shadows-reach-the-stream]
   - id: resync-every-stream-on-a-silent-replica
     date: 2026-12-16
-    status: accepted
+    status: superseded
+    superseded_by: installs-on-the-streams-replica
     decision: When a replica goes silent, every replica resyncs every stream it tracks, and each sync claims its subscriptions so other replicas drop their older copies; the page numbers its syncs, which orders them across replicas.
     rejected:
       - option: The stream's replica tracks, per stream, which replicas hold its subscriptions from their heartbeats and resyncs only those streams.
@@ -276,4 +288,20 @@ decisions:
         why: Two syncs from one page can be milliseconds apart on two replicas, closer than clock skew between them, and a newer sync ordered first would lose its registration.
       - option: Reconcile every stream from its replica every few seconds.
         why: It costs every open page a sync each period, and a dropped region still marks until the next one.
-    upholds: [one-copy-per-subscription, a-silent-replica-resyncs]
+  - id: installs-on-the-streams-replica
+    date: 2026-12-16
+    status: accepted
+    decision: Only the replica holding a stream registers its subscriptions. A sync served on another replica publishes an install of the whole topic sets it touched and the ones it dropped, with the number of the last message it had heard from each sender before its read, and answers 200 only once the fanout took it. The stream's replica applies it per subscription by sync number and matches the changes in its ring past those numbers against what it installed. A replica gone silent resyncs every stream on the replicas that heard it, because it may have taken committed changes it never sent.
+    rejected:
+      - option: Fix shadows in place, with per-user quotas, claims that drop older copies on every replica, and heartbeats from each holder.
+        why: Every replica a page's syncs had touched held a copy of its subscriptions, so dropping one needed a claim to reach them all, a quota let one user's tabs evict another stream's copy and resync it, and noticing a dead holder needed state per stream; an install keeps one copy, on the one replica that can mark the stream.
+      - option: Install without replaying, trusting register before read.
+        why: The serving replica reads before the install lands, so a change committed after the read began can reach the stream's replica first, be matched against the topics the stream held before, and never mark the page.
+      - option: Answer "unknown connection" and document sticky routing.
+        why: Deployments here route without affinity, so a page whose sync landed on another replica would miss every update until it reconnected.
+      - option: Forward the sync request to the replica holding the stream.
+        why: Replicas share a fanout, not a request path, and the sync must render as the caller where it arrived.
+      - option: Order syncs by server clocks.
+        why: Two syncs from one page can be milliseconds apart on two replicas, closer than clock skew between them, and a newer sync ordered first would lose its registration.
+    revisit_if: Replicas gain a request path to each other.
+    upholds: [subscriptions-live-with-the-stream, sync-numbers-only-rise, install-replays-what-the-read-may-have-missed, a-silent-replica-resyncs]

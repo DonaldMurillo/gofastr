@@ -33,6 +33,7 @@ type modelClient struct {
 	held    map[string]modelRecord // item id → what the client shows
 	dirty   map[int]bool           // subscriptions to sync, 0 = held records
 	seq     int
+	gen     uint64 // the last sync number sent, as the page counts
 }
 
 type modelRegion struct {
@@ -243,7 +244,8 @@ func (m *model) sync(c *modelClient) {
 	if len(c.dirty) == 0 {
 		return
 	}
-	req := syncRequest{C: c.conn.id}
+	c.gen++
+	req := syncRequest{C: c.conn.id, G: c.gen}
 	for num := range c.dirty {
 		if r := c.regions[num]; r != nil {
 			req.Subs = append(req.Subs, syncSub{I: num, D: r.desc, Tag: r.tag})

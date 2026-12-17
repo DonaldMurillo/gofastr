@@ -241,6 +241,6 @@ func (h *Hub) send(changes []change) {
 		h.fan.publishResync()
 		return
 	}
-	h.deliver(changes)
-	h.fan.publishChanges(changes)
+	seq := h.fan.publishChanges(changes)
+	h.publishFrom(h.fan.node(), seq, changes)
 }
