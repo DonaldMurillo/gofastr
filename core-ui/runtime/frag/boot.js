@@ -166,14 +166,11 @@
         s.src = _scriptURL(url);
         s.async = false;
         s.onload = () => {
-          if (!_isModuleLoaded(name)) {
-            // The script ran and never registered: not loaded. Drop
-            // the cached promise so a retry fetches again.
-            _modulePromises.delete(name);
-            reject(new Error('module failed to register'));
-            return;
-          }
-          resolve();
+          if (_isModuleLoaded(name)) return resolve();
+          // The script ran and never registered: not loaded. Drop
+          // the cached promise so a retry fetches again.
+          _modulePromises.delete(name);
+          reject(new Error('module failed to register'));
         };
         s.onerror = failed;
         document.head.appendChild(s);
@@ -198,7 +195,7 @@
   const _rpcUnavailable = () => console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
   // A submit button can override the form's action, encoding and browsing
   // context. Resolve those before deciding whether the browser should own it.
-  const _formAttr = (form, submitter, name) => submitter && submitter.hasAttribute('form' + name)
+  const _formAttr = (form, submitter, name) => submitter?.hasAttribute('form' + name)
     ? submitter.getAttribute('form' + name) : form.getAttribute(name);
   window.__gofastr._formAttr = _formAttr;
   const _rpcFormFallback = (form, submitter) => {
@@ -213,7 +210,8 @@
     // to a raw error and everything they typed is gone, strictly worse
     // than staying put. An application/json enctype is unsendable natively
     // for the same reason. In those cases the warning is the whole remedy.
-    if (form.matches('[data-cui-rpc],[data-kiln-tool]')) return;
+    // Through the prototype: a control named matches shadows the form's.
+    if (Element.prototype.matches.call(form, '[data-cui-rpc],[data-kiln-tool]')) return;
     // The bridge POSTs a form with no method and fetches PUT/PATCH as given;
     // the browser would send either as a GET with the fields in the URL.
     // A GET carries no body, so its enctype never blocks the replay.
@@ -288,7 +286,8 @@
         loadModule('confirm').then(() => G.confirm(form, sub, g));
         return;
       }
-      if (!form.matches('[data-cui-rpc],[data-kiln-tool]')) {
+      // A control named matches shadows the form's method (see above).
+      if (!Element.prototype.matches.call(form, '[data-cui-rpc],[data-kiln-tool]')) {
         const target = _formAttr(form, sub, 'target') ?? document.querySelector('base[target]')?.getAttribute('target');
         const method = (_formAttr(form, sub, 'method') || '').toLowerCase();
         const enctype = (_formAttr(form, sub, 'enctype') || '').toLowerCase();
@@ -296,8 +295,7 @@
         // and plain-text POSTs before any asynchronous module loading.
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
             sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
-        const action = _formAttr(form, sub, 'action') || location.href;
-        if (!window.__gofastr._sameOrigin(new URL(action, document.baseURI))) return;
+        if (!window.__gofastr._sameOrigin(new URL(_formAttr(form, sub, 'action') || location.href, document.baseURI))) return;
         if (enctype !== 'application/json' && !form.hasAttribute('data-cui-spa')) return;
       }
       e.preventDefault();

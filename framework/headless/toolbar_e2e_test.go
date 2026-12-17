@@ -281,3 +281,77 @@ func TestE2E_ToolbarCollapsedPanelReplaceAndCachedWire(t *testing.T) {
 		t.Fatalf("cached collapsed toolbar failed to re-wire cleanly: %s", evalString(t, ctx, `[...document.getElementById('tb-p').children].map(el=>el.id||el.tagName).join(',')`))
 	}
 }
+
+func TestE2E_ToolbarPanelMultiAppendAndFullReplaceFocus(t *testing.T) {
+	item := func(id string, pin bool) render.HTML {
+		attrs := html.Attrs{"id": id}
+		if pin {
+			attrs = Merge(attrs, ToolbarPinHooks())
+		}
+		return render.Tag("div", attrs, Button(ButtonProps{ID: "btn-" + id, Label: id}, nil))
+	}
+	bar := Toolbar(ToolbarProps{ID: "tb-m", Overflow: true}, nil,
+		item("a", false), item("b", false), item("c", false), item("d", false),
+		ToolbarSpacer(nil), item("last", true))
+	ctx := behaviorPage(t, startBehaviorServer(t, `<style>
+		#tb-m { display:flex; width:370px }
+		#tb-m > div[id] { flex:none; width:100px }
+		#tb-m details { flex:none; width:50px }
+	</style>`+string(bar)))
+	if !pollTrue(ctx, `document.querySelector('#tb-m [data-hui-toolbar-overflow-panel]')?.childElementCount===2`) {
+		t.Fatal("toolbar did not collapse c and d into overflow")
+	}
+	// 1. Append two new items (x, y) after last tracked item in panel while summary has focus, then widen to uncollapse.
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const bar = document.getElementById('tb-m');
+		const panel = bar.querySelector('[data-hui-toolbar-overflow-panel]');
+		bar.querySelector('summary').focus();
+		for (const id of ['x', 'y']) {
+			const el = document.createElement('div');
+			el.id = id;
+			el.textContent = id;
+			panel.appendChild(el);
+		}
+		bar.style.width = '900px';
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `(() => {
+		const bar = document.getElementById('tb-m');
+		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
+		const ids = [...bar.children].filter(el => el !== menu).map(el => el.id || 'spacer').join(',');
+		return ids === 'a,b,c,d,x,y,spacer,last' && document.activeElement?.id === 'btn-c';
+	})()`) {
+		t.Fatalf("multi-append order or trigger focus restore failed: ids=%s active=%s",
+			evalString(t, ctx, `[...document.getElementById('tb-m').children].map(el=>el.id||el.tagName).join(',')`),
+			evalString(t, ctx, `document.activeElement?.id||document.activeElement?.tagName`))
+	}
+	// 2. Collapse again, remove bar item 'a' AND replace every collapsed panel item in the same frame, then widen.
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('tb-m').style.width='370px'`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.querySelector('#tb-m [data-hui-toolbar-overflow-panel]')?.childElementCount===4`) {
+		t.Fatal("toolbar did not collapse c,d,x,y into overflow")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const bar = document.getElementById('tb-m');
+		const panel = bar.querySelector('[data-hui-toolbar-overflow-panel]');
+		document.getElementById('a').remove();
+		for (const child of [...panel.children]) {
+			const repl = document.createElement('div');
+			repl.id = child.id + '2';
+			repl.textContent = repl.id;
+			child.replaceWith(repl);
+		}
+		bar.style.width = '900px';
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `(() => {
+		const bar = document.getElementById('tb-m');
+		const menu = bar.querySelector('[data-hui-toolbar-overflow-menu]');
+		return [...bar.children].filter(el => el !== menu).map(el => el.id || 'spacer').join(',') === 'b,c2,d2,x2,y2,spacer,last';
+	})()`) {
+		t.Fatalf("bar removal + full panel replacement broke order: %s", evalString(t, ctx, `[...document.getElementById('tb-m').children].map(el=>el.id||el.tagName).join(',')`))
+	}
+}

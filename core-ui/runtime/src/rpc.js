@@ -36,13 +36,12 @@
   // dropped; one that differs is queued (the latest only, in q) and goes
   // out when the first settles, because the newest value must reach the
   // server. The queued save supersedes the one in flight, so the older
-  // answer touches nothing. A POST that has not answered in POST_HOLD_MS
+  // answer touches nothing. A POST that has not answered in 30 seconds
   // releases the form (the request is left to finish), so a hung request
   // never locks it until reload. PUT and PATCH replace state, so their
   // newest value supersedes at once, and an input-triggered dispatch
   // (search as you type) always goes out.
   const _posting = new WeakMap();
-  const POST_HOLD_MS = 30000;
   // _fd is the payload f sends: the one a queued save snapshotted
   // (o.fd), else the form's fields now, with the pressed submit button.
   const _fd = (f, o) => o?.fd || new FormData(f, o?.submitter?.form === f ? o.submitter : null);
@@ -81,8 +80,8 @@
     if (f.q && !_gone(form, f.q.e)) (form.hasAttribute('data-cui-rpc') ? _dispatchRPC : _plainForm)(form, f.q);
   };
   // _formLock holds form for the POST tok sends, sig its payload, until
-  // the answer or POST_HOLD_MS.
-  const _formLock = (form, sig, tok) => _posting.set(form, { sig, tok, q: null, timer: setTimeout(() => _formRelease(form, tok), POST_HOLD_MS) });
+  // the answer or 30 seconds.
+  const _formLock = (form, sig, tok) => _posting.set(form, { sig, tok, q: null, timer: setTimeout(() => _formRelease(form, tok), 30000) });
   // Input-triggered RPC debounce belongs with dispatch state, not the core
   // bridge. The bridge loads this module on the first input and asks this map
   // to schedule the request.
@@ -316,7 +315,7 @@
     const src = node.tagName === 'FORM' ? node : node.form;
     // sig is the form's payload: the lock's key for a POST and, at
     // success, the check that the form still holds what was sent.
-    const sig = src && _formSig(src, opts);
+    let sig = src && _formSig(src, opts);
     // A double click drops before the confirm asks; a changed save asks
     // first, so the queued one goes out confirmed.
     if (once && _posting.get(node)?.sig === sig) return void _formHold(node, sig, opts);
@@ -407,7 +406,10 @@
     // Signal-targeted requests stay clickable because their abort controller
     // makes rapid replacement safe. Other button/input triggers are disabled.
     const disable = !sigName && /^(BUTTON|INPUT)$/.test(node.tagName);
-    if (disable) node.disabled = true;
+    // FormData leaves a disabled control out: a named input that sent
+    // itself is read again without itself, as the success check reads
+    // it. Only a form keys the POST lock, so sig is free to move here.
+    if (disable) node.disabled = true, sig = src && _formSig(src, opts);
     if (busy) _rpcBusy.add(node);
     node.classList.add('cui-loading');
     _E('setAttribute', node, 'aria-busy', 'true');
@@ -492,9 +494,10 @@
       }
       if (gone()) return;
       // A form the reader edited after this save went out stays dirty
-      // and keeps the edits: no clean report, no reset below.
-      const edited = sig !== (src && _formSig(src, { ...opts, fd: 0 }));
-      if (!edited) formResult(src, true);
+      // and keeps the edits: no clean report, and (asked again once the
+      // body is read) no reset, close or navigate below.
+      const edited = () => sig !== (src && _formSig(src, { ...opts, fd: 0 }));
+      if (!edited()) formResult(src, true);
       // Clear prior errors only after the server accepts the form (not before
       // fetch, which flashes borders and collapses error slots mid-flight).
       if (src) clearErrors(src, gone);
@@ -524,15 +527,20 @@
       // dispatch may have started during either, and a signal listener
       // may have started one itself.
       if (stale()) return;
-      if (dismiss) wentry?.dismiss?.();
+      // An edit typed while the body streamed in keeps the form: it is
+      // not closed, reset or navigated away from.
+      const closed = dismiss && !edited() && wentry;
+      closed?.dismiss?.();
       // What the save asks for next is cancelled by a newer dispatch,
-      // another page, or the form leaving the document, except when this
-      // save's own close took it out with its widget, on purpose: read
-      // with the form, the closed quick-add modal never navigated to its
-      // list. Any other removal keeps the check.
-      const left = () => stale() || _gone(!(dismiss && wentry) && src, tok.e);
+      // another page, the form leaving the document, or an edit to the
+      // form newer than the save (asked again when it runs: the toast
+      // may wait on a module), except when this save's own close took
+      // the form out with its widget, on purpose: read with the form,
+      // the closed quick-add modal never navigated to its list. Any
+      // other removal keeps the check.
+      const left = () => stale() || _gone(!closed && src, tok.e) || !closed && edited();
       // Through the prototype: a control named reset shadows the form's.
-      if (reset && !edited) HTMLFormElement.prototype.reset.call(node);
+      if (reset && !edited()) HTMLFormElement.prototype.reset.call(node);
 
       // data-cui-rpc-after-done is written through dataset so repeated clicks
       // cannot reapply one-shot text or disabled state.
@@ -554,7 +562,7 @@
         // object.
         try {
           const target = document.querySelector(scrollSel);
-          if (target) queueMicrotask(() => target.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+          queueMicrotask(() => target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
         } catch (_) {}
       }
 
@@ -590,9 +598,7 @@
       const lost = src && !got;
       if (lost) formResult(src, false);
       const text = NS.say('runtime.network_error', 'Network error: please try again');
-      if (lost || errToast !== null) {
-        _errToast(errToast || NS.say('runtime.request_failed', 'Request failed'), text);
-      }
+      if (lost || errToast !== null) _errToast(errToast || NS.say('runtime.request_failed', 'Request failed'), text);
       if (sigName) NS.setSignal(sigName, { ok: false, status: 0, text });
     } finally {
       // First: the form's hold ends whatever the cleanup below meets,

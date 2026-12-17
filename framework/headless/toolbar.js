@@ -62,7 +62,9 @@
     return count === st.items.length;
   }
 
-  function layout(bar, force, savedActive, savedOpen) {
+  const FOCUSABLE = 'button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex]';
+
+  function layout(bar, force, savedActive, savedOpen, savedRestored) {
     const st = states.get(bar);
     if (!st) return;
     if (!bar.isConnected) {
@@ -76,8 +78,9 @@
     }
     const active = savedActive || document.activeElement;
     const wasOpen = savedOpen !== undefined ? savedOpen : st.menu.open;
+    const restored = savedRestored || st.panel.querySelector(FOCUSABLE);
     if (!itemsMatch(bar, st)) {
-      const next = collectItems(bar, st.menu, st.panel, st.items);
+      const next = collectItems(bar, st.menu, st.panel, st.items, st.lastCollapsedIdx);
       if (next.length === 0) {
         disarm(bar, st.menu);
         return;
@@ -93,7 +96,6 @@
     const menu = st.menu;
     const panel = st.panel;
     const trigger = directChild(menu, 'summary');
-    const restored = panel.querySelector('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex]');
     function restoreFocus() {
       let target = active;
       if (menu.hidden && trigger?.contains(active)) target = restored;
@@ -104,6 +106,7 @@
     // Put every tracked item back onto the bar in its original DOM order
     // so scrollWidth reflects the uncollapsed single-row width.
     restoreLive(bar, menu, st.items);
+    st.lastCollapsedIdx = -1;
     menu.hidden = true;
     bar.removeAttribute('data-hui-toolbar-collapsed');
 
@@ -140,6 +143,7 @@
       return;
     }
 
+    st.lastCollapsedIdx = st.items.indexOf(panel.lastElementChild);
     bar.setAttribute('data-hui-toolbar-collapsed', '');
     menu.open = wasOpen;
     restoreFocus();
@@ -171,12 +175,12 @@
       })
     : null;
 
-  function placeUntrackedPanelKids(bar, menu, panelKids, prevItems) {
+  function placeUntrackedPanelKids(bar, menu, panelKids, prevItems, lastCollapsedIdx) {
     const prevSet = new Set(prevItems);
-    let missingIdx = prevItems.findIndex((el) => !bar.contains(el));
+    const anchorIdx = lastCollapsedIdx >= 0 ? lastCollapsedIdx : prevItems.findIndex((el) => !bar.contains(el));
     const missingAnchor = () => {
-      if (missingIdx < 0) return menu;
-      for (let i = missingIdx + 1; i < prevItems.length; i++) {
+      if (anchorIdx < 0) return menu;
+      for (let i = anchorIdx + 1; i < prevItems.length; i++) {
         if (bar.contains(prevItems[i])) return prevItems[i];
       }
       return menu;
@@ -205,9 +209,9 @@
     }
   }
 
-  function collectItems(bar, menu, panel, prevItems) {
+  function collectItems(bar, menu, panel, prevItems, lastCollapsedIdx) {
     if (prevItems) {
-      placeUntrackedPanelKids(bar, menu, Array.from(panel.children), prevItems);
+      placeUntrackedPanelKids(bar, menu, Array.from(panel.children), prevItems, lastCollapsedIdx);
     }
     while (panel.firstElementChild) {
       bar.insertBefore(panel.firstElementChild, menu);
@@ -241,7 +245,9 @@
     }
     const active = document.activeElement;
     const wasOpen = prev ? menu.open : false;
-    const items = collectItems(bar, menu, panel, prev && prev.menu === menu && prev.panel === panel ? prev.items : null);
+    const restored = panel.querySelector(FOCUSABLE);
+    const sameMenu = prev && prev.menu === menu && prev.panel === panel;
+    const items = collectItems(bar, menu, panel, sameMenu ? prev.items : null, sameMenu ? prev.lastCollapsedIdx : -1);
     if (items.length === 0) {
       disarm(bar, menu);
       return;
@@ -249,13 +255,13 @@
 
     menu.open = wasOpen;
     panel.removeAttribute('popover');
-    states.set(bar, { menu, panel, items, lastWidth: -1 });
+    states.set(bar, { menu, panel, items, lastWidth: -1, lastCollapsedIdx: -1 });
     bar.setAttribute('data-hui-toolbar-ready', '');
     if (!observed.has(bar)) {
       observed.add(bar);
       if (ro) ro.observe(bar);
     }
-    layout(bar, true, active, wasOpen);
+    layout(bar, true, active, wasOpen, restored);
   }
 
   function scan(root) {

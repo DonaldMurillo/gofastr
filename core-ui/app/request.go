@@ -78,7 +78,26 @@ func WithRequest(ctx context.Context, r *http.Request) context.Context {
 		ctx = render.WithRequestEscapedPath(ctx, r.URL.EscapedPath())
 		ctx = render.WithRequestQuery(ctx, r.URL.RawQuery)
 	}
+	if r.Host != "" {
+		ctx = render.WithRequestOrigin(ctx, requestOrigin(r))
+	}
 	return context.WithValue(ctx, requestContextKey{}, r)
+}
+
+// requestOrigin is r's scheme and host as the request names them: the scheme of an absolute
+// request target, else https on a TLS connection and http otherwise.
+func requestOrigin(r *http.Request) string {
+	scheme := ""
+	if r.URL != nil {
+		scheme = strings.ToLower(r.URL.Scheme)
+	}
+	if scheme == "" {
+		scheme = "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+	}
+	return scheme + "://" + r.Host
 }
 
 // RequestFromContext returns the *http.Request associated with ctx, or nil if none was set.

@@ -474,8 +474,65 @@ func TestSectionMenuResolvesHrefsLikeTheBrowser(t *testing.T) {
 		"/a/b/..": "/a", "/a\\b": "/a/b", `?q=a b"<>'{}|^`: "/orders/list?q=a%20b%22%3C%3E%27{}|^", "/x?": "/x",
 		"/q?a=%26&b=é": "/q?a=%26&b=%C3%A9", "https://other.test/y": "https://other.test/y",
 	} {
-		if got := sectionMenuURLKey("/orders/list?status=open", href); got != want {
+		if got := sectionMenuURLKey("", "/orders/list?status=open", href); got != want {
 			t.Errorf("sectionMenuURLKey(%q) = %q, want %q", href, got, want)
+		}
+	}
+}
+
+// A link that spells out the page's own origin is a link to that page's
+// path, as the browser's URL.origin compares them: scheme and host in any
+// case, the default port or none, or a protocol-relative host. Another
+// scheme, port or host stays another origin's. The server keyed every
+// scheme-bearing href as external.
+func TestSectionMenuKeysSameOriginHrefsByPath(t *testing.T) {
+	origin := sectionMenuRequestOrigin(render.WithRequestOrigin(context.Background(), "https://Example.com:443"))
+	if origin != "https://example.com" {
+		t.Fatalf("request origin = %q, want https://example.com", origin)
+	}
+	for href, want := range map[string]string{
+		"https://example.com/orders?status=open": "/orders?status=open",
+		"HTTPS://EXAMPLE.COM:443/a/../orders":    "/orders",
+		"//example.com/orders?status=open":       "/orders?status=open",
+		"https://example.com":                    "/",
+		"https://example.com?x=1":                "/?x=1",
+		"https://user@example.com/orders":        "/orders",
+		"http://example.com/orders":              "http://example.com/orders",
+		"https://example.com:8443/orders":        "https://example.com:8443/orders",
+		"https://other.test/orders":              "https://other.test/orders",
+		"//other.test/orders":                    "//other.test/orders",
+		"mailto:a@example.com":                   "mailto:a@example.com",
+	} {
+		if got := sectionMenuURLKey(origin, "/orders", href); got != want {
+			t.Errorf("sectionMenuURLKey(%q) = %q, want %q", href, got, want)
+		}
+	}
+	if got := sectionMenuURLKey("", "/orders", "https://example.com/orders"); got != "https://example.com/orders" {
+		t.Errorf("with no request origin: key = %q, want the href as written", got)
+	}
+	if got := sectionMenuOrigin("HTTP", "Example.com:80"); got != "http://example.com" {
+		t.Errorf("sectionMenuOrigin(http, :80) = %q, want http://example.com", got)
+	}
+}
+
+// On /orders?status=open a tab strip whose "Open" tab spells out the
+// site's own origin marks "Open", as hydration does. Before the fix the
+// server read the absolute href as another site's and marked "All". A
+// protocol-relative "Open" renders with no href (urlsafe refuses it), so
+// it is never current and "All" names the screen.
+func TestSectionMenuMarksSameOriginAbsoluteTab(t *testing.T) {
+	ctx := render.WithRequestOrigin(context.Background(), "http://127.0.0.1:8080")
+	ctx = render.WithRequestQuery(render.WithRequestPath(ctx, "/orders"), "status=open")
+	for open, want := range map[string]string{
+		"http://127.0.0.1:8080/orders?status=open": "Open",
+		"//127.0.0.1:8080/orders?status=open":      "All",
+	} {
+		cfg := SectionMenuConfig{Ctx: ctx, Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
+			{Label: "All", Href: "/orders"}, {Label: "Open", Href: open},
+		}}}}
+		resolved, _ := resolveSectionMenuActive(cfg)
+		if got, _, _ := activeItem(resolved); got.Label != want {
+			t.Errorf("%s: current link = %q, want %s", open, got.Label, want)
 		}
 	}
 }
@@ -608,7 +665,7 @@ func TestSectionMenuURLKeyEdgeHrefs(t *testing.T) {
 		"https://other.test/y?a b#f": "https://other.test/y?a b",
 		"v1_0:guide":                 "/orders/v1_0:guide",
 	} {
-		if got := sectionMenuURLKey("/orders/list?status=open", href); got != want {
+		if got := sectionMenuURLKey("", "/orders/list?status=open", href); got != want {
 			t.Errorf("sectionMenuURLKey(%q) = %q, want %q", href, got, want)
 		}
 	}

@@ -35,6 +35,27 @@ func RequestPath(ctx context.Context) string {
 	return p
 }
 
+type requestOriginKey struct{}
+
+// WithRequestOrigin returns ctx carrying origin, the current request's scheme and host
+// ("https://example.com"), so a navigation component can tell a link that spells out this site's
+// own origin from a link to another site, as the browser's URL.origin does.
+func WithRequestOrigin(ctx context.Context, origin string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestOriginKey{}, origin)
+}
+
+// RequestOrigin returns the origin attached to ctx by WithRequestOrigin, or "".
+func RequestOrigin(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	o, _ := ctx.Value(requestOriginKey{}).(string)
+	return o
+}
+
 type requestQueryKey struct{}
 
 // WithRequestQuery returns ctx carrying query, the current request's raw URL query (no leading

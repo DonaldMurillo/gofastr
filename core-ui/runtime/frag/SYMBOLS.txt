@@ -78,7 +78,6 @@ boot	6	url
 boot	6	v
 boot	8	G
 boot	8	G
-boot	8	action
 boot	8	enctype
 boot	8	id
 boot	8	lb

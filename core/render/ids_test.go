@@ -383,6 +383,20 @@ func TestRequestPathContext(t *testing.T) {
 	}
 }
 
+func TestRequestOriginContext(t *testing.T) {
+	var nilCtx context.Context
+	if got := RequestOrigin(nilCtx); got != "" {
+		t.Errorf("RequestOrigin(nil) = %q, want empty", got)
+	}
+	if got := RequestOrigin(context.Background()); got != "" {
+		t.Errorf("RequestOrigin(empty) = %q, want empty", got)
+	}
+	ctx := WithRequestOrigin(nilCtx, "https://example.com")
+	if got := RequestOrigin(ctx); got != "https://example.com" {
+		t.Errorf("RequestOrigin = %q, want https://example.com", got)
+	}
+}
+
 func TestRequestURIJoinsPathAndQuery(t *testing.T) {
 	var nilCtx context.Context
 	if got := RequestURI(nilCtx); got != "" {

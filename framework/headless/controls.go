@@ -7,6 +7,8 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // NumberInput parts.
@@ -381,6 +383,44 @@ func RangeSlider(p RangeSliderProps, s Classes) render.HTML {
 	)
 }
 
+// ValidateRepeatedIcon panics if icon markup contains any HTML/SVG id
+// attribute, because rating icons repeat once per slot (and twice in a
+// partial display slot), which would produce duplicate DOM IDs.
+func ValidateRepeatedIcon(component string, icon render.HTML) {
+	if icon == "" {
+		return
+	}
+	nodes, err := xhtml.ParseFragment(strings.NewReader(string(icon)), &xhtml.Node{
+		Type:     xhtml.ElementNode,
+		DataAtom: atom.Div,
+		Data:     "div",
+	})
+	if err != nil {
+		return
+	}
+	for _, n := range nodes {
+		if nodeHasIDAttr(n) {
+			panic(component + " Icon must not contain id attributes (the icon repeats per slot)")
+		}
+	}
+}
+
+func nodeHasIDAttr(n *xhtml.Node) bool {
+	if n.Type == xhtml.ElementNode {
+		for _, a := range n.Attr {
+			if a.Key == "id" {
+				return true
+			}
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if nodeHasIDAttr(c) {
+			return true
+		}
+	}
+	return false
+}
+
 // Rating parts.
 const (
 	PartOptionChoice Part = "option-choice"
@@ -397,6 +437,8 @@ type RatingProps struct {
 	// Value is the current choice, 0 (none) to Max.
 	Value int
 	// Icon is the glyph in every choice; the default is a star.
+	// Because Icon repeats once per choice, custom SVGs must not contain
+	// id attributes.
 	Icon     render.HTML
 	Disabled bool
 
@@ -418,6 +460,7 @@ func Rating(p RatingProps, s Classes) render.HTML {
 	if p.Label == "" {
 		panic("headless: Rating requires Label — the group is named by it")
 	}
+	ValidateRepeatedIcon("headless: Rating", p.Icon)
 	max := p.Max
 	if max == 0 {
 		max = 5
