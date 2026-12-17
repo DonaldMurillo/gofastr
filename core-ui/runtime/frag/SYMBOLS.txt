@@ -94,6 +94,7 @@ boot	6	v
 boot	8	G
 boot	8	G
 boot	8	enctype
+boot	8	form
 boot	8	id
 boot	8	lb
 boot	8	method

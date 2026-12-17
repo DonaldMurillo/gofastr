@@ -738,3 +738,63 @@ func TestActionSubmitFormWithClosestAndAttributesControls(t *testing.T) {
 		t.Errorf("data-action-submit closest/attributes: triggered=%s path=%q errs=%s", triggered, path, errs)
 	}
 }
+
+// TestActionSubmitHonorsConfirmGate: a data-action-submit form carrying
+// data-cui-confirm must ask before triggering in both document and widget
+// contexts — declining never triggers, accepting triggers exactly once.
+func TestActionSubmitHonorsConfirmGate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		inWidget bool
+		accept   bool
+		want     string
+	}{
+		{name: "document_decline", inWidget: false, accept: false, want: `["asked"]`},
+		{name: "document_accept", inWidget: false, accept: true, want: `["asked","removed"]`},
+		{name: "widget_decline", inWidget: true, accept: false, want: `["asked"]`},
+		{name: "widget_accept", inWidget: true, accept: true, want: `["asked","removed"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runActionSubmitConfirmCase(t, tc.inWidget, tc.accept, tc.want)
+		})
+	}
+}
+
+func runActionSubmitConfirmCase(t *testing.T, inWidget, accept bool, want string) {
+	t.Helper()
+	form := `<div data-component="locator"><form id="f" data-action-submit="remove" data-cui-confirm="Delete item?" action="/b" method="post">` +
+		`<input name="closest" value="1"><input name="attributes" value="2"><button id="save" type="submit">Delete</button></form></div>`
+	readyJS := `window.__ready = true;`
+	if inWidget {
+		form = `<div id="w" data-cui-widget="w">` + form + `</div>`
+		readyJS = `window.__gofastr.loadModule('widgets').then(() => { window.__gofastr.mountWidget({ name: 'w' }, null, document.getElementById('w')); window.__ready = true; });`
+	}
+	ans := "false"
+	if accept {
+		ans = "true"
+	}
+	setup := `(() => {
+		window.__ev = []; window.__ready = false;
+		window.confirm = () => { window.__ev.push('asked'); return ` + ans + `; };
+		window.__gofastr.trigger = (name, action) => { if (name === 'locator' && action === 'remove') window.__ev.push('removed'); };` +
+		readyJS + `})()`
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var events, path string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](setup),
+		chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__ev.includes('asked')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__ev)`, &events),
+		chromedptest.EvalInto(`location.pathname`, &path),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if events != want || path != "/a" {
+		t.Errorf("events=%s path=%q; want %s, /a", events, path, want)
+	}
+}
