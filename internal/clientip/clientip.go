@@ -5,10 +5,12 @@ package clientip
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
@@ -38,6 +40,7 @@ func ParseProxies(entries []string) Proxies {
 	return p
 }
 
+// MustParseProxies is ParseProxies for config, panicking with setting on non-IP/CIDR entries.
 func MustParseProxies(setting string, entries []string) Proxies {
 	for _, e := range entries {
 		e = strings.TrimSpace(e)
@@ -150,25 +153,30 @@ func RateKey(addr string) string {
 }
 
 // Scheme is https over TLS and http otherwise, unless a trusted peer sends
-// X-Forwarded-Proto; ok is false when that header is not exactly http or
-// https, a header whose lines disagree included.
+// X-Forwarded-Proto; ok is false when that header is not ASCII http or https
+// (emitted lowercase), a header whose lines disagree included.
 func Scheme(r *http.Request, trusted Proxies) (scheme string, ok bool) {
 	scheme = "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
 	if !trusted.ContainsAddr(r.RemoteAddr) {
+		if r.TLS == nil {
+			hintIgnoredHTTPS(r)
+		}
 		return scheme, true
 	}
-	p, single := forwardedProto(r, func(a, b string) bool { return a == b })
+	p, single := forwardedProto(r, asciicase.EqualFold)
 	if !single {
 		return scheme, false
 	}
-	switch p {
-	case "":
+	switch {
+	case p == "":
 		return scheme, true
-	case "http", "https":
-		return p, true
+	case asciicase.EqualFold(p, "http"):
+		return "http", true
+	case asciicase.EqualFold(p, "https"):
+		return "https", true
 	default:
 		return scheme, false
 	}
@@ -183,10 +191,39 @@ func IsHTTPS(r *http.Request, trusted Proxies) bool {
 		return true
 	}
 	if !trusted.ContainsAddr(r.RemoteAddr) {
+		hintIgnoredHTTPS(r)
 		return false
 	}
 	p, single := forwardedProto(r, asciicase.EqualFold)
 	return single && asciicase.EqualFold(p, "https")
+}
+
+// ProxyHint logs at most once when a peer may be an unlisted reverse proxy.
+type ProxyHint struct{ logged atomic.Bool }
+
+// Warn logs what and the fix hint on the first call to h.
+func (h *ProxyHint) Warn(what string, args ...any) {
+	if h.logged.Load() || !h.logged.CompareAndSwap(false, true) {
+		return
+	}
+	slog.Default().Warn(what+"; if peer is your reverse proxy, list it in AppConfig.TrustedProxies or uihost.WithTrustedProxies", args...)
+}
+
+var ignoredHTTPSHint ProxyHint
+
+func hintIgnoredHTTPS(r *http.Request) {
+	if ignoredHTTPSHint.logged.Load() {
+		return
+	}
+	if p, _ := forwardedProto(r, asciicase.EqualFold); !asciicase.EqualFold(p, "https") {
+		return
+	}
+	peer := "unknown"
+	if ip := ParseHop(r.RemoteAddr); ip != nil {
+		peer = ip.String()
+	}
+	ignoredHTTPSHint.Warn("gofastr: ignored X-Forwarded-Proto: https from peer, which is not a trusted proxy; requests through an unlisted proxy get no HSTS, no Secure or __Host- CSRF and session cookies, and http:// URLs",
+		"peer", peer)
 }
 
 // forwardedProto is r's X-Forwarded-Proto as one value: absent, or every line

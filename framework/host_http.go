@@ -92,8 +92,6 @@ func (h *httpHost) Run(_ context.Context, s *Session) error {
 	return serveListener(srv, ln)
 }
 
-// newServer builds the http.Server Run serves on, with the configured
-// timeouts, protocols and TLS.
 func (h *httpHost) newServer(s *Session) (*http.Server, error) {
 	a := h.app
 	srv := &http.Server{
@@ -144,8 +142,6 @@ func setDuration(dst *time.Duration, v *time.Duration) {
 	}
 }
 
-// claimServer records srv as the app's server and returns the listener
-// to serve on, or stopped when a stop was requested first.
 func (h *httpHost) claimServer(srv *http.Server) (ln net.Listener, stopped bool) {
 	a := h.app
 	a.serverMu.Lock()
@@ -168,8 +164,6 @@ func (a *App) recordBound(addr net.Addr) {
 	a.boundInProcess = inProcessNetwork(network)
 }
 
-// drainOnSignal shuts the app down on the first SIGINT or SIGTERM, and
-// returns the func that stops watching.
 func (a *App) drainOnSignal() func() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -255,9 +249,9 @@ func (h *httpHost) handler(s *Session) http.Handler {
 	serveHandler = a.serveLocale(serveHandler)
 	serveHandler = a.endStreamsOnShutdown(serveHandler)
 	if tcpNetwork(h.network) && bindIsLoopback(h.addr) {
-		return devpreview.Origin(serveHandler, setupPending.Load)
+		serveHandler = devpreview.Origin(serveHandler, setupPending.Load)
 	}
-	return serveHandler
+	return a.stampTrustedProxies(serveHandler)
 }
 
 func (h *httpHost) Stop(ctx context.Context) error {

@@ -68,6 +68,10 @@ type Config struct {
 	// DisableToken opts out of the one-time setup token.
 	DisableToken bool
 
+	// TrustAnyForwardedHTTPS marks the setup cookie Secure on any
+	// X-Forwarded-Proto: https header without requiring AppConfig.TrustedProxies.
+	TrustAnyForwardedHTTPS bool
+
 	// Title overrides the wizard page title.
 	Title i18n.Phrase
 

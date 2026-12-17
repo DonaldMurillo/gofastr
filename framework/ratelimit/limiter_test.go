@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 func TestRetryAfterRoundsUpToNextSecond(t *testing.T) {
@@ -195,17 +197,18 @@ func TestMiddlewareByKey_CustomKeyFunc(t *testing.T) {
 }
 
 // TestClientIP_XFFHandling pins the proxy-trust posture: X-Forwarded-For is
-// ignored by default and only honoured when trustXFF is true.
+// ignored unless the peer is a trusted proxy on the request context.
 func TestClientIP_XFFHandling(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("X-Forwarded-For", "9.9.9.9")
 	r.RemoteAddr = "1.2.3.4:5678"
 
-	if got := ClientIP(r, false); got != "1.2.3.4" {
+	if got := ClientIP(r); got != "1.2.3.4" {
 		t.Fatalf("default must ignore XFF, got %q", got)
 	}
-	if got := ClientIP(r, true); got != "9.9.9.9" {
-		t.Fatalf("trustXFF must use the XFF entry, got %q", got)
+	trusted := r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies([]string{"1.2.3.4"})))
+	if got := ClientIP(trusted); got != "9.9.9.9" {
+		t.Fatalf("a trusted peer's XFF entry must be used, got %q", got)
 	}
 }
 

@@ -86,7 +86,7 @@ func NewLimiter(cfg Config) *Limiter {
 	if cfg.BlockDuration <= 0 {
 		cfg.BlockDuration = 30 * time.Minute
 	}
-	return &Limiter{cfg: cfg, proxies: clientip.ParseProxies(cfg.TrustedProxies), states: make(map[string]*rlState)}
+	return &Limiter{cfg: cfg, proxies: clientip.MustParseProxies("ratelimit: Config.TrustedProxies", cfg.TrustedProxies), states: make(map[string]*rlState)}
 }
 
 // Allow is AllowContext with a background context.
@@ -266,9 +266,10 @@ func RetryAfterSeconds(d time.Duration) string {
 	return strconv.FormatInt(int64(secs), 10)
 }
 
-// ClientIP returns the request's peer address, or with trustXFF the rightmost X-Forwarded-For entry.
-func ClientIP(r *http.Request, trustXFF bool) string {
-	return clientIPFor(r, trustXFF, clientip.Proxies{})
+// ClientIP returns the peer address, or the rightmost untrusted X-Forwarded-For hop for a trusted proxy.
+func ClientIP(r *http.Request) string {
+	proxies := clientip.TrustedFrom(r.Context())
+	return clientIPFor(r, !proxies.Empty(), proxies)
 }
 
 // ClientIP is the package ClientIP under this limiter's TrustForwardedFor and TrustedProxies.
@@ -306,12 +307,10 @@ func clientIPFor(r *http.Request, trustXFF bool, proxies clientip.Proxies) strin
 // Scope returns the limiter's Config.Scope.
 func (rl *Limiter) Scope() string { return rl.cfg.Scope }
 
-// Shared reports whether the limiter counts in a Store every replica
-// shares, or admits everything in DevMode, rather than counting in memory.
+// Shared reports whether the limiter counts in a shared Store (or admits all in DevMode).
 func (rl *Limiter) Shared() bool { return rl.cfg.Store != nil || rl.cfg.DevMode }
 
-// CheckDeployShape warns when the limiter counts in memory: each replica
-// admits the full budget, and a stop forgets every count.
+// CheckDeployShape warns when the limiter counts only in local process memory.
 func (rl *Limiter) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
 	if rl.Shared() {
 		return nil

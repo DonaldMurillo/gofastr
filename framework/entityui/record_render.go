@@ -400,7 +400,7 @@ func (b *RecordBuilder) copyAPIURL(ctx context.Context, m *meta) (render.HTML, [
 	if !ok {
 		return "", nil
 	}
-	origin := requestOrigin(ctx)
+	origin := render.RequestOrigin(ctx)
 	if origin == "" {
 		return "", nil
 	}
@@ -419,10 +419,6 @@ func absoluteURL(ctx context.Context) string {
 		return ""
 	}
 	return origin + r.URL.Path
-}
-
-func requestOrigin(ctx context.Context) string {
-	return render.RequestOrigin(ctx)
 }
 
 type tab struct {

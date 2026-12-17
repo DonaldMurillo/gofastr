@@ -144,6 +144,7 @@ boot-embed	6	noHistory
 boot-embed	6	opts
 boot-embed	6	rect
 boot-embed	6	target
+boot-embed	6	target
 boot-embed	6	timeout
 boot-embed	6	url
 boot-embed	8	G

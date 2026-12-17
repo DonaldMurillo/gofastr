@@ -1,12 +1,16 @@
 package framework
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/island"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
@@ -49,5 +53,51 @@ func TestAppProxiesReachUIHost(t *testing.T) {
 		if gotHSTS := get("/").Header().Get("Strict-Transport-Security") != ""; gotHSTS != wantHSTS {
 			t.Errorf("peer %s: HSTS present=%v, want %v", c.remote, gotHSTS, wantHSTS)
 		}
+	}
+}
+
+// Every setting that lists trusted proxies refuses an entry that is no IP
+// or CIDR when it is built, so a typo cannot leave one surface trusting
+// nothing while another falls back to the App's list (or, for the limiter,
+// trusting every peer's X-Forwarded-For).
+func TestTrustedProxiesTypoPanicsAtConstruction(t *testing.T) {
+	typo := []string{"10.0.0.0/8", "proxy.internal"}
+	keyByPath := func(r *http.Request) string { return r.URL.Path }
+	for _, tc := range []struct {
+		name, setting string
+		build         func()
+	}{
+		{"AppConfig", "framework: AppConfig.TrustedProxies", func() { NewApp(WithConfig(AppConfig{TrustedProxies: typo})) }},
+		{"uihost", "uihost: WithTrustedProxies", func() { uihost.New(uiapp.NewApp("p"), uihost.WithTrustedProxies(typo...)) }},
+		{"island", "island: WithTrustedProxies", func() { island.NewManager(island.WithTrustedProxies(typo...)) }},
+		{"SecurityHeaders", "middleware: SecurityHeadersConfig.TrustedProxies", func() {
+			middleware.SecurityHeaders(middleware.SecurityHeadersConfig{TrustedProxies: typo})
+		}},
+		{"CSRF", "middleware: CSRFConfig.TrustedProxies", func() { middleware.CSRF(middleware.CSRFConfig{TrustedProxies: typo}) }},
+		{"RateLimit", "middleware: RateLimitConfig.TrustedProxies", func() {
+			middleware.RateLimit(middleware.RateLimitConfig{TrustProxyHeaders: true, TrustedProxies: typo})
+		}},
+		{"RateLimit without proxy headers", "middleware: RateLimitConfig.TrustedProxies", func() {
+			middleware.RateLimit(middleware.RateLimitConfig{TrustedProxies: typo})
+		}},
+		{"RateLimit with its own KeyFunc", "middleware: RateLimitConfig.TrustedProxies", func() {
+			middleware.RateLimit(middleware.RateLimitConfig{TrustProxyHeaders: true, KeyFunc: keyByPath, TrustedProxies: typo})
+		}},
+		{"ratelimit.Config", "ratelimit: Config.TrustedProxies", func() {
+			ratelimit.NewLimiter(ratelimit.Config{TrustForwardedFor: true, TrustedProxies: typo})
+		}},
+		{"ratelimit.Config without forwarded-for", "ratelimit: Config.TrustedProxies", func() {
+			ratelimit.NewLimiter(ratelimit.Config{TrustedProxies: typo})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				msg := fmt.Sprint(recover())
+				if !strings.Contains(msg, tc.setting) || !strings.Contains(msg, "proxy.internal") {
+					t.Fatalf("panic = %q, want one naming %s and the entry", msg, tc.setting)
+				}
+			}()
+			tc.build()
+		})
 	}
 }

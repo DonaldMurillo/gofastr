@@ -105,7 +105,7 @@ func resolveSecurityHeaders(cfg SecurityHeadersConfig) resolvedSecurityHeaders {
 		coop:               defaultString(cfg.CrossOriginOpenerPolicy, "same-origin"),
 		hstsValue:          buildHSTSHeader(cfg.HSTSMaxAge, cfg.HSTSIncludeSub, cfg.HSTSPreload),
 		secure:             cfg.Secure,
-		trusted:            clientip.ParseProxies(cfg.TrustedProxies),
+		trusted:            clientip.MustParseProxies("middleware: SecurityHeadersConfig.TrustedProxies", cfg.TrustedProxies),
 	}
 }
 

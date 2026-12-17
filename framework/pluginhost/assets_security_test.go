@@ -132,41 +132,51 @@ func TestFramedAssetsRefusePoisonedOrigin(t *testing.T) {
 	}{
 		{"forwarded proto list", "probe.example", "https,http"},
 		{"forwarded proto padded", "probe.example", " https"},
-		{"forwarded proto uppercase", "probe.example", "HTTPS"},
+		{"forwarded proto homoglyph", "probe.example", "http\u017f"},
 		{"tab in host", "probe\texample", ""},
 		{"space in host", "probe example", ""},
 	}
 	for _, tc := range poisoned {
-		for _, path := range surfaces {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
-			req.Host = tc.host
-			if tc.xfp != "" {
-				req.Header.Set("X-Forwarded-Proto", tc.xfp)
-			}
-			rec := httptest.NewRecorder()
-			rt.ServeHTTP(rec, req)
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("%s at %s: status %d, want 400", tc.name, path, rec.Code)
-			}
-			if csp := rec.Header().Get("Content-Security-Policy"); csp != "" {
-				t.Errorf("%s at %s: refused request still emitted a CSP %q", tc.name, path, csp)
-			}
+		assertRefusedOrigin(t, rt, surfaces, tc.name, tc.host, tc.xfp)
+	}
+	for _, proto := range []string{"https", "HTTPS"} {
+		assertAcceptedOrigin(t, rt, surfaces, proto)
+	}
+}
+
+func assertRefusedOrigin(t *testing.T, rt http.Handler, surfaces []string, name, host, xfp string) {
+	t.Helper()
+	for _, path := range surfaces {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = host
+		if xfp != "" {
+			req.Header.Set("X-Forwarded-Proto", xfp)
+		}
+		rec := httptest.NewRecorder()
+		rt.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s at %s: status %d, want 400", name, path, rec.Code)
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); csp != "" {
+			t.Errorf("%s at %s: refused request still emitted a CSP %q", name, path, csp)
 		}
 	}
+}
 
-	// The legitimate forwarded scheme serves on every framed surface.
+func assertAcceptedOrigin(t *testing.T, rt http.Handler, surfaces []string, proto string) {
+	t.Helper()
 	for _, path := range surfaces {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Host = "probe.example"
-		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-Proto", proto)
 		rec := httptest.NewRecorder()
 		rt.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Errorf("valid https X-Forwarded-Proto at %s: status %d, want 200", path, rec.Code)
+			t.Errorf("valid %q X-Forwarded-Proto at %s: status %d, want 200", proto, path, rec.Code)
 			continue
 		}
 		if csp := rec.Header().Get("Content-Security-Policy"); !strings.HasPrefix(csp, "sandbox allow-scripts; default-src https://probe.example") {
-			t.Errorf("valid https origin at %s keyed the CSP wrong: %q", path, csp)
+			t.Errorf("valid %q origin at %s keyed the CSP wrong: %q", proto, path, csp)
 		}
 	}
 }

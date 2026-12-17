@@ -56,12 +56,10 @@ func VerifiedAgent(ctx context.Context) *webbotauth.Agent {
 	return webbotauth.AgentFromContext(ctx)
 }
 
-// AgentRateLimitKey returns a ratelimit.MiddlewareByKey key function: a
-// verified agent's identity, else the client IP (X-Forwarded-For only when
-// trustXFF). Install it after WithWebBotAuth, behind an IP-keyed limiter.
-func AgentRateLimitKey(trustXFF bool) func(*http.Request) string {
+// AgentRateLimitKey keys by verified agent identity, else ratelimit.ClientIP.
+func AgentRateLimitKey() func(*http.Request) string {
 	return webbotauth.RateLimitKey(func(r *http.Request) string {
-		return ratelimit.IPKey(ratelimit.ClientIP(r, trustXFF))
+		return ratelimit.IPKey(ratelimit.ClientIP(r))
 	})
 }
 

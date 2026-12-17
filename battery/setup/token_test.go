@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 // buildTestRunner creates a Runner with token enabled (default) for
@@ -282,30 +283,35 @@ func extractTokenFromURL(t *testing.T, setupURL string) string {
 // TestCookie_SecureFlagFromRequest verifies that the Secure flag on the
 // setup cookie reflects the actual request transport, not a hardcoded
 // true. Plain-http deployments (LAN IP, TLS-terminating proxy) must get
-// a non-Secure cookie so the browser returns it.
+// a non-Secure cookie so the browser returns it, and X-Forwarded-Proto
+// counts only from a peer in the App's TrustedProxies.
 func TestCookie_SecureFlagFromRequest(t *testing.T) {
 	tests := []struct {
 		name       string
 		tls        bool
 		proto      string
+		trusted    []string
 		wantSecure bool
 	}{
-		{"plain_http", false, "", false},
-		{"direct_tls", true, "", true},
-		{"forwarded_https", false, "https", true},
-		{"forwarded_http", false, "http", false},
+		{"plain_http", false, "", nil, false},
+		{"direct_tls", true, "", nil, true},
+		{"forwarded_https_from_trusted_proxy", false, "https", []string{"192.0.2.0/24"}, true},
+		{"forwarded_http_from_trusted_proxy", false, "http", []string{"192.0.2.0/24"}, false},
+		{"forwarded_https_from_untrusted_peer", false, "https", nil, false},
+		{"forwarded_https_from_unlisted_peer", false, "https", []string{"10.0.0.1"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest("GET", "/setup", nil)
+			r := httptest.NewRequest("GET", "/setup", nil) // RemoteAddr 192.0.2.1
+			r = r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies(tt.trusted)))
 			if tt.tls {
 				r.TLS = &tls.ConnectionState{}
 			}
 			if tt.proto != "" {
 				r.Header.Set("X-Forwarded-Proto", tt.proto)
 			}
-			setSetupCookie(w, r, "secret")
+			setSetupCookie(w, r, "secret", false)
 			cs := w.Result().Cookies()
 			if len(cs) != 1 {
 				t.Fatalf("expected 1 cookie, got %d", len(cs))
@@ -314,6 +320,55 @@ func TestCookie_SecureFlagFromRequest(t *testing.T) {
 				t.Errorf("Secure=%v, want %v", cs[0].Secure, tt.wantSecure)
 			}
 		})
+	}
+}
+
+func TestCookie_TrustAnyForwardedHTTPSOptOut(t *testing.T) {
+	cases := []struct {
+		name   string
+		optOut bool
+		protos []string
+		want   bool
+	}{
+		{"default ignores unlisted https", false, []string{"https"}, false},
+		{"opt-out rejects missing forwarded proto", true, nil, false},
+		{"opt-out honors unlisted https", true, []string{"https"}, true},
+		{"opt-out honors uppercase HTTPS", true, []string{"HTTPS"}, true},
+		{"opt-out rejects http", true, []string{"http"}, false},
+		{"opt-out rejects 5-byte non-https", true, []string{"httpx"}, false},
+		{"opt-out rejects list", true, []string{"https,http"}, false},
+		{"opt-out rejects disagreeing lines", true, []string{"https", "http"}, false},
+		{"opt-out rejects homoglyph", true, []string{"http\u017f"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("GET", "/setup", nil)
+			for _, p := range tc.protos {
+				r.Header.Add("X-Forwarded-Proto", p)
+			}
+			setSetupCookie(w, r, "secret", tc.optOut)
+			cs := w.Result().Cookies()
+			if len(cs) != 1 || cs[0].Secure != tc.want {
+				t.Fatalf("Secure=%v, want %v", cs[0].Secure, tc.want)
+			}
+		})
+	}
+
+	runner := New(Config{
+		Complete:               func(context.Context) (bool, error) { return false, nil },
+		TrustAnyForwardedHTTPS: true,
+	})
+	h := runner.Handler(func() {}, nil, nil)
+	tok := runner.token
+	req := httptest.NewRequest("GET", "/setup?token="+tok, nil)
+	req.Header.Set("Sec-Fetch-Site", "none")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	cs := rec.Result().Cookies()
+	if len(cs) != 1 || !cs[0].Secure {
+		t.Fatalf("exchange with TrustAnyForwardedHTTPS: status=%d cookies=%v, want Secure=true", rec.Code, cs)
 	}
 }
 

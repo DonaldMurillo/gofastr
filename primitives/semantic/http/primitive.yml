@@ -26,6 +26,10 @@ invariants:
     rule: requireAuth limits failed bearer attempts per peer IP key (IPv6 /64 collapsed, untrusted X-Forwarded-For ignored) and answers locked peers with 429, Retry-After and Cache-Control no-store before checking credentials.
     enforced_by:
       - test: battery/semantic.TestBearerAuthFailuresRateLimited
+  - id: bearer-failures-key-per-client-behind-listed-proxy
+    rule: Behind a proxy in the request's trusted-proxy list, requireAuth keys bearer failures on the client ratelimit.ClientIP reads from X-Forwarded-For, so one client's failed guesses lock out only that client and not every caller sharing the proxy.
+    enforced_by:
+      - test: battery/semantic.TestBearerAuthFailuresKeyOnClientBehindListedProxy
   - id: bodies-are-json-and-capped
     rule: /index and /query accept application/json and +json media types through handler.IsJSONContentType (refusing anything else with 415), cap bodies at 1 MiB (413 past it, unknown length included), and emit errors via handler.ErrorBody.
     enforced_by:
