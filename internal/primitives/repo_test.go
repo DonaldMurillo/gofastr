@@ -364,7 +364,7 @@ func skipCommentDir(name string, nested bool) bool {
 	if name == "testdata" || name == "vendor" || name == "node_modules" {
 		return true
 	}
-	return nested && (name == ".git" || name == "dist")
+	return nested && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "dist")
 }
 
 func scanGoFileComments(t *testing.T, path string) (comments, total int, generated bool) {

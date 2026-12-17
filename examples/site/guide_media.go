@@ -815,7 +815,7 @@ func exampleWaterfallOverlap() render.HTML {
 			{Label: "POST /checkout", Start: 0, Dur: 210 * ms, Depth: 0},
 			{Label: "Verify session", Start: 2 * ms, Dur: 14 * ms, Depth: 1},
 			{Label: "Load cart", Detail: "SELECT * FROM cart_items WHERE cart_id = ?", Start: 18 * ms, Dur: 38 * ms, Depth: 1},
-			{Label: "Fetch shipping rates", Detail: "GET https://rates.internal/quote", Start: 18 * ms, Dur: 142 * ms, Depth: 1, Tone: ui.WaterfallWarning, Note: "Slow"},
+			{Label: "Fetch shipping rates", Detail: "GET https://rates.example.com/quote", Start: 18 * ms, Dur: 142 * ms, Depth: 1, Tone: ui.WaterfallWarning, Note: "Slow"},
 			{Label: "Reserve inventory", Detail: "UPDATE sku_stock SET reserved = reserved + 1", Start: 60 * ms, Dur: 44 * ms, Depth: 2},
 			{Label: "Dispatch webhook", Detail: "POST https://hooks.example/orders", Start: 165 * ms, Dur: 40 * ms, Depth: 1, Tone: ui.WaterfallDanger, Note: "Timed out"},
 		},

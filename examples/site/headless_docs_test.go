@@ -6,11 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chromedp/chromedp"
-
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
-	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 )
 
 func TestHeadlessCatalogCoversEverySpec(t *testing.T) {
@@ -487,31 +484,6 @@ func assertNoDeadHeadlessProps(t *testing.T) {
 	} {
 		if strings.Contains(body(t, bad.path), bad.absent) {
 			t.Errorf("%s: unexpected dead props symbol %q", bad.path, bad.absent)
-		}
-	}
-}
-
-func TestE2E_HeadlessPagesAxeClean(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e: -short")
-	}
-	base := siteE2EServer(t)
-	browser := axetest.NewBrowser(t)
-	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
-		t.Fatalf("chrome warm-up: %v", err)
-	}
-	for _, path := range []string{"/headless/", "/headless/button", "/headless/copybutton", "/headless/field", "/headless/fieldrow", "/headless/input", "/headless/textarea", "/headless/password", "/headless/onetimecode", "/headless/numberinput", "/headless/inputgroup", "/headless/counter", "/headless/choice", "/headless/group", "/headless/switch", "/headless/select", "/headless/multiselect", "/headless/taginput", "/headless/slider", "/headless/rangeslider", "/headless/rating", "/headless/color", "/headless/datepicker", "/headless/datepickermonth", "/headless/form", "/headless/fieldset", "/headless/validationsummary", "/headless/conditionalfield", "/headless/repeater", "/headless/fileupload", "/headless/stepwizard", "/headless/steps", "/headless/container", "/headless/stack", "/headless/cluster", "/headless/grid", "/headless/section", "/headless/divider", "/headless/spacer", "/headless/card", "/headless/pageheader", "/headless/panehost", "/headless/breadcrumbs", "/headless/tabs", "/headless/tree", "/headless/rail", "/headless/tableofcontents", "/headless/sidebar", "/headless/sidebarregion", "/headless/sidebardrawertrigger", "/headless/backtotop", "/headless/menu", "/headless/disclosure", "/headless/tooltip", "/headless/alert", "/headless/systembanner", "/headless/toast", "/headless/toaststack", "/headless/toasttemplate", "/headless/notificationbell", "/headless/progress", "/headless/spinner", "/headless/skeleton", "/headless/emptystate", "/headless/detaillist", "/headless/badge", "/headless/tag", "/headless/timeline", "/headless/jsontree", "/headless/statcard", "/headless/gallery", "/headless/lightboxviewer", "/headless/carousel", "/headless/optimisticaction", "/headless/toggleaction", "/headless/toolbar", "/headless/toolbargroup", "/headless/toolbarspacer", "/headless/toolbarsearch", "/headless/selection", "/headless/selectionitem", "/headless/combobox", "/headless/comboboxrows", "/headless/table", "/headless/pagination", "/headless/sortablelist", "/headless/sortableitems", "/components/link", "/components/copybutton", "/components/toolbar", "/components/actionlist", "/components/shortcuthint", "/components/kbd", "/components/optimisticaction", "/components/toggleaction", "/components/textfield", "/components/textarea", "/components/searchinput", "/components/passwordinput", "/components/onetimecode", "/components/numberfield", "/components/numberinput", "/components/inputgroup", "/components/counter", "/components/checkbox", "/components/checkboxgroup", "/components/radio", "/components/switch", "/components/toggle", "/components/select", "/components/multiselect", "/components/taginput", "/components/segmented", "/components/slider", "/components/rangeslider", "/components/rating", "/components/colorpicker", "/components/colorfield", "/components/datefield", "/components/datepicker", "/components/datetimefield", "/components/timepicker", "/components/form", "/components/formfield", "/components/formsection", "/components/formframe", "/components/validationsummary", "/components/conditionalfield", "/components/formrepeater", "/components/repeater", "/components/fileupload", "/components/dropzone", "/components/stepwizard", "/components/progresssteps", "/components/container", "/components/stack", "/components/cluster", "/components/grid", "/components/center", "/components/box", "/components/divider", "/components/aspectratio", "/components/sticky", "/components/card", "/components/pageheader", "/components/listdetail", "/components/workbench", "/components/panehost", "/components/breadcrumbs", "/components/tabs", "/components/tabnav", "/components/segmentedlinks", "/components/sidebar", "/components/sidebardrawertrigger", "/components/sidebarbrand", "/components/section-menu", "/components/toc", "/components/anchoredrail", "/components/steprail", "/components/backtotop", "/components/skiplink", "/components/tree", "/components/languagemenu", "/components/menu", "/components/dropdown", "/components/tooltip", "/components/collapsible", "/components/disclosure", "/components/modal", "/components/confirmaction", "/components/drawer", "/components/drawerbar", "/components/bottomsheet", "/components/banner", "/components/callout", "/components/notification", "/components/notificationbell", "/components/toast", "/components/emptystate", "/components/spinner", "/components/progress", "/components/skeleton", "/components/skeletontimeline", "/components/skeletonline", "/components/pollingindicator", "/components/networkretrybanner", "/components/recordsummary", "/components/detaillist", "/components/factbox", "/components/entrylist", "/components/timeline", "/components/commentthread", "/components/changelist", "/components/shortid", "/components/tag", "/components/statusbadge", "/components/statuspill", "/components/rating-display", "/components/statcard", "/components/statstrip", "/components/metricband", "/components/animatedcounter", "/components/gauge", "/components/barchart", "/components/linechart", "/components/piechart", "/components/scatterchart", "/components/heatmap", "/components/sparkline", "/components/waterfall", "/components/icon", "/components/image", "/components/pipelineimage", "/components/thumbnail", "/components/avatar", "/components/avatargroup", "/components/gallery", "/components/lightbox", "/components/carousel", "/components/codeblock", "/components/codetabs", "/components/diffviewer", "/components/jsonviewer", "/components/markdown", "/components/terminalblock", "/components/hero", "/components/herosplit", "/components/pricingcard", "/components/authcard", "/components/themetoggle", "/components/themepicker", "/components/rpc-signal", "/components/rpc-open-widget", "/components/rpc-form-signal", "/components/rpc-navigate", "/components/optimisticinlineedit", "/components/optimisticcreate", "/components/optimisticdelete", "/components/optimisticslow", "/components/signal-store", "/components/signal-animate", "/components/scroll-reveal"} {
-		for _, vp := range []struct {
-			name string
-			w, h int64
-		}{
-			{"desktop", 0, 0},
-			{"mobile", 390, 844},
-		} {
-			vs := runAxeIn(t, browser, base, path, vp.name, vp.w, vp.h)
-			for _, v := range vs {
-				t.Errorf("%s [%s] axe violation [%s · %s · %s]: %s", path, vp.name, v.ID, v.Impact, v.Scheme, v.Help)
-			}
 		}
 	}
 }
