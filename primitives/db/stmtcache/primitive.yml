@@ -43,9 +43,10 @@ invariants:
       - framework/db/db.go
       - framework/db/savepoint.go
   - id: transaction-binds-each-statement-once
-    rule: A transaction binds each cached statement once through Tx.StmtContext and reuses it, keeps at most the cache's size of bound statements on its outermost commit queue, and runs further hits directly, because database/sql keeps every bound statement until the transaction ends; no global map holds a transaction.
+    rule: A transaction binds each cached statement once through Tx.StmtContext and reuses it, drops a binding whose call failed so the next call binds again rather than repeating an error kept from a failed prepare, makes at most the cache's size of bindings on its outermost commit queue, dropped ones included, and runs further hits directly, because database/sql keeps every bound statement until the transaction ends; no global map holds a transaction.
     enforced_by:
       - test: framework/internal/stmtcache.TestStmtCacheTransactionReusesItsBoundStatement
+      - test: framework/internal/stmtcache.TestStmtCacheFailedTransactionBindingIsRetried
       - test: framework/internal/stmtcache.TestStmtCacheTransactionBindsAtMostTheCacheSize
       - test: framework/db.TestTxSlotIsSharedAcrossSavepointsAndSlotIsNot
   - id: warm-up-is-bounded-in-time
