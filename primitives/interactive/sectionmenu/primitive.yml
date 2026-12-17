@@ -37,6 +37,15 @@ invariants:
     rule: A group header sticks to the top of the menu's scroller while its links pass under it and lets go when the group ends.
     enforced_by:
       - test: core-ui/interactive.TestSectionMenuGroupHeaderPins
+  - id: active-link-matches-browser-url-key
+    rule: SectionMenu resolves the active item from CurrentPath or render.RequestURI(Ctx), refuses unsafe hrefs, normalizes same-origin URLs (ports, IPv4/IPv6, IDNA, queries, fragments) identically to browser URL parsing, and yields a group heading to any matching item.
+    enforced_by:
+      - test: core-ui/interactive.TestSectionMenuResolvesActiveFromContextAndOpensSubgroup
+      - test: core-ui/interactive.TestSectionMenuKeysLinksLikeTheBrowser
+      - test: core-ui/interactive.TestSectionMenuResolvesHrefsLikeTheBrowser
+      - test: core-ui/interactive.TestSectionMenuOriginHostValidationAndIPv6
+      - test: core-ui/interactive.TestSectionMenuRefusedHrefIgnoresActive
+      - test: core-ui/interactive.TestSectionMenuServerAndBrowserKeyAlike
 decisions:
   - id: rail-headers-not-summaries
     date: 2026-11-20

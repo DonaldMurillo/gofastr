@@ -246,8 +246,6 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 
 var _ component.Component = sectionMenuDrawerSlot{}
 
-// sectionMenuBarePath is a path as the activelink module's pathKey spells it: cut at the query or
-// fragment, spelled as the browser's URL.pathname spells it, and without a trailing slash.
 func sectionMenuBarePath(p string) string {
 	if i := strings.IndexAny(p, "?#"); i >= 0 {
 		p = p[:i]
@@ -259,14 +257,8 @@ func sectionMenuBarePath(p string) string {
 	return p
 }
 
-// sectionMenuPathEscape percent-encodes what Chromium's URL.pathname encodes in a path
-// (controls, space, the bytes "<>`{}|^ and every non-ASCII byte) and leaves an escape already
-// written as it is, so /café and /caf%C3%A9 are one path while %2F and %3F stay apart from / and ?.
 func sectionMenuPathEscape(p string) string { return sectionMenuEscape(p, "\"<>`{}|^") }
 
-// sectionMenuQueryEscape percent-encodes what URL.search encodes in an http(s) query: controls,
-// space, the bytes "#<>' and every non-ASCII byte. An escape already written stays, so %26 and
-// %3D stay apart from & and =.
 func sectionMenuQueryEscape(q string) string { return sectionMenuEscape(q, "\"#<>'") }
 
 func sectionMenuEscape(s, set string) string {
@@ -284,29 +276,15 @@ func sectionMenuEscape(s, set string) string {
 	return b.String()
 }
 
-// sectionMenuLinksAPage reports whether href names a page. An empty or fragment-only href names
-// no other page: it is never current and never makes a tab strip. Nor does one the link renders
-// without (urlsafe refuses it: a backslash, a scheme it does not allow): the browser's sweep
-// skips an href-less link, and a server mark on it sat beside the one hydration added to the
-// next match (/a\b before /a/b).
 func sectionMenuLinksAPage(href string) bool {
 	t := sectionMenuTrim(href)
 	return t != "" && t[0] != '#' && urlsafe.OK(href, urlsafe.Anchor)
 }
 
-// sectionMenuTrim drops what the browser's URL parser strips from either end of an href: ASCII
-// spaces and controls. " /orders" links /orders and " #sec" is a fragment, in the browser's sweep
-// and so here.
 func sectionMenuTrim(href string) string {
 	return strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
 }
 
-// sectionMenuResolve resolves href against base (the page's path and query) as the browser's URL
-// parser does for a link on that page: a query-only href keeps the page's path, a relative path
-// joins the page's directory, a backslash is a slash, and "." and ".." segments (escaped or not)
-// collapse. An href that spells out origin, the page's own (as sectionMenuOrigin spells it), is
-// resolved as its path. An href naming another scheme or host is another origin's: it is returned
-// as written, less its fragment, with external set.
 func sectionMenuResolve(origin, base, href string) (u string, external bool) {
 	href, _, _ = strings.Cut(sectionMenuTrim(href), "#")
 	path, query, hasQuery := strings.Cut(href, "?")
@@ -333,10 +311,6 @@ func sectionMenuResolve(origin, base, href string) (u string, external bool) {
 	return path, false
 }
 
-// sectionMenuLocal returns the path of p, an href's part before its query, when p spells out
-// origin: "https://example.com/orders", "//example.com/orders" and same-scheme relative
-// "https:/orders" on https://example.com resolve locally, and "https://example.com" is /.
-// ok is false for every other p, and when origin is "".
 func sectionMenuLocal(origin, p string) (path string, ok bool) {
 	originScheme, _, _ := strings.Cut(origin, "://")
 	scheme := originScheme
@@ -367,10 +341,6 @@ func sectionMenuLocal(origin, p string) (path string, ok bool) {
 	return "/" + path, true
 }
 
-// sectionMenuOrigin is an http(s) origin as the browser's URL.origin spells it: scheme and host
-// lowercased, the port as a number (leading zeros dropped) and the scheme's default port
-// dropped. "" for any other scheme, and for a port that is not a number up to 65535, which the
-// browser's URL parser refuses.
 func sectionMenuOrigin(scheme, host string) string {
 	scheme, host = strings.ToLower(scheme), strings.ToLower(host)
 	def := map[string]string{"http": "80", "https": "443"}[scheme]
@@ -384,10 +354,6 @@ func sectionMenuOrigin(scheme, host string) string {
 	return scheme + "://" + host
 }
 
-// sectionMenuHostName validates and canonicalizes the host portion of a URL
-// authority: bracketed IPv6 literals without zone IDs are canonicalized via
-// netip.ParseAddr, and non-bracketed hosts percent-decode, reject forbidden
-// host characters, and normalize WHATWG IPv4 shorthand forms (e.g. 127.1).
 func sectionMenuHostName(name string) (string, bool) {
 	if name == "" {
 		return "", false
@@ -464,9 +430,6 @@ func sectionMenuNormalizeIPv4(host string) (string, bool) {
 	return netip.AddrFrom4(b).String(), true
 }
 
-// sectionMenuIPv4Number parses one WHATWG IPv4 number part (decimal, 0x hex,
-// or leading-0 octal). isNum reports whether part has IPv4-number syntax even
-// if it overflows uint64; valid reports whether it parsed into v.
 func sectionMenuIPv4Number(part string) (v uint64, valid, isNum bool) {
 	if part == "" {
 		return 0, false, false
@@ -508,10 +471,6 @@ func sectionMenuDigitInBase(c byte, base int) bool {
 	return base == 16 && c >= 'a' && c <= 'f'
 }
 
-// sectionMenuHostPort spells host's hostname and port as the URL parser does:
-// canonical bracketed IPv6, no empty host or extra colons, and a numeric port
-// with no leading zeros (dropped when equal to def or empty). ok is false when
-// the host is malformed or the port is not all digits or exceeds 65535.
 func sectionMenuHostPort(host, def string) (string, bool) {
 	name, port, hasPort := host, "", false
 	if i := strings.LastIndexByte(host, ':'); i >= 0 && !strings.Contains(host[i:], "]") {
@@ -534,15 +493,11 @@ func sectionMenuHostPort(host, def string) (string, bool) {
 	return name, true
 }
 
-// sectionMenuRequestOrigin is the request origin ctx carries, spelled by sectionMenuOrigin.
 func sectionMenuRequestOrigin(ctx context.Context) string {
 	scheme, host, _ := strings.Cut(render.RequestOrigin(ctx), "://")
 	return sectionMenuOrigin(scheme, host)
 }
 
-// sectionMenuHasScheme reports whether p starts with a URL scheme ("https:", "mailto:"): a letter,
-// then letters, digits, "+", "-" or "." (RFC 3986), up to a colon. Anything else before the colon
-// (v1_0:guide) makes it a relative path, as the browser's URL parser reads it.
 func sectionMenuHasScheme(p string) bool {
 	i := strings.IndexByte(p, ':')
 	if i < 1 {
@@ -559,14 +514,11 @@ func sectionMenuHasScheme(p string) bool {
 	return true
 }
 
-// sectionMenuSchemeByte reports whether c may follow a scheme's first letter.
 func sectionMenuSchemeByte(c byte) bool {
 	l := c | 0x20
 	return l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'
 }
 
-// sectionMenuRemoveDots collapses a path's "." and ".." segments (and their %2e spellings) the
-// way the WHATWG URL parser does: a dot segment at the end leaves a trailing slash.
 func sectionMenuRemoveDots(p string) string {
 	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
 	out := make([]string, 0, len(segs))
@@ -591,10 +543,6 @@ func sectionMenuRemoveDots(p string) string {
 	return "/" + strings.Join(out, "/")
 }
 
-// sectionMenuURLKey is a link's identity as the activelink module keys it: the href resolved
-// against base, the page it sits on, with no fragment, the bare path, then the query as URL.search
-// spells it (none when it is empty). Another origin's link keeps its spelling; one spelling out
-// origin, the page's own, is keyed by its path.
 func sectionMenuURLKey(origin, base, href string) string {
 	u, external := sectionMenuResolve(origin, base, href)
 	if external {
@@ -607,13 +555,6 @@ func sectionMenuURLKey(origin, base, href string) string {
 	return sectionMenuBarePath(path)
 }
 
-// sectionMenuMatcher answers which links are current at currentPath, by the rule the activelink
-// module applies in the browser, so the server's first paint and the client sweep mark the same
-// link. Each href is resolved against currentPath first, as the browser follows it from there. An
-// href with its own query is current only at that exact URL. A query-less href names a screen,
-// current on that screen whatever its query, unless the menu also links the screen with a query:
-// then the menu is a tab strip over the screen's query states and each link, the query-less "All"
-// among them, is current only at its exact URL. exact reports which kind of match it is.
 func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href string) (match, exact bool) {
 	if i := strings.IndexByte(currentPath, '#'); i >= 0 {
 		currentPath = currentPath[:i]
