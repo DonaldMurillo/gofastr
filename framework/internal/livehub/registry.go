@@ -1,13 +1,17 @@
 // Package livehub is the server half of framework/live: each App's
-// registry of regions, fields and mutations, the per-connection topic
-// index, change staging on the commit queue, and the sync and mutation
-// endpoints. The public API lives in framework/live; the App owns one Hub.
+// registry of channels, regions, fields and mutations, the channel
+// memberships of the streams this replica holds, change staging on the
+// commit queue, delivery to the streams' mailboxes, and the sync and
+// mutation endpoints. The public API lives in framework/live; the App
+// owns one Hub.
 package livehub
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -18,20 +22,31 @@ import (
 // ErrConflict is returned by a mutation whose version no longer matches.
 var ErrConflict = errors.New("live: version conflict")
 
-// DepSpec is one dependency of a region: every row of Entity, rows whose
-// By columns equal the region's params of the same name, or rows whose
-// Actor column is the viewer's user id.
-type DepSpec struct {
-	Entity string
-	By     []string
-	Actor  string
+// ChannelSpec is a registered channel: a pattern, the join that admits a
+// viewer and names its audience, the writes that bump it and the value
+// it may carry.
+type ChannelSpec struct {
+	Pattern string
+	// Join runs as the viewer and returns the audience it gets, "" to
+	// refuse.
+	Join func(ctx context.Context, p map[string]string) (string, error)
+
+	segs    []seg
+	params  []string
+	sources map[string][]map[string]string // entity → each From's column → param
+	each    bool                           // CheckEachChange
+	values  func(ctx context.Context, p map[string]string, audience string) (uint64, map[string]any, error)
 }
 
 // RegionSpec is a registered region.
 type RegionSpec struct {
-	Name   string
-	Deps   []DepSpec
-	Render func(ctx context.Context, p map[string]string) (render.HTML, error)
+	Name     string
+	Channels []*ChannelSpec
+	Render   func(ctx context.Context, p map[string]string) (render.HTML, error)
+
+	// recEntity and recParam are ForRecord's: the region shows the
+	// record of recEntity whose key is its Params[recParam].
+	recEntity, recParam string
 }
 
 // FieldSpec is a registered field: one column of one entity.
@@ -54,10 +69,12 @@ type MutationSpec struct {
 
 type registry struct {
 	mu        sync.RWMutex
+	channels  []*ChannelSpec
 	regions   map[string]*RegionSpec
 	fields    map[string]*FieldSpec // "entity.column"
 	mutations map[string]*MutationSpec
-	by        map[string][]string // entity → By and Actor columns of every dep
+	by        map[string][]string // entity → columns a change of it reports
+	recheck   map[string][]string // entity → RecheckOn columns
 	held      map[string]bool     // entities with a field, whose records a page may hold
 	versions  map[string]string   // entity → the integer column its writes raise
 }
@@ -68,27 +85,104 @@ func newRegistry() *registry {
 		fields:    map[string]*FieldSpec{},
 		mutations: map[string]*MutationSpec{},
 		by:        map[string][]string{},
+		recheck:   map[string][]string{},
 		held:      map[string]bool{},
 		versions:  map[string]string{},
 	}
 }
 
-// CheckName panics on a name a topic or URL cannot carry.
+// CheckName panics on a name a URL or wire key cannot carry.
 func CheckName(kind, name string) {
 	if name == "" || strings.ContainsAny(name, "#:=./?& \t\r\n") {
 		panic(fmt.Sprintf("live: %s name %q must be non-empty and hold none of # : = . / ? & or spaces", kind, name))
 	}
 }
 
+// RegisterChannel adds c. An invalid pattern, or one some address of an
+// already registered pattern also matches, panics.
+func (h *Hub) RegisterChannel(c *ChannelSpec) {
+	segs, err := parsePattern(c.Pattern)
+	if err != nil {
+		panic(err.Error())
+	}
+	if c.Join == nil {
+		panic("live: channel " + c.Pattern + " needs a join function")
+	}
+	c.segs, c.params, c.sources = segs, patternParams(segs), map[string][]map[string]string{}
+	reg := h.reg
+	reg.mu.Lock()
+	for _, o := range reg.channels {
+		if overlaps(o.segs, segs) {
+			reg.mu.Unlock()
+			panic("live: channel " + c.Pattern + " overlaps channel " + o.Pattern + ": some address would match both")
+		}
+	}
+	reg.channels = append(reg.channels, c)
+	reg.mu.Unlock()
+	h.activate()
+}
+
+// AddSource makes writes to entity bump c, each column of colToParam
+// filling the parameter it maps to. A parameter the pattern lacks panics.
+func (h *Hub) AddSource(c *ChannelSpec, entity string, colToParam map[string]string) {
+	CheckName("entity", entity)
+	for col, p := range colToParam {
+		CheckName("column", col)
+		if !slices.Contains(c.params, p) {
+			panic(fmt.Sprintf("live: channel %s has no param %q for column %s.%s", c.Pattern, p, entity, col))
+		}
+	}
+	reg := h.reg
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	c.sources[entity] = append(c.sources[entity], maps.Clone(colToParam))
+	for _, col := range slices.Sorted(maps.Keys(colToParam)) {
+		if !slices.Contains(reg.by[entity], col) {
+			reg.by[entity] = append(reg.by[entity], col)
+		}
+	}
+}
+
+// SetEachChange makes c's join run for each member before each delivery.
+func (h *Hub) SetEachChange(c *ChannelSpec) {
+	h.reg.mu.Lock()
+	c.each = true
+	h.reg.mu.Unlock()
+}
+
+// SetValues lets c carry a value read by read.
+func (h *Hub) SetValues(c *ChannelSpec, read func(ctx context.Context, p map[string]string, audience string) (uint64, map[string]any, error)) {
+	if read == nil {
+		panic("live: channel " + c.Pattern + ": Values needs a read function")
+	}
+	h.reg.mu.Lock()
+	c.values = read
+	h.reg.mu.Unlock()
+}
+
+// RegisterRecheckOn makes every write to entity recheck the users named
+// by column's old and new values.
+func (h *Hub) RegisterRecheckOn(entity, column string) {
+	CheckName("entity", entity)
+	CheckName("column", column)
+	reg := h.reg
+	reg.mu.Lock()
+	if !slices.Contains(reg.recheck[entity], column) {
+		reg.recheck[entity] = append(reg.recheck[entity], column)
+	}
+	if !slices.Contains(reg.by[entity], column) {
+		reg.by[entity] = append(reg.by[entity], column)
+	}
+	reg.mu.Unlock()
+	h.activate()
+}
+
 // RegisterRegion adds r; a second region of the same name panics.
 func (h *Hub) RegisterRegion(r *RegionSpec) {
 	CheckName("region", r.Name)
-	for _, d := range r.Deps {
-		CheckName("entity", d.Entity)
-		for _, c := range append(append([]string(nil), d.By...), d.Actor) {
-			if c != "" {
-				CheckName("column", c)
-			}
+	for _, c := range r.Channels {
+		if c == nil || c.segs == nil {
+			panic("live: region " + r.Name + " follows a channel this App did not register")
 		}
 	}
 	reg := h.reg
@@ -97,16 +191,19 @@ func (h *Hub) RegisterRegion(r *RegionSpec) {
 		reg.mu.Unlock()
 		panic("live: region " + r.Name + " registered twice")
 	}
-	for _, d := range r.Deps {
-		for _, c := range append(append([]string(nil), d.By...), d.Actor) {
-			if c != "" && !contains(reg.by[d.Entity], c) {
-				reg.by[d.Entity] = append(reg.by[d.Entity], c)
-			}
-		}
-	}
 	reg.regions[r.Name] = r
 	reg.mu.Unlock()
 	h.activate()
+}
+
+// SetForRecord marks r as showing the record of entity whose key is its
+// Params[param].
+func (h *Hub) SetForRecord(r *RegionSpec, entity, param string) {
+	CheckName("entity", entity)
+	CheckName("param", param)
+	h.reg.mu.Lock()
+	r.recEntity, r.recParam = entity, param
+	h.reg.mu.Unlock()
 }
 
 // RegisterField adds f; a second field for one column panics.
@@ -190,11 +287,12 @@ func (h *Hub) mutation(name string) *MutationSpec {
 	return h.reg.mutations[name]
 }
 
-// registered reports whether this hub declared any region or field.
+// registered reports whether this hub declared any channel, region or
+// field: only then does a write cost a publish.
 func (h *Hub) registered() bool {
 	h.reg.mu.RLock()
 	defer h.reg.mu.RUnlock()
-	return len(h.reg.regions) > 0 || len(h.reg.fields) > 0
+	return len(h.reg.channels) > 0 || len(h.reg.regions) > 0 || len(h.reg.fields) > 0
 }
 
 // holdable reports whether a page may hold records of entity: some field
@@ -205,17 +303,65 @@ func (h *Hub) holdable(entity string) bool {
 	return h.reg.held[entity]
 }
 
-// ByColumns names the columns of entity some region depends on by value.
+// ByColumns names the columns of entity whose values a change reports:
+// every From column of a channel and every RecheckOn column.
 func (h *Hub) ByColumns(entity string) []string {
 	h.reg.mu.RLock()
 	defer h.reg.mu.RUnlock()
 	return append([]string(nil), h.reg.by[entity]...)
 }
 
+func (h *Hub) recheckColumns(entity string) []string {
+	h.reg.mu.RLock()
+	defer h.reg.mu.RUnlock()
+	return h.reg.recheck[entity]
+}
+
+// channelFor is the channel whose pattern addr matches, with its params.
+func (h *Hub) channelFor(addr string) (*ChannelSpec, map[string]string, bool) {
+	if addr == "" || len(addr) > MaxAddr || !utf8.ValidString(addr) {
+		return nil, nil, false
+	}
+	h.reg.mu.RLock()
+	defer h.reg.mu.RUnlock()
+	for _, c := range h.reg.channels {
+		if p, ok := c.match(addr); ok {
+			return c, p, true
+		}
+	}
+	return nil, nil, false
+}
+
+// sourcesOf lists every channel that writes to entity bump, with each
+// From's column → param map.
+func (h *Hub) sourcesOf(entity string) []channelSource {
+	h.reg.mu.RLock()
+	defer h.reg.mu.RUnlock()
+	var out []channelSource
+	for _, c := range h.reg.channels {
+		for _, m := range c.sources[entity] {
+			out = append(out, channelSource{c, m})
+		}
+	}
+	return out
+}
+
+// sourcesOn is each From of ch that names entity, as column → param.
+func (h *Hub) sourcesOn(ch *ChannelSpec, entity string) []map[string]string {
+	h.reg.mu.RLock()
+	defer h.reg.mu.RUnlock()
+	return ch.sources[entity]
+}
+
+type channelSource struct {
+	ch   *ChannelSpec
+	cols map[string]string
+}
+
 // maxIDLen bounds a held record id.
 const maxIDLen = 256
 
-// validID reports a record id a sync may register: non-empty, bounded,
+// validID reports a record id a sync may hold: non-empty, bounded,
 // UTF-8, no control characters.
 func validID(id string) bool {
 	if id == "" || len(id) > maxIDLen || !utf8.ValidString(id) {
@@ -229,14 +375,7 @@ func validID(id string) bool {
 	return true
 }
 
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
+func contains(list []string, s string) bool { return slices.Contains(list, s) }
 
 // NewLive wraps a hub in framework/live's handle; framework/live sets it
 // when it loads, so the App can build the handle without live exporting a

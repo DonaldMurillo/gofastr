@@ -16,37 +16,60 @@ func init() {
 	RegisterDelivery("native", newNative)
 }
 
-// liveBase is what both live paths share: the document screen, cursors,
-// the contention mutation, and the marks every write sends. The bus
-// carries only stale marks; each open screen posts one sync to
-// /__gofastr/live and the framework renders its regions again as the
-// viewer, through App.Reader, so the entity read hooks decide what the
-// viewer sees.
+// liveBase is what both live paths share: the project and document
+// channels, the document screen, cursors, the contention mutation, and
+// the bumps every write sends. A screen joins the channel of what it
+// shows; the channel's join reads the project or document as the viewer,
+// so a viewer who cannot read it never follows it. The bus carries only
+// bumps; each open screen posts one sync to /__gofastr/live and the
+// framework renders its regions again as the viewer, through App.Reader,
+// so the entity read hooks decide what the viewer sees.
 //
 // Cursors stay on the island push path (the baseline's code): the live
 // API has no ephemeral lane, by design.
 type liveBase struct {
-	env     *Env
-	lv      *live.Live
-	doc     *live.Region
-	cursors *baseline
-	writes  *contention
-	events  atomic.Uint64
+	env              *Env
+	lv               *live.Live
+	project, docChan *live.Channel
+	doc              *live.Region
+	cursors          *baseline
+	writes           *contention
+	events           atomic.Uint64
 }
 
-// Dependencies: memberships is not an entity of the app, only a topic.
-// OnActor ties a region to the rows of memberships whose member is the
-// viewer, so a membership write marks exactly that viewer's screens.
-const (
-	depMemberships = "memberships"
-	depMember      = "member"
-)
+// member is the one audience: whoever can read the project or document.
+const member live.Audience = "member"
 
 func newLiveBase(env *Env) *liveBase {
 	b := &liveBase{env: env, lv: env.App.Live(), cursors: &baseline{env: env}}
-	b.doc = b.lv.Region("doc", b.renderDoc, live.On("documents", "id"), live.OnActor(depMemberships, depMember))
-	b.writes = newContention(env, b.lv)
+	b.project = b.lv.Channel("project/{project}", b.joinProject).From("issues", "project")
+	b.docChan = b.lv.Channel("doc/{id}", b.joinDoc).FromMap("documents", map[string]string{"id": "id"})
+	b.doc = b.lv.Region("doc", b.renderDoc, b.docChan)
+	b.writes = newContention(env, b.lv, b.project)
 	return b
+}
+
+func (b *liveBase) joinProject(ctx context.Context, p live.Params) (live.Audience, error) {
+	if ok, err := b.canReadProject(ctx, p["project"]); !ok || err != nil {
+		return live.Deny, err
+	}
+	return member, nil
+}
+
+func (b *liveBase) joinDoc(ctx context.Context, p live.Params) (live.Audience, error) {
+	if _, ok := userOf(ctx); !ok {
+		return live.Deny, nil
+	}
+	docs, err := b.env.App.Reader(ctx, "documents")
+	if err != nil {
+		return live.Deny, err
+	}
+	if _, err := docs.Get(p["id"]); noAccess(err) {
+		return live.Deny, nil
+	} else if err != nil {
+		return live.Deny, err
+	}
+	return member, nil
 }
 
 func (b *liveBase) DocScreen(ctx context.Context, doc int) render.HTML {
@@ -59,9 +82,9 @@ func (b *liveBase) IssueScreen(ctx context.Context, issue int) render.HTML {
 }
 
 // lostAccess is a screen region's answer when the viewer may not read the
-// screen. It is content, not an error: a region that errors with
-// not-found goes gone and is unsubscribed, so a later grant could not
-// bring it back.
+// screen. The channel's join refuses such a viewer first, so a sync
+// answers the region gone; this covers a first render that races the
+// revocation.
 func lostAccess(screen string) render.HTML { return RenderScreenState(screen, wire.ScreenRevoked, 0) }
 
 // noAccess reports an error that means the viewer cannot read the row.
@@ -136,14 +159,14 @@ func (b *liveBase) renderDoc(ctx context.Context, p live.Params) (render.HTML, e
 		render.Tag("h1", nil, render.Text(toString(m["title"])))), nil
 }
 
-// IssuesChanged marks every changed row's project and the row itself. The
-// handler wrote with plain SQL and has committed, so Changed sends the
-// marks at once. Both By columns are named: one left out counts as
-// unknown and marks every region that depends on it.
+// IssuesChanged bumps each changed row's project with the row's record
+// tag. The handler wrote with plain SQL and has committed, so Changed
+// sends the bumps at once. The project is named: left out, it would count
+// as unknown and bump every joined project without a tag.
 func (b *liveBase) IssuesChanged(ctx context.Context, c IssueChange) {
 	b.events.Add(1)
 	for _, id := range c.Affected {
-		b.lv.Changed(ctx, "issues", itoa(id), map[string]any{"project": c.Project, "id": id})
+		b.lv.Changed(ctx, "issues", itoa(id), map[string]any{"project": c.Project})
 	}
 }
 
@@ -158,11 +181,14 @@ func (b *liveBase) CursorMoved(ctx context.Context, c CursorMove) error {
 	return b.cursors.CursorMoved(ctx, c)
 }
 
-// MembershipChanged marks the screens of the user whose membership moved;
-// each re-renders as that user and drops or regains its rows.
+// MembershipChanged reruns the joins of the streams of the user whose
+// membership moved: a revoked screen is cleared, and a granted one
+// rejoins and reads its rows again.
 func (b *liveBase) MembershipChanged(ctx context.Context, c MembershipChange) {
 	b.events.Add(1)
-	b.lv.Changed(ctx, depMemberships, itoa(c.Team)+"-"+itoa(c.User), map[string]any{depMember: c.User})
+	if err := b.lv.Recheck(ctx, itoa(c.User)); err != nil {
+		b.env.App.Logger().Warn("bench: recheck failed", "err", err)
+	}
 }
 
 func (b *liveBase) Stats() wire.PushStats {
@@ -174,14 +200,16 @@ func (b *liveBase) Stats() wire.PushStats {
 // native splits the project screen per row, the shape to use for a list
 // whose rows change one at a time:
 //
-//   - the screen is a region that depends only on the viewer's
-//     memberships, so a write never re-renders it; it renders the revoked
-//     marker or the list, each row inside a region of its own, and a
-//     grant brings the rows back;
-//   - a row region depends on its issue (live.On("issues", "id")) and
-//     renders that row with its open-blocker count;
-//   - a write marks every row it changed, the dependents whose count moved
-//     included, so each viewer re-reads only those rows.
+//   - the screen is a region on the project channel for the project
+//     record (ForRecord), so an issue write never re-renders it; it
+//     renders the list, each row inside a region of its own, and a grant
+//     brings the rows back;
+//   - a row region follows the same address for its issue
+//     (ForRecord("issues", "id")) and renders that row with its
+//     open-blocker count;
+//   - a write bumps the project with every row it changed, the dependents
+//     whose count moved included, so each viewer re-reads only those rows
+//     and the screen joins one address, not 100.
 type native struct {
 	*liveBase
 	screen, row *live.Region
@@ -189,8 +217,8 @@ type native struct {
 
 func newNative(env *Env) (Delivery, error) {
 	n := &native{liveBase: newLiveBase(env)}
-	n.screen = n.lv.Region("project", n.renderScreen, live.OnActor(depMemberships, depMember))
-	n.row = n.lv.Region("issue-row", n.renderRow, live.On("issues", "id"))
+	n.screen = n.lv.Region("project", n.renderScreen, n.project).ForRecord("projects", "project")
+	n.row = n.lv.Region("issue-row", n.renderRow, n.project).ForRecord("issues", "id")
 	return n, nil
 }
 
@@ -215,7 +243,7 @@ func (n *native) renderScreen(ctx context.Context, p live.Params) (render.HTML, 
 	pre := context.WithValue(ctx, prefetchKey{}, rows)
 	items := make([]render.HTML, len(rows))
 	for i, r := range rows {
-		items[i] = render.Tag("li", nil, n.row.Render(pre, live.Params{"id": itoa(r.ID)}))
+		items[i] = render.Tag("li", nil, n.row.Render(pre, live.Params{"project": p["project"], "id": itoa(r.ID)}))
 	}
 	return render.Join(RenderScreenState(screen, wire.ScreenOK, 0), render.Tag("ul", nil, items...)), nil
 }

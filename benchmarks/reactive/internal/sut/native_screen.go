@@ -14,22 +14,22 @@ func init() {
 }
 
 // nativeScreen is the coarse live shape, kept to measure what per-row
-// regions save: the project screen is one region per project, depending
-// on the project's issues and on the viewer's memberships, so every write
-// re-renders all 100 rows for every viewer. Everything else is native's.
+// regions save: the project screen is one region per project, following
+// the project's channel, so every write re-renders all 100 rows for every
+// viewer. Everything else is native's.
 type nativeScreen struct {
 	*liveBase
-	project *live.Region
+	screen *live.Region
 }
 
 func newNativeScreen(env *Env) (Delivery, error) {
 	n := &nativeScreen{liveBase: newLiveBase(env)}
-	n.project = n.lv.Region("project", n.renderProject, live.On("issues", "project"), live.OnActor(depMemberships, depMember))
+	n.screen = n.lv.Region("project", n.renderProject, n.liveBase.project)
 	return n, nil
 }
 
 func (n *nativeScreen) ProjectScreen(ctx context.Context, project int) render.HTML {
-	return n.project.Render(ctx, live.Params{"project": itoa(project)})
+	return n.screen.Render(ctx, live.Params{"project": itoa(project)})
 }
 
 func (n *nativeScreen) renderProject(ctx context.Context, p live.Params) (render.HTML, error) {

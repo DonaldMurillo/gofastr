@@ -2,9 +2,13 @@ package crud
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 
+	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
 func init() {
@@ -31,11 +35,14 @@ func (ch *CrudHandler) stageChange(ctx context.Context, eventType string, record
 		return
 	}
 	name := ch.Entity.GetName()
+	ctx = ch.rowTenant(ctx, row)
 	values := make(map[string]any)
-	if eventType == event.EntityCreated && upsertOf(ctx) == ch {
+	upsertCreate := eventType == event.EntityCreated && upsertOf(ctx) == ch
+	if upsertCreate || eventType != event.EntityCreated && !ch.inTransaction(ctx) {
 		// An upsert that found no row may still update one another
-		// writer inserted meanwhile, whose old values no read here saw.
-		// Every By column is unknown.
+		// writer inserted meanwhile, and a write outside a transaction
+		// cannot hold the row it read to its write: no read here saw the
+		// old values. Every By column is unknown.
 		ch.changes.Changed(ctx, name, id, values)
 		return
 	}
@@ -95,4 +102,27 @@ func withUpsert(ctx context.Context, ch *CrudHandler) context.Context {
 func upsertOf(ctx context.Context) *CrudHandler {
 	ch, _ := ctx.Value(upsertKey{}).(*CrudHandler)
 	return ch
+}
+
+// inTransaction reports whether a write on ctx runs in a transaction,
+// which holds the row it read until its write: FOR UPDATE on Postgres,
+// and on SQLite no other write lands between the two.
+func (ch *CrudHandler) inTransaction(ctx context.Context) bool {
+	if _, ok := db.TxFromContext(ctx); ok {
+		return true
+	}
+	_, ok := ch.DB.(*sql.Tx)
+	return ok
+}
+
+// rowTenant is ctx scoped to the tenant of a multi-tenant row a
+// cross-tenant write touched, so its change reaches that tenant's pages.
+func (ch *CrudHandler) rowTenant(ctx context.Context, row map[string]any) context.Context {
+	if !ch.Entity.Config.Scope.MultiTenant || !tenant.IsCrossTenant(ctx) {
+		return ctx
+	}
+	if tid, ok := ch.recordColumn(row, ch.Entity.Config.TenantColumn()); ok && tid != nil && fmt.Sprint(tid) != "" {
+		return tenant.SetTenantID(ctx, fmt.Sprint(tid))
+	}
+	return ctx
 }

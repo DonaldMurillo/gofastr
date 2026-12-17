@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/core-ui/island"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
@@ -25,46 +25,45 @@ const (
 	maxDescriptor    = 2048
 )
 
-// viewer is the user id a request runs as, "" when anonymous.
-func viewer(ctx context.Context) string {
-	return island.UserIDFromContext(ctx)
-}
-
 type descriptor struct {
 	Name   string            `json:"n"`
 	Params map[string]string `json:"p,omitempty"`
 }
 
-func mac(key []byte, uid, payload string) string {
+// mac binds payload to the viewer's tenant and user id.
+func mac(key []byte, tnt, uid, payload string) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte(descriptorDomain))
-	m.Write([]byte{0})
-	m.Write([]byte(uid))
-	m.Write([]byte{0})
+	for _, part := range []string{descriptorDomain, tnt, uid} {
+		m.Write([]byte(part))
+		m.Write([]byte{0})
+	}
 	m.Write([]byte(payload))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:16])
 }
 
-// sign binds a region name and params to the viewer, so a descriptor
-// rendered for one user verifies for no other.
-func (h *Hub) sign(uid string, d descriptor) string {
+// sign binds a region name and params to the viewer on ctx and its
+// tenant, so a descriptor rendered for one user verifies for no other. A
+// descriptor locates a region; the joins of its channels decide whether
+// the viewer reads it.
+func (h *Hub) sign(ctx context.Context, d descriptor) string {
 	if len(h.env.Keys) == 0 {
 		return ""
 	}
 	raw, _ := json.Marshal(d)
 	payload := base64.RawURLEncoding.EncodeToString(raw)
-	return payload + "." + mac(h.env.Keys[0], uid, payload)
+	return payload + "." + mac(h.env.Keys[0], tenant.GetTenantID(ctx), viewer(ctx), payload)
 }
 
-func (h *Hub) verify(uid, s string) (descriptor, bool) {
+func (h *Hub) verify(ctx context.Context, s string) (descriptor, bool) {
 	var d descriptor
 	payload, sum, ok := strings.Cut(s, ".")
 	if !ok || len(s) > maxDescriptor {
 		return d, false
 	}
+	tnt, uid := tenant.GetTenantID(ctx), viewer(ctx)
 	valid := false
 	for _, k := range h.env.Keys {
-		if hmac.Equal([]byte(mac(k, uid, payload)), []byte(sum)) {
+		if hmac.Equal([]byte(mac(k, tnt, uid, payload)), []byte(sum)) {
 			valid = true
 			break
 		}
@@ -93,25 +92,36 @@ func contentTag(html render.HTML) string {
 	return hex.EncodeToString(h.Sum(sum[:0])[:8])
 }
 
-// checkParams panics when a By column of spec has no param of its name:
-// the region would otherwise listen to its whole entity without saying so.
-func checkParams(spec *RegionSpec, p map[string]string) {
-	for _, d := range spec.Deps {
-		for _, col := range d.By {
-			if _, ok := p[col]; !ok {
-				panic(fmt.Sprintf("live: region %q depends on %s by column %q, but its params hold no %q", spec.Name, d.Entity, col, col))
-			}
+// regionAddrs is every address spec follows at p. A pattern param p
+// lacks panics, naming both: the region would otherwise follow nothing
+// without saying so.
+func regionAddrs(spec *RegionSpec, p map[string]string) []string {
+	out := make([]string, 0, len(spec.Channels))
+	for _, c := range spec.Channels {
+		addr, err := address(c, p)
+		if err != nil {
+			panic(fmt.Sprintf("live: region %q follows channel %s, but its params cannot fill it: %v", spec.Name, c.Pattern, err))
+		}
+		if !contains(out, addr) {
+			out = append(out, addr)
 		}
 	}
+	if spec.recParam != "" {
+		if _, ok := p[spec.recParam]; !ok {
+			panic(fmt.Sprintf("live: region %q is ForRecord(%s, %s), but its params hold no %q", spec.Name, spec.recEntity, spec.recParam, spec.recParam))
+		}
+	}
+	return out
 }
 
 // RenderRegion renders region name with params as the caller on ctx and
-// wraps it in the element core-ui/live syncs.
+// wraps it in the element core-ui/live syncs: its descriptor, content
+// tag, the addresses it follows and, with ForRecord, its record's tag.
 func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
 	if p == nil {
 		p = map[string]string{}
 	}
-	checkParams(spec, p)
+	addrs := regionAddrs(spec, p)
 	html, err := spec.Render(ctx, p)
 	if err != nil {
 		h.env.Logger.Warn("live: region render failed", "region", spec.Name, "err", err)
@@ -120,17 +130,24 @@ func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]s
 	if len(h.env.Keys) == 0 {
 		return render.Tag("div", nil, html)
 	}
-	d := h.sign(viewer(ctx), descriptor{Name: spec.Name, Params: p})
+	d := h.sign(ctx, descriptor{Name: spec.Name, Params: p})
 	if len(d) > maxDescriptor {
 		// verify refuses it, so a sync would empty the region as gone.
 		h.env.Logger.Error("live: region params too long to sync; the region renders once and stays as rendered",
 			"region", spec.Name, "descriptor_bytes", len(d), "max", maxDescriptor)
 		return render.Tag("div", nil, html)
 	}
-	return render.Tag("div", map[string]string{
+	attrs := map[string]string{
 		"data-cui-live":     d,
 		"data-cui-live-tag": contentTag(html),
-	}, html)
+	}
+	if len(addrs) > 0 {
+		attrs["data-cui-live-ch"] = strings.Join(addrs, " ")
+	}
+	if spec.recEntity != "" {
+		attrs["data-cui-live-rt"] = h.tag(tenant.GetTenantID(ctx), spec.recEntity, p[spec.recParam])
+	}
+	return render.Tag("div", attrs, html)
 }
 
 // RenderField renders column of row and binds it to the record.
@@ -142,6 +159,7 @@ func (h *Hub) RenderField(ctx context.Context, spec *FieldSpec, row map[string]a
 	if id, ok := rowKey(row, h.keyColumn(spec.Entity)); ok {
 		attrs["data-cui-live-id"] = id
 		attrs["data-cui-live-version"] = h.Version(spec.Entity, row)
+		attrs["data-cui-live-rt"] = h.tag(tenant.GetTenantID(ctx), spec.Entity, id)
 	}
 	return render.Tag("span", attrs, spec.Render(ctx, row))
 }
@@ -172,6 +190,29 @@ func (h *Hub) OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]a
 		"data-cui-live-m":       m.Name,
 		"data-cui-live-html":    string(spec.Render(ctx, predicted)),
 	}
+}
+
+// feedAttr is what a Feed element carries: the address, the key of the
+// value it feeds ("" for the bump counter), the slice it fills, and the
+// viewer's revision and object.
+type feedAttr struct {
+	A string          `json:"a"`
+	K string          `json:"k"`
+	S string          `json:"s"`
+	V string          `json:"v"`
+	O json.RawMessage `json:"o,omitempty"`
+}
+
+// RenderFeed is the inert element that wires slice to key of the value
+// seed read: a template the runtime reads and never shows. A seed whose
+// object does not encode renders nothing, so the page follows no
+// channel it could not seed.
+func RenderFeed(seed FeedSeed, key, slice string) render.HTML {
+	raw, err := json.Marshal(feedAttr{A: seed.Addr, K: key, S: slice, V: strconv.FormatUint(seed.Rev, 10), O: seed.Obj})
+	if err != nil {
+		return ""
+	}
+	return render.Tag("template", map[string]string{"data-cui-live-feed": string(raw), "data-cui-live-ch": seed.Addr}, "")
 }
 
 // SyncPath and MutationPath are the live endpoints.

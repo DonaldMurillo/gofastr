@@ -50,6 +50,7 @@ type liveBoard struct {
 	mgr    *auth.AuthManager
 	users  map[string]auth.User
 	alpha  string
+	board  *live.Channel
 	region *live.Region
 	prio   *live.Field
 	set    *live.Mutation
@@ -127,11 +128,18 @@ func (fx *liveBoard) authDB() *sql.DB {
 	return db
 }
 
-// defineLive registers the priority field, the board region and the
-// set-priority mutation, each under names unique to this fixture.
+// defineLive registers the board channel, the priority field, the board
+// region and the set-priority mutation, each under names unique to this
+// fixture. Anyone signed in joins the board.
 func (fx *liveBoard) defineLive(n int64) {
 	ch := fx.ch
 	lv := fx.app.Live()
+	fx.board = lv.Channel(fmt.Sprintf("board%d", n), func(ctx context.Context, _ live.Params) (live.Audience, error) {
+		if _, ok := handler.GetUser(ctx); !ok {
+			return live.Deny, nil
+		}
+		return "member", nil
+	}).From(fx.ent)
 	fx.prio = lv.Field(fx.ent, "priority", func(_ context.Context, row map[string]any) render.HTML {
 		return render.HTML(html.EscapeString(fmt.Sprint(row["priority"])))
 	})
@@ -149,7 +157,7 @@ func (fx *liveBoard) defineLive(n int64) {
 			fmt.Fprintf(&b, `<li>%s: %s</li>`, html.EscapeString(fmt.Sprint(r["title"])), fx.prio.Render(ctx, r))
 		}
 		return render.HTML(fmt.Sprintf(`<p id="sum">urgent: %d</p><ul>%s</ul>`, urgent, b.String())), nil
-	}, live.On(fx.ent))
+	}, fx.board)
 	fx.set = fx.prio.Mutation(fmt.Sprintf("set-priority%d", n), func(ctx context.Context, c live.Change) error {
 		row, err := ch.GetOne(ctx, c.ID, nil)
 		if err != nil {
@@ -238,8 +246,7 @@ func (fx *liveBoard) signIn(email string) context.Context {
 		chromedp.Navigate(fx.srv.URL+"/board"),
 		chromedp.WaitVisible(chromedp.ID("board")),
 	)
-	// Synced once on its own connection: the field carries its signal
-	// and the stream named itself.
+	// The field carries its signal and the stream joined the board.
 	fx.until(ctx, `!!window.__gofastr?.loadedModules?.['live-write'] && window.__gofastr.sseStatus?.connected && !!document.querySelector('#alpha [data-cui-signal]')`)
 	time.Sleep(300 * time.Millisecond)
 	chromedptest.MustDo(fx.t, ctx, chromedp.Evaluate[chromedp.Void](`window.__stay = 1`))

@@ -105,9 +105,9 @@ func smokeRevoked(t *testing.T, ctx context.Context, root string, w, v *client, 
 	}
 }
 
-// smokeRegranted gives v its membership back. The live region stayed
-// subscribed while it showed no rows, so the grant brings the rows back,
-// the write made while revoked included, with no page read.
+// smokeRegranted gives v its membership back. The cleared region stayed
+// on the page, so the grant's recheck joins its address again and brings
+// the rows back, the write made while revoked included, with no page read.
 func smokeRegranted(t *testing.T, root string, v *client, team, issue, version int) {
 	t.Helper()
 	setMember(t, root, v.user, team, true)
@@ -334,22 +334,17 @@ func rowRegion(c *client, issue int) *liveRegion {
 	return nil
 }
 
-// smokeStaleRow syncs a row region the screen dropped at the revocation,
-// as a client that kept it would: the server must answer it with no row.
+// smokeStaleRow syncs a row region the screen emptied at the revocation,
+// as a client that kept it would: the server must answer it gone or with
+// no row.
 func smokeStaleRow(t *testing.T, ctx context.Context, v *client, r *liveRegion, issue int) {
 	t.Helper()
-	v.mu.Lock()
-	conn := v.live.conn
-	num := v.live.seq + 1000
-	v.live.gen++ // take the page's next sync number, so its own syncs stay ordered after this one
-	g := v.live.gen
-	v.mu.Unlock()
-	body := syncBody{C: conn, G: g, Subs: []syncSub{{I: num, D: r.desc}}}
-	status, ans, err := v.postSync(ctx, body, conn, "")
+	body := syncBody{Regions: []syncRegion{{I: 0, D: r.desc}}, Values: []string{}}
+	status, ans, err := v.postSync(ctx, body, "")
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("stale row sync: status %d, %v", status, err)
 	}
-	if rows := wire.Elements(ans.Subs[strconv.Itoa(num)].HTML, "issue"); len(rows) > 0 {
+	if rows := wire.Elements(ans.Regions["0"].HTML, "issue"); len(rows) > 0 {
 		t.Errorf("viewer %d re-read issue %d through a kept row region after the revocation: %v", v.user, issue, rows)
 	}
 }

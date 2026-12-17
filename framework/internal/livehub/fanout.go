@@ -9,12 +9,13 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
-// fanoutTopic carries committed topic sets and the installs of syncs
-// served for streams another replica holds. A message names entities,
-// ids, By column values, stream ids, user ids and topics, never a row's
-// other data.
+// fanoutTopic carries each outer commit's changes, bumps, value patches
+// and checks to the other replicas. A change names an entity, a record
+// id and By column values; a Send carries its patch, so brokers see
+// channel values.
 const fanoutTopic = "gofastr.live"
 
 const (
@@ -23,14 +24,12 @@ const (
 	maxOrigins  = 1024            // replicas whose sequence this one tracks
 
 	listenRetryMax = time.Minute     // the longest wait between tries to subscribe again
-	installWait    = 5 * time.Second // how long a sync waits for its install to leave
+	lastBeatWait   = 5 * time.Second // how long a stopping replica waits for its last beat to leave
 )
 
-// Why a sync for a stream another replica holds answered 503.
-var (
-	errLaneDown       = errors.New("live: no fanout to carry the install")
-	errInstallTimeout = errors.New("live: the install was not published in time")
-)
+// errNotListening is what listen answers while a try runs or the wait
+// after a failed one lasts.
+var errNotListening = errors.New("live: not hearing the other replicas yet")
 
 type fanoutLane struct {
 	mu       sync.Mutex
@@ -40,48 +39,33 @@ type fanoutLane struct {
 	seq      uint64
 	cancel   func() // the subscription, once a UI host is attached
 	attached bool
-	deaf     bool          // a subscription failed; the next one that succeeds resyncs
+	deaf     bool          // a subscription failed; the next one that succeeds resets every stream here
+	trying   bool          // a subscription is being made
 	retryAt  time.Time     // when a failed subscription is tried again
 	retryGap time.Duration // the wait after the last failed try
 	onFail   func(error)
-	wait     time.Duration // installWait, shorter in tests
+	wait     time.Duration // lastBeatWait, shorter in tests
 
 	seen  map[string]uint64    // origin → last sequence number received
 	heard map[string]time.Time // origin → when its last message arrived
 	order []string             // origins in the order first seen, for the bound
 }
 
-// wireMsg is one message on the lane. Seq numbers this replica's messages
-// from 1; a beat repeats the last one without adding a message, so a
-// receiver notices a lost message even when nothing follows it.
-type wireMsg struct {
-	Seq     uint64       `json:"n"`
-	Beat    bool         `json:"b,omitempty"`
-	Changes []wireChange `json:"c,omitempty"`
-	Install *wireInstall `json:"i,omitempty"`
-	Resync  bool         `json:"r,omitempty"` // every stream resyncs
-}
+// envelopeVersion is the version of the envelope this build sends; a
+// message of another version counts for gap detection and is otherwise
+// ignored.
+const envelopeVersion = 2
 
-// wireInstall is what a sync served here registered for a stream another
-// replica holds: the whole topic set of each subscription it touched, the
-// ones it dropped, and, per sender, the last message this replica had
-// heard before it read, so the stream's replica can match the changes
-// the read may have missed (live/install-replays-what-the-read-may-have-missed).
-type wireInstall struct {
-	Conn string            `json:"c"`
-	User string            `json:"u"`
-	Gen  uint64            `json:"g"`
-	Subs map[int][]string  `json:"s,omitempty"`
-	Drop []int             `json:"d,omitempty"`
-	Seen map[string]uint64 `json:"v,omitempty"`
-}
-
-type wireChange struct {
-	Entity string              `json:"e"`
-	ID     string              `json:"i,omitempty"`
-	Values map[string][]string `json:"v,omitempty"`
-	Wide   bool                `json:"w,omitempty"`
-	Origin string              `json:"o,omitempty"`
+// envelope is one message on the lane: one outer commit, grouped by
+// tenant, or a beat. Seq numbers this replica's messages from 1; a beat
+// repeats the last one without adding a message, so a receiver notices a
+// lost message even when nothing follows it.
+type envelope struct {
+	Ver    int      `json:"ver"`
+	Seq    uint64   `json:"n"`
+	Beat   bool     `json:"beat,omitempty"`
+	Commit string   `json:"x,omitempty"`
+	By     []*group `json:"by,omitempty"`
 }
 
 func (l *fanoutLane) active() bool {
@@ -90,27 +74,21 @@ func (l *fanoutLane) active() bool {
 	return l.send != nil
 }
 
-func (l *fanoutLane) node() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.nodeID
-}
-
-// emit numbers msg, queues it and returns its number, 0 when no lane is
+// emit numbers env, queues it and returns its number, 0 when no lane is
 // set. Numbering and queueing happen under one lock, so the queue holds
 // messages in sequence order. done, when set, hears how the publish
 // went; otherwise a failure is logged.
-func (l *fanoutLane) emit(msg wireMsg, done func(error)) uint64 {
+func (l *fanoutLane) emit(env envelope, done func(error)) uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.send == nil {
 		return 0
 	}
-	if !msg.Beat {
+	if !env.Beat {
 		l.seq++
 	}
-	msg.Seq = l.seq
-	body, err := json.Marshal(msg)
+	env.Ver, env.Seq = envelopeVersion, l.seq
+	body, err := json.Marshal(env)
 	if err != nil {
 		if done != nil {
 			done(err)
@@ -126,35 +104,33 @@ func (l *fanoutLane) emit(msg wireMsg, done func(error)) uint64 {
 		}
 	}
 	l.send(fanout.Wrap(l.nodeID, body), done)
-	return msg.Seq
+	return env.Seq
 }
 
-// publishChanges sends changes and returns the message's number, 0 when
-// nothing was sent.
-func (l *fanoutLane) publishChanges(changes []change) uint64 {
-	if len(changes) == 0 {
-		return 0
-	}
-	msg := wireMsg{Changes: make([]wireChange, len(changes))}
-	for i, c := range changes {
-		msg.Changes[i] = wireChange{c.entity, c.id, c.values, c.wide, c.origin}
-	}
-	return l.emit(msg, nil)
+// publish sends one commit's groups to the other replicas.
+func (l *fanoutLane) publish(commit string, groups []*group) {
+	l.emit(envelope{Commit: commit, By: groups}, nil)
 }
 
-func (l *fanoutLane) publishResync() { l.emit(wireMsg{Resync: true}, nil) }
-
-// publishInstall sends in and waits until the backend took it.
-func (l *fanoutLane) publishInstall(in wireInstall) error {
+// lastBeat says this replica's last number on its way out and waits, at
+// most the lane's wait, for the backend to take it, so a replica that
+// missed its last commit sees the gap and resets.
+func (l *fanoutLane) lastBeat() {
+	if !l.active() {
+		return
+	}
 	res := make(chan error, 1)
-	if l.emit(wireMsg{Install: &in}, func(err error) { res <- err }) == 0 {
-		return errLaneDown
-	}
+	l.emit(envelope{Beat: true}, func(err error) { res <- err })
+	_ = l.await(res)
+}
+
+// await waits for res, at most the lane's wait.
+func (l *fanoutLane) await(res <-chan error) error {
 	l.mu.Lock()
 	wait := l.wait
 	l.mu.Unlock()
 	if wait <= 0 {
-		wait = installWait
+		wait = lastBeatWait
 	}
 	t := time.NewTimer(wait)
 	defer t.Stop()
@@ -162,40 +138,19 @@ func (l *fanoutLane) publishInstall(in wireInstall) error {
 	case err := <-res:
 		return err
 	case <-t.C:
-		return errInstallTimeout
+		return errors.New("live: the last beat was not published in time")
 	}
-}
-
-// heardSoFar is, per sender, this replica included, the last message
-// number this replica has heard.
-func (l *fanoutLane) heardSoFar() map[string]uint64 {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	out := make(map[string]uint64, len(l.seen)+1)
-	for origin, seq := range l.seen {
-		out[origin] = seq
-	}
-	out[l.nodeID] = l.seq
-	return out
 }
 
 // gap records seq from origin, heard at now. It reports whether a
-// message from it went missing (a number skipped, a beat past the last
-// message, or a first message that is not origin's first) and whether
-// origin is new.
+// message from it went missing: a number skipped, a beat past the last
+// message, or a first message that is not origin's first.
 func (l *fanoutLane) gap(origin string, seq uint64, beat bool, now time.Time) (missed, first bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	last, known := l.seen[origin]
 	if !known {
-		if l.seen == nil {
-			l.seen, l.heard = map[string]uint64{}, map[string]time.Time{}
-		}
-		for len(l.order) >= maxOrigins {
-			l.forgetLocked(l.order[0])
-		}
-		l.order = append(l.order, origin)
-		l.seen[origin] = 0
+		l.addOriginLocked(origin)
 	}
 	l.heard[origin] = now
 	if seq > last {
@@ -203,10 +158,22 @@ func (l *fanoutLane) gap(origin string, seq uint64, beat bool, now time.Time) (m
 	} else if known {
 		return false, false
 	}
-	if beat {
-		return seq > last, !known
+	return seq > last+1 || beat && seq > last, !known
+}
+
+// addOriginLocked starts tracking origin, first forgetting the oldest
+// origins past maxOrigins. An origin forgotten while it still sends comes
+// back as a first message that is not its first, so the streams here
+// reset for whatever it sent meanwhile.
+func (l *fanoutLane) addOriginLocked(origin string) {
+	if l.seen == nil {
+		l.seen, l.heard = map[string]uint64{}, map[string]time.Time{}
 	}
-	return seq > last+1, !known
+	for len(l.order) >= maxOrigins {
+		l.forgetLocked(l.order[0])
+	}
+	l.order = append(l.order, origin)
+	l.seen[origin] = 0
 }
 
 func (l *fanoutLane) forgetLocked(origin string) {
@@ -232,10 +199,9 @@ func (l *fanoutLane) silent(cutoff time.Time) []string {
 	return gone
 }
 
-// SetFanout attaches the cross-replica lane: changes committed here go out
-// on it, and once a UI host is attached (Attach) or a sync lands for a
-// stream another replica holds, messages from other replicas reach this
-// one. It returns the stop that detaches it.
+// SetFanout attaches the cross-replica lane: commits here go out on it,
+// and once a UI host is attached (Attach) messages from other replicas
+// reach this one. It returns the stop that detaches it.
 func (h *Hub) SetFanout(f fanout.Fanout) (stop func(), err error) {
 	if f == nil {
 		return nil, errors.New("live: SetFanout: nil fanout")
@@ -244,14 +210,12 @@ func (h *Hub) SetFanout(f fanout.Fanout) (stop func(), err error) {
 	send, stopQueue := fanout.PublishQueueAcked(f, fanoutTopic, 0)
 	h.fan.mu.Lock()
 	h.fan.f, h.fan.send, h.fan.nodeID = f, send, node
+	h.fan.retryAt, h.fan.retryGap = time.Time{}, 0
 	h.fan.onFail = func(err error) {
-		h.env.Logger.Warn("live: a message to the other replicas was lost; they resync on the next one", "err", err)
+		h.env.Logger.Warn("live: a message to the other replicas was lost; they reset on the next one", "err", err)
 	}
 	listen := h.fan.attached
 	h.fan.mu.Unlock()
-	// The ring holds this replica's own changes from its first message, so
-	// an install naming any of its numbers can be replayed.
-	h.ring.heard(node, 0)
 	if listen {
 		if err := h.listen(); err != nil {
 			h.fan.mu.Lock()
@@ -267,6 +231,7 @@ func (h *Hub) SetFanout(f fanout.Fanout) (stop func(), err error) {
 	return func() {
 		once.Do(func() {
 			close(done)
+			h.fan.lastBeat()
 			h.fan.mu.Lock()
 			cancel := h.fan.cancel
 			h.fan.f, h.fan.send, h.fan.cancel = nil, nil, nil
@@ -293,10 +258,10 @@ func (h *Hub) beat(done <-chan struct{}) {
 	}
 }
 
-// tick sends one beat, drops old changes from the ring, tries again a
-// subscription that failed, and resyncs every stream here when another
-// replica went silent: it may have dropped a change it never sent. A
-// panic in any of them is logged and the next tick runs.
+// tick sends one beat, tries again a subscription that failed, and
+// resets every stream here when another replica went silent: it may have
+// dropped a commit it never sent. A panic in any of them is logged and
+// the next tick runs.
 func (h *Hub) tick() {
 	defer func() {
 		if r := recover(); r != nil {
@@ -304,15 +269,11 @@ func (h *Hub) tick() {
 		}
 	}()
 	now := h.now()
-	h.fan.emit(wireMsg{Beat: true}, nil)
-	h.ring.expire(now)
+	h.fan.emit(envelope{Beat: true}, nil)
 	h.retryListen(now)
 	if gone := h.fan.silent(now.Add(-silentAfter)); len(gone) > 0 {
-		for _, origin := range gone {
-			h.ring.forget(origin)
-		}
-		h.env.Logger.Warn("live: a replica went silent; every stream here resyncs")
-		h.resyncLocal()
+		h.env.Logger.Warn("live: a replica went silent; every stream here rechecks and resets")
+		h.checkEveryStream(liveseam.ThenReset)
 	}
 }
 
@@ -320,40 +281,39 @@ func (h *Hub) tick() {
 // a UI host is attached and the subscription failed.
 func (h *Hub) retryListen(now time.Time) {
 	h.fan.mu.Lock()
-	due := h.fan.attached && h.fan.f != nil && h.fan.cancel == nil && !now.Before(h.fan.retryAt)
+	due := h.fan.attached && h.fan.f != nil && h.fan.cancel == nil && !h.fan.trying && !now.Before(h.fan.retryAt)
 	h.fan.mu.Unlock()
 	if !due {
 		return
 	}
-	if err := h.listen(); err != nil {
+	if err := h.listen(); err != nil && !errors.Is(err, errNotListening) {
 		h.env.Logger.Warn("live: subscribing to other replicas' changes failed again", "err", err)
 	}
 }
 
 // listen subscribes to the other replicas' messages, once. A failure
-// sets when the next try is due; the first success after one resyncs
-// every stream here, which heard nothing meanwhile.
+// sets when the next try is due, and until then, or while a try is under
+// way, it answers errNotListening without trying; the first success
+// after a failure resets every stream here, which heard nothing
+// meanwhile.
 func (h *Hub) listen() error {
-	h.fan.mu.Lock()
-	f, node := h.fan.f, h.fan.nodeID
-	h.fan.attached = true
-	if f == nil || h.fan.cancel != nil {
-		h.fan.mu.Unlock()
-		return nil
+	f, node, err := h.fan.startTry(h.now())
+	if f == nil {
+		return err
 	}
-	h.fan.mu.Unlock()
 	cancel, err := f.Subscribe(fanoutTopic, func(raw []byte) {
 		origin, body, ok := fanout.UnwrapForeign(node, raw)
 		if !ok {
 			return
 		}
-		var msg wireMsg
-		if json.Unmarshal(body, &msg) != nil {
+		var env envelope
+		if json.Unmarshal(body, &env) != nil {
 			return
 		}
-		h.receive(origin, msg)
+		h.receive(origin, env)
 	})
 	h.fan.mu.Lock()
+	h.fan.trying = false
 	if err != nil {
 		h.fan.deaf = true
 		h.fan.retryGap = min(max(2*h.fan.retryGap, beatEvery), listenRetryMax)
@@ -370,48 +330,46 @@ func (h *Hub) listen() error {
 	recovered := h.fan.deaf
 	h.fan.deaf, h.fan.retryGap = false, 0
 	h.fan.mu.Unlock()
-	// Say this replica's number at once, so the others know it before its
-	// first install names them.
-	h.fan.emit(wireMsg{Beat: true}, nil)
+	// Say this replica's number at once, so the others track it from its
+	// first commit.
+	h.fan.emit(envelope{Beat: true}, nil)
 	if recovered {
-		h.resyncLocal()
+		h.checkEveryStream(liveseam.ThenReset)
 	}
 	return nil
 }
 
-// receive applies one message from another replica.
-func (h *Hub) receive(origin string, msg wireMsg) {
-	missed, first := h.fan.gap(origin, msg.Seq, msg.Beat, h.now())
-	// Every message before this one went unheard; a beat repeats the
-	// number of the last message, which went unheard too.
-	unheard := msg.Seq
-	if !msg.Beat && unheard > 0 {
-		unheard--
+// startTry marks a subscription under way and returns the fanout and
+// node to make it with, or a nil fanout when none is due: nil error when
+// the lane is down or already subscribed, errNotListening while another
+// try runs or the wait after a failed one lasts.
+func (l *fanoutLane) startTry(now time.Time) (fanout.Fanout, string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.attached = true
+	switch {
+	case l.f == nil || l.cancel != nil:
+		return nil, "", nil
+	case l.trying || now.Before(l.retryAt):
+		return nil, "", errNotListening
 	}
+	l.trying = true
+	return l.f, l.nodeID, nil
+}
+
+// receive applies one message from another replica: a gap rechecks and
+// resets every stream here first, then a commit is delivered.
+func (h *Hub) receive(origin string, env envelope) {
+	missed, first := h.fan.gap(origin, env.Seq, env.Beat, h.now())
 	if first {
-		h.ring.heard(origin, unheard)
-		// A new replica learns this one's number before it reads.
-		h.fan.emit(wireMsg{Beat: true}, nil)
+		// A new replica learns this one's number before its next commit.
+		h.fan.emit(envelope{Beat: true}, nil)
 	}
 	if missed {
-		h.ring.lost(origin, unheard)
-		h.resyncLocal()
+		h.checkEveryStream(liveseam.ThenReset)
 	}
-	if msg.Beat {
+	if env.Beat || env.Ver != envelopeVersion {
 		return
 	}
-	if msg.Resync {
-		h.resyncLocal()
-	}
-	changes := make([]change, 0, len(msg.Changes))
-	for _, w := range msg.Changes {
-		if w.Entity == "" {
-			continue
-		}
-		changes = append(changes, change{entity: w.Entity, id: w.ID, values: w.Values, wide: w.Wide, origin: w.Origin})
-	}
-	h.publishFrom(origin, msg.Seq, changes)
-	if msg.Install != nil {
-		h.applyInstall(*msg.Install)
-	}
+	h.deliver(env.Commit, env.By)
 }

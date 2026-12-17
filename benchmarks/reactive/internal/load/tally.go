@@ -369,11 +369,11 @@ func (c *client) arrival(island string, v int) (first *receipt, seen bool) {
 }
 
 // liveParts splits a live delivery's time to visible: the write until its
-// answer (live_part_write), the answer until the first stale mark after
-// it (live_part_mark: the bus and the stale window), that mark until the
+// answer (live_part_write), the answer until the first bump after
+// it (live_part_mark: the bus and the batch window), that bump until the
 // sync that showed the row left (live_part_queue: the client's gap and a
 // sync already in flight), and that sync's round trip (live_part_sync).
-// A sync that left before the mark counts as no wait.
+// A sync that left before the bump counts as no wait.
 func (t *tally) liveParts(c *client, wr *write, rc *receipt) {
 	i, _ := slices.BinarySearchFunc(c.live.marks, wr.end, func(m, end time.Time) int { return m.Compare(end) })
 	mark := rc.sent

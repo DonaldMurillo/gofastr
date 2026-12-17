@@ -3,16 +3,21 @@ package island
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/stream"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
 type ssePayload struct {
@@ -39,6 +44,11 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 		i18n.HTTPError(w, r, http.StatusBadRequest, reasonSessionTooLong)
 		return
 	}
+	hooks := m.liveHooks.Load()
+	if hooks != nil && hooks.Check != nil && hooks.Check(r.URL.Query()) != nil {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonLiveQuery)
+		return
+	}
 
 	sse := stream.NewSSEWriter(w)
 
@@ -52,14 +62,24 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 	defer cancel()
 	handle := m.PresenceJoin(sessionID, identity, topics)
 	defer handle.Leave()
-	conn, closeConn := m.openConn(UserIDFromContext(r.Context()), mb)
-	defer closeConn()
 
 	if err := sse.WriteComment("connected"); err != nil {
 		return
 	}
 
 	reqCtx := r.Context()
+	s := &sseStream{m: m, sse: sse, mb: mb, reqCtx: reqCtx, topics: topics}
+	if hooks != nil && hooks.Admit != nil {
+		conn, ready := hooks.Admit(reqCtx, r.URL.Query(), mb)
+		if conn != nil {
+			defer conn.Close()
+			s.conn = conn
+		}
+		if ready != "" && !s.write(eventFrame{liveEvent, ready}) {
+			return
+		}
+	}
+
 	streamCtx, streamCancel := context.WithCancel(context.Background())
 	defer streamCancel()
 	go func() {
@@ -68,11 +88,6 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 			streamCancel()
 		}
 	}()
-
-	s := &sseStream{m: m, sse: sse, mb: mb, reqCtx: reqCtx, topics: topics}
-	if conn != nil && !s.hello(conn.id) {
-		return
-	}
 	s.run(streamCtx)
 }
 
@@ -84,21 +99,17 @@ func (m *Manager) refuseStream(w http.ResponseWriter, r *http.Request, err error
 	}
 }
 
-// openConn tells the connection hooks, when installed, that a stream
-// opened, and returns the func that tells them it closed.
-// The stream's user is read from the request as live data's sync reads
-// it, so the two always agree.
-func (m *Manager) openConn(userID string, mb *mailbox) (*liveConn, func()) {
-	hooks := m.connHooks.Load()
-	if hooks == nil {
-		return nil, func() {}
-	}
-	conn := &liveConn{id: newConnID(), userID: userID, mb: mb}
-	hooks.open(conn)
-	if hooks.close == nil {
-		return conn, func() {}
-	}
-	return conn, func() { hooks.close(conn) }
+// liveRecheckEvery is how often a stream reruns the join of every channel
+// it holds; each stream draws its own delay within a fifth of it, so the
+// streams of one replica spread their checks out. liveRecheckSoon is the
+// wait after a periodic check was put off.
+const (
+	liveRecheckEvery = 60 * time.Second
+	liveRecheckSoon  = 5 * time.Second
+)
+
+func recheckDelay(base time.Duration) time.Duration {
+	return base - base/10 + rand.N(base/5+1)
 }
 
 // sseStream writes one connection's mailbox to its SSE response.
@@ -108,9 +119,11 @@ type sseStream struct {
 	mb     *mailbox
 	reqCtx context.Context
 	topics []string
+	conn   liveseam.Conn // the stream's channel memberships, nil without live data
 	seq    uint64
 	pace   *time.Timer
 	paced  bool
+	checks chan bool // a check under way reports here
 }
 
 func (s *sseStream) run(ctx context.Context) {
@@ -121,6 +134,14 @@ func (s *sseStream) run(ctx context.Context) {
 	s.pace = time.NewTimer(time.Hour)
 	s.pace.Stop()
 	defer s.pace.Stop()
+	recheck := time.NewTimer(recheckDelay(liveRecheckEvery))
+	defer recheck.Stop()
+	if s.conn == nil {
+		recheck.Stop()
+	}
+	s.checks = make(chan bool, 1)
+	// A check still running when the stream ends finishes on its own
+	// deadline and reports to the buffered channel nobody reads.
 
 	for ok := true; ok; {
 		select {
@@ -135,17 +156,29 @@ func (s *sseStream) run(ctx context.Context) {
 			ok = s.flush()
 		case <-heartbeat.C:
 			ok = s.ping()
+		case <-recheck.C:
+			s.mb.tickCheck()
+		case done := <-s.checks:
+			s.mb.checked(done)
+			if done {
+				recheck.Reset(recheckDelay(liveRecheckEvery))
+			} else {
+				recheck.Reset(recheckDelay(liveRecheckSoon))
+			}
 		}
 	}
 }
 
-// woken flushes now, or holds a live mark for the mailbox's window. An
-// island frame flushes at once even while a mark waits, cancelling the
-// armed timer.
+// woken starts an owed check, then flushes now or holds live work for the
+// mailbox's window. An island frame flushes at once even while a bump
+// waits, cancelling the armed timer.
 func (s *sseStream) woken() bool {
+	if !s.startCheck() {
+		return false
+	}
 	d := s.mb.delay()
 	if d > 0 {
-		if !s.paced {
+		if !s.paced && d < time.Hour {
 			s.pace.Reset(d)
 			s.paced = true
 		}
@@ -156,6 +189,51 @@ func (s *sseStream) woken() bool {
 		s.paced = false
 	}
 	return s.flush()
+}
+
+// startCheck runs the check the mailbox owes off the writer goroutine,
+// as the viewer the principal check last confirmed; work for the
+// addresses it covers waits for it. False when the viewer is gone.
+func (s *sseStream) startCheck() bool {
+	if s.conn == nil {
+		return true
+	}
+	c := s.mb.startCheck()
+	if c == nil {
+		return true
+	}
+	fresh, ok := handler.RecheckPrincipal(s.reqCtx)
+	if !ok {
+		return false
+	}
+	var addrs []string
+	if !c.all {
+		addrs = make([]string, 0, len(c.addrs))
+		for a := range c.addrs {
+			addrs = append(addrs, a)
+		}
+	}
+	conn, tick, checks := s.conn, c.tick, s.checks
+	go func() { checks <- runRecheck(fresh, conn, addrs, tick) }()
+	return true
+}
+
+// liveRecheckBound caps one check: the hub bounds its own joins well
+// inside it, so it only stops a Conn that never returns.
+const liveRecheckBound = 10 * time.Second
+
+// runRecheck runs one check on a context detached from the request but
+// bounded, and reports a panicking check as a lost stream.
+func runRecheck(fresh context.Context, conn liveseam.Conn, addrs []string, tick bool) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("island: live recheck panic: %s\n%s", textsafe.Recovered(r), debug.Stack())
+			ok = false
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(fresh), liveRecheckBound)
+	defer cancel()
+	return conn.Recheck(ctx, addrs, tick)
 }
 
 // held reports whether the viewer still holds every topic it joined.
@@ -174,12 +252,10 @@ func (s *sseStream) write(f eventFrame) bool {
 	return s.sse.WriteEvent(f.event, f.data) == nil
 }
 
-func (s *sseStream) hello(connID string) bool {
-	hello, _ := json.Marshal(map[string]string{"c": connID})
-	return s.write(eventFrame{liveEvent, string(hello)})
-}
-
 func (s *sseStream) flush() bool {
+	if !s.startCheck() {
+		return false
+	}
 	frames := s.mb.drain()
 	if len(frames) == 0 {
 		return true
@@ -191,6 +267,10 @@ func (s *sseStream) flush() bool {
 		if !s.write(f) {
 			return false
 		}
+	}
+	// Work a check held may be ready by now.
+	if d := s.mb.delay(); d == 0 {
+		s.mb.signal()
 	}
 	return true
 }

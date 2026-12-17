@@ -306,8 +306,9 @@ func TestMembership_OnlyTheLeadAtTheVersionRead(t *testing.T) {
 	}
 }
 
-// After a lead removes someone, that person's open regions answer
-// not-found, so a sync empties them and stops listening for them.
+// After a lead removes someone, the project channel's join refuses that
+// person, so a recheck clears their open regions and a sync answers them
+// gone; the region renders themselves answer not-found as well.
 func TestMembership_RevokedViewerRegionsEmpty(t *testing.T) {
 	b := boot(t)
 	growth, v := teamVersion(t, b.as("ben"), "Growth")
@@ -317,8 +318,14 @@ func TestMembership_RevokedViewerRegionsEmpty(t *testing.T) {
 	if err != nil || !strings.Contains(string(before), "Welcome checklist") {
 		t.Fatalf("Cleo's ONB list before: %v", err)
 	}
+	if aud, err := joinProject(b.as("cleo"), params); err != nil || aud == live.Deny {
+		t.Fatalf("Cleo's join before: %q, %v", aud, err)
+	}
 	if err := changeMembership(b.as("ben"), growth, b.users["cleo"], "remove", v); err != nil {
 		t.Fatal(err)
+	}
+	if aud, err := joinProject(b.as("cleo"), params); err != nil || aud != live.Deny {
+		t.Fatalf("Cleo's join after the revocation: %q, %v, want Deny", aud, err)
 	}
 	for name, render := range map[string]func(context.Context, live.Params) (string, error){
 		"issue-list": func(ctx context.Context, p live.Params) (string, error) {

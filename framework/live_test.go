@@ -32,6 +32,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
 type liveUser struct{ id string }
@@ -43,50 +44,71 @@ func liveAs(uid string) context.Context {
 	return handler.SetUser(context.Background(), &liveUser{uid})
 }
 
-// liveConn stands in for an open stream.
+// liveConn is an admitted stream's mailbox: it records the addresses the
+// hub bumps.
 type liveConn struct {
-	id, uid string
-	mu      sync.Mutex
-	stale   map[int]bool
+	mu     sync.Mutex
+	bumps  []liveseam.Bump
+	checks int
 }
 
-func (c *liveConn) ID() string     { return c.id }
-func (c *liveConn) UserID() string { return c.uid }
-func (c *liveConn) Stale(subs ...int) {
+func (c *liveConn) Join(map[string]uint64) {}
+func (c *liveConn) Bump(b liveseam.Bump) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, s := range subs {
-		c.stale[s] = true
-	}
+	c.bumps = append(c.bumps, b)
 }
-func (c *liveConn) Resync() {}
-
-func (c *liveConn) take() []int {
+func (c *liveConn) Clear([]string) {}
+func (c *liveConn) Check([]string, liveseam.Then) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var out []int
-	for s := range c.stale {
-		out = append(out, s)
+	c.checks++
+}
+func (c *liveConn) Reset() {}
+
+// take returns the addresses bumped so far, sorted, and forgets them.
+func (c *liveConn) take() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, b := range c.bumps {
+		if !slices.Contains(out, b.Addr) {
+			out = append(out, b.Addr)
+		}
 	}
-	clear(c.stale)
-	sort.Ints(out)
+	c.bumps = nil
+	sort.Strings(out)
+	return out
+}
+
+// commits returns the commit ids bumped so far, and forgets them.
+func (c *liveConn) commits() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, b := range c.bumps {
+		if !slices.Contains(out, b.Commit) {
+			out = append(out, b.Commit)
+		}
+	}
+	c.bumps = nil
 	return out
 }
 
 var liveSeq atomic.Int64
 
-// liveFixture is an App with an owner-scoped notes entity, a board region
-// per group, the title field and two mutations.
+// liveFixture is an App with an owner-scoped notes entity, a channel and
+// a board region per group, the title field and two mutations.
 type liveFixture struct {
 	t        *testing.T
 	app      *App
 	ent      string
 	ch       *crud.CrudHandler
+	group    *live.Channel
 	board    *live.Region
 	title    *live.Field
 	set      *live.Mutation
 	conflict *live.Mutation
-	gen      atomic.Uint64
 }
 
 func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
@@ -116,32 +138,46 @@ func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
 	f.title = a.Live().Field(ent, "title", func(_ context.Context, row map[string]any) render.HTML {
 		return render.HTML(html.EscapeString(fmt.Sprint(row["title"])))
 	})
-	f.board = a.Live().Region(ent+"board", func(ctx context.Context, p live.Params) (render.HTML, error) {
-		rows, err := ch.ListAll(crud.WithReadHooks(ctx), crud.ListOptions{})
-		if err != nil {
-			return "", err
+	f.group = a.Live().Channel(ent+"/{grp}", func(ctx context.Context, _ live.Params) (live.Audience, error) {
+		if _, ok := handler.GetUser(ctx); !ok {
+			return live.Deny, nil
 		}
-		var b strings.Builder
-		for _, r := range rows {
-			if r["grp"] == p["grp"] {
-				b.WriteString(string(f.title.Render(ctx, r)))
-			}
-		}
-		return render.HTML(b.String()), nil
-	}, live.On(ent, "grp"))
-	f.set = f.title.Mutation(ent+"set", func(ctx context.Context, c live.Change) error {
-		row, err := ch.GetOne(ctx, c.ID, nil)
-		if err != nil {
-			return err
-		}
-		if c.Version != "" && a.Live().Version(ent, row) != c.Version {
-			return live.ErrConflict
-		}
-		_, err = ch.UpdateOne(ctx, c.ID, map[string]any{c.Field: c.Value})
-		return err
-	})
+		return "member", nil
+	}).From(ent, "grp")
+	f.board = a.Live().Region(ent+"board", f.renderBoard, f.group)
+	f.set = f.title.Mutation(ent+"set", f.setField)
 	f.conflict = f.title.Mutation(ent+"conflict", func(context.Context, live.Change) error { return live.ErrConflict })
 	return f
+}
+
+// renderBoard is the board region: the title of every note in group
+// p["grp"] the viewer may read.
+func (f *liveFixture) renderBoard(ctx context.Context, p live.Params) (render.HTML, error) {
+	rows, err := f.ch.ListAll(crud.WithReadHooks(ctx), crud.ListOptions{})
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, r := range rows {
+		if r["grp"] == p["grp"] {
+			b.WriteString(string(f.title.Render(ctx, r)))
+		}
+	}
+	return render.HTML(b.String()), nil
+}
+
+// setField is the set mutation: it writes the change's field and refuses
+// a change made against a stale version.
+func (f *liveFixture) setField(ctx context.Context, c live.Change) error {
+	row, err := f.ch.GetOne(ctx, c.ID, nil)
+	if err != nil {
+		return err
+	}
+	if c.Version != "" && f.app.Live().Version(f.ent, row) != c.Version {
+		return live.ErrConflict
+	}
+	_, err = f.ch.UpdateOne(ctx, c.ID, map[string]any{c.Field: c.Value})
+	return err
 }
 
 func (f *liveFixture) create(uid, grp, title string) string {
@@ -153,13 +189,23 @@ func (f *liveFixture) create(uid, grp, title string) string {
 	return fmt.Sprint(row["id"])
 }
 
-func (f *liveFixture) open(id, uid string) *liveConn {
-	c := &liveConn{id: id, uid: uid, stale: map[int]bool{}}
-	f.app.live.hub.Open(c)
+// addr is the group channel's address for grp.
+func (f *liveFixture) addr(grp string) string { return f.ent + "/" + grp }
+
+// open admits a stream for uid joined to the groups it names.
+func (f *liveFixture) open(uid string, grps ...string) *liveConn {
+	f.t.Helper()
+	addrs := make([]string, len(grps))
+	for i, g := range grps {
+		addrs[i] = f.addr(g)
+	}
+	c := &liveConn{}
+	conn, _ := f.app.live.hub.Admit(liveAs(uid), url.Values{livehub.JoinParam: {livehub.EncodeJoin(addrs)}}, c)
+	f.t.Cleanup(conn.Close)
 	return c
 }
 
-var liveDescRe = regexp.MustCompile(`data-cui-live="([^"]+)" data-cui-live-tag="([^"]+)"`)
+var liveDescRe = regexp.MustCompile(`data-cui-live="([^"]+)"[^>]* data-cui-live-tag="([^"]+)"`)
 
 // desc renders the board for grp as uid, as the first page load does, and
 // returns its descriptor and tag.
@@ -191,10 +237,10 @@ func (f *liveFixture) postJSON(uid, path string, body any, header map[string]str
 }
 
 type liveSyncOut struct {
-	Subs map[string]struct {
+	Regions map[string]struct {
 		Tag  string `json:"tag"`
 		HTML string `json:"html"`
-	} `json:"subs"`
+	} `json:"regions"`
 	Gone []int `json:"gone"`
 	Recs map[string]map[string]struct {
 		V string            `json:"v"`
@@ -205,8 +251,6 @@ type liveSyncOut struct {
 
 func (f *liveFixture) sync(uid string, body map[string]any) (liveSyncOut, string) {
 	f.t.Helper()
-	// The page numbers its syncs; so does the fixture.
-	body["g"] = f.gen.Add(1)
 	rec := f.postJSON(uid, livehub.SyncPath, body, nil)
 	if rec.Code != http.StatusOK {
 		f.t.Fatalf("sync: %d %s", rec.Code, rec.Body)
@@ -243,17 +287,16 @@ func TestLiveSyncRendersWhatChanged(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, db)
 		n1 := f.create("u1", "a", "one")
-		c := f.open("c1", "u1")
+		c := f.open("u1", "a", "b")
 		d, tag := f.desc("u1", "a")
 		req := map[string]any{
-			"c":      "c1",
-			"subs":   []map[string]any{{"i": 1, "d": d, "tag": tag}},
-			"recs":   map[string]map[string]string{f.ent: {n1: "old"}},
-			"fields": map[string][]string{f.ent: {"title"}},
+			"regions": []map[string]any{{"i": 1, "d": d, "tag": tag}},
+			"recs":    map[string]map[string]string{f.ent: {n1: "old"}},
+			"fields":  map[string][]string{f.ent: {"title"}},
 		}
 		out, _ := f.sync("u1", req)
-		if len(out.Subs) != 0 {
-			t.Fatalf("unchanged region came back: %v", out.Subs)
+		if len(out.Regions) != 0 {
+			t.Fatalf("unchanged region came back: %v", out.Regions)
 		}
 		if got := out.Recs[f.ent][n1].F["title"]; got != "one" {
 			t.Fatalf("record title %q, want one", got)
@@ -262,12 +305,17 @@ func TestLiveSyncRendersWhatChanged(t *testing.T) {
 		if _, err := f.ch.UpdateOne(liveAs("u1"), n1, map[string]any{"title": "two"}); err != nil {
 			t.Fatal(err)
 		}
-		if got := c.take(); !slices.Equal(got, []int{0, 1}) {
-			t.Fatalf("update marked %v, want [0 1]", got)
+		if got := c.take(); !slices.Equal(got, []string{f.addr("a")}) {
+			t.Fatalf("update bumped %v, want group a", got)
 		}
 		out, _ = f.sync("u1", req)
-		if !strings.Contains(out.Subs["1"].HTML, "two") {
-			t.Fatalf("region after update: %+v", out.Subs)
+		if !strings.Contains(out.Regions["1"].HTML, "two") {
+			t.Fatalf("region after update: %+v", out.Regions)
+		}
+		// A viewer the join refuses gets the region gone.
+		anon := f.postJSON("", livehub.SyncPath, req, nil)
+		if !strings.Contains(anon.Body.String(), `"gone":[1]`) {
+			t.Fatalf("an anonymous sync answered %s, want region 1 gone", anon.Body)
 		}
 	})
 }
@@ -301,10 +349,7 @@ func TestLiveRollbackAndSavepointDropChanges(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, db)
 		n1, n2 := f.create("u1", "a", "one"), f.create("u1", "b", "two")
-		c := f.open("c1", "u1")
-		da, ta := f.desc("u1", "a")
-		db_, tb := f.desc("u1", "b")
-		f.sync("u1", map[string]any{"c": "c1", "subs": []map[string]any{{"i": 1, "d": da, "tag": ta}, {"i": 2, "d": db_, "tag": tb}}})
+		c := f.open("u1", "a", "b")
 
 		boom := errors.New("boom")
 		err := f.app.InTx(liveAs("u1"), func(ctx context.Context, _ *sql.Tx) error {
@@ -321,8 +366,8 @@ func TestLiveRollbackAndSavepointDropChanges(t *testing.T) {
 		}
 
 		f.writeAroundSavepoint(t, c, n1, n2)
-		if got := c.take(); !slices.Equal(got, []int{2}) {
-			t.Fatalf("commit with a rolled-back savepoint marked %v, want [2]", got)
+		if got := c.take(); !slices.Equal(got, []string{f.addr("b")}) {
+			t.Fatalf("commit with a rolled-back savepoint bumped %v, want group b", got)
 		}
 	})
 }
@@ -335,9 +380,7 @@ func TestLiveChangedRefusesATransactionWithNoQueue(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, conn *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, conn)
 		n1 := f.create("u1", "a", "one")
-		c := f.open("c1", "u1")
-		da, ta := f.desc("u1", "a")
-		f.sync("u1", map[string]any{"c": "c1", "subs": []map[string]any{{"i": 1, "d": da, "tag": ta}}})
+		c := f.open("u1", "a")
 
 		tx, err := conn.Begin()
 		if err != nil {
@@ -384,30 +427,39 @@ func TestLiveMutation(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, db)
 		n1 := f.create("u1", "a", "one")
-		mine, other := f.open("tab1", "u1"), f.open("tab2", "u1")
-		d, tag := f.desc("u1", "a")
-		for _, id := range []string{"tab1", "tab2"} {
-			f.sync("u1", map[string]any{"c": id, "subs": []map[string]any{{"i": 1, "d": d, "tag": tag}}, "recs": map[string]map[string]string{f.ent: {n1: ""}}})
-		}
+		mine, other := f.open("u1", "a"), f.open("u1", "a")
 		// The body and headers core-ui/live's live-write module sends.
 		path := livehub.MutationPath(f.ent + "set")
 		v := f.version("u1", n1)
 		pastVersion(v)
 
-		rec, out := f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "fresh", "v": v}, map[string]string{livehub.ConnHeader: "tab1"})
+		want := livehub.EncodeJoin([]string{f.addr("a"), f.addr("b")})
+		rec, out := f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "fresh", "v": v}, map[string]string{livehub.WantHeader: want})
 		if rec.Code != http.StatusOK || out.Cur == nil || out.Cur.F["title"] != "fresh" || out.V == v || out.V == "" || out.Cur.V != out.V {
 			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
 		}
-		if got := mine.take(); !slices.Equal(got, []int{1}) {
-			t.Fatalf("originating tab marked %v, want only its region [1]", got)
+		// Both tabs hear the write on their streams; the writer's answer
+		// names the same commit, so its page applies it once.
+		commits := mine.commits()
+		if len(commits) != 1 || !slices.Equal(other.commits(), commits) {
+			t.Fatalf("the tabs got commits %v", commits)
 		}
-		if got := other.take(); !slices.Equal(got, []int{0, 1}) {
-			t.Fatalf("other tab marked %v, want [0 1]", got)
+		var receipt struct {
+			B []struct {
+				K string `json:"k"`
+				X string `json:"x"`
+			} `json:"b"`
+		}
+		if err := json.Unmarshal([]byte(rec.Header().Get(livehub.ChangesHeader)), &receipt); err != nil || len(receipt.B) != 1 || receipt.B[0].K != f.addr("a") || receipt.B[0].X != commits[0] {
+			t.Fatalf("receipt %q: %v, want group a at commit %s", rec.Header().Get(livehub.ChangesHeader), err, commits[0])
 		}
 
 		rec, out = f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "late", "v": v}, nil)
 		if rec.Code != http.StatusConflict || out.F["title"] != "fresh" || out.Error != "Updated elsewhere" || out.V != f.version("u1", n1) {
 			t.Fatalf("stale write: %d %s", rec.Code, rec.Body)
+		}
+		if got := rec.Header().Get(livehub.ChangesHeader); got != "" {
+			t.Fatalf("a write that committed nothing answered a receipt %q", got)
 		}
 	})
 }

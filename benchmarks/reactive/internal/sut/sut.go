@@ -44,8 +44,8 @@ type Config struct {
 	Delivery string
 	// MaxOpenConns bounds the pool; SQLite allows one writer at a time.
 	MaxOpenConns int
-	// LiveWindow, when both are set, bounds the window live stale marks
-	// batch over (framework.WithLiveWindow). Zero keeps the defaults.
+	// LiveWindow, when both are set, bounds the window live batch frames
+	// gather over (framework.WithLiveWindow). Zero keeps the defaults.
 	LiveWindowMin, LiveWindowMax time.Duration
 }
 

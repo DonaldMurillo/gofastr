@@ -209,8 +209,29 @@ type valuesKey struct{}
 type values struct {
 	mu        sync.Mutex
 	m         map[string]any
+	claims    map[string]string // slice name → the one source that fills it on this page
 	routeRead bool
 	routeArea bool
+}
+
+// Claim records owner as the one source that fills slice name on this
+// request's page and reports false when another owner already claimed it;
+// outside the UI host it always reports true.
+func Claim(ctx context.Context, name, owner string) bool {
+	b := valuesFrom(ctx)
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if prev, ok := b.claims[name]; ok {
+		return prev == owner
+	}
+	if b.claims == nil {
+		b.claims = map[string]string{}
+	}
+	b.claims[name] = owner
+	return true
 }
 
 // WithValues installs a fresh request value bag, and an id scope when ctx has none.

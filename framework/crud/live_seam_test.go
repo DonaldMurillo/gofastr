@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -255,5 +256,64 @@ func TestUpsertWithoutAPreImageLeavesByColumnsUnknown(t *testing.T) {
 	}
 	if c := sink.last(t); !slices.Equal(held(c.values["lane"]), []string{"todo", "done"}) {
 		t.Fatalf("an upsert of a row it read told lane %v, want [todo done]", c.values["lane"])
+	}
+}
+
+// interleaved runs another writer's statement just before the upsert's
+// INSERT, between its read of the row and its write. It hides BeginTx,
+// as a DBExecutor wrapper may, so the write runs outside a transaction.
+type interleaved struct {
+	DBExecutor
+	stmt string
+}
+
+func (x interleaved) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	if x.stmt != "" && strings.HasPrefix(q, "INSERT INTO cards") {
+		if _, err := x.ExecContext(ctx, x.stmt); err != nil {
+			panic(err)
+		}
+	}
+	return x.DBExecutor.QueryRowContext(ctx, q, args...)
+}
+
+// R4 old 5: a write outside a transaction cannot hold the row it read to
+// its write, so another writer can move the row in between; the upsert
+// case below has one move it from A to B. Its change leaves every By
+// column unknown rather than name a pre-image the row no longer had, so
+// a page open on lane B still hears it.
+func TestWriteOutsideATransactionLeavesByColumnsUnknown(t *testing.T) {
+	installSecurityOwnerExtractor(t)
+	for name, write := range map[string]func(ctx context.Context, ch *CrudHandler) error{
+		"upsert": func(ctx context.Context, ch *CrudHandler) error {
+			_, err := ch.UpsertOne(ctx, map[string]any{"id": "c1", "lane": "C"})
+			return err
+		},
+		"update": func(ctx context.Context, ch *CrudHandler) error {
+			_, err := ch.UpdateOne(ctx, "c1", map[string]any{"lane": "C"})
+			return err
+		},
+		"delete": func(ctx context.Context, ch *CrudHandler) error {
+			return ch.DeleteOne(ctx, "c1")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn := setupDB(t, `CREATE TABLE cards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, lane TEXT)`)
+			if _, err := conn.Exec(`INSERT INTO cards VALUES ('c1', 'alice', 'A')`); err != nil {
+				t.Fatal(err)
+			}
+			cards := entity.Define("cards", makeEntityConfig("cards", "cards", "user_id", []schema.Field{
+				{Name: "user_id", Type: schema.String},
+				{Name: "lane", Type: schema.String},
+			}))
+			ch := NewCrudHandler(cards, interleaved{conn, `UPDATE cards SET lane = 'B'`})
+			sink := &recordingSink{by: []string{"lane"}}
+			ch.changes = sink
+			if err := write(handler.SetUser(context.Background(), &testUser{id: "alice"}), ch); err != nil {
+				t.Fatal(err)
+			}
+			if c := sink.last(t); len(c.values) != 0 {
+				t.Fatalf("a %s outside a transaction told lane %v, want it unknown", name, c.values["lane"])
+			}
+		})
 	}
 }

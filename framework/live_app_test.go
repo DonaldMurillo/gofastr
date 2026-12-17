@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -304,33 +307,79 @@ func assertLivePanic(t *testing.T, name string, fn func()) {
 	fn()
 }
 
-// A region on the entity's key listens to its record: a CRUD write of
-// one row marks that row's region and not another's, through the App's
-// own key column lookup.
-func TestLiveKeyRegionMarksOnlyItsRow(t *testing.T) {
+// A region on the entity's key follows its record's channel: a CRUD write
+// of one row bumps that row's address and not another's, through the
+// App's own key column lookup.
+func TestLiveKeyChannelBumpsOnlyItsRow(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, sqlDB)
-		row := f.app.Live().Region(f.ent+"row", func(context.Context, live.Params) (render.HTML, error) {
+		note := f.app.Live().Channel(f.ent+"-note/{id}", func(context.Context, live.Params) (live.Audience, error) {
+			return "member", nil
+		}).From(f.ent, "id")
+		f.app.Live().Region(f.ent+"row", func(context.Context, live.Params) (render.HTML, error) {
 			return "row", nil
-		}, live.On(f.ent, "id"))
+		}, note)
 		ids := []string{f.create("u1", "a", "one"), f.create("u1", "a", "two")}
 		conns := make([]*liveConn, len(ids))
 		for i, id := range ids {
-			conns[i] = f.open("tab"+id, "u1")
-			m := liveDescRe.FindStringSubmatch(string(row.Render(liveAs("u1"), live.Params{"id": id})))
-			if m == nil {
-				t.Fatal("row region carries no descriptor")
-			}
-			f.sync("u1", map[string]any{"c": "tab" + id, "subs": []map[string]any{{"i": 1, "d": m[1], "tag": m[2]}}})
+			c := &liveConn{}
+			conn, _ := f.app.live.hub.Admit(liveAs("u1"), url.Values{livehub.JoinParam: {livehub.EncodeJoin([]string{f.ent + "-note/" + id})}}, c)
+			t.Cleanup(conn.Close)
+			conns[i] = c
 		}
 		if _, err := f.ch.UpdateOne(liveAs("u1"), ids[0], map[string]any{"title": "moved"}); err != nil {
 			t.Fatal(err)
 		}
-		if got := conns[0].take(); !slices.Equal(got, []int{1}) {
-			t.Fatalf("written row's region marked %v, want [1]", got)
+		if got := conns[0].take(); !slices.Equal(got, []string{f.ent + "-note/" + ids[0]}) {
+			t.Fatalf("written row's address bumped %v", got)
 		}
 		if got := conns[1].take(); len(got) != 0 {
-			t.Fatalf("other row's region marked %v, want none", got)
+			t.Fatalf("other row's address bumped %v, want none", got)
 		}
 	})
 }
+
+// Every way a handler starts its answer through receiptWriter reaches the
+// writer underneath: io.Copy keeps its ReadFrom path and
+// http.ResponseController reaches its flush.
+func TestReceiptWriterForwardsCopyAndFlush(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	rc, ok := livehub.NewReceipt(req.Context(), livehub.EncodeJoin([]string{"a/1"}))
+	if !ok {
+		t.Fatal("the receipt was refused")
+	}
+	rf := &readFromRecorder{ResponseRecorder: httptest.NewRecorder()}
+	w := &receiptWriter{ResponseWriter: rf, r: req, rc: rc}
+	if n, err := io.Copy(w, struct{ io.Reader }{strings.NewReader("body")}); err != nil || n != 4 || rf.Body.String() != "body" || !w.headed || !rf.used {
+		t.Fatalf("copy: %d %v, body %q, headed %v, ReadFrom used %v", n, err, rf.Body, w.headed, rf.used)
+	}
+	rec := httptest.NewRecorder()
+	w = &receiptWriter{ResponseWriter: rec, r: req, rc: rc}
+	if err := http.NewResponseController(w).Flush(); err != nil || !rec.Flushed || !w.headed || rec.Code != http.StatusOK {
+		t.Fatalf("flush: %v, flushed %v, headed %v, status %d", err, rec.Flushed, w.headed, rec.Code)
+	}
+	// A flush that fails underneath reports its error.
+	w = &receiptWriter{ResponseWriter: failingFlusher{httptest.NewRecorder()}, r: req, rc: rc}
+	if err := http.NewResponseController(w).Flush(); !errors.Is(err, errFlushFailed) {
+		t.Fatalf("a failed flush answered %v, want %v", err, errFlushFailed)
+	}
+}
+
+// readFromRecorder is a recorder that notes an io.Copy reached its
+// ReadFrom.
+type readFromRecorder struct {
+	*httptest.ResponseRecorder
+	used bool
+}
+
+func (r *readFromRecorder) ReadFrom(src io.Reader) (int64, error) {
+	r.used = true
+	return io.Copy(r.ResponseRecorder.Body, src)
+}
+
+var errFlushFailed = errors.New("flush failed")
+
+// failingFlusher is a recorder whose flush fails.
+type failingFlusher struct{ *httptest.ResponseRecorder }
+
+func (failingFlusher) FlushError() error { return errFlushFailed }

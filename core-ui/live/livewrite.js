@@ -1,8 +1,8 @@
 // Live writes: a [data-cui-live-m] trigger changes one field of one
 // record at once, then the server answers. core-ui/live registers this
-// file as the `live-write` behaviour; it requires `live`, whose record
-// store (window.__gofastr._liveW) holds what each field confirmed and
-// what is pending. The element shows the newest pending prediction,
+// file as the `live-write` behaviour; it requires `live-field`, whose
+// record store (window.__gofastr._liveW) holds what each field confirmed
+// and what is pending. The element shows the newest pending prediction,
 // HTML the server rendered into the trigger; a write's answer moves the
 // confirmed value to its version when that is newer or the same, never
 // older, so a rejected write never reverts a newer one that succeeded.

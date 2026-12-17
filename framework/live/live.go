@@ -1,6 +1,8 @@
-// Package live keeps server-rendered regions and fields current. A write
-// marks topics stale on the SSE bus; the page reads the fresh HTML back
-// through one authorized sync as the viewer. No row data rides the bus.
+// Package live keeps server-rendered regions, fields and small values
+// current on permission-checked channels. A page joins the channels its
+// content follows on the one SSE stream; a write bumps the channels it
+// feeds, and the page reads the fresh HTML back through one stateless
+// sync as the viewer. The channel's join function is the one gate.
 //
 // Each App has its own registry: get it with App.Live.
 //
@@ -9,11 +11,15 @@ package live
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	// The browser modules that read what this package renders.
 	_ "github.com/DonaldMurillo/gofastr/core-ui/live"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 func init() {
@@ -24,54 +30,217 @@ func init() {
 // the caller now reads it.
 var ErrConflict = livehub.ErrConflict
 
-// Live is one App's live data: the regions, fields and mutations it
-// registered and the changes it publishes. App.Live returns it.
+// Live is one App's live data: the channels, regions, fields and
+// mutations it registered and the changes it publishes. App.Live returns
+// it.
 type Live struct{ h *livehub.Hub }
 
-// Params are a region's render parameters. They travel signed in the
-// page, so a client cannot change them, but it can send them again: a
-// descriptor carries no issue time and verifies until the app secret
-// rotates. Render must check, on every call, that the viewer may read
-// what the params name.
+// Params are a region's render parameters, or the parameters that fill a
+// channel pattern. A region's travel signed in the page, so a client
+// cannot change them, but it can send them again: a descriptor carries no
+// issue time and verifies until the app secret rotates. The joins of the
+// channels the region follows run before every sync render; Render must
+// still check what the params name that no channel covers.
 type Params map[string]string
 
-// Dep is what a region reads: an entity, optionally narrowed by column
-// values from its Params or by the viewer's user id.
-type Dep struct{ d livehub.DepSpec }
+// Audience names one allowed view of a channel. Deny refuses.
+type Audience string
 
-// On depends on entity. Each By column narrows the dependency to rows
-// whose column equals the Params value of the same name. Rendering the
-// region with Params that lack a By column panics, naming both.
-func On(entity string, by ...string) Dep {
-	return Dep{livehub.DepSpec{Entity: entity, By: append([]string(nil), by...)}}
+// Deny is the audience that refuses the viewer.
+const Deny Audience = ""
+
+// Channel is a declared pattern and its admission policy on one App.
+type Channel struct {
+	h    *livehub.Hub
+	spec *livehub.ChannelSpec
 }
 
-// OnActor depends on the rows of entity whose column is the viewer's user
-// id.
-func OnActor(entity, column string) Dep {
-	return Dep{livehub.DepSpec{Entity: entity, Actor: column}}
+// Channel registers pattern ("project/{project_id}") with join, which
+// runs as the viewer and returns the audience the viewer gets. Deny, or
+// any non-nil error, refuses. join runs when a page joins, on every
+// recheck, and before every sync render or value read. Invalid,
+// duplicate or overlapping patterns panic.
+func (l *Live) Channel(pattern string, join func(ctx context.Context, p Params) (Audience, error)) *Channel {
+	if join == nil {
+		panic("live: channel " + pattern + " needs a join function")
+	}
+	spec := &livehub.ChannelSpec{Pattern: pattern, Join: func(ctx context.Context, p map[string]string) (string, error) {
+		a, err := join(ctx, p)
+		return string(a), err
+	}}
+	l.h.RegisterChannel(spec)
+	return &Channel{h: l.h, spec: spec}
 }
 
-// Region is a named piece of a page that re-renders when what it depends
-// on changes.
+// From bumps the channel when entity is written; each by column fills
+// the pattern parameter of the same name from the write's old and new
+// values. No by columns: every write to entity bumps every address of
+// the channel a page joined.
+func (c *Channel) From(entity string, by ...string) *Channel {
+	m := make(map[string]string, len(by))
+	for _, col := range by {
+		m[col] = col
+	}
+	c.h.AddSource(c.spec, entity, m)
+	return c
+}
+
+// FromMap is From for columns whose parameter has another name: column
+// to parameter.
+func (c *Channel) FromMap(entity string, columnToParam map[string]string) *Channel {
+	c.h.AddSource(c.spec, entity, columnToParam)
+	return c
+}
+
+// CheckEachChange reruns join for each member before every delivery
+// batch, so a revoked viewer gets no bump between rechecks.
+func (c *Channel) CheckEachChange() *Channel {
+	c.h.SetEachChange(c.spec)
+	return c
+}
+
+// Values lets the channel carry a value. read returns the current
+// revision and the complete object audience a may see; it serves first
+// paint (Feed) and recovery (sync).
+func (c *Channel) Values(read func(ctx context.Context, p Params, a Audience) (rev uint64, obj map[string]any, err error)) *Channel {
+	c.h.SetValues(c.spec, func(ctx context.Context, p map[string]string, a string) (uint64, map[string]any, error) {
+		return read(ctx, p, Audience(a))
+	})
+	return c
+}
+
+// Notify bumps the channel at p for every admitted audience. Staged like
+// Changed.
+func (c *Channel) Notify(ctx context.Context, p Params) error {
+	return c.h.Notify(ctx, c.spec, p)
+}
+
+// NotifyTo bumps the channel at p only for the listed audiences, in the
+// stream and in the writer's receipt. Deny is refused. Staged like
+// Changed.
+func (c *Channel) NotifyTo(ctx context.Context, p Params, to Audience, more ...Audience) error {
+	list := make([]string, 0, 1+len(more))
+	list = append(list, string(to))
+	for _, a := range more {
+		list = append(list, string(a))
+	}
+	return c.h.NotifyTo(ctx, c.spec, p, list)
+}
+
+// Send moves the value at p from revision prev to rev by merging patch
+// (RFC 7396: null deletes), for every admitted audience: the patch must
+// be safe for all of them, and it transits the fanout. The page applies
+// it only when prev is the revision it holds, and otherwise reads the
+// value again. Needs Values. Staged like Changed.
+func (c *Channel) Send(ctx context.Context, p Params, prev, rev uint64, patch map[string]any) error {
+	return c.h.Send(ctx, c.spec, p, prev, rev, patch)
+}
+
+// Recheck reruns join, on every replica, for every member of the
+// channel at p. Staged like Changed.
+func (c *Channel) Recheck(ctx context.Context, p Params) error {
+	return c.h.RecheckAddress(ctx, c.spec, p)
+}
+
+// Recheck reruns join, on every replica, for every channel userID's
+// streams hold, drops what is now denied, and makes their pages re-read
+// and retry denied channels. Staged like Changed.
+func (l *Live) Recheck(ctx context.Context, userID string) error {
+	return l.h.RecheckUser(ctx, userID)
+}
+
+// RecheckOn calls Recheck for the old and new user ids in column
+// whenever entity is written; a write whose old value is unknown
+// rechecks every stream of the tenant.
+func (l *Live) RecheckOn(entity, column string) {
+	l.h.RegisterRecheckOn(entity, column)
+}
+
+// Feed fills store slice dst from key of the channel value at p (key ""
+// is the channel's bump counter) and returns the inert wiring element.
+// Show dst with its own Bind, BindAttr or Computed. It runs the
+// channel's join as the viewer: a refusal returns an error and no
+// element. One address per slice per page; a second one panics.
+func Feed[T any](ctx context.Context, c *Channel, p Params, key string, dst *store.Slice[T]) (render.HTML, error) {
+	checkFeedCounter(c, key, dst)
+	seed, err := c.h.ReadFeed(ctx, c.spec, p)
+	if err != nil {
+		return "", err
+	}
+	if !store.Claim(ctx, dst.Name(), seed.Addr) {
+		panic(fmt.Sprintf("live: slice %s is fed from two channel addresses on one page", dst.Name()))
+	}
+	dst.Seed(ctx, feedValue[T](key, seed.Obj))
+	return livehub.RenderFeed(seed, key, dst.Name()), nil
+}
+
+// checkFeedCounter panics when key "" feeds the bump counter into a slice
+// that is neither int nor float64.
+func checkFeedCounter[T any](c *Channel, key string, dst *store.Slice[T]) {
+	if key != "" {
+		return
+	}
+	var zero T
+	if _, ok := any(zero).(int); ok {
+		return
+	}
+	if _, ok := any(zero).(float64); ok {
+		return
+	}
+	panic(fmt.Sprintf("live: Feed of %s with key \"\" fills the bump counter; slice %s must be int or float64", c.spec.Pattern, dst.Name()))
+}
+
+// feedValue is key of the channel object obj decoded as a T, the zero T
+// when key is "", obj is nil or the key's value does not decode.
+func feedValue[T any](key string, obj json.RawMessage) T {
+	var v T
+	if key == "" || obj == nil {
+		return v
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(obj, &fields) != nil {
+		return v
+	}
+	if raw, ok := fields[key]; ok && jsonexact.Unmarshal(raw, &v) != nil {
+		var zero T
+		return zero
+	}
+	return v
+}
+
+// Region is a named piece of a page that re-renders when a channel it
+// follows is bumped.
 type Region struct {
 	h    *livehub.Hub
 	spec *livehub.RegionSpec
 }
 
-// Region registers region name. fn runs as the viewer, on the first page
-// load and on every sync after a dependency changes. A second region of
-// the same name on this App panics.
-func (l *Live) Region(name string, fn func(ctx context.Context, p Params) (render.HTML, error), deps ...Dep) *Region {
+// Region registers region name, which follows each channel at the
+// address its Params fill in. fn runs as the viewer, on the first page
+// load and on every sync after a bump. Rendering with Params missing a
+// pattern param panics. A second region of the same name on this App
+// panics.
+func (l *Live) Region(name string, fn func(ctx context.Context, p Params) (render.HTML, error), channels ...*Channel) *Region {
 	spec := &livehub.RegionSpec{
 		Name:   name,
 		Render: func(ctx context.Context, p map[string]string) (render.HTML, error) { return fn(ctx, p) },
 	}
-	for _, d := range deps {
-		spec.Deps = append(spec.Deps, d.d)
+	for _, c := range channels {
+		if c == nil || c.h != l.h {
+			panic("live: region " + name + " follows a channel another App registered")
+		}
+		spec.Channels = append(spec.Channels, c.spec)
 	}
 	l.h.RegisterRegion(spec)
 	return &Region{h: l.h, spec: spec}
+}
+
+// ForRecord marks the region as showing one record of entity, whose key
+// is its Params[param]: it re-reads only on bumps naming that record, or
+// bumps naming no record.
+func (r *Region) ForRecord(entity, param string) *Region {
+	r.h.SetForRecord(r.spec, entity, param)
+	return r
 }
 
 // Render renders the region with p as the caller on ctx, wrapped in the
@@ -140,10 +309,10 @@ func (f *Field) Mutation(name string, fn func(ctx context.Context, c Change) err
 // for the outer commit on ctx's commit queue and is dropped on rollback,
 // savepoint rollback included; outside one it goes out at once. In a
 // transaction with no commit queue (db.WithTx alone) it stages nothing and
-// returns ErrNoCommitQueue. values holds each By column the write
-// touched, mapped to its value or to a slice of its old and new values. A
-// By column missing from values refreshes every region that depends on
-// that column.
+// returns ErrNoCommitQueue. values holds each From and RecheckOn column
+// the write touched, mapped to its value or to a slice of its old and new
+// values. A column missing from values is unknown: the write bumps every
+// joined address its channel could name, with no record tag.
 func (l *Live) Changed(ctx context.Context, entity, id string, values map[string]any) error {
 	return l.h.Stage(ctx, entity, id, values)
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"sort"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -17,19 +16,19 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-type syncSub struct {
+// syncRegion is one region a page holds: its number in the request,
+// its descriptor and the content tag it shows.
+type syncRegion struct {
 	I   int    `json:"i"`
 	D   string `json:"d"`
 	Tag string `json:"tag"`
 }
 
 type syncRequest struct {
-	C      string                       `json:"c"`
-	G      uint64                       `json:"g"` // the page's sync number, so every replica orders its syncs
-	Subs   []syncSub                    `json:"subs"`
-	Recs   map[string]map[string]string `json:"recs"`
-	Fields map[string][]string          `json:"fields"`
-	Drop   []int                        `json:"drop"`
+	Regions []syncRegion                 `json:"regions"`
+	Recs    map[string]map[string]string `json:"recs"`
+	Fields  map[string][]string          `json:"fields"`
+	Values  []string                     `json:"values"` // channel addresses whose value the page shows
 }
 
 type regionOut struct {
@@ -42,19 +41,26 @@ type recordOut struct {
 	F map[string]render.HTML `json:"f,omitempty"`
 }
 
+// valueOut is a channel value as the viewer's audience reads it.
+type valueOut struct {
+	V string          `json:"v"`
+	O json.RawMessage `json:"o"`
+}
+
 type syncResponse struct {
-	Subs map[string]regionOut            `json:"subs"`
-	Gone []int                           `json:"gone"`
-	Recs map[string]map[string]recordOut `json:"recs"`
-	Lost map[string][]string             `json:"lost"`
+	Regions map[string]regionOut            `json:"regions"`
+	Gone    []int                           `json:"gone"`
+	Recs    map[string]map[string]recordOut `json:"recs"`
+	Lost    map[string][]string             `json:"lost"`
+	Values  map[string]valueOut             `json:"values"`
+	Denied  []string                        `json:"denied"` // value addresses the viewer may not read
 }
 
 // errGone marks a region or record the caller may no longer read.
 var errGone = errors.New("live: gone")
 
 // statusCanceled answers a sync whose caller hung up mid-read. Nobody
-// reads the answer; it is not a server fault, so it logs nothing, and
-// like any failure it takes back what the sync registered.
+// reads the answer; it is not a server fault, so it logs nothing.
 const statusCanceled = 499
 
 // statusError is an error carrying the HTTP status a handler answers.
@@ -110,9 +116,16 @@ func errorJSON(w http.ResponseWriter, r *http.Request, status int) {
 	writeJSON(w, handler.ErrorStatus(status), handler.ErrorBody(status, msg, ""))
 }
 
-// ServeSync answers POST /__gofastr/live: it registers the listed
-// subscriptions' topics on the caller's connection, then renders each one
-// as the caller and returns only what changed.
+// Sync bounds.
+const (
+	MaxRegionsPerSync = 256 // regions one sync renders
+)
+
+// ServeSync answers POST /__gofastr/live. It holds no state: it runs the
+// join of every channel a listed region follows, once per address, and
+// renders as the viewer each region every join admits, returning only
+// what changed; then it reads the held records through the scoped reader
+// and the listed channel values as the viewer's audience.
 func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -148,22 +161,21 @@ func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// checkSync refuses, before anything registers, a sync past a bound
-// (413) or holding a record of an entity no field renders or with an id
-// that is not a value of the entity's key (400). The read that follows
-// registration takes every held id of an entity in one IN list, so an id
-// it would refuse, or more ids than an IN list takes, is refused here.
+// checkSync refuses, before anything is read, a sync past a bound (413)
+// or holding a record of an entity no field renders or with an id that
+// is not a value of the entity's key (400). The read takes every held id
+// of an entity in one IN list, so an id it would refuse, or more ids than
+// an IN list takes, is refused here.
 func (h *Hub) checkSync(req syncRequest) int {
-	if len(req.Subs) > MaxSubsPerConn || len(req.Drop) > MaxSubsPerConn {
+	if len(req.Regions) > MaxRegionsPerSync || len(req.Values) > MaxJoin {
 		return http.StatusRequestEntityTooLarge
 	}
-	if status := h.checkRecs(req.Recs); status != http.StatusOK {
-		return status
+	for _, a := range req.Values {
+		if a == "" || len(a) > MaxAddr {
+			return http.StatusBadRequest
+		}
 	}
-	if req.C != "" && req.G == 0 {
-		return http.StatusBadRequest
-	}
-	return http.StatusOK
+	return h.checkRecs(req.Recs)
 }
 
 // checkRecs checks a sync's held records against the bounds and each
@@ -192,224 +204,133 @@ func (h *Hub) validIDs(entity string, ids map[string]string) bool {
 	return true
 }
 
-type plannedSub struct {
-	num    int
-	tag    string
-	spec   *RegionSpec
-	params map[string]string
-}
-
 // syncRun is one sync request as it is answered.
 type syncRun struct {
-	h       *Hub
-	ctx     context.Context
-	uid     string
-	req     syncRequest
-	resp    syncResponse
-	cs      *connState // the caller's stream, when this replica holds it
-	tracked bool       // the sync registers on cs before it reads
-	remote  bool       // another replica holds the stream: install there after the read
-	seen    map[string]uint64
-	reg     map[int]*subState // what this sync registered on cs
-	planned []plannedSub
-	drops   []int // the drop list and the regions found gone
-	fields  map[string][]*FieldSpec
+	h      *Hub
+	ctx    context.Context
+	uid    string
+	req    syncRequest
+	resp   syncResponse
+	joins  map[string]string // address → the viewer's audience, "" refused
+	fields map[string][]*FieldSpec
 }
 
-func (h *Hub) sync(ctx context.Context, req syncRequest) (_ syncResponse, status int) {
-	uid := viewer(ctx)
-	run := &syncRun{h: h, ctx: ctx, uid: uid, req: req,
-		resp: syncResponse{Subs: map[string]regionOut{}, Gone: []int{}, Recs: map[string]map[string]recordOut{}, Lost: map[string][]string{}}}
-	// A replica that cannot hear the others would register what no write
-	// elsewhere ever marks: the page retries the sync.
-	if req.C != "" && h.fan.active() && h.listen() != nil {
-		return run.resp, http.StatusServiceUnavailable
-	}
-	run.locate()
-	run.plan()
-	// Register before read: a write that commits after this point marks
-	// the subscription stale, so a read that missed it is read again.
-	if run.tracked {
-		switch err := run.register(); {
-		case errors.Is(err, errTooMany):
-			return run.resp, http.StatusRequestEntityTooLarge
-		case errors.Is(err, errSuperseded):
-			return run.resp, http.StatusConflict
-		case err != nil:
-			run.tracked = false
-		}
-		defer run.dropRegisteredUnless(&status)
-	}
-	if run.remote {
-		// What this replica heard before the read: the stream's replica
-		// matches every later change against what the install puts there.
-		run.seen = h.fan.heardSoFar()
-	}
-	if h.afterRegister != nil {
-		h.afterRegister()
-	}
+func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
+	run := &syncRun{h: h, ctx: ctx, uid: viewer(ctx), req: req, joins: map[string]string{},
+		resp: syncResponse{Regions: map[string]regionOut{}, Gone: []int{}, Recs: map[string]map[string]recordOut{},
+			Lost: map[string][]string{}, Values: map[string]valueOut{}, Denied: []string{}}}
 	if status := run.renderRegions(); status != http.StatusOK {
 		return run.resp, status
 	}
 	sort.Ints(run.resp.Gone)
-	if status = run.readAllRecords(); status != http.StatusOK {
+	if status := run.readAllRecords(); status != http.StatusOK {
 		return run.resp, status
 	}
-	return run.resp, run.settle()
+	if status := run.readValues(); status != http.StatusOK {
+		return run.resp, status
+	}
+	// A caller that hung up mid-read gets nothing, and nothing logs.
+	if ctx.Err() != nil {
+		return run.resp, statusCanceled
+	}
+	return run.resp, http.StatusOK
 }
 
-// locate finds the caller's stream: held here for the caller, tracked;
-// held by another replica, remote; and the regions it drops.
-func (s *syncRun) locate() {
-	if cs, held := s.h.conn(s.req.C); held {
-		s.cs, s.tracked = cs, cs.conn.UserID() == s.uid
-	} else {
-		s.remote = s.req.C != "" && s.h.fan.active()
+// audience runs the join of ch at p once per address per request.
+func (s *syncRun) audience(ch *ChannelSpec, p map[string]string) (string, string) {
+	addr, err := address(ch, p)
+	if err != nil {
+		return "", ""
 	}
-	for _, num := range s.req.Drop {
-		if num != recordsSub {
-			s.drops = append(s.drops, num)
+	aud, done := s.joins[addr]
+	if !done {
+		aud = s.h.join(s.ctx, ch, p)
+		s.joins[addr] = aud
+	}
+	return addr, aud
+}
+
+// admitted reports whether the viewer joins every channel spec follows
+// at p.
+func (s *syncRun) admitted(spec *RegionSpec, p map[string]string) bool {
+	for _, ch := range spec.Channels {
+		if _, aud := s.audience(ch, p); aud == "" {
+			return false
 		}
 	}
+	return true
 }
 
-// settle, after a read that succeeded, stops listening to the records
-// the caller lost, or sends the install to the stream's replica; an
-// install that did not leave answers 503 and the page retries.
-func (s *syncRun) settle() int {
-	if s.tracked && len(s.resp.Lost) > 0 {
-		s.forgetLost()
-	}
-	if !s.remote {
-		return http.StatusOK
-	}
-	if err := s.install(); err != nil {
-		s.h.env.Logger.Warn("live: an install for another replica's stream did not leave; the page retries", "err", err)
-		return http.StatusServiceUnavailable
+// renderRegions renders each listed region the viewer is admitted to and
+// keeps the ones whose content tag changed; a region whose descriptor
+// does not verify, whose join refuses or whose render says gone is gone.
+func (s *syncRun) renderRegions() int {
+	for _, rg := range s.req.Regions {
+		if status := s.renderRegion(rg); status != http.StatusOK {
+			return status
+		}
 	}
 	return http.StatusOK
 }
 
-// plan verifies each listed region; one that fails is gone.
-func (s *syncRun) plan() {
-	for _, sub := range s.req.Subs {
-		if sub.I == recordsSub {
+// renderRegion renders one listed region into the response or lists it
+// gone; a status other than 200 ends the sync with it.
+func (s *syncRun) renderRegion(rg syncRegion) int {
+	d, ok := s.h.verify(s.ctx, rg.D)
+	spec := s.h.region(d.Name)
+	if !ok || spec == nil || !s.admitted(spec, d.Params) {
+		if s.ctx.Err() != nil {
+			return statusCanceled
+		}
+		s.resp.Gone = append(s.resp.Gone, rg.I)
+		return http.StatusOK
+	}
+	html, err := spec.Render(s.ctx, d.Params)
+	if err != nil {
+		if s.ctx.Err() != nil {
+			return statusCanceled
+		}
+		if !gone(err) {
+			s.h.env.Logger.Error("live: region render failed", "region", spec.Name, "err", err)
+			return http.StatusInternalServerError
+		}
+		s.resp.Gone = append(s.resp.Gone, rg.I)
+		return http.StatusOK
+	}
+	if tag := contentTag(html); tag != rg.Tag {
+		s.resp.Regions[itoa(rg.I)] = regionOut{Tag: tag, HTML: html}
+	}
+	return http.StatusOK
+}
+
+// readValues reads each listed channel value as the viewer's audience; an
+// address the viewer may not join is denied.
+func (s *syncRun) readValues() int {
+	for _, addr := range dedupe(s.req.Values) {
+		ch, p, ok := s.h.channelFor(addr)
+		if !ok || ch.values == nil {
+			s.resp.Denied = append(s.resp.Denied, addr)
 			continue
 		}
-		d, ok := s.h.verify(s.uid, sub.D)
-		spec := s.h.region(d.Name)
-		if !ok || spec == nil {
-			s.markGone(sub.I)
-			continue
-		}
-		s.planned = append(s.planned, plannedSub{num: sub.I, tag: sub.Tag, spec: spec, params: d.Params})
-	}
-}
-
-func (s *syncRun) markGone(num int) {
-	s.resp.Gone = append(s.resp.Gone, num)
-	s.drops = append(s.drops, num)
-}
-
-// forget unregisters a region the render found gone, unless a newer sync
-// of the stream has registered it since.
-func (s *syncRun) forget(num int) {
-	s.resp.Gone = append(s.resp.Gone, num)
-	s.drops = append(s.drops, num)
-	if s.tracked {
-		s.h.settleSub(s.cs, num, s.reg[num], nil)
-	}
-}
-
-// subscriptions is every planned region's topics, less the gone ones,
-// and the held records' topics, less lost.
-func (s *syncRun) subscriptions(lost map[string][]string) map[int][]string {
-	out := make(map[int][]string, len(s.planned)+1)
-	for _, p := range s.planned {
-		if !slices.Contains(s.drops, p.num) {
-			out[p.num] = s.h.regionTopics(p.spec, p.params, s.uid)
-		}
-	}
-	// recs, when present, is every record the page holds.
-	if s.req.Recs != nil {
-		out[recordsSub] = s.recordTopics(lost)
-	}
-	return out
-}
-
-// register drops the regions that left or are gone and puts every planned
-// region's topics, and the held records' topics, on the connection, all
-// or nothing.
-func (s *syncRun) register() error {
-	reg, err := s.h.admit(s.cs, s.subscriptions(nil), s.drops, s.req.G)
-	s.reg = reg
-	return err
-}
-
-// install sends what this sync registers to the replica holding the
-// stream, after the read, and waits until the backend took it.
-func (s *syncRun) install() error {
-	subs := s.subscriptions(s.resp.Lost)
-	if len(subs) == 0 && len(s.drops) == 0 {
-		return nil
-	}
-	return s.h.fan.publishInstall(wireInstall{Conn: s.req.C, User: s.uid, Gen: s.req.G, Subs: subs, Drop: s.drops, Seen: s.seen})
-}
-
-// recordTopics are the topics of the held records, less lost ones.
-func (s *syncRun) recordTopics(lost map[string][]string) []string {
-	var out []string
-	for _, entity := range sortedKeys(s.req.Recs) {
-		for _, id := range sortedKeys(s.req.Recs[entity]) {
-			if !contains(lost[entity], id) {
-				out = append(out, recordTopic(entity, id))
-			}
-		}
-	}
-	return out
-}
-
-// forgetLost stops listening to the records the caller can no longer
-// read, so their writes stop reaching its stream, unless a newer sync of
-// the stream has registered its records since.
-func (s *syncRun) forgetLost() {
-	if s.req.Recs == nil {
-		return
-	}
-	s.h.settleSub(s.cs, recordsSub, s.reg[recordsSub], s.recordTopics(s.resp.Lost))
-}
-
-// dropRegisteredUnless takes back every subscription this sync
-// registered when it fails after registering: it never learned which
-// regions and records the viewer may still read, and the page syncs
-// again. A subscription a newer sync has registered since stays.
-func (s *syncRun) dropRegisteredUnless(status *int) {
-	if *status == http.StatusOK || !s.tracked {
-		return
-	}
-	for num, own := range s.reg {
-		s.h.settleSub(s.cs, num, own, nil)
-	}
-}
-
-// renderRegions renders each planned region as the caller and keeps
-// the ones whose content tag changed.
-func (s *syncRun) renderRegions() int {
-	for _, p := range s.planned {
-		html, err := p.spec.Render(s.ctx, p.params)
-		if err != nil {
+		_, aud := s.audience(ch, p)
+		if aud == "" {
 			if s.ctx.Err() != nil {
 				return statusCanceled
 			}
-			if !gone(err) {
-				s.h.env.Logger.Error("live: region render failed", "region", p.spec.Name, "err", err)
-				return http.StatusInternalServerError
-			}
-			s.forget(p.num)
+			s.resp.Denied = append(s.resp.Denied, addr)
 			continue
 		}
-		if tag := contentTag(html); tag != p.tag {
-			s.resp.Subs[itoa(p.num)] = regionOut{Tag: tag, HTML: html}
+		rev, raw, err := s.h.readValue(s.ctx, ch, p, aud)
+		switch {
+		case err == nil:
+			s.resp.Values[addr] = valueOut{V: utoa(rev), O: raw}
+		case s.ctx.Err() != nil:
+			return statusCanceled
+		case gone(err):
+			s.resp.Denied = append(s.resp.Denied, addr)
+		default:
+			s.h.env.Logger.Error("live: channel value read failed", "channel", ch.Pattern, "err", err)
+			return http.StatusInternalServerError
 		}
 	}
 	return http.StatusOK
@@ -516,34 +437,6 @@ func (h *Hub) readRecords(ctx context.Context, entity string, held map[string]st
 		}
 	}
 	return out, nil
-}
-
-// regionTopics is what a region subscription listens to for viewer uid.
-func (h *Hub) regionTopics(spec *RegionSpec, params map[string]string, uid string) []string {
-	var out []string
-	for _, d := range spec.Deps {
-		specific := false
-		for _, col := range d.By {
-			if v, ok := params[col]; ok {
-				out = append(out, h.valueTopic(d.Entity, col, v))
-				specific = true
-			}
-		}
-		if d.Actor != "" && uid != "" {
-			out = append(out, h.valueTopic(d.Entity, d.Actor, uid))
-			specific = true
-		}
-		if !specific {
-			out = append(out, entityTopic(d.Entity))
-		}
-	}
-	return out
-}
-
-func (h *Hub) unregister(cs *connState, num int) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.dropSubLocked(cs, num)
 }
 
 func itoa(n int) string {

@@ -94,6 +94,19 @@ Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithEx
     (v) => 'Hello ' + v['org.companyName'];
 ```
 
+## Slices fed from a live channel
+
+`live.Feed(ctx, channel, params, key, slice)` seeds a slice from one key
+of a live channel's value, read as the viewer through the channel's
+join, and keeps it current while the page is open: a patch sent on the
+SSE bus updates it, and a lost frame or a reconnect reads it again. It
+returns an inert `<template>` to put on the page; show the slice with
+its own `Bind`, `BindAttr` or `Computed`. Key `""` feeds the channel's
+bump counter into an `int` or `float64` slice. Feed values arrive as
+untrusted text, so `BindHTML` never renders them as markup. One slice
+takes one channel address per page: a second address panics. See
+[Live data](live-data.md).
+
 ## XSS safety
 
 - Seed JSON is double-escaped inside inert `application/json` script tags.
@@ -107,3 +120,4 @@ Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithEx
 - **Loading computed reducers before `runtime.js`.** `runtime.js` initializes `window.__gofastr` on boot and overwrites earlier `_reducers` maps; ship reducers via `WithExtraScripts`.
 - **Calling `Bind(ctx, ...)` outside `RenderCtx(ctx)`.** Passing `context.Background()` stamps the default instead of the seeded request value.
 - **Using `BindHTML` with user-controlled strings.** Always use `Bind` (text mode) unless you control every byte of the HTML.
+- **Feeding one slice from two channel addresses on a page.** `live.Feed` panics; declare a slice per address.

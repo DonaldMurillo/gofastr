@@ -27,24 +27,28 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
-- **Live data.** `framework/live` regions and fields re-render as the viewer
-  after a committed write. Register them on `App.Live()`; each App has its
-  own registry. The SSE bus sends only stale subscription numbers; the page
-  reads fresh HTML through `POST /__gofastr/live`, and a mutation, which
-  `Field.Mutation` binds to one field, posts to
-  `/__gofastr/live/m/<name>`, answering 200 with the committed and current
-  versions or 409 for `live.ErrConflict`. `live.On(entity, key)` on the
-  entity's key column re-renders only that record's regions. CRUD writes stage their change
-  themselves; app SQL calls `App.Live().Changed`. A sync may land on any
-  replica: with `WithFanout`, an App that registered a region or field
-  publishes each committed write's topics (entity, id, `By` values) on the
-  `gofastr.live` fanout topic; an App with no live data publishes nothing,
-  so every replica must run the same live registration.
-  `framework.WithLiveWindow` sets the stale-frame window.
-  `App.Live().VersionColumn` versions an entity by an integer column, and
-  `App.Live().Version(entity, row)` reads a version. Pages served behind
-  `middleware.CSRF` carry a masked `csrf-token` meta. See
-  [Live data](framework/docs/content/live-data.md).
+- **Live data.** `framework/live` regions, fields and values update as the
+  viewer after a committed write. Register them on `App.Live()`; each App
+  has its own registry. A page joins permission-checked channels
+  (`Live.Channel(pattern, join)`) on its `/__gofastr/sse` stream, and the
+  join function decides each viewer's audience. The bus carries bumps with
+  opaque record tags and no row data; the page reads fresh HTML through a
+  stateless `POST /__gofastr/live`. `Region.ForRecord` limits a region to
+  one record's bumps. `Channel.Recheck` and `Live.Recheck` rerun joins
+  after a permission change, and a refused address is cleared at once.
+  `Channel.Notify`, `NotifyTo`, `Send` and `live.Feed` push values to a
+  channel's audiences. A mutation, which `Field.Mutation` binds to one
+  field, posts to `/__gofastr/live/m/<name>`, answering 200 with the
+  committed and current versions or 409 for `live.ErrConflict`, and the
+  writer gets its own changes in the `X-Gofastr-Live-Changes` header. CRUD
+  writes stage their change themselves; app SQL calls
+  `App.Live().Changed`. With `WithFanout`, each committed write's bumps
+  cross replicas on the `gofastr.live` fanout topic, so every replica must
+  run the same live registration. `framework.WithLiveWindow` sets the
+  batch window. `App.Live().VersionColumn` versions an entity by an
+  integer column, and `App.Live().Version(entity, row)` reads a version.
+  Pages served behind `middleware.CSRF` carry a masked `csrf-token` meta.
+  See [Live data](framework/docs/content/live-data.md).
 - **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
   `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
   `Count`, `Exists`, `CountRelated` and `ProjectEvent`
@@ -65,7 +69,7 @@ few lines, and link the PR or the docs page for the rest.
   a mailbox instead of a buffered channel: a slow tab gets the latest HTML of
   each island rather than losing the newest push, and `DroppedUpdates` counts
   only a distinct island past 64 pending. Island updates still go out at
-  once; only live data's stale frames wait out a window. The channels
+  once; only live data's batch frames wait out a window. The channels
   `Subscribe` and `ConnectSession` return are fed by a goroutine and
   coalesce the same way: an update arrives shortly after `PushUpdate`
   returns, not before, and two pushes to one island that land together

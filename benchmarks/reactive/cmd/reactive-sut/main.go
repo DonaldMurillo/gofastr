@@ -25,8 +25,8 @@ func main() {
 	delivery := flag.String("delivery", "baseline", "delivery path: "+strings.Join(sut.Deliveries(), ", "))
 	conns := flag.Int("max-open-conns", 4, "database/sql pool size")
 	pprofAddr := flag.String("pprof", "", "serve net/http/pprof on this loopback address, apart from the app")
-	windowMin := flag.Duration("live-window-min", 0, "live stale window minimum (framework.WithLiveWindow); 0 keeps the default")
-	windowMax := flag.Duration("live-window-max", 0, "live stale window maximum")
+	windowMin := flag.Duration("live-window-min", 0, "live batch window minimum (framework.WithLiveWindow); 0 keeps the default")
+	windowMax := flag.Duration("live-window-max", 0, "live batch window maximum")
 	flag.Parse()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 

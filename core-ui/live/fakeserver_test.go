@@ -2,6 +2,7 @@ package live_test
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,7 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,13 +22,15 @@ import (
 )
 
 // fakeLive is a test server that speaks the live-data wire format
-// (docs/proposals live-data contracts, section 3.4) the way
-// framework/live will: one SSE stream per page whose first frame names
-// the connection, stale frames that carry only subscription numbers, a
-// sync that registers then reads, and a mutation endpoint that answers
-// 200, 409 or 4xx. Records are issues with a priority and a status;
-// versions are "v<n>". A write conflicts only when its field changed
-// after the version it was based on.
+// (framework/docs/content/live-data.md) the way framework/live does:
+// one SSE stream per page that joins the addresses its j parameter
+// names and answers a ready frame, batch frames naming the addresses
+// and record tags a commit bumped, a stateless sync that reads regions,
+// records and channel values as the viewer, and a mutation endpoint that
+// answers 200, 409 or 4xx with a receipt of its commit. Records are
+// issues with a priority and a status, on the address "issues"; their
+// tags are "t<id>"; versions are "v<n>". A write conflicts only when its
+// field changed after the version it was based on.
 type fakeLive struct {
 	t   *testing.T
 	srv *httptest.Server
@@ -37,10 +40,22 @@ type fakeLive struct {
 	order   []string
 	conns   map[string]*fakeConn
 	nconn   int
+	ncommit int
 	syncs   []syncReq
 	muts    []mutReq
 	modules []string
 	body    func(f *fakeLive) string
+	// deny refuses addr to the viewer: at join, in a sync and in a
+	// receipt.
+	deny func(addr string) bool
+	// vals holds each value channel's revision and object.
+	vals map[string]*fakeVal
+	// admitHook holds a stream's admission, before its ready frame: a
+	// gate the handler waits on (nil: none).
+	admitHook func(i int) chan struct{}
+	// moduleHook holds the runtime module it names: a gate the handler
+	// waits on (nil: none).
+	moduleHook func(name string) chan struct{}
 	// mutHook decides the i-th mutation's fate before it is applied:
 	// a gate the handler waits on (nil: none) and a status to answer
 	// with instead of applying it (0: apply).
@@ -70,8 +85,8 @@ type fakeLive struct {
 	// prefix starts each ordered version: "v" (updated_at) when empty,
 	// or "w" (a version column).
 	prefix string
-	// ackHook runs after a mutation is applied and its stale frames
-	// sent, before it answers: a gate the handler waits on (nil: none).
+	// ackHook runs after a mutation is applied and its frames sent,
+	// before it answers: a gate the handler waits on (nil: none).
 	ackHook func(i int) chan struct{}
 	// bare answers a committed write without cur, as framework/live
 	// does when its read after the commit fails.
@@ -82,12 +97,23 @@ type fakeLive struct {
 	// keep applies a write without moving the record's version, as a
 	// write that leaves updated_at alone does.
 	keep bool
+	// noReceipt answers writes without the receipt header, so the page
+	// hears its own write only on its stream.
+	noReceipt bool
+	// quiet sends a write's bump on no stream, so the page hears it only
+	// through its receipt.
+	quiet bool
 	// aborted holds the bodies of writes answered with a dropped
 	// connection; a browser retry of one, the same body, is dropped too.
 	aborted map[string]bool
 	// quit releases every held handler when the test ends, so a test
 	// that fails while a request is held never hangs the server's Close.
 	quit chan struct{}
+}
+
+type fakeVal struct {
+	rev uint64
+	obj map[string]any
 }
 
 // ver is the version string of revision n.
@@ -129,21 +155,21 @@ type fakeConn struct {
 	id     string
 	frames chan string
 	next   int
-	subs   map[int]string
+	joined []string
 	done   chan struct{}
 }
 
+type syncRegion struct {
+	I   int    `json:"i"`
+	D   string `json:"d"`
+	Tag string `json:"tag"`
+}
+
 type syncReq struct {
-	C    string `json:"c"`
-	G    uint64 `json:"g"`
-	Subs []struct {
-		I   int    `json:"i"`
-		D   string `json:"d"`
-		Tag string `json:"tag"`
-	} `json:"subs"`
-	Recs   map[string]map[string]string `json:"recs"`
-	Fields map[string][]string          `json:"fields"`
-	Drop   []int                        `json:"drop"`
+	Regions []syncRegion                 `json:"regions"`
+	Recs    map[string]map[string]string `json:"recs"`
+	Fields  map[string][]string          `json:"fields"`
+	Values  []string                     `json:"values"`
 }
 
 // mutReq is a mutation body as the server reads it: strictly, so a field
@@ -156,7 +182,7 @@ type mutReq struct {
 	Value  string   `json:"value"`
 	V      string   `json:"v"`
 	Fs     []string `json:"fs"`
-	Conn   string   `json:"-"`
+	Want   []string `json:"-"`
 	CSRF   string   `json:"-"`
 	Status int      `json:"-"`
 }
@@ -168,7 +194,7 @@ func (m mutReq) same() string {
 
 func newFake(t *testing.T, body func(f *fakeLive) string) *fakeLive {
 	t.Helper()
-	f := &fakeLive{t: t, recs: map[string]*fakeRec{}, conns: map[string]*fakeConn{}, body: body, quit: make(chan struct{})}
+	f := &fakeLive{t: t, recs: map[string]*fakeRec{}, conns: map[string]*fakeConn{}, vals: map[string]*fakeVal{}, body: body, quit: make(chan struct{})}
 	for _, id := range []string{"42", "43"} {
 		f.recs[id] = &fakeRec{id: id, v: 3, f: map[string]string{"priority": "high", "status": "open"}, changed: map[string]int{}}
 		f.order = append(f.order, id)
@@ -182,18 +208,7 @@ func newFake(t *testing.T, body func(f *fakeLive) string) *fakeLive {
 		w.Header().Set("Content-Type", "application/javascript")
 		w.Write([]byte(js))
 	})
-	mux.HandleFunc("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
-		f.mu.Lock()
-		f.modules = append(f.modules, name)
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/javascript")
-		if src, ok := runtime.Module(name); ok {
-			w.Write([]byte(src))
-			return
-		}
-		http.NotFound(w, r)
-	})
+	mux.HandleFunc("/__gofastr/runtime/", f.module)
 	mux.HandleFunc("/s.css", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
 		w.Write([]byte(`#scroller{height:40px;overflow:auto}.tall{height:400px}`))
@@ -201,47 +216,93 @@ func newFake(t *testing.T, body func(f *fakeLive) string) *fakeLive {
 	mux.HandleFunc("/__gofastr/sse", f.stream)
 	mux.HandleFunc("/__gofastr/live", f.sync)
 	mux.HandleFunc("/__gofastr/live/m/", f.mutate)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" && r.URL.Path != "/other" {
-			http.NotFound(w, r)
-			return
-		}
-		f.mu.Lock()
-		b := f.body(f)
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprintf(w, `<!doctype html><html><head><title>live</title>`+
-			`<meta name="gofastr-sse" content="/__gofastr/sse">`+
-			`<meta name="csrf-token" content="tok-1"><link rel="stylesheet" href="/s.css">`+
-			`<script type="application/json" id="gofastr-behaviors">%s</script>`+
-			`</head><body><main>%s<span id="ready">ready</span></main>`+
-			`<script src="/__gofastr/runtime.js"></script></body></html>`, runtime.BehaviorsJSON(), b)
+	// /echo answers a write with the receipt its h parameter holds.
+	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Gofastr-Live-Changes", r.URL.Query().Get("h"))
+		w.Write([]byte("{}"))
 	})
+	mux.HandleFunc("/", f.page)
 	f.srv = httptest.NewServer(mux)
-	t.Cleanup(func() {
-		close(f.quit)
-		f.mu.Lock()
-		for _, c := range f.conns {
-			select {
-			case <-c.done:
-			default:
-				close(c.done)
-			}
-		}
-		f.mu.Unlock()
-		f.srv.Close()
-	})
+	t.Cleanup(f.shutdown)
 	return f
 }
 
-// field renders one record field the way Field.Render will.
-func (f *fakeLive) field(id, col string) string {
-	r := f.recs[id]
-	return fmt.Sprintf(`<span class="fld" data-cui-live-field="issues.%s" data-cui-live-id="%s" data-cui-live-version="%s">%s</span>`,
-		col, id, f.ver(r.v), html.EscapeString(r.f[col]))
+// module serves a runtime module by name, first holding it on the gate
+// moduleHook returns for it.
+func (f *fakeLive) module(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
+	f.mu.Lock()
+	f.modules = append(f.modules, name)
+	hook := f.moduleHook
+	f.mu.Unlock()
+	if hook != nil {
+		if gate := hook(name); gate != nil {
+			f.hold(gate)
+		}
+	}
+	w.Header().Set("Content-Type", "application/javascript")
+	if src, ok := runtime.Module(name); ok {
+		w.Write([]byte(src))
+		return
+	}
+	http.NotFound(w, r)
 }
 
-// option renders a write trigger the way Field.Option will.
+// snapshotBody renders the page body from the fake's state under its
+// lock; the body funcs are the test's own and only format that state.
+func (f *fakeLive) snapshotBody() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.body(f)
+}
+
+// page serves "/" and "/other": the body around the runtime and the
+// stream's meta tag.
+func (f *fakeLive) page(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" && r.URL.Path != "/other" {
+		http.NotFound(w, r)
+		return
+	}
+	body := f.snapshotBody()
+	w.Header().Set("Content-Type", "text/html")
+	fmt.Fprintf(w, `<!doctype html><html><head><title>live</title>`+
+		`<meta name="gofastr-sse" content="/__gofastr/sse?session=s1">`+
+		`<meta name="csrf-token" content="tok-1"><link rel="stylesheet" href="/s.css">`+
+		`<script type="application/json" id="gofastr-behaviors">%s</script>`+
+		`</head><body><main>%s<span id="ready">ready</span></main>`+
+		`<script src="/__gofastr/runtime.js"></script></body></html>`, runtime.BehaviorsJSON(), body)
+}
+
+// shutdown releases every held handler, ends every open stream and
+// closes the server.
+func (f *fakeLive) shutdown() {
+	close(f.quit)
+	f.mu.Lock()
+	for _, c := range f.conns {
+		select {
+		case <-c.done:
+		default:
+			close(c.done)
+		}
+	}
+	f.mu.Unlock()
+	f.srv.Close()
+}
+
+// issues is the address every record write bumps.
+const issues = "issues"
+
+// tag is a record's tag.
+func tag(id string) string { return "t" + id }
+
+// field renders one record field the way Field.Render does.
+func (f *fakeLive) field(id, col string) string {
+	r := f.recs[id]
+	return fmt.Sprintf(`<span class="fld" data-cui-live-field="issues.%s" data-cui-live-id="%s" data-cui-live-rt="%s" data-cui-live-version="%s">%s</span>`,
+		col, id, tag(id), f.ver(r.v), html.EscapeString(r.f[col]))
+}
+
+// option renders a write trigger the way Field.Option does.
 func (f *fakeLive) option(id, col, value string) string {
 	r := f.recs[id]
 	return fmt.Sprintf(`<button type="button" id="%s-%s-%s" data-cui-live-m="set-%s" data-cui-live-set="issues.%s" data-cui-live-id="%s" data-cui-live-value="%s" data-cui-live-html="%s" data-cui-live-version="%s">%s</button>`,
@@ -261,6 +322,11 @@ func (f *fakeLive) regionHTML(d string) (string, bool) {
 		return f.sortHTML(), true
 	case strings.HasPrefix(d, "count-"):
 		return fmt.Sprintf(`<span class="count">%d</span>`, len(f.recs)), true
+	case strings.HasPrefix(d, "card-") || strings.HasPrefix(d, "board-"):
+		_, id, _ := strings.Cut(d, "-")
+		if r, ok := f.recs[id]; ok {
+			return fmt.Sprintf(`<b class="card">%s</b>`, html.EscapeString(r.f["priority"])), true
+		}
 	}
 	return "", false
 }
@@ -313,11 +379,54 @@ func tagOf(s string) string {
 	return hex.EncodeToString(h[:4])
 }
 
-// region renders a region wrapper with its descriptor and tag.
+// regionAddr is the address region d follows: "card-<id>" follows the
+// record's own address, every other region "issues".
+func regionAddr(d string) string {
+	if id, ok := strings.CutPrefix(d, "card-"); ok {
+		return "card/" + id
+	}
+	return issues
+}
+
+// region renders a region wrapper with its descriptor, address and tag.
+// A card or board region shows one record, so it carries the record's
+// tag; a board region follows "issues", as a ForRecord card on a board
+// does.
 func (f *fakeLive) region(id, d string) string {
 	h, _ := f.regionHTML(d)
-	return fmt.Sprintf(`<section id="%s" data-cui-live="%s" data-cui-live-tag="%s">%s</section>`, id, d, tagOf(h), h)
+	rt := ""
+	if rid, ok := strings.CutPrefix(d, "card-"); ok {
+		rt = ` data-cui-live-rt="` + tag(rid) + `"`
+	}
+	if rid, ok := strings.CutPrefix(d, "board-"); ok {
+		rt = ` data-cui-live-rt="` + tag(rid) + `"`
+	}
+	return fmt.Sprintf(`<section id="%s" data-cui-live="%s" data-cui-live-ch="%s"%s data-cui-live-tag="%s">%s</section>`, id, d, regionAddr(d), rt, tagOf(h), h)
 }
+
+// feed renders a Feed of addr's value under key into slice, the way
+// live.Feed does.
+func (f *fakeLive) feed(addr, key, slice string) string {
+	m := map[string]any{"a": addr, "k": key, "s": slice, "v": "0"}
+	if v := f.vals[addr]; v != nil {
+		m["v"], m["o"] = strconv.FormatUint(v.rev, 10), v.obj
+	}
+	raw, _ := json.Marshal(m)
+	return fmt.Sprintf(`<template data-cui-live-feed="%s" data-cui-live-ch="%s"></template>`, html.EscapeString(string(raw)), addr)
+}
+
+// decodeAddrs reads a j parameter or a want header.
+func decodeAddrs(s string) []string {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+func (f *fakeLive) denied(addr string) bool { return f.deny != nil && f.deny(addr) }
 
 func (f *fakeLive) stream(w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
@@ -327,13 +436,31 @@ func (f *fakeLive) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.nconn++
-	c := &fakeConn{id: "k" + strconv.Itoa(f.nconn), frames: make(chan string, 1024), subs: map[int]string{}, done: make(chan struct{})}
-	f.conns[c.id] = c
+	i := f.nconn - 1
+	c := &fakeConn{id: "k" + strconv.Itoa(f.nconn), frames: make(chan string, 1024), done: make(chan struct{})}
+	hook := f.admitHook
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	fmt.Fprint(w, ": connected\n\n")
+	fl.Flush()
+	if gate := callGate(hook, i); gate != nil {
+		f.hold(gate)
+	}
+	f.mu.Lock()
+	denied := []string{}
+	for _, a := range decodeAddrs(r.URL.Query().Get("j")) {
+		if f.denied(a) {
+			denied = append(denied, a)
+		} else {
+			c.joined = append(c.joined, a)
+		}
+	}
+	f.conns[c.id] = c
 	c.next = 1
-	fmt.Fprintf(w, "id: 1\nevent: live\ndata: {\"c\":%q}\n\n", c.id)
+	ready, _ := json.Marshal(map[string]any{"ready": 1, "denied": denied, "skipped": []string{}})
+	fmt.Fprintf(w, "id: 1\nevent: live\ndata: %s\n\n", ready)
+	f.mu.Unlock()
 	fl.Flush()
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
@@ -360,25 +487,94 @@ func (c *fakeConn) send(event, data string, skip int) {
 	c.frames <- fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", c.next, event, data)
 }
 
-// notify sends a stale frame to every connection: every subscription
-// it holds, and 0 for its held records. Origin, the connection that
-// wrote, gets its regions only: its write's answer carries the record,
-// as framework/live does.
-func (f *fakeLive) notify(origin string) {
-	for id, c := range f.conns {
-		nums := []int{}
-		for n := range c.subs {
-			nums = append(nums, n)
+// live sends frame m to every stream; when addr is set, only to the
+// streams that joined it. Callers hold f.mu.
+func (f *fakeLive) live(addr string, m any) {
+	b, _ := json.Marshal(m)
+	for _, c := range f.conns {
+		if addr == "" || slices.Contains(c.joined, addr) {
+			c.send("live", string(b), 0)
 		}
-		sort.Ints(nums)
-		if id != origin {
-			nums = append([]int{0}, nums...)
+	}
+}
+
+// commit names the next commit. Callers hold f.mu.
+func (f *fakeLive) commit() string {
+	f.ncommit++
+	return "x" + strconv.Itoa(f.ncommit)
+}
+
+// entry is one batch entry: addr bumped by commit x naming tags r (nil:
+// unkeyed).
+func entry(addr, x string, r []string) map[string]any {
+	e := map[string]any{"k": addr, "x": x}
+	if r != nil {
+		e["r"] = r
+	}
+	return e
+}
+
+// notify bumps "issues", naming the records ids by their tags, and each
+// record's card address, on every stream that joined them; no ids is an
+// unkeyed bump. It returns the commit's entries. Callers hold f.mu.
+func (f *fakeLive) notify(ids ...string) (string, []map[string]any) {
+	x := f.commit()
+	var r []string
+	for _, id := range ids {
+		r = append(r, tag(id))
+	}
+	entries := []map[string]any{entry(issues, x, r)}
+	for _, id := range ids {
+		entries = append(entries, entry("card/"+id, x, r))
+	}
+	if !f.quiet {
+		for _, e := range entries {
+			f.live(e["k"].(string), map[string]any{"b": []any{e}})
 		}
-		if len(nums) == 0 {
-			continue
+	}
+	return x, entries
+}
+
+// bump sends one plain bump of addr, by a new commit, to every stream
+// that joined it.
+func (f *fakeLive) bump(addr string, tags ...string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x := f.commit()
+	var r []string
+	if len(tags) > 0 {
+		r = tags
+	}
+	f.live(addr, map[string]any{"b": []any{entry(addr, x, r)}})
+	return x
+}
+
+// setValue moves addr's value to rev and, when patch is set, sends the
+// patch from prev; it returns the commit id.
+func (f *fakeLive) setValue(addr string, prev, rev uint64, obj, patch map[string]any) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.vals[addr] = &fakeVal{rev: rev, obj: obj}
+	x := f.commit()
+	if patch != nil {
+		f.live(addr, map[string]any{"b": []any{map[string]any{"k": addr, "x": x, "r": []string{}, "pv": strconv.FormatUint(prev, 10), "v": strconv.FormatUint(rev, 10), "p": patch}}})
+	}
+	return x
+}
+
+// clearAddr revokes addr: every stream that joined it gets a clear, and
+// later joins and reads are denied.
+func (f *fakeLive) clearAddr(addr string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	prev := f.deny
+	f.deny = func(a string) bool { return a == addr || prev != nil && prev(a) }
+	for _, c := range f.conns {
+		if i := slices.Index(c.joined, addr); i >= 0 {
+			c.joined = slices.Delete(c.joined, i, i+1)
+			b, _ := json.Marshal(map[string]any{"clear": []string{addr}})
+			c.send("live", string(b), 0)
 		}
-		b, _ := json.Marshal(map[string]any{"s": nums})
-		c.send("live", string(b), 0)
 	}
 }
 
@@ -388,7 +584,9 @@ func (f *fakeLive) sync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req syncReq
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			f.mu.Lock()
 			f.over++
@@ -434,64 +632,41 @@ func callGate(hook func(int) chan struct{}, i int) chan struct{} {
 	return hook(i)
 }
 
-// syncAnswer applies req to its connection and builds the answer, or
-// an error body and status. Callers hold f.mu.
+// syncAnswer builds a sync's answer, or an error body and status.
+// Callers hold f.mu.
 func (f *fakeLive) syncAnswer(req syncReq) (map[string]any, int) {
 	if f.status != nil {
 		if code := f.status(req); code != 0 {
 			return map[string]any{"error": `{"error":"failed"}`}, code
 		}
 	}
-	// framework/live's bounds: 256 regions and 256 drops a sync.
-	if len(req.Subs) > 256 || len(req.Drop) > 256 || f.maxSubs > 0 && len(req.Subs) > f.maxSubs || f.refuse != nil && f.refuse(req) {
+	// framework/live's bounds: 256 regions and 64 values a sync.
+	if len(req.Regions) > 256 || len(req.Values) > 64 || f.maxSubs > 0 && len(req.Regions) > f.maxSubs || f.refuse != nil && f.refuse(req) {
 		return map[string]any{"error": `{"error":"too many regions"}`}, http.StatusRequestEntityTooLarge
 	}
-	c := f.conns[req.C]
-	if c == nil {
-		return map[string]any{"error": `{"error":"unknown connection"}`}, 400
-	}
-	for _, n := range req.Drop {
-		delete(c.subs, n)
-	}
-	out := map[string]any{"subs": f.readRegions(c, req)}
+	regions, gone := f.readRegions(req)
 	recs, lost := f.readRecords(req)
-	out["recs"] = recs
-	if len(lost) > 0 {
-		out["lost"] = lost
-	}
-	if gone := goneOf(c, req); len(gone) > 0 {
-		out["gone"] = gone
-	}
-	return out, 0
+	values, denied := f.readValues(req)
+	return map[string]any{"regions": regions, "gone": gone, "recs": recs, "lost": lost, "values": values, "denied": denied}, 0
 }
 
-// readRegions registers each region the sync names on c, then answers
-// those whose tag moved. Unknown descriptors are left for goneOf.
-func (f *fakeLive) readRegions(c *fakeConn, req syncReq) map[string]any {
-	subs := map[string]any{}
-	for _, s := range req.Subs {
+// readRegions answers each region whose tag moved, and lists as gone
+// those whose descriptor the server will not render or whose address
+// the viewer may not join.
+func (f *fakeLive) readRegions(req syncReq) (map[string]any, []int) {
+	out := map[string]any{}
+	gone := []int{}
+	for _, s := range req.Regions {
 		h, ok := f.regionHTML(s.D)
-		if !ok {
+		if !ok || f.denied(regionAddr(s.D)) {
+			gone = append(gone, s.I)
 			continue
 		}
-		c.subs[s.I] = s.D
 		if t := tagOf(h); t != s.Tag {
-			subs[strconv.Itoa(s.I)] = map[string]string{"tag": t, "html": h}
+			out[strconv.Itoa(s.I)] = map[string]string{"tag": t, "html": h}
 		}
 	}
-	return subs
-}
-
-// goneOf lists the regions whose descriptor the server will not render
-// and forgets them on c.
-func goneOf(c *fakeConn, req syncReq) []int {
-	var gone []int
-	for _, s := range req.Subs {
-		if _, ok := c.subs[s.I]; !ok {
-			gone = append(gone, s.I)
-		}
-	}
-	return gone
+	return out, gone
 }
 
 // readRecords answers every held record whose version moved, with the
@@ -516,6 +691,21 @@ func (f *fakeLive) readRecords(req syncReq) (map[string]any, map[string][]string
 	return recs, lost
 }
 
+// readValues answers each listed value the viewer may read.
+func (f *fakeLive) readValues(req syncReq) (map[string]any, []string) {
+	out := map[string]any{}
+	denied := []string{}
+	for _, a := range req.Values {
+		v, ok := f.vals[a]
+		if !ok || f.denied(a) {
+			denied = append(denied, a)
+			continue
+		}
+		out[a] = map[string]any{"v": strconv.FormatUint(v.rev, 10), "o": v.obj}
+	}
+	return out, denied
+}
+
 func (f *fakeLive) fieldsOf(rec *fakeRec, cols []string) map[string]string {
 	fl := map[string]string{}
 	for _, col := range cols {
@@ -533,7 +723,7 @@ func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.Name = strings.TrimPrefix(r.URL.Path, "/__gofastr/live/m/")
-	m.Conn = r.Header.Get("X-Gofastr-Live")
+	m.Want = decodeAddrs(r.Header.Get("X-Gofastr-Live-Want"))
 	m.CSRF = r.Header.Get("X-CSRF-Token")
 	f.mu.Lock()
 	i := len(f.muts)
@@ -551,8 +741,13 @@ func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
+	var receipt []map[string]any
 	answer := func(code int, v any) {
 		f.muts[i].Status = code
+		if len(receipt) > 0 && !f.noReceipt {
+			b, _ := json.Marshal(map[string]any{"b": receipt})
+			w.Header().Set("X-Gofastr-Live-Changes", string(b))
+		}
 		w.WriteHeader(code)
 		json.NewEncoder(w).Encode(v)
 	}
@@ -561,7 +756,12 @@ func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := f.recs[m.ID]
-	own := f.commit(i, m, rec, status)
+	own, entries := f.apply(i, m, rec, status)
+	for _, e := range entries {
+		if a := e["k"].(string); slices.Contains(m.Want, a) && !f.denied(a) {
+			receipt = append(receipt, e)
+		}
+	}
 	// v is the version this write committed; cur the record as the
 	// caller reads it now, which another session may have moved since.
 	if f.bare {
@@ -597,17 +797,17 @@ func (f *fakeLive) refuseMut(i int, m mutReq, status int) (int, any) {
 	return 0, nil
 }
 
-// commit applies the write and tells the other connections, then runs
-// the hooks that drop or hold its answer. It returns the version the
-// write committed. Callers hold f.mu.
-func (f *fakeLive) commit(i int, m mutReq, rec *fakeRec, status int) int {
+// apply commits the write and bumps every stream, then runs the hooks
+// that drop or hold its answer. It returns the version the write
+// committed and its batch entries. Callers hold f.mu.
+func (f *fakeLive) apply(i int, m mutReq, rec *fakeRec, status int) (int, []map[string]any) {
 	rec.f[m.Field] = m.Value
 	if !f.keep {
 		rec.v++
 		rec.changed[m.Field] = rec.v
 	}
 	own := rec.v
-	f.notify(m.Conn)
+	_, entries := f.notify(m.ID)
 	if f.mutAfter != nil {
 		f.mutAfter(i)
 	}
@@ -625,7 +825,7 @@ func (f *fakeLive) commit(i int, m mutReq, rec *fakeRec, status int) int {
 		f.hold(gate)
 		f.mu.Lock()
 	}
-	return own
+	return own, entries
 }
 
 func (f *fakeLive) hold(gate chan struct{}) {
@@ -639,8 +839,8 @@ func (f *fakeLive) hold(gate chan struct{}) {
 // connection without an answer.
 const statusAbort = -1
 
-// set changes a record as another session would, and tells every
-// connection when notify is true.
+// set changes a record as another session would, and bumps every
+// stream when notify is true.
 func (f *fakeLive) set(id, col, value string, notify bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -654,7 +854,7 @@ func (f *fakeLive) setLocked(id, col, value string, notify bool) {
 	rec.v++
 	rec.changed[col] = rec.v
 	if notify {
-		f.notify("")
+		f.notify(id)
 	}
 }
 
@@ -662,7 +862,7 @@ func (f *fakeLive) remove(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.recs, id)
-	f.notify("")
+	f.notify(id)
 }
 
 func (f *fakeLive) syncCount() int {
@@ -709,7 +909,7 @@ func (f *fakeLive) loaded(name string) bool {
 	return false
 }
 
-// eachConn runs fn on every open connection under the lock.
+// eachConn runs fn on every open stream under the lock.
 func (f *fakeLive) eachConn(fn func(c *fakeConn)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

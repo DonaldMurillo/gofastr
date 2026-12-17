@@ -80,8 +80,8 @@ func TestLiveTwoSessionsConverge(t *testing.T) {
 	}
 	a := open(t, f)
 	first := f.syncAt(0)
-	if first.C != "k1" || len(first.Subs) != 1 || first.Subs[0].I != 1 || first.Subs[0].D != "list" || first.Subs[0].Tag == "" {
-		t.Fatalf("first sync body = %+v, want conn k1 and region 1 with its descriptor and tag", first)
+	if len(first.Regions) != 1 || first.Regions[0].I != 0 || first.Regions[0].D != "list" || first.Regions[0].Tag == "" {
+		t.Fatalf("first sync body = %+v, want region 0 with its descriptor and tag", first)
 	}
 	if first.Recs["issues"]["42"] != "v3" || first.Recs["issues"]["43"] != "v3" || !slices.Equal(first.Fields["issues"], []string{"priority", "status"}) {
 		t.Fatalf("first sync records = %v fields = %v", first.Recs, first.Fields)
@@ -99,8 +99,8 @@ func TestLiveTwoSessionsConverge(t *testing.T) {
 	}
 	close(ack)
 	until(t, b, texts("42", "priority")+` === 'urgent,urgent' && document.getElementById('sum').textContent === 'urgent: 1'`)
-	// The writer's own regions catch up too: the server marks them; only its
-	// held record is left out, since the answer carries it.
+	// The writer's own regions catch up too, through the write's receipt
+	// or its stream, whichever names the commit first.
 	until(t, a, `document.getElementById('sum').textContent === 'urgent: 1' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4'`)
 	if got := eval[string](t, b, `window.__gofastr.getSignal('live:issues#42.priority')`); got != "urgent" {
 		t.Errorf("field signal in the other session = %q, want urgent (fields apply through the signal store)", got)
@@ -142,8 +142,8 @@ func TestLiveSerializesWritesAndReplacesTheWaitingOne(t *testing.T) {
 		t.Errorf("base versions = %s, %s; want v3, then the ack's v4", m[0].V, m[1].V)
 	}
 	for _, w := range m {
-		if w.Conn != "k1" || w.CSRF != "tok-1" || w.Name != "set-priority" || w.ID != "42" || w.Field != "priority" {
-			t.Errorf("write request = %+v: want the connection header, the CSRF token and the field", w)
+		if !slices.Equal(w.Want, []string{"issues"}) || w.CSRF != "tok-1" || w.Name != "set-priority" || w.ID != "42" || w.Field != "priority" {
+			t.Errorf("write request = %+v: want the page's addresses, the CSRF token and the field", w)
 		}
 	}
 }
@@ -348,37 +348,55 @@ func TestLiveSwapKeepsFocusDetailsAndScroll(t *testing.T) {
 	}
 }
 
-func TestLiveIDGapAndResyncFrameResyncEverything(t *testing.T) {
-	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("count", "count-a") })
+// bumpIssues is a batch frame bumping "issues", unkeyed, with no commit id.
+const bumpIssues = `{"b":[{"k":"issues"}]}`
+
+func TestLiveIDGapAndResetFrameRereadEverything(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string {
+		return f.region("list", "list") + f.region("count", "count-a") + f.region("c42", "card-42") + f.region("c43", "card-43")
+	})
 	a := open(t, f)
-	// A change whose stale frame was lost: the next frame's id skips.
+	// A change whose frame was lost: the next frame's id skips.
 	f.set("42", "priority", "urgent", false)
 	n := f.syncCount()
 	f.eachConn(func(c *fakeConn) { c.send("island", `{"island":"none","html":""}`, 2) })
-	waitFor(t, "the resync", func() bool { return f.syncCount() > n })
-	if s := f.syncAt(n); len(s.Subs) != 2 {
-		t.Fatalf("sync after an id gap sent %d regions, want both", len(s.Subs))
+	waitFor(t, "the reread", func() bool { return f.syncCount() > n })
+	if s := f.syncAt(n); len(s.Regions) != 4 {
+		t.Fatalf("sync after an id gap sent %d regions, want all 4", len(s.Regions))
 	}
 	until(t, a, `document.getElementById('sum').textContent === 'urgent: 1'`)
 
-	// The server's resync frame does the same.
+	// The server's reset frame does the same.
 	f.set("43", "priority", "urgent", false)
 	n = f.syncCount()
 	f.eachConn(func(c *fakeConn) { c.send("live", `{"r":1}`, 0) })
-	waitFor(t, "the resync", func() bool { return f.syncCount() > n })
-	if s := f.syncAt(n); len(s.Subs) != 2 {
-		t.Fatalf("sync after {r:1} sent %d regions, want both", len(s.Subs))
+	waitFor(t, "the reread", func() bool { return f.syncCount() > n })
+	if s := f.syncAt(n); len(s.Regions) != 4 {
+		t.Fatalf("sync after {r:1} sent %d regions, want all 4", len(s.Regions))
 	}
 	until(t, a, `document.getElementById('sum').textContent === 'urgent: 2'`)
 
-	// A stale frame for one region sends that region only.
+	// A bump of one address sends only the regions that follow it.
 	f.set("42", "priority", "low", false)
 	n = f.syncCount()
-	f.eachConn(func(c *fakeConn) { c.send("live", `{"s":[1]}`, 0) })
+	f.bump("card/42")
 	waitFor(t, "the sync", func() bool { return f.syncCount() > n })
-	if s := f.syncAt(n); len(s.Subs) != 1 || s.Subs[0].I != 1 {
-		t.Fatalf("sync after {s:[1]} sent %+v, want region 1 only", s.Subs)
+	if s := f.syncAt(n); len(s.Regions) != 1 || s.Regions[0].D != "card-42" {
+		t.Fatalf("sync after a bump of card/42 sent %+v, want card-42 only", s.Regions)
 	}
+	// A record tag on a followed address leaves out a region that shows
+	// another record.
+	n = f.syncCount()
+	f.mu.Lock()
+	f.live("", map[string]any{"b": []any{entry("card/42", "y1", []string{"t43"}), entry("issues", "y1", []string{"t43"})}})
+	f.mu.Unlock()
+	waitFor(t, "the sync", func() bool { return f.syncCount() > n })
+	for _, r := range f.syncAt(n).Regions {
+		if r.D == "card-42" {
+			t.Fatalf("a bump naming record 43 reread card-42: %+v", f.syncAt(n).Regions)
+		}
+	}
+	until(t, a, `document.querySelector('#c42 .card').textContent === 'low'`)
 }
 
 func TestLiveCoalescesFramesIntoOneSyncInFlight(t *testing.T) {
@@ -394,10 +412,10 @@ func TestLiveCoalescesFramesIntoOneSyncInFlight(t *testing.T) {
 		return nil
 	}
 	f.mu.Unlock()
-	f.eachConn(func(c *fakeConn) { c.send("live", `{"s":[1]}`, 0) })
+	f.eachConn(func(c *fakeConn) { c.send("live", bumpIssues, 0) })
 	waitFor(t, "the held sync", func() bool { return f.syncCount() == held+1 })
 	for range 20 {
-		f.eachConn(func(c *fakeConn) { c.send("live", `{"s":[1]}`, 0) })
+		f.eachConn(func(c *fakeConn) { c.send("live", bumpIssues, 0) })
 	}
 	time.Sleep(500 * time.Millisecond)
 	if n := f.syncCount(); n != held+1 {
@@ -411,28 +429,21 @@ func TestLiveCoalescesFramesIntoOneSyncInFlight(t *testing.T) {
 	}
 }
 
-func TestLiveReconnectResyncsWithFreshNumbers(t *testing.T) {
+// A new stream rereads everything the page shows: it may have missed a
+// commit while it was down.
+func TestLiveReconnectRereadsEverything(t *testing.T) {
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("count", "count-a") })
-	open(t, f)
+	a := open(t, f)
+	f.set("42", "priority", "urgent", false)
 	n := f.syncCount()
 	f.eachConn(func(c *fakeConn) { close(c.done) })
-	waitFor(t, "the sync on the new connection", func() bool { return f.syncCount() > n && f.syncAt(f.syncCount()-1).C == "k2" })
-	s := f.syncAt(f.syncCount() - 1)
-	got := []int{}
-	for _, x := range s.Subs {
-		got = append(got, x.I)
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, []int{1, 2}) {
-		t.Fatalf("regions on the new connection = %v, want both, numbered from 1", got)
-	}
-	// Syncs are numbered per page, not per connection: a new connection's
-	// syncs keep counting, so every replica still orders them.
-	for i := range f.syncCount() {
-		if g := f.syncAt(i).G; g != uint64(i+1) {
-			t.Fatalf("sync %d carried g=%d, want %d", i, g, i+1)
-		}
-	}
+	waitFor(t, "the second stream", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.nconn == 2
+	})
+	waitFor(t, "the reread", func() bool { return f.syncCount() > n && len(f.syncAt(f.syncCount()-1).Regions) == 2 })
+	until(t, a, `document.getElementById('sum').textContent === 'urgent: 1'`)
 }
 
 func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {
@@ -440,8 +451,8 @@ func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {
 		return listPage(f) + `<section id="nope" data-cui-live="forbidden"><p>row the viewer may no longer read</p></section>`
 	})
 	a := open(t, f)
-	if s := f.syncAt(0); len(s.Subs) != 2 {
-		t.Fatalf("first sync sent %d regions, want 2", len(s.Subs))
+	if s := f.syncAt(0); len(s.Regions) != 2 {
+		t.Fatalf("first sync sent %d regions, want 2", len(s.Regions))
 	}
 	f.remove("43")
 	until(t, a, `document.querySelectorAll('[data-cui-live-id="43"][data-cui-live-field]').length === 0`)
@@ -452,7 +463,7 @@ func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {
 	f.set("42", "priority", "low", true)
 	waitFor(t, "a later sync", func() bool { return f.syncCount() > n })
 	for i := 1; i < f.syncCount(); i++ {
-		for _, x := range f.syncAt(i).Subs {
+		for _, x := range f.syncAt(i).Regions {
 			if x.D == "forbidden" {
 				t.Fatalf("sync %d still sent the gone region", i)
 			}
@@ -460,15 +471,17 @@ func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {
 	}
 }
 
-func TestLiveRegionsThatLeaveAreDropped(t *testing.T) {
+// A region that left the page is not synced again; the sync holds no
+// state on the server to drop.
+func TestLiveRegionsThatLeaveAreNotSynced(t *testing.T) {
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("count", "count-a") })
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('count').remove()`))
 	n := f.syncCount()
 	f.set("42", "priority", "low", true)
 	waitFor(t, "a later sync", func() bool { return f.syncCount() > n })
-	if s := f.syncAt(n); !slices.Equal(s.Drop, []int{2}) {
-		t.Fatalf("drop = %v, want [2]", s.Drop)
+	if s := f.syncAt(n); len(s.Regions) != 1 || s.Regions[0].D != "list" {
+		t.Fatalf("regions = %+v, want the list only", s.Regions)
 	}
 }
 
@@ -476,14 +489,14 @@ func TestLiveBoundsRegionsAndRecordsPerSync(t *testing.T) {
 	f := newFake(t, func(f *fakeLive) string {
 		b := ""
 		for i := range 300 {
-			b += fmt.Sprintf(`<div data-cui-live="count-%d" data-cui-live-tag="x"></div><span data-cui-live-field="issues.priority" data-cui-live-id="r%d" data-cui-live-version="v1">x</span>`, i, i)
+			b += fmt.Sprintf(`<div data-cui-live="count-%d" data-cui-live-tag="x" data-cui-live-ch="issues"></div><span data-cui-live-field="issues.priority" data-cui-live-id="r%d" data-cui-live-version="v1">x</span>`, i, i)
 		}
 		return b
 	})
 	open(t, f)
 	s := f.syncAt(0)
-	if len(s.Subs) != 256 || len(s.Recs["issues"]) != 256 {
-		t.Fatalf("first sync held %d regions and %d records, want 256 of each", len(s.Subs), len(s.Recs["issues"]))
+	if len(s.Regions) != 256 || len(s.Recs["issues"]) != 256 {
+		t.Fatalf("first sync held %d regions and %d records, want 256 of each", len(s.Regions), len(s.Recs["issues"]))
 	}
 }
 
@@ -540,8 +553,8 @@ func TestLiveWriteTriggerAloneLoadsWithoutAStream(t *testing.T) {
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
 	waitFor(t, "the write", func() bool { return len(f.mutations()) == 1 })
 	until(t, ctx, `document.getElementById('priority-42-urgent').getAttribute('data-state') === null`)
-	if m := f.mutations()[0]; m.Value != "urgent" || m.V != "v3" || m.Conn != "" {
-		t.Errorf("write = %+v, want urgent on the trigger's own version v3 and no connection header", m)
+	if m := f.mutations()[0]; m.Value != "urgent" || m.V != "v3" || len(m.Want) != 0 {
+		t.Errorf("write = %+v, want urgent on the trigger's own version v3 and no address wanted", m)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -580,8 +593,7 @@ func TestLiveWaitingWriteIsNotRebasedOverAnotherSessionsChange(t *testing.T) {
 
 // A write that moves a sibling field too (a hook setting completed_at
 // along with status) reaches the writer's page through its answer, which
-// renders every field the page holds of the record: the stream does not
-// mark the writer's own record.
+// renders every field the page holds of the record, before any sync.
 func TestLiveAnswerRefreshesEveryHeldField(t *testing.T) {
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("sum", "sum") + f.option("42", "priority", "urgent") + f.field("42", "priority") + f.field("42", "status")

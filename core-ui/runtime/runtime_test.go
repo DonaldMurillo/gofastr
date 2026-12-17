@@ -247,8 +247,13 @@ func TestRuntimeModule_SSE(t *testing.T) {
 	// (TestLiveChunkGetsFramesAndIDs): 2746 plus 2. Until core-ui/live
 	// loads, the connection's first frame stays queued ahead of the
 	// last three live frames (TestLiveChunkGetsFramesAndIDs): 2786 plus 2.
-	if size := ModuleSize("sse"); size > 2788 {
-		t.Errorf("sse module is %d bytes — budget is 2788", size)
+	// A stream joins the channel addresses core-ui/live names, opens the
+	// new stream before closing the old on a set change, and makes channel
+	// followers push targets once that module can name them, replacing
+	// the queued first frame (TestLiveSetChangeIsMakeBeforeBreak,
+	// TestLiveChannelsArePushTargetsOnceLiveCanJoin): 3140 plus 2.
+	if size := ModuleSize("sse"); size > 3142 {
+		t.Errorf("sse module is %d bytes — budget is 3142", size)
 	}
 }
 

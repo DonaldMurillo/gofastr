@@ -74,6 +74,13 @@ type client struct {
 	stream    io.Closer
 	streamErr error
 	streamGen int
+	// next is a stream opened beside stream to join a new set of
+	// addresses; its first live frame retires stream. gens numbers every
+	// stream the client opens.
+	next      io.Closer
+	nextGen   int
+	gens      int
+	ctx       context.Context // the run's, for rejoins
 	lastEvent time.Time
 	// gaps are the windows in which this client had no stream, for
 	// reconnect accounting: [closed, resynced).
@@ -150,7 +157,22 @@ func (c *client) do(ctx context.Context, method, path string, body any) (*http.R
 		req.Header.Set(wire.SessionHeader, c.session)
 	}
 	c.authorize(req)
-	return c.http.Do(req)
+	// Writes carry the page's addresses, and their answers what the
+	// write's commits bumped there, as the runtime's fetch does.
+	want := ""
+	if method != "GET" && method != "HEAD" {
+		c.mu.Lock()
+		want = c.liveWant()
+		c.mu.Unlock()
+	}
+	if want != "" {
+		req.Header.Set(liveWantHeader, want)
+	}
+	res, err := c.http.Do(req)
+	if err == nil && want != "" {
+		c.liveReceipt(res.Header.Get(liveChangesHeader))
+	}
+	return res, err
 }
 
 // call runs a request and reads the whole body.
@@ -243,34 +265,24 @@ func (c *client) applyDoc(a map[string]string) {
 	}
 }
 
-// connect opens the SSE stream and starts its reader.
+// connect opens the SSE stream, joining the addresses the page follows,
+// and starts its reader.
 func (c *client) connect(ctx context.Context, onScreen func(*client, string)) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", c.root+c.sseURL, nil)
+	c.mu.Lock()
+	c.onScreen, c.ctx = onScreen, ctx
+	u := c.root + c.sseURL + c.joinParam(false)
+	c.mu.Unlock()
+	res, err := c.openStream(ctx, u)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Accept", "text/event-stream")
-	c.authorize(req)
-	res, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		return fmt.Errorf("sse %d: status %d", c.user, res.StatusCode)
 	}
 	c.mu.Lock()
-	c.onScreen = onScreen
-	c.stream = res.Body
-	c.streamGen++
-	gen := c.streamGen
+	c.gens++
+	gen := c.gens
+	c.stream, c.streamGen, c.live.last = res.Body, gen, 0
 	c.mu.Unlock()
-	var body io.Reader = res.Body
-	if c.slow {
-		body = &throttled{r: res.Body, rate: slowBytesPerSecond}
-	}
 	ready := make(chan struct{})
-	go c.read(ctx, body, gen, ready, onScreen)
+	go c.read(ctx, c.throttle(res.Body), gen, ready, onScreen)
 	select {
 	case <-ready:
 		return nil
@@ -279,15 +291,89 @@ func (c *client) connect(ctx context.Context, onScreen func(*client, string)) er
 	}
 }
 
+func (c *client) openStream(ctx context.Context, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	c.authorize(req)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		res.Body.Close()
+		return nil, fmt.Errorf("sse %d: status %d", c.user, res.StatusCode)
+	}
+	return res, nil
+}
+
+func (c *client) throttle(body io.Reader) io.Reader {
+	if c.slow {
+		return &throttled{r: body, rate: slowBytesPerSecond}
+	}
+	return body
+}
+
+// rejoinLocked opens a stream beside the running one, joining what the
+// page follows now; the old one keeps delivering until the new one's
+// first live frame. One rejoin runs at a time, and a failed one tries
+// again later each time, as sse.js does. Called with c.mu held.
+func (c *client) rejoinLocked() {
+	if c.live.rejoining || c.stream == nil || c.ctx == nil {
+		return
+	}
+	c.live.rejoining = true
+	go c.rejoin(c.ctx)
+}
+
+func (c *client) rejoin(ctx context.Context) {
+	wait := 2 * time.Second
+	for {
+		c.mu.Lock()
+		if c.stream == nil || ctx.Err() != nil {
+			c.live.rejoining = false
+			c.mu.Unlock()
+			return
+		}
+		u := c.root + c.sseURL + c.joinParam(true)
+		onScreen := c.onScreen
+		c.mu.Unlock()
+		res, err := c.openStream(ctx, u)
+		if err == nil {
+			c.mu.Lock()
+			c.gens++
+			gen := c.gens
+			if c.stream == nil {
+				c.live.rejoining = false
+				c.mu.Unlock()
+				res.Body.Close()
+				return
+			}
+			c.next, c.nextGen, c.live.rejoining = res.Body, gen, false
+			c.mu.Unlock()
+			go c.read(ctx, c.throttle(res.Body), gen, make(chan struct{}), onScreen)
+			return
+		}
+		if !sleepUntil(ctx, time.Now().Add(wait)) {
+			return
+		}
+		wait = min(time.Minute, 2*wait)
+	}
+}
+
 // disconnect closes the stream, as a tab losing its network would.
 func (c *client) disconnect() {
 	c.mu.Lock()
-	s := c.stream
-	c.stream = nil
-	c.live.conn = "" // no sync until the next stream names its connection
+	s, n := c.stream, c.next
+	c.stream, c.next, c.nextGen = nil, nil, 0
+	c.live.ready = false // no sync until the next stream is admitted
 	c.mu.Unlock()
-	if s != nil {
-		s.Close()
+	for _, x := range []io.Closer{s, n} {
+		if x != nil {
+			x.Close()
+		}
 	}
 }
 
@@ -313,10 +399,10 @@ func (c *client) read(ctx context.Context, body io.Reader, gen int, ready chan s
 			id, _ = strconv.ParseUint(strings.TrimSpace(line[len("id:"):]), 10, 64)
 			continue
 		case strings.HasPrefix(line, "data:") && event == "live":
-			c.liveFrame(ctx, strings.TrimSpace(line[len("data:"):]), id)
+			c.liveFrame(ctx, strings.TrimSpace(line[len("data:"):]), id, gen)
 			continue
 		case strings.HasPrefix(line, "data:"):
-			c.liveIDFrame(id)
+			c.liveIDFrame(id, gen)
 		case line == "":
 			id = 0
 		}

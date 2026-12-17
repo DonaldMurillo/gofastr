@@ -30,12 +30,15 @@ There is no generated CRUD route, no admin and no app JavaScript.
   routes. Each runs in `App.InTx`, reads its target as the caller, and
   claims an integer version with a compare-and-set `UPDATE`; losing the
   claim is a 409.
-- **Live data.** The progress band, the list, the board and the detail
-  are `live` regions; priority and status are `live` fields whose other
-  values are `Field.Option` buttons. A change made in one browser shows
-  in every other open page within a second, rendered for each viewer
-  through their own gates. Removing someone from a team empties their
-  open pages of that team's project.
+- **Live data.** A project page joins one channel, `project/{id}`,
+  whose join admits a member of the project's team. The progress band,
+  the list, the board and the detail are `live` regions that follow it;
+  priority and status are `live` fields whose other values are
+  `Field.Option` buttons. A change made in one browser shows in every
+  other open page within a second, rendered for each viewer through
+  their own gates. Removing someone from a team reruns that person's
+  joins (`RecheckOn("team_memberships", "user_id")`), which empties
+  their open pages of that team's project at once.
 
 ## Run it
 
@@ -70,7 +73,7 @@ TEAMWORK_SHOTS=/some/dir go test -run Screenshots ./examples/teamwork/
 - `commands_test.go`: version conflicts for each command (a refused
   form post without script answers its status, not a redirect), cross-team
   writes answer 404, a member cannot change a team, a revoked person's
-  regions answer not-found.
+  regions answer gone.
 - `e2e_test.go`: two people side by side in headless Chrome. A priority
   change reaches the other page without a reload; a revocation empties
   the revoked person's open list, and after the membership is restored
@@ -96,11 +99,11 @@ screens. The parts a framework might one day absorb:
   "version")` would version fields by that column, but only if every
   write raises it, and `UpdateOne` from a board move does not, so the
   app leaves fields on `updated_at`.
-- **Blocker freshness is manual.** A region declares what it depends on
-  by column. An issue's badge depends on issues in other projects
-  through `issue_links`, which a dependency cannot express, so closing a
-  blocker calls `app.Live().Changed` for each issue it blocks
-  (`touchBlocked` in `commands.go`).
+- **Blocker freshness is manual.** The channel maps each entity's column
+  to the address it bumps. An issue's badge depends on issues in other
+  projects through `issue_links`, which carries no project column, so
+  closing a blocker calls `app.Live().Changed` for each issue it blocks
+  (`touchBlocked` in `commands.go`), which bumps that issue's project.
 - **The property control is a dropdown of buttons.** `ui.Menu` rows drop
   the `data-cui-live-*` attributes `Field.Option` returns, so priority
   and status use `ui.Dropdown` holding `ui.Button`s, next to the live

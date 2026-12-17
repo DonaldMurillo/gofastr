@@ -70,7 +70,7 @@ func TestLiveOlderHashElementIsPaintedOver(t *testing.T) {
 	until(t, a, texts("42", "priority")+` === 'urgent,urgent'`)
 	n := f.syncCount()
 	stale := fmt.Sprintf(`<span id="late" data-cui-live-field="issues.priority" data-cui-live-id="42" data-cui-live-version="%s">high</span>`, f.ver(3))
-	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('aside').insertAdjacentHTML('beforeend', `+js(stale)+`); window.__gofastr._liveW.scan(document.getElementById('aside'))`))
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('aside').insertAdjacentHTML('beforeend', `+js(stale)+`); window.__gofastr._moduleScanners['live-field'](document.getElementById('aside'))`))
 	until(t, a, texts("42", "priority")+` === 'urgent,urgent,urgent'`)
 	waitFor(t, "the sync the unordered element asked for", func() bool { return f.syncCount() > n })
 }
@@ -122,21 +122,18 @@ func TestLiveTooManyRegionsSyncInSmallerBatches(t *testing.T) {
 	})
 	f.maxSubs = 2
 	a := open(t, f)
-	registered := func() int {
-		n := 0
-		f.eachConn(func(c *fakeConn) { n += len(c.subs) })
-		return n
-	}
-	waitFor(t, "every region to register", func() bool { return registered() == 6 })
 	f.remove("43")
 	until(t, a, `[...document.querySelectorAll('.count')].map(e => e.textContent).join() === '1,1,1,1,1,1'`)
 	// 6 answered 413, then 3 did, then one region at a time.
-	if got := []int{len(f.syncAt(0).Subs), len(f.syncAt(1).Subs), len(f.syncAt(2).Subs)}; got[0] != 6 || got[1] != 3 || got[2] != 1 {
+	if got := []int{len(f.syncAt(0).Regions), len(f.syncAt(1).Regions), len(f.syncAt(2).Regions)}; got[0] != 6 || got[1] != 3 || got[2] != 1 {
 		t.Fatalf("regions per sync = %v, want 6, 3, 1", got)
 	}
 }
 
-func TestLiveLateAnswerAfterReconnectIsDropped(t *testing.T) {
+// An answer lands only on the region elements its sync sent: one that
+// arrives after its region left, the stream reconnected and another
+// region took its place never fills the newcomer.
+func TestLiveLateAnswerLandsOnlyOnItsOwnRegions(t *testing.T) {
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") })
 	a := open(t, f)
 	gate := make(chan struct{})
@@ -150,26 +147,28 @@ func TestLiveLateAnswerAfterReconnectIsDropped(t *testing.T) {
 	}
 	other := f.region("x", "count-a")
 	f.mu.Unlock()
-	// The sync this starts answers region 1 with the list, headers first.
+	// The sync this starts answers region 0 with the list, headers first.
 	f.set("42", "priority", "urgent", true)
 	waitFor(t, "the held sync", func() bool { return f.syncCount() > held })
-	// Region 1 leaves, another region arrives, and the stream reconnects:
-	// the new region is number 1 on the new connection.
+	// The list leaves, another region arrives, and the stream reconnects.
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('list').remove(); document.querySelector('main').insertAdjacentHTML('afterbegin', `+js(other)+`)`))
 	f.eachConn(func(c *fakeConn) {
 		if c.id == "k1" {
 			close(c.done)
 		}
 	})
-	until(t, a, `window.__gofastr._liveW.subs.get(1)?.el.id === 'x'`)
+	waitFor(t, "the new stream", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.nconn == 2
+	})
 	// Every content the new region shows from here on.
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`window.__x = []; const x = document.getElementById('x'); new MutationObserver(() => window.__x.push(x.innerHTML)).observe(x, {childList: true, subtree: true})`))
 	close(gate)
-	waitFor(t, "a sync on the new connection", func() bool { return f.syncAt(f.syncCount()-1).C == "k2" })
 	time.Sleep(500 * time.Millisecond)
 	for _, h := range eval[[]string](t, a, `window.__x`) {
 		if h != `<span class="count">2</span>` {
-			t.Fatalf("new region 1 showed %q: the old connection's answer for its region 1 landed on it", h)
+			t.Fatalf("the new region showed %q: an answer for the old one landed on it", h)
 		}
 	}
 }
@@ -197,10 +196,11 @@ func TestLiveDeferredRegionSettlesOnTheRevertedContent(t *testing.T) {
 	}
 }
 
-// fieldPage is record 42's priority and one write trigger, no region:
-// the writing page gets no stale frame for its own write.
+// fieldPage is record 42's priority and one write trigger, following
+// issues through a feed and with no region: the writing page gets no
+// bump for its own write.
 func fieldPage(f *fakeLive) string {
-	return `<p>` + f.field("42", "priority") + `</p>` + f.option("42", "priority", "urgent") + f.option("42", "priority", "low")
+	return f.feed(issues, "", "t.bumps") + `<p>` + f.field("42", "priority") + `</p>` + f.option("42", "priority", "urgent") + f.option("42", "priority", "low")
 }
 
 // openFields loads a page without regions and waits for its first sync.
@@ -220,7 +220,7 @@ func TestLiveWriteWithoutAnAnswerRereads(t *testing.T) {
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
 	waitFor(t, "the write", func() bool { m := f.mutations(); return len(m) > 0 && m[0].Status == statusAbort })
 	until(t, a, toasted("Could not save that change."))
-	// It committed; no answer and no stale mark came, so only a reread shows it.
+	// It committed; no answer and no bump came, so only a reread shows it.
 	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === null`)
 }
 
@@ -335,9 +335,8 @@ document.querySelector('main').insertAdjacentHTML('beforeend', '<ol data-hui-sor
 	until(t, a, `document.getElementById('sum').textContent === 'urgent: 2'`)
 }
 
-// Regions that left free their slots before new ones are counted, so a
-// page that replaced a full set of regions still syncs its new one and
-// tells the server which left.
+// A page that replaced a full set of regions syncs its new one: the
+// regions that left take no slot.
 func TestLiveNewRegionAfterAFullSetLeavesSyncs(t *testing.T) {
 	f := newFake(t, func(f *fakeLive) string {
 		b := `<div id="old">`
@@ -350,50 +349,36 @@ func TestLiveNewRegionAfterAFullSetLeavesSyncs(t *testing.T) {
 	f.mu.Lock()
 	fresh := f.region("fresh", "count-new")
 	f.mu.Unlock()
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('old').remove(); document.querySelector('main').insertAdjacentHTML('afterbegin', `+js(fresh)+`)`))
 	n := f.syncCount()
-	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('old').remove(); document.querySelector('main').insertAdjacentHTML('afterbegin', `+js(fresh)+`); window.__gofastr._liveW.scan(document.getElementById('fresh'))`))
+	f.set("42", "priority", "urgent", true)
 	waitFor(t, "the sync for the new region", func() bool {
-		for i := n; i < f.syncCount(); i++ {
-			if s := f.syncAt(i); len(s.Subs) == 1 && s.Subs[0].D == "count-new" && len(s.Drop) == 256 {
-				return true
-			}
-		}
-		return false
+		return syncWhere(f, n, func(s syncReq) bool { return len(s.Regions) == 1 && s.Regions[0].D == "count-new" }) >= 0
 	})
 }
 
-// A lone region the server refuses stays as rendered, and the regions
-// that left before it are still named in the next sync.
-func TestLiveRefusedSyncKeepsItsDrops(t *testing.T) {
-	f := newFake(t, func(f *fakeLive) string { return f.region("a", "count-a") + f.region("b", "count-b") })
+// A lone region the server refuses stays as rendered and syncs again
+// when its address moves.
+func TestLiveRefusedLoneRegionStaysAndSyncsAgain(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string { return f.region("a", "count-a") })
 	a := open(t, f)
 	f.mu.Lock()
-	f.refuse = func(req syncReq) bool { return len(req.Drop) > 0 && len(req.Subs) > 0 }
+	f.refuse = func(req syncReq) bool { return len(req.Regions) > 0 }
 	f.mu.Unlock()
-	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('a').remove()`))
 	n := f.syncCount()
-	f.set("42", "priority", "urgent", true)
-	refused := -1
+	f.remove("43")
 	waitFor(t, "the refused sync", func() bool {
-		refused = syncWhere(f, n, func(s syncReq) bool { return len(s.Drop) > 0 && len(s.Subs) > 0 })
-		return refused >= 0
+		return syncWhere(f, n, func(s syncReq) bool { return len(s.Regions) == 1 }) >= 0
 	})
-	// The drop goes again; the region refused alone stays, as rendered.
-	waitFor(t, "the drop resent", func() bool {
-		return syncWhere(f, refused+1, func(s syncReq) bool { return len(s.Drop) == 1 && s.Drop[0] == 1 }) >= 0
-	})
-	if n := eval[int](t, a, `window.__gofastr._liveW.subs.size`); n != 1 {
-		t.Fatalf("%d regions after the refusal, want the one left kept", n)
+	time.Sleep(300 * time.Millisecond)
+	if got := eval[string](t, a, `document.querySelector('#a .count').textContent`); got != "2" {
+		t.Fatalf("the refused region shows %q, want it as rendered", got)
 	}
-	// The kept region syncs again when it goes stale.
 	f.mu.Lock()
 	f.refuse = nil
 	f.mu.Unlock()
-	n = f.syncCount()
 	f.set("42", "priority", "low", true)
-	waitFor(t, "the kept region synced", func() bool {
-		return syncWhere(f, n, func(s syncReq) bool { return len(s.Subs) == 1 && s.Subs[0].I == 2 }) >= 0
-	})
+	until(t, a, `document.querySelector('#a .count').textContent === '1'`)
 }
 
 // syncWhere is the index of the first sync from index from on that ok
@@ -415,7 +400,7 @@ func TestLiveRecordsPerSyncAreBoundedAcrossEntities(t *testing.T) {
 				b += fmt.Sprintf(`<span data-cui-live-field="e%d.priority" data-cui-live-id="r%d" data-cui-live-version="v1">x</span>`, e, i)
 			}
 		}
-		return b + `<section data-cui-live="count-a" data-cui-live-tag="x"></section>`
+		return b + `<section data-cui-live="count-a" data-cui-live-tag="x" data-cui-live-ch="issues"></section>`
 	})
 	open(t, f)
 	total := 0

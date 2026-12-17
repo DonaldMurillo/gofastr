@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -27,7 +28,7 @@ type liveState struct {
 	attach               sync.Once
 }
 
-// WithLiveWindow bounds the window over which live stale frames batch: a
+// WithLiveWindow bounds the window over which live batch frames gather: a
 // frame goes out at once after a quiet spell, then frames batch over a
 // window that grows from min to max under load. The defaults are 25 ms
 // and 200 ms. Island updates are never held back by it.
@@ -79,7 +80,17 @@ func (a *App) activateLive() {
 	a.router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			a.live.attach.Do(a.attachLive)
-			next.ServeHTTP(w, r)
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				next.ServeHTTP(w, r)
+				return
+			}
+			rc, ok := livehub.NewReceipt(r.Context(), r.Header.Get(livehub.WantHeader))
+			if !ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+			r = r.WithContext(livehub.WithReceipt(r.Context(), rc))
+			next.ServeHTTP(&receiptWriter{ResponseWriter: w, h: h, r: r, rc: rc}, r)
 		})
 	})
 	a.router.Post(livehub.SyncPath, http.HandlerFunc(h.ServeSync))
@@ -87,6 +98,65 @@ func (a *App) activateLive() {
 		h.ServeMutation(w, r, r.PathValue("name"))
 	}))
 }
+
+// receiptWriter puts the live receipt of a write on its answer: what the
+// request's commits bumped on the addresses its page follows, read as the
+// viewer once the handler starts its answer.
+type receiptWriter struct {
+	http.ResponseWriter
+	h      *livehub.Hub
+	r      *http.Request
+	rc     *livehub.Receipt
+	headed bool
+}
+
+func (w *receiptWriter) WriteHeader(status int) {
+	if !w.headed {
+		w.headed = true
+		if v := w.h.ReceiptHeader(w.r.Context(), w.rc); v != "" {
+			w.Header().Set(livehub.ChangesHeader, v)
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *receiptWriter) Write(b []byte) (int, error) {
+	if !w.headed {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// ReadFrom starts the answer, receipt included, and copies src through
+// the writer underneath, keeping its sendfile path.
+func (w *receiptWriter) ReadFrom(src io.Reader) (int64, error) {
+	if !w.headed {
+		w.WriteHeader(http.StatusOK)
+	}
+	return io.Copy(w.ResponseWriter, src)
+}
+
+// Flush starts the answer, receipt included, and flushes it.
+func (w *receiptWriter) Flush() {
+	if !w.headed {
+		w.WriteHeader(http.StatusOK)
+	}
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// FlushError is Flush for http.ResponseController, with the flush error
+// of the writer underneath.
+func (w *receiptWriter) FlushError() error {
+	if !w.headed {
+		w.WriteHeader(http.StatusOK)
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// Unwrap lets http.ResponseController reach the writer underneath.
+func (w *receiptWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // liveKeys signs with the current secret and verifies with the previous
 // ones. Without a secret it uses a per-boot key, which is enough for one
