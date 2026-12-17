@@ -53,6 +53,7 @@ type UIHost struct {
 	faviconURL          string
 	noLiveChannel       bool
 	trustedProxies      []string
+	trustedProxiesSet   bool
 	proxies             clientip.Proxies
 	noInlineFirstPaint  bool
 	firstPaint          firstPaintCache
@@ -117,7 +118,11 @@ func New(application *app.App, opts ...Option) *UIHost {
 	for _, opt := range opts {
 		opt(ds)
 	}
-	ds.Islands = island.NewManager(island.WithTrustedProxies(ds.trustedProxies...))
+	var islandOpts []island.ManagerOption
+	if ds.trustedProxiesSet {
+		islandOpts = append(islandOpts, island.WithTrustedProxies(ds.trustedProxies...))
+	}
+	ds.Islands = island.NewManager(islandOpts...)
 	ds.proxies = clientip.ParseProxies(ds.trustedProxies)
 	if ds.App != nil && ds.App.NotFound == nil {
 		ds.App.NotFound = ds.notFoundBodyComponent("")

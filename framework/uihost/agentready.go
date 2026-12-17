@@ -553,7 +553,7 @@ func (ds *UIHost) resolveBaseURL(req *http.Request) string {
 }
 
 func (ds *UIHost) trustedFor(req *http.Request) clientip.Proxies {
-	if len(ds.trustedProxies) > 0 {
+	if ds.trustedProxiesSet {
 		return ds.proxies
 	}
 	if req == nil {
@@ -563,7 +563,7 @@ func (ds *UIHost) trustedFor(req *http.Request) clientip.Proxies {
 }
 
 func (ds *UIHost) requestCtx(ctx context.Context, req *http.Request) context.Context {
-	if len(ds.trustedProxies) > 0 {
+	if ds.trustedProxiesSet {
 		ctx = clientip.WithTrustedOverride(ctx, ds.proxies)
 	} else if req != nil {
 		ctx = clientip.WithTrusted(ctx, clientip.TrustedFrom(req.Context()))

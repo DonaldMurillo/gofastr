@@ -487,3 +487,24 @@ func TestSectionMenuHrefLessLinkIsNotCurrent(t *testing.T) {
 		{"backslash ahead of its slash twin", menu + "/a/b", []string{"Slash"}, []string{"Slash"}},
 	})
 }
+
+// Special-scheme triple-slash authorities, IDNA/fullwidth-dot IPv4 hosts, and
+// same-scheme relative paths containing "://" match Chromium's active-link sweep.
+func TestSectionMenuChromiumParitySpecialURLs(t *testing.T) {
+	var host string
+	menu := serveSectionMenu(t, func(r *http.Request) SectionMenuConfig {
+		origin := "http://" + r.Host
+		ctx := render.WithRequestOrigin(render.WithRequestPath(r.Context(), r.URL.Path), origin)
+		return SectionMenuConfig{Ctx: ctx, CurrentPath: r.URL.RequestURI(), Groups: []SectionGroup{{Label: "Pages", Items: []SectionItem{
+			{Label: "Triple", Href: "http:///" + host + "/triple"},
+			{Label: "FullwidthIP", Href: "http://127。1:" + strings.Split(host, ":")[1] + "/ip"},
+			{Label: "ColonRef", Href: "http:/url://ref"},
+		}}}}
+	})
+	host = strings.TrimPrefix(menu, "http://")
+	runSectionMenuCases(t, []sectionMenuCase{
+		{"triple-slash authority", menu + "/triple", []string{"Triple"}, []string{"Triple"}},
+		{"fullwidth dot IPv4", menu + "/ip", []string{"FullwidthIP"}, []string{"FullwidthIP"}},
+		{"same-scheme colon in path", menu + "/url://ref", []string{"ColonRef"}, []string{"ColonRef"}},
+	})
+}

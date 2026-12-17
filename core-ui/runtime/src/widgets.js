@@ -526,7 +526,8 @@
       }
       if (!form.hasAttribute('data-cui-rpc')) return;
       e.preventDefault();
-      try { await NS._rpc(form, null, { confirmed: true, submitter: sub }); } catch (_) { NS._rpcFormFallback?.(form, sub); }
+      const o = { confirmed: true, submitter: sub };
+      try { await NS._rpc(form, null, o); } catch (_) { NS._rpcFormFallback?.(form, sub, o); }
     }, on);
 
     if (cfg.closeOnClick && backdrop) backdrop.addEventListener('click', dismiss, on);

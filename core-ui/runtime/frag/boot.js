@@ -189,57 +189,79 @@
   // core that could not happen; carving it out reintroduced the risk, so
   // failure has to be loud, and a form has to still go somewhere.
   const _rpcUnavailable = () => console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
+  // Prototype-safe DOM helpers shared with src/rpc.js so form controls named
+  // after Form/Element/Node properties (tagName, matches, elements,
+  // getAttribute, hasAttribute, dispatchEvent, isConnected) cannot shadow them.
+  const _E = (m, el, a, b) => (globalThis.Element?.prototype[m] || el[m]).call(el, a, b);
+  const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n.tagName === 'FORM';
+  const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
+  const _els = (f) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(f);
+  const _eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const _res = (f, ok) => {
+    try { f && _E('dispatchEvent', f, new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok } })); } catch (_) {}
+  };
+  // _edit snapshots every editable control on f (named and unnamed,
+  // including form="id" controls and file references), ignoring buttons and
+  // fieldsets so signal updates that insert or remove non-editable chrome
+  // never count as user edits.
+  const _edit = (f) => [..._els(f)]
+    .filter((c) => c.matches('input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type))
+    .flatMap((c) => [c, /^(checkbox|radio)$/.test(c.type) ? c.checked : c.value, ...(c.files || []), ...(c.selectedOptions || [])]);
   // A submit button can override the form's action, encoding and browsing
   // context. Resolve those before deciding whether the browser should own it.
   const _formAttr = (form, submitter, name) => submitter?.hasAttribute('form' + name)
-    ? submitter.getAttribute('form' + name) : form.getAttribute(name);
-  window.__gofastr._formAttr = _formAttr;
-  const _rpcFormFallback = (form, submitter) => {
+    ? submitter.getAttribute('form' + name) : _E('getAttribute', form, name);
+  // _formAttrs snapshots the form's effective submission destination, method,
+  // encoding, and RPC attributes at submit time so later DOM mutations while
+  // rpc.js downloads or a prior POST is in flight cannot retarget the save.
+  const _formAttrs = (f, s) => [
+    _formAttr(f, s, 'action') || location.href,
+    _formAttr(f, s, 'method'),
+    _formAttr(f, s, 'enctype') || '',
+    _E('getAttribute', f, 'data-cui-rpc'),
+    _E('getAttribute', f, 'data-cui-rpc-method'),
+    _E('getAttribute', f, 'data-cui-rpc-body'),
+  ];
+  Object.assign(window.__gofastr, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr });
+  const _rpcFormFallback = (form, submitter, o) => {
     _rpcUnavailable();
+    if (!_conn(form)) return;
+    const sub = submitter?.form === form ? submitter : null;
+    const a = _formAttrs(form, sub);
+    const method = (a[1] || '').toLowerCase();
     // Native submit is correct ONLY for a form the browser could have
-    // submitted itself, a data-cui-spa form with an ordinary enctype.
-    //
-    // A data-cui-rpc form targets a JSON API: the resource engine emits it
-    // with no enctype at all and rpc.js builds the JSON body, so submitting
-    // it natively posts urlencoded (415) or cannot issue its declared
-    // PUT/PATCH at all (405). Either way the user is navigated off the page
-    // to a raw error and everything they typed is gone, strictly worse
-    // than staying put. An application/json enctype is unsendable natively
-    // for the same reason. In those cases the warning is the whole remedy.
-    // Through the prototype: a control named matches shadows the form's.
-    if (Element.prototype.matches.call(form, '[data-cui-rpc],[data-kiln-tool]')) return;
-    // The bridge POSTs a form with no method and fetches PUT/PATCH as given;
-    // the browser would send either as a GET with the fields in the URL.
-    // A GET carries no body, so its enctype never blocks the replay.
-    const method = (_formAttr(form, submitter, 'method') || '').toLowerCase();
-    if (method !== 'get' && (method !== 'post' || (_formAttr(form, submitter, 'enctype') || '').toLowerCase() === 'application/json')) return;
+    // submitted itself: a plain GET/POST data-cui-spa form whose controls,
+    // submitter, and target attributes have not changed since submission.
+    // Otherwise keep the form dirty and surface a visible failure toast.
+    if (a[3] !== null || _E('matches', form, '[data-kiln-tool]') ||
+        (method !== 'get' && (method !== 'post' || a[2].toLowerCase() === 'application/json')) ||
+        (o && ((o.submitter && !sub) || !_eq(o.ed, _edit(form)) || !_eq(o.a, a)))) {
+      _res(form, false);
+      window.__gofastr._toastOrFallback?.({ variant: 'error', title: say('runtime.submit_failed', 'Could not complete that submission.'), ttl: 6000 });
+      return;
+    }
     // Call the prototype method, not form.submit: HTML named-property
-    // lookup shadows it with any control named "submit", so a form
-    // carrying <button name="submit"> would throw here and the catch
-    // would swallow the user's submission after we already prevented it.
-    // Re-enter the native submission algorithm with the original submitter:
-    // its name/value and form* overrides are lost by form.submit(). The flag
-    // lets both delegated bridges stand down on this synchronous replay.
+    // lookup shadows it with any control named "submit".
     form._cuiNativeSubmit = true;
     try { HTMLFormElement.prototype.requestSubmit.call(form, submitter || undefined); }
     catch (_) {}
     finally { delete form._cuiNativeSubmit; }
   };
   // Widget-scoped listeners live in the widgets MODULE and prevent the
-  // default before awaiting rpc too, so they need the same recovery. The
-  // document bridge respects their preventDefault, while handling plain
-  // SPA forms that widget listeners leave to the document.
+  // default before awaiting rpc too, so they need the same recovery.
   window.__gofastr._rpcUnavailable = _rpcUnavailable;
   window.__gofastr._rpcFormFallback = _rpcFormFallback;
   // _rpc hands an interaction to the RPC module once it is in. One that
-  // a navigation committed past meanwhile (_navShown moved) is dropped:
-  // the dispatch reads its form when it goes out, and a layout form that
-  // outlived the swap posted the next page's unsaved edits. A module
-  // that failed to load is dropped the same way, so the caller's native
-  // fallback never submits the next page's edits either. The widgets
-  // module's scoped listeners call it too.
+  // a navigation committed past meanwhile (_navShown moved) is dropped.
+  // A confirmed form submission snapshots its FormData, edit baseline, and
+  // target attributes before awaiting module load.
   const _rpc = window.__gofastr._rpc = (n, s, o, G = window.__gofastr, e = G._navShown) => {
-    if (o?.confirmed) o.fd ||= new FormData(n, o.submitter?.form === n ? o.submitter : null);
+    if (o?.confirmed) {
+      const sub = o.submitter?.form === n ? o.submitter : null;
+      o.fd ||= new FormData(n, sub);
+      o.ed ||= _edit(n);
+      o.a ||= _formAttrs(n, sub);
+    }
     return loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o), (x) => { if (e === G._navShown) throw x; });
   };
 
@@ -257,7 +279,7 @@
       // element carrying each attribute.
       if (e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
       const node = e.target.closest('[data-cui-rpc],[data-kiln-tool]');
-      if (!node || node.tagName === 'FORM' || node.matches('[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
+      if (!node || _isF(node) || _E('matches', node, '[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
       e.preventDefault();
       _rpc(node).catch(_rpcUnavailable);
     });
@@ -274,7 +296,7 @@
       // submit again (marked form._ok); a module that cannot load fails
       // closed.
       const sub = e.submitter;
-      const msg = sub?.getAttribute('data-cui-confirm') || form.getAttribute('data-cui-confirm');
+      const msg = sub?.getAttribute('data-cui-confirm') || _E('getAttribute', form, 'data-cui-confirm');
       if (msg && !form._ok) {
         e.preventDefault();
         // The page generation rides to the confirm module, taken before
@@ -285,7 +307,7 @@
         return;
       }
       // A control named matches shadows the form's method (see above).
-      if (!Element.prototype.matches.call(form, '[data-cui-rpc],[data-kiln-tool]')) {
+      if (!_E('matches', form, '[data-cui-rpc],[data-kiln-tool]')) {
         const target = _formAttr(form, sub, 'target') ?? document.querySelector('base[target]')?.getAttribute('target');
         const method = (_formAttr(form, sub, 'method') || '').toLowerCase();
         const enctype = (_formAttr(form, sub, 'enctype') || '').toLowerCase();
@@ -294,10 +316,11 @@
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
             sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
         if (!window.__gofastr._sameOrigin(new URL(_formAttr(form, sub, 'action') || location.href, document.baseURI))) return;
-        if (enctype !== 'application/json' && !form.hasAttribute('data-cui-spa')) return;
+        if (enctype !== 'application/json' && !_E('hasAttribute', form, 'data-cui-spa')) return;
       }
       e.preventDefault();
-      _rpc(form, null, { confirmed: true, submitter: sub }).catch(() => _rpcFormFallback(form, sub));
+      const o = { confirmed: true, submitter: sub };
+      _rpc(form, null, o).catch(() => _rpcFormFallback(form, sub, o));
     });
 
     document.addEventListener('input', (e) => {
