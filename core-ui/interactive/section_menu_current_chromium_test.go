@@ -152,14 +152,19 @@ func TestSectionMenuSameOriginAbsoluteHref(t *testing.T) {
 			ctx = render.WithRequestOrigin(ctx, "http://"+r.Host)
 			return SectionMenuConfig{Ctx: ctx, Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
 				{Label: "All", Href: "/orders"},
-				{Label: "Open", Href: strings.ReplaceAll(open, "HOST", r.Host)},
+				{Label: "Open", Href: strings.ReplaceAll(strings.ReplaceAll(open, "PADDED", strings.Replace(r.Host, ":", ":0", 1)), "HOST", r.Host)},
 			}}}}
 		})
 	}
 	absolute := tabs("http://HOST/orders?status=open")
 	shouting := tabs("HTTP://HOST/orders?status=open")
 	relative := tabs("//HOST/orders?status=open")
+	// PADDED is the host with its port zero-padded (127.0.0.1:0PORT): the
+	// same origin to the browser, another site's to a server comparing
+	// the port as text.
+	padded := tabs("http://PADDED/orders?status=open")
 	runSectionMenuCases(t, []sectionMenuCase{
+		{"absolute same-origin tab, zero-padded port", padded + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"absolute same-origin tab", absolute + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"absolute same-origin tab, upper case", shouting + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"absolute same-origin tab, other page", absolute + "/orders", []string{"All"}, []string{"All"}},

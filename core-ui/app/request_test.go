@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 func TestRequestFromContextReturnsNilWhenUnset(t *testing.T) {
@@ -74,6 +75,36 @@ func TestWithRequestCarriesOrigin(t *testing.T) {
 		{"tls", secure, "https://example.com"},
 		{"absolute target", absolute, "https://Example.com:8443"},
 		{"no host", hostless, ""},
+	} {
+		if got := render.RequestOrigin(WithRequest(context.Background(), tc.r)); got != tc.want {
+			t.Errorf("%s: render.RequestOrigin = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Behind a trusted proxy that ends TLS, the browser's origin is https:
+// the proxy says so in X-Forwarded-Proto. The same header from a peer
+// that is not a trusted proxy is ignored, and an absolute request
+// target's own scheme wins. Before the fix the origin read only r.TLS,
+// so the server rendered http:// where the page's URL said https://.
+func TestOriginSchemeTrustsOnlyProxies(t *testing.T) {
+	proxied := func(target, peer string) *http.Request {
+		r := httptest.NewRequest("GET", target, nil)
+		r.RemoteAddr = peer + ":4000"
+		r.Header.Set("X-Forwarded-Proto", "https")
+		return r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies([]string{"10.0.0.1"})))
+	}
+	untrusted := httptest.NewRequest("GET", "/x", nil)
+	untrusted.Header.Set("X-Forwarded-Proto", "https")
+	for _, tc := range []struct {
+		name string
+		r    *http.Request
+		want string
+	}{
+		{"trusted proxy", proxied("/x", "10.0.0.1"), "https://example.com"},
+		{"peer not in the trusted list", proxied("/x", "10.0.0.2"), "http://example.com"},
+		{"no trusted proxies", untrusted, "http://example.com"},
+		{"absolute target", proxied("http://example.com/x", "10.0.0.1"), "http://example.com"},
 	} {
 		if got := render.RequestOrigin(WithRequest(context.Background(), tc.r)); got != tc.want {
 			t.Errorf("%s: render.RequestOrigin = %q, want %q", tc.name, got, tc.want)

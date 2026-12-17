@@ -3,6 +3,7 @@ package interactive
 import (
 	"context"
 	_ "embed"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -353,14 +354,42 @@ func sectionMenuLocal(origin, p string) (path string, ok bool) {
 }
 
 // sectionMenuOrigin is an http(s) origin as the browser's URL.origin spells it: scheme and host
-// lowercased, the scheme's default port dropped. "" for any other scheme.
+// lowercased, the port as a number (leading zeros dropped) and the scheme's default port
+// dropped. "" for any other scheme, and for a port that is not a number up to 65535, which the
+// browser's URL parser refuses.
 func sectionMenuOrigin(scheme, host string) string {
 	scheme, host = strings.ToLower(scheme), strings.ToLower(host)
-	port := map[string]string{"http": ":80", "https": ":443"}[scheme]
-	if port == "" || host == "" {
+	def := map[string]string{"http": "80", "https": "443"}[scheme]
+	if def == "" {
 		return ""
 	}
-	return scheme + "://" + strings.TrimSuffix(host, port)
+	host, ok := sectionMenuHostPort(host, def)
+	if !ok || host == "" {
+		return ""
+	}
+	return scheme + "://" + host
+}
+
+// sectionMenuHostPort spells host's port as the URL parser does: a number with no leading
+// zeros, dropped when it is def or empty. ok is false when the port is not all digits or is past
+// 65535. The colons inside an IPv6 literal's brackets are no port.
+func sectionMenuHostPort(host, def string) (string, bool) {
+	i := strings.LastIndexByte(host, ':')
+	if i < 0 || strings.Contains(host[i:], "]") {
+		return host, true
+	}
+	name, port := host[:i], host[i+1:]
+	if port == "" {
+		return name, true
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return "", false
+	}
+	if p := strconv.FormatUint(n, 10); p != def {
+		return name + ":" + p, true
+	}
+	return name, true
 }
 
 // sectionMenuRequestOrigin is the request origin ctx carries, spelled by sectionMenuOrigin.

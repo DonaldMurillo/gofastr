@@ -110,7 +110,6 @@ func RatingInput(cfg RatingConfig) render.HTML {
 		panic("ui: RatingInput unknown Gap " + string(cfg.Gap) +
 			`. Pick one of: "" (default), tight, loose, wide`)
 	}
-	headless.ValidateRepeatedIcon("ui: RatingInput", cfg.Icon)
 
 	var mods []string
 	if cfg.Icon == "" && cfg.Shape != RatingShapeStar {

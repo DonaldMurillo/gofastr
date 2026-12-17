@@ -460,7 +460,9 @@ func Rating(p RatingProps, s Classes) render.HTML {
 	if p.Label == "" {
 		panic("headless: Rating requires Label — the group is named by it")
 	}
-	ValidateRepeatedIcon("headless: Rating", p.Icon)
+	if !ownedSlot(p.Icon) {
+		ValidateRepeatedIcon("headless: Rating", p.Icon)
+	}
 	max := p.Max
 	if max == 0 {
 		max = 5
