@@ -516,7 +516,7 @@
       if (!form || !w.contains(form) || form._cuiNativeSubmit === true) return;
       const sub = e.submitter;
       const msg = sub?.getAttribute('data-cui-confirm') || NS._E('getAttribute', form, 'data-cui-confirm');
-      if (msg && !form._ok) {
+      if (msg && !NS._ok?.has(form)) {
         e.preventDefault();
         // The page generation rides to the confirm module, taken before
         // it loads (see the document bridge in frag/boot.js).

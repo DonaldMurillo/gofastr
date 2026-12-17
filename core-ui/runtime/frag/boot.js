@@ -41,9 +41,9 @@
 
   // Two-way binding: [data-bind]
   document.addEventListener('input', (e) => {
-    const target = e.target.closest('[data-bind]');
+    const target = _E('closest', e.target, '[data-bind]');
     if (!target) return;
-    const key = target.getAttribute('data-bind');
+    const key = _E('getAttribute', target, 'data-bind');
     if (!key) return;
     window.__gofastr.setState(key, target.value);
   });
@@ -192,7 +192,7 @@
   // Prototype-safe DOM helpers shared with src/rpc.js so form controls named
   // after Form/Element/Node properties (tagName, closest, matches, elements,
   // getAttribute, hasAttribute, dispatchEvent, isConnected) cannot shadow them.
-  const _E = (m, el, a, b) => (typeof Element === 'function' ? el instanceof Element && Element.prototype[m] : el?.[m])?.call(el, a, b);
+  const _E = (m, el, a, b) => (typeof Element === 'function' ? (el instanceof Element ? Element.prototype[m] : null) : el?.[m])?.call(el, a, b);
   const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n?.tagName === 'FORM';
   const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
   const _els = (f) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(f);
@@ -225,7 +225,8 @@
     _formAttr(f, s, 'target') ?? document.querySelector('base[target]')?.getAttribute('target') ?? '',
   ];
   const _fdSig = (fd) => [...fd].flatMap(([k, v]) => [k, typeof v === 'string' ? v : (!v.name && !v.size ? 0 : v)]);
-  Object.assign(window.__gofastr, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr });
+  const _ok = new WeakSet();
+  Object.assign(window.__gofastr, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr, _ok });
   const _rpcFormFallback = (form, submitter, o) => {
     _rpcUnavailable();
     if (!_conn(form)) return;
@@ -299,11 +300,11 @@
       // buttons of different destructive weight. Callers that already
       // gated pass {confirmed:true} so rpc.js does not prompt twice.
       // The gate cancels the submit and lets the confirm module ask and
-      // submit again (marked form._ok); a module that cannot load fails
-      // closed.
+      // submit again (marked in the _ok WeakSet so <input name="_ok"> cannot
+      // bypass confirmation); a module that cannot load fails closed.
       const sub = e.submitter;
       const msg = sub?.getAttribute('data-cui-confirm') || _E('getAttribute', form, 'data-cui-confirm');
-      if (msg && !form._ok) {
+      if (msg && !_ok.has(form)) {
         e.preventDefault();
         // The page generation rides to the confirm module, taken before
         // it loads: a navigation that commits during the load or while
@@ -342,7 +343,7 @@
           lb.removeAttribute('hidden');
         }
       }
-      const form = e.target.closest('[data-cui-rpc][data-cui-rpc-trigger="input"]');
+      const form = _E('closest', e.target, '[data-cui-rpc][data-cui-rpc-trigger="input"]');
       if (!form) return;
       _rpc(form, 'input').catch(() => {});
     });

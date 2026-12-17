@@ -1139,7 +1139,7 @@
     // and prevented the click owns it, as it would without the router.
     // The signal delegate's own prevent (_cuiSig) is not one of those.
     if (e.defaultPrevented && !e._cuiSig) return;
-    const anchor = e.target.closest('a[href]');
+    const anchor = _E('closest', e.target, 'a[href]');
     if (!anchor) return;
     const href = anchor.getAttribute('href');
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
