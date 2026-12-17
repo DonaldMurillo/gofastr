@@ -79,8 +79,8 @@
 
   async function _kiln(node) {
     // Kiln tools run only on a kiln app page or inside a trusted region.
-    if (!document.body.classList.contains('kiln-app') && !node.closest('[data-cui-trusted]')) return;
-    let body = node.getAttribute('data-kiln-args') || '';
+    if (!document.body.classList.contains('kiln-app') && !_E('closest', node, '[data-cui-trusted]')) return;
+    let body = _ga(node, 'data-kiln-args') || '';
     // A form sends its fields. A form control that belongs to a form
     // (radio/select/input/textarea with node.form set) carries its value
     // by serializing the enclosing form, the same class as the
@@ -159,7 +159,7 @@
   async function _rpc(node, opts, p) {
     const a = p ? p.a : opts?.a;
     let url = p ? p.url : (a ? a[3] : _ga(node, 'data-cui-rpc'));
-    const method = p ? p.method : ((a?.[4] || _ga(node, 'data-cui-rpc-method') || 'POST').toUpperCase());
+    const method = p ? p.method : ((a ? a[4] : _ga(node, 'data-cui-rpc-method')) || 'POST').toUpperCase();
     const sn = !p && _ga(node, 'data-cui-rpc-signal');
     const dismiss = !p && _ha(node, 'data-cui-rpc-close');
     const et = !p ? _ga(node, 'data-cui-rpc-error-toast') : null;
@@ -285,6 +285,7 @@
         body: body || undefined,
         signal: ctl?.signal,
         credentials: 'same-origin',
+        redirect: 'follow',
       });
       got = true;
       // A write leaves the page it ran on stale: the screen cache holds
@@ -493,7 +494,7 @@
     if (isF) _idf.get(node)?.forEach((c) => clearTimeout(_idt.get(c))), _idf.delete(node);
     if (sr === 'input') {
       const ms = parseInt(_ga(node, 'data-cui-rpc-debounce-ms'), 10) || 250, e = NS._navShown, f = !isF && node.form;
-      let s = f && _idf.get(f);
+      let s = f ? _idf.get(f) : null;
       if (f && !s) _idf.set(f, s = new Set());
       s?.add(node);
       _idt.set(node, setTimeout(() => {

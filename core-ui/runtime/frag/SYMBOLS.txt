@@ -15,6 +15,7 @@ boot	2	_conn
 boot	2	_edit
 boot	2	_els
 boot	2	_eq
+boot	2	_fdSig
 boot	2	_formAttr
 boot	2	_formAttrs
 boot	2	_initialPass
@@ -48,6 +49,7 @@ boot	4	G
 boot	4	a
 boot	4	action
 boot	4	cached
+boot	4	curFd
 boot	4	el
 boot	4	init
 boot	4	key

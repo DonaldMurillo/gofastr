@@ -495,14 +495,14 @@
     w.addEventListener('click', async (e) => {
       // A signal mutation wins over data-cui-rpc on the same click, as on
       // the document bridge; the document signal delegate applies it.
-      const sig = e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
-      const btn = !sig && e.target.closest('[data-cui-rpc]');
-      if (btn && w.contains(btn) && btn.tagName !== 'FORM' && btn.getAttribute('data-cui-rpc-trigger') !== 'input') {
+      const sig = NS._E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
+      const btn = !sig && NS._E('closest', e.target, '[data-cui-rpc]');
+      if (btn && w.contains(btn) && !NS._isF(btn) && NS._E('getAttribute', btn, 'data-cui-rpc-trigger') !== 'input') {
         e.preventDefault();
         try { await NS._rpc(btn); } catch (_) { NS._rpcUnavailable?.(); }
         return;
       }
-      const close = e.target.closest('[data-cui-action="close"]');
+      const close = NS._E('closest', e.target, '[data-cui-action="close"]');
       if (close && w.contains(close)) {
         e.preventDefault();
         dismiss();
@@ -512,10 +512,10 @@
       // Same confirm gate as the document bridge (which respects this
       // listener's preventDefault): submitter first, then the form, including a plain
       // native form too, not just form[data-cui-rpc].
-      const form = e.target.closest('form');
+      const form = NS._isF(e.target) ? e.target : NS._E('closest', e.target, 'form');
       if (!form || !w.contains(form) || form._cuiNativeSubmit === true) return;
       const sub = e.submitter;
-      const msg = sub?.getAttribute('data-cui-confirm') || form.getAttribute('data-cui-confirm');
+      const msg = sub?.getAttribute('data-cui-confirm') || NS._E('getAttribute', form, 'data-cui-confirm');
       if (msg && !form._ok) {
         e.preventDefault();
         // The page generation rides to the confirm module, taken before
@@ -524,7 +524,7 @@
         NS.loadModule('confirm').then(() => NS.confirm(form, sub, g));
         return;
       }
-      if (!form.hasAttribute('data-cui-rpc')) return;
+      if (!NS._E('hasAttribute', form, 'data-cui-rpc')) return;
       e.preventDefault();
       const o = { confirmed: true, submitter: sub };
       try { await NS._rpc(form, null, o); } catch (_) { NS._rpcFormFallback?.(form, sub, o); }
