@@ -17,10 +17,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// ConnHeader carries the caller's live id on a mutation, so its own
-// connection gets no stale frame for the record the response already holds.
-const ConnHeader = "X-Gofastr-Live"
-
 type mutationRequest struct {
 	Entity  string   `json:"e"`
 	ID      string   `json:"id"`
@@ -83,7 +79,7 @@ func (h *Hub) ServeMutation(w http.ResponseWriter, r *http.Request, name string)
 		h.answer(w, r, isForm, http.StatusBadRequest, nil)
 		return
 	}
-	ctx := withOrigin(r.Context(), r.Header.Get(ConnHeader), f.Entity, req.ID)
+	ctx := r.Context()
 	c := Change{Entity: f.Entity, ID: req.ID, Field: f.Column, Value: req.Value, Version: req.Version}
 	committed, err := h.run(ctx, m, f, c)
 	switch {

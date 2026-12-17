@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/fixture"
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/wire"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/live"
@@ -21,18 +22,19 @@ import (
 // the page shows. It is kept apart from the regions because only the
 // optimistic-contention workload uses it.
 type contention struct {
-	env    *Env
-	lv     *live.Live
-	fields map[string]*live.Field
-	sets   map[string]*live.Mutation // one per column: a mutation is bound to its field
+	env     *Env
+	lv      *live.Live
+	project *live.Channel
+	fields  map[string]*live.Field
+	sets    map[string]*live.Mutation // one per column: a mutation is bound to its field
 }
 
 // contentionColumns are the columns a contention write sets, in the order
 // the issue screen shows them.
 var contentionColumns = []string{"status", "priority"}
 
-func newContention(env *Env, lv *live.Live) *contention {
-	c := &contention{env: env, lv: lv, fields: map[string]*live.Field{}, sets: map[string]*live.Mutation{}}
+func newContention(env *Env, lv *live.Live, project *live.Channel) *contention {
+	c := &contention{env: env, lv: lv, project: project, fields: map[string]*live.Field{}, sets: map[string]*live.Mutation{}}
 	// Every write to issues raises version, the handlers' and this
 	// mutation's, so it orders records where updated_at (seconds) cannot.
 	lv.VersionColumn("issues", "version")
@@ -44,6 +46,9 @@ func newContention(env *Env, lv *live.Live) *contention {
 	}
 	return c
 }
+
+// bumps counts the project channel's bumps on the issue screen.
+var bumps = store.New("bench").Int("issue_bumps", 0)
 
 // statusError answers a mutation with its HTTP status.
 type statusError int
@@ -114,7 +119,7 @@ func (c *contention) write(ctx context.Context, ch live.Change) error {
 	// marks wait for the commit.
 	project := toInt(row["project"])
 	for _, a := range affected {
-		c.lv.Changed(ctx, "issues", itoa(a), map[string]any{"project": project, "id": a})
+		c.lv.Changed(ctx, "issues", itoa(a), map[string]any{"project": project})
 	}
 	return nil
 }
@@ -130,7 +135,13 @@ func (c *contention) screen(ctx context.Context, id int) render.HTML {
 	if err != nil {
 		return RenderScreenState(screen, wire.ScreenDenied, 0)
 	}
-	parts := []render.HTML{RenderScreenState(screen, wire.ScreenOK, 0)}
+	// The screen follows the issue's project through the channel's bump
+	// counter, so its fields hear of writes that name their record.
+	follow, err := live.Feed(ctx, c.project, live.Params{"project": toString(row["project"])}, "", bumps)
+	if err != nil {
+		return RenderScreenState(screen, wire.ScreenDenied, 0)
+	}
+	parts := []render.HTML{RenderScreenState(screen, wire.ScreenOK, 0), follow}
 	for _, col := range contentionColumns {
 		values := fixture.Statuses
 		if col == "priority" {

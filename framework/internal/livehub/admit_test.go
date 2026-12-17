@@ -1,0 +1,368 @@
+package livehub
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
+)
+
+// The j parameter is refused before the stream takes a seat when it
+// breaks a bound or is not a JSON array of addresses.
+func TestJoinQueryBounds(t *testing.T) {
+	h := newTestHub(newMemStore())
+	enc := func(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
+	long := make([]string, 0, 600)
+	for i := range 600 {
+		long = append(long, fmt.Sprintf("project/%d", i))
+	}
+	for name, q := range map[string]url.Values{
+		"past 4 KiB":    {JoinParam: {EncodeJoin(long)}},
+		"not base64":    {JoinParam: {"!!!"}},
+		"not an array":  {JoinParam: {enc(`{"a":1}`)}},
+		"not strings":   {JoinParam: {enc(`[1]`)}},
+		"empty address": {JoinParam: {enc(`[""]`)}},
+		"long address":  {JoinParam: {EncodeJoin([]string{strings.Repeat("a", MaxAddr+1)})}},
+		"j given twice": {JoinParam: {EncodeJoin([]string{"a"}), EncodeJoin([]string{"b"})}},
+	} {
+		if h.CheckQuery(q) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for name, q := range map[string]url.Values{
+		"no j":         {},
+		"padded":       {JoinParam: {EncodeJoin([]string{"project/1"}) + "="}},
+		"past MaxJoin": {JoinParam: {EncodeJoin(long[:MaxJoin+10])}},
+		"empty array":  {JoinParam: {EncodeJoin([]string{})}},
+	} {
+		if err := h.CheckQuery(q); err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+	}
+}
+
+type readyOut struct {
+	Ready   int      `json:"ready"`
+	Denied  []string `json:"denied"`
+	Skipped []string `json:"skipped"`
+}
+
+func parseReady(t *testing.T, raw string) readyOut {
+	t.Helper()
+	var r readyOut
+	if err := json.Unmarshal([]byte(raw), &r); err != nil || r.Ready != 1 || r.Denied == nil || r.Skipped == nil {
+		t.Fatalf("ready frame %q: %v", raw, err)
+	}
+	return r
+}
+
+// Admission joins what the viewer may join and names the rest: denied,
+// unknown, failed and panicking joins all come back denied, a repeat
+// address joins once, and past MaxJoin addresses are skipped.
+func TestAdmitReportsDeniedAndSkipped(t *testing.T) {
+	h := newTestHub(newMemStore())
+	testChannel(h, "project/{id}", func(_ context.Context, p map[string]string) (string, error) {
+		switch p["id"] {
+		case "2":
+			return Deny, nil
+		case "3":
+			return "", errors.New("db down")
+		case "4":
+			panic("join bug")
+		}
+		return "member", nil
+	})
+	_, mb, ready := admit(t, h, asUser("u1"), "project/1", "project/2", "project/3", "project/4", "nope/1", "project/1")
+	r := parseReady(t, ready)
+	if want := []string{"project/2", "project/3", "project/4", "nope/1"}; !slices.Equal(r.Denied, want) || len(r.Skipped) != 0 {
+		t.Fatalf("ready = %+v, want denied %v", r, want)
+	}
+	if len(mb.gens) != 1 || mb.gens["project/1"] == 0 {
+		t.Fatalf("the mailbox accepts %v, want project/1 only", mb.gens)
+	}
+
+	var addrs []string
+	for i := range MaxJoin + 3 {
+		addrs = append(addrs, fmt.Sprintf("project/1%d", i))
+	}
+	_, mb, ready = admit(t, h, asUser("u1"), addrs...)
+	r = parseReady(t, ready)
+	if !slices.Equal(r.Skipped, addrs[MaxJoin:]) || len(mb.gens) != MaxJoin {
+		t.Fatalf("past MaxJoin: skipped %v and joined %d, want the last 3 skipped and %d joined", r.Skipped, len(mb.gens), MaxJoin)
+	}
+}
+
+// Deny is the empty audience: a join that returns it refuses.
+const Deny = ""
+
+// Joins run outside the hub's lock: a join that takes it does not
+// deadlock admission.
+func TestAdmitJoinsOutsideTheLock(t *testing.T) {
+	h := newTestHub(newMemStore())
+	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+		h.mu.Lock()
+		h.mu.Unlock()
+		return "member", nil
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mb := newMailbox()
+		c, _ := h.Admit(asUser("u1"), joinQuery("project/1"), mb)
+		c.Close()
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("admission held the hub's lock across a join")
+	}
+}
+
+// A check of the viewer or of an address that reaches a stream while its
+// joins run makes it run them again, so a membership never installs on
+// an answer the check made stale; past admitTries it denies them all.
+func TestAdmissionRacingACheckRunsAgain(t *testing.T) {
+	for name, check := range map[string]func(h *Hub, c *ChannelSpec) error{
+		"user": func(h *Hub, _ *ChannelSpec) error { return h.RecheckUser(asUser("admin"), "u1") },
+		"address": func(h *Hub, c *ChannelSpec) error {
+			return h.RecheckAddress(asUser("admin"), c, map[string]string{"id": "1"})
+		},
+		"tenant": func(h *Hub, _ *ChannelSpec) error { h.checkEveryStream(liveseam.ThenReset); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, races := range []int{1, admitTries} {
+				raceAdmission(t, check, races)
+			}
+		})
+	}
+}
+
+// raceAdmission admits u1 to project/1 while check runs inside the first
+// races joins, then checks admission ran again or denied everything.
+func raceAdmission(t *testing.T, check func(h *Hub, c *ChannelSpec) error, races int) {
+	h := newTestHub(newMemStore())
+	var calls atomic.Int32
+	var c *ChannelSpec
+	c = testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+		if int(calls.Add(1)) <= races {
+			if err := check(h, c); err != nil {
+				t.Error(err)
+			}
+		}
+		return "member", nil
+	})
+	s, mb, ready := admit(t, h, asUser("u1"), "project/1")
+	r := parseReady(t, ready)
+	if races < admitTries {
+		if int(calls.Load()) != races+1 || len(r.Denied) != 0 || s.joined["project/1"] == nil {
+			t.Fatalf("one race: %d joins, ready %+v, want 2 joins and the membership", calls.Load(), r)
+		}
+	} else if len(r.Denied) != 1 || len(s.joined) != 0 || len(mb.gens) != 0 {
+		t.Fatalf("racing every try: ready %+v, joined %d, want project/1 denied and nothing held", r, len(s.joined))
+	}
+	if len(mb.takeChecks()) != 0 {
+		t.Fatal("a check that raced admission also reached the mailbox")
+	}
+}
+
+// Admission waits at most admitDeadline for the joins; a join still
+// running then is denied.
+func TestAdmissionDeadline(t *testing.T) {
+	h := newTestHub(newMemStore())
+	testChannel(h, "slow/{id}", func(ctx context.Context, _ map[string]string) (string, error) {
+		<-ctx.Done()
+		return "member", nil
+	})
+	start := time.Now()
+	_, mb, ready := admit(t, h, asUser("u1"), "slow/1")
+	if took := time.Since(start); took > admitDeadline+time.Second {
+		t.Fatalf("admission took %v", took)
+	}
+	if r := parseReady(t, ready); len(r.Denied) != 1 || len(mb.gens) != 0 {
+		t.Fatalf("a join past the deadline: ready %+v, mailbox %v", r, mb.gens)
+	}
+}
+
+// Closing a stream drops every index entry it made, across tenants and
+// users, and closing twice is harmless.
+func TestCloseDropsEveryIndexEntry(t *testing.T) {
+	h := newTestHub(newMemStore())
+	testChannel(h, "project/{id}", nil)
+	var conns []liveseam.Conn
+	for i, ctx := range []context.Context{asUser("u1"), asUser(""), inTenant(asUser("u1"), "t2"), inTenant(asUser("u2"), "t2")} {
+		c, _ := h.Admit(ctx, joinQuery("project/1", fmt.Sprintf("project/%d", i+2)), newMailbox())
+		conns = append(conns, c)
+	}
+	if streams, members := h.localCount(); streams != 4 || members != 8 {
+		t.Fatalf("holding %d streams and %d memberships, want 4 and 8", streams, members)
+	}
+	for _, c := range conns {
+		c.Close()
+		c.Close()
+	}
+	if !h.emptyIndexes() {
+		t.Fatalf("indexes left after every stream closed: %+v %+v %+v %+v", h.members, h.patterns, h.users, h.tenants)
+	}
+}
+
+// A recheck clears what the viewer may no longer join; nothing for the
+// address reaches the stream afterwards.
+func TestRecheckClearsWhatIsNowDenied(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var revoked atomic.Bool
+	c := testChannel(h, "project/{id}", func(_ context.Context, p map[string]string) (string, error) {
+		if p["id"] == "1" && revoked.Load() {
+			return Deny, nil
+		}
+		return "member", nil
+	})
+	h.AddSource(c, "issues", map[string]string{"project_id": "id"})
+	s, mb, _ := admit(t, h, asUser("u1"), "project/1", "project/2")
+	revoked.Store(true)
+	if !s.Recheck(asUser("u1"), nil, false) {
+		t.Fatal("an asked-for recheck was put off")
+	}
+	if got := mb.takeClears(); !slices.Equal(got, []string{"project/1"}) {
+		t.Fatalf("cleared %v, want project/1", got)
+	}
+	if len(mb.takeChecks()) != 0 {
+		t.Fatal("a plain revoke asked the page to recheck")
+	}
+	h.Changed(context.Background(), "issues", "9", map[string]any{"project_id": []any{"1", "2"}})
+	if got := mb.bumped(); !slices.Equal(got, []string{"project/2"}) {
+		t.Fatalf("after the revoke a write bumped %v, want project/2 only", got)
+	}
+}
+
+// A recheck that gives the viewer another audience is a leave: the
+// address clears and the page is asked to recheck, so it joins again on
+// a new stream under the new label.
+func TestRelabelClearsAndAsksForARecheck(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var label atomic.Value
+	label.Store("viewer")
+	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+		return label.Load().(string), nil
+	})
+	s, mb, _ := admit(t, h, asUser("u1"), "project/1")
+	label.Store("editor")
+	s.Recheck(asUser("u1"), []string{"project/1"}, false)
+	if got := mb.takeClears(); !slices.Equal(got, []string{"project/1"}) {
+		t.Fatalf("cleared %v, want project/1", got)
+	}
+	if got := mb.takeChecks(); len(got) != 1 || got[0].then != liveseam.ThenRecheck || len(got[0].addrs) != 0 {
+		t.Fatalf("checks %+v, want one empty check ending in a recheck frame", got)
+	}
+	if len(s.joined) != 0 {
+		t.Fatal("the relabeled membership stayed")
+	}
+}
+
+// A recheck covers only the addresses it names, nil meaning all.
+func TestRecheckCoversOnlyItsAddresses(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var mu sync.Mutex
+	var seen []string
+	testChannel(h, "project/{id}", func(_ context.Context, p map[string]string) (string, error) {
+		mu.Lock()
+		seen = append(seen, p["id"])
+		mu.Unlock()
+		return "member", nil
+	})
+	s, _, _ := admit(t, h, asUser("u1"), "project/1", "project/2")
+	mu.Lock()
+	seen = nil
+	mu.Unlock()
+	s.Recheck(asUser("u1"), []string{"project/2"}, false)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(seen, []string{"2"}) {
+		t.Fatalf("rechecked %v, want [2]", seen)
+	}
+}
+
+// The periodic recheck spends at most tickBudgetMax joins per window on
+// one replica: past it, it checks nothing and reports false, until the
+// window rolls.
+func TestTickRecheckStaysInsideTheBudget(t *testing.T) {
+	h := newTestHub(newMemStore())
+	now := time.Unix(1000, 0)
+	h.now = func() time.Time { return now }
+	var calls atomic.Int32
+	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+		calls.Add(1)
+		return "member", nil
+	})
+	s, _, _ := admit(t, h, asUser(""), "project/1", "project/2")
+	calls.Store(0)
+	h.ticks.mu.Lock()
+	h.ticks.roll(now)
+	h.ticks.spent = tickBudgetMax - 1
+	h.ticks.mu.Unlock()
+	if s.Recheck(asUser(""), nil, true) || calls.Load() != 0 {
+		t.Fatalf("a tick past the budget ran %d joins", calls.Load())
+	}
+	if !s.Recheck(asUser(""), nil, false) || calls.Load() != 2 {
+		t.Fatal("an asked-for recheck was held to the tick budget")
+	}
+	now = now.Add(tickWindow)
+	if !s.Recheck(asUser(""), nil, true) || calls.Load() != 4 {
+		t.Fatalf("after the window rolled the tick ran %d joins in all, want 4", calls.Load())
+	}
+}
+
+// Within a window the periodic recheck shares one signed-in user's
+// answers across their streams; anonymous streams share nothing, and a
+// check forgets every shared answer.
+func TestTickRecheckSharesAnswersPerUser(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var calls atomic.Int32
+	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+		calls.Add(1)
+		return "member", nil
+	})
+	a, _, _ := admit(t, h, asUser("u1"), "project/1")
+	b, _, _ := admit(t, h, asUser("u1"), "project/1")
+	x, _, _ := admit(t, h, asUser(""), "project/1")
+	y, _, _ := admit(t, h, asUser(""), "project/1")
+	calls.Store(0)
+	a.Recheck(asUser("u1"), nil, true)
+	b.Recheck(asUser("u1"), nil, true)
+	if calls.Load() != 1 {
+		t.Fatalf("two streams of one user ran %d joins, want 1", calls.Load())
+	}
+	x.Recheck(asUser(""), nil, true)
+	y.Recheck(asUser(""), nil, true)
+	if calls.Load() != 3 {
+		t.Fatalf("two anonymous streams shared an answer: %d joins in all, want 3", calls.Load())
+	}
+	if err := h.RecheckUser(context.Background(), "u2"); err != nil {
+		t.Fatal(err)
+	}
+	a.Recheck(asUser("u1"), nil, true)
+	if calls.Load() != 4 {
+		t.Fatal("a check left the shared answers in place")
+	}
+}
+
+// The shared answers are bounded.
+func TestTickCacheIsBounded(t *testing.T) {
+	var b tickBudget
+	now := time.Unix(1000, 0)
+	for i := range tickCacheMax + 10 {
+		b.store(now, "", "u", fmt.Sprint(i), "member")
+	}
+	if len(b.cache) != tickCacheMax {
+		t.Fatalf("cache holds %d answers, bound %d", len(b.cache), tickCacheMax)
+	}
+}

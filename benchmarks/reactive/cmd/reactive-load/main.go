@@ -32,8 +32,8 @@ func main() {
 	capMiB := flag.Uint64("memory-cap-mib", 1024, "hard per-process memory cap for the SUT, where the OS supports one (0 = none)")
 	sutBin := flag.String("sut", "", "prebuilt reactive-sut binary (default: build it)")
 	profile := flag.Bool("profile", false, "save the SUT's CPU and allocation profiles for each measured window beside the results")
-	windowMin := flag.Duration("live-window-min", 0, "SUT live stale window minimum (0 keeps the framework default)")
-	windowMax := flag.Duration("live-window-max", 0, "SUT live stale window maximum")
+	windowMin := flag.Duration("live-window-min", 0, "SUT live batch window minimum (0 keeps the framework default)")
+	windowMax := flag.Duration("live-window-max", 0, "SUT live batch window maximum")
 	clientGap := flag.String("client-gap", "", `what-if: the live client's gap between syncs instead of the browser's 100 ms: a duration, "adaptive" (as long as the last sync took, at most 100 ms) or "flight" (20 ms, or 100 ms after a mark arrived mid-sync)`)
 	flag.Parse()
 	var gap time.Duration

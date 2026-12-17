@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
 // IslandUpdate represents an update to push to a client.
@@ -129,7 +130,7 @@ type Manager struct {
 
 	dropped atomic.Int64
 
-	connHooks atomic.Pointer[connHooks]
+	liveHooks atomic.Pointer[liveseam.Hooks]
 	flushMin  atomic.Int64
 	flushMax  atomic.Int64
 

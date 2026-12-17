@@ -1,28 +1,96 @@
 // Package liveseam joins the island manager to the live data hub without
-// putting either side's wiring in a public API: island registers its
-// adapter here, and framework/internal/livehub looks it up.
+// putting either side's wiring in a public API. core-ui/island owns the
+// stream, its mailbox and its pacing; framework/internal/livehub owns
+// channel membership, matching and the policy calls. island registers its
+// adapter here, and livehub installs its hooks through it.
 package liveseam
 
-import "time"
+import (
+	"context"
+	"net/url"
+	"time"
+)
 
-// Conn is one open SSE stream as live data addresses it.
+// Then is the frame a stream sends once a check it was asked for ran.
+type Then int
+
+const (
+	// ThenNothing sends nothing more than what the check cleared.
+	ThenNothing Then = iota
+	// ThenRecheck sends {"recheck":1}: the page re-reads what it shows
+	// and retries the addresses it was denied.
+	ThenRecheck
+	// ThenReset sends {"r":1}: the page re-reads everything. Its check
+	// spends the replica's join budget like the periodic one, so a
+	// fanout gap that reaches every stream is staggered.
+	ThenReset
+)
+
+// Bump is one change to one channel address for one stream.
+type Bump struct {
+	Addr string
+	// Gen is the membership generation the hub matched; the mailbox
+	// drops a bump whose generation is not the address's current one.
+	Gen uint64
+	// Commit is the id of the commit that made it, "" when unknown.
+	Commit string
+	// Tags are the opaque record tags it names; nil names none
+	// (unkeyed: everything following the address re-reads).
+	Tags []string
+	// Patch, with Prev and Rev, moves the address's value; nil is a
+	// plain bump.
+	Prev, Rev string
+	Patch     []byte
+	// Check holds the bump until the stream has rechecked Addr.
+	Check bool
+}
+
+// Mailbox is one stream's pending live work, keyed by channel address.
+// core-ui/island implements it; the hub fills it.
+type Mailbox interface {
+	// Join makes the mailbox accept work for each address at its
+	// membership generation. Admission calls it before the hub can
+	// match the memberships.
+	Join(gens map[string]uint64)
+	// Bump queues b.
+	Bump(b Bump)
+	// Clear forgets addrs and drops what is queued for them; the next
+	// frame lists them first.
+	Clear(addrs []string)
+	// Check asks the stream to recheck addrs, nil meaning every one,
+	// and then send then. Work queued for those addresses waits for it.
+	Check(addrs []string, then Then)
+	// Reset drops every queued item and sends one reset frame.
+	Reset()
+}
+
+// Conn is one admitted stream as the hub holds it.
 type Conn interface {
-	// ID is the connection's live id, sent to the page as {"c":id}.
-	ID() string
-	// UserID is the signed-in user the stream was opened for.
-	UserID() string
-	// Stale marks subscription numbers stale; the page re-reads them.
-	Stale(subs ...int)
-	// Resync tells the page to treat every subscription as stale.
-	Resync()
+	// Recheck reruns the join of addrs, nil meaning every membership,
+	// as the viewer on ctx, and clears what is now denied. tick marks the
+	// periodic recheck, which may share answers between one user's
+	// streams and may be put off: it reports false when it was.
+	Recheck(ctx context.Context, addrs []string, tick bool) bool
+	// Close drops every membership the stream holds.
+	Close()
+}
+
+// Hooks are what the live hub installs on an island manager.
+type Hooks struct {
+	// Check refuses a stream request whose live query is malformed,
+	// before the stream takes a seat; the stream answers 400.
+	Check func(q url.Values) error
+	// Admit joins the channels a stream request names, as the viewer on
+	// ctx, after the stream took its seat. It returns the stream's
+	// memberships and the ready frame the stream writes first.
+	Admit func(ctx context.Context, q url.Values, mb Mailbox) (Conn, string)
 }
 
 // Islands is what an island manager offers live data.
 type Islands interface {
-	// SetConnHooks installs the callbacks run when a stream opens and
-	// closes; each stream's first frame then carries its Conn ID.
-	SetConnHooks(open, close func(Conn))
-	// SetStaleWindow bounds the window live stale frames wait out.
+	// SetLiveHooks installs h; nil removes them.
+	SetLiveHooks(h *Hooks)
+	// SetStaleWindow bounds the window live frames wait out.
 	SetStaleWindow(minWindow, maxWindow time.Duration)
 }
 

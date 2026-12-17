@@ -17,20 +17,36 @@ invariants:
       - test: core-ui/island.TestManager_DroppedUpdatesCounter
       - test: core-ui/island.TestSlowStreamKeepsTheNewestIsland
   - id: mailbox-classes-are-bounded
-    rule: A mailbox keeps the newest island HTML per id, at most 64 ids and 1 MiB, and live stale subscription numbers as a set; a stale set past 257 numbers becomes one resync frame, never a silent gap.
+    rule: A mailbox keeps the newest island HTML per id, at most 64 ids and 1 MiB, and live work per channel address, at most 256 addresses, 64 value patches and 16 KiB; an address carries at most 8 commit ids and 32 record tags in a flush, past which it names none; work past a bound becomes one reset frame, never a silent gap; a bump of an older stream generation is dropped; a clear goes out before any other live frame and drops the work of the addresses it clears; a check holds its addresses until its frame is owed, and a deferred reset waits for its timer.
     enforced_by:
       - test: core-ui/island.TestMailboxIslandKeepsLatestPerID
-      - test: core-ui/island.TestMailboxStaleIsASetUnion
-      - test: core-ui/island.TestMailboxStaleOverflowCollapsesToResync
       - test: core-ui/island.TestMailboxIslandByteBudget
+      - test: core-ui/island.TestMailboxBumpsMergePerAddress
+      - test: core-ui/island.TestMailboxDropsStaleGenerations
+      - test: core-ui/island.TestMailboxCommitAndTagCaps
+      - test: core-ui/island.TestMailboxOverflowResets
+      - test: core-ui/island.TestMailboxPatchEntry
+      - test: core-ui/island.TestMailboxClearGoesFirstAndDropsWork
+      - test: core-ui/island.TestMailboxCheckHoldsItsAddresses
+      - test: core-ui/island.TestMailboxCheckOwesItsFrame
+      - test: core-ui/island.TestMailboxDeferredResetWaitsForTheTimer
   - id: flush-window-adapts
-    rule: Island updates go out at once; only live stale marks wait, going out at once after an idle spell, then over a window that grows from the minimum toward the maximum with frame rate and shrinks after quiet; an island update cuts a waiting window short and carries the waiting marks; the stale window's setter clamps both ends.
+    rule: Island updates go out at once; only live bumps wait, going out at once after an idle spell, then over a window that grows from the minimum toward the maximum with frame rate and shrinks after quiet; an island update cuts a waiting window short and carries the waiting bumps; the stale window's setter clamps both ends.
     enforced_by:
       - test: core-ui/island.TestPacerAdaptiveWindow
       - test: core-ui/island.TestPacerShrinksWhenFramesSlowDown
       - test: core-ui/island.TestSetStaleWindowBounds
-      - test: core-ui/island.TestMailboxIslandsGoAtOnceMarksArePaced
-      - test: core-ui/island.TestIslandPushCutsThePacedMark
+      - test: core-ui/island.TestMailboxIslandsGoAtOnceBumpsArePaced
+      - test: core-ui/island.TestIslandPushCutsThePacedBump
+  - id: stream-says-ready-first
+    rule: A stream with live hooks admits its j parameter before any live frame and sends the ready frame first, refuses a malformed j before it takes a seat, sends no live frame without hooks, runs a recheck's joins off the writer goroutine on a context the request's end does not cancel but a bound does, loses the stream when a recheck panics, and a cancelled subscription leaves no goroutine behind.
+    enforced_by:
+      - test: core-ui/island.TestStreamSendsReadyFirstAndClosesItsConn
+      - test: core-ui/island.TestStreamRefusesAMalformedLiveQuery
+      - test: core-ui/island.TestStreamWithoutHooksSendsNoLiveFrame
+      - test: core-ui/island.TestStreamRecheckRunsOffTheWriter
+      - test: core-ui/island.TestRecheckIsBoundedAndRecovered
+      - test: core-ui/island.TestSubscribeCancelLeaksNoGoroutine
   - id: caps-reject-not-evict
     rule: A subscribe over the per-session, per-client or global stream cap is refused with ErrSessionStreamLimit, ErrPeerStreamLimit or ErrGlobalStreamLimit and every held stream is left alone; Subscribe returns a closed channel for a refusal, and the server's own subscription counts under no client.
     enforced_by:
@@ -89,11 +105,10 @@ decisions:
         why: Tabs sharing the session cookie competed for updates and only the first receiver got each one.
       - option: Close the channel on cancel.
         why: A send racing the cancel would panic; an unread buffered send is simply collected.
-    upholds: [every-tab-gets-the-update]
   - id: mailbox-per-subscriber
     date: 2026-12-16
     status: accepted
-    decision: Each SSE connection gets its own mailbox of delivery classes, keyed so island HTML keeps the newest per id and stale marks merge, instead of a buffered channel; the stream drains it on a wake signal.
+    decision: Each SSE connection gets its own mailbox of delivery classes, keyed so island HTML keeps the newest per id and live bumps merge per channel address, instead of a buffered channel; the stream drains it on a wake signal.
     rejected:
       - option: Keep the buffered channel of IslandUpdate.
         why: A full channel dropped the newest update, so the stale HTML won and the tab showed it until the next push.
@@ -104,10 +119,10 @@ decisions:
   - id: no-app-frame-lanes
     date: 2026-12-16
     status: accepted
-    decision: A mailbox carries island HTML and live stale marks only; there is no public lane for ephemeral or ordered app frames, and the hooks the live hub uses are reached through internal/liveseam.
+    decision: A mailbox carries island HTML and live data frames (ready, bumps, clears, rechecks, resets) only; there is no public lane for ephemeral or ordered app frames, and the hooks the live hub uses are reached through internal/liveseam.
     rejected:
       - option: PushEphemeral and PushOrdered lanes for app-defined events.
-        why: No client read them, and their resync on overflow sat on the same stream as live gap detection, which could no longer tell a lost live mark from a shed app frame.
+        why: No client read them, and their resync on overflow sat on the same stream as live gap detection, which could no longer tell a lost live frame from a shed app frame.
     revisit_if: An app needs an ordered or ephemeral frame and ships the client that reads it.
   - id: reject-not-evict
     date: 2026-11-20

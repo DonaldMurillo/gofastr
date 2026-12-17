@@ -86,9 +86,10 @@ func setIssueField(ctx context.Context, c live.Change) error {
 	})
 }
 
-// touchBlocked marks the issues id blocks as changed: their blocked
-// indicator counts id while it is open. The links are read unscoped
-// because only topic names leave this function, never a row.
+// touchBlocked tells live data the issues id blocks changed: their
+// blocked indicator counts id while it is open, so each one's project
+// channel is bumped. The links are read unscoped because only channel
+// addresses and opaque record tags leave this function, never a row.
 func touchBlocked(ctx context.Context, id string) error {
 	links, err := theApp.MustCrudHandler("issue_links").ListAll(ctx, crud.ListOptions{Filters: eq("blocker_id", id), Limit: 200})
 	if err != nil {

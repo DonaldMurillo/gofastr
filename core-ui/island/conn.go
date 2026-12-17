@@ -1,36 +1,10 @@
 package island
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
-
-// liveConn is one open SSE stream as the live data layer addresses it:
-// an unguessable id the page learns from the stream's first live frame,
-// the signed-in user the stream was opened for, and its mailbox.
-type liveConn struct {
-	id     string
-	userID string
-	mb     *mailbox
-}
-
-func (c *liveConn) ID() string        { return c.id }
-func (c *liveConn) UserID() string    { return c.userID }
-func (c *liveConn) Stale(subs ...int) { c.mb.markStale(subs) }
-func (c *liveConn) Resync()           { c.mb.markResync() }
-
-func newConnID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return base64.RawURLEncoding.EncodeToString(b[:])
-}
-
-type connHooks struct {
-	open, close func(liveseam.Conn)
-}
 
 // liveIslands is the manager as live data sees it, through liveseam.
 type liveIslands struct{ m *Manager }
@@ -45,19 +19,12 @@ func init() {
 	})
 }
 
-// SetConnHooks installs the callbacks run when a stream opens and when it
-// closes; a nil open clears both.
-func (l liveIslands) SetConnHooks(open, close func(liveseam.Conn)) {
-	if open == nil {
-		l.m.connHooks.Store(nil)
-		return
-	}
-	l.m.connHooks.Store(&connHooks{open: open, close: close})
-}
+// SetLiveHooks installs the hooks a stream runs to admit its channels;
+// nil removes them.
+func (l liveIslands) SetLiveHooks(h *liveseam.Hooks) { l.m.liveHooks.Store(h) }
 
-// SetStaleWindow bounds the window live stale frames wait out during a
-// burst. Non-positive or inverted bounds keep the defaults (25 ms to
-// 200 ms).
+// SetStaleWindow bounds the window live frames wait out during a burst.
+// Non-positive or inverted bounds keep the defaults (25 ms to 200 ms).
 func (l liveIslands) SetStaleWindow(minWindow, maxWindow time.Duration) {
 	if minWindow <= 0 || maxWindow < minWindow {
 		return

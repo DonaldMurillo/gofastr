@@ -173,7 +173,7 @@ func (r *run) measureOp(ctx context.Context, op op, reps int) (OpCost, error) {
 		before = s
 	}
 	// Let the last write's fan-out finish before reading counters: a live
-	// stale mark can wait out a 400 ms window before its readers sync.
+	// bump can wait out a 400 ms batch window before its readers sync.
 	time.Sleep(800 * time.Millisecond)
 	after, err := r.sut.stats(ctx)
 	if err != nil {

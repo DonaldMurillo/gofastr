@@ -1,11 +1,15 @@
 # Live data
 
-`framework/live` keeps server-rendered regions and fields current while a
-page is open. A committed write marks topics stale; the SSE bus tells each
-affected page which of its subscriptions went stale, by number only; the
-page then posts one sync and gets fresh HTML rendered as its viewer. No
-row, id or value ever rides the bus, so a frame cannot leak a row the
-viewer may not read.
+`framework/live` keeps server-rendered regions, fields and small JSON
+values current while a page is open. A page follows **channels**: named
+addresses such as `project/7`. When the page's stream opens it joins
+each address once, and the channel's join function, run as the viewer,
+decides whether the viewer may follow it. A committed write bumps the
+addresses its entity feeds. The bump names the address, the commit and
+opaque tags of the records that changed. The page then reads the
+regions and fields that follow that address back through one sync,
+rendered as its viewer. No row ever rides the bus, so a frame cannot
+leak a row the viewer may not read.
 
 Use it when other people's writes should show up on an open page within a
 second. For a counter that can lag a few seconds, a `data-cui-poll` region
@@ -13,8 +17,8 @@ is cheaper; see [Reactivity](reactivity.md).
 
 ## A board that stays current
 
-Each App has its own live registry, `app.Live()`. Register regions,
-fields and mutations on it once, at startup.
+Each App has its own live registry, `app.Live()`. Register channels,
+regions, fields and mutations on it once, at startup.
 
 <!-- gofastr:compile
 stmt: wireBoard(nil)
@@ -38,6 +42,22 @@ func wireBoard(app *framework.App) {
 	ch, _ := app.CrudHandler("issues")
 	// Pages see the integer version column, which every write raises.
 	lv.VersionColumn("issues", "version")
+
+	// project/{project_id} admits whoever can read the project. A write to
+	// an issue bumps its project, the old one and the new one when it
+	// moves; any write to issue_blocks bumps every joined project.
+	project := lv.Channel("project/{project_id}", func(ctx context.Context, p live.Params) (live.Audience, error) {
+		projects, err := app.Reader(ctx, "projects")
+		if err != nil {
+			return live.Deny, err
+		}
+		if _, err := projects.Get(p["project_id"]); crud.IsNotFound(err) {
+			return live.Deny, nil
+		} else if err != nil {
+			return live.Deny, err
+		}
+		return "member", nil
+	}).From("issues", "project_id").From("issue_blocks")
 
 	status := lv.Field("issues", "status", func(_ context.Context, row map[string]any) render.HTML {
 		return render.Text(fmt.Sprint(row["status"]))
@@ -72,7 +92,7 @@ func wireBoard(app *framework.App) {
 				render.Text(fmt.Sprintf(" (%d blockers)", blockedBy[ids[i]])))
 		}
 		return out, nil
-	}, live.On("issues", "project_id"), live.On("issue_blocks"))
+	}, project)
 
 	setStatus := status.Mutation("set-status", func(ctx context.Context, c live.Change) error {
 		issues, err := app.Reader(ctx, "issues")
@@ -110,6 +130,13 @@ func wireBoard(app *framework.App) {
 }
 ```
 
+The join is the one gate. It runs when the page's stream joins, on every
+recheck, and before every sync render or value read, always as the
+viewer. Return `live.Deny` for a viewer who may not follow the address,
+and an error only for a failure; both refuse. Any other value is the
+viewer's audience, a label you choose ("member", "staff") that
+`NotifyTo` and `Values` can tell apart.
+
 In a screen, `board.Render(ctx, live.Params{"project_id": "7"})` emits the
 region, and a status button takes its attributes from
 `status.Option(ctx, row, setStatus, "done")`. Put the buttons in a
@@ -137,13 +164,14 @@ form := ui.Form(ui.FormConfig{Ctx: ctx, Action: attrs["formaction"], HideSubmit:
 	ui.Button(ui.ButtonConfig{Label: "Done", Type: "submit", ExtraAttrs: attrs}))
 ```
 
-The live endpoints mount on the App's root router, so middleware that
-identifies the user must run there too. Middleware added only to a route
-group never runs for a sync: the region renders anonymous, answers gone,
-and the page empties it for a signed-in viewer.
+The live endpoints and the stream mount on the App's root router, so
+middleware that identifies the user must run there too. Middleware added
+only to a route group never runs for a join or a sync: the viewer is
+anonymous, the join refuses, and the page empties the region for a
+signed-in viewer.
 
 Rows from a Reader or `CrudHandler` use the entity's JSON names
-(`assigneeId`, `projectId`). `live.On`, `filter.Predicate`, `Changed` and
+(`assigneeId`, `projectId`). `From`, `filter.Predicate`, `Changed` and
 `Params` use column names (`project_id`).
 
 The version check against `c.Version` alone is not enough. Two writers can
@@ -185,13 +213,25 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | Name | What it does |
 |---|---|
 | `App.Live()` | The App's live registry, a `*live.Live`. Each App has its own, so two Apps in one process can register the same names. The live endpoints and stream hooks attach on its first registration. |
-| `(*Live).Region(name, fn, deps...)` | Registers a region. `fn` renders it as the viewer on `ctx`, on the first page load and on every sync after a dependency changed. |
-| `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor) and `data-cui-live-tag` (a hash of the content). |
-| `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. A `by` column that is the entity's key (`live.On("users", "id")`) listens to that one record, so any write of it re-renders the region. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
-| `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. A region listing the viewer's projects declares `live.OnActor("team_memberships", "user_id")`, so a membership added or removed for that viewer re-renders it and no one else's. When `column` is the entity's key (`live.OnActor("users", "id")`), it listens to the viewer's own record, so any write of it re-renders the region. For an anonymous viewer it depends on the whole entity. |
-| `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates, so a viewer who kept an old page can sync it again. Render must check, on every call, that the viewer may read what the params name. |
+| `(*Live).Channel(pattern, join)` | Registers a channel. `pattern` is literal segments and `{param}` segments, such as `project/{project_id}`. `join func(ctx, live.Params) (live.Audience, error)` runs as the viewer and returns the viewer's audience; `live.Deny` or an error refuses. Two patterns that can match one address panic. |
+| `(*Channel).From(entity, by...)` | A write to `entity` bumps the channel. Each `by` column fills the param of the same name, from the write's old and new values. With no `by` column, every write to `entity` bumps every joined address of the channel in the tenant. |
+| `(*Channel).FromMap(entity, columnToParam)` | `From` for columns whose param has another name. |
+| `(*Channel).CheckEachChange()` | Runs the join again for each member before every delivery batch, so a revoked viewer gets no bump between rechecks. It costs one join per member per batch. |
+| `(*Channel).Values(read)` | Lets the channel carry a JSON value. `read func(ctx, p, a live.Audience) (rev uint64, obj map[string]any, err error)` returns the current revision and the whole object audience `a` may see. It serves the first paint (`Feed`) and recovery (sync). |
+| `(*Channel).Notify(ctx, p)` | Bumps the address at `p` for every joined viewer, naming no record. Staged like `Changed`. |
+| `(*Channel).NotifyTo(ctx, p, to, more...)` | Bumps the address only for streams whose join returned one of the listed audiences. Staged like `Changed`. |
+| `(*Channel).Send(ctx, p, prev, rev, patch)` | Moves the value at `p` from revision `prev` to `rev` (`rev` must be larger) with an RFC 7396 merge patch, sent to every joined viewer, so it must be safe for all of them. Needs `Values`. Staged like `Changed`. |
+| `(*Channel).Recheck(ctx, p)` | Runs the join again, on every replica, for every stream that joined the address. Staged like `Changed`. |
+| `(*Live).Recheck(ctx, userID)` | Runs the joins again, on every replica, for every address `userID`'s streams joined; what is now denied is cleared, and the pages re-read and retry what they were refused. Staged like `Changed`. |
+| `(*Live).RecheckOn(entity, column)` | Calls `Recheck` for the old and new user ids in `column` whenever `entity` is written. A write whose old value is unknown rechecks every stream of the tenant. |
+| `live.Feed(ctx, c, p, key, dst)` | Fills the store slice `dst` from `key` of the channel value at `p` (`key` `""` is the channel's bump counter, for an `int` or `float64` slice) and returns the inert `<template>` that wires it. Show `dst` with its own `Bind`, `BindAttr` or `Computed`. It runs the join as the viewer: a refusal returns an error and no element. A second address for one slice on one page panics. |
+| `(*Live).Region(name, fn, channels...)` | Registers a region that follows each channel at the address its params fill in. `fn` renders it as the viewer, on the first page load and on every sync after a bump. A region with no channel renders once and never syncs. |
+| `(*Region).ForRecord(entity, param)` | Marks the region as showing one record of `entity`, whose key is `Params[param]`. It re-reads only on bumps that name that record, or bumps that name no record. |
+| `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor), `data-cui-live-tag` (a hash of the content), `data-cui-live-ch` (the addresses it follows) and, with `ForRecord`, `data-cui-live-rt` (the record's tag). Rendering with params missing a pattern param panics. |
+| `live.Params` | The params of a region or a channel address, `map[string]string`. A region's travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates. The joins run before every sync render; the render must still check what the params name that no channel covers. |
+| `live.Audience`, `live.Deny` | A join's answer. `Deny` (`""`) refuses. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
-| `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id` and `data-cui-live-version`. |
+| `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id`, `data-cui-live-version` and `data-cui-live-rt`. A field refreshes when a bump on any address the page joined names its record, or names no record. |
 | `(*Field).Option(ctx, row, m, value)` | Attributes for a `<button>` that sets the field to `value` through `m`; see below. `m` must be one of this field's mutations: a nil one, or another field's, panics. |
 | `(*Field).Mutation(name, fn)` | Registers a mutation of this field at `POST /__gofastr/live/m/<name>`. A request naming another entity or column answers 400 before `fn` runs. `fn` runs in `App.InTx` as the caller. No `Access.Update` gate runs before it: `fn` checks the write itself. |
 | `live.Change` | What a mutation receives. `Entity` and `Field` are the mutation's own field. `ID`, `Value` and `Version` (the version the page showed) are client input: check that the caller may write record `ID` and that `Value` is one the field allows. |
@@ -199,7 +239,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Live).VersionColumn(entity, column)` | Versions `entity`'s records by its integer `column` instead of `updated_at`. Every write to the entity must raise it; see Versions. A second, different column for one entity panics. |
 | `live.ErrConflict` | Returned from a mutation, it answers 409 with the record as the caller reads it now. |
 | `(*Live).Changed(ctx, entity, id, values)` | Stages a write made outside the CRUD routes on `ctx`'s transaction. It goes out after the outer commit and is dropped on rollback or savepoint rollback. Outside a transaction it goes out at once. In a transaction with no commit queue (`db.WithTx` alone) it stages nothing and returns `live.ErrNoCommitQueue`. |
-| `framework.WithLiveWindow(min, max)` | Bounds the window live stale frames batch over. Defaults: 25 ms and 200 ms. Island updates never wait on it. |
+| `framework.WithLiveWindow(min, max)` | Bounds the window live bumps batch over. Defaults: 25 ms and 200 ms. Island updates never wait on it. |
 
 Every name passed to `Region`, `Field` and `Mutation` must be non-empty
 and hold none of `# : = . / ? &` or spaces. A second registration of the
@@ -207,31 +247,38 @@ same name on one App panics.
 
 ### `values` in `Changed`
 
-`values` maps a `By` column to the value it holds, or to a slice of every
-value it held across the write (old and new). A write dirties the entity
-topic (`issues`), the record topic (`issues#42`), and `issues:col=v` for
-each value listed. A `By` column left out counts as unknown and dirties
-every region that depends on that column, which is correct and costs more
-syncs. The replica that marks the streams decides which columns are
-unknown from its own registry, so a worker whose registry differs still
-marks the right regions on the replicas serving pages. The CRUD seam fills
-`values` from the row it already reads before an update or delete, so it
-never runs an extra query.
+`values` maps a `From` or `RecheckOn` column to the value it holds, or
+to a slice of every value it held across the write (old and new). The
+write bumps every address those values spell. A column left out counts
+as unknown: the write bumps every joined address of the channel with no
+record tag, which is correct and costs more syncs. The replica that bumps
+the streams decides which columns are unknown from its own registry, so
+a worker whose registry differs still reaches the right pages. The CRUD
+seam fills `values` from the row it already reads before an update or
+delete, so it never runs an extra query.
 
-The entity's key column is the exception. A region on it listens to the
-record topic, which `id` already names, so `values` never needs the key.
-Pass `id` as `""` with no key in `values` and the change marks every
-region on the entity.
+A write that spells more than 16 addresses of one channel bumps the
+joined addresses that match instead of naming each one.
+
+### Record tags
+
+A bump carries the tags of the records that changed. A tag is an HMAC of
+the tenant, entity and id, 8 bytes in base64url. The page matches it
+against the `data-cui-live-rt` a field or a `ForRecord` region carries,
+but cannot learn the id from it. A member of a channel learns that some
+row in it changed, and can tell repeat changes of one row apart, which
+joining the channel already shows. Past 32 tags on one address in one
+flush the bump names none, and everything that follows the address
+re-reads.
 
 ### Lists
 
 A region re-renders whole: a list in one region renders every row again
-when any of them changes. Give each row a region of its own on its key,
-and put a list region around the rows that depends on what decides which
-rows show:
+when any of them changes. Give each row a region of its own, on the same
+channel, with `ForRecord`:
 
 <!-- gofastr:compile
-stmt: wireMembers(nil)
+stmt: wireRows(nil)
 -->
 ```go
 import (
@@ -245,26 +292,37 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/live"
 )
 
-func wireMembers(app *framework.App) {
+func wireRows(app *framework.App) {
 	lv := app.Live()
-	member := lv.Region("member", func(ctx context.Context, p live.Params) (render.HTML, error) {
-		users, err := app.Reader(ctx, "users")
+	project := lv.Channel("project/{project_id}", func(ctx context.Context, p live.Params) (live.Audience, error) {
+		projects, err := app.Reader(ctx, "projects")
 		if err != nil {
-			return "", err
+			return live.Deny, err
 		}
-		u, err := users.Get(p["id"])
-		if err != nil {
-			return "", err
+		if _, err := projects.Get(p["project_id"]); err != nil {
+			return live.Deny, nil
 		}
-		return render.Tag("li", nil, render.Text(fmt.Sprint(u["name"]))), nil
-	}, live.On("users", "id"))
+		return "member", nil
+	}).From("issues", "project_id")
 
-	lv.Region("members", func(ctx context.Context, p live.Params) (render.HTML, error) {
-		members, err := app.Reader(ctx, "project_members")
+	row := lv.Region("issue-row", func(ctx context.Context, p live.Params) (render.HTML, error) {
+		issues, err := app.Reader(ctx, "issues")
 		if err != nil {
 			return "", err
 		}
-		rows, err := members.List(crud.ListOptions{
+		r, err := issues.Get(p["id"])
+		if err != nil {
+			return "", err
+		}
+		return render.Tag("li", nil, render.Text(fmt.Sprint(r["title"]))), nil
+	}, project).ForRecord("issues", "id")
+
+	lv.Region("issue-list", func(ctx context.Context, p live.Params) (render.HTML, error) {
+		issues, err := app.Reader(ctx, "issues")
+		if err != nil {
+			return "", err
+		}
+		rows, err := issues.List(crud.ListOptions{
 			Where: &filter.Predicate{Field: "project_id", Op: filter.OpEq, Value: p["project_id"]},
 			Limit: 200,
 		})
@@ -272,25 +330,106 @@ func wireMembers(app *framework.App) {
 			return "", err
 		}
 		var out render.HTML
-		for _, m := range rows {
-			out += member.Render(ctx, live.Params{"id": fmt.Sprint(m["user_id"])})
+		for _, r := range rows {
+			out += row.Render(ctx, live.Params{"project_id": p["project_id"], "id": fmt.Sprint(r["id"])})
 		}
 		return out, nil
-	}, live.On("project_members", "project_id"))
+	}, project).ForRecord("projects", "project_id")
 }
 ```
 
-A user who renames themselves re-renders one `member` region on every
-page that shows them; adding someone to the project re-renders
-`members`. Membership in its own entity is what makes the split pay. If
-the list depended on `live.On("users", "project_id")` instead, every write
-to a user would name that `project_id` and re-render the whole list too.
+A write to one issue re-reads that issue's row region on every page that
+shows the project, and nothing else: the list is `ForRecord` on the
+project, so only a bump that names the project, or names no record,
+re-renders it. Writes that change which rows show, such as a new issue
+or an issue moving project, need the list too: bump it with `Notify`,
+which names no record, from the code that makes them.
 
-Each row region is one subscription, and a connection holds at most 256.
-Regions past the 256th on a page render once and never sync, so page a
-list well before that. Each row region also holds one topic: past 512
-topics a connection collapses the entity to its entity-wide topic, and
-from then on any write to the entity marks every row.
+All the rows follow one address, so the page joins one channel however
+many rows it shows. A page joins at most 64 addresses. Addresses past
+that are skipped, and the regions that follow them refresh only on a
+reconnect, when the tab comes back into view, and after the page's own
+writes.
+
+### Channel values
+
+A channel with `Values` carries a JSON object, read for each audience. A
+page wires its keys into store slices with `Feed`, and a write moves
+them with `Send`, a merge patch that travels on the bus:
+
+<!-- gofastr:compile
+stmt: wireCounts(nil, nil)
+-->
+```go
+import (
+	"context"
+	"database/sql"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/live"
+)
+
+var openCount = store.New("project").Int("open", 0)
+
+func wireCounts(app *framework.App, sqlDB *sql.DB) {
+	counts := app.Live().Channel("counts/{project_id}", func(ctx context.Context, p live.Params) (live.Audience, error) {
+		projects, err := app.Reader(ctx, "projects")
+		if err != nil {
+			return live.Deny, err
+		}
+		if _, err := projects.Get(p["project_id"]); err != nil {
+			return live.Deny, nil
+		}
+		return "member", nil
+	}).Values(func(ctx context.Context, p live.Params, _ live.Audience) (uint64, map[string]any, error) {
+		var rev uint64
+		var open int
+		err := sqlDB.QueryRowContext(ctx,
+			`SELECT counts_rev, open_count FROM projects WHERE id = $1`, p["project_id"]).Scan(&rev, &open)
+		return rev, map[string]any{"open": open}, err
+	})
+
+	// In a page: the slice starts at the viewer's value and follows it.
+	page := func(ctx context.Context) error {
+		_, err := live.Feed(ctx, counts, live.Params{"project_id": "7"}, "open", openCount)
+		return err
+	}
+	// After a write that moved the count from revision 41 to 42.
+	write := func(ctx context.Context) error {
+		return app.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error {
+			return counts.Send(ctx, live.Params{"project_id": "7"}, 41, 42, map[string]any{"open": 12})
+		})
+	}
+	_, _ = page, write
+}
+```
+
+The page applies a patch only when `prev` is the revision it holds. Any
+other patch, a lost frame or a reconnect reads the value again through
+the sync, and a snapshot older than what the page holds never applies.
+A value is at most 16 KiB and 16 levels deep and a patch at most 4 KiB,
+and neither may hold a `__proto__`, `constructor` or `prototype` key; the
+server refuses both. Values reach the page as text only.
+
+### Rechecks
+
+A join decides what a viewer may follow when the stream opens. When a
+permission changes later, run the joins again:
+
+- `RecheckOn("team_memberships", "user_id")` rechecks the user whose
+  membership a write moved.
+- `lv.Recheck(ctx, userID)` and `channel.Recheck(ctx, p)` cover a change
+  the code knows about, such as a project made private.
+- Every replica also rechecks its streams in the background, at most 256
+  joins a minute, sharing one answer per tenant, user and address.
+
+An address that is now denied leaves the stream, and the page gets a
+clear frame before any later bump. It empties every region that follows
+the address at once, a form with unsent edits included, and drops the
+values it fed. A viewer whose access comes back gets a recheck frame,
+and the page joins the addresses it was refused again on a new stream,
+so the regions fill without a reload.
 
 ### Versions
 
@@ -322,85 +461,84 @@ show an older value for one sync.
 
 ## How a page stays current
 
-1. The page renders regions and fields as usual. Each carries what the
-   client needs to sync it. `framework/live` imports `core-ui/live`,
-   which registers the `live`, `live-region` and `live-write` browser
-   modules, so a page that renders a region, field or option loads them.
-2. The `/__gofastr/sse` stream opens. Its first frame names the
-   connection: `event: live` with `{"c":"<id>"}`. Every frame on the
-   stream has an SSE `id:` one above the last.
-3. The client posts `POST /__gofastr/live` with its subscriptions and held
-   records. The server registers their topics on the connection, then
-   reads. Registering first means a write that lands during the read
-   marks the subscription stale again, so the page never settles on old
-   data.
-4. A committed write marks the matching subscriptions:
-   `{"s":[3,7]}`. Subscription `0` is the connection's held records. A
-   mailbox past its bound, or a client that sees an id gap or reconnects,
-   gets `{"r":1}` and syncs everything.
+1. The page renders regions, fields and feeds as usual. Each carries the
+   addresses it follows in `data-cui-live-ch`. `framework/live` imports
+   `core-ui/live`, which registers the `live`, `live-region`,
+   `live-field`, `live-value` and `live-write` browser modules, so a page
+   that renders one loads them.
+2. The `/__gofastr/sse` stream opens with `j`, the base64url JSON array
+   of the addresses the page follows. The server runs each channel's
+   join as the viewer, then sends the ready frame first:
+   `{"ready":1,"denied":[...],"skipped":[...]}`. The page reads
+   everything it shows once, which covers any write that landed between
+   the page render and the join. Every frame on the stream has an SSE
+   `id:` one above the last.
+3. A committed write bumps the addresses it feeds:
+   `{"b":[{"k":"project/7","x":"c1","r":["Zk3a..."]}]}`. `k` is the
+   address, `x` the commit id, `r` the record tags (left out: every
+   record). A `Send` entry adds `pv`, `v` and `p`, the patch.
+4. The page posts `POST /__gofastr/live` with the regions, records and
+   values a bump reached. The server runs the joins again and renders
+   as the caller.
+5. `{"clear":[...]}` empties what follows those addresses at once.
+   `{"recheck":1}` makes the page re-read and rejoin what it was refused.
+   `{"r":1}`, an id gap or a reconnect makes it re-read everything.
 
 ### Sync
 
 ```
 POST /__gofastr/live
-{"c":"k3f9","g":12,
- "subs":[{"i":3,"d":"<descriptor>","tag":"9f2c"}],
+{"regions":[{"i":0,"d":"<descriptor>","tag":"9f2c"}],
  "recs":{"issues":{"42":"v17","43":"v4"}},
  "fields":{"issues":["status"]},
- "drop":[5]}
+ "values":["counts/7"]}
 ->
-{"subs":{"3":{"tag":"a1","html":"..."}},
- "gone":[7],
+{"regions":{"0":{"tag":"a1","html":"..."}},
+ "gone":[2],
  "recs":{"issues":{"42":{"v":"v18","f":{"status":"<html>"}}}},
- "lost":{"issues":["43"]}}
+ "lost":{"issues":["43"]},
+ "values":{"counts/7":{"v":"42","o":{"open":12}}},
+ "denied":[]}
 ```
 
-- A subscription whose tag did not change comes back empty.
-- A subscription number already held is replaced, so a client re-sends
-  only what went stale.
-- `drop` lists the regions that left the page. They are unsubscribed
-  before the rest register, and free their slots.
-- `g` numbers the page's syncs from 1. A sync with a stream and no `g`
-  answers 400. A sync older than one any replica already took for the
-  stream, such as a retry's original arriving late, registers nothing and
-  answers 409.
-- A sync on a replica that cannot subscribe to the fanout answers 503,
-  and the page retries.
-- `recs`, when present, is every record the page holds; the server
-  replaces the connection's held-record topics with it. Leave it out to
-  keep them. Every entity in it must have a registered field and every id
-  must be non-empty, at most 256 bytes, free of control characters and a
-  value of the entity's key (canonical decimal for an integer key, a UUID
-  for a UUID key), or the sync answers 400 and registers nothing. More
-  than 1000 ids of one entity (one IN list) answer 413.
-- A region whose descriptor fails to verify, or whose render answers
-  not-found, 401 or 403, goes in `gone` with no html and is unsubscribed.
-  The page empties that region and keeps its element, so a viewer who
-  lost access stops seeing its rows. A gone region stays gone until the
-  next page load: access restored later never refills it. Return
-  not-found even when access may come back. A region that answers 200
-  with a "no access" message stays subscribed, so every write to the
-  record it names still reaches that viewer as a stale mark, a write
-  timing feed for a record they may not read.
-- A held record the viewer cannot read, or that no longer exists, goes in
-  `lost`, and the connection stops listening to it. A sync that fails
-  after registering (a read error answers 500, a caller that hung up
-  499) keeps none of the regions or held records it registered, since it
-  never learned which the viewer may read; the page syncs again.
+- The sync is stateless: it registers nothing, so it can land on any
+  replica.
+- `i` is the region's index in this sync. A region whose tag did not
+  change comes back empty.
+- A region whose join denies, whose descriptor fails to verify, or whose
+  render answers not-found, 401 or 403, goes in `gone` with no html. The
+  page empties it and keeps its element.
+- `recs` must name entities with a registered field and ids that are
+  non-empty, at most 256 bytes, free of control characters and a value of
+  the entity's key (canonical decimal for an integer key, a UUID for a
+  UUID key), or the sync answers 400 before it reads anything. More than
+  1000 ids of one entity (one IN list) answer 413. A held record the
+  viewer cannot read, or that no longer exists, goes in `lost`.
+- `values` names channel addresses. Each comes back read as the viewer's
+  audience, or in `denied`.
 - A region whose render returns an error while the page renders comes
-  out empty with no descriptor, so it never syncs. Check that the viewer
-  may read what a URL id names before rendering a region on it anyway.
-- The descriptor binds the viewer's user id. A descriptor rendered for one
-  user verifies for no other, and a sync registers topics only on a
-  connection the same user opened. The id is the user's `GetID()`
-  (`island.UserIDFromContext`), read the same way for the stream and the
-  sync; a user type needs no `GetEmail`.
+  out empty with no descriptor, so it never syncs.
+- The descriptor binds the viewer's user id and tenant. A descriptor
+  rendered for one user verifies for no other.
+- A caller that hung up answers 499 and logs nothing.
+
+### Receipts
+
+Every same-origin write the runtime sends carries
+`X-Gofastr-Live-Want`, the page's addresses in the `j` encoding. The
+answer carries `X-Gofastr-Live-Changes`: the bumps the write's own
+commits made on those addresses, `{"b":[...]}` in the frame's shape,
+filtered by the writer's joins and with value patches read as the
+writer's audience. The page applies them before the stream delivers the
+same commit, and remembers the last 1024 commit ids for 60 seconds, so
+each commit applies once whichever path brings it first. A writer whose
+stream lags still sees its own write at once.
 
 ### Mutations
 
 ```
 POST /__gofastr/live/m/set-status
-X-Gofastr-Live: k3f9
+X-Gofastr-Live-Want: WyJwcm9qZWN0LzciXQ
 {"e":"issues","id":"42","field":"status","value":"done","v":"v17","fs":["status","completed_at"]}
 -> 200 {"v":"v18","cur":{"v":"v19","f":{"status":"<html>","completed_at":"<html>"}}}
 -> 409 {"v":"v19","f":{"status":"<html>","completed_at":"<html>"},"error":"Updated elsewhere"}
@@ -417,9 +555,8 @@ the caller's sight. A write that committed always answers 200.
 `fs` lists the record's fields the page shows. `cur` and a 409's `f`
 render the written field and each listed one a registered field renders,
 so a column the write moved along with it, such as a hook setting
-`completed_at` with `status`, reaches the writer's page. The stream does
-not mark the writer's own record, so this answer is the only way it
-arrives. core-ui/live sends every field it holds of the record.
+`completed_at` with `status`, reaches the writer's page at once.
+core-ui/live sends every field it holds of the record.
 
 A mutation that fails answers the status its error carries, 404 for a
 record the caller cannot read, 403 for `crud.ErrForbidden`, 400 for a
@@ -430,9 +567,8 @@ routes do; anything else is a 500 and is logged.
 writes. Either may be left out; one that names another entity or column
 answers 400 before the mutation runs. The browser module sends both from
 `data-cui-live-set`, and `Option` puts them in the button's `formaction`
-for the form post. The connection id
-in `X-Gofastr-Live` keeps that connection from getting a stale mark for
-the record the response already carries; its regions are still marked.
+for the form post. Like any write, the answer carries its receipt in
+`X-Gofastr-Live-Changes`.
 
 `Option` returns `type="submit"`, `name="value"`, `value`,
 `formmethod="post"` and a `formaction` holding the record, field and
@@ -459,39 +595,49 @@ your user.
 
 | Table | Bound | Past it |
 |---|---|---|
-| Topics per connection | 512 | The entity whose collapse frees the most topics collapses to its entity-wide topic. A set no collapse brings under 512 answers 413 and the connection keeps what it held. |
-| Region subscriptions per connection | 256 | The sync answers 413. |
+| Addresses one stream joins | 64, each at most 256 bytes, `j` at most 4 KiB | The browser module joins the first 64 that fit and lists the rest as skipped; the server refuses a `j` past the bounds before the stream takes a seat. |
+| Join time at admission | 2 seconds | The addresses still waiting are denied. |
+| Background rechecks | 256 joins per replica per minute, 4096 shared answers | The rest wait for the next minute. |
+| Regions in one sync | 256 | The browser module sends the rest in the next sync; the server answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
 | Records of one entity held in one sync | 1000, `filter.MaxINListEntries` | The server answers 413. The browser module sends at most 256 per entity. |
-| Regions that left the page, named in one sync's `drop` | 256 | The browser module names the rest in the next sync; the server answers 413 to a sync that names more. |
+| Values in one sync | 64 | The browser module reads the rest in the next sync. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A released savepoint's changes join its parent's under the same bound; a rolled-back savepoint counts for nothing. |
-| Entities one transaction sends entity-wide | 64 | The transaction sends one resync instead: every open page on every replica syncs everything it holds. |
+| Entities one transaction sends entity-wide | 64 | Every stream of the tenant re-reads everything. |
+| Envelope sent per transaction | 64 KiB | Every stream of the groups it names re-reads everything. |
+| Record tags per address per flush | 32 | The bump names no record. |
+| Commit ids per address per flush | 8 | The bump names no commit, so it is never skipped as a duplicate. |
+| Live work pending in one stream's mailbox | 256 addresses, 64 patches, 16 KiB | One reset frame. |
+| A channel value, a patch | 16 KiB and 16 deep, 4 KiB | The server refuses it. |
+| Receipt header | 4 KiB | The receipt says `{"r":1}` and the writer re-reads everything. |
 | Sync and mutation body | 64 KiB | 413 |
-| Stale numbers pending in a mailbox | 257 | One resync frame. |
-| Stale-mark window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while marks keep coming | A mark waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
-| Regions a connection remembers dropping | 512 | The oldest drop is forgotten. An install from another replica about a region the connection can no longer judge resyncs the page instead of guessing. |
-| Recent changes each replica keeps for installs to replay | 4096 changes, 30 seconds | The oldest leave. An install that needs a change no longer held resyncs its own page and no other. |
+| Bump window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while bumps keep coming | A bump waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
 
-Closing a stream removes every topic it held.
+Closing a stream removes every index entry it held.
 
 The browser module keeps each sync body under 60 KiB. Records take at
-most 45 KiB of it, and the records past that are left out of the sync,
-so the server stops watching them. Regions fill the rest, and those that
-do not fit wait for the next sync. A region too big to fit beside the
-records stays as rendered.
+most 45 KiB of it, and the records past that are left out of the sync.
+Regions fill the rest, and those that do not fit wait for the next sync.
+A region too big to fit beside the records stays as rendered.
 
 A sync answered 413 anyway is sent again with half as many regions, or,
 when it carried no region, with records in half as many bytes. A region
 the server refuses on its own stays as rendered, and syncs again the
-next time it goes stale. The module never gives up a region because of
-a 413.
+next time a bump reaches it.
 
 ## In the browser
 
-The page has one sync in flight at a time. Stale frames that arrive
-during it lead to one more sync, which waits as long after the last one
-as that one took, and never more than 100 ms. A slow server spaces the
-syncs out; one slow answer does not stall the page.
+The page has one sync in flight at a time. Bumps that arrive during it
+lead to one more sync, which waits as long after the last one as that
+one took, and never more than 100 ms. A slow server spaces the syncs
+out; one slow answer does not stall the page. A bump that reaches
+nothing the page reads, such as a feed's bump counter alone, posts no
+sync.
+
+When the page comes to follow a new address, for example after a region
+swap, it opens a second stream with the new set beside the open one and
+retires the old one when the new one's first frame arrives, so no bump
+falls between them. A set that only shrank waits 2 seconds first.
 
 A write that fails sets `data-state="error"` on the field and its trigger
 and shows the failure as an error toast, which screen readers announce:
@@ -519,72 +665,53 @@ value it writes.
 
 ## Multiple replicas
 
-With `framework.WithFanout`, a committed change goes to the other replicas
-as topic sets (entity, record id, By column values, never other row data)
-and each replica matches it against the streams it holds. Installs, below,
-also carry a stream's id and its signed-in user id, so treat the fanout as
-internal traffic. Only an App that registered a region or field sends: a
-worker must run the same live registration as the replicas serving pages,
-or its writes reach no page. An App with no live data sends nothing on the
-lane. A transaction that wrote more than 64 entities past the
-per-transaction bound sends one resync instead, and every replica resyncs
-the streams it holds.
+With `framework.WithFanout`, each committed transaction goes to the other
+replicas as one envelope: for each change, the entity, the tenant, the
+record id, the `From` column values and the record tags, never other row
+data, and for `Send` the patch you passed. Treat the fanout as internal
+traffic. Each replica bumps only the streams it holds. Only an App that
+registered live data sends: a worker must run the same live registration
+as the replicas serving pages, or its writes reach no page.
 
-A page's sync may land on a replica other than the one holding its
-stream; no sticky routing is needed. That replica renders the answer as
-the caller and registers nothing itself. It sends an install over the
-fanout: the whole topic set of every region and record list the sync
-touched, the regions it dropped, and the page's sync number. Only the
-replica holding the stream registers it, and only when the stream belongs
-to the user the install names. The sync answers 200 once the fanout has
-taken the install, and 503 when the fanout refused it or did not take it
-within 5 seconds; the page retries a 503.
-
-The serving replica reads before its install arrives, so a change can
-commit after the read began and still reach the stream's replica before
-the install does. To cover that, the install says which message it had
-last heard from each replica before it read. Every replica keeps the
-changes it matched lately, its own included (the last 4096, none older
-than 30 seconds), and the stream's replica checks the ones past those
-numbers against what the install registered. When it no longer holds all
-of them, that page resyncs.
-
-Sync numbers only rise. A replica answers 409 to a sync numbered no higher
-than one it already saw for the stream, an install's included, and an
-install never undoes what a newer sync set or dropped.
+The sync registers nothing, so a page's sync can land on any replica; no
+sticky routing is needed. Rechecks travel the fanout too, so `Recheck`
+on one replica reaches the user's streams on every replica.
 
 Each replica numbers its fanout messages and repeats its last number every
 5 seconds, at once when it subscribes, and when it first hears another
-replica. A replica that sees a number skipped resyncs every stream it
-holds, so a message the fanout lost costs a resync, never a stale page. A
-replica not heard from for 15 seconds counts as gone, and every other
-replica resyncs the streams it holds, because the gone replica may have
-committed a change it never sent. A replica serving pages whose
-subscription to the fanout fails tries again after 5 seconds, doubling the
-wait up to a minute, and resyncs every stream it holds once it succeeds.
+replica. A replica that sees a number skipped checks every stream it
+holds and then has each re-read everything, so a message the fanout lost
+costs a re-read, never a stale page. A replica not heard from for 15
+seconds counts as gone, and every other replica does the same, because
+the gone replica may have committed a change it never sent. A replica
+serving pages whose subscription to the fanout fails tries again after 5
+seconds, doubling the wait up to a minute, one try at a time, and resets
+its streams once it succeeds.
 
-Descriptors are keyed from the app secret, so a page rendered on one
-replica syncs on any other; set `GOFASTR_SECRET` on every replica. Without
-a secret a single replica uses a per-boot key, and a restart makes open
-pages resync from scratch.
+Descriptors and record tags are keyed from the app secret, so a page
+rendered on one replica syncs on any other; set `GOFASTR_SECRET` on every
+replica. Without a secret a single replica uses a per-boot key, and a
+restart makes open pages re-read from scratch.
 
 ## Common mistakes
 
-- **Reading with the unscoped handler in a region.** Render through
-  `app.Reader(ctx, entity)` so the region shows what a GET by the viewer
-  would. The sync renders as the caller, but only through the reads you
-  write.
-- **Rendering a "no access" message instead of not-found.** The region
-  stays subscribed and the viewer keeps hearing when the record they lost
-  changes. Return not-found; the region empties, and the next page load
-  shows it again if access returns.
+- **Reading with the unscoped handler in a region or a join.** Read
+  through `app.Reader(ctx, entity)` so the join and the region see what a
+  GET by the viewer would.
+- **A join that admits more than the regions show.** The join is the
+  gate for bumps: a member learns when some row in the channel changes.
+  If a channel feeds rows some members may not read, split it into a
+  channel per audience, or use `NotifyTo`.
+- **Rendering a "no access" message instead of not-found.** A region the
+  viewer may no longer read should answer not-found. It empties, and a
+  recheck after access returns fills it again.
 - **Putting option buttons outside a `<form>`.** With script off they do
   nothing. Wrap them in `ui.Form` with `Ctx` set, which also adds the
   CSRF field.
 - **Treating signed params as authorized.** A client cannot change
-  them, but it can replay a descriptor from a page it kept after it lost
-  access. Read through `app.Reader` so the render checks access to what
-  the params name on every sync.
+  them, but it can replay a descriptor from a page it kept. The joins run
+  before every sync render; check anything the params name that no
+  channel covers.
 - **Trusting a mutation to check write access.** A mutation runs as the
   caller, but nothing runs `Access.Update` for it. Read the record through
   the caller's Reader and check the write yourself, as the example does.
@@ -595,25 +722,24 @@ pages resync from scratch.
 - **Checking the version without claiming the row.** Comparing
   `lv.Version(entity, row)` with `c.Version` and then writing lets two writers
   that read the same version both win. Use the conditional update.
-- **Mixing JSON names and column names.** Rows carry `projectId`; `live.On`,
+- **Mixing JSON names and column names.** Rows carry `projectId`; `From`,
   `Params` and `Changed` take `project_id`.
-- **Leaving `By` columns out of `Changed`.** It is correct, but every
-  region on that column re-syncs. Pass the old and new values when you
-  have them. The key is the exception: `id` covers it.
-- **Rendering a long list as one region.** Every write to any row
-  renders all of them again. Give each row a region on its key, as in
-  Lists.
-- **Calling `Changed` on `context.Background()` inside a transaction.**
-  Use the transaction's `ctx`: on `context.Background()` the change goes
-  out at once, before the commit, and survives a rollback.
+- **Leaving `From` columns out of `Changed`.** It is correct, but every
+  joined address of the channel re-reads. Pass the old and new values when
+  you have them.
+- **A channel per row.** `issue/{id}` makes a board of 500 cards join 500
+  addresses, past the 64 a page may join. Put the rows on their
+  project's channel and give each row region `ForRecord`.
+- **Calling `Changed`, `Notify` or `Send` on `context.Background()`
+  inside a transaction.** Use the transaction's `ctx`: on
+  `context.Background()` the change goes out at once, before the commit,
+  and survives a rollback.
 - **Carrying your own transaction with `db.WithTx` alone.** Nothing holds
   a change until the commit, so `Changed` returns `live.ErrNoCommitQueue`
-  and a CRUD write in that transaction logs once and reaches no page. Use
+  and a CRUD write in that transaction reaches no page. Use
   `db.WithTxQueue` and call the queue's `RunAfterCommit` after `Commit`,
   or `App.InTx`, which does both.
-- **Expecting the bus to confirm the user's own write.** The mutation's
-  HTTP response is the answer. The bus tells other pages and tabs.
-- **Rendering a field outside any region and expecting it to vanish when
-  the viewer loses access.** A held field leaves the page when the record
-  is written or a region around it re-renders; a permission change alone
-  does not mark it.
+- **Forgetting the recheck.** A join runs when the stream opens. A
+  permission change after that needs `RecheckOn`, `Recheck` or
+  `CheckEachChange`; the background recheck alone may take minutes on a
+  busy replica.

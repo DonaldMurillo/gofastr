@@ -71,9 +71,9 @@ All server-pushed page updates share one `/__gofastr/sse` connection per page. U
 - **Long-lived & bounded:** streams outlive the request timeout once flushed, send keepalive heartbeats (default `15s`, `island.WithSSEHeartbeat`), and reclaim stranded streams after a bounded lifetime (default `5m`, `island.WithSSEStreamBound`).
 - **Connection caps:** default caps are 16/session, 256/client, and 4096/replica (`island.WithStreamCaps`, `island.WithPeerStreamCap`), rejecting excess connects with `429` + `Retry-After`. Behind a reverse proxy, set `AppConfig.TrustedProxies` (or `uihost.WithTrustedProxies`) so clients aren't grouped under the proxy IP.
 
-Live data regions and fields (`framework/live`) use this same stream without sending data on it. A committed write marks the subscriptions it touches, the frame says only which numbers went stale, and the page reads fresh HTML back through one sync rendered as the viewer. Every frame on the stream carries an SSE `id:`; a client that sees a gap resyncs. See [Live data](live-data.md).
+Live data (`framework/live`) uses this same stream without sending rows on it. A page's stream joins channel addresses such as `project/7`, each admitted by the channel's join run as the viewer. A committed write bumps the addresses its entity feeds, naming the commit and opaque record tags, and the page reads fresh HTML back through one sync rendered as the viewer. A permission change clears the address on the page at once. Every frame on the stream carries an SSE `id:`; a client that sees a gap re-reads everything. See [Live data](live-data.md).
 
-Each stream has one mailbox. It keeps the newest HTML per island id and merges live stale marks into one set. Island updates go out at once. Stale marks go out at once after a quiet spell, then batch over a window that grows from 25 ms to 200 ms under load (`framework.WithLiveWindow(min, max)`); an island update carries any waiting marks with it.
+Each stream has one mailbox. It keeps the newest HTML per island id and merges live bumps per address. Island updates go out at once. Bumps go out at once after a quiet spell, then batch over a window that grows from 25 ms to 200 ms under load (`framework.WithLiveWindow(min, max)`); an island update carries any waiting bumps with it. A clear goes out before any other live frame.
 
 See [Events and SSE](events.md), [Presence](presence.md), [Live dashboards](live-dashboards.md), and [Live data](live-data.md).
 
@@ -99,7 +99,7 @@ Durable state lives in your database; UI projections live in the browser signal 
 1. **Purely visual / local toggle?** → Client signal.
 2. **User clicked or submitted something?** → Island RPC.
 3. **Passive freshness (dashboard, status, counter)?** → Polling.
-4. **Other people's writes should show within a second?** → Live data regions and fields, on the SSE bus.
+4. **Other people's writes should show within a second?** → Live data channels, with regions, fields or channel values, on the SSE bus.
 5. **Live presence or other sub-second push?** → SSE push.
 
 ## Common mistakes

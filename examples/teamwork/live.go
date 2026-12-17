@@ -8,23 +8,20 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/live"
 )
 
-// What stays current on an open page. Each region re-renders as its
-// viewer through App.Reader when a dependency changes, so a sync never
-// shows a row the viewer's gates refuse.
+// What stays current on an open page. A project page joins the
+// project's channel; its join reads the project as the viewer, so only
+// a member of the project's team follows it. Each region re-renders as
+// its viewer through App.Reader when the channel is bumped, so a sync
+// never shows a row the viewer's gates refuse.
 
-// viewerDeps are what every project region reads: the project's issues,
-// the blocker links, and the viewer's own memberships, which decide
-// which projects and blockers they can see at all.
-func viewerDeps(extra ...live.Dep) []live.Dep {
-	return append([]live.Dep{
-		live.On("issue_links"),
-		live.OnActor("team_memberships", "user_id"),
-	}, extra...)
-}
-
-// The App's live fields, mutations and regions. registerLive sets them
-// on the one running App (theApp).
+// The App's live channel, fields, mutations and regions. registerLive
+// sets them on the one running App (theApp).
 var (
+	// projectChannel is bumped by every write to one of the project's
+	// issues, to the project itself, and to any blocker link: a link can
+	// join issues of two projects.
+	projectChannel *live.Channel
+
 	statusLive, priorityLive *live.Field
 
 	// statusMutation and priorityMutation set an issue's status and
@@ -34,11 +31,28 @@ var (
 	progressLive, issueListLive, boardLive, issueDetailLive *live.Region
 )
 
-// registerLive registers the fields, the mutations and the regions on
-// app. Every region below is rendered with a param for each By column
-// it declares: project_id, or id for the detail.
+// joinProject admits a viewer who can read the project: a member of its
+// team. Anyone else, the anonymous viewer included, is denied.
+func joinProject(ctx context.Context, p live.Params) (live.Audience, error) {
+	if _, err := readsFor(ctx).project(p["project_id"]); err != nil {
+		return live.Deny, nil
+	}
+	return "member", nil
+}
+
+// registerLive registers the channel, the fields, the mutations and the
+// regions on app. Every region below is rendered with a project_id
+// param, which names the address of the channel it follows.
 func registerLive(app *framework.App) {
 	lv := app.Live()
+	projectChannel = lv.Channel("project/{project_id}", joinProject).
+		From("issues", "project_id").
+		FromMap("projects", map[string]string{"id": "project_id"}).
+		From("issue_links")
+	// A membership change reruns the joins of the member's streams, so a
+	// viewer removed from a team stops following its projects.
+	lv.RecheckOn("team_memberships", "user_id")
+
 	statusLive = lv.Field("issues", "status", func(_ context.Context, row map[string]any) render.HTML {
 		return statusBadge(str(row["status"]))
 	})
@@ -48,9 +62,10 @@ func registerLive(app *framework.App) {
 	statusMutation = statusLive.Mutation("issue-status", setIssueField)
 	priorityMutation = priorityLive.Mutation("issue-priority", setIssueField)
 
-	byProject := viewerDeps(live.On("issues", "project_id"))
-	progressLive = lv.Region("progress", progressRegion, byProject...)
-	issueListLive = lv.Region("issue-list", issueListRegion, byProject...)
-	boardLive = lv.Region("board", boardRegion, byProject...)
-	issueDetailLive = lv.Region("issue-detail", issueDetailRegion, viewerDeps(live.On("issues", "id"))...)
+	progressLive = lv.Region("progress", progressRegion, projectChannel)
+	issueListLive = lv.Region("issue-list", issueListRegion, projectChannel)
+	boardLive = lv.Region("board", boardRegion, projectChannel)
+	// The detail shows the issue's blockers too, so it re-reads on every
+	// bump of the project rather than only on its own record's.
+	issueDetailLive = lv.Region("issue-detail", issueDetailRegion, projectChannel)
 }

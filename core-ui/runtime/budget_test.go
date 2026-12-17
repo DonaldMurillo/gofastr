@@ -1608,11 +1608,12 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 1126 measured plus 2 clearance: TestSSERetriesBackOffWithJitter
 		// pins capped jittered retries, scan ownership and bfcache restoration.
 		// 1138 measured + 2 (2026-11-21): the pushed fragment is written through the Trusted Types policy (TestRuntimeSwapsUnderTrustedTypes).
-		// 1202 measured + 2 (2026-12-16): live regions and fields are push targets, and every
-		// frame's id and each live frame go to core-ui/live (TestLiveChunkGetsFramesAndIDs).
-		// 1224 measured + 2 (2026-12-16): until core-ui/live loads, the connection's first live
-		// frame stays queued ahead of the last three (TestLiveChunkGetsFramesAndIDs).
-		"sse": 1226,
+		// 1324 measured + 2 (2026-12-17): a stream joins the channel addresses core-ui/live
+		// names, every frame reaches that module with its stream (TestLiveGetsFramesWithTheirStream),
+		// a set change opens the new stream before closing the old (TestLiveSetChangeIsMakeBeforeBreak),
+		// and channel followers are push targets once the module can name them
+		// (TestLiveChannelsArePushTargetsOnceLiveCanJoin).
+		"sse": 1326,
 		// envelope 7696 measured (7694 + 2 clearance; that measure
 		// already carries the seen-path tracking, the stable pane
 		// keys and the hash-carrying pending slot);

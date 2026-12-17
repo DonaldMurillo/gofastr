@@ -1,6 +1,7 @@
 package island
 
 import (
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,52 +41,254 @@ func TestMailboxIslandKeepsLatestPerID(t *testing.T) {
 	}
 }
 
-func TestMailboxStaleIsASetUnion(t *testing.T) {
+// bump queues a plain bump of addr at gen for commit with tags; no tags
+// is an unkeyed bump.
+func bump(mb *mailbox, addr string, gen uint64, commit string, tags ...string) {
+	mb.Bump(liveseam.Bump{Addr: addr, Gen: gen, Commit: commit, Tags: tags})
+}
+
+func joined(addrs ...string) map[string]uint64 {
+	out := map[string]uint64{}
+	for i, a := range addrs {
+		out[a] = uint64(i + 1)
+	}
+	return out
+}
+
+// Bumps of one address merge: their commit ids and record tags union,
+// and an unkeyed bump leaves the tags out.
+func TestMailboxBumpsMergePerAddress(t *testing.T) {
 	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
-	mb.markStale([]int{7, 3})
-	mb.markStale([]int{3, 0})
+	mb.Join(joined("a", "b"))
+	bump(mb, "a", 1, "c1", "t1")
+	bump(mb, "a", 1, "c2", "t2", "t1")
+	mb.Bump(liveseam.Bump{Addr: "b", Gen: 2, Commit: "c3"})
 	got := eventsOf(mb.drain())
-	if len(got) != 1 || got[0] != `live {"s":[0,3,7]}` {
-		t.Fatalf("drain = %v", got)
+	want := `live {"b":[{"k":"a","x":["c1","c2"],"r":["t1","t2"]},{"k":"b","x":"c3"}]}`
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("drain = %v, want [%s]", got, want)
 	}
 }
 
-func TestMailboxStaleOverflowCollapsesToResync(t *testing.T) {
+// Work for an address the stream does not hold, or at another
+// generation, is dropped; so is work queued under a generation the
+// stream has since moved past (a relabel between enqueue and drain).
+func TestMailboxDropsStaleGenerations(t *testing.T) {
 	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
-	for i := range maxStaleSubs + 1 {
-		mb.markStale([]int{i})
+	mb.Join(map[string]uint64{"a": 1})
+	bump(mb, "a", 2, "c1", "t")
+	bump(mb, "z", 1, "c1", "t")
+	if got := mb.drain(); len(got) != 0 {
+		t.Fatalf("drain = %v, want nothing for a wrong generation or an unjoined address", eventsOf(got))
+	}
+	bump(mb, "a", 1, "c2", "t")
+	mb.Join(map[string]uint64{"a": 3})
+	if got := mb.drain(); len(got) != 0 {
+		t.Fatalf("drain = %v, want the bump queued under generation 1 dropped after the move to 3", eventsOf(got))
+	}
+	bump(mb, "a", 3, "c3", "t")
+	if got := eventsOf(mb.drain()); len(got) != 1 || !strings.Contains(got[0], `"c3"`) {
+		t.Fatalf("drain = %v, want the bump at the current generation", got)
+	}
+}
+
+// Past 8 commits an address's entry names none, and past 32 record tags
+// it names no record: the page re-reads everything that follows it.
+func TestMailboxCommitAndTagCaps(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a", "b"))
+	for i := range maxCommitsPerKey + 1 {
+		bump(mb, "a", 1, "c"+strconv.Itoa(i), "t")
+	}
+	tags := make([]string, maxTagsPerKey+1)
+	for i := range tags {
+		tags[i] = "t" + strconv.Itoa(i)
+	}
+	bump(mb, "b", 2, "c", tags...)
+	got := eventsOf(mb.drain())
+	want := `live {"b":[{"k":"a","r":["t"]},{"k":"b","x":"c"}]}`
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("drain = %v, want [%s]", got, want)
+	}
+}
+
+// Past 256 addresses, 64 patches or 16 KiB of live work the mailbox owes
+// one reset frame instead, never a silent gap, and takes no more work
+// until it drains.
+func TestMailboxOverflowResets(t *testing.T) {
+	cases := map[string]func(mb *mailbox){
+		"addresses": overflowAddresses,
+		"patches":   overflowPatches,
+		"bytes":     overflowBytes,
+	}
+	for name, fill := range cases {
+		t.Run(name, func(t *testing.T) {
+			mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+			fill(mb)
+			bump(mb, "a", 1, "late")
+			got := eventsOf(mb.drain())
+			if len(got) != 1 || got[0] != `live {"r":1}` {
+				t.Fatalf("drain = %v, want one reset frame", got)
+			}
+			if mb.liveBytes != 0 || mb.patches != 0 || len(mb.items) != 0 {
+				t.Fatalf("after the reset the mailbox still counts %d bytes, %d patches, %d items", mb.liveBytes, mb.patches, len(mb.items))
+			}
+		})
+	}
+}
+
+// overflowAddresses bumps one address past maxLiveAddrs.
+func overflowAddresses(mb *mailbox) {
+	gens := map[string]uint64{}
+	for i := range maxLiveAddrs + 1 {
+		gens["a"+strconv.Itoa(i)] = 1
+	}
+	mb.Join(gens)
+	for a := range gens {
+		bump(mb, a, 1, "c")
+	}
+}
+
+// overflowPatches queues one patch past maxLivePatches on one address.
+func overflowPatches(mb *mailbox) {
+	mb.Join(map[string]uint64{"a": 1})
+	for i := range maxLivePatches + 1 {
+		mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c", Prev: strconv.Itoa(i), Rev: strconv.Itoa(i + 1), Patch: []byte(`{}`)})
+	}
+}
+
+// overflowBytes queues patches that add up to twice maxLiveBytes.
+func overflowBytes(mb *mailbox) {
+	mb.Join(map[string]uint64{"a": 1})
+	for range 8 {
+		mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c", Prev: "1", Rev: "2", Patch: []byte(`"` + strings.Repeat("x", maxLiveBytes/4) + `"`)})
+	}
+}
+
+// A value patch is its own entry: its commit, an empty tag list (it
+// names no record), and the revisions it moves between.
+func TestMailboxPatchEntry(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(map[string]uint64{"v/1": 1})
+	mb.Bump(liveseam.Bump{Addr: "v/1", Gen: 1, Commit: "c1", Prev: "4", Rev: "5", Patch: []byte(`{"n":1}`)})
+	got := eventsOf(mb.drain())
+	want := `live {"b":[{"k":"v/1","x":"c1","r":[],"pv":"4","v":"5","p":{"n":1}}]}`
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("drain = %v, want [%s]", got, want)
+	}
+}
+
+// A clear goes ahead of everything else, drops the address's queued work
+// and makes the mailbox refuse later work for it.
+func TestMailboxClearGoesFirstAndDropsWork(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a", "b"))
+	bump(mb, "a", 1, "c1", "t")
+	bump(mb, "b", 2, "c1", "t")
+	mb.island("i", "x")
+	mb.Clear([]string{"a"})
+	bump(mb, "a", 1, "c2", "t")
+	got := eventsOf(mb.drain())
+	if len(got) != 3 || got[0] != `live {"clear":["a"]}` || !strings.HasPrefix(got[1], `live {"b":[{"k":"b"`) || strings.Contains(got[1], `"k":"a"`) {
+		t.Fatalf("drain = %v, want the clear, then only b's bump, then the island", got)
+	}
+}
+
+// A check holds the work of the addresses it covers until it ends, and
+// the rest goes out meanwhile.
+func TestMailboxCheckHoldsItsAddresses(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a", "b"))
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	bump(mb, "a", 1, "c1", "t")
+	bump(mb, "b", 2, "c1", "t")
+	c := mb.startCheck()
+	if c == nil || c.all || !c.addrs["a"] || c.tick {
+		t.Fatalf("startCheck = %+v, want a check of a", c)
+	}
+	if mb.startCheck() != nil {
+		t.Fatal("a second check started while one runs")
 	}
 	got := eventsOf(mb.drain())
-	if len(got) != 1 || got[0] != `live {"r":1}` {
-		t.Fatalf("drain = %v, want one resync frame", got)
+	if len(got) != 1 || strings.Contains(got[0], `"k":"a"`) {
+		t.Fatalf("drain during the check = %v, want only b", got)
 	}
-	mb.markResync()
-	mb.markStale([]int{4})
+	mb.checked(true)
+	if got := eventsOf(mb.drain()); len(got) != 1 || !strings.Contains(got[0], `"k":"a"`) {
+		t.Fatalf("drain after the check = %v, want a", got)
+	}
+}
+
+// A check asked to end in a recheck or a reset owes that frame once it
+// ends.
+func TestMailboxCheckOwesItsFrame(t *testing.T) {
+	for then, want := range map[liveseam.Then]string{liveseam.ThenRecheck: `live {"recheck":1}`, liveseam.ThenReset: `live {"r":1}`} {
+		mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+		mb.Join(joined("a"))
+		mb.Check(nil, then)
+		if c := mb.startCheck(); c == nil || !c.all {
+			t.Fatalf("startCheck = %+v, want a check of every address", c)
+		}
+		if got := mb.drain(); len(got) != 0 {
+			t.Fatalf("drain before the check ended = %v", eventsOf(got))
+		}
+		mb.checked(true)
+		if got := eventsOf(mb.drain()); len(got) != 1 || got[0] != want {
+			t.Fatalf("drain = %v, want [%s]", got, want)
+		}
+	}
+}
+
+// A reset check spends the join budget like the periodic one; one the
+// budget put off keeps holding its work, owes no frame yet, and runs
+// again when the recheck timer takes it back.
+func TestMailboxDeferredResetWaitsForTheTimer(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	mb.Check(nil, liveseam.ThenReset)
+	c := mb.startCheck()
+	if c == nil || !c.tick {
+		t.Fatalf("startCheck = %+v, want a budgeted check", c)
+	}
+	mb.checked(false)
+	bump(mb, "a", 1, "c1", "t")
+	if got := mb.drain(); len(got) != 0 {
+		t.Fatalf("drain after a deferred reset check = %v, want its work held and no frame", eventsOf(got))
+	}
+	if mb.startCheck() != nil {
+		t.Fatal("a deferred check started again before the timer")
+	}
+	mb.tickCheck()
+	if c := mb.startCheck(); c == nil || c.then != liveseam.ThenReset {
+		t.Fatalf("startCheck after the timer = %+v, want the reset check back", c)
+	}
+	mb.checked(true)
 	if got := eventsOf(mb.drain()); len(got) != 1 || got[0] != `live {"r":1}` {
-		t.Fatalf("a resync pending absorbs later stale numbers, got %v", got)
+		t.Fatalf("drain = %v, want the reset", got)
 	}
 }
 
-// Island HTML goes at once; a live mark waits out the window after the
-// first, and an island arriving while a mark waits takes the mark with it.
-func TestMailboxIslandsGoAtOnceMarksArePaced(t *testing.T) {
+// Island HTML goes at once; a live bump waits out the window after the
+// first, and an island arriving while a bump waits takes it along.
+func TestMailboxIslandsGoAtOnceBumpsArePaced(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(100, 0)}
 	mb := newClockedMailbox(clock)
-	mb.markStale([]int{1})
+	mb.Join(joined("a"))
+	bump(mb, "a", 1, "c1")
 	if d := mb.delay(); d != 0 {
-		t.Fatalf("the first mark waits %v, want immediate", d)
+		t.Fatalf("the first bump waits %v, want immediate", d)
 	}
 	mb.drain()
-	mb.markStale([]int{2})
+	bump(mb, "a", 1, "c2")
 	if d := mb.delay(); d != 100*time.Millisecond {
-		t.Fatalf("a second mark waits %v, want the 100ms window", d)
+		t.Fatalf("a second bump waits %v, want the 100ms window", d)
 	}
-	mb.island("a", "x")
+	mb.island("i", "x")
 	if d := mb.delay(); d != 0 {
-		t.Fatalf("island HTML waits %v behind a paced mark, want immediate", d)
+		t.Fatalf("island HTML waits %v behind a paced bump, want immediate", d)
 	}
-	if got := eventsOf(mb.drain()); len(got) != 2 || got[0] != `live {"s":[2]}` {
-		t.Fatalf("drain = %v, want the mark and the island together", got)
+	if got := eventsOf(mb.drain()); len(got) != 2 || !strings.Contains(got[0], `"c2"`) {
+		t.Fatalf("drain = %v, want the bump and the island together", got)
 	}
 }
 
@@ -103,24 +306,30 @@ func TestMailboxIslandByteBudget(t *testing.T) {
 }
 
 // The live window opens at once after quiet, grows during a burst of
-// marks up to the maximum, and resets after an idle period.
+// bumps up to the maximum, and resets after an idle period.
 func TestPacerAdaptiveWindow(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(100, 0)}
 	mb := newClockedMailbox(clock)
-	if d := mb.delay(); d != 0 {
-		t.Fatalf("first mark waits %v, want immediate", d)
+	gens := map[string]uint64{}
+	for n := range 40 {
+		gens["a"+strconv.Itoa(n)] = 1
 	}
-	mb.markStale([]int{1})
+	mb.Join(gens)
+	bump(mb, "a1", 1, "c")
+	if d := mb.delay(); d != 0 {
+		t.Fatalf("first bump waits %v, want immediate", d)
+	}
 	mb.drain()
+	bump(mb, "a1", 1, "c")
 	if d := mb.delay(); d != 100*time.Millisecond {
 		t.Fatalf("after one flush the window is %v, want the 100ms minimum", d)
 	}
 	var last time.Duration
 	for range 10 {
-		clock.add(mb.delay())
 		for n := range 40 {
-			mb.markStale([]int{n})
+			bump(mb, "a"+strconv.Itoa(n), 1, "c")
 		}
+		clock.add(mb.delay())
 		mb.drain()
 		last = mb.pace.window
 	}
@@ -128,14 +337,16 @@ func TestPacerAdaptiveWindow(t *testing.T) {
 		t.Fatalf("a sustained burst grew the window to %v, want the 400ms maximum", last)
 	}
 	clock.add(300 * time.Millisecond)
+	bump(mb, "a1", 1, "c")
 	if d := mb.delay(); d != 100*time.Millisecond {
 		t.Fatalf("mid-window delay %v, want the rest of the 400ms window", d)
 	}
+	mb.drain()
 	clock.add(time.Second)
+	bump(mb, "a1", 1, "c")
 	if d := mb.delay(); d != 0 {
 		t.Fatalf("after quiet the delay is %v, want immediate", d)
 	}
-	mb.markStale([]int{1})
 	mb.drain()
 	if mb.pace.window != 100*time.Millisecond {
 		t.Fatalf("after quiet the window is %v, want it reset to the minimum", mb.pace.window)
@@ -147,10 +358,11 @@ func TestPacerShrinksWhenFramesSlowDown(t *testing.T) {
 	mb := newClockedMailbox(clock)
 	mb.pace = pacer{min: 100 * time.Millisecond, max: 400 * time.Millisecond, window: 160 * time.Millisecond, last: clock.t}
 	clock.add(350 * time.Millisecond)
-	mb.markStale([]int{1})
+	mb.Join(joined("a"))
+	bump(mb, "a", 1, "c")
 	mb.drain()
 	if mb.pace.window != 100*time.Millisecond {
-		t.Fatalf("a slow mark left the window at %v, want it halved to the minimum", mb.pace.window)
+		t.Fatalf("a slow bump left the window at %v, want it halved to the minimum", mb.pace.window)
 	}
 }
 

@@ -1,38 +1,45 @@
 # Design record: live data
 
-Status: shipped on branch `t3/native-reactive-framework-improvements`. The
-API reference is `framework/docs/content/live-data.md`; this file records why
-the design looks the way it does, so a later change can tell a deliberate
-choice from an accident.
+Status: live data on permission-checked channels, built on branch
+`t3/live-channels`. The API reference is
+`framework/docs/content/live-data.md`; this file records why the design
+looks the way it does, so a later change can tell a deliberate choice from
+an accident. Section 6 is the history.
 
 ## 1. The rule everything hangs off
 
-The SSE bus says "this is stale". An authorized HTTP read, run as the viewer,
-fetches what is fresh. No row data travels on the bus.
+A page follows channels. A channel is declared like a route: a pattern
+(`project/{project_id}`) and a join function that runs as the viewer and
+returns `Deny` or an audience label. The join is the one gate: it runs
+when the page's stream joins, on every recheck, and before every sync
+render or value read.
 
-Tally, a production app on GoFastr, arrived at the same design by hand: about
-900 lines of app Go and JS that send a small "changed" note to readers of a
-record, re-render a screen, and return only the regions whose content tag
-moved. That code belongs in the framework.
+The SSE bus says "this address moved". An authorized HTTP read, run as the
+viewer, fetches what is fresh. No row travels on the bus. A bump carries
+the address, the commit id and opaque record tags; a channel with `Values`
+can also carry a merge patch the app hands to `Send`, which must be safe
+for every member.
 
-The rule buys four things:
+Tally, a production app on GoFastr, arrived at the read-back half of this
+by hand: about 900 lines of app Go and JS that send a small "changed" note
+to readers of a record, re-render a screen, and return only the regions
+whose content tag moved. That code belongs in the framework.
 
-- Authorization stays where it already is. The fresh read runs the same gates a
-  GET runs. A subscription grants nothing; losing access makes the next read
-  answer `gone`, and the client empties the region.
-- Reconnect recovery is a re-read. No replay log, no per-viewer render on the
-  write path.
-- One authority for a viewer's own writes: the HTTP response to the write
-  (hard rule 3).
-- The bus frame is a list of small integers, so coalescing is a set union.
+The rule buys these:
 
-The cost is one HTTP request per viewer per coalescing window while data is
-changing. The reactive benchmark (`benchmarks/reactive`) measures it at 20 and
-50 writers.
+- Authorization stays where it already is. The join and the fresh read run
+  the same gates a GET runs. Losing access clears the address on the page
+  at once; getting it back rejoins without a reload.
+- Reconnect recovery is a re-read. No replay log, no per-viewer render on
+  the write path.
+- The sync holds no server state, so it can land on any replica.
+- The writer sees its own write from the HTTP answer to the write (hard
+  rule 3): the receipt header carries the bumps its commits made.
 
-Two of the three outside design proposals pushed values on the bus instead.
-They were refused because every pushed value needs its own per-viewer
-authorization on the write path, and a missed frame then needs a replay log.
+The cost is one HTTP request per viewer per coalescing window while data
+is changing, and a channel member learns when some row in the channel
+changes, though not which one. The reactive benchmark
+(`benchmarks/reactive`) measures the cost at 20 and 50 writers.
 
 ## 2. Confirmed limitations
 
@@ -61,8 +68,8 @@ How each one closed:
 | L1 | `App.Reader` returns a `crud.Reader` that runs the route's GET gates, read hooks and masks, mounted or not. A refused `Get` answers the same not-found as a missing row. |
 | L2 | `App.ProjectEvent` is unchanged; `crud.Reader` has its own `ProjectEvent` for headless entities. |
 | L3 | `crud.Reader.CountRelated` counts one relation for a page of ids in one grouped query, after pagination, under the related entity's gates. |
-| L4 | Each SSE connection has a mailbox: latest frame per island, monotonic event ids, and live stale marks paced by an adaptive window (`framework.WithLiveWindow`). |
-| L5 | `App.Live` registers regions, fields and mutations; a demand-loaded client chunk refreshes them. |
+| L4 | Each SSE connection has a mailbox: latest frame per island, monotonic event ids, and live bumps merged per channel address and paced by an adaptive window (`framework.WithLiveWindow`). |
+| L5 | `App.Live` registers channels, regions, fields and mutations; demand-loaded client behaviours join the page's channels and refresh what follows them. |
 | L6 | Not changed. Live changes leave through the transaction's commit queue, not the event bus, so the unordered fan-out does not reach them. |
 | L7 | Live mutations: shared pending state per record field, version checks, a 409 that hands back the current value. |
 | L8 | `framework.WithStatementCache` and `App.StatementCache`: a bounded cache per App, on by default for SQLite, off for Postgres. |
@@ -70,48 +77,92 @@ How each one closed:
 
 ## 3. Decisions worth keeping
 
-- Dependencies are explicit (`live.On`, `live.OnActor`). Inferring them from
-  the SQL a render ran was refused: it misses reads done through hooks and
-  makes a region's freshness depend on which branch ran last.
-- Topics are `entity`, `entity#id` and `entity:col=val`. A link table cannot be
-  followed; the app calls `Changed` for it.
+- Channels are declared, not inferred. `From(entity, by...)` says which
+  writes bump which addresses. Inferring dependencies from the SQL a
+  render ran was refused: it misses reads done through hooks and makes a
+  region's freshness depend on which branch ran last.
+- The join is the only gate, and it runs as the viewer. A sync re-runs it
+  before every region render and value read, so a descriptor kept from an
+  old page grants nothing the join now refuses.
+- Per-row precision comes from record tags, not per-row channels. A tag
+  is HMAC(key, tenant, entity, id), 8 bytes. `ForRecord` regions and
+  fields carry their tag, and a bump names the tags of the records it
+  changed, so a board of 500 cards joins one address and one write
+  re-reads one card. The price is that a member can tell repeat changes
+  of one hidden row apart.
+- Past a bound, a bump gets wider, never lost: past 32 tags an address
+  names no record, past 8 commit ids none, and a mailbox past its bound
+  sends one reset.
 - Changes are staged on the commit queue, so a rolled-back transaction or
-  savepoint publishes nothing.
-- A version is the declared integer column when `VersionColumn` names one, then
-  `updated_at`, then a content hash. The column is opt-in because a counter one
-  write path forgets would freeze that entity's fields on every page.
-- Across replicas, only the replica holding a page's SSE stream holds its
-  subscriptions. A replica that serves a sync for another replica's stream
-  sends it an install over the existing fanout and answers 200 only once the
-  install left. The install names the last change it had heard from each
-  replica before its read, and the stream's replica replays any newer change
-  it holds, so a write the read missed still marks the page. No sticky
-  routing. An earlier design kept shadow copies on every replica a page's
-  syncs touched; three review rounds kept finding bugs in keeping those copies
-  in step, so it was replaced.
-- A region the viewer can no longer read answers not-found and stays empty
-  until the next page load. Rendering a "no access" message instead keeps the
-  region subscribed, which tells a viewer who lost access when the record
-  changes.
-- The statement cache stays off on Postgres until Postgres numbers exist.
-  Padding IN lists to fixed lengths measured slower on SQLite and was dropped.
-- Every queue and cache is bounded: the mailbox, the record cap per sync
-  (1024), the change ring each replica keeps for replay (4096 changes, 30
-  seconds), the statement cache, the client's record store.
+  savepoint publishes nothing, and one commit is one fanout envelope.
+- Permission changes are pushed, not polled: `RecheckOn`, `Recheck` and
+  `Channel.Recheck` re-run joins on every replica, and a clear frame goes
+  out before any later bump. A budgeted background recheck (256 joins per
+  replica per minute) covers what the app forgot.
+- Values are small versioned objects. A patch applies only on top of the
+  revision it was made from; anything else re-reads through the sync.
+- A version is the declared integer column when `VersionColumn` names
+  one, then `updated_at`, then a content hash. The column is opt-in
+  because a counter one write path forgets would freeze that entity's
+  fields on every page.
+- The statement cache stays off on Postgres until Postgres numbers
+  exist. Padding IN lists to fixed lengths measured slower on SQLite and
+  was dropped.
+- Every queue and cache is bounded: the join list (64 addresses, 4 KiB),
+  the mailbox (256 addresses, 64 patches, 16 KiB), the record cap per
+  sync (1024), the recheck budget and its answer cache (4096), the
+  browser's commit-id memory (1024 for 60 s), the statement cache, the
+  client's record store.
 
 ## 4. Refused
 
-A client query cache or normalized store, DOM morphing, CRDT or snapshot merging
-in the framework, a WebSocket transport for page data, a replay log, row data on
-SSE, subscriptions persisted in the database, an SQL optimizer, free-form SQL
-computed fields (an unscoped subquery leaks the existence of hidden rows),
-coalescing knobs beyond the window, and ephemeral or ordered lanes on the bus
-(cut in review: nothing in the PR used them).
+A client query cache or normalized store, DOM morphing, CRDT or snapshot
+merging in the framework, a WebSocket transport for page data, a replay
+log, rendered rows on SSE, subscriptions persisted in the database, per-row
+channels and a built-in row channel, a render-once region cache, a
+built-in permissions channel, targeted `Send`, batch joins, options for
+the recheck period, descriptor expiry, an SQL optimizer, free-form SQL
+computed fields (an unscoped subquery leaks the existence of hidden
+rows), coalescing knobs beyond the window, and ephemeral or ordered lanes
+on the bus.
 
 ## 5. Compatibility
 
 Existing islands keep working; island frames still flush at once, and the
-mailbox only changes a full queue from drop-newest to latest-wins. Only live
-stale marks are paced. `App.ProjectEvent`, `CrudHandler` and `WithReadHooks`
-keep their behavior. The live chunk loads only on pages with live markers; the
-base runtime grew by the SSE hook alone. Every new API is additive.
+mailbox only changes a full queue from drop-newest to latest-wins. Only
+live bumps are paced. `App.ProjectEvent`, `CrudHandler` and
+`WithReadHooks` keep their behavior. The live behaviours load only on
+pages with live markers; the base runtime grew by the SSE hook alone.
+
+Against the first shipped design (section 6), the live API changed:
+the dependency helpers On and OnActor and `Region`'s dependency
+arguments are gone.
+A region now follows channels (`Region(name, fn, channels...)`), and
+`ForRecord` replaces a dependency on the entity's key. Fields,
+mutations, `Changed`, `Version` and `VersionColumn` are unchanged.
+
+## 6. History
+
+**Version 1: per-connection subscriptions** (branch
+`t3/native-reactive-framework-improvements`, December 2026). A region
+declared its dependencies with the helpers On and OnActor, for example
+On("issues", "project_id"). Each sync registered the region's topics (`entity`,
+`entity#id`, `entity:col=val`) on the caller's SSE connection before it
+read, and a write marked the subscriptions it touched by number. It
+worked, and the benchmark and teamwork example ran on it. It also kept
+growing machinery. Every sync wrote server state per tab. A sync that
+landed on another replica needed an install over the fanout, a replay
+ring of recent changes and per-page sync numbers to stay correct; three
+review rounds kept finding ordering bugs in that handoff. A region the
+viewer lost access to had to answer not-found and stay gone until the
+next page load, because staying subscribed would have told the viewer
+when the record changed.
+
+**Version 2: permission-checked channels** (branch `t3/live-channels`).
+The owner asked for channels with an explicit join, and three designs
+(Astra, Neon, and a lead merge reviewed by Fable) converged on the one in
+section 1. It removed the subscription tables, region registration,
+installs, the replay ring, fences, tombstones, topic collapse planning and
+per-row topics. It added joins, record tags, clears and rechecks, write
+receipts, and channel values with `Feed`. The fixes from the unmerged
+`t3/live-data-sse-mailbox` branch that still applied were carried over.

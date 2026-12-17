@@ -20,9 +20,9 @@ import (
 )
 
 // Live data never carries a row the viewer cannot read: not in a frame,
-// which holds only subscription numbers, and not in a sync or mutation
-// answer, which renders as the viewer. Canary strings sit in rows u1 may
-// not read, and in a row u1 loses mid-stream.
+// which holds only addresses, commit ids and opaque record tags, and not
+// in a sync or mutation answer, which renders as the viewer. Canary
+// strings sit in rows u1 may not read, and in a row u1 loses mid-stream.
 
 func assertNoCanary(t *testing.T, where, body string) {
 	t.Helper()
@@ -43,7 +43,7 @@ func assertMutationsRefuse(t *testing.T, f *liveFixture, secret string) {
 		assertNoCanary(t, m+" answer", rec.Body.String())
 	}
 	d2, _ := f.desc("u2", "a")
-	_, body := f.sync("u1", map[string]any{"c": "c1", "subs": []map[string]any{{"i": 9, "d": d2}}})
+	_, body := f.sync("u1", map[string]any{"regions": []map[string]any{{"i": 9, "d": d2}}})
 	assertNoCanary(t, "sync with u2's descriptor", body)
 }
 
@@ -66,13 +66,12 @@ func TestLiveCanaryNeverReachesAnotherViewer(t *testing.T) {
 		secret := f.create("u2", "a", "CANARY-u2-secret")
 		moving := f.create("u1", "a", "CANARY-moving")
 
-		c := f.open("c1", "u1")
+		c := f.open("u1", "a")
 		d, _ := f.desc("u1", "a")
 		req := map[string]any{
-			"c":      "c1",
-			"subs":   []map[string]any{{"i": 1, "d": d, "tag": "stale"}},
-			"recs":   map[string]map[string]string{f.ent: {secret: "", moving: ""}},
-			"fields": map[string][]string{f.ent: {"title"}},
+			"regions": []map[string]any{{"i": 1, "d": d, "tag": "stale"}},
+			"recs":    map[string]map[string]string{f.ent: {secret: "", moving: ""}},
+			"fields":  map[string][]string{f.ent: {"title"}},
 		}
 		out, body := f.sync("u1", req)
 		if strings.Contains(body, "CANARY-u2") {
@@ -88,9 +87,13 @@ func TestLiveCanaryNeverReachesAnotherViewer(t *testing.T) {
 		if err := f.app.Live().Changed(context.Background(), f.ent, moving, nil); err != nil {
 			t.Fatal(err)
 		}
-		if got := c.take(); !slices.Contains(got, 0) || !slices.Contains(got, 1) {
-			t.Fatalf("losing a row marked %v, want the region and held records", got)
+		c.mu.Lock()
+		bumps := c.bumps
+		c.mu.Unlock()
+		if len(bumps) != 1 || bumps[0].Addr != f.addr("a") || bumps[0].Tags != nil {
+			t.Fatalf("losing a row bumped %+v, want group a, unkeyed", bumps)
 		}
+		c.take()
 		out, body = f.sync("u1", req)
 		assertNoCanary(t, "sync after losing the row", body)
 		if !slices.Contains(out.Lost[f.ent], moving) {
@@ -127,18 +130,16 @@ func TestLiveRefusesCrossSiteWrites(t *testing.T) {
 }
 
 // Security F1 (review round 2): a held id the read would refuse, or more
-// ids of one entity than an IN list takes, used to fail the sync after it
-// registered every held record, and the record the caller cannot read
-// kept marking its stream. Such a sync is now refused before anything
-// registers; one that fails later keeps none of its records
-// (livehub.TestFailedSyncKeepsNoRecords).
-func TestLiveFailedSyncForgetsLostRecords(t *testing.T) {
+// ids of one entity than an IN list takes, is refused before anything is
+// read, so the answer carries none of the held records. A write to a
+// record u1 cannot read reaches u1's stream only as its channel's
+// address and an opaque record tag.
+func TestLiveRefusedSyncReadsNothing(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, db)
 		nums := f.intKeyedEntity(t, db)
 		secret := f.create("u2", "a", "CANARY-u2")
-		other := f.create("u2", "a", "CANARY-other")
-		c := f.open("c1", "u1")
+		c := f.open("u1", "a")
 		junk := map[string]string{}
 		for i := range filter.MaxINListEntries + 1 {
 			junk[strconv.Itoa(i)] = ""
@@ -150,19 +151,34 @@ func TestLiveFailedSyncForgetsLostRecords(t *testing.T) {
 			"more ids than an IN list takes": {junk, http.StatusRequestEntityTooLarge},
 			"an id the key cannot hold":      {map[string]string{"x1": ""}, http.StatusBadRequest},
 		} {
-			rec := f.postJSON("u1", livehub.SyncPath, map[string]any{"c": "c1", "g": f.gen.Add(1),
+			rec := f.postJSON("u1", livehub.SyncPath, map[string]any{
 				"recs":   map[string]map[string]string{f.ent: {secret: ""}, nums: tc.held},
 				"fields": map[string][]string{f.ent: {"title"}, nums: {"title"}}}, nil)
 			if rec.Code != tc.want {
 				t.Errorf("%s: sync answered %d, want %d", name, rec.Code, tc.want)
 			}
-			f.update("u2", other, "x")
-			f.update("u2", secret, "y")
-			if got := c.take(); len(got) != 0 {
-				t.Errorf("%s: u2's writes marked u1's stream %v", name, got)
+			assertNoCanary(t, name, rec.Body.String())
+		}
+		f.update("u2", secret, "CANARY-y")
+		assertBumpsHideRecord(t, c, secret)
+	})
+}
+
+// assertBumpsHideRecord fails when a bump c got spells secret or the
+// canary in a tag, or carries a patch.
+func assertBumpsHideRecord(t *testing.T, c *liveConn, secret string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, b := range c.bumps {
+		for _, tag := range b.Tags {
+			if strings.Contains(tag, secret) || strings.Contains(tag, "CANARY") {
+				t.Fatalf("a bump tag spells the record: %+v", b)
 			}
 		}
-	})
+		if b.Patch != nil {
+			t.Fatalf("a record write carried a patch: %+v", b)
+		}
+	}
 }
 
 // intKeyedEntity registers a second holdable entity keyed on an integer

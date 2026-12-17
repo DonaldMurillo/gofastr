@@ -33,9 +33,12 @@ type liveSlot struct{ html, v string }
 
 // liveRec is one record the page shows. n counts versions that arrived
 // from elsewhere; u marks one that arrived while a write was in flight,
-// with p the version the page showed before it.
+// with p the version the page showed before it. rt is its record tag; hit
+// puts it in the next sync.
 type liveRec struct {
 	e, id string
+	rt    string
+	hit   bool
 	v     string
 	n     int
 	fly   bool
@@ -156,6 +159,9 @@ func (c *client) liveFields(page string) {
 		}
 		l.on = true
 		r, known := l.rec(e, id)
+		if rt := a["data-cui-live-rt"]; rt != "" {
+			r.rt = rt
+		}
 		s, v := r.slot(col), a["data-cui-live-version"]
 		if s.v == "" && s.html == "" || ordVersion.MatchString(v) && newerVersion(v, s.v) {
 			s.html, s.v = html.UnescapeString(m[1]), v
@@ -170,17 +176,23 @@ func (c *client) liveFields(page string) {
 	}
 }
 
-// heldRecords is every record the page holds, at the oldest version one
-// of its fields shows, so a field left behind is refreshed. Called with
-// c.mu held.
-func (c *client) heldRecords() (map[string]map[string]string, map[string][]string) {
+// heldRecords takes the records a bump reached into the next sync, at
+// the oldest version one of its fields shows, so a field left behind is
+// refreshed. Past liveMaxRecs the rest wait for the sync after. Called
+// with c.mu held.
+func (c *client) heldRecords() (map[string]map[string]string, map[string][]string, []*liveRec) {
 	held, fields := map[string]map[string]string{}, map[string][]string{}
-	n := 0
+	var took []*liveRec
 	for _, r := range c.live.recs {
-		if n >= liveMaxRecs {
+		if !r.hit {
+			continue
+		}
+		if len(took) >= liveMaxRecs {
+			c.live.need = true
 			break
 		}
-		n++
+		r.hit = false
+		took = append(took, r)
 		if held[r.e] == nil {
 			held[r.e] = map[string]string{}
 		}
@@ -191,7 +203,7 @@ func (c *client) heldRecords() (map[string]map[string]string, map[string][]strin
 			}
 		}
 	}
-	return held, fields
+	return held, fields, took
 }
 
 // oldest is the oldest version one of the record's fields shows, or the
@@ -252,7 +264,7 @@ type liveAnswer struct {
 func (c *client) write(ctx context.Context, e, id, column, value string) liveWrite {
 	c.mu.Lock()
 	r, opt, base := c.startWrite(e, id, column, value)
-	conn, csrf := c.live.conn, c.live.csrf
+	want, csrf := c.liveWant(), c.live.csrf
 	c.mu.Unlock()
 	if opt == nil {
 		return liveWrite{err: errNoTrigger}
@@ -261,7 +273,7 @@ func (c *client) write(ctx context.Context, e, id, column, value string) liveWri
 	key := make([]byte, 12)
 	_, _ = rand.Read(key)
 	k := hex.EncodeToString(key)
-	status, body, err := c.postMutation(ctx, opt.m, map[string]string{"e": e, "id": id, "field": column, "value": value, "v": base}, conn, csrf, k)
+	status, body, err := c.postMutation(ctx, opt.m, map[string]string{"e": e, "id": id, "field": column, "value": value, "v": base}, want, csrf, k)
 
 	var d liveAnswer
 	// An answer that does not parse is no answer: the write may have
@@ -328,6 +340,9 @@ func (c *client) endWrite(r *liveRec, status int, d liveAnswer, err error) liveW
 	// own version: the write may have committed unseen, so sync again.
 	if err != nil || status >= 500 || ok && (d.Cur == nil || own == "") {
 		c.live.all, c.live.need = true, true
+		for _, x := range c.live.recs {
+			x.hit = true
+		}
 		c.kickLocked()
 	}
 	out := liveWrite{status: status, err: err}
@@ -337,7 +352,7 @@ func (c *client) endWrite(r *liveRec, status int, d liveAnswer, err error) liveW
 	return out
 }
 
-func (c *client) postMutation(ctx context.Context, m string, body map[string]string, conn, csrf, key string) (int, []byte, error) {
+func (c *client) postMutation(ctx context.Context, m string, body map[string]string, want, csrf, key string) (int, []byte, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return 0, nil, err
@@ -348,8 +363,8 @@ func (c *client) postMutation(ctx context.Context, m string, body map[string]str
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", key)
-	if conn != "" {
-		req.Header.Set("X-Gofastr-Live", conn)
+	if want != "" {
+		req.Header.Set(liveWantHeader, want)
 	}
 	if csrf != "" {
 		req.Header.Set("X-CSRF-Token", csrf)
@@ -360,6 +375,9 @@ func (c *client) postMutation(ctx context.Context, m string, body map[string]str
 		return 0, nil, err
 	}
 	defer res.Body.Close()
+	if want != "" {
+		c.liveReceipt(res.Header.Get(liveChangesHeader))
+	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	return res.StatusCode, raw, err
 }

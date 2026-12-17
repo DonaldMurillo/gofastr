@@ -1,14 +1,14 @@
 // Live regions: swaps the HTML a sync brings into its [data-cui-live]
 // region. core-ui/live registers this file as the `live-region`
-// behaviour; it requires `live`, which numbers the regions, syncs them
-// and hands each new content to this module through
-// window.__gofastr._liveW.
+// behaviour; it requires `live`, which follows the channels each region
+// names (data-cui-live-ch), syncs the regions a bump reaches and hands
+// each answer to this module through window.__gofastr._liveW.
 (() => {
   'use strict';
   const NS = window.__gofastr ||= {};
   if (NS.loadedModules?.['live-region']) return;
   (NS.loadedModules ||= {})['live-region'] = true;
-  const L = NS._liveW, { subs, gone, scan } = L;
+  const L = NS._liveW, later = new WeakMap(), waiting = new Set();
 
   // A region holding an edit, an open menu or a sortable list (an empty
   // one included) while a drag is under way waits: its update lands
@@ -20,23 +20,26 @@
     [...el.querySelectorAll('input,textarea')].some((i) => !/^(checkbox|radio|button|submit|reset|hidden|image|file|range|color)$/.test(i.type) && i.value != i.defaultValue);
 
   function flush() {
-    for (const s of subs.values()) if (s.later && s.el.isConnected && !busyIn(s.el)) { swap(s.el, s.later); s.later = null; }
+    for (const el of waiting) if (!el.isConnected) waiting.delete(el); else if (!busyIn(el)) { swap(el, later.get(el)); later.delete(el); waiting.delete(el); }
   }
 
-  // desc names region i in a sync. A region holding content it has not
-  // swapped in yet names that content's tag, so a change back to what it
-  // shows still answers.
-  L.desc = (i) => { const s = subs.get(i); return { i, d: s.el.getAttribute('data-cui-live'), tag: s.later ? s.later.tag : s.el.getAttribute('data-cui-live-tag') || '' }; };
+  // desc describes a region in a sync. A region holding content it has
+  // not swapped in yet names that content's tag, so a change back to
+  // what it shows still answers.
+  L.desc = (el) => ({ d: el.getAttribute('data-cui-live'), tag: later.get(el)?.tag ?? el.getAttribute('data-cui-live-tag') ?? '' });
 
-  // take applies the regions' part of a sync's answer while on() says
-  // its connection is still the page's. A gone region keeps its element
-  // but loses what it showed: the viewer may no longer read it. New
+  // empty clears a region at once, an edit in it included: the viewer
+  // lost the channel it follows, or may no longer read it.
+  L.empty = (el) => { later.delete(el); waiting.delete(el); el.replaceChildren(); el.setAttribute('data-cui-live-tag', ''); };
+
+  // take applies the regions' part of a sync's answer to regs, the
+  // regions the sync sent, while ok(el) says no clear raced it. New
   // content waits in later until the region is free.
-  L.take = async (d, on) => {
-    for (const n of d.gone || []) { const s = subs.get(+n); if (s) { gone.add(s.el); subs.delete(+n); s.el.replaceChildren(); } }
-    const parts = Object.entries(d.subs || {}).map(([n, p]) => [+n, subs.get(+n), p]).filter(([, s, p]) => s && typeof p?.html == 'string');
-    if (parts.length) await NS._cssReady?.(parts.map((x) => x[2].html).join(''));
-    for (const [n, s, p] of parts) if (on() && subs.get(n) == s) s.later = p;
+  L.take = async (d, regs, ok) => {
+    for (const n of d.gone || []) { const el = regs[n]; if (el && ok(el)) L.empty(el); }
+    const parts = Object.entries(d.regions || {}).map(([n, p]) => [regs[+n], p]).filter(([el, p]) => el && typeof p?.html == 'string');
+    if (parts.length) await NS._cssReady?.(parts.map((x) => x[1].html).join(''));
+    for (const [el, p] of parts) if (ok(el)) { later.set(el, p); waiting.add(el); }
     flush();
   };
 
@@ -66,14 +69,15 @@
       if (n) { n.scrollTop = top; n.scrollLeft = left; }
     }
     if (to && !f.isConnected) el.querySelector(to)?.focus({ preventScroll: true });
-    scan(el);
+    const M = NS._moduleScanners || {};
+    M['live-field']?.(el); M['live-value']?.(el); M.live?.(el);
   }
 
   // An edit that ends lets a waiting region in: a key (Escape, or the
   // Space that drops a grabbed row) or a pointer drag that ends counts.
-  const later = () => setTimeout(flush);
-  for (const t of ['focusout', 'toggle', 'dragend', 'pointerup', 'lostpointercapture', 'keyup', 'reset', 'gofastr:formresult']) document.addEventListener(t, later, true);
+  const soon = () => setTimeout(flush);
+  for (const t of ['focusout', 'toggle', 'dragend', 'pointerup', 'lostpointercapture', 'keyup', 'reset', 'gofastr:formresult']) document.addEventListener(t, soon, true);
   (NS._moduleScanners ||= {})['live-region'] = () => {};
-  // Regions sync once this module is here to take their answers.
-  L.reread(1);
+  // A sync that waited for this module to take its answer runs now.
+  L.kick();
 })();
