@@ -13,6 +13,16 @@ func columnTopic(entity, col string, v any) string {
 }
 func columnPrefix(entity, col string) string { return entity + ":" + col + "=" }
 
+// valueTopic is the topic a By or Actor column holding v listens to: the
+// record's own topic when col is the entity's key, which every write of
+// the record marks with or without values (live/key-regions-ride-the-record).
+func (h *Hub) valueTopic(entity, col, v string) string {
+	if col == h.recordKey(entity) {
+		return recordTopic(entity, v)
+	}
+	return columnTopic(entity, col, v)
+}
+
 // topicEntity is the entity a topic belongs to.
 func topicEntity(t string) string {
 	if i := strings.IndexAny(t, "#:"); i >= 0 {
