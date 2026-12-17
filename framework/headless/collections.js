@@ -104,6 +104,10 @@
 
   function removeChip(chip) {
     const root = chip.closest('[data-hui-tag-input]');
+    const field = fieldOf(root);
+    if (field && field.disabled) return;
+    const btn = chip.querySelector('button');
+    if (btn && btn.disabled) return;
     // The hidden input this chip rode with is inside it; removing the
     // list item removes the value from the form. The sentence names
     // that value: the chip's text also holds the × glyph, and a tag
@@ -115,7 +119,6 @@
     const status = statusOf(root);
     if (status) say(status, (status.getAttribute('data-hui-tag-input-removed') || '').replaceAll('{{name}}', () => v));
     chip.remove();
-    const field = fieldOf(root);
     if (field) field.focus();
   }
 
@@ -137,7 +140,10 @@
     }
   }, true);
 
+  document.addEventListener('pointerdown', function () { suppressSubmit = false; }, true);
+
   document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' && ev.key !== ',') suppressSubmit = false;
     const t = ev.target;
     if (!t || !t.matches || !t.matches('[data-hui-tag-input-field]')) return;
     // IME composition (CJK input): the Enter that confirms a
@@ -185,10 +191,10 @@
     const chip = t.closest('[data-hui-tag-input-remove]');
     if (chip) { removeChip(chip); return; }
     const add = t.closest('[data-hui-tag-input-add]');
-    if (add) {
+    if (add && !add.disabled) {
       const root = add.closest('[data-hui-tag-input]');
       const field = fieldOf(root);
-      if (field) commit(field);
+      if (field && !field.disabled) commit(field);
     }
   });
 

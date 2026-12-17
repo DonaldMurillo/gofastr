@@ -83,10 +83,10 @@ func SearchResults(cfg SearchResultsConfig) render.HTML {
 	none := i18nui.SearchResultsNone.Text(ctx)
 
 	form := SearchInput(SearchInputConfig{
-		Name: searchQueryParam, ID: id, Action: cfg.Action, Ctx: ctx,
+		Name: searchQueryParam, ID: id, Value: cfg.Query, Action: cfg.Action, Ctx: ctx,
 		ExtraAttrs: map[string]string{
-			"value": cfg.Query, "data-search-page-input": "",
-			"autocapitalize": "none", "autocorrect": "off", "spellcheck": "false",
+			"data-search-page-input": "",
+			"autocapitalize":         "none", "autocorrect": "off", "spellcheck": "false",
 		},
 	})
 	status := render.Tag("p", map[string]string{

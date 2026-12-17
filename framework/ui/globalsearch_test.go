@@ -96,3 +96,39 @@ func TestGlobalSearchExtraAttrsOnRoot(t *testing.T) {
 		t.Errorf("global search root missing data-test:\n%s", root)
 	}
 }
+
+func TestGlobalSearchRowsFollowsIDAndClasses(t *testing.T) {
+	cfg := GlobalSearchConfig{
+		ID: "catalog-lookup", Name: "q", Label: "Search",
+		RPCPath: "/s", SignalName: "sig", NoScriptAction: "/search",
+	}
+	opts := []ComboboxOption{
+		{Label: "DatePicker", Meta: "Dates", Href: "/components/datepicker"},
+		{Label: "No results", Disabled: true},
+	}
+	got := string(cfg.Rows(opts))
+	if got != string(GlobalSearchRows(cfg.ID, opts)) {
+		t.Errorf("cfg.Rows and GlobalSearchRows diverged:\n%s", got)
+	}
+	for _, want := range []string{
+		`id="catalog-lookup-listbox-opt-0"`,
+		`class="fui-global-search__option"`,
+		`class="fui-global-search__option-label"`,
+		`class="fui-global-search__option-meta"`,
+		`href="/components/datepicker"`,
+		`aria-disabled="true"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("GlobalSearchRows missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestGlobalSearchRowsRequiresID(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic on empty id")
+		}
+	}()
+	GlobalSearchRows("", nil)
+}

@@ -33,18 +33,16 @@ func TestDataTableFitAndHeaderAlignment(t *testing.T) {
 	box := func(v string) render.HTML {
 		return ui.Checkbox(ui.ToggleConfig{Name: "ids", Value: v, ID: "sel-" + v, Label: "Select " + v, LabelHidden: true})
 	}
-	tbl := ui.DataTable(ui.DataTableConfig{
+	tbl := ui.DataTableRows(ui.DataTableConfig{
 		Path: "/x",
-		Columns: []ui.Column{
-			{Key: "pick", SelectAll: "ids", Fit: true},
-			{Key: "name", Header: "Name", Sortable: true},
-			{Key: "amount", Header: "Amount", Sortable: true, Align: "end"},
-			{Key: "menu", Fit: true, Align: "end"},
-		},
-		Rows: []ui.Row{
-			{ID: "r1", Cells: map[string]render.HTML{"pick": box("1"), "name": render.Text("INV-1010"), "amount": render.Text("$99.00"), "menu": render.Text("…")}},
-			{ID: "r2", Cells: map[string]render.HTML{"pick": box("2"), "name": render.Text("INV-1011"), "amount": render.Text("$299.00"), "menu": render.Text("…")}},
-		},
+	}, []ui.Column{
+		{Key: "pick", SelectAll: "ids", Fit: true},
+		{Key: "name", Header: "Name", Sortable: true},
+		{Key: "amount", Header: "Amount", Sortable: true, Align: "end"},
+		{Key: "menu", Fit: true, Align: "end"},
+	}, []ui.Row{
+		{ID: "r1", Cells: map[string]render.HTML{"pick": box("1"), "name": render.Text("INV-1010"), "amount": render.Text("$99.00"), "menu": render.Text("…")}},
+		{ID: "r2", Cells: map[string]render.HTML{"pick": box("2"), "name": render.Text("INV-1011"), "amount": render.Text("$299.00"), "menu": render.Text("…")}},
 	})
 	body := `<div style="width: 900px; padding: 16px">` + string(tbl) + `</div>`
 	srv := themeTestPageWithHead(t, head, body)
@@ -97,5 +95,5 @@ func TestDataTableRefusesFitWithWrap(t *testing.T) {
 			t.Fatalf("a column with Fit and Wrap rendered: %v", r)
 		}
 	}()
-	ui.DataTable(ui.DataTableConfig{Columns: []ui.Column{{Key: "note", Header: "Note", Fit: true, Wrap: true}}})
+	ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "note", Header: "Note", Fit: true, Wrap: true}}, nil)
 }

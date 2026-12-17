@@ -120,3 +120,26 @@ func TestLinkExtraAttrsCannotOverrideOwned(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkExternalSetsBlankAndNoopenerAndOwnsTargetRel(t *testing.T) {
+	h := string(Link(LinkConfig{
+		Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui",
+		Text:     "Package docs",
+		External: true,
+		ExtraAttrs: map[string]string{
+			"target": "_self",
+			"rel":    "opener",
+		},
+	}))
+	root := rootOpeningTag(t, h)
+	for _, want := range []string{`target="_blank"`, `rel="noopener noreferrer"`} {
+		if !strings.Contains(root, want) {
+			t.Errorf("External link missing %s:\n%s", want, root)
+		}
+	}
+	for _, banned := range []string{"_self", `"opener"`} {
+		if strings.Contains(root, banned) {
+			t.Errorf("External link allowed ExtraAttrs override %q:\n%s", banned, root)
+		}
+	}
+}

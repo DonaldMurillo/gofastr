@@ -18,12 +18,9 @@ func TestPrintPreservesDataTableCellStyles(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
-	amount := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "amount", Header: "Amount", Align: "end"}},
-		Rows: []ui.Row{
-			{Cells: map[string]render.HTML{"amount": render.Text("$24.00")}},
-			{Cells: map[string]render.HTML{"amount": render.Text("$18.00")}},
-		},
+	amount := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "amount", Header: "Amount", Align: "end"}}, []ui.Row{
+		{Cells: map[string]render.HTML{"amount": render.Text("$24.00")}},
+		{Cells: map[string]render.HTML{"amount": render.Text("$18.00")}},
 	})
 	body := string(amount) + `<table id="plain"><tbody><tr><td>Summary</td></tr></tbody></table>`
 	b := New(Config{DefaultAccess: Public, AppCSSURL: "/app.css"}).Document(Document{Name: "doc", Path: "/doc", Build: docBuild(body)})

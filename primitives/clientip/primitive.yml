@@ -63,6 +63,12 @@ invariants:
     rule: The first plaintext request whose X-Forwarded-Proto is one https value from a peer the trusted list does not hold logs one slog warning per process from whichever of Scheme and IsHTTPS sees it first, naming the peer and telling the reader to list it in AppConfig.TrustedProxies or uihost.WithTrustedProxies if it is their reverse proxy; a trusted peer, direct TLS, plain HTTP and a header that is not one https value log nothing.
     enforced_by:
       - test: internal/clientip.TestIgnoredForwardedHTTPSIsLoggedOnce
+  - id: scheme-folds-ascii-case-and-emits-lowercase
+    rule: Scheme accepts http and https in any ASCII case via asciicase (refusing non-ASCII look-alikes, lists and padded values) so it agrees with IsHTTPS, and always emits canonical lowercase http or https.
+    enforced_by:
+      - test: internal/clientip.TestSchemeFoldsASCIICaseAndEmitsLowercase
+      - test: framework/pluginhost.TestFramedAssetsRefusePoisonedOrigin
+      - test: framework.TestSweepAgentsForwardedProtoMustBeExactScheme
 decisions:
   - id: rightmost-untrusted-hop
     date: 2026-11-29
@@ -104,3 +110,11 @@ decisions:
       - option: Keep dropping the entry.
         why: Each surface handled the emptied list its own way (middleware fell back to the App's list, uihost trusted nothing, ratelimit.Config with TrustForwardedFor trusted every peer), so one typo meant three different trust decisions, none of them reported.
     upholds: [configured-typo-panics, empty-list-falls-back]
+  - id: rfc3986-lowercase-scheme
+    date: 2026-12-17
+    status: accepted
+    decision: Scheme folds ASCII case on X-Forwarded-Proto via asciicase and always returns lowercase http or https (RFC 3986 section 3.1), matching IsHTTPS so uppercase HTTPS from proxies like IIS/ARR works without emitting uppercase schemes in CSP origins or well-known URLs.
+    rejected:
+      - option: Keep Scheme exact-lowercase while IsHTTPS folds ASCII case.
+        why: Cookies and HSTS saw HTTPS while CSP origins and absolute links fell back to http or answered 400 on the same request.
+    upholds: [scheme-folds-ascii-case-and-emits-lowercase]

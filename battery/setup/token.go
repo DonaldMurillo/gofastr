@@ -26,8 +26,21 @@ func tokenEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-func setSetupCookie(w http.ResponseWriter, r *http.Request, cookieValue string) {
-	secure := handler.IsHTTPS(r)
+func hasASCIIForwardedHTTPS(r *http.Request) bool {
+	lines := r.Header.Values("X-Forwarded-Proto")
+	if len(lines) == 0 {
+		return false
+	}
+	for _, v := range lines {
+		if len(v) != 5 || (v[0]|0x20) != 'h' || (v[1]|0x20) != 't' || (v[2]|0x20) != 't' || (v[3]|0x20) != 'p' || (v[4]|0x20) != 's' {
+			return false
+		}
+	}
+	return true
+}
+
+func setSetupCookie(w http.ResponseWriter, r *http.Request, cookieValue string, trustAnyForwardedHTTPS bool) {
+	secure := handler.IsHTTPS(r) || (trustAnyForwardedHTTPS && hasASCIIForwardedHTTPS(r))
 	http.SetCookie(w, &http.Cookie{
 		Name:     setupCookieName,
 		Value:    cookieValue,

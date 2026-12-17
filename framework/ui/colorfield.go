@@ -22,6 +22,8 @@ type ColorFieldConfig struct {
 	TextID string
 	// Required marks the submitted text input as required.
 	Required bool
+	// Disabled disables both the swatch and the hex text input.
+	Disabled bool
 	// SwatchLabel is required, and names the text input when TextLabel
 	// is empty; the swatch is named by PickColor plus Name.
 	SwatchLabel string
@@ -83,6 +85,7 @@ func ColorField(cfg ColorFieldConfig) render.HTML {
 	return colorFieldStyle.WrapHTML(headless.Color(headless.ColorProps{
 		Name:        cfg.Name,
 		Value:       cfg.Value,
+		Disabled:    cfg.Disabled,
 		Required:    cfg.Required || cfg.Field.Required,
 		Invalid:     cfg.Field.Invalid,
 		ID:          id,

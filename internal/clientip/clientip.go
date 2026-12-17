@@ -40,9 +40,7 @@ func ParseProxies(entries []string) Proxies {
 	return p
 }
 
-// MustParseProxies is ParseProxies for configuration: it panics, naming
-// setting, on an entry that is neither blank nor an IP or CIDR, so a typo
-// stops the app at startup instead of quietly trusting nothing.
+// MustParseProxies is ParseProxies for config, panicking with setting on non-IP/CIDR entries.
 func MustParseProxies(setting string, entries []string) Proxies {
 	for _, e := range entries {
 		e = strings.TrimSpace(e)
@@ -66,8 +64,7 @@ func WithTrusted(ctx context.Context, p Proxies) context.Context {
 	return context.WithValue(ctx, trustedKey{}, p)
 }
 
-// TrustedFrom returns the Proxies WithTrusted stored on ctx, or the zero
-// value.
+// TrustedFrom returns the Proxies stored on ctx, or the zero value.
 func TrustedFrom(ctx context.Context) Proxies {
 	p, _ := ctx.Value(trustedKey{}).(Proxies)
 	return p
@@ -156,8 +153,8 @@ func RateKey(addr string) string {
 }
 
 // Scheme is https over TLS and http otherwise, unless a trusted peer sends
-// X-Forwarded-Proto; ok is false when that header is not exactly http or
-// https, a header whose lines disagree included.
+// X-Forwarded-Proto; ok is false when that header is not ASCII http or https
+// (emitted lowercase), a header whose lines disagree included.
 func Scheme(r *http.Request, trusted Proxies) (scheme string, ok bool) {
 	scheme = "http"
 	if r.TLS != nil {
@@ -169,15 +166,17 @@ func Scheme(r *http.Request, trusted Proxies) (scheme string, ok bool) {
 		}
 		return scheme, true
 	}
-	p, single := forwardedProto(r, func(a, b string) bool { return a == b })
+	p, single := forwardedProto(r, asciicase.EqualFold)
 	if !single {
 		return scheme, false
 	}
-	switch p {
-	case "":
+	switch {
+	case p == "":
 		return scheme, true
-	case "http", "https":
-		return p, true
+	case asciicase.EqualFold(p, "http"):
+		return "http", true
+	case asciicase.EqualFold(p, "https"):
+		return "https", true
 	default:
 		return scheme, false
 	}
@@ -199,13 +198,10 @@ func IsHTTPS(r *http.Request, trusted Proxies) bool {
 	return single && asciicase.EqualFold(p, "https")
 }
 
-// ProxyHint logs, at most once, that a peer may be a reverse proxy missing
-// from the trusted list, and names the settings that list it. The zero value
-// is ready.
+// ProxyHint logs at most once when a peer may be an unlisted reverse proxy.
 type ProxyHint struct{ logged atomic.Bool }
 
-// Warn logs what went wrong, followed by the fix, the first time it is
-// called on h.
+// Warn logs what and the fix hint on the first call to h.
 func (h *ProxyHint) Warn(what string, args ...any) {
 	if h.logged.Load() || !h.logged.CompareAndSwap(false, true) {
 		return

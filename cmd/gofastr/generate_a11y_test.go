@@ -66,7 +66,7 @@ func TestGenerateScreenFromA11yBuilds(t *testing.T) {
 		`ui.NumberField(`,
 		`ui.Switch(`,
 		`ui.Checkbox(ui.ToggleConfig{Ctx: ctx, Name: "i_agree", Label: "I agree", Checked: true`,
-		`ui.DataTable(ui.DataTableConfig{Caption: "Recent signups", CaptionHidden: true`,
+		`ui.DataTableRows(ui.DataTableConfig{Caption: "Recent signups", CaptionHidden: true`,
 		`ui.Link(ui.LinkConfig{Href: "/terms", Text: "Terms"`,
 		`html.UnorderedList(`,
 		`ui.Callout(`,

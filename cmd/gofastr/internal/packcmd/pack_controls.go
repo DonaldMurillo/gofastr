@@ -12,13 +12,42 @@ func reverseControlBlock(call *ast.CallExpr, helpers map[string]ast.Expr) (appsp
 		"ui.TextField": "text_field", "ui.NumberField": "number_field",
 		"ui.Checkbox": "checkbox", "ui.Switch": "switch",
 		"ui.Select": "select_field", "ui.RadioGroup": "radio_group",
-		"ui.DataTable": "data_table", "html.OrderedList": "item_list",
+		"ui.DataTableRows": "data_table", "html.OrderedList": "item_list",
 		"html.UnorderedList": "item_list", "html.Nav": "nav_links",
 	}[callSel(call)]
 	if kind == "" || len(call.Args) == 0 {
 		return appspec.AppSpecBlock{}, false
 	}
 	config := cfgOf(call, 0)
+	props := reverseControlProps(config)
+	result := block(kind, props)
+	switch kind {
+	case "action_button":
+		reverseButtonProps(props, config)
+	case "custom_form":
+		result.Children = reverseControlChildren(call, helpers)
+	case "select_field", "radio_group":
+		if choices := reverseControlChoices(config["Options"], kind == "radio_group"); len(choices) > 0 {
+			props["options"] = choices
+		}
+	case "data_table":
+		if len(call.Args) != 3 {
+			return appspec.AppSpecBlock{}, false
+		}
+		reverseControlTable(props, call.Args[1], call.Args[2])
+	case "item_list":
+		putBool(props, "ordered", callSel(call) == "html.OrderedList")
+		result.Children = reverseListItems(call, helpers)
+	case "nav_links":
+		result.Children = reverseNavLinks(props, call, helpers)
+	}
+	if len(props) == 0 {
+		result.Props = nil
+	}
+	return result, true
+}
+
+func reverseControlProps(config map[string]ast.Expr) map[string]any {
 	props := map[string]any{}
 	for prop, field := range map[string]string{
 		"name": "Name", "label": "Label", "placeholder": "Placeholder", "help": "Help",
@@ -33,46 +62,42 @@ func reverseControlBlock(call *ast.CallExpr, helpers map[string]ast.Expr) (appsp
 	} {
 		putBool(props, prop, appspec.AstBool(config[field]))
 	}
-	result := block(kind, props)
-	switch kind {
-	case "action_button":
-		putStr(props, "variant", buttonVariant(config["Variant"]))
-		if props["variant"] == "primary" {
-			delete(props, "variant")
-		}
-		if props["type"] == "button" {
-			delete(props, "type")
-		}
-	case "custom_form":
-		result.Children = reverseControlChildren(call, helpers)
-	case "select_field", "radio_group":
-		if choices := reverseControlChoices(config["Options"], kind == "radio_group"); len(choices) > 0 {
-			props["options"] = choices
-		}
-	case "data_table":
-		reverseControlTable(props, config)
-	case "item_list":
-		putBool(props, "ordered", callSel(call) == "html.OrderedList")
-		for _, argument := range call.Args[1:] {
-			if item, ok := argument.(*ast.CallExpr); ok && callSel(item) == "html.ListItem" {
-				result.Children = append(result.Children, reverseControlChildren(item, helpers)...)
-			}
-		}
-	case "nav_links":
-		if len(call.Args) == 2 {
-			if cluster, ok := call.Args[1].(*ast.CallExpr); ok && callSel(cluster) == "ui.Cluster" {
-				putStr(props, "gap", reverseGap(appspec.AstSelName(cfgOf(cluster, 0)["Gap"])))
-				if props["gap"] == "md" {
-					delete(props, "gap")
-				}
-				result.Children = reverseControlChildren(cluster, helpers)
-			}
+	return props
+}
+
+func reverseButtonProps(props map[string]any, config map[string]ast.Expr) {
+	putStr(props, "variant", buttonVariant(config["Variant"]))
+	if props["variant"] == "primary" {
+		delete(props, "variant")
+	}
+	if props["type"] == "button" {
+		delete(props, "type")
+	}
+}
+
+func reverseListItems(call *ast.CallExpr, helpers map[string]ast.Expr) []appspec.AppSpecBlock {
+	var children []appspec.AppSpecBlock
+	for _, argument := range call.Args[1:] {
+		if item, ok := argument.(*ast.CallExpr); ok && callSel(item) == "html.ListItem" {
+			children = append(children, reverseControlChildren(item, helpers)...)
 		}
 	}
-	if len(props) == 0 {
-		result.Props = nil
+	return children
+}
+
+func reverseNavLinks(props map[string]any, call *ast.CallExpr, helpers map[string]ast.Expr) []appspec.AppSpecBlock {
+	if len(call.Args) != 2 {
+		return nil
 	}
-	return result, true
+	cluster, ok := call.Args[1].(*ast.CallExpr)
+	if !ok || callSel(cluster) != "ui.Cluster" {
+		return nil
+	}
+	putStr(props, "gap", reverseGap(appspec.AstSelName(cfgOf(cluster, 0)["Gap"])))
+	if props["gap"] == "md" {
+		delete(props, "gap")
+	}
+	return reverseControlChildren(cluster, helpers)
 }
 
 func reverseControlChildren(call *ast.CallExpr, helpers map[string]ast.Expr) []appspec.AppSpecBlock {
@@ -110,8 +135,8 @@ func reverseControlChoices(expression ast.Expr, radio bool) []any {
 	return choices
 }
 
-func reverseControlTable(props map[string]any, config map[string]ast.Expr) {
-	columns, ok := config["Columns"].(*ast.CompositeLit)
+func reverseControlTable(props map[string]any, columnExpr, rowExpr ast.Expr) {
+	columns, ok := columnExpr.(*ast.CompositeLit)
 	if !ok {
 		return
 	}
@@ -122,7 +147,7 @@ func reverseControlTable(props map[string]any, config map[string]ast.Expr) {
 		headers = append(headers, appspec.AstString(fields["Header"]))
 	}
 	putStrs(props, "columns", headers)
-	rows, ok := config["Rows"].(*ast.CompositeLit)
+	rows, ok := rowExpr.(*ast.CompositeLit)
 	if !ok {
 		return
 	}

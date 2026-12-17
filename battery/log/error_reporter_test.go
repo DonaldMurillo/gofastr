@@ -169,3 +169,26 @@ func TestRecoveryReraisesAbortHandler(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	t.Fatal("recovery swallowed http.ErrAbortHandler")
 }
+
+// TestRecoveryMiddleware_ReportsCyclicPanicValue: fmt.Sprint of a map that
+// holds itself recurses until the stack overflows, a fatal error that
+// killed the process from inside the recovery middleware. The report now
+// carries the value's Go type and the request still gets its 500.
+func TestRecoveryMiddleware_ReportsCyclicPanicValue(t *testing.T) {
+	rep := &recordingReporter{}
+	h := recoveryMiddleware(rep)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		m := map[string]any{}
+		m["self"] = m
+		panic(m)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/cyclic", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if len(rep.reports) != 1 || rep.reports[0].Error != "<map[string]interface {}>" {
+		t.Fatalf("reports = %+v, want one with the type fallback", rep.reports)
+	}
+}

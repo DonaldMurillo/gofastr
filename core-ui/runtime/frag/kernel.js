@@ -112,29 +112,8 @@
   // -----------------------------------------------------------------------
   const state = {};
 
-  // -----------------------------------------------------------------------
-  // Router: known routes from screen registration
-  // -----------------------------------------------------------------------
-  const routes = new Map(); // path → { preload, layouts, redirect, docScripts }
+  // The path the router shows (nav.js owns the route table itself).
   let currentPath = location.pathname + location.search;
-
-  const registerRoutes = (routeList) => {
-    if (!Array.isArray(routeList)) return;
-    for (const r of routeList) {
-      routes.set(r.path ?? r.Path, {
-        // Prefetch mode: '' (never) | 'hover' | 'visible' | 'eager'.
-        preload: r.preload ?? r.Preload ?? '',
-        // Layout chain as layer keys, outermost → innermost.
-        layouts: r.layouts ?? r.Layouts ?? [],
-        redirect: r.redirect ?? r.Redirect ?? '',
-        // Document-lifetime scripts in scope for this route (src
-        // values). Nav compares the destination's set against the live
-        // document's data-cui-doc scripts; a difference is a document
-        // boundary, never a partial swap.
-        docScripts: r.docScripts ?? r.DocScripts ?? [],
-      });
-    }
-  };
 
   // Hydrate routes + catalog from inline <script type="application/json">
   // blocks the SSR emits. The browser treats them as inert data (not
@@ -190,11 +169,6 @@
     if (sg) window.__gofastr_signals_seed = sg;
   }
 
-  // Bootstrap routes from injected data
-  if (Array.isArray(window.__gofastr_routes)) {
-    registerRoutes(window.__gofastr_routes);
-  }
-
   // -----------------------------------------------------------------------
   // Helpers
   // -----------------------------------------------------------------------
@@ -225,14 +199,17 @@
     try { return n.toLocaleString(document.documentElement.lang || undefined); } catch (_) { return n.toLocaleString(); }
   };
   const closestAttr = (el, attr) => {
-    const node = el.closest(`[${CSS.escape(attr)}]`);
-    return node?.getAttribute(attr) ?? null;
+    const node = _E('closest', el, `[${CSS.escape(attr)}]`);
+    return _E('getAttribute', node, attr) ?? null;
   };
 
   const collectParams = (el) => {
-    if (!el?.attributes) return {};
+    const attrs = typeof Element === 'function'
+      ? (el instanceof Element ? Object.getOwnPropertyDescriptor(Element.prototype, 'attributes').get.call(el) : null)
+      : el?.attributes;
+    if (!attrs) return {};
     const params = {};
-    for (const a of el.attributes) {
+    for (const a of attrs) {
       if (a.name.startsWith('data-param-')) {
         params[a.name.slice('data-param-'.length)] = a.value;
       }
@@ -255,6 +232,21 @@
   const _fetch = (input, init) => {
     const t = window.__gofastr_transport;
     return typeof t === 'function' ? t(input, init) : fetch(input, init);
+  };
+
+  // A persistent disclosure's arrival state, one rule for nav's boot
+  // pass and headless-disclosure (NS._restoreDisclosure), in the kernel
+  // so the embed composition, which has no nav, carries it too: open
+  // while it holds the current page's link (the data-cui-activelink mark
+  // the activelink module owns), else as the session stored it. A
+  // disclosure already in that state is left untouched, so restoring
+  // writes no open attribute the module would record as the reader's
+  // choice.
+  const _restoreDisclosure = (d) => {
+    const k = d.getAttribute('data-hui-disclosure-persist');
+    let s = null;
+    try { s = d.querySelector('a[data-cui-activelink][aria-current="page"]') ? '1' : sessionStorage.getItem('gofastr.disclosure.' + encodeURIComponent(k)); } catch (_) {}
+    if (k && (s === '1' || s === '0')) d.toggleAttribute('open', s === '1');
   };
 
   // Trusted Types: the one policy (core/middleware.TrustedTypesPolicy) for every
@@ -282,6 +274,7 @@
     _markup: '2',
     _html,
     _scriptURL,
+    _restoreDisclosure,
 
     /** fetch through the host transport when a host installed one.
         Same-origin requests from modules, batteries and app scripts go
@@ -373,9 +366,6 @@
 
     handlers,
 
-
-    /** Register routes dynamically */
-    registerRoutes,
 
     /** Get current path */
     get currentPath() { return currentPath; },
@@ -524,7 +514,7 @@
     loadComponentCSS(name) {
       if (!name || this._pendingLinks.has(name)) return;
       if (document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]')) return;
-      const e = (window.__gofastr_catalog || {})[name];
+      const e = window.__gofastr_catalog?.[name];
       if (!e) return;
       this._pendingLinks.add(name);
       const link = document.createElement('link');
@@ -555,11 +545,13 @@
     // root (data-cui-scope) under root names. Descendants only: a
     // caller whose swapped element may itself be a root scans its
     // parent (swapShell).
-    scanAndLoadCSS(root) {
-      if (!root?.querySelectorAll) return;
-      root.querySelectorAll('[data-cui-comp],[data-cui-scope]').forEach((el) => {
-        this.loadComponentCSS(el.dataset.cuiComp);
-        this.loadComponentCSS(el.dataset.cuiScope);
+    scanAndLoadCSS(root, names) {
+      root?.querySelectorAll?.('[data-cui-comp],[data-cui-scope]').forEach(({dataset}) => {
+        for (const name of [dataset.cuiComp, dataset.cuiScope]) {
+          if (!name) continue;
+          this.loadComponentCSS(name);
+          names?.push(name);
+        }
       });
     },
     // Starts the sheets of the components under root and resolves once
@@ -568,21 +560,19 @@
     // Sheets root does not render (idle prewarms, a prefetch's) are not
     // waited on. Each wait is bounded: a stalled fetch fires neither
     // load nor error, and <link> has no timeout of its own.
-    async _sheetsFor(root) {
+    async _sheetsFor(root, ...names) {
       // A first-paint subset whose full bundle is not linked yet: the
       // fullbundle module links it, so wait for that module first,
       // bounded like a sheet. One wait, then on: a marker the module
       // does not spend (page content, a module from another release)
       // must not send the wait back to the module forever.
       if (document.querySelector('[data-cui-bundle-href]')) await new Promise((r) => { this.loadModule('fullbundle').then(r, r); setTimeout(r, 3000); });
-      this.scanAndLoadCSS(root);
+      this.scanAndLoadCSS(root, names);
       const links = new Set();
-      root.querySelectorAll?.('[data-cui-comp],[data-cui-scope]').forEach((el) => {
-        for (const n of [el.dataset.cuiComp, el.dataset.cuiScope]) {
-          const l = n && (document.querySelector('link[data-cui-style="' + CSS.escape(n) + '"]') || document.querySelector('link[data-cui-bundle]'));
-          if (l && !l.sheet && !this._sheetDone.has(l)) links.add(l);
-        }
-      });
+      for (const name of names) {
+        const link = document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') || document.querySelector('link[data-cui-bundle]');
+        if (link && !link.sheet && !this._sheetDone.has(link)) links.add(link);
+      }
       return Promise.all([...links].map((l) => new Promise((r) => {
         l.addEventListener('load', r);
         l.addEventListener('error', r);
@@ -611,14 +601,12 @@
       if (this._idleFlushing || !this._idleQueue.length) return;
       this._idleFlushing = true;
       const rIC = window.requestIdleCallback || ((fn) => setTimeout(fn, 200));
-      const self = this;
       rIC(() => {
         try {
-          const n = self._idleQueue.shift();
-          if (n) self.loadComponentCSS(n);
+          this.loadComponentCSS(this._idleQueue.shift());
         } finally {
-          self._idleFlushing = false;
-          if (self._idleQueue.length) self._flushIdle();
+          this._idleFlushing = false;
+          this._flushIdle();
         }
       });
     },

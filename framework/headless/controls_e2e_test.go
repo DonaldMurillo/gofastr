@@ -142,6 +142,43 @@ func TestE2E_ControlsRangePairClampsAndSpeaksInServerWords(t *testing.T) {
 	}
 }
 
+// When both thumbs stack in the upper half (especially at Max), the
+// low thumb rises above the high thumb so a pointer/touch drag can pull
+// low back down instead of hitting high and clamping at Max; once
+// separated (or stacked at Min), the override clears.
+func TestE2E_ControlsRangePairStackedAtMaxRaisesLowThumb(t *testing.T) {
+	body := RangeSlider(RangeSliderProps{Name: "lat", Label: "Latency",
+		Min: 0, Max: 200, ValueLow: new(200), ValueHigh: new(200), ShowValue: true}, nil)
+	b := startBehaviorServer(t, string(body))
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, controlsLoadedExpr(ControlsBehaviorName)) {
+		t.Fatal("the pair marker never loaded headless-controls")
+	}
+	// Arrival pass marks low top when SSR starts stacked at Max.
+	if !pollTrue(ctx, `document.getElementById('lat-min').hasAttribute('data-hui-range-slider-top')`) {
+		t.Fatal("stacked thumbs at Max did not mark low thumb top")
+	}
+	// Pulling low down clears the marker once thumbs separate.
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`const lo = document.getElementById('lat-min'); lo.value = 120; lo.dispatchEvent(new Event('input', {bubbles:true}))`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `!document.getElementById('lat-min').hasAttribute('data-hui-range-slider-top')`) {
+		t.Fatal("separating thumbs did not clear data-hui-range-slider-top")
+	}
+	// Stacking both at Min keeps high on top (no top marker on low) so high can drag right.
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const lo = document.getElementById('lat-min'), hi = document.getElementById('lat-max');
+		lo.value = 0; lo.dispatchEvent(new Event('input', {bubbles:true}));
+		hi.value = 0; hi.dispatchEvent(new Event('input', {bubbles:true}));
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `!document.getElementById('lat-min').hasAttribute('data-hui-range-slider-top')`) {
+		t.Fatal("stacked thumbs at Min should keep high thumb on top")
+	}
+}
+
 // The animated counter walks from its recorded start to the SSR value
 // and lands on it exactly; an unanimated counter never needs the
 // module at all.

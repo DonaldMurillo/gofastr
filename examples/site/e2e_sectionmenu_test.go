@@ -15,7 +15,11 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
+
+const docsTrigger = `header [data-cui-open="docs-section-menu"]`
+const outlineTrigger = `button[popovertarget="doc-outline"]:not([popovertargetaction])`
 
 // sheetOpen waits until the named modal widget is mounted and visible,
 // its demand-loaded stylesheet has applied, the page is scroll-locked,
@@ -57,7 +61,7 @@ func scrollSettled(js string) chromedp.Action[chromedp.Void] {
 // animation, so a tap lands where its link has come to rest.
 const phoneSheetSettled = `document.querySelector('.cui-phone-sheet__sheet').getAnimations({subtree:true}).every(a=>a.playState!=='running')`
 
-// Desktop: the menu is a rail (trigger hidden, groups force-expanded) and the
+// Desktop: the menu is a rail (trigger hidden, active group open) and the
 // current item is highlighted with the primary-coloured left border.
 func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
 	if testing.Short() {
@@ -70,7 +74,7 @@ func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/docs/entity-declarations"),
 		chromedp.WaitReady(chromedp.CSS(`[data-cui-comp="cui-section-menu"]`)),
-		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.cui-sheet-pill')).display`, &triggerDisplay),
+		chromedptest.EvalInto(`document.querySelector('`+docsTrigger+`').checkVisibility() ? 'visible' : 'none'`, &triggerDisplay),
 		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.cui-section-menu__rail')).display`, &railDisplay),
 		// The docs rail is static chrome in the docs layer: the runtime's
 		// active-link sweep marks the current doc (aria-current), not the
@@ -91,6 +95,54 @@ func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
 	}
 }
 
+// Following an in-page link (same layout or across to the /headless layout)
+// must reveal the newly active item inside the desktop rail.
+func TestE2E_SectionMenu_RailRefocusesOnInPageLink(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+
+	inView := func(href string) string {
+		return `(() => {
+			const rail = document.querySelector('.cui-section-menu__rail');
+			const a = rail && rail.querySelector('a[href="` + href + `"][aria-current="page"]');
+			if (!a || !a.getClientRects().length) return false;
+			let box = a.parentElement;
+			while (box && box !== document.body) {
+				const o = getComputedStyle(box).overflowY;
+				if ((o === 'auto' || o === 'scroll') && box.scrollHeight > box.clientHeight) break;
+				box = box.parentElement;
+			}
+			if (!box || box === document.body) return false;
+			const b = box.getBoundingClientRect();
+			const head = a.closest('.cui-section-menu__group')?.querySelector('.cui-section-menu__group-summary');
+			const top = b.top + (head && !head.contains(a) ? head.getBoundingClientRect().height : 0);
+			const r = a.getBoundingClientRect();
+			return r.top >= top - 1 && r.bottom <= b.bottom - 4;
+		})()`
+	}
+
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/components/link"),
+		pageReady(),
+		waitFor(inView("/components/link")),
+		// Follow an in-page link to a component in a different subgroup.
+		chromedp.Click(chromedp.CSS(`#example a[href="/components/form"]`)),
+		waitFor(`location.pathname === '/components/form'`),
+		waitFor(inView("/components/form")),
+		// Navigate back to /components/link and follow its cross-layout link to /headless/button.
+		chromedp.Navigate(base+"/components/link"),
+		pageReady(),
+		chromedp.Click(chromedp.CSS(`#headless a[href="/headless/button"]`)),
+		waitFor(`location.pathname === '/headless/button'`),
+		waitFor(inView("/headless/button")),
+	); err != nil {
+		t.Fatalf("rail refocus on in-page link: %v", err)
+	}
+}
+
 // Mobile: the trigger opens the framework drawer. Asserts no layout shift, a
 // scroll-locked backdrop, and close-on-outside-click (the two reported bugs).
 func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {
@@ -100,7 +152,7 @@ func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 
-	const drawer = "components-section-menu"
+	const drawer = "docs-section-menu"
 	var viewportW, triggerTopBefore, triggerTopAfter float64
 	var overflowClosed, overflowOpen, overflowAfterBackdrop string
 	var backdropPresent bool
@@ -108,15 +160,15 @@ func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 812, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/components/dropdown"),
-		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.WaitReady(chromedp.CSS(docsTrigger)),
 		pageReady(),
 		chromedptest.EvalInto(`window.innerWidth`, &viewportW),
 		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowClosed),
-		chromedptest.EvalInto(`document.querySelector('.cui-sheet-pill').getBoundingClientRect().top`, &triggerTopBefore),
+		chromedptest.EvalInto(`document.querySelector('`+docsTrigger+`').getBoundingClientRect().top`, &triggerTopBefore),
 		// Open the drawer.
-		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.Click(chromedp.CSS(docsTrigger)),
 		sheetOpen(drawer), // lazy widget chrome + open
-		chromedptest.EvalInto(`document.querySelector('.cui-sheet-pill').getBoundingClientRect().top`, &triggerTopAfter),
+		chromedptest.EvalInto(`document.querySelector('`+docsTrigger+`').getBoundingClientRect().top`, &triggerTopAfter),
 		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowOpen),
 		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="`+drawer+`"]:modal')`, &backdropPresent),
 		// Close on OUTSIDE click: tap the dim strip above the bottom sheet
@@ -159,7 +211,7 @@ func TestE2E_SectionMenu_CloseButtonAndScrollPreserved(t *testing.T) {
 	}
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
-	const drawer = "components-section-menu"
+	const drawer = "docs-section-menu"
 
 	var closeVisible bool
 	var scrollBefore, scrollAfterOpen, scrollAfterClose float64
@@ -169,13 +221,13 @@ func TestE2E_SectionMenu_CloseButtonAndScrollPreserved(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 812, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/components/dropdown"),
-		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.WaitReady(chromedp.CSS(docsTrigger)),
 		pageReady(),
 		// Scroll the page down so an open/close scroll jump would be visible.
 		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 600)`),
 		scrolledTo("600"),
 		chromedptest.EvalInto(`window.scrollY`, &scrollBefore),
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('.cui-sheet-pill').click()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('`+docsTrigger+`').click()`),
 		sheetOpen(drawer),
 		chromedptest.EvalInto(`window.scrollY`, &scrollAfterOpen),
 		// The × close button must be visible inside the drawer.
@@ -210,21 +262,23 @@ func TestE2E_SectionMenu_DrawerClosesOnNav(t *testing.T) {
 	}
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
-	const drawer = "components-section-menu"
+	const drawer = "docs-section-menu"
 
 	var pathBefore, pathAfter, overflowAfter string
 	if err := chromedp.Do(ctx,
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 812, DeviceScaleFactor: 1, Mobile: true}),
-		chromedp.Navigate(base+"/components/dropdown"),
-		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.Navigate(base+"/components/"),
+		chromedp.WaitReady(chromedp.CSS(docsTrigger)),
 		pageReady(),
-		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
+		waitFor(`!document.querySelector('`+outlineTrigger+`') && document.querySelector('`+docsTrigger+`').checkVisibility()`),
+		chromedp.Click(chromedp.CSS(docsTrigger)),
 		sheetOpen(drawer),
 		chromedptest.EvalInto(`location.pathname`, &pathBefore),
-		// Tap the "Overview" lead link inside the open drawer.
+		// Tap the "All docs" lead link inside the open drawer.
 		chromedp.Click(chromedp.CSS(`[data-cui-widget="`+drawer+`"] .cui-section-menu__lead`)),
 		// The SPA navigation lands and the drawer auto-closes.
-		waitFor(`location.pathname!=='/components/dropdown'&&getComputedStyle(document.documentElement).overflow!=='hidden'`),
+		waitFor(`location.pathname!=='/components/'&&getComputedStyle(document.documentElement).overflow!=='hidden'`),
+		chromedp.WaitVisible(chromedp.CSS(outlineTrigger)),
 		pageReady(),
 		chromedptest.EvalInto(`location.pathname`, &pathAfter),
 		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowAfter),
@@ -280,43 +334,98 @@ func TestE2E_PaletteKeepsDocsRailVisible(t *testing.T) {
 	}
 }
 
-// Mobile: the pill names the current page and its group, the sheet opens
-// on that page's group, and typing in the sheet's filter narrows the list.
-func TestE2E_SectionMenu_PillAndSheetFilter(t *testing.T) {
+func TestE2E_SectionMenu_Gallery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	for _, width := range []int64{1280, 320} {
+		ctx := siteBrowserCtx(t)
+		menu := `.cui-section-menu__rail`
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 800), chromedp.Navigate(base+"/docs/overview"), pageReady()); err != nil {
+			t.Fatal(err)
+		}
+		if width == 320 {
+			menu = `[data-cui-widget="docs-section-menu"]`
+			const toggle = `summary[aria-label="Components"]`
+			var aligned bool
+			if err := chromedp.Do(ctx,
+				chromedp.Click(chromedp.CSS(docsTrigger)), sheetOpen(docsDrawer),
+				chromedptest.EvalInto(`(() => {
+					const sheet = document.querySelector('`+menu+`');
+					const toggle = sheet.querySelector('`+toggle+`');
+					const linked = toggle.closest('.cui-section-menu__group');
+					const plain = sheet.querySelector('details.cui-section-menu__group');
+					const rect = (group, part) => group.querySelector('.cui-section-menu__' + part).getBoundingClientRect();
+					return ['count', 'chevron'].every(part => Math.abs(rect(linked, part).right - rect(plain, part).right) < 1)
+						&& rect(linked, 'group-summary').height === rect(plain, 'group-summary').height
+						&& toggle.getBoundingClientRect().width >= 44
+						&& rect(linked, 'group-label').right <= toggle.getBoundingClientRect().left;
+				})()`, &aligned),
+				chromedp.Click(chromedp.CSS(menu+` `+toggle)),
+				chromedp.Click(chromedp.CSS(menu+` .cui-section-menu__subgroup:has(a[href="/components/button"]) > summary`)),
+				chromedp.WaitVisible(chromedp.CSS(menu+` details[open] a[href="/components/button"]`)),
+				chromedp.Click(chromedp.CSS(menu+` `+toggle)),
+				waitFor(`!document.querySelector('`+menu+` `+toggle+`').parentElement.open && location.pathname === '/docs/overview'`),
+			); err != nil {
+				t.Fatalf("expand and collapse Components without navigating: %v", err)
+			}
+			if !aligned {
+				t.Error("Components must align with other group rows and keep an independent 44px toggle")
+			}
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.SendKeys(chromedp.CSS(menu+` .cui-section-menu__filter-input`), "components"),
+			chromedp.Click(chromedp.CSS(menu+` a.cui-section-menu__group-label[href="/components/"]`)),
+			waitFor(`location.pathname === '/components/' && !document.querySelector('[data-cui-widget="docs-section-menu"]:modal')`),
+			chromedp.WaitReady(chromedp.CSS(`.cui-section-menu__rail a[href="/components/"][aria-current="page"]`)),
+		); err != nil {
+			t.Fatalf("%dpx Components link: %v", width, err)
+		}
+	}
+}
+
+func TestE2E_SectionMenu_CurrentPageAndSheetFilter(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
-	const drawer = "components-section-menu"
+	const drawer = "docs-section-menu"
 	sheet := `[data-cui-widget="` + drawer + `"]`
 
-	var pill, openGroup, shown string
+	var current, openGroup, shown string
+	sheetTop := `document.querySelector('` + sheet + `').getBoundingClientRect().top`
+	var before, after float64
 	if err := chromedp.Do(ctx,
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 390, Height: 844, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/components/tabs"),
-		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.WaitReady(chromedp.CSS(docsTrigger)),
 		pageReady(),
-		waitFor(`(()=>{const b=document.querySelector('.cui-sheet-pill');return b.querySelector('.cui-sheet-pill__label').textContent+'|'+b.querySelector('.cui-sheet-pill__detail').textContent})()==='Tabs|Navigation'`),
-		chromedptest.EvalInto(`(()=>{const b=document.querySelector('.cui-sheet-pill');return b.querySelector('.cui-sheet-pill__label').textContent+'|'+b.querySelector('.cui-sheet-pill__detail').textContent})()`, &pill),
-		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.Click(chromedp.CSS(docsTrigger)),
 		sheetOpen(drawer),
-		waitFor(`[...document.querySelectorAll('`+sheet+` details[open] .cui-section-menu__group-label')].map(e=>e.textContent).join('|')==='Navigation'`),
-		chromedptest.EvalInto(`[...document.querySelectorAll('`+sheet+` details[open] .cui-section-menu__group-label')].map(e=>e.textContent).join('|')`, &openGroup),
+		waitFor(`!!document.querySelector('`+sheet+` details[open] a[aria-current="page"]')`),
+		chromedptest.EvalInto(`[...document.querySelectorAll('`+sheet+` details[open]')].map(el=>el.matches('.cui-section-menu__subgroup') ? el.querySelector('summary').textContent : el.closest('.cui-section-menu__group').querySelector('.cui-section-menu__group-label').textContent).join('|')`, &openGroup),
+		chromedptest.EvalInto(`document.querySelector('`+sheet+` details[open] a[aria-current="page"]').textContent.trim()`, &current),
+		chromedptest.EvalInto(sheetTop, &before),
 		chromedp.SendKeys(chromedp.CSS(sheet+` .cui-section-menu__filter-input`), "datefield"),
 		waitFor(`[...document.querySelectorAll('`+sheet+` .cui-section-menu__link')].filter(a=>a.getClientRects().length).map(a=>a.textContent).join('|')==='DateField'`),
+		chromedptest.EvalInto(sheetTop, &after),
 		chromedptest.EvalInto(`[...document.querySelectorAll('`+sheet+` .cui-section-menu__link')].filter(a=>a.getClientRects().length).map(a=>a.textContent).join('|')`, &shown),
 	); err != nil {
-		t.Fatalf("pill + sheet filter: %v", err)
+		t.Fatalf("current page + sheet filter: %v", err)
 	}
-	if pill != "Tabs|Navigation" {
-		t.Errorf("pill = %q, want Tabs|Navigation", pill)
+	if current != "Tabs" {
+		t.Errorf("current page = %q, want Tabs", current)
 	}
-	if openGroup != "Navigation" {
-		t.Errorf("sheet opened groups %q, want only Navigation", openGroup)
+	if openGroup != "Components|Navigation" {
+		t.Errorf("sheet opened groups %q, want only Components and Navigation", openGroup)
 	}
 	if shown != "DateField" {
 		t.Errorf(`filter "datefield" shows %q, want DateField`, shown)
+	}
+	if after > before+1 {
+		t.Errorf("sheet moved down from %.1f to %.1f with one match; keep the filter above the phone keyboard", before, after)
 	}
 }
 
@@ -347,7 +456,7 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 390, Height: 844, DeviceScaleFactor: 1, Mobile: true}),
 		chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}),
 		chromedp.Navigate(base+"/docs"),
-		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.WaitReady(chromedp.CSS(docsTrigger)),
 		pageReady(),
 		// Control: the same swipe on the page itself. A browser build that
 		// cannot synthesize a touch scroll (CI's Linux Chrome moved neither
@@ -357,8 +466,9 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 		// synthesize touch scrolls), so wait for scrollY to settle.
 		scrollSettled(`scrollY`),
 		chromedptest.EvalInto(`(()=>{const y=scrollY;scrollTo(0,0);return y})()`, &control),
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('.cui-sheet-pill').click()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('`+docsTrigger+`').click()`),
 		sheetOpen("docs-section-menu"),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-widget="docs-section-menu"] a[href="/docs/auth"]').closest('details').open=true`),
 		chromedptest.EvalInto(`(()=>{const s=`+sheet+`;return s.scrollHeight-s.clientHeight})()`, &overflow),
 		chromedptest.EvalInto(`getComputedStyle(`+sheet+`).touchAction`, &rootTouch),
 		chromedptest.EvalInto(`getComputedStyle(`+sheet+`.querySelector('.cui-widget-drag-handle')).touchAction`, &handleTouch),
@@ -370,7 +480,10 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 			return chromedp.Do(ctx, waitFor(sheet+`.scrollTop>=100`))
 		}),
 		chromedptest.EvalInto(sheet+`.scrollTop`, &scrolled),
-		chromedptest.EvalInto(`(()=>{const s=`+sheet+`;s.scrollTop=0;const r=s.querySelector('.cui-widget-drag-handle').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`, &handle),
+		scrollSettled(sheet+`.scrollTop`),
+		chromedp.Evaluate[chromedp.Void](sheet+`.scrollTop=0`),
+		waitFor(sheet+`.scrollTop===0`),
+		chromedptest.EvalInto(`(()=>{const r=`+sheet+`.querySelector('.cui-widget-drag-handle').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`, &handle),
 	); err != nil {
 		t.Fatalf("sheet touch scroll: %v", err)
 	}
@@ -405,31 +518,28 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 	}
 }
 
-// Hub pages on a phone: the on-this-page list folds into the same pill,
-// which names the concept in view and opens the list as a sheet; a
-// tapped entry closes the sheet and jumps to its section.
-func TestE2E_HubTOC_PhonePill(t *testing.T) {
+func TestE2E_HubTOC_PhoneSheet(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
-	const label = `document.querySelector('.cui-sheet-pill__label').textContent`
+	const label = `document.querySelector('` + outlineTrigger + ` .cui-sheet-pill__label').textContent`
 	const open = `document.querySelector('.cui-phone-sheet__sheet').matches(':popover-open')`
 
-	var aside, pill, opened, entries string
+	var pill, opened, entries string
 	var closed bool
 	var jumped float64
 	if err := chromedp.Do(ctx,
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 390, Height: 844, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/framework"),
-		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.WaitReady(chromedp.CSS(outlineTrigger)),
 		pageReady(),
-		chromedptest.EvalInto(`(()=>{const a=document.querySelector('.fui-content-row__aside');return Math.round(a.getBoundingClientRect().height)+'|'+getComputedStyle(a).borderTopWidth})()`, &aside),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('migrations').scrollIntoView()`),
+		waitFor(`document.querySelector('#doc-outline a[href="#migrations"][aria-current]:not([aria-current="false"])') !== null`),
 		waitFor(label+`==='Migrations'`),
 		chromedptest.EvalInto(label, &pill),
-		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.Click(chromedp.CSS(outlineTrigger)),
 		waitFor(open+`+'|'+document.querySelector('.cui-sheet-head__title').textContent==='true|On this page'&&`+phoneSheetSettled),
 		chromedptest.EvalInto(open+`+'|'+document.querySelector('.cui-sheet-head__title').textContent`, &opened),
 		chromedptest.EvalInto(`[...document.querySelectorAll('.cui-phone-sheet__sheet .fui-toc__link')].map(a=>a.textContent).slice(0,2).join('|')`, &entries),
@@ -439,9 +549,6 @@ func TestE2E_HubTOC_PhonePill(t *testing.T) {
 		chromedptest.EvalInto(`Math.abs(document.getElementById('auth').getBoundingClientRect().top)`, &jumped),
 	); err != nil {
 		t.Fatalf("hub toc pill: %v", err)
-	}
-	if aside != "0|0px" {
-		t.Errorf("stacked aside height|rule = %s, want 0|0px", aside)
 	}
 	if pill != "Migrations" {
 		t.Errorf("pill = %q with Migrations in view", pill)
@@ -457,61 +564,197 @@ func TestE2E_HubTOC_PhonePill(t *testing.T) {
 	}
 }
 
-// The docs index on a phone keeps both navigations: the docs nav's pill
-// floats alone at the bottom, and the on-this-page rail folds into a
-// bar pinned under the site header. The bar names the intent in view,
-// drops the rail from under the header, and a tapped entry closes it
-// and lands below the bar.
+func TestE2E_PhoneCodeFits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	for _, path := range []string{"/", "/philosophy", "/docs/overview", "/get-started", "/examples"} {
+		var result struct {
+			Install bool `json:"install"`
+			Tabs    bool `json:"tabs"`
+			Clipped int  `json:"clipped"`
+			Width   int  `json:"width"`
+		}
+		if err := chromedp.Do(ctx,
+			chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 320, Height: 568, DeviceScaleFactor: 1, Mobile: true}),
+			chromedp.Navigate(base+path),
+			pageReady(),
+			chromedptest.EvalInto(`(()=>{
+				document.querySelector('#tour-dev summary')?.click();
+				const fits = element => !!element && element.clientWidth > 0 && element.scrollWidth <= element.clientWidth;
+				const command = [...document.querySelectorAll('pre')].find(block => block.textContent.includes('go install github.com/DonaldMurillo/gofastr/cmd/gofastr@'));
+				return {
+					install: fits(command),
+					tabs: fits(document.querySelector('.fui-code-tabs__nav')),
+					clipped: [...document.querySelectorAll('.fui-code-block__head')].filter(head => head.clientWidth && !fits(head)).length,
+					width: document.documentElement.scrollWidth
+				};
+			})()`, &result),
+		); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if path == "/philosophy" || path == "/docs/overview" {
+			var visible bool
+			if err := chromedp.Do(ctx,
+				chromedptest.EvalInto(`(()=>{
+					const link = document.querySelector('[data-cui-comp="ui-markdown"] a[href="/get-started"]');
+					const box = link?.getBoundingClientRect();
+					return !!box && box.bottom <= innerHeight && link.contains(document.elementFromPoint(box.left+5, box.top+5));
+				})()`, &visible),
+				chromedp.Click(chromedp.CSS(`[data-cui-comp="ui-markdown"] a[href="/get-started"]`)),
+				waitFor(`location.pathname === '/get-started' && document.querySelector('h1')?.textContent.trim() === 'Get started'`),
+			); err != nil || !visible || result.Install {
+				t.Errorf("%s: expected one visible shortcut instead of installation, visible=%v install=%v err=%v", path, visible, result.Install, err)
+			}
+		}
+		if (path == "/" || path == "/get-started") && !result.Install {
+			t.Errorf("%s: install command missing or clipped at 320px", path)
+		}
+		if path == "/" && !result.Tabs {
+			t.Error("homepage example tabs do not fit at 320px")
+		}
+		if result.Clipped != 0 || result.Width > 320 {
+			t.Errorf("%s at 320px: %d clipped code headers, page width %d", path, result.Clipped, result.Width)
+		}
+	}
+}
+
+func TestE2E_PhoneOpeningOutlinesFit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	for _, path := range []string{"/docs/overview", "/philosophy", "/docs/browser-runtime", "/get-started", "/docs/building-with-agents", "/docs/project-structure", "/docs/ui-getting-started"} {
+		var fits bool
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(320, 568),
+			chromedp.Navigate(base+path), pageReady(),
+			chromedptest.EvalInto(`(() => {
+				const label = document.querySelector('`+outlineTrigger+` .cui-sheet-pill__label');
+				return !!label?.clientWidth && label.scrollWidth <= label.clientWidth;
+			})()`, &fits),
+		); err != nil || !fits {
+			t.Errorf("%s: opening outline missing or clipped at 320px, err=%v", path, err)
+		}
+	}
+}
+
+func TestE2E_GetStartedOutlineFocus(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	var focused, inside bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/get-started"), pageReady(),
+		chromedp.Focus(`nav[aria-label="On this page"] a[href="#install-gofastr"]`),
+		chromedp.KeyEvent(kb.Enter),
+		waitFor(`location.hash === '#install-gofastr'`),
+		chromedptest.EvalInto(`document.activeElement.matches('section#install-gofastr')`, &focused),
+		chromedp.KeyEvent(kb.Tab),
+		chromedptest.EvalInto(`document.activeElement.matches('#install-gofastr button')`, &inside),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !focused || !inside {
+		t.Errorf("Enter focused the installation section: %t; Tab reached its copy button: %t", focused, inside)
+	}
+}
+
+func TestE2E_PhoneTutorialBookmark(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	var visible bool
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(320, 568),
+		chromedp.Navigate(base+"/get-started#s1"), pageReady(),
+		scrollSettled(`scrollY`),
+		chromedptest.EvalInto(`(() => {
+			const bar = document.querySelector('`+outlineTrigger+`').getBoundingClientRect();
+			const heading = document.querySelector('#install-gofastr h2').getBoundingClientRect();
+			return bar.height > 0 && heading.top >= bar.bottom - 1 && heading.bottom <= innerHeight;
+		})()`, &visible),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !visible {
+		t.Error("legacy #s1 bookmark must leave Install GoFastr visible below the phone outline")
+	}
+}
+
+func TestE2E_PhoneMarkdownOutlineJump(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	var visible bool
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 739, DeviceScaleFactor: 1, Mobile: true}),
+		chromedp.Navigate(base+"/"),
+		pageReady(),
+		chromedp.Click(chromedp.CSS(`a[href="/docs/browser-runtime"]`)),
+		chromedp.WaitVisible(chromedp.CSS(outlineTrigger)),
+		chromedp.Click(chromedp.CSS(outlineTrigger)),
+		waitFor(`document.querySelector('.cui-phone-sheet__sheet').matches(':popover-open') && `+phoneSheetSettled),
+		chromedp.Click(chromedp.CSS(`.cui-phone-sheet__sheet a[href="#delta-navigation"]`)),
+		waitFor(`location.hash === '#delta-navigation' && !document.querySelector('.cui-phone-sheet__sheet:popover-open')`),
+		scrollSettled(`scrollY`),
+		chromedptest.EvalInto(`(()=>{
+			const bar = document.querySelector('`+outlineTrigger+`').getBoundingClientRect();
+			const heading = document.getElementById('delta-navigation').getBoundingClientRect();
+			return heading.top >= bar.bottom - 1 && heading.bottom <= innerHeight;
+		})()`, &visible),
+	); err != nil {
+		t.Fatalf("phone outline jump: %v", err)
+	}
+	if !visible {
+		t.Error("Delta navigation heading is not visible below the outline bar")
+	}
+}
+
 func TestE2E_DocsIndex_OnThisPageBar(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
-	const bar = `document.querySelector('.cui-sheet-pill--bar')`
-	const open = `document.querySelector('.cui-phone-sheet__sheet').matches(':popover-open')`
-
-	var layout, pinned, opened, landed string
+	const barReady = `(() => {
+		const docs = document.querySelector('` + docsTrigger + `');
+		const outline = document.querySelector('` + outlineTrigger + `');
+		if (docs.getAttribute('aria-label') !== 'Browse docs' || !outline.innerText.includes('On this page')) return false;
+		const header = docs.closest('header').getBoundingClientRect();
+		return Math.abs(header.bottom - outline.getBoundingClientRect().top) < 2 &&
+			[docs, outline].every(control => {
+				const rect = control.getBoundingClientRect();
+				return rect.width >= 44 && rect.height >= 44 && rect.top >= 0 && rect.bottom <= innerHeight &&
+					control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+			});
+	})()`
 	if err := chromedp.Do(ctx,
-		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 390, Height: 844, DeviceScaleFactor: 1, Mobile: true}),
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 320, Height: 568, DeviceScaleFactor: 1, Mobile: true}),
 		chromedp.Navigate(base+"/docs/"),
-		chromedp.WaitReady(chromedp.CSS(`.cui-sheet-pill--bar`)),
 		pageReady(),
-		chromedptest.EvalInto(`(()=>{
-			const floating=[...document.querySelectorAll('.cui-sheet-pill')].filter(p=>getComputedStyle(p).position==='fixed');
-			const rail=document.querySelector('[data-cui-comp="ui-anchored-rail"]').getClientRects().length;
-			return 'floating='+floating.length+' docs pill='+!!floating[0]?.closest('[data-cui-comp="cui-section-menu"]')+' rail boxes='+rail;
-		})()`, &layout),
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('serving').scrollIntoView()`),
-		waitFor(`(()=>{const b=`+bar+`, h=document.querySelector('header').getBoundingClientRect();
-			const top=b.getBoundingClientRect().top;
-			return (Math.round(top)===parseFloat(getComputedStyle(b).top) && top<=h.bottom)+'|'+b.textContent.replace(/\s+/g,' ').trim()})()==='true|On this page: Auth, HTTP & batteries'`),
-		chromedptest.EvalInto(`(()=>{const b=`+bar+`, h=document.querySelector('header').getBoundingClientRect();
-			const top=b.getBoundingClientRect().top;
-			return (Math.round(top)===parseFloat(getComputedStyle(b).top) && top<=h.bottom)+'|'+b.textContent.replace(/\s+/g,' ').trim()})()`, &pinned),
-		chromedp.Evaluate[chromedp.Void](bar+`.click()`),
-		waitFor(`(`+open+`+'|'+document.querySelector('.cui-phone-sheet .cui-sheet-head__title').textContent+'|'+
-			Math.round(document.querySelector('.cui-phone-sheet__sheet').getBoundingClientRect().top - `+bar+`.getBoundingClientRect().bottom))==='true|On this page|0'&&`+phoneSheetSettled),
-		chromedptest.EvalInto(open+`+'|'+document.querySelector('.cui-phone-sheet .cui-sheet-head__title').textContent+'|'+
-			Math.round(document.querySelector('.cui-phone-sheet__sheet').getBoundingClientRect().top - `+bar+`.getBoundingClientRect().bottom)`, &opened),
-		chromedp.Click(chromedp.CSS(`.cui-phone-sheet__sheet a[href="#data"]`)),
-		waitFor(`(()=>{const b=`+bar+`.getBoundingClientRect(), s=document.getElementById('data').getBoundingClientRect();
-			return `+open+`+'|'+(s.top>=b.bottom)+'|'+`+bar+`.querySelector('.cui-sheet-pill__label').textContent})()==='false|true|Data & entities'`),
-		chromedptest.EvalInto(`(()=>{const b=`+bar+`.getBoundingClientRect(), s=document.getElementById('data').getBoundingClientRect();
-			return `+open+`+'|'+(s.top>=b.bottom)+'|'+`+bar+`.querySelector('.cui-sheet-pill__label').textContent})()`, &landed),
+		chromedp.WaitVisible(chromedp.CSS(outlineTrigger)),
+		waitFor(barReady),
+		chromedp.Click(chromedp.CSS(outlineTrigger)),
+		waitFor(`document.querySelector('#doc-outline:popover-open') && `+phoneSheetSettled+` && Math.abs(document.getElementById('doc-outline').getBoundingClientRect().top - document.querySelector('`+outlineTrigger+`').getBoundingClientRect().bottom) < 1`),
+		chromedp.Click(chromedp.CSS(`#doc-outline a[href="#data"]`)),
+		waitFor(`!document.querySelector('#doc-outline:popover-open') && document.querySelector('#doc-outline a[href="#data"][aria-current]:not([aria-current="false"])') !== null`),
+		scrollSettled(`scrollY`),
+		waitFor(`(() => {
+			const section = document.getElementById('data').getBoundingClientRect();
+			return section.top >= document.querySelector('`+outlineTrigger+`').getBoundingClientRect().bottom - 1 && section.top < innerHeight;
+		})()`),
+		waitFor(barReady),
 	); err != nil {
-		t.Fatalf("docs index bar: %v", err)
-	}
-	if layout != "floating=1 docs pill=true rail boxes=0" {
-		t.Errorf("phone layout: %s", layout)
-	}
-	if pinned != "true|On this page: Auth, HTTP & batteries" {
-		t.Errorf("bar pinned under the header|text = %q", pinned)
-	}
-	if opened != "true|On this page|0" {
-		t.Errorf("sheet open|title|top below the bar's bottom = %q", opened)
-	}
-	if landed != "false|true|Data & entities" {
-		t.Errorf("after tapping Data & entities: open|below bar|label = %q", landed)
+		t.Fatalf("docs index outline: %v", err)
 	}
 }

@@ -123,5 +123,13 @@ func inputGroupCSS(_ style.Theme) string {
 .fui-input-group .fui-input-group__prepend + select { padding-inline-start: var(--spacing-md, 8px); }
 .fui-input-group .fui-input-group__append { padding-inline: 0 calc(var(--spacing-sm, 4px) * 3); }
 .fui-input-group input:has(+ .fui-input-group__append),
-.fui-input-group select:has(+ .fui-input-group__append) { padding-inline-end: var(--spacing-md, 8px); }`
+.fui-input-group select:has(+ .fui-input-group__append) { padding-inline-end: var(--spacing-md, 8px); }
+.fui-input-group:has(> :is(input, select):disabled) {
+  background: var(--color-surface-soft, #F4F4F5);
+}
+.fui-input-group > :is(input, select):disabled {
+  color: var(--color-text-muted, #52525B);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}`
 }

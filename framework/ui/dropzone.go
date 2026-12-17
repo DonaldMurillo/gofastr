@@ -213,8 +213,8 @@ func dropzoneCSS(_ style.Theme) string {
   text-align: center;
   transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), background var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
 }
-.fui-drop[data-hui-drop-over] .fui-drop__zone,
-.fui-drop__label-wrap:hover .fui-drop__zone {
+.fui-drop:not(.is-disabled)[data-hui-drop-over] .fui-drop__zone,
+.fui-drop:not(.is-disabled) .fui-drop__label-wrap:hover .fui-drop__zone {
   border-color: var(--color-primary, #18181B);
   background: color-mix(in oklab, var(--color-primary, #18181B) 10%, var(--color-surface, #FFFFFF));
   border-style: solid;
@@ -296,6 +296,9 @@ func dropzoneCSS(_ style.Theme) string {
 }
 .fui-drop.is-error .fui-drop__zone {
   border-color: var(--color-danger, #B91C1C);
+}
+.fui-drop.is-disabled .fui-drop__label-wrap {
+  cursor: not-allowed;
 }
 .fui-drop.is-disabled .fui-drop__zone {
   opacity: var(--opacity-muted, 0.6);

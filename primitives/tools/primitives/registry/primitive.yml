@@ -69,6 +69,14 @@ invariants:
     enforced_by:
       - test: internal/primitives.TestDiffRules
       - test: internal/primitives.TestDiffRulesPreservesDecisionReasons
+  - id: comment-ratio-stays-under-ceiling
+    rule: Non-generated Go comment ratios across the repository and each top-level tree stay at or below their locked code and test ceilings, directing rules and rationale into primitives/ instead of code comments.
+    enforced_by:
+      - test: internal/primitives.TestCommentRatioStaysUnderCeiling
+  - id: no-new-non-website-docs
+    rule: Non-website markdown files outside framework/docs/content/ and examples/site/ (and under docs/) stay at or below their locked ceilings, keeping new documentation on the website and architectural rules in primitives/.
+    enforced_by:
+      - test: internal/primitives.TestNonWebsiteDocsStayUnderCeiling
 decisions:
   - id: a-twin-is-marked-apart-by-status
     date: 2026-11-29

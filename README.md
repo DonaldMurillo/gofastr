@@ -74,6 +74,8 @@ GoFastr is layered so you never have to buy the whole framework to start, and yo
 - **Plain Go you own, easy to drop down.** No reflection discovery, no Node toolchain, no split frontend/backend repo. Drop down to `net/http` or `database/sql` on any route whenever custom logic is simpler.
 - **Built to work smoothly with coding agents too.** `gofastr dev` exposes live routes, config, docs, and logs over MCP, and `gofastr verify` checks your app against 86 contract rules covering routing, layouts, permissions, security, rendering, and accessibility ([contracts](framework/docs/content/contracts.md)).
 
+Run `gofastr new component` to list [component starters](framework/docs/content/codegen.md#component-starters). For example, `gofastr new component datatable` adds a [typed invoice table](framework/docs/content/ui-new-components.md#tables-from-go-structs) to the current Go package.
+
 <details>
 <summary>Runnable example: Core only (stdlib router, HTML helper, typed JSON)</summary>
 
@@ -283,7 +285,7 @@ gofastr dev
 | `core/` | Stdlib-first primitives: router, typed handlers, HTML render, SQL query builder, schema, migrate, OpenAPI, MCP. Usable standalone. |
 | `core-ui/` | Server-driven UI kernel: HTML primitives, layouts (`NewLayout`, `RouteArea`), owned styles (`ownstyle`), islands, widgets, signals, and the vanilla JS runtime. |
 | `framework/` | Opinionated full-stack layer (`App`, UI host, component kit, CRUD/hooks/migrations, access control, contracts). |
-| `battery/` | Opt-in infrastructure: auth, admin, cache, email, log, mdns, notify, print, queue, relay, rtc, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/service/telemetry hosts. |
+| `battery/` | Opt-in infrastructure: experimental AI, auth, admin, cache, email, log, mdns, notify, print, queue, relay, rtc, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/service/telemetry hosts. |
 | `cmd/gofastr` | CLI for scaffolding (`init`, `generate`), dev server (`dev`), verification (`verify`), migrations, SDK/CLI generation, releases, extensible CLI plugins (`plugin`), and offline docs (`docs`). |
 | `examples/` | Reference apps: [`meridian`](examples/meridian) (flagship SaaS app) and [`site`](examples/site) (docs site and component gallery). |
 

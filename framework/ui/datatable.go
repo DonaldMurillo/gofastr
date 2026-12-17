@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -13,7 +14,7 @@ import (
 
 // Column describes one DataTable column.
 type Column struct {
-	// Key identifies the column in sort state and Row.Cells. Required.
+	// Key identifies the column in sort state and Row.Cells. Required for sortable columns and DataTableRows.
 	Key string
 	// Header is the header text; empty is allowed, and a sortable
 	// column then names its anchor from Key.
@@ -83,10 +84,6 @@ const (
 
 // DataTableConfig configures a DataTable.
 type DataTableConfig struct {
-	// Columns are the column definitions. Required.
-	Columns []Column
-	// Rows are the current page's rows.
-	Rows []Row
 	// Caption names the table and its scroll region.
 	Caption string
 	// CaptionHidden keeps Caption for assistive technology but hides
@@ -114,7 +111,7 @@ type DataTableConfig struct {
 	// region.
 	Pagination *PaginationConfig
 	// Empty is the EmptyState drawn under the head when there are no
-	// Rows; zero draws the default one.
+	// rows; zero draws the default one.
 	Empty EmptyStateConfig
 	// Responsive selects the narrow-container behaviour.
 	Responsive ResponsiveMode
@@ -204,18 +201,71 @@ func hasPhoneTitle(cols []Column) bool {
 	return false
 }
 
-// DataTable renders headless.Table under this package's class map, with
+type ColumnOf[Item any] struct {
+	column Column
+	cell   func(Item) render.HTML
+}
+
+func TextColumn[Item any](column Column, text func(Item) string) ColumnOf[Item] {
+	if text == nil {
+		panic("ui: TextColumn requires a text function")
+	}
+	return HTMLColumn(column, func(item Item) render.HTML { return render.Text(text(item)) })
+}
+
+func HTMLColumn[Item any](column Column, cell func(Item) render.HTML) ColumnOf[Item] {
+	if cell == nil {
+		panic("ui: HTMLColumn requires a cell function")
+	}
+	return ColumnOf[Item]{column: column, cell: cell}
+}
+
+func DataTable[Item any](cfg DataTableConfig, items []Item, columns ...ColumnOf[Item]) render.HTML {
+	reserved := map[string]bool{cfg.SortBy: true}
+	definitions := make([]Column, len(columns))
+	for index, spec := range columns {
+		if spec.cell == nil {
+			panic("ui: build each ColumnOf with TextColumn or HTMLColumn")
+		}
+		if spec.column.Sortable && spec.column.Key == "" {
+			panic("ui: DataTable requires a stable Key for each sortable column")
+		}
+		reserved[spec.column.Key] = true
+		definitions[index] = spec.column
+	}
+	next := 0
+	for index := range definitions {
+		for definitions[index].Key == "" {
+			next++
+			key := "column-" + strconv.Itoa(next)
+			if !reserved[key] {
+				definitions[index].Key = key
+			}
+		}
+	}
+	rows := make([]Row, len(items))
+	for index, item := range items {
+		cells := make(map[string]render.HTML, len(columns))
+		for position, spec := range columns {
+			cells[definitions[position].Key] = spec.cell(item)
+		}
+		rows[index] = Row{Cells: cells}
+	}
+	return DataTableRows(cfg, definitions, rows)
+}
+
+// DataTableRows renders headless.Table under this package's class map, with
 // EmptyState in its empty slot and Pagination in a footer outside the
 // scroll region. It panics on a configuration that cannot render.
-func DataTable(cfg DataTableConfig) render.HTML {
-	if len(cfg.Columns) == 0 {
+func DataTableRows(cfg DataTableConfig, columns []Column, rows []Row) render.HTML {
+	if len(columns) == 0 {
 		panic("ui: DataTable requires at least one Column")
 	}
 	ctx := cfg.Ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	for _, c := range cfg.Columns {
+	for _, c := range columns {
 		if c.Key == "" {
 			panic("ui: DataTable Column requires Key")
 		}
@@ -225,13 +275,14 @@ func DataTable(cfg DataTableConfig) render.HTML {
 		panic("ui: DataTableConfig.CaptionHidden without Caption — there is no caption to hide; the caption is what names the table and its scroll region for assistive technology, so set Caption or drop CaptionHidden")
 	}
 
-	if cfg.Responsive == ResponsiveRows && !hasPhoneTitle(cfg.Columns) {
+	if cfg.Responsive == ResponsiveRows && !hasPhoneTitle(columns) {
 		panic("ui: DataTable ResponsiveRows needs one Column with Phone: PhoneTitle; the phone row has no line that names the record")
 	}
 
+	empty := len(rows) == 0
 	return dataTableStyle.WrapHTML(headless.Table(headless.TableProps{
-		Columns:    dataTableColumns(cfg),
-		Rows:       dataTableRows(cfg),
+		Columns:    dataTableColumns(columns, cfg.Responsive, empty),
+		Rows:       dataTableRows(rows, cfg.Responsive),
 		Caption:    cfg.Caption,
 		SortBy:     cfg.SortBy,
 		Summary:    cfg.Summary,
@@ -241,24 +292,20 @@ func DataTable(cfg DataTableConfig) render.HTML {
 		SortParam:  cfg.SortParam,
 		DirParam:   cfg.DirParam,
 		Island:     cfg.Island,
-		Empty:      dataTableEmpty(ctx, cfg),
+		Empty:      dataTableEmpty(ctx, cfg, empty),
 		Footer:     dataTableFooter(ctx, cfg),
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      dataTableParts(cfg),
+		Parts:      dataTableParts(cfg, empty),
 		Strings:    stringsForReadOnly(ctx),
 	}, dataTableClasses))
 }
 
-func dataTableColumns(cfg DataTableConfig) []headless.Column {
-	return dataTableColumnsFor(cfg, len(cfg.Rows) == 0)
-}
-
-func dataTableColumnsFor(cfg DataTableConfig, empty bool) []headless.Column {
-	cols := make([]headless.Column, len(cfg.Columns))
-	for i, c := range cfg.Columns {
+func dataTableColumns(columns []Column, mode ResponsiveMode, empty bool) []headless.Column {
+	cols := make([]headless.Column, len(columns))
+	for i, c := range columns {
 		cols[i] = dataTableColumn(c, empty)
-		if cfg.Responsive == ResponsiveRows && c.Phone != PhoneNone {
+		if mode == ResponsiveRows && c.Phone != PhoneNone {
 			cols[i].Variant = strings.TrimPrefix(cols[i].Variant+"-phone-"+string(c.Phone), "-")
 		}
 	}
@@ -293,11 +340,11 @@ func dataTableColumn(c Column, empty bool) headless.Column {
 	return headless.Column{Key: c.Key, Header: c.Header, Sortable: c.Sortable, RowHeader: c.RowHeader, SelectAll: selectAll, Variant: variant}
 }
 
-func dataTableRows(cfg DataTableConfig) []headless.Row {
-	rows := make([]headless.Row, len(cfg.Rows))
-	for i, r := range cfg.Rows {
+func dataTableRows(source []Row, mode ResponsiveMode) []headless.Row {
+	rows := make([]headless.Row, len(source))
+	for i, r := range source {
 		cells := r.Cells
-		if cfg.Responsive == ResponsiveCards {
+		if mode == ResponsiveCards {
 			cells = cardValues(r.Cells)
 		}
 		rows[i] = headless.Row{ID: r.ID, Cells: cells}
@@ -305,9 +352,9 @@ func dataTableRows(cfg DataTableConfig) []headless.Row {
 	return rows
 }
 
-func dataTableEmpty(ctx context.Context, cfg DataTableConfig) render.HTML {
+func dataTableEmpty(ctx context.Context, cfg DataTableConfig, noRows bool) render.HTML {
 	var empty render.HTML
-	if len(cfg.Rows) == 0 {
+	if noRows {
 		e := cfg.Empty
 		if e.Title == "" {
 			e.Title = i18nui.TableNoResults.Text(ctx)
@@ -316,6 +363,9 @@ func dataTableEmpty(ctx context.Context, cfg DataTableConfig) render.HTML {
 			}
 		}
 		empty = EmptyState(e)
+		if e.Action == "" {
+			empty = headless.Own(empty)
+		}
 	}
 	return empty
 }
@@ -352,7 +402,7 @@ func dataTableFooter(ctx context.Context, cfg DataTableConfig) render.HTML {
 	return footer
 }
 
-func dataTableParts(cfg DataTableConfig) headless.Parts {
+func dataTableParts(cfg DataTableConfig, empty bool) headless.Parts {
 	rootClass := cfg.Class
 	switch cfg.Responsive {
 	case ResponsiveCards:
@@ -363,7 +413,7 @@ func dataTableParts(cfg DataTableConfig) headless.Parts {
 	if cfg.Flush {
 		rootClass = "fui-data-table--flush " + rootClass
 	}
-	if len(cfg.Rows) == 0 {
+	if empty {
 		rootClass = "is-empty " + rootClass
 	}
 	parts := headless.Parts{}

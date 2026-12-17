@@ -22,7 +22,7 @@ GoFastr ships accessible, server-first form primitives in `core-ui/html` and `fr
 |---|:---:|:---:|---|
 | `html.Checkbox` / `html.Radio` | ✓ | — | Native HTML primitives |
 | `ui.PasswordInput` | ✗ (use `FormField`) | ✓ (`headless`) | Show/hide toggle, no spellcheck/autocapitalize |
-| `ui.OneTimeCode` | ✗ (use `FormField`) | — | 6-digit numeric text input (`autocomplete="one-time-code"`) |
+| `ui.OneTimeCode` | ✗ (use `FormField`) | optional (`headless-otp`) | Segmented per-digit cells backed by a canonical `autocomplete="one-time-code"` text input (works without JS) |
 | `ui.SearchInput` | ✗ (use `FormField`) | ✓ (`searchinput`) | Clear button + `<search>` landmark |
 | `ui.InputGroup` | ✗ (use `FormField`) | — | Prefix/suffix adornments |
 | `ui.NumberInput` | ✓ | ✓ (`headless-controls`) | Stepper +/− controls |
@@ -97,6 +97,7 @@ For standalone summaries, render `ui.ValidationSummary` with `FieldLabels` and `
 
 ## Form patterns
 
+- **Client-side GET forms by default (`ui.Form`) and opt-in `SPA` (`ui.Form`, `headless.Form`):** `ui.Form` with `Method: "GET"` emits `data-cui-spa` automatically so filters, search forms, and query-driven controls swap the page in place without a full reload or losing scroll position. Set `NativeSubmit: true` to force a full document GET navigation, or set `SPA: true` on a `ui.Form` `POST` form (or `headless.FormProps.SPA` for GET or POST) to opt in to `data-cui-spa` (plain `POST` stays native by default for auth/redirect flows, while mutations use `interactive.Post` / `data-cui-rpc`).
 - **Conditional fields (`ui.ConditionalField`):** Renders visible on SSR (accessible without JS); `headless-when` hides and disables non-matching regions (`WhenValue` or `WhenValues`, mutually exclusive, non-empty) so hidden controls don't submit. Still validate on the server.
 - **Record form frame (`ui.FormFrame`):** Two-column layout switching via container query at 48rem (`SideWidth`: `FormFrameSideNarrow` 12rem, default 16rem, `FormFrameSideWide` 22rem; `SidePanel: true` for a sticky bordered rail). Note that `ui.Form` caps width at `--ui-form-max` (42rem) by default—widen `--ui-form-max` or place `FormFrame` outside the capped width to let it split.
 - **Step wizard (`ui.StepWizard`):** Server-driven multi-step POST form; pass `ID`, `CurrentStep`, and `Errors` to focus the validation summary on failure.

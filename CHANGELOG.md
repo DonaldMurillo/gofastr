@@ -25,8 +25,27 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **`gofastr new component [slug] [--dry-run]`** scaffolds starter components wired to GoFastr's headless/UI conventions.
+- **New headless & UI capabilities:** `headless.CopyButton`, segmented `headless.OneTimeCode` / `ui.OneTimeCode` (`headless-otp`), collapsible `ui.Toolbar` (`Collapsible: true`, `ToolbarGroup.Pin`, `headless.ToolbarPinHooks`, `headless-toolbar`), fractional `ui.Rating` displays (`RatingDisplayConfig.Icon`), `ui.SortableList` local/form modes and `SortableItem.Preview`, `ui.HeroConfig.Centered` / `HeadingLevel`, `headless.SelectionItem` and `ui.SelectionConfig` helpers (`CustomBar`, `Name`, `SignalName`, `SelectAll`, `Checkbox`, `RowCheckbox`, `Item`), `ui.LinkConfig.External`, `ui.GlobalSearchRows`, `interactive.SectionMenu` subgroups/group links/SSR current-path matching (`SectionItem.Subgroup`, `SectionGroup.Href`, `SectionMenuConfig.CurrentPath`, `NoPersist`), additional component/style config options (`CodeTabsConfig.Scroll`, `ComboboxConfig.EmptyText` / `PickerConfig.EmptyText`, `ActionListItem` description/disabled/external/separator, `Disabled` on `ColorField`/`OptimisticAction`/`PasswordInput`, `SearchInputConfig.Label`/`Value`, `TextAreaConfig.LabelHidden`, `ShortcutHintConfig.AlwaysShow`, `style.BelowMD`, `style.TextControlCSS` — see `framework/docs/content/ui-new-components.md`), `core/render` request-context helpers (`WithRequestPath`, `RequestPath`, `WithRequestQuery`, `RequestQuery`, `WithRequestEscapedPath`, `RequestURI`, `WithRequestOrigin`, `RequestOrigin`), `headless.ValidateRepeatedIcon`, and reload/history scroll, disclosure, and TOC state preservation.
+
 ### Changed
 
+- **BREAKING: `ui.ActionListItem.Do` was renamed to `Action`.**
+  Replace `ui.ActionListItem{..., Do: act}` with `Action: act`.
+- **BREAKING: `ui.RatingDisplayConfig.Value` changed from `int` to `float64` to support fractional ratings.**
+  Untyped integer literals still compile; convert typed `int` variables with `float64(score)`.
+- **BREAKING: `ui.RatingInput` and `headless.Rating` now panic at render when a custom `Icon` contains an `id` attribute.**
+  Custom rating icons repeat once per star/choice (and twice in a partial `ui.Rating` slot), so `id` attributes produce duplicate DOM IDs. Remove `id` attributes from custom SVG icons passed to `RatingConfig.Icon`, `RatingProps.Icon`, or `RatingDisplayConfig.Icon`.
+- **BREAKING: `ui.Form` GET forms default to client-side SPA submission (`data-cui-spa`).**
+  GET forms without `data-cui-rpc` now submit through the client router unless `NativeSubmit: true` is set; setting `NativeSubmit: true` alongside `SPA: true` or `data-cui-spa` panics at render.
+- **BREAKING: `headless.Password` and `ui.PasswordInput` reveal buttons dropped `aria-pressed` and added four required `ui.*` i18n keys.**
+  The reveal control now swaps its visible label (`Show` ↔ `Hide`) and accessible name (`Show password` ↔ `Hide password`) without `aria-pressed`. Update any CSS or test selectors targeting `[aria-pressed]`, and add translations for `ui.passwordInput.hide`, `ui.passwordInput.revealHide`, `ui.oneTimeCode.digit`, and `ui.toolbar.more` in translated catalogs checked with `i18n.CheckCatalog(..., i18n.Require("ui."))`.
+- **BREAKING: `ui.OneTimeCode` switched from a single `ui.Control` `<input>` to segmented `headless.OneTimeCode` cells (`[data-hui-otp]`) backed by a canonical `[data-hui-otp-input]`.**
+  Update tests or selectors that assumed single-input `ui.Control` markup.
+- **BREAKING: `ui.DataTable` now takes Go records and typed columns.**
+  Remove `Columns` and `Rows` from `ui.DataTableConfig`. Use [typed columns](framework/docs/content/ui-new-components.md#tables-from-go-structs) with `ui.DataTable(cfg, items, columns...)` or pass prebuilt rows to `ui.DataTableRows(cfg, columns, rows)`.
 - **BREAKING: OAuth replay protection requires durable storage in production.**
   `EntityUserStore` supplies SQL replay storage automatically; custom user stores
   must set `OAuth2Config.StateStore` using `auth.NewSQLOAuthStateStore(db)` or
@@ -42,11 +61,20 @@ few lines, and link the PR or the docs page for the rest.
 - **BREAKING** Role resolution denies a present blank or non-string auth tenant. Pass a nonblank string ID to `handler.SetTenant`.
 - **BREAKING** Disabled modules no longer run their HTTP middleware or fallback handlers. Keep mandatory middleware outside toggleable modules.
 - An explicit `WithMCPControlGate` now also restricts control tool discovery and calls in development.
-
 - **BREAKING: `ui.FilterToolbar.Action` and non-empty `ui.SearchInput.Action` now panic at render on URLs refused by `urlsafe.CleanAnchor`.**
   Matching `headless.Form`, `ui.Form`, and `ui.StepWizard`, malformed or unsafe developer-configured form actions fail closed at render instead of silently degrading to `action="#"`.
 - **Standardized JSON media-type, body-limit, and auth-order responses across `core/a2a`, `framework/crud`, `battery/desktop`, and the harness web client.**
   `core/a2a` now checks `Config.Owner` (401) before media-type (415) and body-size (413) validation; `framework/crud` JSON routes and `battery/desktop` routes now accept RFC 6839 `+json` media types via `handler.IsJSONContentType`; and `battery/desktop` bridge/preferences and `framework/experimental/harness/client/web` now return HTTP `413` instead of `400` when a request body exceeds `bodylimit.MaxJSONBodyBytes`.
+- **BREAKING: the generated `<table>_list` MCP tool refuses arguments it used to drop.**
+  Its input schema now sets `additionalProperties: false`, and an unknown argument, a `Hidden` or `NoQuery` field's filter, or an operator the field's type refuses is an error instead of being ignored. A client that sent one used to get a wider, unfiltered page; it now gets no page. Send only the arguments the tool's schema lists. See [MCP tool arguments](framework/docs/content/query-dsl.md#mcp-tool-arguments) ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **BREAKING: `battery/semantic` checks the bearer token before the body.**
+  `POST /index` and `POST /query` answer 401 to an unauthenticated caller before the 413 and 415 checks, so a client without a token sees 401 where it used to see 413 or 415. Both routes now accept `+json` media types such as `application/vnd.api+json`, and the 415 message says so ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **BREAKING: error bodies from `battery/semantic` and the `entityui` bulk, export, picker and record endpoints gain `code` and `success: false`.**
+  They use `handler.ErrorBody` now, the shape the rest of the framework answers with: `{"error", "reason", "code", "success": false}`. A client that decoded them strictly into `{error, reason}` must allow the new fields ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **BREAKING: the harness REST API answers an oversize command body with 413 `BodyTooLarge`.**
+  It used to answer 400 `InvalidBody`. A client that retried or reported on the 400 must handle the 413 ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **MCP SSE streams from IPv6 callers share one seat budget per /64.**
+  Anonymous callers on the `core/mcp` notification stream are counted by `clientip`: an IPv4 address as is, an IPv6 address by its /64, and the forwarded address only when the peer is in `TrustedProxies`. Many clients in one IPv6 /64 now share the 16-stream cap; raise it with `Server.SetSSESeatCap` if they are separate users ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
 - **BREAKING: `X-Forwarded-Proto: https` now requires `TrustedProxies` in `middleware.SecurityHeaders`, `middleware.CSRF`, and `uihost` session cookies.**
   Spoofed `X-Forwarded-Proto: https` headers from untrusted peers are now ignored instead of minting HSTS or `__Host-`/Secure cookies. Behind a TLS-terminating reverse proxy, configure `AppConfig.TrustedProxies` (automatically propagated before default middleware), `SecurityHeadersConfig.TrustedProxies`, `CSRFConfig.TrustedProxies`, `uihost.WithTrustedProxies`, or set `Secure: true` / `CookieSecure: true`.
 - **BREAKING: `ratelimit.ClientIP(r)` and `framework.AgentRateLimitKey()` drop their `trustXFF` bool.**
@@ -321,9 +349,9 @@ few lines, and link the PR or the docs page for the rest.
 - **Role-gated sidebar items are filtered on every render path.**
   With `SetRolesExtractor` installed, `Sidebar.Render()`, `SidebarBody` and the drawer slot's `Render()` skipped the filter and sent a link such as `/admin/billing` to viewers without the role.
 
-- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.64.0` are the minimum floor.**
+- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.65.0` are the minimum floor.**
   `go.mod` and `battery/print/chromepdf/go.mod` now declare `go 1.27.5` and
-  `golang.org/x/net v0.64.0` (with `golang.org/x/crypto v0.60.0`), clearing
+  `golang.org/x/net v0.65.0` (with `golang.org/x/crypto v0.61.0`), clearing
   GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and
   GO-2026-7052 in `net/http`, `encoding/json`, `mime/multipart`, and
   `golang.org/x/net`. With default `GOTOOLCHAIN=auto`, Go downloads 1.27.5;
@@ -332,6 +360,21 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A panic with a cyclic value no longer kills the server.**
+  `middleware.Recovery`, Timeout's late-panic log and the `battery/log`
+  recovery middleware formatted the value with `fmt.Sprint`, which
+  recurses forever on a map that holds itself and dies with a fatal stack
+  overflow. They now log it with `textsafe.Recovered`, which writes the Go
+  type, such as `<map[string]interface {}>`.
+- **`textsafe.Recovered` keeps the message of a wrapped error.** It walked
+  every value 8 levels deep before formatting it, so three or more
+  `fmt.Errorf` wraps, or the `*url.Error` from a failed `http.Client.Get`,
+  logged only the Go type. It now walks each error in the `Unwrap` chain
+  8 levels deep as a layer of its own, on chains up to 64 errors long, and
+  calls `Error()` or `String()` when no layer holds a cycle. An error that
+  holds cyclic data, or more than 65,536 pointers, maps, slices, structs and
+  unwrapped errors, still logs as its Go type. An `Error()` or `String()` that calls itself without end,
+  with no cycle in its data, still crashes, as it does under `fmt`.
 - **`battery/mdns` no longer misses a name conflict when the OS is slow to list interfaces.**
   The responder read every interface's addresses on each incoming packet, and on Windows that took longer than the probe window. It reads them once before probing and then at most every 5 seconds.
 - **A peer that moves to another replica always displaces its old seat.**

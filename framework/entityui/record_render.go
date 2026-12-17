@@ -23,7 +23,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
-	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 )
 
@@ -401,7 +400,7 @@ func (b *RecordBuilder) copyAPIURL(ctx context.Context, m *meta) (render.HTML, [
 	if !ok {
 		return "", nil
 	}
-	origin := requestOrigin(ctx)
+	origin := render.RequestOrigin(ctx)
 	if origin == "" {
 		return "", nil
 	}
@@ -415,16 +414,11 @@ func absoluteURL(ctx context.Context) string {
 	if r == nil {
 		return ""
 	}
-	scheme, _ := clientip.Scheme(r, clientip.TrustedFrom(r.Context()))
-	return scheme + "://" + r.Host + r.URL.Path
-}
-
-func requestOrigin(ctx context.Context) string {
-	r := appui.RequestFromContext(ctx)
-	if r == nil {
+	origin := render.RequestOrigin(ctx)
+	if origin == "" {
 		return ""
 	}
-	return strings.TrimSuffix(absoluteURL(ctx), r.URL.Path)
+	return origin + r.URL.Path
 }
 
 type tab struct {

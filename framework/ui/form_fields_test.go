@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -39,6 +41,22 @@ func TestNumberFieldWiresBoundsAndError(t *testing.T) {
 		if !strings.Contains(h, want) {
 			t.Errorf("NumberField output missing %q: %s", want, h)
 		}
+	}
+	if strings.Contains(h, `inputmode=`) {
+		t.Errorf("negative-capable NumberField must omit inputmode so iOS keeps the minus key: %s", h)
+	}
+}
+
+func TestNumberFieldInputMode(t *testing.T) {
+	zero, max, dec, whole := 0.0, 100.0, 0.5, 1.0
+	if h := string(NumberField(NumberFieldConfig{Name: "pct", Label: "Discount", Min: &zero, Max: &max, Step: &dec})); !strings.Contains(h, `inputmode="decimal"`) {
+		t.Errorf("non-negative fractional NumberField should emit inputmode=decimal: %s", h)
+	}
+	if h := string(NumberField(NumberFieldConfig{Name: "qty", Label: "Quantity", Min: &zero, Step: &whole})); !strings.Contains(h, `inputmode="numeric"`) {
+		t.Errorf("non-negative integer NumberField should emit inputmode=numeric: %s", h)
+	}
+	if h := string(NumberField(NumberFieldConfig{Name: "seats", Label: "Seats", ExtraAttrs: html.Attrs{"inputmode": "numeric"}})); !strings.Contains(h, `inputmode="numeric"`) {
+		t.Errorf("explicit ExtraAttrs inputmode should pass through: %s", h)
 	}
 }
 
@@ -172,5 +190,56 @@ func TestTypedFieldsLabelHidden(t *testing.T) {
 	}
 	if strings.Contains(string(TextField(TextFieldConfig{Name: "a", Label: "A"})), "label-hidden") {
 		t.Error("a plain field carries the hidden-label modifier")
+	}
+}
+
+func TestFormFieldCSSStylesDisabledInput(t *testing.T) {
+	css := formFieldCSS(style.DefaultTheme())
+	for _, want := range []string{".fui-input:disabled", "cursor: not-allowed;", "var(--opacity-muted, 0.6)"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("formFieldCSS missing %q:\n%s", want, css)
+		}
+	}
+}
+
+func TestTemporalInputsResetAppearanceAndBoundWidth(t *testing.T) {
+	fieldCSS := formFieldCSS(style.DefaultTheme())
+	for _, want := range []string{
+		"max-width: 100%;",
+		"min-width: 0;",
+		"-webkit-appearance: none;",
+		"appearance: none;",
+		"::-webkit-date-and-time-value",
+	} {
+		if !strings.Contains(fieldCSS, want) {
+			t.Errorf("formFieldCSS missing iOS temporal overflow guard %q:\n%s", want, fieldCSS)
+		}
+	}
+	tpCSS := timePickerCSS(style.DefaultTheme())
+	for _, want := range []string{
+		"grid-template-columns: minmax(0, 1fr);",
+		"width: 100%;",
+		"max-width: 100%;",
+		"min-width: 0;",
+		"box-sizing: border-box;",
+		"-webkit-appearance: none;",
+		"appearance: none;",
+		"::-webkit-date-and-time-value",
+	} {
+		if !strings.Contains(tpCSS, want) {
+			t.Errorf("timePickerCSS missing iOS temporal overflow guard %q:\n%s", want, tpCSS)
+		}
+	}
+}
+
+func TestNumberFieldFractionalMinimum(t *testing.T) {
+	minimum, step := 0.25, 1.0
+	cfg := NumberFieldConfig{Name: "qty", Label: "Quantity", Min: &minimum, Step: &step}
+	if h := string(NumberField(cfg)); !strings.Contains(h, `inputmode="decimal"`) {
+		t.Errorf("fractional step base needs decimal keyboard: %s", h)
+	}
+	cfg.ExtraAttrs = html.Attrs{"inputmode": "text"}
+	if h := string(NumberField(cfg)); !strings.Contains(h, `inputmode="text"`) {
+		t.Errorf("explicit keyboard overridden: %s", h)
 	}
 }

@@ -91,6 +91,18 @@ func NumberField(cfg NumberFieldConfig) render.HTML {
 	extra := html.SafeExtraAttrs(cfg.ExtraAttrs,
 		"type", "name", "value", "placeholder", "min", "max", "step",
 		"required", "disabled", "aria-invalid", "aria-describedby")
+	if cfg.Min != nil && *cfg.Min >= 0 {
+		if extra == nil {
+			extra = html.Attrs{}
+		}
+		if _, set := extra["inputmode"]; !set {
+			if math.Trunc(*cfg.Min) != *cfg.Min || (cfg.Step != nil && math.Trunc(*cfg.Step) != *cfg.Step) {
+				extra["inputmode"] = "decimal"
+			} else {
+				extra["inputmode"] = "numeric"
+			}
+		}
+	}
 	return typedFormField(cfg.Label, cfg.Name, id, "number", cfg.Value, cfg.Placeholder,
 		cfg.Help, cfg.Error, labelHiddenClass(cfg.LabelHidden, cfg.Class), cfg.Required, cfg.Disabled, extra, owned)
 }

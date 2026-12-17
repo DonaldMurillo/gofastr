@@ -447,13 +447,17 @@
 
     function blockFormNavigation(e) {
       const form = e.target;
-      if (!form || form.tagName !== 'FORM') return;
-      const enctype = (form.getAttribute('enctype') || '').toLowerCase();
-      if (form.hasAttribute('data-cui-rpc') ||
-          form.hasAttribute('data-cui-spa') ||
+      if (!form || !_isF(form)) return;
+      const enctype = (_E('getAttribute', form, 'enctype') || '').toLowerCase();
+      const target = _E('closest', form, '[data-action-type="submit"], [data-action-submit]');
+      if (_E('hasAttribute', form, 'data-cui-rpc') ||
+          _E('hasAttribute', form, 'data-cui-spa') ||
+          (target &&
+            (_E('getAttribute', target, 'data-action-submit') || _E('getAttribute', target, 'data-action')) &&
+            (closestAttr(form, 'data-component') ?? closestAttr(form, 'data-widget'))) ||
           enctype === 'application/json') return;
       e.preventDefault();
-      showBlockedNavigation('form', form.getAttribute('action') || '');
+      showBlockedNavigation('form', _E('getAttribute', form, 'action') || '');
     }
 
     window.addEventListener('click', blockLinkNavigation, true);

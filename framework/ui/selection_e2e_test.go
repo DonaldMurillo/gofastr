@@ -8,6 +8,8 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
@@ -242,5 +244,58 @@ func TestE2E_SelectionCopiesCheckedRows(t *testing.T) {
 	}
 	if crossFetched != 0 {
 		t.Error("SECURITY: a Copy URL on another origin was fetched")
+	}
+}
+
+func TestE2E_SelectionSignalCustomBarAndEvent(t *testing.T) {
+	sel := ui.SelectionConfig{
+		ID: "custom-sel", Floating: true, CustomBar: true,
+		Form: "custom-bulk", Name: "ids", SignalName: "picked-count",
+	}
+	sel.Bar = html.Form(html.FormConfig{ID: sel.Form, Method: "GET"},
+		interactive.BindText(html.Span(html.TextConfig{ID: "bar-count"}, render.Text("0")), sel.SignalName),
+		ui.Button(ui.ButtonConfig{Label: "Reset picks", Type: "reset", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}),
+	)
+	sel.Body = ui.Stack(ui.StackConfig{},
+		sel.Checkbox("inv-1", "Invoice 1"),
+		sel.Checkbox("inv-2", "Invoice 2"),
+	)
+	page := render.Join(
+		interactive.BindText(html.Span(html.TextConfig{ID: "outside-count"}, render.Text("0")), sel.SignalName),
+		ui.Selection(sel),
+	)
+	srv := menuTriggerAxeServer(t, string(page))
+	browser := axetest.NewBrowser(t)
+	ctx, cancel := axetest.NewTab(t, browser)
+	defer cancel()
+	var events string
+	var outside, barCount string
+	var barVisibleAfterReset bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules || {})['headless']`,
+			chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__selEvents = []; document.getElementById('custom-sel').addEventListener('selection:change', (e) => window.__selEvents.push(e.detail));`),
+		chromedp.Click(chromedp.ID(`custom-bulk--ids--cb--inv-1`)),
+		chromedp.Click(chromedp.ID(`custom-bulk--ids--cb--inv-2`)),
+		chromedptest.EvalInto(`document.getElementById('outside-count').textContent.trim()`, &outside),
+		chromedptest.EvalInto(`document.getElementById('bar-count').textContent.trim()`, &barCount),
+		chromedp.Click(chromedp.CSS(`#custom-bulk button[type="reset"]`)),
+		chromedp.Sleep(100*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__selEvents)`, &events),
+		chromedptest.EvalInto(`document.querySelector('#custom-sel .fui-selection__bar').offsetParent !== null`, &barVisibleAfterReset),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if outside != "2" || barCount != "2" {
+		t.Errorf("signal counts: outside=%q bar=%q, want 2 and 2", outside, barCount)
+	}
+	wantEvents := `[{"count":1,"values":["inv-1"]},{"count":2,"values":["inv-1","inv-2"]},{"count":0,"values":[]}]`
+	if events != wantEvents {
+		t.Errorf("selection:change events = %s, want %s", events, wantEvents)
+	}
+	if barVisibleAfterReset {
+		t.Error("custom floating bar stayed visible after custom reset")
 	}
 }

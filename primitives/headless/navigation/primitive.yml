@@ -2,6 +2,8 @@ primitive: headless.navigation
 summary: Headless navigation - badges, tags and toolbars, menus, breadcrumbs, sidebar, rail, tabs, table of contents and the pane host, with their behaviours.
 code:
   - framework/headless/nav.go
+  - framework/headless/toolbar_behavior.go
+  - framework/headless/toolbar.js
   - framework/headless/navigation_behavior.go
   - framework/headless/menu.go
   - framework/headless/menu_behavior.go
@@ -54,6 +56,11 @@ invariants:
     rule: Toolbar renders no role attribute of its own, and a role a caller passes through ExtraAttrs survives.
     enforced_by:
       - test: framework/headless.TestToolbarDoesNotClaimTheToolbarPattern
+  - id: toolbar-overflow-preserves-dom-order
+    rule: A Toolbar with Overflow renders every child once beside a hidden disclosure; headless-toolbar moves trailing unpinned children into the overflow panel in reading order on narrow bars and restores the exact live nodes in original order when the bar widens.
+    enforced_by:
+      - test: framework/headless.TestE2E_ToolbarOverflowCollapsesPreservesStateAndRestores
+      - test: framework/ui.TestToolbarCollapsibleEmitsOverflowDisclosureAndPin
   - id: toolbar-search-is-a-get-form
     rule: ToolbarSearch renders a form with method get, no action and no push-state, carrying the island's GET contract.
     enforced_by:

@@ -10,6 +10,7 @@
 // bootstrap reads, so the scheme never flashes.
 (function () {
   'use strict';
+  const D = document;
   const NAME = 'headless-navigation';
   const NS = window.__gofastr = window.__gofastr || {};
   if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, NAME)) return;
@@ -23,6 +24,10 @@
   // matching inside it — the kernel hands scan() one inserted subtree,
   // and a subtree whose root IS the marker is missed by
   // querySelectorAll alone.
+  function closest(e, sel) {
+    return e.target && e.target.closest && e.target.closest(sel);
+  }
+
   function within(root, sel) {
     const out = [];
     if (root.matches && root.matches(sel)) out.push(root);
@@ -73,7 +78,7 @@
   function ensureSentinel() {
     if (sentinel && sentinel.isConnected) return;
     sentinel = NS.doc.singleton('cui-backtotop-sentinel', function () {
-      const s = document.createElement('div');
+      const s = D.createElement('div');
       s.setAttribute('aria-hidden', 'true');
       // Pinned to the document's top and taken out of flow: an
       // in-flow sentinel appended at the end of a tall body sits
@@ -81,7 +86,7 @@
       s.style.cssText = 'position:absolute;top:0;left:0;width:1px;pointer-events:none;';
       return s;
     });
-    if (!observer) new MutationObserver(updateThreshold).observe(document.body, { childList: true, subtree: true });
+    if (!observer) new MutationObserver(updateThreshold).observe(D.body, { childList: true, subtree: true });
     if (observer) observer.disconnect();
     observer = new IntersectionObserver(function (entries) {
       applyVisible(!entries[0].isIntersecting);
@@ -96,24 +101,51 @@
     ensureSentinel();
   }
 
-  document.addEventListener('click', function (e) {
-    const t = e.target;
-    const link = t && t.closest && t.closest('[data-hui-back-to-top]');
-    if (!link) return;
-    // The href already goes there without script; with script the
-    // jump is in-page and focus comes back to the link, so the next
-    // Tab is where the reader left off.
-    e.preventDefault();
-    const targetID = link.getAttribute('data-hui-back-to-top-target');
-    let dest = null;
-    if (targetID) dest = document.getElementById(targetID);
-    const behavior = link.hasAttribute('data-hui-back-to-top-smooth') && !(REDUCED && REDUCED.matches) ? 'smooth' : 'auto';
-    if (dest) {
-      dest.scrollIntoView({ behavior: behavior, block: 'start' });
-    } else {
-      window.scrollTo({ top: 0, behavior: behavior });
+  D.addEventListener('click', (e) => {
+    const link = closest(e, '[data-hui-back-to-top]');
+    if (link) {
+      // The href already goes there without script; with script the
+      // jump is in-page and focus comes back to the link, so the next
+      // Tab is where the reader left off.
+      e.preventDefault();
+      const targetID = link.getAttribute('data-hui-back-to-top-target');
+      const dest = targetID && D.getElementById(targetID);
+      const behavior = link.hasAttribute('data-hui-back-to-top-smooth') && !(REDUCED && REDUCED.matches) ? 'smooth' : 'auto';
+      if (dest) dest.scrollIntoView({ behavior, block: 'start' });
+      else window.scrollTo({ top: 0, behavior });
+      link.focus({ preventScroll: true });
+      return;
     }
-    link.focus({ preventScroll: true });
+    const pick = closest(e, '[data-hui-theme-pick]');
+    if (pick && pick.closest('[data-hui-theme-picker]')) {
+      applyPageTheme(pick.getAttribute('data-hui-theme-pick') || '');
+      return;
+    }
+    const opt = closest(e, '[data-hui-theme-option]');
+    if (opt) {
+      const scheme = opt.getAttribute('data-hui-theme-option');
+      if (scheme === 'light' || scheme === 'dark' || scheme === 'auto') applyScheme(scheme);
+      return;
+    }
+    if (closest(e, '[data-hui-theme-cycle]')) {
+      // dark → light → auto, skipping a step that would leave the page
+      // looking the same: on a dark OS, auto's next step (dark) shows
+      // what auto already shows, so the click goes on to light. Every
+      // click changes the scheme the reader sees.
+      const order = ['dark', 'light', 'auto'];
+      const cur = currentScheme();
+      const shown = resolveScheme(cur);
+      let i = order.indexOf(cur), next = cur;
+      for (let n = 0; n < order.length; n++) {
+        i = (i + 1) % order.length;
+        next = order[i];
+        if (resolveScheme(next) !== shown) break;
+      }
+      // A forced mode the OS already shows is stored as no choice, so
+      // the page keeps following the OS when it changes.
+      if (next !== 'auto' && resolveScheme('auto') === next) next = 'auto';
+      applyScheme(next);
+    }
   });
 
   // ─── theme ───────────────────────────────────────────────────────
@@ -130,8 +162,7 @@
 
   function markRadios(group, attr, value) {
     const opts = [...group.querySelectorAll(RADIO_SEL[attr])];
-    let hit = opts.find(function (o) { return o.getAttribute(attr) === value; });
-    if (!hit) hit = opts.find(function (o) { return o.getAttribute(attr) === ''; });
+    const hit = opts.find((o) => o.getAttribute(attr) === value) || opts.find((o) => o.getAttribute(attr) === '');
     for (const o of opts) {
       o.setAttribute('aria-checked', o === hit ? 'true' : 'false');
       o.setAttribute('tabindex', o === hit || (!hit && o === opts[0]) ? '0' : '-1');
@@ -169,10 +200,10 @@
         if (scheme === 'auto') localStorage.removeItem(THEME_KEY);
         else localStorage.setItem(THEME_KEY, scheme);
       } catch (_) {}
-      document.documentElement.setAttribute('data-color-scheme', resolveScheme(scheme));
+      D.documentElement.setAttribute('data-color-scheme', resolveScheme(scheme));
     }
     // Every toggle on the page shows the same choice.
-    for (const group of within(document, '[data-hui-theme-toggle]')) markRadios(group, 'data-hui-theme-option', scheme);
+    for (const group of within(D, '[data-hui-theme-toggle]')) markRadios(group, 'data-hui-theme-option', scheme);
   }
 
   // ─── page theme ──────────────────────────────────────────────────
@@ -208,7 +239,7 @@
       try { api.set(cls); done = true; } catch (_) {}
     }
     if (!done) {
-      const root = document.documentElement;
+      const root = D.documentElement;
       for (const c of [...root.classList]) {
         if (c.indexOf('cui-theme-') === 0) root.classList.remove(c);
       }
@@ -219,56 +250,17 @@
       } catch (_) {}
     }
     // Every picker on the page shows the same choice.
-    markPageTheme(document, cls);
+    markPageTheme(D, cls);
   }
-
-  document.addEventListener('click', function (e) {
-    const t = e.target;
-    const pick = t && t.closest && t.closest('[data-hui-theme-pick]');
-    if (pick && pick.closest('[data-hui-theme-picker]')) {
-      applyPageTheme(pick.getAttribute('data-hui-theme-pick') || '');
-      return;
-    }
-    const opt = t && t.closest && t.closest('[data-hui-theme-option]');
-    if (opt) {
-      const scheme = opt.getAttribute('data-hui-theme-option');
-      if (scheme === 'light' || scheme === 'dark' || scheme === 'auto') {
-        applyScheme(scheme);
-      }
-      return;
-    }
-    const cycle = t && t.closest && t.closest('[data-hui-theme-cycle]');
-    if (cycle) {
-      // dark → light → auto, skipping a step that would leave the page
-      // looking the same: on a dark OS, auto's next step (dark) shows
-      // what auto already shows, so the click goes on to light. Every
-      // click changes the scheme the reader sees.
-      const order = ['dark', 'light', 'auto'];
-      const cur = currentScheme();
-      const shown = resolveScheme(cur);
-      let i = order.indexOf(cur);
-      let next = cur;
-      for (let n = 0; n < order.length; n++) {
-        i = (i + 1) % order.length;
-        next = order[i];
-        if (resolveScheme(next) !== shown) break;
-      }
-      // A forced mode the OS already shows is stored as no choice, so
-      // the page keeps following the OS when it changes.
-      if (next !== 'auto' && resolveScheme('auto') === next) next = 'auto';
-      applyScheme(next);
-    }
-  });
 
   // Arrow keys move through a theme radio group the way a native radio
   // set does: the next option takes focus and is chosen, wrapping at
   // either end; Home and End jump to the first and last. The group is
   // a row, so in a right-to-left page ArrowLeft is the next option, as
   // in a native radio set; Up and Down keep document order.
-  document.addEventListener('keydown', function (e) {
+  D.addEventListener('keydown', (e) => {
     if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
-    const t = e.target;
-    const opt = t && t.closest && t.closest('[data-hui-theme-pick],[data-hui-theme-option]');
+    const opt = closest(e, '[data-hui-theme-pick],[data-hui-theme-option]');
     const group = opt && opt.closest('[data-hui-theme-picker],[data-hui-theme-toggle][role="radiogroup"]');
     if (!group) return;
     const attr = opt.hasAttribute('data-hui-theme-pick') ? 'data-hui-theme-pick' : 'data-hui-theme-option';
@@ -303,39 +295,40 @@
   // non-focusable wrapper carry the chord while focus lands on (or the
   // click lands in) the element its selector names — the styled search
   // bar wrapping the input is the shape it exists for.
+  const ALIAS = { esc: 'escape', return: 'enter', space: ' ' };
+  const CODE_RE = /^(?:Key|Digit)(.)$/;
+
   function parseCombo(combo) {
-    const parts = combo.split('+').map(function (s) { return s.trim().toLowerCase(); });
-    let key = '';
-    let mod = false, shift = false, alt = false;
-    parts.forEach(function (p) {
-      if (p === 'mod' || p === 'meta' || p === 'ctrl' || p === 'cmd') mod = true;
+    let key = '', mod = false, shift = false, alt = false;
+    for (const raw of combo.split('+')) {
+      const p = raw.trim().toLowerCase();
+      if (/^(mod|meta|ctrl|control|cmd)$/.test(p)) mod = true;
       else if (p === 'shift') shift = true;
-      else if (p === 'alt' || p === 'option') alt = true;
-      else key = p;
-    });
-    return { key: key, mod: mod, shift: shift, alt: alt };
+      else if (/^(alt|option|opt)$/.test(p)) alt = true;
+      else if (/^(up|down|left|right)$/.test(p)) key = 'arrow' + p;
+      else if (p) key = ALIAS[p] || p;
+    }
+    return { key, mod, shift, alt };
   }
 
   function chordMatches(e, combo) {
     const m = parseCombo(combo);
     if (!m.key) return false;
-    if (e.key.toLowerCase() !== m.key) return false;
-    if (m.mod && !(e.metaKey || e.ctrlKey)) return false;
+    const cm = m.alt && e.altKey && CODE_RE.exec(e.code || '');
+    if ((e.key || '').toLowerCase() !== m.key && !(cm && cm[1].toLowerCase() === m.key)) return false;
+    if (m.mod !== !!(e.metaKey || e.ctrlKey) || m.alt !== !!e.altKey) return false;
     if (m.shift && !e.shiftKey) return false;
-    if (m.alt && !e.altKey) return false;
     // A modifier the chord does not name makes it a different chord:
     // Ctrl+K is the browser's, not "k". Shift is the exception for a
     // non-letter character, because Shift is how "?" is typed at all;
     // on a letter or a named key it still refuses (Shift+K is not "k").
-    if (!m.mod && (e.metaKey || e.ctrlKey)) return false;
-    if (!m.alt && e.altKey) return false;
     if (!m.shift && e.shiftKey && (m.key.length > 1 || m.key.toUpperCase() !== m.key)) return false;
     // Don't intercept while typing, except when the chord includes a
     // modifier (then it's an intentional hotkey, not a typed
     // character). Typing covers a rich-text editor too: a
     // contenteditable region or a role="textbox" widget takes "/" as
     // a character the same way an input does.
-    if (!m.mod && !m.alt && inTextField(document.activeElement)) return false;
+    if (!m.mod && !m.alt && inTextField(D.activeElement)) return false;
     return true;
   }
 
@@ -353,16 +346,16 @@
       // to the wrapper instead of throwing out of the document
       // keydown listener.
       try {
-        const t = el.querySelector(sel) || document.querySelector(sel);
+        const t = el.querySelector(sel) || D.querySelector(sel);
         if (t && t.isConnected) return t;
       } catch (_) {}
     }
     return el;
   }
 
-  document.addEventListener('keydown', function (e) {
+  D.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
-    const els = document.querySelectorAll('[data-hui-shortcut-focus],[data-hui-shortcut-click]');
+    const els = D.querySelectorAll('[data-hui-shortcut-focus],[data-hui-shortcut-click]');
     for (const el of els) {
       // An inert subtree takes no input: a drawer under the top layer
       // keeps its own Save chord, and the top layer's must win.
@@ -385,7 +378,7 @@
   // ─── the arrival pass ────────────────────────────────────────────
 
   function scan(root) {
-    const scope = root && root.querySelectorAll ? root : document;
+    const scope = root && root.querySelectorAll ? root : D;
     for (const link of within(scope, '[data-hui-back-to-top]')) armLink(link);
     updateThreshold();
     // A ShortcutHint with a BindTarget names its target's selector:
@@ -400,7 +393,7 @@
     markPageTheme(scope, currentPageTheme());
   }
 
-  scan(document);
+  scan(D);
   NS._moduleScanners = NS._moduleScanners || {};
   NS._moduleScanners[NAME] = scan;
 })();

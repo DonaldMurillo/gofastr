@@ -270,6 +270,7 @@ var paletteComboboxClasses = headless.Classes{
 	headless.PartComboboxForm:    "fui-cmd-palette__combobox",
 	headless.PartComboboxListbox: "fui-cmd-palette__listbox",
 	headless.PartComboboxOption:  "fui-cmd-palette__option",
+	headless.PartComboboxEmpty:   "fui-cmd-palette__empty",
 	headless.PartText:            "fui-cmd-palette__option-label",
 	headless.PartComboboxMeta:    "fui-cmd-palette__option-meta",
 	headless.PartComboboxStatus:  "fui-visually-hidden",
@@ -475,6 +476,19 @@ func commandPaletteCSS(_ style.Theme) string {
 [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__listbox {
   list-style: none;
   padding: var(--spacing-sm, 4px);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__empty {
+  margin: 0;
+  padding: var(--spacing-lg, 16px) var(--spacing-md, 8px);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+  text-align: center;
+  cursor: default;
+  user-select: none;
+  flex: 1 1 auto;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__empty[hidden] {
+  display: none;
 }
 [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option[hidden] {
   /* Out-specifies the option rule below, which would otherwise paint

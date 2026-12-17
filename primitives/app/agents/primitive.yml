@@ -65,7 +65,7 @@ invariants:
     enforced_by:
       - test: framework.TestA2AAllowedOriginsPassthrough
   - id: wellknown-origin-not-spoofable
-    rule: The origin in a well-known document is AppConfig.BaseURL when set, else the request Host with a scheme from TLS or from a trusted proxy's X-Forwarded-Proto of exactly http or https; X-Forwarded-Host is never read.
+    rule: The origin in a well-known document is AppConfig.BaseURL when set, else the request Host with a scheme from TLS or from a trusted proxy's X-Forwarded-Proto of http or https (ASCII case-insensitive, emitted lowercase); X-Forwarded-Host is never read.
     enforced_by:
       - test: framework.TestWellKnownBaseNotSpoofable
       - test: framework.TestSweepAgentsWellKnownIgnoresForwardedHost

@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestTimePickerRequiresName(t *testing.T) {
@@ -77,4 +79,17 @@ func TestTimePickerExtraAttrsOnRoot(t *testing.T) {
 		Name: "at", Label: "At", ExtraAttrs: map[string]string{"data-test": "hook"},
 	})
 	wantRootHook(t, string(h), "wrapper div")
+}
+
+func TestTimePickerCSSInvalidAndDisabled(t *testing.T) {
+	css := timePickerCSS(style.Theme{})
+	for _, want := range []string{
+		`.fui-time-picker__input:is(:user-invalid, [aria-invalid="true"])`,
+		`.fui-time-picker__input:disabled`,
+		`cursor: not-allowed`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("timePickerCSS missing %q:\n%s", want, css)
+		}
+	}
 }

@@ -311,7 +311,7 @@ func TestCookie_SecureFlagFromRequest(t *testing.T) {
 			if tt.proto != "" {
 				r.Header.Set("X-Forwarded-Proto", tt.proto)
 			}
-			setSetupCookie(w, r, "secret")
+			setSetupCookie(w, r, "secret", false)
 			cs := w.Result().Cookies()
 			if len(cs) != 1 {
 				t.Fatalf("expected 1 cookie, got %d", len(cs))
@@ -320,6 +320,54 @@ func TestCookie_SecureFlagFromRequest(t *testing.T) {
 				t.Errorf("Secure=%v, want %v", cs[0].Secure, tt.wantSecure)
 			}
 		})
+	}
+}
+
+func TestCookie_TrustAnyForwardedHTTPSOptOut(t *testing.T) {
+	cases := []struct {
+		name   string
+		optOut bool
+		protos []string
+		want   bool
+	}{
+		{"default ignores unlisted https", false, []string{"https"}, false},
+		{"opt-out honors unlisted https", true, []string{"https"}, true},
+		{"opt-out honors uppercase HTTPS", true, []string{"HTTPS"}, true},
+		{"opt-out rejects http", true, []string{"http"}, false},
+		{"opt-out rejects 5-byte non-https", true, []string{"httpx"}, false},
+		{"opt-out rejects list", true, []string{"https,http"}, false},
+		{"opt-out rejects disagreeing lines", true, []string{"https", "http"}, false},
+		{"opt-out rejects homoglyph", true, []string{"http\u017f"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("GET", "/setup", nil)
+			for _, p := range tc.protos {
+				r.Header.Add("X-Forwarded-Proto", p)
+			}
+			setSetupCookie(w, r, "secret", tc.optOut)
+			cs := w.Result().Cookies()
+			if len(cs) != 1 || cs[0].Secure != tc.want {
+				t.Fatalf("Secure=%v, want %v", cs[0].Secure, tc.want)
+			}
+		})
+	}
+
+	runner := New(Config{
+		Complete:               func(context.Context) (bool, error) { return false, nil },
+		TrustAnyForwardedHTTPS: true,
+	})
+	h := runner.Handler(func() {}, nil, nil)
+	tok := runner.token
+	req := httptest.NewRequest("GET", "/setup?token="+tok, nil)
+	req.Header.Set("Sec-Fetch-Site", "none")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	cs := rec.Result().Cookies()
+	if len(cs) != 1 || !cs[0].Secure {
+		t.Fatalf("exchange with TrustAnyForwardedHTTPS: status=%d cookies=%v, want Secure=true", rec.Code, cs)
 	}
 }
 

@@ -45,6 +45,28 @@
     a.replaceChildren(label.slice(0, at), mark, label.slice(at + q.length));
   }
 
+  // The filter's open state is the filter's, not the reader's: the mark
+  // (_huiTransientOpen) tells headless-disclosure not to store it as the
+  // reader's choice for a persistent group.
+  function setOpen(disclosure, open) {
+    if (disclosure.open === open) return;
+    disclosure._huiTransientOpen = open;
+    disclosure.open = open;
+  }
+
+  // Clearing the filter puts each group back as it was, except one that
+  // now holds the current page (the reader followed a match): it stays
+  // open.
+  function filterDisclosure(disclosure, query, shown) {
+    if (query) {
+      if (!opened.has(disclosure)) opened.set(disclosure, disclosure.open);
+      if (shown) setOpen(disclosure, true);
+    } else if (opened.has(disclosure)) {
+      setOpen(disclosure, opened.get(disclosure) || !!disclosure.querySelector('a[aria-current="page"]'));
+      opened.delete(disclosure);
+    }
+  }
+
   function filter(menu, raw) {
     const q = raw.trim().toLowerCase();
     let any = false;
@@ -55,22 +77,30 @@
       paint(a, label, hit ? q : '');
       if (hit) any = true;
     }
+    for (const subgroup of menu.querySelectorAll('.cui-section-menu__subgroup')) {
+      const shown = subgroup.querySelector('.cui-section-menu__item:not([hidden])');
+      subgroup.parentElement.hidden = !shown;
+      filterDisclosure(subgroup, q, shown);
+    }
     for (const g of menu.querySelectorAll('.cui-section-menu__group')) {
       // Totals come from the items, not the count's text: a menu the
       // client cache restores carries the last filter's "n/total".
       const total = g.querySelectorAll('.cui-section-menu__item').length;
       const shown = g.querySelectorAll('.cui-section-menu__item:not([hidden])').length;
-      const hit = shown > 0;
-      g.hidden = !hit;
+      const link = g.querySelector('a.cui-section-menu__group-label');
+      const match = link && labelOf(link).toLowerCase().includes(q);
+      if (link) paint(link, labelOf(link), match ? q : '');
+      if (match) any = true;
+      g.hidden = !shown && !match;
       const count = g.querySelector('.cui-section-menu__count');
-      if (count) count.textContent = q ? NS.formatNumber(shown) + '/' + NS.formatNumber(total) : NS.formatNumber(total);
-      if (q) {
-        if (!opened.has(g)) opened.set(g, g.open);
-        if (hit) g.open = true;
-      } else if (opened.has(g)) {
-        g.open = opened.get(g);
-        opened.delete(g);
+      if (count) {
+        count.hidden = !shown;
+        count.textContent = q ? NS.formatNumber(shown) + '/' + NS.formatNumber(total) : NS.formatNumber(total);
       }
+      const disclosure = g.matches('details') ? g : g.querySelector(':scope > details');
+      if (!disclosure) continue;
+      if (link) disclosure.hidden = !shown;
+      filterDisclosure(disclosure, q, shown);
     }
     const empty = menu.querySelector('.cui-section-menu__empty');
     if (empty) empty.hidden = any;
@@ -80,7 +110,7 @@
 
   function currentLink(scope, useServerMark) {
     if (!scope) return null;
-    const links = Array.from(scope.querySelectorAll(LINKS));
+    const links = Array.from(scope.querySelectorAll(LINKS + ', a.cui-section-menu__group-label'));
     const current = (a) => a.getAttribute('aria-current') === 'page';
     return links.find((a) => current(a) && a.classList.contains('active')) ||
       (useServerMark ? links.find(current) : null);
@@ -98,7 +128,7 @@
       label.textContent = labelOf(a);
       const g = a.closest('.cui-section-menu__group');
       const gl = g && g.querySelector('.cui-section-menu__group-label');
-      group.textContent = gl ? gl.textContent : '';
+      group.textContent = gl && gl !== a ? gl.textContent : '';
       return;
     }
     const sr = btn.querySelector('.cui-sheet-pill__sr');
@@ -119,22 +149,50 @@
   // group's header) leaves visible. A page already clear of it stays.
   // A sheet's stylesheet may land after it opens, so a list with no
   // scroller yet is retried for a few frames.
-  function reveal(scope, tries) {
-    const a = currentLink(scope, true);
-    if (!a || !a.getClientRects().length) return;
-    const box = scroller(a);
-    if (!box) {
-      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1));
+  function reveal(scope, tries, useServerMark, keepRestored) {
+    if (!scope) return;
+    const a = currentLink(scope, useServerMark !== false);
+    if (!a) {
+      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark, keepRestored));
       return;
     }
+    if (!a.getClientRects().length) {
+      if (tries && getComputedStyle(scope).display !== 'none') {
+        requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark, keepRestored));
+      }
+      return;
+    }
+    const box = scroller(a);
+    if (!box) {
+      if (tries) requestAnimationFrame(() => reveal(scope, tries - 1, useServerMark, keepRestored));
+      return;
+    }
+    // A reload or a Back/Forward into this entry restored the reader's
+    // own rail offset at runtime boot (the runtime marks the box); keep
+    // it instead of jumping the rail back to the active item. A fresh
+    // load restores nothing, so the current page is brought into view.
+    if (keepRestored && box._cuiScrollRestored) return;
     const b = box.getBoundingClientRect();
     const bar = box.querySelector('.cui-section-menu__sheet-top');
     const head = a.closest('.cui-section-menu__group');
     const pinned = head && head.querySelector('.cui-section-menu__group-summary');
-    const top = (bar ? bar.getBoundingClientRect().bottom : b.top) + (pinned ? pinned.offsetHeight : 0);
+    const top = (bar ? bar.getBoundingClientRect().bottom : b.top) + (pinned && !pinned.contains(a) ? pinned.getBoundingClientRect().height : 0);
     const r = a.getBoundingClientRect();
     if (r.top >= top && r.bottom <= b.bottom - 8) return;
-    box.scrollTop += r.top - top - (b.bottom - top) / 3;
+    const target = r.top - (b.bottom - top) / 3;
+    let first = a.closest('.cui-section-menu__item');
+    if (first && pinned) {
+      while (first.previousElementSibling && first.getBoundingClientRect().top > target) {
+        first = first.previousElementSibling;
+      }
+      const subgroup = first.closest('.cui-section-menu__subgroup');
+      if (subgroup && !first.previousElementSibling && r.bottom - subgroup.getBoundingClientRect().top <= b.bottom - top - 8) {
+        first = subgroup;
+      }
+      box.scrollTop += first.getBoundingClientRect().top - top;
+    } else {
+      box.scrollTop += r.top - top;
+    }
   }
 
   function wire(menu) {
@@ -155,10 +213,13 @@
     }
     // A menu the client cache restores keeps the hidden items and
     // marks of its last filter but not the box's text: settle the list
-    // to what the box says now.
-    if (input) filter(menu, input.value);
+    // to what the box says now without clobbering a restored rail scroll
+    // offset when the list is already unfiltered.
+    if (input && (input.value || menu.querySelector('.cui-section-menu__mark, .cui-section-menu__item[hidden]'))) {
+      filter(menu, input.value);
+    }
     sync(menu, true);
-    reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 0);
+    reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, true, true);
   }
 
   // The arrival pass: at load, after an island swap and after a client
@@ -173,11 +234,20 @@
   NS._moduleScanners[NAME] = scan;
 
   // A menu the navigation swapped in carries the server's mark for the
-  // new page; one that stayed may still carry the old page's.
+  // new page; one that stayed may still carry the old page's. A same-route
+  // query change (SPA GET form submit, filter, tab) stays on the same
+  // page, so leave the reader's rail scroll position alone. A swapped-in
+  // rail that a Back or Forward put back at the entry's offset (the
+  // runtime marks it restored) keeps that offset, and so does a rail that
+  // stayed on screen when the move restored an entry (detail.restored).
   window.addEventListener('gofastr:navigate', (e) => {
-    const root = e.detail && e.detail.root;
+    const d = e.detail || {};
+    const root = d.root;
+    const sameRoute = !!(d.prevPath && d.path && d.prevPath.split('?')[0] === d.path.split('?')[0]);
     for (const menu of document.querySelectorAll(ROOT)) {
-      sync(menu, !!(root && root.contains && root.contains(menu)));
+      const fresh = !!(root && root.contains && root.contains(menu));
+      sync(menu, fresh);
+      if (!sameRoute || fresh) reveal(menu.querySelector(':scope > .cui-section-menu__rail'), 10, fresh, fresh || !!d.restored);
     }
   });
   // The sheet mounts when it opens: wire its filter and bring the
