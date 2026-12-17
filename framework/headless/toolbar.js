@@ -86,6 +86,7 @@
         return;
       }
       st.items = next;
+      st.lastCollapsedIdx = -1;
       st.lastWidth = -1;
     }
     const width = Math.round(bar.clientWidth);

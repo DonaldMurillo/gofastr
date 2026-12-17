@@ -515,6 +515,39 @@ func TestSectionMenuKeysSameOriginHrefsByPath(t *testing.T) {
 	}
 }
 
+// A port is a number to the browser's URL parser: leading zeros drop,
+// and a zero-padded default port is the default port. A port that is not
+// all digits, or is past 65535, makes no URL, so it is no origin. The
+// server compared the port as text, so :080 and :08080 were other sites.
+func TestSectionMenuOriginReadsPortAsNumber(t *testing.T) {
+	for _, tc := range []struct{ scheme, host, want string }{
+		{"http", "example.com:080", "http://example.com"},
+		{"https", "example.com:0443", "https://example.com"},
+		{"http", "127.0.0.1:08080", "http://127.0.0.1:8080"},
+		{"http", "example.com:", "http://example.com"},
+		{"http", "example.com:443", "http://example.com:443"},
+		{"http", "[::1]:0080", "http://[::1]"},
+		{"http", "[::1]", "http://[::1]"},
+		{"http", "example.com:65536", ""},
+		{"http", "example.com:+80", ""},
+		{"http", "example.com:8o", ""},
+		{"http", ":80", ""},
+	} {
+		if got := sectionMenuOrigin(tc.scheme, tc.host); got != tc.want {
+			t.Errorf("sectionMenuOrigin(%s, %s) = %q, want %q", tc.scheme, tc.host, got, tc.want)
+		}
+	}
+	origin := sectionMenuRequestOrigin(render.WithRequestOrigin(context.Background(), "http://127.0.0.1:8080"))
+	for href, want := range map[string]string{
+		"http://127.0.0.1:08080/orders?status=open": "/orders?status=open",
+		"http://127.0.0.1:99999/orders":             "http://127.0.0.1:99999/orders",
+	} {
+		if got := sectionMenuURLKey(origin, "/orders", href); got != want {
+			t.Errorf("sectionMenuURLKey(%q) = %q, want %q", href, got, want)
+		}
+	}
+}
+
 // On /orders?status=open a tab strip whose "Open" tab spells out the
 // site's own origin marks "Open", as hydration does. Before the fix the
 // server read the absolute href as another site's and marked "All". A

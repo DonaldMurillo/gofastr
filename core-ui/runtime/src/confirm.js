@@ -52,9 +52,11 @@
   // or stands open (a double click, a second gated control) is declined:
   // two dialogs would mean two answers and two submits. A dialog that
   // was opened and has since left the page (a swap removed it without
-  // a close event) no longer counts.
+  // a close event) no longer counts, nor does one still waiting on its
+  // sheets for a page the reader has left (live): it will never open,
+  // and the next page's question must not wait out its sheet.
   let pending = null;
-  const busy = () => !!pending && (!pending.opened || pending.dlg.isConnected);
+  const busy = () => !!pending && (pending.opened ? pending.dlg.isConnected : pending.live());
 
   // sheetsReady resolves when every sheet the dialog names (its own root
   // included) has loaded or failed, each wait bounded like the kernel's.
@@ -107,7 +109,7 @@
       text.textContent = label;
     }
     const back = document.activeElement;
-    const mine = { dlg, opened: false };
+    const mine = { dlg, opened: false, live };
     pending = mine;
     return new Promise((resolve) => {
       let answer = false;

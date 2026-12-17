@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 type requestContextKey struct{}
@@ -84,18 +85,16 @@ func WithRequest(ctx context.Context, r *http.Request) context.Context {
 	return context.WithValue(ctx, requestContextKey{}, r)
 }
 
-// requestOrigin is r's scheme and host as the request names them: the scheme of an absolute
-// request target, else https on a TLS connection and http otherwise.
+// requestOrigin is r's scheme and host as the browser sees them: the scheme of an absolute
+// request target, else clientip.Scheme's, which is https on a TLS connection or when a trusted
+// proxy (clientip.TrustedFrom) forwards X-Forwarded-Proto: https, and http otherwise.
 func requestOrigin(r *http.Request) string {
 	scheme := ""
 	if r.URL != nil {
 		scheme = strings.ToLower(r.URL.Scheme)
 	}
 	if scheme == "" {
-		scheme = "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
+		scheme, _ = clientip.Scheme(r, clientip.TrustedFrom(r.Context()))
 	}
 	return scheme + "://" + r.Host
 }
