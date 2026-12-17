@@ -45,9 +45,10 @@ invariants:
     enforced_by:
       - test: framework/internal/livehub.TestByColumnChangesMarkOldAndNewValues
   - id: key-regions-ride-the-record
-    rule: A region whose By column is its entity's single key column listens to that record's topic, not a column topic, so a write of the record marks only that row's regions whether or not its values name the key; a change that names neither an id nor the key's values marks every topic of the entity.
+    rule: A region whose By column, or whose OnActor column, is its entity's single key column listens to that record's topic, not a column topic, so a write of the record marks only that row's regions whether or not its values name the key; a change that names neither an id nor the key's values marks every topic of the entity.
     enforced_by:
       - test: framework/internal/livehub.TestKeyRegionsListenToTheirRecord
+      - test: framework/internal/livehub.TestActorOnTheKeyListensToTheViewersRecord
       - test: framework.TestLiveKeyRegionMarksOnlyItsRow
   - id: crud-writes-tell-the-hub
     rule: Every CRUD write tells the change sink inside its transaction, a cascade child's and a registered pivot's included, with the By columns' old values from the write's own pre-image of the same record and their new values from the written row; on Postgres the pre-image read locks the row, so a writer that waited on another reads the old value that writer committed.

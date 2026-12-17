@@ -467,27 +467,18 @@ func (h *Hub) readRecords(ctx context.Context, entity string, held map[string]st
 }
 
 // regionTopics is what a region subscription listens to for viewer uid.
-// A By column that is the entity's key listens to that record's topic,
-// which every write of the record marks, with or without values.
 func (h *Hub) regionTopics(spec *RegionSpec, params map[string]string, uid string) []string {
 	var out []string
 	for _, d := range spec.Deps {
 		specific := false
-		key := h.recordKey(d.Entity)
 		for _, col := range d.By {
-			v, ok := params[col]
-			switch {
-			case !ok:
-				continue
-			case col == key:
-				out = append(out, recordTopic(d.Entity, v))
-			default:
-				out = append(out, columnTopic(d.Entity, col, v))
+			if v, ok := params[col]; ok {
+				out = append(out, h.valueTopic(d.Entity, col, v))
+				specific = true
 			}
-			specific = true
 		}
 		if d.Actor != "" && uid != "" {
-			out = append(out, columnTopic(d.Entity, d.Actor, uid))
+			out = append(out, h.valueTopic(d.Entity, d.Actor, uid))
 			specific = true
 		}
 		if !specific {

@@ -374,6 +374,34 @@ func TestKeyRegionsListenToTheirRecord(t *testing.T) {
 	}
 }
 
+// R3 new 1: an Actor column that is the entity's key listens to the
+// viewer's own record, as a By column on the key does, so a write of
+// that record reaches it with or without the key in values.
+func TestActorOnTheKeyListensToTheViewersRecord(t *testing.T) {
+	h := newTestHub(newMemStore())
+	e := uniq("users")
+	spec := &RegionSpec{Name: uniq("me"), Deps: []DepSpec{{Entity: e, Actor: "id"}},
+		Render: func(context.Context, map[string]string) (render.HTML, error) { return "me", nil }}
+	h.RegisterRegion(spec)
+	conns := map[string]*fakeConn{}
+	for _, uid := range []string{"u1", "u2"} {
+		c := newFakeConn("c"+uid, uid)
+		conns[uid] = c
+		h.Open(c)
+		syncAs(h, uid, syncRequest{C: c.id, Subs: []syncSub{{I: 1, D: h.sign(uid, descriptor{Name: spec.Name})}}})
+	}
+	ctx := context.Background()
+	for _, values := range []map[string]any{nil, {"id": "u1"}} {
+		h.Changed(ctx, e, "u1", values)
+		if got := conns["u1"].take(); !slices.Equal(got, []int{1}) {
+			t.Fatalf("values %v: u1's region marked %v, want [1]", values, got)
+		}
+		if got := conns["u2"].take(); len(got) != 0 {
+			t.Fatalf("values %v: u2's region marked %v, want none", values, got)
+		}
+	}
+}
+
 func TestOriginConnSkipsOnlyItsOwnRecord(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
