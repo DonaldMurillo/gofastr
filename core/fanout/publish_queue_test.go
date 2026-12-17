@@ -185,3 +185,34 @@ func TestNoPublishStartsAfterStop(t *testing.T) {
 		}
 	}
 }
+
+// PublishQueueAcked reports nil once the backend took a payload and the
+// backend's error when it refused one, so a caller can wait on its own
+// message.
+func TestPublishQueueAckedReportsSuccessAndFailure(t *testing.T) {
+	ok := NewInProcess()
+	send, stop := PublishQueueAcked(ok, "t", 0)
+	defer stop()
+	done := make(chan error, 1)
+	wait := func() error {
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(5 * time.Second):
+			t.Fatal("done never ran")
+			return nil
+		}
+	}
+	send([]byte("x"), func(err error) { done <- err })
+	if err := wait(); err != nil {
+		t.Fatalf("a published payload reported %v, want nil", err)
+	}
+	bad := &errFanout{}
+	bad.calls.Add(1)
+	sendBad, stopBad := PublishQueueAcked(bad, "t", 0)
+	defer stopBad()
+	sendBad([]byte("x"), func(err error) { done <- err })
+	if err := wait(); err == nil || err.Error() != "boom" {
+		t.Fatalf("a refused payload reported %v, want the backend's error", err)
+	}
+}
