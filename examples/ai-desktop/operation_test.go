@@ -21,14 +21,14 @@ func TestWrongOwner(t *testing.T) {
 
 func newDemo(t *testing.T) *assistant {
 	t.Helper()
-	a := &assistant{}
+	a := &assistant{options: options{project: testProject(t)}}
 	if _, err := a.call(t.Context(), "connect", []byte(`{"provider":"demo"}`)); err != nil {
 		t.Fatal(err)
 	}
 	return a
 }
 
-const summaryInput = `{"provider":"demo","model":"demo","operation":"current"}`
+const summaryInput = `{"provider":"demo","model":"demo","tickets":[1],"operation":"current"}`
 
 func TestLateCancelAndConcurrentStart(t *testing.T) {
 	a := newDemo(t)
