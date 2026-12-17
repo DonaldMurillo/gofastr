@@ -24,6 +24,7 @@ type syncSub struct {
 
 type syncRequest struct {
 	C      string                       `json:"c"`
+	G      uint64                       `json:"g"` // the page's sync number, so every replica orders its syncs
 	Subs   []syncSub                    `json:"subs"`
 	Recs   map[string]map[string]string `json:"recs"`
 	Fields map[string][]string          `json:"fields"`
@@ -142,27 +143,47 @@ func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkSync refuses, before anything registers, a sync past a bound
-// (413) or holding a record of an entity no field renders or with a
-// malformed id (400).
+// (413) or holding a record of an entity no field renders or with an id
+// that is not a value of the entity's key (400). The read that follows
+// registration takes every held id of an entity in one IN list, so an id
+// it would refuse, or more ids than an IN list takes, is refused here.
 func (h *Hub) checkSync(req syncRequest) int {
 	if len(req.Subs) > MaxSubsPerConn || len(req.Drop) > MaxSubsPerConn {
 		return http.StatusRequestEntityTooLarge
 	}
+	if status := h.checkRecs(req.Recs); status != http.StatusOK {
+		return status
+	}
+	if req.C != "" && req.G == 0 {
+		return http.StatusBadRequest
+	}
+	return http.StatusOK
+}
+
+// checkRecs checks a sync's held records against the bounds and each
+// entity's key.
+func (h *Hub) checkRecs(recs map[string]map[string]string) int {
 	n := 0
-	for entity, ids := range req.Recs {
-		if n += len(ids); n > MaxRecsPerSync {
+	for entity, ids := range recs {
+		if n += len(ids); n > MaxRecsPerSync || len(ids) > filter.MaxINListEntries {
 			return http.StatusRequestEntityTooLarge
 		}
-		if !h.holdable(entity) {
+		if !h.holdable(entity) || !h.validIDs(entity, ids) {
 			return http.StatusBadRequest
-		}
-		for id := range ids {
-			if !validID(id) {
-				return http.StatusBadRequest
-			}
 		}
 	}
 	return http.StatusOK
+}
+
+// validIDs reports whether every id is well formed and a value of
+// entity's key.
+func (h *Hub) validIDs(entity string, ids map[string]string) bool {
+	for id := range ids {
+		if !validID(id) || h.env.CheckID != nil && h.env.CheckID(entity, id) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 type plannedSub struct {
@@ -182,19 +203,23 @@ type syncRun struct {
 	cs      *connState
 	tracked bool
 	planned []plannedSub
+	drops   []int // the drop list and the regions plan found gone
 	fields  map[string][]*FieldSpec
 }
 
-func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
+func (h *Hub) sync(ctx context.Context, req syncRequest) (_ syncResponse, status int) {
 	uid := viewer(ctx)
 	run := &syncRun{h: h, ctx: ctx, uid: uid, req: req,
 		resp: syncResponse{Subs: map[string]regionOut{}, Gone: []int{}, Recs: map[string]map[string]recordOut{}, Lost: map[string][]string{}}}
+	// A replica that cannot hear the others would register what no write
+	// elsewhere ever marks: the page retries the sync.
+	if req.C != "" && h.fan.active() && h.listen() != nil {
+		return run.resp, http.StatusServiceUnavailable
+	}
 	run.cs, run.tracked = h.conn(req.C, uid)
-	if run.tracked {
-		for _, num := range req.Drop {
-			if num != recordsSub {
-				h.unregister(run.cs, num)
-			}
+	for _, num := range req.Drop {
+		if num != recordsSub {
+			run.drops = append(run.drops, num)
 		}
 	}
 	run.plan()
@@ -204,9 +229,12 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 		switch err := run.register(); {
 		case errors.Is(err, errTooMany):
 			return run.resp, http.StatusRequestEntityTooLarge
+		case errors.Is(err, errSuperseded):
+			return run.resp, http.StatusConflict
 		case err != nil:
 			run.tracked = false
 		}
+		defer run.dropRecordsUnless(&status)
 	}
 	if h.afterRegister != nil {
 		h.afterRegister()
@@ -215,7 +243,7 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 		return run.resp, status
 	}
 	sort.Ints(run.resp.Gone)
-	status := run.readAllRecords()
+	status = run.readAllRecords()
 	if status == http.StatusOK && run.tracked && len(run.resp.Lost) > 0 {
 		run.forgetLost()
 	}
@@ -240,23 +268,43 @@ func (s *syncRun) plan() {
 
 func (s *syncRun) markGone(num int) {
 	s.resp.Gone = append(s.resp.Gone, num)
+	s.drops = append(s.drops, num)
+}
+
+// forget unregisters a region the render found gone, unless a newer sync
+// of the stream has registered since.
+func (s *syncRun) forget(num int) {
+	s.resp.Gone = append(s.resp.Gone, num)
 	if s.tracked {
-		s.h.unregister(s.cs, num)
+		_ = s.h.install(s.cs, nil, []int{num}, s.req.G)
 	}
 }
 
-// register puts every planned region's topics, and the held records'
-// topics, on the connection, all or nothing.
+// register drops the regions that left or are gone and puts every planned
+// region's topics, and the held records' topics, on the connection, all
+// or nothing; then it tells the other replicas which subscriptions this
+// sync now holds, so they let go of their older copies.
 func (s *syncRun) register() error {
 	updates := make(map[int][]string, len(s.planned)+1)
 	for _, p := range s.planned {
-		updates[p.num] = regionTopics(p.spec, p.params, s.uid)
+		updates[p.num] = s.h.regionTopics(p.spec, p.params, s.uid)
 	}
 	// recs, when present, is every record the page holds.
 	if s.req.Recs != nil {
 		updates[recordsSub] = s.recordTopics(nil)
 	}
-	return s.h.install(s.cs, updates)
+	if err := s.h.install(s.cs, updates, s.drops, s.req.G); err != nil {
+		return err
+	}
+	subs := append([]int(nil), s.drops...)
+	for num := range updates {
+		subs = append(subs, num)
+	}
+	if len(subs) > 0 {
+		sort.Ints(subs)
+		s.h.fan.publishClaim(wireClaim{Conn: s.req.C, User: s.uid, Gen: s.req.G, Subs: subs})
+	}
+	return nil
 }
 
 // recordTopics are the topics of the held records, less lost ones.
@@ -273,13 +321,28 @@ func (s *syncRun) recordTopics(lost map[string][]string) []string {
 }
 
 // forgetLost stops listening to the records the caller can no longer
-// read, so their writes stop reaching its stream.
+// read, so their writes stop reaching its stream, unless a newer sync of
+// the stream has registered its records since.
 func (s *syncRun) forgetLost() {
 	if s.req.Recs == nil {
 		return
 	}
-	if err := s.h.install(s.cs, map[int][]string{recordsSub: s.recordTopics(s.resp.Lost)}); err != nil && !errors.Is(err, errConnGone) {
+	err := s.h.install(s.cs, map[int][]string{recordsSub: s.recordTopics(s.resp.Lost)}, nil, s.req.G)
+	if err != nil && !errors.Is(err, errConnGone) && !errors.Is(err, errSuperseded) {
 		s.h.env.Logger.Error("live: dropping lost records failed", "err", err)
+	}
+}
+
+// dropRecordsUnless takes the records subscription back when the sync
+// fails after registering: it never learned which held records the
+// caller may read, so it keeps none of them. The page syncs again.
+func (s *syncRun) dropRecordsUnless(status *int) {
+	if *status == http.StatusOK || !s.tracked || s.req.Recs == nil {
+		return
+	}
+	err := s.h.install(s.cs, nil, []int{recordsSub}, s.req.G)
+	if err != nil && !errors.Is(err, errConnGone) && !errors.Is(err, errSuperseded) {
+		s.h.env.Logger.Error("live: dropping the records of a failed sync failed", "err", err)
 	}
 }
 
@@ -293,7 +356,7 @@ func (s *syncRun) renderRegions() int {
 				s.h.env.Logger.Error("live: region render failed", "region", p.spec.Name, "err", err)
 				return http.StatusInternalServerError
 			}
-			s.markGone(p.num)
+			s.forget(p.num)
 			continue
 		}
 		if tag := contentTag(html); tag != p.tag {
@@ -404,15 +467,24 @@ func (h *Hub) readRecords(ctx context.Context, entity string, held map[string]st
 }
 
 // regionTopics is what a region subscription listens to for viewer uid.
-func regionTopics(spec *RegionSpec, params map[string]string, uid string) []string {
+// A By column that is the entity's key listens to that record's topic,
+// which every write of the record marks, with or without values.
+func (h *Hub) regionTopics(spec *RegionSpec, params map[string]string, uid string) []string {
 	var out []string
 	for _, d := range spec.Deps {
 		specific := false
+		key := h.recordKey(d.Entity)
 		for _, col := range d.By {
-			if v, ok := params[col]; ok {
+			v, ok := params[col]
+			switch {
+			case !ok:
+				continue
+			case col == key:
+				out = append(out, recordTopic(d.Entity, v))
+			default:
 				out = append(out, columnTopic(d.Entity, col, v))
-				specific = true
 			}
+			specific = true
 		}
 		if d.Actor != "" && uid != "" {
 			out = append(out, columnTopic(d.Entity, d.Actor, uid))

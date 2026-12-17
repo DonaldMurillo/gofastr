@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -25,9 +27,9 @@ func TestTwoAppsKeepTheirOwnLiveRegistries(t *testing.T) {
 	one, two := NewApp(), NewApp()
 	r1 := one.Live().Region("board", func(context.Context, live.Params) (render.HTML, error) { return "one", nil })
 	r2 := two.Live().Region("board", func(context.Context, live.Params) (render.HTML, error) { return "two", nil })
-	one.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
+	notes := one.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
 	two.Live().Field("notes", "title", func(context.Context, map[string]any) render.HTML { return "" })
-	one.Live().Mutation("only-one", func(context.Context, live.Change) error { return nil })
+	notes.Mutation("only-one", func(context.Context, live.Change) error { return nil })
 
 	if got := r1.Render(context.Background(), nil); !strings.Contains(string(got), "one") {
 		t.Fatalf("app one rendered %s", got)
@@ -70,7 +72,7 @@ func TestMutationAnswersCommittedAndCurrentVersions(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, sqlDB)
 		n1 := f.create("u1", "a", "one")
-		f.app.Live().Mutation(f.ent+"then", func(ctx context.Context, c live.Change) error {
+		f.title.Mutation(f.ent+"then", func(ctx context.Context, c live.Change) error {
 			if _, err := f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value}); err != nil {
 				return err
 			}
@@ -91,6 +93,42 @@ func TestMutationAnswersCommittedAndCurrentVersions(t *testing.T) {
 	})
 }
 
+// Review 2, finding 6: the stream does not mark the writer's own record,
+// so its answer renders every field the page holds, not only the one it
+// wrote. A write to title that moves grp too comes back with both; a
+// held column no field renders, or one named twice, adds nothing. A 409
+// carries the same fields, or the page's other fields stay behind.
+func TestMutationAnswerRendersEveryHeldField(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		f.app.Live().Field(f.ent, "grp", func(_ context.Context, row map[string]any) render.HTML {
+			return render.HTML("grp=" + row["grp"].(string))
+		})
+		n1 := f.create("u1", "a", "one")
+		f.title.Mutation(f.ent+"move", func(ctx context.Context, c live.Change) error {
+			_, err := f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value, "grp": "b"})
+			return err
+		})
+		rec, out := f.mutate(livehub.MutationPath(f.ent+"move"), map[string]any{
+			"e": f.ent, "id": n1, "field": "title", "value": "moved",
+			"fs": []string{"title", "grp", "grp", "owner_id"},
+		}, nil)
+		if rec.Code != http.StatusOK || out.Cur == nil {
+			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
+		}
+		want := map[string]string{"title": "moved", "grp": "grp=b"}
+		if !maps.Equal(out.Cur.F, want) {
+			t.Fatalf("cur.f = %v, want %v", out.Cur.F, want)
+		}
+		rec, out = f.mutate(livehub.MutationPath(f.ent+"conflict"), map[string]any{
+			"e": f.ent, "id": n1, "field": "title", "value": "late", "fs": []string{"title", "grp"},
+		}, nil)
+		if rec.Code != http.StatusConflict || !maps.Equal(out.F, want) {
+			t.Fatalf("conflict: %d %s, want f %v", rec.Code, rec.Body, want)
+		}
+	})
+}
+
 // Astra 6: a write that commits answers 200 even when the caller can no
 // longer read the record afterwards; it never answers an error for a
 // write that happened.
@@ -98,7 +136,7 @@ func TestCommittedWriteAnswers200WhenTheRecordIsGone(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, dialect Dialect) {
 		f := newLiveFixture(t, sqlDB)
 		n1 := f.create("u1", "a", "one")
-		f.app.Live().Mutation(f.ent+"give", func(ctx context.Context, c live.Change) error {
+		f.title.Mutation(f.ent+"give", func(ctx context.Context, c live.Change) error {
 			tx, _ := db.TxFromContext(ctx)
 			q := "UPDATE " + f.ent + " SET owner_id = ? WHERE id = ?"
 			if dialect == DialectPostgres {
@@ -148,7 +186,7 @@ func TestConditionalUpdateLetsOneWriterWin(t *testing.T) {
 		if _, err := f.ch.UpdateOne(liveAs("u1"), n1, map[string]any{"version": 0}); err != nil {
 			t.Fatal(err)
 		}
-		f.app.Live().Mutation(f.ent+"guarded", guardedWrite(f, dialect, meetUp(2)))
+		f.title.Mutation(f.ent+"guarded", guardedWrite(f, dialect, meetUp(2)))
 		v := f.version("u1", n1)
 		codes := make([]int, 2)
 		var wg sync.WaitGroup
@@ -215,4 +253,84 @@ func guardedWrite(f *liveFixture, dialect Dialect, wait func()) func(context.Con
 		_, err = f.ch.UpdateOne(ctx, c.ID, map[string]any{"title": c.Value})
 		return err
 	}
+}
+
+// Fable 1 (review round 2): a mutation writes the one field it was
+// registered on. A request naming another field or entity answers 400
+// before the mutation runs, and Change names the field's entity.
+func TestMutationWritesOnlyItsOwnField(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		grp := f.app.Live().Field(f.ent, "grp", func(context.Context, map[string]any) render.HTML { return "" })
+		n1 := f.create("u1", "a", "one")
+		var got []live.Change
+		f.title.Mutation(f.ent+"rec", func(_ context.Context, c live.Change) error {
+			got = append(got, c)
+			return nil
+		})
+		path := livehub.MutationPath(f.ent + "rec")
+		for name, body := range map[string]map[string]any{
+			"another column":        {"e": f.ent, "id": n1, "field": "grp", "value": "x"},
+			"another entity":        {"e": "other", "id": n1, "field": "title", "value": "x"},
+			"another dotted column": {"id": n1, "field": f.ent + ".grp", "value": "x"},
+		} {
+			if rec, _ := f.mutate(path, body, nil); rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: %d, want 400", name, rec.Code)
+			}
+		}
+		if len(got) != 0 {
+			t.Fatalf("the mutation ran for another field: %+v", got)
+		}
+		if rec, _ := f.mutate(path, map[string]any{"id": n1, "value": "x"}, nil); rec.Code != http.StatusOK {
+			t.Fatalf("a request naming no field: %d %s", rec.Code, rec.Body)
+		}
+		if len(got) != 1 || got[0].Entity != f.ent || got[0].Field != "title" || got[0].ID != n1 {
+			t.Fatalf("the mutation got %+v, want %s.title of %s", got, f.ent, n1)
+		}
+		row := map[string]any{"id": n1}
+		assertLivePanic(t, "a nil mutation", func() { f.title.Option(context.Background(), row, nil, "x") })
+		assertLivePanic(t, "another field's", func() { grp.Option(context.Background(), row, f.set, "x") })
+	})
+}
+
+// assertLivePanic checks that fn panics with a live: message.
+func assertLivePanic(t *testing.T, name string, fn func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "live: ") {
+			t.Errorf("%s: recovered %v, want a live: panic", name, r)
+		}
+	}()
+	fn()
+}
+
+// A region on the entity's key listens to its record: a CRUD write of
+// one row marks that row's region and not another's, through the App's
+// own key column lookup.
+func TestLiveKeyRegionMarksOnlyItsRow(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, sqlDB *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, sqlDB)
+		row := f.app.Live().Region(f.ent+"row", func(context.Context, live.Params) (render.HTML, error) {
+			return "row", nil
+		}, live.On(f.ent, "id"))
+		ids := []string{f.create("u1", "a", "one"), f.create("u1", "a", "two")}
+		conns := make([]*liveConn, len(ids))
+		for i, id := range ids {
+			conns[i] = f.open("tab"+id, "u1")
+			m := liveDescRe.FindStringSubmatch(string(row.Render(liveAs("u1"), live.Params{"id": id})))
+			if m == nil {
+				t.Fatal("row region carries no descriptor")
+			}
+			f.sync("u1", map[string]any{"c": "tab" + id, "subs": []map[string]any{{"i": 1, "d": m[1], "tag": m[2]}}})
+		}
+		if _, err := f.ch.UpdateOne(liveAs("u1"), ids[0], map[string]any{"title": "moved"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := conns[0].take(); !slices.Equal(got, []int{1}) {
+			t.Fatalf("written row's region marked %v, want [1]", got)
+		}
+		if got := conns[1].take(); len(got) != 0 {
+			t.Fatalf("other row's region marked %v, want none", got)
+		}
+	})
 }

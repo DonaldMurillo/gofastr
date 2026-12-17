@@ -24,8 +24,9 @@ There is no generated CRUD route, no admin and no app JavaScript.
   the query string, filtered in SQL), a board grouped by status built on
   `ui.SortableList` with interactive cards, and the issue detail as a
   route drawer over either. All of it reflows to one column on a phone.
-- **Commands.** Priority and status go through one live mutation,
-  `issue-field`. Board moves and team membership changes are plain
+- **Commands.** Priority and status each go through a live mutation
+  bound to their field, `issue-priority` and `issue-status`, which share
+  one function. Board moves and team membership changes are plain
   routes. Each runs in `App.InTx`, reads its target as the caller, and
   claims an integer version with a compare-and-set `UPDATE`; losing the
   claim is a 409.

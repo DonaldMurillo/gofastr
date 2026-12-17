@@ -132,15 +132,20 @@ func TestIssueField_OverHTTP(t *testing.T) {
 	}
 	anaTok := map[string]string{"X-CSRF-Token": b.liveToken(t, ana)}
 
-	if code, _, _ := b.post(t, ana, "/__gofastr/live/m/issue-field", "application/json", body("urgent", seen), nil); code != http.StatusForbidden {
+	if code, _, _ := b.post(t, ana, "/__gofastr/live/m/issue-priority", "application/json", body("urgent", seen), nil); code != http.StatusForbidden {
 		t.Errorf("no CSRF token: %d, want 403", code)
 	}
-	code, out, _ := b.post(t, ana, "/__gofastr/live/m/issue-field", "application/json", body("urgent", seen), anaTok)
+	code, out, _ := b.post(t, ana, "/__gofastr/live/m/issue-priority", "application/json", body("urgent", seen), anaTok)
 	if code != http.StatusOK || !strings.Contains(out, "Urgent") {
 		t.Fatalf("write: %d %s", code, out)
 	}
+	// The priority mutation writes priority only.
+	other := `{"e":"issues","id":"` + id + `","field":"status","value":"done","v":"` + seen + `"}`
+	if code, _, _ := b.post(t, ana, "/__gofastr/live/m/issue-priority", "application/json", other, anaTok); code != http.StatusBadRequest {
+		t.Errorf("a status write through the priority mutation: %d, want 400", code)
+	}
 	// The same base version again is stale: 409 with the value as it is.
-	code, out, _ = b.post(t, ana, "/__gofastr/live/m/issue-field", "application/json", body("low", seen), anaTok)
+	code, out, _ = b.post(t, ana, "/__gofastr/live/m/issue-priority", "application/json", body("low", seen), anaTok)
 	if code != http.StatusConflict || !strings.Contains(out, "Urgent") {
 		t.Fatalf("stale write: %d %s, want 409 carrying Urgent", code, out)
 	}
@@ -148,7 +153,7 @@ func TestIssueField_OverHTTP(t *testing.T) {
 	fresh := theApp.Live().Version("issues", b.row(t, "ana", "API-3"))
 	q := url.Values{"e": {"issues"}, "id": {id}, "field": {"priority"}, "v": {fresh}}
 	form := url.Values{"_csrf": {anaTok["X-CSRF-Token"]}, "value": {"medium"}}
-	code, _, h := b.post(t, ana, "/__gofastr/live/m/issue-field?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(),
+	code, _, h := b.post(t, ana, "/__gofastr/live/m/issue-priority?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(),
 		map[string]string{"Referer": b.base + projectPath(b.projectByKey(t, "API"))})
 	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "/projects/") {
 		t.Fatalf("form post: %d to %q", code, h.Get("Location"))
@@ -159,7 +164,7 @@ func TestIssueField_OverHTTP(t *testing.T) {
 	// A refused form post says so: the same version again is now stale,
 	// and the page that answers names the conflict and links back.
 	form.Set("value", "low")
-	code, out, _ = b.post(t, ana, "/__gofastr/live/m/issue-field?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(),
+	code, out, _ = b.post(t, ana, "/__gofastr/live/m/issue-priority?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(),
 		map[string]string{"Referer": b.base + projectPath(b.projectByKey(t, "API"))})
 	if code != http.StatusConflict || !strings.Contains(out, "Updated elsewhere") || !strings.Contains(out, "/projects/") {
 		t.Fatalf("stale form post: %d %s, want 409 naming the conflict and linking back", code, out)
@@ -169,7 +174,7 @@ func TestIssueField_OverHTTP(t *testing.T) {
 	}
 	// Ben cannot write, or learn anything about, a Design issue.
 	ds1 := b.issueByKey(t, "DS-1")
-	code, out, _ = b.post(t, ben, "/__gofastr/live/m/issue-field", "application/json",
+	code, out, _ = b.post(t, ben, "/__gofastr/live/m/issue-priority", "application/json",
 		`{"e":"issues","id":"`+ds1.ID+`","field":"priority","value":"low","v":"v1"}`,
 		map[string]string{"X-CSRF-Token": b.liveToken(t, ben)})
 	if code != http.StatusNotFound || strings.Contains(out, ds1.Title) || strings.Contains(out, ds1.Priority) {
@@ -178,7 +183,7 @@ func TestIssueField_OverHTTP(t *testing.T) {
 	// Without script too: a 404 page that names nothing of the issue.
 	q = url.Values{"e": {"issues"}, "id": {ds1.ID}, "field": {"priority"}, "v": {"v1"}}
 	form = url.Values{"_csrf": {b.liveToken(t, ben)}, "value": {"low"}}
-	code, out, _ = b.post(t, ben, "/__gofastr/live/m/issue-field?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(), nil)
+	code, out, _ = b.post(t, ben, "/__gofastr/live/m/issue-priority?"+q.Encode(), "application/x-www-form-urlencoded", form.Encode(), nil)
 	if code != http.StatusNotFound || strings.Contains(out, ds1.Title) || strings.Contains(out, ds1.Priority) {
 		t.Fatalf("Ben's form post to DS-1: %d %s", code, out)
 	}

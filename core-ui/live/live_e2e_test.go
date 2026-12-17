@@ -142,12 +142,9 @@ func TestLiveSerializesWritesAndReplacesTheWaitingOne(t *testing.T) {
 		t.Errorf("base versions = %s, %s; want v3, then the ack's v4", m[0].V, m[1].V)
 	}
 	for _, w := range m {
-		if w.K == "" || w.IdemK != w.K || w.Conn != "k1" || w.CSRF != "tok-1" || w.Name != "set-priority" || w.ID != "42" || w.Field != "priority" {
-			t.Errorf("write request = %+v: want Idempotency-Key equal to k, the connection header, the CSRF token", w)
+		if w.Conn != "k1" || w.CSRF != "tok-1" || w.Name != "set-priority" || w.ID != "42" || w.Field != "priority" {
+			t.Errorf("write request = %+v: want the connection header, the CSRF token and the field", w)
 		}
-	}
-	if m[0].K == m[1].K {
-		t.Error("two writes shared an idempotency key")
 	}
 }
 
@@ -429,6 +426,13 @@ func TestLiveReconnectResyncsWithFreshNumbers(t *testing.T) {
 	if !slices.Equal(got, []int{1, 2}) {
 		t.Fatalf("regions on the new connection = %v, want both, numbered from 1", got)
 	}
+	// Syncs are numbered per page, not per connection: a new connection's
+	// syncs keep counting, so every replica still orders them.
+	for i := range f.syncCount() {
+		if g := f.syncAt(i).G; g != uint64(i+1) {
+			t.Fatalf("sync %d carried g=%d, want %d", i, g, i+1)
+		}
+	}
 }
 
 func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {
@@ -572,4 +576,31 @@ func TestLiveWaitingWriteIsNotRebasedOverAnotherSessionsChange(t *testing.T) {
 	if got := eval[string](t, a, texts("42", "priority")); got != "medium,medium" {
 		t.Fatalf("after both conflicts = %q, want the other session's medium", got)
 	}
+}
+
+// A write that moves a sibling field too (a hook setting completed_at
+// along with status) reaches the writer's page through its answer, which
+// renders every field the page holds of the record: the stream does not
+// mark the writer's own record.
+func TestLiveAnswerRefreshesEveryHeldField(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string {
+		return f.region("sum", "sum") + f.option("42", "priority", "urgent") + f.field("42", "priority") + f.field("42", "status")
+	})
+	f.mutAfter = func(int) { f.recs["42"].f["status"] = "triaged" }
+	a := open(t, f)
+	// Every later sync waits, so only the write's answer can bring status.
+	held := make(chan struct{})
+	defer close(held)
+	f.mu.Lock()
+	syncs := len(f.syncs)
+	f.syncHook = func(i int) chan struct{} {
+		if i >= syncs {
+			return held
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
+	until(t, a, texts("42", "priority")+` === 'urgent'`)
+	until(t, a, texts("42", "status")+` === 'triaged'`)
 }

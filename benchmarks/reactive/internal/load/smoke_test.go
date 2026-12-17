@@ -341,8 +341,10 @@ func smokeStaleRow(t *testing.T, ctx context.Context, v *client, r *liveRegion, 
 	v.mu.Lock()
 	conn := v.live.conn
 	num := v.live.seq + 1000
+	v.live.gen++ // take the page's next sync number, so its own syncs stay ordered after this one
+	g := v.live.gen
 	v.mu.Unlock()
-	body := syncBody{C: conn, Subs: []syncSub{{I: num, D: r.desc}}}
+	body := syncBody{C: conn, G: g, Subs: []syncSub{{I: num, D: r.desc}}}
 	status, ans, err := v.postSync(ctx, body, conn, "")
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("stale row sync: status %d, %v", status, err)

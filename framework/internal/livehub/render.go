@@ -27,7 +27,7 @@ const (
 
 // viewer is the user id a request runs as, "" when anonymous.
 func viewer(ctx context.Context) string {
-	return island.PresenceIdentityFromContext(ctx).UserID
+	return island.UserIDFromContext(ctx)
 }
 
 type descriptor struct {
@@ -80,10 +80,17 @@ func (h *Hub) verify(uid, s string) (descriptor, bool) {
 }
 
 // contentTag is a short hash of a region's HTML; a sync whose tag matches
-// sends nothing back for that region.
+// sends nothing back for that region (live/content-tag-copies-nothing).
 func contentTag(html render.HTML) string {
-	sum := sha256.Sum256([]byte(html))
-	return hex.EncodeToString(sum[:8])
+	h := sha256.New()
+	var buf [512]byte
+	for s := string(html); s != ""; {
+		n := copy(buf[:], s)
+		h.Write(buf[:n])
+		s = s[n:]
+	}
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(h.Sum(sum[:0])[:8])
 }
 
 // checkParams panics when a By column of spec has no param of its name:
@@ -113,8 +120,15 @@ func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]s
 	if len(h.env.Keys) == 0 {
 		return render.Tag("div", nil, html)
 	}
+	d := h.sign(viewer(ctx), descriptor{Name: spec.Name, Params: p})
+	if len(d) > maxDescriptor {
+		// verify refuses it, so a sync would empty the region as gone.
+		h.env.Logger.Error("live: region params too long to sync; the region renders once and stays as rendered",
+			"region", spec.Name, "descriptor_bytes", len(d), "max", maxDescriptor)
+		return render.Tag("div", nil, html)
+	}
 	return render.Tag("div", map[string]string{
-		"data-cui-live":     h.sign(viewer(ctx), descriptor{Name: spec.Name, Params: p}),
+		"data-cui-live":     d,
 		"data-cui-live-tag": contentTag(html),
 	}, html)
 }
@@ -174,6 +188,15 @@ func (h *Hub) keyColumn(entity string) string {
 		return k
 	}
 	return "id"
+}
+
+// recordKey is the one column whose value is entity's record id, "" for
+// an entity with no single key column.
+func (h *Hub) recordKey(entity string) string {
+	if h.env.KeyColumn == nil {
+		return "id"
+	}
+	return h.env.KeyColumn(entity)
 }
 
 func rowValue(row map[string]any, col string) (any, bool) {

@@ -44,8 +44,9 @@ var (
 	errInvalid   = &statusErr{http.StatusBadRequest, "That value is not allowed."}
 )
 
-// setIssueField is the issue-field mutation: it changes an issue's
-// priority or status at the version the caller saw. live runs it in a
+// setIssueField is the issue-status and issue-priority mutation: it
+// changes the issue's status or priority, whichever field the mutation
+// was registered on, at the version the caller saw. live runs it in a
 // transaction as the caller.
 func setIssueField(ctx context.Context, c live.Change) error {
 	allowed := map[string][]string{"priority": issuePriorities, "status": issueStatuses}[c.Field]
@@ -250,8 +251,8 @@ func notFoundOr(err error) error {
 // mountCommands registers the command routes that are not live
 // mutations. Each accepts a JSON body (the runtime's RPC) or a plain
 // form post (no JavaScript); a form post answers 303 to the page it came
-// from. Priority and status go through the issue-field mutation in
-// live.go instead.
+// from. Priority and status go through their live mutations in live.go
+// instead.
 func mountCommands(app *framework.App) {
 	// Every command needs a signed-in session; a signed-out form post goes
 	// to the picker.

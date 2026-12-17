@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,12 +17,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"weak"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/internal/txqueue"
 )
 
 func syncAs(h *Hub, uid string, req syncRequest) (syncResponse, int) {
@@ -45,7 +48,7 @@ func TestTopicBoundCollapsesEntity(t *testing.T) {
 	for i := range MaxTopicsPerConn + 100 {
 		topics = append(topics, recordTopic(e, itoa(i)))
 	}
-	h.install(cs, map[int][]string{recordsSub: topics})
+	h.install(cs, map[int][]string{recordsSub: topics}, nil, 0)
 	if n := len(cs.topics); n > MaxTopicsPerConn {
 		t.Fatalf("conn holds %d topics, bound is %d", n, MaxTopicsPerConn)
 	}
@@ -78,7 +81,7 @@ func TestSubscriptionBoundAnswers413(t *testing.T) {
 	if _, status := syncAs(h, "u1", syncRequest{C: "c1", Subs: []syncSub{{I: 5, D: d}}}); status != http.StatusOK {
 		t.Fatalf("re-sync of a held subscription: status %d", status)
 	}
-	body, _ := json.Marshal(syncRequest{C: "c1", Subs: append(subs, syncSub{I: 1000, D: d})})
+	body, _ := json.Marshal(syncRequest{C: "c1", G: 1, Subs: append(subs, syncSub{I: 1000, D: d})})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("one sync listing 257 subscriptions: status %d, want 413", w.Code)
 	}
@@ -93,29 +96,19 @@ func TestSyncBodyBounds(t *testing.T) {
 	valField(h, "items")
 	h.Open(newFakeConn("c1", "u1"))
 	recs := map[string]string{}
-	for i := range MaxRecsPerSync {
+	// One entity's held ids go in one IN list, so they stop at its cap.
+	for i := range filter.MaxINListEntries {
 		recs[itoa(i)] = "v1"
 	}
-	body, _ := json.Marshal(syncRequest{C: "c1", Recs: map[string]map[string]string{"items": recs}})
+	body, _ := json.Marshal(syncRequest{C: "c1", G: 1, Recs: map[string]map[string]string{"items": recs}})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusOK {
-		t.Fatalf("%d records, the cap: status %d, want 200", MaxRecsPerSync, w.Code)
+		t.Fatalf("%d records of one entity, the cap: status %d, want 200", filter.MaxINListEntries, w.Code)
 	}
-	recs[itoa(MaxRecsPerSync)] = "v1"
-	body, _ = json.Marshal(syncRequest{C: "c1", Recs: map[string]map[string]string{"items": recs}})
+	recs[itoa(filter.MaxINListEntries)] = "v1"
+	body, _ = json.Marshal(syncRequest{C: "c1", G: 2, Recs: map[string]map[string]string{"items": recs}})
 	if w := serveSync(h, "u1", body); w.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("%d records of one entity: status %d, want 413", MaxRecsPerSync+1, w.Code)
+		t.Fatalf("%d records of one entity: status %d, want 413", filter.MaxINListEntries+1, w.Code)
 	}
-}
-
-// fakeSavepoint is a savepoint's queue as db.InSavepoint builds it: its
-// own queue, drained by the parent's once released.
-func fakeSavepoint(ctx context.Context, tx *sql.Tx, release bool) context.Context {
-	parent, _ := db.CommitQueueFromContext(ctx)
-	child, q := db.WithTxQueue(ctx, tx)
-	if release {
-		parent.Add(q.RunAfterCommit)
-	}
-	return child
 }
 
 func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
@@ -128,15 +121,14 @@ func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
-	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "999")}})
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "999")}}, nil, 0)
 
-	tx := &sql.Tx{}
-	ctx, q := db.WithTxQueue(context.Background(), tx)
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
 	const writes = 1000
 	for i := range writes {
-		h.Changed(fakeSavepoint(ctx, tx, true), e, itoa(i), nil)
+		inSavepoint(t, ctx, true, func(ctx context.Context) { h.Changed(ctx, e, itoa(i), nil) })
 	}
-	h.Changed(fakeSavepoint(ctx, tx, false), e, "999", nil) // rolled back
+	inSavepoint(t, ctx, false, func(ctx context.Context) { h.Changed(ctx, e, "999", nil) })
 	if got := c.take(); len(got) != 0 {
 		t.Fatalf("stale before commit: %v", got)
 	}
@@ -175,7 +167,7 @@ func TestRollbackDropsStagedChange(t *testing.T) {
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
-	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}})
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}}, nil, 0)
 
 	tx := &sql.Tx{}
 	ctx, _ := db.WithTxQueue(context.Background(), tx)
@@ -185,12 +177,75 @@ func TestRollbackDropsStagedChange(t *testing.T) {
 		t.Fatalf("rolled-back write marked %v", got)
 	}
 
-	ctx, q := db.WithTxQueue(context.Background(), &sql.Tx{})
-	h.Changed(fakeSavepoint(ctx, tx, false), e, "1", nil)
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
+	inSavepoint(t, ctx, false, func(ctx context.Context) { h.Changed(ctx, e, "1", nil) })
 	q.RunAfterCommit()
 	if got := c.take(); len(got) != 0 {
 		t.Fatalf("write in a rolled-back savepoint marked %v", got)
 	}
+}
+
+// A CRUD write in a transaction with no commit queue cannot wait for the
+// commit; the hub sends nothing and says so in the log, once.
+func TestCrudWriteWithNoQueueIsLoggedNotSent(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var logged bytes.Buffer
+	h.env.Logger = slog.New(slog.NewTextHandler(&logged, nil))
+	e := uniq("ent")
+	valField(h, e)
+	c := newFakeConn("c1", "u1")
+	h.Open(c)
+	cs, _ := h.conn("c1", "u1")
+	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}}, nil, 0)
+
+	ctx := db.WithTx(context.Background(), &sql.Tx{})
+	h.Changed(ctx, e, "1", nil)
+	h.Changed(ctx, e, "1", nil)
+	if got := c.take(); len(got) != 0 {
+		t.Fatalf("a write with no queue marked %v before its commit", got)
+	}
+	if n := strings.Count(logged.String(), "reached no page"); n != 1 {
+		t.Fatalf("logged the refusal %d times, want once:\n%s", n, logged.String())
+	}
+}
+
+// A descriptor past the bound verify takes would answer gone on the first
+// sync and empty a region SSR showed. RenderRegion checks the same bound:
+// the region renders as static markup and the app hears why.
+func TestRegionPastTheDescriptorBoundRendersStatic(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var logged bytes.Buffer
+	h.env.Logger = slog.New(slog.NewTextHandler(&logged, nil))
+	e := uniq("ent")
+	spec := listRegion(h, e, "grp")
+	ctx := context.Background()
+
+	fits := string(h.RenderRegion(ctx, spec, map[string]string{"grp": strings.Repeat("a", 1000)}))
+	d, ok := attr(fits, "data-cui-live")
+	if !ok {
+		t.Fatal("a region under the bound rendered without a descriptor")
+	}
+	if _, ok := h.verify("", d); !ok {
+		t.Fatal("a descriptor RenderRegion signed does not verify")
+	}
+
+	long := string(h.RenderRegion(ctx, spec, map[string]string{"grp": strings.Repeat("a", 1600)}))
+	if strings.Contains(long, "data-cui-live") {
+		t.Fatalf("a region past the bound carries a descriptor sync refuses: %.80s", long)
+	}
+	if !strings.Contains(logged.String(), "too long to sync") || !strings.Contains(logged.String(), spec.Name) {
+		t.Fatalf("the app was not told which region went static:\n%s", logged.String())
+	}
+}
+
+// attr is the value of attribute name in markup.
+func attr(markup, name string) (string, bool) {
+	_, rest, ok := strings.Cut(markup, name+`="`)
+	if !ok {
+		return "", false
+	}
+	v, _, ok := strings.Cut(rest, `"`)
+	return html.UnescapeString(v), ok
 }
 
 func TestDescriptorBindsViewerAndParams(t *testing.T) {
@@ -284,6 +339,41 @@ func TestByColumnChangesMarkOldAndNewValues(t *testing.T) {
 	}
 }
 
+// A region on the entity's key listens to that record's topic: a write
+// of record 1 marks only row 1's regions, whether or not its values name
+// the key, and only a change naming no record marks them all.
+func TestKeyRegionsListenToTheirRecord(t *testing.T) {
+	h := newTestHub(newMemStore())
+	e := uniq("ent")
+	spec := listRegion(h, e, "id")
+	conns := map[string]*fakeConn{}
+	for _, id := range []string{"1", "2"} {
+		c := newFakeConn("c"+id, "u1")
+		conns[id] = c
+		h.Open(c)
+		d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"id": id}})
+		syncAs(h, "u1", syncRequest{C: c.id, Subs: []syncSub{{I: 1, D: d}}})
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		id     string
+		values map[string]any
+		want   map[string]bool
+	}{
+		{"id only", "1", nil, map[string]bool{"1": true, "2": false}},
+		{"key in values", "", map[string]any{"id": "2"}, map[string]bool{"1": false, "2": true}},
+		{"no record", "", nil, map[string]bool{"1": true, "2": true}},
+	} {
+		h.Changed(ctx, e, tc.id, tc.values)
+		for id, want := range tc.want {
+			if got := len(conns[id].take()) > 0; got != want {
+				t.Errorf("%s: row %s marked %v, want %v", tc.name, id, got, want)
+			}
+		}
+	}
+}
+
 func TestOriginConnSkipsOnlyItsOwnRecord(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
@@ -342,14 +432,14 @@ func TestIrreducibleTopicSetIsRefused(t *testing.T) {
 	h.Open(c)
 	cs, _ := h.conn("c1", "u1")
 	held := []string{recordTopic("keep", "1")}
-	if err := h.install(cs, map[int][]string{recordsSub: held}); err != nil {
+	if err := h.install(cs, map[int][]string{recordsSub: held}, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	var topics []string
 	for i := range MaxTopicsPerConn + 1 {
 		topics = append(topics, recordTopic("e"+itoa(i), "1")) // one record of each entity
 	}
-	if err := h.install(cs, map[int][]string{1: topics}); !errors.Is(err, errTooMany) {
+	if err := h.install(cs, map[int][]string{1: topics}, nil, 0); !errors.Is(err, errTooMany) {
 		t.Fatalf("install of %d one-record entities: %v, want errTooMany", len(topics), err)
 	}
 	if len(cs.topics) != 1 || len(cs.subs) != 1 || len(cs.collapsed) != 0 {
@@ -370,7 +460,7 @@ func TestCollapseStateGoesWithItsLastTopic(t *testing.T) {
 		for i := range MaxTopicsPerConn + 1 {
 			topics = append(topics, recordTopic(e, itoa(i)))
 		}
-		if err := h.install(cs, map[int][]string{recordsSub: topics}); err != nil {
+		if err := h.install(cs, map[int][]string{recordsSub: topics}, nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		if len(cs.collapsed) != 1 || !cs.collapsed[e] {
@@ -400,13 +490,12 @@ func TestRolledBackSavepointsUseNoneOfTheBound(t *testing.T) {
 		}
 	}, "node"
 
-	tx := &sql.Tx{}
-	ctx, q := db.WithTxQueue(context.Background(), tx)
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
 	for i := range MaxStagedPerTx + 50 {
-		h.Changed(fakeSavepoint(ctx, tx, false), e, itoa(i), nil)
+		inSavepoint(t, ctx, false, func(ctx context.Context) { h.Changed(ctx, e, itoa(i), nil) })
 	}
 	for i := range 5 {
-		h.Changed(fakeSavepoint(ctx, tx, true), e, "kept"+itoa(i), nil)
+		inSavepoint(t, ctx, true, func(ctx context.Context) { h.Changed(ctx, e, "kept"+itoa(i), nil) })
 	}
 	q.RunAfterCommit()
 	if len(got) != 5 || slices.ContainsFunc(got, func(c change) bool { return c.wide }) {
@@ -414,29 +503,29 @@ func TestRolledBackSavepointsUseNoneOfTheBound(t *testing.T) {
 	}
 
 	got = nil
-	tx = &sql.Tx{}
-	ctx, q = db.WithTxQueue(context.Background(), tx)
-	sp := fakeSavepoint(ctx, tx, true)
-	for i := range MaxStagedPerTx + 10 {
-		h.Changed(sp, e, itoa(i), nil)
-	}
-	b, _ := h.pending.Load(weak.Make(mustQueue(t, sp)))
-	if n := len(b.(*batch).changes); n != MaxStagedPerTx {
-		t.Fatalf("one savepoint holds %d changes, bound is %d", n, MaxStagedPerTx)
-	}
+	ctx, q = db.WithTxQueue(context.Background(), sqliteTx(t))
+	inSavepoint(t, ctx, true, func(ctx context.Context) {
+		for i := range MaxStagedPerTx + 10 {
+			h.Changed(ctx, e, itoa(i), nil)
+		}
+		if n := len(h.batchOn(mustQueue(t, ctx)).changes); n != MaxStagedPerTx {
+			t.Fatalf("one savepoint holds %d changes, bound is %d", n, MaxStagedPerTx)
+		}
+	})
 	q.RunAfterCommit()
 	if len(got) != 1 || !got[0].wide {
 		t.Fatalf("a savepoint past the bound sent %d changes, want one entity-wide", len(got))
 	}
 }
 
-func mustQueue(t *testing.T, ctx context.Context) *db.CommitQueue {
+func mustQueue(t *testing.T, ctx context.Context) txqueue.Queue {
 	t.Helper()
 	q, ok := db.CommitQueueFromContext(ctx)
 	if !ok {
 		t.Fatal("no commit queue on ctx")
 	}
-	return q
+	tq, _ := txqueue.Of(q)
+	return tq
 }
 
 // F3: a region the viewer loses access to answers gone, with no html,

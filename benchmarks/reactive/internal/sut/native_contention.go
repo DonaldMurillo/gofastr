@@ -18,14 +18,13 @@ import (
 // contention is the native path's optimistic write: the issue screen
 // (/i/{id}) shows an issue's status and priority as live fields, with a
 // button per value that posts the live mutation below with the version
-// the page shows. It is kept apart from the regions because the
-// mutation registration API may change shape (a mutation bound to its
-// field), and only the optimistic-contention workload uses it.
+// the page shows. It is kept apart from the regions because only the
+// optimistic-contention workload uses it.
 type contention struct {
 	env    *Env
 	lv     *live.Live
 	fields map[string]*live.Field
-	set    *live.Mutation
+	sets   map[string]*live.Mutation // one per column: a mutation is bound to its field
 }
 
 // contentionColumns are the columns a contention write sets, in the order
@@ -33,7 +32,7 @@ type contention struct {
 var contentionColumns = []string{"status", "priority"}
 
 func newContention(env *Env, lv *live.Live) *contention {
-	c := &contention{env: env, lv: lv, fields: map[string]*live.Field{}}
+	c := &contention{env: env, lv: lv, fields: map[string]*live.Field{}, sets: map[string]*live.Mutation{}}
 	// Every write to issues raises version, the handlers' and this
 	// mutation's, so it orders records where updated_at (seconds) cannot.
 	lv.VersionColumn("issues", "version")
@@ -41,8 +40,8 @@ func newContention(env *Env, lv *live.Live) *contention {
 		c.fields[col] = lv.Field("issues", col, func(_ context.Context, row map[string]any) render.HTML {
 			return render.Text(toString(row[col]))
 		})
+		c.sets[col] = c.fields[col].Mutation("issue-"+col, c.write)
 	}
-	c.set = lv.Mutation("issue-field", c.write)
 	return c
 }
 
@@ -140,7 +139,7 @@ func (c *contention) screen(ctx context.Context, id int) render.HTML {
 		f := c.fields[col]
 		buttons := []render.HTML{f.Render(ctx, row)}
 		for _, v := range values {
-			buttons = append(buttons, render.Tag("button", f.Option(ctx, row, c.set, v), render.Text(v)))
+			buttons = append(buttons, render.Tag("button", f.Option(ctx, row, c.sets[col], v), render.Text(v)))
 		}
 		parts = append(parts, render.Tag("div", map[string]string{"data-column": col}, buttons...))
 	}

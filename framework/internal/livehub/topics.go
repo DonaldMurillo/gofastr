@@ -62,7 +62,9 @@ type change struct {
 	entity, id string
 	values     map[string][]string // By column → every value it held, complete
 	unknown    []string            // By columns whose old values are unknown
+	key        string              // the entity's key column; its values name record topics
 	wide       bool                // dirty every topic of the entity
+	all        bool                // resync every stream: the transaction passed every bound
 	origin     string              // the live id of the connection whose mutation wrote it
 }
 
@@ -75,7 +77,11 @@ func (c change) topics() (topics, prefixes []string) {
 	}
 	for col, vals := range c.values {
 		for _, v := range vals {
-			topics = append(topics, columnTopic(c.entity, col, v))
+			if col == c.key {
+				topics = append(topics, recordTopic(c.entity, v))
+			} else {
+				topics = append(topics, columnTopic(c.entity, col, v))
+			}
 		}
 	}
 	for _, col := range c.unknown {

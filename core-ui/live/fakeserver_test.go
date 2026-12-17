@@ -82,8 +82,8 @@ type fakeLive struct {
 	// keep applies a write without moving the record's version, as a
 	// write that leaves updated_at alone does.
 	keep bool
-	// aborted holds the idempotency keys of writes answered with a
-	// dropped connection; a browser retry of one is dropped too.
+	// aborted holds the bodies of writes answered with a dropped
+	// connection; a browser retry of one, the same body, is dropped too.
 	aborted map[string]bool
 	// quit releases every held handler when the test ends, so a test
 	// that fails while a request is held never hangs the server's Close.
@@ -135,6 +135,7 @@ type fakeConn struct {
 
 type syncReq struct {
 	C    string `json:"c"`
+	G    uint64 `json:"g"`
 	Subs []struct {
 		I   int    `json:"i"`
 		D   string `json:"d"`
@@ -145,17 +146,24 @@ type syncReq struct {
 	Drop   []int                        `json:"drop"`
 }
 
+// mutReq is a mutation body as the server reads it: strictly, so a field
+// the server does not take fails here as it would there.
 type mutReq struct {
-	Name   string
-	ID     string `json:"id"`
-	Field  string `json:"field"`
-	Value  string `json:"value"`
-	V      string `json:"v"`
-	K      string `json:"k"`
-	IdemK  string
-	Conn   string
-	CSRF   string
-	Status int
+	Name   string   `json:"-"`
+	E      string   `json:"e"`
+	ID     string   `json:"id"`
+	Field  string   `json:"field"`
+	Value  string   `json:"value"`
+	V      string   `json:"v"`
+	Fs     []string `json:"fs"`
+	Conn   string   `json:"-"`
+	CSRF   string   `json:"-"`
+	Status int      `json:"-"`
+}
+
+// same names a write by its body, which a browser retry repeats.
+func (m mutReq) same() string {
+	return strings.Join([]string{m.E, m.ID, m.Field, m.Value, m.V}, "|")
 }
 
 func newFake(t *testing.T, body func(f *fakeLive) string) *fakeLive {
@@ -518,12 +526,13 @@ func (f *fakeLive) fieldsOf(rec *fakeRec, cols []string) map[string]string {
 
 func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 	var m mutReq
-	if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
 	m.Name = strings.TrimPrefix(r.URL.Path, "/__gofastr/live/m/")
-	m.IdemK = r.Header.Get("Idempotency-Key")
 	m.Conn = r.Header.Get("X-Gofastr-Live")
 	m.CSRF = r.Header.Get("X-CSRF-Token")
 	f.mu.Lock()
@@ -560,17 +569,18 @@ func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.noOwn {
-		answer(200, map[string]any{"v": "", "cur": map[string]any{"v": f.ver(rec.v), "f": map[string]string{m.Field: html.EscapeString(rec.f[m.Field])}}})
+		answer(200, map[string]any{"v": "", "cur": map[string]any{"v": f.ver(rec.v), "f": f.fieldsOf(rec, append([]string{m.Field}, m.Fs...))}})
 		return
 	}
-	answer(200, map[string]any{"v": f.ver(own), "cur": map[string]any{"v": f.ver(rec.v), "f": map[string]string{m.Field: html.EscapeString(rec.f[m.Field])}}})
+	// cur renders the written field and every one the page holds.
+	answer(200, map[string]any{"v": f.ver(own), "cur": map[string]any{"v": f.ver(rec.v), "f": f.fieldsOf(rec, append([]string{m.Field}, m.Fs...))}})
 }
 
 // refuseMut answers a write that commits nothing: a retry of one whose
 // answer was dropped, a refusal from mutHook, a missing record or a
 // stale base. Callers hold f.mu.
 func (f *fakeLive) refuseMut(i int, m mutReq, status int) (int, any) {
-	if f.aborted[m.K] {
+	if f.aborted[m.same()] {
 		f.muts[i].Status = statusAbort
 		panic(http.ErrAbortHandler)
 	}
@@ -607,7 +617,7 @@ func (f *fakeLive) commit(i int, m mutReq, rec *fakeRec, status int) int {
 		if f.aborted == nil {
 			f.aborted = map[string]bool{}
 		}
-		f.aborted[m.K] = true
+		f.aborted[m.same()] = true
 		panic(http.ErrAbortHandler)
 	}
 	if gate := callGate(f.ackHook, i); gate != nil {

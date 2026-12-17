@@ -3,8 +3,10 @@ package livehub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,7 +122,7 @@ func TestShadowsAreBoundedAndEvictionResyncs(t *testing.T) {
 		t.Fatalf("evicting a shadow sent %+v, want one resync for s0", sent)
 	}
 	for i := range MaxShadows + 10 {
-		h.conn("anon"+itoa(i), "")
+		h.conn("x"+itoa(i), "user"+itoa(i))
 	}
 	h.mu.Lock()
 	n = len(h.shadows)
@@ -155,6 +157,36 @@ func TestShadowsAreBoundedAndEvictionResyncs(t *testing.T) {
 	}
 }
 
+// Security F2: any caller can sync anonymously naming any stream id, so
+// anonymous shadows share one small quota; a flood of them evicts only
+// anonymous shadows, never a signed-in user's.
+func TestAnonymousShadowsCannotEvictSignedInOnes(t *testing.T) {
+	h := newTestHub(newMemStore())
+	h.fan.send, h.fan.nodeID = func([]byte, func(error)) {}, "node"
+	h.fan.f = fanout.NewInProcess()
+	for i := range MaxShadowsPerUser {
+		if _, ok := h.conn("s"+itoa(i), "u1"); !ok {
+			t.Fatalf("shadow %d refused", i)
+		}
+	}
+	for i := range MaxShadows + 10 {
+		if _, ok := h.conn("anon"+itoa(i), ""); !ok {
+			t.Fatalf("anonymous shadow %d refused", i)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n := h.shadowUsers["u1"]; n != MaxShadowsPerUser {
+		t.Fatalf("an anonymous flood left u1 %d of %d shadows", n, MaxShadowsPerUser)
+	}
+	if n := h.shadowUsers[""]; n != MaxAnonShadows {
+		t.Fatalf("%d anonymous shadows held, quota is %d", n, MaxAnonShadows)
+	}
+	if n := len(h.shadows); n != MaxShadowsPerUser+MaxAnonShadows {
+		t.Fatalf("%d shadows held, want %d", n, MaxShadowsPerUser+MaxAnonShadows)
+	}
+}
+
 // Without other replicas a sync for a stream this replica does not hold
 // registers nothing and still answers.
 func TestSyncForAnUnknownStreamWithoutFanout(t *testing.T) {
@@ -173,9 +205,15 @@ func TestSyncForAnUnknownStreamWithoutFanout(t *testing.T) {
 // A replica that registers nothing, such as a worker, still sends its
 // writes; the replica that holds the region works out which By columns
 // the write left unknown from its own registry.
-func TestWorkerWithoutRegistryStillPublishes(t *testing.T) {
+func TestOnlyAnAppWithLiveDataPublishes(t *testing.T) {
 	s := newMemStore()
 	f := fanout.NewInProcess()
+	var heard atomic.Int32
+	cancel, err := f.Subscribe(fanoutTopic, func([]byte) { heard.Add(1) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
 	worker, web := joined(t, s, f), joined(t, s, f)
 	e := uniq("ent")
 	spec := listRegion(web, e, "grp")
@@ -183,10 +221,19 @@ func TestWorkerWithoutRegistryStillPublishes(t *testing.T) {
 	c := newFakeConn("c1", "u1")
 	web.Open(c)
 	d := web.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "x"}})
-	syncAs(web, "u1", syncRequest{C: "c1", Subs: []syncSub{{I: 2, D: d}}})
+	syncAs(web, "u1", syncRequest{C: "c1", G: 1, Subs: []syncSub{{I: 2, D: d}}})
+	waitFor(t, "the sync's claim", func() bool { return heard.Load() == 1 })
 
+	// An App with no live data sends nothing for its writes.
 	worker.Changed(context.Background(), e, "5", nil)
+	// A worker running the same registration sends them, and they mark
+	// the page's region on the replica serving it.
+	listRegion(worker, e, "grp")
+	worker.Changed(context.Background(), e, "6", nil)
 	waitFor(t, "the worker's write marking the region", func() bool { return c.has(2) })
+	if n := heard.Load(); n != 2 {
+		t.Fatalf("the lane carried %d messages, want the claim and one change", n)
+	}
 }
 
 // A lost message shows as a gap in the sender's numbers, and every stream
@@ -228,6 +275,7 @@ func TestDroppedPublishIsAGapAtTheReceiver(t *testing.T) {
 	f := fanout.NewInProcess()
 	a, b := joined(t, s, f), joined(t, s, f)
 	e := uniq("ent")
+	valField(a, e)
 	valField(b, e)
 	b.Attach(island.NewManager())
 	c := newFakeConn("c1", "u1")
@@ -302,7 +350,7 @@ func TestSyncRefusesRecordsItCannotHold(t *testing.T) {
 		"long id":                      {map[string]map[string]string{e: {string(make([]byte, maxIDLen+1)): ""}}, http.StatusBadRequest},
 		"over the cap across entities": {map[string]map[string]string{e: half("a"), other: half("b")}, http.StatusRequestEntityTooLarge},
 	} {
-		body, _ := json.Marshal(syncRequest{C: "c1", Recs: tc.recs})
+		body, _ := json.Marshal(syncRequest{C: "c1", G: 1, Recs: tc.recs})
 		if w := serveSync(h, "u1", body); w.Code != tc.want {
 			t.Errorf("%s: status %d, want %d", name, w.Code, tc.want)
 		}
@@ -311,5 +359,36 @@ func TestSyncRefusesRecordsItCannotHold(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.topicConns) != 0 {
 		t.Fatalf("a refused sync registered %d topics", len(h.topicConns))
+	}
+}
+
+// Security F1: a sync that fails after registering never learned which
+// held records the caller may read, so it keeps none of them: a write to
+// a record the caller cannot read never marks its stream.
+func TestFailedSyncKeepsNoRecords(t *testing.T) {
+	s := newMemStore()
+	h := newTestHub(s)
+	e, bad := uniq("ent"), uniq("bad")
+	valField(h, e)
+	valField(h, bad)
+	read := h.env.Reader
+	h.env.Reader = func(ctx context.Context, entity string) (Reader, error) {
+		if entity == bad {
+			return nil, errors.New("read failed")
+		}
+		return read(ctx, entity)
+	}
+	s.put(e, map[string]any{"id": "1", "val": "a", "owner": "u2"})
+	s.canRead = func(uid, _ string, row map[string]any) bool { return row["owner"] == uid }
+	c := newFakeConn("c1", "u1")
+	h.Open(c)
+	_, status := syncAs(h, "u1", syncRequest{C: "c1", G: 1, Recs: map[string]map[string]string{e: {"1": ""}, bad: {"9": ""}}})
+	if status != http.StatusInternalServerError {
+		t.Fatalf("sync answered %d, want 500", status)
+	}
+	h.Changed(context.Background(), e, "1", nil)
+	h.Changed(context.Background(), bad, "9", nil)
+	if got := c.take(); len(got) != 0 {
+		t.Fatalf("after a failed sync, writes marked %v", got)
 	}
 }
