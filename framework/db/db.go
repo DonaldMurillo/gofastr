@@ -99,18 +99,23 @@ func (s seamQueue) TxSlot(owner *txqueue.Owner, mk func() any) any {
 }
 
 // addOnRelease registers fn to run when this savepoint queue merges into
-// its parent; false on an outermost queue, which is never released. A
-// queue already released acts as its parent.
+// its parent, or runs it now when the queue was already released; false on
+// an outermost queue, which is never released.
 func (q *CommitQueue) addOnRelease(fn func(parent *CommitQueue)) bool {
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.into != nil {
-		return q.into.addOnRelease(fn)
-	}
-	if q.root == nil {
+	parent := q.into
+	switch {
+	case parent != nil:
+	case q.root == nil:
+		q.mu.Unlock()
 		return false
+	default:
+		q.onRelease = append(q.onRelease, fn)
+		q.mu.Unlock()
+		return true
 	}
-	q.onRelease = append(q.onRelease, fn)
+	q.mu.Unlock()
+	fn(parent)
 	return true
 }
 
@@ -190,14 +195,10 @@ func (q *CommitQueue) mergeInto(parent *CommitQueue) {
 	}
 }
 
-// slot returns owner's value on this queue, made by mk the first time; a
-// queue already released returns its parent's.
+// slot returns owner's value on this queue, made by mk the first time.
 func (q *CommitQueue) slot(owner *txqueue.Owner, mk func() any) any {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.into != nil {
-		return q.into.slot(owner, mk)
-	}
 	if v, ok := q.slots[owner]; ok {
 		return v
 	}

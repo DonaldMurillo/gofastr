@@ -130,24 +130,32 @@ func savepointHookRuns(t *testing.T, ctx context.Context, tx *sql.Tx, parentSlot
 }
 
 // Work staged on a savepoint's queue after the savepoint was released goes
-// to the parent: Add, AddOnce, OnRelease and Slot all act as the parent
-// would. A rolled-back savepoint's queue runs nothing staged on it later.
+// to the parent: Add and AddOnce queue there, and a release hook added late
+// runs at once with the parent. The queue keeps its own Slot, so a value
+// taken before the release is the one a late hook merges. A rolled-back
+// savepoint's queue runs nothing staged on it later.
 func TestReleasedSavepointQueueActsAsItsParent(t *testing.T) {
 	_, tx := savepointTx(t)
 	ctx, queue := WithTxQueue(context.Background(), tx)
 	parentSlot := seam(t, ctx).Slot(&testOwner, func() any { return new(int) })
-	released := leftoverQueue(t, ctx, tx, nil)
-	rolledBack := leftoverQueue(t, ctx, tx, errors.New("undo"))
+	var own any
+	released := leftoverQueue(t, ctx, tx, nil, func(ctx context.Context) {
+		own = seam(t, ctx).Slot(&testOwner, func() any { return new(int) })
+	})
+	rolledBack := leftoverQueue(t, ctx, tx, errors.New("undo"), nil)
 	ran := map[string]bool{}
 	released.Add(func() { ran["add"] = true })
 	seam(t, released.ctx).AddOnce(key("late"), 8, func() { ran["once"] = true })
-	if seam(t, released.ctx).OnRelease(func(txqueue.Queue) {}) {
-		t.Error("a queue released into the outermost one accepted a release hook")
+	if seam(t, released.ctx).Slot(&testOwner, nil) != own {
+		t.Error("a released queue lost the slot it made before the release")
 	}
-	if seam(t, released.ctx).Slot(&testOwner, nil) != parentSlot {
-		t.Error("a released queue kept its own slot")
+	if !lateHookSeesParent(t, released.ctx, parentSlot) {
+		t.Error("a release hook added after the release did not run at once with the parent")
 	}
 	rolledBack.Add(func() { ran["rolled back"] = true })
+	if lateHookSeesParent(t, rolledBack.ctx, parentSlot) {
+		t.Error("a rolled-back queue ran a release hook")
+	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -157,17 +165,31 @@ func TestReleasedSavepointQueueActsAsItsParent(t *testing.T) {
 	}
 }
 
+// lateHookSeesParent adds a release hook on ctx's queue and reports whether
+// it ran before OnRelease returned, with the queue holding parentSlot.
+func lateHookSeesParent(t *testing.T, ctx context.Context, parentSlot any) bool {
+	t.Helper()
+	sawParent := false
+	seam(t, ctx).OnRelease(func(parent txqueue.Queue) {
+		sawParent = parent.Slot(&testOwner, nil) == parentSlot
+	})
+	return sawParent
+}
+
 type leftover struct {
 	*CommitQueue
 	ctx context.Context
 }
 
-// leftoverQueue runs a savepoint that ends with err and returns its queue
-// and context for use after it has ended.
-func leftoverQueue(t *testing.T, ctx context.Context, tx *sql.Tx, err error) leftover {
+// leftoverQueue runs a savepoint that calls fn, when set, and ends with
+// err; it returns the savepoint's queue and context for use after it ended.
+func leftoverQueue(t *testing.T, ctx context.Context, tx *sql.Tx, err error, fn func(context.Context)) leftover {
 	t.Helper()
 	var out leftover
 	_ = InSavepoint(ctx, tx, func(ctx context.Context, _ *sql.Tx) error {
+		if fn != nil {
+			fn(ctx)
+		}
 		q, _ := CommitQueueFromContext(ctx)
 		out = leftover{q, ctx}
 		return err
