@@ -25,6 +25,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.101.0] - 2026-12-17
+
+**BREAKING.** Run `gofastr upgrade` to find the breaking changes that touch your app's code. v0.101.0 reworks the GoFastr website and component guides/starters, adds durable OAuth state replay protection, typed `ui.DataTable`, SPA GET forms, segmented `OneTimeCode`, collapsible `ui.Toolbar`, reload state persistence, and `battery/ai`, and hardens `X-Forwarded-Proto` / `X-Forwarded-For` proxy trust (with construction-time `TrustedProxies` validation, `setup.Config.TrustAnyForwardedHTTPS`, and RFC 3986 ASCII case-insensitive scheme handling).
+
 ### Added
 
 - **`gofastr new component [slug] [--dry-run]`** scaffolds starter components wired to GoFastr's headless/UI conventions.
