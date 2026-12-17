@@ -8,7 +8,8 @@
   // Event delegation: [data-action]
   document.addEventListener('click', (e) => {
     const target = _E('closest', e.target, '[data-action]');
-    if (!target) return;
+    const at = _E('getAttribute', target, 'data-action-type');
+    if (!target || (at && at !== 'click')) return;
 
     const action = _E('getAttribute', target, 'data-action');
     const name = closestAttr(e.target, 'data-component')
@@ -195,9 +196,6 @@
   // core that could not happen; carving it out reintroduced the risk, so
   // failure has to be loud, and a form has to still go somewhere.
   const _rpcUnavailable = () => console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
-  // Prototype-safe DOM helpers shared with src/rpc.js so form controls named
-  // after Form/Element/Node properties (tagName, closest, matches, elements,
-  // getAttribute, hasAttribute, dispatchEvent, isConnected) cannot shadow them.
   const _E = (m, el, a, b) => (typeof Element === 'function' ? (el instanceof Element ? Element.prototype[m] : null) : el?.[m])?.call(el, a, b);
   const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n?.tagName === 'FORM';
   const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
@@ -206,10 +204,6 @@
   const _res = (f, ok) => {
     try { f && _E('dispatchEvent', f, new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok } })); } catch (_) {}
   };
-  // _edit snapshots every editable control on f (named and unnamed,
-  // including form="id" controls and file references), ignoring buttons and
-  // fieldsets so signal updates that insert or remove non-editable chrome
-  // never count as user edits.
   const _edit = (f) => [..._els(f)]
     .filter((c) => c.matches('input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type))
     .flatMap((c) => [c, /^(checkbox|radio)$/.test(c.type) ? c.checked : c.value, ...(c.files || []), ...(c.selectedOptions || [])]);
@@ -217,10 +211,6 @@
   // context. Resolve those before deciding whether the browser should own it.
   const _formAttr = (form, submitter, name) => submitter?.hasAttribute('form' + name)
     ? submitter.getAttribute('form' + name) : _E('getAttribute', form, name);
-  // _formAttrs snapshots the form's effective submission destination, method,
-  // encoding, RPC attributes, and browsing-context target at submit time so
-  // later DOM mutations while rpc.js downloads or a prior POST is in flight
-  // cannot retarget the save.
   const _formAttrs = (f, s) => [
     _formAttr(f, s, 'action') || location.href,
     _formAttr(f, s, 'method'),
