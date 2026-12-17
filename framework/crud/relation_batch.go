@@ -200,12 +200,13 @@ func (rr *relatedRead) referencedRows(ctx context.Context, parent *CrudHandler, 
 	if err != nil {
 		return nil, err
 	}
-	visibleTarget, err := rr.targetExists(ctx, referencingAlias, fks, true)
+	alias := referencingAlias(rr.target.Entity.GetTable())
+	visibleTarget, err := rr.targetExists(ctx, alias, fks, true)
 	if err != nil {
 		return nil, err
 	}
 	parentKey := parent.keyCols()
-	inner := query.Select(parentKey...).From(parent.Entity.GetTable() + " AS " + referencingAlias)
+	inner := query.Select(parentKey...).From(query.QuoteKeyword(parent.Entity.GetTable()) + " AS " + alias)
 	if !restrictToKeys(inner, parentKey, ids) {
 		return nil, nil
 	}
@@ -214,10 +215,13 @@ func (rr *relatedRead) referencedRows(ctx context.Context, parent *CrudHandler, 
 	return &relatedRows{inner: inner, group: parentKey, count: "COUNT(*)"}, nil
 }
 
-// referencingAlias names the parent table in a many_to_one count, so the
-// target's EXISTS reaches the outer row even when the relation points at its
-// own table.
-const referencingAlias = "gofastr_rel_parent"
+// referencingAlias names the parent table in a many_to_one count onto
+// target, so the target's EXISTS reaches the outer row even when the
+// relation points at its own table. It is target's name made longer, so it
+// never names the target, in any case.
+func referencingAlias(target string) string {
+	return strings.ReplaceAll(target, ".", "_") + "_ref"
+}
 
 // linkedRows is a many_to_many chunk: the readable link rows joining a
 // readable parent to a readable target, counted once per target.
@@ -229,7 +233,7 @@ func (rr *relatedRead) linkedRows(ctx context.Context, parent *CrudHandler, visi
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", rr.op, err)
 	}
-	if pk.through == rr.target.Entity.GetTable() {
+	if strings.EqualFold(pk.through, rr.target.Entity.GetTable()) {
 		return nil, fmt.Errorf("%s: relation %q joins through its own target table %q", rr.op, rr.rel.Name, pk.through)
 	}
 	visibleTarget, err := rr.targetExists(ctx, pk.through, []string{pk.foreignKeyTarget}, false)
