@@ -252,11 +252,12 @@ func (c *Cache) queueOf(ctx context.Context) (txqueue.Queue, bool) {
 // txStmts are the transaction-bound statements one transaction has made
 // from the cache, kept on its outermost commit queue so they live and die
 // with it. database/sql keeps every Tx.StmtContext result until the
-// transaction ends, so the set reuses them and stops growing at the
-// cache's size.
+// transaction ends, so the set reuses them, and made, which a dropped
+// binding does not give back, stops the transaction at the cache's size.
 type txStmts struct {
-	mu sync.Mutex
-	m  map[txStmtKey]*sql.Stmt
+	mu   sync.Mutex
+	m    map[txStmtKey]*sql.Stmt
+	made int
 }
 
 type txStmtKey struct {
@@ -264,29 +265,52 @@ type txStmtKey struct {
 	st *sql.Stmt
 }
 
-// txStmt returns st bound to tx, made once per transaction, or nil when
-// ctx carries no commit queue or the transaction holds the cache's size
-// already; the caller then runs the text directly.
-func (c *Cache) txStmt(ctx context.Context, tx *sql.Tx, st *sql.Stmt) *sql.Stmt {
+// txSet is the transaction's bound statements, on ctx's commit queue.
+func (c *Cache) txSet(ctx context.Context) (*txStmts, bool) {
 	queue, ok := c.queueOf(ctx)
+	if !ok {
+		return nil, false
+	}
+	return queue.TxSlot(&c.owner, func() any { return &txStmts{m: map[txStmtKey]*sql.Stmt{}} }).(*txStmts), true
+}
+
+// txStmt returns st bound to tx, made once per transaction, or nil when
+// ctx carries no commit queue or the transaction has made the cache's size
+// of them already; the caller then runs the text directly.
+func (c *Cache) txStmt(ctx context.Context, tx *sql.Tx, st *sql.Stmt) *sql.Stmt {
+	set, ok := c.txSet(ctx)
 	if !ok {
 		return nil
 	}
-	set := queue.TxSlot(&c.owner, func() any { return &txStmts{m: map[txStmtKey]*sql.Stmt{}} }).(*txStmts)
 	key := txStmtKey{tx, st}
 	set.mu.Lock()
 	defer set.mu.Unlock()
 	if bound, ok := set.m[key]; ok {
 		return bound
 	}
-	if len(set.m) >= c.max {
+	if set.made >= c.max {
 		return nil
 	}
+	set.made++
 	bound := tx.StmtContext(ctx, st)
 	if ctx.Err() == nil {
 		set.m[key] = bound
 	}
 	return bound
+}
+
+// unbind drops tx's binding of st after a call through it failed. A
+// binding whose prepare failed returns that error on every call, and
+// database/sql reports it the same way as a failed query, so any error
+// drops the binding and the next call binds again.
+func (c *Cache) unbind(ctx context.Context, tx *sql.Tx, st *sql.Stmt) {
+	set, ok := c.txSet(ctx)
+	if !ok {
+		return
+	}
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	delete(set.m, txStmtKey{tx, st})
 }
 
 func (c *Cache) cached(query string) bool {
@@ -406,8 +430,8 @@ func (x cachedExec) direct() db.Executor {
 
 // run calls fn with the cached statement for query, bound to the
 // transaction when there is one. fn keeps its own results, error included;
-// the error it returns is read only to spot a stale plan or a foreign
-// transaction. Outside a transaction a stale plan is evicted and fn runs
+// the error it returns is read only to drop a failed transaction binding
+// and to spot a stale plan or a foreign transaction. Outside a transaction a stale plan is evicted and fn runs
 // once more on a fresh prepare, replacing its results; inside one Postgres
 // has already aborted the transaction, so the first results stand.
 func (x cachedExec) run(ctx context.Context, query string, fn func(*sql.Stmt) error) outcome {
@@ -415,7 +439,8 @@ func (x cachedExec) run(ctx context.Context, query string, fn func(*sql.Stmt) er
 	if e == nil {
 		return how
 	}
-	st := e.stmt
+	pooled := e.stmt
+	st := pooled
 	if st != nil && x.tx != nil {
 		st = x.c.txStmt(ctx, x.tx, st)
 	}
@@ -424,6 +449,9 @@ func (x cachedExec) run(ctx context.Context, query string, fn func(*sql.Stmt) er
 		return direct
 	}
 	err := x.call(e, st, fn)
+	if err != nil && x.tx != nil {
+		x.c.unbind(ctx, x.tx, pooled)
+	}
 	if x.tx != nil && foreignTx(err) {
 		return direct
 	}
