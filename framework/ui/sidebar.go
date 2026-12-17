@@ -701,11 +701,9 @@ func sidebarCSS(_ style.Theme) string {
 .fui-sidebar__hamburger--labelled { width: 100%; justify-content: flex-start; gap: var(--spacing-md); padding-inline: var(--spacing-md); font-size: var(--text-sm); }
 .fui-sidebar__hamburger--labelled::after { content: attr(aria-label); }
 /* The collapse toggle is the column's foot row: the panel icon and its
-   word, muted like a nav link, held at the bottom of a scrolling column
+   word, muted like a nav link, held at the bottom of the column
    on the column's own surface. */
 [data-cui-comp="ui-sidebar"] .fui-sidebar__collapse {
-  position: sticky;
-  inset-block-end: 0;
   margin-block: auto calc(-1 * var(--spacing-lg, 16px));
   margin-inline: calc(-1 * var(--spacing-lg, 16px));
   display: flex;

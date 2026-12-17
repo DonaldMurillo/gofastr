@@ -324,33 +324,8 @@ func TestDisabledFileInputKeepsMultipartEncoding(t *testing.T) {
 	}
 }
 
-// TestSignalInsertingButtonInputDoesNotCountAsEdit: an HTML signal inserting
-// <input type="button"> inside a form on 200 must not suppress reset/navigate.
 func TestSignalInsertingButtonInputDoesNotCountAsEdit(t *testing.T) {
-	form := strings.Replace(withAttrs(`data-cui-rpc-signal="box" data-cui-rpc-reset data-cui-rpc-navigate="/b"`),
-		`<button type="submit" id="save">`,
-		`<div data-cui-signal="box" data-cui-signal-mode="html"></div><button type="submit" id="save">`, 1)
-	srv := commitSite(t, form, true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	var val, did string
-	const htmlResp = `new Response('<input type="button" value="Done">', { status: 200, headers: { 'Content-Type': 'text/html' } })`
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(chromedp.ID(`save`)),
-		chromedp.Evaluate[chromedp.Void](holdSaves(htmlResp)+`; `+spyEffects),
-		setEmail("one"),
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
-		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate[chromedp.Void](`window.__held[0]()`),
-		chromedp.Sleep(400*time.Millisecond),
-		chromedptest.EvalInto(`document.getElementById('email').value`, &val),
-		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	if val != "" || did != `["/b"]` {
-		t.Errorf("signal button-input insert: email=%q nav=%s; want \"\", [\"/b\"]", val, did)
-	}
+	assertSignalNonEditableDoesNotCountAsEdit(t, `<input type="button" value="Done">`)
 }
 
 // TestColdUnnamedEditStaysDirty: editing an unnamed input while rpc.js is
@@ -524,7 +499,6 @@ func TestControlNamedClosestDoesNotBreakFormSubmitInterception(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			srv := commitSite(t, form, false, false)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var hits int
 			var path string
 			setup := `(() => {
@@ -544,23 +518,31 @@ func TestControlNamedClosestDoesNotBreakFormSubmitInterception(t *testing.T) {
 				setup += `window.__ready = true;`
 			}
 			setup += `})()`
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(srv.URL+"/a"),
-				chromedp.WaitVisible(chromedp.ID(`save`)),
-				chromedp.Evaluate[chromedp.Void](setup),
-				chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
-				chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
-				chromedp.Poll[chromedp.Void](`window.__hits === 1`, chromedp.WithPollingTimeout(10*time.Second)),
-				chromedp.Sleep(250*time.Millisecond),
+			runReadySaveClick(t, srv.URL, setup, `window.__hits === 1`,
 				chromedptest.EvalInto(`window.__hits`, &hits),
 				chromedptest.EvalInto(`location.pathname`, &path),
-			); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
+			)
 			if hits != 1 || path != "/a" {
 				t.Errorf("%s closest control: hits=%d path=%q; want 1, /a", name, hits, path)
 			}
 		})
+	}
+}
+
+func runReadySaveClick(t *testing.T, srvURL, setup, doneExpr string, tail ...chromedp.Action[chromedp.Void]) {
+	t.Helper()
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	actions := []chromedp.Action[chromedp.Void]{
+		chromedp.Navigate(srvURL + "/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](setup),
+		chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](doneExpr, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(250 * time.Millisecond),
+	}
+	if err := chromedp.Do(ctx, append(actions, tail...)...); err != nil {
+		t.Fatalf("chromedp: %v", err)
 	}
 }
 
@@ -788,21 +770,11 @@ func runActionSubmitConfirmCase(t *testing.T, formAttr string, inWidget, accept 
 		window.__gofastr.trigger = (name, action) => { if (name === 'locator' && action === 'remove') window.__ev.push('removed'); };` +
 		readyJS + `})()`
 	srv := commitSite(t, form, false, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var events, path string
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(chromedp.ID(`save`)),
-		chromedp.Evaluate[chromedp.Void](setup),
-		chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
-		chromedp.Poll[chromedp.Void](`window.__ev.includes('asked')`, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Sleep(250*time.Millisecond),
+	runReadySaveClick(t, srv.URL, setup, `window.__ev.includes('asked')`,
 		chromedptest.EvalInto(`JSON.stringify(window.__ev)`, &events),
 		chromedptest.EvalInto(`location.pathname`, &path),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	)
 	if events != want || path != "/a" {
 		t.Errorf("events=%s path=%q; want %s, /a", events, path, want)
 	}

@@ -40,17 +40,15 @@ func TestNamedButtonInputDisabledInFlight(t *testing.T) {
 	}
 }
 
-// TestSignalInsertingButtonDoesNotCountAsEdit: an HTML signal inserting a
-// non-editable button inside a form on 200 must not read as a user edit or
-// suppress reset and navigation.
-func TestSignalInsertingButtonDoesNotCountAsEdit(t *testing.T) {
+func assertSignalNonEditableDoesNotCountAsEdit(t *testing.T, markup string) {
+	t.Helper()
 	form := strings.Replace(withAttrs(`data-cui-rpc-signal="box" data-cui-rpc-reset data-cui-rpc-navigate="/b"`),
 		`<button type="submit" id="save">`,
 		`<div data-cui-signal="box" data-cui-signal-mode="html"></div><button type="submit" id="save">`, 1)
 	srv := commitSite(t, form, true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var val, did string
-	const htmlResp = `new Response('<button type="button">Done</button>', { status: 200, headers: { 'Content-Type': 'text/html' } })`
+	htmlResp := `new Response('` + markup + `', { status: 200, headers: { 'Content-Type': 'text/html' } })`
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
 		chromedp.WaitVisible(chromedp.ID(`save`)),
@@ -66,8 +64,12 @@ func TestSignalInsertingButtonDoesNotCountAsEdit(t *testing.T) {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if val != "" || did != `["/b"]` {
-		t.Errorf("signal button insert: email=%q, navigations=%s; want \"\", [\"/b\"]", val, did)
+		t.Errorf("signal %s insert: email=%q, navigations=%s; want \"\", [\"/b\"]", markup, val, did)
 	}
+}
+
+func TestSignalInsertingButtonDoesNotCountAsEdit(t *testing.T) {
+	assertSignalNonEditableDoesNotCountAsEdit(t, `<button type="button">Done</button>`)
 }
 
 // TestQueuedUploadKeepsFileContentsAfterInputRemoved: queueing a changed file

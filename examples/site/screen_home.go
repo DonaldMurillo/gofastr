@@ -171,7 +171,7 @@ func tourDevelopment() render.HTML {
 	return tourStep("tour-dev", "Working with agents",
 		html.Paragraph(html.TextConfig{}, render.Text("An agent reading these docs can fetch "), ui.Link(ui.LinkConfig{Href: "/philosophy", Text: "Why GoFastr?"}), render.Text(" as "), ui.Link(ui.LinkConfig{Href: "/philosophy/llm.md", Text: "Markdown", ExtraAttrs: html.Attrs{"target": "_blank", "rel": "noopener"}}), render.Text(". An agent editing this site can inspect the routes and logs through "), codeText("gofastr dev"), render.Text(" and check its changes with "), codeText("gofastr verify"), render.Text(".")),
 		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL}, tourLink("Working with coding agents →", "/agents"), tourLink("Build your first app →", "/get-started")),
-		ui.Collapsible(ui.CollapsibleConfig{Summary: "Go examples: core only, framework, full-stack app"}, heroCodeTabs()))
+		ui.Collapsible(ui.CollapsibleConfig{Summary: "Go examples: core, framework, full-stack"}, heroCodeTabs()))
 }
 
 //go:embed behavior_runtime_demo.js
@@ -376,9 +376,9 @@ func main() {
 func heroCodeTabs() render.HTML {
 	return ui.CodeTabs(
 		ui.CodeTabsConfig{Name: "hero-examples", Label: "Example apps", LineNumbers: true, Scroll: true},
-		ui.CodeSample{Label: "core only", Language: "go", Filename: "main.go", Code: heroCoreSrc},
+		ui.CodeSample{Label: "core", Language: "go", Filename: "main.go", Code: heroCoreSrc},
 		ui.CodeSample{Label: "framework", Language: "go", Filename: "main.go", Code: heroFrameworkSrc},
-		ui.CodeSample{Label: "full-stack app", Language: "go", Filename: "main.go", Code: heroDonaldSrc},
+		ui.CodeSample{Label: "full-stack", Language: "go", Filename: "main.go", Code: heroDonaldSrc},
 	)
 }
 
