@@ -51,9 +51,11 @@ invariants:
       - test: framework/internal/livehub.TestActorOnTheKeyListensToTheViewersRecord
       - test: framework.TestLiveKeyRegionMarksOnlyItsRow
   - id: crud-writes-tell-the-hub
-    rule: Every CRUD write tells the change sink inside its transaction, a cascade child's and a registered pivot's included, with the By columns' old values from the write's own pre-image of the same record and their new values from the written row; on Postgres the pre-image read locks the row, so a writer that waited on another reads the old value that writer committed.
+    rule: Every CRUD write tells the change sink inside its transaction, a cascade child's and a registered pivot's included, with the By columns' old values from the write's own pre-image of the same record and their new values from the written row; on Postgres the pre-image read locks the row, so a writer that waited on another reads the old value that writer committed; an upsert's read of the existing row locks it the same way, and an upsert that found no row leaves every By column unknown, because another writer may insert the row first and the write then lands as an update of values no read saw.
     enforced_by:
       - test: framework/crud.TestWritesTellTheSinkOldAndNewByValues
+      - test: framework/crud.TestUpsertWithoutAPreImageLeavesByColumnsUnknown
+      - test: framework/crud.TestUpsertReadLocksTheRowOnPostgres
       - test: framework/crud.TestNestedWriteDoesNotBorrowPreImage
       - test: framework/crud.TestCascadeChildrenTellTheSink
       - test: framework/crud.TestConcurrentWritersTellTheLaneTheRowLeft

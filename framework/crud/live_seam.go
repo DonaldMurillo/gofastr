@@ -31,8 +31,15 @@ func (ch *CrudHandler) stageChange(ctx context.Context, eventType string, record
 		return
 	}
 	name := ch.Entity.GetName()
-	pre := ch.changePre(ctx, eventType, id)
 	values := make(map[string]any)
+	if eventType == event.EntityCreated && upsertOf(ctx) == ch {
+		// An upsert that found no row may still update one another
+		// writer inserted meanwhile, whose old values no read here saw.
+		// Every By column is unknown.
+		ch.changes.Changed(ctx, name, id, values)
+		return
+	}
+	pre := ch.changePre(ctx, eventType, id)
 	for _, col := range ch.changes.ByColumns(name) {
 		if held, ok := ch.heldValues(col, pre, row, eventType); ok {
 			values[col] = held
@@ -76,4 +83,16 @@ func (ch *CrudHandler) heldValues(col string, pre, row map[string]any, eventType
 		held = append(held, v)
 	}
 	return held, true
+}
+
+type upsertKey struct{}
+
+// withUpsert marks the write on ctx as ch's upsert.
+func withUpsert(ctx context.Context, ch *CrudHandler) context.Context {
+	return context.WithValue(ctx, upsertKey{}, ch)
+}
+
+func upsertOf(ctx context.Context) *CrudHandler {
+	ch, _ := ctx.Value(upsertKey{}).(*CrudHandler)
+	return ch
 }
