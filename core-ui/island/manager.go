@@ -80,7 +80,7 @@ func WithPeerStreamCap(n int) ManagerOption {
 func WithTrustedProxies(entries ...string) ManagerOption {
 	return func(m *Manager) {
 		m.proxies = clientip.ParseProxies(entries)
-		m.proxiesSet = len(entries) > 0
+		m.proxiesSet = true
 	}
 }
 

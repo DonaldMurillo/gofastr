@@ -758,7 +758,7 @@ const (
 	// collapse/scroll flicker and TOC flash on every reload
 	// (TestReloadRestoresDisclosuresAndElementScrollBeforePaint):
 	// 17087 → 17692, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1310,8 +1310,12 @@ const (
 	// (+701). Cannot carve: restoring disclosures, scroll containers, active TOC
 	// anchor, and window scroll must execute synchronously at runtime boot
 	// (usually before first paint).
+	// Cold-submit snapshot, prototype-safe form helpers, and dirty-form fallback
+	// guard in boot.js (see coreGoalGZ) measure 21012 at level 1 (+576). Cannot
+	// carve: the snapshot must run synchronously at submit time before rpc.js
+	// loads, and the fallback guard runs when rpc.js fails to load.
 	// Two bytes of clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 20438
+	coreCongestionWindowGZ = 21014
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1500,6 +1504,11 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		"kernel fetchPage and _serverActionFor pass redirect:'error'": 24,
 		// Measured 17087 → 17692 (2026-12-15): TestReloadRestoresDisclosuresAndElementScrollBeforePaint.
 		"boot reload restore for disclosures, scroll containers, active TOC and window scroll": 605,
+		// Measured 17694 → 18238 (+2 clearance, 2026-12-16): cold-submit control/attribute
+		// snapshot, prototype-safe form helpers, and dirty-form fallback guard in boot.js
+		// (TestColdQueuedSavesKeepLaterEdits, TestFailedColdLoadSkipsReplayWhenEdited,
+		// TestColdUnnamedEditStaysDirty).
+		"cold-submit snapshot, prototype-safe form helpers and dirty-form fallback guard": 546,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2262,7 +2271,9 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// keyed-transition pick and param-key substitution, un-carvable for
 	// the reasons the core line names; widgets unchanged.
 	// +85 on 2026-09-26: the core's part reset rule; measured 22079.
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85
+	// +246 on 2026-12-16: boot.js cold-submit snapshot, prototype-safe form helpers,
+	// and dirty-form fallback guard; measured 22325 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -2304,7 +2315,9 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// 12418 measured + 2 (2026-11-30): the kernel's _raise ships here too.
 		// 12387 measured + 2 the same day: the signal paint's one expression.
 		// 12413 measured + 2: kernel fetchPage/_serverActionFor and boot-embed refresh pass redirect:'error'.
-		frameBudgetGZ = 12*1024 + 127
+		// 12977 measured + 2 (2026-12-16): boot.js cold-submit snapshot, prototype-safe form helpers,
+		// and dirty-form fallback guard.
+		frameBudgetGZ = 12*1024 + 691
 	)
 
 	loader, err := EmbedLoaderJS()

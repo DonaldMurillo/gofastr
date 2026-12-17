@@ -1,0 +1,385 @@
+package runtime
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/chromedp"
+)
+
+// TestColdQueuedSavesKeepLaterEdits: submitting two different values while
+// rpc.js is still downloading and then typing an unsubmitted third edit sends
+// both confirmed saves while keeping the third edit dirty and unreset.
+func TestColdQueuedSavesKeepLaterEdits(t *testing.T) {
+	// Start without data-cui-rpc so the boot scanner keeps rpc.js cold, then
+	// attach the RPC attributes after installing holdRPCModule.
+	form := strings.Replace(commitForm("plain"), `data-cui-spa`, `data-cui-rpc-method="POST" data-cui-rpc-reset data-cui-rpc-navigate="/b"`, 1)
+	srv := commitSite(t, form, true, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var bodies, val, results, did string
+	const listenRes = `window.__res = []; const f = document.getElementById('f'); f.setAttribute('data-cui-rpc', '/rpc/refuse'); f.addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdRPCModule+`; `+holdSaves(okAnswer)+`; `+spyEffects+`; `+listenRes),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`typeof window.__releaseRpc === 'function'`, chromedp.WithPollingTimeout(10*time.Second)),
+		setEmail("two"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		setEmail("unsent"),
+		chromedp.Evaluate[chromedp.Void](`window.__releaseRpc()`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__held[0]()`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 2`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__held[1]()`),
+		chromedp.Sleep(350*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__bodies)`, &bodies),
+		chromedptest.EvalInto(`document.getElementById('email').value`, &val),
+		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
+		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if bodies != `["{\"email\":\"one\"}","{\"email\":\"two\"}"]` || val != "unsent" || results != `[]` || did != `[]` {
+		t.Errorf("cold queued saves: bodies=%s val=%q res=%s nav=%s; want [one,two], \"unsent\", [], []", bodies, val, results, did)
+	}
+}
+
+// TestNamedTagNameControlDeduplicatesPlainPOST: a plain SPA form holding an
+// <input name="tagName"> still deduplicates double-clicks and emits formresult.
+func TestNamedTagNameControlDeduplicatesPlainPOST(t *testing.T) {
+	form := strings.Replace(commitForm("plain"), `<div data-hui-field="">`,
+		`<input type="hidden" name="tagName" value="shadow"><div data-hui-field="">`, 1)
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var hits int
+	var results string
+	const listenRes = `window.__res = []; document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdSaves(okAnswer)+`; `+listenRes),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click(); document.getElementById('save').click();`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(150*time.Millisecond),
+		chromedptest.EvalInto(`window.__held.length`, &hits),
+		chromedp.Evaluate[chromedp.Void](`window.__held[0]()`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if hits != 1 || results != `[true]` {
+		t.Errorf("tagName shadowed plain POST: hits=%d res=%s; want 1, [true]", hits, results)
+	}
+}
+
+// TestPlainFormWithRPCSignalAttrDoesNotCorruptCtls: a plain SPA form carrying
+// data-cui-rpc-signal must not store false in _ctls or write failures to that
+// signal when an overlapping RPC button targets the same signal name.
+func TestPlainFormWithRPCSignalAttrDoesNotCorruptCtls(t *testing.T) {
+	form := strings.Replace(commitForm("plain"), `data-cui-spa`, `data-cui-spa data-cui-rpc-signal="shared"`, 1) +
+		`<button type="button" id="ping" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-signal="shared">Ping</button>` +
+		`<span id="out" data-cui-signal="shared">initial</span>`
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var out string
+	var errs int
+	const setup = `window.__unhandled = 0; window.addEventListener('unhandledrejection', () => window.__unhandled++);`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`ping`)),
+		chromedp.Evaluate[chromedp.Void](setup+`; `+holdSaves(okAnswer)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click();`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ping').click();`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 2`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__held[0](); window.__held[1]();`),
+		chromedp.Sleep(300*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('out').textContent`, &out),
+		chromedptest.EvalInto(`window.__unhandled`, &errs),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if errs != 0 || out != `ok` {
+		t.Errorf("plain form + rpc signal: unhandled=%d out=%q; want 0, \"ok\"", errs, out)
+	}
+}
+
+// TestSiblingDebouncedInputsStayIndependent: typing in two sibling debounced
+// inputs inside the same form within their debounce window sends both RPCs.
+func TestSiblingDebouncedInputsStayIndependent(t *testing.T) {
+	form := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
+		`<input id="city" name="city" data-cui-rpc="/rpc/city" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="50">`+
+			`<input id="country" name="country" data-cui-rpc="/rpc/country" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="50">`+
+			`<div data-hui-field="">`, 1)
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var urls string
+	const setup = `(() => {
+		const base = window.__gofastr_transport;
+		window.__urls = [];
+		window.__gofastr_transport = (u, init) => {
+			const s = String((u && u.url) || u);
+			if (!s.includes('/rpc/')) return base(u, init);
+			window.__urls.push(s);
+			return Promise.resolve(` + okAnswer + `);
+		};
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`city`)),
+		chromedp.Evaluate[chromedp.Void](setup),
+		chromedp.Evaluate[chromedp.Void](`
+			const c1 = document.getElementById('city'), c2 = document.getElementById('country');
+			c1.value = 'Austin'; c1.dispatchEvent(new Event('input', { bubbles: true }));
+			c2.value = 'US'; c2.dispatchEvent(new Event('input', { bubbles: true }));
+		`),
+		chromedp.Poll[chromedp.Void](`window.__urls.length === 2`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`JSON.stringify(window.__urls.slice().sort())`, &urls),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if urls != `["/rpc/city","/rpc/country"]` {
+		t.Errorf("sibling debounced inputs = %s, want [\"/rpc/city\",\"/rpc/country\"]", urls)
+	}
+}
+
+// TestQueuedPOSTKeepsConfirmedMethodAndAction: mutating form.method to GET and
+// form.action to /changed after queueing a second plain POST must still send
+// the queued POST to its confirmed endpoint instead of navigating via GET.
+func TestQueuedPOSTKeepsConfirmedMethodAndAction(t *testing.T) {
+	srv := commitSite(t, commitForm("plain"), false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var sent, did string
+	const setup = `(() => {
+		const base = window.__gofastr_transport;
+		window.__sent = []; window.__held = [];
+		window.__gofastr_transport = (u, init) => {
+			const s = String((u && u.url) || u);
+			if (!s.includes('/rpc/') && !s.includes('/changed')) return base(u, init);
+			window.__sent.push((init?.method || 'GET') + ' ' + s + ' ' + String(init?.body || ''));
+			return new Promise((res) => window.__held.push(() => res(` + okAnswer + `)));
+		};
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](setup+`; `+spyEffects),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		setEmail("two"),
+		chromedp.Evaluate[chromedp.Void](`
+			document.getElementById('save').click();
+			const f = document.getElementById('f');
+			f.setAttribute('method', 'GET');
+			f.setAttribute('action', '/changed');
+			window.__held[0]();
+		`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 2`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__held[1]()`),
+		chromedp.Sleep(250*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__sent)`, &sent),
+		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if sent != `["POST /rpc/refuse email=one","POST /rpc/refuse email=two"]` || did != `[]` {
+		t.Errorf("queued POST snapshot: sent=%s nav=%s; want two POST /rpc/refuse and no nav", sent, did)
+	}
+}
+
+// TestFailedColdLoadSkipsReplayWhenEdited: submitting a plain SPA form while
+// rpc.js is held, typing an unsubmitted edit, and then failing module loading
+// skips native replay, emits formresult(false), and surfaces failure feedback.
+func TestFailedColdLoadSkipsReplayWhenEdited(t *testing.T) {
+	srv := commitSite(t, commitForm("plain"), true, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var replays, results, toastText string
+	const spy = `
+		window.__replays = [];
+		window.__res = [];
+		HTMLFormElement.prototype.requestSubmit = function () { window.__replays.push(new FormData(this).get('email')); };
+		document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));
+	`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdScript("rpc")+`; `+spy),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`!!window.__failScript`, chromedp.WithPollingTimeout(10*time.Second)),
+		setEmail("unsent"),
+		chromedp.Evaluate[chromedp.Void](`window.__failScript()`),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__replays)`, &replays),
+		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-toast-fallback],[data-hui-toast]')?.textContent || ''`, &toastText),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if replays != `[]` || results != `[false]` || !strings.Contains(toastText, "Could not complete that submission.") {
+		t.Errorf("failed cold load with edit: replays=%s res=%s toast=%q; want [], [false], submit_failed toast", replays, results, toastText)
+	}
+}
+
+// TestPlainTransportAbortSurfacesFailure: a plain SPA form whose host
+// transport rejects with AbortError emits formresult(false) and a toast.
+func TestPlainTransportAbortSurfacesFailure(t *testing.T) {
+	srv := commitSite(t, commitForm("plain"), false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var results, toasts string
+	const setup = `(() => {
+		const base = window.__gofastr_transport;
+		window.__res = []; window.__toasts = [];
+		document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));
+		window.__gofastr.toast = (cfg) => { window.__toasts.push(cfg?.title || ''); return {}; };
+		window.__gofastr_transport = (u, init) => {
+			if (!String((u && u.url) || u).includes('/rpc/refuse')) return base(u, init);
+			return Promise.reject(new DOMException('timed out', 'AbortError'));
+		};
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](setup),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Sleep(350*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
+		chromedptest.EvalInto(`JSON.stringify(window.__toasts)`, &toasts),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if results != `[false]` || !strings.Contains(toasts, "Could not complete that submission.") {
+		t.Errorf("plain AbortError: res=%s toasts=%s; want [false] and submit_failed toast", results, toasts)
+	}
+}
+
+// TestPlainRedirectPreservesInFlightEdits: editing a plain SPA form while its
+// submit is in flight prevents a same-origin redirect answer from navigating
+// away and discarding the unsubmitted edit.
+func TestPlainRedirectPreservesInFlightEdits(t *testing.T) {
+	srv := commitSite(t, commitForm("plain"), false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var path, val, results string
+	const redirAnswer = `Object.defineProperties(new Response('', { status: 200 }), { redirected: { value: true }, url: { value: location.origin + '/b' } })`
+	const listenRes = `window.__res = []; document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdSaves(redirAnswer)+`; `+listenRes),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		setEmail("unsent"),
+		chromedp.Evaluate[chromedp.Void](`window.__held[0]()`),
+		chromedp.Sleep(350*time.Millisecond),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`document.getElementById('email').value`, &val),
+		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if path != "/a" || val != "unsent" || results != `[]` {
+		t.Errorf("plain redirect with edits: path=%q val=%q res=%s; want /a, \"unsent\", []", path, val, results)
+	}
+}
+
+// TestDisabledFileInputKeepsMultipartEncoding: an RPC form carrying a disabled
+// <input type="file"> still encodes its POST as multipart FormData, not JSON.
+func TestDisabledFileInputKeepsMultipartEncoding(t *testing.T) {
+	form := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
+		`<input id="photo" type="file" name="photo" disabled><div data-hui-field="">`, 1)
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var isFD bool
+	const setup = `(() => {
+		const base = window.__gofastr_transport;
+		window.__isFD = null;
+		window.__gofastr_transport = (u, init) => {
+			if (!String((u && u.url) || u).includes('/rpc/refuse')) return base(u, init);
+			window.__isFD = init?.body instanceof FormData;
+			return Promise.resolve(` + okAnswer + `);
+		};
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](setup),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__isFD !== null`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__isFD`, &isFD),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !isFD {
+		t.Error("disabled file input encoded RPC POST as non-FormData; want multipart FormData")
+	}
+}
+
+// TestSignalInsertingButtonInputDoesNotCountAsEdit: an HTML signal inserting
+// <input type="button"> inside a form on 200 must not suppress reset/navigate.
+func TestSignalInsertingButtonInputDoesNotCountAsEdit(t *testing.T) {
+	form := strings.Replace(withAttrs(`data-cui-rpc-signal="box" data-cui-rpc-reset data-cui-rpc-navigate="/b"`),
+		`<button type="submit" id="save">`,
+		`<div data-cui-signal="box" data-cui-signal-mode="html"></div><button type="submit" id="save">`, 1)
+	srv := commitSite(t, form, true, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var val, did string
+	const htmlResp = `new Response('<input type="button" value="Done">', { status: 200, headers: { 'Content-Type': 'text/html' } })`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdSaves(htmlResp)+`; `+spyEffects),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__held[0]()`),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('email').value`, &val),
+		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if val != "" || did != `["/b"]` {
+		t.Errorf("signal button-input insert: email=%q nav=%s; want \"\", [\"/b\"]", val, did)
+	}
+}
+
+// TestColdUnnamedEditStaysDirty: editing an unnamed input while rpc.js is
+// downloading withholds formresult(true) and preserves the unnamed value.
+func TestColdUnnamedEditStaysDirty(t *testing.T) {
+	form := strings.Replace(
+		strings.Replace(commitForm("plain"), `data-cui-spa`, `data-cui-rpc-method="POST" data-cui-rpc-reset data-cui-rpc-navigate="/b"`, 1),
+		`<div data-hui-field="">`, `<input id="note" value="before"><div data-hui-field="">`, 1)
+	srv := commitSite(t, form, true, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var noteVal, results, did string
+	const listenRes = `window.__res = []; const f = document.getElementById('f'); f.setAttribute('data-cui-rpc', '/rpc/refuse'); f.addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdRPCModule+`; `+holdSaves(okAnswer)+`; `+spyEffects+`; `+listenRes),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`typeof window.__releaseRpc === 'function'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('note').value = 'after'; window.__releaseRpc();`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__held[0]()`),
+		chromedp.Sleep(350*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('note').value`, &noteVal),
+		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
+		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if noteVal != "after" || results != `[]` || did != `[]` {
+		t.Errorf("cold unnamed edit: note=%q res=%s nav=%s; want \"after\", [], []", noteVal, results, did)
+	}
+}

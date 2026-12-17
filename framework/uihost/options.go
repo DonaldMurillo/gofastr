@@ -88,7 +88,10 @@ func WithNoLiveChannel() Option {
 // cap and whose X-Forwarded-Proto the absolute discovery URLs trust. It
 // replaces, not extends, the App's AppConfig.TrustedProxies for this host.
 func WithTrustedProxies(entries ...string) Option {
-	return func(ds *UIHost) { ds.trustedProxies = append(ds.trustedProxies, entries...) }
+	return func(ds *UIHost) {
+		ds.trustedProxiesSet = true
+		ds.trustedProxies = append(ds.trustedProxies, entries...)
+	}
 }
 
 // WithFavicon adds a <link rel="icon">; the host answers 204 at href while no

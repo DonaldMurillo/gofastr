@@ -759,17 +759,23 @@ func TestSectionMenuOriginHostValidationAndIPv6(t *testing.T) {
 		t.Errorf("IPv4-mapped IPv6 origins differ: %q vs %q", a, b)
 	}
 
-	// Same-scheme relative URLs resolve locally; different-scheme ones stay external.
+	// Same-scheme relative URLs, special-scheme multi-slash authorities, and IDNA
+	// hosts resolve locally to match Chromium's WHATWG URL parser.
 	for _, tc := range []struct {
-		href, want string
-		ext        bool
+		origin, href, want string
+		ext                bool
 	}{
-		{"http:/orders?status=open", "/orders?status=open", false},
-		{"http:?status=open", "/orders?status=open", false},
-		{"https:/orders?status=open", "https:/orders?status=open", true},
+		{"http://127.0.0.1:8080", "http:/orders?status=open", "/orders?status=open", false},
+		{"http://127.0.0.1:8080", "http:?status=open", "/orders?status=open", false},
+		{"http://127.0.0.1:8080", "https:/orders?status=open", "https:/orders?status=open", true},
+		{"http://example.com", "http:///example.com/orders", "/orders", false},
+		{"http://example.com", "///example.com/orders", "/orders", false},
+		{"http://xn--bcher-kva.example", "http://bücher.example/orders", "/orders", false},
+		{"http://127.0.0.1", "http://127。1/orders", "/orders", false},
+		{"http://example.com", "http:/url://ref", "/url://ref", false},
 	} {
-		if got, ext := sectionMenuResolve("http://127.0.0.1:8080", "/orders", tc.href); got != tc.want || ext != tc.ext {
-			t.Errorf("sectionMenuResolve(%q) = (%q, %v), want (%q, %v)", tc.href, got, ext, tc.want, tc.ext)
+		if got, ext := sectionMenuResolve(tc.origin, "/orders", tc.href); got != tc.want || ext != tc.ext {
+			t.Errorf("sectionMenuResolve(%q, %q) = (%q, %v), want (%q, %v)", tc.origin, tc.href, got, ext, tc.want, tc.ext)
 		}
 	}
 

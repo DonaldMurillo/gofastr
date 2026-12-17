@@ -57,6 +57,18 @@ func TestTrustedProxiesReachTheStreamCap(t *testing.T) {
 	if plain.ClientKey(req("198.51.100.1"), anon) != plain.ClientKey(req("198.51.100.2"), anon) {
 		t.Fatal("X-Forwarded-For was read with no trusted proxy")
 	}
+	// Explicit empty WithTrustedProxies() clears App-level proxies for islands too.
+	appReq := func(xff string) *http.Request {
+		r := req(xff)
+		return r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies([]string{"10.0.0.0/8"})))
+	}
+	if plain.ClientKey(appReq("198.51.100.1"), anon) == plain.ClientKey(appReq("198.51.100.2"), anon) {
+		t.Fatal("host without WithTrustedProxies failed to inherit App proxies for islands")
+	}
+	cleared := New(app.NewApp("p"), WithTrustedProxies()).Islands
+	if cleared.ClientKey(appReq("198.51.100.1"), anon) != cleared.ClientKey(appReq("198.51.100.2"), anon) {
+		t.Fatal("explicit empty WithTrustedProxies() still inherited App proxies for islands")
+	}
 }
 
 // WithTrustedProxies reaches RenderCtx's render.RequestOrigin so absolute
@@ -78,6 +90,7 @@ func TestTrustedProxiesReachRenderedRequestOrigin(t *testing.T) {
 		{"host trusted proxy", []string{"10.0.0.1"}, false, "/orders?status=open", "10.0.0.1:4000", "https://app.example.com", true, false},
 		{"untrusted peer", []string{"10.0.0.1"}, false, "/orders?status=open", "203.0.113.9:4000", "http://app.example.com", false, false},
 		{"host list replaces App list", []string{"192.168.0.0/16"}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, false},
+		{"explicit empty host list replaces App list", []string{}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, true},
 		{"unparseable host list replaces App list", []string{"not-an-ip"}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, true},
 		{"explicit request scheme wins", []string{"10.0.0.1"}, false, "http://app.example.com/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, false},
 	}

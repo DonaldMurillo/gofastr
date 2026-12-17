@@ -9,12 +9,19 @@
 # Regenerate (only when the change to the fragments is intentional):
 #   GOFASTR_UPDATE_RUNTIME_SYMBOLS=1 go test ./core-ui/runtime/ -run TestComposedRuntimeIsSymbolComplete
 #
+boot	2	_E
 boot	2	_bootstrapComponentCSS
+boot	2	_conn
+boot	2	_edit
+boot	2	_els
+boot	2	_eq
 boot	2	_formAttr
+boot	2	_formAttrs
 boot	2	_initialPass
 boot	2	_injectSignalAria
 boot	2	_interactionNode
 boot	2	_interactionReplay
+boot	2	_isF
 boot	2	_isModuleLoaded
 boot	2	_moduleManifest
 boot	2	_moduleMarkers
@@ -23,6 +30,7 @@ boot	2	_prefetch
 boot	2	_prefetchAttempted
 boot	2	_registered
 boot	2	_replayInteraction
+boot	2	_res
 boot	2	_rpc
 boot	2	_rpcFormFallback
 boot	2	_rpcUnavailable
@@ -37,6 +45,7 @@ boot	4	G
 boot	4	G
 boot	4	G
 boot	4	G
+boot	4	a
 boot	4	action
 boot	4	cached
 boot	4	el
@@ -53,6 +62,7 @@ boot	4	routes
 boot	4	scope
 boot	4	scope
 boot	4	scriptSrc
+boot	4	sub
 boot	4	target
 boot	4	target
 boot	6	action
@@ -67,11 +77,13 @@ boot	6	name
 boot	6	name
 boot	6	node
 boot	6	o
+boot	6	o
 boot	6	observeNode
 boot	6	reqs
 boot	6	role
 boot	6	script
 boot	6	setupHydration
+boot	6	sub
 boot	6	sub
 boot	6	target
 boot	6	url

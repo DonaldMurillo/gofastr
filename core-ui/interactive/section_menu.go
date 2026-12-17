@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/searchfield"
+	"golang.org/x/net/idna"
 )
 
 //go:embed section_menu.js
@@ -341,14 +342,20 @@ func sectionMenuLocal(origin, p string) (path string, ok bool) {
 	scheme := originScheme
 	rest, relative := strings.CutPrefix(p, "//")
 	if !relative {
-		var s string
-		if s, rest, ok = strings.Cut(p, "://"); !ok || !sectionMenuHasScheme(p) {
-			if s, rest, ok = strings.Cut(p, ":"); ok && sectionMenuHasScheme(p) && origin != "" && strings.EqualFold(s, originScheme) {
-				return rest, true
+		s, after, hasColon := strings.Cut(p, ":")
+		if !hasColon || !sectionMenuHasScheme(p) {
+			return "", false
+		}
+		if !strings.HasPrefix(after, "//") {
+			if origin != "" && strings.EqualFold(s, originScheme) {
+				return after, true
 			}
 			return "", false
 		}
-		scheme = s
+		scheme, rest = s, after[2:]
+	}
+	if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+		rest = strings.TrimLeft(rest, "/")
 	}
 	host, path, _ := strings.Cut(rest, "/")
 	if i := strings.LastIndexByte(host, '@'); i >= 0 {
@@ -399,19 +406,25 @@ func sectionMenuHostName(name string) (string, bool) {
 	return sectionMenuNormalizeIPv4(decoded)
 }
 
+var sectionMenuIDNA = idna.New(idna.MapForLookup())
+
 func sectionMenuDecodeHost(name string) (string, bool) {
 	decoded, err := url.PathUnescape(name)
 	if err != nil || decoded == "" {
 		return "", false
 	}
-	decoded = strings.ToLower(decoded)
-	for i := 0; i < len(decoded); i++ {
-		c := decoded[i]
-		if c <= ' ' || c == 0x7f || strings.IndexByte(":[]/?#@\\%", c) >= 0 {
+	ascii, err := sectionMenuIDNA.ToASCII(decoded)
+	if err != nil || ascii == "" {
+		return "", false
+	}
+	ascii = strings.ToLower(ascii)
+	for i := 0; i < len(ascii); i++ {
+		c := ascii[i]
+		if c <= ' ' || c == 0x7f || strings.IndexByte(":[]/?#@\\%<>^|", c) >= 0 {
 			return "", false
 		}
 	}
-	return decoded, true
+	return ascii, true
 }
 
 func sectionMenuNormalizeIPv4(host string) (string, bool) {
