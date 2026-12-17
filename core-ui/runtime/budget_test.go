@@ -2350,8 +2350,8 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// 13120 measured + 2 (2026-12-16): prototype-safe closest and FormData payload fallback guard.
 		// 13171 measured + 2 (2026-12-16): _ok WeakSet, non-Element _E guard, and closestAttr/collectParams.
 		// 13211 measured + 2 (2026-12-17): data-action-submit honors defaultPrevented and data-cui-confirm.
-		// 13233 measured + 2 (2026-12-17): [data-action] click delegator skips non-click data-action-type.
-		frameBudgetGZ = 12*1024 + 947
+		// 13248 measured + 2 (2026-12-17): boot-embed allows data-action submit forms.
+		frameBudgetGZ = 12*1024 + 962
 	)
 
 	loader, err := EmbedLoaderJS()

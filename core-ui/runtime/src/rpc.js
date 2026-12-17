@@ -493,7 +493,7 @@
     clearTimeout(_idt.get(node));
     if (isF) _idf.get(node)?.forEach((c) => clearTimeout(_idt.get(c))), _idf.delete(node);
     if (sr === 'input') {
-      const ms = parseInt(_ga(node, 'data-cui-rpc-debounce-ms'), 10) || 250, e = NS._navShown, f = !isF && node.form;
+      const ms = parseInt(_ga(node, 'data-cui-rpc-debounce-ms'), 10) || 250, e = NS._navShown, f = !isF && (_E('closest', node, 'form') || node.form);
       let s = f ? _idf.get(f) : null;
       if (f && !s) _idf.set(f, s = new Set());
       s?.add(node);

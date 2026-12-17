@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -449,11 +451,12 @@ func TestFailedColdLoadSkipsReplayWhenSubmitterValueChanges(t *testing.T) {
 	}{
 		{name: "submitter_value", mutate: `document.getElementById('save').value = 'publish';`},
 		{name: "field_disabled", mutate: `document.getElementById('email').disabled = true;`},
+		{name: "unnamed_edit", mutate: `const n = document.getElementById('note'); n.value = 'draft'; n.dispatchEvent(new Event('input', { bubbles: true }));`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			form := strings.Replace(commitForm("plain"),
 				`<button type="submit" id="save">Save</button>`,
-				`<button type="submit" id="save" name="intent" value="draft">Save</button>`, 1)
+				`<input id="note" type="text" value=""><button type="submit" id="save" name="intent" value="draft">Save</button>`, 1)
 			srv := commitSite(t, form, true, false)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var replays, results, toastText string
@@ -777,5 +780,90 @@ func runActionSubmitConfirmCase(t *testing.T, formAttr string, inWidget, accept 
 	)
 	if events != want || path != "/a" {
 		t.Errorf("events=%s path=%q; want %s, /a", events, path, want)
+	}
+}
+
+func TestEmbedAllowsActionSubmit(t *testing.T) {
+	embedJS, err := EmbedJS()
+	if err != nil {
+		t.Fatalf("EmbedJS: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/embed.js" {
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = w.Write([]byte(embedJS))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><meta name="gofastr-embed" content='{"surface":"s","content":"/c","exchange":"/e"}'></head><body>
+<div id="gofastr-embed-root"></div>
+<div data-component="locator">
+  <form id="f1" data-action="find" data-action-type="submit" action="/nav" method="post"><button id="b1" type="submit">Go1</button></form>
+  <form id="f2" data-action-submit="find2" action="/nav" method="post"><button id="b2" type="submit">Go2</button></form>
+  <form id="f3" action="/nav" method="post"><button id="b3" type="submit">Go3</button></form>
+</div>
+<script src="/embed.js"></script></body></html>`))
+	}))
+	defer srv.Close()
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var fired string
+	var alerts int
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`b1`)),
+		chromedp.Evaluate[chromedp.Void](`window.__fired = []; window.__gofastr.trigger = (n, a) => window.__fired.push(n + ':' + a);`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('b1').click(); document.getElementById('b2').click();`),
+		chromedptest.EvalInto(`JSON.stringify(window.__fired)`, &fired),
+		chromedptest.EvalInto(`document.querySelectorAll('[role="alert"]').length`, &alerts),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if fired != `["locator:find","locator:find2"]` || alerts != 0 {
+		t.Errorf("embed action submits: fired=%s alerts=%d; want [\"locator:find\",\"locator:find2\"], 0", fired, alerts)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('b3').click()`),
+		chromedptest.EvalInto(`document.querySelectorAll('[role="alert"]').length`, &alerts),
+	); err != nil {
+		t.Fatalf("chromedp plain form: %v", err)
+	}
+	if alerts != 1 {
+		t.Errorf("embed plain form: alerts=%d; want 1", alerts)
+	}
+}
+
+func TestNonControlDebounceCarrierCancelledOnFormSubmit(t *testing.T) {
+	form := `<form id="f" data-cui-rpc="/rpc/refuse" data-cui-rpc-reset data-cui-rpc-navigate="/b" method="post">` +
+		`<div id="wrap" data-cui-rpc="/rpc/draft" data-cui-rpc-on="input" data-cui-rpc-debounce-ms="80">` +
+		`<input id="email" name="email" value=""></div>` +
+		`<button id="save" type="submit">Save</button></form>`
+	srv := commitSite(t, form, true, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var urls, val, did string
+	const spyTransport = `(() => {
+		window.__urls = [];
+		const base = window.__gofastr_transport;
+		window.__gofastr_transport = (u, init) => {
+			const s = String((u && u.url) || u);
+			if (!s.includes('/rpc/')) return base(u, init);
+			window.__urls.push(new URL(s, location.origin).pathname);
+			return Promise.resolve(` + okAnswer + `);
+		};
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](spyTransport+`; `+spyEffects),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Sleep(350*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__urls)`, &urls),
+		chromedptest.EvalInto(`document.getElementById('email').value`, &val),
+		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if urls != `["/rpc/refuse"]` || val != "" || did != `["/b"]` {
+		t.Errorf("non-control debounce carrier: urls=%s email=%q nav=%s; want [\"/rpc/refuse\"], \"\", [\"/b\"]", urls, val, did)
 	}
 }
