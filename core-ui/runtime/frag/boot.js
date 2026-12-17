@@ -23,8 +23,14 @@
   // Event delegation: [data-action-type]
   for (const eventType of ['input', 'change', 'submit']) {
     document.addEventListener(eventType, (e) => {
+      if (e.defaultPrevented) return;
       const target = _E('closest', e.target, `[data-action-type="${eventType}"], [data-action-${eventType}]`);
       if (!target) return;
+      if (eventType === 'submit') {
+        const form = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
+        if (form && !document.__fuiStaticDispatch && !_ok.has(form) &&
+            (e.submitter?.getAttribute('data-cui-confirm') || _E('getAttribute', form, 'data-cui-confirm'))) return;
+      }
 
       const action = _E('getAttribute', target, `data-action-${eventType}`) || _E('getAttribute', target, 'data-action');
       if (!action) return;
