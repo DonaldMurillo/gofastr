@@ -36,7 +36,7 @@ invariants:
     enforced_by:
       - test: framework/crud.TestCountRelatedProbesTargetsByKey
   - id: relation-count-sql-survives-table-names
-    rule: A many_to_one count quotes a keyword parent table and aliases it as the target's table name with "_ref" appended, which never names the target, so a self relation reaches its outer row whatever the table is called.
+    rule: A many_to_one count quotes a keyword parent table and aliases it gofastr_ref, or gofastr_ref2 when the target's unqualified name is gofastr_ref in any case, so the alias never names the target and stays short of Postgres's 63-byte identifier limit, and a self relation reaches its outer row whatever the table is called.
     enforced_by:
       - test: framework/crud.TestCountRelatedSurvivesAwkwardTableNames
       - test: framework/crud.TestPGCountRelatedSurvivesAwkwardTableNames

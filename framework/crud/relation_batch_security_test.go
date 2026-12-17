@@ -277,7 +277,7 @@ func countOverAwkwardTables(t *testing.T, open func(*testing.T) *sql.DB) {
 		got, err := f.handler(f.links).Reader(aliceT1()).CountRelated("blocked", []string{"l12"}, ListOptions{})
 		wantCounts(t, "blocked from order", got, err, map[string]int{"l12": 1})
 	})
-	for _, table := range []string{"gofastr_rel_parent", "issues_ref"} {
+	for _, table := range []string{"gofastr_rel_parent", "issues_ref", "gofastr_ref", "GOFASTR_REF2", strings.Repeat("t", 63)} {
 		t.Run("self relation on "+table, func(t *testing.T) {
 			cfg := selfIssuesConfig()
 			cfg.Table = table
