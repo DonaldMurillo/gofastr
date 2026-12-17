@@ -102,23 +102,23 @@ func TestBlankTrustedProxiesFallBackForDiscoveryAndCookies(t *testing.T) {
 	a.RegisterScreen(app.NewScreen("/home", &isoScreen{}).WithTitle("Home"), nil)
 	ds := New(a, WithTrustedProxies("", " "))
 	req := httptest.NewRequest(http.MethodGet, "/home", nil)
-	req.Host = "app.example.com"
+	req.Host = "localhost"
 	req.RemoteAddr = "10.0.0.1:4000"
 	req.Header.Set("X-Forwarded-Proto", "https")
 	req = req.WithContext(clientip.WithTrusted(req.Context(), clientip.ParseProxies([]string{"10.0.0.0/8"})))
-	if got := ds.resolveBaseURL(req); got != "https://app.example.com" {
-		t.Fatalf("resolveBaseURL = %q, want https://app.example.com", got)
+	if got := ds.resolveBaseURL(req); got != "https://localhost" {
+		t.Fatalf("resolveBaseURL = %q, want https://localhost", got)
 	}
 	rec := httptest.NewRecorder()
 	ds.ServeHTTP(rec, req)
 	var sawSecure bool
 	for _, c := range rec.Result().Cookies() {
-		if c.Secure {
+		if strings.HasPrefix(c.Name, "__Host-") && c.Secure {
 			sawSecure = true
 		}
 	}
 	if !sawSecure {
-		t.Fatalf("expected Secure session cookie when blank WithTrustedProxies falls back to App proxies; cookies=%v", rec.Result().Cookies())
+		t.Fatalf("expected Secure __Host- session cookie on localhost when blank WithTrustedProxies falls back to App proxies; cookies=%v", rec.Result().Cookies())
 	}
 }
 
