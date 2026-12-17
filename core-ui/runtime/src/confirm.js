@@ -45,7 +45,7 @@
       title: el.getAttribute(A + '-title'),
       accept: el.getAttribute(A + '-accept'),
       danger: el.getAttribute(A + '-tone') === 'danger',
-    }).then((ok) => ok && live());
+    }, live).then((ok) => ok && live());
   }
 
   // One question at a time. A second ask while one waits on its sheets
@@ -80,8 +80,10 @@
   }
 
   // askWords: {message, title, accept, danger}; an empty title or
-  // accept keeps the template's own.
-  function askWords(w) {
+  // accept keeps the template's own. live reports whether the question
+  // is still the page's: one that stops being so while the dialog waits
+  // on its sheets is declined and never opens.
+  function askWords(w, live = () => true) {
     const msg = w.message || '';
     if (busy()) return Promise.resolve(false);
     const tpl = document.querySelector('template[data-cui-confirm-dialog]');
@@ -132,6 +134,13 @@
       // unstyled clone paints the browser's default dialog for a round
       // trip.
       (NS.loadComponentCSS ? sheetsReady(dlg) : Promise.resolve()).then(() => {
+        // A navigation that committed during the wait made this the
+        // left page's question: opening it would take the next page's
+        // focus.
+        if (!live()) {
+          if (pending === mine) pending = null;
+          return resolve(false);
+        }
         document.body.appendChild(dlg);
         mine.opened = true;
         dlg.showModal();

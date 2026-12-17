@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -51,6 +52,31 @@ func TestWithRequestKeepsEscapedPath(t *testing.T) {
 		}
 		if got := render.RequestURI(ctx); got != tc.uri {
 			t.Errorf("%s: render.RequestURI = %q, want %q", tc.target, got, tc.uri)
+		}
+	}
+}
+
+// The render context carries the request's origin, so a menu can tell
+// a link that spells out this site's own origin from another site's.
+func TestWithRequestCarriesOrigin(t *testing.T) {
+	plain := httptest.NewRequest("GET", "/x", nil)
+	secure := httptest.NewRequest("GET", "/x", nil)
+	secure.TLS = &tls.ConnectionState{}
+	absolute := httptest.NewRequest("GET", "HTTPS://Example.com:8443/x", nil)
+	hostless := httptest.NewRequest("GET", "/x", nil)
+	hostless.Host = ""
+	for _, tc := range []struct {
+		name string
+		r    *http.Request
+		want string
+	}{
+		{"plain", plain, "http://example.com"},
+		{"tls", secure, "https://example.com"},
+		{"absolute target", absolute, "https://Example.com:8443"},
+		{"no host", hostless, ""},
+	} {
+		if got := render.RequestOrigin(WithRequest(context.Background(), tc.r)); got != tc.want {
+			t.Errorf("%s: render.RequestOrigin = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

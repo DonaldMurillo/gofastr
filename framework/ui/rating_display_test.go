@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 )
 
@@ -105,10 +106,13 @@ func TestRatingCustomIconRejectsIDs(t *testing.T) {
 	for _, bad := range []render.HTML{
 		`<svg viewBox="0 0 24 24"><defs><linearGradient id="g"/></defs></svg>`,
 		`<svg viewBox="0 0 24 24"><defs><linearGradient x1="0"id="g"/></defs></svg>`,
+		`<svg viewBox="0 0 24 24"><title/><defs><linearGradient id="g"/></defs></svg>`,
+		`<svg viewBox="0 0 24 24"><style/><defs><linearGradient id="g"/></defs></svg>`,
 		`<svg viewBox="0 0 24 24"><title ID = 't'>star</title></svg>`,
 	} {
 		assertPanics(t, "Rating "+string(bad), func() { Rating(RatingDisplayConfig{Value: 3.5, Icon: bad}) })
 		assertPanics(t, "RatingInput "+string(bad), func() { RatingInput(RatingConfig{Name: "r", Label: "Rate", Icon: bad}) })
+		assertPanics(t, "headless.Rating "+string(bad), func() { headless.Rating(headless.RatingProps{Name: "r", Label: "Rate", Icon: bad}, nil) })
 	}
 	// data-id, width, attribute values, and text nodes must not false-positive.
 	for _, ok := range []render.HTML{
@@ -117,6 +121,7 @@ func TestRatingCustomIconRejectsIDs(t *testing.T) {
 	} {
 		_ = Rating(RatingDisplayConfig{Value: 3.5, Icon: ok})
 		_ = RatingInput(RatingConfig{Name: "r", Label: "Rate", Icon: ok})
+		_ = headless.Rating(headless.RatingProps{Name: "r", Label: "Rate", Icon: ok}, nil)
 	}
 }
 

@@ -300,13 +300,16 @@ func sectionMenuTrim(href string) string {
 // sectionMenuResolve resolves href against base (the page's path and query) as the browser's URL
 // parser does for a link on that page: a query-only href keeps the page's path, a relative path
 // joins the page's directory, a backslash is a slash, and "." and ".." segments (escaped or not)
-// collapse. An href naming a scheme or a host is another origin's: it is returned as written, less
-// its fragment, with external set.
-func sectionMenuResolve(base, href string) (u string, external bool) {
+// collapse. An href that spells out origin, the page's own (as sectionMenuOrigin spells it), is
+// resolved as its path. An href naming another scheme or host is another origin's: it is returned
+// as written, less its fragment, with external set.
+func sectionMenuResolve(origin, base, href string) (u string, external bool) {
 	href, _, _ = strings.Cut(sectionMenuTrim(href), "#")
 	path, query, hasQuery := strings.Cut(href, "?")
 	path = strings.ReplaceAll(path, "\\", "/")
-	if strings.HasPrefix(path, "//") || sectionMenuHasScheme(path) {
+	if local, ok := sectionMenuLocal(origin, path); ok {
+		path = local
+	} else if strings.HasPrefix(path, "//") || sectionMenuHasScheme(path) {
 		return href, true
 	}
 	basePath, _, _ := strings.Cut(base, "#")
@@ -324,6 +327,46 @@ func sectionMenuResolve(base, href string) (u string, external bool) {
 		return path + "?" + query, false
 	}
 	return path, false
+}
+
+// sectionMenuLocal returns the path of p, an href's part before its query, when p spells out
+// origin: "https://example.com/orders" and "//example.com/orders" on https://example.com are
+// /orders, and "https://example.com" is /. ok is false for every other p, and when origin is "".
+func sectionMenuLocal(origin, p string) (path string, ok bool) {
+	scheme, _, _ := strings.Cut(origin, "://")
+	rest, relative := strings.CutPrefix(p, "//")
+	if !relative {
+		var s string
+		if s, rest, ok = strings.Cut(p, "://"); !ok || !sectionMenuHasScheme(p) {
+			return "", false
+		}
+		scheme = s
+	}
+	host, path, _ := strings.Cut(rest, "/")
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		host = host[i+1:]
+	}
+	if origin == "" || sectionMenuOrigin(scheme, host) != origin {
+		return "", false
+	}
+	return "/" + path, true
+}
+
+// sectionMenuOrigin is an http(s) origin as the browser's URL.origin spells it: scheme and host
+// lowercased, the scheme's default port dropped. "" for any other scheme.
+func sectionMenuOrigin(scheme, host string) string {
+	scheme, host = strings.ToLower(scheme), strings.ToLower(host)
+	port := map[string]string{"http": ":80", "https": ":443"}[scheme]
+	if port == "" || host == "" {
+		return ""
+	}
+	return scheme + "://" + strings.TrimSuffix(host, port)
+}
+
+// sectionMenuRequestOrigin is the request origin ctx carries, spelled by sectionMenuOrigin.
+func sectionMenuRequestOrigin(ctx context.Context) string {
+	scheme, host, _ := strings.Cut(render.RequestOrigin(ctx), "://")
+	return sectionMenuOrigin(scheme, host)
 }
 
 // sectionMenuHasScheme reports whether p starts with a URL scheme ("https:", "mailto:"): a letter,
@@ -379,9 +422,10 @@ func sectionMenuRemoveDots(p string) string {
 
 // sectionMenuURLKey is a link's identity as the activelink module keys it: the href resolved
 // against base, the page it sits on, with no fragment, the bare path, then the query as URL.search
-// spells it (none when it is empty). Another origin's link keeps its spelling.
-func sectionMenuURLKey(base, href string) string {
-	u, external := sectionMenuResolve(base, href)
+// spells it (none when it is empty). Another origin's link keeps its spelling; one spelling out
+// origin, the page's own, is keyed by its path.
+func sectionMenuURLKey(origin, base, href string) string {
+	u, external := sectionMenuResolve(origin, base, href)
 	if external {
 		return u
 	}
@@ -403,11 +447,12 @@ func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href str
 	if i := strings.IndexByte(currentPath, '#'); i >= 0 {
 		currentPath = currentPath[:i]
 	}
-	cur := sectionMenuURLKey(currentPath, currentPath)
+	origin := sectionMenuRequestOrigin(cfg.Ctx)
+	cur := sectionMenuURLKey(origin, currentPath, currentPath)
 	bare, _, _ := strings.Cut(cur, "?")
 	strip := false
 	sectionMenuEachHref(cfg, func(href string) {
-		if p, _, ok := strings.Cut(sectionMenuURLKey(currentPath, href), "?"); ok && p == bare && sectionMenuLinksAPage(href) {
+		if p, _, ok := strings.Cut(sectionMenuURLKey(origin, currentPath, href), "?"); ok && p == bare && sectionMenuLinksAPage(href) {
 			strip = true
 		}
 	})
@@ -415,7 +460,7 @@ func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href str
 		if currentPath == "" || !sectionMenuLinksAPage(href) {
 			return false, false
 		}
-		k := sectionMenuURLKey(currentPath, href)
+		k := sectionMenuURLKey(origin, currentPath, href)
 		if k == cur {
 			return true, true
 		}

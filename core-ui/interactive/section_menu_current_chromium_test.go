@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +132,38 @@ func TestSectionMenuHydrationResolvesHrefs(t *testing.T) {
 		{"query-only href", menu + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"raw Unicode query", menu + "/search?q=caf%C3%A9", []string{"Café"}, []string{"Café"}},
 		{"dot segments", menu + "/here", []string{"Here"}, []string{"Here"}},
+	})
+}
+
+// A link that spells out the page's own origin is that page's link on
+// both sides, as the browser's URL.origin compares them: on
+// /orders?status=open the absolute "Open" tab is current, whatever case
+// its scheme and host take. The server read every scheme-bearing href as
+// another site's and marked "All", and hydration moved the mark to
+// "Open". A protocol-relative "Open" renders with no href (urlsafe
+// refuses it), so both sides mark "All".
+func TestSectionMenuSameOriginAbsoluteHref(t *testing.T) {
+	tabs := func(open string) string {
+		return serveSectionMenu(t, func(r *http.Request) SectionMenuConfig {
+			// What app.WithRequest attaches.
+			ctx := render.WithRequestPath(r.Context(), r.URL.Path)
+			ctx = render.WithRequestEscapedPath(ctx, r.URL.EscapedPath())
+			ctx = render.WithRequestQuery(ctx, r.URL.RawQuery)
+			ctx = render.WithRequestOrigin(ctx, "http://"+r.Host)
+			return SectionMenuConfig{Ctx: ctx, Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
+				{Label: "All", Href: "/orders"},
+				{Label: "Open", Href: strings.ReplaceAll(open, "HOST", r.Host)},
+			}}}}
+		})
+	}
+	absolute := tabs("http://HOST/orders?status=open")
+	shouting := tabs("HTTP://HOST/orders?status=open")
+	relative := tabs("//HOST/orders?status=open")
+	runSectionMenuCases(t, []sectionMenuCase{
+		{"absolute same-origin tab", absolute + "/orders?status=open", []string{"Open"}, []string{"Open"}},
+		{"absolute same-origin tab, upper case", shouting + "/orders?status=open", []string{"Open"}, []string{"Open"}},
+		{"absolute same-origin tab, other page", absolute + "/orders", []string{"All"}, []string{"All"}},
+		{"protocol-relative tab", relative + "/orders?status=open", []string{"All"}, []string{"All"}},
 	})
 }
 

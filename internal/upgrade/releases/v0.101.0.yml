@@ -133,3 +133,11 @@ notes:
     find:
       uses:
         - gofastr/framework/ui.OneTimeCode
+  - change: "BREAKING - ui.RatingInput and headless.Rating panic at render when a custom Icon contains an id attribute"
+    breaking: true
+    hits: review
+    guidance: "Custom rating icons repeat once per star/choice (and twice in a partial ui.Rating slot). Remove id attributes from custom SVG markup passed to ui.RatingConfig.Icon or headless.RatingProps.Icon."
+    find:
+      uses:
+        - gofastr/framework/ui.RatingConfig.Icon
+        - gofastr/framework/headless.RatingProps.Icon
