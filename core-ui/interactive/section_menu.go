@@ -3,6 +3,7 @@ package interactive
 import (
 	"context"
 	_ "embed"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -370,16 +371,40 @@ func sectionMenuOrigin(scheme, host string) string {
 	return scheme + "://" + host
 }
 
-// sectionMenuHostPort spells host's port as the URL parser does: a number with no leading
-// zeros, dropped when it is def or empty. ok is false when the port is not all digits or is past
-// 65535. The colons inside an IPv6 literal's brackets are no port.
-func sectionMenuHostPort(host, def string) (string, bool) {
-	i := strings.LastIndexByte(host, ':')
-	if i < 0 || strings.Contains(host[i:], "]") {
-		return host, true
+// sectionMenuHostName validates and canonicalizes the host portion of a URL
+// authority: bracketed IPv6 literals without zone IDs are canonicalized via
+// netip.ParseAddr, and non-bracketed hosts reject empty values or stray colons/brackets.
+func sectionMenuHostName(name string) (string, bool) {
+	if name == "" {
+		return "", false
 	}
-	name, port := host[:i], host[i+1:]
-	if port == "" {
+	if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
+		addr, err := netip.ParseAddr(name[1 : len(name)-1])
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return "", false
+		}
+		return "[" + addr.String() + "]", true
+	}
+	if strings.ContainsAny(name, ":[]") {
+		return "", false
+	}
+	return name, true
+}
+
+// sectionMenuHostPort spells host's hostname and port as the URL parser does:
+// canonical bracketed IPv6, no empty host or extra colons, and a numeric port
+// with no leading zeros (dropped when equal to def or empty). ok is false when
+// the host is malformed or the port is not all digits or exceeds 65535.
+func sectionMenuHostPort(host, def string) (string, bool) {
+	name, port, hasPort := host, "", false
+	if i := strings.LastIndexByte(host, ':'); i >= 0 && !strings.Contains(host[i:], "]") {
+		name, port, hasPort = host[:i], host[i+1:], true
+	}
+	name, ok := sectionMenuHostName(name)
+	if !ok {
+		return "", false
+	}
+	if !hasPort || port == "" {
 		return name, true
 	}
 	n, err := strconv.ParseUint(port, 10, 16)

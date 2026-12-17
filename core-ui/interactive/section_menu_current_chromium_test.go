@@ -163,12 +163,14 @@ func TestSectionMenuSameOriginAbsoluteHref(t *testing.T) {
 	// same origin to the browser, another site's to a server comparing
 	// the port as text.
 	padded := tabs("http://PADDED/orders?status=open")
+	doublePort := tabs("http://HOST:080/orders?status=open")
 	runSectionMenuCases(t, []sectionMenuCase{
 		{"absolute same-origin tab, zero-padded port", padded + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"absolute same-origin tab", absolute + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"absolute same-origin tab, upper case", shouting + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"absolute same-origin tab, other page", absolute + "/orders", []string{"All"}, []string{"All"}},
 		{"protocol-relative tab", relative + "/orders?status=open", []string{"All"}, []string{"All"}},
+		{"malformed double-port tab", doublePort + "/orders?status=open", []string{"All"}, []string{"All"}},
 	})
 }
 

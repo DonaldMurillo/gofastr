@@ -112,6 +112,26 @@ func TestOriginSchemeTrustsOnlyProxies(t *testing.T) {
 	}
 }
 
+// Callers that attach trusted proxies to the parent ctx passed into WithRequest
+// (rather than mutating r.Context()) get the same trusted-proxy scheme
+// resolution, and a non-empty list on ctx takes precedence over r.Context().
+func TestOriginSchemeReadsTrustedProxiesFromCtx(t *testing.T) {
+	req := httptest.NewRequest("GET", "/x", nil)
+	req.RemoteAddr = "10.0.0.1:4000"
+	req.Header.Set("X-Forwarded-Proto", "https")
+
+	trustedCtx := clientip.WithTrusted(context.Background(), clientip.ParseProxies([]string{"10.0.0.1"}))
+	if got := render.RequestOrigin(WithRequest(trustedCtx, req)); got != "https://example.com" {
+		t.Errorf("ctx trusted proxy: render.RequestOrigin = %q, want https://example.com", got)
+	}
+
+	otherCtx := clientip.WithTrusted(context.Background(), clientip.ParseProxies([]string{"192.168.0.1"}))
+	reqWithApp := req.WithContext(clientip.WithTrusted(req.Context(), clientip.ParseProxies([]string{"10.0.0.1"})))
+	if got := render.RequestOrigin(WithRequest(otherCtx, reqWithApp)); got != "http://example.com" {
+		t.Errorf("ctx proxy list override: render.RequestOrigin = %q, want http://example.com", got)
+	}
+}
+
 func TestQueryFromContextReadsValues(t *testing.T) {
 	req := httptest.NewRequest("GET", "/x?sort=email&dir=desc&p=3", nil)
 	ctx := WithRequest(context.Background(), req)

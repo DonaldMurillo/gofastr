@@ -150,3 +150,99 @@ func TestHiddenWidgetKeepsReopenedDraft(t *testing.T) {
 		{"removed with its widget", form, "save", "headless-feedback", stubWidget, ``, `["/b"]`, `[]`},
 	})
 }
+
+// TestOverlappingInputAndFormSaveKeepsFieldAndNavigates: a named input with
+// its own debounced RPC stays enabled while its request is in flight so an
+// overlapping submit of the enclosing form still serializes the field, emits
+// formresult(true) and navigates. Before the fix disabling the input omitted
+// it from the form POST and re-enabling it looked like a newer edit.
+func TestOverlappingInputAndFormSaveKeepsFieldAndNavigates(t *testing.T) {
+	form := strings.Replace(withAttrs(`data-cui-rpc-navigate="/b"`), `<div data-hui-field="">`,
+		`<input id="q" name="q" value="alpha" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10"><div data-hui-field="">`, 1)
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var bodies, results, did string
+	const listenRes = `window.__res = []; document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdSaves(okAnswer)+`; `+spyEffects+`; `+listenRes),
+		setEmail("one"),
+		chromedp.Evaluate[chromedp.Void](`const q = document.getElementById('q'); q.value = 'beta'; q.dispatchEvent(new Event('input', { bubbles: true }));`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 2`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__held[0](); setTimeout(() => window.__held[1](), 20);`),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__bodies)`, &bodies),
+		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
+		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !strings.Contains(bodies, `\"q\":\"beta\"`) {
+		t.Errorf("overlapping form POST dropped named input q: bodies=%s", bodies)
+	}
+	if results != `[true]` || did != `["/b"]` {
+		t.Errorf("overlapping save: bodies=%s, formresult=%s, navigations=%s; want [true], [\"/b\"]", bodies, results, did)
+	}
+}
+
+// TestUnnamedFieldEditNotErasedByReset: a fixed-body reset form carrying an
+// unnamed input (and a multiple email input) keeps what the reader typed into
+// the unnamed input while the save was in flight and withholds formresult(true).
+func TestUnnamedFieldEditNotErasedByReset(t *testing.T) {
+	form := strings.Replace(withAttrs(`data-cui-rpc-body='{"save":true}' data-cui-rpc-reset`), `<div data-hui-field="">`,
+		`<input id="note" type="text"><input id="multi" type="email" multiple value="a@b.c"><div data-hui-field="">`, 1)
+	srv := commitSite(t, form, true, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var val, results string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdSaves(okAnswer)+`; window.__res = []; document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('note').value = 'new draft'; window.__held[0]();`),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('note').value`, &val),
+		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if val != "new draft" || results != `[]` {
+		t.Errorf("unnamed field after save = %q, formresult = %s; want \"new draft\", []", val, results)
+	}
+}
+
+// TestSignalDetachBeforeDismissCancelsNavigate: when a form's own success
+// signal synchronously replaces the region containing the form inside a
+// hydrated widget, dismiss() must not inherit the close connectivity waiver
+// and navigate away.
+func TestSignalDetachBeforeDismissCancelsNavigate(t *testing.T) {
+	form := `<div data-cui-widget="qa"><div id="slot" data-cui-signal="box" data-cui-signal-mode="html">` +
+		withAttrs(`data-cui-rpc-signal="box" data-cui-rpc-close data-cui-rpc-navigate="/b"`) +
+		`</div></div>`
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var did string
+	var dismissed int
+	const setup = `window.__dismissed = 0; window.__gofastr._widgets.qa = { dismiss() { window.__dismissed++; } };`
+	const htmlAnswer = `new Response('<p>replaced</p>', { status: 200, headers: { 'Content-Type': 'text/html' } })`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](holdSaves(htmlAnswer)+`; `+spyEffects+`; `+setup),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__held[0]()`),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
+		chromedptest.EvalInto(`window.__dismissed`, &dismissed),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if did != `[]` || dismissed != 0 {
+		t.Errorf("signal-detached form: navigations=%s, dismissed=%d; want [], 0", did, dismissed)
+	}
+}

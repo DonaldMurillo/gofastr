@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
@@ -559,6 +560,16 @@ func (ds *UIHost) trustedFor(req *http.Request) clientip.Proxies {
 	return clientip.TrustedFrom(req.Context())
 }
 
+func (ds *UIHost) requestCtx(ctx context.Context, req *http.Request) context.Context {
+	trusted := ds.trustedFor(req)
+	ctx = app.WithRequest(clientip.WithTrusted(ctx, trusted), req)
+	if len(ds.trustedProxies) > 0 && trusted.Empty() && req != nil && req.Host != "" && (req.URL == nil || req.URL.Scheme == "") {
+		scheme, _ := clientip.Scheme(req, trusted)
+		ctx = render.WithRequestOrigin(ctx, scheme+"://"+req.Host)
+	}
+	return ctx
+}
+
 func (ds *UIHost) baseURLPinned() bool {
 	return ds.pinnedBaseURL() != ""
 }
@@ -716,7 +727,7 @@ func (ds *UIHost) serveMarkdownForPage(w http.ResponseWriter, r *http.Request) b
 	if !ok || screen.NoLLMMD {
 		return false
 	}
-	ctx, recorded := app.TrackStatus(app.WithRequest(r.Context(), r))
+	ctx, recorded := app.TrackStatus(ds.requestCtx(r.Context(), r))
 	res, ok := app.ScreenLLMMDForPath(ctx, ds.App, routePath(r))
 	if res.Err != nil {
 		setPageMarkdownHeaders(w)

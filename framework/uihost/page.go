@@ -116,7 +116,7 @@ func (ds *UIHost) dispatchPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := app.WithRequest(r.Context(), r)
+	ctx := ds.requestCtx(r.Context(), r)
 	ctx = withRouteMatch(ctx, ds.App.Router, path)
 	ctx = store.WithValues(ctx)
 	ctx, recorded := app.TrackStatus(ctx)
