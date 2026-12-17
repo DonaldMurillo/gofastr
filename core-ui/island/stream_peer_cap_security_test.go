@@ -124,6 +124,8 @@ func TestClientKey(t *testing.T) {
 	same("xff from a peer outside the App list", plain, viaApp("203.0.113.7:1", "198.51.100.1"), viaApp("203.0.113.7:1", "198.51.100.2"))
 	other := NewManager(WithTrustedProxies("192.168.0.0/16"))
 	same("manager list replaces the App's", other, viaApp("10.0.0.1:1", "198.51.100.1"), viaApp("10.0.0.1:1", "198.51.100.2"))
+	blank := NewManager(WithTrustedProxies("", " "))
+	differ("blank manager list falls back to the App's", blank, viaApp("10.0.0.1:1", "198.51.100.1"), viaApp("10.0.0.1:1", "198.51.100.2"))
 
 	user := PresenceIdentity{UserID: "u1"}
 	if a, b := plain.ClientKey(req("203.0.113.7:1", ""), user), plain.ClientKey(req("198.51.100.1:1", ""), user); a != b {

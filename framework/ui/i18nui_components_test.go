@@ -104,9 +104,7 @@ func TestLightboxLabelsUseI18n(t *testing.T) {
 func TestDataTableEmptyStateI18n(t *testing.T) {
 	swapDefault(t, i18nui.TableNoResults, "PROBE-NOPE")
 	swapDefault(t, i18nui.TableEmptyDesc, "PROBE-DESC")
-	out := htmlString(t, DataTable(DataTableConfig{
-		Columns: []Column{{Key: "x", Header: "X"}},
-	}))
+	out := htmlString(t, DataTableRows(DataTableConfig{}, []Column{{Key: "x", Header: "X"}}, nil))
 	if !strings.Contains(out, "PROBE-NOPE") {
 		t.Fatalf("missing empty title probe:\n%s", out)
 	}
@@ -118,10 +116,9 @@ func TestDataTableEmptyStateI18n(t *testing.T) {
 // DataTable empty-state Title override wins over the i18nui default.
 func TestDataTableEmptyTitleOverrideWins(t *testing.T) {
 	swapDefault(t, i18nui.TableNoResults, "PROBE-NOPE")
-	out := htmlString(t, DataTable(DataTableConfig{
-		Columns: []Column{{Key: "x", Header: "X"}},
-		Empty:   EmptyStateConfig{Title: "Custom title"},
-	}))
+	out := htmlString(t, DataTableRows(DataTableConfig{
+		Empty: EmptyStateConfig{Title: "Custom title"},
+	}, []Column{{Key: "x", Header: "X"}}, nil))
 	if !strings.Contains(out, "Custom title") {
 		t.Fatalf("custom title missing:\n%s", out)
 	}
@@ -133,10 +130,7 @@ func TestDataTableEmptyTitleOverrideWins(t *testing.T) {
 // DataTable sortable empty-header column uses TVars for its aria-label.
 func TestDataTableSortAriaLabelTVars(t *testing.T) {
 	swapDefault(t, i18nui.TableSortBy, "Sortby {{column}}")
-	out := htmlString(t, DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("v")}}},
-	}))
+	out := htmlString(t, DataTableRows(DataTableConfig{}, []Column{{Key: "name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("v")}}}))
 	if !strings.Contains(out, `aria-label="Sortby name"`) {
 		t.Fatalf("missing TVars sort aria-label:\n%s", out)
 	}
@@ -149,19 +143,15 @@ func TestDataTableAnnouncementI18n(t *testing.T) {
 	swapDefault(t, i18nui.TableSortedBy, "PROBE-SORTED {{column}} {{direction}}")
 	swapDefault(t, i18nui.TableDirAscending, "PROBE-ASC")
 	swapDefault(t, i18nui.TableDirDescending, "PROBE-DESC")
-	out := htmlString(t, DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("v")}}},
-		SortBy:  "name",
-	}))
+	out := htmlString(t, DataTableRows(DataTableConfig{
+		SortBy: "name",
+	}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("v")}}}))
 	if !strings.Contains(out, `data-hui-table-announcement="PROBE-SORTED Name PROBE-ASC"`) {
 		t.Fatalf("missing announcement probes:\n%s", out)
 	}
-	desc := htmlString(t, DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("v")}}},
-		SortBy:  "name", SortDir: SortDesc,
-	}))
+	desc := htmlString(t, DataTableRows(DataTableConfig{
+		SortBy: "name", SortDir: SortDesc,
+	}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("v")}}}))
 	if !strings.Contains(desc, `data-hui-table-announcement="PROBE-SORTED Name PROBE-DESC"`) {
 		t.Fatalf("missing descending probe:\n%s", desc)
 	}
@@ -172,13 +162,11 @@ func TestDataTableThreadsI18nPagination(t *testing.T) {
 	swapDefault(t, i18nui.PaginationLabel, "PROBE-PAG")
 	swapDefault(t, i18nui.PaginationPrevious, "PROBE-PREV")
 	swapDefault(t, i18nui.PaginationNext, "PROBE-NEXT")
-	out := htmlString(t, DataTable(DataTableConfig{
-		Columns: []Column{{Key: "x", Header: "X"}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"x": render.Text("v")}}},
+	out := htmlString(t, DataTableRows(DataTableConfig{
 		Pagination: &PaginationConfig{
 			Pages: 2, Page: 1,
 		},
-	}))
+	}, []Column{{Key: "x", Header: "X"}}, []Row{{Cells: map[string]render.HTML{"x": render.Text("v")}}}))
 	for _, want := range []string{"PROBE-PAG", "PROBE-PREV", "PROBE-NEXT"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing pagination probe %q:\n%s", want, out)

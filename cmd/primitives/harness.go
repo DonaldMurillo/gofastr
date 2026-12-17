@@ -567,8 +567,19 @@ type packageGroup struct {
 	pkgs []string
 }
 
-func testdataPath(rel string) bool {
-	return strings.Contains("/"+path.Clean(rel)+"/", "/testdata/")
+// ignoredGoPath reports whether rel sits inside a directory the go tool
+// itself skips during package walks: testdata, or any path segment starting
+// with "_" or "." (per "go help packages").
+func ignoredGoPath(rel string) bool {
+	for seg := range strings.SplitSeq(path.Clean(rel), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			continue
+		}
+		if seg == "testdata" || strings.HasPrefix(seg, "_") || strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
 }
 
 func changedModules(root string, changed []string) []string {
@@ -583,7 +594,7 @@ func changedModules(root string, changed []string) []string {
 			continue
 		}
 		rel := path.Dir(file)
-		if testdataPath(rel) {
+		if ignoredGoPath(rel) {
 			continue
 		}
 		dir := filepath.Join(root, filepath.FromSlash(rel))
@@ -599,7 +610,7 @@ func changedPackageGroups(root string, changed []string) []packageGroup {
 	var order []string
 	for _, file := range changed {
 		dir := path.Dir(file)
-		if !strings.HasSuffix(file, ".go") || testdataPath(dir) {
+		if !strings.HasSuffix(file, ".go") || ignoredGoPath(dir) {
 			continue
 		}
 		abs := filepath.Join(root, filepath.FromSlash(dir))

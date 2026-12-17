@@ -36,9 +36,9 @@ func TestE2E_SegmentedControl_ClickSlidesIndicator(t *testing.T) {
 		chromedp.Navigate(base+"/components/segmented"),
 		pageReady(),
 		chromedptest.EvalInto(`document.querySelector('.fui-segmented input:checked')?.value || ''`, &initialChecked),
-		// Click the 3rd option (index 2 = "Month")
-		chromedp.Evaluate[chromedp.Void](`document.querySelectorAll('.fui-segmented')[0].querySelectorAll('input[type="radio"]')[2].click()`),
-		waitFor(`document.querySelector('.fui-segmented input:checked')?.value === 'month'`),
+		// Click the 1st option (index 0 = "Compact", since Comfortable is initially checked and Spacious is disabled).
+		chromedp.Evaluate[chromedp.Void](`document.querySelectorAll('.fui-segmented')[0].querySelectorAll('input[type="radio"]')[0].click()`),
+		waitFor(`document.querySelector('.fui-segmented input:checked')?.value === 'compact'`),
 		chromedptest.EvalInto(`document.querySelector('.fui-segmented input:checked')?.value || ''`, &afterClick),
 	)
 	if err != nil {
@@ -47,8 +47,8 @@ func TestE2E_SegmentedControl_ClickSlidesIndicator(t *testing.T) {
 	if initialChecked == "" {
 		t.Errorf("expected an initial checked radio, got empty")
 	}
-	if afterClick != "month" {
-		t.Errorf("expected month checked after click, got %q", afterClick)
+	if afterClick != "compact" {
+		t.Errorf("expected compact checked after click, got %q", afterClick)
 	}
 }
 
@@ -92,13 +92,13 @@ func TestE2E_Slider_OutputMirrorsValue(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`(function(){
 			const r = document.querySelector('input[type=range]');
 			if (!r) return;
-			r.value = '77';
+			r.value = '24';
 			r.dispatchEvent(new Event('input', {bubbles: true}));
 		})()`),
 		waitFor(`(function(){
 			const r = document.querySelector('input[type=range]');
 			const out = r && document.querySelector('output[for="' + r.id + '"]');
-			return !!out && out.textContent === '77';
+			return !!out && out.textContent === '24';
 		})()`),
 		chromedptest.EvalInto(`(function(){
 			const r = document.querySelector('input[type=range]');
@@ -113,8 +113,8 @@ func TestE2E_Slider_OutputMirrorsValue(t *testing.T) {
 	if before == "" {
 		t.Fatal("slider not found — the catalog contract and browser test have drifted")
 	}
-	if after != "77" {
-		t.Errorf("output should reflect new value 77, got %q", after)
+	if after != "24" {
+		t.Errorf("output should reflect new value 24, got %q", after)
 	}
 }
 
@@ -127,16 +127,16 @@ func TestE2E_NumberInput_PlusIncrementsValue(t *testing.T) {
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/numberinput"),
 		pageReady(),
-		chromedptest.EvalInto(`(window.__qty0 = document.querySelector('input[type=number][name="qty"]')?.value || '')`, &before),
+		chromedptest.EvalInto(`(window.__qty0 = document.querySelector('input[type=number][name="retries"]')?.value || '')`, &before),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-number-input-increment]')?.click()`),
-		waitFor(`document.querySelector('input[type=number][name="qty"]').value !== window.__qty0`),
-		chromedptest.EvalInto(`document.querySelector('input[type=number][name="qty"]')?.value || ''`, &after),
+		waitFor(`document.querySelector('input[type=number][name="retries"]').value !== window.__qty0`),
+		chromedptest.EvalInto(`document.querySelector('input[type=number][name="retries"]')?.value || ''`, &after),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if before == "" {
-		t.Fatal("numberinput qty not found — the catalog contract and browser test have drifted")
+		t.Fatal("numberinput retries not found — the catalog contract and browser test have drifted")
 	}
 	if before == after {
 		t.Errorf("+ button should increment value; before=%q after=%q", before, after)
@@ -150,26 +150,26 @@ func TestE2E_NumberInput_MinusClampsToMin(t *testing.T) {
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/numberinput"),
 		pageReady(),
-		// qty: Min=0, Value=1, click − 3x should clamp at 0
+		// timeout_sec: Min=5, Step=5, Value=10, click − 3x should clamp at 5.
 		chromedp.Evaluate[chromedp.Void](`(function(){
-			window.__qty0 = document.querySelector('input[type=number][name="qty"]')?.value;
-			const btn = document.querySelector('[data-hui-number-input-decrement]');
+			const input = document.querySelector('input[type=number][name="timeout_sec"]');
+			window.__qty0 = input?.value;
+			const btn = document.querySelector('[data-hui-number-input-for="guide-ni-timeout"][data-hui-number-input-decrement]');
 			if (!btn) return;
 			btn.click(); btn.click(); btn.click();
 		})()`),
-		waitFor(`document.querySelector('input[type=number][name="qty"]').value !== window.__qty0`),
-		chromedptest.EvalInto(`document.querySelector('input[type=number][name="qty"]')?.value || ''`, &value),
+		waitFor(`document.querySelector('input[type=number][name="timeout_sec"]').value !== window.__qty0`),
+		chromedptest.EvalInto(`document.querySelector('input[type=number][name="timeout_sec"]')?.value || ''`, &value),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if value == "" {
-		t.Fatal("numberinput qty not found — the catalog contract and browser test have drifted")
+		t.Fatal("numberinput timeout_sec not found — the catalog contract and browser test have drifted")
 	}
-	// Min=0 in site demo
 	v, _ := strconv.ParseFloat(value, 64)
-	if v < 0 {
-		t.Errorf("− button should clamp to Min=0; got value=%q", value)
+	if v != 5 {
+		t.Errorf("− button should clamp to Min=5; got value=%q", value)
 	}
 }
 
@@ -218,9 +218,14 @@ func TestE2E_TagInput_LegitSubmitNotEatenAfterEnter(t *testing.T) {
 		  (function(){
 		    const f = document.querySelector('[data-hui-tag-input-field]').form;
 		    if (!f) return false;
+		    let reached = false;
+		    f.addEventListener('submit', function(e) {
+		      reached = !e.defaultPrevented;
+		      e.preventDefault();
+		    }, {once: true});
 		    const ev = new Event('submit', {bubbles:true, cancelable:true});
-		    const proceeded = f.dispatchEvent(ev);
-		    return proceeded;
+		    f.dispatchEvent(ev);
+		    return reached;
 		  })()
 		`, &submitReached),
 	)
@@ -304,21 +309,21 @@ func TestE2E_RangeSlider_CrossClampPreventsCross(t *testing.T) {
 		chromedp.Navigate(base+"/components/rangeslider"),
 		pageReady(),
 		chromedp.Evaluate[chromedp.Void](`(function(){
-			const lo = document.querySelector('input[name="price-min"]');
-			const hi = document.querySelector('input[name="price-max"]');
+			const lo = document.querySelector('input[name="guide-latency-min"]');
+			const hi = document.querySelector('input[name="guide-latency-max"]');
 			if (!lo || !hi) return;
-			lo.value = String(parseFloat(hi.value) + 100);
+			lo.value = String(parseFloat(hi.value) + 50);
 			lo.dispatchEvent(new Event('input', {bubbles: true}));
 		})()`),
-		waitFor(`parseFloat(document.querySelector('input[name="price-min"]').value) <= parseFloat(document.querySelector('input[name="price-max"]').value)`),
-		chromedptest.EvalInto(`document.querySelector('input[name="price-min"]')?.value || ''`, &lo),
-		chromedptest.EvalInto(`document.querySelector('input[name="price-max"]')?.value || ''`, &hi),
+		waitFor(`parseFloat(document.querySelector('input[name="guide-latency-min"]').value) <= parseFloat(document.querySelector('input[name="guide-latency-max"]').value)`),
+		chromedptest.EvalInto(`document.querySelector('input[name="guide-latency-min"]')?.value || ''`, &lo),
+		chromedptest.EvalInto(`document.querySelector('input[name="guide-latency-max"]')?.value || ''`, &hi),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if lo == "" || hi == "" {
-		t.Fatal("price-min/price-max inputs not found — the catalog contract and browser test have drifted")
+		t.Fatal("guide-latency-min/max inputs not found — the catalog contract and browser test have drifted")
 	}
 	loN, _ := strconv.ParseFloat(lo, 64)
 	hiN, _ := strconv.ParseFloat(hi, 64)
@@ -336,9 +341,9 @@ func TestE2E_RangeSlider_ValueMirrorUpdates(t *testing.T) {
 		pageReady(),
 		chromedptest.EvalInto(`(window.__out0 = document.querySelector('[data-hui-range-slider-output]')?.textContent || '')`, &before),
 		chromedp.Evaluate[chromedp.Void](`(function(){
-			const lo = document.querySelector('input[name="price-min"]');
+			const lo = document.querySelector('input[name="guide-latency-min"]');
 			if (!lo) return;
-			lo.value = '120';
+			lo.value = '40';
 			lo.dispatchEvent(new Event('input', {bubbles: true}));
 		})()`),
 		waitFor(`document.querySelector('[data-hui-range-slider-output]').textContent !== window.__out0`),
@@ -397,23 +402,23 @@ func TestE2E_TreeView_ArrowRightExpandsLazyBranch(t *testing.T) {
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tree"),
 		pageReady(),
-		// Site tree: vendor node is collapsed by default
-		chromedptest.EvalInto(`document.getElementById('vendor')?.getAttribute('aria-expanded') || ''`, &expandedBefore),
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('#vendor [data-hui-tree-toggle]')?.click()`),
-		waitFor(`document.getElementById('vendor').getAttribute('aria-expanded') === 'true'`),
-		chromedptest.EvalInto(`document.getElementById('vendor')?.getAttribute('aria-expanded') || ''`, &expandedAfter),
-		chromedptest.EvalInto(`document.querySelectorAll('#vendor > [role="group"] > [role="treeitem"]').length`, &childCountAfter),
+		// Guide tree: guide-tree-assets node is collapsed by default
+		chromedptest.EvalInto(`document.getElementById('guide-tree-assets')?.getAttribute('aria-expanded') || ''`, &expandedBefore),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#guide-tree-assets [data-hui-tree-toggle]')?.click()`),
+		waitFor(`document.getElementById('guide-tree-assets').getAttribute('aria-expanded') === 'true'`),
+		chromedptest.EvalInto(`document.getElementById('guide-tree-assets')?.getAttribute('aria-expanded') || ''`, &expandedAfter),
+		chromedptest.EvalInto(`document.querySelectorAll('#guide-tree-assets > [role="group"] > [role="treeitem"]').length`, &childCountAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if expandedBefore == "" {
-		t.Fatal("vendor treeitem not found — the catalog contract and browser test have drifted")
+		t.Fatal("guide-tree-assets treeitem not found — the catalog contract and browser test have drifted")
 	}
 	if expandedAfter != "true" {
-		t.Errorf("vendor should be aria-expanded=true after toggle, got %q", expandedAfter)
+		t.Errorf("guide-tree-assets should be aria-expanded=true after toggle, got %q", expandedAfter)
 	}
-	_ = childCountAfter // may be 0 if no lazy-load endpoint is wired in site
+	_ = childCountAfter
 }
 
 func TestE2E_TreeView_ArrowDownMovesFocus(t *testing.T) {
@@ -423,18 +428,18 @@ func TestE2E_TreeView_ArrowDownMovesFocus(t *testing.T) {
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tree"),
 		pageReady(),
-		chromedp.Focus(`#src`),
-		waitFor(`document.activeElement && document.activeElement.id === 'src'`),
+		chromedp.Focus(`#guide-tree-app`),
+		waitFor(`document.activeElement && document.activeElement.id === 'guide-tree-app'`),
 		chromedp.KeyEvent(kb.ArrowDown),
-		waitFor(`document.activeElement && document.activeElement.id === 'src-main'`),
+		waitFor(`document.activeElement && document.activeElement.id === 'guide-tree-screens'`),
 		chromedptest.EvalInto(`document.activeElement.id`, &focusedID),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	// src is expanded, so first child (src-main) is the next visible row.
-	if focusedID != "src-main" {
-		t.Errorf("ArrowDown from src should focus first visible child (src-main), got %q", focusedID)
+	// guide-tree-app is expanded, so first child (guide-tree-screens) is the next visible row.
+	if focusedID != "guide-tree-screens" {
+		t.Errorf("ArrowDown from guide-tree-app should focus first visible child (guide-tree-screens), got %q", focusedID)
 	}
 }
 
@@ -526,7 +531,7 @@ func TestE2E_ToggleAction_CommitUntoggle(t *testing.T) {
 func TestE2E_ToggleAction_GroupMutex(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
-	const group = `document.querySelectorAll('[data-hui-action-group="demo-plan"]')`
+	const group = `document.querySelectorAll('[data-hui-action-group="guide-digest-freq"]')`
 	var freeInitial, proInitial, freeAfter, proAfter string
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toggleaction"),

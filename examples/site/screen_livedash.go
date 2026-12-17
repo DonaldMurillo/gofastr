@@ -433,14 +433,11 @@ func renderDashJobs(s liveDashData) render.HTML {
 			},
 		}
 	}
-	return ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{
-			{Key: "job", Header: "Job"},
-			{Key: "status", Header: "Status"},
-			{Key: "progress", Header: "Progress", Align: "end"},
-		},
-		Rows: rows,
-	})
+	return ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{
+		{Key: "job", Header: "Job"},
+		{Key: "status", Header: "Status"},
+		{Key: "progress", Header: "Progress", Align: "end"},
+	}, rows)
 }
 
 // renderDashConsole renders the operator-console region: the one place

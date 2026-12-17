@@ -93,14 +93,11 @@ type UIHost struct {
 	themeHashVal        string
 	themeHashSet        bool
 	transitionWarnMu    sync.Mutex
-	// catalogListed is the component names the host's last marshalled
-	// catalog carried; a transition sheet missing from it is one the
-	// client never loads on a soft navigation.
-	catalogListed    atomic.Pointer[map[string]bool]
-	transitionWarned map[*app.Layout]bool
-	manifests        perLocale[manifestEntry]
-	standalone       *router.Router
-	standaloneOnce   sync.Once
+	catalogListed       atomic.Pointer[map[string]bool]
+	transitionWarned    map[*app.Layout]bool
+	manifests           perLocale[manifestEntry]
+	standalone          *router.Router
+	standaloneOnce      sync.Once
 }
 
 // New returns a host for application configured by opts.
@@ -117,8 +114,8 @@ func New(application *app.App, opts ...Option) *UIHost {
 	for _, opt := range opts {
 		opt(ds)
 	}
+	ds.proxies = clientip.MustParseProxies("uihost: WithTrustedProxies", ds.trustedProxies)
 	ds.Islands = island.NewManager(island.WithTrustedProxies(ds.trustedProxies...))
-	ds.proxies = clientip.ParseProxies(ds.trustedProxies)
 	if ds.App != nil && ds.App.NotFound == nil {
 		ds.App.NotFound = ds.notFoundBodyComponent("")
 	}

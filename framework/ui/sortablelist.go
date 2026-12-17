@@ -20,6 +20,7 @@ type SortableListConfig struct {
 	Items []SortableItem
 	// Label is the list's accessible name. Required.
 	Label string
+	Name  string
 	// RPCPath is POSTed the new key order after a move.
 	RPCPath string
 	// Group links columns of one board; Container names this column.
@@ -49,6 +50,7 @@ func sortableListParts(cfg SortableListConfig) (headless.SortableListProps, head
 	return headless.SortableListProps{
 		Items:       cfg.Items,
 		Label:       cfg.Label,
+		Name:        cfg.Name,
 		RPCPath:     cfg.RPCPath,
 		Group:       cfg.Group,
 		Container:   cfg.Container,
@@ -61,7 +63,7 @@ func sortableListParts(cfg SortableListConfig) (headless.SortableListProps, head
 }
 
 // SortableList renders headless.SortableList: an <ol> reordered by drag
-// or keyboard, committed by the RPCPath round trip.
+// or keyboard, kept locally, submitted with a form (Name) or saved on drop (RPCPath).
 func SortableList(cfg SortableListConfig) render.HTML {
 	props, classes := sortableListParts(cfg)
 	if cfg.Class != "" {
@@ -85,7 +87,7 @@ func RenewSortableVersion(w http.ResponseWriter, version string) {
 
 var sortablelistStyle = registry.RegisterStyle("ui-sortablelist", sortablelistCSS)
 
-func sortablelistCSS(_ style.Theme) string {
+func sortablelistCSS(theme style.Theme) string {
 	return `[data-cui-comp="ui-sortablelist"] {
   list-style: none;
   margin: 0;
@@ -129,14 +131,44 @@ func sortablelistCSS(_ style.Theme) string {
   cursor: grabbing;
 }
 [data-cui-comp="ui-sortablelist"] .fui-sortablelist__item.is-dragging {
+  border-style: dashed;
+  box-shadow: none;
   opacity: var(--opacity-disabled, 0.5);
+}
+.hui-sortable-preview[popover] {
+  position: fixed;
+  inset-block: 0 auto;
+  inset-inline: 0 auto;
+  margin: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  user-select: none;
+  max-inline-size: min(var(--ui-sortablelist-preview-width, 24rem), 100vw - var(--spacing-lg, 16px));
+  max-block-size: 40dvh;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: calc(var(--spacing-sm, 4px) + var(--spacing-md, 8px)) var(--spacing-lg, 16px);
+  border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--color-info) 32%, var(--color-border));
+  border-inline-start: var(--spacing-sm, 4px) solid var(--color-info);
+  border-radius: var(--radii-lg, 10px);
+  background: color-mix(in oklab, var(--color-info) 4%, var(--color-surface));
+  color: var(--color-text);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+  box-shadow: var(--shadow-lg), var(--shadow-sm);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hui-sortable-preview[popover] {
+    transition: opacity var(--duration-fast, 150ms) var(--easing-ease-out, ease-out);
+    @starting-style { opacity: 0; }
+  }
 }
 [data-cui-comp="ui-sortablelist"] .fui-sortablelist__item:is(.is-drop-before, .is-drop-after)::before {
   content: "";
   position: absolute;
   inset-inline: 0;
   inset-block-start: calc(-1 * (var(--spacing-sm, 4px) + var(--stroke-thick, 2px)) / 2 - var(--stroke-thin, 1px));
-  border-block-start: var(--stroke-thick, 2px) solid var(--color-primary, #18181B);
+  border-block-start: var(--stroke-thick, 2px) solid var(--color-info);
   pointer-events: none;
 }
 [data-cui-comp="ui-sortablelist"] .fui-sortablelist__item.is-drop-after::before {
@@ -160,6 +192,12 @@ func sortablelistCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-sortablelist"] .fui-sortablelist__item:active .fui-sortablelist__grip {
   cursor: grabbing;
+}
+@media ` + style.BelowMD(theme) + `, (pointer: coarse) {
+  [data-cui-comp="ui-sortablelist"] .fui-sortablelist__grip {
+    --ui-sortablelist-grip-size: var(--spacing-touch-target, 44px);
+    flex-shrink: 0;
+  }
 }
 [data-cui-comp="ui-sortablelist"] .fui-sortablelist__label {
   font-weight: var(--font-weight-medium);

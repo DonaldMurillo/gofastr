@@ -4,6 +4,7 @@ package clientip
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -37,6 +38,19 @@ func ParseProxies(entries []string) Proxies {
 	return p
 }
 
+func MustParseProxies(setting string, entries []string) Proxies {
+	for _, e := range entries {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(e); err != nil && net.ParseIP(e) == nil {
+			panic(fmt.Sprintf("%s: %q is neither an IP address nor a CIDR", setting, e))
+		}
+	}
+	return ParseProxies(entries)
+}
+
 type trustedKey struct{}
 
 // WithTrusted returns ctx carrying p; an empty p returns ctx unchanged.
@@ -47,8 +61,7 @@ func WithTrusted(ctx context.Context, p Proxies) context.Context {
 	return context.WithValue(ctx, trustedKey{}, p)
 }
 
-// TrustedFrom returns the Proxies WithTrusted stored on ctx, or the zero
-// value.
+// TrustedFrom returns the Proxies stored on ctx, or the zero value.
 func TrustedFrom(ctx context.Context) Proxies {
 	p, _ := ctx.Value(trustedKey{}).(Proxies)
 	return p

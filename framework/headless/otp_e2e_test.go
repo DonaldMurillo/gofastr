@@ -1,0 +1,145 @@
+package headless
+
+import (
+	"context"
+	"testing"
+
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
+)
+
+func TestE2E_OneTimeCodeTypingPasteKeyboardAndFormSubmit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	field := Field(FieldProps{Label: "Verification code", For: "otp-e2e", Required: true}, nil,
+		func(c FieldControl) render.HTML {
+			return OneTimeCode(OneTimeCodeProps{
+				Name:        "code",
+				ID:          c.ID,
+				Digits:      6,
+				GroupSize:   3,
+				Required:    c.Required,
+				DescribedBy: c.DescribedBy,
+			}, nil)
+		})
+	page := `<form id="f">` + string(field) + `<button type="submit">Send</button></form>`
+
+	b := startBehaviorServer(t, page)
+	ctx := behaviorPage(t, b)
+
+	if !pollTrue(ctx, `!!(window.__gofastr?.loadedModules?.['headless-otp']) && document.querySelector('[data-hui-otp]')?.hasAttribute('data-hui-otp-ready')`) {
+		t.Fatal("headless-otp module did not boot and mark [data-hui-otp-ready]")
+	}
+	assertOTPTypingAndForm(t, ctx)
+	assertOTPBackspaceAndNav(t, ctx)
+	assertOTPPasteAutofillAndReset(t, ctx)
+}
+
+func assertOTPTypingAndForm(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`label[for="otp-e2e"]`))); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.activeElement?.getAttribute('data-hui-otp-cell') === '0'`) {
+		t.Fatal("clicking label did not redirect focus to first digit cell")
+	}
+	if err := chromedp.Do(ctx, chromedp.SendKeys(chromedp.CSS(`[data-hui-otp-cell="0"]`), "0a42819")); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.getElementById('otp-e2e').value === '042819' && [...document.querySelectorAll('[data-hui-otp-cell]')].map(c => c.value).join('') === '042819'`) {
+		t.Fatal("typing digits did not populate all cells and sync canonical input")
+	}
+	if !pollTrue(ctx, `(() => { const fd = [...new FormData(document.getElementById('f')).entries()]; return fd.length === 1 && fd[0][0] === 'code' && fd[0][1] === '042819'; })()`) {
+		t.Fatal("form serialization should submit exactly one code=042819 field")
+	}
+}
+
+func assertOTPBackspaceAndNav(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Backspace), chromedp.KeyEvent(kb.Backspace)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.getElementById('otp-e2e').value === '0428' && document.activeElement?.getAttribute('data-hui-otp-cell') === '4'`) {
+		t.Fatal("Backspace did not clear and step back to previous cell")
+	}
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowLeft)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.activeElement?.getAttribute('data-hui-otp-cell') === '3'`) {
+		t.Fatal("ArrowLeft did not move to cell 3")
+	}
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.activeElement?.getAttribute('data-hui-otp-cell') === '4'`) {
+		t.Fatal("Tab did not advance to cell 4")
+	}
+}
+
+func assertOTPPasteAutofillAndReset(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const cell = document.querySelector('[data-hui-otp-cell="4"]');
+		cell.focus();
+		const dt = new DataTransfer();
+		dt.setData('text/plain', '009-321');
+		cell.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.getElementById('otp-e2e').value === '009321' && [...document.querySelectorAll('[data-hui-otp-cell]')].map(c => c.value).join('') === '009321'`) {
+		t.Fatal("pasting formatted 6-digit code did not distribute cleanly across all cells")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const c0 = document.querySelector('[data-hui-otp-cell="0"]');
+		c0.value = '123456';
+		c0.dispatchEvent(new Event('input', { bubbles: true }));
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.getElementById('otp-e2e').value === '123456' && [...document.querySelectorAll('[data-hui-otp-cell]')].map(c => c.value).join('') === '123456'`) {
+		t.Fatal("SMS autofill into cell 0 did not distribute across all cells")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('otp-e2e').setAttribute('aria-invalid', 'true')`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.querySelector('[data-hui-otp]').hasAttribute('data-invalid') && [...document.querySelectorAll('[data-hui-otp-cell]')].every(c => c.getAttribute('aria-invalid') === 'true')`) {
+		t.Fatal("aria-invalid mutation on canonical input did not mirror to cells")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('f').reset()`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.getElementById('otp-e2e').value === '' && [...document.querySelectorAll('[data-hui-otp-cell]')].every(c => c.value === '')`) {
+		t.Fatal("form reset did not clear segmented cells")
+	}
+}
+
+func TestE2E_OneTimeCodeCanonicalAutofill(t *testing.T) {
+	field := Field(FieldProps{Label: "Recovery code", For: "otp"}, nil, func(c FieldControl) render.HTML {
+		return OneTimeCode(OneTimeCodeProps{ID: c.ID, Name: "code"}, nil)
+	})
+	ctx := behaviorPage(t, startBehaviorServer(t, string(field)))
+	if !pollTrue(ctx, `!!document.querySelector('[data-hui-otp-ready]')`) {
+		t.Fatal("OTP not bound")
+	}
+	if got := axNameOf(t, ctx, "[data-hui-otp-cells]"); got != "Recovery code" {
+		t.Errorf("group named %q", got)
+	}
+	got := evalString(t, ctx, `(() => {
+		const input=document.getElementById('otp'), cells=[...document.querySelectorAll('[data-hui-otp-cell]')];
+		function fill(type,value) {
+			input.value=value;
+			input.dispatchEvent(new Event(type,{bubbles:true}));
+			return cells.map(c=>c.value).join('');
+		}
+		const before=fill('input','012-345'), after=fill('change','789012');
+		cells[2].dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true}));
+		return [before,after,cells.map(c=>c.value||'_').join(''),input.value].join('/');
+	})()`)
+	if got != "012345/789012/78_012/78012" {
+		t.Fatalf("canonical input/change and cell deletion: %q", got)
+	}
+}

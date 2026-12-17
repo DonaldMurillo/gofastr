@@ -14,7 +14,7 @@ import (
 func TestActionList(t *testing.T) {
 	out := string(ActionList(ActionListConfig{Label: "Account", Items: []ActionListItem{
 		{Label: "Account settings", Href: "/admin/account", Icon: "user"},
-		{Label: "Sign out", Do: new(interactive.Post("/auth/logout"))},
+		{Label: "Sign out", Action: new(interactive.Post("/auth/logout"))},
 	}}))
 	for _, want := range []string{
 		`<ul aria-label="Account" class="fui-action-list"`,
@@ -34,7 +34,7 @@ func TestActionList(t *testing.T) {
 	if !strings.Contains(css, `min-height: var(--spacing-touch-target, 44px)`) {
 		t.Error("a row is not a touch target")
 	}
-	for _, bad := range []ActionListItem{{Label: "x"}, {Label: "x", Href: "/a", Do: new(interactive.Post("/b"))}, {Href: "/a"}, {Label: "x", Href: "/a", Icon: "nope"}} {
+	for _, bad := range []ActionListItem{{Label: "x"}, {Label: "x", Href: "/a", Action: new(interactive.Post("/b"))}, {Href: "/a"}, {Label: "x", Href: "/a", Icon: "nope"}} {
 		func() {
 			defer func() {
 				if recover() == nil {
@@ -43,6 +43,47 @@ func TestActionList(t *testing.T) {
 			}()
 			ActionList(ActionListConfig{Items: []ActionListItem{bad}})
 		}()
+	}
+}
+
+func TestActionListSeparatorDisabledExternalDescriptionAndDangerCSS(t *testing.T) {
+	act := interactive.Post("/api/delete")
+	out := string(ActionList(ActionListConfig{
+		Label: "Workspace",
+		Items: []ActionListItem{
+			{Label: "API keys", Description: "Rotate tokens and webhooks", Href: "/settings/keys", Icon: "key"},
+			{Label: "Package docs", Href: "https://pkg.go.dev", External: true, Icon: "external-link"},
+			{Separator: true},
+			{Label: "Export CSV", Href: "/export", Disabled: true},
+			{Label: "Purge cache", Action: &act, Disabled: true},
+			{Label: "Delete", Action: &act, Danger: true, Icon: "trash"},
+		},
+	}))
+	for _, want := range []string{
+		`class="fui-action-list__desc">Rotate tokens and webhooks<`,
+		`href="https://pkg.go.dev" rel="noopener noreferrer" target="_blank"`,
+		`<li aria-hidden="true" data-cui-internal=""><hr class="fui-action-list__sep"></li>`,
+		`<span aria-disabled="true" class="fui-action-list__item fui-action-list__item--disabled"`,
+		`<button class="fui-action-list__item fui-action-list__item--disabled" disabled="" type="button"`,
+		`fui-action-list__item--danger`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("ActionList missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `href="/export"`) {
+		t.Errorf("disabled link row should not render href:\n%s", out)
+	}
+	css := actionListCSS(style.DefaultTheme())
+	for _, want := range []string{
+		".fui-action-list__item--danger svg { color: currentColor; }",
+		"color-mix(in oklab, var(--color-danger, #B91C1C) 10%, transparent)",
+		".fui-action-list__item--disabled",
+		".fui-action-list__sep",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("actionListCSS missing %q:\n%s", want, css)
+		}
 	}
 }
 
@@ -57,6 +98,14 @@ func TestDropdownAvatarTrigger(t *testing.T) {
 	}
 	if strings.Contains(out, "fui-dropmenu__label") {
 		t.Error("an avatar trigger still draws the visible label")
+	}
+	ddCSS := dropdownCSS(style.DefaultTheme())
+	if strings.Contains(ddCSS, "[open] > summary.fui-dropmenu__trigger--avatar {\n  justify-content") {
+		t.Errorf("open avatar trigger must not override coarse-pointer min-block-size with min-height: 0:\n%s", ddCSS)
+	}
+	cdCSS := confirmDialogCSS(style.DefaultTheme())
+	if !strings.Contains(cdCSS, "gap: var(--ui-confirm-dialog-actions-gap, var(--spacing-md, 8px));") {
+		t.Errorf("confirm dialog actions should default to 8px gap with a theme knob:\n%s", cdCSS)
 	}
 	defer func() {
 		if recover() == nil {

@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -41,21 +42,9 @@ const screenCacheControlDefault = "private, no-store"
 //	}
 func (ds *UIHost) RenderScreen(w http.ResponseWriter, r *http.Request, comp component.Component, resp ScreenResponse) {
 	app.RefuseRetiredScreenMethods("RenderScreen", comp)
-	status := resp.Status
-	if status == 0 {
-		if sc, ok := comp.(ScreenStatusCode); ok {
-			status = sc.ScreenStatusCode()
-		}
-	}
-	if status == 0 {
-		status = http.StatusOK
-	}
+	status, cacheControl := screenResponseConfig(comp, resp)
 	if status < 100 || status > 999 {
 		status = http.StatusInternalServerError
-	}
-	cacheControl := resp.CacheControl
-	if cacheControl == "" {
-		cacheControl = screenCacheControlDefault
 	}
 
 	if comp == nil {
@@ -64,7 +53,7 @@ func (ds *UIHost) RenderScreen(w http.ResponseWriter, r *http.Request, comp comp
 		return
 	}
 
-	ctx, recorded := app.TrackStatus(store.WithValues(app.WithRequest(r.Context(), r)))
+	ctx, recorded := app.TrackStatus(store.WithValues(ds.requestCtx(r.Context(), r)))
 	body, err := component.SafeRenderCtx(ctx, comp)
 	if err != nil {
 		w.Header().Set("Cache-Control", cacheControl)
@@ -83,6 +72,41 @@ func (ds *UIHost) RenderScreen(w http.ResponseWriter, r *http.Request, comp comp
 	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
+	title := ds.screenTitle(ctx, comp, status)
+	path := routePath(r)
+	lang := app.ScreenLanguage(comp, ds.LangFor(ctx, path))
+	if r.Header.Get("X-Gofastr-Navigate") == "1" {
+		ds.writeRenderScreenPartial(w, r, ctx, path, lang, title, comp, body, status)
+		return
+	}
+
+	if ds.App != nil && ds.App.Router != nil {
+		if layout := ds.App.Router.GetDefaultLayout(); layout != nil {
+			body = layout.WrapCtx(ctx, body)
+		}
+	}
+	ds.finishPageDocument(w, r, ctx,
+		render.HTML(ds.documentShellLang(ctx, path, lang, title, string(body))), r.URL.Path, comp, status)
+}
+
+func screenResponseConfig(comp component.Component, resp ScreenResponse) (int, string) {
+	status := resp.Status
+	if status == 0 {
+		if sc, ok := comp.(ScreenStatusCode); ok {
+			status = sc.ScreenStatusCode()
+		}
+	}
+	if status == 0 {
+		status = http.StatusOK
+	}
+	cacheControl := resp.CacheControl
+	if cacheControl == "" {
+		cacheControl = screenCacheControlDefault
+	}
+	return status, cacheControl
+}
+
+func (ds *UIHost) screenTitle(ctx context.Context, comp component.Component, status int) string {
 	appName := "GoFastr"
 	if ds.App != nil && ds.App.Name != "" {
 		appName = ds.App.Name
@@ -96,30 +120,20 @@ func (ds *UIHost) RenderScreen(w http.ResponseWriter, r *http.Request, comp comp
 			title = suffixTitle(name, appName)
 		}
 	}
+	return title
+}
 
-	path := routePath(r)
-	lang := app.ScreenLanguage(comp, ds.LangFor(ctx, path))
-	if r.Header.Get("X-Gofastr-Navigate") == "1" {
-		if staleMarkupClient(r) {
-			w.Header().Del("Cache-Control")
-			writeStaleMarkupReload(w, r, path, "")
-			return
-		}
-		w.Header().Set("X-Gofastr-Partial", "true")
-		w.Header().Set("X-Gofastr-Title", url.PathEscape(textsafe.StripInvisible(title)))
-		if ds.App != nil {
-			body = render.Join(body, ds.partialHead(ctx, path, lang, comp))
-		}
-		w.WriteHeader(status)
-		fmt.Fprint(w, partialSeedIsland(ctx, string(body))+string(body))
+func (ds *UIHost) writeRenderScreenPartial(w http.ResponseWriter, r *http.Request, ctx context.Context, path, lang, title string, comp component.Component, body render.HTML, status int) {
+	if staleMarkupClient(r) {
+		w.Header().Del("Cache-Control")
+		writeStaleMarkupReload(w, r, path, "")
 		return
 	}
-
-	if ds.App != nil && ds.App.Router != nil {
-		if layout := ds.App.Router.GetDefaultLayout(); layout != nil {
-			body = layout.WrapCtx(ctx, body)
-		}
+	w.Header().Set("X-Gofastr-Partial", "true")
+	w.Header().Set("X-Gofastr-Title", url.PathEscape(textsafe.StripInvisible(title)))
+	if ds.App != nil {
+		body = render.Join(body, ds.partialHead(ctx, path, lang, comp))
 	}
-	ds.finishPageDocument(w, r, ctx,
-		render.HTML(ds.documentShellLang(ctx, path, lang, title, string(body))), r.URL.Path, comp, status)
+	w.WriteHeader(status)
+	fmt.Fprint(w, partialSeedIsland(ctx, string(body))+string(body))
 }

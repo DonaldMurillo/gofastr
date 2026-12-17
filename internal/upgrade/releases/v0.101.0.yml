@@ -1,5 +1,5 @@
 version: v0.101.0
-title: Decoupled uihost app icons from framework/image and architecture north-star cleanups
+title: Durable OAuth replay protection, typed DataTable, SPA GET forms, segmented OneTimeCode, component starters, and runtime reload persistence
 notes:
   - change: "BREAKING - OAuth state replay protection uses durable storage and fails closed when unavailable"
     breaking: true
@@ -53,10 +53,10 @@ notes:
       uses:
         - gofastr/core/middleware.SecurityHeaders
         - gofastr/core/middleware.CSRF
-  - change: "the module requires Go 1.27.5 and golang.org/x/net v0.64.0"
+  - change: "the module requires Go 1.27.5 and golang.org/x/net v0.65.0"
     breaking: true
     hits: edit
-    guidance: "go.mod names go 1.27.5 (up from 1.27.4) and golang.org/x/net v0.64.0 (with golang.org/x/crypto v0.60.0), clearing GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and GO-2026-7052 in net/http, encoding/json, mime/multipart, and golang.org/x/net. `go get` of this release raises your go directive to 1.27.5, and GOTOOLCHAIN=auto (the default) downloads that toolchain. With GOTOOLCHAIN=local, install Go 1.27.5 first. Nothing in your code changes."
+    guidance: "go.mod names go 1.27.5 (up from 1.27.4) and golang.org/x/net v0.65.0 (with golang.org/x/crypto v0.61.0), clearing GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and GO-2026-7052 in net/http, encoding/json, mime/multipart, and golang.org/x/net. `go get` of this release raises your go directive to 1.27.5, and GOTOOLCHAIN=auto (the default) downloads that toolchain. With GOTOOLCHAIN=local, install Go 1.27.5 first. Nothing in your code changes."
     find:
       gomod:
         go_below: "1.27.5"
@@ -68,6 +68,17 @@ notes:
       uses:
         - gofastr/framework/ui.FilterToolbar
         - gofastr/framework/ui.SearchInput
+  - change: "ui.DataTable takes typed records and column functions instead of DataTableConfig.Columns and Rows"
+    breaking: true
+    hits: edit
+    guidance: "Remove Columns and Rows from the config. For Go records call ui.DataTable(cfg, items, columns...) with ui.TextColumn or ui.HTMLColumn. For existing []ui.Column and []ui.Row values call ui.DataTableRows(cfg, columns, rows)."
+    find:
+      shapes:
+        - symbol: gofastr/framework/ui.DataTable
+          type: '^func\(cfg ui\.DataTableConfig\) render\.HTML$'
+      uses:
+        - gofastr/framework/ui.DataTableConfig.Columns
+        - gofastr/framework/ui.DataTableConfig.Rows
   - change: "BREAKING - island identity alone no longer opens the background SSE stream"
     breaking: true
     hits: review
@@ -84,3 +95,49 @@ notes:
     breaking: true
     guidance: "An MCP client or agent prompt that sent such an argument now gets an error and no page. Send only the arguments the tool's inputSchema lists; fields and cursor are not among them."
     nodetect: "the arguments are sent by MCP clients and agents outside the app's Go source"
+  - change: "BREAKING - ui.ActionListItem.Do was renamed to Action"
+    breaking: true
+    hits: edit
+    guidance: "Rename Do to Action in ui.ActionListItem struct literals."
+    find:
+      uses:
+        - gofastr/framework/ui.ActionListItem.Do
+  - change: "BREAKING - ui.RatingDisplayConfig.Value changed from int to float64"
+    breaking: true
+    hits: review
+    guidance: "Untyped integer literals still compile, but callers passing a typed int variable to ui.RatingDisplayConfig.Value must convert it with float64(...)."
+    find:
+      uses:
+        - gofastr/framework/ui.RatingDisplayConfig
+  - change: "BREAKING - ui.Form GET forms default to client-side SPA submission (data-cui-spa) unless NativeSubmit is set"
+    breaking: true
+    hits: review
+    guidance: "GET forms without data-cui-rpc now emit data-cui-spa automatically. Set NativeSubmit: true on GET forms that must trigger a full document reload (such as file downloads or cross-shell navigations), and do not combine NativeSubmit: true with SPA: true or data-cui-spa."
+    find:
+      fields:
+        - field: gofastr/framework/ui.FormConfig.Method
+          value: '(?i)^get$'
+  - change: "BREAKING - PasswordInput / headless.Password reveal removed aria-pressed and four new ui.* i18n keys were added"
+    breaking: true
+    hits: review
+    guidance: "Update any CSS or test selectors that matched [aria-pressed] on the password reveal button (it now swaps Show/Hide text and aria-label as an action button). Translated apps checking catalogs with i18n.CheckCatalog(..., i18n.Require(\"ui.\")) must add translations for ui.passwordInput.hide, ui.passwordInput.revealHide, ui.oneTimeCode.digit, and ui.toolbar.more."
+    find:
+      uses:
+        - gofastr/framework/ui.PasswordInput
+        - gofastr/framework/headless.Password
+        - gofastr/core/i18n.CheckCatalog
+  - change: "BREAKING - ui.OneTimeCode now renders segmented headless.OneTimeCode digit cells backed by a canonical [data-hui-otp-input]"
+    breaking: true
+    hits: review
+    guidance: "Update any DOM selectors or tests that expected ui.OneTimeCode to render a bare single ui.Control input; the canonical input keeps the field name/ID/validation attributes while enhanced browsers display per-digit cells inside [data-hui-otp]."
+    find:
+      uses:
+        - gofastr/framework/ui.OneTimeCode
+  - change: "BREAKING - ui.RatingInput and headless.Rating panic at render when a custom Icon contains an id attribute"
+    breaking: true
+    hits: review
+    guidance: "Custom rating icons repeat once per star/choice (and twice in a partial ui.Rating slot). Remove id attributes from custom SVG markup passed to ui.RatingConfig.Icon or headless.RatingProps.Icon."
+    find:
+      uses:
+        - gofastr/framework/ui.RatingConfig.Icon
+        - gofastr/framework/headless.RatingProps.Icon

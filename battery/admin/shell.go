@@ -456,7 +456,7 @@ func (b *Battery) accountMenu(ctx context.Context) render.HTML {
 			dest = "/"
 		}
 		out := interactive.Post(b.cfg.SignOutPath).OnSuccess(interactive.Navigate(dest))
-		rows = append(rows, ui.ActionListItem{Label: i18nui.SignOut.Text(ctx), Do: &out, Icon: "log-out"})
+		rows = append(rows, ui.ActionListItem{Label: i18nui.SignOut.Text(ctx), Action: &out, Icon: "log-out"})
 	}
 	parts = append(parts, ui.Divider(ui.DividerConfig{}), ui.ActionList(ui.ActionListConfig{Items: rows}))
 	return ui.Dropdown(ui.DropdownConfig{

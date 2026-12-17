@@ -35,6 +35,8 @@ type OptimisticActionConfig struct {
 	ExtraAttrs html.Attrs
 	// FailedText is the sentence announced on a refusal. Empty takes the Strings default.
 	FailedText string
+	// Disabled renders the button disabled at rest.
+	Disabled bool
 	// Ctx resolves the default words. Nil uses English.
 	Ctx context.Context
 }
@@ -71,6 +73,7 @@ func OptimisticAction(cfg OptimisticActionConfig) render.HTML {
 		DoneIcon:     cfg.SuccessIcon,
 		Variant:      string(ov),
 		Size:         string(cfg.Size),
+		Disabled:     cfg.Disabled,
 		FailedText:   cfg.FailedText,
 		ID:           cfg.ID,
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "type", "data-state"),
@@ -80,18 +83,34 @@ func OptimisticAction(cfg OptimisticActionConfig) render.HTML {
 }
 
 var optimisticActionClasses = headless.Classes{
-	headless.PartRoot: "fui-button",
+	headless.PartRoot:           "fui-button",
+	headless.PartActionIdle:     "fui-optimistic-action__label",
+	headless.PartActionDone:     "fui-optimistic-action__label",
+	headless.PartIcon:           "fui-optimistic-action__icon",
+	headless.PartVisuallyHidden: "fui-visually-hidden",
 }
 
 var optimisticActionStyle = registry.RegisterStyle("ui-optimistic-action", func(_ style.Theme) string {
 	return `[data-cui-comp="ui-optimistic-action"] {
   /* Inherits .fui-button base; override only what the optimistic flip needs. */
   position: relative;
+  min-inline-size: var(--cui-action-min-w, auto);
   transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+[data-cui-comp="ui-optimistic-action"] .fui-optimistic-action__label:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm, 4px);
+}
+[data-cui-comp="ui-optimistic-action"] .fui-optimistic-action__icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 /* Committed state — the soft secondary surface marks "done" without a
    status color: success is for outcomes, not for a pressed control. */
-[data-cui-comp="ui-optimistic-action"][data-state="committed"] {
+[data-cui-comp="ui-optimistic-action"][data-state="committed"],
+[data-cui-comp="ui-optimistic-action"][data-state="committed"]:hover {
   background: var(--color-surface-soft, #F4F4F5);
   color: var(--color-text, #09090B);
   border-color: var(--color-border, #E4E4E7);
@@ -107,6 +126,7 @@ var optimisticActionStyle = registry.RegisterStyle("ui-optimistic-action", func(
 /* Roll-back animation: a tiny shake when the server rejects the
    action. Pure CSS, respects prefers-reduced-motion. */
 [data-cui-comp="ui-optimistic-action"][data-state="error"] {
+  transition: none;
   animation: ui-optimistic-action-shake var(--duration-slow, 400ms) var(--easing-ease-in-out, ease-in-out);
 }
 @keyframes ui-optimistic-action-shake {

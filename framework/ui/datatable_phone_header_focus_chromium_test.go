@@ -33,16 +33,14 @@ func TestDataTablePhoneHeaderShownWhileFocused(t *testing.T) {
 		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
 	for _, mode := range []ui.ResponsiveMode{ui.ResponsiveCards, ui.ResponsiveRows} {
 		t.Run(string(mode), func(t *testing.T) {
-			table := ui.DataTable(ui.DataTableConfig{
-				Columns: []ui.Column{
-					{Key: "name", Header: "Name", Sortable: true, Phone: ui.PhoneTitle},
-					{Key: "mrr", Header: "MRR", Sortable: true, Align: "end", Phone: ui.PhoneDetail},
-				},
+			table := ui.DataTableRows(ui.DataTableConfig{
 				Responsive: mode,
-				Rows: []ui.Row{{Cells: map[string]render.HTML{
-					"name": render.Text("Ada"), "mrr": render.Text("$99.00"),
-				}}},
-			})
+			}, []ui.Column{
+				{Key: "name", Header: "Name", Sortable: true, Phone: ui.PhoneTitle},
+				{Key: "mrr", Header: "MRR", Sortable: true, Align: "end", Phone: ui.PhoneDetail},
+			}, []ui.Row{{Cells: map[string]render.HTML{
+				"name": render.Text("Ada"), "mrr": render.Text("$99.00"),
+			}}})
 			body := `<button id="before">before</button>` + string(table)
 			srv := themeTestPageWithHead(t, head, body)
 			ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(375, 812))

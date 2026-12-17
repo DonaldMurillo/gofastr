@@ -25,8 +25,27 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **`gofastr new component [slug] [--dry-run]`** scaffolds starter components wired to GoFastr's headless/UI conventions.
+- **New headless & UI capabilities:** `headless.CopyButton`, segmented `headless.OneTimeCode` / `ui.OneTimeCode` (`headless-otp`), collapsible `ui.Toolbar` (`Collapsible: true`, `ToolbarGroup.Pin`, `headless.ToolbarPinHooks`, `headless-toolbar`), fractional `ui.Rating` displays (`RatingDisplayConfig.Icon`), `ui.SortableList` local/form modes and `SortableItem.Preview`, `ui.HeroConfig.Centered` / `HeadingLevel`, `headless.SelectionItem` and `ui.SelectionConfig` helpers (`CustomBar`, `Name`, `SignalName`, `SelectAll`, `Checkbox`, `RowCheckbox`, `Item`), `ui.LinkConfig.External`, `ui.GlobalSearchRows`, `interactive.SectionMenu` subgroups/group links/SSR current-path matching (`SectionItem.Subgroup`, `SectionGroup.Href`, `SectionMenuConfig.CurrentPath`, `NoPersist`), additional component/style config options (`CodeTabsConfig.Scroll`, `ComboboxConfig.EmptyText` / `PickerConfig.EmptyText`, `ActionListItem` description/disabled/external/separator, `Disabled` on `ColorField`/`OptimisticAction`/`PasswordInput`, `SearchInputConfig.Label`/`Value`, `TextAreaConfig.LabelHidden`, `ShortcutHintConfig.AlwaysShow`, `style.BelowMD`, `style.TextControlCSS` — see `framework/docs/content/ui-new-components.md`), `core/render` request-context helpers (`WithRequestPath`, `RequestPath`, `WithRequestQuery`, `RequestQuery`, `WithRequestEscapedPath`, `RequestURI`, `WithRequestOrigin`, `RequestOrigin`), `headless.ValidateRepeatedIcon`, and reload/history scroll, disclosure, and TOC state preservation.
+
 ### Changed
 
+- **BREAKING: `ui.ActionListItem.Do` was renamed to `Action`.**
+  Replace `ui.ActionListItem{..., Do: act}` with `Action: act`.
+- **BREAKING: `ui.RatingDisplayConfig.Value` changed from `int` to `float64` to support fractional ratings.**
+  Untyped integer literals still compile; convert typed `int` variables with `float64(score)`.
+- **BREAKING: `ui.RatingInput` and `headless.Rating` now panic at render when a custom `Icon` contains an `id` attribute.**
+  Custom rating icons repeat once per star/choice (and twice in a partial `ui.Rating` slot), so `id` attributes produce duplicate DOM IDs. Remove `id` attributes from custom SVG icons passed to `RatingConfig.Icon`, `RatingProps.Icon`, or `RatingDisplayConfig.Icon`.
+- **BREAKING: `ui.Form` GET forms default to client-side SPA submission (`data-cui-spa`).**
+  GET forms without `data-cui-rpc` now submit through the client router unless `NativeSubmit: true` is set; setting `NativeSubmit: true` alongside `SPA: true` or `data-cui-spa` panics at render.
+- **BREAKING: `headless.Password` and `ui.PasswordInput` reveal buttons dropped `aria-pressed` and added four required `ui.*` i18n keys.**
+  The reveal control now swaps its visible label (`Show` ↔ `Hide`) and accessible name (`Show password` ↔ `Hide password`) without `aria-pressed`. Update any CSS or test selectors targeting `[aria-pressed]`, and add translations for `ui.passwordInput.hide`, `ui.passwordInput.revealHide`, `ui.oneTimeCode.digit`, and `ui.toolbar.more` in translated catalogs checked with `i18n.CheckCatalog(..., i18n.Require("ui."))`.
+- **BREAKING: `ui.OneTimeCode` switched from a single `ui.Control` `<input>` to segmented `headless.OneTimeCode` cells (`[data-hui-otp]`) backed by a canonical `[data-hui-otp-input]`.**
+  Update tests or selectors that assumed single-input `ui.Control` markup.
+- **BREAKING: `ui.DataTable` now takes Go records and typed columns.**
+  Remove `Columns` and `Rows` from `ui.DataTableConfig`. Use [typed columns](framework/docs/content/ui-new-components.md#tables-from-go-structs) with `ui.DataTable(cfg, items, columns...)` or pass prebuilt rows to `ui.DataTableRows(cfg, columns, rows)`.
 - **BREAKING: OAuth replay protection requires durable storage in production.**
   `EntityUserStore` supplies SQL replay storage automatically; custom user stores
   must set `OAuth2Config.StateStore` using `auth.NewSQLOAuthStateStore(db)` or
@@ -42,7 +61,6 @@ few lines, and link the PR or the docs page for the rest.
 - **BREAKING** Role resolution denies a present blank or non-string auth tenant. Pass a nonblank string ID to `handler.SetTenant`.
 - **BREAKING** Disabled modules no longer run their HTTP middleware or fallback handlers. Keep mandatory middleware outside toggleable modules.
 - An explicit `WithMCPControlGate` now also restricts control tool discovery and calls in development.
-
 - **BREAKING: `ui.FilterToolbar.Action` and non-empty `ui.SearchInput.Action` now panic at render on URLs refused by `urlsafe.CleanAnchor`.**
   Matching `headless.Form`, `ui.Form`, and `ui.StepWizard`, malformed or unsafe developer-configured form actions fail closed at render instead of silently degrading to `action="#"`.
 - **Standardized JSON media-type, body-limit, and auth-order responses across `core/a2a`, `framework/crud`, `battery/desktop`, and the harness web client.**
@@ -326,9 +344,9 @@ few lines, and link the PR or the docs page for the rest.
 - **Role-gated sidebar items are filtered on every render path.**
   With `SetRolesExtractor` installed, `Sidebar.Render()`, `SidebarBody` and the drawer slot's `Render()` skipped the filter and sent a link such as `/admin/billing` to viewers without the role.
 
-- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.64.0` are the minimum floor.**
+- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.65.0` are the minimum floor.**
   `go.mod` and `battery/print/chromepdf/go.mod` now declare `go 1.27.5` and
-  `golang.org/x/net v0.64.0` (with `golang.org/x/crypto v0.60.0`), clearing
+  `golang.org/x/net v0.65.0` (with `golang.org/x/crypto v0.61.0`), clearing
   GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and
   GO-2026-7052 in `net/http`, `encoding/json`, `mime/multipart`, and
   `golang.org/x/net`. With default `GOTOOLCHAIN=auto`, Go downloads 1.27.5;

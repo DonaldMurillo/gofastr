@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 func TestTextAreaRequiresName(t *testing.T) {
@@ -138,5 +140,59 @@ func TestTextAreaMonoVariant(t *testing.T) {
 	}
 	if !strings.Contains(textAreaCSS(style.Theme{}), `.fui-textarea--mono .fui-textarea {`) {
 		t.Fatal("the sheet must scope the mono family through the field root")
+	}
+}
+
+func TestTextAreaScopedIDsWithCtx(t *testing.T) {
+	ctx := render.WithIDScope(context.Background())
+	first := string(TextArea(TextAreaConfig{Ctx: ctx, Name: "notes", Label: "First notes", Help: "First"}))
+	second := string(TextArea(TextAreaConfig{Ctx: ctx, Name: "notes", Label: "Second notes", Help: "Second"}))
+	for _, want := range []string{`for="notes"`, `id="notes"`, `aria-describedby="notes-hint"`} {
+		if !strings.Contains(first, want) {
+			t.Errorf("first TextArea missing %q:\n%s", want, first)
+		}
+	}
+	for _, want := range []string{`for="notes-2"`, `id="notes-2"`, `aria-describedby="notes-2-hint"`} {
+		if !strings.Contains(second, want) {
+			t.Errorf("second TextArea missing %q:\n%s", want, second)
+		}
+	}
+}
+
+func TestTextAreaLabelHidden(t *testing.T) {
+	h := string(TextArea(TextAreaConfig{Name: "reply", Label: "Reply", LabelHidden: true}))
+	if !strings.Contains(h, `fui-field--label-hidden`) {
+		t.Errorf("LabelHidden=true should add fui-field--label-hidden:\n%s", h)
+	}
+	if !strings.Contains(h, `>Reply</label>`) {
+		t.Errorf("LabelHidden=true must retain label text for assistive tech:\n%s", h)
+	}
+}
+
+func TestTextAreaCSSSizingAndDisabled(t *testing.T) {
+	css := textAreaCSS(style.Theme{})
+	for _, want := range []string{
+		"width: 100%;",
+		"box-sizing: border-box;",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("textAreaCSS missing %q:\n%s", want, css)
+		}
+	}
+	_, disabledBlock, found := strings.Cut(css, ".fui-textarea:disabled {")
+	if !found {
+		t.Fatalf("textAreaCSS missing .fui-textarea:disabled rule:\n%s", css)
+	}
+	disabledRule, _, _ := strings.Cut(disabledBlock, "}")
+	for _, want := range []string{
+		"background: var(--color-surface-soft, #F4F4F5);",
+		"color: var(--color-text-muted, #52525B);",
+		"opacity: var(--opacity-muted, 0.6);",
+		"cursor: not-allowed;",
+		"resize: none;",
+	} {
+		if !strings.Contains(disabledRule, want) {
+			t.Errorf(".fui-textarea:disabled missing %q:\n%s", want, disabledRule)
+		}
 	}
 }

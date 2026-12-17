@@ -15,6 +15,7 @@ const (
 	PartComboboxInput   Part = "combobox-input"
 	PartComboboxListbox Part = "combobox-listbox"
 	PartComboboxOption  Part = "combobox-option"
+	PartComboboxEmpty   Part = "combobox-empty"
 	PartComboboxStatus  Part = "combobox-status"
 	PartComboboxMeta    Part = "combobox-meta"
 )
@@ -82,6 +83,10 @@ type ComboboxProps struct {
 
 	// Inline lays the listbox out in flow, and Escape goes on to the surface around it.
 	Inline bool
+
+	// EmptyText is the non-clickable message shown when filtering or searching
+	// yields no matches. Empty falls back to Strings.ComboboxNoResults ("No matches").
+	EmptyText string
 
 	ExtraAttrs html.Attrs
 
@@ -232,7 +237,6 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 		debounce = 250
 	}
 	listboxID := p.ID + "-listbox"
-
 	p.Options = slices.Clone(p.Options)
 	checkNoDuplicateIDs("Combobox", deriveOptionIDs(listboxID, p.Options))
 
@@ -241,9 +245,14 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 	carrierAttrs := comboboxCarrierAttrs(p, w, debounce)
 	listboxAttrs, rows := comboboxListbox(b, p, w, listboxID)
 
-	statusAttrs := Attrs(map[string]string{"role": "status"})
+	noResults := w.ComboboxNoResults
+	if p.EmptyText != "" {
+		noResults = scrubControlBytes(p.EmptyText)
+	}
+	statusAttrs := Attrs(map[string]string{"role": "status", "data-hui-combobox-no-results": noResults})
 	Mark(statusAttrs, "data-hui-combobox-status")
-	statusAttrs["data-hui-combobox-no-results"] = w.ComboboxNoResults
+	emptyAttrs := Attrs(map[string]string{"aria-hidden": "true"})
+	Mark(emptyAttrs, "data-hui-combobox-empty", "hidden")
 
 	wrapped := p.NoScriptAction != ""
 	labelAttrs := Attrs(map[string]string{"for": p.ID})
@@ -251,9 +260,9 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 		labelAttrs = Internal(labelAttrs)
 		carrierAttrs = Internal(carrierAttrs)
 		listboxAttrs = Internal(listboxAttrs)
+		emptyAttrs = Internal(emptyAttrs)
 		statusAttrs = Internal(statusAttrs)
 	}
-	status := b.El("span", PartComboboxStatus, statusAttrs, render.HTML(""))
 
 	var body []render.HTML
 	if p.Control == nil {
@@ -267,7 +276,8 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 		b.El("div", PartComboboxForm, carrierAttrs,
 			b.El("input", PartComboboxInput, inputAttrs)),
 		b.El("ul", PartComboboxListbox, listboxAttrs, rows...),
-		status,
+		b.El("p", PartComboboxEmpty, emptyAttrs, render.Text(noResults)),
+		b.El("span", PartComboboxStatus, statusAttrs, render.HTML("")),
 	)
 
 	rootAttrs := Merge(Safe(p.ExtraAttrs, "role"), nil)
@@ -364,10 +374,10 @@ func init() {
 	Register(Spec{
 		Name: "Combobox",
 		Anatomy: []Part{PartRoot, PartLabel, PartComboboxForm, PartComboboxInput,
-			PartComboboxListbox, PartComboboxOption, PartComboboxStatus, PartText, PartComboboxMeta},
+			PartComboboxListbox, PartComboboxOption, PartComboboxEmpty, PartComboboxStatus, PartText, PartComboboxMeta},
 		Hooks: []string{"data-hui-combobox", "data-hui-combobox-input",
 			"data-hui-combobox-listbox", "data-hui-combobox-static",
-			"data-hui-combobox-loader", "data-hui-combobox-status",
+			"data-hui-combobox-loader", "data-hui-combobox-empty", "data-hui-combobox-status",
 			"data-hui-combobox-count", "data-hui-combobox-no-results",
 			"data-hui-combobox-loading", "data-hui-combobox-pick",
 			"data-hui-combobox-value", "data-hui-combobox-inline"},

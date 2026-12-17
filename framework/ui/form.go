@@ -53,6 +53,16 @@ type FormConfig struct {
 	// Multipart sets enctype="multipart/form-data".
 	Multipart bool
 
+	// SPA opts a POST form into data-cui-spa client-side submission
+	// (no full-page reload). GET forms already emit data-cui-spa by
+	// default; set NativeSubmit to opt a GET form back into a full
+	// browser navigation. Setting both SPA and NativeSubmit panics.
+	SPA bool
+
+	// NativeSubmit disables automatic data-cui-spa on GET forms so the
+	// browser performs a native document navigation on submit.
+	NativeSubmit bool
+
 	// Ctx, on a POST form, stamps the request's masked CSRF token as _csrf.
 	Ctx context.Context
 
@@ -70,6 +80,36 @@ type FormConfig struct {
 
 // Form renders a <form>: an optional error summary, the fields, a submit button.
 func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
+	method := validateFormConfig(cfg)
+	ctx := cfg.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	body := formBody(method, cfg.Ctx, fields)
+	actions := formSubmitAction(ctx, cfg)
+	errorsHTML := formErrorsIfAny(ctx, cfg)
+	request, plain := splitFormAttrs(cfg.ExtraAttrs)
+
+	return formStyle.WrapHTML(headless.Form(headless.FormProps{
+		Action:           cfg.Action,
+		Method:           method,
+		Errors:           errorsHTML,
+		Actions:          actions,
+		NoValidate:       cfg.NoValidate,
+		Multipart:        cfg.Multipart,
+		SPA:              formShouldSPA(method, cfg, request),
+		LeaveGuard:       cfg.LeaveGuard,
+		LeaveGuardTitle:  cfg.LeaveGuardTitle,
+		LeaveGuardAccept: cfg.LeaveGuardAccept,
+		Request:          request,
+		ID:               cfg.ID,
+		ExtraAttrs:       plain,
+		Parts:            rootClassParts(formRootClass(cfg)),
+	}, formClasses, body...))
+}
+
+func validateFormConfig(cfg FormConfig) string {
 	if cfg.Action == "" {
 		panic("ui: Form requires Action")
 	}
@@ -80,34 +120,41 @@ func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 	if method != "GET" && method != "POST" {
 		panic("ui: Form Method must be GET or POST, got " + method)
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
+	if cfg.SPA && cfg.NativeSubmit {
+		panic("ui: Form cannot set both SPA and NativeSubmit")
 	}
+	return method
+}
 
-	body := make([]render.HTML, 0, len(fields)+2)
-
-	if method == "POST" && cfg.Ctx != nil {
-		if tok := middleware.TokenFromContext(cfg.Ctx); tok != "" {
+func formBody(method string, ctx context.Context, fields []render.HTML) []render.HTML {
+	body := make([]render.HTML, 0, len(fields)+1)
+	if method == "POST" && ctx != nil {
+		if tok := middleware.TokenFromContext(ctx); tok != "" {
 			body = append(body, render.HTML(middleware.CSRFHiddenInput(middleware.MaskCSRFToken(tok))))
 		}
 	}
-	body = append(body, fields...)
+	return append(body, fields...)
+}
 
-	var actions render.HTML
-	if !cfg.HideSubmit {
-		submitLabel := cfg.SubmitLabel
-		if submitLabel == "" {
-			submitLabel = i18nui.FormSave.Text(ctx)
-		}
-		actions = headless.Own(Button(ButtonConfig{Ctx: ctx, Label: submitLabel, Type: "submit"}))
+func formSubmitAction(ctx context.Context, cfg FormConfig) render.HTML {
+	if cfg.HideSubmit {
+		return ""
 	}
-
-	var errorsHTML render.HTML
-	if len(cfg.Errors) > 0 || cfg.Summary != "" {
-		errorsHTML = formErrorsSummary(ctx, "Form", cfg.ID, cfg.Summary, cfg.Errors, cfg.FieldLabels, cfg.FieldIDs, cfg.FieldOrder)
+	submitLabel := cfg.SubmitLabel
+	if submitLabel == "" {
+		submitLabel = i18nui.FormSave.Text(ctx)
 	}
+	return headless.Own(Button(ButtonConfig{Ctx: ctx, Label: submitLabel, Type: "submit"}))
+}
 
+func formErrorsIfAny(ctx context.Context, cfg FormConfig) render.HTML {
+	if len(cfg.Errors) == 0 && cfg.Summary == "" {
+		return ""
+	}
+	return formErrorsSummary(ctx, "Form", cfg.ID, cfg.Summary, cfg.Errors, cfg.FieldLabels, cfg.FieldIDs, cfg.FieldOrder)
+}
+
+func formRootClass(cfg FormConfig) string {
 	rootClass := cfg.Class
 	if cfg.SubmitFullWidth {
 		rootClass = strings.TrimSpace(rootClass + " fui-form--block-actions")
@@ -115,23 +162,20 @@ func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 	if cfg.Wide {
 		rootClass = strings.TrimSpace(rootClass + " fui-form--wide")
 	}
+	return rootClass
+}
 
-	request, plain := splitFormAttrs(cfg.ExtraAttrs)
-	return formStyle.WrapHTML(headless.Form(headless.FormProps{
-		Action:           cfg.Action,
-		Method:           method,
-		Errors:           errorsHTML,
-		Actions:          actions,
-		NoValidate:       cfg.NoValidate,
-		Multipart:        cfg.Multipart,
-		LeaveGuard:       cfg.LeaveGuard,
-		LeaveGuardTitle:  cfg.LeaveGuardTitle,
-		LeaveGuardAccept: cfg.LeaveGuardAccept,
-		Request:          request,
-		ID:               cfg.ID,
-		ExtraAttrs:       plain,
-		Parts:            rootClassParts(rootClass),
-	}, formClasses, body...))
+func formShouldSPA(method string, cfg FormConfig, request html.Attrs) bool {
+	if _, hasSPA := request["data-cui-spa"]; hasSPA && cfg.NativeSubmit {
+		panic("ui: Form cannot set both data-cui-spa and NativeSubmit")
+	}
+	if _, hasRPC := request["data-cui-rpc"]; hasRPC {
+		return false
+	}
+	if _, hasSPA := request["data-cui-spa"]; hasSPA {
+		return false
+	}
+	return (method == "GET" && !cfg.NativeSubmit) || (method == "POST" && cfg.SPA)
 }
 
 func splitFormAttrs(extra html.Attrs) (request, plain html.Attrs) {

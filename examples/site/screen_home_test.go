@@ -1,34 +1,21 @@
 package main
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework/gallery"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
-func TestScreenMockUsesFrameworkComponents(t *testing.T) {
-	h := string(screenMock())
-	for _, want := range []string{
-		"fui-badge--success", "fui-badge--neutral", // ui.StatusBadge
-		`data-cui-comp="ui-data-table"`, // ui.DataTable, not a hand-built <table>
-		`data-cui-comp="ui-card"`,       // ui.Card frames the screen
-		"Acme Corp", "$8,900", "churned", "meridian.local/customers",
-	} {
-		if !strings.Contains(h, want) {
-			t.Errorf("screen mock missing %q\n%s", want, h)
-		}
-	}
-	if strings.Contains(h, "mock-badge") {
-		t.Fatalf("screen mock must not recreate framework badge styling\n%s", h)
-	}
-}
-
-// The home page is the framework's showcase on the stock theme: every class
-// in its markup must be one a kit component emits (fui-* parts, the
-// DataTable's is-* variants, the highlighter's tk-* tokens). A site-invented
-// class renders unstyled now that the site ships no stylesheet.
 func TestHomeMarkupUsesOnlyKitClasses(t *testing.T) {
-	out := string((&HomeScreen{}).Render())
+	out := string(homeTour((&HomeScreen{}).Render()))
 	classRe := regexp.MustCompile(`class="([^"]*)"`)
 	for _, m := range classRe.FindAllStringSubmatch(out, -1) {
 		for _, c := range strings.Fields(m[1]) {
@@ -43,23 +30,220 @@ func TestHomeMarkupUsesOnlyKitClasses(t *testing.T) {
 	}
 }
 
-// Copy and links survive the rebuild onto kit components.
 func TestHomeKeepsCopyAndLinks(t *testing.T) {
-	out := string((&HomeScreen{}).Render())
+	out := body(t, "/")
+	if got := strings.Count(between(out, "<body", "</body>"), "fui-code-block--scroll"); got != 3 {
+		t.Errorf("want all three example bodies to scroll independently, got %d", got)
+	}
 	for _, want := range []string{
-		"Go from idea to a full-stack app, fastr.",
-		"Simple for humans to understand",
-		`href="/get-started"`, `href="/docs/"`,
-		"Numbers you can check.", "contract rules in gofastr verify", "npm packages",
-		"Server-rendered screens, not just an API.",
-		`href="/primitives"`, `href="/framework"`, `href="/agents"`,
-		`href="/interactivity"`, `href="/generator"`, `href="/examples"`,
-		`href="https://barcode.donaldmurillo.com/"`, `rel="external"`,
-		`href="/examples#meridian"`,
+		">Full-stack web apps in Go</h1>", "one developer working with coding agents", "No separate frontend build",
+		"Get started", `href="/get-started"`, "Why GoFastr?", `href="/philosophy"`,
+		"A tour of GoFastr", fmt.Sprintf("Browse %d components", len(gallery.Catalog)),
+		"Progressive hydration", "runtime tree shaking", "Shared layouts", "delta navigation", measuredRuntimeGz(),
+		"Working with agents", "gofastr dev", "gofastr verify", `href="/philosophy/llm.md"`,
+		`href="/#tour-navigation"`, `href="/tour/layout/#tour-navigation"`, `src="/flight.svg"`,
+		"core", "framework", "full-stack",
 		"go install github.com/DonaldMurillo/gofastr/cmd/gofastr@",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("home page lost %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Meridian", "meridian.local", "Built with GoFastr.", "Numbers you can check.", `href="/docs/states"`} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("home page still shows %q", unwanted)
+		}
+	}
+}
+
+func TestHomeLinksToGuides(t *testing.T) {
+	home := body(t, "/")
+	for _, link := range []struct{ path, label string }{
+		{"/components/", fmt.Sprintf("Browse %d components →", len(gallery.Catalog))},
+		{"/docs/browser-runtime", "runtime tree shaking"},
+		{"/docs/layouts", "layout"},
+		{"/agents", "Working with coding agents →"},
+		{"/get-started", "Build your first app →"},
+	} {
+		anchor := regexp.MustCompile(`<a\b[^>]*href="` + regexp.QuoteMeta(link.path) + `"[^>]*>` + regexp.QuoteMeta(link.label) + `</a>`)
+		if !anchor.MatchString(home) {
+			t.Errorf("home page missing %q link to %s", link.label, link.path)
+		}
+		body(t, link.path)
+	}
+}
+
+func TestHomeTourDelta(t *testing.T) {
+	site := newTestApp(t).Router()
+	for _, step := range []struct{ from, to, sample string }{
+		{"/", "/tour/layout/", "NewLayout"},
+		{"/tour/layout/", "/", "SignalName"},
+	} {
+		request := httptest.NewRequest(http.MethodGet, step.to, nil)
+		request.Host = "localhost:8083"
+		request.Header.Set("X-Gofastr-Navigate", "1")
+		request.Header.Set("X-Gofastr-From", step.from)
+		request.Header.Set("X-Gofastr-Fills", "2")
+		response := httptest.NewRecorder()
+		site.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || response.Header().Get("X-Gofastr-Partial") != "true" || response.Header().Get("X-Gofastr-Swap") != "g:/:tour" {
+			t.Fatalf("%s → %s: expected a partial response for the tour slot, got %d %q", step.from, step.to, response.Code, response.Header().Get("X-Gofastr-Swap"))
+		}
+		markup := response.Body.String()
+		if !strings.Contains(markup, step.sample) || strings.Contains(markup, "fui-counter") || strings.Contains(markup, "flight.svg") {
+			t.Errorf("%s: expected the %s sample without the shared hero or counter", step.to, step.sample)
+		}
+	}
+}
+
+func TestHomeDeltaNavigationBetweenDocs(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/components/datepicker", nil)
+	request.Host = "localhost:8083"
+	request.Header.Set("X-Gofastr-Navigate", "1")
+	request.Header.Set("X-Gofastr-From", "/docs/overview")
+	request.Header.Set("X-Gofastr-Fills", "2")
+	response := httptest.NewRecorder()
+	newTestApp(t).Router().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Header().Get("X-Gofastr-Partial") != "true" || !strings.Contains(response.Body.String(), "data-hui-datepicker") {
+		t.Fatal("expected a partial navigation containing the date picker")
+	}
+	if slot := response.Header().Get("X-Gofastr-Swap"); slot != "g:/:docs" {
+		t.Errorf("expected shared docs layout, got swap slot %q", slot)
+	}
+}
+
+func TestE2EHomeReadingOrder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := startE2EServer(t)
+	ctx := newE2EBrowserCtx(t)
+	for _, width := range []int64{1440, 390, 320} {
+		var layout struct {
+			Artwork, TitleFirst, ActionsFirst, ImportsFit bool
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(width, 900),
+			chromedp.Navigate(base+"/"), pageReady(),
+			chromedp.Click(chromedp.CSS(`#tour-dev summary`)),
+			chromedptest.EvalInto(`(() => {
+				const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+				const image = document.querySelector('[aria-label="Hero"] img');
+				const art = image.getBoundingClientRect();
+				const title = bounds('h1');
+				const action = bounds('[aria-label="Hero"] a[href="/get-started"]');
+				const tour = bounds('#tour-html');
+				const tabs = bounds('.fui-code-tabs__nav');
+				const code = document.querySelector('.fui-code-tabs__panel pre');
+				const imports = [...code.querySelectorAll('.fui-code-block__line')].filter(line => line.textContent.includes('github.com/'));
+				return {
+					Artwork: image.naturalWidth > 0 && art.bottom <= title.top && (innerWidth > 390 || (art.left === 0 && art.right === innerWidth)),
+					TitleFirst: title.bottom <= action.top && document.querySelectorAll('main h1').length === 1,
+					ActionsFirst: action.bottom <= tour.top && tabs.top >= tour.bottom && tabs.width > 0,
+					ImportsFit: imports.length > 0 && imports.every(line => line.scrollWidth <= line.clientWidth)
+				};
+			})()`, &layout),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if !layout.Artwork || !layout.TitleFirst || !layout.ActionsFirst || (width == 1440 && !layout.ImportsFit) {
+			t.Errorf("%dpx homepage: %+v", width, layout)
+		}
+	}
+}
+
+func TestE2EHomeTourPreservesCounter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := startE2EServer(t)
+	ctx := newE2EBrowserCtx(t)
+	const kept = `window.tourCounter === document.querySelector('#tour-navigation .fui-counter') && window.tourCounter.querySelector('.fui-counter__value').textContent === '1'`
+	var forward, back bool
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(390, 844),
+		chromedp.Navigate(base+"/"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#tour-navigation .fui-counter__inc`)),
+		waitFor(`document.querySelector('.fui-counter__value').textContent === '1'`),
+		chromedp.Evaluate[chromedp.Void](`window.tourCounter = document.querySelector('#tour-navigation .fui-counter')`),
+		chromedp.Click(chromedp.CSS(`a[href="/tour/layout/#tour-navigation"]`)),
+		waitFor(`location.pathname === '/tour/layout/' && document.querySelector('#tour-navigation pre')?.textContent.includes('NewLayout')`),
+		chromedptest.EvalInto(kept, &forward),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		waitFor(`location.pathname === '/' && document.querySelector('#tour-navigation pre')?.textContent.includes('SignalName')`),
+		chromedptest.EvalInto(kept, &back),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !forward || !back {
+		t.Errorf("counter node and value preserved: forward=%v back=%v", forward, back)
+	}
+}
+
+func TestE2EHomeRuntimeDemo(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := startE2EServer(t)
+	for _, width := range []int64{320, 390} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			checkHomeRuntimeDemo(t, base, width)
+		})
+	}
+}
+
+func checkHomeRuntimeDemo(t *testing.T, base string, width int64) {
+	t.Helper()
+	ctx := newE2EBrowserCtx(t)
+	const requests = `performance.getEntriesByType('resource').filter(entry => entry.name.includes('/runtime/headless-controls.js')).length`
+	const triggerTop = `document.querySelector('[data-cui-open="home-slider"]').offsetTop`
+	const watchOpen = `document.addEventListener('fui:widget-open', ({detail: {root}}) => {
+		const panel = root.querySelector('.cui-panel');
+		if (panel) panel.openHeight = panel.offsetHeight;
+	})`
+	const heights = `(() => {
+		const panel = document.querySelector('dialog:modal .cui-panel');
+		return [panel.openHeight, panel.offsetHeight];
+	})()`
+	var slider, stepper [2]int
+	var before, after int
+	var cold, first, second int
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(width, 844),
+		chromedp.Navigate(base+"/"), pageReady(),
+		waitFor(`document.querySelector('[data-site-runtime-demo]')?.textContent === 'Not loaded'`),
+		chromedptest.EvalInto(requests, &cold),
+		chromedptest.EvalInto(triggerTop, &before),
+		chromedp.Evaluate[chromedp.Void](watchOpen),
+		chromedp.Click(chromedp.CSS(`[data-cui-open="home-slider"]`)),
+		waitFor(`document.querySelector('[data-site-runtime-demo]').textContent === 'Loaded'`),
+		chromedp.SendKeys(chromedp.ID("home-volume"), kb.ArrowRight),
+		waitFor(`document.querySelector('[data-hui-slider-output]')?.textContent === '41'`),
+		waitFor(`!!document.querySelector('link[data-cui-style="ui-slider"]')?.sheet && !!document.querySelector('link[data-cui-style="home-slider"]')?.sheet`),
+		chromedptest.EvalInto(heights, &slider),
+		chromedptest.EvalInto(requests, &first),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('[data-cui-widget="home-slider"]')`),
+		chromedptest.EvalInto(triggerTop, &after),
+		chromedp.Click(chromedp.CSS(`[data-cui-open="home-stepper"]`)),
+		chromedp.Click(chromedp.CSS(`[data-hui-number-input-increment]`)),
+		waitFor(`document.getElementById('home-quantity')?.value === '2'`),
+		waitFor(`document.querySelector('[data-site-runtime-demo]').textContent === 'Reused'`),
+		waitFor(`!!document.querySelector('link[data-cui-style="ui-number-input"]')?.sheet && !!document.querySelector('link[data-cui-style="home-stepper"]')?.sheet`),
+		chromedptest.EvalInto(heights, &stepper),
+		chromedptest.EvalInto(requests, &second),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if cold != 0 || first != 1 || second != 1 {
+		t.Errorf("controls module requests: initial %d, slider %d, stepper %d; want 0, 1, 1", cold, first, second)
+	}
+	if before != after {
+		t.Errorf("opening the slider moved its trigger from %dpx to %dpx", before, after)
+	}
+	for name, sizes := range map[string][2]int{"slider": slider, "stepper": stepper} {
+		if sizes[0] == 0 || sizes[0] != sizes[1] {
+			t.Errorf("%s panel opened at %dpx, settled at %dpx", name, sizes[0], sizes[1])
 		}
 	}
 }

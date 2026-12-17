@@ -82,6 +82,7 @@ func Table(p TableProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
 	w := p.Strings.Resolve()
 	validateTableProps(p)
+	hasContent := tableHasContent(p)
 
 	sortParam := orDefault(p.SortParam, "sort")
 	dirParam := orDefault(p.DirParam, "dir")
@@ -89,11 +90,11 @@ func Table(p TableProps, s Classes) render.HTML {
 	kids := make([]render.HTML, 0, 3)
 	if p.Caption != "" {
 		kids = append(kids, b.El("caption", PartCaption,
-			Attrs(map[string]string{"id": capID}), render.Text(p.Caption)))
+			internalIf(hasContent, Attrs(map[string]string{"id": capID})), render.Text(p.Caption)))
 	}
-	kids = append(kids, tableHead(b, p, w, sortParam, dirParam), tableBody(b, p))
+	kids = append(kids, tableHead(b, p, w, sortParam, dirParam, hasContent), tableBody(b, p, hasContent))
 
-	scrollRegion := b.El("div", PartScroll, tableScrollAttrs(p, capID),
+	scrollRegion := b.El("div", PartScroll, tableScrollAttrs(hasContent, capID),
 		b.El("table", PartTable, Attrs(map[string]string{"role": "table"}), kids...))
 
 	rootKids := make([]render.HTML, 0, 3)
@@ -183,16 +184,13 @@ func tableCaptionID(p TableProps) string {
 	return capID + "-caption"
 }
 
-func tableScrollAttrs(p TableProps, capID string) html.Attrs {
+func tableScrollAttrs(hasContent bool, capID string) html.Attrs {
 	scroll := Attrs(map[string]string{"tabindex": "0", "role": "region"})
 	if capID != "" {
 		scroll["aria-labelledby"] = capID
 	}
 	Mark(scroll, "data-hui-table-scroll")
-	if len(p.Rows) > 0 || p.Empty == "" {
-		scroll = Internal(scroll)
-	}
-	return scroll
+	return internalIf(!hasContent, scroll)
 }
 
 func tableRootAttrs(p TableProps, w *Strings) html.Attrs {
@@ -216,6 +214,20 @@ func (p TableProps) CaptionID() string {
 // p.Summary, matching the data-hui-table-announcement attribute emitted by [Table].
 func TableAnnouncement(p TableProps) string {
 	return tableAnnouncement(p, p.Strings.Resolve())
+}
+
+func tableHasContent(p TableProps) bool {
+	if len(p.Rows) == 0 {
+		return p.Empty != "" && !ownedSlot(p.Empty)
+	}
+	for _, r := range p.Rows {
+		for _, v := range r.Cells {
+			if v != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // tableAnnouncement is the sort sentence plus the caller's Summary; no sort and no Summary is none.
@@ -243,12 +255,12 @@ func tableAnnouncement(p TableProps, w *Strings) string {
 	return sentence
 }
 
-func tableHead(b Box, p TableProps, w *Strings, sortParam, dirParam string) render.HTML {
+func tableHead(b Box, p TableProps, w *Strings, sortParam, dirParam string, hasContent bool) render.HTML {
 	cells := make([]render.HTML, len(p.Columns))
 	for i, col := range p.Columns {
 		cells[i] = tableHeaderCell(b, p, w, col, sortParam, dirParam)
 	}
-	return b.El("thead", PartHead, Attrs(map[string]string{"role": "rowgroup"}),
+	return b.El("thead", PartHead, internalIf(hasContent, Attrs(map[string]string{"role": "rowgroup"})),
 		b.El("tr", PartRow, Attrs(map[string]string{"role": "row"}), cells...))
 }
 
@@ -372,7 +384,7 @@ func scrubControlBytes(s string) string {
 	return b.String()
 }
 
-func tableBody(b Box, p TableProps) render.HTML {
+func tableBody(b Box, p TableProps, hasContent bool) render.HTML {
 	if len(p.Rows) == 0 {
 		if p.Empty == "" {
 			return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}))
@@ -384,15 +396,18 @@ func tableBody(b Box, p TableProps) render.HTML {
 					p.Empty)))
 	}
 	if canFastTableBody(b) {
-		return tableBodyFast(b, p)
+		return tableBodyFast(b, p, hasContent)
 	}
 	rows := make([]render.HTML, len(p.Rows))
 	for i, r := range p.Rows {
 		cells := make([]render.HTML, len(p.Columns))
+		rowContent := false
 		for j, col := range p.Columns {
-			cells[j] = tableBodyCell(b, col, r.Cells[col.Key])
+			content := r.Cells[col.Key]
+			rowContent = rowContent || content != ""
+			cells[j] = tableBodyCell(b, col, content, hasContent)
 		}
-		rows[i] = b.El("tr", PartRow, Attrs(map[string]string{"role": "row", "id": r.ID}), cells...)
+		rows[i] = b.El("tr", PartRow, internalIf(hasContent && !rowContent, Attrs(map[string]string{"role": "row", "id": r.ID})), cells...)
 	}
 	return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}), rows...)
 }
@@ -402,30 +417,38 @@ func canFastTableBody(b Box) bool {
 }
 
 type tableColTemplate struct {
-	key   string
-	open  string
-	close string
+	key       string
+	open      string
+	openEmpty string
+	close     string
 }
 
-func buildTableColTemplates(b Box, cols []Column) []tableColTemplate {
+func buildTableColTemplates(b Box, cols []Column, hasContent bool) []tableColTemplate {
 	tpls := make([]tableColTemplate, len(cols))
 	for j, col := range cols {
-		empty := string(tableBodyCell(b, col, ""))
 		closeTag := "</td>"
 		if col.RowHeader {
 			closeTag = "</th>"
 		}
+		filled := string(tableBodyCell(b, col, "x", hasContent))
+		open := filled[:len(filled)-len(closeTag)-1]
+		openEmpty := open
+		if hasContent {
+			empty := string(tableBodyCell(b, col, "", true))
+			openEmpty = empty[:len(empty)-len(closeTag)]
+		}
 		tpls[j] = tableColTemplate{
-			key:   col.Key,
-			open:  empty[:len(empty)-len(closeTag)],
-			close: closeTag,
+			key:       col.Key,
+			open:      open,
+			openEmpty: openEmpty,
+			close:     closeTag,
 		}
 	}
 	return tpls
 }
 
-func tableBodyFast(b Box, p TableProps) render.HTML {
-	tpls := buildTableColTemplates(b, p.Columns)
+func tableBodyFast(b Box, p TableProps, hasContent bool) render.HTML {
+	tpls := buildTableColTemplates(b, p.Columns, hasContent)
 	bodyEmpty := string(b.El("tbody", PartBody, html.Attrs{"role": "rowgroup"}))
 	bodyOpen := bodyEmpty[:len(bodyEmpty)-len("</tbody>")]
 	rowCls := b.Classes.Class(PartRow)
@@ -440,10 +463,15 @@ func tableBodyFast(b Box, p TableProps) render.HTML {
 	sb.Grow(est)
 	sb.WriteString(bodyOpen)
 	for _, r := range p.Rows {
-		writeTableRowOpen(&sb, rowCls, r.ID)
+		writeTableRowOpen(&sb, rowCls, r.ID, hasContent && tableRowEmpty(r, tpls))
 		for _, t := range tpls {
-			sb.WriteString(t.open)
-			sb.WriteString(string(r.Cells[t.key]))
+			cell := string(r.Cells[t.key])
+			if cell == "" {
+				sb.WriteString(t.openEmpty)
+			} else {
+				sb.WriteString(t.open)
+				sb.WriteString(cell)
+			}
 			sb.WriteString(t.close)
 		}
 		sb.WriteString("</tr>")
@@ -452,10 +480,22 @@ func tableBodyFast(b Box, p TableProps) render.HTML {
 	return render.HTML(sb.String())
 }
 
-func writeTableRowOpen(sb *strings.Builder, rowCls, id string) {
+func tableRowEmpty(r Row, tpls []tableColTemplate) bool {
+	for _, t := range tpls {
+		if r.Cells[t.key] != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func writeTableRowOpen(sb *strings.Builder, rowCls, id string, internal bool) {
 	sb.WriteString("<tr")
 	if rowCls != "" {
 		writeElAttr(sb, "class", rowCls)
+	}
+	if internal {
+		sb.WriteString(` data-cui-internal=""`)
 	}
 	if id != "" {
 		writeElAttr(sb, "id", id)
@@ -463,7 +503,7 @@ func writeTableRowOpen(sb *strings.Builder, rowCls, id string) {
 	sb.WriteString(` role="row">`)
 }
 
-func tableBodyCell(b Box, col Column, content render.HTML) render.HTML {
+func tableBodyCell(b Box, col Column, content render.HTML, hasContent bool) render.HTML {
 	tag := "td"
 	td := Attrs(map[string]string{"role": "cell"})
 	if col.RowHeader {
@@ -477,7 +517,7 @@ func tableBodyCell(b Box, col Column, content render.HTML) render.HTML {
 		td["class"] = cls
 	}
 	return b.El(tag, PartCell,
-		Merge(Safe(col.CellAttrs, "role", "data-label", "class", "scope"), td),
+		Merge(Safe(col.CellAttrs, "role", "data-label", "class", "scope"), internalIf(hasContent && content == "", td)),
 		content)
 }
 

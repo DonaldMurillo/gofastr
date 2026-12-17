@@ -122,6 +122,28 @@ func TestConfirmActionSlotRendersAlertdialog(t *testing.T) {
 	}
 }
 
+func TestConfirmActionCancelUsesWidgetCloseAction(t *testing.T) {
+	_, modal := ConfirmAction(ConfirmActionConfig{
+		Name:         "delete-item",
+		TriggerLabel: "Delete",
+		Title:        "Delete item?",
+		Body:         "Cannot undo.",
+		RPCPath:      "/items/1",
+	})
+	body := string(modal.Definition().Slots[0].Component.Render())
+	cancelIdx := strings.Index(body, ">Cancel<")
+	if cancelIdx < 0 {
+		t.Fatalf("Cancel button missing:\n%s", body)
+	}
+	cancelTag := substringFromTag(body, "<button", cancelIdx)
+	if !strings.Contains(cancelTag, `data-cui-action="close"`) {
+		t.Fatalf("Cancel button must carry data-cui-action=\"close\" so widgets.js closes the dialog; got %s", cancelTag)
+	}
+	if strings.Contains(cancelTag, "data-cui-rpc-close") {
+		t.Fatalf("Cancel button must not rely on data-cui-rpc-close without data-cui-rpc; got %s", cancelTag)
+	}
+}
+
 // substringFromTag returns the substring beginning at the LAST `tagOpen`
 // before `idx` and ending at the first `>` after that point. Used by
 // tests to extract a single tag from a glob of HTML when attribute order

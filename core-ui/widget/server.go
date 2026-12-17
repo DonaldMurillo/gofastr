@@ -559,6 +559,9 @@ func widgetCSS(def Definition) string {
 			"overflow", "auto",
 		).
 		End()
+	ss.Rule(".cui-pos-bottom:has(> .cui-slot > .cui-slot-fill)").
+		Set("block-size", "100%").
+		End()
 	ss.Rule(".cui-pos-bottom > .cui-slot").
 		Set("padding", "{spacing.md} {spacing.lg} {spacing.lg}").
 		End()

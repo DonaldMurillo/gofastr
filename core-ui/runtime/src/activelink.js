@@ -38,21 +38,74 @@
   // A tab strip keeps its rule across the slash too, so an href's query
   // is compared after its path's bare form.
   const bare = (p) => (p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p);
+  // trimURL trims an href's ends as the URL parser does: C0 controls
+  // and space only (sectionMenuTrim on the server), not String.trim's
+  // set, which keeps a leading \x1f ("\x1f#sec" then read as a page
+  // link) and strips a no-break space the parser keeps in a path.
+  const trimURL = (s) => s.replace(/^[\x00- ]+|[\x00- ]+$/g, '');
   // The browser encodes Unicode in pathname while SSR may keep it in href.
   // URL.pathname gives both the same spelling without decoding %2F or %3F
   // into separators, or treating another origin's link as a local route.
+  // A link resolves against the page being matched (at), the way the
+  // browser follows it from there: ?status=open on /orders?page=2 is
+  // /orders?status=open, and /docs/../here is /here.
+  let at = '/';
+  const url = (p) => new URL(p, new URL(at, location.origin));
   const pathKey = (p) => {
     try {
-      const url = new URL(p, location.origin);
-      return url.origin === location.origin ? bare(url.pathname) : p;
+      const u = url(p);
+      return u.origin === location.origin ? bare(u.pathname) : p;
     } catch (_) { return bare(p); }
   };
-  const key = (u) => { const i = u.indexOf('?'); return i < 0 ? pathKey(u) : pathKey(u.slice(0, i)) + u.slice(i); };
+  // The fragment is no part of a link's page: /orders?status=open#details
+  // is current on /orders?status=open. The query is spelled as
+  // URL.search spells it, so /search?q=café is /search?q=caf%C3%A9.
+  // The whole href is parsed, fragment and all, as the browser follows
+  // it: the space in "?status=open #x" is the query's %20, where a cut
+  // at # first left a trailing space the parser trimmed.
+  // The key is bare: it is compared as it is, never bared again
+  // (/orders// is /orders/, not /orders, as the server keys it).
+  const key = (u) => {
+    try { const v = url(u); if (v.origin === location.origin) return bare(v.pathname) + v.search; } catch (_) {}
+    // Another origin's link keeps its spelling, less the fragment, as
+    // the server keys it (sectionMenuURLKey).
+    return u.split('#')[0];
+  };
   // The path without its locale prefix, and the site root a static
   // export's base puts in front of every page.
   const unloc = (p) => (G._unlocalize ? G._unlocalize(p) : p);
   const root = () => pathKey((window.__gofastr_locales?.base || '') + '/');
-  const update = (path, navigated, scope) => {
+  // Whether link is current at path: its exact URL, its screen (a
+  // query-less href outside a tab strip), or its data-cui-match-prefix
+  // section.
+  const matches = (link, href, path, pathOnly, inTabStrip) => {
+    // The screen test reads the href without its fragment: a ? inside
+    // #details?spec is no query.
+    const k = key(href);
+    if (k === key(path || '') || (!k.includes('?') && k === pathKey(pathOnly) && !inTabStrip(link))) return true;
+    if (!link.hasAttribute('data-cui-match-prefix')) return false;
+    // The attribute's VALUE is the prefix when non-empty — the
+    // sidebar emits its MatchPath there, and the owned section can
+    // differ from the href (an overview link deep in a section that
+    // still owns the section root). Empty value keeps the href as
+    // the prefix, the original opt-in spelling.
+    const attrPrefix = (link.getAttribute('data-cui-match-prefix') || '').trim();
+    const hrefPath = (attrPrefix !== '' ? attrPrefix : href).split('?')[0].split('#')[0];
+    // Match on SEGMENT boundaries, and accept the canonical
+    // no-trailing-slash href (/docs) as well as the trailing-slash
+    // form (/docs/), apps register /docs, so requiring the slash
+    // left the ordinary case permanently dark. /docs-old shares a
+    // text prefix with /docs but not a segment, so it stays out.
+    // "/" matches only the root, otherwise every nav link would
+    // match every page. Both sides drop the locale prefix first: a
+    // home link under /es is /es, the root all the same.
+    const hrefBase = pathKey(unloc(hrefPath));
+    const currentBase = pathKey(unloc(pathOnly));
+    const atRoot = hrefBase === '/' || hrefBase === '' || hrefBase === root();
+    return currentBase === hrefBase || (!atRoot && currentBase.startsWith(hrefBase + '/'));
+  };
+  const update = (path, navigated, scope, freshRoot) => {
+    at = path || '/';
     const pathOnly = (path || '').split('?')[0].split('#')[0];
     // Whether the link's nav (or the document, outside one) also holds
     // a link to this path WITH a query: a tab strip, whose current tab
@@ -61,10 +114,17 @@
     const inTabStrip = (link) => {
       const box = link.closest('nav') || document;
       if (!tabsIn.has(box)) {
-        tabsIn.set(box, [...box.querySelectorAll('a[href]')].some((a) => { const h = a.getAttribute('href'); return h.includes('?') && key(h).startsWith(pathKey(pathOnly) + '?'); }));
+        tabsIn.set(box, [...box.querySelectorAll('a[href]')].some((a) => { const h = a.getAttribute('href'), t = trimURL(h); return t && t[0] !== '#' && key(h).startsWith(pathKey(pathOnly) + '?'); }));
       }
       return tabsIn.get(box);
     };
+    // The strip's query-less link to this screen: its "All" tab.
+    const screenLink = (link) => { const k = key(link.getAttribute('href')); return !k.includes('?') && k === pathKey(pathOnly); };
+    // First pass: which links match. A tab strip's nav (or the document)
+    // that holds a match is the second pass's to settle: its other
+    // server-marked tabs are cleared there even in freshly swapped
+    // markup, so the strip never shows two current tabs.
+    const matched = new Map(), stripHit = new Set();
     for (const link of (scope || document).querySelectorAll(LINKS)) {
       const href = link.getAttribute('href');
       if (!href) continue; // server-managed (MatchPath, dynamic), hands off
@@ -75,31 +135,33 @@
       // its own query (a filter tab) can only match the exact URL, and
       // so can its query-less sibling in a tab strip: the "All" tab
       // (/orders) stays dark on /orders?status=open and on its pages.
-      if (href.startsWith('#')) continue;
-      let active = key(href) === key(path || '') || (!href.includes('?') && pathKey(href) === pathKey(pathOnly) && !inTabStrip(link));
-      if (!active && link.hasAttribute('data-cui-match-prefix')) {
-        // The attribute's VALUE is the prefix when non-empty — the
-        // sidebar emits its MatchPath there, and the owned section can
-        // differ from the href (an overview link deep in a section that
-        // still owns the section root). Empty value keeps the href as
-        // the prefix, the original opt-in spelling.
-        const attrPrefix = (link.getAttribute('data-cui-match-prefix') || '').trim();
-        const hrefPath = (attrPrefix !== '' ? attrPrefix : href).split('?')[0].split('#')[0];
-        // Match on SEGMENT boundaries, and accept the canonical
-        // no-trailing-slash href (/docs) as well as the trailing-slash
-        // form (/docs/), apps register /docs, so requiring the slash
-        // left the ordinary case permanently dark. /docs-old shares a
-        // text prefix with /docs but not a segment, so it stays out.
-        // "/" matches only the root, otherwise every nav link would
-        // match every page. Both sides drop the locale prefix first: a
-        // home link under /es is /es, the root all the same.
-        const hrefBase = pathKey(unloc(hrefPath));
-        const currentBase = pathKey(unloc(pathOnly));
-        const atRoot = hrefBase === '/' || hrefBase === '' || hrefBase === root();
-        if (currentBase === hrefBase || (!atRoot && currentBase.startsWith(hrefBase + '/'))) {
-          active = true;
-        }
-      }
+      // The URL parser trims the href's ends first: " #sec" is a
+      // fragment and " " names no page, as sectionMenuMatcher reads them.
+      const t = trimURL(href);
+      if (!t || t[0] === '#') continue;
+      const active = matches(link, href, path, pathOnly, inTabStrip);
+      matched.set(link, active);
+      if (active && inTabStrip(link)) stripHit.add(link.closest('nav') || document);
+    }
+    // A section menu marks one current link, as its server render does:
+    // an exact lead or item first, then any lead or item, then the first
+    // group heading. A heading linking /orders/?status=open over an item
+    // linking /orders?status=open lit both. The server's own mark on a
+    // matching link wins while it is this URL's (no navigation yet, or
+    // markup the navigation just swapped in): an item set Active by hand
+    // after an earlier link to the same page stayed lit beside it. Every
+    // other link in a menu that has a winner is cleared, whoever marked it.
+    const SM = '[data-cui-comp="cui-section-menu"]', menus = new Map();
+    for (const [link, active] of matched) {
+      const m = active && link.closest(SM);
+      if (m) (menus.get(m) || menus.set(m, []).get(m)).push(link);
+    }
+    const ssr = (a) => (!navigated || freshRoot?.contains(a)) && a.getAttribute('aria-current') === 'page';
+    const rank = (a) => (a.classList.contains('cui-section-menu__group-label') ? 2 : key(a.getAttribute('href')) === key(path || '') ? 0 : 1) + (ssr(a) ? 0 : 3);
+    for (const [m, hits] of menus) menus.set(m, hits.sort((a, b) => rank(a) - rank(b))[0]);
+    for (let [link, active] of matched) {
+      const win = menus.get(link.closest(SM));
+      if (win) active = win === link;
       if (active) {
         link.setAttribute('aria-current', 'page');
         link.classList.add('active');
@@ -111,10 +173,14 @@
         // the host's CSS keys on. Only a group INSIDE the link's own
         // <nav> is one: a <details> that wraps the whole nav (the site
         // header's phone drawer) is a menu, and opening it on load put
-        // the drawer over every page.
+        // the drawer over every page. A group already open is not
+        // written: the write alone is an open-attribute change that a
+        // persistent disclosure would store as the reader's choice.
         const nav = link.closest('nav');
         for (let group = link.parentElement; nav && group && group !== nav; group = group.parentElement) {
-          if (group.tagName === 'DETAILS') group.open = true;
+          // The open is this sweep's, not the reader's: the mark keeps
+          // a persistent disclosure from storing it.
+          if (group.tagName === 'DETAILS') { if (!group.open) { group._huiTransientOpen = true; group.open = true; } }
           else if (group.hasAttribute('data-hui-sidebar-group')) group.setAttribute('open', '');
           // The button dialect uses a sibling panel, not <details>. Open
           // every controlling ancestor, keeping its ARIA and hidden in sync.
@@ -127,7 +193,7 @@
             }
           }
         }
-      } else if (link.classList.contains('active') || (navigated && link.hasAttribute('data-cui-activelink')) || link.hasAttribute('data-cui-match-prefix')) {
+      } else if (win || link.classList.contains('active') || (link.hasAttribute('data-cui-activelink') && ((navigated && !(freshRoot && freshRoot.contains(link))) || (inTabStrip(link) && (stripHit.has(link.closest('nav') || document) || screenLink(link))))) || link.hasAttribute('data-cui-match-prefix')) {
         // Clear what this module stamped (the class is our marker) and
         // what was HANDED to it: a data-cui-activelink link (the
         // sidebar marks every leaf so its first-paint aria-current is
@@ -140,9 +206,14 @@
         // old link. Host-rendered navs with neither (pagination, server
         // breadcrumbs) keep owning their attributes; a runtime sweep
         // must not strip them. The data-cui-activelink handover only
-        // covers navigations: with none, the server's mark stays.
+        // covers navigations: with none, the server's mark stays, except
+        // in a tab strip, where another tab matched the URL exactly or
+        // the mark sits on the strip's query-less "All" tab for this
+        // screen, current only at its exact URL (/orders, dark on
+        // /orders?page=2). A query-less link to another screen in the
+        // same nav keeps the server's mark.
         link.removeAttribute('aria-current');
-        link.classList.remove('active');
+        link.classList.remove('active', 'is-active');
       }
     }
   };
@@ -167,25 +238,61 @@
   };
 
   G._updateActiveLink = update;
+  let swept = false; // a navigation's own sweep ran after this loaded
   window.addEventListener('gofastr:navigate', (e) => {
-    update((e.detail && e.detail.path) || location.pathname + location.search, true);
+    const d = e.detail || {};
+    swept = true;
+    G._navRoot = null; // boot's copy for a late load; this listener has the root
+    update(d.path || location.pathname + location.search, true, null, d.root);
     alternates();
   });
   // Widget chrome (the sidebar's phone drawer) mounts after load and is
   // served without the page's current path, and no navigation follows
   // its mount: sweep the announced root so its nav marks the page the
   // drawer opened over. Scoped to the root, so the page is not swept.
+  // While a navigation is in flight before commit, location already
+  // holds the speculative destination while G._navBase names the page
+  // still shown. Both navigators clear it as their swap commits, before
+  // gofastr:navigate, so a drawer opened by a listener of that event
+  // marks the destination; a cold envelope load is pending all the same
+  // (it takes its epoch and moves the router's path before the module
+  // lands, and _navBase stays set until its swap commits).
   document.addEventListener('fui:widget-open', (e) => {
     const root = e.detail && e.detail.root;
-    if (root && root.querySelectorAll) update(location.pathname + location.search, true, root);
-    alternates();
+    const pending = G._navBase != null;
+    if (root && root.querySelectorAll) update(pending ? G._navBase : location.pathname + location.search, true, root);
+    if (!pending) alternates();
   });
   // Correct the highlight for wherever the page is NOW, SSR covered the
   // initial URL, but a navigation may have happened before idle load.
   // Boot's navigate listener records one in G._navigated; without it
   // the sweep only stamps matches and leaves the handed-over marks.
-  update(location.pathname + location.search, !!G._navigated);
-  alternates();
+  // It also keeps the latest navigation's swapped root (G._navRoot):
+  // the marks its server wrote inside are the new page's and stay,
+  // while a stale mark outside it is cleared. Taken once and dropped,
+  // so no detached root outlives the load.
+  const first = () => {
+    const navRoot = G._navRoot;
+    G._navRoot = null;
+    update(location.pathname + location.search, !!G._navigated, null, navRoot);
+    alternates();
+  };
+  // A navigation still loading has already pushed its URL, so location
+  // names a page that may never render: a failed fetch, or a leave
+  // guard that keeps the page, rolls the URL back, and nothing sweeps
+  // again. Both navigators (and the leave guard's rollback) clear
+  // G._navBase and then the root's aria-busy when the live one settles:
+  // the first sweep waits for that. A navigation that commits meanwhile
+  // is swept by the listener above, so the wait then has nothing to do.
+  if (G._navBase == null) first();
+  else {
+    const mo = new MutationObserver(() => {
+      if (G._navBase != null) return;
+      mo.disconnect();
+      if (!swept) first();
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['aria-busy'] });
+  }
 
   (G.loadedModules ||= {}).activelink = true;
 })();

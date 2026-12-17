@@ -219,22 +219,28 @@ func exportedHTMLFuncs(t *testing.T, dir string) []string {
 			t.Fatal(err)
 		}
 		for _, d := range af.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Recv != nil || !fd.Name.IsExported() || fd.Type.TypeParams != nil {
-				continue
-			}
-			res := fd.Type.Results
-			if res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 {
-				continue
-			}
-			if sel, ok := res.List[0].Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "HTML" {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "render" {
-					out = append(out, fd.Name.Name)
-				}
+			if fd, ok := d.(*ast.FuncDecl); ok && returnsOnlyRenderHTML(fd) {
+				out = append(out, fd.Name.Name)
 			}
 		}
 	}
 	return out
+}
+
+func returnsOnlyRenderHTML(fd *ast.FuncDecl) bool {
+	if fd.Recv != nil || !fd.Name.IsExported() {
+		return false
+	}
+	res := fd.Type.Results
+	if res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 {
+		return false
+	}
+	sel, ok := res.List[0].Type.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "HTML" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == "render"
 }
 
 // TestKitMarksInternalSubtrees renders each component twice: with a
@@ -679,7 +685,11 @@ var kitComponents = []kitComponent{
 	{name: "CopyButton", fn: CopyButton},
 	{name: "ShortID", fn: ShortID, required: []string{"Value"}},
 	{name: "Counter", fn: Counter, prep: prepZero("Slice")},
-	{name: "DataTable", fn: DataTable, prep: prepSet("Pages", 3, "Page", 1)},
+	{name: "DataTable", fn: DataTable[render.HTML], prep: func(args []reflect.Value) {
+		prepSet("Pages", 3, "Page", 1)(args)
+		args[2] = reflect.ValueOf([]ColumnOf[render.HTML]{HTMLColumn(Column{Header: "Name"}, func(value render.HTML) render.HTML { return value })})
+	}},
+	{name: "DataTableRows", fn: DataTableRows, prep: prepSet("Pages", 3, "Page", 1)},
 	{name: "DateField", fn: DateField},
 	{name: "DateTimeField", fn: DateTimeField},
 	{name: "DetailList", fn: DetailList},
@@ -708,6 +718,7 @@ var kitComponents = []kitComponent{
 	{name: "Gallery", fn: Gallery},
 	{name: "Gauge", fn: Gauge, prep: prepSet("Bands", nil, "Value", 50.0, "Min", 0.0, "Max", 100.0)},
 	{name: "GlobalSearch", fn: GlobalSearch},
+	{name: "GlobalSearchRows", fn: GlobalSearchRows},
 	{name: "Grid", fn: Grid},
 	{name: "Heatmap", fn: Heatmap, prep: prepSet("Values", [][]float64{{1}}, "Rows", []string{"r"}, "Cols", []string{"c"})},
 	{name: "Hero", fn: Hero},
@@ -798,8 +809,9 @@ var kitComponents = []kitComponent{
 	{name: "SkeletonTimeline", fn: SkeletonTimeline},
 	{name: "SkipLink", fn: SkipLink},
 	{name: "Slider", fn: Slider},
-	{name: "SortableList", fn: SortableList},
-	{name: "SortableListItems", fn: SortableListItems},
+	{name: "SortableList", fn: SortableList, prep: prepZero("Name")},
+	{name: "SortableList/form", fn: SortableList, prep: prepZero("RPCPath")},
+	{name: "SortableListItems", fn: SortableListItems, prep: prepZero("Name")},
 	{name: "Spacer", fn: Spacer},
 	{name: "Sparkline", fn: Sparkline, prep: prepSet("Values", []float64{1, 3, 2}, "Shape", SparklineArea)},
 	{name: "Spinner", fn: Spinner},
@@ -863,6 +875,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.ComboboxRows", fn: headless.ComboboxRows},
 	{name: "headless.ConditionalField", fn: headless.ConditionalField},
 	{name: "headless.Container", fn: headless.Container},
+	{name: "headless.CopyButton", fn: headless.CopyButton},
 	{name: "headless.Counter", fn: headless.Counter},
 	{name: "headless.DetailList", fn: headless.DetailList, required: []string{"Value"}},
 	{name: "headless.Disclosure", fn: headless.Disclosure, required: []string{"Summary"}},
@@ -886,6 +899,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.MultiSelect", fn: headless.MultiSelect},
 	{name: "headless.NotificationBell", fn: headless.NotificationBell, prep: prepSet("Attr", "")},
 	{name: "headless.NumberInput", fn: headless.NumberInput},
+	{name: "headless.OneTimeCode", fn: headless.OneTimeCode},
 	{name: "headless.OptimisticAction", fn: headless.OptimisticAction},
 	{name: "headless.PageHeader", fn: headless.PageHeader},
 	{name: "headless.Pagination", fn: headless.Pagination, prep: prepSet("Pages", 3, "Page", 1)},
@@ -903,8 +917,9 @@ var kitComponents = []kitComponent{
 	{name: "headless.SidebarRegion", fn: headless.SidebarRegion, prep: prepSet("Href", "")},
 	{name: "headless.Skeleton", fn: headless.Skeleton},
 	{name: "headless.Slider", fn: headless.Slider},
-	{name: "headless.SortableItems", fn: headless.SortableItems},
-	{name: "headless.SortableList", fn: headless.SortableList},
+	{name: "headless.SortableItems", fn: headless.SortableItems, prep: prepZero("Name")},
+	{name: "headless.SortableList", fn: headless.SortableList, prep: prepZero("Name")},
+	{name: "headless.SortableList/form", fn: headless.SortableList, prep: prepZero("RPCPath")},
 	{name: "headless.Spacer", fn: headless.Spacer, prep: prepSet("Grow", 1)},
 	{name: "headless.Spinner", fn: headless.Spinner},
 	{name: "headless.Stack", fn: headless.Stack},
@@ -917,6 +932,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.TableOfContents", fn: headless.TableOfContents},
 	{name: "headless.Tabs", fn: headless.Tabs},
 	{name: "headless.Selection", fn: headless.Selection, required: []string{"Bar", "Body"}},
+	{name: "headless.SelectionItem", fn: headless.SelectionItem, required: []string{"Content"}},
 	{name: "headless.Tag", fn: headless.Tag},
 	{name: "headless.TagInput", fn: headless.TagInput},
 	{name: "headless.Textarea", fn: headless.Textarea},

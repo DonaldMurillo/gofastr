@@ -141,13 +141,6 @@ func buttonCSS(t style.Theme) string {
   border-color: var(--color-border);
   box-shadow: var(--fui-button-state-shadow, var(--ui-button-shadow, var(--shadow-xs)));
 }
-.fui-button--secondary:hover { background: var(--color-surface-soft); }
-.fui-button--secondary[aria-pressed="true"],
-.fui-button--ghost[aria-pressed="true"] {
-  background: var(--color-primary);
-  color: var(--color-primary-fg);
-  border-color: var(--color-primary);
-}
 /* QuietUntilDirty: the leave guard sets data-hui-dirty on the form
    and on a control naming it by form=; until then the button reads
    as idle, in body text so its label and chips keep their contrast. */
@@ -161,7 +154,20 @@ func buttonCSS(t style.Theme) string {
   color: var(--color-text);
   border-color: transparent;
 }
-.fui-button--ghost:hover { background: var(--color-surface-soft); }
+.fui-button--secondary:hover:not([aria-pressed="true"]),
+.fui-button--ghost:hover:not([aria-pressed="true"]) {
+  background: var(--color-surface-soft);
+}
+.fui-button--secondary[aria-pressed="true"],
+.fui-button--ghost[aria-pressed="true"] {
+  background: var(--color-primary);
+  color: var(--color-primary-fg);
+  border-color: var(--color-primary);
+}
+.fui-button--secondary[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]),
+.fui-button--ghost[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]) {
+  background-image: linear-gradient(color-mix(in oklab, currentColor 12%, transparent), color-mix(in oklab, currentColor 12%, transparent));
+}
 
 /* The icon part: sized by the glyph it carries, never squeezed by the
    label's own line box. */
@@ -275,10 +281,14 @@ func codeBlockCSS(_ style.Theme) string {
   border-radius: var(--radii-full, 9999px);
   background: var(--ui-code-block-status-color, var(--color-success, #166534));
 }
-[data-cui-comp="ui-code-block"] .fui-code-block__file { color: var(--color-code-text, #E4E4E7); }
+[data-cui-comp="ui-code-block"] .fui-code-block__file {
+  color: var(--color-code-text, #E4E4E7);
+  overflow-wrap: anywhere;
+}
 [data-cui-comp="ui-code-block"] .fui-code-block__meta {
   margin-inline-start: auto;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: calc(var(--spacing-sm, 4px) * 2.5);
 }
@@ -544,12 +554,16 @@ func formFieldCSS(_ style.Theme) string {
 .fui-field__error::first-letter,
 .fui-field > [data-hui-field-error]::first-letter { text-transform: uppercase; }
 /* A reserved error node (headless.FieldProps.ReserveError) ships empty
-   so a script can fill it without re-rendering. Empty, it must not
-   take a grid row: the row gap under every reserved field would be
-   space reserved for words that are not there. It returns the moment
-   anything is written into it, because :empty stops matching. */
+   so a script can fill it without re-rendering or resizing the form.
+   Hold one line of height while invisible so errors appear and clear
+   in place without shifting the submit button under the pointer;
+   fields without ReserveError omit the node altogether. */
 .fui-field__error:empty,
-.fui-field > [data-hui-field-error]:empty { display: none; }
+.fui-field > [data-hui-field-error]:empty {
+  min-block-size: calc(var(--text-sm, 0.875rem) * var(--leading-normal, 1.5));
+  min-block-size: 1lh;
+  visibility: hidden;
+}
 /* Below a stated width every field stacks, whatever the theme asked
    for. After the placement rules above on purpose: at equal
    specificity the later rule wins, and a hint or error left in column
@@ -562,8 +576,12 @@ func formFieldCSS(_ style.Theme) string {
 .fui-input {
   /* Fill the field track: the control track is minmax(0, 1fr), so an
      unsized <input> otherwise keeps its intrinsic ~20ch width
-     instead of the panel/container width. */
+     instead of the panel/container width. max-width/min-width keep
+     WebKit/iOS Safari native temporal controls from pushing past cards. */
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   box-sizing: border-box;
   /* Density owns the touch target: --fui-density-control-h is the
      theme's control height (44px comfortable, 36px compact). */
@@ -577,6 +595,19 @@ func formFieldCSS(_ style.Theme) string {
   font: inherit;
   font-size: var(--text-sm);
   transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+/* iOS Safari's default UA appearance on date/datetime/time inputs adds
+   horizontal chrome outside width: 100% (overflowing bordered cards) and
+   centers the formatted value; resetting appearance keeps the native iOS
+   picker popover while honoring border-box width and start alignment. */
+.fui-input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: start;
+}
+.fui-input::-webkit-date-and-time-value {
+  text-align: start;
+  min-height: 1.5em;
 }
 .fui-input::placeholder { color: var(--color-text-subtle); }
 /* iOS Safari zooms the page into a focused control whose text is under
@@ -593,6 +624,12 @@ func formFieldCSS(_ style.Theme) string {
      toggle (WCAG 1.4.1 — info conveyed by more than color alone). */
   border-color: var(--color-danger, #B91C1C);
   box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
+}
+.fui-input:disabled {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text-muted, #52525B);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
 }
 /* A control an InputGroup wraps fills the field's control track, and
    a whole Field inside a group keeps the group from overflowing: the
@@ -976,11 +1013,11 @@ func avatarCSS(_ style.Theme) string {
 }
 
 func formCSS(_ style.Theme) string {
-	return `.fui-form { display: grid; gap: var(--spacing-xl, 24px); grid-template-columns: 1fr; max-inline-size: var(--ui-form-max, 42rem); }
+	return `.fui-form { display: grid; gap: var(--spacing-xl, 24px); grid-template-columns: minmax(0, 1fr); max-inline-size: var(--ui-form-max, 42rem); }
 .fui-form--wide { max-inline-size: none; }
 /* Fields sit a step further apart than a field's own label and control,
    so each label reads as belonging to the control under it. */
-.fui-form__body { display: grid; gap: var(--spacing-lg, 16px); grid-template-columns: 1fr; }
+.fui-form__body { display: grid; gap: var(--spacing-lg, 16px); grid-template-columns: minmax(0, 1fr); }
 .fui-form__actions {
   display: flex;
   justify-content: flex-end;
@@ -1714,15 +1751,34 @@ func dataTableCSS(_ style.Theme) string {
 @container (max-width: 21rem) {
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr {
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "lead title end" "lead subtitle end" "lead meta end" "lead detail end";
+    grid-template-areas: "lead title end" "lead subtitle end";
     column-gap: var(--spacing-md, 8px);
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-lead)) {
     grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title end" "subtitle end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-meta, > .is-phone-detail) {
+    grid-template-areas: "lead title end" "lead subtitle end" "lead meta end" "lead detail end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-meta, > .is-phone-detail):not(:has(> .is-phone-lead)) {
     grid-template-areas: "title end" "subtitle end" "meta end" "detail end";
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail,
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { justify-self: start; }
+}
+@container (17rem <= width <= 21rem) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) {
+    grid-template-columns: auto minmax(0, 1fr) fit-content(40%);
+    grid-template-areas: "lead title meta" "lead subtitle detail";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)):not(:has(> .is-phone-lead)) {
+    grid-template-columns: minmax(0, 1fr) fit-content(40%);
+    grid-template-areas: "title meta" "subtitle detail";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) > :is(.is-phone-meta, .is-phone-detail) {
+    justify-self: end;
+  }
 }` + inlineScrollEdgesCSS(`[data-cui-comp="ui-data-table"] .fui-data-table__scroll`)
 }
 

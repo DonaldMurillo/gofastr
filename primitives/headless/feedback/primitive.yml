@@ -14,6 +14,7 @@ code:
   - framework/headless/system.go
   - framework/headless/disclosure.go
   - framework/headless/disclosure_behavior.go
+  - framework/headless/copy.go
   - framework/headless/copy_behavior.go
   - framework/headless/copy.js
   - framework/headless/selectioncopy_behavior.go
@@ -92,7 +93,7 @@ invariants:
   - id: toggle-keeps-one-name
     rule: A ToggleAction's aria-label is IdleLabel in both states unless the caller set one, and an OptimisticAction renders no aria-label.
     enforced_by:
-      - test: framework/headless.TestToggleButtonsKeepOneName
+      - test: framework/headless.TestToggleActionKeepsOneName
   - id: untoggle-endpoint-implies-untoggle
     rule: A ToggleAction renders data-hui-action-untoggle when AllowUntoggle or UntoggleEndpoint is set, carrying the endpoint, or empty for a local revert.
     enforced_by:

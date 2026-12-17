@@ -301,7 +301,7 @@ func TestKiln_RPCFormControlCarriesValue(t *testing.T) {
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		// kiln-app body class satisfies _kilnOK so _dispatchKiln runs.
+		// kiln-app body class satisfies _dispatchKiln's gate so it runs.
 		fmt.Fprint(w, `<!doctype html><html><head><title>kiln</title></head><body class="kiln-app">
 <form id="picker">
   <div class="fui-segmented" role="radiogroup" aria-label="Plan" data-count="2">

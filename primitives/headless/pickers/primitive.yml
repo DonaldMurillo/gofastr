@@ -50,6 +50,10 @@ invariants:
     rule: Rating renders its radios in order 1..Max, so DOM order is reading order and native arrows move the way the stars read.
     enforced_by:
       - test: framework/headless.TestRatingRadioContract
+  - id: rating-icon-forbids-ids
+    rule: headless.Rating panics when a custom Icon carries an id attribute, because the glyph repeats once per choice.
+    enforced_by:
+      - test: framework/ui.TestRatingCustomIconRejectsIDs
   - id: combobox-carrier-is-not-a-form
     rule: The combobox's RPC carrier around the input is a div, never a form, so a combobox inside a host form cannot close it.
     enforced_by:
