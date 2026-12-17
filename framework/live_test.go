@@ -14,10 +14,12 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -225,6 +227,18 @@ func (f *liveFixture) version(uid, id string) string {
 	return f.app.Live().Version(f.ent, row)
 }
 
+// pastVersion waits until the clock is past the updated_at version v, so
+// the next write gets a newer version: two writes in one microsecond tie.
+func pastVersion(v string) {
+	us, err := strconv.ParseInt(strings.TrimPrefix(v, "v"), 10, 64)
+	if err != nil || !strings.HasPrefix(v, "v") {
+		return
+	}
+	for time.Now().UnixMicro() <= us {
+		time.Sleep(50 * time.Microsecond)
+	}
+}
+
 func TestLiveSyncRendersWhatChanged(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, db)
@@ -378,6 +392,7 @@ func TestLiveMutation(t *testing.T) {
 		// The body and headers core-ui/live's live-write module sends.
 		path := livehub.MutationPath(f.ent + "set")
 		v := f.version("u1", n1)
+		pastVersion(v)
 
 		rec, out := f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "fresh", "v": v}, map[string]string{livehub.ConnHeader: "tab1"})
 		if rec.Code != http.StatusOK || out.Cur == nil || out.Cur.F["title"] != "fresh" || out.V == v || out.V == "" || out.Cur.V != out.V {
