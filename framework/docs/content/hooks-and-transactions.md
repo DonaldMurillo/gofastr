@@ -94,7 +94,8 @@ blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
   and `Search`. The ids run in one grouped query per 400. The query checks
   each related row's target by its key (a correlated `EXISTS`), so its
   cost follows the page and its links, not the size of the target table.
-  A many-to-many whose join table is its own target table is refused.
+  A many-to-many whose join table is its own target table, in any letter
+  case, is refused.
 - `Count` and `Exists` refuse an include the caller may not read, as `List`
   does.
 - `Get` and `List` includes, and `NestedFilters`, check that the caller may
