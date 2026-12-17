@@ -111,6 +111,13 @@ type PushResult struct {
 	Dropped         int64   `json:"dropped"`
 	AudienceQueries uint64  `json:"audience_queries"`
 	PushesPerWrite  float64 `json:"pushes_per_write"`
+	// Syncs are live data syncs (POST /__gofastr/live) and the bytes they
+	// answered; zero on a path that pushes rows instead.
+	Syncs         uint64  `json:"live_syncs"`
+	SyncBytes     uint64  `json:"live_sync_bytes"`
+	SyncsPerWrite float64 `json:"live_syncs_per_write"`
+	// SyncMillis is the mean wall time the SUT spent answering one sync.
+	SyncMillis float64 `json:"live_sync_ms"`
 }
 
 type Wire struct {
@@ -132,11 +139,17 @@ type Deliveries struct {
 	Unauthorized  int `json:"unauthorized"`
 	Misrouted     int `json:"misrouted"`
 	DependentRows int `json:"dependent_rows"`
+	// Superseded counts the delivered writes the client never saw at
+	// their own version: a later version of the same row arrived first and
+	// stood in for them, timed at its arrival.
+	Superseded int `json:"superseded"`
 	// Doc notices and cursors.
-	DocExpected     int `json:"doc_expected"`
-	DocDelivered    int `json:"doc_delivered"`
-	CursorExpected  int `json:"cursor_expected"`
-	CursorDelivered int `json:"cursor_delivered"`
+	DocExpected      int `json:"doc_expected"`
+	DocDelivered     int `json:"doc_delivered"`
+	DocSuperseded    int `json:"doc_superseded"`
+	CursorExpected   int `json:"cursor_expected"`
+	CursorDelivered  int `json:"cursor_delivered"`
+	CursorSuperseded int `json:"cursor_superseded"`
 }
 
 type Mutations struct {
@@ -241,7 +254,10 @@ func (r *Result) judge() {
 	v(d.Duplicates > 0, "%d fragments arrived twice", d.Duplicates)
 	v(d.DocDelivered < d.DocExpected, "%d document notices lost", d.DocExpected-d.DocDelivered)
 	v(r.Mutations.Failed > 0, "%d mutations failed", r.Mutations.Failed)
-	v(r.Mutations.Conflicts > 0, "%d mutations hit a version conflict, but every writer owns its own row", r.Mutations.Conflicts)
+	v(r.Mutations.Conflicts > 0 && r.Scenario.Contention == 0, "%d mutations hit a version conflict, but every writer owns its own row", r.Mutations.Conflicts)
+	if m := r.Mutations; r.Scenario.Contention > 0 && m.Attempted > 0 {
+		r.Notes = append(r.Notes, fmt.Sprintf("%d of %d contended writes got a 409 because another write moved the version first (%.0f%%)", m.Conflicts, m.Attempted, 100*float64(m.Conflicts)/float64(m.Attempted)))
+	}
 	v(r.Queries.Failed > 0, "%d list queries failed", r.Queries.Failed)
 	v(r.Queries.Leaks > 0, "%d list rows outside the caller's scope", r.Queries.Leaks)
 	v(r.Queries.Wrong > 0, "%d list rows that fail the view's own filter", r.Queries.Wrong)

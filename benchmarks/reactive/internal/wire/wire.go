@@ -150,4 +150,12 @@ type HTTPStats struct {
 	CursorPosts     uint64 `json:"cursor_posts"`
 	Pages           uint64 `json:"pages"`
 	MembershipEdits uint64 `json:"membership_edits"`
+	// LiveSyncs and LiveSyncBytes count POST /__gofastr/live and the
+	// bytes it answered; LiveMutations counts POST /__gofastr/live/m/*.
+	// All three stay zero on a path that does not use live data.
+	LiveSyncs     uint64 `json:"live_syncs"`
+	LiveSyncBytes uint64 `json:"live_sync_bytes"`
+	// LiveSyncNanos is the wall time the SUT spent in those syncs.
+	LiveSyncNanos uint64 `json:"live_sync_nanos"`
+	LiveMutations uint64 `json:"live_mutations"`
 }

@@ -39,15 +39,24 @@ type receipt struct {
 	island  string
 	causeID int
 	causeV  int
+	// version is what the fragment shows: the row's version, the doc's
+	// revision or the cursor's sequence, whatever write caused the push.
+	version int
 	attrs   map[string]string
+	// sent is when the live sync that brought it started; dependent marks
+	// a row a sync re-sent at the same version because its blocker count
+	// moved. Both are unset on the baseline's pushes.
+	sent      time.Time
+	dependent bool
 }
 
 type client struct {
 	user    int
-	kind    string // "list" or "doc"
+	kind    string // "list", "doc", or "issue" (one issue's live fields)
 	screen  string
 	project int
 	doc     int
+	issue   int // the issue an "issue" client shows
 	root    string
 	http    *http.Client
 	session string
@@ -74,6 +83,8 @@ type client struct {
 	fetching, refetch bool
 	docReads          []span
 	docVisible        []stamp // revision visible after a snapshot read
+	live              liveState
+	onScreen          func(*client, string)
 	pageReads         []span
 	refreshVisible    []stamp // state ok again after a grant
 	revokeVisible     []stamp // revoked marker arrived
@@ -99,9 +110,13 @@ func newClient(root string, transport http.RoundTripper, user int, kind string) 
 		http: &http.Client{Transport: transport, Jar: jar, Timeout: 0}}
 	c.project = fixture.ViewProject(user)
 	c.doc = fixture.DocOfProject(c.project)
-	if kind == "doc" {
+	switch kind {
+	case "doc":
 		c.screen = "/d/" + strconv.Itoa(c.doc)
-	} else {
+	case "issue":
+		c.issue = fixture.ContendedIssue(c.project)
+		c.screen = "/i/" + strconv.Itoa(c.issue)
+	default:
 		c.screen = "/p/" + strconv.Itoa(c.project)
 	}
 	return c, nil
@@ -192,6 +207,7 @@ func (c *client) loadPage(ctx context.Context) error {
 	defer c.mu.Unlock()
 	c.pageReads = append(c.pageReads, span{start, time.Now()})
 	c.sseURL, c.session = sse, u.Query().Get("session")
+	c.livePage(page)
 	for _, st := range wire.Elements(page, "screen") {
 		seq := uint64(wire.Int(st, "seq"))
 		if seq >= c.stateSeq {
@@ -244,6 +260,7 @@ func (c *client) connect(ctx context.Context, onScreen func(*client, string)) er
 		return fmt.Errorf("sse %d: status %d", c.user, res.StatusCode)
 	}
 	c.mu.Lock()
+	c.onScreen = onScreen
 	c.stream = res.Body
 	c.streamGen++
 	gen := c.streamGen
@@ -267,6 +284,7 @@ func (c *client) disconnect() {
 	c.mu.Lock()
 	s := c.stream
 	c.stream = nil
+	c.live.conn = "" // no sync until the next stream names its connection
 	c.mu.Unlock()
 	if s != nil {
 		s.Close()
@@ -278,6 +296,7 @@ func (c *client) read(ctx context.Context, body io.Reader, gen int, ready chan s
 	signal := sync.OnceFunc(func() { close(ready) })
 	defer signal()
 	var event string
+	var id uint64
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {
@@ -288,7 +307,20 @@ func (c *client) read(ctx context.Context, body io.Reader, gen int, ready chan s
 			c.mu.Unlock()
 			return
 		}
-		event = c.line(strings.TrimRight(line, "\r\n"), event, signal, onScreen)
+		line = strings.TrimRight(line, "\r\n")
+		switch {
+		case strings.HasPrefix(line, "id:"):
+			id, _ = strconv.ParseUint(strings.TrimSpace(line[len("id:"):]), 10, 64)
+			continue
+		case strings.HasPrefix(line, "data:") && event == "live":
+			c.liveFrame(ctx, strings.TrimSpace(line[len("data:"):]), id)
+			continue
+		case strings.HasPrefix(line, "data:"):
+			c.liveIDFrame(id)
+		case line == "":
+			id = 0
+		}
+		event = c.line(line, event, signal, onScreen)
 	}
 }
 
@@ -317,12 +349,17 @@ func (c *client) receive(island, fragment string, onScreen func(*client, string)
 	now := time.Now()
 	a := wire.Attrs(fragment)
 	id, v := wire.Cause(a)
-	if strings.HasPrefix(island, wire.CursorIsland) {
+	shown := wire.Int(a, "v")
+	switch {
+	case strings.HasPrefix(island, wire.CursorIsland):
 		id, v = wire.Int(a, "cursor"), wire.Int(a, "cseq")
+		shown = v
+	case strings.HasPrefix(island, wire.DocIsland):
+		shown = wire.Int(a, "rev")
 	}
 	c.mu.Lock()
 	c.lastEvent = now
-	c.receipts = append(c.receipts, receipt{at: now, island: island, causeID: id, causeV: v, attrs: a})
+	c.receipts = append(c.receipts, receipt{at: now, island: island, causeID: id, causeV: v, version: shown, attrs: a})
 	var screenState string
 	switch {
 	case strings.HasPrefix(island, wire.IssueIsland):
@@ -418,4 +455,7 @@ func (t *throttled) Read(p []byte) (int, error) {
 	return t.r.Read(p)
 }
 
-var errStopped = errors.New("stopped")
+var (
+	errStopped   = errors.New("stopped")
+	errNoTrigger = errors.New("the page has no write trigger for that value")
+)

@@ -108,6 +108,9 @@ func (c *client) converged(t *stored, cv *Convergence) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.kind == "issue" {
+		return c.recordMatches(t, example)
+	}
 	if c.kind == "doc" {
 		want := t.revisions[c.doc]
 		if c.docRev != want {
@@ -127,6 +130,23 @@ func (c *client) converged(t *stored, cv *Convergence) bool {
 		example("user %d project %d: state %q", c.user, c.project, c.state)
 	}
 	return c.rowsMatch(t, cv, example) && ok
+}
+
+// recordMatches compares the live fields an issue client shows with the
+// stored row.
+func (c *client) recordMatches(t *stored, example func(string, ...any)) bool {
+	want := t.issues[c.issue]
+	r := c.live.recs["issues#"+itoa(c.issue)]
+	if r == nil {
+		example("user %d issue %d: shows no record", c.user, c.issue)
+		return false
+	}
+	status, priority := r.slot("status").html, r.slot("priority").html
+	if r.v == "w"+itoa(want.Version) && status == want.Status && priority == want.Priority {
+		return true
+	}
+	example("user %d issue %d: shows %s %s/%s, stored w%d %s/%s", c.user, c.issue, r.v, status, priority, want.Version, want.Status, want.Priority)
+	return false
 }
 
 // rowsMatch compares every issue of c's project with the stored row.

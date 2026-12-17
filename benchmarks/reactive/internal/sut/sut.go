@@ -17,11 +17,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/wire"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -29,6 +31,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib" // registers "sqlite3"
@@ -41,6 +44,9 @@ type Config struct {
 	Delivery string
 	// MaxOpenConns bounds the pool; SQLite allows one writer at a time.
 	MaxOpenConns int
+	// LiveWindow, when both are set, bounds the window live stale marks
+	// batch over (framework.WithLiveWindow). Zero keeps the defaults.
+	LiveWindowMin, LiveWindowMax time.Duration
 }
 
 // Server is a built SUT.
@@ -62,6 +68,7 @@ type Server struct {
 
 type httpCounters struct {
 	mutations, mutationErrors, conflicts, lists, docReads, cursorPosts, pages, membership atomic.Uint64
+	liveSyncs, liveSyncBytes, liveSyncNanos, liveMutations                                atomic.Uint64
 }
 
 // New opens the database, seeds it on first use and builds the app.
@@ -86,17 +93,23 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s.DB = db
-	fw := framework.NewApp(framework.WithDB(db))
+	opts := []framework.AppOption{framework.WithDB(db)}
+	if cfg.LiveWindowMin > 0 && cfg.LiveWindowMax >= cfg.LiveWindowMin {
+		opts = append(opts, framework.WithLiveWindow(cfg.LiveWindowMin, cfg.LiveWindowMax))
+	}
+	fw := framework.NewApp(opts...)
 	s.App = fw
 	if err := s.registerEntities(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	fw.Use(s.authenticate)
+	fw.Use(s.countLive)
 
 	ui := app.NewApp("Reactive bench")
 	ui.Register("/p/{id}", &projectScreen{s: s}, nil)
 	ui.Register("/d/{id}", &docScreen{s: s}, nil)
+	ui.Register("/i/{id}", &issueScreen{s: s}, nil)
 	s.Host = uihost.New(ui)
 	fw.Mount(s.Host)
 
@@ -129,11 +142,14 @@ func (s *Server) Serve(ln net.Listener) error { return s.App.Serve(ln) }
 
 func (s *Server) registerEntities() error {
 	off := false
-	register := func(name string, fields []schema.Field) error {
+	registerKeyed := func(name string, key []string, fields []schema.Field, rels ...entity.Relation) error {
 		return s.App.TryEntity(name, framework.EntityConfig{
-			Table: name, PrimaryKey: []string{"id"}, Fields: fields, Unmanaged: true,
+			Table: name, PrimaryKey: key, Fields: fields, Unmanaged: true, Relations: rels,
 			Timestamps: &off, Exposure: &framework.ExposureConfig{CRUD: &off},
 		})
+	}
+	register := func(name string, fields []schema.Field, rels ...entity.Relation) error {
+		return registerKeyed(name, []string{"id"}, fields, rels...)
 	}
 	id := schema.Field{Name: "id", Type: schema.Int, Required: true}
 	project := schema.Field{Name: "project", Type: schema.Int, Required: true}
@@ -146,7 +162,16 @@ func (s *Server) registerEntities() error {
 		{Name: "updated_at", Type: schema.Int, Required: true},
 	}
 	if err := errors.Join(
-		register("issues", s.fields),
+		// blockers: the issues that block this one, through issue_links.
+		// Only Reader.CountRelated reads it (the native path); the
+		// baseline counts open blockers with its own query.
+		register("issues", s.fields, entity.ManyToMany("blockers", "issues", "issue_links", "blocked", "blocker")),
+		// The link table is the app's, like every other table here. Left
+		// unregistered, auto-migrate would take it for a pivot it owns and
+		// refuse to boot over its missing cascading foreign keys.
+		registerKeyed("issue_links", []string{"blocker", "blocked"}, []schema.Field{
+			{Name: "blocker", Type: schema.Int, Required: true},
+			{Name: "blocked", Type: schema.Int, Required: true}}),
 		register("documents", []schema.Field{id, project,
 			{Name: "title", Type: schema.String, Required: true},
 			{Name: "body", Type: schema.Text, Required: true},
@@ -248,6 +273,42 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"token": s.token(n)})
 }
+
+// countLive counts the live data endpoints' requests and the bytes a sync
+// answers, which the load generator reports next to the bus's pushes.
+func (s *Server) countLive(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/__gofastr/live":
+			s.http.liveSyncs.Add(1)
+			start := time.Now()
+			defer func() { s.http.liveSyncNanos.Add(uint64(time.Since(start))) }()
+			w = &countingWriter{ResponseWriter: w, n: &s.http.liveSyncBytes}
+		case strings.HasPrefix(r.URL.Path, "/__gofastr/live/m/"):
+			s.http.liveMutations.Add(1)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type countingWriter struct {
+	http.ResponseWriter
+	n *atomic.Uint64
+}
+
+func (c *countingWriter) Write(b []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(b)
+	c.n.Add(uint64(n))
+	return n, err
+}
+
+func (c *countingWriter) ReadFrom(r io.Reader) (int64, error) {
+	n, err := io.Copy(c.ResponseWriter, r)
+	c.n.Add(uint64(n))
+	return n, err
+}
+
+func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // scoped is a caller-scoped context for in-process entity reads.
 func scoped(ctx context.Context) context.Context { return framework.WithReadHooks(ctx) }

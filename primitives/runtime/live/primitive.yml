@@ -20,9 +20,10 @@ invariants:
       - test: core-ui/runtime.TestLiveChunkGetsFramesAndIDs
       - test: core-ui/live.TestLiveClosedStreamsFramesAreNotReplayed
   - id: one-sync-in-flight
-    rule: At most one POST /__gofastr/live is in flight per page; frames that arrive during it lead to exactly one more sync after it settles.
+    rule: At most one POST /__gofastr/live is in flight per page; frames that arrive during it lead to exactly one more sync after it settles, which starts as long after it as it took, never more than 100 ms.
     enforced_by:
       - test: core-ui/live.TestLiveCoalescesFramesIntoOneSyncInFlight
+      - test: core-ui/live.TestLiveSyncGapAfterASlowSyncIsCapped
   - id: syncs-are-numbered-per-page
     rule: Each sync carries g, numbered from 1 per page and never reset, a new connection or a retry included, so every replica orders the page's syncs the same way.
     enforced_by:

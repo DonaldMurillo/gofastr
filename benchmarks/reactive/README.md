@@ -2,7 +2,11 @@
 
 This benchmark measures what live updates cost a GoFastr server when many people work on the same data at once. A small issue tracker (the SUT) runs as a child process under fixed limits. A separate load generator drives 100 headless clients against it through the real protocol: page load, the one `/__gofastr/sse` bus, and JSON actions. When a run ends, the generator compares what every client shows with the database.
 
-The first recorded run is the `baseline` delivery path in [`results/baseline/`](results/baseline/REPORT.md). The same harness reruns unchanged against a new delivery path, so the two reports compare directly.
+The first recorded run is the `baseline` delivery path in [`results/baseline/`](results/baseline/REPORT.md). The same harness reruns against the `native` path, which uses the framework's live data (`framework/live`), so the two reports compare directly:
+
+```powershell
+go run ./benchmarks/reactive/cmd/reactive-load -label native -delivery native
+```
 
 ## Run it
 
@@ -30,8 +34,25 @@ A full run takes about ten minutes. Useful flags:
 | `-warmup`, `-steady` | `3s`, `30s` | unmeasured warmup, then the measured window per scenario |
 | `-gomaxprocs`, `-gomemlimit` | `2`, `128MiB` | set on the SUT and read back from it |
 | `-memory-cap-mib` | `1024` | hard cap where the OS supports one, `0` for none |
+| `-profile` | off | save the SUT's CPU profile over each measured window, and its allocation profile at both ends, beside the results (`<scenario>.cpu.pprof`, `.allocs0.pprof`, `.allocs1.pprof`; diff the two with `go tool pprof -base`) |
+| `-live-window-min`, `-live-window-max` | framework default | the SUT's `framework.WithLiveWindow` |
+| `-client-gap` | `100ms` | a what-if: the live clients' wait between syncs instead of the browser's, a duration, `adaptive` (as long as the last sync took, at most 100 ms) or `flight` (20 ms, or 100 ms when a mark arrived while the last sync was in flight). The report notes it |
 
-`go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in process, three clients, about a second. It checks that a write reaches a reader of the project, never an outsider, and never a user whose membership was revoked. The timed runs never start from `go test`.
+### Before and after
+
+`compare.sh` runs the comparison the PR reports: the `baseline` delivery on the framework from before the live data work (`e89d80d8e`), then `native` on this checkout, back to back, with this checkout's load generator and the same flags. The benchmark landed after `e89d80d8e`, so the script builds the "before" SUT in a temporary worktree of `e89d80d8e` with `benchmarks/reactive` taken from `04ac051d45`, the benchmark's first commit, and refuses to run if that commit changed anything outside `benchmarks/`. Run it on a quiet host, from the repository root:
+
+```bash
+WORK=D:/reactive-compare benchmarks/reactive/compare.sh
+```
+
+It writes `results/baseline-before/` and `results/native/`, each with a `sut-source.txt` naming the code its SUT was built from, and `results/COMPARE.md`, one table per scenario with both runs and the second's ratio to the first. `STEADY` (default `30s`), `SCENARIOS` (default `all`), `OUT`, `LABEL_BEFORE` and `LABEL_AFTER` override the defaults, and extra arguments go to both `reactive-load` runs. `WORK` holds the worktree, the binaries and the databases; set it, or the script uses `mktemp -d`. To compare any other runs:
+
+```bash
+go run ./benchmarks/reactive/cmd/reactive-compare -o results/COMPARE.md results/<label> results/<label>
+```
+
+`go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in process per delivery path, a few clients, a few seconds. On every path it checks that a write reaches a reader of the project, never an outsider (on its own screen, or on the writer's project opened by URL), and never a user whose membership was revoked. On both live paths it also checks that a grant brings the rows back without a page read. On `native` it syncs a row region the screen dropped at the revocation, as a client that kept it would, and checks that the server answers it with no row. On `native` it drives the contention mutation. A write from the version the page shows commits and reaches a reader. A write from an older version gets a 409, and the page then shows the value written first. An outsider's issue screen has no write buttons, and a hand-built post gets a 404. The timed runs never start from `go test`.
 
 ## The app
 
@@ -62,6 +83,22 @@ Everything between "a write committed" and "a fragment is queued for a session" 
 
 `App.ProjectEvent` refuses headless entities, so the baseline filters by permission by hand.
 
+`native` ([`internal/sut/native.go`](internal/sut/native.go)) uses `App.Live()` instead. The bus carries only stale marks; each open screen posts one sync to `POST /__gofastr/live` and the framework renders the stale regions again as the viewer. The project screen is split per row, the shape to use for a list whose rows change one at a time:
+
+- The screen is a region that depends only on `live.OnActor("memberships", "member")`, the viewer's own memberships, so a write never re-renders it. It renders the revoked marker, or the list with each row inside a region of its own.
+- A row region depends on `live.On("issues", "id")` and renders its row with its open-blocker count, about 0.3 KiB.
+- Every read goes through `App.Reader`, so the entity read hooks decide what the viewer sees. Open-blocker counts come from `Reader.CountRelated` over a `blockers` many-to-many relation through `issue_links`, under the same hooks.
+- The screen hands the rows it read to the row regions it renders through the context, so a screen of 100 rows reads one list and one count, not 100 of each. A row region synced on its own reads its row through the Reader, and answers empty when the viewer may no longer read it.
+- The handlers are unchanged. After a write commits, the delivery calls `Changed` for every row it changed, the dependents whose open-blocker count moved included, naming both `project` and `id`: a `By` column left out counts as unknown and would mark every row region. A document save calls `Changed` on the document, and the document screen is a region too.
+- A membership change calls `Changed` on `memberships` with the user. That user's screen re-renders as the revoked marker and drops its row regions. The screen answers that marker instead of not-found, so it stays subscribed and a later grant brings the rows back.
+- Carets stay on the island push path, with the baseline's code. The live API has no ephemeral lane: it was cut from the framework on purpose.
+
+`native-screen` ([`internal/sut/native_screen.go`](internal/sut/native_screen.go)) keeps the coarse shape to measure what per-row regions save: the project screen is one region on `live.On("issues", "project")` and the memberships, so every write re-renders all 100 rows, about 17 KiB, for every viewer of the project. Everything else is `native`'s.
+
+On both live paths the load generator's clients speak the live protocol, following `core-ui/live/live.js` and `liveregion.js`. A client reads the hello frame and the stale marks on the same stream and posts syncs with the descriptors and tags the page rendered. It keeps one sync in flight, waits 100 ms after the last one, folds marks that land meanwhile into the next, resyncs everything on `{"r":1}` or a skipped event id, and backs off from 250 ms to 10 s on a 5xx or 429. A client that reconnects resyncs on the new stream's hello and reads no page. When the screen's region answers, the row regions inside it are replaced: the old ones go in the next sync's `drop` and the new ones subscribe in it, as `live.js` does when it scans new content.
+
+The contention workload uses the live mutation API, and that code sits apart in `internal/sut/native_contention.go` and `internal/load/records.go`. The issue screen renders status and priority with `Field` and one `Field.Option` button per value. A click posts `/__gofastr/live/m/issue-status` or `issue-priority` (a mutation is bound to its field) with the version the page shows. The mutation reads the row through `App.Reader`, so an outsider gets a 404, and answers `ErrConflict` when the version moved, which the framework sends as a 409 with that column's current value. It then claims the row with `UPDATE ... WHERE version = ?`, so of two writers that read the same version, one commits and the other gets the 409. The client follows `livewrite.js`: it writes from the version the page shows, keeps a field from moving backward, and takes the 409's value as the one the page shows. A 409 is not a violation in this workload. The report notes the conflict rate.
+
 ## Scenarios
 
 | Name | Load |
@@ -75,23 +112,27 @@ Everything between "a write committed" and "a fragment is queued for a session" 
 | `relational-queries` | 20 writers, plus 20 clients running the list query at 2/s |
 | `membership-churn` | 20 writers; 10 users lose and regain the membership behind their open screen every 2 s |
 | `slow-and-reconnect` | 50 writers; 10 clients read their stream at 2 KiB/s, 10 others drop and reopen it every 5 s |
-| `optimistic-contention` | recorded as pending: it needs optimistic client updates, which the baseline does not have |
+| `optimistic-contention` | `native` only, pending on `baseline` and `native-screen`, which has no optimistic mutation endpoint. 3 viewers of each project sit on its first issue's screen (`/i/{id}`) and set its status or priority at the same instant, twice a second, with the version their page shows; the other clients watch their project screens |
 
 ## What it measures
 
-From the SUT, diffed across the measured window: CPU time, peak RSS and peak commit, allocations, GC cycles and pause quantiles, database queries, execs, prepares and transactions, pushes, push bytes and bus drops. The SUT reports its own counters at `/__bench/stats`.
+From the SUT, diffed across the measured window: CPU time, peak RSS and peak commit, allocations, GC cycles and pause quantiles, database queries, execs, prepares and transactions, pushes, push bytes and bus drops, and live syncs with the bytes they answered and the mean time the SUT spent in one. The SUT reports its own counters at `/__bench/stats`.
 
-From the clients: mutation latency, time to visible update (write start to the fragment arriving at each reader), document and grant latencies, wire bytes in both directions, list query latency and size, failed and conflicting mutations, and whether each client converged with the database.
+From the clients: mutation latency, time to visible update (write start to the fragment arriving at each reader), split on the live paths into `live_part_write` (the write until its answer), `live_part_mark` (the answer until the first stale mark after it: the bus and the stale window), `live_part_queue` (that mark until the sync that showed the row left: the client's gap and a sync in flight) and `live_part_sync` (that sync's round trip), document and grant latencies, wire bytes in both directions, list query latency and size, failed and conflicting mutations, and whether each client converged with the database.
 
 The generator samples its own CPU and its schedule lag and reports them apart from the server's. If it ran short of cores or left actions late, the scenario carries a warning, because the SUT then saw less load than the scenario asks for. It also samples the whole host's CPU and reports what other processes used during each window. When that passes a quarter of the cores, the scenario carries a warning too: the SUT shared the machine, and its latencies are worse than a quiet host would give.
 
 A scenario fails if any of these happen: a reader at full speed misses a row, a row reaches a user after the revocation, a fragment arrives twice or on the wrong screen, a mutation fails or conflicts, a list returns a row outside the caller's scope, or a client at full speed does not match the database after the drain. Slow clients that fall behind, rows missed during a reconnect, and lost cursor positions are warnings, and each one is counted in the report.
+
+Every path coalesces. The baseline's mailbox keeps the newest frame per island, and a live sync reads the newest row, so two quick writes to one issue can reach a reader as the second version only. On every path, a write counts as delivered when its version or a newer one of the same row reaches the reader, whatever write caused the push, timed at that arrival. The report counts the writes delivered that way, never seen at their own version ("by a later version"), apart from the rest. Document revisions and cursor moves follow the same rule. A row re-sent at the same version because its open-blocker count moved counts as a dependent row. A churned user's screen also fails the scenario if any sync that started after the revoke and answered before the grant showed it rows.
 
 ## Layout
 
 ```
 cmd/reactive-sut     the SUT binary
 cmd/reactive-load    the load generator
+cmd/reactive-compare runs side by side, as markdown
+compare.sh           the before and after comparison
 internal/fixture     the deterministic data set
 internal/sut         app, schema, handlers, delivery seam, counting SQL driver
 internal/load        clients, scenarios, accounting, convergence check, report

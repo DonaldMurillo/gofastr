@@ -164,9 +164,11 @@ func TestLiveClosedStreamsFramesAreNotReplayed(t *testing.T) {
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
-	until(t, ctx, `window.__gofastr.sseStatus?.connected && (window.__gofastr._liveq || []).length > 0`)
+	// Poll fails on undefined, so each condition is a boolean even before
+	// sse.js has loaded.
+	until(t, ctx, `!!(window.__gofastr?.sseStatus?.connected && window.__gofastr._liveq?.length)`)
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('push').remove()`))
-	until(t, ctx, `!window.__gofastr.sseStatus.connected`)
+	until(t, ctx, `window.__gofastr?.sseStatus?.connected === false`)
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('spot').innerHTML = `+js(f.option("42", "priority", "urgent"))+`; window.__gofastr.loadModule('live-write')`))
 	until(t, ctx, `!!window.__gofastr.loadedModules?.['live-write']`)
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
@@ -177,4 +179,32 @@ func TestLiveClosedStreamsFramesAreNotReplayed(t *testing.T) {
 	if n := f.syncCount(); n != 0 {
 		t.Errorf("%d syncs on a closed connection (first: %+v)", n, f.syncAt(0))
 	}
+}
+
+// After a slow sync the next one waits as long as it took, but never
+// more than 100 ms: one slow answer does not stall the page.
+func TestLiveSyncGapAfterASlowSyncIsCapped(t *testing.T) {
+	f := newFake(t, listPage)
+	a := open(t, f)
+	f.mu.Lock()
+	n := len(f.syncs)
+	f.syncHook = func(i int) chan struct{} {
+		if i != n {
+			return nil
+		}
+		g := make(chan struct{})
+		time.AfterFunc(600*time.Millisecond, func() { close(g) })
+		return g
+	}
+	f.mu.Unlock()
+	f.set("42", "priority", "urgent", true)
+	waitFor(t, "the slow sync", func() bool { return f.syncCount() > n })
+	// A change while it is in flight needs one more sync after it.
+	f.set("43", "status", "done", true)
+	waitFor(t, "the next sync", func() bool { return f.syncCount() > n+1 })
+	next, slow := f.times(n+1, n)
+	if gap := next.Sub(slow); gap > 300*time.Millisecond || gap < 50*time.Millisecond {
+		t.Fatalf("the sync after a 600 ms one came %v after it, want about 100 ms", gap)
+	}
+	until(t, a, texts("43", "status")+` === 'done,done'`)
 }
