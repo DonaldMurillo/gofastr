@@ -85,10 +85,6 @@ func WithRequest(ctx context.Context, r *http.Request) context.Context {
 	return context.WithValue(ctx, requestContextKey{}, r)
 }
 
-// requestOrigin is r's scheme and host as the browser sees them: the scheme of an absolute
-// request target, else clientip.Scheme's, which is https on a TLS connection or when a trusted
-// proxy (clientip.TrustedFrom on ctx, else r.Context()) forwards X-Forwarded-Proto: https,
-// and http otherwise.
 func requestOrigin(ctx context.Context, r *http.Request) string {
 	scheme := ""
 	if r.URL != nil {

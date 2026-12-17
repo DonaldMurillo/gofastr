@@ -7,6 +7,9 @@ code:
   - framework/headless/choice.go
   - framework/headless/validation.go
   - framework/headless/upload.go
+  - framework/headless/otp.go
+  - framework/headless/otp_behavior.go
+  - framework/headless/otp.js
   - framework/headless/leaveguard_behavior.go
   - framework/headless/when_behavior.go
 invariants:
@@ -238,6 +241,14 @@ invariants:
     enforced_by:
       - test: framework/headless.TestUploadAnnouncesWhatWasChosen
       - test: framework/headless.TestSweepFormsFileUploadRefusesWhatItCannotLabel
+  - id: one-time-code-submits-canonical-value
+    rule: OneTimeCode renders a single named canonical input with autocomplete="one-time-code" alongside segmented digit cells synced by headless-otp, panics on invalid Name, Digits or GroupSize, and sanitizes initial values to ASCII digits.
+    enforced_by:
+      - test: framework/headless.TestOneTimeCodeStructureAndDefaults
+      - test: framework/headless.TestOneTimeCodeGroupSizeAndValueSanitization
+      - test: framework/headless.TestOneTimeCodePanicsOnInvalidProps
+      - test: framework/headless.TestE2E_OneTimeCodeTypingPasteKeyboardAndFormSubmit
+      - test: framework/headless.TestE2E_OneTimeCodeCanonicalAutofill
 decisions:
   - id: request-is-its-own-seam
     date: 2026-11-16

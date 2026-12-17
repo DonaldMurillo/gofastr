@@ -1,6 +1,8 @@
 package primitives
 
 import (
+	"bufio"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -278,4 +280,180 @@ func TestAcceptedDecisionsHaveDateAndRejected(t *testing.T) {
 	for _, ns := range c.NorthStars {
 		check("northstars/"+ns.ID, ns.Decisions)
 	}
+}
+
+type commentCeiling struct {
+	dir     string
+	codeBps int
+	testBps int
+}
+
+var (
+	genGoHeader = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$|^//gofastr:generated`)
+	goDirective = regexp.MustCompile(`^//(go:|gofastr:|nolint|line |export )|// ?\+build`)
+)
+
+//gofastr:test-reads *.go
+func TestCommentRatioStaysUnderCeiling(t *testing.T) {
+	root := filepath.Join("..", "..")
+	ceilings := []commentCeiling{
+		{dir: ".", codeBps: 577, testBps: 1137},
+		{dir: "core", codeBps: 610, testBps: 1125},
+		{dir: "core-ui", codeBps: 533, testBps: 1437},
+		{dir: "framework", codeBps: 579, testBps: 1139},
+		{dir: "battery", codeBps: 545, testBps: 1051},
+		{dir: "cmd", codeBps: 272, testBps: 988},
+		{dir: "internal", codeBps: 386, testBps: 948},
+		{dir: "kiln", codeBps: 1890, testBps: 1295},
+		{dir: "examples", codeBps: 975, testBps: 1343},
+	}
+	for _, c := range ceilings {
+		codeC, codeT, testC, testT := countGoComments(t, filepath.Join(root, c.dir))
+		checkCommentBps(t, c.dir, "code", codeC, codeT, c.codeBps)
+		checkCommentBps(t, c.dir, "tests", testC, testT, c.testBps)
+	}
+}
+
+func checkCommentBps(t *testing.T, dir, kind string, comments, total, maxBps int) {
+	t.Helper()
+	if total == 0 {
+		t.Fatalf("%s (%s): no Go lines counted", dir, kind)
+	}
+	gotBps := comments * 10000 / total
+	if gotBps > maxBps {
+		t.Errorf("%s (%s): comment ratio %.2f%% (%d/%d) exceeds ceiling %.2f%% — move rules into primitives/ instead of adding code comments",
+			dir, kind, float64(gotBps)/100, comments, total, float64(maxBps)/100)
+	}
+}
+
+func countGoComments(t *testing.T, dir string) (codeC, codeT, testC, testT int) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if skipCommentDir(d.Name(), path != dir) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") {
+			return nil
+		}
+		c, n, gen := scanGoFileComments(t, path)
+		if gen {
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), "_test.go") {
+			testC += c
+			testT += n
+		} else {
+			codeC += c
+			codeT += n
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codeC, codeT, testC, testT
+}
+
+func skipCommentDir(name string, nested bool) bool {
+	if name == "testdata" || name == "vendor" || name == "node_modules" {
+		return true
+	}
+	return nested && (name == ".git" || name == "dist")
+}
+
+func scanGoFileComments(t *testing.T, path string) (comments, total int, generated bool) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimLeft(sc.Text(), " \t")
+		if line == "" {
+			continue
+		}
+		if genGoHeader.MatchString(line) {
+			return 0, 0, true
+		}
+		total++
+		if strings.HasPrefix(line, "//") && !goDirective.MatchString(line) {
+			comments++
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return comments, total, false
+}
+
+const (
+	nonWebsiteMarkdownCeiling = 84
+	docsDirMarkdownCeiling    = 9
+)
+
+//gofastr:test-reads *.md
+func TestNonWebsiteDocsStayUnderCeiling(t *testing.T) {
+	root := filepath.Join("..", "..")
+	total, docsCount := countNonWebsiteMarkdown(t, root)
+	if total > nonWebsiteMarkdownCeiling {
+		t.Errorf("non-website markdown count = %d > ceiling %d — add user docs to the website (framework/docs/content/) and rules to primitives/", total, nonWebsiteMarkdownCeiling)
+	}
+	if docsCount > docsDirMarkdownCeiling {
+		t.Errorf("docs/ markdown count = %d > ceiling %d — add user docs to the website (framework/docs/content/) and rules to primitives/", docsCount, docsDirMarkdownCeiling)
+	}
+}
+
+func countNonWebsiteMarkdown(t *testing.T, root string) (total, docsCount int) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if skipDocDir(rel, d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".md") {
+			return nil
+		}
+		total++
+		if strings.HasPrefix(rel, "docs/") {
+			docsCount++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return total, docsCount
+}
+
+func skipDocDir(rel, name string) bool {
+	if rel == "." {
+		return false
+	}
+	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+		return true
+	}
+	switch name {
+	case "testdata", "vendor", "node_modules", "dist":
+		return true
+	}
+	return rel == "evals" || rel == "framework/docs/content" || rel == "examples/site"
 }

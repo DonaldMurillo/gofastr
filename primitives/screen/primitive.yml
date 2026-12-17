@@ -52,6 +52,14 @@ invariants:
     rule: RenderPage and RenderPartial return their Result variant's HTML through renderedHTML, which returns HTML for allow and an alternate, an error naming the Result variant for a redirect or a block, and an error naming the kind for any other decision.
     enforced_by:
       - test: core-ui/app.TestRenderPageAndPartialAnswerDecisionsAlike
+  - id: request-origin-trusts-configured-proxies
+    rule: WithRequest derives render.RequestOrigin from an explicit request URL scheme or clientip.Scheme using trusted proxies from ctx (falling back to r.Context() only when ctx sets no override), and UIHost propagates its effective proxy policy across pages, partials, error pages and inline widgets.
+    enforced_by:
+      - test: core-ui/app.TestWithRequestCarriesOrigin
+      - test: core-ui/app.TestOriginSchemeTrustsOnlyProxies
+      - test: core-ui/app.TestOriginSchemeReadsTrustedProxiesFromCtx
+      - test: framework/uihost.TestTrustedProxiesReachRenderedRequestOrigin
+      - test: framework/uihost.TestTrustedProxiesReachErrorPagesAndInlineWidgets
 decisions:
   - id: not-found-through-the-pipeline
     date: 2026-11-20
