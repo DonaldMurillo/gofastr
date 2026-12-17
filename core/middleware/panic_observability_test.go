@@ -311,3 +311,74 @@ func TestRecoveryLogCarriesTracingSpanContext(t *testing.T) {
 		t.Fatalf("recovery log trace_id = %q, want ended span trace_id %q", capHandler.traceID, wantTraceID)
 	}
 }
+
+// TestRecoveryLogsCyclicPanicValue: a panic value whose fmt rendering
+// recurses forever, a map holding itself, overflowed the stack inside
+// Recovery's log line and killed the process. Recovery now logs it as its
+// Go type, with or without Tracing in between, and answers 500.
+func TestRecoveryLogsCyclicPanicValue(t *testing.T) {
+	cyclic := func(http.ResponseWriter, *http.Request) {
+		m := map[string]any{}
+		m["self"] = m
+		panic(m)
+	}
+	for name, inner := range map[string]http.Handler{
+		"recovery":         http.HandlerFunc(cyclic),
+		"recovery+tracing": Tracing()(http.HandlerFunc(cyclic)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := &scrubtest.Sink{}
+			h := RecoveryFn(func() *slog.Logger { return slog.New(logs) })(inner)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/cyclic", nil))
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status %d, want 500", rec.Code)
+			}
+			if got := logs.Get("error"); got != "<map[string]interface {}>" {
+				t.Fatalf("logged error %q, want the type fallback", got)
+			}
+			if got := logs.Get("path"); got != "/cyclic" {
+				t.Fatalf("logged path %q, want /cyclic", got)
+			}
+			if got := logs.Get("method"); got != http.MethodPost {
+				t.Fatalf("logged method %q, want POST", got)
+			}
+		})
+	}
+}
+
+// TestTimeoutLatePanicLogsCyclicValue: the late-panic watcher had the same
+// fmt.Sprint as Recovery, so a cyclic value panicked after the 504 killed
+// the process from the watcher goroutine.
+func TestTimeoutLatePanicLogsCyclicValue(t *testing.T) {
+	logs := &scrubtest.Sink{}
+	scrubtest.InstallDefault(t, logs)
+	h := Timeout(30 * time.Millisecond)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+		m := map[string]any{}
+		m["self"] = m
+		panic(m)
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && logs.Get("error") == "" {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := logs.Get("error"); got != "<map[string]interface {}>" {
+		t.Fatalf("late-panic logged error %q, want the type fallback", got)
+	}
+}
+
+// TestPanicWrappersRenderCyclicValues: Timeout and Compress re-raise a panic
+// inside an error wrapper, and whatever recovers it, net/http's %v included,
+// calls Error(). A wrapper that formatted its value with fmt.Sprint
+// overflowed the stack there.
+func TestPanicWrappersRenderCyclicValues(t *testing.T) {
+	m := map[string]any{}
+	m["self"] = m
+	for _, err := range []error{handlerPanic{v: m}, abortedStream{v: m}} {
+		if got := err.Error(); got != "<map[string]interface {}>" {
+			t.Fatalf("%T.Error() = %q, want the inner value's type fallback", err, got)
+		}
+	}
+}

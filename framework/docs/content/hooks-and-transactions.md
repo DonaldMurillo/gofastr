@@ -91,7 +91,10 @@ blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
   A many-to-many link row must also pass its join entity's scopes and
   hooks. A parent the caller may not read counts zero, and every id comes
   back in the map. `opts` filters the target rows with `Filters`, `Where`
-  and `Search`. The ids run in one grouped query per 400.
+  and `Search`. The ids run in one grouped query per 400. The query checks
+  each related row's target by its key (a correlated `EXISTS`), so its
+  cost follows the page and its links, not the size of the target table.
+  A many-to-many whose join table is its own target table is refused.
 - `Count` and `Exists` refuse an include the caller may not read, as `List`
   does.
 - `Get` and `List` includes, and `NestedFilters`, check that the caller may

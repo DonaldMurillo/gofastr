@@ -11,7 +11,14 @@
   const NS = window.__gofastr ||= {};
   if (NS.loadedModules?.['live-write']) return;
   (NS.loadedModules ||= {})['live-write'] = true;
-  const { recs, rec, slot, paint, learn, raise, newer, ord, post, state, split, reread, runs } = NS._liveW;
+  const L = NS._liveW, { recs, rec, slot, paint, learn, raise, newer, ord, post, split, reread, runs } = L;
+  // state marks a field or trigger pending (aria-busy too), failed or
+  // neither; live paints fields through it.
+  const state = L.state = (el, s) => {
+    if (!el) return;
+    if (s) el.setAttribute('data-state', s); else el.removeAttribute('data-state');
+    if (s == 'pending') el.setAttribute('aria-busy', 'true'); else el.removeAttribute('aria-busy');
+  };
 
   // say shows a failed write as an error toast, which is announced, or
   // with no toast runtime reads it out in the page's polite live region,

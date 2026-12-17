@@ -29,6 +29,8 @@ type OpCost struct {
 	AudienceQueriesOp  float64 `json:"audience_queries_per_op"`
 	PushesPerOp        float64 `json:"pushes_per_op"`
 	PushBytesPerOp     float64 `json:"push_bytes_per_op"`
+	SyncsPerOp         float64 `json:"live_syncs_per_op"`
+	SyncBytesPerOp     float64 `json:"live_sync_bytes_per_op"`
 	AllocBytesPerOp    float64 `json:"alloc_bytes_per_op"`
 	MallocsPerOp       float64 `json:"mallocs_per_op"`
 	ResponseBytesPerOp float64 `json:"response_bytes_per_op"`
@@ -170,8 +172,9 @@ func (r *run) measureOp(ctx context.Context, op op, reps int) (OpCost, error) {
 		cost.StatementsFirst = diff(before.DB.Queries+before.DB.Execs, s.DB.Queries+s.DB.Execs)
 		before = s
 	}
-	// Let the last write's fan-out finish before reading counters.
-	time.Sleep(200 * time.Millisecond)
+	// Let the last write's fan-out finish before reading counters: a live
+	// stale mark can wait out a 400 ms window before its readers sync.
+	time.Sleep(800 * time.Millisecond)
 	after, err := r.sut.stats(ctx)
 	if err != nil {
 		return cost, err
@@ -200,6 +203,8 @@ func (cost *OpCost) perOp(before, after wire.Stats, n int) {
 	cost.AudienceQueriesOp = per(before.Push.AudienceQueries, after.Push.AudienceQueries)
 	cost.PushesPerOp = per(before.Push.Pushes, after.Push.Pushes)
 	cost.PushBytesPerOp = per(before.Push.PushBytes, after.Push.PushBytes)
+	cost.SyncsPerOp = per(before.HTTP.LiveSyncs, after.HTTP.LiveSyncs)
+	cost.SyncBytesPerOp = per(before.HTTP.LiveSyncBytes, after.HTTP.LiveSyncBytes)
 	cost.AllocBytesPerOp = per(before.TotalAlloc, after.TotalAlloc)
 	cost.MallocsPerOp = per(before.Mallocs, after.Mallocs)
 }

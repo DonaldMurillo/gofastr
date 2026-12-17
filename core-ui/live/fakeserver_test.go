@@ -62,6 +62,8 @@ type fakeLive struct {
 	status func(req syncReq) int
 	// over counts the sync bodies past framework/live's 64 KiB.
 	over int
+	// arrived and answered time each sync, by index.
+	arrived, answered map[int]time.Time
 	// hash makes versions unordered, the way a row without updated_at
 	// gets them: each later version sorts lower as a string.
 	hash bool
@@ -400,6 +402,12 @@ func (f *fakeLive) sync(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	i := len(f.syncs)
 	f.syncs = append(f.syncs, req)
+	f.stamp(&f.arrived, i)
+	defer func() {
+		f.mu.Lock()
+		f.stamp(&f.answered, i)
+		f.mu.Unlock()
+	}()
 	out, code := f.syncAnswer(req)
 	hook, body := f.syncHook, f.bodyHook
 	f.mu.Unlock()
@@ -661,6 +669,21 @@ func (f *fakeLive) syncCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.syncs)
+}
+
+// stamp records now as sync i's time in *m. Callers hold f.mu.
+func (f *fakeLive) stamp(m *map[int]time.Time, i int) {
+	if *m == nil {
+		*m = map[int]time.Time{}
+	}
+	(*m)[i] = time.Now()
+}
+
+// times returns when sync i arrived and when sync j was answered.
+func (f *fakeLive) times(i, j int) (time.Time, time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.arrived[i], f.answered[j]
 }
 
 func (f *fakeLive) syncAt(i int) syncReq {

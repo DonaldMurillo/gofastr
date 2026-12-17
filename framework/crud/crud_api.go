@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"time"
@@ -22,9 +21,16 @@ import (
 )
 
 // syntheticRequest is the placeholder request an in-process call feeds
-// the request-taking scope helpers, marked as in-process.
+// the request-taking scope helpers, marked as in-process. It has the fields
+// httptest.NewRequest gives one, built directly: httptest parses a request
+// line through a new 4 KiB reader, a quarter of a Reader read's bytes.
 func syntheticRequest(ctx context.Context, method, path string) *http.Request {
-	r := httptest.NewRequest(method, path, nil)
+	r := &http.Request{
+		Method: method, URL: &url.URL{Path: path}, RequestURI: path,
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+		Header: http.Header{}, Body: http.NoBody,
+		Host: "example.com", RemoteAddr: "192.0.2.1:1234",
+	}
 	return r.WithContext(context.WithValue(ctx, inProcessKey{}, true))
 }
 

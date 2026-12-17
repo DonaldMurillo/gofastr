@@ -15,7 +15,7 @@
   (NS.loadedModules ||= {}).live = true;
 
   const F = 'data-cui-live-field', ID = 'data-cui-live-id', V = 'data-cui-live-version';
-  // WIN: the least time between two syncs. MAX: subscriptions, drops
+  // WIN: the most time between two syncs. MAX: subscriptions, drops
   // and records per entity one sync holds; ALL: records across entities
   // (the server's bounds). BUD: bytes of a sync body, under the
   // server's 64 KiB; RB: the share of it records may take.
@@ -47,11 +47,6 @@
   };
   const slot = (r, col) => r.s.get(col) || r.s.set(col, { err: false }).get(col);
   const pending = (r, col) => [r.fly, ...r.q].filter((w) => w && w.col == col);
-  const state = (el, s) => {
-    if (!el) return;
-    if (s) el.setAttribute('data-state', s); else el.removeAttribute('data-state');
-    if (s == 'pending') el.setAttribute('aria-busy', 'true'); else el.removeAttribute('aria-busy');
-  };
   // A field shows through the signal store: each bound element carries
   // a signal name, live:<entity>#<id>.<column> unless it brought one.
   const sig = (el) => {
@@ -64,13 +59,14 @@
   };
 
   // paint shows a field's newest pending prediction, else its confirmed
-  // value, on every element bound to it.
+  // value, on every element bound to it. Pending and error states come
+  // from writes, so live-write sets them (L.state).
   function paint(r, col) {
     const s = slot(r, col), w = pending(r, col).pop(), html = w && w.h != null ? w.h : s.c, els = [...nodes(r, col)];
     if (html != null) for (const n of new Set(els.map(sig))) NS.setSignal(n, html);
     for (const el of els) {
       if (s.v) el.setAttribute(V, s.v);
-      state(el, w ? 'pending' : s.err ? 'error' : '');
+      L.state?.(el, w ? 'pending' : s.err ? 'error' : '');
     }
   }
   // A remote version that arrives during a write stays unseen behind its
@@ -158,10 +154,11 @@
   const size = (b) => new Blob([JSON.stringify(b)]).size;
   const post = (url, body) => NS.fetch((NS._lp || String)(url), { method: 'POST', credentials: 'same-origin', headers: hdr(), body: JSON.stringify(body) });
 
-  // kick schedules the next sync: at once after a quiet spell, else
-  // WIN after the last one ended. One sync is in flight at a time.
+  // kick schedules the next sync: at once after a quiet spell, else as
+  // long after the last one ended as that one took, at most WIN. One
+  // sync is in flight at a time.
   function kick() {
-    if (need && !busy && !timer && conn && !document.hidden) timer = setTimeout(sync, Math.max(retry, end + WIN - Date.now(), 0));
+    if (need && !busy && !timer && conn && !document.hidden) timer = setTimeout(sync, Math.max(retry, Math.min(end - Date.now(), WIN), 0));
   }
 
   async function sync() {
@@ -172,6 +169,8 @@
     need = false;
     busy = true;
     runs++;
+    // end: when this sync started, then when it ended plus how long it took.
+    end = Date.now();
     prune();
     // At most MAX drops go; the rest wait for the next sync.
     const c = conn, g = ++gen, was = all, want = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), left = [...drop].slice(0, MAX);
@@ -233,7 +232,7 @@
     } finally {
       busy = false;
       runs++;
-      end = Date.now();
+      end = 2 * Date.now() - end;
       kick();
     }
   }
@@ -293,7 +292,7 @@
   // not carry the record syncs the records again; reread(1) syncs every
   // region too. runs: odd while a sync is in flight, and moves with
   // every one.
-  Object.assign(L, { subs, gone, scan, recs, rec, slot, paint, learn, raise, newer, ord, post, state, split, reread: (a) => { if (a) all = true; need = true; kick(); }, runs: () => runs });
+  Object.assign(L, { subs, gone, scan, recs, rec, slot, paint, learn, raise, newer, ord, post, split, reread: (a) => { if (a) all = true; need = true; kick(); }, runs: () => runs });
   (NS._moduleScanners ||= {}).live = scan;
   scan(document);
   NS._live = frame;

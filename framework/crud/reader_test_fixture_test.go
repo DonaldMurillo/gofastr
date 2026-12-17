@@ -80,13 +80,13 @@ func readerLinksConfig() entity.EntityConfig {
 	}.WithTimestamps(false)
 }
 
-func newReaderFixture(t *testing.T, issuesCfg, linksCfg entity.EntityConfig) *readerFixture {
+func newReaderFixture(t testing.TB, issuesCfg, linksCfg entity.EntityConfig) *readerFixture {
 	t.Helper()
 	return newReaderFixtureOn(t, sqltest.OpenMemory(t), issuesCfg, linksCfg)
 }
 
 // newReaderFixtureOn is newReaderFixture on db.
-func newReaderFixtureOn(t *testing.T, db *sql.DB, issuesCfg, linksCfg entity.EntityConfig) *readerFixture {
+func newReaderFixtureOn(t testing.TB, db *sql.DB, issuesCfg, linksCfg entity.EntityConfig) *readerFixture {
 	t.Helper()
 	installSecurityOwnerExtractor(t)
 	for _, ddl := range []string{readerIssuesDDL, readerLinksDDL} {
@@ -119,7 +119,7 @@ func (f *readerFixture) handlerOn(ent *entity.Entity, ex DBExecutor) *CrudHandle
 	return ch
 }
 
-func (f *readerFixture) exec(t *testing.T, stmt string) {
+func (f *readerFixture) exec(t testing.TB, stmt string) {
 	t.Helper()
 	if _, err := f.db.Exec(stmt); err != nil {
 		t.Fatal(err)
