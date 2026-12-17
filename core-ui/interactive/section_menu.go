@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -332,14 +333,19 @@ func sectionMenuResolve(origin, base, href string) (u string, external bool) {
 }
 
 // sectionMenuLocal returns the path of p, an href's part before its query, when p spells out
-// origin: "https://example.com/orders" and "//example.com/orders" on https://example.com are
-// /orders, and "https://example.com" is /. ok is false for every other p, and when origin is "".
+// origin: "https://example.com/orders", "//example.com/orders" and same-scheme relative
+// "https:/orders" on https://example.com resolve locally, and "https://example.com" is /.
+// ok is false for every other p, and when origin is "".
 func sectionMenuLocal(origin, p string) (path string, ok bool) {
-	scheme, _, _ := strings.Cut(origin, "://")
+	originScheme, _, _ := strings.Cut(origin, "://")
+	scheme := originScheme
 	rest, relative := strings.CutPrefix(p, "//")
 	if !relative {
 		var s string
 		if s, rest, ok = strings.Cut(p, "://"); !ok || !sectionMenuHasScheme(p) {
+			if s, rest, ok = strings.Cut(p, ":"); ok && sectionMenuHasScheme(p) && origin != "" && strings.EqualFold(s, originScheme) {
+				return rest, true
+			}
 			return "", false
 		}
 		scheme = s
@@ -373,7 +379,8 @@ func sectionMenuOrigin(scheme, host string) string {
 
 // sectionMenuHostName validates and canonicalizes the host portion of a URL
 // authority: bracketed IPv6 literals without zone IDs are canonicalized via
-// netip.ParseAddr, and non-bracketed hosts reject empty values or stray colons/brackets.
+// netip.ParseAddr, and non-bracketed hosts percent-decode, reject forbidden
+// host characters, and normalize WHATWG IPv4 shorthand forms (e.g. 127.1).
 func sectionMenuHostName(name string) (string, bool) {
 	if name == "" {
 		return "", false
@@ -385,10 +392,107 @@ func sectionMenuHostName(name string) (string, bool) {
 		}
 		return "[" + addr.String() + "]", true
 	}
-	if strings.ContainsAny(name, ":[]") {
+	decoded, ok := sectionMenuDecodeHost(name)
+	if !ok {
 		return "", false
 	}
-	return name, true
+	return sectionMenuNormalizeIPv4(decoded)
+}
+
+func sectionMenuDecodeHost(name string) (string, bool) {
+	decoded, err := url.PathUnescape(name)
+	if err != nil || decoded == "" {
+		return "", false
+	}
+	decoded = strings.ToLower(decoded)
+	for i := 0; i < len(decoded); i++ {
+		c := decoded[i]
+		if c <= ' ' || c == 0x7f || strings.IndexByte(":[]/?#@\\%", c) >= 0 {
+			return "", false
+		}
+	}
+	return decoded, true
+}
+
+func sectionMenuNormalizeIPv4(host string) (string, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) > 1 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if _, _, isNum := sectionMenuIPv4Number(parts[len(parts)-1]); !isNum {
+		return host, true
+	}
+	if len(parts) > 4 {
+		return "", false
+	}
+	var vals [4]uint64
+	for i, part := range parts {
+		v, valid, isNum := sectionMenuIPv4Number(part)
+		if !isNum || !valid {
+			return "", false
+		}
+		vals[i] = v
+	}
+	last := len(parts) - 1
+	for i := 0; i < last; i++ {
+		if vals[i] > 255 {
+			return "", false
+		}
+	}
+	shift := uint((4 - len(parts)) * 8)
+	if vals[last] >= uint64(1)<<(shift+8) {
+		return "", false
+	}
+	ip := vals[last]
+	for i := 0; i < last; i++ {
+		ip += vals[i] << uint((3-i)*8)
+	}
+	b := [4]byte{byte(ip >> 24), byte(ip >> 16), byte(ip >> 8), byte(ip)}
+	return netip.AddrFrom4(b).String(), true
+}
+
+// sectionMenuIPv4Number parses one WHATWG IPv4 number part (decimal, 0x hex,
+// or leading-0 octal). isNum reports whether part has IPv4-number syntax even
+// if it overflows uint64; valid reports whether it parsed into v.
+func sectionMenuIPv4Number(part string) (v uint64, valid, isNum bool) {
+	if part == "" {
+		return 0, false, false
+	}
+	base, digits := 10, part
+	if strings.HasPrefix(part, "0x") {
+		base, digits = 16, part[2:]
+		if digits == "" {
+			return 0, true, true
+		}
+	} else if len(part) > 1 && part[0] == '0' {
+		base, digits = 8, part[1:]
+	}
+	for i := 0; i < len(digits); i++ {
+		if !sectionMenuDigitInBase(digits[i], base) {
+			return 0, false, base == 8 && sectionMenuAllDigits(digits)
+		}
+	}
+	n, err := strconv.ParseUint(digits, base, 64)
+	return n, err == nil, true
+}
+
+func sectionMenuAllDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func sectionMenuDigitInBase(c byte, base int) bool {
+	if c >= '0' && c <= '7' {
+		return true
+	}
+	if base >= 10 && (c == '8' || c == '9') {
+		return true
+	}
+	return base == 16 && c >= 'a' && c <= 'f'
 }
 
 // sectionMenuHostPort spells host's hostname and port as the URL parser does:

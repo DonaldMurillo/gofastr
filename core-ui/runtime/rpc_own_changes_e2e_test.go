@@ -161,7 +161,7 @@ func TestOverlappingInputAndFormSaveKeepsFieldAndNavigates(t *testing.T) {
 		`<input id="q" name="q" value="alpha" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	var bodies, results, did string
+	var secondBody, results, did string
 	const listenRes = `window.__res = []; document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));`
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -174,17 +174,17 @@ func TestOverlappingInputAndFormSaveKeepsFieldAndNavigates(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`window.__held.length === 2`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Evaluate[chromedp.Void](`window.__held[0](); setTimeout(() => window.__held[1](), 20);`),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedptest.EvalInto(`JSON.stringify(window.__bodies)`, &bodies),
+		chromedptest.EvalInto(`window.__bodies[1] || ''`, &secondBody),
 		chromedptest.EvalInto(`JSON.stringify(window.__res)`, &results),
 		chromedptest.EvalInto(`JSON.stringify(window.__did)`, &did),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if !strings.Contains(bodies, `\"q\":\"beta\"`) {
-		t.Errorf("overlapping form POST dropped named input q: bodies=%s", bodies)
+	if !strings.Contains(secondBody, `"q":"beta"`) {
+		t.Errorf("overlapping form POST dropped named input q: secondBody=%s", secondBody)
 	}
 	if results != `[true]` || did != `["/b"]` {
-		t.Errorf("overlapping save: bodies=%s, formresult=%s, navigations=%s; want [true], [\"/b\"]", bodies, results, did)
+		t.Errorf("overlapping save: secondBody=%s, formresult=%s, navigations=%s; want [true], [\"/b\"]", secondBody, results, did)
 	}
 }
 

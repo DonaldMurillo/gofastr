@@ -78,3 +78,40 @@ func TestCopyLinkForwardedProtoTrust(t *testing.T) {
 		})
 	}
 }
+
+// Host-level uihost.WithTrustedProxies attaches trusted proxies and
+// render.RequestOrigin to ctx without mutating r.Context(); record Copy Link
+// and Copy API URL must agree with render.RequestOrigin(ctx) in both the
+// trusted-proxy and overridden-to-empty cases.
+func TestCopyLinkHonorsHostTrustedProxyOnCtx(t *testing.T) {
+	x := newInvoiceUI(t)
+	// Host trusts 10.0.0.0/8 on ctx while r.Context() carries no proxies.
+	req := httptest.NewRequest(http.MethodGet, "/rec/invoices/inv-1", nil)
+	req.RemoteAddr = trustedPeer
+	req.Header.Set("X-Forwarded-Proto", "https")
+	ctx := clientip.WithTrustedOverride(context.Background(), clientip.ParseProxies([]string{"10.0.0.0/8"}))
+	ctx = handler.SetUser(app.WithRequest(ctx, req), &testUser{id: "u1"})
+	body := string(x.ui.Record("invoices", "inv-1").Base("/rec/invoices").RenderCtx(ctx))
+	for _, want := range []string{
+		">https://example.com/rec/invoices/inv-1<",
+		">https://example.com/api/invoices/inv-1<",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("host ctx proxy: want %q in record page:\n%s", want, body)
+		}
+	}
+
+	// Host overrides App-level 10.0.0.0/8 with an empty list on ctx.
+	reqWithApp := req.WithContext(clientip.WithTrusted(req.Context(), clientip.ParseProxies([]string{"10.0.0.0/8"})))
+	emptyCtx := clientip.WithTrustedOverride(reqWithApp.Context(), clientip.Proxies{})
+	emptyCtx = handler.SetUser(app.WithRequest(emptyCtx, reqWithApp), &testUser{id: "u1"})
+	body = string(x.ui.Record("invoices", "inv-1").Base("/rec/invoices").RenderCtx(emptyCtx))
+	for _, want := range []string{
+		">http://example.com/rec/invoices/inv-1<",
+		">http://example.com/api/invoices/inv-1<",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("host empty override: want %q in record page:\n%s", want, body)
+		}
+	}
+}

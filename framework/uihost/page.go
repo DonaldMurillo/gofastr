@@ -259,7 +259,7 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 	}
 
 	confirmTpl := string(preset.ConfirmTemplateHTML(r.Context()))
-	widgets, toastSheets := widgetSSRHTML(r)
+	widgets, toastSheets := widgetSSRHTMLCtx(render.WithIDScopeFrom(ctx, context.Background()), r)
 	inline := &inlineHead{
 		allow:      func(styles, scripts []string) bool { return allowInlineHashes(w.Header(), styles, scripts) },
 		markup:     widgets,
@@ -400,6 +400,10 @@ func injectWidgetSSR(page, widgets string) string {
 }
 
 func widgetSSRHTML(r *http.Request) (string, []string) {
+	return widgetSSRHTMLCtx(r.Context(), r)
+}
+
+func widgetSSRHTMLCtx(ctx context.Context, r *http.Request) (string, []string) {
 	b := borrowBuilder()
 	defer returnBuilder(b)
 	var toastSheets []string
@@ -421,7 +425,7 @@ func widgetSSRHTML(r *http.Request) (string, []string) {
 		if !d.OfferedTo(r) {
 			continue
 		}
-		chrome := widget.RenderChromeCtx(r.Context(), d)
+		chrome := widget.RenderChromeCtx(ctx, d)
 		if preset.IsToastStack(d) {
 			live, held := registry.ScanSplit(chrome)
 			toastSheets = append(append(toastSheets, live...), held...)

@@ -415,8 +415,16 @@ func absoluteURL(ctx context.Context) string {
 	if r == nil {
 		return ""
 	}
-	scheme, _ := clientip.Scheme(r, clientip.TrustedFrom(r.Context()))
-	return scheme + "://" + r.Host + r.URL.Path
+	origin := render.RequestOrigin(ctx)
+	if origin == "" {
+		trusted, ok := clientip.LookupTrusted(ctx)
+		if !ok {
+			trusted = clientip.TrustedFrom(r.Context())
+		}
+		scheme, _ := clientip.Scheme(r, trusted)
+		origin = scheme + "://" + r.Host
+	}
+	return origin + r.URL.Path
 }
 
 func requestOrigin(ctx context.Context) string {

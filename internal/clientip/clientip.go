@@ -47,10 +47,22 @@ func WithTrusted(ctx context.Context, p Proxies) context.Context {
 	return context.WithValue(ctx, trustedKey{}, p)
 }
 
-// TrustedFrom returns the Proxies WithTrusted stored on ctx, or the zero
-// value.
+// WithTrustedOverride returns ctx carrying p even when p is empty, replacing
+// any trusted proxy list inherited from a parent context.
+func WithTrustedOverride(ctx context.Context, p Proxies) context.Context {
+	return context.WithValue(ctx, trustedKey{}, p)
+}
+
+// LookupTrusted returns the Proxies stored on ctx and whether a list (possibly
+// empty via WithTrustedOverride) was explicitly attached.
+func LookupTrusted(ctx context.Context) (Proxies, bool) {
+	p, ok := ctx.Value(trustedKey{}).(Proxies)
+	return p, ok
+}
+
+// TrustedFrom returns the Proxies stored on ctx, or the zero value.
 func TrustedFrom(ctx context.Context) Proxies {
-	p, _ := ctx.Value(trustedKey{}).(Proxies)
+	p, _ := LookupTrusted(ctx)
 	return p
 }
 

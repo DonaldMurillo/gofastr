@@ -152,7 +152,11 @@ func TestSectionMenuSameOriginAbsoluteHref(t *testing.T) {
 			ctx = render.WithRequestOrigin(ctx, "http://"+r.Host)
 			return SectionMenuConfig{Ctx: ctx, Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
 				{Label: "All", Href: "/orders"},
-				{Label: "Open", Href: strings.ReplaceAll(strings.ReplaceAll(open, "PADDED", strings.Replace(r.Host, ":", ":0", 1)), "HOST", r.Host)},
+				{Label: "Open", Href: strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(open,
+					"PADDED", strings.Replace(r.Host, ":", ":0", 1)),
+					"SHORTV4", strings.Replace(r.Host, "127.0.0.1", "127.1", 1)),
+					"PCV4", strings.Replace(r.Host, "127.0.0.1", "127%2E0%2E0%2E1", 1)),
+					"HOST", r.Host)},
 			}}}}
 		})
 	}
@@ -164,6 +168,9 @@ func TestSectionMenuSameOriginAbsoluteHref(t *testing.T) {
 	// the port as text.
 	padded := tabs("http://PADDED/orders?status=open")
 	doublePort := tabs("http://HOST:080/orders?status=open")
+	shortIPv4 := tabs("http://SHORTV4/orders?status=open")
+	pctIPv4 := tabs("http://PCV4/orders?status=open")
+	sameSchemeRel := tabs("http:/orders?status=open")
 	runSectionMenuCases(t, []sectionMenuCase{
 		{"absolute same-origin tab, zero-padded port", padded + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 		{"absolute same-origin tab", absolute + "/orders?status=open", []string{"Open"}, []string{"Open"}},
@@ -171,6 +178,9 @@ func TestSectionMenuSameOriginAbsoluteHref(t *testing.T) {
 		{"absolute same-origin tab, other page", absolute + "/orders", []string{"All"}, []string{"All"}},
 		{"protocol-relative tab", relative + "/orders?status=open", []string{"All"}, []string{"All"}},
 		{"malformed double-port tab", doublePort + "/orders?status=open", []string{"All"}, []string{"All"}},
+		{"shorthand IPv4 tab", shortIPv4 + "/orders?status=open", []string{"Open"}, []string{"Open"}},
+		{"percent-encoded IPv4 tab", pctIPv4 + "/orders?status=open", []string{"Open"}, []string{"Open"}},
+		{"same-scheme relative path tab", sameSchemeRel + "/orders?status=open", []string{"Open"}, []string{"Open"}},
 	})
 }
 

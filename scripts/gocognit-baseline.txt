@@ -2644,7 +2644,6 @@
 24 framework/uihost/embed_actions.go (*reachWalker).walk
 22 framework/uihost/embed_params_test.go TestEmbedSurfaceBindsPathParams
 33 framework/uihost/errordoc_session_test.go TestErrorDocumentMintsSession
-21 framework/uihost/errorpages.go (*UIHost).serveNotFound
 16 framework/uihost/exposure_headers_security_test.go TestDiscoveryURLsIgnoreForwardedProto
 18 framework/uihost/first_load_contract_test.go TestOnlyColorSchemeScriptBlocks
 27 framework/uihost/firstpaint.go patchPolicy
