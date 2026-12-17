@@ -614,6 +614,49 @@ func stressCache(c *Cache, pool *sql.DB, g int) error {
 	return nil
 }
 
+// Astra round 3, finding 4: a transaction binding whose prepare failed is
+// dropped, so a retry in the same transaction prepares again. A dropped
+// binding still counts against the transaction's budget of the cache's
+// size, and past it the text runs directly.
+func TestStmtCacheFailedTransactionBindingIsRetried(t *testing.T) {
+	pool, mock := newMock(t)
+	c := New(pool, 2)
+	defer c.Close()
+	const q = "SELECT 1"
+	one := func() *sqlmock.Rows { return sqlmock.NewRows([]string{"n"}).AddRow(1) }
+	mock.ExpectBegin()
+	tx, err := pool.Begin() // holds a connection, so the warm-up prepares on another
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	mock.ExpectPrepare(q).ExpectQuery().WillReturnRows(one())
+	var n int
+	if err := c.On(pool).QueryRowContext(context.Background(), q).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	ctx, _ := db.WithTxQueue(context.Background(), tx)
+	mock.ExpectPrepare(q).WillReturnError(errors.New("database is locked"))
+	if err := c.On(tx).QueryRowContext(ctx, q).Scan(&n); err == nil {
+		t.Fatal("a failed bind returned no error")
+	}
+	mock.ExpectPrepare(q).ExpectQuery().WillReturnRows(one())
+	if err := c.On(tx).QueryRowContext(ctx, q).Scan(&n); err != nil {
+		t.Fatalf("the retry after a failed bind: %v", err)
+	}
+	mock.ExpectQuery(q).WillReturnError(errors.New("boom"))
+	mock.ExpectQuery(q).WillReturnRows(one()) // direct: two bindings made, the budget is spent
+	for range 2 {
+		_ = c.On(tx).QueryRowContext(ctx, q).Scan(&n)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	if n := boundStatements(tx); n != 1 {
+		t.Fatalf("the transaction holds %d bound statements, want the one good binding", n)
+	}
+}
+
 // A transaction reuses one bound statement per cached statement, however
 // often it runs it, and once it holds the cache's size it runs further hits
 // directly; database/sql keeps every bound statement until the transaction

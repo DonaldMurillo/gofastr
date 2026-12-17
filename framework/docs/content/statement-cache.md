@@ -66,7 +66,10 @@ another `*sql.DB` runs the text directly.
 
 database/sql keeps every statement bound to a transaction until the
 transaction ends. A transaction binds each cached statement once and reuses it,
-holds at most the cache's size of them, and runs further hits directly. A
+makes at most the cache's size of bindings, and runs further hits directly.
+A call that fails through a binding drops it, so a retry in the same
+transaction prepares again instead of repeating a failed prepare's error; the
+dropped binding still counts toward the limit. A
 `*sql.Tx` you manage yourself needs `db.WithTxQueue` on its context for that;
 without one, its statements run uncached.
 
