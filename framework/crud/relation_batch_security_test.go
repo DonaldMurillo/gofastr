@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // softDeletedLinks is issue_links with soft delete on, so a deleted link is
@@ -260,4 +261,51 @@ func TestCountRelatedReachesTheOuterRowOnASelfRelation(t *testing.T) {
 	if _, err := r.CountRelated("twins", []string{"i1"}, ListOptions{}); err == nil || !strings.Contains(err.Error(), "its own target table") {
 		t.Errorf("twins through issues: %v", err)
 	}
+}
+
+// countOverAwkwardTables runs relation counts over table names that broke
+// the count's SQL, on a database open returns: a keyword parent table, a
+// self relation on a table named like a fixed alias would be, and a join
+// table spelled in another case than its target.
+func countOverAwkwardTables(t *testing.T, open func(*testing.T) *sql.DB) {
+	t.Run("keyword parent table", func(t *testing.T) {
+		cfg := readerLinksConfig()
+		cfg.Table = "order"
+		f := newReaderFixtureOn(t, open(t), readerIssuesConfig(), cfg)
+		f.seedTracker(t)
+		f.exec(t, `ALTER TABLE issue_links RENAME TO "order"`)
+		got, err := f.handler(f.links).Reader(aliceT1()).CountRelated("blocked", []string{"l12"}, ListOptions{})
+		wantCounts(t, "blocked from order", got, err, map[string]int{"l12": 1})
+	})
+	for _, table := range []string{"gofastr_rel_parent", "issues_ref"} {
+		t.Run("self relation on "+table, func(t *testing.T) {
+			cfg := selfIssuesConfig()
+			cfg.Table = table
+			f := newReaderFixtureOn(t, open(t), cfg, readerLinksConfig())
+			f.exec(t, `ALTER TABLE issues ADD COLUMN parent_id TEXT`)
+			f.seedTracker(t)
+			f.exec(t, `UPDATE issues SET parent_id = 'i2' WHERE id = 'i1'`)
+			f.exec(t, `ALTER TABLE issues RENAME TO `+table)
+			got, err := f.handler(f.issues).Reader(aliceT1()).CountRelated("parent", []string{"i1"}, ListOptions{})
+			wantCounts(t, "parent", got, err, map[string]int{"i1": 1})
+		})
+	}
+	t.Run("join table in another case", func(t *testing.T) {
+		cfg := selfIssuesConfig()
+		cfg.Relations[len(cfg.Relations)-1].Through = "ISSUES"
+		f := newReaderFixtureOn(t, open(t), cfg, readerLinksConfig())
+		f.exec(t, `ALTER TABLE issues ADD COLUMN parent_id TEXT`)
+		f.seedTracker(t)
+		_, err := f.handler(f.issues).Reader(aliceT1()).CountRelated("twins", []string{"i1"}, ListOptions{})
+		if err == nil || !strings.Contains(err.Error(), "its own target table") {
+			t.Errorf("twins through ISSUES: %v", err)
+		}
+	})
+}
+
+// TestCountRelatedSurvivesAwkwardTableNames: on SQLite, a keyword parent
+// table is quoted, the parent's alias never shadows a self relation's
+// target, and a join table matching its target in any case is refused.
+func TestCountRelatedSurvivesAwkwardTableNames(t *testing.T) {
+	countOverAwkwardTables(t, func(t *testing.T) *sql.DB { return sqltest.OpenMemory(t) })
 }

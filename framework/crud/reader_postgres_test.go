@@ -52,3 +52,10 @@ func TestPGReaderHidesScopedRowsAndCounts(t *testing.T) {
 		t.Errorf("CountRelated with no tenant: %v, want ErrForbidden", err)
 	}
 }
+
+// TestPGCountRelatedSurvivesAwkwardTableNames is
+// TestCountRelatedSurvivesAwkwardTableNames on Postgres, which folds and
+// quotes table names by its own rules.
+func TestPGCountRelatedSurvivesAwkwardTableNames(t *testing.T) {
+	countOverAwkwardTables(t, pgtest.DB)
+}
