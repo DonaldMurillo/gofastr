@@ -15,10 +15,11 @@ type Key struct {
 }
 
 // Queue is what a commit queue offers through the bridge. A savepoint's
-// queue that has been released acts as its parent from then on: work, keys,
-// hooks and Slot go to the parent, so nothing staged late is dropped. A
-// rolled-back savepoint's queue keeps whatever is staged on it and never
-// runs it.
+// queue that has been released acts as its parent from then on: work and
+// keys go to the parent and a release hook runs at once with it, so nothing
+// staged late is dropped. Its Slot stays its own, so a value taken just
+// before the release is still the one its hook merges. A rolled-back
+// savepoint's queue keeps whatever is staged on it and never runs it.
 type Queue interface {
 	// AddOnce queues fn unless the queue holds key or max keys already,
 	// and reports whether fn was queued, or run at once on a drained
@@ -27,8 +28,9 @@ type Queue interface {
 	// each was queued with; a rolled-back savepoint's work never does.
 	AddOnce(key Key, max int, fn func()) bool
 	// OnRelease runs fn with the parent queue when this savepoint's queue
-	// is released into it, never on rollback. It reports false, and never
-	// runs fn, on a transaction's outermost queue.
+	// is released into it, or before returning when it already was, never
+	// on rollback. It reports false, and never runs fn, on a transaction's
+	// outermost queue.
 	OnRelease(fn func(parent Queue)) bool
 	// Slot returns owner's value on this queue, made by mk the first time.
 	Slot(owner *Owner, mk func() any) any

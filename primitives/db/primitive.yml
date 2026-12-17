@@ -54,9 +54,11 @@ invariants:
     enforced_by:
       - test: framework/db.TestOnReleaseRunsOnlyWhenASavepointIsReleased
   - id: released-queue-acts-as-its-parent
-    rule: Once a savepoint is released, its queue forwards Add, once-keyed work, release hooks and Slot to the parent, so work staged on it late still runs at the outer commit, while a rolled-back savepoint's queue never runs anything staged on it.
+    rule: Once a savepoint is released, its queue forwards Add and once-keyed work to the parent and runs a release hook added after the release at once with the parent, while its Slot stays its own, so a value taken before the release and its hook added after it still merge and work staged on the queue late still runs at the outer commit; a rolled-back savepoint's queue never runs anything staged on it.
     enforced_by:
       - test: framework/db.TestReleasedSavepointQueueActsAsItsParent
+      - test: framework/internal/livehub.TestSavepointReleasedBeforeItsHookStillMerges
+      - test: framework/internal/livehub.TestFirstWriteAfterReleaseMergesIntoTheParent
   - id: tx-slot-spans-savepoints
     rule: A transaction slot is one value for the outermost queue and every savepoint queue under it, and a queue's own slot is not shared with its parent.
     enforced_by:
