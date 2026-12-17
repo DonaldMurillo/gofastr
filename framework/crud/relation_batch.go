@@ -217,10 +217,12 @@ func (rr *relatedRead) referencedRows(ctx context.Context, parent *CrudHandler, 
 
 // referencingAlias names the parent table in a many_to_one count onto
 // target, so the target's EXISTS reaches the outer row even when the
-// relation points at its own table. It is target's name made longer, so it
-// never names the target, in any case.
+// relation points at its own table.
 func referencingAlias(target string) string {
-	return strings.ReplaceAll(target, ".", "_") + "_ref"
+	if strings.EqualFold(target[strings.LastIndex(target, ".")+1:], "gofastr_ref") {
+		return "gofastr_ref2"
+	}
+	return "gofastr_ref"
 }
 
 // linkedRows is a many_to_many chunk: the readable link rows joining a
