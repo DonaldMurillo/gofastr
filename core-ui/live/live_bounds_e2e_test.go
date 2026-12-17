@@ -164,9 +164,11 @@ func TestLiveClosedStreamsFramesAreNotReplayed(t *testing.T) {
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
-	until(t, ctx, `window.__gofastr.sseStatus?.connected && (window.__gofastr._liveq || []).length > 0`)
+	// Poll fails on undefined, so each condition is a boolean even before
+	// sse.js has loaded.
+	until(t, ctx, `!!(window.__gofastr?.sseStatus?.connected && window.__gofastr._liveq?.length)`)
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('push').remove()`))
-	until(t, ctx, `!window.__gofastr.sseStatus.connected`)
+	until(t, ctx, `window.__gofastr?.sseStatus?.connected === false`)
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('spot').innerHTML = `+js(f.option("42", "priority", "urgent"))+`; window.__gofastr.loadModule('live-write')`))
 	until(t, ctx, `!!window.__gofastr.loadedModules?.['live-write']`)
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
