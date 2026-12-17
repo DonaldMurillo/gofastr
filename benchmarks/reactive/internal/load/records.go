@@ -261,7 +261,7 @@ func (c *client) write(ctx context.Context, e, id, column, value string) liveWri
 	key := make([]byte, 12)
 	_, _ = rand.Read(key)
 	k := hex.EncodeToString(key)
-	status, body, err := c.postMutation(ctx, opt.m, map[string]string{"e": e, "id": id, "field": column, "value": value, "v": base, "k": k}, conn, csrf, k)
+	status, body, err := c.postMutation(ctx, opt.m, map[string]string{"e": e, "id": id, "field": column, "value": value, "v": base}, conn, csrf, k)
 
 	var d liveAnswer
 	// An answer that does not parse is no answer: the write may have

@@ -24,6 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
+	gdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
@@ -83,6 +84,7 @@ type liveFixture struct {
 	title    *live.Field
 	set      *live.Mutation
 	conflict *live.Mutation
+	gen      atomic.Uint64
 }
 
 func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
@@ -125,7 +127,7 @@ func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
 		}
 		return render.HTML(b.String()), nil
 	}, live.On(ent, "grp"))
-	f.set = a.Live().Mutation(ent+"set", func(ctx context.Context, c live.Change) error {
+	f.set = f.title.Mutation(ent+"set", func(ctx context.Context, c live.Change) error {
 		row, err := ch.GetOne(ctx, c.ID, nil)
 		if err != nil {
 			return err
@@ -136,7 +138,7 @@ func newLiveFixture(t *testing.T, db *sql.DB) *liveFixture {
 		_, err = ch.UpdateOne(ctx, c.ID, map[string]any{c.Field: c.Value})
 		return err
 	})
-	f.conflict = a.Live().Mutation(ent+"conflict", func(context.Context, live.Change) error { return live.ErrConflict })
+	f.conflict = f.title.Mutation(ent+"conflict", func(context.Context, live.Change) error { return live.ErrConflict })
 	return f
 }
 
@@ -201,6 +203,8 @@ type liveSyncOut struct {
 
 func (f *liveFixture) sync(uid string, body map[string]any) (liveSyncOut, string) {
 	f.t.Helper()
+	// The page numbers its syncs; so does the fixture.
+	body["g"] = f.gen.Add(1)
 	rec := f.postJSON(uid, livehub.SyncPath, body, nil)
 	if rec.Code != http.StatusOK {
 		f.t.Fatalf("sync: %d %s", rec.Code, rec.Body)
@@ -309,6 +313,40 @@ func TestLiveRollbackAndSavepointDropChanges(t *testing.T) {
 	})
 }
 
+// A transaction carried by db.WithTx alone has no queue to hold a change
+// until the commit. Changed refuses it rather than sending it before the
+// commit, where a rollback would leave the pages told of a write that
+// never landed.
+func TestLiveChangedRefusesATransactionWithNoQueue(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, conn *sql.DB, _ Dialect) {
+		f := newLiveFixture(t, conn)
+		n1 := f.create("u1", "a", "one")
+		c := f.open("c1", "u1")
+		da, ta := f.desc("u1", "a")
+		f.sync("u1", map[string]any{"c": "c1", "subs": []map[string]any{{"i": 1, "d": da, "tag": ta}}})
+
+		tx, err := conn.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		boom := errors.New("boom")
+		var staged error
+		err = gdb.InSavepoint(gdb.WithTx(context.Background(), tx), tx, func(ctx context.Context, _ *sql.Tx) error {
+			staged = f.app.Live().Changed(ctx, f.ent, n1, map[string]any{"grp": "a"})
+			return boom
+		})
+		if !errors.Is(err, boom) || !errors.Is(staged, live.ErrNoCommitQueue) {
+			t.Fatalf("savepoint = %v, Changed = %v; want boom and ErrNoCommitQueue", err, staged)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.take(); len(got) != 0 {
+			t.Fatalf("a change in a rolled-back transaction with no queue marked %v", got)
+		}
+	})
+}
+
 // liveAnswer is a mutation answer: a 200 carries v and cur, a 409 v, f
 // and error.
 type liveAnswer struct {
@@ -341,7 +379,7 @@ func TestLiveMutation(t *testing.T) {
 		path := livehub.MutationPath(f.ent + "set")
 		v := f.version("u1", n1)
 
-		rec, out := f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "fresh", "v": v, "k": "key-1"}, map[string]string{livehub.ConnHeader: "tab1", "Idempotency-Key": "key-1"})
+		rec, out := f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "fresh", "v": v}, map[string]string{livehub.ConnHeader: "tab1"})
 		if rec.Code != http.StatusOK || out.Cur == nil || out.Cur.F["title"] != "fresh" || out.V == v || out.V == "" || out.Cur.V != out.V {
 			t.Fatalf("mutation: %d %s", rec.Code, rec.Body)
 		}
@@ -352,7 +390,7 @@ func TestLiveMutation(t *testing.T) {
 			t.Fatalf("other tab marked %v, want [0 1]", got)
 		}
 
-		rec, out = f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "late", "v": v, "k": "key-2"}, nil)
+		rec, out = f.mutate(path, map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "late", "v": v}, nil)
 		if rec.Code != http.StatusConflict || out.F["title"] != "fresh" || out.Error != "Updated elsewhere" || out.V != f.version("u1", n1) {
 			t.Fatalf("stale write: %d %s", rec.Code, rec.Body)
 		}
@@ -394,6 +432,17 @@ func TestLiveFormPost(t *testing.T) {
 		assertFormRefusal(t, "conflict", stale, http.StatusConflict, "Updated elsewhere", `href="/board?tab=2"`)
 		missing := strings.Replace(attrs["formaction"], "id="+n1, "id=no-such-record", 1)
 		assertFormRefusal(t, "missing record", post(missing, "http://elsewhere.test/phish"), http.StatusNotFound, "", `href="/"`)
+
+		// Neon 10: a form body the server cannot read answers the same
+		// HTML page, not JSON a browser with no script would show raw.
+		raw := func(body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, attrs["formaction"], strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Referer", "http://example.com/board")
+			return f.send("u1", req)
+		}
+		assertFormRefusal(t, "malformed body", raw("value=%zz"), http.StatusBadRequest, "", `href="/board"`)
+		assertFormRefusal(t, "oversized body", raw("value="+strings.Repeat("x", livehub.MaxSyncBody)), http.StatusRequestEntityTooLarge, "", `href="/board"`)
 	})
 }
 
@@ -405,5 +454,8 @@ func assertFormRefusal(t *testing.T, name string, rec *httptest.ResponseRecorder
 	}
 	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || !strings.Contains(body, reason) || !strings.Contains(body, back) {
 		t.Fatalf("%s: page %q lacks %q or %q", name, body, reason, back)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("%s: Cache-Control %q, want no-store", name, got)
 	}
 }

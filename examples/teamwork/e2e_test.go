@@ -400,7 +400,7 @@ func TestE2E_OptimisticWriteRollsBackOnConflict(t *testing.T) {
 	if !evalT[bool](ana, `window.__seen.some(s => s.includes('Urgent'))`) {
 		t.Error("the optimistic value never showed")
 	}
-	if got := ana.net.statuses("/__gofastr/live/m/issue-field"); len(got) != 1 || got[0] != 409 {
+	if got := ana.net.statuses("/__gofastr/live/m/issue-priority"); len(got) != 1 || got[0] != 409 {
 		t.Errorf("mutation statuses = %v, want one 409", got)
 	}
 	if got := str(b.row(t, "ana", "API-3")["priority"]); got != "low" {

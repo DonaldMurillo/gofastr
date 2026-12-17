@@ -56,8 +56,8 @@ func (l liveIslands) SetConnHooks(open, close func(liveseam.Conn)) {
 }
 
 // SetStaleWindow bounds the window live stale frames wait out during a
-// burst. Non-positive or inverted bounds keep the defaults (100 ms to
-// 400 ms).
+// burst. Non-positive or inverted bounds keep the defaults (25 ms to
+// 200 ms).
 func (l liveIslands) SetStaleWindow(minWindow, maxWindow time.Duration) {
 	if minWindow <= 0 || maxWindow < minWindow {
 		return

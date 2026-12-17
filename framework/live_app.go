@@ -5,9 +5,13 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -25,8 +29,8 @@ type liveState struct {
 
 // WithLiveWindow bounds the window over which live stale frames batch: a
 // frame goes out at once after a quiet spell, then frames batch over a
-// window that grows from min to max under load. The defaults are 100 ms
-// and 400 ms. Island updates are never held back by it.
+// window that grows from min to max under load. The defaults are 25 ms
+// and 200 ms. Island updates are never held back by it.
 func WithLiveWindow(min, max time.Duration) AppOption {
 	return func(a *App) { a.live.minWindow, a.live.maxWindow = min, max }
 }
@@ -44,6 +48,7 @@ func (a *App) buildLive() {
 		Keys:      a.liveKeys(),
 		Reader:    a.liveReader,
 		KeyColumn: a.liveKeyColumn,
+		CheckID:   a.liveCheckID,
 		InTx: func(ctx context.Context, fn func(ctx context.Context) error) error {
 			return a.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error { return fn(ctx) })
 		},
@@ -106,6 +111,41 @@ func (a *App) attachLive() {
 			a.live.hub.Attach(ui.Islands)
 		}
 	}
+}
+
+// liveCheckID refuses an id that is not a value of name's key, as the
+// record routes read it: an integer key takes canonical decimal, and
+// every typed key column takes only a value its type binds.
+func (a *App) liveCheckID(name, id string) error {
+	ent, err := a.Registry.Get(name)
+	if err != nil {
+		return err
+	}
+	cols := ent.KeyColumns()
+	fields := entity.ValueFields(a.Registry, ent)
+	if _, err := entity.KeyValues(id, cols, fields); err != nil {
+		return err
+	}
+	parts, err := entity.SplitKey(id, len(cols))
+	if err != nil {
+		return err
+	}
+	for i, col := range cols {
+		j := slices.IndexFunc(fields, func(f schema.Field) bool { return f.Name == col })
+		if j < 0 {
+			continue
+		}
+		f := schema.Field{Name: col, Type: fields[j].Type}
+		if _, err := filter.CoerceValue(col, f.Type, parts[i]); err != nil {
+			return err
+		}
+		if f.Type == schema.UUID {
+			if err := schema.Validate(f, parts[i]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (a *App) liveKeyColumn(entity string) string {

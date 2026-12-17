@@ -29,7 +29,10 @@ var ErrConflict = livehub.ErrConflict
 type Live struct{ h *livehub.Hub }
 
 // Params are a region's render parameters. They travel signed in the
-// page, so a client cannot change them.
+// page, so a client cannot change them, but it can send them again: a
+// descriptor carries no issue time and verifies until the app secret
+// rotates. Render must check, on every call, that the viewer may read
+// what the params name.
 type Params map[string]string
 
 // Dep is what a region reads: an entity, optionally narrowed by column
@@ -99,39 +102,55 @@ func (f *Field) Render(ctx context.Context, row map[string]any) render.HTML {
 
 // Option returns the attributes of a submit button that sets the field of
 // row to value through m. With script it is an optimistic write; without,
-// a form post that lands back on the page.
+// a form post that lands back on the page. m must be one of this field's
+// mutations; a nil m or another field's panics.
 func (f *Field) Option(ctx context.Context, row map[string]any, m *Mutation, value string) map[string]string {
+	if m == nil {
+		panic("live: Field.Option on " + f.spec.Entity + "." + f.spec.Column + " needs a mutation; register one with Field.Mutation")
+	}
+	if m.spec.Field != f.spec {
+		panic("live: mutation " + m.spec.Name + " writes " + m.spec.Field.Entity + "." + m.spec.Field.Column + ", not " + f.spec.Entity + "." + f.spec.Column)
+	}
 	return f.h.OptionAttrs(ctx, f.spec, row, m.spec, value)
 }
 
-// Change is one write a mutation receives: the record, the field, the new
-// value, the version the client saw and its idempotency key.
-type Change struct{ ID, Field, Value, Version, Key string }
+// Change is one write a mutation receives. Entity and Field are the
+// mutation's own field. ID, Value and Version are what the client sent:
+// check that the caller may write record ID and that Value is one the
+// field allows.
+type Change struct{ Entity, ID, Field, Value, Version string }
 
-// Mutation is a named write the page can post.
+// Mutation is a named write of one field the page can post.
 type Mutation struct{ spec *livehub.MutationSpec }
 
-// Mutation registers mutation name. fn runs in a transaction as the
-// caller; it returns ErrConflict when c.Version is stale. A second
-// mutation of the same name on this App panics.
-func (l *Live) Mutation(name string, fn func(ctx context.Context, c Change) error) *Mutation {
-	spec := &livehub.MutationSpec{Name: name, Fn: func(ctx context.Context, c livehub.Change) error {
+// Mutation registers mutation name, which writes this field: a request
+// naming another entity or column answers 400 before fn runs. fn runs in
+// a transaction as the caller; it returns ErrConflict when c.Version is
+// stale. A second mutation of the same name on this App panics.
+func (f *Field) Mutation(name string, fn func(ctx context.Context, c Change) error) *Mutation {
+	spec := &livehub.MutationSpec{Name: name, Field: f.spec, Fn: func(ctx context.Context, c livehub.Change) error {
 		return fn(ctx, Change(c))
 	}}
-	l.h.RegisterMutation(spec)
+	f.h.RegisterMutation(spec)
 	return &Mutation{spec: spec}
 }
 
 // Changed tells this App's live data about a write to entity's record id
 // that did not go through the CRUD routes. Inside a transaction it waits
-// for the outer commit and is dropped on rollback, savepoint rollback
-// included; outside one it goes out at once. values holds each By column
-// the write touched, mapped to its value or to a slice of its old and new
-// values. A By column missing from values refreshes every region that
-// depends on that column.
-func (l *Live) Changed(ctx context.Context, entity, id string, values map[string]any) {
-	l.h.Changed(ctx, entity, id, values)
+// for the outer commit on ctx's commit queue and is dropped on rollback,
+// savepoint rollback included; outside one it goes out at once. In a
+// transaction with no commit queue (db.WithTx alone) it stages nothing and
+// returns ErrNoCommitQueue. values holds each By column the write
+// touched, mapped to its value or to a slice of its old and new values. A
+// By column missing from values refreshes every region that depends on
+// that column.
+func (l *Live) Changed(ctx context.Context, entity, id string, values map[string]any) error {
+	return l.h.Stage(ctx, entity, id, values)
 }
+
+// ErrNoCommitQueue is what Changed returns inside a transaction that
+// carries no commit queue.
+var ErrNoCommitQueue = livehub.ErrNoCommitQueue
 
 // VersionColumn versions entity's records by its integer column instead
 // of updated_at, which a fast pair of writes can tie. Every write to the

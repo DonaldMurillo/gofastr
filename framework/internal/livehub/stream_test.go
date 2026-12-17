@@ -121,11 +121,12 @@ func TestFanoutCarriesTopicsToOtherReplicas(t *testing.T) {
 	}
 	b.Attach(island.NewManager()) // only a replica serving pages listens
 	e := uniq("ent")
-	valField(b, e) // a registers nothing: it still sends its writes
+	valField(a, e) // every replica runs the same registration
+	valField(b, e)
 	c := newFakeConn("far", "u1")
 	b.Open(c)
 	cs, _ := b.conn("far", "u1")
-	b.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "7")}})
+	b.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "7")}}, nil, 0)
 
 	a.Changed(context.Background(), e, "7", nil)
 	deadline := time.Now().Add(2 * time.Second)
@@ -147,5 +148,52 @@ func TestFanoutCarriesTopicsToOtherReplicas(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if got := c.take(); slices.Contains(got, recordsSub) {
 		t.Fatal("a stopped replica still received changes")
+	}
+}
+
+type idOnlyUser struct{ id string }
+
+func (u idOnlyUser) GetID() string { return u.id }
+
+// Security F4: a user type with GetID and no GetEmail is still a signed-in
+// viewer. Its stream belongs to it, another user's sync is not tracked on
+// it, and its descriptors verify for no other user.
+func TestViewerNeedsOnlyGetID(t *testing.T) {
+	h := newTestHub(newMemStore())
+	spec := listRegion(h, uniq("ent"), "grp")
+	mgr := island.NewManager(island.WithSSEHeartbeat(50 * time.Millisecond))
+	h.Attach(mgr)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(handler.SetUser(r.Context(), idOnlyUser{"u1"}))
+		mgr.ServeSSEWithPresence(w, r, island.PresenceIdentityFromContext(r.Context()), island.PresenceTopics{})
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"?session=s1", nil)
+	resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out := readUntil(t, resp.Body, `{"c":"`)
+	out = readUntil(t, io.MultiReader(strings.NewReader(out), resp.Body), `"}`)
+	conn := helloRe.FindStringSubmatch(out)[1]
+
+	as := func(uid string) context.Context { return handler.SetUser(context.Background(), idOnlyUser{uid}) }
+	if got := viewer(as("u1")); got != "u1" {
+		t.Fatalf("viewer %q, want u1", got)
+	}
+	if _, ok := h.conn(conn, viewer(as("u1"))); !ok {
+		t.Fatal("the stream's own user is not tracked on it")
+	}
+	for _, other := range []context.Context{as("u2"), context.Background()} {
+		if _, ok := h.conn(conn, viewer(other)); ok {
+			t.Fatalf("a sync as %q is tracked on u1's stream", viewer(other))
+		}
+	}
+	d := h.sign(viewer(as("u1")), descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
+	if _, ok := h.verify(viewer(as("u2")), d); ok {
+		t.Fatal("u1's descriptor verified for u2")
 	}
 }

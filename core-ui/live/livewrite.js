@@ -52,7 +52,7 @@
     if (!r.v || ord(v) && ord(r.v)) raise(r, v, false);
     // The base is the version the page shows: one that arrived behind
     // a write's prediction (r.u) has not been seen.
-    const w = { m, col, val: a('data-cui-live-value') ?? '', h: a('data-cui-live-html'), k: crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2), b: r.u ? r.p : r.v, n: r.n, t };
+    const w = { m, col, val: a('data-cui-live-value') ?? '', h: a('data-cui-live-html'), b: r.u ? r.p : r.v, n: r.n, t };
     const i = r.q.findIndex((x) => x.col == col);
     if (i < 0) r.q.push(w);
     else { state(r.q[i].t, ''); r.q[i] = w; }
@@ -70,7 +70,7 @@
     let res, d = {};
     const g = runs();
     try {
-      res = await post('/__gofastr/live/m/' + encodeURIComponent(w.m), { e: r.e, id: r.id, field: w.col, value: w.val, v: r.n == w.n ? r.v : w.b, k: w.k }, { 'Idempotency-Key': w.k });
+      res = await post('/__gofastr/live/m/' + encodeURIComponent(w.m), { e: r.e, id: r.id, field: w.col, value: w.val, v: r.n == w.n ? r.v : w.b, fs: [...r.s.keys()] });
       d = await res.json();
     } catch {}
     r.fly = null;

@@ -67,6 +67,7 @@ type liveState struct {
 	last       uint64 // last SSE event id
 	dirty      map[int]bool
 	drop       []int
+	gen        int // numbers this page's syncs from 1, never reset, as live.js does
 	all, need  bool
 	busy       bool
 	end        time.Time
@@ -317,6 +318,7 @@ type syncSub struct {
 
 type syncBody struct {
 	C      string                       `json:"c"`
+	G      int                          `json:"g"`
 	Subs   []syncSub                    `json:"subs"`
 	Recs   map[string]map[string]string `json:"recs"`
 	Fields map[string][]string          `json:"fields"`
@@ -372,7 +374,8 @@ func (c *client) nextSync() sentSync {
 		l.dirty[n] = true
 	}
 	l.need = len(want) > len(p.sent) || len(l.drop) > 0
-	p.body = syncBody{C: p.conn, Subs: make([]syncSub, 0, len(p.sent)), Drop: p.left}
+	l.gen++
+	p.body = syncBody{C: p.conn, G: l.gen, Subs: make([]syncSub, 0, len(p.sent)), Drop: p.left}
 	for _, n := range p.sent {
 		r := c.region(n)
 		p.body.Subs = append(p.body.Subs, syncSub{I: n, D: r.desc, Tag: r.tag})

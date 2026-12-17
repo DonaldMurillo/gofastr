@@ -52,7 +52,7 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 	defer cancel()
 	handle := m.PresenceJoin(sessionID, identity, topics)
 	defer handle.Leave()
-	conn, closeConn := m.openConn(identity, mb)
+	conn, closeConn := m.openConn(UserIDFromContext(r.Context()), mb)
 	defer closeConn()
 
 	if err := sse.WriteComment("connected"); err != nil {
@@ -86,12 +86,14 @@ func (m *Manager) refuseStream(w http.ResponseWriter, r *http.Request, err error
 
 // openConn tells the connection hooks, when installed, that a stream
 // opened, and returns the func that tells them it closed.
-func (m *Manager) openConn(identity PresenceIdentity, mb *mailbox) (*liveConn, func()) {
+// The stream's user is read from the request as live data's sync reads
+// it, so the two always agree.
+func (m *Manager) openConn(userID string, mb *mailbox) (*liveConn, func()) {
 	hooks := m.connHooks.Load()
 	if hooks == nil {
 		return nil, func() {}
 	}
-	conn := &liveConn{id: newConnID(), userID: identity.UserID, mb: mb}
+	conn := &liveConn{id: newConnID(), userID: userID, mb: mb}
 	hooks.open(conn)
 	if hooks.close == nil {
 		return conn, func() {}

@@ -24,7 +24,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core-ui/island"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
@@ -33,18 +33,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/live"
 )
 
-// viewerID is the signed-in user's id, "" when anonymous.
-func viewerID(ctx context.Context) string {
-	u, _ := handler.GetUser(ctx)
-	if v, ok := u.(interface{ GetID() string }); ok {
-		return v.GetID()
-	}
-	return ""
-}
-
 func wireBoard(app *framework.App) {
 	lv := app.Live()
 	ch, _ := app.CrudHandler("issues")
+	// Pages see the integer version column, which every write raises.
+	lv.VersionColumn("issues", "version")
 
 	status := lv.Field("issues", "status", func(_ context.Context, row map[string]any) render.HTML {
 		return render.Text(fmt.Sprint(row["status"]))
@@ -81,7 +74,7 @@ func wireBoard(app *framework.App) {
 		return out, nil
 	}, live.On("issues", "project_id"), live.On("issue_blocks"))
 
-	setStatus := lv.Mutation("set-status", func(ctx context.Context, c live.Change) error {
+	setStatus := status.Mutation("set-status", func(ctx context.Context, c live.Change) error {
 		issues, err := app.Reader(ctx, "issues")
 		if err != nil {
 			return err
@@ -91,14 +84,15 @@ func wireBoard(app *framework.App) {
 			return err
 		}
 		// Nothing checks Access.Update for a mutation: check the write here.
-		if fmt.Sprint(row["assigneeId"]) != viewerID(ctx) {
+		if fmt.Sprint(row["assigneeId"]) != island.UserIDFromContext(ctx) {
 			return crud.ErrForbidden
 		}
 		if lv.Version("issues", row) != c.Version {
 			return live.ErrConflict
 		}
-		// Claim the row. Of two writers that read the same version, one
-		// moves it; the other updates no row and gets a 409.
+		// Claim the row by raising its version. Of two writers that read
+		// the same version, one raises it; the other updates no row and
+		// gets a 409.
 		tx, _ := db.TxFromContext(ctx)
 		res, err := tx.ExecContext(ctx,
 			`UPDATE issues SET version = version + 1 WHERE id = $1 AND version = $2`,
@@ -118,17 +112,48 @@ func wireBoard(app *framework.App) {
 
 In a screen, `board.Render(ctx, live.Params{"project_id": "7"})` emits the
 region, and a status button takes its attributes from
-`status.Option(ctx, row, setStatus, "done")`.
+`status.Option(ctx, row, setStatus, "done")`. Put the buttons in a
+`<form>`: the attributes are `formaction` and `formmethod`, which do
+nothing outside one. `ui.Form` with `Ctx` set also stamps the masked CSRF
+token as `_csrf`, which the post needs behind `middleware.CSRF` when
+script is off. With script, the module sends `X-CSRF-Token` from the
+page's meta instead. A form you write by hand needs
+`middleware.CSRFHiddenInput(token)` for the same reason.
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/framework/live"
+import ui "github.com/DonaldMurillo/gofastr/framework/ui"
+var ctx = context.Background()
+var row map[string]any
+var status *live.Field
+var setStatus *live.Mutation
+stmt: _ = form
+-->
+```go
+attrs := status.Option(ctx, row, setStatus, "done")
+delete(attrs, "type") // ButtonConfig.Type sets it
+form := ui.Form(ui.FormConfig{Ctx: ctx, Action: attrs["formaction"], HideSubmit: true},
+	ui.Button(ui.ButtonConfig{Label: "Done", Type: "submit", ExtraAttrs: attrs}))
+```
+
+The live endpoints mount on the App's root router, so middleware that
+identifies the user must run there too. Middleware added only to a route
+group never runs for a sync: the region renders anonymous, answers gone,
+and the page empties it for a signed-in viewer.
 
 Rows from a Reader or `CrudHandler` use the entity's JSON names
 (`assigneeId`, `projectId`). `live.On`, `filter.Predicate`, `Changed` and
 `Params` use column names (`project_id`).
 
 The version check against `c.Version` alone is not enough. Two writers can
-both read version `v17` before either writes, and both checks pass. The
+both read version `w17` before either writes, and both checks pass. The
 conditional `UPDATE ... WHERE version = $2` is what lets only one through:
 on Postgres the second waits on the first's row lock, then updates no
-row. It needs an integer `version` column that starts at 0. The write
+row. It needs an integer `version` column. Because `VersionColumn` makes
+`version` the version pages see, the claim that raises it is also what
+moves the field on every page. Every other write to `issues` must raise
+it too, or its fields stop moving on open pages; see Versions. The write
 itself goes through `UpdateOne`, so hooks, audit and the live change run
 as for any CRUD write.
 
@@ -162,19 +187,19 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `App.Live()` | The App's live registry, a `*live.Live`. Each App has its own, so two Apps in one process can register the same names. The live endpoints and stream hooks attach on its first registration. |
 | `(*Live).Region(name, fn, deps...)` | Registers a region. `fn` renders it as the viewer on `ctx`, on the first page load and on every sync after a dependency changed. |
 | `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor) and `data-cui-live-tag` (a hash of the content). |
-| `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
-| `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. |
-| `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. |
+| `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. A `by` column that is the entity's key (`live.On("users", "id")`) listens to that one record, so any write of it re-renders the region. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
+| `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. A region listing the viewer's projects declares `live.OnActor("team_memberships", "user_id")`, so a membership added or removed for that viewer re-renders it and no one else's. For an anonymous viewer it depends on the whole entity. |
+| `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates, so a viewer who kept an old page can sync it again. Render must check, on every call, that the viewer may read what the params name. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
 | `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id` and `data-cui-live-version`. |
-| `(*Field).Option(ctx, row, m, value)` | Attributes for a `<button>` that sets the field to `value` through `m`; see below. |
-| `(*Live).Mutation(name, fn)` | Registers a mutation at `POST /__gofastr/live/m/<name>`. `fn` runs in `App.InTx` as the caller. No `Access.Update` gate runs before it: `fn` checks the write itself. |
-| `live.Change` | What a mutation receives: `ID`, `Field`, `Value`, `Version` (what the client saw) and `Key` (the client's idempotency key). |
+| `(*Field).Option(ctx, row, m, value)` | Attributes for a `<button>` that sets the field to `value` through `m`; see below. `m` must be one of this field's mutations: a nil one, or another field's, panics. |
+| `(*Field).Mutation(name, fn)` | Registers a mutation of this field at `POST /__gofastr/live/m/<name>`. A request naming another entity or column answers 400 before `fn` runs. `fn` runs in `App.InTx` as the caller. No `Access.Update` gate runs before it: `fn` checks the write itself. |
+| `live.Change` | What a mutation receives. `Entity` and `Field` are the mutation's own field. `ID`, `Value` and `Version` (the version the page showed) are client input: check that the caller may write record `ID` and that `Value` is one the field allows. |
 | `(*Live).Version(entity, row)` | The version `Field.Render` stamps on a row of `entity`. A mutation compares it with `Change.Version`. |
 | `(*Live).VersionColumn(entity, column)` | Versions `entity`'s records by its integer `column` instead of `updated_at`. Every write to the entity must raise it; see Versions. A second, different column for one entity panics. |
 | `live.ErrConflict` | Returned from a mutation, it answers 409 with the record as the caller reads it now. |
-| `(*Live).Changed(ctx, entity, id, values)` | Stages a write made outside the CRUD routes on `ctx`'s transaction. It goes out after the outer commit and is dropped on rollback or savepoint rollback. Outside a transaction it goes out at once. |
-| `framework.WithLiveWindow(min, max)` | Bounds the window live stale frames batch over. Defaults: 100 ms and 400 ms. Island updates never wait on it. |
+| `(*Live).Changed(ctx, entity, id, values)` | Stages a write made outside the CRUD routes on `ctx`'s transaction. It goes out after the outer commit and is dropped on rollback or savepoint rollback. Outside a transaction it goes out at once. In a transaction with no commit queue (`db.WithTx` alone) it stages nothing and returns `live.ErrNoCommitQueue`. |
+| `framework.WithLiveWindow(min, max)` | Bounds the window live stale frames batch over. Defaults: 25 ms and 200 ms. Island updates never wait on it. |
 
 Every name passed to `Region`, `Field` and `Mutation` must be non-empty
 and hold none of `# : = . / ? &` or spaces. A second registration of the
@@ -188,10 +213,84 @@ topic (`issues`), the record topic (`issues#42`), and `issues:col=v` for
 each value listed. A `By` column left out counts as unknown and dirties
 every region that depends on that column, which is correct and costs more
 syncs. The replica that marks the streams decides which columns are
-unknown from its own registry, so a worker that registers nothing still
+unknown from its own registry, so a worker whose registry differs still
 marks the right regions on the replicas serving pages. The CRUD seam fills
 `values` from the row it already reads before an update or delete, so it
 never runs an extra query.
+
+The entity's key column is the exception. A region on it listens to the
+record topic, which `id` already names, so `values` never needs the key.
+Pass `id` as `""` with no key in `values` and the change marks every
+region on the entity.
+
+### Lists
+
+A region re-renders whole: a list in one region renders every row again
+when any of them changes. Give each row a region of its own on its key,
+and put a list region around the rows that depends on what decides which
+rows show:
+
+<!-- gofastr:compile
+stmt: wireMembers(nil)
+-->
+```go
+import (
+	"context"
+	"fmt"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/live"
+)
+
+func wireMembers(app *framework.App) {
+	lv := app.Live()
+	member := lv.Region("member", func(ctx context.Context, p live.Params) (render.HTML, error) {
+		users, err := app.Reader(ctx, "users")
+		if err != nil {
+			return "", err
+		}
+		u, err := users.Get(p["id"])
+		if err != nil {
+			return "", err
+		}
+		return render.Tag("li", nil, render.Text(fmt.Sprint(u["name"]))), nil
+	}, live.On("users", "id"))
+
+	lv.Region("members", func(ctx context.Context, p live.Params) (render.HTML, error) {
+		members, err := app.Reader(ctx, "project_members")
+		if err != nil {
+			return "", err
+		}
+		rows, err := members.List(crud.ListOptions{
+			Where: &filter.Predicate{Field: "project_id", Op: filter.OpEq, Value: p["project_id"]},
+			Limit: 200,
+		})
+		if err != nil {
+			return "", err
+		}
+		var out render.HTML
+		for _, m := range rows {
+			out += member.Render(ctx, live.Params{"id": fmt.Sprint(m["user_id"])})
+		}
+		return out, nil
+	}, live.On("project_members", "project_id"))
+}
+```
+
+A user who renames themselves re-renders one `member` region on every
+page that shows them; adding someone to the project re-renders
+`members`. Membership in its own entity is what makes the split pay. If
+the list depended on `live.On("users", "project_id")` instead, every write
+to a user would name that `project_id` and re-render the whole list too.
+
+Each row region is one subscription, and a connection holds at most 256.
+Regions past the 256th on a page render once and never sync, so page a
+list well before that. Each row region also holds one topic: past 512
+topics a connection collapses the entity to its entity-wide topic, and
+from then on any write to the entity marks every row.
 
 ### Versions
 
@@ -244,7 +343,7 @@ show an older value for one sync.
 
 ```
 POST /__gofastr/live
-{"c":"k3f9",
+{"c":"k3f9","g":12,
  "subs":[{"i":3,"d":"<descriptor>","tag":"9f2c"}],
  "recs":{"issues":{"42":"v17","43":"v4"}},
  "fields":{"issues":["status"]},
@@ -261,29 +360,47 @@ POST /__gofastr/live
   only what went stale.
 - `drop` lists the regions that left the page. They are unsubscribed
   before the rest register, and free their slots.
+- `g` numbers the page's syncs from 1. A sync with a stream and no `g`
+  answers 400. A sync older than one any replica already took for the
+  stream, such as a retry's original arriving late, registers nothing and
+  answers 409.
+- A sync on a replica that cannot subscribe to the fanout answers 503,
+  and the page retries.
 - `recs`, when present, is every record the page holds; the server
   replaces the connection's held-record topics with it. Leave it out to
   keep them. Every entity in it must have a registered field and every id
-  must be non-empty, at most 256 bytes and free of control characters, or
-  the sync answers 400 and registers nothing.
+  must be non-empty, at most 256 bytes, free of control characters and a
+  value of the entity's key (canonical decimal for an integer key, a UUID
+  for a UUID key), or the sync answers 400 and registers nothing. More
+  than 1000 ids of one entity (one IN list) answer 413.
 - A region whose descriptor fails to verify, or whose render answers
   not-found, 401 or 403, goes in `gone` with no html and is unsubscribed.
   The page empties that region and keeps its element, so a viewer who
-  lost access stops seeing its rows.
+  lost access stops seeing its rows. A gone region stays gone until the
+  next page load: access restored later never refills it. When access
+  may come back, as when a lead removes a member and may add them again,
+  render an explanation instead of returning not-found. The region stays
+  subscribed and refills when access returns. `examples/teamwork`
+  returns a "You no longer have access to this project" callout.
 - A held record the viewer cannot read, or that no longer exists, goes in
-  `lost`, and the connection stops listening to it.
+  `lost`, and the connection stops listening to it. A sync that fails
+  after registering (a read error answers 500) keeps none of its held
+  records, since it never learned which the viewer may read; the page
+  syncs again.
 - The descriptor binds the viewer's user id. A descriptor rendered for one
   user verifies for no other, and a sync registers topics only on a
-  connection the same user opened.
+  connection the same user opened. The id is the user's `GetID()`
+  (`island.UserIDFromContext`), read the same way for the stream and the
+  sync; a user type needs no `GetEmail`.
 
 ### Mutations
 
 ```
 POST /__gofastr/live/m/set-status
 X-Gofastr-Live: k3f9
-{"e":"issues","id":"42","field":"status","value":"done","v":"v17","k":"<idempotency key>"}
--> 200 {"v":"v18","cur":{"v":"v19","f":{"status":"<html>"}}}
--> 409 {"v":"v19","f":{"status":"<html>"},"error":"Updated elsewhere"}
+{"e":"issues","id":"42","field":"status","value":"done","v":"v17","fs":["status","completed_at"]}
+-> 200 {"v":"v18","cur":{"v":"v19","f":{"status":"<html>","completed_at":"<html>"}}}
+-> 409 {"v":"v19","f":{"status":"<html>","completed_at":"<html>"},"error":"Updated elsewhere"}
 -> 4xx {"error":"..."}
 ```
 
@@ -294,16 +411,23 @@ another write may already have moved it past `v`. `cur` is left out when
 that read fails, for example because the write moved the record out of
 the caller's sight. A write that committed always answers 200.
 
+`fs` lists the record's fields the page shows. `cur` and a 409's `f`
+render the written field and each listed one a registered field renders,
+so a column the write moved along with it, such as a hook setting
+`completed_at` with `status`, reaches the writer's page. The stream does
+not mark the writer's own record, so this answer is the only way it
+arrives. core-ui/live sends every field it holds of the record.
+
 A mutation that fails answers the status its error carries, 404 for a
 record the caller cannot read, 403 for `crud.ErrForbidden`, 400 for a
 CRUD validation error and 422 for a refused state transition, as the CRUD
 routes do; anything else is a 500 and is logged.
 
-`e` in the body, or the `e` query parameter, names the entity. The
-browser module sends it from `data-cui-live-set`, and `Option` puts it in
-the button's `formaction` for the form post. Without it the field
-resolves by column alone, which works only when one entity registers a
-live field on that column. The connection id
+`e` and `field`, in the body or the query, name the field the mutation
+writes. Either may be left out; one that names another entity or column
+answers 400 before the mutation runs. The browser module sends both from
+`data-cui-live-set`, and `Option` puts them in the button's `formaction`
+for the form post. The connection id
 in `X-Gofastr-Live` keeps that connection from getting a stale mark for
 the record the response already carries; its regions are still marked.
 
@@ -335,12 +459,14 @@ your user.
 | Topics per connection | 512 | The entity whose collapse frees the most topics collapses to its entity-wide topic. A set no collapse brings under 512 answers 413 and the connection keeps what it held. |
 | Region subscriptions per connection | 256 | The sync answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
+| Records of one entity held in one sync | 1000, `filter.MaxINListEntries` | The server answers 413. The browser module sends at most 256 per entity. |
 | Regions that left the page, named in one sync's `drop` | 256 | The browser module names the rest in the next sync; the server answers 413 to a sync that names more. |
-| Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A rolled-back savepoint counts for nothing. |
-| Changes one savepoint holds until the commit | 256 | That savepoint's entity goes wide. |
+| Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A released savepoint's changes join its parent's under the same bound; a rolled-back savepoint counts for nothing. |
+| Entities one transaction sends entity-wide | 64 | The transaction sends one resync instead: every open page on every replica syncs everything it holds. |
 | Sync and mutation body | 64 KiB | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
-| Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 15 minutes after the last sync | The oldest goes and its stream resyncs. |
+| Stale-mark window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while marks keep coming | A mark waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
+| Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 256 for all anonymous streams together, 15 minutes after the last sync | The oldest of that user's (or of the anonymous ones) goes and its stream resyncs. Anonymous syncs can name any stream id, so they never evict a signed-in user's. |
 
 Closing a stream removes every topic it held.
 
@@ -391,8 +517,15 @@ value it writes.
 
 With `framework.WithFanout`, a committed change goes to the other replicas
 as topic sets (entity, record id, By column values, never other row data)
-and each replica serving pages marks its own connections. A replica that
-registers nothing, such as a worker, still sends its writes.
+and each replica serving pages marks its own connections. Sync claims and
+marks forwarded to the replica holding a stream also carry that stream's
+id and its signed-in user id, so treat the fanout as internal traffic. Only an App
+that registered a region or field sends: a worker must run the same live
+registration as the replicas serving pages, or its writes reach no page.
+An App with no live data sends nothing on the lane. A
+transaction that wrote more than 64 entities past the per-transaction
+bound sends one resync instead, and every replica resyncs the streams it
+holds.
 
 A page's sync may land on a replica other than the one holding its
 stream; no sticky routing is needed. That replica keeps the subscription
@@ -401,9 +534,19 @@ stream, which delivers them only if the stream belongs to the same user.
 These kept subscriptions are bounded (see above); one that goes asks its
 stream to resync, so the page registers again.
 
+Each sync registers its subscriptions on the replica that answers it and
+tells the others, which let go of the copies older syncs left with them.
+A subscription is held in one place, by the newest sync that touched it,
+so a region the page dropped, or a record it lost, stops marking
+wherever it was registered.
+
 Each replica numbers its fanout messages and repeats its last number every
 5 seconds. A replica that sees a number skipped resyncs every stream it
 tracks, so a message the fanout lost costs a resync, never a stale page.
+A replica not heard from for 15 seconds counts as gone, and every other
+replica resyncs the streams it holds. The gone replica may have held the
+only copy of a subscription, or committed a change it never sent, so the
+resync covers every stream, not only the ones it served.
 
 Descriptors are keyed from the app secret, so a page rendered on one
 replica syncs on any other; set `GOFASTR_SECRET` on every replica. Without
@@ -416,9 +559,23 @@ pages resync from scratch.
   `app.Reader(ctx, entity)` so the region shows what a GET by the viewer
   would. The sync renders as the caller, but only through the reads you
   write.
+- **Answering not-found when access may come back.** A not-found region
+  goes gone and stays empty until the page reloads. Render a short
+  explanation instead, and the region refills once access returns.
+- **Putting option buttons outside a `<form>`.** With script off they do
+  nothing. Wrap them in `ui.Form` with `Ctx` set, which also adds the
+  CSRF field.
+- **Treating signed params as authorized.** A client cannot change
+  them, but it can replay a descriptor from a page it kept after it lost
+  access. Read through `app.Reader` so the render checks access to what
+  the params name on every sync.
 - **Trusting a mutation to check write access.** A mutation runs as the
   caller, but nothing runs `Access.Update` for it. Read the record through
   the caller's Reader and check the write yourself, as the example does.
+- **Putting long text in region params.** Params travel signed in the
+  page, and a descriptor longer than 2048 bytes cannot be verified. Such a
+  region renders once as static markup, never syncs, and the error log
+  names it. Pass an id and read the text in the render.
 - **Checking the version without claiming the row.** Comparing
   `lv.Version(entity, row)` with `c.Version` and then writing lets two writers
   that read the same version both win. Use the conditional update.
@@ -426,10 +583,18 @@ pages resync from scratch.
   `Params` and `Changed` take `project_id`.
 - **Leaving `By` columns out of `Changed`.** It is correct, but every
   region on that column re-syncs. Pass the old and new values when you
-  have them.
+  have them. The key is the exception: `id` covers it.
+- **Rendering a long list as one region.** Every write to any row
+  renders all of them again. Give each row a region on its key, as in
+  Lists.
 - **Calling `Changed` on `context.Background()` inside a transaction.**
-  Use the transaction's `ctx`; a change staged without the commit queue
-  goes out before the commit and survives a rollback.
+  Use the transaction's `ctx`: on `context.Background()` the change goes
+  out at once, before the commit, and survives a rollback.
+- **Carrying your own transaction with `db.WithTx` alone.** Nothing holds
+  a change until the commit, so `Changed` returns `live.ErrNoCommitQueue`
+  and a CRUD write in that transaction logs once and reaches no page. Use
+  `db.WithTxQueue` and call the queue's `RunAfterCommit` after `Commit`,
+  or `App.InTx`, which does both.
 - **Expecting the bus to confirm the user's own write.** The mutation's
   HTTP response is the answer. The bus tells other pages and tabs.
 - **Rendering a field outside any region and expecting it to vanish when

@@ -23,7 +23,8 @@
   const subs = new Map(), dirty = new Set(), drop = new Set(), recs = new Map();
   const seen = new WeakSet(), gone = new WeakSet();
   const L = NS._liveW = {};
-  let num = new WeakMap(), conn = '', last = 0, seq = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, runs = 0;
+  // gen numbers this page's syncs, so every replica orders them.
+  let num = new WeakMap(), conn = '', last = 0, seq = 0, gen = 0, all = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, runs = 0;
 
   // newer: is version a newer than b? "v" or "w" and digits (an
   // updated_at, a version column) order as numbers against the same
@@ -146,12 +147,12 @@
     }
   }
 
-  const hdr = (h) => {
+  const hdr = () => {
     const t = document.querySelector('meta[name="csrf-token"]')?.content;
-    return { 'Content-Type': 'application/json', ...(t && { 'X-CSRF-Token': t }), ...(conn && { 'X-Gofastr-Live': conn }), ...h };
+    return { 'Content-Type': 'application/json', ...(t && { 'X-CSRF-Token': t }), ...(conn && { 'X-Gofastr-Live': conn }) };
   };
   const size = (b) => new Blob([JSON.stringify(b)]).size;
-  const post = (url, body, h) => NS.fetch((NS._lp || String)(url), { method: 'POST', credentials: 'same-origin', headers: hdr(h), body: JSON.stringify(body) });
+  const post = (url, body) => NS.fetch((NS._lp || String)(url), { method: 'POST', credentials: 'same-origin', headers: hdr(), body: JSON.stringify(body) });
 
   // kick schedules the next sync: at once after a quiet spell, else as
   // long after the last one ended as that one took, at most WIN. One
@@ -172,7 +173,7 @@
     end = Date.now();
     prune();
     // At most MAX drops go; the rest wait for the next sync.
-    const c = conn, was = all, want = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), left = [...drop].slice(0, MAX);
+    const c = conn, g = ++gen, was = all, want = (all ? [...subs.keys()] : [...dirty]).filter((n) => subs.has(n)), left = [...drop].slice(0, MAX);
     all = false;
     dirty.clear();
     for (const n of left) drop.delete(n);
@@ -193,7 +194,7 @@
       }
     };
     // live-region describes each region it sends (L.desc).
-    const mk = () => body = { c, subs: sent.map((i) => L.desc(i)), recs: held, fields, ...(left.length && { drop: left }) };
+    const mk = () => body = { c, g, subs: sent.map((i) => L.desc(i)), recs: held, fields, ...(left.length && { drop: left }) };
     // Records take at most rb bytes (the ones past it go unheld), then
     // regions fill the body up to BUD; those that do not fit wait for
     // the next sync, and one too big to fit alone stays as rendered.

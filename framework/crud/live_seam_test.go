@@ -2,6 +2,7 @@ package crud
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"sync"
@@ -119,5 +120,110 @@ func TestNestedWriteDoesNotBorrowPreImage(t *testing.T) {
 	ch.stageChange(ctx, "entity.updated", map[string]any{"id": "other", "lane": "y"})
 	if c := sink.last(t); c.values["lane"] != nil {
 		t.Fatalf("a write to another record used the outer pre-image: %v", c.values["lane"])
+	}
+}
+
+// queueSink hears a change only when its transaction's commit queue runs,
+// as the live data hub does.
+type queueSink struct{ recordingSink }
+
+func (s *queueSink) Changed(ctx context.Context, entity, id string, values map[string]any) {
+	q, ok := db.CommitQueueFromContext(ctx)
+	if !ok {
+		s.recordingSink.Changed(ctx, entity, id, values)
+		return
+	}
+	q.Add(func() { s.recordingSink.Changed(ctx, entity, id, values) })
+}
+
+func (s *queueSink) heard() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, c := range s.calls {
+		out = append(out, c.entity)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// cascadeSinkWorld is posts with a cascade write of notes (has-many) and
+// of a registered links pivot (many-to-many), note n1 seeded, and a
+// queueSink on the posts handler.
+func cascadeSinkWorld(t *testing.T) (*CrudHandler, *sql.DB, *queueSink) {
+	t.Helper()
+	conn := setupDB(t,
+		`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT)`,
+		`CREATE TABLE notes (id TEXT PRIMARY KEY, post_id TEXT, body TEXT)`,
+		`CREATE TABLE links (id TEXT PRIMARY KEY, post_id TEXT, note_id TEXT)`,
+	)
+	public := &entity.ExposureConfig{Public: true}
+	key := schema.Field{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true}
+	posts := entity.Define("posts", entity.EntityConfig{
+		Table:  "posts",
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+		Relations: []entity.Relation{
+			entity.HasMany("notes", "notes", "post_id").WithCascadeWrite(true),
+			entity.ManyToMany("tagged", "notes", "links", "post_id", "note_id").WithCascadeWrite(true),
+		},
+		Exposure: public,
+	}.WithTimestamps(false))
+	notes := entity.Define("notes", entity.EntityConfig{
+		Table:    "notes",
+		Fields:   []schema.Field{key, {Name: "post_id", Type: schema.String}, {Name: "body", Type: schema.String}},
+		Exposure: public,
+	}.WithTimestamps(false))
+	links := entity.Define("links", entity.EntityConfig{
+		Table:    "links",
+		Fields:   []schema.Field{key, {Name: "post_id", Type: schema.String}, {Name: "note_id", Type: schema.String}},
+		Exposure: public,
+	}.WithTimestamps(false))
+	seedRows(t, conn, "notes", []map[string]any{{"id": "n1", "body": "old"}})
+	ch := NewCrudHandler(posts, conn).WithJSONCase(CaseSnake)
+	ch.Registry = stubRegistry{byName: map[string]*entity.Entity{"posts": posts, "notes": notes, "links": links}}
+	sink := &queueSink{}
+	ch.changes = sink
+	return ch, conn, sink
+}
+
+// A cascade writes its children through a handler of their own. That
+// handler tells the parent's sink, so a page watching only the child or
+// the pivot hears the write once the outer transaction commits, and
+// nothing when it rolls back.
+func TestCascadeChildrenTellTheSink(t *testing.T) {
+	for _, commit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("commit=%v", commit), func(t *testing.T) { cascadeThenFinish(t, commit) })
+	}
+}
+
+// cascadeThenFinish writes a post with a new note, an update of n1 and a
+// link in one transaction, then commits or rolls it back.
+func cascadeThenFinish(t *testing.T, commit bool) {
+	ch, conn, sink := cascadeSinkWorld(t)
+	tx, err := conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	ctx, q := db.WithTxQueue(context.Background(), tx)
+	if _, err := ch.CreateOne(ctx, map[string]any{
+		"title": "t",
+		"notes": []any{map[string]any{"body": "new"}},
+		// n1 named with more fields: an update of n1 and a link.
+		"tagged": []any{map[string]any{"id": "n1", "body": "edited"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string(nil)
+	if commit {
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		q.RunAfterCommit()
+		// the new note, n1's update and the link
+		want = []string{"links", "notes", "notes", "posts"}
+	}
+	if got := sink.heard(); !slices.Equal(got, want) {
+		t.Fatalf("commit=%v: the cascade told the sink %v, want %v", commit, got, want)
 	}
 }

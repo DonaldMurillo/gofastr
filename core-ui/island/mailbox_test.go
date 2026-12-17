@@ -178,3 +178,11 @@ func TestSetStaleWindowBounds(t *testing.T) {
 		t.Fatalf("new stream window %v..%v, want 20ms..80ms", mb.pace.min, mb.pace.max)
 	}
 }
+
+// The default window is the one the reactive benchmark chose
+// (live/live-window-is-25-to-200ms).
+func TestDefaultStaleWindow(t *testing.T) {
+	if defaultFlushMin != 25*time.Millisecond || defaultFlushMax != 200*time.Millisecond {
+		t.Fatalf("default window %v to %v, want 25ms to 200ms", defaultFlushMin, defaultFlushMax)
+	}
+}

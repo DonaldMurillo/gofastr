@@ -45,7 +45,7 @@ func TestFormPostReturnsOnlyToItsOwnOrigin(t *testing.T) {
 func TestEndpointsRefuseOtherMediaTypes(t *testing.T) {
 	h := newTestHub(newMemStore())
 	m := uniq("mut")
-	h.RegisterMutation(&MutationSpec{Name: m, Fn: func(context.Context, Change) error { return nil }})
+	h.RegisterMutation(&MutationSpec{Name: m, Field: valField(h, uniq("ent")), Fn: func(context.Context, Change) error { return nil }})
 	for path, serve := range map[string]func(http.ResponseWriter, *http.Request){
 		SyncPath:        h.ServeSync,
 		MutationPath(m): func(w http.ResponseWriter, r *http.Request) { h.ServeMutation(w, r, m) },

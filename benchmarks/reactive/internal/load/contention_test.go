@@ -70,8 +70,8 @@ func TestSmokeContention(t *testing.T) {
 	if res := o.write(ctx, "issues", id, "status", "doing"); res.err != errNoTrigger {
 		t.Errorf("outsider %d found a write trigger on issue %d: %+v", outsider, issue, res)
 	}
-	code, _, err := o.postMutation(ctx, "issue-field", map[string]string{"e": "issues", "id": id, "field": "status", "value": "doing",
-		"v": "w" + strconv.Itoa(res.version), "k": "outsider"}, "", "", "outsider")
+	code, _, err := o.postMutation(ctx, "issue-status", map[string]string{"e": "issues", "id": id, "field": "status", "value": "doing",
+		"v": "w" + strconv.Itoa(res.version)}, "", "", "outsider")
 	if err != nil || code != http.StatusNotFound {
 		t.Errorf("outsider %d posted a write to issue %d: status %d, %v; want 404", outsider, issue, code, err)
 	}
