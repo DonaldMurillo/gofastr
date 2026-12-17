@@ -125,7 +125,7 @@ func TestFanoutCarriesTopicsToOtherReplicas(t *testing.T) {
 	valField(b, e)
 	c := newFakeConn("far", "u1")
 	b.Open(c)
-	cs, _ := b.conn("far", "u1")
+	cs, _ := b.conn("far")
 	b.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "7")}}, nil, 0)
 
 	a.Changed(context.Background(), e, "7", nil)
@@ -184,11 +184,11 @@ func TestViewerNeedsOnlyGetID(t *testing.T) {
 	if got := viewer(as("u1")); got != "u1" {
 		t.Fatalf("viewer %q, want u1", got)
 	}
-	if _, ok := h.conn(conn, viewer(as("u1"))); !ok {
+	if cs, ok := h.conn(conn); !ok || cs.conn.UserID() != viewer(as("u1")) {
 		t.Fatal("the stream's own user is not tracked on it")
 	}
 	for _, other := range []context.Context{as("u2"), context.Background()} {
-		if _, ok := h.conn(conn, viewer(other)); ok {
+		if cs, ok := h.conn(conn); ok && cs.conn.UserID() == viewer(other) {
 			t.Fatalf("a sync as %q is tracked on u1's stream", viewer(other))
 		}
 	}

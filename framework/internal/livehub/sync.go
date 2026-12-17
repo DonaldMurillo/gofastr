@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -50,6 +51,11 @@ type syncResponse struct {
 
 // errGone marks a region or record the caller may no longer read.
 var errGone = errors.New("live: gone")
+
+// statusCanceled answers a sync whose caller hung up mid-read. Nobody
+// reads the answer; it is not a server fault, so it logs nothing, and
+// like any failure it takes back what the sync registered.
+const statusCanceled = 499
 
 // statusError is an error carrying the HTTP status a handler answers.
 type statusError interface{ StatusCode() int }
@@ -200,10 +206,13 @@ type syncRun struct {
 	uid     string
 	req     syncRequest
 	resp    syncResponse
-	cs      *connState
-	tracked bool
+	cs      *connState // the caller's stream, when this replica holds it
+	tracked bool       // the sync registers on cs before it reads
+	remote  bool       // another replica holds the stream: install there after the read
+	seen    map[string]uint64
+	reg     map[int]*subState // what this sync registered on cs
 	planned []plannedSub
-	drops   []int // the drop list and the regions plan found gone
+	drops   []int // the drop list and the regions found gone
 	fields  map[string][]*FieldSpec
 }
 
@@ -216,12 +225,7 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (_ syncResponse, status
 	if req.C != "" && h.fan.active() && h.listen() != nil {
 		return run.resp, http.StatusServiceUnavailable
 	}
-	run.cs, run.tracked = h.conn(req.C, uid)
-	for _, num := range req.Drop {
-		if num != recordsSub {
-			run.drops = append(run.drops, num)
-		}
-	}
+	run.locate()
 	run.plan()
 	// Register before read: a write that commits after this point marks
 	// the subscription stale, so a read that missed it is read again.
@@ -234,7 +238,12 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (_ syncResponse, status
 		case err != nil:
 			run.tracked = false
 		}
-		defer run.dropRecordsUnless(&status)
+		defer run.dropRegisteredUnless(&status)
+	}
+	if run.remote {
+		// What this replica heard before the read: the stream's replica
+		// matches every later change against what the install puts there.
+		run.seen = h.fan.heardSoFar()
 	}
 	if h.afterRegister != nil {
 		h.afterRegister()
@@ -243,11 +252,42 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (_ syncResponse, status
 		return run.resp, status
 	}
 	sort.Ints(run.resp.Gone)
-	status = run.readAllRecords()
-	if status == http.StatusOK && run.tracked && len(run.resp.Lost) > 0 {
-		run.forgetLost()
+	if status = run.readAllRecords(); status != http.StatusOK {
+		return run.resp, status
 	}
-	return run.resp, status
+	return run.resp, run.settle()
+}
+
+// locate finds the caller's stream: held here for the caller, tracked;
+// held by another replica, remote; and the regions it drops.
+func (s *syncRun) locate() {
+	if cs, held := s.h.conn(s.req.C); held {
+		s.cs, s.tracked = cs, cs.conn.UserID() == s.uid
+	} else {
+		s.remote = s.req.C != "" && s.h.fan.active()
+	}
+	for _, num := range s.req.Drop {
+		if num != recordsSub {
+			s.drops = append(s.drops, num)
+		}
+	}
+}
+
+// settle, after a read that succeeded, stops listening to the records
+// the caller lost, or sends the install to the stream's replica; an
+// install that did not leave answers 503 and the page retries.
+func (s *syncRun) settle() int {
+	if s.tracked && len(s.resp.Lost) > 0 {
+		s.forgetLost()
+	}
+	if !s.remote {
+		return http.StatusOK
+	}
+	if err := s.install(); err != nil {
+		s.h.env.Logger.Warn("live: an install for another replica's stream did not leave; the page retries", "err", err)
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusOK
 }
 
 // plan verifies each listed region; one that fails is gone.
@@ -272,39 +312,48 @@ func (s *syncRun) markGone(num int) {
 }
 
 // forget unregisters a region the render found gone, unless a newer sync
-// of the stream has registered since.
+// of the stream has registered it since.
 func (s *syncRun) forget(num int) {
 	s.resp.Gone = append(s.resp.Gone, num)
+	s.drops = append(s.drops, num)
 	if s.tracked {
-		_ = s.h.install(s.cs, nil, []int{num}, s.req.G)
+		s.h.settleSub(s.cs, num, s.reg[num], nil)
 	}
+}
+
+// subscriptions is every planned region's topics, less the gone ones,
+// and the held records' topics, less lost.
+func (s *syncRun) subscriptions(lost map[string][]string) map[int][]string {
+	out := make(map[int][]string, len(s.planned)+1)
+	for _, p := range s.planned {
+		if !slices.Contains(s.drops, p.num) {
+			out[p.num] = s.h.regionTopics(p.spec, p.params, s.uid)
+		}
+	}
+	// recs, when present, is every record the page holds.
+	if s.req.Recs != nil {
+		out[recordsSub] = s.recordTopics(lost)
+	}
+	return out
 }
 
 // register drops the regions that left or are gone and puts every planned
 // region's topics, and the held records' topics, on the connection, all
-// or nothing; then it tells the other replicas which subscriptions this
-// sync now holds, so they let go of their older copies.
+// or nothing.
 func (s *syncRun) register() error {
-	updates := make(map[int][]string, len(s.planned)+1)
-	for _, p := range s.planned {
-		updates[p.num] = s.h.regionTopics(p.spec, p.params, s.uid)
+	reg, err := s.h.admit(s.cs, s.subscriptions(nil), s.drops, s.req.G)
+	s.reg = reg
+	return err
+}
+
+// install sends what this sync registers to the replica holding the
+// stream, after the read, and waits until the backend took it.
+func (s *syncRun) install() error {
+	subs := s.subscriptions(s.resp.Lost)
+	if len(subs) == 0 && len(s.drops) == 0 {
+		return nil
 	}
-	// recs, when present, is every record the page holds.
-	if s.req.Recs != nil {
-		updates[recordsSub] = s.recordTopics(nil)
-	}
-	if err := s.h.install(s.cs, updates, s.drops, s.req.G); err != nil {
-		return err
-	}
-	subs := append([]int(nil), s.drops...)
-	for num := range updates {
-		subs = append(subs, num)
-	}
-	if len(subs) > 0 {
-		sort.Ints(subs)
-		s.h.fan.publishClaim(wireClaim{Conn: s.req.C, User: s.uid, Gen: s.req.G, Subs: subs})
-	}
-	return nil
+	return s.h.fan.publishInstall(wireInstall{Conn: s.req.C, User: s.uid, Gen: s.req.G, Subs: subs, Drop: s.drops, Seen: s.seen})
 }
 
 // recordTopics are the topics of the held records, less lost ones.
@@ -327,22 +376,19 @@ func (s *syncRun) forgetLost() {
 	if s.req.Recs == nil {
 		return
 	}
-	err := s.h.install(s.cs, map[int][]string{recordsSub: s.recordTopics(s.resp.Lost)}, nil, s.req.G)
-	if err != nil && !errors.Is(err, errConnGone) && !errors.Is(err, errSuperseded) {
-		s.h.env.Logger.Error("live: dropping lost records failed", "err", err)
-	}
+	s.h.settleSub(s.cs, recordsSub, s.reg[recordsSub], s.recordTopics(s.resp.Lost))
 }
 
-// dropRecordsUnless takes the records subscription back when the sync
-// fails after registering: it never learned which held records the
-// caller may read, so it keeps none of them. The page syncs again.
-func (s *syncRun) dropRecordsUnless(status *int) {
-	if *status == http.StatusOK || !s.tracked || s.req.Recs == nil {
+// dropRegisteredUnless takes back every subscription this sync
+// registered when it fails after registering: it never learned which
+// regions and records the viewer may still read, and the page syncs
+// again. A subscription a newer sync has registered since stays.
+func (s *syncRun) dropRegisteredUnless(status *int) {
+	if *status == http.StatusOK || !s.tracked {
 		return
 	}
-	err := s.h.install(s.cs, nil, []int{recordsSub}, s.req.G)
-	if err != nil && !errors.Is(err, errConnGone) && !errors.Is(err, errSuperseded) {
-		s.h.env.Logger.Error("live: dropping the records of a failed sync failed", "err", err)
+	for num, own := range s.reg {
+		s.h.settleSub(s.cs, num, own, nil)
 	}
 }
 
@@ -352,6 +398,9 @@ func (s *syncRun) renderRegions() int {
 	for _, p := range s.planned {
 		html, err := p.spec.Render(s.ctx, p.params)
 		if err != nil {
+			if s.ctx.Err() != nil {
+				return statusCanceled
+			}
 			if !gone(err) {
 				s.h.env.Logger.Error("live: region render failed", "region", p.spec.Name, "err", err)
 				return http.StatusInternalServerError
@@ -373,6 +422,9 @@ func (s *syncRun) readAllRecords() int {
 			continue
 		}
 		if err := s.readEntity(entity, held); err != nil {
+			if s.ctx.Err() != nil {
+				return statusCanceled
+			}
 			s.h.env.Logger.Error("live: record read failed", "entity", entity, "err", err)
 			return http.StatusInternalServerError
 		}
@@ -467,27 +519,18 @@ func (h *Hub) readRecords(ctx context.Context, entity string, held map[string]st
 }
 
 // regionTopics is what a region subscription listens to for viewer uid.
-// A By column that is the entity's key listens to that record's topic,
-// which every write of the record marks, with or without values.
 func (h *Hub) regionTopics(spec *RegionSpec, params map[string]string, uid string) []string {
 	var out []string
 	for _, d := range spec.Deps {
 		specific := false
-		key := h.recordKey(d.Entity)
 		for _, col := range d.By {
-			v, ok := params[col]
-			switch {
-			case !ok:
-				continue
-			case col == key:
-				out = append(out, recordTopic(d.Entity, v))
-			default:
-				out = append(out, columnTopic(d.Entity, col, v))
+			if v, ok := params[col]; ok {
+				out = append(out, h.valueTopic(d.Entity, col, v))
+				specific = true
 			}
-			specific = true
 		}
 		if d.Actor != "" && uid != "" {
-			out = append(out, columnTopic(d.Entity, d.Actor, uid))
+			out = append(out, h.valueTopic(d.Entity, d.Actor, uid))
 			specific = true
 		}
 		if !specific {

@@ -80,12 +80,24 @@ How each one closed:
 - A version is the declared integer column when `VersionColumn` names one, then
   `updated_at`, then a content hash. The column is opt-in because a counter one
   write path forgets would freeze that entity's fields on every page.
-- Across replicas, the replica that served a sync keeps a capped shadow
-  subscription and forwards marks over the existing fanout. No sticky routing.
+- Across replicas, only the replica holding a page's SSE stream holds its
+  subscriptions. A replica that serves a sync for another replica's stream
+  sends it an install over the existing fanout and answers 200 only once the
+  install left. The install names the last change it had heard from each
+  replica before its read, and the stream's replica replays any newer change
+  it holds, so a write the read missed still marks the page. No sticky
+  routing. An earlier design kept shadow copies on every replica a page's
+  syncs touched; three review rounds kept finding bugs in keeping those copies
+  in step, so it was replaced.
+- A region the viewer can no longer read answers not-found and stays empty
+  until the next page load. Rendering a "no access" message instead keeps the
+  region subscribed, which tells a viewer who lost access when the record
+  changes.
 - The statement cache stays off on Postgres until Postgres numbers exist.
   Padding IN lists to fixed lengths measured slower on SQLite and was dropped.
 - Every queue and cache is bounded: the mailbox, the record cap per sync
-  (1024), the shadow table, the statement cache, the client's record store.
+  (1024), the change ring each replica keeps for replay (4096 changes, 30
+  seconds), the statement cache, the client's record store.
 
 ## 4. Refused
 

@@ -115,7 +115,7 @@ func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]s
 	html, err := spec.Render(ctx, p)
 	if err != nil {
 		h.env.Logger.Warn("live: region render failed", "region", spec.Name, "err", err)
-		html = ""
+		return render.Tag("div", nil, "")
 	}
 	if len(h.env.Keys) == 0 {
 		return render.Tag("div", nil, html)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -39,7 +40,7 @@ func projectHeader(ctx context.Context, p project, board bool) render.HTML {
 func progressRegion(ctx context.Context, p live.Params) (render.HTML, error) {
 	r := readsFor(ctx)
 	if _, err := r.project(p["project_id"]); err != nil {
-		return "", nil
+		return "", err
 	}
 	done, total, err := r.progress(p["project_id"])
 	if err != nil {
@@ -118,7 +119,7 @@ func issueListRegion(ctx context.Context, p live.Params) (render.HTML, error) {
 	r := readsFor(ctx)
 	pr, err := r.project(p["project_id"])
 	if err != nil {
-		return lostAccess(), nil
+		return "", err
 	}
 	rows, pages, err := r.issuePage(pr.ID, v)
 	if err != nil {
@@ -236,7 +237,7 @@ func boardRegion(ctx context.Context, params live.Params) (render.HTML, error) {
 	r := readsFor(ctx)
 	p, err := r.project(params["project_id"])
 	if err != nil {
-		return lostAccess(), nil
+		return "", err
 	}
 	cols := make([]render.HTML, 0, len(issueStatuses))
 	for _, st := range issueStatuses {
@@ -356,11 +357,14 @@ func issueDetailRegion(ctx context.Context, p live.Params) (render.HTML, error) 
 	r := readsFor(ctx)
 	pr, err := r.project(p["project_id"])
 	if err != nil {
-		return lostAccess(), nil
+		return "", err
 	}
 	it, blockers, blocking, err := r.issue(p["id"])
-	if err != nil || it.ProjectID != pr.ID {
-		return lostAccess(), nil
+	if err != nil {
+		return "", err
+	}
+	if it.ProjectID != pr.ID {
+		return "", fmt.Errorf("issue %s is not in project %s: %w", it.ID, pr.ID, sql.ErrNoRows)
 	}
 	people, err := r.people()
 	if err != nil {

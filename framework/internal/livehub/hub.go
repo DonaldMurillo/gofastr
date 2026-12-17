@@ -1,10 +1,10 @@
 package livehub
 
 import (
-	"container/list"
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -23,11 +23,8 @@ const (
 	MaxWideEntities   = 64       // entities one transaction sends entity-wide; past it every stream resyncs
 	MaxSyncBody       = 64 << 10 // bytes of one sync or mutation body
 	MaxRecsPerSync    = 1024     // held records of one sync, across entities; core-ui/live sends at most this many
-	MaxShadows        = 4096     // subscriptions this replica keeps for streams other replicas hold
-	MaxShadowsPerUser = 32       // of those, per signed-in user id
-	MaxAnonShadows    = 256      // of those, for anonymous streams together; an anonymous flood evicts only these
-	ShadowTTL         = 15 * time.Minute
-	recordsSub        = 0 // the subscription number of a connection's held records
+	MaxDroppedPerConn = 512      // dropped subscriptions a connection remembers, so a late install cannot bring one back
+	recordsSub        = 0        // the subscription number of a connection's held records
 )
 
 // Conn is one open stream as the hub drives it.
@@ -68,16 +65,14 @@ type Hub struct {
 	activateOnce sync.Once
 
 	mu          sync.Mutex
-	conns       map[string]*connState // streams this replica holds
-	shadows     map[string]*connState // streams another replica holds
-	shadowLRU   *list.List            // of *connState, most recent first
-	shadowUsers map[string]int        // signed-in user id → shadows
+	conns       map[string]*connState // streams this replica holds; the only ones it tracks
 	topicConns  map[string]map[*connState]struct{}
 	prefixConns map[string]map[*connState]struct{}
 	entityConns map[string]map[*connState]struct{}
 
 	owner      txqueue.Owner // names this hub's batches on a commit queue
 	fan        fanoutLane
+	ring       changeRing // recent changes, for installs to replay
 	refuseOnce sync.Once
 	now        func() time.Time
 
@@ -97,9 +92,6 @@ func New(env Env) *Hub {
 		env:         env,
 		reg:         newRegistry(),
 		conns:       map[string]*connState{},
-		shadows:     map[string]*connState{},
-		shadowLRU:   list.New(),
-		shadowUsers: map[string]int{},
 		topicConns:  map[string]map[*connState]struct{}{},
 		prefixConns: map[string]map[*connState]struct{}{},
 		entityConns: map[string]map[*connState]struct{}{},
@@ -128,15 +120,18 @@ func (h *Hub) Attach(m *island.Manager) {
 	}
 }
 
-type subState struct{ topics []string }
+// subState is one subscription as one sync registered it; a sync's
+// cleanup changes it only while it is still that sync's.
+type subState struct {
+	topics []string
+	gen    uint64 // the sync that registered it
+}
 
 type connState struct {
 	conn      Conn
-	gen       uint64         // the newest sync this replica has seen for the stream
-	gens      map[int]uint64 // the sync that registered each held subscription
-	remote    *remoteConn    // set on a shadow
-	lru       *list.Element
-	seen      time.Time
+	gen       uint64         // the newest sync admitted for the stream
+	dropped   map[int]uint64 // a dropped subscription → the sync that dropped it
+	floor     uint64         // the newest sync among those dropped and forgotten
 	subs      map[int]*subState
 	topics    map[string]map[int]struct{}
 	prefixes  map[string]map[int]int // entity:col= → sub → topics holding it
@@ -148,7 +143,7 @@ func newConnState(c Conn) *connState {
 	return &connState{
 		conn:      c,
 		subs:      map[int]*subState{},
-		gens:      map[int]uint64{},
+		dropped:   map[int]uint64{},
 		topics:    map[string]map[int]struct{}{},
 		prefixes:  map[string]map[int]int{},
 		entities:  map[string]map[int]int{},
@@ -163,19 +158,16 @@ func (h *Hub) Open(c Conn) {
 	h.conns[c.ID()] = newConnState(c)
 }
 
-// Close drops c and every topic it held, and tells the other replicas to
-// drop what they keep for it.
+// Close drops c and every topic it held.
 func (h *Hub) Close(c Conn) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	cs, ok := h.conns[c.ID()]
 	if !ok || cs.conn != c {
-		h.mu.Unlock()
 		return
 	}
 	h.dropAllLocked(cs)
 	delete(h.conns, c.ID())
-	h.mu.Unlock()
-	h.fan.publishClosed(c.ID())
 }
 
 func (h *Hub) dropAllLocked(cs *connState) {
@@ -184,136 +176,22 @@ func (h *Hub) dropAllLocked(cs *connState) {
 	}
 }
 
-// conn returns the state a sync from userID registers on for stream id:
-// the stream itself when this replica holds it, else, with other replicas
-// to forward to, a shadow of it. ok is false when the sync registers
-// nothing.
-func (h *Hub) conn(id, userID string) (*connState, bool) {
+// conn returns the stream id when this replica holds it.
+func (h *Hub) conn(id string) (*connState, bool) {
 	if id == "" {
 		return nil, false
 	}
 	h.mu.Lock()
-	if cs, ok := h.conns[id]; ok {
-		h.mu.Unlock()
-		return cs, cs.conn.UserID() == userID
-	}
-	h.mu.Unlock()
-	if !h.fan.active() || h.listen() != nil {
-		return nil, false
-	}
-	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.shadowLocked(id, userID)
+	cs, ok := h.conns[id]
+	return cs, ok
 }
 
-// shadowLocked returns, creating or refreshing it, the shadow of stream
-// id that another replica holds for userID.
-func (h *Hub) shadowLocked(id, userID string) (*connState, bool) {
-	if cs, ok := h.shadows[id]; ok {
-		if cs.remote.uid != userID {
-			return nil, false
-		}
-		cs.seen = h.now()
-		h.shadowLRU.MoveToFront(cs.lru)
-		return cs, true
-	}
-	if h.shadowUsers[userID] >= shadowQuota(userID) {
-		h.evictLocked(h.oldestShadowOfLocked(userID))
-	}
-	for h.shadowLRU.Len() >= MaxShadows {
-		h.evictLocked(h.shadowLRU.Back().Value.(*connState))
-	}
-	rc := &remoteConn{id: id, uid: userID}
-	cs := newConnState(rc)
-	cs.remote = rc
-	cs.seen = h.now()
-	cs.lru = h.shadowLRU.PushFront(cs)
-	h.shadows[id] = cs
-	h.shadowUsers[userID]++
-	return cs, true
-}
-
-// shadowQuota is how many shadows one signed-in user, or every anonymous
-// stream together, may hold. Anything can sync anonymously with any
-// stream id, so anonymous shadows share one small quota and never evict
-// a signed-in user's.
-func shadowQuota(userID string) int {
-	if userID == "" {
-		return MaxAnonShadows
-	}
-	return MaxShadowsPerUser
-}
-
-func (h *Hub) oldestShadowOfLocked(userID string) *connState {
-	for e := h.shadowLRU.Back(); e != nil; e = e.Prev() {
-		if cs := e.Value.(*connState); cs.remote.uid == userID {
-			return cs
-		}
-	}
-	return nil
-}
-
-// evictLocked drops shadow cs and asks the stream it stands for to
-// resync, so its page registers again wherever its next sync lands.
-func (h *Hub) evictLocked(cs *connState) {
-	if cs == nil {
-		return
-	}
-	h.removeShadowLocked(cs)
-	h.fan.publishForward([]wireForward{{Conn: cs.remote.id, User: cs.remote.uid, Resync: true}})
-}
-
-func (h *Hub) removeShadowLocked(cs *connState) {
-	h.dropAllLocked(cs)
-	h.shadowLRU.Remove(cs.lru)
-	delete(h.shadows, cs.remote.id)
-	uid := cs.remote.uid
-	if h.shadowUsers[uid]--; h.shadowUsers[uid] <= 0 {
-		delete(h.shadowUsers, uid)
-	}
-}
-
-// sweepShadows evicts shadows no sync refreshed within ShadowTTL.
-func (h *Hub) sweepShadows() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	cutoff := h.now().Add(-ShadowTTL)
-	for e := h.shadowLRU.Back(); e != nil; {
-		cs := e.Value.(*connState)
-		if cs.seen.After(cutoff) {
-			return
-		}
-		e = e.Prev()
-		h.evictLocked(cs)
-	}
-}
-
-// dropShadow forgets the shadow of a stream its replica closed.
-func (h *Hub) dropShadow(id string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if cs, ok := h.shadows[id]; ok {
-		h.removeShadowLocked(cs)
-	}
-}
-
-// tracked reports whether cs is still the state the hub holds for its
-// stream.
+// trackedLocked reports whether cs is still the state the hub holds for
+// its stream.
 func (h *Hub) trackedLocked(cs *connState) bool {
-	if cs.remote != nil {
-		return h.shadows[cs.remote.id] == cs
-	}
 	return h.conns[cs.conn.ID()] == cs
 }
-
-// remoteConn stands for a stream another replica holds; what the hub asks
-// of it goes to that replica on the fanout.
-type remoteConn struct{ id, uid string }
-
-func (c *remoteConn) ID() string     { return c.id }
-func (c *remoteConn) UserID() string { return c.uid }
-func (c *remoteConn) Stale(...int)   {}
-func (c *remoteConn) Resync()        {}
 
 func addRef[K comparable](m map[string]map[K]int, key string, k K) bool {
 	inner, ok := m[key]
@@ -405,7 +283,26 @@ func (h *Hub) dropSubLocked(cs *connState, num int) {
 		h.dropTopicLocked(cs, num, t)
 	}
 	delete(cs.subs, num)
-	delete(cs.gens, num)
+}
+
+// forgetSubLocked drops subscription num for the sync gen and remembers
+// that it did, so an install of an older sync cannot bring it back; past
+// MaxDroppedPerConn the oldest goes, raising the floor below which a sync
+// can no longer tell.
+func (h *Hub) forgetSubLocked(cs *connState, num int, gen uint64) {
+	h.dropSubLocked(cs, num)
+	cs.dropped[num] = max(cs.dropped[num], gen)
+	for len(cs.dropped) > MaxDroppedPerConn {
+		oldest, at := 0, uint64(0)
+		first := true
+		for n, g := range cs.dropped {
+			if first || g < at || g == at && n < oldest {
+				oldest, at, first = n, g, false
+			}
+		}
+		delete(cs.dropped, oldest)
+		cs.floor = max(cs.floor, at)
+	}
 }
 
 // Why install refused.
@@ -415,50 +312,79 @@ var (
 	errSuperseded = errors.New("live: a newer sync of this stream came first")
 )
 
-// install, for the sync numbered gen, drops the subscriptions in drops and
-// replaces the topics of every one in updates on cs, all or nothing. It
-// refuses a sync older than one already seen for the stream, here or in
-// another replica's claim, and a set that would hold more than
-// MaxSubsPerConn regions, or more than MaxTopicsPerConn topics after every
-// collapse. A sync's own cleanup installs under its gen again, so it
-// never undoes what a newer sync registered.
-func (h *Hub) install(cs *connState, updates map[int][]string, drops []int, gen uint64) error {
+// admit installs, for the sync numbered gen that this replica serves,
+// drops and updates on cs, and returns what it registered, for the
+// sync's own cleanup. A sync no newer than one already admitted for the
+// stream registers nothing (live/sync-numbers-only-rise).
+func (h *Hub) admit(cs *connState, updates map[int][]string, drops []int, gen uint64) (map[int]*subState, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.trackedLocked(cs) {
-		return errConnGone
+		return nil, errConnGone
 	}
-	if gen < cs.gen {
-		return errSuperseded
+	if gen <= cs.gen {
+		return nil, errSuperseded
 	}
+	reg, err := h.installLocked(cs, updates, drops, gen)
+	if err == nil {
+		cs.gen = gen
+	}
+	return reg, err
+}
+
+// installLocked drops the subscriptions in drops and replaces the topics
+// of every one in updates on cs, all or nothing, each as the sync gen,
+// and returns the subscriptions it put. It refuses a set that would hold
+// more than MaxSubsPerConn regions, or more than MaxTopicsPerConn topics
+// after every collapse.
+func (h *Hub) installLocked(cs *connState, updates map[int][]string, drops []int, gen uint64) (map[int]*subState, error) {
 	all := nextSubs(cs, updates, drops)
 	if regionCount(all) > MaxSubsPerConn {
-		return errTooMany
+		return nil, errTooMany
 	}
 	collapsed, ok := planCollapse(all, cs.collapsed)
 	if !ok {
-		return errTooMany
+		return nil, errTooMany
 	}
-	cs.gen = gen
 	for _, num := range drops {
 		if _, up := updates[num]; !up {
-			h.dropSubLocked(cs, num)
+			h.forgetSubLocked(cs, num, gen)
 		}
 	}
+	reg := make(map[int]*subState, len(updates))
 	for num, topics := range all {
 		folded := fold(topics, collapsed)
-		_, up := updates[num]
-		if !up && equal(folded, topics) {
-			continue
+		if _, up := updates[num]; up {
+			h.putSubLocked(cs, num, folded, gen, true)
+			reg[num] = cs.subs[num]
+			delete(cs.dropped, num)
+		} else if !equal(folded, topics) {
+			h.putSubLocked(cs, num, folded, cs.subs[num].gen, false)
 		}
-		h.putSubLocked(cs, num, folded, up)
 	}
 	for e := range collapsed {
 		if _, held := cs.entities[e]; held {
 			cs.collapsed[e] = true
 		}
 	}
-	return nil
+	return reg, nil
+}
+
+// settleSub is a sync's cleanup of subscription num: it replaces the
+// topics with topics, or drops the subscription when topics is nil, only
+// while num is still what that sync registered, own, so it never undoes
+// what a newer sync registered.
+func (h *Hub) settleSub(cs *connState, num int, own *subState, topics []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if own == nil || !h.trackedLocked(cs) || cs.subs[num] != own {
+		return
+	}
+	if topics == nil {
+		h.forgetSubLocked(cs, num, own.gen)
+		return
+	}
+	h.putSubLocked(cs, num, fold(topics, cs.collapsed), own.gen, false)
 }
 
 // nextSubs is cs's subscriptions once drops leave and updates land.
@@ -476,16 +402,21 @@ func nextSubs(cs *connState, updates map[int][]string, drops []int) map[int][]st
 	return all
 }
 
-// putSubLocked replaces subscription num's topics with folded; an updated
-// one takes the current sync's number, a refolded one keeps its own.
-func (h *Hub) putSubLocked(cs *connState, num int, folded []string, updated bool) {
-	gen := cs.gens[num]
-	if updated {
-		gen = cs.gen
+// putSubLocked sets subscription num's topics to folded as the sync gen.
+// fresh makes it a new registration; otherwise the one held keeps its
+// identity, so the cleanup of the sync that registered it still finds it.
+func (h *Hub) putSubLocked(cs *connState, num int, folded []string, gen uint64, fresh bool) {
+	sub, held := cs.subs[num]
+	if held {
+		for _, t := range sub.topics {
+			h.dropTopicLocked(cs, num, t)
+		}
 	}
-	h.dropSubLocked(cs, num)
-	cs.subs[num] = &subState{topics: folded}
-	cs.gens[num] = gen
+	if fresh || !held {
+		sub = &subState{}
+		cs.subs[num] = sub
+	}
+	sub.topics, sub.gen = folded, gen
 	for _, t := range folded {
 		h.addTopicLocked(cs, num, t)
 	}
@@ -575,12 +506,19 @@ func equal(a, b []string) bool {
 	return true
 }
 
-// publish marks stale every subscription a change dirties on this
-// replica, and forwards the marks of shadows to the replicas holding
-// their streams.
-func (h *Hub) publish(changes []change) {
+// publishFrom keeps sender's changes, message seq, in the ring (0: not
+// sent on the fanout) and marks stale every subscription here they dirty.
+// The ring takes them before any mark, so an install applied meanwhile
+// either finds them there or is in place when they are matched.
+func (h *Hub) publishFrom(sender string, seq uint64, changes []change) {
+	if len(changes) == 0 {
+		return
+	}
 	for i := range changes {
 		h.settle(&changes[i])
+	}
+	if seq > 0 {
+		h.ring.add(sender, seq, h.now(), changes)
 	}
 	marks := staleMarks{}
 	h.mu.Lock()
@@ -588,20 +526,18 @@ func (h *Hub) publish(changes []change) {
 		h.markLocked(marks, c)
 	}
 	h.mu.Unlock()
-	var forwards []wireForward
 	for cs, set := range marks {
-		nums := make([]int, 0, len(set))
-		for n := range set {
-			nums = append(nums, n)
-		}
-		sort.Ints(nums)
-		if cs.remote != nil {
-			forwards = append(forwards, wireForward{Conn: cs.remote.id, User: cs.remote.uid, Subs: nums})
-			continue
-		}
-		cs.conn.Stale(nums...)
+		cs.conn.Stale(sortedNums(set)...)
 	}
-	h.fan.publishForward(forwards)
+}
+
+func sortedNums(set map[int]struct{}) []int {
+	nums := make([]int, 0, len(set))
+	for n := range set {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	return nums
 }
 
 // settle reads c against this hub's registry. A By column c carries no
@@ -626,19 +562,6 @@ func (h *Hub) settle(c *change) {
 	}
 }
 
-// resyncAll asks every stream this replica tracks, held or shadowed, to
-// resync: a change may have been lost on the way.
-func (h *Hub) resyncAll() {
-	h.resyncLocal()
-	h.mu.Lock()
-	forwards := make([]wireForward, 0, len(h.shadows))
-	for _, cs := range h.shadows {
-		forwards = append(forwards, wireForward{Conn: cs.remote.id, User: cs.remote.uid, Resync: true})
-	}
-	h.mu.Unlock()
-	h.fan.publishForward(forwards)
-}
-
 // resyncLocal asks every stream this replica holds to resync.
 func (h *Hub) resyncLocal() {
 	h.mu.Lock()
@@ -652,46 +575,134 @@ func (h *Hub) resyncLocal() {
 	}
 }
 
-// applyForward delivers marks another replica made for a stream this
-// replica holds, when the stream belongs to the user the marks name.
-func (h *Hub) applyForward(fw []wireForward) {
-	for _, f := range fw {
-		h.mu.Lock()
-		cs, ok := h.conns[f.Conn]
+// applyInstall applies what a sync served on another replica registered
+// for a stream this replica holds, when the stream belongs to the user it
+// names. Each subscription takes the install unless a newer sync already
+// set or dropped it; one this replica can no longer tell about, or a set
+// past the bounds, resyncs the stream. Then the changes the sync's read
+// may have missed are matched against what it installed
+// (live/install-replays-what-the-read-may-have-missed).
+func (h *Hub) applyInstall(in wireInstall) {
+	h.mu.Lock()
+	cs, ok := h.conns[in.Conn]
+	if !ok || cs.conn.UserID() != in.User {
 		h.mu.Unlock()
-		if !ok || cs.conn.UserID() != f.User {
+		return
+	}
+	updates, drops, unsure := map[int][]string{}, []int(nil), false
+	for num, topics := range in.Subs {
+		take, unknown := takes(cs, num, in.Gen)
+		unsure = unsure || unknown
+		if take {
+			updates[num] = topics
+		}
+	}
+	for _, num := range in.Drop {
+		if _, up := in.Subs[num]; up {
 			continue
 		}
-		if f.Resync {
-			cs.conn.Resync()
-			continue
+		take, unknown := takes(cs, num, in.Gen)
+		unsure = unsure || unknown
+		if take {
+			drops = append(drops, num)
 		}
-		cs.conn.Stale(f.Subs...)
+	}
+	reg, err := h.installLocked(cs, updates, drops, in.Gen)
+	cs.gen = max(cs.gen, in.Gen)
+	installed := snapshot(reg)
+	h.mu.Unlock()
+	if err != nil || unsure {
+		cs.conn.Resync()
+		return
+	}
+	marks, complete := h.replay(cs.conn.ID(), installed, in.Seen)
+	switch {
+	case !complete:
+		cs.conn.Resync()
+	case len(marks) > 0:
+		cs.conn.Stale(marks...)
 	}
 }
 
-// applyClaims applies what other replicas' syncs registered: each claim
-// takes its subscriptions off this replica's copy of the stream, held or
-// shadowed, where this replica registered them for an older sync, and
-// records the claim's sync as the newest seen, so an older request
-// arriving here later registers nothing.
-func (h *Hub) applyClaims(claims []wireClaim) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, k := range claims {
-		cs, ok := h.conns[k.Conn]
-		if !ok {
-			cs, ok = h.shadows[k.Conn]
-		}
-		if !ok || cs.conn.UserID() != k.User {
-			continue
-		}
-		cs.gen = max(cs.gen, k.Gen)
-		for _, num := range k.Subs {
-			if g, held := cs.gens[num]; held && g < k.Gen {
-				h.dropSubLocked(cs, num)
+// takes says whether an install for the sync gen may set subscription
+// num of cs, and whether cs no longer remembers enough to tell.
+func takes(cs *connState, num int, gen uint64) (take, unknown bool) {
+	if sub, held := cs.subs[num]; held {
+		return gen > sub.gen, false
+	}
+	if g, was := cs.dropped[num]; was {
+		return gen > g, false
+	}
+	return gen > cs.floor, gen <= cs.floor
+}
+
+func snapshot(reg map[int]*subState) map[int][]string {
+	out := make(map[int][]string, len(reg))
+	for num, sub := range reg {
+		out[num] = append([]string(nil), sub.topics...)
+	}
+	return out
+}
+
+// replay matches the ring's changes each sender sent after the number
+// seen names for it against installed, the topics an install put on
+// stream conn, and returns the subscriptions they hit. complete is false
+// when the ring no longer holds all of those changes.
+func (h *Hub) replay(conn string, installed map[int][]string, seen map[string]uint64) (marks []int, complete bool) {
+	if len(installed) == 0 {
+		return nil, true
+	}
+	idx := indexTopics(installed)
+	hit := map[int]struct{}{}
+	complete = h.ring.since(seen, func(c change) { idx.match(c, conn, hit) })
+	if !complete {
+		return nil, false
+	}
+	return sortedNums(hit), true
+}
+
+// topicIndex is one stream's installed subscriptions by what marks them,
+// as markLocked reads the hub's indexes.
+type topicIndex struct {
+	byTopic, byPrefix, byEntity map[string][]int
+}
+
+func indexTopics(installed map[int][]string) topicIndex {
+	idx := topicIndex{map[string][]int{}, map[string][]int{}, map[string][]int{}}
+	for num, topics := range installed {
+		for _, t := range topics {
+			idx.byTopic[t] = append(idx.byTopic[t], num)
+			if p := topicPrefix(t); p != "" {
+				idx.byPrefix[p] = append(idx.byPrefix[p], num)
 			}
+			idx.byEntity[topicEntity(t)] = append(idx.byEntity[topicEntity(t)], num)
 		}
+	}
+	return idx
+}
+
+// match adds to hit the subscriptions change c marks on stream conn.
+func (idx topicIndex) match(c change, conn string, hit map[int]struct{}) {
+	add := func(nums []int) {
+		for _, n := range nums {
+			hit[n] = struct{}{}
+		}
+	}
+	if c.wide {
+		add(idx.byEntity[c.entity])
+		return
+	}
+	topics, prefixes := c.topics()
+	own := recordTopic(c.entity, c.id)
+	for _, t := range topics {
+		nums := idx.byTopic[t]
+		if t == own && c.origin != "" && c.origin == conn {
+			nums = slices.DeleteFunc(slices.Clone(nums), func(n int) bool { return n == recordsSub })
+		}
+		add(nums)
+	}
+	for _, p := range prefixes {
+		add(idx.byPrefix[p])
 	}
 }
 
