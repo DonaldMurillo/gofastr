@@ -199,14 +199,17 @@
     try { return n.toLocaleString(document.documentElement.lang || undefined); } catch (_) { return n.toLocaleString(); }
   };
   const closestAttr = (el, attr) => {
-    const node = el.closest(`[${CSS.escape(attr)}]`);
-    return node?.getAttribute(attr) ?? null;
+    const node = _E('closest', el, `[${CSS.escape(attr)}]`);
+    return _E('getAttribute', node, attr) ?? null;
   };
 
   const collectParams = (el) => {
-    if (!el?.attributes) return {};
+    const attrs = typeof Element === 'function'
+      ? (el instanceof Element ? Object.getOwnPropertyDescriptor(Element.prototype, 'attributes').get.call(el) : null)
+      : el?.attributes;
+    if (!attrs) return {};
     const params = {};
-    for (const a of el.attributes) {
+    for (const a of attrs) {
       if (a.name.startsWith('data-param-')) {
         params[a.name.slice('data-param-'.length)] = a.value;
       }

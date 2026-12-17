@@ -24,6 +24,8 @@
   window.__gofastr = window.__gofastr || {};
   const NS = window.__gofastr;
   const A = 'data-cui-confirm';
+  const _ga = (el, k) => (NS._E ? NS._E('getAttribute', el, k) : el.getAttribute(k));
+  const _ok = () => (NS._ok ||= new WeakSet());
 
   function part(root, name) {
     for (const el of root.querySelectorAll('[data-cui-confirm-part]')) {
@@ -41,10 +43,10 @@
     const live = () => e === NS._navShown;
     if (!live()) return Promise.resolve(false);
     return askWords({
-      message: el.getAttribute(A) || '',
-      title: el.getAttribute(A + '-title'),
-      accept: el.getAttribute(A + '-accept'),
-      danger: el.getAttribute(A + '-tone') === 'danger',
+      message: _ga(el, A) || '',
+      title: _ga(el, A + '-title'),
+      accept: _ga(el, A + '-accept'),
+      danger: _ga(el, A + '-tone') === 'danger',
     }, live).then((ok) => ok && live());
   }
 
@@ -160,14 +162,14 @@
   // generation the submit was made on (see ask): nothing is asked or
   // submitted once a navigation has committed past it.
   function confirmSubmit(form, sub, e) {
-    const el = sub && sub.getAttribute(A) ? sub : form;
+    const el = sub && _ga(sub, A) ? sub : form;
     return ask(el, e).then((ok) => {
       if (!ok) return;
-      form._ok = true;
+      _ok().add(form);
       try {
         HTMLFormElement.prototype.requestSubmit.call(form, sub && sub.form === form ? sub : null);
       } finally {
-        delete form._ok;
+        _ok().delete(form);
       }
     });
   }

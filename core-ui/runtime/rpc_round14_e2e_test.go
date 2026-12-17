@@ -563,3 +563,178 @@ func TestControlNamedClosestDoesNotBreakFormSubmitInterception(t *testing.T) {
 		})
 	}
 }
+
+// TestControlNamedOkCannotBypassConfirmation: a control named "_ok" must not
+// shadow confirmation state and bypass data-cui-confirm; declining sends 0
+// requests, accepting sends 1.
+func TestControlNamedOkCannotBypassConfirmation(t *testing.T) {
+	for _, inWidget := range []bool{false, true} {
+		name := "document"
+		form := `<form id="f" data-cui-rpc="/rpc/refuse" data-cui-confirm="Delete item?">` +
+			`<input name="_ok" value="1"><button id="save" type="submit">Delete</button></form>`
+		if inWidget {
+			name = "widget"
+			form = `<div id="w" data-cui-widget="w">` + form + `</div>`
+		}
+		t.Run(name, func(t *testing.T) {
+			srv := commitSite(t, form, false, false)
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			var declineHits, acceptHits int
+			var asked string
+			setup := `(() => {
+				window.__hits = 0; window.__asked = []; window.__ans = false; window.__ready = false;
+				window.confirm = (m) => { window.__asked.push(m); return window.__ans; };
+				const base = window.__gofastr_transport;
+				window.__gofastr_transport = (u, init) => {
+					if (!String((u && u.url) || u).includes('/rpc/refuse')) return base(u, init);
+					window.__hits++;
+					return Promise.resolve(` + okAnswer + `);
+				};`
+			if inWidget {
+				setup += `window.__gofastr.loadModule('widgets').then(() => {
+					window.__gofastr.mountWidget({ name: 'w' }, null, document.getElementById('w'));
+					window.__ready = true;
+				});`
+			} else {
+				setup += `window.__ready = true;`
+			}
+			setup += `})()`
+			if err := chromedp.Do(ctx,
+				chromedp.Navigate(srv.URL+"/a"),
+				chromedp.WaitVisible(chromedp.ID(`save`)),
+				chromedp.Evaluate[chromedp.Void](setup),
+				chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+				chromedp.Poll[chromedp.Void](`window.__asked.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedp.Sleep(200*time.Millisecond),
+				chromedptest.EvalInto(`window.__hits`, &declineHits),
+				chromedp.Evaluate[chromedp.Void](`window.__ans = true; document.getElementById('save').click()`),
+				chromedp.Poll[chromedp.Void](`window.__hits === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedptest.EvalInto(`window.__hits`, &acceptHits),
+				chromedptest.EvalInto(`JSON.stringify(window.__asked)`, &asked),
+			); err != nil {
+				t.Fatalf("chromedp: %v", err)
+			}
+			if declineHits != 0 || acceptHits != 1 || asked != `["Delete item?","Delete item?"]` {
+				t.Errorf("%s _ok control: declineHits=%d acceptHits=%d asked=%s; want 0, 1, [\"Delete item?\",\"Delete item?\"]", name, declineHits, acceptHits, asked)
+			}
+		})
+	}
+}
+
+// TestControlNamedGetAttributeAllowsConfirmedSubmit: a control named
+// "getAttribute" inside a form with data-cui-confirm must not crash confirm.js
+// when prompting or submitting.
+func TestControlNamedGetAttributeAllowsConfirmedSubmit(t *testing.T) {
+	form := `<div id="w" data-cui-widget="w"><form id="f" data-cui-rpc="/rpc/refuse" data-cui-confirm="Proceed?">` +
+		`<input name="getAttribute" value="1"><button id="save" type="submit">Go</button></form></div>`
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var hits int
+	var asked string
+	const setup = `(() => {
+		window.__hits = 0; window.__asked = []; window.__ready = false;
+		window.confirm = (m) => { window.__asked.push(m); return true; };
+		const base = window.__gofastr_transport;
+		window.__gofastr_transport = (u, init) => {
+			if (!String((u && u.url) || u).includes('/rpc/refuse')) return base(u, init);
+			window.__hits++;
+			return Promise.resolve(` + okAnswer + `);
+		};
+		window.__gofastr.loadModule('widgets').then(() => {
+			window.__gofastr.mountWidget({ name: 'w' }, null, document.getElementById('w'));
+			window.__ready = true;
+		});
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](setup),
+		chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__hits === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__hits`, &hits),
+		chromedptest.EvalInto(`JSON.stringify(window.__asked)`, &asked),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if hits != 1 || asked != `["Proceed?"]` {
+		t.Errorf("getAttribute control confirm: hits=%d asked=%s; want 1, [\"Proceed?\"]", hits, asked)
+	}
+}
+
+// TestNonElementEventTargetsDoNotThrowInRuntime: dispatching events on document
+// or a Text node inside a mounted widget must not throw inside _E.
+func TestNonElementEventTargetsDoNotThrowInRuntime(t *testing.T) {
+	form := `<div id="w" data-cui-widget="w"><span id="txt">hello</span></div>`
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var errs string
+	const setup = `(() => {
+		window.__errs = []; window.__ready = false;
+		window.addEventListener('error', (e) => window.__errs.push(String(e.message || e.error)));
+		window.addEventListener('unhandledrejection', (e) => window.__errs.push(String(e.reason)));
+		window.__gofastr.loadModule('widgets').then(() => {
+			window.__gofastr.mountWidget({ name: 'w' }, null, document.getElementById('w'));
+			window.__ready = true;
+		});
+	})()`
+	const fire = `(() => {
+		document.dispatchEvent(new MouseEvent('click'));
+		document.dispatchEvent(new Event('input'));
+		document.dispatchEvent(new Event('change'));
+		document.dispatchEvent(new Event('submit'));
+		document.getElementById('txt').firstChild.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		window.__gofastr._E('closest', null, 'form');
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`txt`)),
+		chromedp.Evaluate[chromedp.Void](setup),
+		chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](fire),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__errs)`, &errs),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if errs != `[]` {
+		t.Errorf("non-Element event targets threw: %s; want []", errs)
+	}
+}
+
+// TestActionSubmitFormWithClosestAndAttributesControls: a data-action-submit
+// form with controls named "closest" and "attributes" still resolves
+// closestAttr/collectParams, cancels native submission, and triggers the action.
+func TestActionSubmitFormWithClosestAndAttributesControls(t *testing.T) {
+	form := `<div data-component="locator"><form id="f" data-action-submit="find" data-param-kind="shop" action="/b" method="post">` +
+		`<input name="closest" value="1"><input name="attributes" value="2"><button id="save" type="submit">Find</button></form></div>`
+	srv := commitSite(t, form, false, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var triggered, path, errs string
+	const setup = `(() => {
+		window.__triggered = []; window.__errs = [];
+		window.addEventListener('error', (e) => window.__errs.push(String(e.message || e.error)));
+		const orig = window.__gofastr.trigger;
+		window.__gofastr.trigger = (name, action, params) => {
+			window.__triggered.push({ name, action, kind: params?.kind, eventType: params?.eventType });
+			return orig?.(name, action, params);
+		};
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Evaluate[chromedp.Void](setup),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('save').click()`),
+		chromedp.Poll[chromedp.Void](`window.__triggered.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedptest.EvalInto(`JSON.stringify(window.__triggered)`, &triggered),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`JSON.stringify(window.__errs)`, &errs),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if triggered != `[{"name":"locator","action":"find","kind":"shop","eventType":"submit"}]` || path != "/a" || errs != `[]` {
+		t.Errorf("data-action-submit closest/attributes: triggered=%s path=%q errs=%s", triggered, path, errs)
+	}
+}

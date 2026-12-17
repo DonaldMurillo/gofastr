@@ -758,7 +758,7 @@ const (
 	// collapse/scroll flicker and TOC flash on every reload
 	// (TestReloadRestoresDisclosuresAndElementScrollBeforePaint):
 	// 17087 → 17692, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1316,8 +1316,10 @@ const (
 	// loads, and the fallback guard runs when rpc.js fails to load.
 	// Prototype-safe closest/target handling and FormData payload fallback guard
 	// in boot.js measure 21179 at level 1 (+167).
+	// _ok WeakSet, non-Element _E null guard, and prototype-safe closestAttr /
+	// collectParams measure 21248 at level 1 (+69).
 	// Two bytes of clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 21181
+	coreCongestionWindowGZ = 21250
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1514,6 +1516,9 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// Measured 18240 → 18364 (+2 clearance, 2026-12-16): prototype-safe closest/target
 		// handling and FormData payload comparison in boot.js fallback guard.
 		"prototype-safe closest and FormData payload fallback guard": 126,
+		// Measured 18366 → 18443 (+2 clearance, 2026-12-16): _ok WeakSet, non-Element _E
+		// null guard, and prototype-safe closestAttr/collectParams in kernel.js.
+		"prototype-safe confirm WeakSet, _E non-Element guard and closestAttr": 79,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2283,7 +2288,9 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// and dirty-form fallback guard; measured 22325 (+8 clearance).
 	// +161 on 2026-12-16: prototype-safe closest/FormData fallback guard in boot.js
 	// and widget click/submit listeners; measured 22486 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161
+	// +80 on 2026-12-16: _ok WeakSet, non-Element _E guard, and prototype-safe
+	// closestAttr/collectParams in kernel.js; measured 22566 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -2328,7 +2335,8 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// 12977 measured + 2 (2026-12-16): boot.js cold-submit snapshot, prototype-safe form helpers,
 		// and dirty-form fallback guard.
 		// 13120 measured + 2 (2026-12-16): prototype-safe closest and FormData payload fallback guard.
-		frameBudgetGZ = 12*1024 + 834
+		// 13171 measured + 2 (2026-12-16): _ok WeakSet, non-Element _E guard, and closestAttr/collectParams.
+		frameBudgetGZ = 12*1024 + 885
 	)
 
 	loader, err := EmbedLoaderJS()

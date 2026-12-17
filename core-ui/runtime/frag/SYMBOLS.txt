@@ -27,6 +27,7 @@ boot	2	_isModuleLoaded
 boot	2	_moduleManifest
 boot	2	_moduleMarkers
 boot	2	_modulePromises
+boot	2	_ok
 boot	2	_prefetch
 boot	2	_prefetchAttempted
 boot	2	_registered
@@ -183,6 +184,7 @@ kernel	2	own
 kernel	2	say
 kernel	2	state
 kernel	4	L
+kernel	4	attrs
 kernel	4	c
 kernel	4	k
 kernel	4	l
