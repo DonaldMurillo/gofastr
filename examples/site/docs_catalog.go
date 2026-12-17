@@ -235,6 +235,7 @@ var docIntents = []docIntent{
 		Lede: "Provisional hosts, agent protocols, and isolation layers—usable today, APIs still evolving.",
 		Docs: []docEntry{
 			{"desktop", "Desktop host", "Experimental: run your app in the OS WebView with CGO_ENABLED=0."},
+			{"ai", "AI providers", "Pick a provider explicitly, stream text and validate the finished result."},
 			{"service", "OS service host", "Experimental: install your binary as a per-user launchd/systemd/Windows service."},
 			{"telemetry", "Logs and traces on disk", "Experimental: zero-infra local log and trace files with CLI inspection."},
 			{"kiln", "Kiln overview", "Experimental: live agent-driven app builder that freezes to plain Go."},

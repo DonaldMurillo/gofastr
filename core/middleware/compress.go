@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
@@ -816,7 +817,7 @@ func crc32Combine(crc1, crc2 uint32, len2 int) uint32 {
 
 type abortedStream struct{ v any }
 
-func (a abortedStream) Error() string { return fmt.Sprint(a.v) }
+func (a abortedStream) Error() string { return textsafe.Recovered(a.v) }
 
 func (a abortedStream) Unwrap() error { e, _ := a.v.(error); return e }
 
