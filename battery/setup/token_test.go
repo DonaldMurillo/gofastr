@@ -331,6 +331,7 @@ func TestCookie_TrustAnyForwardedHTTPSOptOut(t *testing.T) {
 		want   bool
 	}{
 		{"default ignores unlisted https", false, []string{"https"}, false},
+		{"opt-out rejects missing forwarded proto", true, nil, false},
 		{"opt-out honors unlisted https", true, []string{"https"}, true},
 		{"opt-out honors uppercase HTTPS", true, []string{"HTTPS"}, true},
 		{"opt-out rejects http", true, []string{"http"}, false},
