@@ -27,7 +27,7 @@ var componentGroups = []componentGroup{
 		"container stack cluster grid center box divider aspectratio sticky card pageheader listdetail workbench panehost"),
 	newComponentGroup("navigation", "Navigation", "compass",
 		"breadcrumbs tabs tabnav segmentedlinks sidebar sidebardrawertrigger sidebarbrand section-menu toc anchoredrail steprail backtotop skiplink tree languagemenu"),
-	newComponentGroup("data", "Filters and tables", "search",
+	newComponentGroup("data", "Search and tables", "search",
 		"globalsearch commandpalette searchresults filtertoolbar filterchipbar filterrows datatable pagination selection columnpicker sortablelist"),
 	newComponentGroup("disclosure", "Menus and dialogs", "layers",
 		"menu dropdown tooltip collapsible disclosure modal confirmaction drawer drawerbar bottomsheet"),
