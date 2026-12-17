@@ -128,3 +128,49 @@ func savepointHookRuns(t *testing.T, ctx context.Context, tx *sql.Tx, parentSlot
 	})
 	return runs
 }
+
+// Work staged on a savepoint's queue after the savepoint was released goes
+// to the parent: Add, AddOnce, OnRelease and Slot all act as the parent
+// would. A rolled-back savepoint's queue runs nothing staged on it later.
+func TestReleasedSavepointQueueActsAsItsParent(t *testing.T) {
+	_, tx := savepointTx(t)
+	ctx, queue := WithTxQueue(context.Background(), tx)
+	parentSlot := seam(t, ctx).Slot(&testOwner, func() any { return new(int) })
+	released := leftoverQueue(t, ctx, tx, nil)
+	rolledBack := leftoverQueue(t, ctx, tx, errors.New("undo"))
+	ran := map[string]bool{}
+	released.Add(func() { ran["add"] = true })
+	seam(t, released.ctx).AddOnce(key("late"), 8, func() { ran["once"] = true })
+	if seam(t, released.ctx).OnRelease(func(txqueue.Queue) {}) {
+		t.Error("a queue released into the outermost one accepted a release hook")
+	}
+	if seam(t, released.ctx).Slot(&testOwner, nil) != parentSlot {
+		t.Error("a released queue kept its own slot")
+	}
+	rolledBack.Add(func() { ran["rolled back"] = true })
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	queue.RunAfterCommit()
+	if !ran["add"] || !ran["once"] || ran["rolled back"] {
+		t.Fatalf("ran %v, want the released queue's late work and not the rolled-back one's", ran)
+	}
+}
+
+type leftover struct {
+	*CommitQueue
+	ctx context.Context
+}
+
+// leftoverQueue runs a savepoint that ends with err and returns its queue
+// and context for use after it has ended.
+func leftoverQueue(t *testing.T, ctx context.Context, tx *sql.Tx, err error) leftover {
+	t.Helper()
+	var out leftover
+	_ = InSavepoint(ctx, tx, func(ctx context.Context, _ *sql.Tx) error {
+		q, _ := CommitQueueFromContext(ctx)
+		out = leftover{q, ctx}
+		return err
+	})
+	return out
+}
