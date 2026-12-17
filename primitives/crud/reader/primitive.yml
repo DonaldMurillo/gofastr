@@ -35,15 +35,22 @@ invariants:
     rule: A many_to_one or many_to_many count reaches its target through a correlated EXISTS on the target's key, so on SQLite its plan never scans the target table.
     enforced_by:
       - test: framework/crud.TestCountRelatedProbesTargetsByKey
+  - id: relation-count-sql-survives-table-names
+    rule: A many_to_one count quotes a keyword parent table and aliases it as the target's table name with "_ref" appended, which never names the target, so a self relation reaches its outer row whatever the table is called.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedSurvivesAwkwardTableNames
+      - test: framework/crud.TestPGCountRelatedSurvivesAwkwardTableNames
   - id: relation-counts-batch
     rule: A relation count runs one grouped query per relationBatchSize distinct ids, never one per id.
     enforced_by:
       - test: framework/crud.TestCountRelatedRunsOneQueryPerChunk
   - id: relation-counts-refuse-page-options
-    rule: A relation count refuses Fields, Sorts, Limit, Offset, Includes, NestedFilters, Deleted, an unknown filter field, an unknown or Hidden relation, and a many_to_many whose join table is its target table.
+    rule: A relation count refuses Fields, Sorts, Limit, Offset, Includes, NestedFilters, Deleted, an unknown filter field, an unknown or Hidden relation, and a many_to_many whose join table is its target table in any letter case.
     enforced_by:
       - test: framework/crud.TestCountRelatedRefusesBadOptions
       - test: framework/crud.TestCountRelatedReachesTheOuterRowOnASelfRelation
+      - test: framework/crud.TestCountRelatedSurvivesAwkwardTableNames
+      - test: framework/crud.TestPGCountRelatedSurvivesAwkwardTableNames
   - id: reader-checks-every-related-target
     rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and reach one whose CRUD routes are off.
     enforced_by:
