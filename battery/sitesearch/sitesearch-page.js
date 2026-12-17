@@ -86,7 +86,7 @@
     if (!current(sec, n)) return;
     if (!fresh) throw new Error('sitesearch-page: missing results');
     part(sec, 'status').textContent = part(fresh, 'status').textContent;
-    part(sec, 'list').replaceChildren(...Array.from(part(fresh, 'list').childNodes, function (c) { return document.adoptNode(c); }));
+    part(sec, 'list').replaceChildren(...part(fresh, 'list').childNodes);
     const pager = part(sec, 'pager'), next = part(fresh, 'pager');
     if (pager) pager.remove();
     if (next) sec.append(document.adoptNode(next));

@@ -126,3 +126,81 @@ func TestDispatchRPC_FormFailureShowsFieldErrors(t *testing.T) {
 		t.Fatalf("reserved node after a successful submit = %q, want empty and reserved", reservedText)
 	}
 }
+
+// TestDispatchRPC_RetryKeepsErrorsUntilResponse: re-submitting a refused
+// data-cui-rpc form must not clear aria-invalid or its error text before the
+// retry fetch returns; clearing mid-flight flashes valid borders and collapses
+// wrapped error slots until the 422 comes back. A subsequent 2xx still clears
+// every error once the server accepts the form.
+func TestDispatchRPC_RetryKeepsErrorsUntilResponse(t *testing.T) {
+	var hits atomic.Int32
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Write([]byte(js))
+	})
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/rpc/save", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		n := hits.Add(1)
+		if n == 2 {
+			time.Sleep(250 * time.Millisecond)
+		}
+		if n <= 2 {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			fmt.Fprint(w, `{"error":"validation failed","fields":{"slug":["must match pattern"]},"success":false}`)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html><head><title>retry</title></head><body>
+<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" novalidate>
+  <div class="fui-field" data-hui-field="">
+    <label for="f-slug">Slug</label>
+    <input id="f-slug" name="slug" value="Bad Slug!">
+    <p data-hui-field-error="" id="f-slug-error"></p>
+  </div>
+  <button type="submit" id="go">Validate</button>
+</form>
+<script src="/__gofastr/runtime.js"></script>
+</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var inFlightState, afterSuccess string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		// First submit refuses immediately and populates the error.
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('f-slug-error').textContent === 'must match pattern'`, chromedp.WithPollingTimeout(10*time.Second)),
+		// Second submit sleeps 250ms on the server: observe state while aria-busy is active.
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('f').getAttribute('aria-busy') === 'true'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`JSON.stringify({
+			inv: document.getElementById('f-slug').getAttribute('aria-invalid'),
+			txt: document.getElementById('f-slug-error').textContent,
+		})`, &inFlightState),
+		chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(10*time.Second)),
+		// Third submit succeeds and clears both aria-invalid and error text.
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('f-slug').getAttribute('aria-invalid') === null`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.getElementById('f-slug-error').textContent + '|' + document.getElementById('f-slug-error').getAttribute('data-hui-field-error')`, &afterSuccess),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if want := `{"inv":"true","txt":"must match pattern"}`; inFlightState != want {
+		t.Fatalf("error state while retry was in flight = %s, want %s", inFlightState, want)
+	}
+	if afterSuccess != "|" {
+		t.Fatalf("reserved error node after 2xx = %q, want empty and reserved", afterSuccess)
+	}
+}

@@ -13,7 +13,7 @@ For the wider reactivity ladder (signals → RPC → polling → SSE), see [Reac
   - `ui.SignalToggle` (`role="switch"` bound to `"true"`/`"false"`).
   - `ui.Collapsible` (native `<details>`, optional `Name` for native exclusive accordions).
   - `ui.CopyButton` (`Target` element ID, clipboard copy + screen-reader status).
-  - `ui.PasswordInput` (show/hide toggle, `spellcheck="false"`, `autocapitalize="off"`), `ui.OneTimeCode` (6-digit numeric text input, `autocomplete="one-time-code"`), `ui.TextArea` (`Autogrow: true`).
+  - `ui.PasswordInput` (show/hide toggle, `spellcheck="false"`, `autocapitalize="off"`), `ui.OneTimeCode` (segmented per-digit inputs backed by a canonical `autocomplete="one-time-code"` text input, optional `GroupSize`), `ui.TextArea` (`Autogrow: true`).
   - `preset.ToastStack` (bottom-right auto-dismissing notifications), `ui.ThemeToggle` / `ui.ThemePicker`, `ui.AnchoredRail` / `ui.TableOfContents` (scroll spy + mobile `PhoneSheet`).
 - **Dropdowns & panes:** `interactive.Dropdown(trigger, panel)` for click-toggle panels; `interactive.OpenPaneOnClick` / `ClosePaneOnClick` / `SwapPaneOnClick` / `PaneKey` for `ui.PaneHost` (see [pane-host.md](pane-host.md)); `interactive.OpenOnClick` / `ToastOnClick` for widgets and toasts:
 
@@ -84,9 +84,44 @@ For counters, statuses, and dashboards that refresh on a cadence without holding
 - `data-cui-poll` accepts a Go duration (`5s` minimum), jitters automatically, pauses on hidden tabs, and backs off up to 5× on errors. Use read-only endpoints only.
 - Widgets use `Builder.Poll(interval)` to refresh `/state` on a cadence (see [widgets.md](widgets.md)).
 
-## Sortable list (single + kanban)
+## Sortable list and Kanban
 
-`ui.SortableList` renders a pointer-draggable (by each row's grip, for mouse, pen and touch) and keyboard-accessible (`Space` to grab/drop, Arrow keys to move, `Esc` to cancel) `<ol>` that POSTs `order=<keys>` (plus `container=<id>` and `moved=<key>` for Kanban columns sharing a `Group`):
+Drag a row by its grip with a mouse, pen or touch. On a keyboard, press
+`Space` to grab, use the arrows to move, then `Space` to drop or `Esc` to
+cancel. The same list supports three ways to keep the order.
+
+**Local.** With just a label and items, a drop changes the displayed order
+without sending a request. Reloading restores the server-rendered order.
+
+```go
+ui.SortableList(ui.SortableListConfig{Label: "Agenda", Items: items})
+```
+
+**Save with a form.** Give the list a `Name` and put it inside `ui.Form`.
+Drag as many times as you like. Only submitting the form sends the keys.
+
+```go
+ui.Form(ui.FormConfig{Ctx: ctx, Action: "/priorities", SubmitLabel: "Save order"},
+    ui.SortableList(ui.SortableListConfig{
+        Label: "Release priorities", Name: "priorities", Items: items,
+    }),
+    ui.Button(ui.ButtonConfig{Type: "reset", Label: "Reset"}),
+)
+```
+
+Each row carries a hidden input. A native POST sends `priorities=export&priorities=retry`
+alongside the other fields. After `req.ParseForm()`, read `req.PostForm["priorities"]`
+for the ordered slice, not `PostFormValue`, which returns only the first key.
+An empty list sends no values. Validate that each allowed key appears exactly
+once before saving. Reset restores the rendered order without a request.
+After a successful save, render the saved list again to make it the new reset
+point. For linked columns, give each list a distinct `Name` inside the same form.
+
+**Autosave.** Set `RPCPath` instead of `Name`. Supplying both panics at render.
+Each changed drop POSTs `order=<comma-separated keys>` and reverts on failure.
+Use stable, comma-free keys for this wire format. Columns sharing a `Group`
+must use the same save mode. Moving across columns also sends `container=<id>`
+and `moved=<key>`.
 
 ```go
 ui.SortableList(ui.SortableListConfig{
@@ -99,6 +134,27 @@ ui.SortableList(ui.SortableListConfig{
     Items:       col.Items,
 })
 ```
+
+Drag the grip to see a floating preview and a line where the row will land.
+By default the preview shows `Label`, even when `Content` renders a rich row.
+Set `Preview` to `render.HTML` to design the floating card independently:
+
+```go
+ui.SortableItem{
+    Key: "retry", Label: "Fix checkout retries",
+    Preview: ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
+        ui.StatusBadge(ui.StatusBadgeConfig{Label: "Bug", Variant: ui.StatusDanger}),
+        render.Text("Fix checkout retries"),
+    ),
+}
+```
+
+Use `render.Text(title)` for a plain, escaped preview. Keep the markup
+presentational: the runtime copies the preview template, strips IDs and
+keeps the copy inert. Keyboard and screen reader users still get `Label`.
+
+The list keeps its order until release. Rows then slide into place without
+waiting for the save. Reduced motion skips the animation, not the preview.
 
 When `Version` is set:
 - Call `ui.RenewSortableVersion(w, newVersion)` on 2xx moves and on `ConflictRPC` responses so subsequent moves carry the updated token.

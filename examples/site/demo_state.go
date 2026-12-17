@@ -177,11 +177,7 @@ func isValidDemoID(s string) bool {
 	return true
 }
 
-// setDemoCookie writes the site-demo cookie. Secure is set on TLS (direct, or
-// behind a proxy listed in AppConfig.TrustedProxies) so it survives there, and
-// left off on a plaintext loopback dev origin where a Secure cookie would be
-// dropped. Not an auth cookie, so no __Host- prefix, just Lax + HttpOnly + a
-// bounded MaxAge.
+// setDemoCookie writes the Lax + HttpOnly site-demo cookie, marking it Secure under handler.IsHTTPS.
 func setDemoCookie(w http.ResponseWriter, r *http.Request, id string) {
 	secure := handler.IsHTTPS(r)
 	http.SetCookie(w, &http.Cookie{

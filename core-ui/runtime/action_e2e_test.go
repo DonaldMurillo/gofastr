@@ -645,3 +645,43 @@ func TestActionRefusalKeepsALaterCommit(t *testing.T) {
 		t.Fatalf("endpoints hit slowfail=%d ok=%d, want 1/1", s.slowfail.Load(), s.ok.Load())
 	}
 }
+
+// When the done label is shorter than the idle label (e.g. "Sync (fails 422)"
+// -> "Synced"), flipping to pending publishes --cui-action-min-w with the
+// pre-click width so the kit sheet holds inline-size (preventing flex-wrap row
+// jumps) without touching caller min-inline-size, and removes it once idle.
+func TestActionPendingKeepsInlineSize(t *testing.T) {
+	s := startActionSrv(t, `<style>#b { min-inline-size: var(--cui-action-min-w, auto); }</style>
+<button type="button" id="b" data-state="idle">
+  <span id="idle">Sync (fails 422)</span><span id="done" hidden>Synced</span>
+</button>`)
+	ctx := actionPage(t, s)
+	var before float64
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('b', { endpoint: '/slowfail', idle: document.getElementById('idle'), done: document.getElementById('done') })`),
+		chromedptest.EvalInto(`document.getElementById('b').getBoundingClientRect().width`, &before),
+		chromedp.Click(chromedp.ID(`b`)),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !pollTrue(ctx, `document.getElementById('b').getAttribute('data-state') === 'pending'`) {
+		t.Fatal("click never entered pending")
+	}
+	var during float64
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('b').getBoundingClientRect().width`, &during)); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if during+0.5 < before {
+		t.Fatalf("pending collapsed button width from %.1fpx to %.1fpx", before, during)
+	}
+	if !pollTrue(ctx, `document.getElementById('b').getAttribute('data-state') === 'idle'`) {
+		t.Fatal("slowfail never settled back to idle")
+	}
+	var minW string
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('b').style.getPropertyValue('--cui-action-min-w')`, &minW)); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if minW != "" {
+		t.Fatalf("idle left --cui-action-min-w=%q, want cleared", minW)
+	}
+}

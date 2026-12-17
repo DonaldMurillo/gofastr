@@ -29,7 +29,7 @@ type TextAreaConfig struct {
 	Monospace bool
 	// JSON checks the text as JSON in the browser; the server still validates.
 	JSON bool
-	// Ctx resolves the JSON check's sentence; nil reads English.
+	// Ctx carries the render ID scope and resolves the JSON check's sentence; nil reads English.
 	Ctx       context.Context
 	Required  bool
 	Disabled  bool
@@ -37,25 +37,18 @@ type TextAreaConfig struct {
 	Error     string
 	MinLength int
 	MaxLength int
-	// ID is the control's id; empty is Name.
+	// ID is the control's id; empty derives from Name via Ctx's ID scope.
 	ID    string
 	Class string
 	// ExtraAttrs lands on the <textarea>; keys the component owns are dropped.
 	ExtraAttrs html.Attrs
+	// LabelHidden hides the label from view but not from assistive tech.
+	LabelHidden bool
 }
 
 // TextArea renders a labelled multi-line text input.
 func TextArea(cfg TextAreaConfig) render.HTML {
-	if cfg.Name == "" {
-		panic("ui: TextArea requires Name")
-	}
-	if cfg.Label == "" {
-		panic("ui: TextArea requires Label")
-	}
-	id := cfg.ID
-	if id == "" {
-		id = cfg.Name
-	}
+	id := fieldID(cfg.Ctx, "TextArea", cfg.Name, cfg.Label, cfg.ID)
 	rows := cfg.Rows
 	if rows == 0 {
 		rows = 3
@@ -89,7 +82,7 @@ func TextArea(cfg TextAreaConfig) render.HTML {
 			Extra:       extra,
 		}, textAreaClasses)))
 	}
-	class := cfg.Class
+	class := labelHiddenClass(cfg.LabelHidden, cfg.Class)
 	if cfg.Monospace {
 		class = strings.TrimSpace("fui-textarea--mono " + class)
 	}
@@ -117,6 +110,8 @@ var textAreaStyle = registry.RegisterStyle("ui-textarea", textAreaCSS)
 
 func textAreaCSS(_ style.Theme) string {
 	return `.fui-textarea {
+  width: 100%;
+  box-sizing: border-box;
   font: inherit;
   font-size: var(--text-sm, 0.875rem);
   padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
@@ -151,8 +146,11 @@ func textAreaCSS(_ style.Theme) string {
   tab-size: 2;
 }
 .fui-textarea:disabled {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text-muted, #52525B);
   opacity: var(--opacity-muted, 0.6);
   cursor: not-allowed;
+  resize: none;
 }
 /* Phones keep text-base so iOS does not zoom into the focused control. */
 @media (max-width: 767.98px) { .fui-textarea { font-size: var(--text-base, 1rem); } }`

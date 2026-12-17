@@ -308,7 +308,7 @@ type handlerPanic struct {
 	stack []byte
 }
 
-func (p handlerPanic) Error() string { return fmt.Sprint(p.v) }
+func (p handlerPanic) Error() string { return textsafe.Recovered(p.v) }
 
 func (p handlerPanic) Unwrap() error { e, _ := p.v.(error); return e }
 
@@ -590,7 +590,7 @@ func (tr *timeoutRun) reapAbandoned() {
 	tr.tw.release()
 	if tr.childPanic != nil {
 		slog.Error("panic in timed-out handler",
-			"error", textsafe.Truncate(textsafe.ScrubControlBytes(fmt.Sprint(tr.childPanic)), maxRecoveryPanicLen),
+			"error", textsafe.Recovered(tr.childPanic),
 			"path", textsafe.Truncate(safeLogPath(tr.r.URL.Path), maxRecoveryPathLen),
 			"method", textsafe.Truncate(safeLogMethod(tr.r.Method), maxRecoveryMethodLen),
 			"stack", textsafe.Truncate(string(tr.childStack), maxRecoveryStackLen),

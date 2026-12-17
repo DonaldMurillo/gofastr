@@ -10,7 +10,7 @@ import (
 )
 
 func TestBrandAcrossThemesAndViewports(t *testing.T) {
-	server := menuSite(t)
+	server := headerSite(t)
 	for _, width := range []int{390, 1280} {
 		t.Run(fmt.Sprintf("width-%d", width), func(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.WindowSize(width, 800), chromedptest.Timeout(60*time.Second))

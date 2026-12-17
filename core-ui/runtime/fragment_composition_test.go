@@ -447,9 +447,10 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	if !ok {
 		t.Fatal("widgets module not embedded")
 	}
-	// Each await of the rpc module must be followed by a catch that calls
-	// one of the recovery helpers rather than discarding the error.
-	const await = "await NS.loadModule('rpc')"
+	// Each await of the rpc module (through core's page-checked _rpc
+	// bridge) must be followed by a catch that calls one of the recovery
+	// helpers rather than discarding the error.
+	const await = "await NS._rpc("
 	if n := strings.Count(src, await); n == 0 {
 		t.Fatalf("no %q in the widgets module — did the delegation change?", await)
 	}
@@ -471,7 +472,7 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read boot fragment: %v", err)
 	}
-	for _, sym := range []string{"__gofastr._rpcUnavailable", "__gofastr._rpcFormFallback"} {
+	for _, sym := range []string{"__gofastr._rpc =", "__gofastr._rpcUnavailable", "__gofastr._rpcFormFallback"} {
 		if !strings.Contains(string(boot), sym) {
 			t.Errorf("boot.js does not expose %s — the widgets module cannot recover without it", sym)
 		}

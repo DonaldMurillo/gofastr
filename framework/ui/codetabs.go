@@ -32,6 +32,7 @@ type CodeTabsConfig struct {
 	Label string
 	// LineNumbers turns on the line-number gutter for every tab.
 	LineNumbers bool
+	Scroll      bool
 	// ID tags the inner tabset, not the root.
 	ID    string
 	Class string
@@ -65,6 +66,7 @@ func CodeTabs(cfg CodeTabsConfig, samples ...CodeSample) render.HTML {
 				Filename:    s.Filename,
 				ShowCopy:    true,
 				LineNumbers: cfg.LineNumbers,
+				Scroll:      cfg.Scroll,
 				Ctx:         cfg.Ctx,
 			}),
 		})
@@ -105,6 +107,7 @@ func codeTabsCSS(_ style.Theme) string {
 	b.WriteString(`
 [data-cui-comp="ui-code-tabs"] .fui-code-tabs__nav {
   display: flex;
+  container: fui-code-tabs / inline-size;
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: thin;
@@ -125,6 +128,13 @@ func codeTabsCSS(_ style.Theme) string {
   transition: color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
   white-space: nowrap;
   text-decoration: none;
+}
+@container fui-code-tabs (inline-size <= 22rem) {
+  [data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab {
+    padding-inline: var(--spacing-md, 8px);
+    font-size: var(--text-sm, 0.875rem);
+    min-block-size: var(--spacing-touch-target, 44px);
+  }
 }
 [data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab:hover { color: var(--color-text, #09090B); }
 [data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab:focus-visible {

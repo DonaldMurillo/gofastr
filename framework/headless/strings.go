@@ -25,10 +25,19 @@ type Strings struct {
 	// PickColor names the colour swatch; {{name}} is the field's name.
 	PickColor string
 
-	// ShowPassword names the reveal toggle; aria-pressed says the state, so the name never changes.
+	// ShowPassword names the reveal action button while the password is masked.
 	ShowPassword string
-	// RevealShow is the reveal button's visible word, contained in ShowPassword.
+	// HidePassword names the reveal action button while the password is visible.
+	HidePassword string
+	// RevealShow is the reveal button's visible word while masked, contained in ShowPassword.
 	RevealShow string
+	// RevealHide is the reveal button's visible word while visible, contained in HidePassword.
+	RevealHide string
+
+	// OneTimeCodeGroup names the segmented one-time code group.
+	OneTimeCodeGroup string
+	// OneTimeCodeDigit names each digit cell; {{n}} and {{total}} are filled at render.
+	OneTimeCodeDigit string
 
 	// Previous labels the pager's first end. One word, no arrow.
 	Previous string
@@ -72,6 +81,16 @@ type Strings struct {
 	SelectionCopied string
 	// SelectionCopyFailed is the toast when the rows could not be copied.
 	SelectionCopyFailed string
+	// CopyLabel is the default CopyButton label ("Copy").
+	CopyLabel string
+	// CopyCopied is the default CopyButton copied label and status announcement ("Copied").
+	CopyCopied string
+	// CopyNotCopied is the short failure label shown on a CopyButton ("Not copied").
+	CopyNotCopied string
+	// CopyToClipboard is the default accessible name for an icon-only CopyButton.
+	CopyToClipboard string
+	// CopyFailed is the polite status announcement when the clipboard refuses a copy.
+	CopyFailed string
 	// TableSortedBy announces a new sort; {{column}} and {{direction}} are filled at render.
 	TableSortedBy string
 	// SortAscending is the ascending direction word inside TableSortedBy. Lowercase.
@@ -88,6 +107,8 @@ type Strings struct {
 
 	// BackToTop names the back-to-top anchor. A short imperative.
 	BackToTop string
+	// ToolbarMore names a collapsible toolbar's overflow trigger.
+	ToolbarMore string
 
 	// NumberDecrement names a stepper's decrement button; {{label}} is the field's name.
 	NumberDecrement string
@@ -267,7 +288,9 @@ var defaultStrings = Strings{
 	PickColor: "Pick {{name}}",
 
 	ShowPassword: "Show password", // not-a-secret: the reveal button's accessible name
+	HidePassword: "Hide password", // not-a-secret: the reveal button's accessible name
 	RevealShow:   "Show",
+	RevealHide:   "Hide",
 
 	Previous: "Previous",
 	Next:     "Next",
@@ -290,6 +313,11 @@ var defaultStrings = Strings{
 	SelectionCopy:       "Copy CSV",
 	SelectionCopied:     "Copied {{n}} rows as CSV",
 	SelectionCopyFailed: "The rows could not be copied.",
+	CopyLabel:           "Copy",
+	CopyCopied:          "Copied",
+	CopyNotCopied:       "Not copied",
+	CopyToClipboard:     "Copy to clipboard",
+	CopyFailed:          "Could not copy to the clipboard",
 	TableSortedBy:       "Sorted by {{column}}, {{direction}}",
 	SortAscending:       "ascending",
 	SortDescending:      "descending",
@@ -298,7 +326,8 @@ var defaultStrings = Strings{
 	CounterDecrement: "Decrement",
 	CounterIncrement: "Increment",
 
-	BackToTop: "Back to top",
+	BackToTop:   "Back to top",
+	ToolbarMore: "More actions",
 
 	NumberDecrement: "Decrement {{label}}",
 	NumberIncrement: "Increment {{label}}",
@@ -379,6 +408,8 @@ var defaultStrings = Strings{
 	DatePickerRange:     "{{start}} to {{end}} selected.",
 
 	DatePickerMonthFailed: "The month could not be loaded.",
+	OneTimeCodeGroup:      "Authentication code",
+	OneTimeCodeDigit:      "Digit {{n}} of {{total}}",
 }
 
 // DefaultStrings returns a fresh copy of the English defaults.

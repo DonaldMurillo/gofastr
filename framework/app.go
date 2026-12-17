@@ -1388,8 +1388,6 @@ func (a *App) checkCustomChainOptions() {
 	}
 }
 
-// stampTrustedProxies hands next each request carrying the App's
-// TrustedProxies, for clientip.TrustedFrom.
 func (a *App) stampTrustedProxies(next http.Handler) http.Handler {
 	proxies := a.trustedProxies
 	if proxies.Empty() {
@@ -2176,8 +2174,6 @@ func (a *App) runStartHooks() error {
 	return nil
 }
 
-// runHookSafe calls a start or seed hook on the app lifecycle context,
-// turning a panic into an error that names the hook kind.
 func (a *App) runHookSafe(kind string, fn func(ctx context.Context) error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -2214,7 +2210,6 @@ func (a *App) AddQueue(q schedulerStartStop) *App {
 	return a
 }
 
-// drainWithDeadline starts drain and waits for it until ctx ends.
 func (a *App) drainWithDeadline(ctx context.Context, what string, drain func() error, deadlineMessage string) error {
 	done := make(chan error, 1)
 	go func() {

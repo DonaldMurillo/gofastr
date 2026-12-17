@@ -44,60 +44,18 @@ func (b *Battery) renderRoles(ctx context.Context, _ map[string]string) render.H
 	for i, role := range roles {
 		cols = append(cols, ui.Column{Key: "role-" + strconv.Itoa(i), Header: role, Align: "center", Fit: true})
 	}
-	var posted []string
-	col := make([]int, len(roles))
-	for i, role := range roles {
-		col[i] = -1
-		if editable && !holdsWildcard(p, role) {
-			col[i] = len(posted)
-			posted = append(posted, role)
-		}
-	}
+	posted, col := postedRoles(p, roles, editable)
 	rows := make([]ui.Row, len(perms))
 	for j, perm := range perms {
-		name := []render.HTML{ui.InlineCode(string(perm))}
-		if len(caps) > 0 && !slices.Contains(caps, perm) {
-			name = append(name, ui.StatusBadge(ui.StatusBadgeConfig{Label: i18nui.AdminUndeclared.Text(ctx), Variant: ui.StatusDanger}))
-		}
-		cells := map[string]render.HTML{"permission": ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter}, name...)}
-		for i, role := range roles {
-			cell := ui.ToggleConfig{Ctx: ctx,
-				Name:        "grant",
-				ID:          "admin-grant-" + strconv.Itoa(i) + "-" + strconv.Itoa(j),
-				LabelHidden: true,
-				Label:       i18nui.AdminGrantCell.Text(ctx, map[string]any{"permission": string(perm), "role": role}),
-				Checked:     slices.Contains(p.PermissionsOf(role), perm),
-				Disabled:    col[i] < 0,
-			}
-			if holdsWildcard(p, role) {
-				cell.Checked = true
-				cell.Label = i18nui.AdminHoldsEvery.Text(ctx, map[string]any{"role": role})
-			}
-			if col[i] >= 0 {
-				cell.Value = strconv.Itoa(col[i]) + ":" + strconv.Itoa(j)
-			}
-			cells["role-"+strconv.Itoa(i)] = ui.Checkbox(cell)
-		}
-		rows[j] = ui.Row{ID: string(perm), Cells: cells}
+		rows[j] = ui.Row{ID: string(perm), Cells: roleGrantCells(ctx, p, roles, caps, col, perm, j)}
 	}
-	empty := ui.EmptyStateConfig{
-		Title:        i18nui.AdminNoRoles.Text(ctx),
-		Description:  i18nui.AdminNoRolesDesc.Text(ctx),
-		HeadingLevel: 2,
-	}
-	if len(roles) > 0 {
-		empty.Title = i18nui.AdminNoPermissions.Text(ctx)
-		empty.Description = i18nui.AdminNoPermissionsDesc.Text(ctx)
-	}
-	grid := ui.DataTable(ui.DataTableConfig{
-		Columns:       cols,
-		Rows:          rows,
+	grid := ui.DataTableRows(ui.DataTableConfig{
 		Caption:       i18nui.AdminRoles.Text(ctx),
 		CaptionHidden: true,
 		Responsive:    ui.ResponsiveCards,
 		Ctx:           ctx,
-		Empty:         empty,
-	})
+		Empty:         rolesEmpty(ctx, len(roles) > 0),
+	}, cols, rows)
 	parts := []render.HTML{
 		ui.PageHeader(ui.PageHeaderConfig{
 			Title:    i18nui.AdminRoles.Text(ctx),
@@ -108,19 +66,7 @@ func (b *Battery) renderRoles(ctx context.Context, _ map[string]string) render.H
 	if len(posted) == 0 || len(rows) == 0 {
 		parts = append(parts, grid)
 	} else {
-		shown := make([]render.HTML, 0, len(posted)+len(perms)+1)
-		for _, role := range posted {
-			shown = append(shown, html.Input(html.InputConfig{Type: "hidden", Name: "role", Value: role}))
-		}
-		for _, perm := range perms {
-			shown = append(shown, html.Input(html.InputConfig{Type: "hidden", Name: "permission", Value: string(perm)}))
-		}
-		parts = append(parts, b.opForm(ctx, opSpec{
-			path: b.cfg.PathPrefix + "/rbac/_permissions", page: page,
-			label: i18nui.AdminSavePermissions.Text(ctx), variant: ui.ButtonPrimary,
-			body: append(shown, grid),
-			wide: true,
-		}))
+		parts = append(parts, b.permissionsForm(ctx, page, posted, perms, grid))
 	}
 	if editable {
 		parts = append(parts, ui.Section(ui.SectionConfig{Ctx: ctx, Heading: i18nui.AdminAddRole.Text(ctx)},
@@ -134,6 +80,77 @@ func (b *Battery) renderRoles(ctx context.Context, _ map[string]string) render.H
 			})))
 	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG}, parts...)
+}
+
+func postedRoles(p *access.RolePolicy, roles []string, editable bool) ([]string, []int) {
+	var posted []string
+	col := make([]int, len(roles))
+	for i, role := range roles {
+		col[i] = -1
+		if editable && !holdsWildcard(p, role) {
+			col[i] = len(posted)
+			posted = append(posted, role)
+		}
+	}
+	return posted, col
+}
+
+func roleGrantCells(ctx context.Context, p *access.RolePolicy, roles []string, caps []access.Permission, col []int, perm access.Permission, j int) map[string]render.HTML {
+	name := []render.HTML{ui.InlineCode(string(perm))}
+	if len(caps) > 0 && !slices.Contains(caps, perm) {
+		name = append(name, ui.StatusBadge(ui.StatusBadgeConfig{Label: i18nui.AdminUndeclared.Text(ctx), Variant: ui.StatusDanger}))
+	}
+	cells := map[string]render.HTML{"permission": ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter}, name...)}
+	for i, role := range roles {
+		cell := ui.ToggleConfig{Ctx: ctx,
+			Name:        "grant",
+			ID:          "admin-grant-" + strconv.Itoa(i) + "-" + strconv.Itoa(j),
+			LabelHidden: true,
+			Label:       i18nui.AdminGrantCell.Text(ctx, map[string]any{"permission": string(perm), "role": role}),
+			Checked:     slices.Contains(p.PermissionsOf(role), perm),
+			Disabled:    col[i] < 0,
+		}
+		if holdsWildcard(p, role) {
+			cell.Checked = true
+			cell.Label = i18nui.AdminHoldsEvery.Text(ctx, map[string]any{"role": role})
+		}
+		if col[i] >= 0 {
+			cell.Value = strconv.Itoa(col[i]) + ":" + strconv.Itoa(j)
+		}
+		cells["role-"+strconv.Itoa(i)] = ui.Checkbox(cell)
+	}
+	return cells
+}
+
+func rolesEmpty(ctx context.Context, hasRoles bool) ui.EmptyStateConfig {
+	if hasRoles {
+		return ui.EmptyStateConfig{
+			Title:        i18nui.AdminNoPermissions.Text(ctx),
+			Description:  i18nui.AdminNoPermissionsDesc.Text(ctx),
+			HeadingLevel: 2,
+		}
+	}
+	return ui.EmptyStateConfig{
+		Title:        i18nui.AdminNoRoles.Text(ctx),
+		Description:  i18nui.AdminNoRolesDesc.Text(ctx),
+		HeadingLevel: 2,
+	}
+}
+
+func (b *Battery) permissionsForm(ctx context.Context, page string, posted []string, perms []access.Permission, grid render.HTML) render.HTML {
+	shown := make([]render.HTML, 0, len(posted)+len(perms)+1)
+	for _, role := range posted {
+		shown = append(shown, html.Input(html.InputConfig{Type: "hidden", Name: "role", Value: role}))
+	}
+	for _, perm := range perms {
+		shown = append(shown, html.Input(html.InputConfig{Type: "hidden", Name: "permission", Value: string(perm)}))
+	}
+	return b.opForm(ctx, opSpec{
+		path: b.cfg.PathPrefix + "/rbac/_permissions", page: page,
+		label: i18nui.AdminSavePermissions.Text(ctx), variant: ui.ButtonPrimary,
+		body: append(shown, grid),
+		wide: true,
+	})
 }
 
 func permissionRows(p *access.RolePolicy, roles []string, caps []access.Permission) []access.Permission {
@@ -240,16 +257,14 @@ func (b *Battery) renderUsers(ctx context.Context, _ map[string]string) render.H
 	query.Del(pageParam)
 	pager := pagePager(ctx, b.cfg.PathPrefix+"/rbac/users", query, pageNo, pages)
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG}, header, resultNotice(ctx),
-		ui.DataTable(ui.DataTableConfig{
-			Columns:       cols,
-			Rows:          rows,
+		ui.DataTableRows(ui.DataTableConfig{
 			Caption:       i18nui.AdminUserRoles.Text(ctx),
 			CaptionHidden: true,
 			Responsive:    ui.ResponsiveScroll,
 			Pagination:    pager,
 			Ctx:           ctx,
 			Empty:         ui.EmptyStateConfig{Title: i18nui.AdminNoUsers.Text(ctx), HeadingLevel: 2},
-		}),
+		}, cols, rows),
 	)
 }
 

@@ -168,7 +168,7 @@ func segmentedCSS(_ style.Theme) string {
   white-space: nowrap;
   margin: 0;
 }
-[data-cui-comp="ui-segmented"] .fui-segmented__option:hover {
+[data-cui-comp="ui-segmented"] .fui-segmented__option:not(:has(.fui-segmented__input:disabled)):hover {
   color: var(--color-text, #09090B);
 }
 [data-cui-comp="ui-segmented"] .fui-segmented__input {

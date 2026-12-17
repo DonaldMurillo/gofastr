@@ -35,25 +35,22 @@ func TestDataTableCardsCellsFitContent(t *testing.T) {
 	head := `<meta name="viewport" content="width=device-width, initial-scale=1">` +
 		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
 	cols := []ui.Column{{Key: "a", Header: "Invoice"}, {Key: "b", Header: "Amount"}}
-	empty := ui.DataTable(ui.DataTableConfig{
-		Columns: cols, Responsive: ui.ResponsiveCards,
-		Empty: ui.EmptyStateConfig{Title: "No payments yet", Description: "They will appear here once created."},
-	})
-	tall := ui.DataTable(ui.DataTableConfig{
-		Columns: cols, Responsive: ui.ResponsiveCards,
-		Rows: []ui.Row{{Cells: map[string]render.HTML{
-			"a": render.Text(strings.Repeat("a long wrapping value ", 8)),
-			"b": render.Text("1.00"),
-		}}},
-	})
-	mixed := ui.DataTable(ui.DataTableConfig{
-		Columns:    []ui.Column{{Key: "a", Header: "Record"}, {Key: "b"}},
+	empty := ui.DataTableRows(ui.DataTableConfig{
 		Responsive: ui.ResponsiveCards,
-		Rows: []ui.Row{{Cells: map[string]render.HTML{
-			"a": render.HTML(`<span id="p1">Role · </span><b id="p2">billing</b>`),
-			"b": render.HTML(`<a id="c1" href="/a">Edit</a><a id="c2" href="/b">View</a>`),
-		}}},
-	})
+		Empty:      ui.EmptyStateConfig{Title: "No payments yet", Description: "They will appear here once created."},
+	}, cols, nil)
+	tall := ui.DataTableRows(ui.DataTableConfig{
+		Responsive: ui.ResponsiveCards,
+	}, cols, []ui.Row{{Cells: map[string]render.HTML{
+		"a": render.Text(strings.Repeat("a long wrapping value ", 8)),
+		"b": render.Text("1.00"),
+	}}})
+	mixed := ui.DataTableRows(ui.DataTableConfig{
+		Responsive: ui.ResponsiveCards,
+	}, []ui.Column{{Key: "a", Header: "Record"}, {Key: "b"}}, []ui.Row{{Cells: map[string]render.HTML{
+		"a": render.HTML(`<span id="p1">Role · </span><b id="p2">billing</b>`),
+		"b": render.HTML(`<a id="c1" href="/a">Edit</a><a id="c2" href="/b">View</a>`),
+	}}})
 	body := `<div id="empty">` + string(empty) + `</div><div id="tall">` + string(tall) + `</div><div id="mixed">` + string(mixed) + `</div>`
 	srv := themeTestPageWithHead(t, head, body)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(390, 844), prefersScheme("light"))

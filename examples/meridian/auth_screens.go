@@ -119,7 +119,7 @@ func (s *TwoFactorScreen) RenderCtx(ctx context.Context) render.HTML {
 			html.Input(html.InputConfig{Type: "hidden", Name: "next", Value: "/app"}),
 			ui.FormField(ui.FormFieldConfig{Label: i18nui.AuthOneTimeCode.Text(ctx), For: "auth-code", Required: true, Help: twoFactorHelp.Text(ctx),
 				Input: func(c headless.FieldControl) render.HTML {
-					return ui.OneTimeCode(ui.OneTimeCodeConfig{Field: c})
+					return ui.OneTimeCode(ui.OneTimeCodeConfig{Field: c, Ctx: ctx})
 				}}),
 		),
 		Footer: ui.Link(ui.LinkConfig{Href: "/login", Text: forgotBack.Text(ctx)}),

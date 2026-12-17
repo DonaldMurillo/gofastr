@@ -15,14 +15,24 @@ import (
 // markdown route live and on a 404 in the static export).
 func TestDocPagesLinkSiblingPages(t *testing.T) {
 	href := regexp.MustCompile(`href="([^"]*)"`)
+	pages := make(map[string]string)
+	fragments := make(map[string][]string)
 	rewrote := 0
 	for _, e := range flatDocs() {
-		out := string((&DocPageScreen{Entry: e}).Render())
+		body, err := renderDoc(e.Slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := string((&DocPageScreen{Entry: e, body: body}).Render())
+		pages[e.Slug] = out
 		for _, m := range href.FindAllStringSubmatch(out, -1) {
 			h := m[1]
 			switch {
 			case strings.HasPrefix(h, "/docs/"):
-				slug, _, _ := strings.Cut(strings.TrimPrefix(h, "/docs/"), "#")
+				slug, fragment, _ := strings.Cut(strings.TrimPrefix(h, "/docs/"), "#")
+				if slug != "" && fragment != "" {
+					fragments[slug] = append(fragments[slug], fragment)
+				}
 				// "" is the docs index.
 				if _, _, ok := findDocEntry(slug); slug != "" && !ok {
 					t.Errorf("%s links %s, which is no catalog page", e.Slug, h)
@@ -30,9 +40,18 @@ func TestDocPagesLinkSiblingPages(t *testing.T) {
 				rewrote++
 			case strings.HasPrefix(h, repoBlobURL):
 				rewrote++
-			case strings.HasPrefix(h, "/"), strings.HasPrefix(h, "#"), strings.Contains(h, ":"):
+			case strings.HasPrefix(h, "#") && len(h) > 1:
+				fragments[e.Slug] = append(fragments[e.Slug], h[1:])
+			case strings.HasPrefix(h, "/"), h == "#", strings.Contains(h, ":"):
 			default:
 				t.Errorf("%s keeps the relative link %q", e.Slug, h)
+			}
+		}
+	}
+	for slug, targets := range fragments {
+		for _, target := range targets {
+			if !strings.Contains(pages[slug], ` id="`+target+`"`) {
+				t.Errorf("unresolved guide link: /docs/%s#%s", slug, target)
 			}
 		}
 	}

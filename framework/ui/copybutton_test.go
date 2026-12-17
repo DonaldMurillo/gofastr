@@ -199,6 +199,7 @@ func TestCopyButtonShowsAFailure(t *testing.T) {
 		`:is([data-hui-copy-state="done"], [data-hui-copy-state="failed"]) .fui-copy-btn .fui-copy-btn__label {
   position: absolute;`,
 		`[data-hui-copy-state="failed"] .fui-copy-btn .fui-copy-btn__failed { display: inline;`,
+		`.fui-copy-btn--tile :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed)`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("copy sheet missing %q", want)
