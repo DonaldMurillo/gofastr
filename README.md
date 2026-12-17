@@ -283,7 +283,7 @@ gofastr dev
 | `core/` | Stdlib-first primitives: router, typed handlers, HTML render, SQL query builder, schema, migrate, OpenAPI, MCP. Usable standalone. |
 | `core-ui/` | Server-driven UI kernel: HTML primitives, layouts (`NewLayout`, `RouteArea`), owned styles (`ownstyle`), islands, widgets, signals, and the vanilla JS runtime. |
 | `framework/` | Opinionated full-stack layer (`App`, UI host, component kit, CRUD/hooks/migrations, access control, contracts). |
-| `battery/` | Opt-in infrastructure: auth, admin, cache, email, log, mdns, notify, print, queue, relay, rtc, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/service/telemetry hosts. |
+| `battery/` | Opt-in infrastructure: experimental AI, auth, admin, cache, email, log, mdns, notify, print, queue, relay, rtc, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/service/telemetry hosts. |
 | `cmd/gofastr` | CLI for scaffolding (`init`, `generate`), dev server (`dev`), verification (`verify`), migrations, SDK/CLI generation, releases, extensible CLI plugins (`plugin`), and offline docs (`docs`). |
 | `examples/` | Reference apps: [`meridian`](examples/meridian) (flagship SaaS app) and [`site`](examples/site) (docs site and component gallery). |
 
