@@ -1,6 +1,7 @@
 package clientip
 
 import (
+	"context"
 	"net/http"
 	"testing"
 )
@@ -43,5 +44,18 @@ func TestProxiesZeroValueTrustsNothing(t *testing.T) {
 	}
 	if !ParseProxies([]string{"10.0.0.1"}).ContainsAddr("10.0.0.1:80") {
 		t.Fatal("bare IP with a port must match")
+	}
+}
+
+func TestWithTrustedOverrideReplacesParentList(t *testing.T) {
+	parent := WithTrusted(context.Background(), ParseProxies([]string{"10.0.0.0/8"}))
+	if p, ok := LookupTrusted(context.Background()); ok || !p.Empty() {
+		t.Fatalf("unset LookupTrusted = (%v, %v), want empty, false", p, ok)
+	}
+	overridden := WithTrustedOverride(parent, Proxies{})
+	p, ok := LookupTrusted(overridden)
+	if !ok || !p.Empty() || !TrustedFrom(overridden).Empty() {
+		t.Fatalf("empty override: LookupTrusted=(%v,%v) TrustedFrom.Empty=%v; want empty, true, true",
+			p, ok, TrustedFrom(overridden).Empty())
 	}
 }

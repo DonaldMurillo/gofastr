@@ -15,7 +15,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
-	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
@@ -557,17 +556,19 @@ func (ds *UIHost) trustedFor(req *http.Request) clientip.Proxies {
 	if len(ds.trustedProxies) > 0 {
 		return ds.proxies
 	}
+	if req == nil {
+		return clientip.Proxies{}
+	}
 	return clientip.TrustedFrom(req.Context())
 }
 
 func (ds *UIHost) requestCtx(ctx context.Context, req *http.Request) context.Context {
-	trusted := ds.trustedFor(req)
-	ctx = app.WithRequest(clientip.WithTrusted(ctx, trusted), req)
-	if len(ds.trustedProxies) > 0 && trusted.Empty() && req != nil && req.Host != "" && (req.URL == nil || req.URL.Scheme == "") {
-		scheme, _ := clientip.Scheme(req, trusted)
-		ctx = render.WithRequestOrigin(ctx, scheme+"://"+req.Host)
+	if len(ds.trustedProxies) > 0 {
+		ctx = clientip.WithTrustedOverride(ctx, ds.proxies)
+	} else if req != nil {
+		ctx = clientip.WithTrusted(ctx, clientip.TrustedFrom(req.Context()))
 	}
-	return ctx
+	return app.WithRequest(ctx, req)
 }
 
 func (ds *UIHost) baseURLPinned() bool {

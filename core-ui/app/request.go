@@ -95,8 +95,8 @@ func requestOrigin(ctx context.Context, r *http.Request) string {
 		scheme = strings.ToLower(r.URL.Scheme)
 	}
 	if scheme == "" {
-		trusted := clientip.TrustedFrom(ctx)
-		if trusted.Empty() {
+		trusted, ok := clientip.LookupTrusted(ctx)
+		if !ok {
 			trusted = clientip.TrustedFrom(r.Context())
 		}
 		scheme, _ = clientip.Scheme(r, trusted)

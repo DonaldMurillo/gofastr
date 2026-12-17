@@ -159,13 +159,16 @@ func (ds *UIHost) serveNotFound(w http.ResponseWriter, r *http.Request, path str
 	if ds.renderNotFoundDocument(w, r, path) {
 		return
 	}
+	ds.writeBareNotFound(w, r, path)
+}
 
+func (ds *UIHost) writeBareNotFound(w http.ResponseWriter, r *http.Request, path string) {
 	w.WriteHeader(http.StatusNotFound)
 	appName := "GoFastr"
 	if ds.App != nil && ds.App.Name != "" {
 		appName = ds.App.Name
 	}
-	ctx := r.Context()
+	ctx := ds.requestCtx(r.Context(), r)
 	title := pageNotFoundDocTitle.Text(ctx, map[string]any{"app": appName})
 	if ds.notFoundScreen != nil {
 		screen := ds.notFoundBodyComponent(path)
@@ -410,16 +413,16 @@ func (ds *UIHost) renderMethodNotAllowed(w http.ResponseWriter, r *http.Request)
 	children = append(children, html.Paragraph(html.TextConfig{}, backToHomeLink(rctx)))
 	body := html.Div(html.DivConfig{Role: "main"}, children...)
 
+	ctx := store.WithValues(ds.requestCtx(r.Context(), r))
 	if ds.App != nil && ds.App.Router != nil {
 		if layout := ds.App.Router.GetDefaultLayout(); layout != nil {
-			body = layout.WrapCtx(r.Context(), body)
+			body = layout.WrapCtx(ctx, body)
 		}
 	}
 	appName := "GoFastr"
 	if ds.App != nil && ds.App.Name != "" {
 		appName = ds.App.Name
 	}
-	ctx := store.WithValues(ds.requestCtx(r.Context(), r))
 	ds.finishPageDocument(w, r, ctx,
 		//gofastr:allow(GOFASTR1403) documentShell HTML-escapes the concatenated title; body is already rendered HTML.
 		render.HTML(ds.documentShell(ctx, path, "405: "+appName, string(body))), path, nil, http.StatusMethodNotAllowed)

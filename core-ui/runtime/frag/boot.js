@@ -121,11 +121,7 @@
   // prod, the manifest is the source of truth).
   // Live pages assign the global via /__gofastr/manifest.js (loaded
   // before runtime.js); export mode keeps the inline JSON block.
-  const _moduleManifest = window.__gofastr_runtime_modules || (() => {
-    try {
-      return JSON.parse(document.getElementById('gofastr-runtime-modules')?.textContent || '{}');
-    } catch (_) { return {}; }
-  })();
+  const _moduleManifest = window.__gofastr_runtime_modules || _readInlineJSON('gofastr-runtime-modules') || {};
   // Map-keyed, not {}: module names arrive through DOM attributes
   // (data-cui-prefetch, data-behavior) and a plain-object cache keyed by
   // "__proto__" re-parents through the setter while "constructor" reads
@@ -242,8 +238,10 @@
   // that failed to load is dropped the same way, so the caller's native
   // fallback never submits the next page's edits either. The widgets
   // module's scoped listeners call it too.
-  const _rpc = window.__gofastr._rpc = (n, s, o, G = window.__gofastr, e = G._navShown) =>
-    loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o), (x) => { if (e === G._navShown) throw x; });
+  const _rpc = window.__gofastr._rpc = (n, s, o, G = window.__gofastr, e = G._navShown) => {
+    if (o?.confirmed) o.fd ||= new FormData(n, o.submitter?.form === n ? o.submitter : null);
+    return loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o), (x) => { if (e === G._navShown) throw x; });
+  };
 
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
     document.__fuiGlobalDispatch = true;
@@ -428,8 +426,7 @@
   // its listeners at boot and reads this list in the same pass.
   const _registered = (() => {
     try {
-      const o = window.__gofastr_behaviors ||
-        JSON.parse((document.getElementById('gofastr-behaviors') || {}).textContent || '{}');
+      const o = window.__gofastr_behaviors || _readInlineJSON('gofastr-behaviors') || {};
       // Own entries only: the block is JSON from the host, but the
       // kernel never reads a registry through the prototype chain.
       // requires is the r array: the modules loadModule'd before this
@@ -494,9 +491,9 @@
     const init = { bubbles: true, cancelable: true, composed: true };
     if (evt.type === 'click') {
       init.view = window;
-      for (const k of ['detail', 'button', 'buttons', 'clientX', 'clientY']) init[k] = evt[k];
+      for (const k of 'detail button buttons clientX clientY'.split(' ')) init[k] = evt[k];
     } else if (evt.type === 'keydown') {
-      for (const k of ['key', 'code', 'location', 'repeat', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey']) init[k] = evt[k];
+      for (const k of 'key code location repeat ctrlKey altKey shiftKey metaKey'.split(' ')) init[k] = evt[k];
     }
     let replay;
     try {

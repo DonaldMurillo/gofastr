@@ -741,6 +741,15 @@ func TestSectionMenuOriginHostValidationAndIPv6(t *testing.T) {
 		{"http", "[0:0:0:0:0:0:0:1]:08080", "http://[::1]:8080"},
 		{"http", "[0:0:0:0:0:0:0:1]:0080", "http://[::1]"},
 		{"https", "[2001:0db8:0000:0000:0001::1]:0443", "https://[2001:db8::1:0:0:1]"},
+		{"http", "127.1:8080", "http://127.0.0.1:8080"},
+		{"http", "127%2E0%2E0%2E1:8080", "http://127.0.0.1:8080"},
+		{"http", "0x7f.0.0.1:8080", "http://127.0.0.1:8080"},
+		{"http", "0177.0.0.1:8080", "http://127.0.0.1:8080"},
+		{"http", "2130706433:8080", "http://127.0.0.1:8080"},
+		{"http", "127.0.0.1.:8080", "http://127.0.0.1:8080"},
+		{"http", "127.0.0.256:8080", ""},
+		{"http", "127.0.0.08:8080", ""},
+		{"http", "a.1:8080", ""},
 	} {
 		if got := sectionMenuOrigin(tc.scheme, tc.host); got != tc.want {
 			t.Errorf("sectionMenuOrigin(%q, %q) = %q, want %q", tc.scheme, tc.host, got, tc.want)
@@ -748,6 +757,20 @@ func TestSectionMenuOriginHostValidationAndIPv6(t *testing.T) {
 	}
 	if a, b := sectionMenuOrigin("http", "[::ffff:127.0.0.1]:8080"), sectionMenuOrigin("http", "[::ffff:7f00:1]:8080"); a == "" || a != b {
 		t.Errorf("IPv4-mapped IPv6 origins differ: %q vs %q", a, b)
+	}
+
+	// Same-scheme relative URLs resolve locally; different-scheme ones stay external.
+	for _, tc := range []struct {
+		href, want string
+		ext        bool
+	}{
+		{"http:/orders?status=open", "/orders?status=open", false},
+		{"http:?status=open", "/orders?status=open", false},
+		{"https:/orders?status=open", "https:/orders?status=open", true},
+	} {
+		if got, ext := sectionMenuResolve("http://127.0.0.1:8080", "/orders", tc.href); got != tc.want || ext != tc.ext {
+			t.Errorf("sectionMenuResolve(%q) = (%q, %v), want (%q, %v)", tc.href, got, ext, tc.want, tc.ext)
+		}
 	}
 
 	// Equivalent IPv6 spellings match during SSR, while a double-port authority does not.

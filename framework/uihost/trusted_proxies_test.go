@@ -8,19 +8,26 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/island"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 type originMenuScreen struct {
-	gotOrigin *string
+	gotOrigin       *string
+	gotTrustedEmpty *bool
 }
 
 func (s *originMenuScreen) Render() render.HTML { return s.RenderCtx(context.Background()) }
 func (s *originMenuScreen) RenderCtx(ctx context.Context) render.HTML {
 	*s.gotOrigin = render.RequestOrigin(ctx)
+	if s.gotTrustedEmpty != nil {
+		*s.gotTrustedEmpty = clientip.TrustedFrom(ctx).Empty()
+	}
 	return interactive.SectionMenu(interactive.SectionMenuConfig{
 		AriaLabel: "Orders",
 		Ctx:       ctx,
@@ -66,18 +73,20 @@ func TestTrustedProxiesReachRenderedRequestOrigin(t *testing.T) {
 		remote     string
 		wantOrigin string
 		wantOpen   bool
+		wantEmpty  bool
 	}{
-		{"host trusted proxy", []string{"10.0.0.1"}, false, "/orders?status=open", "10.0.0.1:4000", "https://app.example.com", true},
-		{"untrusted peer", []string{"10.0.0.1"}, false, "/orders?status=open", "203.0.113.9:4000", "http://app.example.com", false},
-		{"host list replaces App list", []string{"192.168.0.0/16"}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false},
-		{"unparseable host list replaces App list", []string{"not-an-ip"}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false},
-		{"explicit request scheme wins", []string{"10.0.0.1"}, false, "http://app.example.com/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false},
+		{"host trusted proxy", []string{"10.0.0.1"}, false, "/orders?status=open", "10.0.0.1:4000", "https://app.example.com", true, false},
+		{"untrusted peer", []string{"10.0.0.1"}, false, "/orders?status=open", "203.0.113.9:4000", "http://app.example.com", false, false},
+		{"host list replaces App list", []string{"192.168.0.0/16"}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, false},
+		{"unparseable host list replaces App list", []string{"not-an-ip"}, true, "/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, true},
+		{"explicit request scheme wins", []string{"10.0.0.1"}, false, "http://app.example.com/orders?status=open", "10.0.0.1:4000", "http://app.example.com", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotOrigin string
+			var gotTrustedEmpty bool
 			a := app.NewApp("p")
-			a.RegisterScreen(app.NewScreen("/orders", &originMenuScreen{gotOrigin: &gotOrigin}).WithTitle("Orders"), nil)
+			a.RegisterScreen(app.NewScreen("/orders", &originMenuScreen{gotOrigin: &gotOrigin, gotTrustedEmpty: &gotTrustedEmpty}).WithTitle("Orders"), nil)
 			ds := New(a, WithTrustedProxies(tc.host...))
 			req := httptest.NewRequest(http.MethodGet, tc.target, nil)
 			req.Host = "app.example.com"
@@ -91,8 +100,8 @@ func TestTrustedProxiesReachRenderedRequestOrigin(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200", rec.Code)
 			}
-			if gotOrigin != tc.wantOrigin {
-				t.Errorf("render.RequestOrigin(ctx) = %q, want %q", gotOrigin, tc.wantOrigin)
+			if gotOrigin != tc.wantOrigin || gotTrustedEmpty != tc.wantEmpty {
+				t.Errorf("origin=%q empty=%v; want %q, %v", gotOrigin, gotTrustedEmpty, tc.wantOrigin, tc.wantEmpty)
 			}
 			gotOpen := strings.Contains(rec.Body.String(), `<a aria-current="page" class="cui-section-menu__link is-active" data-cui-activelink="" href="https://app.example.com/orders?status=open">Open</a>`)
 			if gotOpen != tc.wantOpen {
@@ -100,4 +109,75 @@ func TestTrustedProxiesReachRenderedRequestOrigin(t *testing.T) {
 			}
 		})
 	}
+}
+
+type originCaptureComp struct {
+	component.ContextOnly
+	origin   *string
+	hasScope *bool
+}
+
+func (c originCaptureComp) RenderCtx(ctx context.Context) render.HTML {
+	if c.origin != nil {
+		*c.origin = render.RequestOrigin(ctx)
+	}
+	if c.hasScope != nil {
+		*c.hasScope = render.HasIDScope(ctx)
+	}
+	return render.HTML("<div>ok</div>")
+}
+
+// Bare custom 404 fallback, 405 layout wrapping, and inline widget chrome all
+// receive render.RequestOrigin(ctx) behind WithTrustedProxies, and inline
+// widget chrome stays free of the page's ID scope.
+func TestTrustedProxiesReachErrorPagesAndInlineWidgets(t *testing.T) {
+	proxied := func(method, target string) *http.Request {
+		r := httptest.NewRequest(method, target, nil)
+		r.Host = "app.example.com"
+		r.RemoteAddr = "10.0.0.1:4000"
+		r.Header.Set("X-Forwarded-Proto", "https")
+		return r
+	}
+
+	t.Run("bare custom 404", func(t *testing.T) {
+		var got string
+		a := app.NewApp("p")
+		ds := New(a, WithTrustedProxies("10.0.0.1"), WithNotFoundScreen(originCaptureComp{origin: &got}))
+		rec := httptest.NewRecorder()
+		ds.ServeNotFound(rec, proxied(http.MethodGet, "/missing"))
+		if rec.Code != http.StatusNotFound || got != "https://app.example.com" {
+			t.Errorf("bare 404: status=%d origin=%q; want 404, https://app.example.com", rec.Code, got)
+		}
+	})
+
+	t.Run("405 layout", func(t *testing.T) {
+		var got string
+		a := app.NewApp("p")
+		a.SetDefaultLayout(chromeTestLayout("l", originCaptureComp{origin: &got}, nil, &testFooterComp{}))
+		a.RegisterScreen(app.NewScreen("/onlyget", &isoScreen{}).WithTitle("OnlyGet"), nil)
+		ds := New(a, WithTrustedProxies("10.0.0.1"))
+		rec := httptest.NewRecorder()
+		ds.renderMethodNotAllowed(rec, proxied(http.MethodPost, "/onlyget"))
+		if rec.Code != http.StatusMethodNotAllowed || got != "https://app.example.com" {
+			t.Errorf("405 layout: status=%d origin=%q; want 405, https://app.example.com", rec.Code, got)
+		}
+	})
+
+	t.Run("inline widget slot", func(t *testing.T) {
+		var got string
+		var scoped bool
+		rtr := router.New()
+		widget.MountBuilder(rtr, widget.New("r13-origin-inline").
+			Hidden().
+			DeepLink("r13w", "open").
+			Slot("body", originCaptureComp{origin: &got, hasScope: &scoped}))
+		a := app.NewApp("p")
+		a.RegisterScreen(app.NewScreen("/r13-widget-origin", &isoScreen{}).WithTitle("Home"), nil)
+		ds := New(a, WithTrustedProxies("10.0.0.1"))
+		rec := httptest.NewRecorder()
+		ds.ServeHTTP(rec, proxied(http.MethodGet, "/r13-widget-origin?r13w=open"))
+		if rec.Code != http.StatusOK || got != "https://app.example.com" || scoped {
+			t.Errorf("inline widget: status=%d origin=%q hasScope=%v; want 200, https://app.example.com, false", rec.Code, got, scoped)
+		}
+	})
 }
