@@ -182,3 +182,21 @@ func TestSearchInputExtraAttrsSanitizedValuePasses(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchInputTypedValueAndLabel(t *testing.T) {
+	h := SearchInput(SearchInputConfig{
+		Name: "q", ID: "q", Value: "invoice", Label: "Filter invoices",
+		ExtraAttrs: map[string]string{"value": "ignored", "aria-label": "ignored-label"},
+	})
+	input := extraAttrsOpeningTag(t, string(h), "input")
+	for _, want := range []string{`value="invoice"`, `aria-label="Filter invoices"`} {
+		if !strings.Contains(input, want) {
+			t.Errorf("input missing %q:\n%s", want, input)
+		}
+	}
+	for _, banned := range []string{"ignored"} {
+		if strings.Contains(input, banned) {
+			t.Errorf("typed Value/Label should take precedence over ExtraAttrs (%q):\n%s", banned, input)
+		}
+	}
+}

@@ -294,6 +294,36 @@ func TestFormCustomMethodAndSubmitLabel(t *testing.T) {
 	if !strings.Contains(h, `method="GET"`) || !strings.Contains(h, ">Go<") {
 		t.Errorf("expected custom method and label: %s", h)
 	}
+	if !strings.Contains(h, `data-cui-spa=""`) {
+		t.Errorf("GET form should emit data-cui-spa by default for zero-reload SPA navigation: %s", h)
+	}
+}
+
+func TestFormSPADefaultsAndOptOut(t *testing.T) {
+	// GET with NativeSubmit opts out of data-cui-spa.
+	nativeGet := string(Form(FormConfig{Action: "/x", Method: "GET", NativeSubmit: true}))
+	if strings.Contains(nativeGet, `data-cui-spa`) {
+		t.Errorf("NativeSubmit GET form should omit data-cui-spa: %s", nativeGet)
+	}
+	// Plain POST stays native by default (preserves auth/redirect contract).
+	plainPost := string(Form(FormConfig{Action: "/login", Method: "POST"}))
+	if strings.Contains(plainPost, `data-cui-spa`) {
+		t.Errorf("plain POST form should stay native unless SPA is set: %s", plainPost)
+	}
+	// POST with SPA: true opts into data-cui-spa.
+	spaPost := string(Form(FormConfig{Action: "/save", Method: "POST", SPA: true}))
+	if !strings.Contains(spaPost, `data-cui-spa=""`) {
+		t.Errorf("SPA POST form should emit data-cui-spa: %s", spaPost)
+	}
+	// Contradictory SPA + NativeSubmit panics.
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("expected panic when both SPA and NativeSubmit are set")
+			}
+		}()
+		Form(FormConfig{Action: "/x", SPA: true, NativeSubmit: true})
+	}()
 }
 
 // TestFormAutoStampsCSRFInput pins V3 #6: a POST form rendered with a
@@ -620,5 +650,13 @@ func TestFormCarriesRPCSuccessToast(t *testing.T) {
 		if !strings.Contains(h, want) {
 			t.Errorf("missing %q in:\n%s", want, h)
 		}
+	}
+}
+
+func TestFormNativeSubmitRejectsSPAAttribute(t *testing.T) {
+	for _, attr := range []string{"data-cui-spa", "Data-CuI-SpA"} {
+		assertPanics(t, attr, func() {
+			Form(FormConfig{Action: "/x", Method: "GET", NativeSubmit: true, ExtraAttrs: html.Attrs{attr: ""}})
+		})
 	}
 }

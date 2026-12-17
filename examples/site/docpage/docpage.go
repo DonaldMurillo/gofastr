@@ -10,8 +10,8 @@
 // interactive.SectionMenu's 900px swap.
 //
 // It has two entry points. Render takes computed values (a crumb list,
-// a pager config) for a page that draws the shell itself (/get-started,
-// /philosophy). Layer takes the cells of a layout instead: a static nav,
+// a pager config) for a page that draws the shell itself.
+// Layer takes the cells of a layout instead: a static nav,
 // the outlets a screen fills, and the layout's primary slot, so the
 // shell is built once per layer and kept across sibling navigations.
 //
@@ -83,8 +83,7 @@ type LayerConfig struct {
 	Pager render.HTML
 	// Rail is the right column, filled by a screen that has an in-page
 	// rail (the docs index's intent rail). An empty cell collapses the
-	// column. On phones the cell lays out no box: the rail there is a
-	// bar pinned under the header (AnchoredRailConfig.PhoneSheetTop).
+	// column.
 	Rail render.HTML
 }
 
@@ -93,9 +92,10 @@ type LayerConfig struct {
 // navigation that re-fills an outlet swaps only that cell.
 func Layer(cfg LayerConfig) render.HTML {
 	return Style.Scope(html.Div(html.DivConfig{},
+		ui.SkipLink(ui.SkipLinkConfig{Target: "docs-article", Text: "Skip to article"}),
 		html.Div(html.DivConfig{Class: Style.Nav()}, cfg.Nav),
 		html.Div(html.DivConfig{Class: Style.Rail()}, cfg.Rail),
-		html.Article(html.ArticleConfig{Class: Style.Content()},
+		html.Article(html.ArticleConfig{Class: Style.Content(), ID: "docs-article", ExtraAttrs: html.Attrs{"tabindex": "-1"}},
 			html.Div(html.DivConfig{Class: Style.Crumbs()}, cfg.Crumbs),
 			cfg.Body,
 			cfg.Pager,

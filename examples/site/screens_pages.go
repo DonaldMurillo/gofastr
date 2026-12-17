@@ -1,15 +1,6 @@
 package main
 
 // =============================================================================
-// screens_pages.go, the remaining site pages: get started, the docs index,
-// examples, Kiln, philosophy and the 404. Every page composes stock
-// framework/ui components and layout primitives on the stock theme; the
-// site ships no stylesheet and no class names of its own. The pages that
-// read as an article beside a rail (get started, philosophy) render
-// through the site's owned docpage package; the docs index and the
-// /docs/<slug> pages render inside the docs layer, which draws the same
-// shell once (docsLayout, layout.go).
-//
 // The pages share helpers from screen_home.go (container) and from
 // code_block.go (codeBlock, kw, fn_, str_, pn, ty, com).
 // =============================================================================
@@ -22,7 +13,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/examples/site/docpage"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
@@ -44,9 +34,8 @@ func tagAccent(label string) render.HTML {
 // Kiln surfaces. Neutral tone + dot so it reads as a status without
 // competing with the accent pills. Kiln is the framework's most
 // provisional surface: its in-memory IR, journal-freeze format, and
-// app spec graduation flow may still change. Used on the Kiln hero
-// and the get-started "Try Kiln" card; list/index entries (footer,
-// palette, docs catalog) carry the word inline instead.
+// app spec graduation flow may still change. Used on the Kiln hero;
+// list/index entries (footer, palette, docs catalog) carry the word inline instead.
 func experimentalPill() render.HTML {
 	return ui.StatusPill(ui.StatusPillConfig{Label: "Experimental", Dot: true})
 }
@@ -57,14 +46,6 @@ func pageBody(children ...render.HTML) render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, children...)
 }
 
-// railColumn wraps a sticky rail for docpage's nav slot. The slot
-// stretches its child to the article's height; the rail sits at the top of
-// that tall column and its own position: sticky keeps it in view while
-// the article scrolls.
-func railColumn(rail render.HTML) render.HTML {
-	return ui.Stack(ui.StackConfig{}, rail)
-}
-
 // =============================================================================
 // /get-started
 // =============================================================================
@@ -73,190 +54,211 @@ type GetStartedScreen struct{}
 
 func (s *GetStartedScreen) ScreenTitle(ctx context.Context) string { return "Get started" }
 func (s *GetStartedScreen) ScreenDescription(ctx context.Context) string {
-	return "Cold machine to a running GoFastr app in four minutes."
+	return "Create a GoFastr app with two screens, shared navigation, a local counter and a server-rendered writing prompt."
 }
 func (s *GetStartedScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
 // Render is a tutorial article: the step rail beside it, the steps in the
 // reading column, and where to go next under them.
 func (s *GetStartedScreen) Render() render.HTML {
-	return docpage.Render(docpage.Config{Nav: railColumn(gsRail())},
-		pageBody(gsHero(), gsBody(), gsNext()))
+	return pageBody(gsHero(), articleBookmarks("get-started", gsBody()), gsNext())
 }
 
 // gsPath is the tutorial's steps in order, the anchor and the heading
 // of each: the rail and the step sections both read it, so a rail entry
 // always names the section it scrolls to.
-var gsPath = []struct{ ID, Title string }{
-	{"s1", "Install"},
-	{"s2", "Scaffold"},
-	{"s3", "Run it"},
-	{"s4", "First page"},
-	{"s5", "First entity (optional)"},
-	{"s6", "What you have"},
-}
-
-// gsRail lists the steps and marks the one in view; on phones it folds
-// into a pill naming that step (nothing else on this page holds the
-// bottom of the screen).
-func gsRail() render.HTML {
-	items := make([]ui.RailItem, len(gsPath))
-	for i, st := range gsPath {
-		items[i] = ui.RailItem{Eyebrow: fmt.Sprintf("%02d", i+1), Text: st.Title, Anchor: st.ID}
-	}
-	return ui.AnchoredRail(ui.AnchoredRailConfig{
-		Label:           "The path",
-		Items:           items,
-		ObserveSelector: "#gs-steps",
-		PhoneSheet:      true,
-	})
+var gsPath = []ui.TOCItem{
+	{ID: "install-gofastr", Label: "Install GoFastr"},
+	{ID: "create-an-application", Label: "Create an application"},
+	{ID: "edit-the-home-screen", Label: "Edit the home screen"},
+	{ID: "add-a-second-screen", Label: "Add a second screen"},
+	{ID: "share-a-layout", Label: "Share a layout"},
+	{ID: "add-a-slider", Label: "Add a slider"},
+	{ID: "count-with-a-signal", Label: "Count with a signal"},
+	{ID: "update-an-island", Label: "Update an island"},
+	{ID: "save-data", Label: "Save data (optional)"},
+	{ID: "verify-and-build", Label: "Verify and build"},
 }
 
 func gsHero() render.HTML {
-	// The facts are a label/value list under the pitch, not a card grid.
-	text := func(s string) render.HTML { return render.Text(s) }
-	return ui.Stack(ui.StackConfig{Gap: ui.GapXL},
-		ui.Hero(ui.HeroConfig{
-			Eyebrow:   "Get started · v" + siteVersion,
-			Title:     "From zero to a running app in four minutes.",
-			Subtitle:  "Install the CLI, scaffold plain Go you own, run gofastr dev, and add your first screen. Prefer barebones? Pass --no-entity (skips the entity, auth screens, and database) or import core/ directly.",
-			AriaLabel: "Get started",
-		}),
-		ui.DetailList(ui.DetailListConfig{Inline: true, Items: []ui.DetailItem{
-			{Label: "Prereqs", Value: text("Go 1.27.5+, git")},
-			{Label: "OS", Value: text("macOS, Linux, Windows (WSL)")},
-			{Label: "Storage", Value: text("SQLite by default, Postgres opt-in")},
-			{Label: "Time", Value: text("~4 minutes")},
-		}}),
-	)
+	return ui.Hero(ui.HeroConfig{
+		Title:    "Get started",
+		Subtitle: "You'll create a GoFastr application, change its home screen, add a second page and give both pages a shared layout.",
+		Footer:   html.Paragraph(html.TextConfig{}, render.Text("You'll need Go 1.27.5 or newer and Git.")),
+	})
 }
 
 func gsBody() render.HTML {
-	// One step: a section whose id is the rail's anchor, the step number
-	// and its time budget as the eyebrow.
-	step := func(n int, time string, body ...render.HTML) render.HTML {
+	step := func(number int, body ...render.HTML) render.HTML {
 		return ui.Section(ui.SectionConfig{
-			ID:      gsPath[n-1].ID,
-			Eyebrow: fmt.Sprintf("Step %02d · %s", n, time),
-			Heading: gsPath[n-1].Title,
-			Compact: true,
+			ID:         gsPath[number-1].ID,
+			Heading:    gsPath[number-1].Label,
+			Compact:    true,
+			ExtraAttrs: html.Attrs{"tabindex": "-1"},
 		}, body...)
 	}
-	p := func(parts ...render.HTML) render.HTML { return html.Paragraph(html.TextConfig{}, parts...) }
-	t := render.Text
-
-	termBlock := func(label string, lines ...render.HTML) render.HTML {
-		return ui.TerminalBlock(ui.TerminalBlockConfig{Label: label}, lines...)
+	paragraph := func(parts ...render.HTML) render.HTML { return html.Paragraph(html.TextConfig{}, parts...) }
+	text := render.Text
+	shell := func(commands string) render.HTML {
+		return ui.CodeBlock(ui.CodeBlockConfig{Filename: "terminal", Code: commands, Language: "shell", ShowCopy: true, Wrap: true})
 	}
-	o := ui.TerminalOut
-	ok := ui.TerminalOK
-
-	callout := func(title, body string) render.HTML {
-		return ui.Callout(
-			ui.CalloutConfig{Title: title, Variant: ui.StatusInfo},
-			p(t(body)),
-		)
+	snippet := func(file, source string) render.HTML {
+		return codeBlock(file, ui.HighlightLines(source, "go"))
 	}
-
-	step1 := step(1, "~30s",
-		p(t("One binary covers scaffold, migrate, dev, build, test, and the doc browser. Get it from GitHub:")),
-		termBlock("$ install",
-			render.Text("$ go install github.com/DonaldMurillo/gofastr/cmd/gofastr@"+siteInstallTarget()+"\n"),
-			o("$ gofastr --version\n"),
-			ok("gofastr v"+siteVersion+"\n"),
+	return ui.Stack(ui.StackConfig{ID: "gs-steps", Gap: ui.Gap2XL},
+		step(1,
+			shell("go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest"),
+			paragraph(text("Run "), codeText("gofastr --version"), text(" to check the installation. If your shell can't find the command, add Go's binary directory to your PATH.")),
 		),
-		callout("If gofastr isn't found", "Make sure $GOPATH/bin (or ~/go/bin) is in your PATH. Run echo $PATH and add the missing entry to your shell rc."),
-	)
-
-	step2 := step(2, "~45s",
-		p(t("Scaffold a flat project in plain Go: main.go, a home screen in screens.go, DESIGN.md, agent onboarding files (AGENTS.md, CLAUDE.md, .agents/), plus auth screens, SQLite, and a sample entity (pass --no-entity to skip the entity, auth screens, and database).")),
-		termBlock("$ scaffold",
-			render.Text("$ gofastr init blog\n"),
-			ok("✓ Created project blog in ./blog/: main.go, screens.go, screens_auth.go, entities/entities.go, gofastr.settings.yml, DESIGN.md, CLAUDE.md, AGENTS.md\n"),
-			ok("→ next: cd blog && go mod tidy && gofastr dev\n"),
+		step(2,
+			shell(`gofastr init myapp --no-entity
+cd myapp
+go mod tidy
+gofastr dev`),
+			paragraph(text("Open the address printed by the development server.")),
+			paragraph(text("The "), codeText("--no-entity"), text(" option leaves out the sample entity, database and authentication screens. We'll start with the UI.")),
 		),
-		p(t("Open "), codeText("main.go"), t(". Everything in it is normal Go you can read, edit, or replace with plain net/http.")),
-	)
-
-	step3 := step(3, "~60s",
-		p(t("Resolve dependencies once, then start the dev server. It rebuilds on save, reloads the browser, and hands your coding agent the app over MCP.")),
-		termBlock("$ run",
-			render.Text("$ go mod tidy\n"),
-			render.Text("$ gofastr dev\n"),
-			ok("→ Watching . for changes (.go, .js, .css, .html, .md)...\n"),
-			ok("→ blog server ready: http://localhost:8080\n"),
+		step(3,
+			paragraph(text("Open "), codeText("screens.go"), text(". The "), codeText("HomeScreen"), text(" type describes the page you're looking at.")),
+			paragraph(text("Find "), codeText("ui.PageHeaderConfig"), text(", change its title and save the file. The development server rebuilds the application and refreshes your browser.")),
+			snippet("screens.go", `Title: "Writing room",`),
+			paragraph(text("You should see Writing room where the page used to say myapp.")),
 		),
-		p(t("Open "), codeText("localhost:8080"), t(" to see the scaffolded home screen. Everything works with or without "), codeText("--no-entity"), t(".")),
-	)
+		step(4,
+			paragraph(text("Give writers a place to plan a session. Replace the contents of "), codeText("screens.go"), text(" with these two screens. Each "), codeText("Render"), text(" method returns the HTML for one page.")),
+			snippet("screens.go", `package main
 
-	step4 := step(4, "~60s",
-		p(t("Add a second server-rendered page. A screen is a Go struct whose Render returns the markup. The scaffolded home screen in "), codeText("screens.go"), t(" is the pattern:")),
-		codeBlock("blog/about.go", []render.HTML{
-			ln(kw("type"), render.Text(" "), ty("AboutScreen"), render.Text(" "), kw("struct"), pn("{}")),
-			ln(render.Text("")),
-			ln(kw("func"), render.Text(" (s "), pn("*"), ty("AboutScreen"), pn(")"), render.Text(" "), fn_("ScreenTitle"), pn("()"), render.Text(" "), ty("string"), pn(" {"), render.Text(" "), kw("return"), render.Text(" "), str_(`"About"`), pn(" }")),
-			ln(kw("func"), render.Text(" (s "), pn("*"), ty("AboutScreen"), pn(")"), render.Text(" "), fn_("Render"), pn("()"), render.Text(" "), ty("render.HTML"), pn(" {")),
-			ln(render.Text("  "), kw("return"), render.Text(" ui."), fn_("PageHeader"), pn("("), render.Text("ui."), ty("PageHeaderConfig"), pn("{"), render.Text("Title"), pn(":"), render.Text(" "), str_(`"About"`), pn("})")),
-			ln(pn("}")),
+import (
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+type HomeScreen struct{}
+
+func (*HomeScreen) Render() render.HTML {
+	return ui.Stack(ui.StackConfig{},
+		ui.PageHeader(ui.PageHeaderConfig{Title: "Writing room"}),
+		ui.Link(ui.LinkConfig{Href: "/session", Text: "Start writing"}),
+	)
+}
+
+type SessionScreen struct{}
+
+func (*SessionScreen) Render() render.HTML {
+	return ui.Stack(ui.StackConfig{},
+		ui.PageHeader(ui.PageHeaderConfig{Title: "Writing session"}),
+	)
+}`),
+			paragraph(text("In "), codeText("main.go"), text(", add this line immediately after the existing "), codeText("site.Register"), text(" call for the home screen:")),
+			snippet("main.go", `site.Register("/session", &SessionScreen{}, nil)`),
+			paragraph(text("Click Start writing. The link takes you to "), codeText("/session"), text(", where you should see Writing session. Open that address directly and GoFastr serves the same page.")),
+		),
+		step(5,
+			paragraph(text("Add navigation once so you can get back home from either screen. Create "), codeText("layout.go"), text(" beside "), codeText("screens.go"), text(":")),
+			snippet("layout.go", `package main
+
+import (
+	"context"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+func writingLayout(_ context.Context, layout *app.LayoutTree) render.HTML {
+	nav := html.Nav(html.NavConfig{Label: "Main"},
+		ui.Cluster(ui.ClusterConfig{},
+			ui.Link(ui.LinkConfig{Href: "/", Text: "Home"}),
+			ui.Link(ui.LinkConfig{Href: "/session", Text: "Session"}),
+		),
+	)
+	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow},
+		ui.Stack(ui.StackConfig{Gap: ui.GapXL}, nav, layout.Primary()),
+	)
+}`),
+			paragraph(text("In "), codeText("main.go"), text(", put this before the first "), codeText("site.Register"), text(" call:")),
+			snippet("main.go", `site.SetDefaultLayout(app.NewLayout("writing", app.LayoutSpec{}, writingLayout))`),
+			paragraph(text("Follow the Home and Session links. The navigation stays in place. GoFastr replaces the content at "), codeText("layout.Primary()"), text(" with the screen for the new address.")),
+		),
+		step(6,
+			paragraph(text("In "), codeText("screens.go"), text(", add this as the next child of "), codeText("ui.Stack"), text(" after the Writing session header in "), codeText("SessionScreen.Render"), text(":")),
+			snippet("screens.go", `ui.Slider(ui.SliderConfig{
+	Name: "minutes", Label: "Minutes per round",
+	Min: 5, Max: 60, Step: 5, Value: 15, ShowValue: true,
+}),`),
+			paragraph(text("Open your browser's Network panel and reload the home page. Filter for "), codeText("headless-controls"), text(", then click Session. The browser loads that module when the slider appears. Drag the thumb and watch the number change.")),
+			paragraph(text("That's progressive hydration: Go renders the slider and its initial value. The browser adds the behavior to that HTML.")),
+		),
+		step(7,
+			paragraph(text("A signal is a value the browser can update without asking the server. Add a counter after the slider in the same stack:")),
+			snippet("screens.go", `ui.Section(ui.SectionConfig{Heading: "Rounds completed"},
+	ui.Counter(ui.CounterConfig{SignalName: "rounds"}),
+),`),
+			paragraph(text("Clear the Network filter and press + twice. The counter displays 2. Both clicks changed the "), codeText("rounds"), text(" signal without sending a request. A full reload resets it to 0.")),
+		),
+		step(8,
+			paragraph(text("Now let the server suggest what to write. An island is a region of the page that can receive new HTML without replacing the rest of the screen. Create "), codeText("prompt.go"), text(":")),
+			snippet("prompt.go", `package main
+
+import (
+	"math/rand/v2"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+const promptPath = "/islands/prompt"
+
+var nextPrompt = render.HTMLHandler(func(_ *http.Request) render.HTML {
+	prompts := []string{
+		"A stranger returns a key you lost years ago.",
+		"The last train arrives with no passengers.",
+		"A postcard arrives from your future self.",
+	}
+	return render.Text(prompts[rand.IntN(len(prompts))])
+})
+
+func writingPrompt() render.HTML {
+	return ui.Stack(ui.StackConfig{},
+		interactive.BindHTML(
+			html.Paragraph(html.TextConfig{}, render.Text("The power goes out at noon.")),
+			"prompt",
+		),
+		ui.Button(ui.ButtonConfig{
+			Label: "New prompt",
+			ExtraAttrs: interactive.Get(promptPath).
+				OnSuccess(interactive.SetSignal("prompt")).Attrs(),
 		}),
-		p(t("Register it in "), codeText("main.go"), t(" next to the home screen: "), codeText(`site.Register("/about", &AboutScreen{}, nil)`), t(". Save, and the dev server serves it.")),
-		callout("Tip", "Run `gofastr docs` to browse all embedded docs offline, including ui-getting-started, entity-declarations, and hooks-and-transactions."),
 	)
-
-	step5 := step(5, "~60s",
-		callout("Used --no-entity?", "You can skip straight to step 6—entities, auth screens, and database wiring are all opt-in."),
-		p(t("If you kept the full-stack scaffold, "), codeText("entities/entities.go"), t(" holds a sample entity. One declaration wires the table, REST API, validation, OpenAPI, and MCP tools:")),
-		codeBlock("blog/entities/entities.go", []render.HTML{
-			ln(render.Text("app."), fn_("Entity"), pn("("), str_(`"posts"`), pn(","), render.Text(" entity."), ty("EntityConfig"), pn("{")),
-			ln(render.Text("  Fields"), pn(":"), render.Text(" []schema."), ty("Field"), pn("{")),
-			ln(render.Text("    "), pn("{"), render.Text("Name"), pn(":"), render.Text(" "), str_(`"title"`), pn(","), render.Text(" Type"), pn(":"), render.Text(" schema."), ty("String"), pn(","), render.Text(" Required"), pn(":"), render.Text(" "), kw("true"), pn("},")),
-			ln(render.Text("    "), pn("{"), render.Text("Name"), pn(":"), render.Text(" "), str_(`"body"`), pn(","), render.Text(" Type"), pn(":"), render.Text(" schema."), ty("Text"), pn("},")),
-			ln(render.Text("    "), pn("{"), render.Text("Name"), pn(":"), render.Text(" "), str_(`"published"`), pn(","), render.Text(" Type"), pn(":"), render.Text(" schema."), ty("Bool"), pn("},")),
-			ln(render.Text("  "), pn("},")),
-			ln(render.Text("  Exposure"), pn(":"), render.Text(" &entity."), ty("ExposureConfig"), pn("{"), render.Text("CRUD"), pn(":"), render.Text(" boolPtr("), kw("true"), pn(")},")),
-			ln(pn("})")),
-		}),
-		p(t("Hit the API from a second terminal:")),
-		termBlock("$ probe",
-			o("$ curl -s http://localhost:8080/api/posts\n"),
-			ok("{\"error\":\"authentication required\",\"success\":false,…}   # 401\n"),
+}`),
+			paragraph(text("In "), codeText("main.go"), text(", register the handler immediately before "), codeText("fwApp.Mount(uihost.New(site))"), text(":")),
+			snippet("main.go", `fwApp.Router().Get(promptPath, nextPrompt)`),
+			paragraph(text("In "), codeText("screens.go"), text(", add one more child after the counter section in "), codeText("SessionScreen.Render"), text(":")),
+			snippet("screens.go", `writingPrompt(),`),
+			paragraph(text("Move the slider, change the count and click New prompt. Look for "), codeText("GET /islands/prompt"), text(" in Network. The response replaces only the text bound to "), codeText("prompt"), text(". Your minutes and round count stay put.")),
 		),
-		p(t("That 401 is the point: auto-CRUD refuses anonymous requests unless you opt out. Add "), codeText("Public: true"), t(" to the entity, save, and the dev server rebuilds—the same curl now answers "), codeText("{\"data\":[]}"), t(". Or keep the gate and sign in: create an account at "), codeText("/register"), t(", sign in at "), codeText("/login"), t(", and the browser session reaches the same route ("), codeText("gofastr docs auth"), t("). The matching versioned migration lives next to the entity ("), codeText("gofastr docs migrations"), t(").")),
-	)
-
-	li := func(s string) render.HTML { return html.ListItem(html.ListItemConfig{}, render.Text(s)) }
-	step6 := step(6, "now",
-		p(t("Four minutes in, here is what is on disk and running:")),
-		ui.Card(ui.CardConfig{Heading: "Running, on disk, yours", Variant: ui.CardOutlined},
-			html.UnorderedList(html.ListConfig{},
-				li("Server-rendered home and about screens in plain Go"),
-				li("Sign-in and registration at /login and /register over battery/auth (skipped with --no-entity)"),
-				li("A session-gated sample entity at /api/posts with a versioned migration (skipped with --no-entity)"),
-				li("An OpenAPI 3 spec at /openapi.json and interactive reference at /api/docs/"),
-				li("Dev MCP tools under gofastr dev so Claude Code or Codex can read routes, logs, and framework docs"),
-				li("AGENTS.md, .agents/, and DESIGN.md ready for your coding agent"),
-			),
+		step(9,
+			paragraph(text("To keep a history of writing sessions, continue in "), codeText("myapp"), text(". Follow the "), ui.Link(ui.LinkConfig{Href: "/docs/sqlite-driver", Text: "SQLite driver guide"}), text(" to open a database in "), codeText("buildApp"), text(". Pass "), codeText("framework.WithDB(db)"), text(" to the existing "), codeText("framework.NewApp"), text(" call.")),
+			paragraph(text("Follow the "), ui.Link(ui.LinkConfig{Href: "/docs/entity-declarations", Text: "entity guide"}), text(" to declare a "), codeText("writing_sessions"), text(" entity with minutes and rounds using "), codeText("fwApp.Entity"), text(". Use "), ui.Link(ui.LinkConfig{Href: "/docs/migrations", Text: "migrations"}), text(" to create its table. You'll need a save action, too: the slider and counter don't write to the database on their own.")),
+		),
+		step(10,
+			paragraph(text("Stop the development server with Ctrl+C. From "), codeText("myapp"), text(", check the project and build the application:")),
+			shell("gofastr verify\ngofastr build"),
+			paragraph(text("The first command checks your code against GoFastr's rules. The second produces a deployable binary. Run "), codeText("./bin/server"), text(" and open the address it prints to try both screens without the development server.")),
 		),
 	)
-
-	return ui.Stack(ui.StackConfig{ID: "gs-steps", Gap: ui.Gap2XL}, step1, step2, step3, step4, step5, step6)
 }
 
 func gsNext() render.HTML {
-	card := func(title, desc, href string, badge ...render.HTML) render.HTML {
-		return ui.Card(ui.CardConfig{
-			Href:        href,
-			Heading:     title,
-			Description: desc,
-			Variant:     ui.CardOutlined,
-		}, badge...)
-	}
-	return ui.Section(ui.SectionConfig{ID: "next", Eyebrow: "Next", Heading: "Where next", Compact: true},
+	return ui.Section(ui.SectionConfig{ID: "next", Heading: "Where next", Compact: true},
 		ui.Grid(ui.GridConfig{Min: "16rem"},
-			card("Browse the docs", fmt.Sprintf("%d docs grouped by what you're trying to do.", docCount()), "/docs/"),
-			card("Read an example", fmt.Sprintf("%d full apps you can clone and modify.", len(exRowItems())), "/examples"),
-			card("Try Kiln", "Build the app by chatting with an agent; freeze the result into an app spec you commit.", "/kiln", experimentalPill()),
-			card("Stuck?", "Ask in GitHub Discussions.", "https://github.com/DonaldMurillo/gofastr/discussions"),
+			ui.Card(ui.CardConfig{Href: "/docs/building-with-agents", Heading: "Building with agents", Description: "Ask an agent to fix repeating prompts in your writing room.", Variant: ui.CardOutlined}),
+			ui.Card(ui.CardConfig{Href: "/docs/project-structure", Heading: "Project structure", Description: "Decide when to move code out of the main package.", Variant: ui.CardOutlined}),
+			ui.Card(ui.CardConfig{Href: "/docs/deploy", Heading: "Deployment", Description: "Run the binary on a server and check its health.", Variant: ui.CardOutlined}),
 		),
 	)
 }
@@ -290,13 +292,13 @@ func (r *DocsIndexRail) Render() render.HTML { return cxRail() }
 func cxHero() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 		ui.Hero(ui.HeroConfig{
-			Eyebrow:   "Docs · v" + siteVersion,
-			Title:     "Read by what you're trying to do.",
-			Subtitle:  "The docs are grouped by intent. Pick the one that matches the question you're holding.",
+			Eyebrow:   "Docs · " + versionLabel(),
+			Title:     "All docs",
+			Subtitle:  "Browse by topic or jump to the alphabetical index.",
 			AriaLabel: "Docs",
 		}),
 		html.Paragraph(html.TextConfig{},
-			ui.Muted(render.Text(fmt.Sprintf("%d docs · %d intents", docCount(), len(docIntents))))),
+			ui.Muted(render.Text(fmt.Sprintf("%d docs · %d topics", docCount(), len(docIntents))))),
 	)
 }
 
@@ -315,15 +317,11 @@ func cxRail() render.HTML {
 	}
 	// Trailing rail entry for the flat A–Z reference section.
 	items = append(items, ui.RailItem{Eyebrow: "∑", Text: "A–Z", Anchor: "all-az", Count: docCount()})
-	return ui.AnchoredRail(ui.AnchoredRailConfig{
+	return outlineSheet(ui.AnchoredRail(ui.AnchoredRailConfig{
 		Label:           "On this page",
 		Items:           items,
 		ObserveSelector: "#docs-sections",
-		// On phones the rail folds into a bar under the header: the
-		// docs nav's pill holds the bottom of the screen.
-		PhoneSheet:    true,
-		PhoneSheetTop: true,
-	})
+	}))
 }
 
 func cxBody() render.HTML {
@@ -340,10 +338,13 @@ func cxBody() render.HTML {
 // doc (no dead cards), then the intent's recommended reading path.
 func intentSection(it docIntent) render.HTML {
 	cards := make([]render.HTML, 0, len(it.Docs))
-	slugByTitle := make(map[string]string, len(it.Docs))
 	for _, d := range it.Docs {
-		slugByTitle[d.Title] = d.Slug
+		var bookmark string
+		if d.Slug == "browser-runtime" {
+			bookmark = "browser"
+		}
 		cards = append(cards, ui.Card(ui.CardConfig{
+			ID:          bookmark,
 			Href:        "/docs/" + d.Slug,
 			Heading:     d.Title,
 			Description: cardCopy(d.Desc),
@@ -351,15 +352,12 @@ func intentSection(it docIntent) render.HTML {
 		}))
 	}
 	path := []render.HTML{ui.Muted(render.Text("Recommended path:"))}
-	for i, title := range it.Path {
-		if i > 0 {
+	items := readingGroups[it.Slug].Items
+	for index, item := range items[:min(4, len(items))] {
+		if index > 0 {
 			path = append(path, ui.Muted(render.Text("→")))
 		}
-		if slug, ok := slugByTitle[title]; ok {
-			path = append(path, ui.Link(ui.LinkConfig{Href: "/docs/" + slug, Text: title}))
-		} else {
-			path = append(path, render.Text(title))
-		}
+		path = append(path, ui.Link(ui.LinkConfig{Href: item.Href, Text: item.Label}))
 	}
 	return ui.Section(ui.SectionConfig{
 		ID:          it.Slug,
@@ -386,21 +384,15 @@ func (s *ExamplesScreen) ScreenDescription(ctx context.Context) string {
 func (s *ExamplesScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
 func (s *ExamplesScreen) Render() render.HTML {
-	// The examples layer (sectionNavLayout) owns the frame and its
-	// padding; the page is just its content.
 	return pageBody(exHero(), exRows())
 }
 
 func exHero() render.HTML {
-	// The theme-layer showcases and the in-site demo apps are listed in
-	// the examples nav beside this page (examplesSectionMenuConfig,
-	// derived from landingRoutes, so a new theme cannot miss it); the
-	// hero points there instead of repeating them as buttons.
 	return ui.Hero(ui.HeroConfig{
 		Eyebrow: fmt.Sprintf("Examples · %d apps", len(exRowItems())),
 		Title:   fmt.Sprintf("%d reference apps. Each runs in one command.", len(exRowItems())),
 		Lede: render.Join(
-			render.Text("Meridian is a whole SaaS app to clone and reshape; this site shows every component. Each app's full source is under "),
+			render.Text("Each app’s full source is under "),
 			ui.InlineCode("examples/"),
 			render.Text(" in the repo. Run it with "),
 			ui.InlineCode("gofastr dev"),
@@ -418,7 +410,7 @@ func exHero() render.HTML {
 // badge is more than 20% off, so the numbers are re-measured instead of
 // remembered.
 var exampleLoC = map[string]int{
-	"site": 12000,
+	"site": 29000,
 }
 
 // locBadge renders the "~N LoC" badge for one example row; suffix adds a
@@ -735,89 +727,71 @@ func kCli() render.HTML {
 
 type PhilosophyScreen struct{}
 
-func (s *PhilosophyScreen) ScreenTitle(ctx context.Context) string { return "Philosophy" }
+func (s *PhilosophyScreen) ScreenTitle(ctx context.Context) string { return "Why GoFastr?" }
 func (s *PhilosophyScreen) ScreenDescription(ctx context.Context) string {
-	return "The convictions behind GoFastr: layered plain Go you own, server-rendered UI, agent rails, and what we deliberately leave out."
+	return "Why we built GoFastr for one developer to maintain a full-stack application with coding agents and run it on small hardware."
 }
 func (s *PhilosophyScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
-// Render is an essay on the docs page shell: the contents rail in the nav
-// slot, the essay as themed prose (ui.Markdown) in the article column.
-func (s *PhilosophyScreen) Render() render.HTML {
-	return docpage.Render(docpage.Config{Nav: railColumn(phTOC())},
-		pageBody(phHero(), phBody()))
-}
+func (s *PhilosophyScreen) Render() render.HTML { return phArticle }
 
-func phHero() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-		ui.Hero(ui.HeroConfig{
-			Eyebrow:   "Philosophy",
-			Title:     "Simple for humans. Optimized for agents.",
-			Subtitle:  "Go from idea to a full-stack app, fastr—without locking yourself into a black box. GoFastr stays plain Go on disk so you can be as barebones or as batteries-included as the app needs, and your coding agents can work in the same repo without leaving a mess.",
-			AriaLabel: "Philosophy",
-		}),
-		html.Paragraph(html.TextConfig{}, ui.Muted(render.Text("By Donald Murillo"))),
-	)
-}
+func phTOC() render.HTML { return articleOutline(phArticle) }
 
-// phSections are the essay's h2s: the contents rail's entries, keyed by
-// the ids ui.Markdown derives from the heading text.
-var phSections = []ui.TOCItem{
-	{ID: "why-this-exists", Label: "Why this exists"},
-	{ID: "layers-not-lock-in", Label: "Layers, not lock-in"},
-	{ID: "convictions", Label: "Convictions"},
-	{ID: "where-agents-fit", Label: "Where agents fit"},
-	{ID: "where-it-stands", Label: "Where it stands"},
-	{ID: "a-note-on-this-site", Label: "A note on this site"},
-	{ID: "notes-references", Label: "Notes & references"},
-}
+const phEssay = `# Why GoFastr?
 
-func phTOC() render.HTML {
-	return ui.TableOfContents(ui.TOCConfig{
-		Items:  phSections,
-		Label:  "Sections",
-		Target: "#philosophy-essay",
-		Sticky: true,
-	})
-}
+We built GoFastr because coding agents can now write more software than one person can afford to understand, verify, operate and maintain.
 
-// phEssay is the essay body. It is prose, so it is markdown: ui.Markdown
-// owns the reading rhythm, the pull quote, the lists and the roadmap table.
-const phEssay = "## Why this exists\n\n" +
-	"Building a prototype or a small-to-medium web app shouldn't require stitching together a React SPA, a Node build pipeline, a separate backend repo, hand-rolled auth, and a pile of glue code before you ship your first screen. And when coding agents help write that glue, opaque frameworks and magic conventions turn messy fast.\n\n" +
-	"GoFastr takes the opposite bet: one Go binary, plain Go files you own on disk, server-rendered UI with interactive islands (no JS build step), and built-in rails for both humans and agents.\n\n" +
-	"> The right abstraction makes the simple case fast and the custom case plain Go. The wrong abstraction makes you fight it in both.\n\n" +
-	"## Layers, not lock-in\n\n" +
-	"GoFastr doesn't force an all-or-nothing buy-in. `core/` and `core-ui/` are stdlib-first building blocks—router, typed handlers, HTML rendering, SQL query builder, schema, migrations, MCP, signals—that work completely standalone. `framework/` and `battery/` compose them when you want full-stack speed: UI components, auth, queues, search, optional CRUD entities, and contract checks.\n\n" +
-	"Stay barebones or go full stack per feature. Use `framework/` where it saves hours; drop down to `core/`, `net/http`, or `database/sql` anywhere in the same app.\n\n" +
-	"## Convictions\n\n" +
-	"1. **Barebones or batteries-included, your call.** Start with a 30-line `core/` server or `gofastr init` a full app; mix both freely.\n" +
-	"2. **Plain Go you own.** No reflection magic, no hidden runtime schema store, no `DO NOT EDIT` scaffold lock-in. Even `gofastr generate app` scaffolds once and gets out of the way.\n" +
-	"3. **Server-rendered UI without a JS framework.** Go renders HTML on first load; a tiny runtime handles client-side navigation, server islands, signals, polling, and SSE.\n" +
-	"4. **Batteries are opt-in packages.** Auth, queues, search, email, storage, admin, webhooks—narrow interfaces, import only what you use.\n" +
-	"5. **Optimized for agents on both sides.** `gofastr dev` and `gofastr verify` keep coding agents grounded while building; opt-in `/mcp`, `llm.md`, and `/llms.txt` serve user agents in production under the same permissions.\n" +
-	"6. **Sharp boundaries on what we leave out.** SQLite (`CGO_ENABLED=0`) and Postgres only—no MySQL, no MongoDB, no hosted cloud platform, and no Node/npm build step.\n\n" +
-	"## Where agents fit\n\n" +
-	"While you build, `gofastr dev` exposes your running app's routes, config, docs, and logs to Claude Code or Codex over MCP, and `gofastr verify` runs static and semantic contract checks so security, routing, and UI mistakes fail loudly instead of slipping into main.\n\n" +
-	"Once you ship, opt-in options expose `/mcp` tools behind the same sessions, RBAC, and owner/tenant scopes as your HTTP API, alongside per-screen `llm.md`, `/llms.txt`, and `.well-known` discovery.\n\n" +
-	"## Where it stands\n\n" +
-	"| Area | Focus | Status |\n" +
-	"| --- | --- | --- |\n" +
-	"| Core + UI + Batteries | Layered Go stack, SSR + islands, auth, SQLite/Postgres | ✓ shipped |\n" +
-	"| Agent loop + Contracts | Dev/prod MCP, `llm.md`, `gofastr verify` contract catalog | ✓ shipped |\n" +
-	"| Production dogfooding | Barcode Maker, this docs site, Meridian flagship | ✓ live |\n" +
-	"| v1.0 freeze | Lock public `framework` + `core-ui` APIs after external adoption | in progress |\n\n" +
-	"## A note on this site\n\n" +
-	"This site is built with GoFastr itself. Every page is server-rendered from `framework/ui` components on the stock theme with zero separate frontend build, and every code sample in the hero, `/get-started`, and `/framework` is compiled and tested in CI.\n\n" +
-	"If something feels clunky here, we fix it in the framework so every app gets better.\n\n" +
-	"## Notes & references\n\n" +
-	"1. The HTTP and handler model builds directly on Go's `net/http` standard library.\n" +
-	"2. MCP: the Model Context Protocol, powering both dev-time introspection and production agent tools.\n" +
-	"3. The barebones-to-framework layering follows Rich Hickey's distinction between simple and easy.\n"
+**[Get started → Build your first app](/get-started)**
 
-func phBody() render.HTML {
-	return ui.Markdown(ui.MarkdownConfig{Source: phEssay, ID: "philosophy-essay"})
-}
+We wanted one developer to have the productivity of a low-code platform and the convenience of a managed backend, while still owning an ordinary Go application. Whether you write every line yourself or work with an agent, you should be able to come back months later and understand how to change it.
+
+## Start small
+
+We wanted the complexity and cost of an application to grow in proportion to the capabilities it uses. The browser is a good example.
+
+Two people visiting the same URL can see different controls depending on their permissions and the data available to them. A bundler can’t know at build time which controls either person will see. By the time the server has rendered the HTML, we know exactly what’s on the page.
+
+GoFastr’s shared JavaScript core looks for markers in that HTML, loads the corresponding behavior modules and attaches them to the existing elements. As new HTML arrives, the core discovers new behaviors and reuses the modules it’s already loaded.
+
+We call this **render-driven progressive hydration**, with runtime tree shaking and no separate frontend build.
+
+Through the [Layout API](/docs/layouts), GoFastr knows which parts of the interface two screens share. On a live server, delta navigation sends only the regions that change. The sidebar on these docs, for instance, stays mounted as you move between articles.
+
+[Explore hydration and navigation →](/docs/browser-runtime)
+
+## Building applications
+
+One thing we liked about managed backends was how little work it took to go from describing a record to having a working API. We wanted that built into the framework.
+
+With a database configured, a single [entity declaration](/docs/entity-declarations) in Go gives you a database schema, automatic additive migrations, a REST API and OpenAPI documentation. The [entity screen builders](/docs/entityui) use that same definition to build forms, record views and lists with filters and pagination.
+
+You define relationships, validation and access control on the entity. For example, if you declare that each record belongs to an individual user, the generated HTTP endpoints enforce that restriction. Enable the corresponding MCP tools and they use the same handlers, with the same restriction.
+
+## Owning the software you build
+
+You shouldn’t need the conversation that produced an application to understand how to change it.
+
+GoFastr writes ordinary Go files into your project. You and your [coding agents](/docs/building-with-agents) can inspect the running application’s routes, configuration and logs with ` + "`gofastr dev`" + ` and check changes against the [framework’s contracts](/docs/contracts) with ` + "`gofastr verify`" + `.
+
+If you need to change how a framework package works, [gofastr unmount](/docs/unmount) copies an eligible package into your project and rewrites the imports to use your copy. From then on, you’re responsible for maintaining it, including bringing over fixes from upstream.
+
+## Running on small hardware
+
+A personal application, an internal tool or a small business system might spend most of its life waiting for someone to use it. Its idle memory consumption matters, particularly when you want to run several applications on the same machine.
+
+We wanted to be able to serve those apps from a spare computer, a Raspberry Pi or a small virtual machine. That’s a big part of why we chose Go. It gives us a small memory footprint, reasonable build times and a straightforward way to cross-compile on a laptop for the machine that will run the app.
+
+With SQLite, the database, web interface, authentication and background jobs can all run in one process. You can [deploy a single executable](/docs/deploy) to a Linux server, including an [ARM machine on your local network](/docs/local-network).
+
+## The trade-offs
+
+Writing interfaces in Go means you can’t drop in most components built for JavaScript frameworks. You can [register your own JavaScript behavior](/docs/runtime-contract#registered-behaviours) for a component. That’s how the request counter in our hydration guide works. For a larger feature like an interactive map, you can [build a sandboxed UI plugin](/docs/plugin-platform#building-a-custom-ui-plugin). The plugin platform is experimental.
+
+If most of your application runs in the browser, a dedicated frontend framework may be a better fit.
+
+GoFastr also has a substantial API surface. Making those capabilities optional doesn’t automatically make them easy to discover. That’s one of the reasons the framework includes searchable documentation, application introspection and automated contract checks.`
+
+var phArticle = articleBookmarks("philosophy", ui.Markdown(ui.MarkdownConfig{Source: phEssay, ID: "philosophy-essay"}))
 
 // =============================================================================
 // /404  (registered as the custom NotFound handler, see main.go)
@@ -863,7 +837,7 @@ func (s *NotFoundScreen) renderFor(path string) render.HTML {
 		HeadingLevel: 1,
 		Action: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Justify: ui.JustifyCenter},
 			ui.LinkButton(ui.LinkButtonConfig{Label: "Home", Href: "/"}),
-			ui.LinkButton(ui.LinkButtonConfig{Label: "Docs index", Href: "/docs/", Variant: ui.ButtonSecondary}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "All docs", Href: "/docs/", Variant: ui.ButtonSecondary}),
 		),
 	})
 
@@ -885,7 +859,7 @@ func (s *NotFoundScreen) renderFor(path string) render.HTML {
 	didYouMean := ui.Card(ui.CardConfig{Heading: "Did you mean", HeadingLevel: 2, Variant: ui.CardOutlined},
 		ui.Stack(ui.StackConfig{Gap: ui.GapXS},
 			suggest("/get-started", "Get started →"),
-			suggest("/docs/", "Docs index →"),
+			suggest("/docs/", "All docs →"),
 			suggest("/examples", "Examples →"),
 			suggest("/", "Home →"),
 		),

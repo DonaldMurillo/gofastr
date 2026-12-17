@@ -19,6 +19,32 @@
 // the supersede rule (NS._navLive) see one counter.
 
   // -----------------------------------------------------------------------
+  // Router: known routes from screen registration. Navigation's own
+  // table, so the embed composition, which never navigates, carries
+  // none of it; the kernel reads the inline block into
+  // window.__gofastr_routes before this runs.
+  // -----------------------------------------------------------------------
+  const routes = new Map(); // path → { preload, layouts, redirect, docScripts }
+  const registerRoutes = (routeList) => {
+    if (!Array.isArray(routeList)) return;
+    for (const r of routeList) {
+      routes.set(r.path ?? r.Path, {
+        // Prefetch mode: '' (never) | 'hover' | 'visible' | 'eager'.
+        preload: r.preload ?? r.Preload ?? '',
+        // Layout chain as layer keys, outermost → innermost.
+        layouts: r.layouts ?? r.Layouts ?? [],
+        redirect: r.redirect ?? r.Redirect ?? '',
+        // Document-lifetime scripts in scope for this route (src
+        // values). Nav compares the destination's set against the live
+        // document's data-cui-doc scripts; a difference is a document
+        // boundary, never a partial swap.
+        docScripts: r.docScripts ?? r.DocScripts ?? [],
+      });
+    }
+  };
+  registerRoutes(window.__gofastr_routes);
+
+  // -----------------------------------------------------------------------
   // Screen cache: stores rendered screens for instant back-navigation.
   // Each entry records the layout LAYER its html renders below ('' = a
   // layout-less page's whole <main>), so replaying it swaps exactly the
@@ -52,13 +78,7 @@
   // swap target). The route manifest carries each route's chain in
   // `layouts` (outermost → innermost). Document order of the key-marked
   // elements IS the chain order, a wrapper precedes its descendants.
-  const domChainKeys = () => {
-    const out = [];
-    for (const el of document.querySelectorAll('[data-cui-layout-key]')) {
-      out.push(el.getAttribute('data-cui-layout-key'));
-    }
-    return out;
-  };
+  const domChainKeys = () => [...document.querySelectorAll('[data-cui-layout-key]')].map((el) => el.getAttribute('data-cui-layout-key'));
   // Attribute-compare in a loop instead of an attribute selector: keys
   // contain '/' and ':', and getAttribute needs no escaping.
   const findSlot = (key) => {
@@ -69,10 +89,6 @@
     return null;
   };
   const mainEl = () => document.querySelector('[role="main"]') ?? document.querySelector('main');
-  const mainSlotKey = () => {
-    const m = mainEl();
-    return (m && m.getAttribute('data-cui-layout-slot')) || '';
-  };
   // routeEntry: manifest lookup with trailing-slash tolerance and dynamic
   // patterns. Pattern awareness matters for chains, a concrete URL of a
   // "/:param" route must resolve to that route's chain, not to "no
@@ -111,7 +127,6 @@
     }
     return null;
   };
-  const routeLayouts = (path) => routeEntry(path)?.layouts || [];
   // Count of outermost layers the live DOM shares with the target chain.
   // An empty key never matches (unnamed layers have no stable identity).
   const sharedDepth = (layouts) => {
@@ -265,20 +280,13 @@
     // currentPath) is keyed pathname+search, and invalidate()
     // matches against that form. The layer is <main>'s own slot key:
     // the boot html spans everything below layer 0.
-    cacheScreen(location.pathname + location.search, docCarrier(document) + docSeed(document) + initialMain.innerHTML, document.title, mainSlotKey());
+    cacheScreen(location.pathname + location.search, docCarrier(document) + docSeed(document) + initialMain.innerHTML, document.title, initialMain.getAttribute('data-cui-layout-slot') || '');
   }
 
 
   // -----------------------------------------------------------------------
   // Client-side router
   // -----------------------------------------------------------------------
-  const isInternalLink = (href) => {
-    if (!href) return false;
-    if (href.startsWith('http') || href.startsWith('//')) return false;
-    if (href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) return false;
-    return true;
-  };
-
   // resolvePath turns any href (absolute or relative, with or without
   // query/hash) into a path+search string anchored at the current
   // location. "?p=2" → "/components/pagination?p=2", "/about" → "/about".
@@ -289,21 +297,10 @@
     } catch (_) { return href; }
   };
 
-  // Resolve relative URLs (e.g. "?p=2") against the current location so
-  // query-only links match their owning route.
-  const isKnownRoute = (href) => !!routeEntry(resolvePath(href));
-
   // -----------------------------------------------------------------------
   // Client-side navigation, fetch partial HTML, swap at the deepest
   // layer the current DOM shares with the target route's layout chain.
   // -----------------------------------------------------------------------
-
-  // Reading promotes the entry to most-recently-used (LRU semantics).
-  const getCachedScreen = (path) => {
-    const v = screenCache.get(path);
-    if (v) { screenCache.delete(path); screenCache.set(path, v); }
-    return v;
-  };
 
   // In-flight dedup: if a SPA-nav to the same path is already
   // running, drop the redundant call. Matches the DataTable + search
@@ -413,7 +410,14 @@
   })();
   let _entrySeq = 0;
   for (const k in _scrollStore) { const n = +k; if (n > _entrySeq) _entrySeq = n; }
-  let _entryId = 0;
+  // A scroll is recorded under the entry whose page the DOM shows
+  // (_held || _entryId): the entry the browser is on, except while a
+  // Back or Forward to another page is still loading. Then it is the
+  // entry left (_held) until a swap commits (either navigator's
+  // gofastr:navigate): a second traversal before the first committed
+  // wrote the page still shown into the destination's slot.
+  let _entryId = 0, _held = 0;
+  addEventListener('gofastr:navigate', () => _held = 0);
   // The tag of an entry: a push (step 1) gets a new id one place past
   // the entry the browser is on, a replace (step 0) keeps that entry's
   // id and place. A numbering is a random number.
@@ -436,7 +440,27 @@
     }
   };
   _adopt();
+  // What the entry held when this document began: the boot restore may
+  // wait for DOMContentLoaded, and by then this document's own writes (a
+  // rail revealing its current link, then scrollend) are in the store.
+  const _bootEntry = _scrollStore[_entryId] || [];
+  // An entry's place: the window offset, then each keyed scroll
+  // container's offset ([data-cui-scroll-persist], by key) and the
+  // TOC or rail anchor marked active. Like the window offset it belongs
+  // to the entry, so only a reload or a Back/Forward into the entry
+  // restores it. A fresh load (a link, a typed URL, location.assign)
+  // starts an entry with nothing stored: a rail reveals its current
+  // link, and no heading stays marked at the top of the page.
+  const _pos = (o = {}) => {
+    for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
+      const k = el.getAttribute('data-cui-scroll-persist');
+      if (!k || isReservedSignalKey(k)) continue;
+      o[k] = el.scrollTop | 0;
+    }
+    return [scrollX | 0, scrollY | 0, o, document.querySelector('[data-hui-toc] a.is-active, [data-hui-rail] a.is-active')?.getAttribute('href')];
+  };
   const _persistScroll = () => {
+    _scrollStore[_held || _entryId] = _pos();
     const ids = Object.keys(_scrollStore);
     // Cap the persisted map; the oldest ids are the least likely to be
     // reachable via Back.
@@ -447,20 +471,69 @@
     try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify(_scrollStore)); } catch (_) {}
   };
   // Persisted once per gesture on scrollend, and whenever the page is
-  // hidden: a reload or leave, and a background tab the browser may
-  // discard without pagehide, in a browser without scrollend too.
+  // hidden or leaves: a reload or leave, and a background tab the browser
+  // may discard without pagehide, in a browser without scrollend too.
   window.addEventListener('scroll', () => {
-    _scrollStore[_entryId] = [scrollX | 0, scrollY | 0];
+    _scrollStore[_held || _entryId] = [scrollX | 0, scrollY | 0];
   }, { passive: true });
   addEventListener('scrollend', _persistScroll);
+  document.addEventListener('scrollend', (e) => {
+    if (e.target?.hasAttribute?.('data-cui-scroll-persist')) _persistScroll();
+  }, { capture: true, passive: true });
   addEventListener('visibilitychange', () => document.hidden && _persistScroll());
-  // Reload restore: manual scrollRestoration leaves a reloaded page at
-  // the top; the stored position for this entry id puts it back. A URL
-  // fragment wins, the browser's native hash scroll is already right.
-  if (!location.hash && _scrollStore[_entryId]) {
-    const p0 = _scrollStore[_entryId];
-    requestAnimationFrame(() => window.scrollTo(p0[0], p0[1]));
-  }
+  addEventListener('pagehide', _persistScroll);
+  // Restores the entry's place at runtime boot (usually before first
+  // paint): persistent disclosures first, so scroll containers measure
+  // their real height, then keyed scroll containers, the active TOC
+  // anchor and the window offset. A URL fragment wins for the window and
+  // names the TOC anchor; a single guarded rAF settles if late sheets
+  // shift layout height.
+  // Puts each keyed scroll container ([data-cui-scroll-persist]) back
+  // at the offset an entry recorded for its key, 0 included, and marks
+  // it restored so a rail keeps it instead of revealing its current
+  // link. Returns the [element, offset] pairs it set. Shared by the
+  // boot restore and a Back/Forward that swaps the container in.
+  const _restoreKeyed = (keyed, restored = []) => {
+    for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
+      const y = keyed?.[el.getAttribute('data-cui-scroll-persist')];
+      if (typeof y === 'number') {
+        el.scrollTop = y;
+        el._cuiScrollRestored = true;
+        restored.push([el, y]);
+      }
+    }
+    return restored;
+  };
+  // _putScroll puts an entry's recorded position back: its keyed
+  // containers, then the window.
+  const _putScroll = (p) => { _restoreKeyed(p[2]); window.scrollTo(p[0], p[1]); };
+  const _restoreReloadState = () => {
+    for (const d of document.querySelectorAll('details[data-hui-disclosure-persist]')) _restoreDisclosure(d);
+    const e = _bootEntry, restored = _restoreKeyed(e[2]);
+    const tocHref = location.hash || e[3];
+    if (typeof tocHref === 'string' && tocHref) {
+      for (const nav of document.querySelectorAll('[data-hui-toc], [data-hui-rail]')) {
+        for (const a of nav.querySelectorAll('a[href^="#"]')) {
+          if (a.getAttribute('href') === tocHref) {
+            a.classList.add('is-active');
+            a.setAttribute('aria-current', 'true');
+            break;
+          }
+        }
+      }
+    }
+    const p0 = !location.hash && e.length && e;
+    if (p0) window.scrollTo(p0[0], p0[1]);
+    if (p0 || restored.length) {
+      requestAnimationFrame(() => {
+        if (_userScrolls) return;
+        for (const [el, y] of restored) if (el.scrollTop !== y) el.scrollTop = y;
+        if (p0 && (scrollX !== p0[0] || scrollY !== p0[1])) window.scrollTo(p0[0], p0[1]);
+      });
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _restoreReloadState, { once: true });
+  else _restoreReloadState();
 
   // The PUBLIC alias every runtime call site uses: modules wrap
   // NS._pushURL to observe leaves (the envelope module's scroll
@@ -478,12 +551,17 @@
     // Capture the outgoing entry's position synchronously, the scroll
     // listener is event-driven and can lag the traversal on slow
     // renderers; this is the last moment the old id is current.
-    if (!replace) _scrollStore[_entryId] = [scrollX | 0, scrollY | 0];
+    if (!replace) _scrollStore[_held || _entryId] = _pos();
     const t = _entryTag(+!replace);
     // 1: the browser refused the write (Safari's rate limit), nothing
     // changed.
     try { history[replace ? 'replaceState' : 'pushState'](replace ? { ...history.state, ...t } : t, '', url); } catch (_) { return 1; }
     _entryId = t.__fui;
+    // A push leaves the page shown. A replace during a Back or Forward
+    // still loading (a redirect leg) does not: the page left stays
+    // shown, and its scrolls stay its own. A rollback to the page shown
+    // (_navBase: a failed or declined navigation) makes this entry its.
+    if (!replace || url === window.__gofastr._navBase) _held = 0;
     currentPath = location.pathname + location.search;
   };
 
@@ -573,19 +651,37 @@
   // ps is the restore target BOUND TO THIS NAVIGATION, loadPage
   // consumes the popstate's pending value at entry, so a superseded
   // back/forward can never leak its position into a later click's
-  // finishNav.
+  // finishNav. It reads the entry's record at commit (ps()): a
+  // second Back or Forward to the same page while the first loads
+  // moves the entry, and the commit restores the one the browser is on.
   const finishNav = (path, prevPath, cached, root, ps, skipCSRF) => {
-    window.__gofastr._navShown = true;
+    const G = window.__gofastr;
+    ps &&= ps();
+    // _navShown counts the swaps this document committed (false before
+    // the first): the page generation. It moves when a swap commits,
+    // never when a navigation starts, so a form refusal that answers
+    // while the old page still shows, or after the navigation failed, is
+    // still its page's (src/formerrors.js report).
+    G._navShown++;
     applyDocShell(root, cached || skipCSRF);
     if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) scrollToHash();
-    window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root } }));
-    if (ps) {
-      // Restore AFTER the navigate listeners ran: overlay scroll-lock
-      // releases (panes, modals) fire on that event and would clamp the
-      // restored position. Same guarded settle pass as scrollToHash, so
-      // a newer navigation's write always wins.
-      _settleScroll(() => window.scrollTo(ps[0], ps[1]));
-    }
+    // A Back/Forward puts the entry's keyed containers back before the
+    // navigate listeners run, so a rail the swap replaced is marked
+    // restored when its module looks (sectionmenu keeps it rather than
+    // revealing the current link).
+    if (ps) _restoreKeyed(ps[2]);
+    // restored tells a listener this move put an entry back, so a rail
+    // that stayed on screen keeps the offset just restored too. The
+    // page shown is the destination now: a listener (a drawer opened
+    // on the event) reads no _navBase.
+    G._navBase = null;
+    window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root, restored: !!ps } }));
+    // Restore AFTER the navigate listeners ran: overlay scroll-lock
+    // releases (panes, modals) fire on that event and would clamp the
+    // restored position. Same guarded settle pass as scrollToHash, so
+    // a newer navigation's write always wins; the containers again,
+    // once the incoming sheets have given them their height.
+    if (ps) _settleScroll(() => _putScroll(ps));
   };
 
   // A navigation answer that arrives as HTML — 200 or NOT — can be
@@ -641,6 +737,17 @@
     // to a whole-document load of the destination.
     const G0 = window.__gofastr;
     const N = G0._navHooks.envelope?.nav;
+    // The page still shown (_navBase) and the busy root are marked here,
+    // before either navigator runs: the cold envelope load queues behind
+    // the idle activelink module, which then read no _navBase, swept the
+    // pushed destination, and kept that mark when the load failed and
+    // the URL rolled back. Only a live navigation clears them (its
+    // finally), and a navigation that joins a pending one leaves them to
+    // it. The CSS hook can show a progress strip via
+    // [aria-busy="true"] on documentElement, and assistive tech hears the
+    // fetch is in flight.
+    if (G0._navBase === null) G0._navBase = opts?.from || currentPath;
+    doc.setHtmlAttr('aria-busy', 'true');
     if (N || document.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]')) {
       // The pointer modality core recorded for THIS navigation rides
       // the opts: the module demand-loads beside the FIRST fetch,
@@ -649,9 +756,25 @@
       opts = Object.assign({ ring: _navRing }, opts);
       if (N) return N(path, opts);
       // loadModule resolves only when the module registered its hooks,
-      // so nav is there on the success arm.
-      return G0.loadModule('envelope').then(() => G0._navHooks.envelope.nav(path, opts),
-        () => _plainLoadPage(path, Object.assign({ bypassCache: true, forceFull: true }, opts)));
+      // so nav is there on the success arm. The load is this
+      // navigation's: it takes an epoch now, so a newer one (a second
+      // click while the module loads) or a leave guard that declined
+      // one and rolled the URL back drops it when the module lands.
+      // Ran anyway, it swapped the destination in under the page kept.
+      // The router moves to the destination now, as the plain navigator
+      // does at its entry, the page left riding the opts: a popstate
+      // during the load compared against the page before, so Back then
+      // Forward to the pending page took the same-page branch and the
+      // Back's load landed under the Forward's URL.
+      // The module navigates to currentPath when it lands, not path: a
+      // Back that only changed a stateful param meanwhile moved the
+      // router to its entry without a new epoch, and loading path then
+      // took the router back to the pending entry under the URL shown.
+      opts = Object.assign({ from: currentPath }, opts);
+      currentPath = path;
+      const e = ++G0._navEpoch;
+      return G0.loadModule('envelope').then(() => _navLive(e) && G0._navHooks.envelope.nav(currentPath, opts),
+        () => _navLive(e) && _plainLoadPage(currentPath, Object.assign({ bypassCache: true, forceFull: true }, opts)));
     }
     return _plainLoadPage(path, opts);
   };
@@ -680,26 +803,24 @@
     // pick-edge rule to THIS navigation's epoch before any await.
     G._navHooks.transition?.take(myEpoch);
     const prevPath = from || currentPath;
-    if (G._navBase === null) G._navBase = prevPath;
     currentPath = path;
     // Consume the popstate's restore target NOW, into this navigation,
     // left in module state, a superseded back/forward's position leaked
     // into whichever navigation ran finishNav next.
     const ps = restore;
-    // Surface "I heard you" feedback to assistive tech and screen
-    // readers while the fetch is in flight. The CSS hook can show a
-    // progress strip via [aria-busy="true"] on documentElement.
-    doc.setHtmlAttr('aria-busy', 'true');
 
     try {
-      const layouts = routeLayouts(path);
+      const layouts = routeEntry(path)?.layouts || [];
       // bypassCache: post-mutation navigation (data-cui-rpc-navigate,
       // navigate({force:true})) must show fresh server state, never the
       // cached copy captured before the mutation.
-      const cached = (bypassCache || forceFull) ? null : getCachedScreen(path);
+      const cached = bypassCache || forceFull ? null : screenCache.get(path);
       // A cached entry is replayable iff the layer it renders below is
       // live in the DOM right now ('' = both pages are layout-less).
       if (cached) {
+        // Reading promotes the entry to most-recently-used (LRU).
+        screenCache.delete(path);
+        screenCache.set(path, cached);
         let { html, layer } = cached;
         // An entry keyed above this move's deepest shared layer (the boot
         // entry sits at <main>'s slot) replays only that layer's cell, with
@@ -731,7 +852,7 @@
       // partial, swap it in when its layer is live, exactly like the
       // screen cache but single-use and TTL-bounded. Post-mutation navs
       // (bypassCache) skip it: it was fetched before the mutation.
-      if (!cached && !bypassCache && !forceFull && G._takePrefetched) {
+      if (!(cached || bypassCache || forceFull) && G._takePrefetched) {
         const pf = G._takePrefetched(path);
         if (pf) {
           // A layout-less entry swaps into <main> only when the live DOM
@@ -918,8 +1039,8 @@
       // superseded nav that bailed early must leave both for the
       // in-flight one.
       if (_navLive(myEpoch)) {
-        doc.removeHtmlAttr('aria-busy');
         G._navBase = null;
+        doc.removeHtmlAttr('aria-busy');
       }
     }
   };
@@ -933,7 +1054,8 @@
     if (!r || !title) return;
     // Cancel any in-flight timer from a previous nav so rapid A→B→C
     // navs don't race and leave the live region on the wrong title.
-    if (_announceTimer) { clearTimeout(_announceTimer); _announceTimer = 0; }
+    clearTimeout(_announceTimer);
+    _announceTimer = 0;
     // If the region already holds this title, do nothing, clearing
     // and re-setting would open a 50ms empty-textContent window for
     // a same-title repeat with no upside (AT already announced it).
@@ -960,7 +1082,7 @@
     el.remove();
     if (!data) return;
     const G = window.__gofastr;
-    const store = G && G._signals;
+    const store = G._signals;
     if (!store) return;
     const page = data.p || {};
     // P7-C atomic merge: every CHANGED value installs silently first,
@@ -970,8 +1092,7 @@
     // own(), never a truthy store[k]: a key like valueOf names an
     // Object.prototype member, not a signal.
     for (const k in page) {
-      if (!own(page, k)) continue;
-      if (isReservedSignalKey(k)) continue;
+      if (!own(page, k) || isReservedSignalKey(k)) continue;
       const v = page[k];
       if (own(store, k) && store[k].value === v) continue;
       if (own(store, k)) store[k].value = v;
@@ -981,8 +1102,7 @@
     for (const [k, v] of changed) G.setSignal(k, v);
     const glob = data.g || {};
     for (const k in glob) {
-      if (!own(glob, k)) continue;
-      if (isReservedSignalKey(k)) continue;
+      if (!own(glob, k) || isReservedSignalKey(k)) continue;
       if (!own(store, k)) store[k] = { value: glob[k], listeners: [] };
       store[k].global = true;
     }
@@ -1019,15 +1139,25 @@
     // and prevented the click owns it, as it would without the router.
     // The signal delegate's own prevent (_cuiSig) is not one of those.
     if (e.defaultPrevented && !e._cuiSig) return;
-    const anchor = e.target.closest('a[href]');
+    const anchor = _E('closest', e.target, 'a[href]');
     if (!anchor) return;
     const href = anchor.getAttribute('href');
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    if (!isInternalLink(href)) return;
+    // An internal link: no scheme, protocol-relative or bare #fragment.
+    if (!href || /^(http|\/\/|#|mailto:|tel:)/.test(href)) return;
     // Skip downloads, <a download> needs the native click to trigger
     // the save dialog; intercepting fetches the bytes silently into
     // the SPA and the file never reaches the user.
-    if (anchor.hasAttribute('download')) return;
+    // data-cui-rpc anchors are RPC triggers, not navigation.
+    // data-cui-open anchors are widget triggers, not navigation: the
+    // widgets-boot delegator preventDefaults the click and opens the
+    // widget, and the no-script page keeps the href as the fallback
+    // destination. A hijacked SPA navigation here meant one click BOTH
+    // navigated and opened the widget.
+    // data-cui-nav="off" opts a link out of SPA navigation entirely:
+    // hosts whose destination page depends on full-load scripts (legacy
+    // page-runtime initializers) need a real document load.
+    if (anchor.matches('[download],[data-cui-rpc],[data-cui-open],[data-cui-nav="off"]')) return;
     // Skip any non-_self target (covers _blank, _top, _parent, named
     // frames). Previously only _blank was checked, so <a target="_top">
     // inside an iframe got hijacked instead of breaking out.
@@ -1044,21 +1174,11 @@
     // those (it cannot equal '_self', so the click falls through to the
     // browser) instead of turning a rare element into a broken page.
     if (anchor.target && String(anchor.target).toLowerCase() !== '_self') return;
-    if (!isKnownRoute(href)) return;
-    // data-cui-rpc anchors are RPC triggers, not navigation.
-    if (anchor.hasAttribute('data-cui-rpc')) return;
-    // data-cui-open anchors are widget triggers, not navigation: the
-    // widgets-boot delegator preventDefaults the click and opens the
-    // widget, and the no-script page keeps the href as the fallback
-    // destination. A hijacked SPA navigation here meant one click BOTH
-    // navigated and opened the widget.
-    if (anchor.hasAttribute('data-cui-open')) return;
-    // data-cui-nav="off" opts a link out of SPA navigation entirely:
-    // hosts whose destination page depends on full-load scripts (legacy
-    // page-runtime initializers) need a real document load.
-    if (anchor.getAttribute('data-cui-nav') === 'off') return;
-
+    // Resolved against the current location, so a query-only link
+    // ("?p=2") matches its owning route; an unknown route is the
+    // browser's.
     const fullPath = resolvePath(href);
+    if (!routeEntry(fullPath)) return;
     // A document-lifetime script's scope edge is a document boundary.
     // Stand down BEFORE preventDefault so the browser performs a real
     // navigation with ordinary link semantics (history, focus, target),
@@ -1171,7 +1291,8 @@
     // page's position when popstate fires, record it under the old id
     // before switching, so the entry we just left can always restore
     // even if its event-driven capture lagged.
-    _scrollStore[_entryId] = [scrollX | 0, scrollY | 0];
+    const left = _held || _entryId;
+    _scrollStore[left] = _pos();
     _adopt();
     const path = location.pathname + location.search;
     if (path === currentPath) {
@@ -1179,10 +1300,20 @@
       // manual restoration left the viewport where it was, so put back
       // the position the entry recorded. A fresh fragment entry (the
       // browser's own jump fires popstate too) has none: the browser
-      // scrolls it.
-      const p = _scrollStore[_entryId];
-      if (p) _settleScroll(() => window.scrollTo(p[0], p[1]));
+      // scrolls it. The entry's keyed containers (a rail) go back too.
+      // The keyed containers and the window go back at once, so a
+      // second Back or Forward before late sheets land records this
+      // entry's rail and scroll, not the one it left; the settle pass
+      // runs only while the entry is still the one shown.
+      // A navigation to this page still loading (_held: the page left
+      // still shows) is not this entry's page yet: the outgoing page
+      // keeps its scroll, and the commit restores this entry.
+      const p = !_held && _scrollStore[_entryId], id = _entryId;
+      if (p) _putScroll(p), _settleScroll(() => id === _entryId && _putScroll(p));
     } else if (currentPath !== '') {
+      // A stateful-only move keeps _held, as the same-page branch does:
+      // a cross-page swap still pending shows the page left, and its
+      // scroll must not land in this entry's record.
       if (_onlyStatefulDiff(currentPath, path)) {
         currentPath = path;
       } else if (crossesDocBoundary(path)) {
@@ -1193,26 +1324,33 @@
         location.replace(path);
       } else {
         // The restore target rides the opts: the delegated (module)
-        // navigator receives it the same way the plain one does.
-        loadPage(path, { restore: _scrollStore[_entryId] || null });
+        // navigator receives it the same way the plain one does, and
+        // reads it at commit. The page left stays the one shown until
+        // this swap commits.
+        _held = left;
+        loadPage(path, { restore: () => _scrollStore[_entryId] });
       }
     }
     // Widget deep links ride the same event: a query-only change means
     // a modal/drawer should open or close. Deferred a tick so it runs
     // after any screen swap loadPage just started.
-    setTimeout(() => {
-      const G = window.__gofastr;
-      if (G && typeof G._syncDeepLinks === 'function') G._syncDeepLinks();
-    }, 0);
+    setTimeout(() => window.__gofastr._syncDeepLinks?.(), 0);
   });
 
   // nav namespace member. navigate() is the choke point for all programmatic
   // SPA navigation (scheme guard -> pushState -> loadPage). _originOK is read
   // via `this`, so it resolves at call time regardless of composition order.
   Object.assign(window.__gofastr, {
+    /** Register routes dynamically */
+    registerRoutes,
+
     _routeSeg,
     _routeMatch,
     _settleScroll,
+    // The fragment scroll and the keyed-container restore, shared with
+    // the envelope navigator.
+    _scrollToHash: scrollToHash,
+    _restoreKeyed,
     // --- Router API ---
 
     // The supersede rule, one decision, shared with the demand
@@ -1303,6 +1441,11 @@
         }
       }
     },
+
+    // Whether this cache holds k. The served page leaves it before any
+    // swap only through an invalidation (a write on it answered): the
+    // envelope module, loading later, then keeps its live DOM uncached.
+    _cached: (k) => screenCache.has(k),
 
     /** Re-fetch and re-render the current screen from the server,
         bypassing the cache. Goes straight to loadPage, history is not

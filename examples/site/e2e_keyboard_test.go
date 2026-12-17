@@ -338,7 +338,7 @@ type kbgateReport struct {
 // presses (chromedp.KeyEvent(kb.Tab)), never a synthetic focus() to advance,
 // recording each focused element until focus cycles back to the start or the
 // press budget is exhausted.
-func kbgateWalk(t *testing.T, ctx context.Context, maxPresses int) (kbgateEnum, []kbgateFocus) {
+func kbgateWalk(t *testing.T, ctx context.Context) (kbgateEnum, []kbgateFocus) {
 	t.Helper()
 	var enum kbgateEnum
 	if err := chromedp.Do(ctx,
@@ -348,7 +348,7 @@ func kbgateWalk(t *testing.T, ctx context.Context, maxPresses int) (kbgateEnum, 
 		t.Fatalf("kbgate enumerate: %v", err)
 	}
 	var visits []kbgateFocus
-	for i := range maxPresses {
+	for i := range enum.Count + 2 {
 		if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
 			t.Fatalf("tab press %d: %v", i, err)
 		}
@@ -485,7 +485,7 @@ func kbgatePage(t *testing.T, base, path string) {
 	); err != nil {
 		t.Fatalf("navigate %s: %v", path, err)
 	}
-	enum, visits := kbgateWalk(t, ctx, 250)
+	enum, visits := kbgateWalk(t, ctx)
 	reportGate(t, kbgateAnalyze(path, enum, visits))
 }
 
@@ -495,6 +495,30 @@ func TestKeyboardWalkHome(t *testing.T) {
 	}
 	base := siteE2EServer(t)
 	kbgatePage(t, base, "/")
+}
+
+func TestKeyboardSkipDocsNavigation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/get-started"), pageReady()); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		var onSkip bool
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab), chromedptest.EvalInto(`document.activeElement.getAttribute('href') === '#docs-article'`, &onSkip)); err != nil {
+			t.Fatal(err)
+		}
+		if onSkip {
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter), waitFor(`document.activeElement.matches('article#docs-article')`)); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatal("no keyboard shortcut past the docs sidebar in the first ten Tab presses")
 }
 
 func TestKeyboardWalkGetStarted(t *testing.T) {

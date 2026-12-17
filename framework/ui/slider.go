@@ -83,14 +83,21 @@ var sliderStyle = registry.RegisterStyle("ui-slider", sliderCSS)
 func sliderCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-slider"] {
   display: grid;
-  gap: var(--spacing-xs, 2px);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--spacing-xs, 2px) var(--spacing-md, 8px);
 }
 [data-cui-comp="ui-slider"] .fui-slider__label {
+  grid-column: 1 / -1;
   font-weight: var(--font-weight-medium);
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text, #09090B);
 }
+[data-cui-comp="ui-slider"]:has(.fui-slider__value) .fui-slider__label {
+  grid-column: 1;
+}
 [data-cui-comp="ui-slider"] .fui-slider__label + .fui-slider__value {
+  grid-column: 2;
   justify-self: end;
 }
 [data-cui-comp="ui-slider"] .fui-slider__value {
@@ -102,6 +109,7 @@ func sliderCSS(_ style.Theme) string {
   text-align: end;
 }
 [data-cui-comp="ui-slider"] .fui-slider__edges {
+  grid-column: 1 / -1;
   display: flex;
   justify-content: space-between;
   font-size: var(--text-xs, 0.75rem);
@@ -109,6 +117,7 @@ func sliderCSS(_ style.Theme) string {
   margin-top: var(--spacing-xs, 2px);
 }
 [data-cui-comp="ui-slider"] .fui-slider__input {
+  grid-column: 1 / -1;
   appearance: none;
   -webkit-appearance: none;
   width: 100%;

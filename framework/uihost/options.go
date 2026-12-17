@@ -84,11 +84,12 @@ func WithNoLiveChannel() Option {
 	return func(ds *UIHost) { ds.noLiveChannel = true }
 }
 
-// WithTrustedProxies names the proxies whose X-Forwarded-For the island stream
-// cap and whose X-Forwarded-Proto the absolute discovery URLs trust. It
-// replaces, not extends, the App's AppConfig.TrustedProxies for this host.
+// WithTrustedProxies replaces AppConfig.TrustedProxies for this host when non-empty,
+// and panics on malformed entries.
 func WithTrustedProxies(entries ...string) Option {
-	return func(ds *UIHost) { ds.trustedProxies = append(ds.trustedProxies, entries...) }
+	return func(ds *UIHost) {
+		ds.trustedProxies = append(ds.trustedProxies, entries...)
+	}
 }
 
 // WithFavicon adds a <link rel="icon">; the host answers 204 at href while no

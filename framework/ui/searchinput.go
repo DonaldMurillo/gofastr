@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	_ "embed"
-	"maps"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -12,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/searchfield"
 )
 
 //go:embed searchinput.js
@@ -25,6 +25,10 @@ type SearchInputConfig struct {
 	Name string
 	// ID is the input's id. Required.
 	ID string
+	// Value prefills the search input's value, e.g. from the URL query.
+	Value string
+	// Label sets the input's accessible aria-label; empty uses the localized "Search".
+	Label string
 	// Placeholder defaults to "Search...".
 	Placeholder string
 	// Action, when set, wraps the field in a <form> inside a <search>
@@ -34,7 +38,7 @@ type SearchInputConfig struct {
 	Method string
 	// Class adds classes to the wrapper.
 	Class string
-	// ExtraAttrs land on the input; class, id, data-cui-*, type and name are dropped, value is kept.
+	// ExtraAttrs land on the input; class, id, data-cui-*, type and name are dropped (typed Value and Label win when set).
 	ExtraAttrs map[string]string
 	// Ctx resolves the default words. Nil uses English.
 	Ctx context.Context
@@ -70,22 +74,25 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 		cls += " " + cfg.Class
 	}
 
-	inputAttrs := map[string]string{
-		"type":        "search",
-		"name":        cfg.Name,
-		"id":          cfg.ID,
-		"class":       "fui-search__input",
-		"placeholder": placeholder,
-		"aria-label":  i18nui.SearchLabel.Text(ctx),
+	label := cfg.Label
+	if label == "" {
+		label = i18nui.SearchLabel.Text(ctx)
 	}
-	maps.Copy(inputAttrs, html.SafeExtraAttrs(cfg.ExtraAttrs, "type", "name"))
+	field := searchfield.Field{
+		Class:       "fui-search__input",
+		Label:       label,
+		Placeholder: placeholder,
+		Name:        cfg.Name,
+		ID:          cfg.ID,
+		SafeAttrs:   searchInputAttrs(cfg),
+	}
 
 	inner := []render.HTML{
 		html.Span(html.TextConfig{
 			Class:      "fui-search__icon",
 			ExtraAttrs: html.Attrs{"aria-hidden": "true"},
 		}, Icon("search", IconConfig{Size: "16"})),
-		render.VoidTag("input", inputAttrs),
+		field.Render(),
 		render.Tag("button", map[string]string{
 			"type":       "button",
 			"class":      "fui-search__clear",
@@ -116,9 +123,27 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	return searchInputStyle.WrapHTML(innerWrapper)
 }
 
+func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
+	drop := []string{"type", "name"}
+	if cfg.Label != "" {
+		drop = append(drop, "aria-label")
+	}
+	if cfg.Value != "" {
+		drop = append(drop, "value")
+	}
+	safe := html.SafeExtraAttrs(cfg.ExtraAttrs, drop...)
+	if cfg.Value != "" {
+		if safe == nil {
+			safe = html.Attrs{}
+		}
+		safe["value"] = cfg.Value
+	}
+	return safe
+}
+
 var searchInputStyle = registry.RegisterStyle("ui-search-input", searchInputCSS)
 
-func searchInputCSS(_ style.Theme) string {
+func searchInputCSS(theme style.Theme) string {
 	return `.fui-search {
   display: inline-flex;
   align-items: stretch;
@@ -149,8 +174,6 @@ func searchInputCSS(_ style.Theme) string {
   min-inline-size: 0;
   border: 0;
   background: transparent;
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   padding: var(--ui-control-padding-y, 10px) var(--spacing-xs, 2px);
   color: var(--color-text, #09090B);
   /* Remove native search clear button (we provide our own). */
@@ -160,10 +183,7 @@ func searchInputCSS(_ style.Theme) string {
 .fui-search .fui-search__input::placeholder {
   color: var(--color-text-subtle, #71717A);
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) {
-  .fui-search .fui-search__input { font-size: var(--text-base, 1rem); }
-}
+` + style.TextControlCSS(".fui-search .fui-search__input", theme) + `
 .fui-search .fui-search__input::-webkit-search-cancel-button,
 .fui-search .fui-search__input::-webkit-search-decoration {
   -webkit-appearance: none;

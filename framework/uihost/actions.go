@@ -200,7 +200,7 @@ func (ds *UIHost) actionAllowedOnPage(w http.ResponseWriter, r *http.Request, co
 	if screen == nil {
 		return true
 	}
-	ctx := app.WithRequest(r.Context(), r)
+	ctx := ds.requestCtx(r.Context(), r)
 	d, judged := ds.pageDecisionFor(ctx, screen, page)
 	if !judged {
 		d = ds.App.PatternPolicy(ctx, screen)

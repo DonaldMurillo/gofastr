@@ -63,10 +63,6 @@ var (
 	categorySlug = gallery.CategorySlug
 )
 
-// groupCatalog, demoSectionMenuConfig, and componentGroup live in
-// components_sidebar.go, they share the SectionMenu builder with the
-// sidebar render. They are thin re-exports of gallery.Grouped(),
-// gallery.DemoSectionMenuConfig(), and gallery.Group respectively.
 // columnByID looks up a column in this session's board by container id.
 // Caller must hold sess.mu.
 func (sess *demoState) columnByID(id string) (int, *kanbanColumn) {
@@ -121,55 +117,6 @@ func optimisticDeleteDemo(ctx context.Context) render.HTML {
 }
 
 // =============================================================================
-// /components/, the index page listing every catalog entry as a card,
-// grouped by category: a ui.PageHeader, then one ui.Section per category
-// holding a ui.Grid of linked ui.Cards.
-// =============================================================================
-
-type ComponentsIndexScreen struct{}
-
-func (s *ComponentsIndexScreen) ScreenTitle(ctx context.Context) string { return "Components" }
-func (s *ComponentsIndexScreen) ScreenDescription(ctx context.Context) string {
-	return "Every framework/ui constructor, one page each."
-}
-func (s *ComponentsIndexScreen) ScreenType() app.ScreenType { return app.ScreenPage }
-
-func (s *ComponentsIndexScreen) Render() render.HTML {
-	// The inner /components/* layout supplies the sidebar (ComponentsSidebar
-	// component), this screen is just the overview content cell. Grouped
-	// card grid, no rail (the sidebar is the persistent nav).
-	groups := groupCatalog()
-
-	head := ui.PageHeader(ui.PageHeaderConfig{
-		Eyebrow:  "Components · v" + siteVersion,
-		Title:    "Every component, as typed Go.",
-		Subtitle: "One page per constructor. Use the sidebar to jump between them; it tracks the page you're on.",
-	})
-
-	sections := make([]render.HTML, 0, len(groups))
-	for _, g := range groups {
-		cards := make([]render.HTML, 0, len(g.Entries))
-		for _, c := range g.Entries {
-			cards = append(cards, ui.Card(ui.CardConfig{
-				Heading:      c.Name,
-				HeadingLevel: 3,
-				Description:  c.Desc,
-				Href:         "/components/" + c.Slug,
-				Variant:      ui.CardOutlined,
-			}))
-		}
-		sections = append(sections, ui.Section(ui.SectionConfig{
-			Heading:     g.Name,
-			Description: itoa(len(g.Entries)) + " constructors",
-			ID:          categorySlug(g.Name),
-		}, ui.Grid(ui.GridConfig{Min: "16rem", Gap: ui.GapMD}, cards...)))
-	}
-
-	return ui.Container(ui.ContainerConfig{Width: ui.ContainerWide, Pad: ui.ContainerPadPage},
-		ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, head, ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, sections...)))
-}
-
-// =============================================================================
 // /components/{slug}, single-component showcase page.
 // =============================================================================
 
@@ -214,8 +161,6 @@ func (s *ComponentShowcaseScreen) renderDemo(ctx context.Context) render.HTML {
 		// the page reads it, so a reader without script turns months too.
 		cfg := gallery.DatePickerDemoFor(ctx, app.QueryFromContext(ctx).Get("month"))
 		return ui.DatePicker(cfg)
-	case "sortablelist":
-		return kanbanDemo(ctx)
 	case "optimisticcreate":
 		return optimisticCreateDemo(ctx)
 	case "optimisticdelete":
@@ -239,7 +184,22 @@ func (s *ComponentShowcaseScreen) demoStage(ctx context.Context) render.HTML {
 	)
 }
 
+func (s *ComponentShowcaseScreen) crumbs(ctx context.Context) render.HTML {
+	group := groupForComponent(s.Entry.Slug)
+	return docpage.Crumbs(ctx, "Components", []ui.Crumb{
+		{Text: "Components", Href: "/components/"},
+		{Text: group.Name, Href: "/components/#" + group.ID},
+		{Text: s.Entry.Name, Current: true},
+	})
+}
+
 func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
+	if s.Entry.Slug == "datatable" {
+		return invoiceGuide(ctx)
+	}
+	if guide := componentGuides[s.Entry.Slug]; guide.published() {
+		return guide.render(ctx, s)
+	}
 	pkg := componentPkg(s.Entry.Slug)
 	head := ui.PageHeader(ui.PageHeaderConfig{
 		Eyebrow:  s.Entry.Category,
@@ -248,37 +208,26 @@ func (s *ComponentShowcaseScreen) RenderCtx(ctx context.Context) render.HTML {
 		// Real source package, linked to its API docs: the per-component
 		// usage/reference link.
 		Actions: ui.Link(ui.LinkConfig{
-			Href:       "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/" + pkg,
-			Text:       pkg + " ↗",
-			ExtraAttrs: html.Attrs{"rel": "external"},
+			Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/" + pkg,
+			Text:     pkg + " ↗",
+			External: true,
 		}),
 	})
 
-	// Narrow (no-rail) docpage: breadcrumb + head + live demo + usage
-	// code, the article centered in the shell the site's docpage
-	// package draws.
-	return docpage.Render(docpage.Config{
-		Framed: true,
-		Crumbs: []ui.Crumb{
-			{Text: "Components", Href: "/components/"},
-			{Text: s.Entry.Category, Href: "/components/#" + categorySlug(s.Entry.Category)},
-			{Text: s.Entry.Name, Current: true},
-		},
-		CrumbsLabel: "Components",
-	},
-		ui.Stack(ui.StackConfig{Gap: ui.Gap2XL},
-			head,
-			// Demo panel. Components that render a self-contained live
-			// instance are labeled "Live"; ones that show an explanatory
-			// note (need per-page wiring) are labeled "Note".
-			s.demoStage(ctx),
-			// The site-local registered behaviour (behavior_ping.go), on the
-			// Button page: proof a host package ships behaviour the same way
-			// it ships a stylesheet.
-			s.registeredBehaviorSection(),
-			// Example code, the Go that produced the live demo above.
-			s.usage(),
-		),
+	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL},
+		head,
+		// Demo panel. Components that render a self-contained live
+		// instance are labeled "Live"; ones that show an explanatory
+		// note (need per-page wiring) are labeled "Note".
+		s.demoStage(ctx),
+		componentCLI(s.Entry.Slug),
+		// The site-local registered behaviour (behavior_ping.go), on the
+		// Button page: proof a host package ships behaviour the same way
+		// it ships a stylesheet.
+		s.registeredBehaviorSection(),
+		// Example code, the Go that produced the live demo above.
+		s.usage(),
+		headlessSection(s.Entry.Slug, s.Entry.Name),
 	)
 }
 

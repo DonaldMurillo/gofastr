@@ -1,22 +1,7 @@
 package main
 
-// =============================================================================
-// axe-core accessibility gate for every site page.
-//
-// The reusable harness lives in internal/axetest: it embeds the vendored
-// axe engine, exports the Violation types, the chromedp browser/tab factories,
-// the load-bearing color-scheme Prepare step, and Scan (inject axe, run it
-// against the current DOM, filter by allowlist). This file keeps only what is
-// specific to the site gate: the page list, the allowlist with its
-// justifications, and the gate Test.
-//
-// Every page is scanned under BOTH color schemes (see axetest.Schemes) so the
-// result does not depend on the host OS appearance / prefers-color-scheme.
-//
-// To defer a rule: add it to axeRuleAllowlist with a justification. To skip a
-// page: add its slug to axePageAllowlist. The bar is zero un-allowlisted
-// violations across the whole catalog + key static pages.
-// =============================================================================
+// axe-core accessibility gate for every site page (desktop + mobile, light + dark).
+// The reusable harness lives in framework/testkit/axetest.
 
 import (
 	"context"
@@ -150,9 +135,14 @@ func axePages(t *testing.T) []string {
 	for _, d := range flatDocs() {
 		out = append(out, "/docs/"+d.Slug)
 	}
+	for _, g := range headlessGroups {
+		for _, spec := range g.Specs {
+			out = append(out, headlessPath(spec.Name))
+		}
+	}
 	out = append(out,
 		"/", "/get-started", "/docs/", "/examples", "/examples/workspace", "/kiln",
-		"/philosophy", "/seo", "/seo-bundle", "/components/",
+		"/philosophy", "/seo", "/seo-bundle", "/components/", "/headless/",
 	)
 	// Acme Tracker, the tree-layout showcase: the overview (deferred
 	// aside), a project list and an issue (the project layer and its
@@ -264,7 +254,8 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	// would double the suite, so only the pages whose responsive layout is most
 	// likely to collapse tap targets below the 24px WCAG 2.2 target-size floor.
 	mobileSubset := []string{
-		"/", "/get-started", "/components/", "/components/datatable",
+		"/", "/philosophy", "/get-started", "/components/", "/headless/",
+		"/headless/button", "/headless/table", "/components/datatable",
 		"/components/filtertoolbar", "/components/multiselect",
 		"/components/recordsummary", "/components/metricband",
 		"/components/toggleaction", "/components/pagination",

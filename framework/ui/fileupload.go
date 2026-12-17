@@ -129,6 +129,12 @@ func fileUploadCSS(_ style.Theme) string {
 .fui-upload-field:has(.fui-upload__input:disabled) {
   opacity: var(--opacity-muted, 0.6);
 }
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone {
+  cursor: not-allowed;
+}
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone:hover {
+  border-color: var(--color-border, #E4E4E7);
+}
 .fui-upload {
   display: grid;
   gap: var(--spacing-xs, 2px);

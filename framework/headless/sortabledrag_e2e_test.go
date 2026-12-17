@@ -137,20 +137,30 @@ func TestE2E_SortablePointerDragMovesOnRelease(t *testing.T) {
 
 func sortablePointerDragMovesOnRelease(t *testing.T, kind string) {
 	b, commits := sortableServer(t, sortableLayout+sortablePage(
-		SortableItem{Key: "a", Label: "Alpha"},
+		SortableItem{Key: "a", Label: "Alpha", Preview: render.Tag("strong", map[string]string{"id": "title"}, render.Text("Alpha <draft>"))},
 		SortableItem{Key: "b", Label: "Beta"},
 		SortableItem{Key: "c", Label: "Gamma"},
 	), false)
 	ctx := behaviorPage(t, b)
 	var mid, marks, dragging string
+	var preview bool
 	chromedptest.MustDo(t, ctx,
 		pointerPress(kind, gripOf("a"), lowerHalfOf("b")),
+		chromedptest.EvalInto(`(() => {
+			const ghost = document.querySelector('.is-drag-preview');
+			return !!ghost && ghost.inert && ghost.getAttribute('aria-hidden') === 'true' &&
+				ghost.querySelector('strong')?.textContent === 'Alpha <draft>' &&
+				!ghost.matches('[data-hui-sortable-item]') && !ghost.querySelector('[id], [data-hui-sort-key]');
+		})()`, &preview),
 		chromedptest.EvalInto(sortOrder, &mid),
 		chromedptest.EvalInto(`Array.from(document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target')).map(function(e){return (e.getAttribute('data-hui-sort-key')||'list')+':'+e.className;}).join(' ')`, &marks),
 		chromedptest.EvalInto(`document.querySelector('[data-hui-sort-key="a"]').className`, &dragging),
 	)
 	if mid != "a,b,c" {
 		t.Fatalf("the row moved while the pointer did: %q, want a,b,c until release", mid)
+	}
+	if !preview {
+		t.Fatal("drag should show an inert preview without duplicating a sortable row")
 	}
 	if marks != "b:is-drop-after" {
 		t.Fatalf("the landing mark reads %q, want b:is-drop-after", marks)
@@ -162,7 +172,7 @@ func sortablePointerDragMovesOnRelease(t *testing.T, kind string) {
 	chromedptest.MustDo(t, ctx,
 		pointerRelease(kind, lowerHalfOf("b")),
 		chromedptest.EvalInto(sortOrder, &after),
-		chromedptest.EvalInto(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target,.is-dragging').length + ''`, &left),
+		chromedptest.EvalInto(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target,.is-dragging,.is-drag-preview').length + ''`, &left),
 	)
 	if after != "b,a,c" {
 		t.Fatalf("the release left the order %q, want b,a,c", after)
@@ -175,6 +185,45 @@ func sortablePointerDragMovesOnRelease(t *testing.T, kind string) {
 	}
 	if len(commits.get()) != 1 || (commits.get())[0] != "b,a,c" {
 		t.Fatalf("the drop committed %q, want exactly [b,a,c]", commits.get())
+	}
+}
+
+func TestE2E_SortablePreviewResizesAtEdge(t *testing.T) {
+	server, _ := sortableServer(t, sortableLayout+sortablePage(
+		SortableItem{Key: "a", Label: "Alpha", Preview: render.Tag("strong", nil, render.Text("A"))},
+		SortableItem{Key: "b", Label: "Beta"},
+	), false)
+	ctx := behaviorPage(t, server)
+	const edge = `({x: innerWidth - 10, y: innerHeight / 2})`
+	chromedptest.MustDo(t, ctx,
+		pointerPress("mouse", gripOf("a"), edge),
+		waitFor(`document.querySelector('.is-drag-preview').getBoundingClientRect().right >= innerWidth - 9`),
+	)
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.is-drag-preview strong').textContent = 'Expanded ticket details'`),
+		waitFor(`Math.abs(document.querySelector('.is-drag-preview').getBoundingClientRect().right - innerWidth + 8) < 1`),
+		pointerRelease("mouse", edge),
+	)
+}
+
+func TestE2E_SortableReducedMotion(t *testing.T) {
+	server, _ := sortableServer(t, sortableLayout+sortablePage(
+		SortableItem{Key: "a", Label: "Alpha", Content: render.Text("Expanded details")},
+		SortableItem{Key: "b", Label: "Beta"},
+	), false)
+	ctx := behaviorPage(t, server)
+	var preview, order string
+	var animated bool
+	chromedptest.MustDo(t, ctx,
+		emulateReducedMotion(),
+		pointerPress("mouse", gripOf("a"), lowerHalfOf("b")),
+		chromedptest.EvalInto(`document.querySelector('.is-drag-preview').textContent`, &preview),
+		pointerRelease("mouse", lowerHalfOf("b")),
+		chromedptest.EvalInto(`document.getAnimations().some(motion => motion.id === 'headless-sortabledrag')`, &animated),
+		chromedptest.EvalInto(sortOrder, &order),
+	)
+	if preview != "Alpha" || animated || order != "b,a" {
+		t.Fatalf("reduced motion: preview = %q, animated = %t, order = %q", preview, animated, order)
 	}
 }
 
@@ -351,7 +400,7 @@ func TestE2E_SortablePointerDragCancels(t *testing.T) {
 				c.end,
 				chromedp.Sleep(300*time.Millisecond),
 				chromedptest.EvalInto(sortOrder, &order),
-				chromedptest.EvalInto(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target,.is-dragging').length + ''`, &left),
+				chromedptest.EvalInto(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target,.is-dragging,.is-drag-preview').length + ''`, &left),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -595,11 +644,11 @@ func TestE2E_SortableDropOnANestedListStaysInIt(t *testing.T) {
 
 func TestSortableSkipsListsInsideMovingRow(t *testing.T) {
 	child := SortableList(SortableListProps{
-		ID: "child", Group: "board", Label: "Child",
+		ID: "child", Group: "board", Label: "Child", RPCPath: "/commit",
 		Items: []SortableItem{{Key: "inside", Label: "Inside"}},
 	}, nil)
 	parent := SortableList(SortableListProps{
-		ID: "parent", Group: "board", Label: "Parent",
+		ID: "parent", Group: "board", Label: "Parent", RPCPath: "/commit",
 		Items: []SortableItem{{Key: "moving", Label: "Moving", Content: child}},
 	}, nil)
 	peer := SortableList(SortableListProps{ID: "peer", Group: "board", Label: "Peer", RPCPath: "/commit"}, nil)

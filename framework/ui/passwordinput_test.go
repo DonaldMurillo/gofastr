@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
@@ -40,26 +41,28 @@ func TestPasswordInputEmitsTypePassword(t *testing.T) {
 
 // The reveal button is the headless module's contract: data-hui-reveal
 // on the button, data-hui-affix on the shell, data-hui-affix-input on
-// the input. It is a toggle button: one name and one word, with
-// aria-pressed the state, and no second name for the module to swap
-// to. The retired passwordinput.js module bound none of these.
+// the input. It is an action button without aria-pressed: the visible
+// word and accessible name swap between Show / Show password and Hide /
+// Hide password so both sighted and screen-reader users get the next
+// action cleanly. The retired passwordinput.js module bound none of these.
 func TestPasswordInputEmitsTheHeadlessRevealHooks(t *testing.T) {
 	h := string(PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw"}))
 	for _, want := range []string{
 		`type="button"`,
 		`data-hui-reveal`,
+		`data-hui-reveal-hide="Hide"`,
+		`data-hui-reveal-hide-label="Hide password"`,
 		`data-hui-affix`,
 		`data-hui-affix-input`,
 		`aria-label="Show password"`,
-		`aria-pressed="false"`,
 		`>Show<`,
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("reveal contract missing %q:\n%s", want, h)
 		}
 	}
-	if strings.Contains(h, "data-hui-hide-") || strings.Contains(h, "Hide") {
-		t.Errorf("the reveal button ships a second name or word to swap to:\n%s", h)
+	if strings.Contains(h, "aria-pressed") {
+		t.Errorf("the reveal button must not set aria-pressed while swapping Show/Hide labels:\n%s", h)
 	}
 }
 
@@ -182,5 +185,30 @@ func TestPasswordInputCarriesTheFieldsWiring(t *testing.T) {
 	}
 	if strings.Contains(h, `id="ignored"`) {
 		t.Errorf("the field's id must win over the config's own:\n%s", h)
+	}
+}
+
+func TestPasswordInputDisabled(t *testing.T) {
+	h := string(PasswordInput(PasswordInputConfig{
+		Name: "pw", ID: "pw", Disabled: true,
+	}))
+	input := extraAttrsOpeningTag(t, h, "input")
+	if !strings.Contains(input, "disabled") {
+		t.Errorf("Disabled=true must disable the password input:\n%s", input)
+	}
+	btn := extraAttrsOpeningTag(t, h, "button")
+	if !strings.Contains(btn, "disabled") {
+		t.Errorf("Disabled=true must disable the reveal button:\n%s", btn)
+	}
+	css := passwordInputCSS(style.Theme{})
+	for _, want := range []string{
+		".fui-password:has(> .fui-password__input:disabled)",
+		"background: var(--color-surface-soft, #F4F4F5);",
+		".fui-password__input:disabled",
+		"color: var(--color-text-muted, #52525B);",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("passwordInputCSS missing %q:\n%s", want, css)
+		}
 	}
 }

@@ -122,12 +122,10 @@ func TestPaginationTypedPropsAndIslandPosture(t *testing.T) {
 // DataTable passes its Island into a pager that has none, so a pager
 // on an island table swaps the same region the table's sort does.
 func TestDataTableSharesItsIslandWithThePager(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns:    []Column{{Key: "name", Header: "Name", Sortable: true}},
-		Rows:       []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}},
+	h := string(DataTableRows(DataTableConfig{
 		Island:     headless.Island{Endpoint: "/island/rows", Signal: "rows"},
 		Pagination: &PaginationConfig{Pages: 2, Page: 1},
-	}))
+	}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	if !strings.Contains(h, `data-cui-rpc="/island/rows?p=2"`) {
 		t.Errorf("the pager did not inherit the table's island:\n%s", h)
 	}

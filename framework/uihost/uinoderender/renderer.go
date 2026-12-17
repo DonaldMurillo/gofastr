@@ -252,7 +252,7 @@ func (r *Renderer) renderDataTable(n uinodev1.Node) (render.HTML, error) {
 		}
 		rows[i] = ui.Row{Cells: cells}
 	}
-	return ui.DataTable(ui.DataTableConfig{Columns: cols, Rows: rows, Ctx: r.ctx}), nil
+	return ui.DataTableRows(ui.DataTableConfig{Ctx: r.ctx}, cols, rows), nil
 }
 
 func (r *Renderer) renderButton(n uinodev1.Node) (render.HTML, error) {

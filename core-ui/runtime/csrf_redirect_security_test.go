@@ -235,6 +235,9 @@ const win = {
   history: { state: null, scrollRestoration: 'auto', pushState() {}, replaceState() {} },
   URL, URLSearchParams, Headers, Map, Set, WeakMap, WeakSet, Promise, FormData, AbortController,
   CustomEvent: class {}, CSS: { escape: (s) => s },
+  // rpc.js marks a trigger busy through the prototype (a form control's
+  // name shadows the form's method); these forward to the fake's own.
+  Element: { prototype: { setAttribute(n, v) { return this.setAttribute(n, v); }, removeAttribute(n) { return this.removeAttribute(n); } } },
   sessionStorage: { getItem: () => null, setItem() {} },
   scrollX: 0, scrollY: 0, scrollTo() {},
   addEventListener() {}, dispatchEvent() {}, setTimeout: () => 0, clearTimeout() {},
@@ -294,7 +297,7 @@ const vm = require('vm');
 const coreJS = ` + mustJSONString(t, coreJS) + `;
 const rpcJS = ` + mustJSONString(t, rpcJS) + `;
 async function run(respURL) {
-  const assigned = [];
+  const assigned = [], results = [];
   const doc = {
     documentElement: { setAttribute() {}, removeAttribute() {}, style: {} },
     head: { querySelector: () => null, querySelectorAll: () => [], append() {}, appendChild() {} },
@@ -310,7 +313,12 @@ async function run(respURL) {
     history: { state: null, scrollRestoration: 'auto', pushState() {}, replaceState() {} },
     URL, URLSearchParams, Headers, Map, Set, WeakMap, WeakSet, Promise,
     FormData: class { constructor() {} forEach() {} keys() { return [][Symbol.iterator](); } getAll() { return []; } [Symbol.iterator]() { return [][Symbol.iterator](); } },
-    CustomEvent: class {}, CSS: { escape: (s) => s },
+    CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } }, CSS: { escape: (s) => s },
+    // rpc.js calls a form's DOM methods through the prototypes (a
+    // control's name shadows them); these forward to the fake form's own.
+    Node: { prototype: Object.defineProperty({}, 'isConnected', { get() { return this.isConnected; } }) },
+    HTMLFormElement: { prototype: Object.defineProperty({}, 'elements', { get() { return this.elements || []; } }) },
+    Element: { prototype: { dispatchEvent(e) { return this.dispatchEvent(e); }, querySelector(s) { return this.querySelector(s); }, setAttribute(n, v) { return this.setAttribute(n, v); }, removeAttribute(n) { return this.removeAttribute(n); } } },
     sessionStorage: { getItem: () => null, setItem() {} },
     scrollX: 0, scrollY: 0, scrollTo() {},
     addEventListener() {}, dispatchEvent() {}, setTimeout: () => 0, clearTimeout() {},
@@ -327,10 +335,11 @@ async function run(respURL) {
     tagName: 'FORM', isConnected: true,
     hasAttribute: (k) => k === 'data-cui-spa',
     getAttribute: (k) => k === 'action' ? '/submit' : (k === 'method' ? 'POST' : null),
-    setAttribute() {}, removeAttribute() {}, querySelector: () => null, dispatchEvent() {},
+    setAttribute() {}, removeAttribute() {}, querySelector: () => null,
+    dispatchEvent(e) { if (e && e.type === 'gofastr:formresult') results.push(e.detail && e.detail.ok); },
   };
   await win.__gofastr.dispatchRPC(form, null, { confirmed: true });
-  return assigned;
+  return { assigned, results };
 }
 (async () => {
   const out = {
@@ -341,17 +350,24 @@ async function run(respURL) {
 })();
 `
 	raw := runNodeScript(t, harness)
+	type runOut struct {
+		Assigned []string `json:"assigned"`
+		Results  []bool   `json:"results"`
+	}
 	var got struct {
-		Same  []string `json:"same"`
-		Cross []string `json:"cross"`
+		Same  runOut `json:"same"`
+		Cross runOut `json:"cross"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatalf("unmarshal %s: %v", raw, err)
 	}
-	if len(got.Same) != 1 || !strings.HasSuffix(got.Same[0], "/landing") {
-		t.Errorf("same-origin form redirect lost assign: %v", got.Same)
+	if len(got.Same.Assigned) != 1 || !strings.HasSuffix(got.Same.Assigned[0], "/landing") {
+		t.Errorf("same-origin form redirect lost assign: %v", got.Same.Assigned)
 	}
-	if len(got.Cross) != 0 {
-		t.Errorf("SECURITY: _dispatchPlainForm called location.assign on cross-origin resp.url: %v", got.Cross)
+	if len(got.Cross.Assigned) != 0 {
+		t.Errorf("SECURITY: _plainForm called location.assign on cross-origin resp.url: %v", got.Cross.Assigned)
+	}
+	if len(got.Cross.Results) != 1 || got.Cross.Results[0] {
+		t.Errorf("cross-origin redirect formresult = %v, want [false]", got.Cross.Results)
 	}
 }

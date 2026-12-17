@@ -36,6 +36,7 @@ var zooNotes = map[string]string{
 	"button-class":  "the button classes are fui-button*",
 	"action":        "an unsafe FormConfig.Action panics",
 	"sorthref":      "ui.DataTableConfig loses SortHrefPattern",
+	"table":         "ui.DataTable takes typed records",
 	"tokens":        "the ten legacy token aliases",
 	"siteheader":    "ui.SiteHeader, ui.SiteFooter and ui.DocLayout are deleted",
 	"registerstyle": "BREAKING - registry.RegisterStyle panics on a name outside",

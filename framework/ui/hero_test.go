@@ -22,8 +22,9 @@ func TestHeroSplitMobileTrackCanShrink(t *testing.T) {
 func TestHeroExtraAttrsOnRoot(t *testing.T) {
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
-		"single": Hero(HeroConfig{Title: "T", ExtraAttrs: extra}),
-		"split":  Hero(HeroConfig{Title: "T", Media: render.Raw("<img src=x>"), ExtraAttrs: extra}),
+		"single":   Hero(HeroConfig{Title: "T", ExtraAttrs: extra}),
+		"split":    Hero(HeroConfig{Title: "T", Media: render.Raw("<img src=x>"), ExtraAttrs: extra}),
+		"centered": Hero(HeroConfig{Title: "T", Centered: true, Media: render.Raw("<img src=x>"), ExtraAttrs: extra}),
 	} {
 		root := string(h)[:strings.Index(string(h), ">")+1]
 		if !strings.Contains(root, `data-test="hook"`) {
@@ -60,5 +61,26 @@ func TestHeroLedeAndFooterSlots(t *testing.T) {
 	i := strings.Index(bare, "fui-hero__copy")
 	if i < 0 || strings.Contains(bare[i:i+strings.Index(bare[i:], ">")], "data-cui-internal") {
 		t.Errorf("a copy column holding a caller slot must not be marked internal:\n%s", bare)
+	}
+}
+
+func TestHeroHeadingLevel(t *testing.T) {
+	def := string(Hero(HeroConfig{Title: "Default"}))
+	if !strings.Contains(def, `<h1 class="fui-hero__title"`) {
+		t.Errorf("default Hero must render <h1>:\n%s", def)
+	}
+	nested := string(Hero(HeroConfig{Title: "Nested", HeadingLevel: 3}))
+	if !strings.Contains(nested, `<h3 class="fui-hero__title"`) || strings.Contains(nested, "<h1") {
+		t.Errorf("Hero with HeadingLevel 3 must render <h3>:\n%s", nested)
+	}
+	for _, bad := range []int{-1, 7} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("Hero HeadingLevel %d must panic", bad)
+				}
+			}()
+			Hero(HeroConfig{Title: "Bad", HeadingLevel: bad})
+		}()
 	}
 }

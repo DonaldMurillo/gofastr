@@ -27,43 +27,43 @@ func TestE2E_ConditionalField_HiddenUntilTheWatchedControlMatches(t *testing.T) 
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
-	var regionHidden, couponDisabled bool
+	var regionHidden, hostDisabled bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/conditionalfield"),
 		pageReady(),
-		// The module arms with its first sync: region hidden, coupon off.
-		waitFor(`document.querySelector('[data-hui-when]').hidden && document.querySelector('input[name="coupon"]').disabled`),
+		// The module arms with its first sync: region hidden, registry host off.
+		waitFor(`document.querySelector('[data-hui-when]').hidden && document.querySelector('input[name="guide-host"]').disabled`),
 		chromedptest.EvalInto(`document.querySelector('[data-hui-when]')?.hidden || false`, &regionHidden),
-		chromedptest.EvalInto(`document.querySelector('input[name="coupon"]')?.disabled || false`, &couponDisabled),
+		chromedptest.EvalInto(`document.querySelector('input[name="guide-host"]')?.disabled || false`, &hostDisabled),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if !regionHidden {
-		t.Errorf("the region should be hidden while the watched radio is on free (the gallery fixture checks free)")
+		t.Errorf("the region should be hidden while the watched radio is on cloud")
 	}
-	if !couponDisabled {
-		t.Errorf("the coupon control inside the hidden region should be disabled, so nothing hidden submits")
+	if !hostDisabled {
+		t.Errorf("the control inside the hidden region should be disabled, so nothing hidden submits")
 	}
 
 	// Choosing the watched value shows the region again and hands
 	// the control back.
-	var shown, couponEnabled bool
+	var shown, hostEnabled bool
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`(() => {
-			const pro = document.querySelector('input[name="plan"][value="pro"]');
-			if (pro) pro.click();
+			const self = document.querySelector('input[name="guide-target"][value="self"]');
+			if (self) self.click();
 		})()`),
-		waitFor(`!document.querySelector('[data-hui-when]').hidden && !document.querySelector('input[name="coupon"]').disabled`),
+		waitFor(`!document.querySelector('[data-hui-when]').hidden && !document.querySelector('input[name="guide-host"]').disabled`),
 		chromedptest.EvalInto(`!document.querySelector('[data-hui-when]').hidden`, &shown),
-		chromedptest.EvalInto(`!document.querySelector('input[name="coupon"]').disabled`, &couponEnabled),
+		chromedptest.EvalInto(`!document.querySelector('input[name="guide-host"]').disabled`, &hostEnabled),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if !shown {
 		t.Error("choosing the watched value never showed the region")
 	}
-	if !couponEnabled {
-		t.Error("the coupon control stayed disabled after the region showed")
+	if !hostEnabled {
+		t.Error("the control stayed disabled after the region showed")
 	}
 }
 

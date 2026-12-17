@@ -68,11 +68,13 @@ func TestPageUpdatesInPlace(t *testing.T) {
 	}
 
 	var titles string
+	var firstPageRows int
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](pageInput+`.value = 'walrus'`),
 		chromedp.SendKeys(chromedp.CSS(`[data-search-page-input]`), "\r"),
 		chromedp.Poll[chromedp.Void](pageStatus+` === '25 results for “walrus”' && !!document.querySelector('[data-search-page-pager] a[href*="page=2"]')`,
 			chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-search-page-list] > li').length`, &firstPageRows),
 		chromedp.Click(chromedp.CSS(`[data-search-page-pager] a[href*="page=2"]`)),
 		chromedp.Poll[chromedp.Void](`location.search.includes('page=2') && document.querySelectorAll('[data-search-page-list] > li').length === 5`,
 			chromedp.WithPollingTimeout(5*time.Second)),
@@ -80,6 +82,9 @@ func TestPageUpdatesInPlace(t *testing.T) {
 		chromedptest.EvalInto(pageTitles, &titles),
 	); err != nil {
 		t.Fatalf("submit and page: %v", err)
+	}
+	if firstPageRows != 20 {
+		t.Errorf("live first page has %d rows, want all 20", firstPageRows)
 	}
 	if !kept {
 		t.Error("submitting or paging reloaded the page")

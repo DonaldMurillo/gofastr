@@ -135,7 +135,7 @@ func ShortcutList(ctx context.Context, items []ShortcutItem) render.HTML {
 	for _, it := range items {
 		rows = append(rows, render.Tag("div", map[string]string{"class": "fui-shortcut-list__row", "data-cui-internal": ""},
 			render.Tag("dt", map[string]string{"class": "fui-shortcut-list__label"}, render.Text(it.Label)),
-			render.Tag("dd", map[string]string{"class": "fui-shortcut-list__keys"}, ShortcutHint(ShortcutHintConfig{Chord: it.Chord, Ctx: ctx})),
+			render.Tag("dd", map[string]string{"class": "fui-shortcut-list__keys"}, ShortcutHint(ShortcutHintConfig{Chord: it.Chord, AlwaysShow: true, Ctx: ctx})),
 		))
 	}
 	return shortcutListStyle.WrapHTML(render.Tag("dl", map[string]string{"class": "fui-shortcut-list"}, rows...))

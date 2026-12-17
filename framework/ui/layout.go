@@ -263,8 +263,15 @@ func Box(cfg BoxConfig, children ...render.HTML) render.HTML {
 	if cfg.Outlined {
 		cls += " fui-box--outlined"
 	}
+	extra := headless.Safe(cfg.ExtraAttrs, "class", "id")
 	if cfg.Bounded {
 		cls += " fui-box--bounded"
+		if extra == nil {
+			extra = html.Attrs{}
+		}
+		if _, ok := extra["tabindex"]; !ok {
+			extra["tabindex"] = "0"
+		}
 	}
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
@@ -272,7 +279,7 @@ func Box(cfg BoxConfig, children ...render.HTML) render.HTML {
 	return layoutStyle.WrapHTML(html.Div(html.DivConfig{
 		Class:      cls,
 		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
+		ExtraAttrs: extra,
 	}, children...))
 }
 

@@ -22,18 +22,13 @@ func sweepDataPanics(t *testing.T, want string, fn func()) {
 }
 
 func TestSweepDataCardsWrapEachCellInOneValue(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns:    []Column{{Key: "role", Header: "Role"}},
-		Rows:       []Row{{Cells: map[string]render.HTML{"role": `Role <b>·</b> billing`}}},
+	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveCards,
-	}))
+	}, []Column{{Key: "role", Header: "Role"}}, []Row{{Cells: map[string]render.HTML{"role": `Role <b>·</b> billing`}}}))
 	if !strings.Contains(h, `<span class="fui-data-table__value">Role <b>·</b> billing</span>`) {
 		t.Errorf("a cards-mode cell is not one value element:\n%s", h)
 	}
-	h = string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "role", Header: "Role"}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"role": "x"}}},
-	}))
+	h = string(DataTableRows(DataTableConfig{}, []Column{{Key: "role", Header: "Role"}}, []Row{{Cells: map[string]render.HTML{"role": "x"}}}))
 	if strings.Contains(h, "fui-data-table__value") {
 		t.Errorf("a scroll-mode cell is wrapped:\n%s", h)
 	}
@@ -46,17 +41,14 @@ func TestSweepDataTruncateExcludesWrapAndFit(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			sweepDataPanics(t, "Truncate with Wrap or Fit", func() {
-				DataTable(DataTableConfig{Columns: []Column{col}})
+				DataTableRows(DataTableConfig{}, []Column{col}, nil)
 			})
 		})
 	}
 }
 
 func TestSweepDataTableStatusIsVisuallyHidden(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "a", Header: "A", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"a": "x"}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "a", Header: "A", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"a": "x"}}}))
 	at := strings.Index(h, `role="status"`)
 	if at < 0 {
 		t.Fatalf("no status span:\n%s", h)

@@ -109,3 +109,58 @@ func TestE2E_ChordSkipsRichTextEditors(t *testing.T) {
 		t.Errorf(`"?" (typed with Shift) fired %d times, want 1`, got.Help)
 	}
 }
+
+// Shortcut chords accept the same aliases ShortcutHint documents (Esc, Space,
+// Up, Opt, Control), and Alt+<alnum> matches e.code when macOS Option composes
+// a non-ASCII e.key (such as Option+R -> "®"), while still refusing extra Shift.
+func TestE2E_ChordMatchesAliasesAndMacOptionCode(t *testing.T) {
+	page := `<button type="button" data-hui-shortcut-click="Alt+R" onclick="window.__altR=(window.__altR||0)+1">Refresh</button>` +
+		`<button type="button" data-hui-shortcut-click="Opt+K" onclick="window.__optK=(window.__optK||0)+1">OptK</button>` +
+		`<button type="button" data-hui-shortcut-click="Esc" onclick="window.__esc=(window.__esc||0)+1">Esc</button>` +
+		`<button type="button" data-hui-shortcut-click="Space" onclick="window.__space=(window.__space||0)+1">Space</button>` +
+		`<button type="button" data-hui-shortcut-click="Up" onclick="window.__up=(window.__up||0)+1">Up</button>`
+	b := startBehaviorServer(t, page)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, controlsLoadedExpr(NavigationBehaviorName)) {
+		t.Fatal("the chord marker never loaded headless-navigation")
+	}
+	var got struct {
+		AltR  int `json:"altR"`
+		OptK  int `json:"optK"`
+		Esc   int `json:"esc"`
+		Space int `json:"space"`
+		Up    int `json:"up"`
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](
+			// macOS Option+R produces e.key="®", e.code="KeyR".
+			`document.dispatchEvent(new KeyboardEvent('keydown',{key:'®',code:'KeyR',altKey:true,bubbles:true,cancelable:true}));`+
+				// Shift+Option+R must not fire "Alt+R".
+				`document.dispatchEvent(new KeyboardEvent('keydown',{key:'‰',code:'KeyR',altKey:true,shiftKey:true,bubbles:true,cancelable:true}));`+
+				// macOS Option+K with "Opt+K" alias.
+				`document.dispatchEvent(new KeyboardEvent('keydown',{key:'˚',code:'KeyK',altKey:true,bubbles:true,cancelable:true}));`+
+				// Alias keys: Esc -> Escape, Space -> " ", Up -> ArrowUp.
+				`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));`+
+				`document.dispatchEvent(new KeyboardEvent('keydown',{key:' ',code:'Space',bubbles:true,cancelable:true}));`+
+				`document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',code:'ArrowUp',bubbles:true,cancelable:true}));`,
+		),
+		chromedptest.EvalInto(`({altR: window.__altR||0, optK: window.__optK||0, esc: window.__esc||0, space: window.__space||0, up: window.__up||0})`, &got),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got.AltR != 1 {
+		t.Errorf("Alt+R (macOS Option+R) fired %d times, want 1", got.AltR)
+	}
+	if got.OptK != 1 {
+		t.Errorf("Opt+K fired %d times, want 1", got.OptK)
+	}
+	if got.Esc != 1 {
+		t.Errorf("Esc fired %d times, want 1", got.Esc)
+	}
+	if got.Space != 1 {
+		t.Errorf("Space fired %d times, want 1", got.Space)
+	}
+	if got.Up != 1 {
+		t.Errorf("Up fired %d times, want 1", got.Up)
+	}
+}

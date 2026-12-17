@@ -87,3 +87,64 @@ func TestSSRErrorClearedOnJSSuccess(t *testing.T) {
 		t.Errorf("after a successful retry:\n got %s\nwant %s", state, want)
 	}
 }
+
+// TestSSRExternalErrorClearedOnJSSuccess: the only error the server
+// rendered sits on a control outside the form, associated by form="f",
+// and the first retry succeeds with the formerrors module not loaded.
+// The error still has to go, on the data-cui-rpc path and the plain
+// bridge alike. Before the fix both looked for an error inside the form
+// only, so they never loaded the module and the message stayed.
+func TestSSRExternalErrorClearedOnJSSuccess(t *testing.T) {
+	outside := map[string]string{
+		"field": `<div data-hui-field=""><label for="x">X</label>
+  <input id="x" name="x" form="f" value="" aria-invalid="true" aria-describedby="x-error">
+  <p id="x-error" role="alert" data-hui-field-error="">X was wrong</p></div>`,
+		"bare choice": `<label data-hui-choice=""><input type="checkbox" id="x" name="x" form="f" value="yes" aria-invalid="true" aria-describedby="x-error"> X</label>
+<p id="x-error" role="alert" data-hui-field-error="">X was wrong</p>`,
+	}
+	forms := map[string]string{
+		"rpc":   `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">`,
+		"plain": `<form id="f" action="/rpc/save" method="POST" enctype="application/json">`,
+	}
+	for kind, open := range forms {
+		for shape, field := range outside {
+			page := `<!doctype html><html><head><title>external ssr error</title></head><body>
+<section>` + field + `</section>
+` + open + `
+  <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value="a@b.c"></div>
+  <button type="submit" id="go">Save</button>
+</form>
+<script src="/__gofastr/runtime.js"></script>
+</body></html>`
+			t.Run(kind+" "+shape, func(t *testing.T) { runExternalErrorSuccess(t, page) })
+		}
+	}
+}
+
+// runExternalErrorSuccess serves page, whose control x outside the form
+// shows the server's error, submits the form to a 200 and reports what
+// x still shows.
+func runExternalErrorSuccess(t *testing.T, page string) {
+	srv := formErrorsServer(t, page, func(int32) (int, string) {
+		return http.StatusOK, `{"ok":true}`
+	})
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var cold bool
+	var state string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedptest.EvalInto(`!window.__gofastr?.loadedModules?.formerrors`, &cold),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('x-error').textContent === ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`(document.getElementById('x').getAttribute('aria-invalid') || '') + '|' + document.getElementById('x-error').textContent`, &state),
+	); err != nil {
+		t.Fatalf("chromedp: %v (the external control's server error stayed after a successful retry)", err)
+	}
+	if !cold {
+		t.Fatal("fixture: the formerrors module loaded before the retry")
+	}
+	if state != "|" {
+		t.Errorf("the external control after a successful retry reads %q (aria-invalid|message), want both cleared", state)
+	}
+}

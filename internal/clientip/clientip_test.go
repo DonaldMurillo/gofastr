@@ -45,3 +45,19 @@ func TestProxiesZeroValueTrustsNothing(t *testing.T) {
 		t.Fatal("bare IP with a port must match")
 	}
 }
+
+func TestMustParseProxiesPanicsOnMalformed(t *testing.T) {
+	if p := MustParseProxies("test", []string{"", " ", "10.0.0.1"}); !p.ContainsAddr("10.0.0.1:80") {
+		t.Fatal("blank entries should be skipped while valid entries parse")
+	}
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected panic on malformed proxy entry")
+		}
+		if s, ok := r.(string); !ok || s != `test.TrustedProxies: "not-an-ip" is neither an IP address nor a CIDR` {
+			t.Fatalf("unexpected panic: %v", r)
+		}
+	}()
+	MustParseProxies("test.TrustedProxies", []string{"10.0.0.1", "not-an-ip"})
+}

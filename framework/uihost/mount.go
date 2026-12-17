@@ -178,7 +178,7 @@ func (ds *UIHost) mountPageLLMMD(r *router.Router) {
 
 	r.Get("/llm-pages.md", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		setPageMarkdownHeaders(w)
-		w.Write([]byte(app.AppLLMMDCtx(app.WithRequest(req.Context(), req), coreApp)))
+		w.Write([]byte(app.AppLLMMDCtx(ds.requestCtx(req.Context(), req), coreApp)))
 	}))
 
 	seen := make(map[string]bool)
@@ -193,29 +193,6 @@ func (ds *UIHost) mountPageLLMMD(r *router.Router) {
 		sc := screen
 		base := routePath
 		_, exact := coreApp.Router.Screens()[routePath]
-		handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if exact {
-				if !ds.servePageLLMMD(w, req, base, sc) {
-					ds.handlePage(w, req)
-				}
-				return
-			}
-			ctx := app.WithRequest(req.Context(), req)
-			d := coreApp.PatternPolicy(ctx, sc)
-			if d.Kind == app.DecisionBlock && d.NotFound {
-				ds.ServeNotFound(w, req)
-				return
-			}
-			setPageMarkdownHeaders(w)
-			var md string
-			if d.Kind != app.DecisionAllow {
-				md = app.ScreenLLMMDWithheld(sc)
-			} else {
-				prefix := ds.llmMDSEOPrefix(ctx, base, sc, sc.Title, nil)
-				md = app.ScreenLLMMDWithMeta(ctx, sc, prefix)
-			}
-			w.Write([]byte(md))
-		})
 		clean := strings.TrimRight(routePath, "/")
 		route := clean + "/llm.md"
 		if clean == "" {
@@ -225,7 +202,33 @@ func (ds *UIHost) mountPageLLMMD(r *router.Router) {
 			continue
 		}
 		seen[route] = true
-		r.Get(route, handler)
+		r.Get(route, ds.pageLLMMDHandler(base, sc, exact))
+	}
+}
+
+func (ds *UIHost) pageLLMMDHandler(base string, sc *app.Screen, exact bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if exact {
+			if !ds.servePageLLMMD(w, req, base, sc) {
+				ds.handlePage(w, req)
+			}
+			return
+		}
+		ctx := ds.requestCtx(req.Context(), req)
+		d := ds.App.PatternPolicy(ctx, sc)
+		if d.Kind == app.DecisionBlock && d.NotFound {
+			ds.ServeNotFound(w, req)
+			return
+		}
+		setPageMarkdownHeaders(w)
+		var md string
+		if d.Kind != app.DecisionAllow {
+			md = app.ScreenLLMMDWithheld(sc)
+		} else {
+			prefix := ds.llmMDSEOPrefix(ctx, base, sc, sc.Title, nil)
+			md = app.ScreenLLMMDWithMeta(ctx, sc, prefix)
+		}
+		w.Write([]byte(md))
 	}
 }
 
@@ -357,7 +360,7 @@ func (ds *UIHost) servePageLLMMD(w http.ResponseWriter, r *http.Request, base st
 		decoded = base
 	}
 	pr.URL.Path, pr.URL.RawPath = decoded, esc
-	ctx, recorded := app.TrackStatus(app.WithRequest(r.Context(), pr))
+	ctx, recorded := app.TrackStatus(ds.requestCtx(r.Context(), pr))
 	res, ok := app.ScreenLLMMDForPath(ctx, ds.App, base)
 	if res.Err != nil {
 		setPageMarkdownHeaders(w)

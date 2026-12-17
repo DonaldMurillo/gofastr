@@ -14,6 +14,7 @@ code:
   - framework/ui/inputgroup.go
   - framework/ui/passwordinput.go
   - framework/ui/numberinput.go
+  - framework/ui/onetimecode.go
   - framework/ui/toggle.go
   - framework/ui/auth_card.go
 docs:
@@ -285,6 +286,18 @@ invariants:
     enforced_by:
       - test: framework/ui.TestSearchInputWithActionWrapsForm
       - test: framework/ui.TestSearchInputActionVariantKeepsBoxStyle
+  - id: form-get-defaults-to-spa
+    rule: GET Forms default to data-cui-spa unless NativeSubmit or data-cui-rpc is set, POST Forms stay native unless SPA is set, and pairing NativeSubmit with SPA or data-cui-spa panics.
+    enforced_by:
+      - test: framework/ui.TestFormSPADefaultsAndOptOut
+      - test: framework/ui.TestFormNativeSubmitRejectsSPAAttribute
+  - id: one-time-code-renders-segmented-field
+    rule: OneTimeCode requires a Field, renders segmented cells with optional grouping, forwards Disabled and Placeholder, and uses the field's label for the digit group.
+    enforced_by:
+      - test: framework/ui.TestOneTimeCodeIsAFillableCodeField
+      - test: framework/ui.TestOneTimeCodePlaceholderAndDisabled
+      - test: framework/ui.TestOneTimeCodeSegmentedCellsAndGrouping
+      - test: framework/ui.TestOneTimeCodeRequiresFieldAndWaitsForBinding
 decisions:
   - id: form-frame-is-its-own-component
     date: 2026-11-16

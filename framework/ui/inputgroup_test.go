@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -157,5 +158,19 @@ func TestInputGroupExtraAttrsOnRoot(t *testing.T) {
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {
 		t.Errorf("input group root missing data-test:\n%s", root)
+	}
+}
+
+func TestInputGroupCSSDisabled(t *testing.T) {
+	css := inputGroupCSS(style.Theme{})
+	for _, want := range []string{
+		`.fui-input-group:has(> :is(input, select):disabled)`,
+		`background: var(--color-surface-soft, #F4F4F5);`,
+		`.fui-input-group > :is(input, select):disabled`,
+		`color: var(--color-text-muted, #52525B);`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("inputGroupCSS missing %q:\n%s", want, css)
+		}
 	}
 }

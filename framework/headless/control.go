@@ -223,11 +223,13 @@ func Password(p PasswordProps, s Classes) render.HTML {
 		input["aria-invalid"] = "true"
 	}
 
+	w := p.Strings.Resolve()
 	reveal := html.Attrs{
-		"type":            "button",
-		"data-hui-reveal": "",
-		"aria-pressed":    "false",
-		"aria-label":      p.Strings.Resolve().ShowPassword,
+		"type":                       "button",
+		"data-hui-reveal":            "",
+		"data-hui-reveal-hide":       w.RevealHide,
+		"data-hui-reveal-hide-label": w.HidePassword,
+		"aria-label":                 w.ShowPassword,
 	}
 	Flag(reveal, "disabled", p.Disabled)
 
@@ -238,7 +240,7 @@ func Password(p PasswordProps, s Classes) render.HTML {
 
 	return b.El("div", PartRoot, shell,
 		b.El("input", PartControl, Internal(input)),
-		b.El("button", PartAffixButton, Internal(reveal), render.Text(p.Strings.Resolve().RevealShow)),
+		b.El("button", PartAffixButton, Internal(reveal), render.Text(w.RevealShow)),
 	)
 }
 
@@ -414,7 +416,7 @@ func init() {
 	Register(Spec{
 		Name:    "Password",
 		Anatomy: []Part{PartRoot, PartControl, PartAffixButton},
-		Hooks:   []string{"data-hui-affix", "data-hui-affix-input", "data-hui-password", "data-hui-reveal"},
+		Hooks:   []string{"data-hui-affix", "data-hui-affix-input", "data-hui-password", "data-hui-reveal", "data-hui-reveal-hide", "data-hui-reveal-hide-label"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Password(PasswordProps{Name: "token", ID: "token", Parts: parts}, s)
 		},
@@ -422,7 +424,7 @@ func init() {
 			s := k.Classes
 			return []Case{{
 				Name: "revealable",
-				Why:  "the reveal button is a toggle button: one name (Show password) and one word that never change, with aria-pressed saying whether the password is shown — a name that flipped to Hide password read as Hide password, pressed",
+				Why:  "the reveal button is an action button without aria-pressed: it swaps both its visible word (Show/Hide) and its accessible name (Show password/Hide password) so sighted and screen-reader users both hear what the next click will do",
 				HTML: Field(FieldProps{Label: "Registry token", For: "password-token"}, k.For("Field"),
 					func(c FieldControl) render.HTML {
 						return Password(PasswordProps{Name: "token", ID: c.ID}, s)

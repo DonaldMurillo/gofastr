@@ -39,12 +39,9 @@ func TestDataTablePanelsEscapeTheScrollBox(t *testing.T) {
 		ID: "rowdrop", Label: "Edit", Align: ui.DropdownEnd,
 		Content: render.HTML(`<p>one</p><p>two</p><p>three</p><p>four</p><p>five</p>`),
 	})
-	table := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "name", Header: "Name"}, {Key: "act", Header: "Actions", Align: "end"}},
-		Rows: []ui.Row{
-			{Cells: map[string]render.HTML{"name": "First", "act": drop}},
-			{Cells: map[string]render.HTML{"name": "Last", "act": menu}},
-		},
+	table := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "name", Header: "Name"}, {Key: "act", Header: "Actions", Align: "end"}}, []ui.Row{
+		{Cells: map[string]render.HTML{"name": "First", "act": drop}},
+		{Cells: map[string]render.HTML{"name": "Last", "act": menu}},
 	})
 	// The spacer puts the table's bottom near the viewport's, so the
 	// last row's panel has to flip above its trigger.

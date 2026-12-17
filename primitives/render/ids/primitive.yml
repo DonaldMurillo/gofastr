@@ -73,6 +73,13 @@ invariants:
     rule: SettleIDs applies every Settle the request's scope has run, in the order they ran, so a value holding a nested region's placeholders resolves to final ids; batches are numbered so a nested batch's placeholders never match its parent's.
     enforced_by:
       - test: core/render.TestSettleIDsFollowsNestedRegions
+  - id: request-uri-and-origin-on-context
+    rule: WithRequestPath, WithRequestEscapedPath, WithRequestQuery and WithRequestOrigin carry the request URI and scheme/host origin on the render context, with RequestURI preserving escaped path bytes and joining any non-empty query.
+    enforced_by:
+      - test: core/render.TestRequestPathContext
+      - test: core/render.TestRequestOriginContext
+      - test: core/render.TestRequestURIJoinsPathAndQuery
+      - test: core/render.TestRequestURIKeepsEscapedPath
 decisions:
   - id: placeholders-settled-in-region-order
     date: 2026-11-18

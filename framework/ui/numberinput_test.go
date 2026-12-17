@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestNumberInputRequiresName(t *testing.T) {
@@ -168,5 +170,20 @@ func TestNumberInputIDIsOnTheInputOnly(t *testing.T) {
 	input = input[:strings.Index(input, ">")+1]
 	if !strings.Contains(input, `id="size"`) {
 		t.Errorf("the id should be on the input, got %s", input)
+	}
+}
+
+func TestNumberInputCSSInvalidAndDisabled(t *testing.T) {
+	css := numberInputCSS(style.Theme{})
+	for _, want := range []string{
+		`.fui-number-input__row:has(> .fui-number-input__input:is(:user-invalid, [aria-invalid="true"]))`,
+		`.fui-number-input__row:has(> .fui-number-input__input:disabled)`,
+		`background: var(--color-surface-soft, #F4F4F5);`,
+		`.fui-number-input__input:disabled`,
+		`color: var(--color-text-muted, #52525B);`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("numberInputCSS missing %q:\n%s", want, css)
+		}
 	}
 }

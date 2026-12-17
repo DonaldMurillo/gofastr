@@ -389,14 +389,12 @@ func (sc *errorsScreen) Render() render.HTML {
 }`, "json"),
 		}),
 		heading(2, "Status codes"),
-		ui.DataTable(ui.DataTableConfig{
+		ui.DataTableRows(ui.DataTableConfig{
 			Caption: "API status codes",
-			Columns: []ui.Column{
-				{Key: "status", Header: "Status"},
-				{Key: "meaning", Header: "Meaning"},
-			},
-			Rows: rows,
-		}),
+		}, []ui.Column{
+			{Key: "status", Header: "Status"},
+			{Key: "meaning", Header: "Meaning"},
+		}, rows),
 		para(text("Batch endpoints are the one exception: a rolled-back batch answers 400 with the normal batch envelope ("),
 			code("committed: false"), text(" plus per-item errors), and both SDKs return it as a result, not an error.")),
 		para(text("A path under the API prefix that matches no route answers 404 as an RFC 9457 problem document ("),
@@ -520,24 +518,6 @@ func (sc *entityScreen) fieldsTable(cfg entity.EntityConfig, id string) render.H
 		if f.Hidden {
 			continue
 		}
-		var notes []string
-		if f.NoQuery {
-			notes = append(notes, "not filterable/sortable")
-		}
-		if f.AutoGenerate != schema.AutoNone {
-			notes = append(notes, "auto-generated")
-		} else if f.ReadOnly {
-			notes = append(notes, "read-only")
-		}
-		if f.Unique {
-			notes = append(notes, "unique")
-		}
-		if len(f.Values) > 0 {
-			notes = append(notes, "one of: "+strings.Join(f.Values, ", "))
-		}
-		if f.Default != nil {
-			notes = append(notes, fmt.Sprintf("default %v", f.Default))
-		}
 		required := ""
 		if f.Required {
 			required = "yes"
@@ -546,20 +526,68 @@ func (sc *entityScreen) fieldsTable(cfg entity.EntityConfig, id string) render.H
 			"field":    code(f.Name),
 			"type":     text(schema.FieldTypeLabel(f.Type, true)),
 			"required": text(required),
-			"notes":    text(strings.Join(notes, "; ")),
+			"notes":    text(strings.Join(fieldNotes(f), "; ")),
 		}})
 	}
-	return ui.DataTable(ui.DataTableConfig{
+	return ui.DataTableRows(ui.DataTableConfig{
 		ID:      id,
 		Caption: cfg.Name + " fields",
-		Columns: []ui.Column{
-			{Key: "field", Header: "Field"},
-			{Key: "type", Header: "Type"},
-			{Key: "required", Header: "Required"},
-			{Key: "notes", Header: "Notes"},
-		},
-		Rows: rows,
-	})
+	}, []ui.Column{
+		{Key: "field", Header: "Field"},
+		{Key: "type", Header: "Type"},
+		{Key: "required", Header: "Required"},
+		{Key: "notes", Header: "Notes"},
+	}, rows)
+}
+
+func fieldNotes(f schema.Field) []string {
+	var notes []string
+	if f.NoQuery {
+		notes = append(notes, "not filterable/sortable")
+	}
+	if f.AutoGenerate != schema.AutoNone {
+		notes = append(notes, "auto-generated")
+	} else if f.ReadOnly {
+		notes = append(notes, "read-only")
+	}
+	if f.Unique {
+		notes = append(notes, "unique")
+	}
+	if len(f.Values) > 0 {
+		notes = append(notes, "one of: "+strings.Join(f.Values, ", "))
+	}
+	if f.Default != nil {
+		notes = append(notes, fmt.Sprintf("default %v", f.Default))
+	}
+	return notes
+}
+
+type endpointOp struct{ method, path, desc string }
+
+func transitionOps(cfg entity.EntityConfig, record string) []endpointOp {
+	var ops []endpointOp
+	for _, t := range crud.RoutableTransitions(cfg.States) {
+		desc := "State move " + t.Key + ": " + cfg.States.Field + " " + strings.Join(t.From, "|") + " → " + t.To
+		if t.Stamp != "" {
+			desc += ", stamps " + t.Stamp
+		}
+		ops = append(ops, endpointOp{"POST", record + "/transitions/" + t.Key, desc})
+	}
+	return ops
+}
+
+func (sc *entityScreen) customEndpointOps(e *entity.Entity) []endpointOp {
+	cfg := e.Config
+	var ops []endpointOp
+	for _, ep := range cfg.Endpoints {
+		method := openapi.EntityEndpointMethod(ep.Method)
+		if ep.Handler == nil || method == "" {
+			continue
+		}
+		path := openapi.EntityEndpointRoutePath(e, ep.Path, sc.site.cfg.APIPrefix)
+		ops = append(ops, endpointOp{method, path, sc.site.endpointDescription(e, ep)})
+	}
+	return ops
 }
 
 func (sc *entityScreen) endpointsTable(e *entity.Entity, id string) render.HTML {
@@ -567,41 +595,27 @@ func (sc *entityScreen) endpointsTable(e *entity.Entity, id string) render.HTML 
 	base := sc.site.entityBase(e)
 	keys := e.KeyColumns()
 	record := base + crud.KeyPath(keys)
-	type op struct{ method, path, desc string }
-	ops := []op{
+	ops := []endpointOp{
 		{"GET", base, "List (offset or cursor pagination)"},
 		{"GET", record, "Get one record"},
 	}
 	readOnly := sc.site.readOnly(e)
 	if !readOnly {
 		ops = append(ops,
-			op{"POST", base, "Create"},
-			op{"PUT", record, "Full update"},
-			op{"PATCH", record, "Partial update: only keys present in the body change"},
-			op{"DELETE", record, "Delete"},
-			op{"POST", base + "/_batch", "Atomic batch create ({\"items\": […]})"},
-			op{"PATCH", base + "/_batch", "Atomic batch update (items carry " + strings.Join(keys, " and ") + ")"},
-			op{"DELETE", base + "/_batch", "Atomic batch delete ({\"ids\": […]})"},
+			endpointOp{"POST", base, "Create"},
+			endpointOp{"PUT", record, "Full update"},
+			endpointOp{"PATCH", record, "Partial update: only keys present in the body change"},
+			endpointOp{"DELETE", record, "Delete"},
+			endpointOp{"POST", base + "/_batch", "Atomic batch create ({\"items\": […]})"},
+			endpointOp{"PATCH", base + "/_batch", "Atomic batch update (items carry " + strings.Join(keys, " and ") + ")"},
+			endpointOp{"DELETE", base + "/_batch", "Atomic batch delete ({\"ids\": […]})"},
 		)
 	}
-	ops = append(ops, op{"GET", base + "/_events", "Live SSE feed: entity.created / updated / deleted"})
+	ops = append(ops, endpointOp{"GET", base + "/_events", "Live SSE feed: entity.created / updated / deleted"})
 	if !readOnly {
-		for _, t := range crud.RoutableTransitions(cfg.States) {
-			desc := "State move " + t.Key + ": " + cfg.States.Field + " " + strings.Join(t.From, "|") + " → " + t.To
-			if t.Stamp != "" {
-				desc += ", stamps " + t.Stamp
-			}
-			ops = append(ops, op{"POST", record + "/transitions/" + t.Key, desc})
-		}
+		ops = append(ops, transitionOps(cfg, record)...)
 	}
-	for _, ep := range cfg.Endpoints {
-		method := openapi.EntityEndpointMethod(ep.Method)
-		if ep.Handler == nil || method == "" {
-			continue
-		}
-		path := openapi.EntityEndpointRoutePath(e, ep.Path, sc.site.cfg.APIPrefix)
-		ops = append(ops, op{method, path, sc.site.endpointDescription(e, ep)})
-	}
+	ops = append(ops, sc.customEndpointOps(e)...)
 	var rows []ui.Row
 	for _, o := range ops {
 		rows = append(rows, ui.Row{Cells: map[string]render.HTML{
@@ -611,16 +625,14 @@ func (sc *entityScreen) endpointsTable(e *entity.Entity, id string) render.HTML 
 			"desc": text(o.desc),
 		}})
 	}
-	return ui.DataTable(ui.DataTableConfig{
+	return ui.DataTableRows(ui.DataTableConfig{
 		ID:      id,
 		Caption: cfg.Name + " endpoints",
-		Columns: []ui.Column{
-			{Key: "method", Header: "Method"},
-			{Key: "path", Header: "Path"},
-			{Key: "desc", Header: "Description"},
-		},
-		Rows: rows,
-	})
+	}, []ui.Column{
+		{Key: "method", Header: "Method"},
+		{Key: "path", Header: "Path"},
+		{Key: "desc", Header: "Description"},
+	}, rows)
 }
 
 func (s *site) endpointDescription(e *entity.Entity, ep entity.Endpoint) string {

@@ -333,60 +333,72 @@ func TestFilledSlotsKeepTheContract(t *testing.T) {
 // component from the outside and leave no trace at the call site.
 func TestOverridesCannotBreakAComponent(t *testing.T) {
 	hostile := html.Attrs{
-		"id":            "stolen",
-		"style":         "display:none",
-		"data-hui-copy": "",
-		"data-cui-main": "",
-		"DATA-CUI-RPC":  "/evil",
-		"data-behavior": "/evil.js",
-		"Data-Island":   "smuggled",
-		"class":         "mine",
-		"data-testid":   "card",
-		"aria-pressed":  "stuck",
-		"aria-busy":     "stuck",
-		"aria-live":     "assertive",
+		"id":              "stolen",
+		"style":           "display:none",
+		"data-hui-copy":   "forged",
+		"data-hui-forged": "",
+		"data-cui-main":   "",
+		"DATA-CUI-RPC":    "/evil",
+		"data-behavior":   "/evil.js",
+		"Data-Island":     "smuggled",
+		"class":           "mine",
+		"data-testid":     "card",
+		"aria-pressed":    "stuck",
+		"aria-busy":       "stuck",
+		"aria-live":       "assertive",
 	}
 	for _, sp := range Specs() {
 		if sp.WithParts == nil {
 			continue
 		}
 		t.Run(sp.Name, func(t *testing.T) {
-			got := sp.WithParts(Classes{PartRoot: "real"}, Parts{Attrs: PartAttrs{PartRoot: hostile}})
-			if strings.Contains(string(got), `"stolen"`) {
-				t.Error("a caller renamed the root: ids are how a label finds its control")
-			}
-			if strings.Contains(string(got), "display:none") {
-				t.Error("a caller set an inline style the CSP will drop — it would work in dev and vanish in production")
-			}
-			if strings.Contains(string(got), "data-hui-copy") {
-				t.Error("a caller forged a runtime hook: behaviour is now bound to an element never built for it")
-			}
-			if strings.Contains(string(got), "data-cui-main") {
-				t.Error("a caller forged a framework hook")
-			}
-			if strings.Contains(string(got), "/evil") || strings.Contains(string(got), "smuggled") {
-				t.Errorf("a caller reached the framework runtime through a spelling the browser folds, or through a privileged unprefixed key:\n%s", got)
-			}
-			if !strings.Contains(string(got), `data-testid="card"`) {
-				t.Error("an ordinary attribute was dropped — then the escape hatch is not one and the page forks the component")
-			}
-			if !strings.Contains(string(got), "real") || !strings.Contains(string(got), "mine") {
-				t.Errorf("class must append, never replace — a component that arrives unstyled is worse than one with an extra class:\n%s", got)
-			}
-			// The mutation lifecycle owns these three on an action's
-			// root, whichever way the caller reaches it: a forged
-			// aria-pressed makes the module read a one-shot button as
-			// a toggle, and a caller-set aria-busy or aria-live
-			// announces a state the button is not in. Elsewhere they
-			// are inert decoration and no rule refuses them.
-			if sp.Name == "OptimisticAction" || sp.Name == "ToggleAction" {
-				for _, dead := range []string{`aria-pressed="stuck"`, `aria-busy="stuck"`, `aria-live="assertive"`} {
-					if strings.Contains(string(got), dead) {
-						t.Errorf("a caller set %s on an action's root: the lifecycle owns it, and a stale value desynchronises the button from its own state machine", dead)
-					}
-				}
-			}
+			got := string(sp.WithParts(Classes{PartRoot: "real"}, Parts{Attrs: PartAttrs{PartRoot: hostile}}))
+			assertHostilePartAttrsDropped(t, got)
+			assertActionLifecycleAttrsOwned(t, sp.Name, got)
 		})
+	}
+}
+
+func assertHostilePartAttrsDropped(t *testing.T, got string) {
+	t.Helper()
+	forbidden := []struct {
+		needle string
+		msg    string
+	}{
+		{`"stolen"`, "a caller renamed the root: ids are how a label finds its control"},
+		{"display:none", "a caller set an inline style the CSP will drop — it would work in dev and vanish in production"},
+		{"data-hui-forged", "a caller forged a runtime hook: behaviour is now bound to an element never built for it"},
+		{`data-hui-copy="forged"`, "a caller forged a runtime hook: behaviour is now bound to an element never built for it"},
+		{"data-cui-main", "a caller forged a framework hook"},
+		{"/evil", "a caller reached the framework runtime through a spelling the browser folds, or through a privileged unprefixed key"},
+		{"smuggled", "a caller reached the framework runtime through a spelling the browser folds, or through a privileged unprefixed key"},
+	}
+	for _, f := range forbidden {
+		if strings.Contains(got, f.needle) {
+			t.Errorf("%s:\n%s", f.msg, got)
+		}
+	}
+	if !strings.Contains(got, `data-testid="card"`) {
+		t.Error("an ordinary attribute was dropped — then the escape hatch is not one and the page forks the component")
+	}
+	if !strings.Contains(got, "real") || !strings.Contains(got, "mine") {
+		t.Errorf("class must append, never replace — a component that arrives unstyled is worse than one with an extra class:\n%s", got)
+	}
+}
+
+func assertActionLifecycleAttrsOwned(t *testing.T, specName, got string) {
+	t.Helper()
+	// The mutation lifecycle owns these three on an action's root, whichever
+	// way the caller reaches it: a forged aria-pressed makes the module read
+	// a one-shot button as a toggle, and a caller-set aria-busy or aria-live
+	// announces a state the button is not in.
+	if specName != "OptimisticAction" && specName != "ToggleAction" {
+		return
+	}
+	for _, dead := range []string{`aria-pressed="stuck"`, `aria-busy="stuck"`, `aria-live="assertive"`} {
+		if strings.Contains(got, dead) {
+			t.Errorf("a caller set %s on an action's root: the lifecycle owns it, and a stale value desynchronises the button from its own state machine", dead)
+		}
 	}
 }
 

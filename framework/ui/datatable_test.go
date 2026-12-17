@@ -10,15 +10,70 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
+func TestDataTableMatchesPrebuiltRows(t *testing.T) {
+	type invoice struct{ customer, amount string }
+	items := []invoice{{"North & Pier", "$85"}, {"<Juniper>", "$500"}}
+	cfg := DataTableConfig{
+		ID: "invoices", Caption: "Invoices", CaptionHidden: true, Responsive: ResponsiveRows,
+		Path: "/invoices", Query: url.Values{"status": {"paid"}}, SortBy: "amount", SortDir: SortDesc,
+		Pagination: &PaginationConfig{Page: 1, Pages: 2, Path: "/invoices"},
+	}
+	customer := Column{Header: "Customer", RowHeader: true, Phone: PhoneTitle}
+	amount := Column{Key: "amount", Header: "Amount", Align: "end", Sortable: true, Phone: PhoneEnd}
+	columns := []ColumnOf[invoice]{
+		TextColumn(customer, func(item invoice) string { return item.customer }),
+		HTMLColumn(amount, func(item invoice) render.HTML { return render.Tag("strong", nil, render.Text(item.amount)) }),
+	}
+	var rows []Row
+	customer.Key = "customer"
+	definitions := []Column{customer, amount}
+	for count := range len(items) + 1 {
+		if count > 0 {
+			item := items[count-1]
+			rows = append(rows, Row{Cells: map[string]render.HTML{
+				"customer": render.Text(item.customer), "amount": render.Tag("strong", nil, render.Text(item.amount)),
+			}})
+		}
+		if got, want := DataTable(cfg, items[:count], columns...), DataTableRows(cfg, definitions, rows); got != want {
+			t.Fatalf("%d invoices: got %s, want %s", count, got, want)
+		}
+	}
+}
+
+func TestDataTableReservesExplicitKeys(t *testing.T) {
+	text := func(value string) string { return value }
+	columns := []ColumnOf[string]{
+		TextColumn(Column{Header: "Name"}, text),
+		TextColumn(Column{Header: "Name"}, text),
+		TextColumn(Column{Header: "Customer", Key: "column-1", Sortable: true}, text),
+	}
+	got := DataTable(DataTableConfig{SortBy: "column-2"}, []string{"North"}, columns...)
+	if !strings.Contains(string(got), "Sorted by column-2") || strings.Count(string(got), ">North<") != 3 {
+		t.Fatalf("implicit keys must not shadow sort state or explicit keys: %s", got)
+	}
+}
+
+func TestDataTableChecksColumnsBeforeFirstRow(t *testing.T) {
+	var empty []string
+	text := func(value string) string { return value }
+	wantPanicNaming(t, "Key", func() {
+		DataTable(DataTableConfig{}, empty, TextColumn(Column{Sortable: true}, text))
+	})
+	wantPanicNaming(t, "TextColumn", func() { TextColumn[string](Column{}, nil) })
+	wantPanicNaming(t, "HTMLColumn", func() { HTMLColumn[string](Column{}, nil) })
+	wantPanicNaming(t, "ColumnOf", func() { DataTable(DataTableConfig{}, empty, ColumnOf[string]{}) })
+	wantPanicNaming(t, "Column", func() { DataTable(DataTableConfig{}, empty) })
+}
+
 func TestDataTableRequiresColumns(t *testing.T) {
 	defer func() { recover() }()
-	DataTable(DataTableConfig{Rows: []Row{{}}})
+	DataTableRows(DataTableConfig{}, nil, []Row{{}})
 	t.Fatal("expected panic on empty Columns")
 }
 
 func TestDataTableColumnRequiresKey(t *testing.T) {
 	defer func() { recover() }()
-	DataTable(DataTableConfig{Columns: []Column{{Header: "x"}}})
+	DataTableRows(DataTableConfig{}, []Column{{Header: "x"}}, nil)
 	t.Fatal("expected panic on Column without Key")
 }
 
@@ -28,10 +83,7 @@ func TestSortableEmptyHeaderAriaLabel(t *testing.T) {
 	// anchor, derived from the column Key, otherwise screen readers
 	// announce a nameless control. The words come through
 	// StringsFor(ctx) into the primitive.
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "price", Header: "", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"price": render.Text("9")}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "price", Header: "", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"price": render.Text("9")}}}))
 	if !strings.Contains(h, `aria-label="Sort by price"`) {
 		t.Errorf("expected sort anchor to carry aria-label from Key:\n%s", h)
 	}
@@ -39,26 +91,20 @@ func TestSortableEmptyHeaderAriaLabel(t *testing.T) {
 
 func TestDataTableActionsColumnEmptyHeaderOK(t *testing.T) {
 	// Empty Header is allowed on non-sortable columns (actions / icons).
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{
-			{Key: "name", Header: "Name"},
-			{Key: "actions", Header: "", Align: "end"},
-		},
-		Rows: []Row{{Cells: map[string]render.HTML{
-			"name":    render.Text("Alice"),
-			"actions": render.Text("✎"),
-		}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{
+		{Key: "name", Header: "Name"},
+		{Key: "actions", Header: "", Align: "end"},
+	}, []Row{{Cells: map[string]render.HTML{
+		"name":    render.Text("Alice"),
+		"actions": render.Text("✎"),
+	}}}))
 	if !strings.Contains(h, "Alice") {
 		t.Errorf("expected row to render: %s", h)
 	}
 }
 
 func TestDataTableRowHeader(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name", RowHeader: true}, {Key: "price", Header: "Price"}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada"), "price": render.Text("9")}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", RowHeader: true}, {Key: "price", Header: "Price"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada"), "price": render.Text("9")}}}))
 	for _, want := range []string{
 		`role="columnheader" scope="col"`,
 		`<th data-label="Name" role="rowheader" scope="row">Ada</th>`,
@@ -73,10 +119,7 @@ func TestDataTableRowHeader(t *testing.T) {
 func TestDataTableSortableDefaultsSortParams(t *testing.T) {
 	// A sortable column with no custom parameter names renders the
 	// default sort and dir parameters, with no pattern required.
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}}))
 	q := sortAnchorQuery(t, h)
 	if got := q.Get("sort"); got != "name" {
 		t.Errorf("default sort param = %q, want name", got)
@@ -90,10 +133,7 @@ func TestDataTableEmptyStateRenders(t *testing.T) {
 	// The empty branch keeps the head: named columns and their sort
 	// controls stay usable on a zero-result screen, and the styled
 	// EmptyState renders in the spanning empty cell.
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name"}},
-		Rows:    nil,
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name"}}, nil))
 	for _, want := range []string{
 		`class="fui-data-table is-empty"`,
 		"<table",
@@ -109,13 +149,12 @@ func TestDataTableEmptyStateRenders(t *testing.T) {
 }
 
 func TestDataTableEmptyStateUsesProvidedConfig(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name"}},
+	h := string(DataTableRows(DataTableConfig{
 		Empty: EmptyStateConfig{
 			Title:       "No customers yet",
 			Description: "Try inviting one.",
 		},
-	}))
+	}, []Column{{Key: "name", Header: "Name"}}, nil))
 	for _, want := range []string{"No customers yet", "Try inviting one."} {
 		if !strings.Contains(h, want) {
 			t.Errorf("missing %q in: %s", want, h)
@@ -124,21 +163,18 @@ func TestDataTableEmptyStateUsesProvidedConfig(t *testing.T) {
 }
 
 func TestDataTableRendersHeadersAndRows(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{
-			{Key: "name", Header: "Name"},
-			{Key: "email", Header: "Email"},
-		},
-		Rows: []Row{
-			{Cells: map[string]render.HTML{
-				"name":  render.Text("Alice"),
-				"email": render.Text("a@x.com"),
-			}},
-			{Cells: map[string]render.HTML{
-				"name":  render.Text("Bob"),
-				"email": render.Text("b@x.com"),
-			}},
-		},
+	h := string(DataTableRows(DataTableConfig{}, []Column{
+		{Key: "name", Header: "Name"},
+		{Key: "email", Header: "Email"},
+	}, []Row{
+		{Cells: map[string]render.HTML{
+			"name":  render.Text("Alice"),
+			"email": render.Text("a@x.com"),
+		}},
+		{Cells: map[string]render.HTML{
+			"name":  render.Text("Bob"),
+			"email": render.Text("b@x.com"),
+		}},
 	}))
 	// The primitive owns the table semantics: explicit roles (kept
 	// when a cards collapse displays the elements as blocks) and
@@ -155,12 +191,9 @@ func TestDataTableRendersHeadersAndRows(t *testing.T) {
 }
 
 func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{
-			{Key: "name", Header: "Name", Sortable: true},
-		},
-		Rows: []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{
+		{Key: "name", Header: "Name", Sortable: true},
+	}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}}))
 	if !strings.Contains(h, `<a class="fui-data-table__sort"`) {
 		t.Errorf("expected sort anchor with its class, got: %s", h)
 	}
@@ -174,12 +207,10 @@ func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {
 }
 
 func TestDataTableActiveSortFlipsDirection(t *testing.T) {
-	hAsc := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}},
+	hAsc := string(DataTableRows(DataTableConfig{
 		SortBy:  "name",
 		SortDir: SortAsc,
-	}))
+	}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	if !strings.Contains(hAsc, `aria-sort="ascending"`) {
 		t.Errorf("expected aria-sort=ascending, got: %s", hAsc)
 	}
@@ -187,12 +218,10 @@ func TestDataTableActiveSortFlipsDirection(t *testing.T) {
 		t.Errorf("expected next click flips to desc, got: %s", hAsc)
 	}
 
-	hDesc := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}},
+	hDesc := string(DataTableRows(DataTableConfig{
 		SortBy:  "name",
 		SortDir: SortDesc,
-	}))
+	}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	if !strings.Contains(hDesc, `aria-sort="descending"`) {
 		t.Errorf("expected aria-sort=descending, got: %s", hDesc)
 	}
@@ -218,13 +247,11 @@ func TestDataTableActiveSortFlipsDirection(t *testing.T) {
 }
 
 func TestDataTablePaginationFooterRenders(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name"}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}},
+	h := string(DataTableRows(DataTableConfig{
 		Pagination: &PaginationConfig{
 			Pages: 5, Page: 2,
 		},
-	}))
+	}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	if !classTokenPresent(h, "fui-data-table__footer") {
 		t.Errorf("expected pagination footer, got: %s", h)
 	}
@@ -250,16 +277,13 @@ func TestDataTablePaginationFooterRenders(t *testing.T) {
 }
 
 func TestDataTableMissingCellRendersEmpty(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{
-			{Key: "name", Header: "Name"},
-			{Key: "email", Header: "Email"},
-		},
-		Rows: []Row{{Cells: map[string]render.HTML{
-			"name": render.Text("Alice"),
-			// email intentionally missing
-		}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{
+		{Key: "name", Header: "Name"},
+		{Key: "email", Header: "Email"},
+	}, []Row{{Cells: map[string]render.HTML{
+		"name": render.Text("Alice"),
+		// email intentionally missing
+	}}}))
 	// Two cells should render even when the second is missing from
 	// the Cells map. They collapse to empty content.
 	if strings.Count(h, "<td") != 2 {
@@ -269,12 +293,9 @@ func TestDataTableMissingCellRendersEmpty(t *testing.T) {
 }
 
 func TestDataTableAlignmentClassesRender(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{
-			{Key: "amt", Header: "Amount", Align: "end"},
-		},
-		Rows: []Row{{Cells: map[string]render.HTML{"amt": render.Text("$5")}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{
+		{Key: "amt", Header: "Amount", Align: "end"},
+	}, []Row{{Cells: map[string]render.HTML{"amt": render.Text("$5")}}}))
 	// Alignment travels as the column variant: the same class lands
 	// on the column's th and on each of its tds.
 	thAt := strings.Index(h, "<th")
@@ -288,11 +309,9 @@ func TestDataTableAlignmentClassesRender(t *testing.T) {
 }
 
 func TestDataTableCaptionRenders(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name"}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}},
+	h := string(DataTableRows(DataTableConfig{
 		Caption: "Recent customers",
-	}))
+	}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	if !strings.Contains(h, "<caption") || !strings.Contains(h, "Recent customers") {
 		t.Errorf("expected caption to render, got: %s", h)
 	}
@@ -310,11 +329,9 @@ func TestDataTableCaptionHidden(t *testing.T) {
 	// text stay in the markup and the scroll region's aria-labelledby
 	// still resolves to it — the caption is what names the region for
 	// assistive technology. Only the paint is suppressed.
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name"}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}},
+	h := string(DataTableRows(DataTableConfig{
 		Caption: "Invoices", CaptionHidden: true,
-	}))
+	}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	capAt := strings.Index(h, "<caption")
 	if capAt < 0 {
 		t.Fatalf("hidden caption must still render: %s", h)
@@ -341,22 +358,19 @@ func TestDataTableCaptionHidden(t *testing.T) {
 
 func TestDataTableCaptionHiddenRequiresCaption(t *testing.T) {
 	defer func() { recover() }()
-	DataTable(DataTableConfig{
-		Columns:       []Column{{Key: "name", Header: "Name"}},
+	DataTableRows(DataTableConfig{
 		CaptionHidden: true,
-	})
+	}, []Column{{Key: "name", Header: "Name"}}, nil)
 	t.Fatal("expected panic on CaptionHidden without Caption")
 }
 
 // ─── Responsive cards mode ────────────────────────────────────────
 
 func TestDataTable_ResponsiveCards_AddsModifierClass(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name"}},
-		Rows: []Row{
-			{Cells: map[string]render.HTML{"name": render.Text("Ada")}},
-		},
+	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveCards,
+	}, []Column{{Key: "name", Header: "Name"}}, []Row{
+		{Cells: map[string]render.HTML{"name": render.Text("Ada")}},
 	}))
 	if !classTokenPresent(h, "fui-data-table--responsive-cards") {
 		t.Errorf("expected modifier class on wrapper with ResponsiveCards, got: %s", h)
@@ -364,18 +378,16 @@ func TestDataTable_ResponsiveCards_AddsModifierClass(t *testing.T) {
 }
 
 func TestDataTable_ResponsiveCards_AddsDataLabelOnCells(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{
-			{Key: "name", Header: "Name"},
-			{Key: "email", Header: "Email"},
-		},
-		Rows: []Row{
-			{Cells: map[string]render.HTML{
-				"name":  render.Text("Ada"),
-				"email": render.Text("ada@x.com"),
-			}},
-		},
+	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveCards,
+	}, []Column{
+		{Key: "name", Header: "Name"},
+		{Key: "email", Header: "Email"},
+	}, []Row{
+		{Cells: map[string]render.HTML{
+			"name":  render.Text("Ada"),
+			"email": render.Text("ada@x.com"),
+		}},
 	}))
 	if !strings.Contains(h, `data-label="Name"`) {
 		t.Errorf("expected data-label=\"Name\" on cells, got: %s", h)
@@ -390,11 +402,8 @@ func TestDataTable_ResponsiveScrollAddsDataLabel(t *testing.T) {
 	// for every headered column, and the scroll class map simply
 	// does not read it. A cards-collapse stylesheet can then adopt
 	// the same table without the markup changing under it.
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name"}},
-		Rows: []Row{
-			{Cells: map[string]render.HTML{"name": render.Text("Ada")}},
-		},
+	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name"}}, []Row{
+		{Cells: map[string]render.HTML{"name": render.Text("Ada")}},
 	}))
 	if !strings.Contains(h, `data-label="Name"`) {
 		t.Errorf("default DataTable must carry data-label on headered cells, got: %s", h)
@@ -409,18 +418,16 @@ func TestDataTable_ResponsiveCards_EmptyHeaderHasNoDataLabel(t *testing.T) {
 	// shouldn't get data-label="": the CSS hides the ::before pseudo
 	// for cells without the attribute. Keep the attribute absent so
 	// the CSS rule matches.
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{
-			{Key: "name", Header: "Name"},
-			{Key: "actions", Header: ""},
-		},
-		Rows: []Row{
-			{Cells: map[string]render.HTML{
-				"name":    render.Text("Ada"),
-				"actions": render.HTML("<a href=\"/x\">edit</a>"),
-			}},
-		},
+	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveCards,
+	}, []Column{
+		{Key: "name", Header: "Name"},
+		{Key: "actions", Header: ""},
+	}, []Row{
+		{Cells: map[string]render.HTML{
+			"name":    render.Text("Ada"),
+			"actions": render.HTML("<a href=\"/x\">edit</a>"),
+		}},
 	}))
 	if strings.Contains(h, `data-label=""`) {
 		t.Errorf("empty-header column should not emit data-label=\"\", got: %s", h)
@@ -430,15 +437,12 @@ func TestDataTable_ResponsiveCards_EmptyHeaderHasNoDataLabel(t *testing.T) {
 func TestDataTableExtraAttrsOnEveryRootShape(t *testing.T) {
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
-		"populated": DataTable(DataTableConfig{
-			Columns:    []Column{{Key: "id", Header: "ID"}},
-			Rows:       []Row{{Cells: map[string]render.HTML{"id": render.Text("1")}}},
+		"populated": DataTableRows(DataTableConfig{
 			ExtraAttrs: extra,
-		}),
-		"empty": DataTable(DataTableConfig{
-			Columns:    []Column{{Key: "id", Header: "ID"}},
+		}, []Column{{Key: "id", Header: "ID"}}, []Row{{Cells: map[string]render.HTML{"id": render.Text("1")}}}),
+		"empty": DataTableRows(DataTableConfig{
 			ExtraAttrs: extra,
-		}),
+		}, []Column{{Key: "id", Header: "ID"}}, nil),
 	} {
 		root := string(h)[:strings.Index(string(h), ">")+1]
 		if !strings.Contains(root, `data-test="hook"`) {
@@ -454,12 +458,10 @@ func TestDataTableIslandSortAnchorCarriesContract(t *testing.T) {
 	// their hrefs on the same element: the href is the page without
 	// script, the island update with it. The control is an anchor in
 	// both postures — never a button that loses the no-script href.
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name", Sortable: true}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("x")}}},
-		Query:   url.Values{"q": {"z"}},
-		Island:  headless.Island{Endpoint: "/island/tbl", Signal: "tbl"},
-	}))
+	h := string(DataTableRows(DataTableConfig{
+		Query:  url.Values{"q": {"z"}},
+		Island: headless.Island{Endpoint: "/island/tbl", Signal: "tbl"},
+	}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("x")}}}))
 	if !strings.Contains(h, `<a class="fui-data-table__sort"`) {
 		t.Errorf("island sort control must stay an anchor:\n%s", h)
 	}
@@ -514,20 +516,18 @@ func sortAnchorQuery(t *testing.T, h string) url.Values {
 // the root with the modifier; a column with no slot carries none. A
 // slot keeps the column's alignment.
 func TestDataTable_ResponsiveRows_SlotsCells(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{
-			{Key: "name", Header: "Name", Phone: PhoneTitle},
-			{Key: "email", Header: "Email", Phone: PhoneSubtitle},
-			{Key: "status", Header: "Status", Phone: PhoneMeta},
-			{Key: "mrr", Header: "MRR", Phone: PhoneDetail, Align: "end"},
-			{Key: "owner", Header: "Owner"},
-		},
-		Rows: []Row{{Cells: map[string]render.HTML{
-			"name": render.Text("Ada"), "email": render.Text("ada@x.com"),
-			"status": render.Text("active"), "mrr": render.Text("$99"), "owner": render.Text("Sam"),
-		}}},
+	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveRows,
-	}))
+	}, []Column{
+		{Key: "name", Header: "Name", Phone: PhoneTitle},
+		{Key: "email", Header: "Email", Phone: PhoneSubtitle},
+		{Key: "status", Header: "Status", Phone: PhoneMeta},
+		{Key: "mrr", Header: "MRR", Phone: PhoneDetail, Align: "end"},
+		{Key: "owner", Header: "Owner"},
+	}, []Row{{Cells: map[string]render.HTML{
+		"name": render.Text("Ada"), "email": render.Text("ada@x.com"),
+		"status": render.Text("active"), "mrr": render.Text("$99"), "owner": render.Text("Sam"),
+	}}}))
 	if !classTokenPresent(h, "fui-data-table--responsive-rows") {
 		t.Errorf("no rows modifier: %s", h)
 	}
@@ -546,10 +546,7 @@ func TestDataTable_ResponsiveRows_SlotsCells(t *testing.T) {
 
 // A slot outside rows mode is inert: no attribute, no modifier.
 func TestDataTable_PhoneSlotNeedsRowsMode(t *testing.T) {
-	h := string(DataTable(DataTableConfig{
-		Columns: []Column{{Key: "name", Header: "Name", Phone: PhoneTitle}},
-		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada")}}},
-	}))
+	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", Phone: PhoneTitle}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada")}}}))
 	if strings.Contains(h, "is-phone-") || strings.Contains(h, "responsive-rows") {
 		t.Errorf("a scroll table carries phone slots: %s", h)
 	}
@@ -563,20 +560,21 @@ func TestDataTable_ResponsiveRowsNeedsTitle(t *testing.T) {
 			t.Fatal("rows mode without a PhoneTitle column did not panic")
 		}
 	}()
-	DataTable(DataTableConfig{
-		Columns:    []Column{{Key: "name", Header: "Name"}},
+	DataTableRows(DataTableConfig{
 		Responsive: ResponsiveRows,
-	})
+	}, []Column{{Key: "name", Header: "Name"}}, nil)
 }
 
 // Flush drops the table's frame, for rows that sit inside a card.
 func TestDataTableFlush(t *testing.T) {
-	cfg := DataTableConfig{Columns: []Column{{Key: "a", Header: "A"}}, Rows: []Row{{ID: "1", Cells: map[string]render.HTML{"a": "x"}}}}
-	if strings.Contains(string(DataTable(cfg)), "fui-data-table--flush") {
+	cfg := DataTableConfig{}
+	columns := []Column{{Key: "a", Header: "A"}}
+	rows := []Row{{ID: "1", Cells: map[string]render.HTML{"a": "x"}}}
+	if strings.Contains(string(DataTableRows(cfg, columns, rows)), "fui-data-table--flush") {
 		t.Error("a table is flush without asking")
 	}
 	cfg.Flush = true
-	if !strings.Contains(string(DataTable(cfg)), "fui-data-table--flush") {
+	if !strings.Contains(string(DataTableRows(cfg, columns, rows)), "fui-data-table--flush") {
 		t.Error("Flush drew no modifier")
 	}
 	css := dataTableStyle.Entry().CSSFor(style.DefaultTheme())
@@ -589,19 +587,21 @@ func TestDataTableFlush(t *testing.T) {
 // The footer carries the summary on the left and the caller's tools
 // before the pager; with neither and no pager there is no footer.
 func TestDataTableFooterSummaryAndTools(t *testing.T) {
-	cfg := DataTableConfig{Columns: []Column{{Key: "a", Header: "A"}}, Rows: []Row{{ID: "1", Cells: map[string]render.HTML{"a": "x"}}}}
-	if strings.Contains(string(DataTable(cfg)), "fui-data-table__footer") {
+	cfg := DataTableConfig{}
+	columns := []Column{{Key: "a", Header: "A"}}
+	rows := []Row{{ID: "1", Cells: map[string]render.HTML{"a": "x"}}}
+	if strings.Contains(string(DataTableRows(cfg, columns, rows)), "fui-data-table__footer") {
 		t.Error("a footer drew with nothing in it")
 	}
 	cfg.Summary = "1–1 of 1"
 	cfg.FooterTools = render.HTML(`<a href="/x?per=50">50</a>`)
-	h := string(DataTable(cfg))
+	h := string(DataTableRows(cfg, columns, rows))
 	sum, tools := strings.Index(h, "1–1 of 1"), strings.Index(h, `href="/x?per=50"`)
 	if sum < 0 || tools < sum {
 		t.Errorf("summary then tools, in the footer:\n%s", h)
 	}
 	cfg.Note = "Select a value."
-	if h := string(DataTable(cfg)); !strings.Contains(h, `<p class="fui-data-table__note" data-cui-internal="">Select a value.</p>`) {
+	if h := string(DataTableRows(cfg, columns, rows)); !strings.Contains(h, `<p class="fui-data-table__note" data-cui-internal="">Select a value.</p>`) {
 		t.Errorf("no note under the rows:\n%s", h)
 	}
 }

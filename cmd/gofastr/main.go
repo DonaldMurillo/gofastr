@@ -59,6 +59,7 @@ func printHelp() {
       --no-entity      Skip sample entity scaffolding
       --db=<driver>    Database driver: sqlite (default) or postgres (aliases: sqlite3, postgresql)
   new handler <n>       Scaffold a new HTTP handler
+  new component [slug]  List components or write an editable Go example
   new route <path>      Scaffold a route registration
   generate (gen, g)     Run the derived generators in the codegen config (gofastr generate --help lists all)
   generate app [spec]   Generate an app from a gofastr.yml app spec

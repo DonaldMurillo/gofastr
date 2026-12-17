@@ -49,7 +49,7 @@ func TestArchSSR_HiddenWidgetNotInlined(t *testing.T) {
 	if strings.Contains(page, `data-cui-widget="site-demo-modal"`) {
 		t.Error("contract violation: hidden widget 'site-demo-modal' must NOT be inlined into the page response; runtime fetches chrome lazily")
 	}
-	if strings.Contains(page, "site-demo-modal-heading") {
+	if strings.Contains(page, `id="site-demo-modal-heading"`) {
 		t.Error("contract violation: hidden widget heading id bled into the page; the SSR layer is inlining hidden widgets")
 	}
 }
@@ -162,12 +162,13 @@ func TestArchSSR_ScopedWidgetsAbsentFromOtherPages(t *testing.T) {
 		"site-demo-modal":       "/components/modal",
 		"site-demo-drawer":      "/components/drawer",
 		"site-demo-bottomsheet": "/components/bottomsheet",
-		"ui-sidebar-drawer":     "/components/sidebar",
+		"guide-sidebar-drawer":  "/components/sidebar",
+		"ui-sidebar-drawer":     "/components/sidebardrawertrigger",
 	}
 	for _, page := range []string{"/", "/components/modal", "/components/drawer", "/components/bottomsheet", "/components/sidebar", "/components/sidebardrawertrigger"} {
 		catalog := fetch("/__gofastr/widgets?page=" + page)
 		for name, showcase := range widgets {
-			want := page == showcase || (name == "ui-sidebar-drawer" && page == "/components/sidebardrawertrigger")
+			want := page == showcase
 			if got := strings.Contains(catalog, `"name":"`+name+`"`); got != want {
 				t.Errorf("%s catalog contains %s = %v, want %v", page, name, got, want)
 			}
