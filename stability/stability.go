@@ -77,6 +77,7 @@ var manifest = []rule{
 	{"framework/experimental/", Experimental},
 	{"kiln", Experimental},
 	{"codegen", Experimental},
+	{"battery/ai", Experimental},
 	{"battery/desktop", Experimental},
 	{"battery/service", Experimental},
 	{"battery/telemetry", Experimental},
