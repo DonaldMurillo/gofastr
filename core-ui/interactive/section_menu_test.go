@@ -723,3 +723,49 @@ func TestSectionMenuSkipsHrefLessLinks(t *testing.T) {
 		t.Errorf("current link on /a/b = %q, want Slash", got.Label)
 	}
 }
+
+// sectionMenuOrigin rejects empty hosts, malformed multi-colon authorities,
+// non-IPv6 bracketed hosts and zone IDs, and canonicalizes equivalent bracketed
+// IPv6 literals so SSR agrees with the browser's URL.origin.
+func TestSectionMenuOriginHostValidationAndIPv6(t *testing.T) {
+	for _, tc := range []struct {
+		scheme, host, want string
+	}{
+		{"http", ":8080", ""},
+		{"http", "example.com:8080:080", ""},
+		{"http", "example.com:8080:", ""},
+		{"http", "[::1", ""},
+		{"http", "::1]", ""},
+		{"http", "[127.0.0.1]:8080", ""},
+		{"http", "[fe80::1%eth0]:8080", ""},
+		{"http", "[0:0:0:0:0:0:0:1]:08080", "http://[::1]:8080"},
+		{"http", "[0:0:0:0:0:0:0:1]:0080", "http://[::1]"},
+		{"https", "[2001:0db8:0000:0000:0001::1]:0443", "https://[2001:db8::1:0:0:1]"},
+	} {
+		if got := sectionMenuOrigin(tc.scheme, tc.host); got != tc.want {
+			t.Errorf("sectionMenuOrigin(%q, %q) = %q, want %q", tc.scheme, tc.host, got, tc.want)
+		}
+	}
+	if a, b := sectionMenuOrigin("http", "[::ffff:127.0.0.1]:8080"), sectionMenuOrigin("http", "[::ffff:7f00:1]:8080"); a == "" || a != b {
+		t.Errorf("IPv4-mapped IPv6 origins differ: %q vs %q", a, b)
+	}
+
+	// Equivalent IPv6 spellings match during SSR, while a double-port authority does not.
+	ipv6Ctx := render.WithRequestOrigin(render.WithRequestQuery(render.WithRequestPath(context.Background(), "/orders"), "status=open"), "http://[::1]:8080")
+	ipv6Cfg := SectionMenuConfig{Ctx: ipv6Ctx, Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
+		{Label: "All", Href: "/orders"},
+		{Label: "Open", Href: "http://[0:0:0:0:0:0:0:1]:08080/orders?status=open"},
+	}}}}
+	if resolved, _ := resolveSectionMenuActive(ipv6Cfg); func() string { g, _, _ := activeItem(resolved); return g.Label }() != "Open" {
+		t.Error("expected canonical IPv6 absolute tab to mark Open current")
+	}
+
+	badCtx := render.WithRequestOrigin(render.WithRequestQuery(render.WithRequestPath(context.Background(), "/orders"), "status=open"), "http://example.com:8080")
+	badCfg := SectionMenuConfig{Ctx: badCtx, Groups: []SectionGroup{{Label: "Orders", Items: []SectionItem{
+		{Label: "All", Href: "/orders"},
+		{Label: "Open", Href: "http://example.com:8080:080/orders?status=open"},
+	}}}}
+	if resolved, _ := resolveSectionMenuActive(badCfg); func() string { g, _, _ := activeItem(resolved); return g.Label }() != "All" {
+		t.Error("expected malformed double-port authority to not mark Open current")
+	}
+}

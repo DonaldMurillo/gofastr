@@ -317,6 +317,7 @@ async function run(respURL) {
     // rpc.js calls a form's DOM methods through the prototypes (a
     // control's name shadows them); these forward to the fake form's own.
     Node: { prototype: Object.defineProperty({}, 'isConnected', { get() { return this.isConnected; } }) },
+    HTMLFormElement: { prototype: Object.defineProperty({}, 'elements', { get() { return this.elements || []; } }) },
     Element: { prototype: { dispatchEvent(e) { return this.dispatchEvent(e); }, querySelector(s) { return this.querySelector(s); }, setAttribute(n, v) { return this.setAttribute(n, v); }, removeAttribute(n) { return this.removeAttribute(n); } } },
     sessionStorage: { getItem: () => null, setItem() {} },
     scrollX: 0, scrollY: 0, scrollTo() {},

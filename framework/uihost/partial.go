@@ -35,7 +35,7 @@ func (ds *UIHost) handlePartRequest(w http.ResponseWriter, r *http.Request, path
 		ds.writePartReset(w, partResetSession)
 		return
 	}
-	ctx := app.WithRequest(r.Context(), r)
+	ctx := ds.requestCtx(r.Context(), r)
 	ctx = store.WithValues(ctx)
 	ctx = withRouteMatch(ctx, ds.App.Router, path)
 	fill, outcome := ds.App.RenderPartResult(ctx, path, addr)
@@ -102,7 +102,7 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	ctx := app.WithRequest(r.Context(), r)
+	ctx := ds.requestCtx(r.Context(), r)
 	ctx = store.WithValues(ctx)
 	ctx, recorded := app.TrackStatus(ctx)
 	ctx = withRouteMatch(ctx, ds.App.Router, path)
@@ -112,19 +112,7 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 		overlay, _ = ds.App.Router.InterceptFor(path, fromPath(r))
 	}
 
-	var res app.RenderResult
-	var err error
-	if overlay != nil {
-		res, err = ds.App.RenderOverlayResult(ctx, path, fromPath(r), overlay.As)
-	} else if from := fromPath(r); from != "" {
-		if r.Header.Get("X-Gofastr-Defer") == "1" {
-			res, err = ds.App.RenderPartialFromResultDefer(ctx, path, from)
-		} else {
-			res, err = ds.App.RenderPartialFromResult(ctx, path, from)
-		}
-	} else {
-		res, err = ds.App.RenderPartialResult(ctx, path)
-	}
+	res, err := ds.renderPartialFor(ctx, r, path, overlay)
 	if err != nil {
 		var pe *app.PageError
 		if errors.As(err, &pe) {
@@ -134,21 +122,7 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 		ds.serveRenderError(w, r, path, err)
 		return
 	}
-	switch res.Kind {
-	case app.DecisionRedirect:
-		location := scrubCtl(escapeRedirectLocation(res.URL))
-		if handler.IsSafeRelativePath(res.URL) {
-			w.Header().Set("X-Gofastr-Location", location)
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		if writeDocumentRedirect(w, res.URL) {
-			return
-		}
-		http.Redirect(w, r, location, http.StatusSeeOther)
-		return
-	case app.DecisionBlock:
-		writeBlock(w, r, res)
+	if ds.writePartialDecision(w, r, res) {
 		return
 	}
 
@@ -157,6 +131,40 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 		w.Header().Set("X-Gofastr-Session-Expires-In", strconv.FormatInt(int64(left/time.Second), 10))
 	}
 	ds.writePartialResult(w, r, withOutcome(ctx, res), path, res, overlay, pageStatus(res, recorded()))
+}
+
+func (ds *UIHost) renderPartialFor(ctx context.Context, r *http.Request, path string, overlay *app.Intercept) (app.RenderResult, error) {
+	if overlay != nil {
+		return ds.App.RenderOverlayResult(ctx, path, fromPath(r), overlay.As)
+	}
+	if from := fromPath(r); from != "" {
+		if r.Header.Get("X-Gofastr-Defer") == "1" {
+			return ds.App.RenderPartialFromResultDefer(ctx, path, from)
+		}
+		return ds.App.RenderPartialFromResult(ctx, path, from)
+	}
+	return ds.App.RenderPartialResult(ctx, path)
+}
+
+func (ds *UIHost) writePartialDecision(w http.ResponseWriter, r *http.Request, res app.RenderResult) bool {
+	switch res.Kind {
+	case app.DecisionRedirect:
+		location := scrubCtl(escapeRedirectLocation(res.URL))
+		if handler.IsSafeRelativePath(res.URL) {
+			w.Header().Set("X-Gofastr-Location", location)
+			w.WriteHeader(http.StatusOK)
+			return true
+		}
+		if writeDocumentRedirect(w, res.URL) {
+			return true
+		}
+		http.Redirect(w, r, location, http.StatusSeeOther)
+		return true
+	case app.DecisionBlock:
+		writeBlock(w, r, res)
+		return true
+	}
+	return false
 }
 
 func (ds *UIHost) partialHead(ctx context.Context, path, lang string, comp component.Component) render.HTML {

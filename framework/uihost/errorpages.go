@@ -208,7 +208,7 @@ func (ds *UIHost) renderNotFoundDocument(w http.ResponseWriter, r *http.Request,
 	if ds.App == nil || ds.App.Router.GetDefaultLayout() == nil {
 		return false
 	}
-	ctx := store.WithValues(app.WithRequest(r.Context(), r))
+	ctx := store.WithValues(ds.requestCtx(r.Context(), r))
 	res, err := ds.App.RenderNotFoundPageResult(ctx, path, ds.notFoundBodyComponent(path))
 	if err != nil {
 		slog.Warn("uihost: not-found page render failed; serving bare 404", "err", err)
@@ -222,7 +222,7 @@ func (ds *UIHost) serveNotFoundPartial(w http.ResponseWriter, r *http.Request, p
 	if ds.App == nil || ds.App.Router.GetDefaultLayout() == nil {
 		return false
 	}
-	ctx := store.WithValues(app.WithRequest(r.Context(), r))
+	ctx := store.WithValues(ds.requestCtx(r.Context(), r))
 	res, err := ds.App.RenderNotFoundFromResult(ctx, path, fromPath(r), ds.notFoundBodyComponent(path))
 	if err != nil {
 		slog.Warn("uihost: not-found partial render failed; serving document 404", "err", err)
@@ -325,7 +325,7 @@ func (ds *UIHost) renderErrorDocument(w http.ResponseWriter, r *http.Request, pa
 	if ds.App == nil || ds.App.Router.GetDefaultLayout() == nil {
 		return false
 	}
-	ctx := store.WithValues(app.WithRequest(r.Context(), r))
+	ctx := store.WithValues(ds.requestCtx(r.Context(), r))
 	res, err := ds.App.RenderErrorPageResult(ctx, path, ds.errorBodyComponent())
 	if err != nil {
 		slog.Warn("uihost: error page render failed; serving bare 500", "err", err)
@@ -339,7 +339,7 @@ func (ds *UIHost) serveErrorPartial(w http.ResponseWriter, r *http.Request, path
 	if ds.App == nil || ds.App.Router.GetDefaultLayout() == nil {
 		return false
 	}
-	ctx := store.WithValues(app.WithRequest(r.Context(), r))
+	ctx := store.WithValues(ds.requestCtx(r.Context(), r))
 	res, err := ds.App.RenderErrorFromResult(ctx, path, fromPath(r), ds.errorBodyComponent())
 	if err != nil {
 		slog.Warn("uihost: error partial render failed; serving document 500", "err", err)
@@ -419,7 +419,7 @@ func (ds *UIHost) renderMethodNotAllowed(w http.ResponseWriter, r *http.Request)
 	if ds.App != nil && ds.App.Name != "" {
 		appName = ds.App.Name
 	}
-	ctx := store.WithValues(app.WithRequest(r.Context(), r))
+	ctx := store.WithValues(ds.requestCtx(r.Context(), r))
 	ds.finishPageDocument(w, r, ctx,
 		//gofastr:allow(GOFASTR1403) documentShell HTML-escapes the concatenated title; body is already rendered HTML.
 		render.HTML(ds.documentShell(ctx, path, "405: "+appName, string(body))), path, nil, http.StatusMethodNotAllowed)

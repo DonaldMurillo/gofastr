@@ -2655,11 +2655,9 @@
 24 framework/uihost/isagentic_test.go TestMarkdown404OnlyLinksMounted
 16 framework/uihost/llmmd_seo.go screenSEOFrontMatter
 16 framework/uihost/manifestjs.go (*UIHost).manifestFor
-25 framework/uihost/mount.go (*UIHost).mountPageLLMMD
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta
 21 framework/uihost/page.go (*UIHost).screenOwnHead
-19 framework/uihost/partial.go (*UIHost).handlePartialPage
 25 framework/uihost/partial.go (*UIHost).writePartialResult
 51 framework/uihost/partial_lang_test.go TestPartialScreenLanguageMatchesPage
 19 framework/uihost/partial_redirect_test.go TestPartialRedirect_RejectsUnsafeURLs
@@ -2667,7 +2665,6 @@
 29 framework/uihost/pwa.go (*UIHost).pwaPrecachePaths
 22 framework/uihost/redirect_location_test.go TestDeclarativeRedirectEscapesLocationOnTheWire
 24 framework/uihost/render_alt_meta_security_test.go TestRenderAltHidesGuardedMeta
-29 framework/uihost/renderscreen.go (*UIHost).RenderScreen
 27 framework/uihost/renderscreen_test.go TestRecoveryLanguageMatchesPage
 46 framework/uihost/renderscreen_test.go TestRecoveryTitleAndLayoutSeeRequest
 16 framework/uihost/routescript.go (*UIHost).buildRouteScriptUncached

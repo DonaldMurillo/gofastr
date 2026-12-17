@@ -653,7 +653,7 @@ func (ds *UIHost) handleEmbedContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := app.WithRequest(r.Context(), r)
+	ctx := ds.requestCtx(r.Context(), r)
 	ctx = store.WithValues(ctx)
 	ctx = fembed.WithGrant(ctx, grant)
 	ctx, _, reason, err := ds.embedHost.InstallSubject(ctx, grant.Subject)

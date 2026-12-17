@@ -80,21 +80,26 @@ func WithRequest(ctx context.Context, r *http.Request) context.Context {
 		ctx = render.WithRequestQuery(ctx, r.URL.RawQuery)
 	}
 	if r.Host != "" {
-		ctx = render.WithRequestOrigin(ctx, requestOrigin(r))
+		ctx = render.WithRequestOrigin(ctx, requestOrigin(ctx, r))
 	}
 	return context.WithValue(ctx, requestContextKey{}, r)
 }
 
 // requestOrigin is r's scheme and host as the browser sees them: the scheme of an absolute
 // request target, else clientip.Scheme's, which is https on a TLS connection or when a trusted
-// proxy (clientip.TrustedFrom) forwards X-Forwarded-Proto: https, and http otherwise.
-func requestOrigin(r *http.Request) string {
+// proxy (clientip.TrustedFrom on ctx, else r.Context()) forwards X-Forwarded-Proto: https,
+// and http otherwise.
+func requestOrigin(ctx context.Context, r *http.Request) string {
 	scheme := ""
 	if r.URL != nil {
 		scheme = strings.ToLower(r.URL.Scheme)
 	}
 	if scheme == "" {
-		scheme, _ = clientip.Scheme(r, clientip.TrustedFrom(r.Context()))
+		trusted := clientip.TrustedFrom(ctx)
+		if trusted.Empty() {
+			trusted = clientip.TrustedFrom(r.Context())
+		}
+		scheme, _ = clientip.Scheme(r, trusted)
 	}
 	return scheme + "://" + r.Host
 }
