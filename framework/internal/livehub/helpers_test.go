@@ -199,3 +199,16 @@ func valField(h *Hub, entity string) *FieldSpec {
 	h.RegisterField(f)
 	return f
 }
+
+// install puts updates and drops on cs as the sync gen, as an admitted
+// sync or an applied install would.
+func (h *Hub) install(cs *connState, updates map[int][]string, drops []int, gen uint64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, err := h.installLocked(cs, updates, drops, gen)
+	return err
+}
+
+// publish marks what changes dirty, as a write committed here without a
+// fanout would.
+func (h *Hub) publish(changes []change) { h.publishFrom("", 0, changes) }

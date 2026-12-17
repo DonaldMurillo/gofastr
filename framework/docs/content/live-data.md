@@ -466,7 +466,8 @@ your user.
 | Sync and mutation body | 64 KiB | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
 | Stale-mark window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while marks keep coming | A mark waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
-| Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 256 for all anonymous streams together, 15 minutes after the last sync | The oldest of that user's (or of the anonymous ones) goes and its stream resyncs. Anonymous syncs can name any stream id, so they never evict a signed-in user's. |
+| Regions a connection remembers dropping | 512 | The oldest drop is forgotten. An install from another replica about a region the connection can no longer judge resyncs the page instead of guessing. |
+| Recent changes each replica keeps for installs to replay | 4096 changes, 30 seconds | The oldest leave. An install that needs a change no longer held resyncs its own page and no other. |
 
 Closing a stream removes every topic it held.
 
@@ -517,36 +518,47 @@ value it writes.
 
 With `framework.WithFanout`, a committed change goes to the other replicas
 as topic sets (entity, record id, By column values, never other row data)
-and each replica serving pages marks its own connections. Sync claims and
-marks forwarded to the replica holding a stream also carry that stream's
-id and its signed-in user id, so treat the fanout as internal traffic. Only an App
-that registered a region or field sends: a worker must run the same live
-registration as the replicas serving pages, or its writes reach no page.
-An App with no live data sends nothing on the lane. A
-transaction that wrote more than 64 entities past the per-transaction
-bound sends one resync instead, and every replica resyncs the streams it
-holds.
+and each replica matches it against the streams it holds. Installs, below,
+also carry a stream's id and its signed-in user id, so treat the fanout as
+internal traffic. Only an App that registered a region or field sends: a
+worker must run the same live registration as the replicas serving pages,
+or its writes reach no page. An App with no live data sends nothing on the
+lane. A transaction that wrote more than 64 entities past the
+per-transaction bound sends one resync instead, and every replica resyncs
+the streams it holds.
 
 A page's sync may land on a replica other than the one holding its
-stream; no sticky routing is needed. That replica keeps the subscription
-and sends its stale marks over the fanout to the replica holding the
-stream, which delivers them only if the stream belongs to the same user.
-These kept subscriptions are bounded (see above); one that goes asks its
-stream to resync, so the page registers again.
+stream; no sticky routing is needed. That replica renders the answer as
+the caller and registers nothing itself. It sends an install over the
+fanout: the whole topic set of every region and record list the sync
+touched, the regions it dropped, and the page's sync number. Only the
+replica holding the stream registers it, and only when the stream belongs
+to the user the install names. The sync answers 200 once the fanout has
+taken the install, and 503 when the fanout refused it or did not take it
+within 5 seconds; the page retries a 503.
 
-Each sync registers its subscriptions on the replica that answers it and
-tells the others, which let go of the copies older syncs left with them.
-A subscription is held in one place, by the newest sync that touched it,
-so a region the page dropped, or a record it lost, stops marking
-wherever it was registered.
+The serving replica reads before its install arrives, so a change can
+commit after the read began and still reach the stream's replica before
+the install does. To cover that, the install says which message it had
+last heard from each replica before it read. Every replica keeps the
+changes it matched lately, its own included (the last 4096, none older
+than 30 seconds), and the stream's replica checks the ones past those
+numbers against what the install registered. When it no longer holds all
+of them, that page resyncs.
+
+Sync numbers only rise. A replica answers 409 to a sync numbered no higher
+than one it already saw for the stream, an install's included, and an
+install never undoes what a newer sync set or dropped.
 
 Each replica numbers its fanout messages and repeats its last number every
-5 seconds. A replica that sees a number skipped resyncs every stream it
-tracks, so a message the fanout lost costs a resync, never a stale page.
-A replica not heard from for 15 seconds counts as gone, and every other
-replica resyncs the streams it holds. The gone replica may have held the
-only copy of a subscription, or committed a change it never sent, so the
-resync covers every stream, not only the ones it served.
+5 seconds, at once when it subscribes, and when it first hears another
+replica. A replica that sees a number skipped resyncs every stream it
+holds, so a message the fanout lost costs a resync, never a stale page. A
+replica not heard from for 15 seconds counts as gone, and every other
+replica resyncs the streams it holds, because the gone replica may have
+committed a change it never sent. A replica serving pages whose
+subscription to the fanout fails tries again after 5 seconds, doubling the
+wait up to a minute, and resyncs every stream it holds once it succeeds.
 
 Descriptors are keyed from the app secret, so a page rendered on one
 replica syncs on any other; set `GOFASTR_SECRET` on every replica. Without
