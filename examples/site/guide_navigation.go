@@ -1187,7 +1187,7 @@ func exampleDrawerBarFullControls() render.HTML {
 				Path:    "/examples/catalog/grinder",
 				Prev:    "/examples/catalog/kettle",
 				Next:    "/examples/catalog/scale",
-				CopyURL: "https://gofastr.dev/examples/catalog/grinder",
+				CopyURL: siteOrigin + "/examples/catalog/grinder",
 				PageURL: "/examples/catalog/grinder",
 				Actions: []render.HTML{
 					ui.LinkButton(ui.LinkButtonConfig{

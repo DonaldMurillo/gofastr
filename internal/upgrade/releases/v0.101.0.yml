@@ -114,9 +114,9 @@ notes:
     hits: review
     guidance: "GET forms without data-cui-rpc now emit data-cui-spa automatically. Set NativeSubmit: true on GET forms that must trigger a full document reload (such as file downloads or cross-shell navigations), and do not combine NativeSubmit: true with SPA: true or data-cui-spa."
     find:
-      uses:
-        - gofastr/framework/ui.Form
-        - gofastr/framework/ui.FormConfig
+      fields:
+        - field: gofastr/framework/ui.FormConfig.Method
+          value: '(?i)^get$'
   - change: "BREAKING - PasswordInput / headless.Password reveal removed aria-pressed and four new ui.* i18n keys were added"
     breaking: true
     hits: review

@@ -1119,7 +1119,7 @@ func exampleFormRepeaterBounds() render.HTML {
 						Name:  "guide-primary[0].url",
 						ID:    "guide-fr-u0",
 						Label: "Primary endpoint",
-						Value: "https://hooks.example.test/v1",
+						Value: "https://hooks.example.com/v1",
 					}),
 				},
 			},

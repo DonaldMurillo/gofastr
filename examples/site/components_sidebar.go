@@ -41,7 +41,7 @@ var componentGroups = []componentGroup{
 		"icon image pipelineimage thumbnail avatar avatargroup gallery lightbox carousel"),
 	newComponentGroup("code", "Code and documents", "code",
 		"codeblock codetabs diffviewer jsonviewer markdown terminalblock"),
-	newComponentGroup("marketing", "Page patterns and themes", "sun",
+	newComponentGroup("marketing", "Patterns and themes", "sun",
 		"hero herosplit pricingcard authcard themetoggle themepicker"),
 	newComponentGroup("clientside-interactivity", "Interaction recipes", "zap",
 		"rpc-signal rpc-open-widget rpc-form-signal rpc-navigate optimisticinlineedit optimisticcreate optimisticdelete optimisticslow signal-store signal-animate scroll-reveal"),
