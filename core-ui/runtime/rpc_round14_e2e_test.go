@@ -739,30 +739,39 @@ func TestActionSubmitFormWithClosestAndAttributesControls(t *testing.T) {
 	}
 }
 
-// TestActionSubmitHonorsConfirmGate: a data-action-submit form carrying
-// data-cui-confirm must ask before triggering in both document and widget
-// contexts — declining never triggers, accepting triggers exactly once.
+// TestActionSubmitHonorsConfirmGate: a data-action-submit or html.OnSubmit
+// (data-action + data-action-type="submit") form carrying data-cui-confirm must
+// ask before triggering in both document and widget contexts — declining never
+// triggers, accepting triggers exactly once.
 func TestActionSubmitHonorsConfirmGate(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		inWidget bool
-		accept   bool
-		want     string
+	for _, formAttr := range []struct {
+		name string
+		attr string
 	}{
-		{name: "document_decline", inWidget: false, accept: false, want: `["asked"]`},
-		{name: "document_accept", inWidget: false, accept: true, want: `["asked","removed"]`},
-		{name: "widget_decline", inWidget: true, accept: false, want: `["asked"]`},
-		{name: "widget_accept", inWidget: true, accept: true, want: `["asked","removed"]`},
+		{name: "action_submit", attr: `data-action-submit="remove"`},
+		{name: "on_submit", attr: `data-action="remove" data-action-type="submit"`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			runActionSubmitConfirmCase(t, tc.inWidget, tc.accept, tc.want)
-		})
+		for _, tc := range []struct {
+			name     string
+			inWidget bool
+			accept   bool
+			want     string
+		}{
+			{name: "document_decline", inWidget: false, accept: false, want: `["asked"]`},
+			{name: "document_accept", inWidget: false, accept: true, want: `["asked","removed"]`},
+			{name: "widget_decline", inWidget: true, accept: false, want: `["asked"]`},
+			{name: "widget_accept", inWidget: true, accept: true, want: `["asked","removed"]`},
+		} {
+			t.Run(formAttr.name+"/"+tc.name, func(t *testing.T) {
+				runActionSubmitConfirmCase(t, formAttr.attr, tc.inWidget, tc.accept, tc.want)
+			})
+		}
 	}
 }
 
-func runActionSubmitConfirmCase(t *testing.T, inWidget, accept bool, want string) {
+func runActionSubmitConfirmCase(t *testing.T, formAttr string, inWidget, accept bool, want string) {
 	t.Helper()
-	form := `<div data-component="locator"><form id="f" data-action-submit="remove" data-cui-confirm="Delete item?" action="/b" method="post">` +
+	form := `<div data-component="locator"><form id="f" ` + formAttr + ` data-cui-confirm="Delete item?" action="/b" method="post">` +
 		`<input name="closest" value="1"><input name="attributes" value="2"><button id="save" type="submit">Delete</button></form></div>`
 	readyJS := `window.__ready = true;`
 	if inWidget {
