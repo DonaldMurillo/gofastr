@@ -70,11 +70,11 @@ TEAMWORK_SHOTS=/some/dir go test -run Screenshots ./examples/teamwork/
 - `commands_test.go`: version conflicts for each command (a refused
   form post without script answers its status, not a redirect), cross-team
   writes answer 404, a member cannot change a team, a revoked person's
-  regions render nothing of the project.
+  regions answer not-found.
 - `e2e_test.go`: two people side by side in headless Chrome. A priority
   change reaches the other page without a reload; a revocation empties
-  the revoked person's open list, and restoring the membership fills
-  it again; no response body or SSE frame Ana's
+  the revoked person's open list, and after the membership is restored
+  the next page load shows it again; no response body or SSE frame Ana's
   browser receives names the Onboarding blocker she cannot read; a stale
   click shows its optimistic value, gets a 409 and settles on the stored
   value; list, board and drawer at 1280 and 375 pixels wide; axe on

@@ -227,3 +227,33 @@ func cascadeThenFinish(t *testing.T, commit bool) {
 		t.Fatalf("commit=%v: the cascade told the sink %v, want %v", commit, got, want)
 	}
 }
+
+// R2 old 5: an upsert that found no row may still update one another
+// writer inserted first, so its change leaves every By column unknown;
+// one that read the row held it to the write (FOR UPDATE on Postgres),
+// so it names the old and new values.
+func TestUpsertWithoutAPreImageLeavesByColumnsUnknown(t *testing.T) {
+	installSecurityOwnerExtractor(t)
+	conn := setupDB(t, `CREATE TABLE cards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, lane TEXT)`)
+	cards := entity.Define("cards", makeEntityConfig("cards", "cards", "user_id", []schema.Field{
+		{Name: "user_id", Type: schema.String},
+		{Name: "lane", Type: schema.String},
+	}))
+	ch := NewCrudHandler(cards, conn)
+	sink := &recordingSink{by: []string{"lane"}}
+	ch.changes = sink
+	ctx := handler.SetUser(context.Background(), &testUser{id: "alice"})
+
+	if _, err := ch.UpsertOne(ctx, map[string]any{"id": "c1", "lane": "todo"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := sink.last(t); c.id != "c1" || len(c.values) != 0 {
+		t.Fatalf("an upsert that read no row told %+v, want no By values", c)
+	}
+	if _, err := ch.UpsertOne(ctx, map[string]any{"id": "c1", "lane": "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := sink.last(t); !slices.Equal(held(c.values["lane"]), []string{"todo", "done"}) {
+		t.Fatalf("an upsert of a row it read told lane %v, want [todo done]", c.values["lane"])
+	}
+}

@@ -26,7 +26,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/internal/txqueue"
 )
 
+// syncAs runs req as uid. A request with no number gets the next one the
+// stream has not seen, as the page would send.
 func syncAs(h *Hub, uid string, req syncRequest) (syncResponse, int) {
+	if req.G == 0 {
+		req.G = 1
+		if cs, ok := h.conn(req.C); ok {
+			h.mu.Lock()
+			req.G = cs.gen + 1
+			h.mu.Unlock()
+		}
+	}
 	return h.sync(asUser(uid), req)
 }
 
@@ -43,7 +53,7 @@ func TestTopicBoundCollapsesEntity(t *testing.T) {
 	e := uniq("ent")
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
-	cs, _ := h.conn("c1", "u1")
+	cs, _ := h.conn("c1")
 	var topics []string
 	for i := range MaxTopicsPerConn + 100 {
 		topics = append(topics, recordTopic(e, itoa(i)))
@@ -120,7 +130,7 @@ func TestStagedBoundCollapsesAcrossSavepoints(t *testing.T) {
 	h.fan.send, h.fan.nodeID = func(b []byte, _ func(error)) { sent = append(sent, b) }, "node-a"
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
-	cs, _ := h.conn("c1", "u1")
+	cs, _ := h.conn("c1")
 	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "999")}}, nil, 0)
 
 	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
@@ -166,7 +176,7 @@ func TestRollbackDropsStagedChange(t *testing.T) {
 	valField(h, e)
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
-	cs, _ := h.conn("c1", "u1")
+	cs, _ := h.conn("c1")
 	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}}, nil, 0)
 
 	tx := &sql.Tx{}
@@ -195,7 +205,7 @@ func TestCrudWriteWithNoQueueIsLoggedNotSent(t *testing.T) {
 	valField(h, e)
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
-	cs, _ := h.conn("c1", "u1")
+	cs, _ := h.conn("c1")
 	h.install(cs, map[int][]string{recordsSub: []string{recordTopic(e, "1")}}, nil, 0)
 
 	ctx := db.WithTx(context.Background(), &sql.Tx{})
@@ -285,7 +295,7 @@ func TestSyncRegistersOnlyTheCallersConn(t *testing.T) {
 	h.Open(newFakeConn("c1", "u1"))
 	d := h.sign("u2", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
 	syncAs(h, "u2", syncRequest{C: "c1", Subs: []syncSub{{I: 1, D: d}}, Recs: map[string]map[string]string{e: {"1": ""}}})
-	cs, _ := h.conn("c1", "u1")
+	cs, _ := h.conn("c1")
 	if len(cs.subs) != 0 || len(cs.topics) != 0 {
 		t.Fatalf("u2 registered on u1's connection: %v", cs.topics)
 	}
@@ -299,7 +309,7 @@ func TestCloseDropsEveryIndexEntry(t *testing.T) {
 	h.Open(c)
 	d := h.sign("u1", descriptor{Name: spec.Name, Params: map[string]string{"grp": "a"}})
 	syncAs(h, "u1", syncRequest{C: "c1", Subs: []syncSub{{I: 1, D: d}}, Recs: map[string]map[string]string{e: {"1": "", "2": ""}}})
-	cs, _ := h.conn("c1", "u1")
+	cs, _ := h.conn("c1")
 	if len(cs.topics) == 0 {
 		t.Fatal("sync registered nothing")
 	}
@@ -374,6 +384,34 @@ func TestKeyRegionsListenToTheirRecord(t *testing.T) {
 	}
 }
 
+// R3 new 1: an Actor column that is the entity's key listens to the
+// viewer's own record, as a By column on the key does, so a write of
+// that record reaches it with or without the key in values.
+func TestActorOnTheKeyListensToTheViewersRecord(t *testing.T) {
+	h := newTestHub(newMemStore())
+	e := uniq("users")
+	spec := &RegionSpec{Name: uniq("me"), Deps: []DepSpec{{Entity: e, Actor: "id"}},
+		Render: func(context.Context, map[string]string) (render.HTML, error) { return "me", nil }}
+	h.RegisterRegion(spec)
+	conns := map[string]*fakeConn{}
+	for _, uid := range []string{"u1", "u2"} {
+		c := newFakeConn("c"+uid, uid)
+		conns[uid] = c
+		h.Open(c)
+		syncAs(h, uid, syncRequest{C: c.id, Subs: []syncSub{{I: 1, D: h.sign(uid, descriptor{Name: spec.Name})}}})
+	}
+	ctx := context.Background()
+	for _, values := range []map[string]any{nil, {"id": "u1"}} {
+		h.Changed(ctx, e, "u1", values)
+		if got := conns["u1"].take(); !slices.Equal(got, []int{1}) {
+			t.Fatalf("values %v: u1's region marked %v, want [1]", values, got)
+		}
+		if got := conns["u2"].take(); len(got) != 0 {
+			t.Fatalf("values %v: u2's region marked %v, want none", values, got)
+		}
+	}
+}
+
 func TestOriginConnSkipsOnlyItsOwnRecord(t *testing.T) {
 	s := newMemStore()
 	h := newTestHub(s)
@@ -430,7 +468,7 @@ func TestIrreducibleTopicSetIsRefused(t *testing.T) {
 	h := newTestHub(newMemStore())
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
-	cs, _ := h.conn("c1", "u1")
+	cs, _ := h.conn("c1")
 	held := []string{recordTopic("keep", "1")}
 	if err := h.install(cs, map[int][]string{recordsSub: held}, nil, 0); err != nil {
 		t.Fatal(err)
@@ -453,7 +491,7 @@ func TestCollapseStateGoesWithItsLastTopic(t *testing.T) {
 	h := newTestHub(newMemStore())
 	c := newFakeConn("c1", "u1")
 	h.Open(c)
-	cs, _ := h.conn("c1", "u1")
+	cs, _ := h.conn("c1")
 	for round := range 20 {
 		e := "ent" + itoa(round)
 		var topics []string
@@ -618,4 +656,17 @@ func TestRegionWithoutItsByParamPanics(t *testing.T) {
 		}
 	}()
 	h.RenderRegion(asUser("u1"), spec, map[string]string{"projectId": "7"})
+}
+
+func TestFailedRenderSignsNoDescriptor(t *testing.T) {
+	h := newTestHub(newMemStore())
+	spec := &RegionSpec{Name: uniq("boom"), Deps: []DepSpec{{Entity: uniq("ent")}},
+		Render: func(context.Context, map[string]string) (render.HTML, error) {
+			return "secret", errors.New("not found")
+		}}
+	h.RegisterRegion(spec)
+	out := string(h.RenderRegion(asUser("u1"), spec, nil))
+	if strings.Contains(out, "data-cui-live") || strings.Contains(out, "secret") {
+		t.Fatalf("a failed render came out as %q, want an empty element with no descriptor", out)
+	}
 }

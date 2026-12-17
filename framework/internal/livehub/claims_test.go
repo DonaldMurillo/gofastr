@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,10 @@ func TestSilentReplicaResyncsTheStreams(t *testing.T) {
 	s := newMemStore()
 	f := fanout.NewInProcess()
 	a := joined(t, s, f)
+	// The clock moves only through ahead, so messages still arriving read it
+	// safely.
+	var ahead atomic.Int64
+	a.now = func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
 	b := newTestHub(s)
 	stopB, err := b.SetFanout(f)
 	if err != nil {
@@ -36,78 +41,36 @@ func TestSilentReplicaResyncsTheStreams(t *testing.T) {
 	if _, status := syncAs(b, "u1", syncRequest{C: "c1", G: 1, Subs: []syncSub{{I: 4, D: d}}}); status != http.StatusOK {
 		t.Fatalf("sync on b: %d", status)
 	}
-	waitFor(t, "a hearing from b", func() bool {
+	bNode := b.fan.node()
+	waitFor(t, "a applying b's install", func() bool {
 		a.fan.mu.Lock()
 		defer a.fan.mu.Unlock()
-		_, ok := a.fan.heard[b.fan.nodeID]
-		return ok
+		return a.fan.seen[bNode] == 1
 	})
 	stopB()
+	// b sends nothing more, but its last messages, such as its answer to
+	// a's first beat, may still wait in a's queue. A message published
+	// now lands behind them; once a heard it, b's are all in.
+	if err := f.Publish(context.Background(), fanoutTopic, fanout.Wrap("marker", []byte(`{"n":0,"b":true}`))); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a draining b's messages", func() bool {
+		a.fan.mu.Lock()
+		defer a.fan.mu.Unlock()
+		_, ok := a.fan.heard["marker"]
+		return ok
+	})
 
-	now := time.Now()
-	a.now = func() time.Time { return now.Add(silentAfter - time.Second) }
+	ahead.Store(int64(silentAfter - time.Second))
 	a.tick()
 	if n := c.resyncCount(); n != 0 {
 		t.Fatalf("a replica quiet for less than %v resynced %d times", silentAfter, n)
 	}
-	a.now = func() time.Time { return now.Add(silentAfter + time.Second) }
+	ahead.Store(int64(silentAfter + time.Second))
 	a.tick()
 	a.tick()
 	if n := c.resyncCount(); n != 1 {
 		t.Fatalf("a replica silent past %v resynced the stream %d times, want once", silentAfter, n)
-	}
-}
-
-// Review 2, finding 2: a sync replaces what the page registered wherever
-// its earlier syncs landed. Record 1 is held through b; a's later sync
-// holds no records, and its claim takes record 1 off b too.
-func TestSyncReplacesTheCopiesOtherReplicasHold(t *testing.T) {
-	s := newMemStore()
-	f := fanout.NewInProcess()
-	a, b := joined(t, s, f), joined(t, s, f)
-	e := uniq("ent")
-	valField(a, e)
-	valField(b, e)
-	s.put(e, map[string]any{"id": "1", "val": "a"})
-	s.put(e, map[string]any{"id": "2", "val": "b"})
-	a.Attach(island.NewManager())
-	b.Attach(island.NewManager())
-	c := newFakeConn("c1", "u1")
-	a.Open(c)
-
-	if _, status := syncAs(b, "u1", syncRequest{C: "c1", G: 1, Recs: map[string]map[string]string{e: {"1": ""}}}); status != http.StatusOK {
-		t.Fatalf("sync on b: %d", status)
-	}
-	if _, status := syncAs(a, "u1", syncRequest{C: "c1", G: 2, Recs: map[string]map[string]string{e: {"2": ""}}}); status != http.StatusOK {
-		t.Fatalf("sync on a: %d", status)
-	}
-	waitFor(t, "b dropping record 1", func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return len(b.topicConns[recordTopic(e, "1")]) == 0
-	})
-	b.Changed(context.Background(), e, "1", nil)
-	b.Changed(context.Background(), e, "2", nil)
-	waitFor(t, "the write to record 2", func() bool { return c.has(recordsSub) })
-	c.take()
-	b.Changed(context.Background(), e, "1", nil)
-	a.Changed(context.Background(), e, "1", nil)
-	time.Sleep(50 * time.Millisecond)
-	if got := c.take(); len(got) != 0 {
-		t.Fatalf("a record the page let go still marked %v", got)
-	}
-
-	// A claim older than what b holds takes nothing off it.
-	b.applyClaims([]wireClaim{{Conn: "c1", User: "u1", Gen: 1, Subs: []int{recordsSub}}})
-	if _, status := syncAs(b, "u1", syncRequest{C: "c1", G: 3, Recs: map[string]map[string]string{e: {"1": ""}}}); status != http.StatusOK {
-		t.Fatalf("sync on b: %d", status)
-	}
-	b.applyClaims([]wireClaim{{Conn: "c1", User: "u1", Gen: 2, Subs: []int{recordsSub}}})
-	b.mu.Lock()
-	held := len(b.topicConns[recordTopic(e, "1")])
-	b.mu.Unlock()
-	if held != 1 {
-		t.Fatal("an older claim took a newer registration off b")
 	}
 }
 

@@ -188,7 +188,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Live).Region(name, fn, deps...)` | Registers a region. `fn` renders it as the viewer on `ctx`, on the first page load and on every sync after a dependency changed. |
 | `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor) and `data-cui-live-tag` (a hash of the content). |
 | `live.On(entity, by...)` | A dependency on `entity`. Each `by` column narrows it to rows whose column equals the region's param of the same name. A `by` column that is the entity's key (`live.On("users", "id")`) listens to that one record, so any write of it re-renders the region. Rendering the region with params that lack a `by` column panics, naming the region, the entity and the column. |
-| `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. A region listing the viewer's projects declares `live.OnActor("team_memberships", "user_id")`, so a membership added or removed for that viewer re-renders it and no one else's. For an anonymous viewer it depends on the whole entity. |
+| `live.OnActor(entity, column)` | A dependency on the rows of `entity` whose `column` is the viewer's user id. A region listing the viewer's projects declares `live.OnActor("team_memberships", "user_id")`, so a membership added or removed for that viewer re-renders it and no one else's. When `column` is the entity's key (`live.OnActor("users", "id")`), it listens to the viewer's own record, so any write of it re-renders the region. For an anonymous viewer it depends on the whole entity. |
 | `live.Params` | The region's params, `map[string]string`. They travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates, so a viewer who kept an old page can sync it again. Render must check, on every call, that the viewer may read what the params name. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
 | `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id` and `data-cui-live-version`. |
@@ -377,16 +377,19 @@ POST /__gofastr/live
   not-found, 401 or 403, goes in `gone` with no html and is unsubscribed.
   The page empties that region and keeps its element, so a viewer who
   lost access stops seeing its rows. A gone region stays gone until the
-  next page load: access restored later never refills it. When access
-  may come back, as when a lead removes a member and may add them again,
-  render an explanation instead of returning not-found. The region stays
-  subscribed and refills when access returns. `examples/teamwork`
-  returns a "You no longer have access to this project" callout.
+  next page load: access restored later never refills it. Return
+  not-found even when access may come back. A region that answers 200
+  with a "no access" message stays subscribed, so every write to the
+  record it names still reaches that viewer as a stale mark, a write
+  timing feed for a record they may not read.
 - A held record the viewer cannot read, or that no longer exists, goes in
   `lost`, and the connection stops listening to it. A sync that fails
-  after registering (a read error answers 500) keeps none of its held
-  records, since it never learned which the viewer may read; the page
-  syncs again.
+  after registering (a read error answers 500, a caller that hung up
+  499) keeps none of the regions or held records it registered, since it
+  never learned which the viewer may read; the page syncs again.
+- A region whose render returns an error while the page renders comes
+  out empty with no descriptor, so it never syncs. Check that the viewer
+  may read what a URL id names before rendering a region on it anyway.
 - The descriptor binds the viewer's user id. A descriptor rendered for one
   user verifies for no other, and a sync registers topics only on a
   connection the same user opened. The id is the user's `GetID()`
@@ -466,7 +469,8 @@ your user.
 | Sync and mutation body | 64 KiB | 413 |
 | Stale numbers pending in a mailbox | 257 | One resync frame. |
 | Stale-mark window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while marks keep coming | A mark waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
-| Subscriptions kept for streams on other replicas | 4096, 32 per signed-in user, 256 for all anonymous streams together, 15 minutes after the last sync | The oldest of that user's (or of the anonymous ones) goes and its stream resyncs. Anonymous syncs can name any stream id, so they never evict a signed-in user's. |
+| Regions a connection remembers dropping | 512 | The oldest drop is forgotten. An install from another replica about a region the connection can no longer judge resyncs the page instead of guessing. |
+| Recent changes each replica keeps for installs to replay | 4096 changes, 30 seconds | The oldest leave. An install that needs a change no longer held resyncs its own page and no other. |
 
 Closing a stream removes every topic it held.
 
@@ -517,36 +521,47 @@ value it writes.
 
 With `framework.WithFanout`, a committed change goes to the other replicas
 as topic sets (entity, record id, By column values, never other row data)
-and each replica serving pages marks its own connections. Sync claims and
-marks forwarded to the replica holding a stream also carry that stream's
-id and its signed-in user id, so treat the fanout as internal traffic. Only an App
-that registered a region or field sends: a worker must run the same live
-registration as the replicas serving pages, or its writes reach no page.
-An App with no live data sends nothing on the lane. A
-transaction that wrote more than 64 entities past the per-transaction
-bound sends one resync instead, and every replica resyncs the streams it
-holds.
+and each replica matches it against the streams it holds. Installs, below,
+also carry a stream's id and its signed-in user id, so treat the fanout as
+internal traffic. Only an App that registered a region or field sends: a
+worker must run the same live registration as the replicas serving pages,
+or its writes reach no page. An App with no live data sends nothing on the
+lane. A transaction that wrote more than 64 entities past the
+per-transaction bound sends one resync instead, and every replica resyncs
+the streams it holds.
 
 A page's sync may land on a replica other than the one holding its
-stream; no sticky routing is needed. That replica keeps the subscription
-and sends its stale marks over the fanout to the replica holding the
-stream, which delivers them only if the stream belongs to the same user.
-These kept subscriptions are bounded (see above); one that goes asks its
-stream to resync, so the page registers again.
+stream; no sticky routing is needed. That replica renders the answer as
+the caller and registers nothing itself. It sends an install over the
+fanout: the whole topic set of every region and record list the sync
+touched, the regions it dropped, and the page's sync number. Only the
+replica holding the stream registers it, and only when the stream belongs
+to the user the install names. The sync answers 200 once the fanout has
+taken the install, and 503 when the fanout refused it or did not take it
+within 5 seconds; the page retries a 503.
 
-Each sync registers its subscriptions on the replica that answers it and
-tells the others, which let go of the copies older syncs left with them.
-A subscription is held in one place, by the newest sync that touched it,
-so a region the page dropped, or a record it lost, stops marking
-wherever it was registered.
+The serving replica reads before its install arrives, so a change can
+commit after the read began and still reach the stream's replica before
+the install does. To cover that, the install says which message it had
+last heard from each replica before it read. Every replica keeps the
+changes it matched lately, its own included (the last 4096, none older
+than 30 seconds), and the stream's replica checks the ones past those
+numbers against what the install registered. When it no longer holds all
+of them, that page resyncs.
+
+Sync numbers only rise. A replica answers 409 to a sync numbered no higher
+than one it already saw for the stream, an install's included, and an
+install never undoes what a newer sync set or dropped.
 
 Each replica numbers its fanout messages and repeats its last number every
-5 seconds. A replica that sees a number skipped resyncs every stream it
-tracks, so a message the fanout lost costs a resync, never a stale page.
-A replica not heard from for 15 seconds counts as gone, and every other
-replica resyncs the streams it holds. The gone replica may have held the
-only copy of a subscription, or committed a change it never sent, so the
-resync covers every stream, not only the ones it served.
+5 seconds, at once when it subscribes, and when it first hears another
+replica. A replica that sees a number skipped resyncs every stream it
+holds, so a message the fanout lost costs a resync, never a stale page. A
+replica not heard from for 15 seconds counts as gone, and every other
+replica resyncs the streams it holds, because the gone replica may have
+committed a change it never sent. A replica serving pages whose
+subscription to the fanout fails tries again after 5 seconds, doubling the
+wait up to a minute, and resyncs every stream it holds once it succeeds.
 
 Descriptors are keyed from the app secret, so a page rendered on one
 replica syncs on any other; set `GOFASTR_SECRET` on every replica. Without
@@ -559,9 +574,10 @@ pages resync from scratch.
   `app.Reader(ctx, entity)` so the region shows what a GET by the viewer
   would. The sync renders as the caller, but only through the reads you
   write.
-- **Answering not-found when access may come back.** A not-found region
-  goes gone and stays empty until the page reloads. Render a short
-  explanation instead, and the region refills once access returns.
+- **Rendering a "no access" message instead of not-found.** The region
+  stays subscribed and the viewer keeps hearing when the record they lost
+  changes. Return not-found; the region empties, and the next page load
+  shows it again if access returns.
 - **Putting option buttons outside a `<form>`.** With script off they do
   nothing. Wrap them in `ui.Form` with `Ctx` set, which also adds the
   CSRF field.

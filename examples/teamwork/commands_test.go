@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 )
 
@@ -305,8 +306,8 @@ func TestMembership_OnlyTheLeadAtTheVersionRead(t *testing.T) {
 	}
 }
 
-// After a lead removes someone, that person's open regions render the
-// lost-access notice and none of the project's rows.
+// After a lead removes someone, that person's open regions answer
+// not-found, so a sync empties them and stops listening for them.
 func TestMembership_RevokedViewerRegionsEmpty(t *testing.T) {
 	b := boot(t)
 	growth, v := teamVersion(t, b.as("ben"), "Growth")
@@ -334,8 +335,8 @@ func TestMembership_RevokedViewerRegionsEmpty(t *testing.T) {
 		},
 	} {
 		out, err := render(b.as("cleo"), params)
-		if err != nil {
-			t.Errorf("%s after revocation: %v", name, err)
+		if !crud.IsNotFound(err) {
+			t.Errorf("%s after revocation: %v, want not found", name, err)
 		}
 		for _, it := range demoIssues {
 			if it.Project == "ONB" && strings.Contains(out, it.Title) {

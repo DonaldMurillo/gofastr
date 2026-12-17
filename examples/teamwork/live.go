@@ -6,7 +6,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/live"
-	ui "github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
 // What stays current on an open page. Each region re-renders as its
@@ -54,14 +53,4 @@ func registerLive(app *framework.App) {
 	issueListLive = lv.Region("issue-list", issueListRegion, byProject...)
 	boardLive = lv.Region("board", boardRegion, byProject...)
 	issueDetailLive = lv.Region("issue-detail", issueDetailRegion, viewerDeps(live.On("issues", "id"))...)
-}
-
-// lostAccess is what a project region shows once its viewer can no
-// longer read the project, such as after leaving the team. The region
-// answers it instead of a not-found error: a not-found region goes gone,
-// which empties it with no reason given and unsubscribes it, so it would
-// not come back if the lead added the viewer again.
-func lostAccess() render.HTML {
-	return ui.Callout(ui.CalloutConfig{Title: "You no longer have access to this project", Variant: ui.StatusWarning},
-		render.Text("A team lead removed you from its team."))
 }
