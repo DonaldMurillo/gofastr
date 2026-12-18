@@ -16,10 +16,11 @@ invariants:
       - test: core-ui/live.TestLivePushOnlyStreamCarriesNoLiveData
       - test: core-ui/runtime.TestLiveChannelsArePushTargetsOnceLiveCanJoin
   - id: frames-reach-the-module
-    rule: sse.js hands every frame of the open stream to __gofastr._live with that stream, island frames included so their ids count, and a rejoined stream's first live frame retires the one it replaced, and a rejoin whose old stream failed takes over at its first live frame without a reconnect beside it.
+    rule: sse.js hands every frame of the open stream to __gofastr._live with that stream, island frames included so their ids count, and a rejoined stream's first live frame retires the one it replaced, and a rejoin whose old stream failed takes over at its first live frame without a reconnect beside it; a rejoin that fails beside the open stream, as one a recheck asks for, is opened again for what the page follows once its retry delay passes.
     enforced_by:
       - test: core-ui/runtime.TestLiveGetsFramesWithTheirStream
       - test: core-ui/runtime.TestLiveRejoinTakesOverWhenTheOldStreamFails
+      - test: core-ui/runtime.TestLiveFailedRejoinTriesTheRejoinAgain
       - test: core-ui/runtime.TestLiveSetChangeIsMakeBeforeBreak
   - id: joins-what-the-page-follows
     rule: A stream joins the addresses the page's data-cui-live-ch attributes name, in document order, each once, at most 64 whose encoding fits 4 KiB, the rest skipped with a console warning; a page that comes to follow a new address rejoins on a new stream beside the open one after 25 ms, and one that only stopped following addresses, a removal included, after 2 s; the skipped addresses are re-read after every write the page sends, never after a sync, and when the tab comes back into view.
@@ -52,8 +53,10 @@ invariants:
     enforced_by:
       - test: core-ui/live.TestLiveBoardOf500CardsRereadsOneCard
   - id: clear-empties-at-once
-    rule: A clear frame, an address a ready frame denies, or a region the sync answers gone, empties what follows the address at once, a dirty form or a pending edit included, drops a channel value to null, and keeps the region's element; a sync in flight when the clear came applies nothing to what the clear touched; a public viewer refused an address shows none of it through the stream, a receipt or a sync.
+    rule: A clear frame, an address a ready frame denies, or a region the sync answers gone, empties what follows the address at once, a dirty form or a pending edit included, drops a channel value to null, and keeps the region's element; a sync in flight when the clear came applies nothing to what the clear touched; a public viewer refused an address shows none of it through the stream, a receipt or a sync. A record follows no address, so a clear also reads every held record again, and a field outside every region whose record the viewer lost leaves the page; a sync answer read before a clear moves no field, applies only the records it lost and reads its records again.
     enforced_by:
+      - test: core-ui/live.TestLiveClearRereadsFieldsOutsideRegions
+      - test: core-ui/live.TestLiveSyncAnswerAfterAClearShowsNoRecord
       - test: core-ui/live.TestLiveClearEmptiesAtOnceAndStaysEmpty
       - test: core-ui/live.TestLiveRejoinRefusalEmptiesAtOnceAndDropsTheOldAnswer
       - test: core-ui/live.TestLiveLostRecordsLeaveAndGoneRegionsStop
@@ -91,9 +94,10 @@ invariants:
       - test: core-ui/live.TestLiveTwoPatchesOfOneCommitBothApply
       - test: core-ui/live.TestLiveReceiptAloneUpdatesTheWriter
   - id: values-patch-in-order
-    rule: A channel value feeds its keys into store slices as untrusted text; a patch applies only on top of the revision it was made from, any other one reads the value again, a snapshot older than what the page holds never applies, and a patch with a __proto__, constructor or prototype key, or nested past 16, is refused and the value read again; a bare bump counts on the feed's bump counter.
+    rule: A channel value feeds its keys into store slices as untrusted text; a patch applies only on top of the revision it was made from, any other one reads the value again, a snapshot older than what the page holds never applies, and a patch with a __proto__, constructor or prototype key, or nested past 16, is refused and the value read again; a bare bump counts on the feed's bump counter. The same shape check covers objects and arrays at every depth and runs on a patch, a sync's snapshot and a feed the page renders, and a value that fails it applies none of its keys.
     enforced_by:
       - test: core-ui/live.TestLiveValuesPatchInOrder
+      - test: core-ui/live.TestLiveValuesRefuseABadShapeAtAnyDepth
       - test: core-ui/live.TestLiveValuesCountBumpsAndClear
   - id: fields-only-move-forward
     rule: A field's confirmed value changes only to a newer version, whether it comes from a sync, a region swap, an ack or a 409, so an older answer that lands late never reverts a newer write; a write's own answer also applies at the same version. "v" or "w" and digits order as numbers against the same prefix; any other pair, a hash or two prefixes, has no order, so one the server sends that differs is applied, an element rendered with one that differs is painted over while the next sync asks the server, and a write trigger's is used only for a record the page knows nothing of. While a write to a field is pending the field shows the newest prediction.

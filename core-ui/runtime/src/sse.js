@@ -77,14 +77,14 @@
   const live = (e, es) => NS._live?.(e, es);
 
   // open starts a stream joining the channel addresses core-ui/live
-  // names (rejoin: beside the open one). The newest stream to answer
+  // names (again: beside the open one). The newest stream to answer
   // replaces the one it was opened beside, so a change of what the page
   // follows never leaves a gap (make-before-break); until then the open
   // one keeps delivering, and island frames from both apply.
-  function open(rejoin) {
+  function open(again) {
     const sseUrl = document.querySelector('meta[name="gofastr-sse"]')?.content;
     if (!sseUrl) return null;
-    const j = NS._liveJ?.(rejoin);
+    const j = NS._liveJ?.(again);
     const es = new EventSource(sseUrl + (j ? '&j=' + j : ''));
     const on = () => es == source;
 
