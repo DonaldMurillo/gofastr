@@ -274,3 +274,26 @@ func TestArticleHeadlineTitlePanicServes(t *testing.T) {
 		t.Fatalf("GET /p = %d, want 200 with the body; got %q", rec.Code, rec.Body.String())
 	}
 }
+
+// A site-wide og:type website and og:url sat beside an article's own
+// og:type article and its page og:url, two conflicting values each.
+func TestArticleOGTypeReplacesSiteOGType(t *testing.T) {
+	a := app.NewApp("art")
+	a.Register("/post", &screenArticleComp{}, nil)
+	ds := New(a, WithOpenGraph(OG{Type: "website", Title: "Site", Image: "https://x.test/i.png"}),
+		WithTwitterCard(TwitterCard{Card: "summary"}))
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, httptest.NewRequest("GET", "/post", nil))
+	body := withoutPageMetadataMarkers(w.Body.String())
+	for prop, want := range map[string]int{"og:type": 1, "og:title": 1, "og:image": 1} {
+		if n := strings.Count(body, `property="`+prop+`"`); n != want {
+			t.Errorf("%s: %d tags; want %d", prop, n, want)
+		}
+	}
+	if strings.Contains(body, `content="website"`) || strings.Contains(body, `content="Site"`) {
+		t.Error("a site-wide og value the article overrides is still emitted")
+	}
+	if !strings.Contains(body, `name="twitter:card" content="summary"`) {
+		t.Error("a site-wide twitter tag the page does not set was dropped")
+	}
+}

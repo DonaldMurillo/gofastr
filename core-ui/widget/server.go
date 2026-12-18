@@ -352,11 +352,9 @@ func safeExtraCSS(def Definition) (css string) {
 	return def.ExtraCSS()
 }
 
-func (s *server) serveState(w http.ResponseWriter, _ *http.Request) {
-	terminal := s.def.PollTerminal != nil && s.def.PollTerminal()
-	out := map[string]json.RawMessage{}
-	partial := false
-	for name, src := range s.def.Signals {
+func readState(def *Definition) (out map[string]json.RawMessage, partial bool) {
+	out = map[string]json.RawMessage{}
+	for name, src := range def.Signals {
 		v, err := src.Read()
 		if err != nil {
 			partial = true
@@ -365,12 +363,29 @@ func (s *server) serveState(w http.ResponseWriter, _ *http.Request) {
 		b, err := json.Marshal(v)
 		if err != nil {
 			slog.Default().Error("widget: signal value has no JSON form; omitting it",
-				"widget", s.def.Name, "signal", name, "err", err)
+				"widget", def.Name, "signal", name, "err", err)
 			partial = true
 			continue
 		}
 		out[name] = b
 	}
+	return out, partial
+}
+
+// RenderState returns the JSON body the widget's /state endpoint answers.
+func RenderState(d *Definition) []byte {
+	out, _ := readState(d)
+	b, err := json.Marshal(out)
+	if err != nil {
+		slog.Default().Error("widget: state marshal", "widget", d.Name, "err", err)
+		return []byte("{}\n")
+	}
+	return append(b, '\n')
+}
+
+func (s *server) serveState(w http.ResponseWriter, _ *http.Request) {
+	terminal := s.def.PollTerminal != nil && s.def.PollTerminal()
+	out, partial := readState(&s.def)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	if terminal && !partial {

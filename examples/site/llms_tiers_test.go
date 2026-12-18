@@ -97,7 +97,10 @@ func assertFullTierLinks(t *testing.T, full string) {
 			t.Errorf("llms-full.txt keeps a bare sibling link %q", m[0])
 		}
 	}
-	for _, want := range []string{"](docs/", "](" + repoBlobURL} {
+	if strings.Contains(full, "](/") {
+		t.Error("llms-full.txt keeps a root-relative link, which misses an export's base path")
+	}
+	for _, want := range []string{"](docs/", "](" + repoBlobURL, "](headless/"} {
 		if !strings.Contains(full, want) {
 			t.Errorf("llms-full.txt has no %q link", want)
 		}
@@ -155,16 +158,22 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := read("docs/" + tp.Name + ".md")
-		if strings.Contains(got, "](../") {
-			t.Errorf("exported docs/%s.md keeps a ../ link, which resolves outside the export", tp.Name)
+		if n, site := strings.Count(got, "](../"), strings.Count(string(want), "](/"); n != site {
+			t.Errorf("exported docs/%s.md has %d ../ links, want only its %d site links: a repo ../ link resolves outside the export", tp.Name, n, site)
 		}
-		if string(repoRelativeLinksToGitHub(want)) != got {
-			t.Errorf("exported docs/%s.md differs from the embedded markdown beyond its ../ links", tp.Name)
+		if strings.Contains(got, "](/") {
+			t.Errorf("exported docs/%s.md keeps a root-relative link, which misses the /gofastr base path", tp.Name)
+		}
+		if string(exportedDocMarkdown(want)) != got {
+			t.Errorf("exported docs/%s.md differs from the embedded markdown beyond its links", tp.Name)
 		}
 		siblings += len(siblingDocLink.FindAllString(got, -1))
 	}
 	if siblings == 0 {
 		t.Error("no exported doc keeps a relative sibling .md link")
+	}
+	if hl := read("docs/ui-headless.md"); !strings.Contains(hl, "](../headless/") {
+		t.Error("exported docs/ui-headless.md does not link the site's headless pages relative to docs/")
 	}
 	if ui := read("docs/ui-new-components.md"); !strings.Contains(ui, "](https://github.com/DonaldMurillo/gofastr/blob/main/") {
 		t.Error("exported docs/ui-new-components.md does not link repo files on GitHub")

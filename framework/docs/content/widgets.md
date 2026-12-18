@@ -46,7 +46,7 @@ Pages served via `framework/uihost` load the widget runtime automatically; bare-
 
 ## Signals, polling & RPCs
 
-- **Signals:** `.Signal(name, widget.SignalFunc(fn))` serves values from `/core-ui/widget/<name>/state` into `[data-cui-signal="<name>"]` nodes (`textContent` by default, or `data-cui-signal-mode="html|attr"`). Cross-origin state endpoints are never fetched.
+- **Signals:** `.Signal(name, widget.SignalFunc(fn))` serves values from `/core-ui/widget/<name>/state` into `[data-cui-signal="<name>"]` nodes (`textContent` by default, or `data-cui-signal-mode="html|attr"`). Cross-origin state endpoints are never fetched. `widget.RenderState(def)` returns the same JSON body; the static exporter writes it at the state URL.
 - **Polling:** `.Poll(15 * time.Second)` re-fetches `/state` on a jittered cadence (100ms browser floor, pauses when hidden, backs off on error). Needs no SSE or fanout. For sub-second server pushes, use `island.Manager.PushUpdate` (see [presence.md](presence.md) and [live-dashboards.md](live-dashboards.md)).
 - **RPCs:** `.RPC(method, path, handler)` registers the route (upper-case `GET`/`POST`/`PUT`/`PATCH`/`DELETE`, default `POST`). Route the response to a signal using `data-cui-rpc-signal="<name>"` on the trigger (and optional `data-cui-rpc-body='{...}'` for static JSON payloads).
 

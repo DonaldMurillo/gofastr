@@ -71,7 +71,7 @@ func llmsFullText() string {
 			continue
 		}
 		b.WriteString("\n\n---\n\n<!-- /docs/" + t.Name + ".md -->\n\n")
-		b.Write(siblingLinksUnderDocs(repoRelativeLinksToGitHub(body), served))
+		b.Write(rootRelativeLink.ReplaceAll(siblingLinksUnderDocs(repoRelativeLinksToGitHub(body), served), []byte("](${1}")))
 	}
 	return b.String()
 }
@@ -142,7 +142,7 @@ func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error)
 		if err != nil {
 			return nil, err
 		}
-		files["/docs/"+t.Name+".md"] = repoRelativeLinksToGitHub(body)
+		files["/docs/"+t.Name+".md"] = exportedDocMarkdown(body)
 	}
 	return files, nil
 }
@@ -150,6 +150,13 @@ func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error)
 // rootRelativeLink is the "](/" that opens a root-relative markdown link
 // destination; a protocol-relative "](//" is left alone.
 var rootRelativeLink = regexp.MustCompile(`\]\(/([^/])`)
+
+// exportedDocMarkdown is a doc as the export writes it under docs/: its
+// ../ links point at GitHub and its site links climb out of docs/, so
+// they resolve under any --base.
+func exportedDocMarkdown(md []byte) []byte {
+	return rootRelativeLink.ReplaceAll(repoRelativeLinksToGitHub(md), []byte("](../${1}"))
+}
 
 // repoRelativeLink is a markdown link destination that climbs out of the
 // docs directory: "](../" up to the closing parenthesis.

@@ -414,31 +414,34 @@ func (ogOverrideComp) ScreenSEO(ctx context.Context) SEO {
 }
 
 // TestPerPageOGBeatsGlobal asserts that when both global WithOpenGraph and
-// per-page ScreenSEO set og:title, the per-page tag appears FIRST in <head>
-// so first-match crawlers honour the per-page value.
+// per-page ScreenSEO set og:title, the page carries only the per-page
+// og:title, and the site-wide tags it does not override come after the
+// per-page head so first-match crawlers honour the per-page values.
 func TestPerPageOGBeatsGlobal(t *testing.T) {
 	a := app.NewApp("x")
 	a.Register("/product", &ogOverrideComp{}, nil)
-	ds := New(a, WithOpenGraph(OG{Title: "Global site title"}))
+	ds := New(a, WithOpenGraph(OG{Title: "Global site title", Description: "Global site desc"}))
 	req := httptest.NewRequest("GET", "/product", nil)
 	w := httptest.NewRecorder()
 	ds.ServeHTTP(w, req)
 	body := withoutPageMetadataMarkers(w.Body.String())
 
-	// Both tags must be present.
 	if !strings.Contains(body, `content="Per-page OG title"`) {
 		t.Fatalf("per-page og:title missing from page:\n%s", body)
 	}
-	if !strings.Contains(body, `content="Global site title"`) {
-		t.Fatalf("global og:title missing from page:\n%s", body)
+	if n := strings.Count(body, `property="og:title"`); n != 1 {
+		t.Errorf("page carries %d og:title tags; want the per-page one only", n)
 	}
-
-	// Per-page must come first: first-match crawlers honour the earlier tag.
+	if strings.Contains(body, `content="Global site title"`) {
+		t.Error("the site-wide og:title the page overrides is still emitted")
+	}
 	perPageIdx := strings.Index(body, `content="Per-page OG title"`)
-	globalIdx := strings.Index(body, `content="Global site title"`)
+	globalIdx := strings.Index(body, `content="Global site desc"`)
+	if globalIdx < 0 {
+		t.Fatal("the site-wide og:description the page does not set is missing")
+	}
 	if perPageIdx > globalIdx {
-		t.Errorf("global og:title (pos %d) appears before per-page og:title (pos %d); first-match crawlers will ignore the per-page override",
-			globalIdx, perPageIdx)
+		t.Errorf("site-wide og:description (pos %d) appears before per-page og:title (pos %d)", globalIdx, perPageIdx)
 	}
 }
 

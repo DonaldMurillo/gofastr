@@ -145,6 +145,12 @@ func (b *Builder) writeWidgetFiles(ctx context.Context, d *widget.Definition, an
 		return err
 	}
 	recordWidgetAsset(d.ChromeURL(), res, docs)
+	if len(d.Signals) > 0 {
+		if err := b.writeRawAsset(d.StateURL(), widget.RenderState(d)); err != nil {
+			return err
+		}
+		recordWidgetAsset(d.StateURL(), res, docs)
+	}
 	if byPrefix {
 		if err := b.writeLocaleWidgetChromes(ctx, d, pages, locales, res, docs); err != nil {
 			return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	stdhtml "html"
+	"regexp"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -245,6 +246,24 @@ func ogTags(og OG) []string {
 	if og.Type != "" {
 		out = append(out, fmt.Sprintf(`<meta property="og:type" content="%s">`,
 			stdhtml.EscapeString(og.Type)))
+	}
+	return out
+}
+
+var socialTagKey = regexp.MustCompile(`^<meta (property="og:[^"]+"|name="twitter:[^"]+")`)
+
+// siteTagsNotOverridden drops each site-wide og: or twitter: tag whose
+// property the page's own head already sets, so a crawler sees one value.
+func siteTagsNotOverridden(tags []string, screenHead string) []string {
+	if screenHead == "" {
+		return tags
+	}
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		if m := socialTagKey.FindStringSubmatch(t); m != nil && strings.Contains(screenHead, m[1]) {
+			continue
+		}
+		out = append(out, t)
 	}
 	return out
 }
