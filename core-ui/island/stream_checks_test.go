@@ -2,7 +2,6 @@ package island
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
+	"github.com/DonaldMurillo/gofastr/internal/streamtest"
 )
 
 // checkRun is one Recheck a scriptedConn ran.
@@ -60,7 +60,7 @@ func (c *scriptedConn) fullRuns() []checkRun {
 // serveJoined opens a stream on m whose admission joins a at generation
 // 1 and b at 2 on conn, and returns what it sends and its mailbox once
 // the ready frame arrived.
-func serveJoined(t *testing.T, m *Manager, conn liveseam.Conn) (*sseLog, liveseam.Mailbox) {
+func serveJoined(t *testing.T, m *Manager, conn liveseam.Conn) (*streamtest.Tail, liveseam.Mailbox) {
 	t.Helper()
 	isl, _ := liveseam.IslandsOf(m)
 	mbs := make(chan liveseam.Mailbox, 1)
@@ -74,40 +74,9 @@ func serveJoined(t *testing.T, m *Manager, conn liveseam.Conn) (*sseLog, livesea
 	resp, cancel := openStream(t, server.URL+"?session=s1")
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	t.Cleanup(cancel)
-	log := collectSSE(resp.Body)
-	waitFor(t, 2*time.Second, "the ready frame", func() bool { return log.has(`"ready":1`) })
+	log := streamtest.Read(resp.Body)
+	waitFor(t, 2*time.Second, "the ready frame", func() bool { return log.Has(`"ready":1`) })
 	return log, <-mbs
-}
-
-// sseLog is what a stream sent so far.
-type sseLog struct {
-	mu    sync.Mutex
-	b     strings.Builder
-	ended bool
-}
-
-func collectSSE(body io.Reader) *sseLog {
-	l := &sseLog{}
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, err := body.Read(buf)
-			l.mu.Lock()
-			l.b.Write(buf[:n])
-			l.ended = err != nil
-			l.mu.Unlock()
-			if err != nil {
-				return
-			}
-		}
-	}()
-	return l
-}
-
-func (l *sseLog) has(s string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return strings.Contains(l.b.String(), s)
 }
 
 // produce bumps addr at gen every interval until stop closes, each bump
@@ -154,7 +123,7 @@ func TestDeferredResetRetriesBesideABusyEachChangeAddress(t *testing.T) {
 	waitFor(t, 2*time.Second, "the reset check", func() bool { return len(conn.fullRuns()) == 1 })
 	busy(t, mb)
 	waitFor(t, 3*time.Second, "the retry of the put-off check", func() bool { return len(conn.fullRuns()) >= 2 })
-	if !log.has(`{"r":1}`) {
+	if !log.Has(`{"r":1}`) {
 		t.Fatal("the put-off reset check sent no reset frame")
 	}
 	runs := conn.fullRuns()
@@ -182,7 +151,7 @@ func TestEachChangeBurstDeliversWhileItLasts(t *testing.T) {
 		}
 	})
 	go produce(mb, "a", 1, 10*time.Millisecond, stop)
-	waitFor(t, 4*time.Second, "a delivery of a", func() bool { return log.has(`"k":"a"`) })
+	waitFor(t, 4*time.Second, "a delivery of a", func() bool { return log.Has(`"k":"a"`) })
 	if ended.Load() {
 		t.Fatal("the first delivery of a came only after the writes stopped")
 	}
@@ -238,12 +207,8 @@ func TestIdentityCheckPanicClosesTheStream(t *testing.T) {
 	m := NewManager()
 	log, mb := serveJoined(t, m, &panickyConn{})
 	mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c1"})
-	waitFor(t, 2*time.Second, "the stream to close", func() bool {
-		log.mu.Lock()
-		defer log.mu.Unlock()
-		return log.ended
-	})
-	if log.has(`"c1"`) {
+	waitFor(t, 2*time.Second, "the stream to close", log.Done)
+	if log.Has(`"c1"`) {
 		t.Fatal("the bump went out although the identity check failed")
 	}
 }

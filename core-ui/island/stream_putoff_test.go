@@ -15,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
+	"github.com/DonaldMurillo/gofastr/internal/streamtest"
 )
 
 // A reset check the join budget put off sends its reset frame at once.
@@ -97,17 +98,17 @@ func TestEveryStreamGetsItsResetPastTheBudget(t *testing.T) {
 	}})
 	server := httptest.NewServer(http.HandlerFunc(m.ServeSSE))
 	t.Cleanup(server.Close)
-	logs := make([]*sseLog, streams)
+	logs := make([]*streamtest.Tail, streams)
 	for i := range logs {
 		resp, cancel := openStream(t, server.URL+"?session=s"+strconv.Itoa(i))
 		t.Cleanup(func() { _ = resp.Body.Close() })
 		t.Cleanup(cancel)
-		logs[i] = collectSSE(resp.Body)
+		logs[i] = streamtest.Read(resp.Body)
 	}
 	every := func(frame string) func() bool {
 		return func() bool {
 			for _, l := range logs {
-				if !l.has(frame) {
+				if !l.Has(frame) {
 					return false
 				}
 			}
@@ -128,7 +129,7 @@ func TestEveryStreamGetsItsResetPastTheBudget(t *testing.T) {
 	waitFor(t, 2*time.Second, "every stream's bump", every(`"c1"`))
 	patched := 0
 	for _, l := range logs {
-		if l.has(`"pv"`) {
+		if l.Has(`"pv"`) {
 			patched++
 		}
 	}
@@ -148,12 +149,8 @@ func TestRecheckPanicClosesWithoutHeldWork(t *testing.T) {
 	m := NewManager()
 	log, mb := serveJoined(t, m, &panicConn{})
 	mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "held", Tags: []string{"t"}, Check: true})
-	waitFor(t, 2*time.Second, "the stream to close", func() bool {
-		log.mu.Lock()
-		defer log.mu.Unlock()
-		return log.ended
-	})
-	if log.has(`"held"`) {
+	waitFor(t, 2*time.Second, "the stream to close", log.Done)
+	if log.Has(`"held"`) {
 		t.Fatal("the bump the panicking check held went out")
 	}
 }
@@ -222,18 +219,14 @@ func TestStreamClosesWhenItsTenantMoves(t *testing.T) {
 	resp, cancel := openStream(t, server.URL+"?session=s1")
 	t.Cleanup(cancel)
 	t.Cleanup(func() { _ = resp.Body.Close() })
-	log := collectSSE(resp.Body)
+	log := streamtest.Read(resp.Body)
 	waitForStreams(t, m, "s1", 1)
 	m.PushUpdate(IslandUpdate{IslandID: "i", HTML: "before"}, "s1")
-	waitFor(t, 2*time.Second, "the first update", func() bool { return log.has("before") })
+	waitFor(t, 2*time.Second, "the first update", func() bool { return log.Has("before") })
 	tnt.Store("t2")
 	m.PushUpdate(IslandUpdate{IslandID: "i", HTML: "after"}, "s1")
-	waitFor(t, 2*time.Second, "the stream to close", func() bool {
-		log.mu.Lock()
-		defer log.mu.Unlock()
-		return log.ended
-	})
-	if log.has("after") {
+	waitFor(t, 2*time.Second, "the stream to close", log.Done)
+	if log.Has("after") {
 		t.Fatal("a stream sent a frame after its tenant moved")
 	}
 }

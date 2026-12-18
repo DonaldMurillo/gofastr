@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
+	"github.com/DonaldMurillo/gofastr/internal/streamtest"
 )
 
 // secretPatch is a value patch whose data a put-off stream must never
@@ -96,17 +97,17 @@ func TestPutOffStreamGetsEachValueWithoutItsData(t *testing.T) {
 	}})
 	server := httptest.NewServer(http.HandlerFunc(m.ServeSSE))
 	t.Cleanup(server.Close)
-	logs := make([]*sseLog, streams)
+	logs := make([]*streamtest.Tail, streams)
 	for i := range logs {
 		resp, cancel := openStream(t, server.URL+"?session=s"+strconv.Itoa(i))
 		t.Cleanup(func() { _ = resp.Body.Close() })
 		t.Cleanup(cancel)
-		logs[i] = collectSSE(resp.Body)
+		logs[i] = streamtest.Read(resp.Body)
 	}
 	every := func(frame string) func() bool {
 		return func() bool {
 			for _, l := range logs {
-				if !l.has(frame) {
+				if !l.Has(frame) {
 					return false
 				}
 			}
@@ -127,9 +128,9 @@ func TestPutOffStreamGetsEachValueWithoutItsData(t *testing.T) {
 	patched := 0
 	for i, l := range logs {
 		switch {
-		case l.has(`"secret"`):
+		case l.Has(`"secret"`):
 			patched++
-		case !l.has(`"x":"p1","r":[],"q":1`):
+		case !l.Has(`"x":"p1","r":[],"q":1`):
 			t.Fatalf("stream %d got the value as neither a patch nor a quiet bump", i)
 		}
 	}
