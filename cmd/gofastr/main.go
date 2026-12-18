@@ -58,6 +58,7 @@ func printHelp() {
       --module=<path>  Set Go module path (default: local/<name>)
       --no-entity      Skip sample entity scaffolding
       --db=<driver>    Database driver: sqlite (default) or postgres (aliases: sqlite3, postgresql)
+      --template=<name>  Starter: fullstack (default), ui, minimal or barebones (alias: core)
   new handler <n>       Scaffold a new HTTP handler
   new component [slug]  List components or write an editable Go example
   new route <path>      Scaffold a route registration
@@ -95,7 +96,7 @@ func printHelp() {
   harness               Start the AI agent harness (interactive loop / TUI): experimental
     mcp                 Launch harness as a stdio MCP server for IDE integration
     creds [add|list|delete]  Manage encrypted API-key credentials
-  agents [init|sync|skill]  Generate/refresh AGENTS.md and per-battery detail files
+  agents [init|sync|skill]  Generate/refresh AGENTS.md or the host skill
   desktop run|build|install|uninstall|types|keygen|feed  Build/run a GoFastr app as a desktop window (experimental):
                         run  build + launch with dev tools; build  package binary/bundle;
                         install/uninstall  Linux user install; types  desktop.d.ts;

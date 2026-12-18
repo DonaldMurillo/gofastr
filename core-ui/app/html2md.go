@@ -41,7 +41,9 @@ var (
 	reDivClose = regexp.MustCompile(`(?is)</div>`)
 	reBR       = regexp.MustCompile(`(?is)<br[^>]*/?\s*>`)
 	reAnyTag   = regexp.MustCompile(`</?[a-zA-Z!?][^>]*>`)
-	reStripTag = regexp.MustCompile(`<[^>]+>`)
+	// reQuotedTag is reAnyTag that reads past a > inside a quoted attribute.
+	reQuotedTag = regexp.MustCompile(`</?[a-zA-Z!?][^\s<>"'/]*` + tagEnd + `|</?[a-zA-Z!?][^>]*>`)
+	reStripTag  = regexp.MustCompile(`<[^>]+>`)
 
 	reTable   = regexp.MustCompile(`(?is)<table[^>]*>(.*?)</table>`)
 	reRow     = regexp.MustCompile(`(?is)<tr[^>]*>(.*?)</tr>`)
@@ -636,17 +638,26 @@ func extractFencedBlocks(s string) (string, []fencedBlock) {
 		return fmt.Sprintf(slotOpen+"f%d"+slotClose, len(blocks)-1)
 	}
 	s = rePreBlock.ReplaceAllStringFunc(s, func(m string) string {
-		return add(stripTags(rePreBlock.FindStringSubmatch(m)[1]))
+		return add(trimPreNewline(stripTags(rePreBlock.FindStringSubmatch(m)[1])))
 	})
 	s = rePreBare.ReplaceAllStringFunc(s, func(m string) string {
 		inner := rePreBare.FindStringSubmatch(m)[1]
-		content := stripTags(inner)
+		content := trimPreNewline(stripTags(inner))
 		if !strings.Contains(strings.TrimRight(content, "\r\n"), "\n") && !reCodeBlockLine.MatchString(inner) {
 			return m
 		}
 		return add(content)
 	})
 	return s, blocks
+}
+
+// trimPreNewline drops the one newline HTML ignores after <pre>, which an
+// HTML parser has already dropped when hidden chrome re-rendered the page.
+func trimPreNewline(s string) string {
+	if t, ok := strings.CutPrefix(s, "\r\n"); ok {
+		return t
+	}
+	return strings.TrimPrefix(s, "\n")
 }
 
 func restoreFences(s string, blocks []fencedBlock) string {
@@ -674,7 +685,7 @@ func decodeTextNodes(s string) string {
 	var b strings.Builder
 	pos := 0
 	for {
-		loc := reAnyTag.FindStringIndex(s[pos:])
+		loc := reQuotedTag.FindStringIndex(s[pos:])
 		if loc == nil {
 			b.WriteString(decodeTextNode(s[pos:]))
 			break

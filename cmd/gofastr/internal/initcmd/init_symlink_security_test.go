@@ -39,6 +39,7 @@ func TestInitDotStaysInsideTheProject(t *testing.T) {
 		{".gitignore", false},
 		{"main.go", true},
 		{"screens.go", true},
+		{"layout.go", true},
 		{"screens_auth.go", true},
 		{"AGENTS.md", true},
 		{"CLAUDE.md", true},

@@ -25,6 +25,7 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/battery/relay"
 	_ "github.com/DonaldMurillo/gofastr/battery/rtc"
 	_ "github.com/DonaldMurillo/gofastr/battery/search"
+	_ "github.com/DonaldMurillo/gofastr/battery/semantic"
 	_ "github.com/DonaldMurillo/gofastr/battery/service"
 	_ "github.com/DonaldMurillo/gofastr/battery/setup"
 	_ "github.com/DonaldMurillo/gofastr/battery/sitesearch"
@@ -254,15 +255,22 @@ func writeAutoSection(b *bytes.Buffer) {
 	b.WriteString(batteriesTable)
 }
 
-// CheckOnboardingFiles errors when dir's host skill is unreadable or linked out.
-func CheckOnboardingFiles(dir string) error {
+// CheckOnboardingFiles errors when dir's AGENTS.md or CLAUDE.md, or with
+// hostSkill its host skill, is unreadable or linked out.
+func CheckOnboardingFiles(dir string, hostSkill bool) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	if _, err := readInRoot(root, hostSkillDir+"/SKILL.md"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("refusing to overwrite host skill: %w", err)
+	names := []string{"AGENTS.md", "CLAUDE.md"}
+	if hostSkill {
+		names = append(names, hostSkillDir+"/SKILL.md")
+	}
+	for _, name := range names {
+		if _, err := readInRoot(root, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("refusing to overwrite %s: %w", name, err)
+		}
 	}
 	return nil
 }

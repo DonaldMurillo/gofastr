@@ -28,19 +28,18 @@ few lines, and link the PR or the docs page for the rest.
 ### Added
 
 - **`gofastr init --template=<fullstack|ui|minimal|barebones>`** lets new projects pick the full-stack starter (default, showcasing progressive hydration, shared layouts, auth, owner-scoped CRUD, and MCP), UI-only, minimal (`--no-entity`), or barebones (`core/` only, alias `core`). See `framework/docs/content/cli.md`.
-- **Owned-Go `migrate generate <name>` inside `framework.Main` / `framework.MainFunc`:** apps now run `go run . migrate generate <name>` (or `./app migrate generate <name>`) directly from their Go entity declarations with no `gofastr.yml`. See `framework/docs/content/migrations.md`.
+- **Owned-Go `migrate generate <name>` inside `framework.Main` / `framework.MainFunc`:** apps now run `go run . migrate generate <name>` (or `./app migrate generate <name>`) directly from their Go entity declarations with no `gofastr.yml`. It stops on SIGINT or SIGTERM, runs the `OnStop` hooks after the step in flight returns, and writes no migration once stopped. See `framework/docs/content/migrations.md`.
 
 ### Changed
 
 - **Unified README, docs site, coding-agent onboarding, and scaffolds** into one consistent story: canonical `framework/docs/content/philosophy.md` and `get-started.md`, static-friendly `/components/` and `/headless/` browse directories, rewritten `/llms.txt`, `/llms-full.txt`, and `html2md` fenced-code/chart output, owner-scoped starter `posts` entity, and aligned auth/migration/CSS guidance.
-- **`gofastr init` writes about 6 KB of agent onboarding instead of 166 KB.** `AGENTS.md` now holds the dev loop, where to look things up, ten rules and a one-row-per-need battery table; `CLAUDE.md` is `@AGENTS.md` on every template; the `gofastr-host` skill is 23 lines. `DESIGN.md` and the `.agents/` detail files are no longer written; per-package detail stays in each package's `agents.md` in the module cache. `gofastr agents sync` rewrites only the battery table between its markers; `gofastr init . --reinit` keeps an edited `CLAUDE.md` unless `--force` is given, and never touches `DESIGN.md` or `.agents/`, which you can delete by hand. See `framework/docs/content/cli.md`.
+- **`gofastr init` writes about 6 KB of agent onboarding instead of 166 KB.** `AGENTS.md` now holds the dev loop, where to look things up, ten rules and a one-row-per-need battery table; `CLAUDE.md` is `@AGENTS.md` on every template; the `gofastr-host` skill is 23 lines. `DESIGN.md` and the `.agents/` detail files are no longer written; per-package detail stays in each package's `agents.md` in the module cache. `gofastr agents sync` rewrites only the battery table between its markers; `gofastr init . --reinit` keeps an existing `CLAUDE.md` other than `@AGENTS.md` unless `--force` is given, and never touches `DESIGN.md` or `.agents/`, which you can delete by hand. See `framework/docs/content/cli.md`.
 
 ### Fixed
 
 - **Static export:** `--export-base` now rewrites poll, action and route-graph URLs; poll and action fetches are off on pages marked `data-cui-static`; anonymous widget `/state` is exported; and a page's own `og:` and `twitter:` tags replace the site defaults instead of repeating them. See `framework/docs/content/static-export.md`.
 - **`gofastr init` no longer pins `gofastr` to the version of a CLI built from a checkout** (`+dirty` or a pseudo-version), which `go mod tidy` could not fetch.
 - **`gofastr init --no-entity --db=<driver>` exits 2** like `--template=minimal --db=<driver>`, instead of ignoring `--db`.
-- **`go run . migrate generate` stops on SIGINT or SIGTERM** and runs the `OnStop` hooks, as `migrate` does; it writes no migration once stopped.
 - **The `main.go` that `gofastr generate` writes from an app spec exits on a malformed `.env`** instead of ignoring the error.
 - **iOS no longer zooms into a focused form field on a phone in landscape or a tablet.** Most kit text controls kept 16px only below 768px wide, so an iPhone held sideways (932px) got 14px fields. Every text control now floors at 16px on a coarse pointer too, and at 16px even when a theme sets `Typography.Base` under 1rem; desktop fields stay 14px. New `style.TouchFloor`; see `framework/docs/content/ui-new-components.md`.
 

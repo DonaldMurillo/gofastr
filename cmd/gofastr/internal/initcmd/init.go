@@ -39,7 +39,7 @@ func RunInit(args []string) {
 	}
 
 	opts := parseInitFlags(flags)
-	if err := checkTemplateFlags(opts.tmpl, opts.templateSet, opts.noEntity, opts.dbSet, opts.reinit); err != nil {
+	if err := checkTemplateFlags(opts); err != nil {
 		cli.UsageFail("%v\n  Run 'gofastr init --help' for the accepted flags.", err)
 	}
 	if opts.noEntity {
@@ -289,7 +289,7 @@ func createScaffoldDirs(name string, tmpl initTemplate) bool {
 		cli.Fail("Failed to create directory %q: %v", name, err)
 		cli.OsExit(1)
 	}
-	if err := agentscmd.CheckOnboardingFiles(name); err != nil {
+	if err := agentscmd.CheckOnboardingFiles(name, tmpl.hasFrameworkOnboarding()); err != nil {
 		cli.Fail("Cannot write AI-agent onboarding files: %v", err)
 		cli.Info("This invocation has not written any scaffold files.")
 		cli.OsExit(1)
@@ -988,7 +988,7 @@ func refreshStockFile(dir, name string, generated []byte, force bool) {
 		cli.Warn("  ⚠ %s overwritten (--force): your customizations were replaced", name)
 	default:
 		cli.Warn("  ⚠ %s has been modified: not overwriting", name)
-		cli.Info("     To overwrite: gofastr init --reinit --force")
+		cli.Info("     To overwrite: gofastr init %s --reinit --force", dir)
 		cli.Info("     To keep your version: no action needed")
 	}
 }

@@ -98,10 +98,12 @@ func TestEveryBatteryDirHasAgentsSection(t *testing.T) {
 //
 //gofastr:test-reads battery/*/agents.md
 func TestBatteryAgentsMDIsRegistered(t *testing.T) {
+	registered := map[string]bool{}
 	for _, e := range agentsinv.All() {
 		if e.Kind != agentsinv.KindBattery {
 			continue
 		}
+		registered[e.Name] = true
 		raw, err := os.ReadFile(filepath.Join("../../../../battery", e.Name, "agents.md"))
 		if err != nil {
 			t.Errorf("battery/%s is registered but has no agents.md on disk: %v", e.Name, err)
@@ -109,6 +111,15 @@ func TestBatteryAgentsMDIsRegistered(t *testing.T) {
 		}
 		if head := strings.SplitN(string(raw), "\n", 2)[0]; !strings.Contains(e.Markdown, head) {
 			t.Errorf("battery/%s registered Markdown lacks its agents.md heading %q: is the embed path stale?", e.Name, head)
+		}
+	}
+	onDisk, err := filepath.Glob("../../../../battery/*/agents.md")
+	if err != nil || len(onDisk) == 0 {
+		t.Fatalf("glob battery/*/agents.md: %v (%d files)", err, len(onDisk))
+	}
+	for _, path := range onDisk {
+		if name := filepath.Base(filepath.Dir(path)); !registered[name] {
+			t.Errorf("battery/%s ships an agents.md that agentsinv.All() lacks: blank-import the battery in cmd/gofastr/internal/agentscmd/agents.go", name)
 		}
 	}
 }

@@ -15,8 +15,8 @@ Before building anything a battery might ship:
 2. For package detail, read its `agents.md`:
    `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"`
    (`battery/queue`, `framework/ui`, `framework/headless`, …)
-3. Copy the shape from the scaffold's own files (`main.go`, `entities/`,
-   `screens_auth.go`) or `gofastr new component <slug>`.
+3. Copy the shape from the scaffold's own files (`main.go`; in `fullstack`
+   also `entities/` and `screens_auth.go`) or `gofastr new component <slug>`.
 4. Finish with `gofastr verify` and a look at desktop and phone renders.
 
 Run the app with `gofastr dev` only. It is the one command that sets

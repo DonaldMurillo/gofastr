@@ -15,7 +15,7 @@ myapp/
 ├── entities/               # Go entity declarations and RegisterMigrations (fullstack template)
 │   └── entities.go
 ├── migrations/             # SQL migration directory for `./<app> migrate generate` (fullstack template)
-├── static/                 # static assets served via uihost.WithStaticDir (fullstack, ui, and minimal)
+├── static/                 # static assets (wired via uihost.WithStaticDir in fullstack and ui; empty folder in minimal)
 ├── gofastr.settings.yml    # CLI, contract, and worktree-isolation settings (fullstack, ui, and minimal)
 ├── .env, .gitignore        # local config/secrets (0600) and git ignores
 ├── go.mod

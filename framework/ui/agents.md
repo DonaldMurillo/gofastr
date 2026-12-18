@@ -23,10 +23,9 @@ tokens: `github.com/DonaldMurillo/gofastr/framework/ui/theme`)
 
 ## Composition before component selection
 
-For any new page or material redesign, read and complete the app's
-`DESIGN.md` before choosing components. State the primary user task, intended
-density, dominant element, composition model, mobile priority order, and two
-familiar patterns to avoid. Then read:
+For any new page or material redesign, decide the primary user task,
+intended density, dominant element, composition model, mobile priority order,
+and two familiar patterns to avoid before choosing components. Then read:
 
 ```text
 gofastr docs ui-composition-recipes
@@ -96,7 +95,7 @@ component you want almost certainly exists:
 4. Live interactive guides with Go source at
    `https://donaldmurillo.github.io/gofastr/components/<slug>` (and
    `https://donaldmurillo.github.io/gofastr/headless/` for unstyled primitives),
-   or locally via `gofastr docs serve`.
+   or locally via `gofastr docs serve` (add `--full` for server-backed demos).
 
 **Shape:**
 ```go

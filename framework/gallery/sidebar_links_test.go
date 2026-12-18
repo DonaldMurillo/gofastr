@@ -50,10 +50,17 @@ var docHref = regexp.MustCompile(`href="(/docs/[^"]*)"`)
 
 // The search results demo linked to /docs/forms, which is no docs page;
 // every showcase's /docs/ link must name a page and heading that exist.
+// The Code snippet a showcase prints is held to the same rule.
 func TestShowcaseDocLinksNameDocPages(t *testing.T) {
 	for _, e := range Catalog {
+		var hrefs []string
 		for _, m := range docHref.FindAllStringSubmatch(string(e.Demo()), -1) {
-			href := stdhtml.UnescapeString(m[1])
+			hrefs = append(hrefs, stdhtml.UnescapeString(m[1]))
+		}
+		for _, m := range codeDocHref.FindAllStringSubmatch(CodeSnippet(e.Slug), -1) {
+			hrefs = append(hrefs, m[1])
+		}
+		for _, href := range hrefs {
 			if href == "/docs/" || strings.HasPrefix(href, "/docs/#") {
 				continue
 			}
@@ -61,3 +68,5 @@ func TestShowcaseDocLinksNameDocPages(t *testing.T) {
 		}
 	}
 }
+
+var codeDocHref = regexp.MustCompile(`"(/docs/[^"\s]*)"`)

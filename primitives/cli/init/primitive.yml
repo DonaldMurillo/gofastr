@@ -19,7 +19,7 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitModuleFlagSpaceForm
       - test: cmd/gofastr/internal/initcmd.TestSplitInitArgs
   - id: templates-pick-the-file-set
-    rule: --template picks fullstack (the default), ui, minimal or barebones (alias core) and writes only that template's files, and --no-entity is minimal; barebones gets its own AGENTS.md for a core/-only app and no gofastr-host skill, and no template writes DESIGN.md or .agents/; fullstack and ui serve static/ through uihost.WithStaticDir; an unknown name exits 2, as do --no-entity with another template, --db with a template other than fullstack, or --template with --reinit, all before any file is written; init . guards only the files the chosen template writes.
+    rule: --template picks fullstack (the default), ui, minimal or barebones (alias core) and writes only that template's files, and --no-entity is minimal; barebones gets its own AGENTS.md for a core/-only app and no gofastr-host skill, and no template writes DESIGN.md or .agents/; fullstack and ui serve static/ through uihost.WithStaticDir; an unknown name exits 2, as do --no-entity with another template, --db with a template other than fullstack, or --template, --no-entity, --db or --module with --reinit, all before any file is written; init . guards only the files the chosen template writes.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestInitTemplateFileSets
       - test: cmd/gofastr/internal/initcmd.TestInitRejectsUnknownTemplate
@@ -64,9 +64,11 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitDotUsesExistingModule
       - test: cmd/gofastr/internal/initcmd.TestInitKeepsHigherExistingGoRequirements
   - id: onboarding-checked-first
-    rule: init checks the host skill path before it writes any scaffold file, and refuses one it cannot read or that links out of the project.
+    rule: init checks AGENTS.md, CLAUDE.md and, for every template but barebones, the host skill path before it writes any scaffold file, and refuses one it cannot read or that links out of the project; barebones writes no host skill, so its path is not checked.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestInitChecksAgentPathsBeforeWrites
+      - test: cmd/gofastr/internal/initcmd.TestInitChecksAgentsAndClaudeBeforeWrites
+      - test: cmd/gofastr/internal/initcmd.TestInitBarebonesSkipsSkillPreflight
   - id: writes-stay-in-the-project
     rule: Every file init writes or merges into goes through an os.Root on the project directory, so a link is followed only while it stays inside it.
     enforced_by:
@@ -117,7 +119,7 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestRunReinitModifiedClaude
       - test: cmd/gofastr/internal/initcmd.TestReinitBrokenAgentsMDAdvice
   - id: reinit-keeps-barebones-lean
-    rule: In a project whose AGENTS.md carries the barebones marker, --reinit refreshes only AGENTS.md and CLAUDE.md, each only when it is missing or with --force, and writes no .agents, host skill or DESIGN.md; once AGENTS.md is the framework one, the host skill is written and CLAUDE.md is the @AGENTS.md import.
+    rule: In a project whose AGENTS.md carries the barebones marker, --reinit touches only AGENTS.md and CLAUDE.md, creating each when it is missing and replacing an edited one only with --force, and writes no .agents, host skill or DESIGN.md; once AGENTS.md is the framework one, --reinit writes the host skill, creates a missing CLAUDE.md as the @AGENTS.md import, and keeps an edited CLAUDE.md unless --force is given.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestReinitKeepsBarebonesLean
       - test: cmd/gofastr/internal/initcmd.TestReinitUpgradesBarebonesOnboarding

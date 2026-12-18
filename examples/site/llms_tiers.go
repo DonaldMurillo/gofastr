@@ -58,7 +58,7 @@ func llmsFullText() string {
 	var b strings.Builder
 	b.WriteString("# GoFastr: full documentation\n\n")
 	b.WriteString("> All " + strconv.Itoa(len(topics)-1) + " embedded framework docs in one file. ")
-	b.WriteString("The index tier is /llms.txt; each doc is also served alone at the /docs/<name>.md URL named before it.\n")
+	b.WriteString("The index tier is llms.txt; each doc is also served alone at the docs/<name>.md path named before it.\n")
 	served := map[string]bool{}
 	for _, t := range topics {
 		served[t.Name] = t.Name != "README"
@@ -73,7 +73,7 @@ func llmsFullText() string {
 		}
 		b.WriteString("\n\n---\n\n<!-- /docs/" + t.Name + ".md -->\n\n")
 		b.Write(rewriteOutsideFences(body, func(seg []byte) []byte {
-			return rootRelativeLink.ReplaceAll(siblingLinksUnderDocs(repoRelativeLinksToGitHubRaw(seg), served), []byte("](${1}"))
+			return rewriteRootRelativeLinks(siblingLinksUnderDocs(repoRelativeLinksToGitHubRaw(seg), served), "", "./")
 		}))
 	}
 	return b.String()
@@ -132,7 +132,7 @@ func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error)
 		}
 		files[p] = rec.Body.Bytes()
 	}
-	files["/llms.txt"] = rootRelativeLink.ReplaceAll(files["/llms.txt"], []byte("](${1}"))
+	files["/llms.txt"] = rewriteRootRelativeLinks(files["/llms.txt"], "", "./")
 	topics, err := docs.List()
 	if err != nil {
 		return nil, err
@@ -150,13 +150,24 @@ func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error)
 	return files, nil
 }
 
-// rootRelativeLink is the "](/" that opens a root-relative markdown link
-// destination; a protocol-relative "](//" is left alone.
-var rootRelativeLink = regexp.MustCompile(`\]\(/([^/])`)
+var rootRelativeLink = regexp.MustCompile(`\]\((/[^)\s]*)\)`)
+
+func rewriteRootRelativeLinks(md []byte, prefix, rootDest string) []byte {
+	return rootRelativeLink.ReplaceAllFunc(md, func(m []byte) []byte {
+		dest := string(rootRelativeLink.FindSubmatch(m)[1])
+		if strings.HasPrefix(dest, "//") {
+			return m
+		}
+		if dest == "/" {
+			return []byte("](" + rootDest + ")")
+		}
+		return []byte("](" + prefix + dest[1:] + ")")
+	})
+}
 
 func exportedDocMarkdown(md []byte) []byte {
 	return rewriteOutsideFences(md, func(seg []byte) []byte {
-		return rootRelativeLink.ReplaceAll(repoRelativeLinksToGitHubRaw(seg), []byte("](../${1}"))
+		return rewriteRootRelativeLinks(repoRelativeLinksToGitHubRaw(seg), "../", "../")
 	})
 }
 
@@ -188,8 +199,8 @@ func rewriteOutsideFences(md []byte, fn func([]byte) []byte) []byte {
 		}
 	}
 	for _, line := range lines {
-		marker, n := fenceLine(line)
-		if fence == 0 && marker != 0 {
+		marker, n, rest := parseFenceLine(line)
+		if fence == 0 && marker != 0 && (marker != '`' || bytes.IndexByte(rest, '`') < 0) {
 			flush()
 			fence, fenceLen = marker, n
 			out.Write(line)
@@ -197,7 +208,7 @@ func rewriteOutsideFences(md []byte, fn func([]byte) []byte) []byte {
 		}
 		if fence != 0 {
 			out.Write(line)
-			if marker == fence && n >= fenceLen && fenceRestBlank(line, marker, n) {
+			if marker == fence && n >= fenceLen && len(bytes.TrimSpace(rest)) == 0 {
 				fence, fenceLen = 0, 0
 			}
 			continue
@@ -208,25 +219,27 @@ func rewriteOutsideFences(md []byte, fn func([]byte) []byte) []byte {
 	return out.Bytes()
 }
 
-func fenceLine(line []byte) (byte, int) {
-	trimmed := bytes.TrimLeft(line, " \t")
-	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
-		return 0, 0
+func parseFenceLine(line []byte) (byte, int, []byte) {
+	spaces := 0
+	for spaces < len(line) && line[spaces] == ' ' {
+		spaces++
 	}
-	ch := trimmed[0]
+	if spaces > 3 || spaces >= len(line) {
+		return 0, 0, nil
+	}
+	rest := line[spaces:]
+	if rest[0] != '`' && rest[0] != '~' {
+		return 0, 0, nil
+	}
+	ch := rest[0]
 	n := 0
-	for n < len(trimmed) && trimmed[n] == ch {
+	for n < len(rest) && rest[n] == ch {
 		n++
 	}
 	if n < 3 {
-		return 0, 0
+		return 0, 0, nil
 	}
-	return ch, n
-}
-
-func fenceRestBlank(line []byte, ch byte, n int) bool {
-	trimmed := bytes.TrimLeft(line, " \t")
-	return len(bytes.TrimSpace(trimmed[n:])) == 0
+	return ch, n, rest[n:]
 }
 
 var _ static.Contributor = (*llmsExport)(nil)

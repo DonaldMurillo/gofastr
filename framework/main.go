@@ -161,10 +161,14 @@ func parseGenerate(cmd mainCommand, args []string, stdout, stderr io.Writer) (ma
 		fmt.Fprintf(stderr, "%s migrate generate: %s\n%s", cmd.name, fmt.Sprintf(format, a...), cmd.usage)
 		return cmd, 2, true
 	}
+	if len(args) == 1 && args[0] == "help" {
+		fmt.Fprint(stdout, cmd.usage)
+		return cmd, 0, true
+	}
 	g := generateArgs{migrationsDir: "migrations"}
 	var positional []string
 	for _, arg := range args {
-		if isHelpArg(arg) {
+		if arg == "-h" || arg == "--help" {
 			fmt.Fprint(stdout, cmd.usage)
 			return cmd, 0, true
 		}
@@ -194,8 +198,15 @@ func parseGenerate(cmd mainCommand, args []string, stdout, stderr io.Writer) (ma
 // setFlag records one --key=value flag of "migrate generate" and returns
 // why it is refused, or "" when it is accepted.
 func (g *generateArgs) setFlag(arg string) string {
-	key, value, ok := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-	if !ok || value == "" {
+	name, ok := strings.CutPrefix(arg, "--")
+	if !ok {
+		name = strings.TrimPrefix(arg, "-")
+	}
+	key, value, _ := strings.Cut(name, "=")
+	if !slices.Contains(generateFlags, key) {
+		return fmt.Sprintf("unknown flag %q", arg)
+	}
+	if value == "" {
 		return fmt.Sprintf("flag %q needs a value, as --%s=<value>", arg, key)
 	}
 	switch key {
@@ -214,18 +225,19 @@ func (g *generateArgs) setFlag(arg string) string {
 			return fmt.Sprintf("--group=%q: %v", value, err)
 		}
 		g.group = value
-	default:
-		return fmt.Sprintf("unknown flag %q", arg)
 	}
 	return ""
 }
 
-// parseDialectFlag returns the dialect a --driver value names.
+// generateFlags are the flag names "migrate generate" accepts.
+var generateFlags = []string{"migrations", "snapshot", "driver", "db", "group"}
+
+// parseDialectFlag returns the dialect a --driver value names, in any case.
 func parseDialectFlag(value string) (migrate.Dialect, bool) {
-	switch value {
+	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "sqlite", "sqlite3":
 		return migrate.DialectSQLite, true
-	case "postgres", "pgx":
+	case "postgres", "postgresql", "pgx":
 		return migrate.DialectPostgres, true
 	}
 	return "", false
@@ -303,51 +315,38 @@ func runMigrate(app *App, addr, name string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// errStoppedBeforeWritten is the answer to a stop that lands before the
+// migration file is written.
+var errStoppedBeforeWritten = errors.New("stopped before the migration was written")
+
 // runMigrateGenerate writes the next migration from the app's migration
-// plan. It initializes plugins and batteries for their schema, skips
-// versioned migrations, auto-migrate, seeds, start hooks and binding,
-// and shuts the app down (running OnStop), on SIGINT or SIGTERM too;
-// DB-writing setup or battery Init (e.g. admin SavedViews, auth Init)
-// still runs when configured.
+// plan. It runs as a boot phase of the services host: an App already
+// stopped is refused, and a stop or a signal during the run tears the
+// app down (OnStop included) only after the phase in flight returns. It
+// initializes plugins and batteries for their schema and skips versioned
+// migrations, auto-migrate, seeds, start hooks and binding; DB-writing
+// setup or battery Init (e.g. admin SavedViews, auth Init) still runs.
 func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (code int) {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "%s migrate generate: %v\n", cmd.name, err)
 		return 1
 	}
-	app.ensureLifecycleContext()
+	admitted, err := app.admit(context.Background(), servicesHost{})
+	if err != nil {
+		return fail(err)
+	}
+	if !admitted {
+		return fail(errStoppedBeforeWritten)
+	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), app.signalShutdownTimeout())
-		defer cancel()
-		if err := app.Shutdown(ctx); err != nil && code == 0 {
+		if err := app.abortRun(nil); err != nil && code == 0 {
 			code = fail(fmt.Errorf("shutdown: %w", err))
 		}
 	}()
 	if !app.Config.DisableSignalHandling {
 		defer app.shutdownOnSignal()()
 	}
-	dialect := cmd.gen.dialect
-	if !cmd.gen.dialectSet {
-		if app.DB == nil {
-			return fail(errors.New("no dialect: pass --driver=sqlite|postgres, or give the app a database with framework.WithDB"))
-		}
-		d, err := migrate.DetectDialectStrictContext(app.appCtx, app.DB)
-		if err != nil {
-			return fail(err)
-		}
-		dialect = d
-	}
-	if err := app.InitPlugins(); err != nil {
-		return fail(fmt.Errorf("init plugins: %w", err))
-	}
-	if app.stopRequestedNow() {
-		return fail(errors.New("stopped before the migration was written"))
-	}
-	path, err := migrate.GenerateMigrationFile(app.MigrationPlan(), cmd.gen.name, migrate.MigrationFileOptions{
-		MigrationsDir: cmd.gen.migrationsDir,
-		SnapshotPath:  cmd.gen.snapshotPath,
-		Dialect:       dialect,
-		Group:         cmd.gen.group,
-	})
+	path, err := app.generateMigration(cmd.gen)
 	if err != nil {
 		return fail(err)
 	}
@@ -357,6 +356,45 @@ func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (co
 	}
 	fmt.Fprintf(stdout, "%s migrate generate: generated %s\n", cmd.name, path)
 	return 0
+}
+
+// generateMigration resolves the dialect, initializes the plugins and
+// writes the migration file, refusing to go on once a stop was requested.
+func (a *App) generateMigration(g generateArgs) (string, error) {
+	dialect, err := a.generateDialect(g)
+	if err != nil {
+		return "", err
+	}
+	if err := a.InitPlugins(); err != nil {
+		return "", fmt.Errorf("init plugins: %w", err)
+	}
+	if a.stopRequestedNow() {
+		return "", errStoppedBeforeWritten
+	}
+	path, err := migrate.GenerateMigrationFile(a.MigrationPlan(), g.name, migrate.MigrationFileOptions{
+		MigrationsDir: g.migrationsDir,
+		SnapshotPath:  g.snapshotPath,
+		Dialect:       dialect,
+		Group:         g.group,
+	})
+	if err != nil {
+		return "", err
+	}
+	if a.stopRequestedNow() {
+		return "", fmt.Errorf("stopped while the migration was written to %q", path)
+	}
+	return path, nil
+}
+
+// generateDialect is the --driver dialect, else the app database's.
+func (a *App) generateDialect(g generateArgs) (migrate.Dialect, error) {
+	if g.dialectSet {
+		return g.dialect, nil
+	}
+	if a.DB == nil {
+		return "", errors.New("no dialect: pass --driver=sqlite|postgres, or give the app a database with framework.WithDB")
+	}
+	return migrate.DetectDialectStrictContext(a.appCtx, a.DB)
 }
 
 // shutdownOnSignal shuts the app down on SIGINT or SIGTERM, which cancels

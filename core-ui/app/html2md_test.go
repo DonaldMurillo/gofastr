@@ -589,3 +589,38 @@ func TestHTML2MDTextNodeEdges(t *testing.T) {
 		}
 	}
 }
+
+// A raw > inside a quoted attribute does not end the tag, so the rest of
+// the tag is not read as text, with or without hidden chrome on the page.
+func TestHTML2MDQuotedGTInAttribute(t *testing.T) {
+	const want = "[link](/p) after"
+	for _, in := range []string{
+		`<p><a title="x>y" href="/p">link</a> after</p>`,
+		`<p><a title="x>y" href="/p">link</a> after<span hidden>secret</span></p>`,
+	} {
+		if got := htmlToMarkdown(in); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The newline HTML drops after <pre> is dropped whether or not the page
+// carries hidden chrome, which re-renders the markup.
+func TestHTML2MDPreLeadingNewline(t *testing.T) {
+	const want = "````\nline1\nline2\n````"
+	for _, in := range []string{
+		"<pre>\nline1\nline2</pre>",
+		"<pre>\nline1\nline2</pre><span hidden>secret</span>",
+		"<pre><code>\nline1\nline2</code></pre>",
+		"<pre><code>\nline1\nline2</code></pre><span hidden>secret</span>",
+	} {
+		if got := htmlToMarkdown(in); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, in := range []string{"<pre>\nonly line</pre>", "<pre>\nonly line</pre><span hidden>secret</span>"} {
+		if got := htmlToMarkdown(in); got != "only line" {
+			t.Errorf("htmlToMarkdown(%q) = %q, want the one line as text", in, got)
+		}
+	}
+}
