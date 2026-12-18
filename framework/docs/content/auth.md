@@ -218,11 +218,33 @@ Inside a component's `RenderCtx`, call `auth.SessionFrom(ctx)` for conditional U
 
 ### CSRF & Browser-Backend (BFF) posture
 
-Mount CSRF middleware and embed `auth.CSRFInputHTML(r)` (or `ui.Form`, which stamps it automatically):
+`auth.CSRF(opts ...auth.CSRFOption)` returns signed double-submit-cookie middleware that checks every unsafe method (POST, PUT, PATCH, DELETE). Mount it once:
 
 ```go
-app.Use(auth.CSRF(auth.WithCSRFSecret(secret), auth.WithCSRFAuthRoutes(mgr)))
+app.Use(auth.CSRF(
+	auth.WithCSRFSecret(secret),          // []byte HMAC key; without it each process picks a random one
+	auth.WithCSRFCookieSecure(!devMode),  // Secure cookie; on HTTPS the name gains the __Host- prefix
+	auth.WithCSRFAuthRoutes(mgr),         // exempt POST {BasePath}/logout and form-post OAuth callbacks
+))
 ```
+
+The options, all `auth.CSRFOption`:
+
+| Option | Effect |
+|---|---|
+| `WithCSRFSecret(key []byte)` | HMAC key for the token. Set it in production so tokens survive restarts and match across replicas. |
+| `WithDevCSRFKey(path string)` | Loads or creates a stable dev key at `path`. Development only. |
+| `WithCSRFCookieSecure(secure bool)` | Marks the cookie `Secure`. |
+| `WithCSRFCookieName(name string)` | Renames the cookie (default `auth_csrf`). |
+| `WithCSRFSkipPaths(prefixes ...string)` | Exempts path prefixes, keeping the built-in skips. |
+| `WithCSRFAuthRoutes(mgr *auth.AuthManager)` | Exempts the logout POST and form-post OAuth callbacks, which check origin themselves. Panics on a nil manager. |
+
+Every POST form must then carry the token:
+
+- `ui.Form(ui.FormConfig{Ctx: ctx, ...})` stamps it for you when `Ctx` is the render context.
+- In a hand-written form inside a screen's `RenderCtx`, add `render.HTML(auth.CSRFInputFromCtx(ctx))`; `auth.CSRFTokenFromCtx(ctx)` returns the bare token.
+- In a plain handler, use `auth.CSRFInputHTML(r)` or `auth.CSRFToken(r)`.
+- JavaScript sends the token in the `X-CSRF-Token` header (`auth.CSRFHeaderName`).
 
 Bearer tokens (`Authorization: Bearer`, `X-API-Key`), verified embed exchanges, and `App.InProcessHandler()` calls skip CSRF; Basic/Digest/Negotiate do not.
 

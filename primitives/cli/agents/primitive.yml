@@ -1,15 +1,16 @@
 primitive: cli.agents
-summary: gofastr agents init and sync - write a project's AGENTS.md, a table of every agentsinv entry between two markers, and one generated detail file per entry under .agents/, every write confined to the project directory.
+summary: gofastr agents init and sync - write a project's AGENTS.md, one compact guide whose battery table sits between two markers, and delete the .agents/ detail files older releases generated, every write confined to the project directory.
 code:
   - cmd/gofastr/internal/agentscmd/agents.go
   - cmd/gofastr/internal/agentscmd/confined.go
   - cmd/gofastr/internal/agentscmd/doc.go
-  - cmd/gofastr/internal/agentscmd/init.go
+  - cmd/gofastr/internal/agentscmd/embedded/agents-template.md
   - cmd/gofastr/internal/agentscmd/subcommand_usage.go
 docs:
   - framework/docs/content/cli.md
 on_change:
-  - A battery that ships an agents.md is blank-imported at the top of agents.go, or its row and detail file never reach a host's AGENTS.md.
+  - A battery that ships an agents.md gets a row in the table in embedded/agents-template.md and is blank-imported at the top of agents.go, so its agents.md registers with agentsinv.
+  - A change to embedded/agents-template.md changes what every scaffolded app's agent reads first; keep AGENTS.md under 6 KiB and re-run the onboarding evals before adding a rule.
 invariants:
   - id: one-directory-argument
     rule: Each agents verb takes at most one positional directory, "." when none is given, and a flag it does not know or a second argument exits 2 before anything is written.
@@ -22,10 +23,11 @@ invariants:
       - test: cmd/gofastr/internal/agentscmd.TestRunAgentsInitExistingExits
       - test: cmd/gofastr/internal/agentscmd.TestAgentsInitRefusesAnAGENTSmdLinkedOutside
   - id: sync-rewrites-only-between-markers
-    rule: RefreshAgentsMD keeps every byte before the start marker and after the end marker, apart from the legacy agents/ references that legacy-refs-move-to-dot-agents rewrites, and replaces only the table between them.
+    rule: RefreshAgentsMD keeps every byte before the start marker and after the end marker and replaces only the table between them, except that a preamble or tail which is, after NormalizeMD, the stock text of an older release is replaced with the current text.
     enforced_by:
       - test: cmd/gofastr/internal/agentscmd.TestRefreshAgentsMDPreservesTailAndPreamble
       - test: cmd/gofastr/internal/agentscmd.TestRefreshAgentsMDIsIdempotent
+      - test: cmd/gofastr/internal/agentscmd.TestRefreshAgentsMDReplacesLegacyStockText
   - id: markers-once-and-in-order
     rule: RefreshAgentsMD refuses an AGENTS.md in which either marker is missing or occurs more than once, or the end marker comes before the start marker.
     enforced_by:
@@ -36,79 +38,68 @@ invariants:
     rule: RefreshAgentsMD reports no change for an AGENTS.md that differs from the fresh output only in CRLF line endings or trailing blanks.
     enforced_by:
       - test: cmd/gofastr/internal/agentscmd.TestRefreshAgentsMDHandlesCRLFWithoutFlapping
-  - id: legacy-refs-move-to-dot-agents
-    rule: RefreshAgentsMD rewrites the code spans and link targets an older generator wrote under agents/ to .agents/, outside the markers too, and leaves prose that merely says agents alone.
+  - id: generated-details-removed
+    rule: agents init and sync, even when the table is current, delete only the regular .md files under .agents/ and agents/ that open with the generated header, remove a folder only when they deleted everything in it, and never walk a folder that is a symlink.
     enforced_by:
-      - test: cmd/gofastr/internal/agentscmd.TestRefreshAgentsMDMigratesLegacyPreambleRefs
-  - id: sync-always-rewrites-details
-    rule: agents sync rewrites every detail file even when the table in AGENTS.md is already up to date.
+      - test: cmd/gofastr/internal/agentscmd.TestRunAgentsSyncRemovesGeneratedDetailFiles
+      - test: cmd/gofastr/internal/agentscmd.TestRemoveGeneratedDetailFiles
+      - test: cmd/gofastr/internal/agentscmd.TestRemoveGeneratedDetailFilesLeavesSymlinkedDir
+      - test: cmd/gofastr/internal/agentscmd.TestAgentFilesStayInsideTheProject
+  - id: agents-md-is-the-whole-guide
+    rule: The generated AGENTS.md holds the dev loop, the lookups, ten numbered rules and the battery table in under 6 KiB, and names no DESIGN.md and no .agents/ file.
     enforced_by:
-      - test: cmd/gofastr/internal/agentscmd.TestRunAgentsSyncRewritesDetailsWhenTOCUnchanged
-  - id: use-when-cell
-    rule: A table row's Use this when cell is the entry's **Use this when** paragraph up to a blank line or the next **Heading:** line, joined on one line with pipes escaped, or a dash when the entry has none.
+      - test: cmd/gofastr/internal/agentscmd.TestBuildAgentsMDIsCompact
+      - test: cmd/gofastr/internal/agentscmd.TestBuildAgentsMDTeachesPublicEscapeHatch
+  - id: table-names-real-docs
+    rule: Every topic in the battery table's Docs column is a page gofastr docs opens.
     enforced_by:
-      - test: cmd/gofastr/internal/agentscmd.TestExtractUseWhenStripsBoilerplate
-      - test: cmd/gofastr/internal/agentscmd.TestBuildAgentsMDIsThinTOC
-  - id: detail-file-header
-    rule: Every detail file starts with one HTML comment line carrying the generated header and the import path of the package whose agents.md it copies.
-    enforced_by:
-      - test: cmd/gofastr/internal/agentscmd.TestWriteAgentDetailFilesIncludeAutoGenHeader
-  - id: hand-written-detail-is-refused
-    rule: WriteAgentDetailFiles and CheckOnboardingFiles refuse a detail-file path that holds a file without the generated header, and leave other files in .agents/ alone.
-    enforced_by:
-      - test: cmd/gofastr/internal/agentscmd.TestWriteAgentDetailFilesRefusesToClobberUserFile
-      - test: cmd/gofastr/internal/agentscmd.TestWriteAgentDetailFilesLeavesUnrelatedUserFiles
-      - test: cmd/gofastr/internal/initcmd.TestInitChecksAgentPathsBeforeWrites
-  - id: legacy-folder-cleanup
-    rule: After writing .agents/, the writer deletes only the generated .md files in a legacy agents/ directory, removes the directory only when nothing else is left in it, and leaves an agents/ that is a symlink untouched.
-    enforced_by:
-      - test: cmd/gofastr/internal/agentscmd.TestWriteAgentDetailFilesRemovesLegacyGeneratedFolder
-      - test: cmd/gofastr/internal/agentscmd.TestWriteAgentDetailFilesLeavesSymlinkedLegacyDir
+      - test: cmd/gofastr/internal/agentscmd.TestBatteryTableDocsTopicsExist
   - id: writes-stay-in-the-project
-    rule: Every read and write of AGENTS.md, CLAUDE.md, DESIGN.md, .agents/ and the host skill goes through an os.Root on the project directory, so a link is followed only while it stays inside the project.
+    rule: Every read and write of AGENTS.md, CLAUDE.md and the host skill, and the cleanup of .agents/ and agents/, goes through an os.Root on the project directory, so a link is followed only while it stays inside the project.
     enforced_by:
       - test: cmd/gofastr/internal/agentscmd.TestAgentFilesStayInsideTheProject
       - test: cmd/gofastr/internal/agentscmd.TestProjectFileRefusesClimbOutThroughParentLink
       - test: cmd/gofastr/internal/agentscmd.TestProjectFileResolvesThroughInRootParentLinks
       - test: cmd/gofastr/internal/agentscmd.TestAgentsSyncRefusesAnAGENTSmdLinkedOutside
   - id: every-battery-has-a-row
-    rule: Every battery directory with an agents.md appears in the generated table and has a detail file.
+    rule: Every battery directory with an agents.md is named as battery/<name> in the generated table, and every battery registered with agentsinv carries its agents.md content.
     enforced_by:
       - test: cmd/gofastr/internal/agentscmd.TestEveryBatteryDirHasAgentsSection
-      - test: cmd/gofastr/internal/agentscmd.TestBatteryAgentsMDContentReachesDetailFile
+      - test: cmd/gofastr/internal/agentscmd.TestBatteryAgentsMDIsRegistered
   - id: barebones-sync-points-at-init
     rule: agents sync on a barebones AGENTS.md exits 1 without modifying files and directs the caller to delete it and run gofastr agents init.
     enforced_by:
       - test: cmd/gofastr/internal/agentscmd.TestAgentsSyncPointsBarebonesAtInit
   - id: dev-loop-leads
-    rule: The generated CLAUDE.md, AGENTS.md and host skill name gofastr dev before any go run and before their first framework section, and say that only gofastr dev sets GOFASTR_DEV=1.
+    rule: The generated AGENTS.md names gofastr dev in its first section, before any go run, the host skill names it before any go run, both say that only gofastr dev sets GOFASTR_DEV=1, and the generated CLAUDE.md is the @AGENTS.md import.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestScaffoldLeadsWithDevLoop
+      - test: cmd/gofastr/internal/agentscmd.TestBuildAgentsMDLeadsWithDevLoop
 decisions:
   - id: thin-table-with-detail-files
     date: 2026-11-28
-    status: accepted
+    status: superseded
+    superseded_by: one-compact-guide
     decision: AGENTS.md is a one-row-per-entry table that links a detail file under .agents/ holding the entry's agents.md.
     rejected:
       - option: Inline every entry's agents.md in AGENTS.md.
         why: An agent reads AGENTS.md whole before any task, so it has to fit one pass; the detail is loaded only when a row matches.
-    upholds: [use-when-cell]
   - id: hidden-detail-folder
     date: 2026-11-28
-    status: accepted
+    status: superseded
+    superseded_by: one-compact-guide
     decision: The detail files live in a hidden .agents/ at the project root.
     rejected:
       - option: A visible agents/ folder, which earlier releases wrote.
         why: It sat beside the app's own packages and read as part of the app.
-    upholds: [legacy-refs-move-to-dot-agents, legacy-folder-cleanup]
   - id: rewrite-details-unconditionally
     date: 2026-11-28
-    status: accepted
+    status: superseded
+    superseded_by: remove-generated-details
     decision: Sync rewrites every detail file on each run.
     rejected:
       - option: Track which detail files changed and rewrite only those.
         why: The files are framework-owned and cheap to write, and tracking them repeats the marker logic for each file.
-    upholds: [sync-always-rewrites-details]
   - id: exactly-one-marker
     date: 2026-11-28
     status: accepted
@@ -120,19 +111,19 @@ decisions:
   - id: symlinked-legacy-folder-kept
     date: 2026-11-28
     status: accepted
-    decision: An agents/ that is a symlink is left as it is.
+    decision: An agents/ or .agents/ that is a symlink is left as it is.
     rejected:
       - option: Clean through it like a real directory.
-        why: os.Root follows a link that stays in the project, so with agents -> .agents the cleanup would delete the files just written.
-    upholds: [legacy-folder-cleanup]
+        why: os.Root follows a link that stays in the project, so with agents -> .agents the cleanup would walk the same files twice, and a link to a shared folder would lose files other projects use.
+    upholds: [generated-details-removed]
   - id: replace-through-a-temporary-file
     date: 2026-11-28
     status: accepted
-    decision: Sync replaces AGENTS.md and every detail file through a temporary file renamed into place inside the project root.
+    decision: Sync replaces AGENTS.md through a temporary file renamed into place inside the project root.
     rejected:
       - option: Truncate and write the file in place.
-        why: A crash mid-write empties AGENTS.md, which holds the project's own text, and leaves a detail file without its header, which the next sync then refuses as hand-written.
-    upholds: [detail-file-header, hand-written-detail-is-refused, writes-stay-in-the-project]
+        why: A crash mid-write empties AGENTS.md, which holds the project's own text.
+    upholds: [writes-stay-in-the-project]
   - id: blank-agents-md-is-a-warning
     date: 2026-11-28
     status: accepted
@@ -140,3 +131,33 @@ decisions:
     rejected:
       - option: Panic in agentsinv.Register when an entry's agents.md is blank.
         why: Register runs from a package init, so the panic killed every binary importing that package, gofastr build included, not just the agents command.
+  - id: one-compact-guide
+    date: 2026-12-18
+    status: accepted
+    decision: AGENTS.md is one compact guide (dev loop, lookups, ten rules, and a need-to-battery table naming docs topics), CLAUDE.md imports it, and per-package detail stays in each package's agents.md, read from the module cache.
+    rejected:
+      - option: A thin table linking one generated detail file per entry under .agents/, plus a long CLAUDE.md and a DESIGN.md questionnaire.
+        why: It wrote 165.8 KB across 32 files; the 6 KB set scored 31/31 on Opus 5.5, Gemini 4 Neon and GLM-5.4 and 29/31 against 24/31 on Haiku 5.5.
+      - option: Generate the table from each entry's Use this when paragraph.
+        why: The paragraphs ran to a sentence per row; a short need, the package and its docs topic fit the whole table in one screen.
+    upholds: [agents-md-is-the-whole-guide, every-battery-has-a-row, table-names-real-docs]
+  - id: remove-generated-details
+    date: 2026-12-18
+    status: accepted
+    decision: init and sync delete the detail files older releases generated, only those that open with the generated header.
+    rejected:
+      - option: Leave .agents/ as it is.
+        why: Its copies describe an older release and nothing links them any more, so an agent that finds them reads stale API.
+      - option: Delete the whole .agents/ folder.
+        why: It may hold files the project wrote itself.
+    upholds: [generated-details-removed]
+  - id: replace-legacy-stock-text
+    date: 2026-12-18
+    status: accepted
+    decision: Sync and reinit recognize an older release's stock onboarding text by the SHA-256 of its normalized bytes and replace it with the current text.
+    rejected:
+      - option: Keep every byte outside the markers.
+        why: An upgraded project would keep the old preamble, which points at .agents/ and DESIGN.md.
+      - option: Keep the old generator code to rebuild the old text for the compare.
+        why: It is about 200 lines kept only for a compare; a list of hashes holds the same fact.
+    upholds: [sync-rewrites-only-between-markers]

@@ -33,6 +33,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Changed
 
 - **Unified README, docs site, coding-agent onboarding (`.agents/` + `gofastr-host` skill), and scaffolds** into one consistent story: canonical `framework/docs/content/philosophy.md` and `get-started.md`, static-friendly `/components/` and `/headless/` browse directories, rewritten `/llms.txt`, `/llms-full.txt`, and `html2md` fenced-code/chart output, owner-scoped starter `posts` entity, and aligned auth/migration/CSS guidance.
+- **`gofastr init` writes about 6 KB of agent onboarding instead of 166 KB.** `AGENTS.md` now holds the dev loop, where to look things up, ten rules and a one-row-per-need battery table; `CLAUDE.md` is `@AGENTS.md` on every template; the `gofastr-host` skill is 23 lines. `DESIGN.md` and the `.agents/` detail files are no longer written; per-package detail stays in each package's `agents.md` in the module cache. `gofastr agents sync` and `gofastr init . --reinit` replace stock onboarding text from older releases, delete generated `.agents/` files (never ones without the generated header), and leave an existing `DESIGN.md` alone. See `framework/docs/content/cli.md`.
 
 ### Fixed
 

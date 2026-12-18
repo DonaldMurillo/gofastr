@@ -275,12 +275,6 @@ func writeScaffold(name, projName, dbURL string, opts initOptions) bool {
 	writeScaffoldSources(name, projName, dbURL, opts)
 	writeScaffoldConfig(name, dbURL, opts)
 	writeOnboarding(name, opts.tmpl, opts.force)
-	if opts.tmpl.hasUI() {
-		if err := writeDesignMD(name); err != nil {
-			cli.Fail("Failed to write DESIGN.md: %v", err)
-			cli.OsExit(1)
-		}
-	}
 	if err := refuseLinkedToolFiles(name); err != nil {
 		cli.Fail("%v", err)
 		cli.OsExit(1)
@@ -495,25 +489,21 @@ func printInitSummary(name, projName string, tmpl initTemplate, pinnedVersion st
 }
 
 func writeOnboarding(name string, tmpl initTemplate, force bool) {
-	agentsMD, claudeMD := agentscmd.BuildAgentsMD(), claudeMDContent(tmpl)
+	agentsMD := agentscmd.BuildAgentsMD()
 	if !tmpl.hasFrameworkOnboarding() {
-		agentsMD, claudeMD = barebonesAgentsMD(), barebonesClaudeMD()
+		agentsMD = barebonesAgentsMD()
 	}
 	if err := writeScaffoldFile(name, "AGENTS.md", agentsMD); err != nil {
 		cli.Fail("Failed to write AGENTS.md: %v", err)
 		cli.OsExit(1)
 	}
 	if tmpl.hasFrameworkOnboarding() {
-		if err := agentscmd.WriteAgentDetailFiles(name); err != nil {
-			cli.Fail("Failed to write .agents/ details: %v", err)
-			cli.OsExit(1)
-		}
 		if err := agentscmd.WriteHostSkill(name, force); err != nil {
 			cli.Fail("Failed to write gofastr-host skill: %v", err)
 			cli.OsExit(1)
 		}
 	}
-	if err := writeCLAUDEmd(name, claudeMD); err != nil {
+	if err := writeCLAUDEmd(name, []byte(claudeMD)); err != nil {
 		cli.Fail("Failed to write CLAUDE.md: %v", err)
 		cli.OsExit(1)
 	}
@@ -632,18 +622,14 @@ func printCreatedFiles(tmpl initTemplate) {
 	fmt.Println()
 	if !tmpl.hasFrameworkOnboarding() {
 		fmt.Printf("  %s (read by AI coding tools):\n", cli.Bold("AI-agent onboarding"))
-		fmt.Println("    CLAUDE.md            : Claude Code entry point; links to AGENTS.md")
 		fmt.Println("    AGENTS.md            : How to run, test and grow this core/ app")
+		fmt.Println("    CLAUDE.md            : @AGENTS.md, so Claude Code reads the same file")
 		fmt.Println()
 		return
 	}
 	fmt.Printf("  %s (read by AI coding tools so they reach for framework primitives instead of reinventing):\n", cli.Bold("AI-agent onboarding"))
-	fmt.Println("    CLAUDE.md            : Claude Code entry point; links to AGENTS.md + skill")
-	fmt.Println("    AGENTS.md            : Top-level TOC; refresh with `gofastr agents sync`")
-	if tmpl.hasUI() {
-		fmt.Println("    DESIGN.md            : App-owned product and composition direction")
-	}
-	fmt.Println("    .agents/             : Auto-generated per-battery detail files linked from AGENTS.md")
+	fmt.Println("    AGENTS.md            : Dev loop, rules and battery table; refresh with `gofastr agents sync`")
+	fmt.Println("    CLAUDE.md            : @AGENTS.md, so Claude Code reads the same file")
 	fmt.Println("    .claude/skills/      : Claude Code skill (safe to delete if you only use Cursor/Aider)")
 	fmt.Println()
 }
@@ -760,7 +746,7 @@ func existingScaffoldFiles(tmpl initTemplate) []string {
 		files = append(files, filepath.Join(".claude", "skills", "gofastr-host", "SKILL.md"))
 	}
 	if tmpl.hasUI() {
-		files = append(files, "screens.go", settings.FileName, "DESIGN.md")
+		files = append(files, "screens.go", settings.FileName)
 	}
 	if tmpl.hasLayout() {
 		files = append(files, "layout.go")
@@ -911,180 +897,15 @@ func windowsDeviceName(name string) bool {
 	return len(name) == 4 && (name[:3] == "com" || name[:3] == "lpt") && name[3] >= '0' && name[3] <= '9'
 }
 
-func claudeMDContent(tmpl initTemplate) []byte {
-	content := `# CLAUDE.md: GoFastr host project
+const claudeMD = "@AGENTS.md\n"
 
-This project uses the [GoFastr](https://github.com/DonaldMurillo/gofastr) framework.
-
-## Start here
-
-- **[AGENTS.md](AGENTS.md)**: TOC of every framework primitive with trigger
-  phrases. When your task matches a row, open the linked detail file under
-  ` + "`" + `.agents/` + "`" + ` for the full shape/import/don't-reinvent breakdown.
-- **[DESIGN.md](DESIGN.md)**: app-owned product direction. Complete its user
-  task, density, hierarchy, composition, and mobile decisions before choosing
-  UI components.
-- **[.claude/skills/gofastr-host/SKILL.md](.claude/skills/gofastr-host/SKILL.md)**:
-  auto-loaded skill that encodes the "reach for the battery first" rule and
-  the import paths you need.
-
-## Run the app while you work
-
-` + agentscmd.DevLoopGuidance + `
-## Framework docs (embedded in the CLI)
-
-The ` + "`" + `gofastr` + "`" + ` binary ships with the full framework reference docs
-built in: no internet needed, always matches your installed version.
-
-- ` + "`" + `gofastr docs` + "`" + `               : list every topic
-- ` + "`" + `gofastr docs <topic>` + "`" + `       : read a topic's full markdown
-- ` + "`" + `gofastr docs --grep <term>` + "`" + ` : search across every topic
-- ` + "`" + `gofastr docs ui-composition-recipes` + "`" + `: choose a framework-native page composition
-
-## Refreshing after a framework upgrade
-
-` + "`" + `gofastr agents sync` + "`" + `: refreshes AGENTS.md and .agents/ detail files.
-
-## Adding to this project
-
-` + addEntityGuidance(tmpl) + `- **Add a screen**: run ` + "`" + `gofastr generate screen about` + "`" + `. It creates
-  ` + "`" + `screen_about.go` + "`" + ` and adds ` + "`" + `site.Register` + "`" + ` to
-  ` + "`" + `main.go` + "`" + ` when it can safely identify the mount. Edit the new screen
-  and add navigation links where needed.
-- ` + "`" + `gofastr generate entity` + "`" + ` and ` + "`" + `gofastr generate app --add` + "`" + `
-  extend app-spec projects, not this layout. See ` + "`" + `gofastr docs app-spec` + "`" + `.
-- **Add a component**: run ` + "`" + `gofastr new component` + "`" + ` to list copyable
-  starters and ` + "`" + `gofastr new component <slug>` + "`" + ` (for example,
-  ` + "`" + `datatable` + "`" + `) to write a compiling starter directly into this package.
-  Compose ` + "`" + `framework/ui` + "`" + ` components for styled UI, or pair
-  ` + "`" + `framework/headless` + "`" + ` with an app-owned stylesheet
-  (` + "`" + `<name>.style.css` + "`" + ` + ` + "`" + `gofastr generate styles` + "`" + `) for a custom
-  design system. Use typed ` + "`" + `core-ui/html` + "`" + ` builders for content
-  markup (` + "`" + `html.Paragraph` + "`" + `, ` + "`" + `html.Nav` + "`" + `) instead of raw
-  ` + "`" + `render.Tag` + "`" + `. See ` + "`" + `gofastr docs ui-new-components` + "`" + ` and
-  ` + "`" + `gofastr docs ui-getting-started` + "`" + `.
-
-## Quick reference
-
-- ` + "`" + `gofastr dev` + "`" + `           : dev server with hot-reload and dev MCP
-- ` + "`" + `gofastr verify` + "`" + `        : check app code against framework contracts
-- ` + "`" + `gofastr new component` + "`" + ` : list or scaffold copyable UI component starters
-- ` + "`" + `gofastr build` + "`" + `         : verify and build production binary
-- ` + "`" + `gofastr docs` + "`" + `          : browse/search embedded framework docs
-- ` + "`" + `gofastr agents sync` + "`" + `   : refresh AI-agent onboarding files
-- ` + "`" + `gofastr theme init` + "`" + `    : scaffold a typed theme.go
-- ` + "`" + `gofastr docs get-started` + "`" + `: step-by-step tutorial
-- ` + "`" + `gofastr docs entity-declarations` + "`" + `: every entity option
-`
-	return []byte(content)
-}
-
-func writeDesignMD(dir string) error {
-	return writeScaffoldFile(dir, "DESIGN.md", designMDContent())
-}
-
-func designMDContent() []byte {
-	return []byte(`# Design direction
-
-Complete this file before selecting UI components. Keep it product-specific:
-describe what this app's users need, not a generic preferred aesthetic.
-
-## Product intent
-
-- Primary user:
-- Primary task on each route:
-- Decision or action that must be obvious first:
-- Information that is secondary or archival:
-
-## Visual direction
-
-- Personality (three concrete adjectives):
-- Density (compact, balanced, or spacious) and why:
-- Dominant element on each route:
-- Typography posture (display, body, and data):
-- Surface posture (flat, bordered, elevated, or mixed):
-
-## Composition
-
-Read ` + "`" + `gofastr docs ui-composition-recipes` + "`" + `, then record:
-
-- Chosen recipe and named framework primitives for each route:
-- Composition model for each route:
-- How section widths and visual weight vary:
-- Wide-screen use on detail routes; which bounded modules pair into columns:
-- What groups without a Card:
-- Content shown once rather than repeated across Banner/summary/header:
-- Where actions stay natural-width (component Actions slot or Cluster):
-- Two familiar patterns this product should avoid:
-
-## Mobile contract
-
-- Primary mobile action:
-- First-viewport priority order:
-- Opening summary is one or two sentences; full narrative moves to:
-- Concise mobile header identity (a short wordmark when the name is long):
-- What moves later, collapses, or becomes a separate view:
-- Long labels, metadata, and edge-aligned row behavior:
-
-## Verification
-
-- [ ] Rendered at about 390px and 1440px.
-- [ ] Checked in light and dark schemes.
-- [ ] One element is clearly dominant on every route.
-- [ ] The next decision/action appears in the first useful viewport.
-- [ ] Repeated status/summary content and stretched standalone CTAs were removed.
-- [ ] Cards, pills, elevation, and equal-width grids are used only when the content warrants them.
-- [ ] No narrow desktop detail column leaves an accidental empty half-canvas.
-- [ ] Mobile is reprioritized for its user task, not merely stacked.
-- [ ] The three weakest visible decisions were identified and revised.
-
-## Framework boundary
-
-Applications compose ` + "`" + `framework/ui` + "`" + `, ` + "`" + `core-ui/app` + "`" + `, and ` + "`" + `framework/headless` + "`" + `.
-They do not ship inline style attributes or ad-hoc global CSS. For custom
-chrome or a custom design system over ` + "`" + `framework/headless` + "`" + `, keep styles in
-an app-owned package sheet (` + "`" + `<name>.style.css` + "`" + ` + ` + "`" + `gofastr generate styles` + "`" + `)
-written in design tokens. When ` + "`" + `framework/ui` + "`" + ` cannot express a required
-treatment, record the gap and add the reusable capability upstream.
-`)
-}
-
-func addEntityGuidance(tmpl initTemplate) string {
-	const withEntities = `- **Add an entity**: add another ~app.Entity("<table>", entity.EntityConfig{...})~
-  call to ~RegisterAll~ in ~entities/entities.go~ (set
-  ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user
-  data). Auto-migrate creates the table at boot. Before a deploy, generate
-  a versioned SQL migration from the Go declarations with
-  ~go run . migrate generate <name>~ (always run against a local/dev
-  ~DATABASE_URL~: ~buildApp~ and battery ~Init~ hooks still run against the
-  configured database), then embed ~migrations/*.sql~ from ~package main~
-  (beside the root ~migrations/~ folder, never from ~package entities~),
-  register them with ~framework.WithMigrations~, and remove the starter
-  inline v1 migration in ~entities/entities.go~ so version numbers do not
-  collide (see ~gofastr docs migrations~ and
-  ~gofastr docs entity-declarations~).
-`
-	const withoutEntities = `- **Add an entity**: import the SQLite driver
-  (~_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"~), preload ~.env~
-  with ~dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)~ before
-  reading ~DATABASE_URL~, pass the DSN through
-  ~runtimeIsolation.Database("sqlite3", dsn)~ before ~sql.Open~, attach the
-  database with ~framework.WithDB(db)~ in ~main.go~, and declare entities
-  with ~fwApp.Entity("<table>", entity.EntityConfig{...})~. Entity CRUD
-  requires a signed-in session by default: wire ~battery/auth~ (and set
-  ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user data),
-  or set ~Exposure: &entity.ExposureConfig{Public: true}~ for public data.
-  Auto-migrate creates the table at boot; generate versioned SQL migrations
-  from Go with ~go run . migrate generate <name>~ (against a local/dev
-  ~DATABASE_URL~) and embed ~migrations/*.sql~ from ~package main~ with
-  ~framework.WithMigrations(...)~ (see ~gofastr docs migrations~,
-  ~gofastr docs dotenv~, and ~gofastr docs entity-declarations~).
-`
-	raw := withoutEntities
-	if tmpl.hasEntities() {
-		raw = withEntities
-	}
-	return strings.ReplaceAll(raw, "~", "`")
+// Hashes of every stock CLAUDE.md through v0.101.
+var legacyStockClaudeMD = []string{
+	"23f0687c7b70d980d88fcfa082ae8b3d77fc4f8da265ad24d9c38aa36e890816",
+	"d0403b641a7bcd51fd96344d6f38cb79471e7b21bbf678796d8a06606a9fe3e2",
+	"3b37a4028567d88130421b82d86fa3b8a3d1e76b0c08d584abc1b85f035d91f9",
+	"8c8cd2168532191ab512b7d18ab7410cb742cd31cb3de3c0efc81ee6b04338bb",
+	"3ecb6423fe06032b0d3e5cfb74800fd9b5ca4fb67905bf9f04c3ec0c0b43032f",
 }
 
 func runReinit(dir string, force bool) {
@@ -1094,11 +915,7 @@ func runReinit(dir string, force bool) {
 		return
 	}
 
-	if err := agentscmd.WriteAgentDetailFiles(dir); err != nil {
-		cli.Fail("Failed to refresh .agents/ details: %v", err)
-		cli.OsExit(1)
-	}
-	cli.Info("  ✓ .agents/ detail files refreshed")
+	reinitRemoveDetailFiles(dir)
 
 	if err := agentscmd.WriteHostSkill(dir, force); err != nil {
 		cli.Fail("Failed to refresh gofastr-host skill: %v", err)
@@ -1109,8 +926,7 @@ func runReinit(dir string, force bool) {
 	if !reinitAgentsMD(dir, force) {
 		return
 	}
-	reinitClaudeMD(dir, force)
-	reinitDesignMD(dir)
+	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force, legacyStockClaudeMD...)
 
 	fmt.Println()
 	cli.Success("Reinit complete. All AI onboarding files refreshed.")
@@ -1154,50 +970,30 @@ func writeReinitAgentsMD(dir string, content []byte) {
 	}
 }
 
-func reinitClaudeMD(dir string, force bool) {
-	tmpl := templateUI
-	if _, err := os.Stat(filepath.Join(dir, "entities", "entities.go")); err == nil {
-		tmpl = templateFullstack
-	}
-	generated := claudeMDContent(tmpl)
-	stock := [][]byte{barebonesClaudeMD()}
-	for _, variant := range []initTemplate{templateFullstack, templateUI} {
-		text := claudeMDContent(variant)
-		stock = append(stock, text, bytes.ReplaceAll(text, []byte(agentscmd.AgentsDetailDir+"/"), []byte(agentscmd.LegacyAgentsDetailDir+"/")))
-	}
-	refreshStockFile(dir, "CLAUDE.md", generated, force, stock...)
-}
-
-func reinitDesignMD(dir string) {
-	designPath := filepath.Join(dir, "DESIGN.md")
-	_, err := os.Stat(designPath)
-	switch {
-	case os.IsNotExist(err):
-		if err := agentscmd.WriteProjectFile(dir, "DESIGN.md", designMDContent()); err != nil {
-			cli.Fail("Failed to write DESIGN.md: %v", err)
-			cli.OsExit(1)
-		}
-		cli.Info("  ✓ DESIGN.md created")
-	case err != nil:
-		cli.Fail("Failed to inspect DESIGN.md: %v", err)
+func reinitRemoveDetailFiles(dir string) {
+	removed, err := agentscmd.RemoveGeneratedDetailFiles(dir)
+	if err != nil {
+		cli.Fail("Failed to remove generated detail files: %v", err)
 		cli.OsExit(1)
-	default:
-		cli.Info("  ✓ DESIGN.md preserved (app-owned)")
+		return
+	}
+	if removed > 0 {
+		cli.Info("  ✓ removed %d generated detail file(s) under %s/ (AGENTS.md now holds the table)", removed, agentscmd.AgentsDetailDir)
 	}
 }
 
 func reinitBarebones(dir string, force bool) {
-	refreshStockFile(dir, "AGENTS.md", barebonesAgentsMD(), force)
-	refreshStockFile(dir, "CLAUDE.md", barebonesClaudeMD(), force)
+	refreshStockFile(dir, "AGENTS.md", barebonesAgentsMD(), force, legacyStockBarebonesAgentsMD)
+	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force, legacyStockClaudeMD...)
 	fmt.Println()
-	cli.Info("  This is a barebones (core/ only) project, so .agents/, the gofastr-host")
-	cli.Info("  skill and DESIGN.md are not written. Once it imports framework/ or")
+	cli.Info("  This is a barebones (core/ only) project, so the gofastr-host skill is")
+	cli.Info("  not written. Once it imports framework/ or")
 	cli.Info("  battery/, delete AGENTS.md, run `gofastr agents init`, then run this again.")
 	fmt.Println()
 	cli.Success("Reinit complete. AGENTS.md and CLAUDE.md refreshed.")
 }
 
-func refreshStockFile(dir, name string, generated []byte, force bool, stock ...[]byte) {
+func refreshStockFile(dir, name string, generated []byte, force bool, legacy ...string) {
 	existing, err := agentscmd.ReadProjectFile(dir, name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		cli.Fail("Cannot read %s: %v", name, err)
@@ -1215,10 +1011,8 @@ func refreshStockFile(dir, name string, generated []byte, force bool, stock ...[
 		cli.Info("  ✓ %s created", name)
 		return
 	}
-	isStock := bytes.Equal(agentscmd.NormalizeMD(existing), agentscmd.NormalizeMD(generated))
-	for _, s := range stock {
-		isStock = isStock || bytes.Equal(agentscmd.NormalizeMD(existing), agentscmd.NormalizeMD(s))
-	}
+	isStock := bytes.Equal(agentscmd.NormalizeMD(existing), agentscmd.NormalizeMD(generated)) ||
+		agentscmd.IsLegacyStock(existing, legacy...)
 	switch {
 	case isStock:
 		write()

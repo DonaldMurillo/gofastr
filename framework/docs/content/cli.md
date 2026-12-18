@@ -26,7 +26,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 
 ## Scaffold
 
-- **`gofastr init <name>`** (or `gofastr init .`): scaffold a flat GoFastr app—`main.go`, `layout.go`, `screens.go` (shared layout, progressive hydration slider, local signal counter, and server island), `screens_auth.go`, `entities/entities.go`, `migrations/`, `static/`, `DESIGN.md`, `gofastr.settings.yml`, `.env`, git, and agent onboarding files (`AGENTS.md`, `CLAUDE.md`, `.agents/`, `.claude/skills/gofastr-host/SKILL.md`).
+- **`gofastr init <name>`** (or `gofastr init .`): scaffold a flat GoFastr app—`main.go`, `layout.go`, `screens.go` (shared layout, progressive hydration slider, local signal counter, and server island), `screens_auth.go`, `entities/entities.go`, `migrations/`, `static/`, `gofastr.settings.yml`, `.env`, git, and agent onboarding files: `AGENTS.md` (dev loop, rules and a battery table), a `CLAUDE.md` holding only `@AGENTS.md`, and `.claude/skills/gofastr-host/SKILL.md`. Every template writes the same `CLAUDE.md`; `barebones` writes its own short `AGENTS.md` and no skill.
   - `--template=<name>`: pick a starter template:
     - `fullstack` (default): shared layout, progressive hydration, signal, server island, SQLite/Postgres, `posts` entity, auth screens, and MCP.
     - `ui`: shared layout, progressive hydration, signal, and server island without database, entities, or auth.
@@ -35,10 +35,10 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
   - `--no-entity`: alias for `--template=minimal` (omits the sample `posts` entity, auth screens, database wiring, and starter layout).
   - `--db=sqlite|postgres`: pick the database driver for `fullstack` (default `sqlite`).
   - `--module=<path>`: set the Go module path.
-  - `--reinit`: refresh agent onboarding files (`.agents/`, `.claude/skills/gofastr-host/SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`) in an existing project without touching Go code; hand-edited files are preserved unless `--force` is passed. When upgrading a `barebones` app to `framework/`, delete `AGENTS.md`, run `gofastr agents init`, then `gofastr init . --reinit` to add the host skill and replace the stock barebones `CLAUDE.md`.
+  - `--reinit`: refresh agent onboarding files (`AGENTS.md`, `CLAUDE.md`, `.claude/skills/gofastr-host/SKILL.md`) in an existing project without touching Go code. `AGENTS.md` is synced between its markers; a file that is the stock text of this or an older release is replaced, and a hand-edited one is kept unless `--force` is passed. It also deletes the `.agents/` (or older `agents/`) detail files earlier releases generated: only files carrying the generated header, and the folder only once it is empty. An existing `DESIGN.md` is left alone. When upgrading a `barebones` app to `framework/`, delete `AGENTS.md`, run `gofastr agents init`, then `gofastr init . --reinit` to add the host skill.
 - **`gofastr new handler <name>`** / **`gofastr new route <path>`**: scaffold a single handler file or print a validated route registration (`--method`, `--path`, `--handler`).
 - **`gofastr new component [slug]`**: list available [component starters](codegen.md#component-starters) or write one Go file in the current package. Use `--dry-run` after the slug to print the source instead.
-- **`gofastr agents init|sync|skill [dir]`**: `init`/`sync` generate or refresh `AGENTS.md` and `.agents/`; `skill` writes the Claude Code host skill (`skill --force` overwrites a hand-edited skill).
+- **`gofastr agents init|sync|skill [dir]`**: `init` writes `AGENTS.md`, and `sync` rewrites only the battery table between its `<!-- gofastr-batteries:start -->` and `<!-- gofastr-batteries:end -->` markers (plus a preamble or tail that is an older release's stock text); both delete the generated `.agents/` detail files older releases wrote and keep any file without the generated header; `skill` writes the Claude Code host skill (`skill --force` overwrites a hand-edited skill).
 - **`gofastr theme init`** / **`gofastr theme edit`**: write an owned `theme/theme.go` (`--out`, `--force`) or launch the live browser theme editor (`--addr`).
 
 ## Daily development

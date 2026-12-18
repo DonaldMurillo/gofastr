@@ -56,12 +56,6 @@ func TestWriteScreensGoWriteFailureExits(t *testing.T) {
 	}
 }
 
-func TestWriteDesignMDWriteFailure(t *testing.T) {
-	if err := writeDesignMD(covT_missingDir(t)); err == nil {
-		t.Fatal("writeDesignMD should fail when the target directory is missing")
-	}
-}
-
 func TestWriteEntitiesGoWriteFailureExits(t *testing.T) {
 	code := clitest.CovT_capExit(t, func() {
 		clitest.CovT_capStdout(t, func() { writeEntitiesGo(covT_missingDir(t)) })

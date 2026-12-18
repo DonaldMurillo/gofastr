@@ -4,298 +4,111 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework/agentsinv"
+	"github.com/DonaldMurillo/gofastr/framework/docs"
 )
 
-// AGENTS.md is now a thin TOC. Full per-section content lives under
-// .agents/. The TOC must reference every inventory entry by section
-// title and link to its detail file, but the FULL body must NOT inline.
-func TestBuildAgentsMDIsThinTOC(t *testing.T) {
-	got := BuildAgentsMD()
-	body := string(got)
-
-	mustContain(t, body, "# AGENTS.md")
-	mustContain(t, body, agentsAutoStart)
-	mustContain(t, body, agentsAutoEnd)
-	mustContain(t, body, "## Project conventions") // tail preserved
-
-	// TOC header + at least one row.
-	mustContain(t, body, "| Section | Use this when | Details |")
-	mustContain(t, body, "**framework**")          // row exists
-	mustContain(t, body, "**ui**")                 // component-catalog row exists
-	mustContain(t, body, "**battery/admin**")      // row exists
-	mustContain(t, body, "(.agents/framework.md)") // link to detail
-	mustContain(t, body, "(.agents/ui.md)")
-	mustContain(t, body, "(.agents/battery-admin.md)")
-	mustContain(t, body, "(.agents/battery-ai.md)")
-	// The UI guidance survives as one paragraph; pin each idea in it,
-	// with line breaks folded so a reflow does not count as a loss.
-	flat := strings.Join(strings.Fields(body), " ")
-	mustContain(t, flat, "start with `ui.RecordSummary` + `ui.MetricBand`")
-	mustContain(t, flat, "keep descriptions to one or two sentences")
-	mustContain(t, flat, "compact owner/presence context in `Aside`")
-	mustContain(t, flat, "short phone wordmark")
-	mustContain(t, flat, "ClusterConfig.NoWrap")
-	mustContain(t, flat, "do not repeat the same state in a Banner")
-	mustContain(t, flat, "inspect desktop and mobile renders")
-
-	// AGENTS.md must NOT inline the full per-section bodies anymore.
-	// `**Shape:**` only appears in battery agents.md bodies (never in
-	// the preamble). Its presence here would mean we regressed to
-	// inlining. `**Import:**` is the same.
-	if strings.Contains(body, "**Shape:**") {
-		t.Fatalf("AGENTS.md inlines '**Shape:**' code blocks — those belong in .agents/<name>.md detail files")
-	}
-	if strings.Contains(body, "**Import:**") {
-		t.Fatalf("AGENTS.md inlines '**Import:**' lines — those belong in .agents/<name>.md detail files")
-	}
-
-	// Size sanity: TOC should be small. Full inlined version was ~500
-	// lines; the TOC grows one row per inventory entry, so the cap
-	// leaves room for that and still catches a return to inlining.
-	lines := strings.Count(body, "\n")
-	if lines > 120 {
-		t.Fatalf("AGENTS.md = %d lines — TOC bloat regressed past 120", lines)
-	}
-}
-
-// writeAgentDetailFiles must drop one file per inventory entry under
-// <dir>/agents/, each containing the full body of that entry's
-// agents.md plus a back-link.
-func TestWriteAgentDetailFilesPopulatesDir(t *testing.T) {
-	dir := t.TempDir()
-	if err := WriteAgentDetailFiles(dir); err != nil {
-		t.Fatalf("writeAgentDetailFiles: %v", err)
-	}
-	for _, name := range []string{
-		".agents/framework.md",
-		".agents/ui.md",
-		".agents/battery-admin.md",
-		".agents/battery-auth.md",
-		".agents/battery-log.md", // the one we added
-	} {
-		path := filepath.Join(dir, name)
-		body, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		// Detail files must contain the full body (proxied by the
-		// presence of the "Use this when" heading the TOC strips).
-		if !strings.Contains(string(body), "**Use this when**") {
-			t.Errorf("%s missing '**Use this when**' heading — detail file is empty or truncated", name)
-		}
-		// And the back-link to AGENTS.md so an agent landing here can
-		// pivot back to the index.
-		if !strings.Contains(string(body), "[AGENTS.md](../AGENTS.md)") {
-			t.Errorf("%s missing back-link to ../AGENTS.md", name)
-		}
-	}
-}
-
-// User has their own .agents/some-doc.md sitting alongside ours;
-// writeAgentDetailFiles must NOT touch it. Coexistence: we own
-// our filenames, they own theirs.
-func TestWriteAgentDetailFilesLeavesUnrelatedUserFiles(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, ".agents"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	userPath := filepath.Join(dir, ".agents", "my-onboarding.md")
-	userContent := []byte("# My team's onboarding\n\nhand-written\n")
-	if err := os.WriteFile(userPath, userContent, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := WriteAgentDetailFiles(dir); err != nil {
-		t.Fatalf("writeAgentDetailFiles: %v", err)
-	}
-
-	got, err := os.ReadFile(userPath)
-	if err != nil {
-		t.Fatalf("user file vanished: %v", err)
-	}
-	if string(got) != string(userContent) {
-		t.Fatalf("user file mutated:\n%s", got)
-	}
-}
-
-// User has .agents/framework.md as their own hand-written doc (name
-// collision with our generated file). writeAgentDetailFiles must
-// REFUSE to clobber: return an error naming the conflicting path
-// and suggesting a fix. Better a loud failure than silent overwrite.
-func TestWriteAgentDetailFilesRefusesToClobberUserFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, ".agents"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	collisionPath := filepath.Join(dir, ".agents", "framework.md")
-	userBody := []byte("# my hand-written framework notes\n\nDO NOT CLOBBER\n")
-	if err := os.WriteFile(collisionPath, userBody, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	err := WriteAgentDetailFiles(dir)
-	if err == nil {
-		t.Fatal("expected error when generated path would clobber a user file")
-	}
-	if !strings.Contains(err.Error(), "framework.md") {
-		t.Fatalf("error doesn't name the conflicting file: %v", err)
-	}
-
-	got, _ := os.ReadFile(collisionPath)
-	if string(got) != string(userBody) {
-		t.Fatalf("user file was clobbered despite the error:\n%s", got)
-	}
-}
-
-// A previous-sync output is detected by the AUTO-GENERATED header and
-// gets overwritten freely. That's how `gofastr agents sync` works
-// every cycle.
-func TestWriteAgentDetailFilesOverwritesPreviousAutoGen(t *testing.T) {
-	dir := t.TempDir()
-	if err := WriteAgentDetailFiles(dir); err != nil {
-		t.Fatalf("first write: %v", err)
-	}
-	// Second call must succeed (overwrites all of our own files).
-	if err := WriteAgentDetailFiles(dir); err != nil {
-		t.Fatalf("second write: %v", err)
-	}
-}
-
-// Detail files must announce they're auto-generated AND name their
-// canonical source so a user finding them knows where to edit.
-func TestWriteAgentDetailFilesIncludeAutoGenHeader(t *testing.T) {
-	dir := t.TempDir()
-	if err := WriteAgentDetailFiles(dir); err != nil {
-		t.Fatalf("writeAgentDetailFiles: %v", err)
-	}
-	body, err := os.ReadFile(filepath.Join(dir, ".agents/battery-admin.md"))
-	if err != nil {
-		t.Fatalf("read battery-admin.md: %v", err)
-	}
-	s, _, _ := strings.Cut(string(body), "\n")
-	if !strings.HasPrefix(s, "<!--") {
-		t.Fatalf("detail file must start with an HTML comment header so the warning is the first thing a reader sees; got:\n%s", s[:100])
-	}
+// AGENTS.md is the whole guide an agent reads first: the dev loop, where
+// to look things up, the rules, and one table naming a battery for each
+// need. It carries no links to generated detail files and no DESIGN.md.
+func TestBuildAgentsMDIsCompact(t *testing.T) {
+	body := string(BuildAgentsMD())
 	for _, want := range []string{
-		"AUTO-GENERATED",
-		"gofastr agents sync",
-		"github.com/DonaldMurillo/gofastr/battery/admin", // names the source
+		"# AGENTS.md", "## Run it", "## Look it up", "## Rules you will break",
+		"## Don't reinvent", "## Project conventions",
+		agentsAutoStart, agentsAutoEnd, "| Need | Use | Docs |",
+		"`go mod tidy`", "`gofastr.settings.yml`", "`gofastr docs --grep <term>`",
+		"<pkg>/agents.md", "`gofastr new component", "`/mcp`",
+		"10. Done means `gofastr verify`",
 	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("detail header missing %q", want)
+		mustContain(t, body, want)
+	}
+	for _, banned := range []string{"DESIGN.md", ".agents/", "11. "} {
+		if strings.Contains(body, banned) {
+			t.Errorf("AGENTS.md names %q, which init no longer writes or numbers", banned)
+		}
+	}
+	if n := len(body); n > 6*1024 {
+		t.Errorf("AGENTS.md is %d bytes; the onboarding budget gives it 6 KiB", n)
+	}
+}
+
+// The dev loop is the first section: an agent that reads only the top of
+// AGENTS.md still starts gofastr dev rather than go run.
+func TestBuildAgentsMDLeadsWithDevLoop(t *testing.T) {
+	body := string(BuildAgentsMD())
+	dev, run := strings.Index(body, "`gofastr dev`"), strings.Index(body, "go run")
+	look := strings.Index(body, "## Look it up")
+	if dev < 0 || dev > look || (run >= 0 && run < dev) {
+		t.Fatalf("`gofastr dev` (byte %d) must come before `go run` (%d) and ## Look it up (%d)", dev, run, look)
+	}
+	mustContain(t, body, "GOFASTR_DEV=1")
+}
+
+var tableRow = regexp.MustCompile(`(?m)^\| ([^|]+) \| ([^|]+) \| ([^|]+) \|$`)
+
+// Every topic in the table's Docs column is a page `gofastr docs <topic>`
+// opens, so a renamed or removed doc fails here rather than in an agent's
+// session.
+func TestBatteryTableDocsTopicsExist(t *testing.T) {
+	rows := tableRow.FindAllStringSubmatch(batteriesTable, -1)
+	if len(rows) < 20 {
+		t.Fatalf("parsed %d table rows; the table format changed under this test", len(rows))
+	}
+	for _, r := range rows[2:] {
+		for _, topic := range strings.Split(r[3], ",") {
+			topic = strings.TrimSpace(topic)
+			if _, err := docs.Get(topic); err != nil {
+				t.Errorf("row %q names docs topic %q, which gofastr docs does not have: %v", r[1], topic, err)
+			}
 		}
 	}
 }
 
-// extractUseWhen pulls the trigger phrases out of a battery's
-// agents.md so the TOC row stays short.
-func TestExtractUseWhenStripsBoilerplate(t *testing.T) {
-	cases := map[string]string{
-		"**Use this when** the prompt mentions: foo, bar, baz.\n\nnext para": "foo, bar, baz",
-		"**Use this when** the prompt mentions: just one\n\n":                "just one",
-		"**Use this when** anything goes here\n\n":                           "anything goes here",
-		"no use-when line":            "—",
-		"**Use this when** a | b\n\n": `a \| b`,
-		// Multi-line paragraph. Markdown wraps the trigger list across
-		// lines; the TOC must show all of them, rather than only the first wrap.
-		"**Use this when** the prompt mentions: a, b,\nc, d, e\n\nrest": "a, b, c, d, e",
-		// Author wrote the next **Heading:** immediately without a
-		// blank line. The use-when paragraph still ends at the new
-		// heading, otherwise the TOC cell would slurp the whole
-		// **Import:** block too.
-		"**Use this when** trigger phrases here\n**Import:** `pkg`\n": "trigger phrases here",
-		// And the abbreviated case where the next bolded heading
-		// shows up on the line right after the use-when phrase.
-		"**Use this when** foo, bar\n**Shape:**\n": "foo, bar",
-	}
-	for in, want := range cases {
-		got := extractUseWhen(in)
-		if got != want {
-			t.Errorf("extractUseWhen(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-// Walks battery/ on disk and asserts every battery dir is represented
-// in the generated AGENTS.md TOC + has a detail file under .agents/.
-// Catches the "new battery shipped without agents.md / blank import"
-// failure mode that the old hard-coded allow-list ratified instead of
-// detecting.
-func TestEveryBatteryDirHasAgentsSection(t *testing.T) {
-	tocBody := string(BuildAgentsMD())
-	detailDir := t.TempDir()
-	if err := WriteAgentDetailFiles(detailDir); err != nil {
-		t.Fatalf("writeAgentDetailFiles: %v", err)
-	}
-
-	entries, err := os.ReadDir("../../../../battery")
-	if err != nil {
-		t.Fatalf("read battery/: %v", err)
-	}
-	allowed := map[string]bool{
-		// Pre-1.0 surfaces. If you intend an exclusion, justify it here.
-		"experimental": true,
-		"semantic":     true,
-	}
-	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		if allowed[e.Name()] {
-			continue
-		}
-		// TOC row + detail-link.
-		tocLink := ".agents/battery-" + e.Name() + ".md"
-		if !strings.Contains(tocBody, tocLink) {
-			t.Errorf("battery/%s/ exists but TOC entry linking to %s is missing from AGENTS.md — add agents.{go,md} and blank-import the package in cmd/gofastr/internal/agentscmd/agents.go (or add it to the allow-list with a reason)", e.Name(), tocLink)
-		}
-		// Detail file present + non-empty.
-		detailPath := filepath.Join(detailDir, ".agents", "battery-"+e.Name()+".md")
-		if info, err := os.Stat(detailPath); err != nil || info.Size() == 0 {
-			t.Errorf("battery/%s/ detail file %s missing or empty", e.Name(), detailPath)
-		}
-	}
-}
-
-// The on-disk agents.md content must actually reach the generated
-// detail file under .agents/ (catches a blank-import that fires init()
-// but ends up with empty Markdown because the embed path is stale).
-// It reads every battery's agents.md, battery/semantic's included,
-// which agents.go does not import.
+// Walks battery/ on disk: every battery that ships an agents.md is named
+// as battery/<name> in the generated table, so a new battery cannot ship
+// without a row.
 //
 //gofastr:test-reads battery/*/agents.md
-func TestBatteryAgentsMDContentReachesDetailFile(t *testing.T) {
-	detailDir := t.TempDir()
-	if err := WriteAgentDetailFiles(detailDir); err != nil {
-		t.Fatalf("writeAgentDetailFiles: %v", err)
-	}
-
+func TestEveryBatteryDirHasAgentsSection(t *testing.T) {
+	table := string(BuildAgentsMD())
 	entries, err := os.ReadDir("../../../../battery")
 	if err != nil {
 		t.Fatalf("read battery/: %v", err)
 	}
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() {
 			continue
 		}
-		mdPath := filepath.Join("../../../../battery", e.Name(), "agents.md")
-		raw, err := os.ReadFile(mdPath)
+		if _, err := os.Stat(filepath.Join("../../../../battery", e.Name(), "agents.md")); err != nil {
+			continue
+		}
+		if !strings.Contains(table, "`battery/"+e.Name()+"`") {
+			t.Errorf("battery/%s ships an agents.md but has no row in the AGENTS.md table: add one to cmd/gofastr/internal/agentscmd/embedded/agents-template.md", e.Name())
+		}
+	}
+}
+
+// Each battery agents.go imports registers the agents.md it embeds, so the
+// file an agent reads from the module cache is the one the package ships.
+//
+//gofastr:test-reads battery/*/agents.md
+func TestBatteryAgentsMDIsRegistered(t *testing.T) {
+	for _, e := range agentsinv.All() {
+		if e.Kind != agentsinv.KindBattery {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("../../../../battery", e.Name, "agents.md"))
 		if err != nil {
-			continue // no agents.md ⇒ caught by completeness test above
-		}
-		head := strings.SplitN(string(raw), "\n", 2)[0]
-		if head == "" {
+			t.Errorf("battery/%s is registered but has no agents.md on disk: %v", e.Name, err)
 			continue
 		}
-		detailPath := filepath.Join(detailDir, ".agents", "battery-"+e.Name()+".md")
-		body, err := os.ReadFile(detailPath)
-		if err != nil {
-			continue
-		}
-		if !strings.Contains(string(body), head) {
-			t.Errorf("battery/%s/agents.md heading %q not found in detail file %s — is agents.go blank-imported in cmd/gofastr/internal/agentscmd/agents.go?", e.Name(), head, detailPath)
+		if head := strings.SplitN(string(raw), "\n", 2)[0]; !strings.Contains(e.Markdown, head) {
+			t.Errorf("battery/%s registered Markdown lacks its agents.md heading %q: is the embed path stale?", e.Name, head)
 		}
 	}
 }
@@ -396,12 +209,42 @@ func mustContain(t *testing.T, body, needle string) {
 	}
 }
 
-// Earlier releases wrote the detail files to a visible agents/ folder
-// beside the app's packages. A sync moves them to .agents/: the old
-// generated copies are deleted, a hand-written file there survives,
-// and the folder goes only once nothing of the user's is left in it.
-func TestWriteAgentDetailFilesRemovesLegacyGeneratedFolder(t *testing.T) {
-	stale := []byte(autoGenSentinel + ": stale -->\n\nold body\n")
+// An AGENTS.md generated by an older release keeps that release's stock
+// preamble and tail outside the markers. Sync recognizes the stock text,
+// in its .agents/ and older agents/ spellings, and replaces it, so the
+// project stops pointing at detail files and a DESIGN.md that are gone.
+//
+//gofastr:test-reads cmd/gofastr/internal/agentscmd/testdata/legacy/agents-framework.md
+func TestRefreshAgentsMDReplacesLegacyStockText(t *testing.T) {
+	old, err := os.ReadFile("testdata/legacy/agents-framework.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range map[string][]byte{
+		".agents":      old,
+		"agents":       bytes.ReplaceAll(old, []byte(".agents/"), []byte("agents/")),
+		"CRLF .agents": bytes.ReplaceAll(old, []byte("\n"), []byte("\r\n")),
+	} {
+		got, changed, err := RefreshAgentsMD(in)
+		if err != nil || !changed {
+			t.Fatalf("%s: refresh = changed %v, err %v", name, changed, err)
+		}
+		if !bytes.Equal(got, BuildAgentsMD()) {
+			t.Errorf("%s: a stock legacy AGENTS.md did not refresh to the current one:\n%s", name, got)
+		}
+	}
+	edited := bytes.Replace(old, []byte("# AGENTS.md"), []byte("# AGENTS.md (ours)"), 1)
+	got, _, err := RefreshAgentsMD(edited)
+	if err != nil || !bytes.Contains(got, []byte("(ours)")) || !bytes.Contains(got, []byte("DESIGN.md")) {
+		t.Errorf("an edited legacy preamble must stay as the project wrote it: err %v\n%s", err, got)
+	}
+}
+
+// The cleanup deletes only generated detail files, in .agents/ and the
+// older agents/, removes a folder only once it is empty, and keeps a
+// file the project wrote.
+func TestRemoveGeneratedDetailFiles(t *testing.T) {
+	gen := []byte(autoGenSentinel + ": stale -->\n\nold body\n")
 	write := func(t *testing.T, path string, body []byte) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -411,82 +254,50 @@ func TestWriteAgentDetailFilesRemovesLegacyGeneratedFolder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-
-	t.Run("only generated files", func(t *testing.T) {
-		dir := t.TempDir()
-		write(t, filepath.Join(dir, "agents", "framework.md"), stale)
-		write(t, filepath.Join(dir, "agents", "battery-gone.md"), stale)
-		if err := WriteAgentDetailFiles(dir); err != nil {
-			t.Fatalf("writeAgentDetailFiles: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, "agents")); !os.IsNotExist(err) {
-			t.Fatalf("legacy agents/ should be gone, stat err = %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, ".agents", "framework.md")); err != nil {
-			t.Fatalf(".agents/framework.md not written: %v", err)
-		}
-	})
-
-	t.Run("hand-written file kept", func(t *testing.T) {
-		dir := t.TempDir()
-		mine := []byte("# our notes\n")
-		write(t, filepath.Join(dir, "agents", "framework.md"), stale)
-		write(t, filepath.Join(dir, "agents", "notes.md"), mine)
-		if err := WriteAgentDetailFiles(dir); err != nil {
-			t.Fatalf("writeAgentDetailFiles: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, "agents", "framework.md")); !os.IsNotExist(err) {
-			t.Fatalf("stale generated agents/framework.md should be removed, stat err = %v", err)
-		}
-		got, err := os.ReadFile(filepath.Join(dir, "agents", "notes.md"))
-		if err != nil || string(got) != string(mine) {
-			t.Fatalf("hand-written agents/notes.md changed or lost: %q, %v", got, err)
-		}
-	})
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".agents", "framework.md"), gen)
+	write(t, filepath.Join(dir, ".agents", "battery-auth.md"), gen)
+	write(t, filepath.Join(dir, "agents", "framework.md"), gen)
+	write(t, filepath.Join(dir, "agents", "notes.md"), []byte("# ours\n"))
+	n, err := RemoveGeneratedDetailFiles(dir)
+	if err != nil || n != 3 {
+		t.Fatalf("RemoveGeneratedDetailFiles = %d, %v; want 3, nil", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".agents")); !os.IsNotExist(err) {
+		t.Errorf(".agents/ held only generated files and should be gone: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "agents", "notes.md")); err != nil || string(got) != "# ours\n" {
+		t.Errorf("hand-written agents/notes.md changed or lost: %q, %v", got, err)
+	}
+	if n, err := RemoveGeneratedDetailFiles(t.TempDir()); n != 0 || err != nil {
+		t.Errorf("a project without detail folders: %d, %v", n, err)
+	}
 }
 
-// A project that kept agents/ as a symlink to .agents/ (for old links)
-// keeps it: os.Root follows a link that stays inside the root, so the
-// legacy cleanup must not walk through it and delete the files it just
-// wrote under .agents/.
-func TestWriteAgentDetailFilesLeavesSymlinkedLegacyDir(t *testing.T) {
+// A detail folder that is a symlink is not walked, even to a folder inside
+// the project: the files there are not the ones init wrote, and the link
+// stays.
+func TestRemoveGeneratedDetailFilesLeavesSymlinkedDir(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Symlink(".agents", filepath.Join(dir, "agents")); err != nil {
+	shared := filepath.Join(dir, "shared")
+	if err := os.Mkdir(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(shared, "framework.md")
+	body := []byte(autoGenSentinel + ": a copy the project keeps -->\n")
+	if err := os.WriteFile(kept, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("shared", filepath.Join(dir, "agents")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if err := WriteAgentDetailFiles(dir); err != nil {
-		t.Fatalf("writeAgentDetailFiles: %v", err)
+	if n, err := RemoveGeneratedDetailFiles(dir); err != nil || n != 0 {
+		t.Fatalf("RemoveGeneratedDetailFiles = %d, %v; want 0, nil", n, err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".agents", "framework.md")); err != nil {
-		t.Fatalf("cleanup deleted .agents/framework.md through the agents symlink: %v", err)
+	if got, err := os.ReadFile(kept); err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("the cleanup walked the agents symlink and removed %s: %v", kept, err)
 	}
 	if fi, err := os.Lstat(filepath.Join(dir, "agents")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("the agents symlink should be left as it is: %v, %v", fi, err)
-	}
-}
-
-// AGENTS.md keeps everything outside its markers on sync. A preamble an
-// older generator wrote points at agents/; sync moves those generated
-// spellings (code spans and link targets) to .agents/ and leaves other
-// prose alone.
-func TestRefreshAgentsMDMigratesLegacyPreambleRefs(t *testing.T) {
-	old := "# AGENTS.md\n\nThen read `agents/ui.md` and the files under `agents/`, " +
-		"see [admin](agents/battery-admin.md). Our agents team owns this.\n\n" +
-		agentsAutoStart + "\n\nold toc\n\n" + agentsAutoEnd + "\n\nTail: `agents/x.md`\n"
-	got, changed, err := RefreshAgentsMD([]byte(old))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !changed {
-		t.Fatal("refresh should report a change")
-	}
-	s := string(got)
-	for _, want := range []string{"`.agents/ui.md`", "`.agents/`", "](.agents/battery-admin.md)", "Tail: `.agents/x.md`", "Our agents team owns this."} {
-		if !strings.Contains(s, want) {
-			t.Errorf("refreshed AGENTS.md missing %q:\n%s", want, s)
-		}
-	}
-	if strings.Contains(s, "`agents/") || strings.Contains(s, "](agents/") {
-		t.Errorf("refreshed AGENTS.md still points at agents/:\n%s", s)
 	}
 }

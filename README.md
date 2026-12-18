@@ -42,7 +42,7 @@ go mod tidy
 gofastr dev
 ```
 
-`gofastr init` scaffolds plain Go you own—a shared layout, server-rendered screens with progressive hydration, a local signal, a server island, SQLite, login/registration, a sample `posts` entity, and onboarding files for coding agents (`AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, `.agents/`, and the host skill).
+`gofastr init` scaffolds plain Go you own—a shared layout, server-rendered screens with progressive hydration, a local signal, a server island, SQLite, login/registration, a sample `posts` entity, and onboarding files for coding agents (`AGENTS.md`, a `CLAUDE.md` that imports it, and the host skill).
 
 Pick a different starting point with `--template`:
 
