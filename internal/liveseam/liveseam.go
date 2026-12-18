@@ -22,7 +22,9 @@ const (
 	ThenRecheck
 	// ThenReset sends {"r":1}: the page re-reads everything. Its check
 	// spends the replica's join budget like the periodic one, so a
-	// fanout gap that reaches every stream is staggered.
+	// fanout gap that reaches every stream is staggered. One the budget
+	// puts off sends the frame at once; until its check runs, only the
+	// value patches of its addresses wait for it.
 	ThenReset
 )
 

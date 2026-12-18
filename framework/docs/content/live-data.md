@@ -658,7 +658,7 @@ your user.
 | Join time for one receipt | 2 seconds, at most 64 joins, one per address the write's commits hit | The entries still waiting are left out. |
 | Time one sync takes | 5 seconds | The server answers 503 and the browser module syncs again later. |
 | Background rechecks | Per replica per minute, 256 joins per tenant, of them 128 per signed-in user and 64 for all anonymous streams; 256 tenants and 4096 users with a share of their own | The rest wait, and the streams that waited go first the next minute. Past the table bounds, the remaining tenants share one more share, and so do the remaining users. |
-| Joins named by one client's stream requests | 2048 at once, refilled at 256 a second, per client (the signed-in user, else the address); 4096 clients with a rate of their own | The stream answers 429 before it takes a seat, and the page reconnects later. Past 4096 clients the rest share one rate. |
+| Joins named by one client's stream requests | 2048 at once, refilled at 256 a second, per client (the signed-in user in its tenant, else the address); 4096 clients with a rate of their own | The stream answers 429 before it takes a seat, and the page reconnects later. Past 4096 clients the rest share one rate. |
 | Regions in one sync | 256 | The browser module sends the rest in the next sync; the server answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
 | Records of one entity held in one sync | 1000, `filter.MaxINListEntries` | The server answers 413. The browser module sends at most 256 per entity. |
@@ -808,10 +808,16 @@ render.
 
 A stream's admission stops running joins once its 2 seconds are up or
 the client hangs up. Before a stream takes a seat, the addresses it asks
-for are charged to its client, the signed-in user or else the caller's
-address: 2048 joins at once, then 256 a second. A client past that gets
-429 and the page reconnects later. One page with many regions stays far
-below it.
+for are charged to its client, the signed-in user of the request's
+tenant or else the caller's address: 2048 joins at once, then 256 a
+second. A client past that gets 429 and the page reconnects later. One
+page with many regions stays far below it. The joins are charged first,
+so a stream the stream caps then refuse has still spent them.
+
+Behind a reverse proxy, every anonymous viewer has the proxy's address
+until you list the proxy in `AppConfig.TrustedProxies` (or
+`uihost.WithTrustedProxies`). Until then they all share one join rate and
+one per-client stream cap.
 
 The background recheck has a budget per tenant and, inside it, per
 signed-in user, with one small share for all anonymous streams of a
@@ -820,6 +826,11 @@ rechecks of another user or another tenant, and a stream the budget put
 off goes first the next minute. `Recheck`, `Channel.Recheck` and
 `RecheckOn` never wait for this budget, and a commit big enough to reset
 its tenant still runs them first.
+
+A reset whose check the budget puts off still sends its reset frame at
+once, so the page re-reads through the sync, which runs every join. Until
+the stream's own check runs, its bumps go out naming no record and its
+value patches wait for that check.
 
 A join runs on each stream's own request context, and no answer is shared
 between streams, not even two of one user's. So a join may depend on the
