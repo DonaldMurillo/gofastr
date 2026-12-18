@@ -117,7 +117,7 @@ func oneTimeCodeCSS(_ style.Theme) string {
   box-shadow: var(--shadow-xs);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-base, 1rem);
+  font-size: ` + style.TouchFloor("var(--text-base, 1rem)") + `;
   letter-spacing: var(--tracking-wider, 0.08em);
   transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
 }
@@ -174,7 +174,7 @@ func oneTimeCodeCSS(_ style.Theme) string {
   box-shadow: var(--shadow-xs);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-lg, 1.125rem);
+  font-size: ` + style.TouchFloor("var(--text-lg, 1.125rem)") + `;
   font-weight: var(--font-weight-semibold, 600);
   caret-color: var(--color-primary);
   transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), box-shadow var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);

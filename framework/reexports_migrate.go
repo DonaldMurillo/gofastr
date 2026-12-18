@@ -22,6 +22,7 @@ type (
 	View                   = migrate.View
 	MigrationPlan          = migrate.Plan
 	MigrationFileOptions   = migrate.MigrationFileOptions
+	MigrationReport        = migrate.MigrationReport
 )
 
 const (
@@ -89,4 +90,16 @@ func SaveSnapshot(path string, snap migrate.SchemaSnapshot) error {
 
 func GenerateMigrationFile(plan migrate.Plan, name string, opts migrate.MigrationFileOptions) (string, error) {
 	return migrate.GenerateMigrationFile(plan, name, opts)
+}
+
+func GenerateMigrationReport(plan migrate.Plan, name string, opts migrate.MigrationFileOptions) (migrate.MigrationReport, error) {
+	return migrate.GenerateMigrationReport(plan, name, opts)
+}
+
+func DestructiveDrops(content string) []string {
+	return migrate.DestructiveDrops(content)
+}
+
+func ParseDialect(driver string) (migrate.Dialect, bool) {
+	return migrate.ParseDialect(driver)
 }

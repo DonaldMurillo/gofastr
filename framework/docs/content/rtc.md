@@ -18,17 +18,47 @@ rooms := rtc.New(rtc.Config{
 		return rtc.Join{Room: r.URL.Query().Get("room"), User: user.GetID()}, nil
 	},
 })
+app.RegisterPlugin(rooms) // or rooms.Mount(router) without framework.App
 ```
 
 - **Bidirectional WebSocket frames:** both outbound signaling (join, offer/answer, ICE candidate) and inbound notifications (peer joined/left, incoming signals) flow as WebSocket frames on `GET /__gofastr/rtc` (not HTTP POST + SSE). Across multiple replicas, pair with `framework.WithFanout`.
 - **Origin check and mandatory `Config.Authorize`:** requests with a disallowed, duplicate, or non-HTTP(S) `Origin` header (including scheme-relative URLs, userinfo, or a path/query/fragment) return `403` before `Config.Authorize` runs (checked against `Config.WS.CheckOrigin`, or `netguard.OriginAllowed` when nil). `Mount` and `ServeHTTP` require `Config.Authorize` to be set before mounting; returning an error refuses the WebSocket upgrade (403 or `*HTTPError` status), and authorization is rechecked on the live socket so revoked access terminates cleanly.
 - **TURN credentials:** configure `Config.TURN` to append per-peer time-limited HMAC TURN credentials so peers behind symmetric NATs can connect without exposing static TURN passwords.
 
+- **Signaling runs on `core/stream.StateChannel`:** each room is one state channel. Peers get a snapshot on join, then join, leave and status events. Media never crosses the Go process.
+- **TURN credential refresh:** `rtc.TURN.TTL` is the credential lifetime (default 1 hour, minimum 1 minute). The signaler mints a fresh credential for each peer and sends it as an `iceServers` event every half `TTL`, so a long call keeps a valid credential. The TURN secret never leaves the process.
+- **Seats per user:** `rtc.Config.MaxSocketsPerUser` caps one `Join.User`'s signaling sockets across every room (default 16, the same cap as the SSE broker). A join past the cap closes that user's oldest socket instead of refusing the new one, so a reload or a second tab replaces the stale seat. Anonymous joins are refused unless `Config.AnonymousSeats` is `rtc.AnonymousPerSocket`.
+
+## Browser side
+
+The `rtc` runtime module is loaded on demand. There is no DOM marker; page code calls it:
+
+```js
+await __gofastr.loadModule('rtc');
+const room = __gofastr.connectRoom('/__gofastr/rtc?room=standup', {
+  channels: ['chat'],
+  onTrack: (peer, ev) => attach(peer.id, ev.streams[0]),
+  onMessage: (peer, ch, ev) => show(peer.name, ev.data),
+});
+```
+
+`connectRoom` keeps one `RTCPeerConnection` per remote peer with perfect negotiation and trickle ICE. `opts.iceServers` entries are appended after the list the server sent.
+
+Camera, microphone and screen share need a `Permissions-Policy` that opens them. `rtc.PermissionsPolicy` returns a header value that closes `geolocation`, `camera`, `microphone` and `display-capture` and opens only the features you name to your own origin:
+
+```go
+policy := rtc.PermissionsPolicy(rtc.Camera, rtc.Microphone) // add rtc.DisplayCapture for screen share
+```
+
+Put it in `middleware.SecurityHeadersConfig.PermissionsPolicy` (see [Security](security.md#securityheaders)).
+
 ## Security rules
 
 - **Room authorization:** verify the authenticated user is allowed in the requested room inside `Config.Authorize` — never trust a client-supplied room ID alone.
 - **Peer identity from session:** derive `rtc.Join.User` / `PeerID` from the authenticated user/session on the server so one participant cannot spoof another peer's SDP offers. A `PeerID` held by one `Join.User` cannot be displaced or reused by a different user (`409` / WebSocket close `4409`), locally or across replicas.
 - **Size and peer bounds:** `MaxPeers` defaults to `8` (409 on overflow) and `MaxSignalBytes` defaults to `48 KiB` (oversized frames are dropped and the peer closed). At the WebSocket layer (`core/stream`), `CheckUpgradeRequest` requires a single `Sec-WebSocket-Version: 13` line and a single 24-character strict base64 `Sec-WebSocket-Key`, and `WebSocketConn` rejects reserved opcodes, misordered continuation/data frames, and cumulative `ReadLimit` overflows on the frame header before reading payload bytes.
+
+- **Removing a peer:** `Signaler.Kick(room, peerID)` closes that peer's socket on this replica and reports whether it found one. The browser reconnects, so a ban is `Authorize` refusing the reconnect. A refusal on the upgrade arrives as WebSocket close code 4000 plus the HTTP status, since a browser cannot read the status of a failed handshake; the `ws` module retries a 5xx and stops on a 4xx.
 
 ## Common mistakes
 

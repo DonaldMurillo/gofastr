@@ -7,7 +7,10 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/framework"
 )
+
+func destructiveDrops(content string) []string { return framework.DestructiveDrops(content) }
 
 // `gofastr migrate generate` used to write DROP TABLE / DROP COLUMN into
 // the migration file with no warning. A table or field rename is

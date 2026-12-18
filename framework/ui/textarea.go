@@ -108,12 +108,11 @@ func jsonSentence(on bool, ctx context.Context) string {
 
 var textAreaStyle = registry.RegisterStyle("ui-textarea", textAreaCSS)
 
-func textAreaCSS(_ style.Theme) string {
-	return `.fui-textarea {
+func textAreaCSS(theme style.Theme) string {
+	return style.TextControlCSS(".fui-textarea", theme) + `
+.fui-textarea {
   width: 100%;
   box-sizing: border-box;
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
   border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
   border-radius: var(--fui-field-radius);
@@ -152,6 +151,5 @@ func textAreaCSS(_ style.Theme) string {
   cursor: not-allowed;
   resize: none;
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) { .fui-textarea { font-size: var(--text-base, 1rem); } }`
+`
 }

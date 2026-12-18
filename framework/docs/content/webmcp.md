@@ -21,7 +21,25 @@ wm.Handle(fwApp.Router(), webmcp.Tool{
 wm.Mount(fwApp.Router(), host) // host (*uihost.UIHost) registers the bridge script on every full-page render
 ```
 
-- `Host.Handle` registers the tool metadata and HTTP route, but it does **not** install auth, CSRF, or RBAC middleware for you—wrap handlers explicitly (or mount them behind your app's auth/RBAC middleware).
+- `Host.Handle` registers the tool metadata and HTTP route, but it does **not** install auth, CSRF, or RBAC middleware for you—wrap handlers explicitly, or pass `webmcp.WithHTTPMiddleware(auth)` to `Handle`.
+- `Host.Register(tool)` declares a tool for a route you already mounted yourself. Both return an error naming the field they refuse, and both refuse after `Mount`.
+- Group related tools with `wm.Group(name, webmcp.WithDescription(...), webmcp.WithPreferredFirst(tool))`. `Group.Register` and `Group.Handle` are `Host.Register` and `Host.Handle` with the tool tagged into the group.
+- `webmcp.WithInstructions(text)` on `webmcp.New` adds a `get_app_instructions` tool that returns your cross-tool workflow text.
+- `webmcp.WithObserver(fn)` on `webmcp.New` receives a `webmcp.ToolEvent` (name, method, path, status, duration, error class, invocation ID) after each call. It runs inline: it must not panic or call back into the `Host`.
+
+When the tools exist only for signed-in users, gate the bridge script and manifest like the endpoints, with `Mount` options:
+
+```go
+wm.Mount(fwApp.Router(), host,
+	webmcp.WithDocumentScope(func(path string) bool { return strings.HasPrefix(path, "/app/") }),
+	webmcp.WithAssetAuthorization(requireSession),
+	webmcp.WithPrivateAssets(),
+)
+```
+
+- `webmcp.WithDocumentScope(include)` ships the bridge only on pages whose route pattern `include` accepts; navigating across that edge is a full page load.
+- `webmcp.WithAssetAuthorization(mw...)` wraps the script, manifest and instructions routes with your middleware and makes them private.
+- `webmcp.WithPrivateAssets()` serves the assets with `Cache-Control: private, no-store`, so a shared cache never hands one user's tool list to another.
 - `Host.Mount(router, host)` serves the manifest/bridge and registers the bridge script on every full-page render through `UIHost` (doing nothing on browsers without `navigator.modelContext`).
 
 ## Security model
@@ -34,8 +52,8 @@ Every WebMCP call runs inside the user's browser session and re-enters the GoFas
 
 ## WebMCP vs. server `/mcp`
 
-- **Use server `/mcp`** ([MCP](mcp.md)) for CLI/IDE coding agents, server-to-server automation, and headless clients calling your app with bearer tokens or stdio.
-- **Use WebMCP** when an in-browser assistant is acting on behalf of a logged-in user already viewing a rendered page.
+- **Use server `/mcp`** ([MCP](mcp.md)) for CLI/IDE coding agents, server-to-server automation, and headless clients calling your app with bearer tokens or stdio. It is wired with the `framework.WithMCP*` options and authenticates with tokens.
+- **Use WebMCP** when an in-browser assistant is acting on behalf of a logged-in user already viewing a rendered page. A tool call is a same-origin `fetch` from that page: it carries the user's session cookie, and the bridge sends the page's CSRF token (`meta[name="csrf-token"]`) as `X-CSRF-Token` on unsafe methods, so your normal session and CSRF middleware apply. The two are separate: a tool declared on a `webmcp.Host` is not an `/mcp` tool, and the reverse.
 
 ## Common mistakes
 

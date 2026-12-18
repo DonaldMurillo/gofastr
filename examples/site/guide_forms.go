@@ -306,8 +306,8 @@ var formGuides = map[string]componentGuide{
 			},
 			{
 				ID:          "final-review",
-				Title:       "Final review step and live POST wizard",
-				Description: "On the final step the primary action becomes Submit while earlier answers stay in HiddenFields; follow the link below to test the site's full POST + Island wizard at /forms/wizard.",
+				Title:       "Final review step",
+				Description: "On the final step the primary action becomes Submit while earlier answers stay in HiddenFields. The full POST + Island wizard runs at /forms/wizard when the site is served live (go run ./examples/site); a static export cannot answer its POST.",
 				Demo:        exampleStepWizardFinal,
 				Source:      []string{"exampleStepWizardFinal"},
 			},
@@ -1425,43 +1425,34 @@ func exampleStepWizardInteractive(ctx context.Context) render.HTML {
 }
 
 func exampleStepWizardFinal() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.StepWizard(ui.StepWizardConfig{
-			ID:          "guide-wiz-final",
-			Action:      "/components/stepwizard",
-			Method:      "GET",
-			CurrentStep: 2,
-			HiddenFields: []render.HTML{
-				render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-step", "value": "2"}),
-				render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-plan", "value": "team"}),
-				render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-slug", "value": "meridian"}),
-			},
-			Steps: []ui.StepWizardStep{
-				{Heading: "Plan"},
-				{Heading: "Workspace"},
-				{
-					Heading:     "Confirm",
-					Description: "Verify carried values before submitting.",
-					Fields: []render.HTML{
-						ui.DetailList(ui.DetailListConfig{
-							Inline: true,
-							Items: []ui.DetailItem{
-								{Label: "Plan", Value: render.Text("team")},
-								{Label: "Workspace", Value: render.Text("meridian")},
-							},
-						}),
-					},
+	return ui.StepWizard(ui.StepWizardConfig{
+		ID:          "guide-wiz-final",
+		Action:      "/components/stepwizard",
+		Method:      "GET",
+		CurrentStep: 2,
+		HiddenFields: []render.HTML{
+			render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-step", "value": "2"}),
+			render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-plan", "value": "team"}),
+			render.VoidTag("input", html.Attrs{"type": "hidden", "name": "guide-wiz-slug", "value": "meridian"}),
+		},
+		Steps: []ui.StepWizardStep{
+			{Heading: "Plan"},
+			{Heading: "Workspace"},
+			{
+				Heading:     "Confirm",
+				Description: "Verify carried values before submitting.",
+				Fields: []render.HTML{
+					ui.DetailList(ui.DetailListConfig{
+						Inline: true,
+						Items: []ui.DetailItem{
+							{Label: "Plan", Value: render.Text("team")},
+							{Label: "Workspace", Value: render.Text("meridian")},
+						},
+					}),
 				},
 			},
-		}),
-		ui.Cluster(ui.ClusterConfig{},
-			ui.LinkButton(ui.LinkButtonConfig{
-				Label:   "Try live POST + Island wizard",
-				Href:    "/forms/wizard",
-				Variant: ui.ButtonSecondary,
-			}),
-		),
-	)
+		},
+	})
 }
 
 func exampleProgressStepsHorizontal(ctx context.Context) render.HTML {

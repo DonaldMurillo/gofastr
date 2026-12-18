@@ -30,6 +30,8 @@ pb.Document(print.Document{
 app.RegisterBattery(pb)
 ```
 
+`Build` runs after the access check. Return `print.ErrNotFound` for a missing record and `print.ErrForbidden` when the caller may not see it: the battery answers a plain 404 or 403 page, never a stack trace.
+
 This mounts `GET /print/invoice/{id}` (HTML) and `GET /print/invoice/{id}/pdf` (`501` for admitted callers until a `PDFRenderer` is wired). Link to printable pages in a new tab with `pb.PrintLink(ctx, "invoice", map[string]string{"id": inv.ID}, "Print invoice")` (set `Document.AutoPrint: true` to open the browser print dialog via a CSP-safe external script).
 
 ## Page setup and access control
@@ -53,7 +55,9 @@ pb := print.New(print.Config{
 
 - `chromepdf` lives in its own Go module so apps that don't need PDF never pull in `chromedp`.
 - Renders over DevTools directly from memory (document bytes never touch disk) with a concurrency cap (`MaxConcurrentRenders`, default `4`, returning `503` + `Retry-After: 1` when saturated).
-- Set `Config.BaseURL` (never derived from `Host`, preventing SSRF) and list its host in `AllowedHosts` so headless Chromium can load `/__gofastr/app.css` tokens.
+- Set `Config.BaseURL` (never derived from `Host`, preventing SSRF) and list its host in `chromepdf.Options.AllowedHosts` so headless Chromium can load `/__gofastr/app.css` tokens. An empty `AllowedHosts` means no network at all. It does not widen the document's CSP: images and fonts stay blocked, and only the `BaseURL` stylesheet is fetched.
+- Page size comes from the shell's CSS `@page` rule: the renderer prints with Chromium's `PreferCSSPageSize` option, so `print.A4Portrait` or `print.Custom` sets the PDF's paper.
+- Containers usually need `chromepdf.Options{ExtraFlags: []string{"no-sandbox"}}`.
 
 ## Common mistakes
 

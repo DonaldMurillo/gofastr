@@ -141,6 +141,9 @@ func countFontSizeLiterals(css string) (int, []string) {
 		if strings.HasPrefix(val, "var(") {
 			continue // token-with-fallback: the sweep's intended pattern
 		}
+		if strings.HasPrefix(val, strings.TrimSuffix(style.TouchFloor(""), ")")+"var(") {
+			continue // a token floored at iOS Safari's 16px focus-zoom line
+		}
 		if sizeLiteralRe.MatchString(val) {
 			hits = append(hits, "font-size: "+val)
 		}

@@ -31,10 +31,12 @@ the shape.
 **Status:** in progress. The declaration→surfaces proof shipped;
 external adoption is open.
 
-GoFastr makes a falsifiable bet: *an AI agent (or a human) can describe
-a real CRUD-heavy app once, in a `gofastr.yml` app spec, and get a
-correct, inspectable, runnable app, SQL + REST + OpenAPI + MCP + UI,
-without hand-writing the glue.*
+GoFastr makes a falsifiable bet: *one developer working with coding agents
+can build, verify, operate, and maintain a full-stack web application in one
+plain-Go binary—with server-rendered UI, progressive hydration, SQLite or
+Postgres, auth, and MCP—without needing a separate frontend build or losing
+control of the code.* (An optional `gofastr.yml` app spec also scaffolds a
+complete CRUD app into the same plain Go.)
 
 1. **Framework stability → the `v1.0.0` gate.** The API may change until
    v1.0. Drop `v0.x` only when the gate below is green. Every package
